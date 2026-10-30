@@ -119,8 +119,8 @@ Write-Host ""
 Write-Host "1. Ambiente" -ForegroundColor Cyan
 $nodeEnv = $env:NODE_ENV
 Test-EnvVar -VarName 'NODE_ENV' -VarValue $nodeEnv -Required $true | Out-Null
-if ($nodeEnv -ne 'production' -and $nodeEnv -ne 'development' -and $nodeEnv -ne 'test') {
-    Write-Host "ERROR: NODE_ENV deve ser production, development ou test" -ForegroundColor Red
+if ($nodeEnv -ne 'production' -and $nodeEnv -ne 'staging' -and $nodeEnv -ne 'development' -and $nodeEnv -ne 'test') {
+    Write-Host "ERROR: NODE_ENV deve ser production, staging, development ou test" -ForegroundColor Red
     $script:ERRORS++
 }
 Write-Host ""
@@ -267,7 +267,7 @@ if ($env:JWT_SECRET) {
     if ($env:JWT_SECRET -eq 'dev_secret_key_change_in_production_min_32_chars') {
         Write-Host "ERROR: JWT_SECRET usa valor de exemplo" -ForegroundColor Red
         $script:ERRORS++
-    } elseif ($env:JWT_SECRET.Length -lt 32) {
+    } elseif ($env:JWT_SECRET.Length -lt 64) {
         Write-Host "ERROR: JWT_SECRET muito curto" -ForegroundColor Red
         $script:ERRORS++
     } else {
