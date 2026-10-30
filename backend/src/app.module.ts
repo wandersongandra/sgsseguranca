@@ -1711,10 +1711,6 @@ export class AppModule implements OnModuleInit {
     );
     const rawDatabaseUrl = this.configService.get<string>('DATABASE_URL');
     const databaseHostname = resolveDatabaseHostname({ url: rawDatabaseUrl });
-    const databasePoolerAllowSessionRls = this.configService.get<boolean>(
-      'DATABASE_POOLER_ALLOW_SESSION_RLS',
-      false,
-    );
     const accessTokenTtl = getAccessTokenTtl();
     const accessTokenTtlMs = getAccessTokenTtlMs();
     const maxAccessTokenTtlMs = 60 * 60 * 1000;
@@ -1766,11 +1762,9 @@ export class AppModule implements OnModuleInit {
       },
       {
         name: 'DATABASE_POOLER_SESSION_RLS',
-        valid:
-          !isNeonPoolerHost(databaseHostname) ||
-          databasePoolerAllowSessionRls === true,
+        valid: !isNeonPoolerHost(databaseHostname),
         message:
-          'DATABASE_URL aponta para Neon -pooler, mas o SGS usa RLS por contexto de sessão. Use endpoint direto Neon ou defina DATABASE_POOLER_ALLOW_SESSION_RLS=true apenas após validar o contrato RLS.',
+          'DATABASE_URL aponta para Neon -pooler, mas o SGS usa RLS por contexto de sessão. Use o endpoint direto Neon; pooler não é suportado pelo runtime.',
       },
       {
         name: 'REDIS_TIER_CONNECTIONS',
