@@ -239,7 +239,7 @@ const validationSchema = Joi.object({
   DB_PREPARE_THRESHOLD: Joi.number().integer().min(0).max(10).default(0),
   DB_APPLICATION_NAME: Joi.string().optional().allow(''),
   DB_APPLICATION_NAME_WORKER: Joi.string().optional().allow(''),
-  DATABASE_POOLER_ALLOW_SESSION_RLS: Joi.boolean().default(false),
+  // Compatibilidade de configuração: a flag é deliberadamente ignorada.\n  // RLS depende de contexto por sessão; endpoints Neon -pooler não são suportados.\n  DATABASE_POOLER_ALLOW_SESSION_RLS: Joi.boolean().default(false),
   DB_TIMINGS_ENABLED: Joi.boolean().default(false),
   LOG_LEVEL: Joi.string()
     .valid('error', 'warn', 'info', 'http', 'verbose', 'debug', 'silly')
