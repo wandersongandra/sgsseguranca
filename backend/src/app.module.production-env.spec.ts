@@ -102,6 +102,17 @@ describe('AppModule production environment validation', () => {
     expect(result.error).toBeUndefined();
   });
 
+  it('bloqueia Neon pooler mesmo quando a flag legada está habilitada', () => {
+    const result = validate({
+      ...productionEnv,
+      DATABASE_URL: 'postgresql://sgs_app:placeholder@ep-example-pooler.sa-east-1.aws.neon.tech/neondb',
+      DATABASE_POOLER_ALLOW_SESSION_RLS: true,
+    });
+
+    expect(result.error).toBeDefined();
+    expect(getCustomMessage(result)).toContain('pooler não é suportado');
+  });
+
   it('reutiliza o schema sem acumular listeners de exit no processo', () => {
     const listenersBefore = process.listenerCount('exit');
 
