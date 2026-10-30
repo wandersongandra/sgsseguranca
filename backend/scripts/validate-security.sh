@@ -126,8 +126,8 @@ echo ""
 # 1. Ambiente
 echo "1️⃣  AMBIENTE"
 check_var "NODE_ENV" "$NODE_ENV" "" "true"
-if [ "$NODE_ENV" != "production" ] && [ "$NODE_ENV" != "development" ] && [ "$NODE_ENV" != "test" ]; then
-    echo -e "${RED}❌ NODE_ENV deve ser 'production', 'development' ou 'test'${NC}"
+if [ "$NODE_ENV" != "production" ] && [ "$NODE_ENV" != "staging" ] && [ "$NODE_ENV" != "development" ] && [ "$NODE_ENV" != "test" ]; then
+    echo -e "${RED}❌ NODE_ENV deve ser 'production', 'staging', 'development' ou 'test'${NC}"
     ((ERRORS++))
 fi
 echo ""
