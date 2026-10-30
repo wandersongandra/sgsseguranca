@@ -126,8 +126,13 @@ if ($nodeEnv -ne 'production' -and $nodeEnv -ne 'staging' -and $nodeEnv -ne 'dev
 Write-Host ""
 
 Write-Host "2. JWT" -ForegroundColor Cyan
-Test-EnvVar -VarName 'JWT_SECRET' -VarValue $env:JWT_SECRET -MinLength 32 -Required $true | Out-Null
+Test-EnvVar -VarName 'JWT_SECRET' -VarValue $env:JWT_SECRET -MinLength 64 -Required $true | Out-Null
+Test-EnvVar -VarName 'JWT_REFRESH_SECRET' -VarValue $env:JWT_REFRESH_SECRET -MinLength 64 -Required $true | Out-Null
 Test-EnvVar -VarName 'JWT_EXPIRES_IN' -VarValue $env:JWT_EXPIRES_IN -Required $true | Out-Null
+if ($env:JWT_SECRET -and $env:JWT_REFRESH_SECRET -and $env:JWT_SECRET -eq $env:JWT_REFRESH_SECRET) {
+    Write-Host "ERROR: JWT_REFRESH_SECRET deve ser diferente de JWT_SECRET" -ForegroundColor Red
+    $script:ERRORS++
+}
 Write-Host ""
 
 Write-Host "3. Banco de dados" -ForegroundColor Cyan
@@ -142,6 +147,10 @@ if ($env:DATABASE_URL) {
 }
 
 if ($nodeEnv -eq 'production') {
+    if ($env:DATABASE_URL -and $env:DATABASE_URL -match '://[^/@]+@[^/]*-pooler\.[^/]*\.neon\.tech') {
+        Write-Host "ERROR: DATABASE_URL nao pode usar endpoint Neon -pooler com RLS por sessao" -ForegroundColor Red
+        $script:ERRORS++
+    }
     if ($env:DATABASE_SSL -ne 'true') {
         Write-Host "ERROR: DATABASE_SSL deve ser true em producao" -ForegroundColor Red
         $script:ERRORS++
