@@ -134,8 +134,13 @@ echo ""
 
 # 2. JWT
 echo "2️⃣  JWT"
-check_var "JWT_SECRET" "$JWT_SECRET" "32" "true"
+check_var "JWT_SECRET" "$JWT_SECRET" "64" "true"
+check_var "JWT_REFRESH_SECRET" "$JWT_REFRESH_SECRET" "64" "true"
 check_var "JWT_EXPIRES_IN" "$JWT_EXPIRES_IN" "" "true"
+if [ -n "$JWT_SECRET" ] && [ -n "$JWT_REFRESH_SECRET" ] && [ "$JWT_SECRET" = "$JWT_REFRESH_SECRET" ]; then
+    echo -e "${RED}❌ JWT_REFRESH_SECRET deve ser diferente de JWT_SECRET${NC}"
+    ((ERRORS++))
+fi
 echo ""
 
 # 3. Banco de Dados
@@ -151,6 +156,10 @@ else
 fi
 
 if [ "$NODE_ENV" = "production" ]; then
+    if printf '%s' "$DATABASE_URL" | grep -Eqi '://[^/@]+@[^/]*-pooler\.[^/]*\.neon\.tech'; then
+        echo -e "${RED}❌ DATABASE_URL não pode usar endpoint Neon -pooler com RLS por sessão${NC}"
+        ((ERRORS++))
+    fi
     if [ "$DATABASE_SSL" != "true" ]; then
         echo -e "${RED}❌ DATABASE_SSL deve ser 'true' em produção${NC}"
         ((ERRORS++))
@@ -274,8 +283,8 @@ if [ ! -z "$JWT_SECRET" ]; then
     if [ "$JWT_SECRET" = "dev_secret_key_change_in_production_min_32_chars" ]; then
         echo -e "${RED}❌ JWT_SECRET usando valor de exemplo (INSEGURO)${NC}"
         ((ERRORS++))
-    elif [ ${#JWT_SECRET} -lt 32 ]; then
-        echo -e "${RED}❌ JWT_SECRET muito curto (mínimo: 32 caracteres)${NC}"
+    elif [ ${#JWT_SECRET} -lt 64 ]; then
+        echo -e "${RED}❌ JWT_SECRET muito curto (mínimo: 64 caracteres)${NC}"
         ((ERRORS++))
     else
         echo -e "${GREEN}✅ JWT_SECRET forte${NC}"
