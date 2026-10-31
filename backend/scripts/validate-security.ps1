@@ -150,7 +150,11 @@ if ($nodeEnv -eq 'production') {
     $effectiveDatabaseUrl = if ($env:DATABASE_URL) { $env:DATABASE_URL } elseif ($env:DATABASE_PRIVATE_URL) { $env:DATABASE_PRIVATE_URL } elseif ($env:DATABASE_PUBLIC_URL) { $env:DATABASE_PUBLIC_URL } else { $env:URL_DO_BANCO_DE_DADOS }
     $effectiveDatabaseHost = if ($env:DATABASE_HOST) { $env:DATABASE_HOST } elseif ($env:PGHOST) { $env:PGHOST } else { $env:POSTGRES_HOST }
     if (($effectiveDatabaseUrl -and $effectiveDatabaseUrl -match '://[^/@]+@[^/]*-pooler\.[^/]*\.neon\.tech') -or
-        ($effectiveDatabaseHost -and $effectiveDatabaseHost -match '(^|[-.])[^\s/]*-pooler\.[^\s/]*\.neon\.tech
+        ($env:DATABASE_REPLICA_URL -and $env:DATABASE_REPLICA_URL -match '://[^/@]+@[^/]*-pooler\.[^/]*\.neon\.tech') -or
+        ($effectiveDatabaseHost -and $effectiveDatabaseHost -match '(^|[-.])[^\s/]*-pooler\.[^\s/]*\.neon\.tech$')) {
+        Write-Host "ERROR: a configuracao do banco nao pode usar endpoint Neon -pooler com RLS por sessao" -ForegroundColor Red
+        $script:ERRORS++
+    }
     if ($env:DATABASE_SSL -ne 'true') {
         Write-Host "ERROR: DATABASE_SSL deve ser true em producao" -ForegroundColor Red
         $script:ERRORS++
