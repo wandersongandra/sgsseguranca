@@ -1714,6 +1714,9 @@ export class AppModule implements OnModuleInit {
       url: rawDatabaseUrl,
       host: resolveDatabaseHost(this.configService),
     });
+    const databaseReplicaHostname = resolveDatabaseHostname({
+      url: this.configService.get<string>('DATABASE_REPLICA_URL'),
+    });
     const accessTokenTtl = getAccessTokenTtl();
     const accessTokenTtlMs = getAccessTokenTtlMs();
     const maxAccessTokenTtlMs = 60 * 60 * 1000;
@@ -1765,7 +1768,9 @@ export class AppModule implements OnModuleInit {
       },
       {
         name: 'DATABASE_POOLER_SESSION_RLS',
-        valid: !isNeonPoolerHost(databaseHostname),
+        valid:
+          !isNeonPoolerHost(databaseHostname) &&
+          !isNeonPoolerHost(databaseReplicaHostname),
         message:
           'A configuração do banco aponta para Neon -pooler, mas o SGS usa RLS por contexto de sessão. Use o endpoint direto Neon; pooler não é suportado pelo runtime.',
       },
