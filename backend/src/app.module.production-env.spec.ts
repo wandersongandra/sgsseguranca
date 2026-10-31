@@ -113,6 +113,32 @@ describe('AppModule production environment validation', () => {
     expect(getCustomMessage(result)).toContain('pooler não é suportado');
   });
 
+  it('bloqueia Neon pooler quando o runtime usa DATABASE_PRIVATE_URL', () => {
+    const result = validate({
+      ...productionEnv,
+      DATABASE_URL: '',
+      DATABASE_PRIVATE_URL:
+        'postgresql://sgs_app:placeholder@ep-example-pooler.sa-east-1.aws.neon.tech/neondb',
+    });
+
+    expect(result.error).toBeDefined();
+    expect(getCustomMessage(result)).toContain('pooler não é suportado');
+  });
+
+  it('bloqueia Neon pooler quando o runtime usa host individual', () => {
+    const result = validate({
+      ...productionEnv,
+      DATABASE_URL: '',
+      DATABASE_PRIVATE_URL: '',
+      DATABASE_PUBLIC_URL: '',
+      URL_DO_BANCO_DE_DADOS: '',
+      DATABASE_HOST: 'ep-example-pooler.sa-east-1.aws.neon.tech',
+    });
+
+    expect(result.error).toBeDefined();
+    expect(getCustomMessage(result)).toContain('pooler não é suportado');
+  });
+
   it('reutiliza o schema sem acumular listeners de exit no processo', () => {
     const listenersBefore = process.listenerCount('exit');
 
