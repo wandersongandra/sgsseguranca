@@ -323,19 +323,7 @@ else
     echo -e "${GREEN}✅ VALIDAÇÃO PASSOU - Sistema pronto para deploy${NC}"
     exit 0
 fi
-; then
-        echo -e "${RED}❌ A configuração do banco não pode usar endpoint Neon -pooler com RLS por sessão${NC}"
-        ((ERRORS++))
-    fi
-    if [ "$DATABASE_SSL" != "true" ]; then
-        echo -e "${RED}❌ DATABASE_SSL deve ser 'true' em produção${NC}"
-        ((ERRORS++))
-    else
-        echo -e "${GREEN}✅ DATABASE_SSL habilitado${NC}"
-        ((PASSED++))
-    fi
-fi
-echo ""
+
 
 # 4. Redis
 echo "4️⃣  REDIS"
