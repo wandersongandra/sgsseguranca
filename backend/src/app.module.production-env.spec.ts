@@ -139,6 +139,17 @@ describe('AppModule production environment validation', () => {
     expect(getCustomMessage(result)).toContain('pooler não é suportado');
   });
 
+  it('bloqueia Neon pooler na réplica de leitura', () => {
+    const result = validate({
+      ...productionEnv,
+      DATABASE_REPLICA_URL:
+        'postgresql://sgs_app:placeholder@ep-replica-pooler.sa-east-1.aws.neon.tech/neondb',
+    });
+
+    expect(result.error).toBeDefined();
+    expect(getCustomMessage(result)).toContain('pooler não é suportado');
+  });
+
   it('reutiliza o schema sem acumular listeners de exit no processo', () => {
     const listenersBefore = process.listenerCount('exit');
 
