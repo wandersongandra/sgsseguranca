@@ -159,7 +159,11 @@ if [ "$NODE_ENV" = "production" ]; then
     EFFECTIVE_DATABASE_URL="${DATABASE_URL:-${DATABASE_PRIVATE_URL:-${DATABASE_PUBLIC_URL:-${URL_DO_BANCO_DE_DADOS:-}}}}"
     EFFECTIVE_DATABASE_HOST="${DATABASE_HOST:-${PGHOST:-${POSTGRES_HOST:-}}}"
     if printf '%s' "$EFFECTIVE_DATABASE_URL" | grep -Eqi '://[^/@]+@[^/]*-pooler\.[^/]*\.neon\.tech' || \
-       printf '%s' "$EFFECTIVE_DATABASE_HOST" | grep -Eqi '(^|[-.])[^[:space:]/]*-pooler\.[^[:space:]/]*\.neon\.tech
+       printf '%s' "${DATABASE_REPLICA_URL:-}" | grep -Eqi '://[^/@]+@[^/]*-pooler\.[^/]*\.neon\.tech' || \
+       printf '%s' "$EFFECTIVE_DATABASE_HOST" | grep -Eqi '(^|[-.])[^[:space:]/]*-pooler\.[^[:space:]/]*\.neon\.tech$'; then
+        echo -e "${RED}❌ A configuração do banco não pode usar endpoint Neon -pooler com RLS por sessão${NC}"
+        ((ERRORS++))
+    fi
     if [ "$DATABASE_SSL" != "true" ]; then
         echo -e "${RED}❌ DATABASE_SSL deve ser 'true' em produção${NC}"
         ((ERRORS++))
