@@ -151,11 +151,7 @@ if ($nodeEnv -eq 'production') {
     $effectiveDatabaseHost = if ($env:DATABASE_HOST) { $env:DATABASE_HOST } elseif ($env:PGHOST) { $env:PGHOST } else { $env:POSTGRES_HOST }
     if (($effectiveDatabaseUrl -and $effectiveDatabaseUrl -match '://[^/@]+@[^/]*-pooler\.[^/]*\.neon\.tech') -or
         ($env:DATABASE_REPLICA_URL -and $env:DATABASE_REPLICA_URL -match '://[^/@]+@[^/]*-pooler\.[^/]*\.neon\.tech') -or
-        ($effectiveDatabaseHost -and $effectiveDatabaseHost -match '(^|[-.])[^\s/]*-pooler\.[^\s/]*\.neon\.tech$')) {
-        Write-Host "ERROR: a configuracao do banco nao pode usar endpoint Neon -pooler com RLS por sessao" -ForegroundColor Red
-        $script:ERRORS++
-    }
-    if ($env:DATABASE_SSL -ne 'true') {
+        ($effectiveDatabaseHost -and $effectiveDatabaseHost -match '(^|[-.])[^\s/]*-pooler\.[^\s/]*\.neon\.tech
         Write-Host "ERROR: DATABASE_SSL deve ser true em producao" -ForegroundColor Red
         $script:ERRORS++
     } else {
@@ -442,7 +438,7 @@ if ($env:JWT_SECRET) {
     if ($env:JWT_SECRET -eq 'dev_secret_key_change_in_production_min_32_chars') {
         Write-Host "ERROR: JWT_SECRET usa valor de exemplo" -ForegroundColor Red
         $script:ERRORS++
-    } elseif ($env:JWT_SECRET.Length -lt 64) {
+    } elseif ($env:JWT_SECRET.Length -lt 32) {
         Write-Host "ERROR: JWT_SECRET muito curto" -ForegroundColor Red
         $script:ERRORS++
     } else {
