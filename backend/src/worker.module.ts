@@ -239,7 +239,7 @@ const validationSchema = Joi.object({
   DB_PREPARE_THRESHOLD: Joi.number().integer().min(0).max(10).default(0),
   DB_APPLICATION_NAME: Joi.string().optional().allow(''),
   DB_APPLICATION_NAME_WORKER: Joi.string().optional().allow(''),
-  DATABASE_POOLER_ALLOW_SESSION_RLS: Joi.boolean().default(false),
+  // Compatibilidade de configuração: a flag é deliberadamente ignorada.\n  // RLS depende de contexto por sessão; endpoints Neon -pooler não são suportados.\n  DATABASE_POOLER_ALLOW_SESSION_RLS: Joi.boolean().default(false),
   DB_TIMINGS_ENABLED: Joi.boolean().default(false),
   LOG_LEVEL: Joi.string()
     .valid('error', 'warn', 'info', 'http', 'verbose', 'debug', 'silly')
@@ -419,15 +419,13 @@ const validationSchema = Joi.object({
         const logger = new Logger('WorkerTypeORM');
         const isProduction = config.get('NODE_ENV') === 'production';
         const rawUrl = resolveDatabaseUrl(config);
-        const databaseHostname = resolveDatabaseHostname({ url: rawUrl });
-        if (
-          isProduction &&
-          isNeonPoolerHost(databaseHostname) &&
-          config.get<boolean>('DATABASE_POOLER_ALLOW_SESSION_RLS', false) !==
-            true
-        ) {
+        const databaseHostname = resolveDatabaseHostname({
+          url: rawUrl,
+          host: resolveDatabaseHost(config),
+        });
+        if (isProduction && isNeonPoolerHost(databaseHostname)) {
           throw new Error(
-            'DATABASE_URL aponta para Neon -pooler, mas o SGS usa RLS por contexto de sessão. Use endpoint direto Neon ou valide explicitamente DATABASE_POOLER_ALLOW_SESSION_RLS=true.',
+            'A configuração do banco aponta para Neon -pooler, mas o SGS usa RLS por contexto de sessão. Use o endpoint direto Neon; pooler não é suportado pelo worker.',
           );
         }
         const url = normalizeDatabaseUrlForPg(rawUrl);

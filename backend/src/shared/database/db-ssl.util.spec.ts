@@ -1,5 +1,6 @@
 import {
   doesDatabaseUrlRequireSsl,
+  isNeonPoolerHost,
   parseBooleanFlag,
   resolveDbSslOptions,
 } from './db-ssl.util';
@@ -13,6 +14,20 @@ describe('db-ssl.util', () => {
       expect(parseBooleanFlag('TRUE')).toBe(true);
       expect(parseBooleanFlag(' false ')).toBe(false);
       expect(parseBooleanFlag(undefined)).toBe(false);
+    });
+  });
+
+  describe('isNeonPoolerHost', () => {
+    it('identifica somente endpoints Neon com -pooler', () => {
+      expect(isNeonPoolerHost('ep-example-pooler.sa-east-1.aws.neon.tech')).toBe(
+        true,
+      );
+      expect(isNeonPoolerHost('EP-EXAMPLE-POOLER.SA-EAST-1.AWS.NEON.TECH')).toBe(
+        true,
+      );
+      expect(isNeonPoolerHost('ep-example.sa-east-1.aws.neon.tech')).toBe(false);
+      expect(isNeonPoolerHost('ep-example-pooler.example.com')).toBe(false);
+      expect(isNeonPoolerHost(undefined)).toBe(false);
     });
   });
 

@@ -677,7 +677,7 @@ export const validationSchema = Joi.object({
   DB_PREPARE_THRESHOLD: Joi.number().integer().min(0).max(10).default(0),
   DB_APPLICATION_NAME: Joi.string().optional().allow(''),
   DB_APPLICATION_NAME_WEB: Joi.string().optional().allow(''),
-  DATABASE_POOLER_ALLOW_SESSION_RLS: Joi.boolean().default(false),
+  // Compatibilidade de configuração: a flag é deliberadamente ignorada.\n  // RLS depende de contexto por sessão; endpoints Neon -pooler não são suportados.\n  DATABASE_POOLER_ALLOW_SESSION_RLS: Joi.boolean().default(false),
   DB_TIMINGS_ENABLED: Joi.boolean().default(false),
   LOG_LEVEL: Joi.string()
     .valid('error', 'warn', 'info', 'http', 'verbose', 'debug', 'silly')
@@ -1709,12 +1709,14 @@ export class AppModule implements OnModuleInit {
         'false',
       ),
     );
-    const rawDatabaseUrl = this.configService.get<string>('DATABASE_URL');
-    const databaseHostname = resolveDatabaseHostname({ url: rawDatabaseUrl });
-    const databasePoolerAllowSessionRls = this.configService.get<boolean>(
-      'DATABASE_POOLER_ALLOW_SESSION_RLS',
-      false,
-    );
+    const rawDatabaseUrl = resolveDatabaseUrl(this.configService);
+    const databaseHostname = resolveDatabaseHostname({
+      url: rawDatabaseUrl,
+      host: resolveDatabaseHost(this.configService),
+    });
+    const databaseReplicaHostname = resolveDatabaseHostname({
+      url: this.configService.get<string>('DATABASE_REPLICA_URL'),
+    });
     const accessTokenTtl = getAccessTokenTtl();
     const accessTokenTtlMs = getAccessTokenTtlMs();
     const maxAccessTokenTtlMs = 60 * 60 * 1000;
@@ -1767,10 +1769,10 @@ export class AppModule implements OnModuleInit {
       {
         name: 'DATABASE_POOLER_SESSION_RLS',
         valid:
-          !isNeonPoolerHost(databaseHostname) ||
-          databasePoolerAllowSessionRls === true,
+          !isNeonPoolerHost(databaseHostname) &&
+          !isNeonPoolerHost(databaseReplicaHostname),
         message:
-          'DATABASE_URL aponta para Neon -pooler, mas o SGS usa RLS por contexto de sessão. Use endpoint direto Neon ou defina DATABASE_POOLER_ALLOW_SESSION_RLS=true apenas após validar o contrato RLS.',
+          'A configuração do banco aponta para Neon -pooler, mas o SGS usa RLS por contexto de sessão. Use o endpoint direto Neon; pooler não é suportado pelo runtime.',
       },
       {
         name: 'REDIS_TIER_CONNECTIONS',
