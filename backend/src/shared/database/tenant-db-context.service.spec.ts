@@ -110,6 +110,48 @@ describe('TenantDbContextService', () => {
     }
   });
 
+  it('atualiza e limpa o contexto ao reutilizar a mesma conexão do pool', async () => {
+    const client = createClient();
+    const pool = createPool(client);
+    const context: {
+      companyId?: string;
+      isSuperAdmin?: boolean;
+      userId?: string;
+    } = {
+      companyId: '11111111-1111-4111-8111-111111111111',
+      isSuperAdmin: false,
+      userId: '22222222-2222-4222-8222-222222222222',
+    };
+    const service = buildService({ master: pool }, context);
+
+    await service.onApplicationBootstrap();
+    const firstBorrow = await (pool.connect() as Promise<TestPgClient>);
+    firstBorrow.release();
+
+    context.companyId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const secondBorrow = await (pool.connect() as Promise<TestPgClient>);
+    secondBorrow.release();
+
+    context.companyId = undefined;
+    context.userId = undefined;
+    const unscopedBorrow = await (pool.connect() as Promise<TestPgClient>);
+    unscopedBorrow.release();
+
+    expect(client.query).toHaveBeenCalledTimes(3);
+    expect(client.query.mock.calls[0][1]).toEqual(
+      expect.arrayContaining(['11111111-1111-4111-8111-111111111111']),
+    );
+    expect(client.query.mock.calls[1][1]).toEqual(
+      expect.arrayContaining(['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa']),
+    );
+    expect(client.query.mock.calls[1][1]).toEqual(
+      expect.arrayContaining(['false']),
+    );
+    expect(client.query.mock.calls[2][1]).toEqual(
+      expect.arrayContaining(['', 'false', '', '', '', 'single']),
+    );
+  });
+
   it('nao concede bypass RLS para ADMIN_GERAL quando ha tenant efetivo', async () => {
     const client = createClient();
     const pool = createPool(client);
@@ -219,6 +261,98 @@ describe('TenantDbContextService', () => {
     await expect(service.onApplicationBootstrap()).rejects.toThrow(
       'O contexto RLS não pôde ser instalado',
     );
+  });
+
+  it('rejeita a operação e devolve a conexão limpa se a injeção RLS falhar', async () => {
+    const client = createClient();
+    const injectionError = new Error('falha ao injetar contexto');
+    client.query
+      .mockRejectedValueOnce(injectionError)
+      .mockResolvedValueOnce({});
+    const pool = createPool(client);
+    const service = buildService(
+      { master: pool },
+      {
+        companyId: '11111111-1111-4111-8111-111111111111',
+        isSuperAdmin: true,
+        userId: '22222222-2222-4222-8222-222222222222',
+        siteScope: 'all',
+      },
+    );
+
+    await service.onApplicationBootstrap();
+
+    await expect(pool.connect()).rejects.toBe(injectionError);
+
+    expect(client.query).toHaveBeenCalledTimes(2);
+    expect(client.query.mock.calls[1][1]).toEqual([
+      '',
+      'false',
+      '',
+      '',
+      '',
+      'single',
+      expect.any(String),
+      expect.any(String),
+      expect.any(String),
+    ]);
+    expect(client.release).toHaveBeenCalledTimes(1);
+    expect(client.release).toHaveBeenCalledWith();
+  });
+
+  it('não entrega conexão ao consumidor callback quando a injeção RLS falha', async () => {
+    const client = createClient();
+    const injectionError = new Error('falha ao injetar contexto');
+    client.query
+      .mockRejectedValueOnce(injectionError)
+      .mockResolvedValueOnce({});
+    const pool = createPool(client);
+    const service = buildService(
+      { master: pool },
+      {
+        companyId: '11111111-1111-4111-8111-111111111111',
+        isSuperAdmin: false,
+      },
+    );
+
+    await service.onApplicationBootstrap();
+
+    const result = await new Promise<{
+      error: Error | null;
+      receivedClient?: TestPgClient;
+      release?: (error?: Error) => void;
+    }>((resolve) => {
+      pool.connect((error, receivedClient, release) => {
+        resolve({ error, receivedClient, release });
+      });
+    });
+
+    expect(result.error).toBe(injectionError);
+    expect(result.receivedClient).toBeUndefined();
+    expect(result.release).toBeUndefined();
+    expect(client.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('descarta a conexão se falhar a limpeza do contexto RLS após erro de injeção', async () => {
+    const client = createClient();
+    const resetError = new Error('falha ao limpar contexto');
+    client.query
+      .mockRejectedValueOnce(new Error('falha ao injetar contexto'))
+      .mockRejectedValueOnce(resetError);
+    const pool = createPool(client);
+    const service = buildService(
+      { master: pool },
+      {
+        companyId: '11111111-1111-4111-8111-111111111111',
+        isSuperAdmin: false,
+      },
+    );
+
+    await service.onApplicationBootstrap();
+
+    await expect(pool.connect()).rejects.toBe(resetError);
+    expect(client.release).toHaveBeenCalledTimes(1);
+    expect(client.release).toHaveBeenCalledWith(resetError);
   });
 
   it('não aceita requests durante a janela entre initialize e o patch RLS', async () => {

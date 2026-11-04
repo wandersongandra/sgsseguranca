@@ -321,6 +321,8 @@ export class TenantDbContextService
           }
           throw resetErr;
         }
+        client.release();
+        throw err;
       }
 
       this.patchClientQuery(client);
