@@ -91,8 +91,9 @@ describe('TenantBackupService — contexto de leitura da exportação', () => {
     };
     const privilegedDb = {
       isEnabled: jest.fn().mockReturnValue(true),
-      withPrivilegedClient: jest.fn(
+      withRequiredPrivilegedClient: jest.fn(
         async (
+          _operation: string,
           operation: (value: typeof client) => Promise<unknown>,
         ): Promise<unknown> => operation(client),
       ),
@@ -122,61 +123,26 @@ describe('TenantBackupService — contexto de leitura da exportação', () => {
     ]);
   });
 
-  it('libera o QueryRunner quando connect falha', async () => {
-    const connectError = new Error('connect failed');
+  it('falha fechado sem DATABASE_ADMIN_URL sem abrir conexão runtime', async () => {
+    const privilegedError = new Error('privileged connection unavailable');
     const queryRunner = {
-      isTransactionActive: false,
-      connect: jest.fn().mockRejectedValue(connectError),
-      startTransaction: jest.fn(),
-      query: jest.fn(),
-      commitTransaction: jest.fn(),
-      rollbackTransaction: jest.fn(),
-      release: jest.fn().mockResolvedValue(undefined),
+      connect: jest.fn(),
     };
+    const withRequiredPrivilegedClient = jest
+      .fn()
+      .mockRejectedValue(privilegedError);
     const service = makeService({
       dataSource: {
         createQueryRunner: jest.fn().mockReturnValue(queryRunner),
       },
-      privilegedDb: {
-        isEnabled: jest.fn().mockReturnValue(false),
-      },
+      privilegedDb: { withRequiredPrivilegedClient },
     });
 
     await expect(
       invokeReadContext(service, () => Promise.resolve('unused')),
-    ).rejects.toBe(connectError);
+    ).rejects.toBe(privilegedError);
 
-    expect(queryRunner.startTransaction).not.toHaveBeenCalled();
-    expect(queryRunner.release).toHaveBeenCalledTimes(1);
-  });
-
-  it('libera o QueryRunner quando startTransaction falha', async () => {
-    const transactionError = new Error('transaction failed');
-    const queryRunner = {
-      isTransactionActive: true,
-      connect: jest.fn().mockResolvedValue(undefined),
-      startTransaction: jest.fn().mockRejectedValue(transactionError),
-      query: jest.fn(),
-      commitTransaction: jest.fn(),
-      rollbackTransaction: jest.fn(),
-      release: jest.fn().mockResolvedValue(undefined),
-    };
-    const service = makeService({
-      dataSource: {
-        createQueryRunner: jest.fn().mockReturnValue(queryRunner),
-      },
-      privilegedDb: {
-        isEnabled: jest.fn().mockReturnValue(false),
-      },
-    });
-
-    await expect(
-      invokeReadContext(service, () => Promise.resolve('unused')),
-    ).rejects.toBe(transactionError);
-
-    expect(queryRunner.query).not.toHaveBeenCalled();
-    expect(queryRunner.rollbackTransaction).toHaveBeenCalledTimes(1);
-    expect(queryRunner.release).toHaveBeenCalledTimes(1);
+    expect(queryRunner.connect).not.toHaveBeenCalled();
   });
 
   it('inclui pais globais referenciados para permitir restore em banco limpo', async () => {

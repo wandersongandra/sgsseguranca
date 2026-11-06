@@ -230,7 +230,7 @@
 | Variável | Default | Descrição |
 |----------|---------|-----------|
 | `DEV_LOGIN_BYPASS` | `false` | Login sem DB |
-| `DEV_ADMIN_CPF` | — | CPF do admin bypass |
+| `DEV_ADMIN_CPF` | — | CPF do usuário de desenvolvimento; sem valor padrão |
 | `DISABLE_LOGIN_THROTTLE_IN_DEV` | `false` | Desliga throttle em dev |
 | `N1_QUERY_DETECTION_ENABLED` | `false` | Detecta N+1 queries |
 

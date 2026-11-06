@@ -123,6 +123,29 @@ describe('environment contract', () => {
     ).not.toThrow();
   });
 
+  it('aceita o rollout de criptografia em repouso apenas com criptografia ativa', () => {
+    expect(() =>
+      validateCommonEnvironment(
+        {
+          ...apiEnvironment(),
+          FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED: 'true',
+        },
+        { component: 'api' },
+      ),
+    ).not.toThrow();
+
+    expect(() =>
+      validateCommonEnvironment(
+        {
+          ...apiEnvironment(),
+          FIELD_ENCRYPTION_ENABLED: 'false',
+          FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED: 'true',
+        },
+        { component: 'api' },
+      ),
+    ).toThrow('FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED');
+  });
+
   it('aceita um alias de cada grupo de credenciais do banco', () => {
     const env: NodeJS.ProcessEnv = {
       ...apiEnvironment(),

@@ -31,6 +31,11 @@ const DEFERRED_PRODUCTION_MIGRATION_IDS = [
   '1709000000092',
   '1709000000093',
   '1709000000094',
+  // Security-sensitive backfills, privilege changes, and tenant FKs require staged rollout.
+  '1709000000406',
+  '1709000000407',
+  '1709000000408',
+  '1709000000409',
 ];
 
 function clampPositiveInt(value, fallback, min, max) {

@@ -1,11 +1,6 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { TenantValidationService } from './tenant-validation.service';
 
-type MockCompanyRepo = {
-  find: jest.Mock;
-  findOne: jest.Mock;
-};
-
 function getQuerySql(queryMock: jest.Mock, callIndex: number): string {
   const calls = queryMock.mock.calls as Array<[unknown, ...unknown[]]>;
   const sql = calls[callIndex]?.[0];
@@ -13,25 +8,13 @@ function getQuerySql(queryMock: jest.Mock, callIndex: number): string {
 }
 
 describe('TenantValidationService', () => {
-  let companiesRepository: MockCompanyRepo;
-  let queryRunner: {
-    connect: jest.Mock;
-    startTransaction: jest.Mock;
-    commitTransaction: jest.Mock;
-    rollbackTransaction: jest.Mock;
-    release: jest.Mock;
-    query: jest.Mock;
-  };
-  let dataSource: { createQueryRunner: jest.Mock };
+  let client: { query: jest.Mock };
   let cacheStore: Map<string, unknown>;
   let cacheManager: { get: jest.Mock; set: jest.Mock };
+  let privilegedDb: { withRequiredPrivilegedClient: jest.Mock };
   let service: TenantValidationService;
 
   beforeEach(() => {
-    companiesRepository = {
-      find: jest.fn().mockResolvedValue([]),
-      findOne: jest.fn().mockResolvedValue(null),
-    };
     cacheStore = new Map<string, unknown>();
     cacheManager = {
       get: jest.fn((key: string) => Promise.resolve(cacheStore.get(key))),
@@ -40,34 +23,32 @@ describe('TenantValidationService', () => {
         return Promise.resolve(undefined);
       }),
     };
-    queryRunner = {
-      connect: jest.fn().mockResolvedValue(undefined),
-      startTransaction: jest.fn().mockResolvedValue(undefined),
-      commitTransaction: jest.fn().mockResolvedValue(undefined),
-      rollbackTransaction: jest.fn().mockResolvedValue(undefined),
-      release: jest.fn().mockResolvedValue(undefined),
-      query: jest.fn(),
-    };
-    dataSource = {
-      createQueryRunner: jest.fn(() => queryRunner),
+    client = { query: jest.fn() };
+    privilegedDb = {
+      withRequiredPrivilegedClient: jest.fn(
+        (_operation: string, callback: (value: typeof client) => unknown) =>
+          callback(client),
+      ),
     };
 
     service = new TenantValidationService(
-      companiesRepository as never,
       cacheManager as never,
-      dataSource as never,
-      { isEnabled: () => false } as never,
+      privilegedDb as never,
     );
   });
 
   it('deduplica validações concorrentes do mesmo tenant', async () => {
-    queryRunner.query
-      .mockResolvedValueOnce(undefined)
+    client.query
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
       .mockImplementationOnce(
         () =>
           new Promise((resolve) =>
             setTimeout(
-              () => resolve([{ id: '22532924-055c-41a0-b0b2-20ca91a71b31' }]),
+              () =>
+                resolve({
+                  rows: [{ id: '22532924-055c-41a0-b0b2-20ca91a71b31' }],
+                }),
               10,
             ),
           ),
@@ -79,51 +60,60 @@ describe('TenantValidationService', () => {
       service.assertTenantIsValid('22532924-055c-41a0-b0b2-20ca91a71b31'),
     ]);
 
-    expect(dataSource.createQueryRunner).toHaveBeenCalledTimes(1);
+    expect(privilegedDb.withRequiredPrivilegedClient).toHaveBeenCalledTimes(1);
     expect(cacheManager.set).toHaveBeenCalledTimes(1);
   });
 
   it('reutiliza cache local quente sem consultar o banco', async () => {
-    queryRunner.query
-      .mockResolvedValueOnce(undefined)
-      .mockResolvedValueOnce([{ id: '22532924-055c-41a0-b0b2-20ca91a71b31' }]);
+    client.query
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [{ id: '22532924-055c-41a0-b0b2-20ca91a71b31' }],
+      });
 
     await service.assertTenantIsValid('22532924-055c-41a0-b0b2-20ca91a71b31');
     await service.assertTenantIsValid('22532924-055c-41a0-b0b2-20ca91a71b31');
 
-    expect(dataSource.createQueryRunner).toHaveBeenCalledTimes(1);
+    expect(privilegedDb.withRequiredPrivilegedClient).toHaveBeenCalledTimes(1);
   });
 
   it('valida somente tenants ativos ou trialing ainda vigente', async () => {
-    queryRunner.query
-      .mockResolvedValueOnce(undefined)
-      .mockResolvedValueOnce([{ id: '22532924-055c-41a0-b0b2-20ca91a71b31' }]);
+    client.query
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [{ id: '22532924-055c-41a0-b0b2-20ca91a71b31' }],
+      });
 
     await service.assertTenantIsValid('22532924-055c-41a0-b0b2-20ca91a71b31');
 
-    const tenantQuery = getQuerySql(queryRunner.query, 1);
+    const tenantQuery = getQuerySql(client.query, 2);
     expect(tenantQuery).toContain("account_status = 'active'");
     expect(tenantQuery).toContain("account_status = 'trialing'");
     expect(tenantQuery).toContain('trial_ends_at > now()');
   });
 
   it('faz warmup dos tenants ativos recentes', async () => {
-    queryRunner.query
-      .mockResolvedValueOnce(undefined)
-      .mockResolvedValueOnce([
-        { id: '22532924-055c-41a0-b0b2-20ca91a71b31' },
-        { id: 'afdf7dd1-38b0-445f-9745-b5f6341143a9' },
-      ]);
+    client.query
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [
+          { id: '22532924-055c-41a0-b0b2-20ca91a71b31' },
+          { id: 'afdf7dd1-38b0-445f-9745-b5f6341143a9' },
+        ],
+      });
 
     process.env.TENANT_VALIDATION_WARMUP_DELAY_MS = '10';
     service.onApplicationBootstrap();
     await new Promise((resolve) => setTimeout(resolve, 1100));
     delete process.env.TENANT_VALIDATION_WARMUP_DELAY_MS;
 
-    expect(dataSource.createQueryRunner).toHaveBeenCalledTimes(1);
+    expect(privilegedDb.withRequiredPrivilegedClient).toHaveBeenCalledTimes(1);
     expect(cacheManager.set).toHaveBeenCalledTimes(2);
 
-    const warmupQuery = getQuerySql(queryRunner.query, 1);
+    const warmupQuery = getQuerySql(client.query, 2);
     expect(warmupQuery).toContain("account_status = 'active'");
     expect(warmupQuery).toContain("account_status = 'trialing'");
     expect(warmupQuery).toContain('trial_ends_at > now()');
@@ -133,6 +123,6 @@ describe('TenantValidationService', () => {
     await expect(
       service.assertTenantIsValid('tenant-invalido'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
-    expect(dataSource.createQueryRunner).not.toHaveBeenCalled();
+    expect(privilegedDb.withRequiredPrivilegedClient).not.toHaveBeenCalled();
   });
 });

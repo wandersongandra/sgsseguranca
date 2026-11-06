@@ -123,7 +123,6 @@ async function runCheck() {
 
   try {
     await client.query('BEGIN READ ONLY');
-    await client.query(`SELECT set_config('app.is_super_admin', 'true', true)`);
 
     checks.identity = await fetchScalar(
       client,
@@ -149,6 +148,45 @@ async function runCheck() {
         WHERE rolname = current_user
       `,
     );
+
+    checks.globalRowAudit = await fetchScalar(
+      client,
+      `
+        SELECT CASE
+          WHEN EXISTS (
+            SELECT 1 FROM pg_roles WHERE rolname = 'sgs_rls_bypass'
+          ) THEN pg_has_role(current_user, 'sgs_rls_bypass', 'MEMBER')
+          ELSE false
+        END AS has_rls_bypass_membership
+      `,
+    );
+
+    const hasAdminPolicyAccess = Boolean(
+      checks.globalRowAudit.has_rls_bypass_membership,
+    );
+    const bypassesRlsDirectly = Boolean(
+      checks.runtimeRole.rolsuper || checks.runtimeRole.rolbypassrls,
+    );
+    const canAuditSensitiveRows = hasAdminPolicyAccess || bypassesRlsDirectly;
+    checks.globalRowAudit.scope = bypassesRlsDirectly
+      ? 'direct_rls_bypass'
+      : hasAdminPolicyAccess
+        ? 'role_gated_policies'
+        : 'runtime_visible_rows';
+    checks.globalRowAudit.complete = bypassesRlsDirectly;
+
+    if (canAuditSensitiveRows) {
+      await client.query(
+        `SELECT set_config('app.is_super_admin', 'true', true)`,
+      );
+    }
+    if (!bypassesRlsDirectly) {
+      warnings.push(
+        hasAdminPolicyAccess
+          ? 'A conexao usa policies administrativas role-gated, sem BYPASSRLS direto; as contagens sensiveis nao provam cobertura global de todas as tabelas.'
+          : 'Conexao sem autoridade administrativa de RLS: contagens sensiveis cobrem apenas linhas visiveis ao role runtime; postura global de dados nao verificada.',
+      );
+    }
 
     if (
       checks.runtimeRole.rolsuper ||
@@ -279,7 +317,7 @@ async function runCheck() {
       }
     }
 
-    if (await tableExists(client, 'users')) {
+    if (canAuditSensitiveRows && (await tableExists(client, 'users'))) {
       checks.usersSensitiveData = await fetchScalar(
         client,
         `
@@ -299,6 +337,11 @@ async function runCheck() {
           'CPF plaintext ainda existe em users; exige remediacao planejada sem apagar dados automaticamente.',
         );
       }
+    } else if (await tableExists(client, 'users')) {
+      checks.usersSensitiveData = {
+        status: 'not_verified',
+        scope: 'runtime_visible_rows',
+      };
     }
 
     // RLS gate: impede que novas tabelas com company_id existam sem RLS+policy.
@@ -530,7 +573,7 @@ async function runCheck() {
       warnings.push('pg_stat_statements não está habilitado neste banco.');
     }
 
-    if (await tableExists(client, 'signatures')) {
+    if (canAuditSensitiveRows && (await tableExists(client, 'signatures'))) {
       checks.signaturesSensitiveData = await fetchScalar(
         client,
         `
@@ -553,9 +596,15 @@ async function runCheck() {
           'Assinaturas inline ainda existem; externalizar antes de bloquear DB-level.',
         );
       }
+    } else if (await tableExists(client, 'signatures')) {
+      checks.signaturesSensitiveData = {
+        status: 'not_verified',
+        scope: 'runtime_visible_rows',
+      };
     }
 
     if (
+      canAuditSensitiveRows &&
       (await tableExists(client, 'companies')) &&
       (await tableExists(client, 'tenant_document_policies'))
     ) {
@@ -587,6 +636,14 @@ async function runCheck() {
           'Existem empresas sem tenant_document_policies explicita; confirmar fallback ou backfill controlado.',
         );
       }
+    } else if (
+      (await tableExists(client, 'companies')) &&
+      (await tableExists(client, 'tenant_document_policies'))
+    ) {
+      checks.tenantDocumentPolicyCoverage = {
+        status: 'not_verified',
+        scope: 'runtime_visible_rows',
+      };
     }
 
     await client.query('ROLLBACK');
@@ -606,7 +663,12 @@ async function runCheck() {
     type: 'database_security_posture_check',
     generatedAt: new Date().toISOString(),
     target: databaseConfig.target,
-    status: findings.length === 0 ? 'pass' : 'fail',
+    status:
+      findings.length > 0
+        ? 'fail'
+        : checks.globalRowAudit?.complete
+          ? 'pass'
+          : 'incomplete',
     findings,
     warnings,
     checks,

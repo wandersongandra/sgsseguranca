@@ -24,6 +24,7 @@ const isSqlite =
   process.env.DATABASE_TYPE === 'better-sqlite3';
 
 @Entity('users')
+@Index('UQ_users_id_company_id', ['id', 'company_id'], { unique: true })
 export class User {
   @PrimaryGeneratedColumn('uuid')
   id: string;

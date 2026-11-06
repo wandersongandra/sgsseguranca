@@ -3,7 +3,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { Repository } from 'typeorm';
+import { getMetadataArgsStorage, Repository } from 'typeorm';
 import { AuditAction } from '../audit-trail/enums/audit-action.enum';
 import type { AuditService } from '../audit-trail/audit.service';
 import type { DocumentStorageService } from '../../shared/services/document-storage.service';
@@ -14,6 +14,10 @@ import type { DocumentRegistryService } from '../document-registry/document-regi
 import { Site } from '../sites/entities/site.entity';
 import { User } from '../users/entities/user.entity';
 import { CatsService } from './cats.service';
+import {
+  encryptedJsonTransformer,
+  encryptedTextTransformer,
+} from '../../shared/security/encrypted-column.transformer';
 import type { CreateCatDto } from './dto/create-cat.dto';
 import type { UpdateCatDto } from './dto/update-cat.dto';
 import { Cat } from './entities/cat.entity';
@@ -63,8 +67,9 @@ describe('CatsService', () => {
   };
   let usersRepository: { exist: jest.Mock };
   let sitesRepository: { exist: jest.Mock };
-  /** Linha devolvida pelo SELECT ... FOR UPDATE NOWAIT em cada teste. */
+  /** Linha devolvida pela consulta com lock em cada teste. */
   let _lockedCatRow: Record<string, unknown> | null = null;
+  let attachmentLockQueryBuilder: Record<string, jest.Mock>;
   let tenantService: Pick<TenantService, 'getContext' | 'getTenantId'>;
   let documentStorageService: Pick<
     DocumentStorageService,
@@ -81,6 +86,35 @@ describe('CatsService', () => {
   >;
   let documentRegistryService: Pick<DocumentRegistryService, 'findByDocument'>;
   let auditService: Pick<AuditService, 'log'>;
+
+  it('declara transformers nas narrativas e anexos criptografados', () => {
+    const columns = getMetadataArgsStorage().columns.filter(
+      (column) => column.target === Cat,
+    );
+
+    for (const propertyName of [
+      'descricao',
+      'local_ocorrencia',
+      'acao_imediata',
+      'investigacao_detalhes',
+      'causa_raiz',
+      'plano_acao_fechamento',
+      'licoes_aprendidas',
+      'pdf_original_name',
+    ]) {
+      expect(
+        columns.find((column) => column.propertyName === propertyName)?.options
+          .transformer,
+      ).toBe(encryptedTextTransformer);
+    }
+
+    for (const propertyName of ['pessoas_envolvidas', 'attachments']) {
+      expect(
+        columns.find((column) => column.propertyName === propertyName)?.options
+          .transformer,
+      ).toBe(encryptedJsonTransformer);
+    }
+  });
 
   beforeEach(() => {
     queryBuilder = {
@@ -103,22 +137,23 @@ describe('CatsService', () => {
       save: jest.fn((input: Cat) => Promise.resolve(input)),
       count: jest.fn().mockResolvedValue(0),
     };
-    // `addAttachment`/`removeAttachment` passaram a mutar o jsonb `attachments`
-    // sob SELECT ... FOR UPDATE NOWAIT dentro de uma transação, para impedir que
-    // dois uploads concorrentes sobrescrevam um ao outro. O mock reproduz esse
-    // caminho: `query` devolve a linha travada e `getRepository` devolve um repo
-    // que delega ao mock principal, de modo que as asserções sobre `save`
-    // continuem valendo.
+    // A consulta com lock usa o TypeORM para aplicar os transformers da entity
+    // antes de ler attachments já criptografados.
     _lockedCatRow = null;
+    attachmentLockQueryBuilder = {
+      setLock: jest.fn().mockReturnThis(),
+      setOnLocked: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getOne: jest.fn(() => Promise.resolve(_lockedCatRow as Cat | null)),
+    };
     (
       catsRepository as unknown as { manager: { transaction: jest.Mock } }
     ).manager = {
       transaction: jest.fn((fn: (m: unknown) => unknown) => {
-        const lockedRow = _lockedCatRow;
         const innerManager = {
-          query: jest.fn().mockResolvedValue(lockedRow ? [lockedRow] : []),
           getRepository: jest.fn().mockReturnValue({
-            create: jest.fn((data: unknown) => data as Cat),
+            createQueryBuilder: jest.fn(() => attachmentLockQueryBuilder),
             save: jest.fn(
               (data: Cat): Promise<Cat> =>
                 catsRepository.save(data) as Promise<Cat>,
@@ -278,7 +313,7 @@ describe('CatsService', () => {
   it('limpa o arquivo do storage quando o save do anexo falha', async () => {
     const cat = makeCat();
     catsRepository.findOne.mockResolvedValue(cat);
-    // Linha devolvida pelo SELECT ... FOR UPDATE NOWAIT do lock de anexos.
+    // Linha devolvida pela consulta com lock de anexos.
     _lockedCatRow = cat as unknown as Record<string, unknown>;
     catsRepository.save.mockRejectedValueOnce(new Error('db-failure'));
 
@@ -313,12 +348,17 @@ describe('CatsService', () => {
     };
     const cat = makeCat({ attachments: [attachment] });
     catsRepository.findOne.mockResolvedValue(cat);
-    // A remoção também roda sob lock: o SELECT ... FOR UPDATE NOWAIT devolve a
-    // mesma CAT, de onde o anexo alvo é filtrado.
+    // A remoção também roda sob lock; a entity chega ao callback já hidratada.
     _lockedCatRow = cat as unknown as Record<string, unknown>;
 
     await service.removeAttachment(CAT_ID, attachment.id, 'user-1');
 
+    expect(attachmentLockQueryBuilder.setLock).toHaveBeenCalledWith(
+      'pessimistic_write',
+    );
+    expect(attachmentLockQueryBuilder.setOnLocked).toHaveBeenCalledWith(
+      'nowait',
+    );
     expect(catsRepository.save).toHaveBeenCalledTimes(1);
     expect(documentStorageService.deleteFile).toHaveBeenCalledWith(
       expect.objectContaining({ key: attachment.file_key }),

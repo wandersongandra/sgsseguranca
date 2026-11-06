@@ -67,12 +67,20 @@ export function doesDatabaseUrlRequireSsl(url?: string | null): boolean {
     const sslMode = parsed.searchParams.get('sslmode')?.trim().toLowerCase();
     return (
       parsed.protocol === 'postgresqls:' ||
-      sslMode === 'require' ||
-      sslMode === 'verify-ca' ||
-      sslMode === 'verify-full'
+      ['prefer', 'require', 'verify-ca', 'verify-full'].includes(sslMode ?? '')
     );
   } catch {
     return false;
+  }
+}
+
+export function stripDatabaseUrlSslMode(url: string): string {
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.delete('sslmode');
+    return parsed.toString();
+  } catch {
+    return url;
   }
 }
 

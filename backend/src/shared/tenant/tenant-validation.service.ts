@@ -8,9 +8,6 @@ import {
 } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
-import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
-import { Company } from '../../modules/companies/entities/company.entity';
 import { PrivilegedDbService } from '../database/privileged-db.service';
 
 const DEFAULT_TENANT_VALIDATION_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -27,11 +24,8 @@ export class TenantValidationService
   private warmupTimer?: NodeJS.Timeout;
 
   constructor(
-    @InjectRepository(Company)
-    private readonly companiesRepository: Repository<Company>,
     @Inject(CACHE_MANAGER)
     private readonly cacheManager: Cache,
-    private readonly dataSource: DataSource,
     private readonly privilegedDb: PrivilegedDbService,
   ) {}
 
@@ -173,9 +167,10 @@ export class TenantValidationService
         )
       LIMIT 1`;
 
-    if (this.privilegedDb.isEnabled()) {
-      return this.privilegedDb.withPrivilegedClient(async (client) => {
-        await client.query('BEGIN');
+    return this.privilegedDb.withRequiredPrivilegedClient(
+      'tenant_validation',
+      async (client) => {
+        await client.query('BEGIN READ ONLY');
         try {
           await client.query("SET LOCAL app.is_super_admin = 'true'");
           const result = await client.query<{ id: string }>(sql, [companyId]);
@@ -185,25 +180,8 @@ export class TenantValidationService
           await client.query('ROLLBACK');
           throw error;
         }
-      });
-    }
-
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-    try {
-      await queryRunner.query("SET LOCAL app.is_super_admin = 'true'");
-      const rows = (await queryRunner.query(sql, [companyId])) as Array<{
-        id: string;
-      }>;
-      await queryRunner.commitTransaction();
-      return rows[0]?.id ?? null;
-    } catch (error) {
-      await queryRunner.rollbackTransaction();
-      throw error;
-    } finally {
-      await queryRunner.release();
-    }
+      },
+    );
   }
 
   private async loadActiveTenantIds(limit: number): Promise<string[]> {
@@ -220,9 +198,10 @@ export class TenantValidationService
       ORDER BY created_at DESC
       LIMIT $1`;
 
-    if (this.privilegedDb.isEnabled()) {
-      return this.privilegedDb.withPrivilegedClient(async (client) => {
-        await client.query('BEGIN');
+    return this.privilegedDb.withRequiredPrivilegedClient(
+      'tenant_validation_warmup',
+      async (client) => {
+        await client.query('BEGIN READ ONLY');
         try {
           await client.query("SET LOCAL app.is_super_admin = 'true'");
           const result = await client.query<{ id: string }>(sql, [limit]);
@@ -232,25 +211,8 @@ export class TenantValidationService
           await client.query('ROLLBACK');
           throw error;
         }
-      });
-    }
-
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-    try {
-      await queryRunner.query("SET LOCAL app.is_super_admin = 'true'");
-      const rows = (await queryRunner.query(sql, [limit])) as Array<{
-        id: string;
-      }>;
-      await queryRunner.commitTransaction();
-      return rows.map((row) => row.id);
-    } catch (error) {
-      await queryRunner.rollbackTransaction();
-      throw error;
-    } finally {
-      await queryRunner.release();
-    }
+      },
+    );
   }
 
   private async readDistributedCache(cacheKey: string): Promise<boolean> {

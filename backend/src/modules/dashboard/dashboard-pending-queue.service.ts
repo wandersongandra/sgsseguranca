@@ -10,6 +10,7 @@ import { Pt } from '../pts/entities/pt.entity';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { Training } from '../trainings/entities/training.entity';
 import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
+import { hashMedicalExamResult } from '../medical-exams/medical-exam-security.util';
 
 type AuditActionItem = {
   acao?: string;
@@ -310,8 +311,8 @@ export class DashboardPendingQueueService {
             .andWhere('medicalExam.deleted_at IS NULL')
             // Mesmo padrao: expressao SQL nativa para warningLimit.
             .andWhere(
-              `(medicalExam.resultado = :inapto OR medicalExam.data_vencimento <= (NOW() AT TIME ZONE 'UTC' + INTERVAL '${WARNING_INTERVAL_DAYS} days'))`,
-              { inapto: 'inapto' },
+              `(medicalExam.resultado_hash = :inaptoHash OR medicalExam.data_vencimento <= (NOW() AT TIME ZONE 'UTC' + INTERVAL '${WARNING_INTERVAL_DAYS} days'))`,
+              { inaptoHash: hashMedicalExamResult(companyId, 'inapto') },
             );
 
           if (isSingleScope) {

@@ -404,14 +404,18 @@ export class CatsService {
       try {
         return await this.catsRepository.manager.transaction(
           async (manager) => {
-            const rows = await manager.query<Cat[]>(
-              `SELECT * FROM "cats" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL FOR UPDATE NOWAIT`,
-              [id, companyId],
-            );
-            if (!rows || rows.length === 0) {
+            const locked = await manager
+              .getRepository(Cat)
+              .createQueryBuilder('cat')
+              .setLock('pessimistic_write')
+              .setOnLocked('nowait')
+              .where('cat.id = :id', { id })
+              .andWhere('cat.company_id = :companyId', { companyId })
+              .andWhere('cat.deleted_at IS NULL')
+              .getOne();
+            if (!locked) {
               throw new NotFoundException('CAT não encontrada.');
             }
-            const locked = manager.getRepository(Cat).create(rows[0]);
             return apply(locked, manager);
           },
         );

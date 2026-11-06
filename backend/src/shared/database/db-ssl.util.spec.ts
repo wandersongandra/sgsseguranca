@@ -2,6 +2,7 @@ import {
   doesDatabaseUrlRequireSsl,
   parseBooleanFlag,
   resolveDbSslOptions,
+  stripDatabaseUrlSslMode,
 } from './db-ssl.util';
 
 describe('db-ssl.util', () => {
@@ -84,6 +85,14 @@ describe('db-ssl.util', () => {
       ).toBe(true);
     });
 
+    it('trata prefer como TLS obrigatório após normalização segura', () => {
+      expect(
+        doesDatabaseUrlRequireSsl(
+          'postgresql://user:pass@host:5432/db?sslmode=prefer',
+        ),
+      ).toBe(true);
+    });
+
     it('detecta protocolo postgresqls', () => {
       expect(
         doesDatabaseUrlRequireSsl('postgresqls://user:pass@host:5432/db'),
@@ -95,6 +104,16 @@ describe('db-ssl.util', () => {
         doesDatabaseUrlRequireSsl('postgresql://user:pass@host:5432/db'),
       ).toBe(false);
       expect(doesDatabaseUrlRequireSsl(undefined)).toBe(false);
+    });
+  });
+
+  describe('stripDatabaseUrlSslMode', () => {
+    it('remove sslmode para que a opção TLS explícita controle a conexão', () => {
+      expect(
+        stripDatabaseUrlSslMode(
+          'postgresql://user:pass@host:5432/db?sslmode=prefer&application_name=sgs',
+        ),
+      ).toBe('postgresql://user:pass@host:5432/db?application_name=sgs');
     });
   });
 });

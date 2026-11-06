@@ -473,6 +473,7 @@ export const validationSchema = Joi.object({
     otherwise: Joi.string().optional().allow(''),
   }),
   FIELD_ENCRYPTION_ENABLED: Joi.boolean().default(true),
+  FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED: Joi.boolean().default(false),
   FIELD_ENCRYPTION_KEY: Joi.string().optional().allow(''),
   FIELD_ENCRYPTION_HASH_KEY: Joi.string().optional().allow(''),
   VALIDATION_TOKEN_SECRET: Joi.string().min(32).optional().allow(''),
