@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   GoneException,
   Injectable,
@@ -27,12 +28,14 @@ import {
   Rdo,
   ServicoItem,
 } from './entities/rdo.entity';
+import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
 import { CreateRdoDto } from './dto/create-rdo.dto';
 import { FindRdosQueryDto } from './dto/find-rdos-query.dto';
 import { UpdateRdoDto } from './dto/update-rdo.dto';
 import { Site } from '../sites/entities/site.entity';
 import { User } from '../users/entities/user.entity';
 import { TenantService } from '../../shared/tenant/tenant.service';
+import { readAcrossCompanySites } from '../../shared/tenant/read-across-company-sites';
 import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
 import {
   normalizeOffsetPagination,
@@ -270,9 +273,28 @@ export class RdosService {
     ]);
   }
 
-  private resolveCompanyIdForCreate(): string {
-    const { companyId } = this.getTenantContextOrThrow();
-    return companyId;
+  /**
+   * Usuário restrito por obra só grava nas obras dele; sem obra informada, vale
+   * a primeira, como na ordem de serviço. Sem isso a RLS recusa o insert.
+   */
+  private resolveWritableSiteId(
+    siteId: string | undefined,
+    context: {
+      siteScope: 'single' | 'all';
+      siteId?: string;
+      siteIds: string[];
+    },
+  ): string | undefined {
+    if (context.siteScope === 'all') {
+      return siteId;
+    }
+    if (!siteId) {
+      return context.siteId;
+    }
+    if (!context.siteIds.includes(siteId)) {
+      throw new ForbiddenException('Obra fora do escopo do usuário atual.');
+    }
+    return siteId;
   }
 
   private getTenantContextOrThrow(): {
@@ -392,12 +414,20 @@ export class RdosService {
     // Fetch all numero values for this month and extract the max sequence in JS.
     // MAX() over a string column fails when the counter crosses a digit boundary
     // (e.g. '999' > '1000' in string ordering), so we do numeric extraction here.
-    const rows = await this.rdosRepository
-      .createQueryBuilder('rdo')
-      .select('rdo.numero', 'numero')
-      .where('rdo.company_id = :companyId', { companyId })
-      .andWhere('rdo.numero LIKE :prefix', { prefix: `${prefix}%` })
-      .getRawMany<{ numero: string }>();
+    // `withDeleted`: o número de um RDO excluído não pode ser emitido de novo, e
+    // o TypeORM filtra a exclusão lógica também em `createQueryBuilder`.
+    const rows = await readAcrossCompanySites(
+      this.tenantService,
+      companyId,
+      () =>
+        this.rdosRepository
+          .createQueryBuilder('rdo')
+          .withDeleted()
+          .select('rdo.numero', 'numero')
+          .where('rdo.company_id = :companyId', { companyId })
+          .andWhere('rdo.numero LIKE :prefix', { prefix: `${prefix}%` })
+          .getRawMany<{ numero: string }>(),
+    );
     const lastSeq = rows.reduce((max, row) => {
       const seq = Number(row.numero.slice(prefix.length)) || 0;
       return seq > max ? seq : max;
@@ -982,12 +1012,9 @@ export class RdosService {
       qb.andWhere(clause, parameters);
     };
 
-    // RDO tem soft-delete (deleted_at, incluído no gdpr_delete_user_data).
-    // createQueryBuilder NÃO filtra deleted_at automaticamente (só
-    // Repository.find/count o fazem), então tanto a listagem quanto o total
-    // precisam do filtro explícito — senão RDOs de titular anonimizado por
-    // GDPR contam no total e criam "buracos" na página (IDs que o .find()
-    // posterior descarta).
+    // O TypeORM já filtra a exclusão lógica da entidade principal em consultas
+    // `select`; o filtro explícito fica porque a listagem e o total não podem
+    // incluir RDOs excluídos mesmo se alguém acrescentar `withDeleted` aqui.
     appendClause('rdo.deleted_at IS NULL', {});
 
     if (tenantId) {
@@ -1101,6 +1128,8 @@ export class RdosService {
   private async persistContentMutation(
     rdo: Rdo,
     input: {
+      /** `row_version` lida junto com o RDO, antes de qualquer alteração. */
+      expectedRowVersion: number;
       previousSnapshot: string;
       previousStatus: string;
       hadSignaturesBeforeChange: boolean;
@@ -1126,20 +1155,44 @@ export class RdosService {
       rdo.status = 'enviado';
     }
 
-    const saved = await this.rdosRepository.save(rdo);
-    await this.rdoAuditService.recordEvent(saved.id, input.auditEventType, {
-      signaturesReset,
-      previousStatus: input.previousStatus,
-      currentStatus: saved.status,
-      approvalReset,
-      ...(input.auditDetails ?? {}),
-    });
+    // Sem a conferência, o `save` da linha inteira reverteria colunas gravadas
+    // por outra requisição entre a leitura e esta gravação (assinaturas, status,
+    // PDF final). Só os uploads/remoções de foto tinham lock até aqui
+    // (`mutateRdoContentLocked`).
+    const saved = await this.rdosRepository.manager.transaction(
+      async (manager) => {
+        await lockAndAssertRowVersion(
+          manager,
+          Rdo,
+          rdo.id,
+          input.expectedRowVersion,
+          'O RDO',
+        );
+        const persisted = await manager.getRepository(Rdo).save(rdo);
+        await this.rdoAuditService.recordEvent(
+          persisted.id,
+          input.auditEventType,
+          {
+            signaturesReset,
+            previousStatus: input.previousStatus,
+            currentStatus: persisted.status,
+            approvalReset,
+            ...(input.auditDetails ?? {}),
+          },
+          { manager },
+        );
 
-    if (signaturesReset) {
-      await this.rdoAuditService.recordEvent(saved.id, 'SIGNATURES_RESET', {
-        reason: 'content_changed',
-      });
-    }
+        if (signaturesReset) {
+          await this.rdoAuditService.recordEvent(
+            persisted.id,
+            'SIGNATURES_RESET',
+            { reason: 'content_changed' },
+            { manager },
+          );
+        }
+        return persisted;
+      },
+    );
 
     return {
       saved,
@@ -1149,8 +1202,13 @@ export class RdosService {
   }
 
   async create(createRdoDto: CreateRdoDto): Promise<Rdo> {
-    const companyId = this.resolveCompanyIdForCreate();
+    const context = this.getTenantContextOrThrow();
+    const { companyId } = context;
     const normalizedPayload = this.normalizeRdoPayload(createRdoDto);
+    normalizedPayload.site_id = this.resolveWritableSiteId(
+      normalizedPayload.site_id,
+      context,
+    );
     await this.validateRelatedEntityScope({
       companyId,
       siteId: normalizedPayload.site_id,
@@ -1170,7 +1228,23 @@ export class RdosService {
       this.assertRdoBusinessRules(rdo);
 
       try {
-        saved = await this.rdosRepository.save(rdo);
+        saved = await this.rdosRepository.manager.transaction(
+          async (manager) => {
+            const persisted = await manager.getRepository(Rdo).save(rdo);
+            await this.rdoAuditService.recordEvent(
+              persisted.id,
+              'CREATED',
+              {
+                numero: persisted.numero,
+                status: persisted.status,
+                siteId: persisted.site_id ?? null,
+                responsavelId: persisted.responsavel_id ?? null,
+              },
+              { manager },
+            );
+            return persisted;
+          },
+        );
         break;
       } catch (error) {
         if (this.isDuplicateNumeroError(error) && attempt < 3) {
@@ -1199,12 +1273,6 @@ export class RdosService {
     }
 
     this.logRdoEvent('rdo_created', saved);
-    await this.rdoAuditService.recordEvent(saved.id, 'CREATED', {
-      numero: saved.numero,
-      status: saved.status,
-      siteId: saved.site_id ?? null,
-      responsavelId: saved.responsavel_id ?? null,
-    });
     return saved;
   }
 
@@ -1305,6 +1373,9 @@ export class RdosService {
 
   async update(id: string, updateRdoDto: UpdateRdoDto): Promise<Rdo> {
     const rdo = await this.findOne(id);
+    // Capturada ANTES do `Object.assign`: é a versão sobre a qual esta edição
+    // foi feita; `persistContentMutation` a confere sob lock ao gravar.
+    const loadedVersion = rdo.row_version;
     await this.assertRdoDocumentMutable(rdo);
     this.assertRdoNotCancelled(rdo, 'editado');
     const normalizedPayload = this.normalizeRdoPayload(updateRdoDto);
@@ -1368,6 +1439,7 @@ export class RdosService {
       signaturesReset: _signaturesReset,
       approvalReset: _approvalReset,
     } = await this.persistContentMutation(rdo, {
+      expectedRowVersion: loadedVersion,
       previousSnapshot,
       previousStatus,
       hadSignaturesBeforeChange: hadSignatures,
@@ -1407,6 +1479,7 @@ export class RdosService {
 
   async updateStatus(id: string, newStatus: string): Promise<Rdo> {
     const rdo = await this.findOne(id);
+    const loadedVersion = rdo.row_version;
     await this.assertRdoDocumentMutable(rdo);
     this.assertRdoNotCancelled(rdo, 'movimentado');
     const allowed = ALLOWED_STATUS_TRANSITIONS[rdo.status] ?? [];
@@ -1424,29 +1497,47 @@ export class RdosService {
       newStatus === 'rascunho'
         ? this.resetSignatures(rdo, 'returned_to_draft')
         : false;
-    const saved = await this.rdosRepository.save(rdo);
+    // A aprovação confere as assinaturas na leitura; sem a conferência, uma
+    // edição concorrente que as invalidou seria desfeita por este `save`.
+    const saved = await this.rdosRepository.manager.transaction(
+      async (manager) => {
+        await lockAndAssertRowVersion(
+          manager,
+          Rdo,
+          rdo.id,
+          loadedVersion,
+          'O RDO',
+        );
+        const persisted = await manager.getRepository(Rdo).save(rdo);
+        await this.rdoAuditService.recordStatusChange(
+          persisted.id,
+          previousStatus,
+          newStatus,
+          { manager },
+        );
+        if (signaturesReset) {
+          await this.rdoAuditService.recordEvent(
+            persisted.id,
+            'SIGNATURES_RESET',
+            { reason: 'returned_to_draft' },
+            { manager },
+          );
+        }
+        return persisted;
+      },
+    );
     this.logRdoEvent('rdo_status_changed', saved, {
       previousStatus,
       newStatus,
       signaturesReset,
     });
 
-    await this.rdoAuditService.recordStatusChange(
-      saved.id,
-      previousStatus,
-      newStatus,
-    );
-    if (signaturesReset) {
-      await this.rdoAuditService.recordEvent(saved.id, 'SIGNATURES_RESET', {
-        reason: 'returned_to_draft',
-      });
-    }
-
     return saved;
   }
 
   async cancel(id: string, reason: string): Promise<Rdo> {
     const rdo = await this.findOne(id);
+    const loadedVersion = rdo.row_version;
     await this.assertRdoDocumentMutable(rdo);
 
     if (!CANCELABLE_STATUSES.has(rdo.status)) {
@@ -1459,6 +1550,13 @@ export class RdosService {
     rdo.status = 'cancelado';
     const saved = await this.rdosRepository.manager.transaction(
       async (manager) => {
+        await lockAndAssertRowVersion(
+          manager,
+          Rdo,
+          rdo.id,
+          loadedVersion,
+          'O RDO',
+        );
         const transactionalRepository = manager.getRepository(Rdo);
         const persisted = await transactionalRepository.save(rdo);
         await this.forensicTrailService.append(
@@ -1475,16 +1573,17 @@ export class RdosService {
           },
           { manager },
         );
+        await this.rdoAuditService.recordCancellation(
+          persisted.id,
+          reason,
+          previousStatus,
+          { manager },
+        );
         return persisted;
       },
     );
 
     this.logRdoEvent('rdo_canceled', saved, { reason });
-    await this.rdoAuditService.recordCancellation(
-      saved.id,
-      reason,
-      previousStatus,
-    );
 
     return saved;
   }
@@ -1528,6 +1627,7 @@ export class RdosService {
     authenticatedUserId?: string,
   ): Promise<Rdo> {
     const rdo = await this.findOne(id);
+    const loadedVersion = rdo.row_version;
     await this.assertRdoDocumentMutable(rdo);
     this.assertRdoNotCancelled(rdo, 'assinado');
 
@@ -1581,6 +1681,16 @@ export class RdosService {
 
     const saved = await this.rdosRepository.manager.transaction(
       async (manager) => {
+        // O hash do documento assinado foi calculado sobre a leitura acima; só
+        // vale se a linha não mudou desde então (e uma assinatura simultânea do
+        // outro papel não pode ser sobrescrita por este `save`).
+        await lockAndAssertRowVersion(
+          manager,
+          Rdo,
+          rdo.id,
+          loadedVersion,
+          'O RDO',
+        );
         const transactionalRepository = manager.getRepository(Rdo);
         const persisted = await transactionalRepository.save(rdo);
         await this.forensicTrailService.append(
@@ -1606,6 +1716,12 @@ export class RdosService {
           },
           { manager },
         );
+        await this.rdoAuditService.recordSignature(
+          persisted.id,
+          body.tipo,
+          body.nome,
+          { manager },
+        );
         return persisted;
       },
     );
@@ -1617,8 +1733,6 @@ export class RdosService {
       signatureHash: signaturePayload.signature_hash,
     });
 
-    await this.rdoAuditService.recordSignature(saved.id, body.tipo, body.nome);
-
     return saved;
   }
 
@@ -1627,6 +1741,7 @@ export class RdosService {
     file: Express.Multer.File,
   ): Promise<{ fileKey: string; folderPath: string; originalName: string }> {
     const rdo = await this.findOne(id);
+    const loadedVersion = rdo.row_version;
     await this.assertRdoDocumentMutable(rdo);
     this.assertRdoReadyForFinalDocument(rdo);
 
@@ -1679,6 +1794,17 @@ export class RdosService {
         mimeType: file.mimetype,
         fileBuffer: file.buffer,
         persistEntityMetadata: async (manager) => {
+          // As pré-condições acima (aprovado, assinaturas completas, sem PDF)
+          // foram conferidas numa leitura anterior ao upload. Se o RDO mudou
+          // desde então (edição, cancelamento ou outro PDF), o PDF não pode ser
+          // vinculado a ele; o `catch` abaixo apaga o arquivo enviado.
+          await lockAndAssertRowVersion(
+            manager,
+            Rdo,
+            rdo.id,
+            loadedVersion,
+            'O RDO',
+          );
           await manager.getRepository(Rdo).update(
             { id: rdo.id },
             {
@@ -1686,6 +1812,12 @@ export class RdosService {
               pdf_folder_path: folderPath,
               pdf_original_name: originalName,
             },
+          );
+          await this.rdoAuditService.recordPdfGenerated(
+            rdo.id,
+            fileKey,
+            originalName,
+            { manager },
           );
         },
       });
@@ -1703,12 +1835,6 @@ export class RdosService {
       folderPathFingerprint: storageKeyFingerprint(folderPath),
       originalName,
     });
-
-    await this.rdoAuditService.recordPdfGenerated(
-      rdo.id,
-      fileKey,
-      originalName,
-    );
 
     return {
       fileKey,
@@ -1762,97 +1888,96 @@ export class RdosService {
 
       // Append atômico: re-lê a linha sob lock para não perder fotos gravadas
       // por uploads concorrentes na mesma atividade (read-modify-write do jsonb).
-      const {
-        saved,
-        signaturesReset,
-        approvalReset,
-        photoIndex,
-        previousStatus,
-      } = await this.mutateRdoContentLocked(
-        id,
-        rdo.company_id,
-        async (lockedRdo, manager) => {
-          if (lockedRdo.pdf_file_key) {
-            throw new BadRequestException(
-              'RDO com PDF final emitido está bloqueado para edição.',
+      const { saved, signaturesReset, photoIndex } =
+        await this.mutateRdoContentLocked(
+          id,
+          rdo.company_id,
+          async (lockedRdo, manager) => {
+            if (lockedRdo.pdf_file_key) {
+              throw new BadRequestException(
+                'RDO com PDF final emitido está bloqueado para edição.',
+              );
+            }
+            if (
+              lockedRdo.status === 'aprovado' ||
+              lockedRdo.status === 'cancelado'
+            ) {
+              throw new BadRequestException(
+                'RDO aprovado ou cancelado não aceita novas fotos nas atividades pelo fluxo comum.',
+              );
+            }
+
+            const activities = this.cloneServicos(
+              lockedRdo.servicos_executados,
             );
-          }
-          if (
-            lockedRdo.status === 'aprovado' ||
-            lockedRdo.status === 'cancelado'
-          ) {
-            throw new BadRequestException(
-              'RDO aprovado ou cancelado não aceita novas fotos nas atividades pelo fluxo comum.',
+            const targetActivity = this.getActivityOrThrow(
+              { servicos_executados: activities },
+              activityIndex,
             );
-          }
+            const currentPhotos = [...(targetActivity.fotos ?? [])];
 
-          const activities = this.cloneServicos(lockedRdo.servicos_executados);
-          const targetActivity = this.getActivityOrThrow(
-            { servicos_executados: activities },
-            activityIndex,
-          );
-          const currentPhotos = [...(targetActivity.fotos ?? [])];
+            if (currentPhotos.length >= RDO_ACTIVITY_PHOTO_MAX_PER_ACTIVITY) {
+              throw new BadRequestException(
+                `Cada atividade aceita no máximo ${RDO_ACTIVITY_PHOTO_MAX_PER_ACTIVITY} fotos.`,
+              );
+            }
 
-          if (currentPhotos.length >= RDO_ACTIVITY_PHOTO_MAX_PER_ACTIVITY) {
-            throw new BadRequestException(
-              `Cada atividade aceita no máximo ${RDO_ACTIVITY_PHOTO_MAX_PER_ACTIVITY} fotos.`,
+            currentPhotos.push(photoReference);
+            targetActivity.fotos = currentPhotos;
+
+            const previousSnapshot = this.buildSnapshotHash(lockedRdo);
+            const prevStatus = lockedRdo.status;
+            const hadSignaturesBeforeChange = Boolean(
+              lockedRdo.assinatura_responsavel ||
+              lockedRdo.assinatura_engenheiro,
             );
-          }
+            lockedRdo.servicos_executados = activities;
 
-          currentPhotos.push(photoReference);
-          targetActivity.fotos = currentPhotos;
+            this.assertRdoBusinessRules(lockedRdo);
+            const nextSnapshot = this.buildSnapshotHash(lockedRdo);
+            const contentChanged = previousSnapshot !== nextSnapshot;
+            const signaturesReset =
+              hadSignaturesBeforeChange && contentChanged
+                ? this.resetSignatures(lockedRdo, 'content_changed')
+                : false;
+            const approvalReset = contentChanged && prevStatus === 'aprovado';
+            if (approvalReset) {
+              lockedRdo.status = 'enviado';
+            }
 
-          const previousSnapshot = this.buildSnapshotHash(lockedRdo);
-          const prevStatus = lockedRdo.status;
-          const hadSignaturesBeforeChange = Boolean(
-            lockedRdo.assinatura_responsavel || lockedRdo.assinatura_engenheiro,
-          );
-          lockedRdo.servicos_executados = activities;
-
-          this.assertRdoBusinessRules(lockedRdo);
-          const nextSnapshot = this.buildSnapshotHash(lockedRdo);
-          const contentChanged = previousSnapshot !== nextSnapshot;
-          const signaturesReset =
-            hadSignaturesBeforeChange && contentChanged
-              ? this.resetSignatures(lockedRdo, 'content_changed')
-              : false;
-          const approvalReset = contentChanged && prevStatus === 'aprovado';
-          if (approvalReset) {
-            lockedRdo.status = 'enviado';
-          }
-
-          const saved = await manager.getRepository(Rdo).save(lockedRdo);
-          return {
-            saved,
-            signaturesReset,
-            approvalReset,
-            photoIndex: currentPhotos.length - 1,
-            previousStatus: prevStatus,
-          };
-        },
-      );
-
-      await this.rdoAuditService.recordEvent(
-        saved.id,
-        'ACTIVITY_PHOTO_UPLOADED',
-        {
-          signaturesReset,
-          previousStatus,
-          currentStatus: saved.status,
-          approvalReset,
-          activityIndex,
-          photoIndex,
-          keyFingerprint: storageKeyFingerprint(fileKey),
-          originalName: sanitizedOriginalName,
-          mimeType,
-        },
-      );
-
-      if (signaturesReset) {
-        await this.rdoAuditService.recordEvent(saved.id, 'SIGNATURES_RESET', {
-          reason: 'content_changed',
-        });
-      }
+            const saved = await manager.getRepository(Rdo).save(lockedRdo);
+            const newPhotoIndex = currentPhotos.length - 1;
+            await this.rdoAuditService.recordEvent(
+              saved.id,
+              'ACTIVITY_PHOTO_UPLOADED',
+              {
+                signaturesReset,
+                previousStatus: prevStatus,
+                currentStatus: saved.status,
+                approvalReset,
+                activityIndex,
+                photoIndex: newPhotoIndex,
+                keyFingerprint: storageKeyFingerprint(fileKey),
+                originalName: sanitizedOriginalName,
+                mimeType,
+              },
+              { manager },
+            );
+            if (signaturesReset) {
+              await this.rdoAuditService.recordEvent(
+                saved.id,
+                'SIGNATURES_RESET',
+                { reason: 'content_changed' },
+                { manager },
+              );
+            }
+            return {
+              saved,
+              signaturesReset,
+              photoIndex: newPhotoIndex,
+            };
+          },
+        );
 
       this.logRdoEvent('rdo_activity_photo_uploaded', saved, {
         activityIndex,
@@ -1984,78 +2109,93 @@ export class RdosService {
         'delete',
       );
 
-    const {
-      saved,
-      signaturesReset,
-      approvalReset,
-      removedPayload,
-      previousStatus,
-    } = await this.mutateRdoContentLocked(
-      id,
-      rdo.company_id,
-      async (lockedRdo, manager) => {
-        if (lockedRdo.pdf_file_key) {
-          throw new BadRequestException(
-            'RDO com PDF final emitido está bloqueado para edição.',
+    const { saved, signaturesReset, removedPayload } =
+      await this.mutateRdoContentLocked(
+        id,
+        rdo.company_id,
+        async (lockedRdo, manager) => {
+          if (lockedRdo.pdf_file_key) {
+            throw new BadRequestException(
+              'RDO com PDF final emitido está bloqueado para edição.',
+            );
+          }
+          if (
+            lockedRdo.status === 'aprovado' ||
+            lockedRdo.status === 'cancelado'
+          ) {
+            throw new BadRequestException(
+              'RDO aprovado ou cancelado não aceita remoção de fotos pelo fluxo comum.',
+            );
+          }
+
+          const activities = this.cloneServicos(lockedRdo.servicos_executados);
+          const targetActivity = this.getActivityOrThrow(
+            { servicos_executados: activities },
+            activityIndex,
           );
-        }
-        if (
-          lockedRdo.status === 'aprovado' ||
-          lockedRdo.status === 'cancelado'
-        ) {
-          throw new BadRequestException(
-            'RDO aprovado ou cancelado não aceita remoção de fotos pelo fluxo comum.',
+          const currentPhotos = [...(targetActivity.fotos ?? [])];
+          const removedReference = currentPhotos[photoIndex];
+          const payload =
+            this.parseGovernedActivityPhotoReference(removedReference);
+
+          if (!payload) {
+            throw new NotFoundException(
+              'A foto da atividade não está em armazenamento governado.',
+            );
+          }
+
+          currentPhotos.splice(photoIndex, 1);
+          targetActivity.fotos = currentPhotos;
+
+          const previousSnapshot = this.buildSnapshotHash(lockedRdo);
+          const prevStatus = lockedRdo.status;
+          const hadSignaturesBeforeChange = Boolean(
+            lockedRdo.assinatura_responsavel || lockedRdo.assinatura_engenheiro,
           );
-        }
+          lockedRdo.servicos_executados = activities;
 
-        const activities = this.cloneServicos(lockedRdo.servicos_executados);
-        const targetActivity = this.getActivityOrThrow(
-          { servicos_executados: activities },
-          activityIndex,
-        );
-        const currentPhotos = [...(targetActivity.fotos ?? [])];
-        const removedReference = currentPhotos[photoIndex];
-        const payload =
-          this.parseGovernedActivityPhotoReference(removedReference);
+          this.assertRdoBusinessRules(lockedRdo);
+          const nextSnapshot = this.buildSnapshotHash(lockedRdo);
+          const contentChanged = previousSnapshot !== nextSnapshot;
+          const signaturesReset =
+            hadSignaturesBeforeChange && contentChanged
+              ? this.resetSignatures(lockedRdo, 'content_changed')
+              : false;
+          const approvalReset = contentChanged && prevStatus === 'aprovado';
+          if (approvalReset) {
+            lockedRdo.status = 'enviado';
+          }
 
-        if (!payload) {
-          throw new NotFoundException(
-            'A foto da atividade não está em armazenamento governado.',
+          const saved = await manager.getRepository(Rdo).save(lockedRdo);
+          await this.rdoAuditService.recordEvent(
+            saved.id,
+            'ACTIVITY_PHOTO_REMOVED',
+            {
+              signaturesReset,
+              previousStatus: prevStatus,
+              currentStatus: saved.status,
+              approvalReset,
+              activityIndex,
+              photoIndex,
+              removedKeyFingerprint: storageKeyFingerprint(payload.fileKey),
+            },
+            { manager },
           );
-        }
-
-        currentPhotos.splice(photoIndex, 1);
-        targetActivity.fotos = currentPhotos;
-
-        const previousSnapshot = this.buildSnapshotHash(lockedRdo);
-        const prevStatus = lockedRdo.status;
-        const hadSignaturesBeforeChange = Boolean(
-          lockedRdo.assinatura_responsavel || lockedRdo.assinatura_engenheiro,
-        );
-        lockedRdo.servicos_executados = activities;
-
-        this.assertRdoBusinessRules(lockedRdo);
-        const nextSnapshot = this.buildSnapshotHash(lockedRdo);
-        const contentChanged = previousSnapshot !== nextSnapshot;
-        const signaturesReset =
-          hadSignaturesBeforeChange && contentChanged
-            ? this.resetSignatures(lockedRdo, 'content_changed')
-            : false;
-        const approvalReset = contentChanged && prevStatus === 'aprovado';
-        if (approvalReset) {
-          lockedRdo.status = 'enviado';
-        }
-
-        const saved = await manager.getRepository(Rdo).save(lockedRdo);
-        return {
-          saved,
-          signaturesReset,
-          approvalReset,
-          removedPayload: payload,
-          previousStatus: prevStatus,
-        };
-      },
-    );
+          if (signaturesReset) {
+            await this.rdoAuditService.recordEvent(
+              saved.id,
+              'SIGNATURES_RESET',
+              { reason: 'content_changed' },
+              { manager },
+            );
+          }
+          return {
+            saved,
+            signaturesReset,
+            removedPayload: payload,
+          };
+        },
+      );
 
     const removedKeyFingerprint = storageKeyFingerprint(removedPayload.fileKey);
 
@@ -2071,22 +2211,6 @@ export class RdosService {
           errorName: error instanceof Error ? error.name : 'unknown_error',
         });
       });
-
-    await this.rdoAuditService.recordEvent(saved.id, 'ACTIVITY_PHOTO_REMOVED', {
-      signaturesReset,
-      previousStatus,
-      currentStatus: saved.status,
-      approvalReset,
-      activityIndex,
-      photoIndex,
-      removedKeyFingerprint,
-    });
-
-    if (signaturesReset) {
-      await this.rdoAuditService.recordEvent(saved.id, 'SIGNATURES_RESET', {
-        reason: 'content_changed',
-      });
-    }
 
     this.logRdoEvent('rdo_activity_photo_removed', saved, {
       activityIndex,
@@ -2422,6 +2546,7 @@ export class RdosService {
 
   async remove(id: string): Promise<void> {
     const rdo = await this.findOne(id);
+    const loadedVersion = rdo.row_version;
     const removedRdoId = rdo.id;
     const removedCompanyId = rdo.company_id;
     const removedStatus = rdo.status;
@@ -2461,33 +2586,80 @@ export class RdosService {
       );
     }
 
-    await this.documentGovernanceService.removeFinalDocumentReference({
-      companyId: removedCompanyId,
-      module: 'rdo',
-      entityId: removedRdoId,
-      trailEventType: FORENSIC_EVENT_TYPES.FINAL_DOCUMENT_REMOVED,
-      trailMetadata: {
-        removalMode: 'hard_remove',
-      },
-      removeEntityState: async (manager) => {
-        await manager.getRepository(Rdo).update(
-          { id: removedRdoId },
-          {
-            pdf_file_key: null,
-            pdf_folder_path: null,
-            pdf_original_name: null,
+    // Todo o lado relacional da remoção confirma junto ou não confirma: o status
+    // "aprovado" conferido acima só vale se a linha não mudou desde a leitura, e
+    // o evento forense de hard-remove faz parte da transação (se não puder ser
+    // gravado, o RDO não é removido). O storage só é tocado depois do commit.
+    let removedPdfKey: string | undefined;
+    await this.rdosRepository.manager.transaction(async (manager) => {
+      await lockAndAssertRowVersion(
+        manager,
+        Rdo,
+        removedRdoId,
+        loadedVersion,
+        'O RDO',
+      );
+      await this.documentGovernanceService.removeFinalDocumentReference({
+        companyId: removedCompanyId,
+        module: 'rdo',
+        entityId: removedRdoId,
+        trailEventType: FORENSIC_EVENT_TYPES.FINAL_DOCUMENT_REMOVED,
+        trailMetadata: {
+          removalMode: 'hard_remove',
+        },
+        removeEntityState: async (transactionManager) => {
+          await transactionManager.getRepository(Rdo).update(
+            { id: removedRdoId },
+            {
+              pdf_file_key: null,
+              pdf_folder_path: null,
+              pdf_original_name: null,
+            },
+          );
+        },
+        // Com `transactionManager` este callback roda antes do commit externo:
+        // só capturamos a chave e apagamos o objeto depois do commit.
+        cleanupStoredFile: (fileKey) => {
+          removedPdfKey = fileKey;
+          return Promise.resolve();
+        },
+        transactionManager: manager,
+      });
+      // Soft delete preserves rdo_audit_events (would be CASCADE-deleted by the
+      // FK if we used rdosRepository.remove(), which issues a hard DELETE).
+      await manager.getRepository(Rdo).softDelete(removedRdoId);
+      await this.forensicTrailService.append(
+        {
+          eventType: FORENSIC_EVENT_TYPES.DOCUMENT_HARD_REMOVED,
+          module: 'rdo',
+          entityId: removedRdoId,
+          companyId: removedCompanyId,
+          metadata: {
+            status: removedStatus,
+            hadFinalPdf: hadFinalPdfBeforeRemove,
+            activityPhotoCount: activityPhotoCountBeforeRemove,
           },
-        );
-      },
-      cleanupStoredFile: (fileKey) =>
-        authorizedFinalPdfReference &&
-        authorizedFinalPdfReference.key === fileKey
-          ? this.documentStorageService.deleteFile(authorizedFinalPdfReference)
-          : Promise.resolve(),
+        },
+        { manager },
+      );
     });
-    // Soft delete preserves rdo_audit_events (would be CASCADE-deleted by the
-    // FK if we used rdosRepository.remove(), which issues a hard DELETE).
-    await this.rdosRepository.softDelete(rdo.id);
+
+    if (
+      removedPdfKey &&
+      authorizedFinalPdfReference &&
+      authorizedFinalPdfReference.key === removedPdfKey
+    ) {
+      await this.documentStorageService
+        .deleteFile(authorizedFinalPdfReference)
+        .catch((error) => {
+          this.logger.warn({
+            event: 'rdo_final_pdf_cleanup_failed_on_remove',
+            rdoId: removedRdoId,
+            keyFingerprint: storageKeyFingerprint(removedPdfKey as string),
+            errorName: error instanceof Error ? error.name : 'unknown_error',
+          });
+        });
+    }
     await Promise.all(
       activityPhotoPayloads.map((payload) =>
         this.documentStorageService
@@ -2506,26 +2678,6 @@ export class RdosService {
           }),
       ),
     );
-    await this.forensicTrailService
-      .append({
-        eventType: FORENSIC_EVENT_TYPES.DOCUMENT_HARD_REMOVED,
-        module: 'rdo',
-        entityId: removedRdoId,
-        companyId: removedCompanyId,
-        metadata: {
-          status: removedStatus,
-          hadFinalPdf: hadFinalPdfBeforeRemove,
-          activityPhotoCount: activityPhotoCountBeforeRemove,
-        },
-      })
-      .catch((error) => {
-        this.logger.warn({
-          event: 'rdo_hard_remove_forensic_append_failed',
-          rdoId: removedRdoId,
-          companyId: removedCompanyId,
-          message: error instanceof Error ? error.message : String(error),
-        });
-      });
     this.logRdoEvent('rdo_removed', {
       id: removedRdoId,
       company_id: removedCompanyId,

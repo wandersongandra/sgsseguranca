@@ -1788,9 +1788,10 @@ useEffect(() => {
       toast.success("RDO assinado com sucesso!");
       setSignModal(null);
       setSignForm({ nome: "", cpf: "", tipo: "responsavel" });
-    } catch {
+    } catch (error) {
       if (!isCurrent()) return;
-      toast.error("Erro ao assinar RDO.");
+      logger.error("Erro ao assinar RDO:", error);
+      toast.error(getApiErrorMessage(error) || "Erro ao assinar RDO.");
     } finally {
       if (isCurrent()) setSigning(false);
     }
