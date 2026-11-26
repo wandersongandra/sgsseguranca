@@ -668,9 +668,9 @@ export class MfaService {
     userId: string,
     companyId: string,
   ): Promise<string[]> {
-    await this.withMfaTenantContext(companyId, userId, () =>
-      this.recoveryCodeRepository.delete({ credential_id: credential.id }),
-    );
+    // Os hashes (argon2, caros e passíveis de falha) são calculados ANTES de
+    // tocar no banco, e a troca é atômica: se algo falhar, os códigos antigos
+    // continuam valendo em vez de o usuário ficar sem nenhum código.
     const recoveryCodes = Array.from({ length: 10 }, () =>
       generateRecoveryCode(),
     );
@@ -684,8 +684,14 @@ export class MfaService {
         }),
       ),
     );
+    // A transação abre dentro do contexto de tenant: a conexão é adquirida
+    // com o RLS do usuário já aplicado.
     await this.withMfaTenantContext(companyId, userId, () =>
-      this.recoveryCodeRepository.save(entities),
+      this.recoveryCodeRepository.manager.transaction(async (manager) => {
+        const repository = manager.getRepository(UserMfaRecoveryCode);
+        await repository.delete({ credential_id: credential.id });
+        await repository.save(entities);
+      }),
     );
     return recoveryCodes;
   }
