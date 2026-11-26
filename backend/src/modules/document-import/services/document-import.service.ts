@@ -77,9 +77,15 @@ const documentImportJobOptions = withDefaultJobOptions({
   timeout: getDocumentImportJobTimeoutMs(),
 });
 
+/** Por quanto tempo uma reserva de criação de DDS bloqueia outras requisições. */
+const DDS_DRAFT_CLAIM_TTL_MS = 2 * 60 * 1000;
+/** Tentativas de vincular o DDS criado à importação antes de apenas logar. */
+const DDS_DRAFT_LINK_ATTEMPTS = 3;
+
 @Injectable()
 export class DocumentImportService {
   private readonly logger = new Logger(DocumentImportService.name);
+  private readonly ddsLinkRetryDelayMs = 100;
 
   constructor(
     @InjectRepository(DocumentImport)
@@ -517,62 +523,235 @@ export class DocumentImportService {
 
     this.assertImportReadyForDdsDraft(record);
 
-    const existingDdsId = this.readAutoCreatedDdsId(record.metadata);
-    if (existingDdsId) {
-      const existingDds = await this.tenantService.run(
+    // Caminho rápido: DDS já vinculado (leitura sem lock).
+    const linkedDdsId = this.readAutoCreatedDdsId(record.metadata);
+    if (linkedDdsId) {
+      return this.buildLinkedDdsDraftResponse(record, linkedDdsId);
+    }
+
+    // A criação é RESERVADA antes de criar o DDS. Antes o método criava o DDS
+    // (confirmado em transação própria) e só depois gravava o vínculo, sem
+    // reserva: duas requisições simultâneas (duplo clique) liam "sem DDS" e
+    // criavam um cada. A reserva é feita sob lock da linha da importação.
+    const claim = await this.claimDdsDraftCreation(record);
+    if (claim.linkedDdsId) {
+      return this.buildLinkedDdsDraftResponse(record, claim.linkedDdsId);
+    }
+
+    let dds: Awaited<ReturnType<DdsService['create']>>;
+    try {
+      dds = await this.tenantService.run(
         {
           companyId: record.empresaId,
           isSuperAdmin: false,
           siteScope: 'all',
         },
-        () => this.ddsService.findOne(existingDdsId),
+        () =>
+          this.ddsService.create({
+            tema: dto.tema,
+            conteudo: dto.conteudo,
+            data: dto.data,
+            site_id: dto.site_id,
+            facilitador_id: dto.facilitador_id,
+            participants: dto.participants,
+          }),
       );
-
-      return {
-        documentId: record.id,
-        ddsId: existingDds.id,
-        status: existingDds.status,
-      };
+    } catch (error) {
+      // Libera a reserva para que uma nova tentativa (corrigindo o payload,
+      // por exemplo) não fique presa até o prazo da reserva expirar.
+      await this.releaseDdsDraftClaim(record, error);
+      throw error;
     }
 
-    const dds = await this.tenantService.run(
-      {
-        companyId: record.empresaId,
-        isSuperAdmin: false,
-        siteScope: 'all',
-      },
-      () =>
-        this.ddsService.create({
-          tema: dto.tema,
-          conteudo: dto.conteudo,
-          data: dto.data,
-          site_id: dto.site_id,
-          facilitador_id: dto.facilitador_id,
-          participants: dto.participants,
-        }),
-    );
-
-    const existingMetadata = record.metadata || {};
-    await this.documentImportRepository.update(
-      { id: record.id, empresaId: record.empresaId },
-      {
-        metadata: this.mergeMetadata(existingMetadata, {
-          autoCreatedDdsId: dds.id,
-          autoCreateDds: {
-            state: 'created',
-            requestedAt: new Date().toISOString(),
-            completedAt: new Date().toISOString(),
-            ddsId: dds.id,
-          },
-        }),
-      },
-    );
+    await this.linkDdsToImport(record, dds.id);
 
     return {
       documentId: record.id,
       ddsId: dds.id,
       status: dds.status,
     };
+  }
+
+  private async buildLinkedDdsDraftResponse(
+    record: DocumentImport,
+    ddsId: string,
+  ): Promise<CreateDdsDraftFromImportResponseDto> {
+    const existingDds = await this.tenantService.run(
+      {
+        companyId: record.empresaId,
+        isSuperAdmin: false,
+        siteScope: 'all',
+      },
+      () => this.ddsService.findOne(ddsId),
+    );
+
+    return {
+      documentId: record.id,
+      ddsId: existingDds.id,
+      status: existingDds.status,
+    };
+  }
+
+  /**
+   * Reserva a criação do DDS para ESTA requisição.
+   *
+   * Sob `FOR UPDATE` na linha da importação: se outra requisição já vinculou um
+   * DDS, devolve o id dele; se há uma reserva recente de outra requisição,
+   * responde 409; caso contrário grava `autoCreateDds.state = 'pending'` e
+   * confirma, liberando o lock antes de a criação (mais lenta) acontecer.
+   *
+   * A reserva expira em `DDS_DRAFT_CLAIM_TTL_MS`: se o processo cair depois de
+   * reservar (ou depois de criar o DDS e antes de vinculá-lo), a importação não
+   * fica travada para sempre. Nesse caso raro, uma nova tentativa depois do
+   * prazo pode criar um segundo DDS: só seria evitável tornando a criação do
+   * DDS idempotente na origem (guardar o id da importação no próprio DDS).
+   */
+  private async claimDdsDraftCreation(
+    record: DocumentImport,
+  ): Promise<{ linkedDdsId: string | null }> {
+    return this.documentImportRepository.manager.transaction(
+      async (manager) => {
+        const repository = manager.getRepository(DocumentImport);
+        const locked = await repository.findOne({
+          where: { id: record.id, empresaId: record.empresaId },
+          lock: { mode: 'pessimistic_write' },
+          loadEagerRelations: false,
+        });
+
+        if (!locked) {
+          throw new NotFoundException('Importação documental não encontrada.');
+        }
+
+        const linkedDdsId = this.readAutoCreatedDdsId(locked.metadata);
+        if (linkedDdsId) {
+          return { linkedDdsId };
+        }
+
+        const current = locked.metadata?.autoCreateDds;
+        if (current?.state === 'pending') {
+          const requestedAt = Date.parse(current.requestedAt ?? '');
+          const isFresh =
+            Number.isFinite(requestedAt) &&
+            Date.now() - requestedAt < DDS_DRAFT_CLAIM_TTL_MS;
+
+          if (isFresh) {
+            throw new ConflictException(
+              'A criação do DDS a partir desta importação já está em andamento.',
+            );
+          }
+
+          this.logger.warn({
+            event: 'document_import_dds_stale_claim_retry',
+            documentId: record.id,
+            empresaId: record.empresaId,
+            requestedAt: current.requestedAt ?? null,
+          });
+        }
+
+        await repository.update(
+          { id: record.id, empresaId: record.empresaId },
+          {
+            metadata: this.mergeMetadata(locked.metadata, {
+              autoCreateDds: {
+                state: 'pending',
+                requestedAt: new Date().toISOString(),
+                completedAt: undefined,
+                ddsId: null,
+                error: undefined,
+              },
+            }),
+          },
+        );
+
+        return { linkedDdsId: null };
+      },
+    );
+  }
+
+  /** Marca a reserva como falha (best-effort: nunca mascara o erro original). */
+  private async releaseDdsDraftClaim(
+    record: DocumentImport,
+    error: unknown,
+  ): Promise<void> {
+    try {
+      const fresh = await this.getDocumentStatusEntity(
+        record.id,
+        record.empresaId,
+      );
+      await this.documentImportRepository.update(
+        { id: record.id, empresaId: record.empresaId },
+        {
+          metadata: this.mergeMetadata(fresh?.metadata ?? record.metadata, {
+            autoCreateDds: {
+              state: 'failed',
+              completedAt: new Date().toISOString(),
+              error: (error instanceof Error
+                ? error.message
+                : String(error)
+              ).slice(0, 500),
+            },
+          }),
+        },
+      );
+    } catch (releaseError) {
+      this.logger.warn({
+        event: 'document_import_dds_claim_release_failed',
+        documentId: record.id,
+        empresaId: record.empresaId,
+        errorName:
+          releaseError instanceof Error ? releaseError.name : 'unknown_error',
+      });
+    }
+  }
+
+  /**
+   * Vincula o DDS criado à importação, com algumas tentativas. Se mesmo assim
+   * falhar, NÃO relança: o DDS já existe e responder 500 convidaria o usuário a
+   * repetir e criar um segundo. O id fica no log para reconciliação manual.
+   */
+  private async linkDdsToImport(
+    record: DocumentImport,
+    ddsId: string,
+  ): Promise<void> {
+    for (let attempt = 1; attempt <= DDS_DRAFT_LINK_ATTEMPTS; attempt += 1) {
+      try {
+        const fresh = await this.getDocumentStatusEntity(
+          record.id,
+          record.empresaId,
+        );
+        await this.documentImportRepository.update(
+          { id: record.id, empresaId: record.empresaId },
+          {
+            metadata: this.mergeMetadata(fresh?.metadata ?? record.metadata, {
+              autoCreatedDdsId: ddsId,
+              autoCreateDds: {
+                state: 'created',
+                completedAt: new Date().toISOString(),
+                ddsId,
+                error: undefined,
+              },
+            }),
+          },
+        );
+        return;
+      } catch (error) {
+        if (attempt < DDS_DRAFT_LINK_ATTEMPTS) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, this.ddsLinkRetryDelayMs * attempt),
+          );
+          continue;
+        }
+
+        this.logger.error({
+          event: 'document_import_dds_link_failed',
+          documentId: record.id,
+          empresaId: record.empresaId,
+          ddsId,
+          attempts: attempt,
+          errorName: error instanceof Error ? error.name : 'unknown_error',
+        });
+      }
+    }
   }
 
   async retryDocumentProcessing(
