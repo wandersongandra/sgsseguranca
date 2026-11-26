@@ -35,7 +35,7 @@ import { UpdateRdoDto } from './dto/update-rdo.dto';
 import { Site } from '../sites/entities/site.entity';
 import { User } from '../users/entities/user.entity';
 import { TenantService } from '../../shared/tenant/tenant.service';
-import { readAcrossCompanySites } from '../../shared/tenant/read-across-company-sites';
+import { readFromMasterAcrossCompanySites } from '../../shared/tenant/read-across-company-sites';
 import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
 import {
   normalizeOffsetPagination,
@@ -416,12 +416,14 @@ export class RdosService {
     // (e.g. '999' > '1000' in string ordering), so we do numeric extraction here.
     // `withDeleted`: o número de um RDO excluído não pode ser emitido de novo, e
     // o TypeORM filtra a exclusão lógica também em `createQueryBuilder`.
-    const rows = await readAcrossCompanySites(
+    const rows = await readFromMasterAcrossCompanySites(
+      this.rdosRepository.manager.connection,
       this.tenantService,
       companyId,
-      () =>
+      (qr) =>
         this.rdosRepository
           .createQueryBuilder('rdo')
+          .setQueryRunner(qr)
           .withDeleted()
           .select('rdo.numero', 'numero')
           .where('rdo.company_id = :companyId', { companyId })

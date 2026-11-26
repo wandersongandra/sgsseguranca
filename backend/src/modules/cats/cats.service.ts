@@ -30,7 +30,10 @@ import {
   resolveSiteAccessScopeFromTenantService,
 } from '../../shared/tenant/site-access-scope.util';
 import { TenantService } from '../../shared/tenant/tenant.service';
-import { readAcrossCompanySites } from '../../shared/tenant/read-across-company-sites';
+import {
+  readAcrossCompanySites,
+  readFromMasterAcrossCompanySites,
+} from '../../shared/tenant/read-across-company-sites';
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import { DocumentRegistryService } from '../document-registry/document-registry.service';
 import {
@@ -1101,12 +1104,14 @@ export class CatsService {
     const prefix = `CAT-${datePart}-`;
     // `withDeleted`: sem ele a contagem ignora CATs excluídas e o número
     // calculado repete o de uma delas, ou colide com uma CAT ativa.
-    const totalToday = await readAcrossCompanySites(
+    const totalToday = await readFromMasterAcrossCompanySites(
+      this.catsRepository.manager.connection,
       this.tenantService,
       companyId,
-      () =>
+      (qr) =>
         this.catsRepository
           .createQueryBuilder('cat')
+          .setQueryRunner(qr)
           .withDeleted()
           .where('cat.company_id = :companyId', { companyId })
           .andWhere('cat.numero LIKE :prefix', { prefix: `${prefix}%` })

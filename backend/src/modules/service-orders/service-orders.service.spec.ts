@@ -18,9 +18,15 @@ describe('ServiceOrdersService', () => {
   };
 
   beforeEach(() => {
+    const mockQr = {
+      connect: jest.fn().mockResolvedValue(undefined),
+      release: jest.fn().mockResolvedValue(undefined),
+    };
+
     const defaultQb = {
       withDeleted: jest.fn().mockReturnThis(),
       select: jest.fn().mockReturnThis(),
+      setQueryRunner: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
       leftJoinAndSelect: jest.fn().mockReturnThis(),
@@ -54,6 +60,9 @@ describe('ServiceOrdersService', () => {
       transaction: jest.fn((callback: (manager: unknown) => unknown) =>
         callback({ getRepository: () => lockRepository }),
       ),
+      connection: {
+        createQueryRunner: jest.fn().mockReturnValue(mockQr),
+      },
     };
 
     service = new ServiceOrdersService(
@@ -86,6 +95,7 @@ describe('ServiceOrdersService', () => {
     let incluiExcluidos = false;
     const qb = {
       withDeleted: jest.fn(),
+      setQueryRunner: jest.fn().mockReturnThis(),
       select: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
@@ -370,6 +380,76 @@ describe('ServiceOrdersService', () => {
 
         expect(lockRepository.findOne).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  describe('F24 — suporte a usuários com múltiplas obras', () => {
+    const makeScopedService = (siteIds: string[]) => {
+      const tenantService = new TenantService();
+      const ctx = {
+        companyId: 'company-1',
+        isSuperAdmin: false,
+        userId: 'user-multi',
+        siteIds,
+        siteScope: 'single' as const,
+      };
+      const svc = new ServiceOrdersService(
+        repository as unknown as Repository<ServiceOrder>,
+        tenantService,
+      );
+      return { svc, tenantService, ctx };
+    };
+
+    it('create aceita a segunda obra autorizada sem lançar ForbiddenException', async () => {
+      jest
+        .useFakeTimers()
+        .setSystemTime(new Date('2026-03-20T12:00:00.000Z').getTime());
+      const { svc, tenantService, ctx } = makeScopedService(['obra-a', 'obra-b']);
+
+      const result = await tenantService.run(ctx, () =>
+        svc.create({ ...baseDto, site_id: 'obra-b' }),
+      );
+
+      expect(result.site_id).toBe('obra-b');
+    });
+
+    it('create rejeita obra fora do escopo mesmo com siteIds múltiplos', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-03-20T12:00:00.000Z').getTime());
+      const { svc, tenantService, ctx } = makeScopedService(['obra-a', 'obra-b']);
+
+      await expect(
+        tenantService.run(ctx, () =>
+          svc.create({ ...baseDto, site_id: 'obra-c' }),
+        ),
+      ).rejects.toThrow('Obra fora do escopo do usuário atual.');
+    });
+
+    it('findOne retorna OS da segunda obra autorizada', async () => {
+      repository.findOne.mockResolvedValueOnce({
+        id: 'os-99',
+        company_id: 'company-1',
+        site_id: 'obra-b',
+        row_version: 1,
+      });
+      const { svc, tenantService, ctx } = makeScopedService(['obra-a', 'obra-b']);
+
+      const order = await tenantService.run(ctx, () => svc.findOne('os-99'));
+
+      expect(order.id).toBe('os-99');
+    });
+
+    it('findOne lança NotFoundException para OS de obra fora do escopo', async () => {
+      repository.findOne.mockResolvedValueOnce({
+        id: 'os-99',
+        company_id: 'company-1',
+        site_id: 'obra-c',
+        row_version: 1,
+      });
+      const { svc, tenantService, ctx } = makeScopedService(['obra-a', 'obra-b']);
+
+      await expect(
+        tenantService.run(ctx, () => svc.findOne('os-99')),
+      ).rejects.toThrow('não encontrada');
     });
   });
 

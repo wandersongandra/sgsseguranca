@@ -14,9 +14,10 @@ import { lockAndAssertRowVersion } from '../../shared/database/row-version.util'
 import { CreateServiceOrderDto } from './dto/create-service-order.dto';
 import { UpdateServiceOrderDto } from './dto/update-service-order.dto';
 import { TenantService } from '../../shared/tenant/tenant.service';
-import { readAcrossCompanySites } from '../../shared/tenant/read-across-company-sites';
+import { readFromMasterAcrossCompanySites } from '../../shared/tenant/read-across-company-sites';
 import {
   ResolvedSiteAccessScope,
+  isSiteVisibleToScope,
   resolveSiteAccessScopeFromTenantService,
 } from '../../shared/tenant/site-access-scope.util';
 import {
@@ -73,10 +74,10 @@ export class ServiceOrdersService {
     if (scope.hasCompanyWideAccess) {
       return siteId;
     }
-    if (siteId && siteId !== scope.siteId) {
+    if (siteId && !scope.siteIds.includes(siteId)) {
       throw new ForbiddenException('Obra fora do escopo do usuário atual.');
     }
-    return scope.siteId;
+    return siteId ?? scope.siteId;
   }
 
   private async generateNumero(companyId: string): Promise<string> {
@@ -91,12 +92,14 @@ export class ServiceOrdersService {
     // importados) contam como 0 em vez de quebrar a geração.
     // `withDeleted`: o número de uma OS excluída não pode ser emitido de novo, e
     // o TypeORM filtra a exclusão lógica também em `createQueryBuilder`.
-    const rows = await readAcrossCompanySites(
+    const rows = await readFromMasterAcrossCompanySites(
+      this.serviceOrdersRepository.manager.connection,
       this.tenantService,
       companyId,
-      () =>
+      (qr) =>
         this.serviceOrdersRepository
           .createQueryBuilder('so')
+          .setQueryRunner(qr)
           .withDeleted()
           .select('so.numero', 'numero')
           .where('so.company_id = :companyId', { companyId })
@@ -216,10 +219,14 @@ export class ServiceOrdersService {
       qb.andWhere('so.site_id = :site_id', { site_id: opts.site_id });
     }
     if (!scope.hasCompanyWideAccess) {
-      if (opts?.site_id && opts.site_id !== scope.siteId) {
+      if (opts?.site_id && !scope.siteIds.includes(opts.site_id)) {
         throw new ForbiddenException('Obra fora do escopo do usuário atual.');
       }
-      qb.andWhere('so.site_id = :site_id', { site_id: scope.siteId });
+      if (opts?.site_id) {
+        qb.andWhere('so.site_id = :site_id', { site_id: opts.site_id });
+      } else {
+        qb.andWhere('so.site_id IN (:...siteIds)', { siteIds: scope.siteIds });
+      }
     }
 
     const [data, total] = await qb.getManyAndCount();
@@ -229,14 +236,10 @@ export class ServiceOrdersService {
   async findOne(id: string): Promise<ServiceOrder> {
     const scope = this.getSiteAccessScopeOrThrow();
     const order = await this.serviceOrdersRepository.findOne({
-      where: {
-        id,
-        company_id: scope.companyId,
-        ...(!scope.hasCompanyWideAccess ? { site_id: scope.siteId } : {}),
-      },
+      where: { id, company_id: scope.companyId },
       relations: ['responsavel', 'site'],
     });
-    if (!order) {
+    if (!order || !isSiteVisibleToScope(order.site_id, scope)) {
       throw new NotFoundException(
         `Ordem de Serviço com ID ${id} não encontrada`,
       );
@@ -313,7 +316,7 @@ export class ServiceOrdersService {
       'so.deleted_at IS NULL',
     );
     if (!scope.hasCompanyWideAccess) {
-      qb.andWhere('so.site_id = :siteId', { siteId: scope.siteId });
+      qb.andWhere('so.site_id IN (:...siteIds)', { siteIds: scope.siteIds });
     }
     const orders = await qb.getMany();
 

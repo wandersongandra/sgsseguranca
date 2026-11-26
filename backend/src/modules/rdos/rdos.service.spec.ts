@@ -99,6 +99,7 @@ describe('RdosService', () => {
     manager: {
       getRepository: jest.Mock;
       transaction: jest.Mock;
+      connection: { createQueryRunner: jest.Mock };
     };
   };
   let tenantService: Pick<TenantService, 'getTenantId' | 'getContext' | 'run'>;
@@ -162,6 +163,7 @@ describe('RdosService', () => {
       withDeleted: jest.fn().mockReturnThis(),
       select: jest.fn().mockReturnThis(),
       addSelect: jest.fn().mockReturnThis(),
+      setQueryRunner: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
       leftJoinAndSelect: jest.fn().mockReturnThis(),
@@ -227,6 +229,12 @@ describe('RdosService', () => {
           };
           return fn(innerManager);
         }),
+        connection: {
+          createQueryRunner: jest.fn().mockReturnValue({
+            connect: jest.fn().mockResolvedValue(undefined),
+            release: jest.fn().mockResolvedValue(undefined),
+          }),
+        },
       },
     };
     siteScopedRepository = {
@@ -369,6 +377,7 @@ describe('RdosService', () => {
   it('cria RDO com numero gerado automaticamente', async () => {
     repository.createQueryBuilder.mockReturnValueOnce({
       withDeleted: jest.fn().mockReturnThis(),
+      setQueryRunner: jest.fn().mockReturnThis(),
       select: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
@@ -1847,6 +1856,7 @@ describe('RdosService', () => {
     // RLS por obra: o RDO de outra obra só é lido com visão da empresa inteira.
     repository.createQueryBuilder.mockReturnValueOnce({
       withDeleted: jest.fn().mockReturnThis(),
+      setQueryRunner: jest.fn().mockReturnThis(),
       select: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
@@ -1885,6 +1895,7 @@ describe('RdosService', () => {
     let incluiExcluidos = false;
     const qb = {
       withDeleted: jest.fn(),
+      setQueryRunner: jest.fn().mockReturnThis(),
       select: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
@@ -1916,6 +1927,7 @@ describe('RdosService', () => {
   it('gera numero sequencial por mes (nao por total da empresa)', async () => {
     repository.createQueryBuilder.mockReturnValueOnce({
       withDeleted: jest.fn().mockReturnThis(),
+      setQueryRunner: jest.fn().mockReturnThis(),
       select: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),

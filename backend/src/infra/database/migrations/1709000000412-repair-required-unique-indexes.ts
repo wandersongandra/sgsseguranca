@@ -142,8 +142,8 @@ export const REQUIRED_UNIQUE_INDEXES: UniqueIndexTarget[] = [
   {
     table: 'document_registry',
     name: 'UQ_document_registry_module_document_code_ci_active',
-    keys: ['module', 'upper(document_code::text)'],
-    keySql: '"module", upper("document_code"::text)',
+    keys: ['company_id', 'module', 'upper(document_code::text)'],
+    keySql: '"company_id", "module", upper("document_code"::text)',
     predicate: '"deleted_at" IS NULL AND "document_code" IS NOT NULL',
   },
   {

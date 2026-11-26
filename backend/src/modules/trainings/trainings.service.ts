@@ -723,23 +723,65 @@ export class TrainingsService {
   }
 
   async findExpirySummary() {
+    const scope = this.getSiteAccessScopeOrThrow();
+    const tenantId = scope.companyId;
     const now = new Date();
     const limitDate = new Date();
     limitDate.setDate(now.getDate() + 30);
 
-    const [total, expired, expiringSoon] = await Promise.all([
+    const siteWhere = !scope.hasCompanyWideAccess
+      ? { user: { site_id: scope.siteId } }
+      : {};
+
+    const supersessionSelect = {
+      id: true,
+      user_id: true,
+      nome: true,
+      nr_codigo: true,
+      data_conclusao: true,
+      data_vencimento: true,
+      bloqueia_operacao_quando_vencido: true,
+    };
+
+    const [total, expiredRaw, expiringSoonRaw] = await Promise.all([
       this.count(),
-      this.count({
+      this.trainingsRepository.find({
         where: {
+          company_id: tenantId,
           data_vencimento: LessThan(now),
+          ...siteWhere,
         },
+        select: supersessionSelect,
       }),
-      this.count({
+      this.trainingsRepository.find({
         where: {
+          company_id: tenantId,
           data_vencimento: Between(now, limitDate),
+          ...siteWhere,
         },
+        select: supersessionSelect,
       }),
     ]);
+
+    const userIds = [
+      ...new Set([
+        ...expiredRaw.map((t) => t.user_id),
+        ...expiringSoonRaw.map((t) => t.user_id),
+      ]),
+    ];
+    const records = userIds.length
+      ? await this.trainingsRepository.find({
+          where: { company_id: tenantId, user_id: In(userIds) },
+          select: supersessionSelect,
+        })
+      : [];
+
+    const expired = excludeSupersededTrainings(expiredRaw, records, now).length;
+    const expiringSoon = excludeSupersededTrainings(
+      expiringSoonRaw,
+      records,
+      now,
+    ).length;
 
     return {
       total,
@@ -768,7 +810,23 @@ export class TrainingsService {
     qb.andWhere('training.company_id = :tenantId', { tenantId });
     this.applyUserSiteScope(qb, 'user', scope);
 
-    return qb.getMany();
+    const expiring = await qb.getMany();
+    const userIds = [...new Set(expiring.map((t) => t.user_id))];
+    const records = userIds.length
+      ? await this.trainingsRepository.find({
+          where: { company_id: tenantId, user_id: In(userIds) },
+          select: {
+            id: true,
+            user_id: true,
+            nome: true,
+            nr_codigo: true,
+            data_conclusao: true,
+            data_vencimento: true,
+            bloqueia_operacao_quando_vencido: true,
+          },
+        })
+      : [];
+    return excludeSupersededTrainings(expiring, records, now);
   }
 
   async dispatchExpiryNotifications(days: number) {

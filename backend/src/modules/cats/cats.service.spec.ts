@@ -55,6 +55,7 @@ describe('CatsService', () => {
   };
   let queryBuilder: {
     withDeleted: jest.Mock;
+    setQueryRunner: jest.Mock;
     leftJoinAndSelect: jest.Mock;
     where: jest.Mock;
     andWhere: jest.Mock;
@@ -66,6 +67,7 @@ describe('CatsService', () => {
     addSelect: jest.Mock;
     groupBy: jest.Mock;
     getRawMany: jest.Mock;
+    getCount: jest.Mock;
   };
   let usersRepository: { exist: jest.Mock };
   let sitesRepository: { exist: jest.Mock };
@@ -125,6 +127,7 @@ describe('CatsService', () => {
   beforeEach(() => {
     queryBuilder = {
       withDeleted: jest.fn().mockReturnThis(),
+      setQueryRunner: jest.fn().mockReturnThis(),
       leftJoinAndSelect: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
@@ -136,6 +139,7 @@ describe('CatsService', () => {
       addSelect: jest.fn().mockReturnThis(),
       groupBy: jest.fn().mockReturnThis(),
       getRawMany: jest.fn().mockResolvedValue([]),
+      getCount: jest.fn().mockResolvedValue(0),
     };
     catsRepository = {
       create: jest.fn((input: Partial<Cat>) => ({ ...input }) as Cat),
@@ -157,7 +161,9 @@ describe('CatsService', () => {
       getOne: jest.fn(() => Promise.resolve(_lockedCatRow as Cat | null)),
     };
     (
-      catsRepository as unknown as { manager: { transaction: jest.Mock } }
+      catsRepository as unknown as {
+        manager: { transaction: jest.Mock; connection: unknown };
+      }
     ).manager = {
       transaction: jest.fn((fn: (m: unknown) => unknown) => {
         const innerRepository = {
@@ -175,6 +181,12 @@ describe('CatsService', () => {
         };
         return fn(innerManager);
       }),
+      connection: {
+        createQueryRunner: jest.fn().mockReturnValue({
+          connect: jest.fn().mockResolvedValue(undefined),
+          release: jest.fn().mockResolvedValue(undefined),
+        }),
+      },
     };
     usersRepository = {
       exist: jest.fn().mockResolvedValue(true),
@@ -321,6 +333,7 @@ describe('CatsService', () => {
     it('numera contando as outras obras, sem ampliar o escopo da gravação', async () => {
       catsRepository.createQueryBuilder.mockReturnValueOnce({
         withDeleted: jest.fn().mockReturnThis(),
+        setQueryRunner: jest.fn().mockReturnThis(),
         where: jest.fn().mockReturnThis(),
         andWhere: jest.fn().mockReturnThis(),
         getCount: countSeenWithCompanyView(4),
@@ -368,6 +381,7 @@ describe('CatsService', () => {
     let incluiExcluidas = false;
     const generationQb = {
       withDeleted: jest.fn(),
+      setQueryRunner: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
       getCount: jest.fn(() => Promise.resolve(incluiExcluidas ? 3 : 2)),
