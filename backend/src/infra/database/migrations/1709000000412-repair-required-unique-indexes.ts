@@ -214,7 +214,8 @@ function parseKeyExpressions(value: string[] | string): string[] {
   return trimmed ? trimmed.split(',') : [];
 }
 
-export function hasExpectedDefinition(
+// Não exportar funções daqui: o TypeORM as carregaria como migrations.
+function hasExpectedDefinition(
   state: IndexState | undefined,
   target: UniqueIndexTarget,
 ): boolean {

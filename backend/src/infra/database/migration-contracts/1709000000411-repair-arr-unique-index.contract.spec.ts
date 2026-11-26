@@ -1,8 +1,5 @@
 import type { QueryRunner } from 'typeorm';
-import {
-  hasExpectedDefinition,
-  RepairArrUniqueIndex1709000000411,
-} from '../migrations/1709000000411-repair-arr-unique-index';
+import { RepairArrUniqueIndex1709000000411 } from '../migrations/1709000000411-repair-arr-unique-index';
 
 type QueryRunnerDouble = Pick<QueryRunner, 'query'> & {
   query: jest.MockedFunction<QueryRunner['query']>;
@@ -39,7 +36,9 @@ function createQueryRunner(
 
 describe('0411 ARR unique-index repair contract', () => {
   it('recognizes the expected scoped unique-index definition', () => {
-    expect(hasExpectedDefinition(validIndexState)).toBe(true);
+    expect(
+      RepairArrUniqueIndex1709000000411.hasExpectedDefinition(validIndexState),
+    ).toBe(true);
   });
 
   it('rebuilds a matching invalid index concurrently and verifies it afterward', async () => {

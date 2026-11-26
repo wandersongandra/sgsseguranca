@@ -31,7 +31,8 @@ function parseKeyExpressions(value: string[] | string): string[] {
   return trimmed ? trimmed.split(',') : [];
 }
 
-export function hasExpectedDefinition(state: IndexState | undefined): boolean {
+// Não exportar funções daqui: o TypeORM as carregaria como migrations.
+function hasExpectedDefinition(state: IndexState | undefined): boolean {
   if (!state || !isTruthy(state.index_exists)) return false;
 
   const keys = parseKeyExpressions(state.key_expressions).map(normalizeSql);
@@ -78,6 +79,8 @@ async function readIndexState(
 }
 
 export class RepairArrUniqueIndex1709000000411 implements MigrationInterface {
+  static readonly hasExpectedDefinition = hasExpectedDefinition;
+
   name = 'RepairArrUniqueIndex1709000000411';
   transaction = false;
 
