@@ -94,7 +94,7 @@ describe('migration history compatibility', () => {
       executedNames,
     ).map((migration) => migration.name);
 
-    expect(pending).toHaveLength(19);
+    expect(pending).toHaveLength(32);
     expect(pending).toEqual([
       'CreateDurableIdempotencyRecords1709000000391',
       'HardenSecurityDefinerFunctions1709000000392',
@@ -115,6 +115,19 @@ describe('migration history compatibility', () => {
       'RevokeRuntimeMaterializedViewAccess1709000000407',
       'EncryptCatAndAiNarratives1709000000408',
       'EnforceCatSameTenantRelations1709000000409',
+      'HardenUserSitesRlsRoleGate1709000000410',
+      'RepairArrUniqueIndex1709000000411',
+      'RepairRequiredUniqueIndexes1709000000412',
+      'EnforceUserSitesSameTenantRelations1709000000413',
+      'EnforceAprSiteSameTenant1709000000414',
+      'EnforceAprSameTenantReferences1709000000415',
+      'HardenAprJunctionRelationScope1709000000416',
+      'EnforcePtSameTenantRelations1709000000417',
+      'HardenPtExecutanteRelationScope1709000000418',
+      'EnforceDdsSameTenantRelations1709000000419',
+      'HardenDdsParticipantRelationScope1709000000420',
+      'EnforceRdoSameTenantRelations1709000000421',
+      'HardenRdoAuditActorScope1709000000422',
     ]);
   });
 

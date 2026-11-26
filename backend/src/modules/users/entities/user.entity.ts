@@ -25,6 +25,18 @@ const isSqlite =
 
 @Entity('users')
 @Index('UQ_users_id_company_id', ['id', 'company_id'], { unique: true })
+@Index('IDX_users_auth_user_id_active', ['auth_user_id'], {
+  unique: true,
+  where: '"deleted_at" IS NULL AND "auth_user_id" IS NOT NULL',
+})
+@Index('UQ_users_email_company_active', ['email', 'company_id'], {
+  unique: true,
+  where: '"email" IS NOT NULL AND "deleted_at" IS NULL',
+})
+@Index('UQ_users_cpf_hash_active', ['cpf_hash'], {
+  unique: true,
+  where: '"cpf_hash" IS NOT NULL AND "deleted_at" IS NULL',
+})
 export class User {
   @PrimaryGeneratedColumn('uuid')
   id: string;

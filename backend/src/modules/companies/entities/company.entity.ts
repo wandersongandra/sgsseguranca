@@ -6,6 +6,7 @@ import {
   UpdateDateColumn,
   DeleteDateColumn,
   OneToMany,
+  Index,
 } from 'typeorm';
 import { User } from '../../users/entities/user.entity';
 import { Site } from '../../sites/entities/site.entity';
@@ -21,6 +22,10 @@ export const COMPANY_ACCOUNT_STATUSES = [
 export type CompanyAccountStatus = (typeof COMPANY_ACCOUNT_STATUSES)[number];
 
 @Entity('companies')
+@Index('UQ_companies_cnpj_active', ['cnpj'], {
+  unique: true,
+  where: '"deleted_at" IS NULL',
+})
 export class Company {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -28,7 +33,7 @@ export class Company {
   @Column()
   razao_social: string;
 
-  @Column({ unique: true })
+  @Column()
   cnpj: string;
 
   @Column({ type: 'text' })

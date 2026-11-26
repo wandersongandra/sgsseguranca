@@ -1240,7 +1240,7 @@ export const validationSchema = Joi.object({
       ) => {
         const logger = new Logger('TypeORM');
         const isProduction = config.get('NODE_ENV') === 'production';
-        const dbType = config.get<'postgres' | 'sqlite'>(
+        const dbType = config.get<'postgres' | 'sqlite' | 'better-sqlite3'>(
           'DATABASE_TYPE',
           'postgres',
         );
@@ -1264,16 +1264,19 @@ export const validationSchema = Joi.object({
           maxQueryExecutionTime: 1000,
         };
 
-        // Guard: SQLite é inseguro para multi-tenant (sem RLS) — bloqueia produção
-        if (isProduction && dbType !== 'postgres') {
+        const isSqlite = dbType === 'sqlite' || dbType === 'better-sqlite3';
+        const nodeEnv = config.get<string>('NODE_ENV', 'development');
+
+        // SQLite não oferece RLS e fica restrito aos ambientes locais.
+        if (isSqlite && nodeEnv !== 'development' && nodeEnv !== 'test') {
           throw new Error(
-            'FATAL: DATABASE_TYPE deve ser "postgres" em produção. ' +
+            'FATAL: DATABASE_TYPE deve ser "postgres" fora de development/test. ' +
               'SQLite não oferece RLS e é inseguro para ambientes multi-tenant.',
           );
         }
 
         // Fallback de desenvolvimento: SQLite
-        if (dbType === 'sqlite') {
+        if (isSqlite) {
           const sqlitePath = config.get<string>('SQLITE_DB_PATH', 'dev.sqlite');
           logger.warn(`🟡 Usando SQLite para DESENVOLVIMENTO (${sqlitePath})`);
           return {

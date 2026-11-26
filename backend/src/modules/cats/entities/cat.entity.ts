@@ -43,7 +43,10 @@ export interface CatAttachment {
 @Index(['company_id', 'created_at'])
 @Index(['company_id', 'worker_id'])
 @Index('IDX_cats_company_site', ['company_id', 'site_id'])
-@Index(['company_id', 'numero'], { unique: true })
+@Index('UQ_cats_company_numero_active', ['company_id', 'numero'], {
+  unique: true,
+  where: '"deleted_at" IS NULL',
+})
 export class Cat {
   @PrimaryGeneratedColumn('uuid')
   id: string;

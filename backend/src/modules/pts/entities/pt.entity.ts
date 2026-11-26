@@ -61,6 +61,10 @@ import { User } from '../../users/entities/user.entity';
 import { Apr } from '../../aprs/entities/apr.entity';
 
 @Index('IDX_pts_company_created', ['company_id', 'created_at'])
+@Index('UQ_pts_company_numero', ['company_id', 'numero'], {
+  unique: true,
+  where: '"deleted_at" IS NULL',
+})
 @Entity('pts')
 export class Pt extends BaseAuditEntity {
   @PrimaryGeneratedColumn('uuid')

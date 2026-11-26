@@ -37,6 +37,10 @@ export const DDS_ALLOWED_TRANSITIONS: Record<DdsStatus, DdsStatus[]> = {
 };
 
 @Index('IDX_dds_company_created', ['company_id', 'created_at'])
+@Index('UQ_dds_document_code_active', ['document_code'], {
+  unique: true,
+  where: '"document_code" IS NOT NULL AND "deleted_at" IS NULL',
+})
 @Entity('dds')
 export class Dds extends BaseAuditEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -61,12 +65,12 @@ export class Dds extends BaseAuditEntity {
   @Column()
   company_id: string;
 
-  @ManyToOne(() => Site, { nullable: true, onDelete: 'SET NULL' })
+  @ManyToOne(() => Site, { nullable: false })
   @JoinColumn({ name: 'site_id' })
-  site: Site | null;
+  site: Site;
 
-  @Column({ type: 'uuid', nullable: true })
-  site_id: string | null;
+  @Column({ type: 'uuid' })
+  site_id: string;
 
   @ManyToOne(() => User)
   @JoinColumn({ name: 'facilitador_id' })

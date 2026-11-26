@@ -211,6 +211,21 @@ describe('AppModule production environment validation', () => {
     );
   });
 
+  it('bloqueia SQLite em staging, inclusive pelo alias better-sqlite3', () => {
+    for (const databaseType of ['sqlite', 'better-sqlite3']) {
+      const result = validate({
+        ...productionEnv,
+        NODE_ENV: 'staging',
+        DATABASE_TYPE: databaseType,
+      });
+
+      expect(result.error).toBeDefined();
+      expect(getCustomMessage(result)).toContain(
+        'DATABASE_TYPE: SQLITE_LOCAL_ONLY',
+      );
+    }
+  });
+
   it('permite REFRESH_CSRF_ENFORCED=false em development local', () => {
     const result = validate({
       ...productionEnv,

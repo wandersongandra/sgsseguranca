@@ -7,7 +7,10 @@ import {
   DeleteDateColumn,
 } from 'typeorm';
 
-@Index('UQ_push_subscriptions_endpoint', ['endpoint'], { unique: true })
+@Index('UQ_push_subscriptions_endpoint_active', ['endpoint'], {
+  unique: true,
+  where: '"deleted_at" IS NULL',
+})
 @Index('IDX_push_subscriptions_tenant_user_endpoint', [
   'tenantId',
   'userId',

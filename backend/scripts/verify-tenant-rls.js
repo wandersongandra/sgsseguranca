@@ -5,6 +5,7 @@ const { connectRuntimePgClient } = require('./lib/pg-runtime-client');
 const {
   inspectPgStatStatementsBoundary,
 } = require('./lib/pg-stat-statements-boundary');
+const { isRoleGatedSuperAdminSource } = require('./lib/rls-role-gate');
 
 const TENANT_COLUMNS = [
   'company_id',
@@ -137,73 +138,95 @@ function hasTenantCondition(policyText, tenantColumns) {
 
 function hasSuperAdminCondition(policyText) {
   const normalized = normalizePolicyFragment(policyText);
-  return (
-    normalized.includes('is_super_admin() = true') ||
-    normalized.includes('is_super_admin()=true')
+  return /\bis_super_admin\s*\(\s*\)\s*(?:=\s*true|is\s+true)?/.test(
+    normalized,
   );
 }
 
-function getPolicyCommandCoverage(policies, tenantColumns) {
-  const commands = Array.from(
-    new Set(
-      policies
-        .map((policy) =>
-          String(policy.cmd || '')
-            .trim()
-            .toUpperCase(),
-        )
-        .filter(Boolean),
-    ),
-  );
+function isSafePolicyExpression(policyText, tenantColumns) {
+  const normalized = normalizePolicyFragment(policyText);
+  if (normalized.includes("current_setting('app.is_super_admin'")) {
+    return false;
+  }
+  return hasTenantCondition(policyText, tenantColumns) ||
+    hasSuperAdminCondition(policyText);
+}
 
-  return commands.map((command) => {
-    const applicablePolicies = policies.filter((policy) => {
+function hasCompletePolicyCoverage(policyCoverage) {
+  return (
+    Array.isArray(policyCoverage) &&
+    policyCoverage.length > 0 &&
+    policyCoverage.every((coverage) => coverage.hasCoverage)
+  );
+}
+
+function getPolicyCommandCoverage(
+  policies,
+  tenantColumns,
+  expectedCommands = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
+) {
+  const runtimePolicies = Array.isArray(policies)
+    ? policies.filter((policy) => policy.applies_to_current_user !== false)
+    : [];
+
+  return expectedCommands.map((command) => {
+    const applicablePolicies = runtimePolicies.filter((policy) => {
       const policyCommand = String(policy.cmd || '')
         .trim()
         .toUpperCase();
       return policyCommand === command || policyCommand === 'ALL';
     });
-    const policySignals = applicablePolicies.map((policy) => {
-      const hasTenantUsing = hasTenantCondition(policy.qual, tenantColumns);
-      const hasTenantWithCheck = hasTenantCondition(
-        policy.with_check,
-        tenantColumns,
-      );
-      const hasSuperAdminUsing = hasSuperAdminCondition(policy.qual);
-      const hasSuperAdminWithCheck = hasSuperAdminCondition(policy.with_check);
-
-      return {
-        hasTenantUsing,
-        hasTenantWithCheck,
-        hasSuperAdminUsing,
-        hasSuperAdminWithCheck,
-      };
-    });
-
-    const hasCombinedPolicy = policySignals.some(
-      (signal) =>
-        signal.hasTenantUsing &&
-        signal.hasTenantWithCheck &&
-        signal.hasSuperAdminUsing &&
-        signal.hasSuperAdminWithCheck,
+    const permissivePolicies = applicablePolicies.filter(
+      (policy) => String(policy.permissive || 'PERMISSIVE').toUpperCase() === 'PERMISSIVE',
     );
-    const hasTenantScopedPolicy = policySignals.some(
-      (signal) => signal.hasTenantUsing && signal.hasTenantWithCheck,
-    );
-    const hasSuperAdminScopedPolicy = policySignals.some(
-      (signal) => signal.hasSuperAdminUsing && signal.hasSuperAdminWithCheck,
-    );
+    const hasSafePermissiveCoverage =
+      permissivePolicies.length > 0 &&
+      permissivePolicies.every((policy) => {
+        const usingSafe =
+          command === 'INSERT' ||
+          isSafePolicyExpression(policy.qual, tenantColumns);
+        const checkSafe =
+          command === 'SELECT' ||
+          command === 'DELETE' ||
+          isSafePolicyExpression(policy.with_check, tenantColumns);
+        return usingSafe && checkSafe;
+      });
 
     return {
       command,
-      hasCombinedPolicy,
-      hasTenantScopedPolicy,
-      hasSuperAdminScopedPolicy,
-      hasCoverage:
-        hasCombinedPolicy ||
-        (hasTenantScopedPolicy && hasSuperAdminScopedPolicy),
+      hasCoverage: hasSafePermissiveCoverage,
+      permissivePolicyCount: permissivePolicies.length,
     };
   });
+}
+
+function getUnprotectedRuntimeObjectIssues(row) {
+  if (!row.runtime_can_select) return [];
+
+  const issues = [];
+  const objectName = String(row.object_name || '');
+  const tenantColumns = parseArrayLike(row.tenant_columns);
+  if (
+    UNPROTECTED_OBSERVABILITY_OBJECTS.includes(objectName) &&
+    row.pg_stat_statements_classification !== 'MANAGED_PROVIDER_CONSTRAINT'
+  ) {
+    issues.push('Role runtime pode consultar view de observabilidade sem RLS');
+  }
+  if (row.object_kind === 'materialized_view' && tenantColumns.length > 0) {
+    issues.push(
+      'Role runtime pode consultar materialized view tenant-scoped sem RLS',
+    );
+  }
+  if (
+    row.object_kind === 'view' &&
+    tenantColumns.length > 0 &&
+    !row.security_invoker
+  ) {
+    issues.push(
+      'Role runtime pode consultar view tenant-scoped com privilégios do owner',
+    );
+  }
+  return issues;
 }
 
 function createTimestampLabel(date) {
@@ -251,6 +274,22 @@ async function verifyTenantRls(options = {}) {
       }
     }
 
+    const superAdminFunction = await client.query(`
+      SELECT p.prosrc AS source
+      FROM pg_proc p
+      WHERE p.oid = to_regprocedure('public.is_super_admin()')
+    `);
+    if (!isRoleGatedSuperAdminSource(superAdminFunction.rows[0]?.source)) {
+      report.failures.push({
+        schema: 'public',
+        tableName: 'is_super_admin()',
+        objectKind: 'function',
+        tenantColumns: [],
+        issues: ['Função ausente ou sem role gate antes do GUC administrativo'],
+        policies: [],
+      });
+    }
+
     const tenantColumnsResult = await client.query(
       `
       SELECT
@@ -276,13 +315,38 @@ async function verifyTenantRls(options = {}) {
       : tenantColumnsResult.rows;
 
     if (includeOnlyRequested) {
-      const discovered = new Set(rows.map((row) => row.table_name));
-      const missingRequested = requestedTables.filter(
-        (tableName) => !discovered.has(tableName),
+      const existingTablesResult = await client.query(
+        `
+        SELECT table_name
+        FROM information_schema.tables
+        WHERE table_schema = $1
+          AND table_type = 'BASE TABLE'
+          AND table_name = ANY($2::text[])
+        `,
+        [schema, requestedTables],
       );
-      if (missingRequested.length > 0) {
+      const existingTables = new Set(
+        existingTablesResult.rows.map((table) => table.table_name),
+      );
+      const missingTables = requestedTables.filter(
+        (tableName) => !existingTables.has(tableName),
+      );
+      for (const tableName of missingTables) {
+        report.failures.push({
+          schema,
+          tableName,
+          tenantColumns: [],
+          issues: ['Tabela solicitada não existe'],
+          policies: [],
+        });
+      }
+      const discovered = new Set(rows.map((row) => row.table_name));
+      const existingWithoutTenantColumn = requestedTables.filter(
+        (tableName) => existingTables.has(tableName) && !discovered.has(tableName),
+      );
+      if (existingWithoutTenantColumn.length > 0) {
         report.warnings.push(
-          `Tabelas solicitadas sem coluna tenant no schema ${schema}: ${missingRequested.join(', ')}`,
+          `Tabelas solicitadas sem coluna tenant no schema ${schema}: ${existingWithoutTenantColumn.join(', ')}`,
         );
       }
     }
@@ -295,7 +359,16 @@ async function verifyTenantRls(options = {}) {
 
       const rlsResult = await client.query(
         `
-        SELECT c.relrowsecurity, c.relforcerowsecurity
+        SELECT
+          c.relrowsecurity,
+          c.relforcerowsecurity,
+          has_table_privilege(current_user, c.oid, 'SELECT')
+            OR has_any_column_privilege(current_user, c.oid, 'SELECT') AS runtime_can_select,
+          has_table_privilege(current_user, c.oid, 'INSERT')
+            OR has_any_column_privilege(current_user, c.oid, 'INSERT') AS runtime_can_insert,
+          has_table_privilege(current_user, c.oid, 'UPDATE')
+            OR has_any_column_privilege(current_user, c.oid, 'UPDATE') AS runtime_can_update,
+          has_table_privilege(current_user, c.oid, 'DELETE') AS runtime_can_delete
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = $1
@@ -306,16 +379,36 @@ async function verifyTenantRls(options = {}) {
 
       const policiesResult = await client.query(
         `
-        SELECT policyname, cmd, permissive, qual, with_check
-        FROM pg_policies
-        WHERE schemaname = $1
-          AND tablename = $2
+        SELECT
+          p.policyname,
+          p.cmd,
+          p.permissive,
+          p.qual,
+          p.with_check,
+          p.roles,
+          CASE
+            WHEN 'public' = ANY(p.roles) THEN true
+            ELSE EXISTS (
+              SELECT 1
+              FROM unnest(p.roles) AS assigned(role_name)
+              WHERE pg_has_role(current_user, assigned.role_name, 'USAGE')
+            )
+          END AS applies_to_current_user
+        FROM pg_policies p
+        WHERE p.schemaname = $1
+          AND p.tablename = $2
         `,
         [schema, tableName],
       );
 
       const issues = [];
       const rls = rlsResult.rows[0];
+      const requiredCommands = [
+        rls?.runtime_can_select && 'SELECT',
+        rls?.runtime_can_insert && 'INSERT',
+        rls?.runtime_can_update && 'UPDATE',
+        rls?.runtime_can_delete && 'DELETE',
+      ].filter(Boolean);
 
       if (!rls?.relrowsecurity) {
         issues.push('RLS desabilitada');
@@ -323,17 +416,18 @@ async function verifyTenantRls(options = {}) {
       if (!rls?.relforcerowsecurity) {
         issues.push('FORCE ROW LEVEL SECURITY ausente');
       }
-      if (policiesResult.rows.length === 0) {
+      if (policiesResult.rows.length === 0 && requiredCommands.length > 0) {
         issues.push('Nenhuma policy encontrada');
-      } else {
+      } else if (requiredCommands.length > 0) {
         const policyCommandCoverage = getPolicyCommandCoverage(
           policiesResult.rows,
           tenantColumns,
+          requiredCommands,
         );
 
-        if (!policyCommandCoverage.some((coverage) => coverage.hasCoverage)) {
+        if (!hasCompletePolicyCoverage(policyCommandCoverage)) {
           issues.push(
-            'Policy tenant-aware com USING + WITH CHECK + is_super_admin() não encontrada',
+            'Cobertura RLS tenant-aware incompleta para SELECT, INSERT, UPDATE e DELETE',
           );
         }
       }
@@ -348,10 +442,13 @@ async function verifyTenantRls(options = {}) {
             policyname: policy.policyname,
             cmd: policy.cmd,
             permissive: policy.permissive,
+            roles: policy.roles,
+            applies_to_current_user: policy.applies_to_current_user,
           })),
           policyCommandCoverage: getPolicyCommandCoverage(
             policiesResult.rows,
             tenantColumns,
+            requiredCommands,
           ),
         });
       }
@@ -417,6 +514,7 @@ async function verifyTenantRls(options = {}) {
           ELSE c.relkind::text
         END AS object_kind,
         COALESCE(tc.tenant_columns, ARRAY[]::name[]) AS tenant_columns,
+        COALESCE(c.reloptions, ARRAY[]::text[]) @> ARRAY['security_invoker=true']::text[] AS security_invoker,
         has_table_privilege(current_user, c.oid, 'SELECT') AS runtime_can_select
       FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -425,7 +523,7 @@ async function verifyTenantRls(options = {}) {
         AND c.relkind IN ('m', 'v')
         AND (
           c.relname = ANY($3::text[])
-          OR (c.relkind = 'm' AND tc.tenant_columns IS NOT NULL)
+          OR tc.tenant_columns IS NOT NULL
         )
       ORDER BY c.relname
       `,
@@ -433,27 +531,12 @@ async function verifyTenantRls(options = {}) {
     );
 
     for (const row of unprotectedRuntimeObjectsResult.rows) {
-      if (!row.runtime_can_select) continue;
-
-      const objectName = row.object_name;
       const tenantColumns = parseArrayLike(row.tenant_columns);
-      const issues = [];
-
-      if (
-        UNPROTECTED_OBSERVABILITY_OBJECTS.includes(objectName) &&
-        report.pgStatStatementsBoundary?.classification !==
-          'MANAGED_PROVIDER_CONSTRAINT'
-      ) {
-        issues.push(
-          'Role runtime pode consultar view de observabilidade sem RLS',
-        );
-      }
-
-      if (row.object_kind === 'materialized_view' && tenantColumns.length > 0) {
-        issues.push(
-          'Role runtime pode consultar materialized view tenant-scoped sem RLS',
-        );
-      }
+      const issues = getUnprotectedRuntimeObjectIssues({
+        ...row,
+        pg_stat_statements_classification:
+          report.pgStatStatementsBoundary?.classification,
+      });
 
       if (issues.length === 0) continue;
 
@@ -469,7 +552,12 @@ async function verifyTenantRls(options = {}) {
 
     report.checkedTablesCount = rows.length;
     report.failuresCount = report.failures.length;
-    report.status = report.failures.length > 0 ? 'fail' : 'pass';
+    report.status =
+      report.failures.length > 0
+        ? 'fail'
+        : report.checkedTablesCount === 0
+          ? 'incomplete'
+          : 'pass';
   } finally {
     report.completedAt = new Date().toISOString();
     if (ownsClient && client) {
@@ -553,5 +641,9 @@ if (require.main === module) {
 }
 
 module.exports = {
+  getPolicyCommandCoverage,
+  hasCompletePolicyCoverage,
+  getUnprotectedRuntimeObjectIssues,
+  isRoleGatedSuperAdminSource,
   verifyTenantRls,
 };

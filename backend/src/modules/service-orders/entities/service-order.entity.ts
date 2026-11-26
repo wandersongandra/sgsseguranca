@@ -22,8 +22,9 @@ export interface EpiNecessario {
 }
 
 @Entity('service_orders')
-@Index('UQ_service_orders_company_numero', ['company_id', 'numero'], {
+@Index('UQ_service_orders_company_numero_active', ['company_id', 'numero'], {
   unique: true,
+  where: '"deleted_at" IS NULL',
 })
 export class ServiceOrder extends BaseAuditEntity {
   @PrimaryGeneratedColumn('uuid')

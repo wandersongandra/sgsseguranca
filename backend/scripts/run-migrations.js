@@ -20,23 +20,7 @@ const {
 const {
   assertScriptEnvironment,
 } = require('./assert-environment-contract.cjs');
-
-const DEFERRED_PRODUCTION_MIGRATION_IDS = [
-  '1709000000086',
-  '1709000000087',
-  '1709000000088',
-  '1709000000089',
-  '1709000000090',
-  '1709000000091',
-  '1709000000092',
-  '1709000000093',
-  '1709000000094',
-  // Security-sensitive backfills, privilege changes, and tenant FKs require staged rollout.
-  '1709000000406',
-  '1709000000407',
-  '1709000000408',
-  '1709000000409',
-];
+const { resolveDeferredMigrationIds } = require('./migration-deferral-policy.cjs');
 
 function clampPositiveInt(value, fallback, min, max) {
   const parsed = Number(value);
@@ -220,22 +204,6 @@ async function assertMigrationRoleIsNotRuntimeRole(dataSource, databaseConfig) {
       'Migration bloqueada: DATABASE_MIGRATION_URL está apontando para o role runtime sgs_app.',
     );
   }
-}
-
-function resolveDeferredMigrationIds() {
-  const envValue = process.env.MIGRATION_DEFERRED_IDS;
-  if (typeof envValue === 'string' && envValue.trim().length > 0) {
-    return envValue
-      .split(',')
-      .map((value) => value.trim())
-      .filter(Boolean);
-  }
-
-  if (process.env.NODE_ENV === 'production') {
-    return DEFERRED_PRODUCTION_MIGRATION_IDS;
-  }
-
-  return [];
 }
 
 function resolveMigrationsForExecution() {

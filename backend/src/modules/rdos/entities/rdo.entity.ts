@@ -47,7 +47,10 @@ export interface OcorrenciaItem {
 }
 
 @Entity('rdos')
-@Index('UQ_rdos_company_numero', ['company_id', 'numero'], { unique: true })
+@Index('UQ_rdos_company_numero_active', ['company_id', 'numero'], {
+  unique: true,
+  where: '"deleted_at" IS NULL',
+})
 export class Rdo extends BaseAuditEntity {
   @PrimaryGeneratedColumn('uuid')
   id: string;

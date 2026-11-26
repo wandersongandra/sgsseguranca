@@ -166,6 +166,31 @@ describe('environment contract', () => {
     );
   });
 
+  it('restringe SQLite a development e test', () => {
+    for (const databaseType of ['sqlite', 'better-sqlite3']) {
+      expect(() =>
+        validateCommonEnvironment(
+          { ...apiEnvironment(), DATABASE_TYPE: databaseType },
+          { component: 'api' },
+        ),
+      ).toThrow('DATABASE_TYPE: SQLITE_LOCAL_ONLY');
+
+      for (const nodeEnv of ['development', 'test']) {
+        expect(() =>
+          validateCommonEnvironment(
+            {
+              ...apiEnvironment(),
+              NODE_ENV: nodeEnv,
+              DATABASE_TYPE: databaseType,
+              DATABASE_URL: '',
+            },
+            { component: 'api' },
+          ),
+        ).not.toThrow();
+      }
+    }
+  });
+
   it('exige modo explícito de proxy em ambiente semelhante à produção', () => {
     const missing = apiEnvironment();
     delete missing.TRUSTED_PROXY_MODE;

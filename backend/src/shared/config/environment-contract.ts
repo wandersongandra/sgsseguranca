@@ -1140,6 +1140,13 @@ export function validateCommonEnvironment(
     const databaseType =
       readString(env, 'DATABASE_TYPE').toLowerCase() || 'postgres';
     if (
+      (databaseType === 'sqlite' || databaseType === 'better-sqlite3') &&
+      nodeEnv !== 'development' &&
+      nodeEnv !== 'test'
+    ) {
+      throw new EnvironmentContractError('DATABASE_TYPE: SQLITE_LOCAL_ONLY');
+    }
+    if (
       databaseType !== 'sqlite' &&
       databaseType !== 'better-sqlite3' &&
       !hasUrl &&
