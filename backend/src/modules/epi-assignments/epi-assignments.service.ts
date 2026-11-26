@@ -7,7 +7,7 @@
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { EntityManager, IsNull, Repository } from 'typeorm';
 import { Role } from '../auth/enums/roles.enum';
 import { AuditService } from '../audit-trail/audit.service';
 import { AuditAction } from '../audit-trail/enums/audit-action.enum';
@@ -192,16 +192,22 @@ export class EpiAssignmentsService {
           [qty, dto.epi_id],
         );
 
+        await this.writeAuditLog(
+          AuditAction.CREATE,
+          savedAssignment,
+          actorId,
+          {
+            event: 'epi_assignment_delivered',
+            companyId,
+            epiId: savedAssignment.epi_id,
+            userId: savedAssignment.user_id,
+          },
+          trx,
+        );
         return savedAssignment;
       },
     );
 
-    await this.writeAuditLog(AuditAction.CREATE, saved, actorId, {
-      event: 'epi_assignment_delivered',
-      companyId,
-      epiId: saved.epi_id,
-      userId: saved.user_id,
-    });
     return saved;
   }
 
@@ -332,14 +338,21 @@ export class EpiAssignmentsService {
           updated_by_id: actorId,
         });
 
-        return repo.save(assignment);
+        const persisted = await repo.save(assignment);
+        await this.writeAuditLog(
+          AuditAction.UPDATE,
+          persisted,
+          actorId,
+          {
+            event: 'epi_assignment_updated',
+            companyId: persisted.company_id,
+            fields: Object.keys(dto),
+          },
+          trx,
+        );
+        return persisted;
       },
     );
-    await this.writeAuditLog(AuditAction.UPDATE, saved, actorId, {
-      event: 'epi_assignment_updated',
-      companyId: saved.company_id,
-      fields: Object.keys(dto),
-    });
     return saved;
   }
 
@@ -409,14 +422,20 @@ export class EpiAssignmentsService {
           [result.quantidade, result.epi_id],
         );
 
+        await this.writeAuditLog(
+          AuditAction.UPDATE,
+          result,
+          actorId,
+          {
+            event: 'epi_assignment_returned',
+            companyId: result.company_id,
+            userId: result.user_id,
+          },
+          trx,
+        );
         return result;
       },
     );
-    await this.writeAuditLog(AuditAction.UPDATE, saved, actorId, {
-      event: 'epi_assignment_returned',
-      companyId: saved.company_id,
-      userId: saved.user_id,
-    });
     return saved;
   }
 
@@ -473,15 +492,21 @@ export class EpiAssignmentsService {
           [result.quantidade, result.epi_id],
         );
 
+        await this.writeAuditLog(
+          AuditAction.UPDATE,
+          result,
+          actorId,
+          {
+            event: 'epi_assignment_replaced',
+            companyId: result.company_id,
+            userId: result.user_id,
+            reason: dto.motivo_substituicao,
+          },
+          trx,
+        );
         return result;
       },
     );
-    await this.writeAuditLog(AuditAction.UPDATE, saved, actorId, {
-      event: 'epi_assignment_replaced',
-      companyId: saved.company_id,
-      userId: saved.user_id,
-      reason: dto.motivo_substituicao,
-    });
     return saved;
   }
 
@@ -766,16 +791,20 @@ export class EpiAssignmentsService {
     assignment: EpiAssignment,
     actorId?: string,
     metadata?: Record<string, unknown>,
+    manager?: EntityManager,
   ) {
-    await this.auditService.log({
-      action,
-      entity: 'EPI_ASSIGNMENT',
-      entityId: assignment.id,
-      userId: actorId || '',
-      companyId: assignment.company_id,
-      changes: metadata,
-      ip: 'unknown', // No contexto do serviço não temos IP facilmente
-      userAgent: 'system',
-    });
+    await this.auditService.log(
+      {
+        action,
+        entity: 'EPI_ASSIGNMENT',
+        entityId: assignment.id,
+        userId: actorId || '',
+        companyId: assignment.company_id,
+        changes: metadata,
+        ip: 'unknown', // No contexto do serviço não temos IP facilmente
+        userAgent: 'system',
+      },
+      manager ? { manager } : undefined,
+    );
   }
 }
