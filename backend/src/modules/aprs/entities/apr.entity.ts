@@ -8,6 +8,7 @@ import {
   JoinTable,
   OneToMany,
   Index,
+  VersionColumn,
 } from 'typeorm';
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Site } from '../../sites/entities/site.entity';
@@ -333,4 +334,12 @@ export class Apr extends BaseAuditEntity {
 
   @Column({ type: 'int', nullable: true })
   complianceScore: number | null;
+
+  /**
+   * Versão da linha: incrementada a cada gravação. Usada por
+   * `lockAndAssertRowVersion` para recusar (409) uma edição feita sobre uma
+   * leitura que já ficou velha. Distinta de qualquer "versão" de negócio.
+   */
+  @VersionColumn({ name: 'row_version' })
+  row_version: number;
 }

@@ -8,6 +8,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import { Audit } from './entities/audit.entity';
+import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
 import { CreateAuditDto } from './dto/create-audit.dto';
 import { UpdateAuditDto } from './dto/create-audit.dto';
 import { User } from '../users/entities/user.entity';
@@ -547,6 +548,9 @@ export class AuditsService {
 
   async update(id: string, updateAuditDto: UpdateAuditDto, companyId: string) {
     const audit = await this.findOne(id, companyId);
+    // Capturada ANTES de qualquer `Object.assign`: é a versão sobre a qual esta
+    // edição foi feita.
+    const loadedVersion = audit.row_version;
     const scope = this.getSiteAccessScopeOrThrow();
     const normalizedAudit = this.normalizeAuditPayload(updateAuditDto);
     this.assertSiteAllowed(normalizedAudit.site_id, scope);
@@ -561,7 +565,22 @@ export class AuditsService {
       scope,
     );
     Object.assign(audit, normalizedAudit);
-    const saved = await this.auditsRepository.save(audit);
+    // Sem isto, um `attachPdf` confirmado entre a leitura e este `save` seria
+    // desfeito (o `save` reverte `pdf_file_key` para o valor lido), e a
+    // checagem "auditoria com PDF final não pode ser editada" acima valeria só
+    // para a leitura, não para a gravação.
+    const saved = await this.auditsRepository.manager.transaction(
+      async (manager) => {
+        await lockAndAssertRowVersion(
+          manager,
+          Audit,
+          audit.id,
+          loadedVersion,
+          'A auditoria',
+        );
+        return manager.getRepository(Audit).save(audit);
+      },
+    );
     this.logger.log({
       event: 'audit_updated',
       auditId: saved.id,

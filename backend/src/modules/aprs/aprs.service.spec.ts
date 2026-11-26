@@ -7,6 +7,7 @@ import {
 import { EntityManager, Repository } from 'typeorm';
 import { AprsService } from './aprs.service';
 import { Apr, AprStatus } from './entities/apr.entity';
+import { StaleEntityVersionException } from '../../shared/database/row-version.util';
 import { AprLog } from './entities/apr-log.entity';
 import type { TenantService } from '../../shared/tenant/tenant.service';
 import type { RiskCalculationService } from '../../shared/services/risk-calculation.service';
@@ -1730,6 +1731,81 @@ describe('AprsService', () => {
         'user-1',
       ),
     ).resolves.toBeDefined();
+  });
+
+  describe('update — conferência de row_version (F20)', () => {
+    /** APR lida na versão `rowVersion`, pendente e sem PDF final. */
+    const loadedApr = (rowVersion: number) => ({
+      id: 'apr-1',
+      company_id: 'company-1',
+      status: AprStatus.PENDENTE,
+      pdf_file_key: null,
+      updated_at: new Date('2026-01-01T10:00:00.000Z'),
+      risk_items: [],
+      itens_risco: [],
+      participants: [],
+      row_version: rowVersion,
+    });
+
+    it('trava a linha (FOR UPDATE, só id e row_version) antes de gravar', async () => {
+      aprRepository.findOne.mockResolvedValue(loadedApr(4));
+      aprRepository.manager.query.mockResolvedValue([]);
+
+      await service.update('apr-1', { titulo: 'APR Atualizada' }, 'user-1');
+
+      expect(aprRepository.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'apr-1' },
+          select: { id: true, row_version: true },
+          lock: { mode: 'pessimistic_write' },
+          loadEagerRelations: false,
+        }),
+      );
+      expect(aprRepository.save).toHaveBeenCalled();
+    });
+
+    it('409 e nada gravado quando a APR mudou depois da leitura (ex.: foi aprovada)', async () => {
+      // Regressão do F20: sem a conferência, o `save` da linha inteira
+      // reverteria `status` e os campos de workflow para os valores lidos.
+      aprRepository.findOne
+        .mockResolvedValueOnce(loadedApr(4)) // leitura do serviço (v4)
+        .mockResolvedValueOnce({
+          ...loadedApr(5),
+        }); // leitura com lock do guard: já na v5
+      aprRepository.manager.query.mockResolvedValue([]);
+
+      await expect(
+        service.update('apr-1', { titulo: 'APR Atualizada' }, 'user-1'),
+      ).rejects.toBeInstanceOf(StaleEntityVersionException);
+
+      expect(aprRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('o 409 passa intacto pelo tratamento de número duplicado', async () => {
+      aprRepository.findOne
+        .mockResolvedValueOnce(loadedApr(4))
+        .mockResolvedValueOnce(loadedApr(9));
+      aprRepository.manager.query.mockResolvedValue([]);
+
+      await expect(
+        service.update('apr-1', { titulo: 'x' }, 'user-1'),
+      ).rejects.toMatchObject({ status: 409 });
+    });
+
+    it('um payload com row_version não engana a conferência (a versão é capturada antes)', async () => {
+      aprRepository.findOne
+        .mockResolvedValueOnce(loadedApr(4))
+        .mockResolvedValueOnce(loadedApr(5));
+      aprRepository.manager.query.mockResolvedValue([]);
+
+      await expect(
+        service.update(
+          'apr-1',
+          { titulo: 'x', row_version: 5 } as never,
+          'user-1',
+        ),
+      ).rejects.toBeInstanceOf(StaleEntityVersionException);
+    });
   });
 
   // ─── getLogs ───────────────────────────────────────────────────────────────

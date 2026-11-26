@@ -5,6 +5,7 @@ import {
   ManyToOne,
   JoinColumn,
   Index,
+  VersionColumn,
 } from 'typeorm';
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
@@ -95,4 +96,12 @@ export class ServiceOrder extends BaseAuditEntity {
 
   @Column({ type: 'varchar', nullable: true })
   pdf_original_name: string | null;
+
+  /**
+   * Versão da linha: incrementada a cada gravação. Usada por
+   * `lockAndAssertRowVersion` para recusar (409) uma edição feita sobre uma
+   * leitura que já ficou velha. Distinta de qualquer "versão" de negócio.
+   */
+  @VersionColumn({ name: 'row_version' })
+  row_version: number;
 }

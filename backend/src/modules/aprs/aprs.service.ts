@@ -22,6 +22,7 @@ import {
 } from 'typeorm';
 import { jsonToExcelBuffer } from '../../shared/utils/excel.util';
 import { Apr, AprStatus } from './entities/apr.entity';
+import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
 import { AprLog } from './entities/apr-log.entity';
 import {
   AprApprovalStep,
@@ -1318,7 +1319,8 @@ export class AprsService {
             await manager.query(
               `UPDATE aprs
              SET is_modelo_padrao = CASE WHEN id = $1 THEN true ELSE false END,
-                 is_modelo        = CASE WHEN id = $1 THEN true ELSE is_modelo END
+                 is_modelo        = CASE WHEN id = $1 THEN true ELSE is_modelo END,
+                 row_version      = row_version + 1
              WHERE company_id = $2 AND deleted_at IS NULL AND (is_modelo_padrao = true OR id = $1)`,
               [saved.id, saved.company_id],
             );
@@ -1807,6 +1809,9 @@ export class AprsService {
       );
     }
     const apr = await this.findOneForWrite(id);
+    // Capturada ANTES de qualquer `Object.assign`: é a versão sobre a qual esta
+    // edição foi feita; a transação abaixo a confere sob lock antes de gravar.
+    const loadedVersion = apr.row_version;
     this.assertAprDocumentMutable(apr);
     this.assertAprFormMutable(apr);
 
@@ -1880,6 +1885,19 @@ export class AprsService {
 
     try {
       await this.aprsRepository.manager.transaction(async (manager) => {
+        // Primeira instrução da transação. A APR foi lida FORA dela e sem lock;
+        // sem esta conferência, o `save` abaixo (linha inteira) reverteria
+        // `status`, ponteiros de PDF e campos de workflow gravados por outra
+        // requisição (aprovação, finalização) entre a leitura e a gravação. O
+        // `_conflict_guard_updated_at` do cliente só cobre o fluxo offline.
+        await lockAndAssertRowVersion(
+          manager,
+          Apr,
+          apr.id,
+          loadedVersion,
+          'A APR',
+        );
+
         // !== undefined (não ??): um payload explícito de site_id: null
         // precisa ser tratado como "mudou" — com ??, cairia silenciosamente
         // no valor antigo e a checagem abaixo nunca revalidaria participantes
@@ -1989,7 +2007,8 @@ export class AprsService {
           await manager.query(
             `UPDATE aprs
            SET is_modelo_padrao = CASE WHEN id = $1 THEN true ELSE false END,
-               is_modelo        = CASE WHEN id = $1 THEN true ELSE is_modelo END
+               is_modelo        = CASE WHEN id = $1 THEN true ELSE is_modelo END,
+               row_version      = row_version + 1
            WHERE company_id = $2 AND deleted_at IS NULL AND (is_modelo_padrao = true OR id = $1)`,
             [saved.id, saved.company_id],
           );

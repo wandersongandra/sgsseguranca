@@ -8,6 +8,7 @@ import {
   ManyToOne,
   JoinColumn,
   Index,
+  VersionColumn,
 } from 'typeorm';
 import { Company } from '../../companies/entities/company.entity';
 import { Site } from '../../sites/entities/site.entity';
@@ -203,4 +204,12 @@ export class Cat {
 
   @DeleteDateColumn({ nullable: true })
   deleted_at: Date | null;
+
+  /**
+   * Versão da linha: incrementada a cada gravação. Usada por
+   * `lockAndAssertRowVersion` para recusar (409) uma edição feita sobre uma
+   * leitura que já ficou velha. Distinta de qualquer "versão" de negócio.
+   */
+  @VersionColumn({ name: 'row_version' })
+  row_version: number;
 }

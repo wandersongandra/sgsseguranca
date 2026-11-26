@@ -26,6 +26,7 @@ import { Site } from '../sites/entities/site.entity';
 import { User } from '../users/entities/user.entity';
 import { UserSite } from '../users/entities/user-site.entity';
 import { Did, DidStatus, DID_ALLOWED_TRANSITIONS } from './entities/did.entity';
+import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
 import { CreateDidDto } from './dto/create-did.dto';
 import { UpdateDidDto } from './dto/update-did.dto';
 import {
@@ -334,6 +335,9 @@ export class DidsService {
   async update(id: string, updateDidDto: UpdateDidDto): Promise<Did> {
     const did = await this.findOne(id);
     this.assertFinalDocumentMutable(did);
+    // Capturada ANTES de qualquer `Object.assign`: é a versão sobre a qual esta
+    // edição foi feita.
+    const loadedVersion = did.row_version;
 
     const { participants, ...rest } = updateDidDto;
     if (rest.site_id) {
@@ -356,7 +360,10 @@ export class DidsService {
       id: participantId,
     })) as User[];
 
-    const saved = await this.didRepository.save(did);
+    // Sem isto, um `attachPdf` confirmado entre a leitura e este `save` seria
+    // desfeito, e a checagem "documento com PDF final não pode ser editado"
+    // acima valeria só para a leitura, não para a gravação.
+    const saved = await this.saveWithRowVersionCheck(did, loadedVersion);
     this.logger.log({
       event: 'did_updated',
       didId: saved.id,
@@ -365,9 +372,32 @@ export class DidsService {
     return saved;
   }
 
+  /**
+   * Grava o DID numa transação que antes trava a linha e confere que
+   * `row_version` ainda é a lida (ver `lockAndAssertRowVersion`). O `save`
+   * continua sendo da entidade inteira, então os participantes (M2M) seguem
+   * sendo sincronizados por ele.
+   */
+  private saveWithRowVersionCheck(
+    did: Did,
+    loadedVersion: number,
+  ): Promise<Did> {
+    return this.didRepository.manager.transaction(async (manager) => {
+      await lockAndAssertRowVersion(
+        manager,
+        Did,
+        did.id,
+        loadedVersion,
+        'O DID',
+      );
+      return manager.getRepository(Did).save(did);
+    });
+  }
+
   async updateStatus(id: string, status: DidStatus): Promise<Did> {
     const did = await this.findOne(id);
     this.assertFinalDocumentMutable(did);
+    const loadedVersion = did.row_version;
 
     if (did.status === DidStatus.ARQUIVADO) {
       throw new BadRequestException(
@@ -383,7 +413,7 @@ export class DidsService {
     }
 
     did.status = status;
-    const saved = await this.didRepository.save(did);
+    const saved = await this.saveWithRowVersionCheck(did, loadedVersion);
     this.logger.log({
       event: 'did_status_updated',
       didId: saved.id,
