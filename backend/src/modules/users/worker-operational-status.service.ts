@@ -8,6 +8,7 @@ import { In, Repository } from 'typeorm';
 import { EpiAssignment } from '../epi-assignments/entities/epi-assignment.entity';
 import { MedicalExam } from '../medical-exams/entities/medical-exam.entity';
 import { Training } from '../trainings/entities/training.entity';
+import { excludeSupersededTrainings } from '../trainings/training-supersession';
 import { CpfUtil } from '../../shared/utils/cpf.util';
 import { User } from './entities/user.entity';
 import { TenantService } from '../../shared/tenant/tenant.service';
@@ -291,18 +292,20 @@ export class WorkerOperationalStatusService {
       medicalStatus = 'VALIDO';
     }
 
-    const expiredBlocking = trainings
-      .filter(
+    const expiredBlocking = excludeSupersededTrainings(
+      trainings.filter(
         (training) =>
           training.bloqueia_operacao_quando_vencido &&
           training.data_vencimento &&
           new Date(training.data_vencimento) < now,
-      )
-      .map((training) => ({
-        id: training.id,
-        nome: training.nome,
-        data_vencimento: training.data_vencimento,
-      }));
+      ),
+      trainings,
+      now,
+    ).map((training) => ({
+      id: training.id,
+      nome: training.nome,
+      data_vencimento: training.data_vencimento,
+    }));
 
     if (expiredBlocking.length > 0) {
       reasons.push(

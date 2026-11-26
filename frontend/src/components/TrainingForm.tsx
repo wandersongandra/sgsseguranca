@@ -17,6 +17,9 @@ import { logger } from '@/lib/logger';
 import { PageHeader } from '@/components/layout';
 import { InlineLoadingState } from '@/components/ui/state';
 import { StatusPill } from '@/components/ui/status-pill';
+import { InlineCallout } from '@/components/ui/inline-callout';
+import { buttonVariants } from '@/components/ui/button';
+import { handleApiError } from '@/lib/error-handler';
 
 const trainingSchema = z.object({
   nome: z.string().min(2, 'O nome deve ter pelo menos 2 caracteres'),
@@ -62,6 +65,8 @@ export function TrainingForm({ id }: TrainingFormProps) {
   const isAdminGeral = isAdminGeralAccount(sessionStore.get());
   const [filteredUsers, setFilteredUsers] = useState<TrainingLookupUser[]>([]);
 
+  const [hasFinalPdf, setHasFinalPdf] = useState(false);
+
   // Estados para assinaturas
   const [isSignatureModalOpen, setIsSignatureModalOpen] = useState(false);
   const [signatures, setSignatures] = useState<Record<string, { data: string, type: string }>>({});
@@ -106,6 +111,19 @@ export function TrainingForm({ id }: TrainingFormProps) {
 
         if (id) {
           setSignatures({});
+          setHasFinalPdf(false);
+          // Com o certificado emitido o backend recusa a edição; a tela avisa
+          // antes. Se a consulta falhar, a recusa ainda acontece ao salvar.
+          void trainingsService
+            .getPdfAccess(id)
+            .then((access) => {
+              if (!cancelled) {
+                setHasFinalPdf(access.hasFinalPdf);
+              }
+            })
+            .catch((error) => {
+              logger.error('Erro ao consultar o certificado do treinamento:', error);
+            });
           const docSignaturesPromise = signaturesService.findByDocument(
             id,
             'TRAINING',
@@ -272,7 +290,7 @@ export function TrainingForm({ id }: TrainingFormProps) {
       router.refresh();
     } catch (error) {
       logger.error('Erro ao salvar treinamento:', error);
-      toast.error('Erro ao salvar treinamento. Verifique os dados e tente novamente.');
+      handleApiError(error, 'Treinamento');
     } finally {
       setLoading(false);
     }
@@ -315,6 +333,23 @@ export function TrainingForm({ id }: TrainingFormProps) {
         }
       />
 
+      {hasFinalPdf ? (
+        <InlineCallout
+          tone="warning"
+          className="mx-0 mt-0"
+          title="Certificado final emitido: este registro não pode ser editado"
+          description="Para renovar, registre um novo treinamento para o mesmo colaborador, com o mesmo nome. O registro novo substitui este quando vencer depois."
+          action={
+            <Link
+              href="/dashboard/trainings/new"
+              className={buttonVariants({ size: 'sm', variant: 'outline' })}
+            >
+              Registrar renovação
+            </Link>
+          }
+        />
+      ) : null}
+
       <div className="rounded-[var(--ds-radius-xl)] border border-[var(--ds-color-border-subtle)] bg-[color:var(--ds-color-surface-muted)]/22 px-5 py-4 shadow-[var(--ds-shadow-xs)]">
         <p className={sectionEyebrowClassName}>
           Cadastro guiado
@@ -331,7 +366,10 @@ export function TrainingForm({ id }: TrainingFormProps) {
         onSubmit={handleSubmit(onSubmit)}
         className="space-y-5 rounded-[var(--ds-radius-xl)] border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-6 shadow-[var(--ds-shadow-sm)]"
       >
-        <section className={sectionCardClassName}>
+        <fieldset
+          disabled={hasFinalPdf}
+          className={`${sectionCardClassName} min-w-0`}
+        >
           <div className={sectionHeaderClassName}>
             <p className={sectionEyebrowClassName}>
               Contexto e certificação
@@ -505,13 +543,15 @@ export function TrainingForm({ id }: TrainingFormProps) {
               </p>
             </div>
           </div>
-        </section>
+        </fieldset>
 
-        <AuditSection
-          register={register}
-          auditors={users.filter((u) => u.role === 'admin' || u.role === 'manager')}
-          disabled={!selectedCompanyId}
-        />
+        <fieldset disabled={hasFinalPdf} className="min-w-0">
+          <AuditSection
+            register={register}
+            auditors={users.filter((u) => u.role === 'admin' || u.role === 'manager')}
+            disabled={!selectedCompanyId}
+          />
+        </fieldset>
 
         <div className="flex flex-col-reverse gap-3 border-t border-[var(--ds-color-border-subtle)] pt-6 md:flex-row md:justify-end">
           <Link
@@ -522,7 +562,7 @@ export function TrainingForm({ id }: TrainingFormProps) {
           </Link>
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || hasFinalPdf}
             className="inline-flex items-center justify-center rounded-[var(--ds-radius-md)] bg-[var(--ds-color-action-primary)] px-4 py-2.5 text-sm font-semibold text-[var(--ds-color-action-primary-foreground)] transition-colors hover:bg-[var(--ds-color-action-primary-hover)] disabled:opacity-50"
           >
             {loading ? (

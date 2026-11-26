@@ -1,6 +1,7 @@
 ﻿import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { TrainingsService } from './trainings.service';
 import { Training } from './entities/training.entity';
+import { StaleEntityVersionException } from '../../shared/database/row-version.util';
 
 const COMPANY_ID = 'company-uuid-1';
 const SITE_ID = 'site-uuid-1';
@@ -23,7 +24,21 @@ const makeService = (opts: { companyWideAccess?: boolean } = {}) => {
   const { companyWideAccess = true } = opts;
 
   const userRepo = { findOne: jest.fn().mockResolvedValue({ id: USER_ID }) };
-  const manager = { getRepository: jest.fn().mockReturnValue(userRepo) };
+  // `Training` resolve para o repositório de treinamentos (leitura com lock de
+  // `row_version` e `save` da gravação); as demais entities, para o de usuários.
+  // Declarado antes de `manager` e preenchido logo abaixo.
+  const trainingsRepositoryRef: { current?: unknown } = {};
+  const manager: {
+    getRepository: jest.Mock;
+    transaction: jest.Mock;
+  } = {
+    getRepository: jest.fn((entity: unknown) =>
+      entity === Training ? trainingsRepositoryRef.current : userRepo,
+    ),
+    transaction: jest.fn((callback: (m: unknown) => unknown) =>
+      callback(manager),
+    ),
+  };
 
   const queryBuilderBase = {
     leftJoinAndSelect: jest.fn().mockReturnThis(),
@@ -48,6 +63,7 @@ const makeService = (opts: { companyWideAccess?: boolean } = {}) => {
     createQueryBuilder: jest.fn().mockReturnValue(queryBuilderBase),
     manager,
   };
+  trainingsRepositoryRef.current = trainingsRepository;
 
   const tenantService = {
     getTenantId: jest.fn(() => COMPANY_ID),
@@ -212,9 +228,59 @@ describe('TrainingsService — validações de cadastro', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
+    describe('conferência de row_version (F20)', () => {
+      it('trava a linha (FOR UPDATE) e só então grava', async () => {
+        const { service, trainingsRepository } = makeService();
+        trainingsRepository.findOne.mockResolvedValue(
+          makeTraining({ row_version: 4 }),
+        );
+
+        await service.update('training-uuid-1', { nome: 'Novo nome' });
+
+        // 1ª chamada: leitura do serviço; 2ª: leitura com lock do guard.
+        expect(trainingsRepository.findOne).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            where: { id: 'training-uuid-1' },
+            select: { id: true, row_version: true },
+            lock: { mode: 'pessimistic_write' },
+          }),
+        );
+        expect(trainingsRepository.save).toHaveBeenCalledTimes(1);
+      });
+
+      it('409 e nada gravado quando um attachPdf (ou outra edição) confirmou depois da leitura', async () => {
+        const { service, trainingsRepository } = makeService();
+        trainingsRepository.findOne
+          .mockResolvedValueOnce(makeTraining({ row_version: 4 }))
+          // leitura com lock: a linha já está na versão 5
+          .mockResolvedValueOnce({ id: 'training-uuid-1', row_version: 5 });
+
+        await expect(
+          service.update('training-uuid-1', { nome: 'Novo nome' }),
+        ).rejects.toBeInstanceOf(StaleEntityVersionException);
+
+        expect(trainingsRepository.save).not.toHaveBeenCalled();
+      });
+
+      it('um payload com row_version não engana a conferência', async () => {
+        const { service, trainingsRepository } = makeService();
+        trainingsRepository.findOne
+          .mockResolvedValueOnce(makeTraining({ row_version: 4 }))
+          .mockResolvedValueOnce({ id: 'training-uuid-1', row_version: 5 });
+
+        await expect(
+          service.update('training-uuid-1', {
+            nome: 'Novo nome',
+            row_version: 5,
+          } as never),
+        ).rejects.toBeInstanceOf(StaleEntityVersionException);
+      });
+    });
+
     it('aceita atualização quando datas são válidas', async () => {
       const { service, trainingsRepository } = makeService();
-      trainingsRepository.findOne.mockResolvedValueOnce(makeTraining());
+      // A mesma linha atende a leitura inicial e a leitura com lock do guard.
+      trainingsRepository.findOne.mockResolvedValue(makeTraining());
       trainingsRepository.save.mockResolvedValueOnce(
         makeTraining({ nome: 'NR-35 Atualizado' }),
       );
@@ -229,7 +295,7 @@ describe('TrainingsService — validações de cadastro', () => {
 
     it('aceita atualização sem datas (campos omitidos)', async () => {
       const { service, trainingsRepository } = makeService();
-      trainingsRepository.findOne.mockResolvedValueOnce(makeTraining());
+      trainingsRepository.findOne.mockResolvedValue(makeTraining());
       trainingsRepository.save.mockResolvedValueOnce(
         makeTraining({ nome: 'NR-35 Atualizado' }),
       );
@@ -248,6 +314,105 @@ describe('TrainingsService — validações de cadastro', () => {
       await expect(
         service.update('inexistente', { nome: 'X' }),
       ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('update — certificado (PDF) final emitido (F19)', () => {
+    it('recusa a edição sem travar nem gravar nada', async () => {
+      const { service, trainingsRepository } = makeService();
+      trainingsRepository.findOne.mockResolvedValue(
+        makeTraining({ pdf_file_key: 'documents/t-1.pdf', row_version: 4 }),
+      );
+
+      await expect(
+        service.update('training-uuid-1', { nome: 'Novo nome' }),
+      ).rejects.toThrow(
+        'Treinamento com certificado (PDF) final emitido não pode ser editado.',
+      );
+
+      // Só a leitura inicial: nenhuma leitura com lock e nenhum `save`.
+      expect(trainingsRepository.findOne).toHaveBeenCalledTimes(1);
+      expect(trainingsRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('recusa também a alteração só dos campos de auditoria', async () => {
+      const { service, trainingsRepository } = makeService();
+      trainingsRepository.findOne.mockResolvedValue(
+        makeTraining({ pdf_file_key: 'documents/t-1.pdf' }),
+      );
+
+      await expect(
+        service.update('training-uuid-1', { notas_auditoria: 'Revisado' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(trainingsRepository.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('bloqueio por treinamento vencido já renovado (F19)', () => {
+    const expired = (userId: string, id: string) =>
+      makeTraining({
+        id,
+        user_id: userId,
+        data_conclusao: '2024-01-10' as unknown as Date,
+        data_vencimento: '2025-01-10' as unknown as Date,
+        bloqueia_operacao_quando_vencido: true,
+      });
+    const renewed = (userId: string) =>
+      makeTraining({
+        id: `renewed-${userId}`,
+        user_id: userId,
+        data_conclusao: '2025-01-05' as unknown as Date,
+        data_vencimento: '2099-01-05' as unknown as Date,
+        bloqueia_operacao_quando_vencido: true,
+      });
+
+    it('findBlockingUsers não lista quem já renovou o treinamento', async () => {
+      const { service, trainingsRepository, queryBuilderBase } = makeService();
+      const renewedUser = expired('user-renovou', 't-1');
+      const blockedUser = expired('user-vencido', 't-2');
+      queryBuilderBase.getMany.mockResolvedValueOnce([
+        renewedUser,
+        blockedUser,
+      ]);
+      trainingsRepository.find.mockResolvedValueOnce([
+        renewedUser,
+        blockedUser,
+        renewed('user-renovou'),
+      ]);
+
+      const result = await service.findBlockingUsers();
+
+      expect(result).toHaveLength(1);
+      expect(result[0]?.blockingTrainings).toEqual([blockedUser]);
+      expect(trainingsRepository.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ company_id: COMPANY_ID }) as unknown,
+        }),
+      );
+    });
+
+    it('findBlockingUsers não consulta substitutos quando ninguém está vencido', async () => {
+      const { service, trainingsRepository } = makeService();
+
+      await expect(service.findBlockingUsers()).resolves.toEqual([]);
+      expect(trainingsRepository.find).not.toHaveBeenCalled();
+    });
+
+    it('getComplianceByUser considera em dia quem renovou', async () => {
+      const { service, trainingsRepository } = makeService();
+      trainingsRepository.find.mockResolvedValueOnce([
+        expired(USER_ID, 't-1'),
+        renewed(USER_ID),
+      ]);
+
+      await expect(service.getComplianceByUser(USER_ID)).resolves.toMatchObject(
+        {
+          isCompliant: true,
+          totalTrainings: 2,
+          expiredCount: 0,
+          expiredTrainings: [],
+        },
+      );
     });
   });
 
