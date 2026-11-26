@@ -1500,10 +1500,9 @@ export class AprsService {
       qb.where('apr.company_id = :companyId', { companyId: opts.companyId });
     }
 
-    // APR tem soft-delete (deleted_at, incluído no gdpr_delete_user_data).
-    // createQueryBuilder não filtra deleted_at automaticamente — sem isto,
-    // APRs de titular anonimizado por GDPR apareceriam na listagem e
-    // inflariam o total.
+    // O TypeORM já filtra a exclusão lógica da entidade principal em consultas
+    // `select`; o filtro explícito fica porque APRs excluídas não podem aparecer
+    // na listagem nem no total, mesmo se alguém acrescentar `withDeleted` aqui.
     qb.andWhere('apr.deleted_at IS NULL');
 
     if (!isSuperAdmin && siteScope !== 'all') {
@@ -3189,9 +3188,9 @@ export class AprsService {
           .addSelect('ri.severidade', 'sev')
           .addSelect('COUNT(*)', 'count')
           .where('ri.deleted_at IS NULL')
-          // createQueryBuilder não aplica @DeleteDateColumn automaticamente —
-          // sem isto, APRs soft-deletadas (inclusive por LGPD) vazam nos
-          // agregados da matriz de risco.
+          // Redundante com o filtro que o TypeORM aplica à entidade principal;
+          // fica explícito porque APRs excluídas não podem entrar nos agregados
+          // da matriz de risco.
           .andWhere('apr.deleted_at IS NULL')
           .andWhere('ri.probabilidade IS NOT NULL')
           .andWhere('ri.severidade IS NOT NULL')
