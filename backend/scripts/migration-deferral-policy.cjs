@@ -25,6 +25,7 @@ const PRODUCTION_DEFERRED_MIGRATION_IDS = Object.freeze([
   '1709000000420',
   '1709000000421',
   '1709000000422',
+  '1709000000423',
 ]);
 
 function resolveDeferredMigrationIds(env = process.env) {

@@ -1,12 +1,12 @@
 # SGS database remediation rollout
 
-This change set adds migrations `0406`–`0422`. They have not been run against
+This change set adds migrations `0406`–`0423`. They have not been run against
 any database. Production and the `PRE_PRODUCTION_QA` database require separate
 preflight and approval; this file describes the ordering only.
 
 ## Release order
 
-1. Build the application artifact containing migrations `0406`–`0422`, but
+1. Build the application artifact containing migrations `0406`–`0423`, but
    keep the current application version serving traffic. Do not enable the CAT
    and AI encrypted-column write flag yet.
 2. Pause medical-exam creates and updates. Apply `1709000000406` from the new
@@ -86,6 +86,17 @@ preflight and approval; this file describes the ordering only.
 20. Apply `1709000000422` after `0421`. It validates RDO audit references and
     adds a restrictive RLS check requiring same-tenant actors on writes, with
     the trusted superadmin context preserved for cross-tenant support actions.
+21. Apply `1709000000423` only after confirming `sgs_app` is no longer a member
+    of `sgs_rls_bypass` (same prerequisite as `0410`). It replaces the direct
+    `app.is_super_admin` GUC bypass left in the `epis` `tenant_isolation_policy`
+    by `0315` with `current_company()` and the role-gated `is_super_admin()`,
+    using `ALTER POLICY` so the target roles and command are preserved. It
+    aborts before any change if the role gate is missing, `sgs_app` still has
+    bypass membership, or `epis` / its policy is absent. Afterwards the runtime
+    connection no longer reads `epis` across tenants; cross-tenant access must go
+    through `PrivilegedDbService`. Verify first, on the target database, that no
+    application path relies on the old behaviour (audit finding F4 found none in
+    the code). `0423 down` is intentionally a no-op.
 
 Migrations `0414`–`0416` require a migration connection whose current role has
 `BYPASSRLS` or superuser privileges. They abort before row preflight if RLS
