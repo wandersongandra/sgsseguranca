@@ -18,6 +18,10 @@ import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { AiInteraction } from './entities/ai-interaction.entity';
+import {
+  AiInteractionPersistenceException,
+  persistAiInteractionOrThrow,
+} from './ai-interaction-persistence';
 import { SstRateLimitService } from './sst-agent/sst-rate-limit.service';
 import {
   AiInteractionStatus,
@@ -30,6 +34,7 @@ import { ChecklistsService } from '../checklists/checklists.service';
 import { TrainingsService } from '../trainings/trainings.service';
 import { MedicalExamsService } from '../medical-exams/medical-exams.service';
 import { NonConformitiesService } from '../nonconformities/nonconformities.service';
+import { DuplicateCodigoNcException } from '../nonconformities/exceptions/duplicate-codigo-nc.exception';
 import { DdsService } from '../dds/dds.service';
 import { ActivitiesService } from '../activities/activities.service';
 import { ToolsService } from '../tools/tools.service';
@@ -1073,6 +1078,18 @@ export class AiService {
         ],
       };
     } catch (error) {
+      // A varredura de deduplicação acima só enxerga as 500 NCs mais recentes
+      // visíveis ao escopo do usuário, e duas análises concorrentes do mesmo
+      // checklist podem competir pelo mesmo código. Nesses casos o índice
+      // único já garantiu a integridade: a NC existe, então não é uma falha.
+      if (error instanceof DuplicateCodigoNcException) {
+        return {
+          phase2Enabled: true,
+          ncAutoOpened: false,
+          reasons: ['NC automática já existente para este checklist.'],
+          ncCode: code,
+        };
+      }
       this.logger.error('Falha na abertura automática de NC (Fase 2).', error);
       return {
         phase2Enabled: true,
@@ -1235,10 +1252,19 @@ export class AiService {
       interaction.tokens_used = inputTokens + outputTokens;
       interaction.confidence = this.toConfidenceLevel(confidence);
       interaction.needs_human_review = false;
-      await this.interactionRepo.save(interaction);
+      await persistAiInteractionOrThrow(
+        this.interactionRepo,
+        interaction,
+        this.logger,
+        'getInsights',
+      );
 
       return response;
     } catch (error) {
+      // Falha de auditoria não é falha do provedor: não vira fallback.
+      if (error instanceof AiInteractionPersistenceException) {
+        throw error;
+      }
       const message = error instanceof Error ? error.message : String(error);
       interaction.status = AiInteractionStatus.ERROR;
       interaction.error_message = message;
@@ -1296,10 +1322,19 @@ export class AiService {
       interaction.latency_ms = Date.now() - startTime;
       interaction.confidence = this.toConfidenceLevel(confidence);
       interaction.needs_human_review = false;
-      await this.interactionRepo.save(interaction);
+      await persistAiInteractionOrThrow(
+        this.interactionRepo,
+        interaction,
+        this.logger,
+        'analyzeApr',
+      );
 
       return normalizedResponse;
     } catch (error) {
+      // Falha de auditoria não é falha do provedor: não vira fallback.
+      if (error instanceof AiInteractionPersistenceException) {
+        throw error;
+      }
       const message = error instanceof Error ? error.message : String(error);
       interaction.status = AiInteractionStatus.ERROR;
       interaction.error_message = message;
@@ -1370,10 +1405,19 @@ export class AiService {
       interaction.latency_ms = Date.now() - startTime;
       interaction.confidence = this.toConfidenceLevel(confidence);
       interaction.needs_human_review = false;
-      await this.interactionRepo.save(interaction);
+      await persistAiInteractionOrThrow(
+        this.interactionRepo,
+        interaction,
+        this.logger,
+        'analyzePt',
+      );
 
       return normalized;
     } catch (error) {
+      // Falha de auditoria não é falha do provedor: não vira fallback.
+      if (error instanceof AiInteractionPersistenceException) {
+        throw error;
+      }
       const message = error instanceof Error ? error.message : String(error);
       interaction.status = AiInteractionStatus.ERROR;
       interaction.error_message = message;
@@ -1483,10 +1527,19 @@ export class AiService {
       interaction.tokens_used = inputTokens + outputTokens;
       interaction.confidence = this.toConfidenceLevel(confidence);
       interaction.needs_human_review = false;
-      await this.interactionRepo.save(interaction);
+      await persistAiInteractionOrThrow(
+        this.interactionRepo,
+        interaction,
+        this.logger,
+        'analyzeChecklist',
+      );
 
       return response;
     } catch (error) {
+      // Falha de auditoria não é falha do provedor: não vira fallback.
+      if (error instanceof AiInteractionPersistenceException) {
+        throw error;
+      }
       const message = error instanceof Error ? error.message : String(error);
       interaction.status = AiInteractionStatus.ERROR;
       interaction.error_message = message;
@@ -1571,10 +1624,19 @@ export class AiService {
       interaction.tokens_used = inputTokens + outputTokens;
       interaction.confidence = this.toConfidenceLevel(confidence);
       interaction.needs_human_review = false;
-      await this.interactionRepo.save(interaction);
+      await persistAiInteractionOrThrow(
+        this.interactionRepo,
+        interaction,
+        this.logger,
+        'generateDds',
+      );
 
       return response;
     } catch (error) {
+      // Falha de auditoria não é falha do provedor: não vira fallback.
+      if (error instanceof AiInteractionPersistenceException) {
+        throw error;
+      }
       const message = error instanceof Error ? error.message : String(error);
       interaction.status = AiInteractionStatus.ERROR;
       interaction.error_message = message;
@@ -1668,10 +1730,19 @@ export class AiService {
       interaction.tokens_used = inputTokens + outputTokens;
       interaction.confidence = this.toConfidenceLevel(confidence);
       interaction.needs_human_review = false;
-      await this.interactionRepo.save(interaction);
+      await persistAiInteractionOrThrow(
+        this.interactionRepo,
+        interaction,
+        this.logger,
+        'generateChecklist',
+      );
 
       return response;
     } catch (error) {
+      // Falha de auditoria não é falha do provedor: não vira fallback.
+      if (error instanceof AiInteractionPersistenceException) {
+        throw error;
+      }
       const message = error instanceof Error ? error.message : String(error);
       interaction.status = AiInteractionStatus.ERROR;
       interaction.error_message = message;

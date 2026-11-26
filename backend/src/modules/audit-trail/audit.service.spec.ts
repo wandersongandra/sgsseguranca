@@ -42,6 +42,37 @@ describe('AuditService', () => {
     expect(save).toHaveBeenCalledWith(payload);
   });
 
+  it('com manager, grava pelo repositório da transação e não pelo próprio', async () => {
+    const ownCreate = jest.fn();
+    const ownSave = jest.fn();
+    const txCreate = jest.fn((payload: Partial<AuditLog>) => payload);
+    const txSave = jest.fn((payload: Partial<AuditLog>) =>
+      Promise.resolve(payload),
+    );
+    const getRepository = jest.fn(() => ({ create: txCreate, save: txSave }));
+    const service = new AuditService({
+      create: ownCreate,
+      save: ownSave,
+    } as never);
+
+    await service.log(
+      {
+        userId: 'user-1',
+        action: AuditAction.DELETE,
+        entity: 'Risk',
+        entityId: 'risk-1',
+        ip: '127.0.0.1',
+        companyId: 'company-1',
+      },
+      { manager: { getRepository } as never },
+    );
+
+    expect(getRepository).toHaveBeenCalledTimes(1);
+    expect(txSave).toHaveBeenCalledTimes(1);
+    expect(ownCreate).not.toHaveBeenCalled();
+    expect(ownSave).not.toHaveBeenCalled();
+  });
+
   it('falha quando userId ou companyId não são informados', async () => {
     const service = new AuditService({
       create: jest.fn(),

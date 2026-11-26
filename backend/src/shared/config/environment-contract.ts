@@ -243,6 +243,7 @@ export const KNOWN_SGS_ENV_KEYS = new Set<string>([
   'EXPECT_REFRESH_COOKIES',
   'FEATURE_AI_ENABLED',
   'FIELD_ENCRYPTION_ENABLED',
+  'FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED',
   'FIELD_ENCRYPTION_HASH_KEY',
   'FIELD_ENCRYPTION_KEY',
   'FORBIDDEN_SPIKE_BLOCK_SECONDS',
@@ -1139,6 +1140,13 @@ export function validateCommonEnvironment(
     const databaseType =
       readString(env, 'DATABASE_TYPE').toLowerCase() || 'postgres';
     if (
+      (databaseType === 'sqlite' || databaseType === 'better-sqlite3') &&
+      nodeEnv !== 'development' &&
+      nodeEnv !== 'test'
+    ) {
+      throw new EnvironmentContractError('DATABASE_TYPE: SQLITE_LOCAL_ONLY');
+    }
+    if (
       databaseType !== 'sqlite' &&
       databaseType !== 'better-sqlite3' &&
       !hasUrl &&
@@ -1268,6 +1276,16 @@ export function validateCommonEnvironment(
 
     const encryptionEnabled =
       readString(env, 'FIELD_ENCRYPTION_ENABLED').toLowerCase() !== 'false';
+    const atRestWriteEnabled =
+      readString(
+        env,
+        'FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED',
+      ).toLowerCase() === 'true';
+    if (isNonLocal && atRestWriteEnabled && !encryptionEnabled) {
+      throw new EnvironmentContractError(
+        'FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED requires FIELD_ENCRYPTION_ENABLED=true',
+      );
+    }
     if (isNonLocal && encryptionEnabled) {
       assertSecret(env, 'FIELD_ENCRYPTION_KEY', {
         required: true,

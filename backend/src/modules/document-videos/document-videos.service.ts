@@ -3,6 +3,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash } from 'crypto';
@@ -143,52 +144,42 @@ export class DocumentVideosService {
       availability: 'stored',
     });
 
+    // O registro do anexo e o evento forense são confirmados juntos, e a
+    // compensação (apagar o arquivo já enviado) cobre SOMENTE esta transação.
+    // Antes o `try` também envolvia a listagem e o evento fora de transação:
+    // se o `save` já tivesse sido confirmado e um passo posterior falhasse, o
+    // arquivo era apagado e o registro continuava apontando para ele. Agora, ou
+    // tudo é confirmado (arquivo mantido) ou tudo é desfeito (arquivo removido).
+    let saved: DocumentVideoAttachment;
     try {
-      const saved = await this.documentVideoRepository.save(attachment);
-      await this.forensicTrailService.append({
-        eventType: FORENSIC_EVENT_TYPES.VIDEO_ATTACHMENT_UPLOADED,
-        module: input.module,
-        entityId: input.documentId,
-        companyId: input.companyId,
-        userId: input.uploadedById || undefined,
-        metadata: {
-          attachmentId: saved.id,
-          originalName: saved.original_name,
-          mimeType: saved.mime_type,
-          sizeBytes: saved.size_bytes,
-          keyFingerprint: storageKeyFingerprint(saved.storage_key),
-          fileHash: saved.file_hash,
-          processingStatus: saved.processing_status,
-          availability: saved.availability,
+      saved = await this.documentVideoRepository.manager.transaction(
+        async (manager) => {
+          const persisted = await manager
+            .getRepository(DocumentVideoAttachment)
+            .save(attachment);
+          await this.forensicTrailService.append(
+            {
+              eventType: FORENSIC_EVENT_TYPES.VIDEO_ATTACHMENT_UPLOADED,
+              module: input.module,
+              entityId: input.documentId,
+              companyId: input.companyId,
+              userId: input.uploadedById || undefined,
+              metadata: {
+                attachmentId: persisted.id,
+                originalName: persisted.original_name,
+                mimeType: persisted.mime_type,
+                sizeBytes: persisted.size_bytes,
+                keyFingerprint: storageKeyFingerprint(persisted.storage_key),
+                fileHash: persisted.file_hash,
+                processingStatus: persisted.processing_status,
+                availability: persisted.availability,
+              },
+            },
+            { manager },
+          );
+          return persisted;
         },
-      });
-      this.logger.log({
-        event: 'document_video_uploaded',
-        module: input.module,
-        entityId: input.documentId,
-        companyId: input.companyId,
-        attachmentId: saved.id,
-        keyFingerprint: storageKeyFingerprint(saved.storage_key),
-        mimeType: saved.mime_type,
-        sizeBytes: saved.size_bytes,
-        userId: input.uploadedById || undefined,
-      });
-
-      const attachments = await this.listByDocument({
-        companyId: input.companyId,
-        module: input.module,
-        documentId: input.documentId,
-      });
-
-      return {
-        entityId: input.documentId,
-        attachments,
-        attachmentCount: attachments.length,
-        storageMode: 'governed-storage',
-        degraded: false,
-        message: 'Vídeo governado anexado ao documento com sucesso.',
-        attachment: saved,
-      };
+      );
     } catch (error) {
       await cleanupUploadedFile(
         this.logger,
@@ -201,6 +192,36 @@ export class DocumentVideosService {
       );
       throw error;
     }
+
+    // Daqui em diante o anexo está confirmado: nenhuma falha abaixo pode
+    // apagar o arquivo.
+    this.logger.log({
+      event: 'document_video_uploaded',
+      module: input.module,
+      entityId: input.documentId,
+      companyId: input.companyId,
+      attachmentId: saved.id,
+      keyFingerprint: storageKeyFingerprint(saved.storage_key),
+      mimeType: saved.mime_type,
+      sizeBytes: saved.size_bytes,
+      userId: input.uploadedById || undefined,
+    });
+
+    const attachments = await this.listByDocument({
+      companyId: input.companyId,
+      module: input.module,
+      documentId: input.documentId,
+    });
+
+    return {
+      entityId: input.documentId,
+      attachments,
+      attachmentCount: attachments.length,
+      storageMode: 'governed-storage',
+      degraded: false,
+      message: 'Vídeo governado anexado ao documento com sucesso.',
+      attachment: saved,
+    };
   }
 
   async getAccess(
@@ -209,8 +230,14 @@ export class DocumentVideosService {
     this.assertSupportedModule(input.module);
     const attachment = await this.findActiveAttachmentOrThrow(input);
 
+    // Só a geração da URL assinada decide se o STORAGE está disponível. A
+    // trilha forense é tratada à parte: antes ela ficava no mesmo `try`, então
+    // uma falha só de auditoria, com a URL já gerada, marcava o vídeo como
+    // indisponível no storage.
+    let url: string | null = null;
+    let storageErrorName: string | null = null;
     try {
-      const url = await this.documentStorageService.getSignedUrl(
+      url = await this.documentStorageService.getSignedUrl(
         this.documentStorageService.referenceForExistingObject(
           attachment.storage_key,
           {
@@ -220,59 +247,43 @@ export class DocumentVideosService {
           'p1-document-storage-getSignedUrl',
         ),
       );
-      await this.forensicTrailService.append({
-        eventType: FORENSIC_EVENT_TYPES.VIDEO_ATTACHMENT_ACCESSED,
-        module: input.module,
-        entityId: input.documentId,
-        companyId: input.companyId,
-        metadata: {
-          attachmentId: attachment.id,
-          keyFingerprint: storageKeyFingerprint(attachment.storage_key),
-          mimeType: attachment.mime_type,
-          availability: 'ready',
-        },
-      });
-      this.logger.log({
-        event: 'document_video_access_resolved',
-        module: input.module,
-        entityId: input.documentId,
-        companyId: input.companyId,
-        attachmentId: attachment.id,
-        availability: 'ready',
-      });
-      return {
-        entityId: input.documentId,
-        attachmentId: attachment.id,
-        availability: 'ready',
-        url,
-        message: null,
-        video: attachment,
-      };
     } catch (error) {
-      await this.documentVideoRepository.update(
-        { id: attachment.id },
-        { availability: 'registered_without_signed_url' },
+      storageErrorName = error instanceof Error ? error.name : 'unknown_error';
+    }
+
+    if (storageErrorName !== null) {
+      // Falha real do storage: o estado degradado é persistido de propósito,
+      // pois alimenta a pendência "Vídeo governado indisponível" do dashboard.
+      // É best-effort: não impede a resposta.
+      if (attachment.availability !== 'registered_without_signed_url') {
+        try {
+          await this.documentVideoRepository.update(
+            { id: attachment.id },
+            { availability: 'registered_without_signed_url' },
+          );
+        } catch (updateError) {
+          this.logger.warn({
+            event: 'document_video_degraded_state_not_persisted',
+            companyId: input.companyId,
+            attachmentId: attachment.id,
+            errorName:
+              updateError instanceof Error ? updateError.name : 'unknown_error',
+          });
+        }
+      }
+      await this.recordVideoAccess(
+        input,
+        attachment,
+        'registered_without_signed_url',
+        storageErrorName,
       );
-      await this.forensicTrailService.append({
-        eventType: FORENSIC_EVENT_TYPES.VIDEO_ATTACHMENT_ACCESSED,
-        module: input.module,
-        entityId: input.documentId,
-        companyId: input.companyId,
-        metadata: {
-          attachmentId: attachment.id,
-          keyFingerprint: storageKeyFingerprint(attachment.storage_key),
-          mimeType: attachment.mime_type,
-          availability: 'registered_without_signed_url',
-          errorName: error instanceof Error ? error.name : 'unknown_error',
-        },
-      });
       this.logger.warn({
         event: 'document_video_access_storage_degraded',
         module: input.module,
         entityId: input.documentId,
         companyId: input.companyId,
         attachmentId: attachment.id,
-        errorName: error instanceof Error ? error.name : 'unknown_error',
+        errorName: storageErrorName,
       });
       return {
         entityId: input.documentId,
@@ -287,27 +298,164 @@ export class DocumentVideosService {
         },
       };
     }
+
+    // Falha de auditoria não é falha do storage: não marca o vídeo como
+    // degradado e não entrega a URL sem o registro do acesso.
+    await this.recordVideoAccess(input, attachment, 'ready');
+
+    // O vídeo voltou a abrir: desfaz um estado degradado antigo. Sem isso a
+    // pendência do dashboard (que abre o vídeo por este mesmo método) nunca
+    // saía, mesmo com o vídeo acessível.
+    let video = attachment;
+    if (attachment.availability === 'registered_without_signed_url') {
+      try {
+        await this.documentVideoRepository.update(
+          { id: attachment.id },
+          { availability: 'stored' },
+        );
+        video = { ...attachment, availability: 'stored' };
+      } catch (healError) {
+        this.logger.warn({
+          event: 'document_video_degraded_state_not_cleared',
+          companyId: input.companyId,
+          attachmentId: attachment.id,
+          errorName:
+            healError instanceof Error ? healError.name : 'unknown_error',
+        });
+      }
+    }
+
+    this.logger.log({
+      event: 'document_video_access_resolved',
+      module: input.module,
+      entityId: input.documentId,
+      companyId: input.companyId,
+      attachmentId: attachment.id,
+      availability: 'ready',
+    });
+    return {
+      entityId: input.documentId,
+      attachmentId: attachment.id,
+      availability: 'ready',
+      url,
+      message: null,
+      video,
+    };
+  }
+
+  /**
+   * Registra o acesso na trilha forense. Se não for possível registrar, falha
+   * de forma explícita (503): acesso a evidência sem rastro não é aceitável, e
+   * a falha não pode ser confundida com indisponibilidade do storage.
+   */
+  private async recordVideoAccess(
+    input: ScopedAttachmentInput,
+    attachment: DocumentVideoAttachment,
+    availability: DocumentVideoAccessAvailability,
+    errorName?: string,
+  ): Promise<void> {
+    try {
+      await this.forensicTrailService.append({
+        eventType: FORENSIC_EVENT_TYPES.VIDEO_ATTACHMENT_ACCESSED,
+        module: input.module,
+        entityId: input.documentId,
+        companyId: input.companyId,
+        metadata: {
+          attachmentId: attachment.id,
+          keyFingerprint: storageKeyFingerprint(attachment.storage_key),
+          mimeType: attachment.mime_type,
+          availability,
+          ...(errorName ? { errorName } : {}),
+        },
+      });
+    } catch (error) {
+      this.logger.error({
+        event: 'document_video_access_audit_failed',
+        module: input.module,
+        entityId: input.documentId,
+        companyId: input.companyId,
+        attachmentId: attachment.id,
+        errorName: error instanceof Error ? error.name : 'unknown_error',
+      });
+      throw new ServiceUnavailableException(
+        'Não foi possível registrar o acesso ao vídeo para auditoria. Tente novamente em instantes.',
+      );
+    }
   }
 
   async removeFromDocument(
     input: ScopedAttachmentInput & { removedById?: string | null },
   ): Promise<DocumentVideoAttachmentMutationResponse> {
     this.assertSupportedModule(input.module);
-    const attachment = await this.findActiveAttachmentOrThrow(input);
+    // Leitura sem lock: valida escopo e responde 404 rápido.
+    await this.findActiveAttachmentOrThrow(input);
 
-    attachment.removed_at = new Date();
-    attachment.removed_by_id = input.removedById || null;
-    attachment.availability = 'removed';
-    const savedAttachment = await this.documentVideoRepository.save(attachment);
+    // A remoção lógica e o evento forense são confirmados juntos, sob lock da
+    // linha do anexo. Antes eram gravações separadas (e o arquivo era apagado
+    // entre elas): uma falha da trilha forense devolvia 500 com o anexo já
+    // removido e o arquivo já apagado, e duas remoções simultâneas apagavam o
+    // arquivo e registravam o evento duas vezes.
+    const savedAttachment =
+      await this.documentVideoRepository.manager.transaction(
+        async (manager) => {
+          const repository = manager.getRepository(DocumentVideoAttachment);
+          const locked = await repository.findOne({
+            where: {
+              id: input.attachmentId,
+              company_id: input.companyId,
+              module: input.module,
+              document_id: input.documentId,
+              removed_at: IsNull(),
+            },
+            lock: { mode: 'pessimistic_write' },
+            loadEagerRelations: false,
+          });
 
+          if (!locked) {
+            throw new NotFoundException(
+              'Vídeo anexado não encontrado para o documento solicitado.',
+            );
+          }
+
+          locked.removed_at = new Date();
+          locked.removed_by_id = input.removedById || null;
+          locked.availability = 'removed';
+          const persisted = await repository.save(locked);
+
+          await this.forensicTrailService.append(
+            {
+              eventType: FORENSIC_EVENT_TYPES.VIDEO_ATTACHMENT_REMOVED,
+              module: input.module,
+              entityId: input.documentId,
+              companyId: input.companyId,
+              userId: input.removedById || undefined,
+              metadata: {
+                attachmentId: persisted.id,
+                keyFingerprint: storageKeyFingerprint(persisted.storage_key),
+                mimeType: persisted.mime_type,
+                // O arquivo só é apagado DEPOIS do commit; o resultado real da
+                // limpeza fica no log (`document_video_removed` /
+                // `document_video_storage_cleanup_failed`).
+                storageCleanup: 'requested',
+              },
+            },
+            { manager },
+          );
+
+          return persisted;
+        },
+      );
+
+    // Só depois de a remoção estar confirmada o arquivo é apagado (e a limpeza
+    // continua best-effort: falha vira `pending_manual_cleanup` no log).
     let storageCleanup: 'deleted' | 'pending_manual_cleanup' = 'deleted';
     try {
       await this.documentStorageService.deleteFile(
         this.documentStorageService.referenceForExistingObject(
-          attachment.storage_key,
+          savedAttachment.storage_key,
           {
             resourceType: 'document-video',
-            resourceId: attachment.id,
+            resourceId: savedAttachment.id,
           },
           'p1-document-storage-deleteFile',
         ),
@@ -319,31 +467,18 @@ export class DocumentVideosService {
         module: input.module,
         entityId: input.documentId,
         companyId: input.companyId,
-        attachmentId: attachment.id,
-        keyFingerprint: storageKeyFingerprint(attachment.storage_key),
+        attachmentId: savedAttachment.id,
+        keyFingerprint: storageKeyFingerprint(savedAttachment.storage_key),
         errorName: error instanceof Error ? error.name : 'unknown_error',
       });
     }
 
-    await this.forensicTrailService.append({
-      eventType: FORENSIC_EVENT_TYPES.VIDEO_ATTACHMENT_REMOVED,
-      module: input.module,
-      entityId: input.documentId,
-      companyId: input.companyId,
-      userId: input.removedById || undefined,
-      metadata: {
-        attachmentId: attachment.id,
-        keyFingerprint: storageKeyFingerprint(attachment.storage_key),
-        mimeType: attachment.mime_type,
-        storageCleanup,
-      },
-    });
     this.logger.log({
       event: 'document_video_removed',
       module: input.module,
       entityId: input.documentId,
       companyId: input.companyId,
-      attachmentId: attachment.id,
+      attachmentId: savedAttachment.id,
       storageCleanup,
       userId: input.removedById || undefined,
     });

@@ -123,6 +123,29 @@ describe('environment contract', () => {
     ).not.toThrow();
   });
 
+  it('aceita o rollout de criptografia em repouso apenas com criptografia ativa', () => {
+    expect(() =>
+      validateCommonEnvironment(
+        {
+          ...apiEnvironment(),
+          FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED: 'true',
+        },
+        { component: 'api' },
+      ),
+    ).not.toThrow();
+
+    expect(() =>
+      validateCommonEnvironment(
+        {
+          ...apiEnvironment(),
+          FIELD_ENCRYPTION_ENABLED: 'false',
+          FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED: 'true',
+        },
+        { component: 'api' },
+      ),
+    ).toThrow('FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED');
+  });
+
   it('aceita um alias de cada grupo de credenciais do banco', () => {
     const env: NodeJS.ProcessEnv = {
       ...apiEnvironment(),
@@ -141,6 +164,31 @@ describe('environment contract', () => {
     expect(() => validateCommonEnvironment(env, { component: 'api' })).toThrow(
       'DATABASE_URL or database host credentials: REQUIRED',
     );
+  });
+
+  it('restringe SQLite a development e test', () => {
+    for (const databaseType of ['sqlite', 'better-sqlite3']) {
+      expect(() =>
+        validateCommonEnvironment(
+          { ...apiEnvironment(), DATABASE_TYPE: databaseType },
+          { component: 'api' },
+        ),
+      ).toThrow('DATABASE_TYPE: SQLITE_LOCAL_ONLY');
+
+      for (const nodeEnv of ['development', 'test']) {
+        expect(() =>
+          validateCommonEnvironment(
+            {
+              ...apiEnvironment(),
+              NODE_ENV: nodeEnv,
+              DATABASE_TYPE: databaseType,
+              DATABASE_URL: '',
+            },
+            { component: 'api' },
+          ),
+        ).not.toThrow();
+      }
+    }
   });
 
   it('exige modo explícito de proxy em ambiente semelhante à produção', () => {

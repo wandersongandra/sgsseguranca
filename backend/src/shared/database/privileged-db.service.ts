@@ -7,6 +7,12 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Pool, PoolClient } from 'pg';
+import {
+  doesDatabaseUrlRequireSsl,
+  parseBooleanFlag,
+  resolveDbSslOptions,
+  stripDatabaseUrlSslMode,
+} from './db-ssl.util';
 
 /**
  * Conexao DEDICADA para operacoes privilegiadas (cross-tenant) — etapa 2 do
@@ -140,7 +146,33 @@ export class PrivilegedDbService implements OnModuleInit, OnModuleDestroy {
     fn: (client: PoolClient) => Promise<T>,
   ): Promise<T> {
     this.assertAvailable(operation);
-    return this.withPrivilegedClient(fn);
+    return this.withPrivilegedClient(async (client) => {
+      const result = await client.query<{ has_privileged_access: boolean }>(`
+        SELECT
+          r.rolsuper OR r.rolbypassrls OR
+          CASE
+            WHEN EXISTS (
+              SELECT 1 FROM pg_roles WHERE rolname = 'sgs_rls_bypass'
+            ) THEN pg_has_role(current_user, 'sgs_rls_bypass', 'MEMBER')
+            ELSE false
+          END AS has_privileged_access
+        FROM pg_roles r
+        WHERE r.rolname = current_user
+      `);
+
+      if (!result.rows[0]?.has_privileged_access) {
+        this.logger.error({
+          event: 'privileged_database_role_invalid',
+          operation,
+          severity: 'HIGH',
+        });
+        throw new ServiceUnavailableException(
+          'Operação administrativa indisponível: conexão sem privilégio de acesso global validado.',
+        );
+      }
+
+      return fn(client);
+    });
   }
 
   private getPool(): Pool {
@@ -151,18 +183,22 @@ export class PrivilegedDbService implements OnModuleInit, OnModuleDestroy {
     }
     if (!this.pool) {
       const url = this.adminUrl;
-      const requireSsl =
-        /sslmode=require/i.test(url) ||
-        String(this.config.get('DATABASE_SSL') ?? '').toLowerCase() === 'true';
-      const allowInsecure =
-        String(
-          this.config.get('DATABASE_SSL_ALLOW_INSECURE') ?? '',
-        ).toLowerCase() === 'true';
+      const ssl = resolveDbSslOptions({
+        isProduction: this.config.get<string>('NODE_ENV') === 'production',
+        sslEnabled:
+          parseBooleanFlag(this.config.get('DATABASE_SSL')) ||
+          parseBooleanFlag(this.config.get('BANCO_DE_DADOS_SSL')) ||
+          doesDatabaseUrlRequireSsl(url),
+        sslCA: this.config.get<string>('DATABASE_SSL_CA'),
+        allowInsecure: parseBooleanFlag(
+          this.config.get('DATABASE_SSL_ALLOW_INSECURE'),
+        ),
+      });
       const max = Number(this.config.get('DATABASE_ADMIN_POOL_MAX') ?? 3);
 
       this.pool = new Pool({
-        connectionString: url,
-        ssl: requireSsl ? { rejectUnauthorized: !allowInsecure } : undefined,
+        connectionString: stripDatabaseUrlSslMode(url),
+        ssl,
         max: Number.isFinite(max) && max > 0 ? max : 3,
         connectionTimeoutMillis: 10_000,
         idleTimeoutMillis: 30_000,
@@ -179,8 +215,11 @@ export class PrivilegedDbService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Executa `fn` com um client da conexao privilegiada. O client ja vem com
-   * statement_timeout aplicado. O caller e responsavel pela transacao e por
-   * qualquer `SET LOCAL app.is_super_admin = 'true'` que a operacao exigir.
+   * statement_timeout aplicado. O caller e responsavel por confirmar ou
+   * reverter sua transacao e por qualquer `SET LOCAL app.is_super_admin =
+   * 'true'` que a operacao exigir. Antes de devolver o client ao pool, o
+   * servico reverte transacao remanescente e limpa role/config de sessao; se
+   * nao conseguir, descarta a conexao.
    * Lanca se a conexao dedicada nao estiver configurada (checar isEnabled()).
    */
   async withPrivilegedClient<T>(
@@ -191,7 +230,23 @@ export class PrivilegedDbService implements OnModuleInit, OnModuleDestroy {
       await client.query("SET statement_timeout = '30000'");
       return await fn(client);
     } finally {
-      client.release();
+      let releaseError: Error | undefined;
+      try {
+        await client.query('ROLLBACK');
+        await client.query('RESET ROLE');
+        await client.query('RESET ALL');
+        await client.query("SET statement_timeout = '30000'");
+      } catch (error: unknown) {
+        releaseError =
+          error instanceof Error
+            ? error
+            : new Error('Privileged database connection reset failed');
+        this.logger.error({
+          event: 'privileged_database_client_reset_failed',
+          errorType: releaseError.name,
+        });
+      }
+      client.release(releaseError);
     }
   }
 

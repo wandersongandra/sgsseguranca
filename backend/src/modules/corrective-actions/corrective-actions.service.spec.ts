@@ -13,6 +13,9 @@ function makeService(overrides: {
   correctiveActionsRepository?: Partial<Repository<CorrectiveAction>>;
   tenantId?: string;
   nonConformitiesService?: { findOne: jest.Mock };
+  usersRepository?: { find: jest.Mock };
+  notificationsRepository?: { find: jest.Mock };
+  notificationsService?: { create: jest.Mock };
 }) {
   const repo = {
     find: jest.fn().mockResolvedValue([]),
@@ -50,15 +53,17 @@ function makeService(overrides: {
     ...overrides.correctiveActionsRepository,
   } as unknown as Repository<CorrectiveAction>;
 
-  const usersRepository = {} as Repository<User>;
-  const notificationsRepository = {} as Repository<Notification>;
+  const usersRepository = (overrides.usersRepository ??
+    {}) as unknown as Repository<User>;
+  const notificationsRepository = (overrides.notificationsRepository ??
+    {}) as unknown as Repository<Notification>;
   const tenantService = {
     getTenantId: jest.fn().mockReturnValue(overrides.tenantId ?? 'company-1'),
   } as unknown as TenantService;
   const nonConformitiesService = (overrides.nonConformitiesService ??
     {}) as never;
   const auditsService = {} as never;
-  const notificationsService = {} as never;
+  const notificationsService = (overrides.notificationsService ?? {}) as never;
 
   return new CorrectiveActionsService(
     repo,
@@ -72,6 +77,169 @@ function makeService(overrides: {
 }
 
 describe('CorrectiveActionsService', () => {
+  describe('runSlaEscalationSweep()', () => {
+    const makeOverdue = (
+      id: string,
+      overrides: Partial<CorrectiveAction> = {},
+    ): CorrectiveAction =>
+      ({
+        id,
+        title: `Ação ${id}`,
+        priority: 'high',
+        company_id: 'company-1',
+        responsible_user_id: 'user-1',
+        escalation_level: 0,
+        last_reminder_at: null,
+        due_date: new Date('2026-01-01'),
+        ...overrides,
+      }) as unknown as CorrectiveAction;
+
+    const setup = (options: {
+      actions: CorrectiveAction[];
+      sentToday?: Array<{ userId: string; title: string; data: unknown }>;
+      managers?: Array<{ id: string; profile: { nome: string } }>;
+    }) => {
+      const save = jest.fn((entity: CorrectiveAction) =>
+        Promise.resolve(entity),
+      );
+      const notificationsRepository = {
+        find: jest.fn().mockResolvedValue(options.sentToday ?? []),
+      };
+      const usersRepository = {
+        find: jest.fn().mockResolvedValue(options.managers ?? []),
+      };
+      const notificationsService = {
+        create: jest.fn().mockResolvedValue(undefined),
+      };
+      const service = makeService({
+        correctiveActionsRepository: {
+          update: jest.fn().mockResolvedValue({ affected: 0 }),
+          find: jest.fn().mockResolvedValue(options.actions),
+          save,
+        } as unknown as Partial<Repository<CorrectiveAction>>,
+        notificationsRepository,
+        usersRepository,
+        notificationsService,
+      });
+      return {
+        service,
+        save,
+        notificationsRepository,
+        usersRepository,
+        notificationsService,
+      };
+    };
+
+    it('notifica o mesmo responsável por cada ação vencida, não só pela primeira', async () => {
+      const { service, notificationsService, save } = setup({
+        actions: [makeOverdue('a1'), makeOverdue('a2'), makeOverdue('a3')],
+      });
+
+      const result = await service.runSlaEscalationSweep();
+
+      expect(result).toEqual({ overdueActions: 3, notificationsCreated: 3 });
+      expect(notificationsService.create).toHaveBeenCalledTimes(3);
+      const actionIds = notificationsService.create.mock.calls.map(
+        ([payload]: [{ data: { correctiveActionId: string } }]) =>
+          payload.data.correctiveActionId,
+      );
+      expect(actionIds).toEqual(['a1', 'a2', 'a3']);
+      expect(save).toHaveBeenCalledTimes(3);
+    });
+
+    it('não repete notificação já enviada hoje para a mesma ação', async () => {
+      const { service, notificationsService, save } = setup({
+        actions: [makeOverdue('a1'), makeOverdue('a2')],
+        sentToday: [
+          {
+            userId: 'user-1',
+            title: 'Escalonamento SLA CAPA Nível 1',
+            data: { correctiveActionId: 'a1' },
+          },
+        ],
+      });
+
+      const result = await service.runSlaEscalationSweep();
+
+      expect(result.notificationsCreated).toBe(1);
+      expect(notificationsService.create).toHaveBeenCalledTimes(1);
+      const [payload] = notificationsService.create.mock.calls[0] as [
+        { data: { correctiveActionId: string } },
+      ];
+      expect(payload.data.correctiveActionId).toBe('a2');
+      // A ação já notificada continua tendo o estado de escalonamento gravado.
+      expect(save).toHaveBeenCalledTimes(2);
+    });
+
+    it('consulta as notificações do dia uma única vez por execução', async () => {
+      const { service, notificationsRepository } = setup({
+        actions: [makeOverdue('a1'), makeOverdue('a2'), makeOverdue('a3')],
+      });
+
+      await service.runSlaEscalationSweep();
+
+      expect(notificationsRepository.find).toHaveBeenCalledTimes(1);
+    });
+
+    it('carrega os gestores uma única vez no nível 2, mesmo com várias ações', async () => {
+      const { service, usersRepository, notificationsService } = setup({
+        actions: [
+          makeOverdue('a1', { escalation_level: 1 }),
+          makeOverdue('a2', { escalation_level: 1 }),
+          makeOverdue('a3', { escalation_level: 1 }),
+        ],
+        managers: [
+          { id: 'mgr-1', profile: { nome: 'Supervisor' } },
+          { id: 'usr-9', profile: { nome: 'Operador' } },
+        ],
+      });
+
+      const result = await service.runSlaEscalationSweep();
+
+      expect(usersRepository.find).toHaveBeenCalledTimes(1);
+      // responsável + 1 gestor elegível por ação (o operador é ignorado)
+      expect(result.notificationsCreated).toBe(6);
+      const recipients = new Set(
+        notificationsService.create.mock.calls.map(
+          ([payload]: [{ userId: string }]) => payload.userId,
+        ),
+      );
+      expect(recipients).toEqual(new Set(['user-1', 'mgr-1']));
+    });
+
+    it('não consulta notificações nem usuários quando não há ações vencidas', async () => {
+      const { service, notificationsRepository, usersRepository } = setup({
+        actions: [],
+      });
+
+      await expect(service.runSlaEscalationSweep()).resolves.toEqual({
+        overdueActions: 0,
+        notificationsCreated: 0,
+      });
+      expect(notificationsRepository.find).not.toHaveBeenCalled();
+      expect(usersRepository.find).not.toHaveBeenCalled();
+    });
+
+    it('grava o estado da ação só depois de criar as notificações', async () => {
+      const order: string[] = [];
+      const { service, save, notificationsService } = setup({
+        actions: [makeOverdue('a1')],
+      });
+      notificationsService.create.mockImplementation(() => {
+        order.push('notify');
+        return Promise.resolve();
+      });
+      save.mockImplementation((entity: CorrectiveAction) => {
+        order.push('save');
+        return Promise.resolve(entity);
+      });
+
+      await service.runSlaEscalationSweep();
+
+      expect(order).toEqual(['notify', 'save']);
+    });
+  });
+
   describe('create()', () => {
     it('uses DEFAULT_SLA_BY_PRIORITY when sla_days and due_date are not provided', async () => {
       const saved: Partial<CorrectiveAction> = {};

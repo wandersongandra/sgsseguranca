@@ -4,40 +4,28 @@ import { ConfigService } from '@nestjs/config';
 import { DisasterRecoveryExecutionService } from './disaster-recovery-execution.service';
 import { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 
-function makeQueryRunner(selectRows: Array<{ id?: string }>) {
-  return {
-    isTransactionActive: true,
-    connect: jest.fn().mockResolvedValue(undefined),
-    startTransaction: jest.fn().mockResolvedValue(undefined),
+function makePrivilegedDb(selectRows: Array<{ id?: string }>) {
+  const client = {
     query: jest
       .fn()
-      .mockResolvedValueOnce(undefined) // SET TRANSACTION READ ONLY
-      .mockResolvedValueOnce(undefined) // SET LOCAL app.is_super_admin
-      .mockResolvedValueOnce(selectRows), // SELECT id FROM companies
-    commitTransaction: jest.fn().mockResolvedValue(undefined),
-    rollbackTransaction: jest.fn().mockResolvedValue(undefined),
-    release: jest.fn().mockResolvedValue(undefined),
+      .mockResolvedValueOnce({ rows: [] }) // BEGIN READ ONLY
+      .mockResolvedValueOnce({ rows: [] }) // SET LOCAL app.is_super_admin
+      .mockResolvedValueOnce({ rows: selectRows }), // SELECT id FROM companies
   };
+  return {
+    withRequiredPrivilegedClient: jest.fn(
+      (_operation: string, callback: (value: typeof client) => unknown) =>
+        callback(client),
+    ),
+  } as unknown as PrivilegedDbService;
 }
 
 describe('TenantBackupService.backupAllActiveTenants — trava de sanidade RLS', () => {
-  // PrivilegedDbService com isEnabled()=false: ativa o fallback via QueryRunner
-  // (comportamento enquanto DATABASE_ADMIN_URL não está configurada em Coolify).
-  const privilegedDb = {
-    isEnabled: jest.fn().mockReturnValue(false),
-  } as unknown as PrivilegedDbService;
-
   it('lança erro em vez de reportar sucesso vazio quando zero empresas ativas são encontradas', async () => {
-    // Regressão: zero empresas ativas é o sintoma de contexto RLS ausente
-    // (companies tem RLS FORCE) — confirmado empiricamente contra produção
-    // que, sem SET LOCAL app.is_super_admin, a query abaixo retorna 0 linhas
-    // mesmo havendo empresas ativas reais. Antes desta trava, o método
-    // retornava silenciosamente `{ queued: [] }` como se fosse sucesso.
-    const dataSource = {
-      createQueryRunner: jest.fn().mockReturnValue(makeQueryRunner([])),
-    } as unknown as DataSource;
+    const dataSource = {} as DataSource;
     const configService = {} as ConfigService;
     const executionService = {} as DisasterRecoveryExecutionService;
+    const privilegedDb = makePrivilegedDb([]);
 
     const service = new TenantBackupService(
       dataSource,
@@ -52,13 +40,10 @@ describe('TenantBackupService.backupAllActiveTenants — trava de sanidade RLS',
   });
 
   it('processa normalmente quando empresas ativas são encontradas', async () => {
-    const dataSource = {
-      createQueryRunner: jest
-        .fn()
-        .mockReturnValue(makeQueryRunner([{ id: 'company-1' }])),
-    } as unknown as DataSource;
+    const dataSource = {} as DataSource;
     const configService = {} as ConfigService;
     const executionService = {} as DisasterRecoveryExecutionService;
+    const privilegedDb = makePrivilegedDb([{ id: 'company-1' }]);
 
     const service = new TenantBackupService(
       dataSource,

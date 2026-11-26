@@ -11,6 +11,7 @@ describe('ConsentsService', () => {
   let versionsRepo: jest.Mocked<Repository<ConsentVersion>>;
   let userConsentsRepo: jest.Mocked<Repository<UserConsent>>;
   let tenantService: { getTenantId: jest.Mock };
+  let transaction: jest.Mock;
 
   const ACTIVE_VERSION = {
     id: 'version-active',
@@ -33,6 +34,12 @@ describe('ConsentsService', () => {
       create: jest.fn((input: unknown) => input),
       save: jest.fn((input: unknown) => Promise.resolve(input)),
     } as unknown as jest.Mocked<Repository<ConsentVersion>>;
+    // Executa o callback como o TypeORM faria dentro de uma transação,
+    // entregando um manager cujo repositório é o próprio mock.
+    transaction = jest.fn((callback: (manager: unknown) => Promise<unknown>) =>
+      callback({ getRepository: () => versionsRepo }),
+    );
+    (versionsRepo as unknown as { manager: unknown }).manager = { transaction };
 
     userConsentsRepo = {
       findOne: jest.fn().mockResolvedValue(null),
@@ -307,6 +314,71 @@ describe('ConsentsService', () => {
           retired_at: expect.any(Date) as Date,
         }),
       );
+    });
+
+    it('retira a versão anterior e cria a nova na mesma transação, com lock na ativa', async () => {
+      versionsRepo.findOne
+        .mockResolvedValueOnce(null) // não existe com essa label
+        .mockResolvedValueOnce(ACTIVE_VERSION); // versão ativa atual
+
+      await service.publishVersion({
+        type: 'ai_processing',
+        versionLabel: '2026-08-01',
+        bodyMd: 'novo texto',
+      });
+
+      expect(transaction).toHaveBeenCalledTimes(1);
+      expect(versionsRepo.findOne).toHaveBeenLastCalledWith(
+        expect.objectContaining({ lock: { mode: 'pessimistic_write' } }),
+      );
+      expect(versionsRepo.save).toHaveBeenCalledTimes(2);
+      expect(versionsRepo.save).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ id: 'version-active' }),
+      );
+      expect(versionsRepo.save).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          version_label: '2026-08-01',
+          body_hash: computeConsentBodyHash('novo texto'),
+        }),
+      );
+    });
+
+    it('propaga a falha da criação para a transação desfazer a aposentadoria', async () => {
+      versionsRepo.findOne
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ ...ACTIVE_VERSION });
+      versionsRepo.save
+        .mockResolvedValueOnce({ ...ACTIVE_VERSION })
+        .mockRejectedValueOnce(new Error('falha ao criar versao'));
+
+      await expect(
+        service.publishVersion({
+          type: 'ai_processing',
+          versionLabel: '2026-08-01',
+          bodyMd: 'novo texto',
+        }),
+      ).rejects.toThrow('falha ao criar versao');
+
+      // Os dois saves rodam no mesmo callback transacional: a rejeição faz o
+      // TypeORM dar rollback e a versão ativa anterior continua ativa.
+      expect(transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('não abre transação quando a label já existe com o mesmo conteúdo', async () => {
+      versionsRepo.findOne.mockResolvedValueOnce({
+        ...ACTIVE_VERSION,
+        body_hash: computeConsentBodyHash('texto original'),
+      });
+
+      await service.publishVersion({
+        type: 'ai_processing',
+        versionLabel: '2026-07-13',
+        bodyMd: 'texto original',
+      });
+
+      expect(transaction).not.toHaveBeenCalled();
     });
   });
 });

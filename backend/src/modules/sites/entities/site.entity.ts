@@ -10,6 +10,7 @@ import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
 
 @Entity('sites')
+@Index('UQ_sites_id_company_id', ['id', 'company_id'], { unique: true })
 export class Site extends BaseAuditEntity {
   @PrimaryGeneratedColumn('uuid')
   id: string;

@@ -32,7 +32,10 @@ import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/sit
 import { CreateChecklistDto } from './dto/create-checklist.dto';
 import { UpdateChecklistDto } from './dto/update-checklist.dto';
 import { MailService } from '../../infra/mail/mail.service';
-import { SignaturesService } from '../signatures/signatures.service';
+import {
+  SignaturesService,
+  type RemovedSignatureEvidence,
+} from '../signatures/signatures.service';
 import { DocumentStorageService } from '../../shared/services/document-storage.service';
 import { FileParserService } from '../document-import/services/file-parser.service';
 import {
@@ -72,6 +75,7 @@ import {
 } from '../ai/ai-llm.config';
 import { OpenAiCircuitBreakerService } from '../../shared/resilience/openai-circuit-breaker.service';
 import { escapeLikePattern } from '../../shared/utils/sql.util';
+import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
 import { sanitizePlainText } from '../../shared/utils/plain-text-sanitizer.util';
 import {
   CHECKLIST_BARRIER_TYPE_VALUES,
@@ -1643,15 +1647,23 @@ export class ChecklistsService {
     });
   }
 
-  private async resetChecklistSignatures(
+  /**
+   * Invalida as assinaturas do checklist dentro da transação que grava a
+   * mudança que as invalidou: ou as duas confirmam, ou nenhuma (um conteúdo
+   * alterado nunca fica com assinaturas válidas sobre a versão antiga). Os
+   * arquivos de evidência só podem ser apagados depois do commit, por
+   * `finishChecklistSignaturesReset`.
+   */
+  private async removeChecklistSignaturesWithin(
+    manager: EntityManager,
     checklist: Pick<Checklist, 'id' | 'company_id' | 'site_id' | 'is_modelo'>,
-    reason: string,
-  ): Promise<boolean> {
+  ): Promise<RemovedSignatureEvidence> {
     if (checklist.is_modelo) {
-      return false;
+      return { removedCount: 0, evidenceFiles: [] };
     }
 
-    const removedCount = await this.signaturesService.removeByDocumentSystem(
+    return this.signaturesService.removeByDocumentSystem(
+      manager,
       checklist.id,
       'CHECKLIST',
       {
@@ -1659,11 +1671,25 @@ export class ChecklistsService {
         siteId: checklist.site_id,
       },
     );
+  }
 
-    if (removedCount > 0) {
+  /** Passo posterior ao commit de `removeChecklistSignaturesWithin`. */
+  private async finishChecklistSignaturesReset(
+    checklist: Pick<Checklist, 'id' | 'company_id' | 'site_id' | 'is_modelo'>,
+    reset: RemovedSignatureEvidence,
+    reason: string,
+  ): Promise<boolean> {
+    if (reset.evidenceFiles.length > 0) {
+      await this.signaturesService.cleanupRemovedSignatureEvidence(
+        reset.evidenceFiles,
+        checklist.id,
+      );
+    }
+
+    if (reset.removedCount > 0) {
       this.logChecklistEvent('checklist_signatures_reset', checklist, {
         reason,
-        removedCount,
+        removedCount: reset.removedCount,
       });
       return true;
     }
@@ -2447,6 +2473,9 @@ export class ChecklistsService {
   ): Promise<ChecklistResponseDto> {
     const { siteIds, siteScope, isSuperAdmin } = this.getTenantContextOrThrow();
     const checklist = await this.findOneEntity(id);
+    // Capturada ANTES de aplicar o DTO: é a versão sobre a qual esta edição foi
+    // feita; a gravação abaixo a confere sob lock.
+    const loadedVersion = checklist.row_version;
     this.assertChecklistDocumentMutable(checklist);
     const allowedGovernedPhotoReferences =
       this.getAllowedGovernedChecklistPhotoReferences(checklist);
@@ -2552,7 +2581,31 @@ export class ChecklistsService {
     });
     this.assertChecklistExecutionRequirements(checklist);
     await this.validateChecklistRelations(checklist);
-    const saved: Checklist = await this.checklistsRepository.save(checklist);
+    // Sem a conferência, o `save` da linha inteira reverteria colunas gravadas
+    // por outra requisição entre a leitura e esta gravação (PDF final, fotos
+    // anexadas, status).
+    const { saved, signatureReset } =
+      await this.checklistsRepository.manager.transaction(async (manager) => {
+        await lockAndAssertRowVersion(
+          manager,
+          Checklist,
+          checklist.id,
+          loadedVersion,
+          'O checklist',
+        );
+        const persisted: Checklist = await manager
+          .getRepository(Checklist)
+          .save(checklist);
+        // As assinaturas atestam o conteúdo anterior: a invalidação confirma
+        // junto com a mudança que a motivou, nunca depois dela.
+        const materialChanged =
+          previousMaterialSnapshot !==
+          this.buildChecklistMaterialSnapshot(persisted);
+        const signatureReset: RemovedSignatureEvidence = materialChanged
+          ? await this.removeChecklistSignaturesWithin(manager, persisted)
+          : { removedCount: 0, evidenceFiles: [] };
+        return { saved: persisted, signatureReset };
+      });
     const nextPhotoEntries = this.getGovernedChecklistPhotoEntries(saved);
     const nextPhotoReferences = new Set(
       nextPhotoEntries.map((entry) => entry.reference),
@@ -2566,11 +2619,11 @@ export class ChecklistsService {
         removedPhotoEntries,
       );
     }
-    const materialChanged =
-      previousMaterialSnapshot !== this.buildChecklistMaterialSnapshot(saved);
-    const signaturesReset = materialChanged
-      ? await this.resetChecklistSignatures(saved, 'material_update')
-      : false;
+    const signaturesReset = await this.finishChecklistSignaturesReset(
+      saved,
+      signatureReset,
+      'material_update',
+    );
 
     try {
       this.notificationsGateway.sendToCompany(
@@ -2598,6 +2651,7 @@ export class ChecklistsService {
 
   async remove(id: string): Promise<void> {
     const checklist = await this.findOneEntity(id);
+    const loadedVersion = checklist.row_version;
     if (checklist.pdf_file_key) {
       throw new BadRequestException(
         'Somente checklists sem PDF final podem ser removidos. Use os fluxos formais de cancelamento/encerramento para registros já emitidos.',
@@ -2606,9 +2660,22 @@ export class ChecklistsService {
     const governedPhotoEntries =
       this.getGovernedChecklistPhotoEntries(checklist);
 
-    // Garante que o remove seja transacional: o governance já envolve registry + forensic + softDelete em tx.
-    // Reforçamos explicitamente com tx no service para o reset de signatures (alinhado com task).
-    await this.dataSource.transaction(async (_manager) => {
+    // A regra "sem PDF final" acima só vale se a linha não mudou desde a
+    // leitura. O registry, o soft delete e o evento forense confirmam na mesma
+    // transação do guard; o arquivo do storage só é apagado depois do commit.
+    let removedPdfKey: string | undefined;
+    let signatureReset: RemovedSignatureEvidence = {
+      removedCount: 0,
+      evidenceFiles: [],
+    };
+    await this.checklistsRepository.manager.transaction(async (manager) => {
+      await lockAndAssertRowVersion(
+        manager,
+        Checklist,
+        checklist.id,
+        loadedVersion,
+        'O checklist',
+      );
       await this.documentGovernanceService.removeFinalDocumentReference({
         companyId: checklist.company_id,
         module: 'checklist',
@@ -2620,19 +2687,43 @@ export class ChecklistsService {
         removeEntityState: async (innerManager) => {
           await innerManager.getRepository(Checklist).softDelete(checklist.id);
         },
-        cleanupStoredFile: (fileKey) =>
-          this.documentStorageService.deleteFile(
-            this.documentStorageService.referenceForExistingObject(
-              fileKey,
-              {
-                resourceType: 'checklist',
-                resourceId: checklist.id,
-              },
-              'p1-document-storage-deleteFile',
-            ),
-          ),
+        // Com `transactionManager` este callback roda antes do commit externo:
+        // só capturamos a chave e apagamos o objeto depois do commit.
+        cleanupStoredFile: (fileKey) => {
+          removedPdfKey = fileKey;
+          return Promise.resolve();
+        },
+        transactionManager: manager,
       });
+      // As assinaturas de um documento excluído saem na mesma transação da
+      // exclusão (soft delete); os arquivos de evidência, depois do commit.
+      signatureReset = await this.removeChecklistSignaturesWithin(
+        manager,
+        checklist,
+      );
     });
+
+    if (removedPdfKey) {
+      await this.documentStorageService
+        .deleteFile(
+          this.documentStorageService.referenceForExistingObject(
+            removedPdfKey,
+            {
+              resourceType: 'checklist',
+              resourceId: checklist.id,
+            },
+            'p1-document-storage-deleteFile',
+          ),
+        )
+        .catch((error) => {
+          this.logger.warn({
+            event: 'checklist_final_pdf_cleanup_failed_on_remove',
+            checklistId: checklist.id,
+            keyFingerprint: storageKeyFingerprint(removedPdfKey as string),
+            errorName: error instanceof Error ? error.name : 'unknown_error',
+          });
+        });
+    }
 
     if (governedPhotoEntries.length > 0) {
       await this.cleanupGovernedChecklistPhotoFiles(
@@ -2641,10 +2732,11 @@ export class ChecklistsService {
       );
     }
 
-    // Reset de signatures em transação dedicada (removeByDocumentSystem usa softDelete agora)
-    await this.dataSource.transaction(async (_txManager) => {
-      await this.resetChecklistSignatures(checklist, 'checklist_removed');
-    });
+    await this.finishChecklistSignaturesReset(
+      checklist,
+      signatureReset,
+      'checklist_removed',
+    );
   }
 
   async attachEquipmentPhoto(
@@ -2689,21 +2781,30 @@ export class ChecklistsService {
 
       // Substituição atômica: a foto anterior é lida da linha travada, evitando
       // que uma escrita concorrente (ex.: foto de item) seja perdida no save.
-      const { saved, result: previousGovernedPhoto } =
-        await this.mutateChecklistLocked(id, (locked) => {
-          this.assertChecklistDocumentMutable(locked);
-          const currentEquipmentPhoto =
-            typeof locked.foto_equipamento === 'string'
-              ? locked.foto_equipamento
-              : null;
-          const previous = currentEquipmentPhoto
-            ? this.parseGovernedChecklistPhotoReference(currentEquipmentPhoto)
-            : null;
-          locked.foto_equipamento = photoReference;
-          return previous;
-        });
-      const signaturesReset = await this.resetChecklistSignatures(
+      const {
         saved,
+        result: { previous: previousGovernedPhoto, signatureReset },
+      } = await this.mutateChecklistLocked(id, async (locked, manager) => {
+        this.assertChecklistDocumentMutable(locked);
+        const currentEquipmentPhoto =
+          typeof locked.foto_equipamento === 'string'
+            ? locked.foto_equipamento
+            : null;
+        const previous = currentEquipmentPhoto
+          ? this.parseGovernedChecklistPhotoReference(currentEquipmentPhoto)
+          : null;
+        locked.foto_equipamento = photoReference;
+        // A foto muda o conteúdo atestado: as assinaturas saem na mesma
+        // transação que grava a foto.
+        const signatureReset = await this.removeChecklistSignaturesWithin(
+          manager,
+          locked,
+        );
+        return { previous, signatureReset };
+      });
+      const signaturesReset = await this.finishChecklistSignaturesReset(
+        saved,
+        signatureReset,
         'equipment_photo_updated',
       );
 
@@ -2802,26 +2903,33 @@ export class ChecklistsService {
 
       // Append atômico: re-lê a linha sob lock para não perder fotos anexadas
       // concorrentemente na mesma checklist (read-modify-write do jsonb).
-      const { saved, result: photoIndex } = await this.mutateChecklistLocked(
-        id,
-        (locked) => {
-          this.assertChecklistDocumentMutable(locked);
-          if (!Array.isArray(locked.itens) || !locked.itens[itemIndex]) {
-            throw new BadRequestException('Item do checklist não encontrado.');
-          }
-          const items = this.cloneChecklistItems(locked.itens);
-          const targetItem = items[itemIndex];
-          const nextPhotos = Array.isArray(targetItem.fotos)
-            ? [...targetItem.fotos]
-            : [];
-          nextPhotos.push(photoReference);
-          targetItem.fotos = nextPhotos;
-          locked.itens = items;
-          return nextPhotos.length - 1;
-        },
-      );
-      const signaturesReset = await this.resetChecklistSignatures(
+      const {
         saved,
+        result: { photoIndex, signatureReset },
+      } = await this.mutateChecklistLocked(id, async (locked, manager) => {
+        this.assertChecklistDocumentMutable(locked);
+        if (!Array.isArray(locked.itens) || !locked.itens[itemIndex]) {
+          throw new BadRequestException('Item do checklist não encontrado.');
+        }
+        const items = this.cloneChecklistItems(locked.itens);
+        const targetItem = items[itemIndex];
+        const nextPhotos = Array.isArray(targetItem.fotos)
+          ? [...targetItem.fotos]
+          : [];
+        nextPhotos.push(photoReference);
+        targetItem.fotos = nextPhotos;
+        locked.itens = items;
+        // A foto muda o conteúdo atestado: as assinaturas saem na mesma
+        // transação que grava a foto.
+        const signatureReset = await this.removeChecklistSignaturesWithin(
+          manager,
+          locked,
+        );
+        return { photoIndex: nextPhotos.length - 1, signatureReset };
+      });
+      const signaturesReset = await this.finishChecklistSignaturesReset(
+        saved,
+        signatureReset,
         'item_photo_added',
       );
 
@@ -3372,6 +3480,7 @@ export class ChecklistsService {
     userId?: string,
   ): Promise<{ fileKey: string; folderPath: string; originalName: string }> {
     const checklist = await this.findOneEntity(id);
+    const loadedVersion = checklist.row_version;
     await this.assertChecklistReadyForFinalPdf(checklist);
 
     const documentDate = this.getChecklistDocumentDate(checklist);
@@ -3421,6 +3530,16 @@ export class ChecklistsService {
         createdBy: userId || RequestContext.getUserId() || undefined,
         fileBuffer: file.buffer,
         persistEntityMetadata: async (manager) => {
+          // As pré-condições acima (status, assinaturas) foram conferidas numa
+          // leitura anterior ao upload; se o checklist mudou desde então, o PDF
+          // não pode ser vinculado a ele (o `catch` abaixo apaga o arquivo).
+          await lockAndAssertRowVersion(
+            manager,
+            Checklist,
+            checklist.id,
+            loadedVersion,
+            'O checklist',
+          );
           // SGS-CHK-CON-007: conditional update prevents double-emission race —
           // two concurrent attachPdf requests both pass assertChecklistReadyForFinalPdf
           // but only the first one's UPDATE matches (pdf_file_key IS NULL).

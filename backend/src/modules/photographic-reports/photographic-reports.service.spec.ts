@@ -333,7 +333,7 @@ describe('PhotographicReportsService', () => {
     );
   });
 
-  it('create() usa apenas o usuário autenticado como created_by', async () => {
+  describe('create()', () => {
     const reportDraft = {
       id: 'report-1',
       company_id: 'company-1',
@@ -347,23 +347,7 @@ describe('PhotographicReportsService', () => {
       status: PhotographicReportStatus.RASCUNHO,
     } as unknown as PhotographicReport;
 
-    reportRepository.create.mockImplementation(
-      (input: DeepPartial<PhotographicReport>) =>
-        ({ ...reportDraft, ...input }) as PhotographicReport,
-    );
-    reportRepository.save.mockResolvedValue(reportDraft);
-    reportRepository.findOne.mockResolvedValue(reportDraft);
-    dayRepository.create.mockImplementation(
-      (input: DeepPartial<PhotographicReportDay>) =>
-        input as PhotographicReportDay,
-    );
-    dayRepository.save.mockResolvedValue({
-      id: 'day-1',
-    } as unknown as PhotographicReportDay);
-
-    jest.spyOn(RequestContext, 'getUserId').mockReturnValue('auth-user-1');
-
-    const forgedPayload = {
+    const createDto = {
       client_name: 'Cliente X',
       project_name: 'Obra Y',
       activity_type: 'Inspecao visual',
@@ -375,12 +359,85 @@ describe('PhotographicReportsService', () => {
       created_by: 'forged-user',
     } as unknown as CreatePhotographicReportDto;
 
-    await service.create(forgedPayload);
+    /** Transação de teste que registra a ordem das gravações e o desfecho. */
+    const useTransaction = (options?: { failDaySave?: Error }) => {
+      const events: string[] = [];
+      const reportSave = jest.fn((entity: PhotographicReport) => {
+        events.push('report');
+        return Promise.resolve({ ...reportDraft, ...entity });
+      });
+      const daySave = jest.fn(() => {
+        events.push('day');
+        return options?.failDaySave
+          ? Promise.reject(options.failDaySave)
+          : Promise.resolve({ id: 'day-1' });
+      });
+      const innerManager = {
+        getRepository: (entity: unknown) =>
+          entity === PhotographicReport
+            ? { save: reportSave }
+            : {
+                create: (input: DeepPartial<PhotographicReportDay>) => input,
+                save: daySave,
+              },
+      };
+      (reportRepository as unknown as { manager: unknown }).manager = {
+        transaction: jest.fn(
+          async (callback: (manager: unknown) => Promise<unknown>) => {
+            try {
+              const result = await callback(innerManager);
+              events.push('commit');
+              return result;
+            } catch (error) {
+              events.push('rollback');
+              throw error;
+            }
+          },
+        ),
+      };
+      return { events, daySave };
+    };
 
-    const payload = reportRepository.create.mock.calls[0]?.[0];
-    expect(payload).toBeDefined();
-    expect(payload?.created_by).toBe('auth-user-1');
-    expect(payload?.created_by).not.toBe('forged-user');
+    beforeEach(() => {
+      reportRepository.create.mockImplementation(
+        (input: DeepPartial<PhotographicReport>) =>
+          ({ ...reportDraft, ...input }) as PhotographicReport,
+      );
+      reportRepository.findOne.mockResolvedValue(reportDraft);
+    });
+
+    it('usa apenas o usuário autenticado como created_by', async () => {
+      useTransaction();
+      jest.spyOn(RequestContext, 'getUserId').mockReturnValue('auth-user-1');
+
+      await service.create(createDto);
+
+      const payload = reportRepository.create.mock.calls[0]?.[0];
+      expect(payload).toBeDefined();
+      expect(payload?.created_by).toBe('auth-user-1');
+      expect(payload?.created_by).not.toBe('forged-user');
+    });
+
+    it('grava o relatório e o dia inicial na mesma transação', async () => {
+      const { events } = useTransaction();
+
+      await service.create(createDto);
+
+      expect(events).toEqual(['report', 'day', 'commit']);
+    });
+
+    it('desfaz o relatório quando o dia inicial não pode ser gravado', async () => {
+      const { events } = useTransaction({
+        failDaySave: new Error('day insert failed'),
+      });
+
+      await expect(service.create(createDto)).rejects.toThrow(
+        'day insert failed',
+      );
+
+      expect(events).toEqual(['report', 'day', 'rollback']);
+      expect(reportRepository.findOne).not.toHaveBeenCalled();
+    });
   });
 
   it('findPaginated rejeita search inválido em vez de estourar 500', async () => {

@@ -508,8 +508,9 @@ export class TenantBackupService {
   private async withTenantExportReadContext<T>(
     operation: (query: BackupReadQuery) => Promise<T>,
   ): Promise<T> {
-    if (this.privilegedDb.isEnabled()) {
-      return this.privilegedDb.withPrivilegedClient(async (client) => {
+    return this.privilegedDb.withRequiredPrivilegedClient(
+      'tenant_backup_export',
+      async (client) => {
         let transactionStarted = false;
         try {
           await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -543,51 +544,8 @@ export class TenantBackupService {
           }
           throw error;
         }
-      });
-    }
-
-    const queryRunner = this.dataSource.createQueryRunner();
-    try {
-      await queryRunner.connect();
-      await queryRunner.startTransaction('REPEATABLE READ');
-      await queryRunner.query('SET TRANSACTION READ ONLY');
-      await queryRunner.query("SET LOCAL app.is_super_admin = 'true'");
-
-      const query: BackupReadQuery = async <
-        Row extends Record<string, unknown>,
-      >(
-        sql: string,
-        parameters?: unknown[],
-      ): Promise<Row[]> => {
-        const rows: unknown = await queryRunner.query(sql, parameters);
-        return rows as Row[];
-      };
-
-      const result = await operation(query);
-      await queryRunner.commitTransaction();
-      return result;
-    } catch (error) {
-      if (queryRunner.isTransactionActive) {
-        try {
-          await queryRunner.rollbackTransaction();
-        } catch (rollbackError) {
-          this.reportTenantExportCleanupFailure(
-            'tenant_export_fallback_rollback_failed',
-            rollbackError,
-          );
-        }
-      }
-      throw error;
-    } finally {
-      try {
-        await queryRunner.release();
-      } catch (releaseError) {
-        this.reportTenantExportCleanupFailure(
-          'tenant_export_query_runner_release_failed',
-          releaseError,
-        );
-      }
-    }
+      },
+    );
   }
 
   private reportTenantExportCleanupFailure(
@@ -1306,8 +1264,9 @@ export class TenantBackupService {
   private async executeTenantRestore(
     input: RestoreExecutionInput,
   ): Promise<void> {
-    if (this.privilegedDb.isEnabled()) {
-      await this.privilegedDb.withPrivilegedClient(async (client) => {
+    await this.privilegedDb.withRequiredPrivilegedClient(
+      'tenant_backup_restore',
+      async (client) => {
         let transactionStarted = false;
         try {
           await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
@@ -1336,38 +1295,8 @@ export class TenantBackupService {
           }
           throw error;
         }
-      });
-      return;
-    }
-
-    const queryRunner = this.dataSource.createQueryRunner();
-    try {
-      await queryRunner.connect();
-      await queryRunner.startTransaction('SERIALIZABLE');
-      await this.executeTenantRestoreInTransaction(queryRunner, input);
-      await queryRunner.commitTransaction();
-    } catch (error) {
-      if (queryRunner.isTransactionActive) {
-        try {
-          await queryRunner.rollbackTransaction();
-        } catch (rollbackError) {
-          this.reportTenantExportCleanupFailure(
-            'tenant_restore_fallback_rollback_failed',
-            rollbackError,
-          );
-        }
-      }
-      throw error;
-    } finally {
-      try {
-        await queryRunner.release();
-      } catch (releaseError) {
-        this.reportTenantExportCleanupFailure(
-          'tenant_restore_query_runner_release_failed',
-          releaseError,
-        );
-      }
-    }
+      },
+    );
   }
 
   private async executeTenantRestoreInTransaction(

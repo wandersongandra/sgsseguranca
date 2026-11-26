@@ -11,8 +11,9 @@
 } from 'typeorm';
 import { User } from '../../users/entities/user.entity';
 
-@Index('IDX_user_mfa_credentials_user_type', ['user_id', 'type'], {
+@Index('IDX_user_mfa_credentials_user_type_active', ['user_id', 'type'], {
   unique: true,
+  where: '"deleted_at" IS NULL',
 })
 @Entity('user_mfa_credentials')
 export class UserMfaCredential {

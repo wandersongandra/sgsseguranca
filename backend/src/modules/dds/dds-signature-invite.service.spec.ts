@@ -129,6 +129,8 @@ describe('DdsSignatureInviteService', () => {
     save: jest.fn((input: Partial<DdsSignatureInvite>) =>
       Promise.resolve(input as DdsSignatureInvite),
     ),
+    update: jest.fn(() => Promise.resolve({ affected: 1 })),
+    findOne: jest.fn(),
     find: jest.fn(() => Promise.resolve([] as DdsSignatureInvite[])),
   };
 
@@ -536,9 +538,27 @@ describe('DdsSignatureInviteService', () => {
 
       await service.getPublicContext(token);
 
-      expect(inviteRepository.save).toHaveBeenCalledTimes(1);
-      const saved = inviteRepository.save.mock.calls[0]?.[0];
-      expect(saved.last_viewed_at).toBeInstanceOf(Date);
+      // Só as colunas de visualização, e só se o convite continua ativo: um
+      // `save` da linha inteira reativaria um link revogado por outra requisição.
+      expect(inviteRepository.save).not.toHaveBeenCalled();
+      expect(inviteRepository.update).toHaveBeenCalledTimes(1);
+      const [criteria, changes] = inviteRepository.update.mock
+        .calls[0] as unknown as [
+        Record<string, unknown>,
+        Record<string, unknown>,
+      ];
+      expect(criteria).toMatchObject({
+        id: TEST_INVITE_ID,
+        company_id: TEST_COMPANY_ID,
+        dds_id: TEST_DDS_ID,
+      });
+      expect(criteria.used_at).toBeDefined();
+      expect(criteria.revoked_at).toBeDefined();
+      expect(Object.keys(changes).sort()).toEqual([
+        'last_viewed_at',
+        'updated_at',
+      ]);
+      expect(changes.last_viewed_at).toBeInstanceOf(Date);
     });
 
     it('nao toca last_viewed_at quando invite ja foi utilizado', async () => {
@@ -551,6 +571,7 @@ describe('DdsSignatureInviteService', () => {
       await service.getPublicContext(token);
 
       expect(inviteRepository.save).not.toHaveBeenCalled();
+      expect(inviteRepository.update).not.toHaveBeenCalled();
     });
 
     it('lanca ForbiddenException para token com portal errado', async () => {
@@ -610,6 +631,80 @@ describe('DdsSignatureInviteService', () => {
     });
   });
 
+  describe('revokeInviteById', () => {
+    const dds = {
+      id: TEST_DDS_ID,
+      company_id: TEST_COMPANY_ID,
+      site_id: 'site-1',
+    } as unknown as Dds;
+    const activeInvite = () =>
+      ({
+        id: TEST_INVITE_ID,
+        dds_id: TEST_DDS_ID,
+        company_id: TEST_COMPANY_ID,
+        used_at: null,
+        revoked_at: null,
+      }) as unknown as DdsSignatureInvite;
+
+    it('revoga por atualização condicional, sem regravar a linha inteira', async () => {
+      ddsRepository.findOne.mockResolvedValue(dds);
+      inviteRepository.findOne.mockResolvedValue(activeInvite());
+
+      const result = await service.revokeInviteById(
+        TEST_DDS_ID,
+        TEST_INVITE_ID,
+      );
+
+      expect(result.inviteId).toBe(TEST_INVITE_ID);
+      expect(inviteRepository.save).not.toHaveBeenCalled();
+      const [criteria, changes] = inviteRepository.update.mock
+        .calls[0] as unknown as [
+        Record<string, unknown>,
+        Record<string, unknown>,
+      ];
+      expect(criteria).toMatchObject({
+        id: TEST_INVITE_ID,
+        dds_id: TEST_DDS_ID,
+        company_id: TEST_COMPANY_ID,
+      });
+      expect(criteria.used_at).toBeDefined();
+      expect(criteria.revoked_at).toBeDefined();
+      expect(Object.keys(changes).sort()).toEqual(['revoked_at', 'updated_at']);
+    });
+
+    it('recusa quando o convite foi usado para assinar entre a leitura e a revogação', async () => {
+      // Com `save` da linha inteira, isto apagaria o `used_at` do convite.
+      ddsRepository.findOne.mockResolvedValue(dds);
+      inviteRepository.findOne
+        .mockResolvedValueOnce(activeInvite())
+        .mockResolvedValueOnce({
+          ...activeInvite(),
+          used_at: new Date('2026-06-20T16:00:00.000Z'),
+        });
+      inviteRepository.update.mockResolvedValueOnce({ affected: 0 });
+
+      await expect(
+        service.revokeInviteById(TEST_DDS_ID, TEST_INVITE_ID),
+      ).rejects.toThrow('já foi utilizado para assinar');
+      expect(inviteRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('recusa quando outra requisição já revogou o convite', async () => {
+      ddsRepository.findOne.mockResolvedValue(dds);
+      inviteRepository.findOne
+        .mockResolvedValueOnce(activeInvite())
+        .mockResolvedValueOnce({
+          ...activeInvite(),
+          revoked_at: new Date('2026-06-20T16:00:00.000Z'),
+        });
+      inviteRepository.update.mockResolvedValueOnce({ affected: 0 });
+
+      await expect(
+        service.revokeInviteById(TEST_DDS_ID, TEST_INVITE_ID),
+      ).rejects.toThrow('já foi revogado');
+    });
+  });
+
   describe('submitPublicSignature', () => {
     it('rejeita payload PNG vazio ou com base64 inválido antes de validar o token', async () => {
       await expect(
@@ -619,6 +714,106 @@ describe('DdsSignatureInviteService', () => {
         }),
       ).rejects.toMatchObject({
         status: 400,
+      });
+    });
+
+    describe('conferência do DDS sob lock', () => {
+      const validPng = 'data:image/png;base64,iVBORw0KGgo=';
+
+      /** Manager de teste que registra a ordem: lock do DDS, leitura do convite, escrita. */
+      const useManager = (options: { ddsRowExists: boolean }) => {
+        const events: string[] = [];
+        const manager = {
+          query: jest.fn((sql: string) => {
+            if (sql.includes('FOR UPDATE') && sql.includes('"dds"')) {
+              events.push('lock-dds');
+              return Promise.resolve(
+                options.ddsRowExists ? [{ id: TEST_DDS_ID }] : [],
+              );
+            }
+            return Promise.resolve([{ '?column?': 1 }]);
+          }),
+          getRepository: jest.fn((entity: unknown) =>
+            entity === DdsSignatureInvite
+              ? {
+                  createQueryBuilder: jest.fn(() => mockQueryBuilder),
+                  save: jest.fn((input: Partial<DdsSignatureInvite>) => {
+                    events.push('save-invite');
+                    return Promise.resolve(input as DdsSignatureInvite);
+                  }),
+                }
+              : { find: jest.fn(() => Promise.resolve([])) },
+          ),
+        };
+        inviteRepository.manager.transaction.mockImplementationOnce(((
+          callback: (m: typeof manager) => Promise<unknown>,
+        ) => Promise.resolve(callback(manager))) as never);
+        return { events, manager };
+      };
+
+      it('trava a linha do DDS antes de ler o convite e só então grava a assinatura', async () => {
+        const token = makeTestToken();
+        const invite = makeInvite(token, 'user-1');
+        const { events } = useManager({ ddsRowExists: true });
+        mockQueryBuilder.getOne.mockImplementation(() => {
+          events.push('load-invite');
+          return Promise.resolve(invite);
+        });
+        signaturesService.createWithManager.mockImplementation(() => {
+          events.push('create-signature');
+          return Promise.resolve({
+            id: 'sig-1',
+            signature_hash: 'hash-1',
+            signed_at: new Date('2026-06-22T12:00:00.000Z'),
+          });
+        });
+
+        const result = await service.submitPublicSignature(token, {
+          acceptedTerms: true,
+          signatureData: validPng,
+        });
+
+        expect(result).toMatchObject({ signed: true, signatureId: 'sig-1' });
+        expect(events).toEqual([
+          'lock-dds',
+          'load-invite',
+          'create-signature',
+          'save-invite',
+        ]);
+      });
+
+      it('recusa o link e não grava nada quando a linha do DDS não existe mais', async () => {
+        const token = makeTestToken();
+        const { events } = useManager({ ddsRowExists: false });
+
+        await expect(
+          service.submitPublicSignature(token, {
+            acceptedTerms: true,
+            signatureData: validPng,
+          }),
+        ).rejects.toMatchObject({ status: 403 });
+
+        expect(events).toEqual(['lock-dds']);
+        expect(signaturesService.createWithManager).not.toHaveBeenCalled();
+      });
+
+      it('recusa o link já invalidado por edição do DDS, sem assinar', async () => {
+        // O JOIN é lido depois do lock do DDS, então a versão é a confirmada.
+        const token = makeTestToken();
+        const invite = makeInvite(token, 'user-1');
+        invite.dds_version = 1;
+        (invite.dds as unknown as { version: number }).version = 2;
+        useManager({ ddsRowExists: true });
+        mockQueryBuilder.getOne.mockResolvedValue(invite);
+
+        await expect(
+          service.submitPublicSignature(token, {
+            acceptedTerms: true,
+            signatureData: validPng,
+          }),
+        ).rejects.toMatchObject({ status: 410 });
+
+        expect(signaturesService.createWithManager).not.toHaveBeenCalled();
       });
     });
   });

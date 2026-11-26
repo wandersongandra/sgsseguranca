@@ -8,17 +8,15 @@ type TestPgClient = {
   release: jest.Mock<void, [Error?]>;
 };
 
+type TestPgPoolCallback = (
+  err: Error | null,
+  client?: TestPgClient,
+  release?: (err?: Error) => void,
+) => void;
+
 type TestPgPool = {
-  connect: jest.Mock<
-    void,
-    [
-      (
-        err: Error | null,
-        client?: TestPgClient,
-        release?: (err?: Error) => void,
-      ) => void,
-    ]
-  >;
+  connect(callback: TestPgPoolCallback): void;
+  connect(): Promise<TestPgClient>;
 };
 
 function createClient(): TestPgClient {
@@ -33,9 +31,10 @@ function createClient(): TestPgClient {
 }
 
 function createPool(client: TestPgClient): TestPgPool {
-  return {
-    connect: jest.fn((callback) => callback(null, client)),
-  };
+  const connect = jest.fn((callback: TestPgPoolCallback) =>
+    callback(null, client),
+  );
+  return { connect } as unknown as TestPgPool;
 }
 
 describe('TenantDbContextService', () => {
@@ -125,16 +124,16 @@ describe('TenantDbContextService', () => {
     const service = buildService({ master: pool }, context);
 
     await service.onApplicationBootstrap();
-    const firstBorrow = await (pool.connect() as Promise<TestPgClient>);
+    const firstBorrow = await pool.connect();
     firstBorrow.release();
 
     context.companyId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-    const secondBorrow = await (pool.connect() as Promise<TestPgClient>);
+    const secondBorrow = await pool.connect();
     secondBorrow.release();
 
     context.companyId = undefined;
     context.userId = undefined;
-    const unscopedBorrow = await (pool.connect() as Promise<TestPgClient>);
+    const unscopedBorrow = await pool.connect();
     unscopedBorrow.release();
 
     expect(client.query).toHaveBeenCalledTimes(3);
@@ -320,7 +319,7 @@ describe('TenantDbContextService', () => {
     const result = await new Promise<{
       error: Error | null;
       receivedClient?: TestPgClient;
-      release?: (error?: Error) => void;
+      release?: (err?: Error) => void;
     }>((resolve) => {
       pool.connect((error, receivedClient, release) => {
         resolve({ error, receivedClient, release });

@@ -1,6 +1,6 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DeepPartial, Repository } from 'typeorm';
+import { DeepPartial, EntityManager, Repository } from 'typeorm';
 import { AuditLog } from './entities/audit-log.entity';
 import { AuditAction } from './enums/audit-action.enum';
 
@@ -30,7 +30,15 @@ export class AuditService {
     private readonly auditRepo: Repository<AuditLog>,
   ) {}
 
-  async log(data: AuditLogInput): Promise<void> {
+  /**
+   * Grava o registro de auditoria. Passe o `manager` da transação que grava a
+   * mudança auditada para que os dois sejam confirmados (ou desfeitos) juntos;
+   * sem ele, o registro é gravado numa instrução própria, como sempre foi.
+   */
+  async log(
+    data: AuditLogInput,
+    options?: { manager?: EntityManager },
+  ): Promise<void> {
     if (!data.userId || !data.companyId) {
       throw new InternalServerErrorException(
         'AuditService: userId e companyId são obrigatórios',
@@ -51,7 +59,10 @@ export class AuditService {
       after: after ?? undefined,
       timestamp: now,
     };
-    const log = this.auditRepo.create(logPayload);
-    await this.auditRepo.save(log);
+    const repository = options?.manager
+      ? options.manager.getRepository(AuditLog)
+      : this.auditRepo;
+    const log = repository.create(logPayload);
+    await repository.save(log);
   }
 }

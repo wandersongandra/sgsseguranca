@@ -217,6 +217,12 @@ jobs:
       FORGOT_PASSWORD_THROTTLE_LIMIT: 100
       CHANGE_PASSWORD_THROTTLE_LIMIT: 100
       DISABLE_LOGIN_THROTTLE_IN_DEV: true
+      # As migrations 0406 e 0408 recusam rodar sem a criptografia de campos ativa.
+      # Valores só de teste, os mesmos de backend/test/setup/test-env.ts.
+      FIELD_ENCRYPTION_ENABLED: true
+      FIELD_ENCRYPTION_KEY: test-field-encryption-key-xxxxxx
+      FIELD_ENCRYPTION_HASH_KEY: test-field-encryption-hash-key-0123456789abcdef
+      FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED: true
 
     steps:
       - name: Checkout
@@ -389,6 +395,12 @@ jobs:
       FORGOT_PASSWORD_THROTTLE_LIMIT: 100
       CHANGE_PASSWORD_THROTTLE_LIMIT: 100
       DISABLE_LOGIN_THROTTLE_IN_DEV: true
+      # As migrations 0406 e 0408 recusam rodar sem a criptografia de campos ativa.
+      # Valores só de teste, os mesmos de backend/test/setup/test-env.ts.
+      FIELD_ENCRYPTION_ENABLED: true
+      FIELD_ENCRYPTION_KEY: test-field-encryption-key-xxxxxx
+      FIELD_ENCRYPTION_HASH_KEY: test-field-encryption-hash-key-0123456789abcdef
+      FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED: true
 
     steps:
       - name: Checkout

@@ -1,5 +1,7 @@
-﻿import { Repository } from 'typeorm';
+﻿import { BadRequestException } from '@nestjs/common';
+import { Repository } from 'typeorm';
 import { NonConformitiesService, NcStatus } from './nonconformities.service';
+import { DuplicateCodigoNcException } from './exceptions/duplicate-codigo-nc.exception';
 import { NonConformity } from './entities/nonconformity.entity';
 import { NonConformityResponseDto } from './dto/nonconformity-response.dto';
 import { Checklist } from '../checklists/entities/checklist.entity';
@@ -703,6 +705,35 @@ describe('NonConformitiesService', () => {
     expect(repository.save).not.toHaveBeenCalled();
   });
 
+  it('código NC duplicado lança DuplicateCodigoNcException, que segue sendo um 400 BadRequestException', async () => {
+    // Quem chama o serviço internamente (ex.: abertura automática pela SOPHIE)
+    // reconhece "já existe" pelo tipo, sem comparar texto de mensagem.
+    repository.findOne.mockResolvedValueOnce({ id: 'nc-existing' });
+
+    const promise = service.create({
+      codigo_nc: 'nc-001',
+      tipo: 'Operacional',
+      data_identificacao: '2026-03-10',
+      local_setor_area: 'Área 1',
+      atividade_envolvida: 'Inspeção',
+      responsavel_area: 'Maria',
+      auditor_responsavel: 'João',
+      descricao: 'Descrição',
+      evidencia_observada: 'Evidência',
+      condicao_insegura: 'Condição',
+      requisito_nr: 'NR-1',
+      requisito_item: '1.1',
+      risco_perigo: 'Perigo',
+      risco_associado: 'Risco',
+      risco_nivel: 'Alto',
+      status: 'ABERTA',
+    });
+
+    await expect(promise).rejects.toBeInstanceOf(DuplicateCodigoNcException);
+    await expect(promise).rejects.toBeInstanceOf(BadRequestException);
+    await expect(promise).rejects.toMatchObject({ status: 400 });
+  });
+
   it('aceita checklist_id opcional ao criar NC e propaga no payload (validação tenant)', async () => {
     checklistsRepository.findOne.mockResolvedValueOnce({
       id: 'checklist-xyz',
@@ -1038,5 +1069,277 @@ describe('NonConformitiesService', () => {
       'Uma não conformidade deve ser criada com status ABERTA',
     );
     expect(repository.save).not.toHaveBeenCalled();
+  });
+
+  describe('auditoria gravada na mesma transação da mutação', () => {
+    const captureTransactionManager = () => {
+      const transaction = (
+        repository as unknown as { manager: { transaction: jest.Mock } }
+      ).manager.transaction;
+      const original = transaction.getMockImplementation() as (
+        callback: (manager: unknown) => Promise<unknown>,
+      ) => Promise<unknown>;
+      const captured: { manager?: unknown } = {};
+      transaction.mockImplementationOnce(
+        (callback: (manager: unknown) => Promise<unknown>) =>
+          original((manager) => {
+            captured.manager = manager;
+            return callback(manager);
+          }),
+      );
+      return captured;
+    };
+
+    const auditCalls = () =>
+      (auditService.log as jest.Mock).mock.calls as Array<
+        [unknown, { manager?: unknown } | undefined]
+      >;
+
+    const expectAuditUsedManager = (captured: { manager?: unknown }) => {
+      expect(auditCalls()).toHaveLength(1);
+      expect(captured.manager).toBeDefined();
+      expect(auditCalls()[0]?.[1]?.manager).toBe(captured.manager);
+    };
+
+    const failNextAudit = () =>
+      (auditService.log as jest.Mock).mockRejectedValueOnce(
+        new Error('audit insert failed'),
+      );
+
+    const createDto = {
+      codigo_nc: 'NC-AUD-TX',
+      tipo: 'Operacional',
+      data_identificacao: '2026-03-10',
+      local_setor_area: 'Área 1',
+      atividade_envolvida: 'Inspeção',
+      responsavel_area: 'Responsável',
+      auditor_responsavel: 'Auditor',
+      descricao: 'Descrição',
+      evidencia_observada: 'Evidência',
+      condicao_insegura: 'Condição insegura',
+      requisito_nr: 'NR-1',
+      requisito_item: '1.1',
+      risco_perigo: 'Perigo',
+      risco_associado: 'Risco',
+      risco_nivel: 'Alto',
+      status: 'ABERTA',
+    };
+
+    const readyToCloseNc = () =>
+      ({
+        id: 'nc-1',
+        company_id: 'company-1',
+        status: NcStatus.AGUARDANDO_VALIDACAO,
+        anexos: [],
+        closed_at: null,
+        resolved_by: null,
+        pdf_file_key: null,
+        deleted_at: null,
+        acao_definitiva_descricao: 'Instalar a proteção coletiva especificada.',
+        acao_definitiva_responsavel: 'Responsável da manutenção',
+        acao_definitiva_prazo: new Date('2026-03-20T00:00:00.000Z'),
+        verificacao_resultado: 'Sim',
+        verificacao_evidencias: 'Proteção instalada e testada em campo.',
+        verificacao_data: new Date('2026-03-21T00:00:00.000Z'),
+        verificacao_responsavel: 'Técnico SST',
+        assinatura_responsavel_area: 'Responsável da área',
+        assinatura_tecnico_auditor: 'Técnico SST',
+      }) as unknown as NonConformity;
+
+    const attachmentReference = () =>
+      `gst:nc-attachment:${Buffer.from(
+        JSON.stringify({
+          v: 1,
+          kind: 'governed-storage',
+          fileKey:
+            'documents/company-1/nonconformity-attachments/nc-1/foto.png',
+          originalName: 'foto.png',
+          mimeType: 'image/png',
+          uploadedAt: new Date().toISOString(),
+        }),
+      ).toString('base64url')}`;
+
+    const pngBuffer = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
+
+    it('create audita com o manager da transação', async () => {
+      const captured = captureTransactionManager();
+
+      await service.create(createDto);
+
+      expectAuditUsedManager(captured);
+    });
+
+    it('create não responde sucesso quando a auditoria falha', async () => {
+      failNextAudit();
+
+      await expect(service.create(createDto)).rejects.toThrow(
+        'audit insert failed',
+      );
+    });
+
+    it('update audita com o manager da transação', async () => {
+      const entity = readyToCloseNc();
+      jest.spyOn(service, 'findOneEntity').mockResolvedValue(entity);
+      _lockedNcRow = entity as unknown as Record<string, unknown>;
+      const captured = captureTransactionManager();
+
+      await service.update('nc-1', { status: NcStatus.ENCERRADA });
+
+      expectAuditUsedManager(captured);
+    });
+
+    it('update propaga a falha da auditoria', async () => {
+      const entity = readyToCloseNc();
+      jest.spyOn(service, 'findOneEntity').mockResolvedValue(entity);
+      _lockedNcRow = entity as unknown as Record<string, unknown>;
+      failNextAudit();
+
+      await expect(
+        service.update('nc-1', { status: NcStatus.ENCERRADA }),
+      ).rejects.toThrow('audit insert failed');
+    });
+
+    it('updateStatus audita com o manager da transação', async () => {
+      const entity = readyToCloseNc();
+      jest.spyOn(service, 'findOneEntity').mockResolvedValue(entity);
+      _lockedNcRow = entity as unknown as Record<string, unknown>;
+      const captured = captureTransactionManager();
+
+      await service.updateStatus('nc-1', NcStatus.ENCERRADA);
+
+      expectAuditUsedManager(captured);
+    });
+
+    it('attachAttachment audita com o manager da transação', async () => {
+      const ncData = {
+        id: 'nc-1',
+        company_id: 'company-1',
+        anexos: [],
+        pdf_file_key: null,
+        deleted_at: null,
+      };
+      jest
+        .spyOn(service, 'findOneEntity')
+        .mockResolvedValue(ncData as unknown as NonConformity);
+      _lockedNcRow = ncData;
+      const captured = captureTransactionManager();
+
+      await service.attachAttachment('nc-1', pngBuffer, 'foto.png');
+
+      expectAuditUsedManager(captured);
+    });
+
+    it('attachAttachment remove o arquivo enviado quando a auditoria falha', async () => {
+      const ncData = {
+        id: 'nc-1',
+        company_id: 'company-1',
+        anexos: [],
+        pdf_file_key: null,
+        deleted_at: null,
+      };
+      jest
+        .spyOn(service, 'findOneEntity')
+        .mockResolvedValue(ncData as unknown as NonConformity);
+      _lockedNcRow = ncData;
+      failNextAudit();
+
+      await expect(
+        service.attachAttachment('nc-1', pngBuffer, 'foto.png'),
+      ).rejects.toThrow('audit insert failed');
+
+      expect(documentStorageService.deleteFile).toHaveBeenCalled();
+    });
+
+    it('removeAttachment audita com o manager da transação', async () => {
+      const ncData = {
+        id: 'nc-1',
+        company_id: 'company-1',
+        anexos: [attachmentReference()],
+        pdf_file_key: null,
+        deleted_at: null,
+      };
+      jest
+        .spyOn(service, 'findOneEntity')
+        .mockResolvedValue(ncData as unknown as NonConformity);
+      _lockedNcRow = ncData;
+      const captured = captureTransactionManager();
+
+      await service.removeAttachment('nc-1', 0);
+
+      expectAuditUsedManager(captured);
+    });
+
+    it('removeAttachment preserva o arquivo no storage quando a auditoria falha', async () => {
+      const ncData = {
+        id: 'nc-1',
+        company_id: 'company-1',
+        anexos: [attachmentReference()],
+        pdf_file_key: null,
+        deleted_at: null,
+      };
+      jest
+        .spyOn(service, 'findOneEntity')
+        .mockResolvedValue(ncData as unknown as NonConformity);
+      _lockedNcRow = ncData;
+      failNextAudit();
+
+      await expect(service.removeAttachment('nc-1', 0)).rejects.toThrow(
+        'audit insert failed',
+      );
+
+      expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+    });
+
+    it('remove audita com o manager da transação de governança', async () => {
+      const nc = {
+        id: 'nc-1',
+        company_id: 'company-1',
+      } as unknown as NonConformity;
+      const manager = {
+        query: jest.fn().mockResolvedValue([nc]),
+        getRepository: jest.fn(() => ({
+          create: jest.fn((row: NonConformity) => row),
+          softDelete: jest.fn(),
+        })),
+      };
+      jest.spyOn(service, 'findOneEntity').mockResolvedValue(nc);
+      (
+        documentGovernanceService.removeFinalDocumentReference as jest.Mock
+      ).mockImplementation(async (input: RemoveFinalDocumentReferenceInput) => {
+        await input.removeEntityState?.(manager as never);
+      });
+
+      await service.remove('nc-1');
+
+      expect(auditCalls()).toHaveLength(1);
+      expect(auditCalls()[0]?.[1]?.manager).toBe(manager);
+    });
+
+    it('remove propaga a falha da auditoria para desfazer a exclusão', async () => {
+      const nc = {
+        id: 'nc-1',
+        company_id: 'company-1',
+      } as unknown as NonConformity;
+      const manager = {
+        query: jest.fn().mockResolvedValue([nc]),
+        getRepository: jest.fn(() => ({
+          create: jest.fn((row: NonConformity) => row),
+          softDelete: jest.fn(),
+        })),
+      };
+      jest.spyOn(service, 'findOneEntity').mockResolvedValue(nc);
+      (
+        documentGovernanceService.removeFinalDocumentReference as jest.Mock
+      ).mockImplementation(async (input: RemoveFinalDocumentReferenceInput) => {
+        await input.removeEntityState?.(manager as never);
+      });
+      failNextAudit();
+
+      await expect(service.remove('nc-1')).rejects.toThrow(
+        'audit insert failed',
+      );
+    });
   });
 });

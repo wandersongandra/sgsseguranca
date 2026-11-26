@@ -29,6 +29,16 @@ export const ARR_ALLOWED_TRANSITIONS: Record<ArrStatus, ArrStatus[]> = {
 
 @Index('IDX_arrs_company_created', ['company_id', 'created_at'])
 @Index('IDX_arrs_status', ['status'])
+// Criado/validado pela migration 1709000000411 (partial unique; o nome e o
+// predicado precisam bater com o banco).
+@Index(
+  'UQ_arrs_document_code_company_active',
+  ['company_id', 'document_code'],
+  {
+    unique: true,
+    where: '"document_code" IS NOT NULL AND "deleted_at" IS NULL',
+  },
+)
 @Entity('arrs')
 export class Arr extends BaseAuditEntity {
   @PrimaryGeneratedColumn('uuid')

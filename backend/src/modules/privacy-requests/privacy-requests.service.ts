@@ -7,7 +7,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { MailService } from '../../infra/mail/mail.service';
 import { User } from '../users/entities/user.entity';
@@ -69,6 +69,10 @@ export class PrivacyRequestsService {
     );
   }
 
+  /**
+   * Grava o evento da linha do tempo. Passe o `manager` da transação que grava
+   * a requisição para que os dois sejam confirmados (ou desfeitos) juntos.
+   */
   private async recordEvent(input: {
     request: PrivacyRequest;
     actorUserId: string | null;
@@ -76,9 +80,13 @@ export class PrivacyRequestsService {
     fromStatus?: PrivacyRequestStatus | null;
     toStatus?: PrivacyRequestStatus | null;
     notes?: string | null;
+    manager?: EntityManager;
   }): Promise<void> {
-    await this.eventsRepository.save(
-      this.eventsRepository.create({
+    const events = input.manager
+      ? input.manager.getRepository(PrivacyRequestEvent)
+      : this.eventsRepository;
+    await events.save(
+      events.create({
         privacy_request_id: input.request.id,
         company_id: input.request.company_id,
         actor_user_id: input.actorUserId,
@@ -94,13 +102,28 @@ export class PrivacyRequestsService {
     request: PrivacyRequest;
     previousStatus: PrivacyRequestStatus;
   }): Promise<void> {
-    const requester = await this.usersRepository.findOne({
-      where: {
-        id: input.request.requester_user_id,
-        company_id: input.request.company_id,
-      },
-      select: ['id', 'nome', 'email', 'company_id'],
-    });
+    // A notificação é best-effort: a busca do solicitante também não pode
+    // derrubar uma atualização que já foi confirmada no banco.
+    let requester: User | null;
+    try {
+      requester = await this.usersRepository.findOne({
+        where: {
+          id: input.request.requester_user_id,
+          company_id: input.request.company_id,
+        },
+        select: ['id', 'nome', 'email', 'company_id'],
+      });
+    } catch (error) {
+      this.logger.warn({
+        event: 'privacy_request_notification_failed',
+        reason: 'requester_lookup_failed',
+        privacyRequestId: input.request.id,
+        requesterUserId: input.request.requester_user_id,
+        companyId: input.request.company_id,
+        errorType: error instanceof Error ? error.name : 'UnknownError',
+      });
+      return;
+    }
 
     if (!requester?.email) {
       this.logger.warn({
@@ -195,16 +218,22 @@ export class PrivacyRequestsService {
       rejected_at: null,
     });
 
-    const saved = await this.requestsRepository.save(request);
-    await this.recordEvent({
-      request: saved,
-      actorUserId: userId,
-      eventType: 'created',
-      toStatus: saved.status,
-      notes: 'Requisição LGPD criada pelo titular autenticado.',
+    // Requisição e evento 'created' são confirmados juntos. Antes eram duas
+    // gravações independentes: se a segunda falhasse, a requisição existia sem
+    // o evento na linha do tempo e a API respondia 500, o que levava o titular
+    // a reenviar o pedido e gerar duplicata.
+    return this.requestsRepository.manager.transaction(async (manager) => {
+      const saved = await manager.getRepository(PrivacyRequest).save(request);
+      await this.recordEvent({
+        request: saved,
+        actorUserId: userId,
+        eventType: 'created',
+        toStatus: saved.status,
+        notes: 'Requisição LGPD criada pelo titular autenticado.',
+        manager,
+      });
+      return saved;
     });
-
-    return saved;
   }
 
   async listMine(userId: string): Promise<PrivacyRequest[]> {
@@ -298,30 +327,47 @@ export class PrivacyRequestsService {
       request.fulfilled_at = null;
     }
 
-    const saved = await this.requestsRepository.save(request);
+    // A alteração e o seu evento de auditoria são confirmados juntos: o evento
+    // é a prova do tratamento e do prazo do pedido, então um status que mudou
+    // sem evento (ou um 500 depois da escrita) não é aceitável. O e-mail só
+    // sai depois do commit, para nunca avisar o titular de uma mudança que foi
+    // desfeita.
+    const { saved, shouldNotify } =
+      await this.requestsRepository.manager.transaction(async (manager) => {
+        const persisted = await manager
+          .getRepository(PrivacyRequest)
+          .save(request);
 
-    if (previousStatus !== saved.status) {
-      await this.recordEvent({
-        request: saved,
-        actorUserId,
-        eventType: 'status_changed',
-        fromStatus: previousStatus,
-        toStatus: saved.status,
-        notes: saved.response_summary,
+        if (previousStatus !== persisted.status) {
+          await this.recordEvent({
+            request: persisted,
+            actorUserId,
+            eventType: 'status_changed',
+            fromStatus: previousStatus,
+            toStatus: persisted.status,
+            notes: persisted.response_summary,
+            manager,
+          });
+          return { saved: persisted, shouldNotify: true };
+        }
+
+        if (previousResponseSummary !== persisted.response_summary) {
+          await this.recordEvent({
+            request: persisted,
+            actorUserId,
+            eventType: 'response_updated',
+            fromStatus: persisted.status,
+            toStatus: persisted.status,
+            notes: persisted.response_summary,
+            manager,
+          });
+          return { saved: persisted, shouldNotify: true };
+        }
+
+        return { saved: persisted, shouldNotify: false };
       });
-      await this.notifyRequesterBestEffort({
-        request: saved,
-        previousStatus,
-      });
-    } else if (previousResponseSummary !== saved.response_summary) {
-      await this.recordEvent({
-        request: saved,
-        actorUserId,
-        eventType: 'response_updated',
-        fromStatus: saved.status,
-        toStatus: saved.status,
-        notes: saved.response_summary,
-      });
+
+    if (shouldNotify) {
       await this.notifyRequesterBestEffort({
         request: saved,
         previousStatus,

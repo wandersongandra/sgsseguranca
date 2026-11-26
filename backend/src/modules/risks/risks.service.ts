@@ -1,8 +1,8 @@
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Cache } from 'cache-manager';
-import { FindOptionsWhere, Repository } from 'typeorm';
+import { EntityManager, FindOptionsWhere, Repository } from 'typeorm';
 import { Risk } from './entities/risk.entity';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { BaseService } from '../../shared/base/base.service';
@@ -21,6 +21,7 @@ import { escapeLikePattern } from '../../shared/utils/sql.util';
 
 @Injectable()
 export class RisksService extends BaseService<Risk> {
+  private readonly risksLogger = new Logger(RisksService.name);
   private readonly catalogCacheTtlMs = 30 * 60 * 1000;
 
   constructor(
@@ -75,66 +76,153 @@ export class RisksService extends BaseService<Risk> {
     return data;
   }
 
+  // `create`, `update` e `remove` gravam o risco, o histórico (`risk_history`) e
+  // o registro de auditoria na MESMA transação. Antes eram três gravações
+  // independentes: uma falha depois da primeira devolvia 500 com o risco já
+  // gravado (e, no `create`, convidava o usuário a reenviar e duplicar), e a
+  // exclusão não registrava histórico nem auditoria. A cache do catálogo é
+  // invalidada só depois do commit.
+
   override async create(data: Partial<Risk>): Promise<Risk> {
     const payload = this.normalizeRiskPayload(data);
-    const created = await super.create(payload);
-    await this.risksHistoryRepository.save(
-      this.risksHistoryRepository.create({
-        risk_id: created.id,
-        changed_by: RequestContext.getUserId(),
-        old_value: {},
-        new_value: payload as Record<string, unknown>,
-      }),
+    const tenantId = this.getTenantId('create');
+
+    const created = await this.risksRepository.manager.transaction(
+      async (manager) => {
+        const risks = manager.getRepository(Risk);
+        const risk = await risks.save(
+          risks.create({
+            ...this.sanitizeWritePayload(payload),
+            company_id: tenantId,
+          }),
+        );
+
+        await this.recordChange(manager, {
+          risk,
+          action: AuditAction.CREATE,
+          before: null,
+          after: this.toHistorySnapshot(risk),
+          historyOld: {},
+          historyNew: payload,
+        });
+        return risk;
+      },
     );
-    await this.auditService.log({
-      userId: RequestContext.getUserId() || 'system',
-      action: AuditAction.CREATE,
-      entity: 'Risk',
-      entityId: created.id,
-      changes: { before: null, after: this.toHistorySnapshot(created) },
-      ip: (RequestContext.get('ip') as string) || 'unknown',
-      userAgent: RequestContext.get('userAgent') || 'unknown',
-      companyId: this.getTenantId(),
-    });
+
     await this.invalidateCatalogCache(created.company_id);
     return created;
   }
 
   override async update(id: string, data: Partial<Risk>): Promise<Risk> {
-    const current = await this.findOne(id);
     const payload = this.normalizeRiskPayload(data);
-    const updated = await super.update(id, payload);
+    const tenantId = this.getTenantId('update');
 
-    await this.risksHistoryRepository.save(
-      this.risksHistoryRepository.create({
-        risk_id: updated.id,
-        changed_by: RequestContext.getUserId(),
-        old_value: this.toHistorySnapshot(current),
-        new_value: this.toHistorySnapshot(updated),
-      }),
-    );
-    await this.auditService.log({
-      userId: RequestContext.getUserId() || 'system',
-      action: AuditAction.UPDATE,
-      entity: 'Risk',
-      entityId: updated.id,
-      changes: {
-        before: this.toHistorySnapshot(current),
-        after: this.toHistorySnapshot(updated),
+    const updated = await this.risksRepository.manager.transaction(
+      async (manager) => {
+        const risks = manager.getRepository(Risk);
+        // Lê com lock: o `old_value` do histórico é exatamente o estado que
+        // esta transação substitui, mesmo com duas edições simultâneas.
+        const current = await this.findForUpdate(manager, id, tenantId);
+        const before = this.toHistorySnapshot(current);
+
+        risks.merge(current, this.sanitizeWritePayload(payload));
+        const risk = await risks.save(current);
+        const after = this.toHistorySnapshot(risk);
+
+        await this.recordChange(manager, {
+          risk,
+          action: AuditAction.UPDATE,
+          before,
+          after,
+          historyOld: before,
+          historyNew: after,
+        });
+        return risk;
       },
-      ip: (RequestContext.get('ip') as string) || 'unknown',
-      userAgent: RequestContext.get('userAgent') || 'unknown',
-      companyId: this.getTenantId(),
-    });
-    await this.invalidateCatalogCache(updated.company_id);
+    );
 
+    await this.invalidateCatalogCache(updated.company_id);
     return updated;
   }
 
   override async remove(id: string): Promise<void> {
-    const current = await this.findOne(id);
-    await super.remove(id);
-    await this.invalidateCatalogCache(current.company_id);
+    const tenantId = this.getTenantId('remove');
+
+    const removed = await this.risksRepository.manager.transaction(
+      async (manager) => {
+        const current = await this.findForUpdate(manager, id, tenantId);
+        const before = this.toHistorySnapshot(current);
+
+        // Soft delete: riscos são referenciados por documentos de SST já
+        // emitidos (apr_risks); ver BaseService.remove.
+        await manager.getRepository(Risk).softDelete(id);
+
+        await this.recordChange(manager, {
+          risk: current,
+          action: AuditAction.DELETE,
+          before,
+          after: null,
+          historyOld: before,
+          historyNew: { removed: true },
+        });
+        return current;
+      },
+    );
+
+    await this.invalidateCatalogCache(removed.company_id);
+  }
+
+  /** Lê o risco do tenant atual com `FOR UPDATE` dentro da transação. */
+  private async findForUpdate(
+    manager: EntityManager,
+    id: string,
+    tenantId: string,
+  ): Promise<Risk> {
+    const risk = await manager.getRepository(Risk).findOne({
+      where: { id, company_id: tenantId },
+      lock: { mode: 'pessimistic_write' },
+      loadEagerRelations: false,
+    });
+    if (!risk) {
+      throw new NotFoundException(`${this.entityName} não encontrado(a).`);
+    }
+    return risk;
+  }
+
+  /** Grava histórico e auditoria na transação do chamador. */
+  private async recordChange(
+    manager: EntityManager,
+    input: {
+      risk: Risk;
+      action: AuditAction;
+      before: Record<string, unknown> | null;
+      after: Record<string, unknown> | null;
+      historyOld: Record<string, unknown>;
+      historyNew: Record<string, unknown>;
+    },
+  ): Promise<void> {
+    const history = manager.getRepository(RiskHistory);
+    await history.save(
+      history.create({
+        risk_id: input.risk.id,
+        changed_by: RequestContext.getUserId(),
+        old_value: input.historyOld,
+        new_value: input.historyNew,
+      }),
+    );
+    await this.auditService.log(
+      {
+        userId: RequestContext.getUserId() || 'system',
+        action: input.action,
+        entity: 'Risk',
+        entityId: input.risk.id,
+        changes: { before: input.before, after: input.after },
+        ip: (RequestContext.get('ip') as string) || 'unknown',
+        userAgent: RequestContext.get('userAgent') || 'unknown',
+        companyId: this.getTenantId(),
+      },
+      { manager },
+    );
   }
 
   async findPaginated(opts?: {
@@ -242,6 +330,18 @@ export class RisksService extends BaseService<Risk> {
     if (!tenantId) {
       return;
     }
-    await this.cacheManager.del(this.buildCatalogCacheKey(tenantId));
+    // Best-effort: roda DEPOIS do commit, então uma falha do cache (Redis fora)
+    // não pode transformar uma escrita já confirmada em 500 (o que, no
+    // `create`, convida o usuário a reenviar). Na pior hipótese o catálogo fica
+    // desatualizado até o TTL expirar.
+    try {
+      await this.cacheManager.del(this.buildCatalogCacheKey(tenantId));
+    } catch (error) {
+      this.risksLogger.warn({
+        event: 'risk_catalog_cache_invalidation_failed',
+        tenantId,
+        errorName: error instanceof Error ? error.name : 'unknown_error',
+      });
+    }
   }
 }

@@ -2,7 +2,8 @@
 -- SGS — Verificações de auditoria de banco (SOMENTE LEITURA)
 -- =============================================================================
 -- Todas as consultas abaixo são SELECT. Nenhuma altera dados ou estrutura.
--- Seguro para executar em produção.
+-- A transação READ ONLY impede escrita SQL, mas a validação SGS deve ocorrer
+-- somente em ambiente isolado de QA autorizado; nunca use produção como alvo.
 --
 -- Uso:
 --   psql "$DATABASE_URL" -f backend/scripts/db-audit-checks.sql
@@ -10,13 +11,15 @@
 -- Interpretação: qualquer bloco que retorne linhas indica algo a investigar.
 -- Blocos vazios são o resultado esperado.
 --
--- Contexto: o banco local usado na auditoria estrutural está vazio, então as
--- verificações de DADOS (órfãos, duplicados, inconsistências) só produzem
--- resultado real no ambiente que tem registros — daí este script.
+-- Sem um banco QA ativo, a execução de verificações dependentes de dados fica
+-- BLOQUEADA; um schema local vazio não comprova integridade dos dados remotos.
 -- =============================================================================
 
 \pset border 2
 \timing on
+\set ON_ERROR_STOP on
+
+BEGIN READ ONLY;
 
 -- =============================================================================
 -- 1. INTEGRIDADE REFERENCIAL — registros órfãos
@@ -50,6 +53,12 @@ FROM audit_logs al
 LEFT JOIN users u ON u.id = al.user_id
 WHERE al.user_id IS NOT NULL AND u.id IS NULL;
 
+\echo '=== 1.5 sites sem empresa existente ==='
+SELECT count(*) AS orfaos
+FROM sites s
+LEFT JOIN companies c ON c.id = s.company_id
+WHERE s.company_id IS NULL OR c.id IS NULL;
+
 -- =============================================================================
 -- 2. ISOLAMENTO MULTIEMPRESA — vínculos cruzando tenants
 -- =============================================================================
@@ -57,13 +66,7 @@ WHERE al.user_id IS NOT NULL AND u.id IS NULL;
 -- company_id diferente do pai caso a escrita tenha ocorrido antes das policies
 -- atuais (ou por rota administrativa).
 
-\echo '=== 2.1 sites cujo company_id difere do da empresa ==='
-SELECT count(*) AS divergentes
-FROM sites s
-JOIN companies c ON c.id = s.company_id
-WHERE s.company_id <> c.id;
-
-\echo '=== 2.2 APRs cujo site pertence a outra empresa ==='
+\echo '=== 2.1 APRs cujo site pertence a outra empresa ==='
 SELECT count(*) AS cross_tenant
 FROM aprs a
 JOIN sites s ON s.id = a.site_id
@@ -71,7 +74,7 @@ WHERE a.company_id IS NOT NULL
   AND s.company_id IS NOT NULL
   AND a.company_id <> s.company_id;
 
-\echo '=== 2.3 PTs cujo site pertence a outra empresa ==='
+\echo '=== 2.2 PTs cujo site pertence a outra empresa ==='
 SELECT count(*) AS cross_tenant
 FROM pts p
 JOIN sites s ON s.id = p.site_id
@@ -79,7 +82,7 @@ WHERE p.company_id IS NOT NULL
   AND s.company_id IS NOT NULL
   AND p.company_id <> s.company_id;
 
-\echo '=== 2.4 usuários cujo site pertence a outra empresa ==='
+\echo '=== 2.3 usuários cujo site pertence a outra empresa ==='
 SELECT count(*) AS cross_tenant
 FROM users u
 JOIN sites s ON s.id = u.site_id
@@ -90,18 +93,31 @@ WHERE u.company_id IS NOT NULL
 -- =============================================================================
 -- 3. SOFT DELETE — unicidade e consistência
 -- =============================================================================
--- Índices UNIQUE que não consideram deleted_at impedem reaproveitar
--- número/código após exclusão lógica. Estes blocos medem o efeito real.
+-- Índices parciais permitem reutilizar os valores após exclusão lógica. Estes
+-- blocos registram casos de reutilização sem expor os valores em si.
 
-\echo '=== 3.1 números de RDO ocupados por registros já excluídos ==='
-SELECT count(*) AS numeros_bloqueados
-FROM rdos
-WHERE deleted_at IS NOT NULL AND numero IS NOT NULL;
+\echo '=== 3.1 números de RDO reutilizados após exclusão lógica ==='
+SELECT count(*) AS numeros_reutilizados
+FROM rdos deleted
+WHERE deleted.deleted_at IS NOT NULL
+  AND deleted.numero IS NOT NULL
+  AND EXISTS (
+    SELECT 1 FROM rdos current_row
+    WHERE current_row.company_id = deleted.company_id
+      AND current_row.numero = deleted.numero
+      AND current_row.deleted_at IS NULL
+  );
 
-\echo '=== 3.2 CNPJs ocupados por empresas excluídas (impede recadastro) ==='
-SELECT count(*) AS cnpjs_bloqueados
-FROM companies
-WHERE deleted_at IS NOT NULL AND cnpj IS NOT NULL;
+\echo '=== 3.2 CNPJs reutilizados após exclusão lógica ==='
+SELECT count(*) AS cnpjs_reutilizados
+FROM companies deleted
+WHERE deleted.deleted_at IS NOT NULL
+  AND deleted.cnpj IS NOT NULL
+  AND EXISTS (
+    SELECT 1 FROM companies current_row
+    WHERE current_row.cnpj = deleted.cnpj
+      AND current_row.deleted_at IS NULL
+  );
 
 \echo '=== 3.3 registros ativos vinculados a empresa excluída ==='
 SELECT 'aprs' AS tabela, count(*) AS ativos_com_pai_excluido
@@ -207,7 +223,10 @@ WHERE t.table_schema='public' AND t.table_type='BASE TABLE'
   AND c.relispartition = false
   AND EXISTS (SELECT 1 FROM information_schema.columns col
               WHERE col.table_schema='public' AND col.table_name=t.table_name
-                AND col.column_name IN ('company_id','empresa_id'))
+                AND col.column_name IN (
+                  'company_id', 'companyId', 'created_company_id', 'empresa_id',
+                  'tenant_id', 'tenantId', 'tenant_uuid'
+                ))
   AND (c.relrowsecurity = false
        OR c.relforcerowsecurity = false
        OR (SELECT count(*) FROM pg_policies p
@@ -219,36 +238,230 @@ SELECT rolname, rolbypassrls, rolsuper
 FROM pg_roles
 WHERE rolname IN ('sgs_app','sgs_rls_bypass','neondb_owner');
 
-\echo '=== 7.3 chaves estrangeiras sem índice de cobertura ==='
-SELECT con.conrelid::regclass::text AS tabela,
-       a.attname AS coluna_fk,
-       con.confrelid::regclass::text AS referencia
-FROM pg_constraint con
-JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = con.conkey[1]
-WHERE con.contype = 'f'
-  AND array_length(con.conkey, 1) = 1
-  AND NOT EXISTS (
-    SELECT 1 FROM pg_index i
-    WHERE i.indrelid = con.conrelid AND i.indkey[0] = con.conkey[1]
-  )
+\echo '=== 7.3 chaves estrangeiras sem índice de cobertura válido ==='
+WITH foreign_keys AS (
+  SELECT con.oid, con.conrelid, con.conname, con.conkey, con.confrelid
+  FROM pg_constraint con
+  JOIN pg_namespace n ON n.oid = con.connamespace
+  WHERE con.contype = 'f' AND n.nspname = 'public'
+)
+SELECT fk.conrelid::regclass::text AS tabela,
+       fk.conname AS constraint_name,
+       fk.conkey AS colunas_fk,
+       fk.confrelid::regclass::text AS referencia
+FROM foreign_keys fk
+WHERE NOT EXISTS (
+  SELECT 1 FROM pg_index i
+  WHERE i.indrelid = fk.conrelid
+    AND i.indisvalid
+    AND i.indisready
+    AND i.indislive
+    AND i.indpred IS NULL
+    AND ARRAY(
+      SELECT i.indkey[position]::smallint
+      FROM generate_series(0, array_length(fk.conkey, 1) - 1) AS key_position(position)
+      ORDER BY position
+    ) = fk.conkey
+)
 ORDER BY 1, 2;
 
-\echo '=== 7.4 pares de índices idênticos (duplicação pura) ==='
+\echo '=== 7.4 políticas com bypass administrativo controlável por GUC (esperado: vazio) ==='
+SELECT schemaname AS esquema,
+       tablename AS tabela,
+       policyname AS policy,
+       cmd AS comando,
+       roles AS roles_aplicaveis
+FROM pg_policies
+WHERE schemaname = 'public'
+  AND position(
+    'current_setting(''app.is_super_admin''' IN
+    lower(coalesce(qual, '') || ' ' || coalesce(with_check, ''))
+  ) > 0
+ORDER BY 1, 2, 3;
+
+\echo '=== 7.5 sgs_app membro de role com bypass RLS? (esperado: f) ==='
+SELECT EXISTS (
+         SELECT 1 FROM pg_roles WHERE rolname = 'sgs_rls_bypass'
+       ) AS bypass_role_exists,
+       CASE
+         WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sgs_app')
+          AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sgs_rls_bypass')
+         THEN pg_has_role('sgs_app', 'sgs_rls_bypass', 'MEMBER')
+         ELSE false
+       END AS sgs_app_has_bypass_membership;
+
+\echo '=== 7.6 pares de índices estruturalmente idênticos ==='
 WITH idx AS (
   SELECT i.indrelid::regclass::text AS tabela,
          ic.relname AS nome,
          array_to_string(i.indkey::int2[], ',') AS cols,
-         pg_get_expr(i.indpred, i.indrelid) AS pred
+         array_to_string(i.indclass::oid[], ',') AS opclasses,
+         array_to_string(i.indcollation::oid[], ',') AS collations,
+         array_to_string(i.indoption::int2[], ',') AS options,
+         i.indnatts,
+         i.indnkeyatts,
+         i.indisunique,
+         i.indisprimary,
+         i.indisexclusion,
+         i.indnullsnotdistinct,
+         pg_get_expr(i.indexprs, i.indrelid) AS expressions,
+         pg_get_expr(i.indpred, i.indrelid) AS pred,
+         am.amname AS access_method
   FROM pg_index i
   JOIN pg_class ic ON ic.oid = i.indexrelid
+  JOIN pg_am am ON am.oid = ic.relam
   JOIN pg_namespace n ON n.oid = ic.relnamespace AND n.nspname = 'public'
 )
 SELECT a.tabela, a.nome AS indice_a, b.nome AS indice_b
 FROM idx a
 JOIN idx b ON a.tabela = b.tabela AND a.nome < b.nome
           AND a.cols = b.cols
+          AND a.opclasses = b.opclasses
+          AND a.collations = b.collations
+          AND a.options = b.options
+          AND a.indnatts = b.indnatts
+          AND a.indnkeyatts = b.indnkeyatts
+          AND a.indisunique = b.indisunique
+          AND a.indisprimary = b.indisprimary
+          AND a.indisexclusion = b.indisexclusion
+          AND a.indnullsnotdistinct = b.indnullsnotdistinct
+          AND coalesce(a.expressions,'') = coalesce(b.expressions,'')
           AND coalesce(a.pred,'') = coalesce(b.pred,'')
+          AND a.access_method = b.access_method
 ORDER BY 1, 2;
+
+\echo '=== 7.7 índices inválidos, não prontos ou não live ==='
+SELECT i.indrelid::regclass::text AS tabela,
+       i.indexrelid::regclass::text AS indice,
+       i.indisvalid,
+       i.indisready,
+       i.indislive
+FROM pg_index i
+JOIN pg_class index_relation ON index_relation.oid = i.indexrelid
+JOIN pg_namespace n ON n.oid = index_relation.relnamespace
+WHERE n.nspname = 'public'
+  AND (NOT i.indisvalid OR NOT i.indisready OR NOT i.indislive)
+ORDER BY 1, 2;
+
+\echo '=== 7.8 FKs entre tabelas tenant sem parear company_id (revisar por módulo) ==='
+WITH tenant_foreign_keys AS (
+  SELECT fk.oid,
+         fk.conname,
+         fk.conrelid,
+         fk.confrelid,
+         fk.conkey,
+         fk.confkey,
+         fk.convalidated,
+         child.relname AS child_table,
+         parent.relname AS parent_table,
+         pg_get_constraintdef(fk.oid, true) AS definition
+  FROM pg_constraint fk
+  JOIN pg_class child ON child.oid = fk.conrelid
+  JOIN pg_namespace child_schema ON child_schema.oid = child.relnamespace
+  JOIN pg_class parent ON parent.oid = fk.confrelid
+  JOIN pg_namespace parent_schema ON parent_schema.oid = parent.relnamespace
+  WHERE fk.contype = 'f'
+    AND child_schema.nspname = 'public'
+    AND parent_schema.nspname = 'public'
+    AND EXISTS (
+      SELECT 1 FROM pg_attribute a
+      WHERE a.attrelid = child.oid
+        AND a.attname = 'company_id'
+        AND a.attnum > 0
+        AND NOT a.attisdropped
+    )
+    AND EXISTS (
+      SELECT 1 FROM pg_attribute a
+      WHERE a.attrelid = parent.oid
+        AND a.attname = 'company_id'
+        AND a.attnum > 0
+        AND NOT a.attisdropped
+    )
+)
+SELECT fk.child_table AS tabela_filha,
+       fk.conname AS constraint_name,
+       fk.parent_table AS tabela_pai,
+       fk.convalidated AS validada,
+       fk.definition AS definicao
+FROM tenant_foreign_keys fk
+WHERE NOT EXISTS (
+  SELECT 1
+  FROM unnest(fk.conkey) WITH ORDINALITY AS child_key(attnum, position)
+  JOIN unnest(fk.confkey) WITH ORDINALITY AS parent_key(attnum, position)
+    USING (position)
+  JOIN pg_attribute child_column
+    ON child_column.attrelid = fk.conrelid
+   AND child_column.attnum = child_key.attnum
+  JOIN pg_attribute parent_column
+    ON parent_column.attrelid = fk.confrelid
+   AND parent_column.attnum = parent_key.attnum
+  WHERE child_column.attname = 'company_id'
+    AND parent_column.attname = 'company_id'
+)
+ORDER BY 1, 2;
+
+\echo '=== 7.9 relações sem FK composta com referências cross-tenant (esperado: f) ==='
+WITH candidate_foreign_keys AS (
+  SELECT fk.conname,
+         child.relname AS child_table,
+         parent.relname AS parent_table,
+         string_agg(
+           format('child.%I = parent.%I', child_column.attname, parent_column.attname),
+           ' AND ' ORDER BY child_key.position
+         ) AS join_predicate
+  FROM pg_constraint fk
+  JOIN pg_class child ON child.oid = fk.conrelid
+  JOIN pg_namespace child_schema ON child_schema.oid = child.relnamespace
+  JOIN pg_class parent ON parent.oid = fk.confrelid
+  JOIN pg_namespace parent_schema ON parent_schema.oid = parent.relnamespace
+  JOIN pg_attribute child_company
+    ON child_company.attrelid = child.oid
+   AND child_company.attname = 'company_id'
+   AND child_company.attnum > 0
+   AND NOT child_company.attisdropped
+  JOIN pg_attribute parent_company
+    ON parent_company.attrelid = parent.oid
+   AND parent_company.attname = 'company_id'
+   AND parent_company.attnum > 0
+   AND NOT parent_company.attisdropped
+  CROSS JOIN LATERAL unnest(fk.conkey) WITH ORDINALITY AS child_key(attnum, position)
+  JOIN LATERAL unnest(fk.confkey) WITH ORDINALITY AS parent_key(attnum, position)
+    USING (position)
+  JOIN pg_attribute child_column
+    ON child_column.attrelid = child.oid
+   AND child_column.attnum = child_key.attnum
+  JOIN pg_attribute parent_column
+    ON parent_column.attrelid = parent.oid
+   AND parent_column.attnum = parent_key.attnum
+  WHERE fk.contype = 'f'
+    AND child_schema.nspname = 'public'
+    AND parent_schema.nspname = 'public'
+    AND NOT EXISTS (
+      SELECT 1
+      FROM unnest(fk.conkey) WITH ORDINALITY AS child_key_tenant(attnum, position)
+      JOIN unnest(fk.confkey) WITH ORDINALITY AS parent_key_tenant(attnum, position)
+        USING (position)
+      JOIN pg_attribute child_tenant_column
+        ON child_tenant_column.attrelid = child.oid
+       AND child_tenant_column.attnum = child_key_tenant.attnum
+      JOIN pg_attribute parent_tenant_column
+        ON parent_tenant_column.attrelid = parent.oid
+       AND parent_tenant_column.attnum = parent_key_tenant.attnum
+      WHERE child_tenant_column.attname = 'company_id'
+        AND parent_tenant_column.attname = 'company_id'
+    )
+  GROUP BY fk.oid, fk.conname, child.relname, parent.relname
+)
+SELECT format(
+  'SELECT %L AS relacao, EXISTS (SELECT 1 FROM %I.%I child JOIN %I.%I parent ON %s WHERE child.company_id IS NOT NULL AND parent.company_id IS NOT NULL AND child.company_id <> parent.company_id LIMIT 1) AS has_cross_tenant_reference;',
+  child_table || '.' || conname,
+  'public', child_table,
+  'public', parent_table,
+  join_predicate
+)
+FROM candidate_foreign_keys
+ORDER BY child_table, conname
+\gexec
 
 -- =============================================================================
 -- 8. OPERAÇÃO — saúde do banco
@@ -286,9 +499,8 @@ ORDER BY pg_relation_size(s.indexrelid) DESC
 LIMIT 20;
 
 \echo '=== 8.4 transações longas em aberto (risco de lock e bloat) ==='
-SELECT pid, state,
-       now() - xact_start AS duracao_transacao,
-       left(query, 80) AS query
+SELECT pid, usename, application_name, state, wait_event_type, wait_event,
+       now() - xact_start AS duracao_transacao
 FROM pg_stat_activity
 WHERE xact_start IS NOT NULL
   AND now() - xact_start > interval '1 minute'
@@ -300,3 +512,4 @@ SELECT round(sum(blks_hit)::numeric / nullif(sum(blks_hit) + sum(blks_read), 0),
 FROM pg_stat_database;
 
 \echo '=== FIM DAS VERIFICACOES ==='
+ROLLBACK;

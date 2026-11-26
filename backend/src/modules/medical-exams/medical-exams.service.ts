@@ -31,6 +31,7 @@ import {
   decryptSensitiveValue,
   encryptSensitiveValue,
 } from '../../shared/security/field-encryption.util';
+import { hashMedicalExamResult } from './medical-exam-security.util';
 
 const MEDICAL_EXAM_EXPIRY_SOON_DAYS = 30;
 
@@ -146,7 +147,8 @@ export class MedicalExamsService {
 
   private encryptExamSensitiveFields<
     T extends CreateMedicalExamDto | UpdateMedicalExamDto,
-  >(payload: T): T {
+  >(payload: T, companyId: string): T {
+    const resultado = payload.resultado;
     const fields = [
       'medico_responsavel',
       'crm_medico',
@@ -166,10 +168,17 @@ export class MedicalExamsService {
       }
     });
 
+    if (typeof resultado === 'string') {
+      next.resultado_hash = hashMedicalExamResult(companyId, resultado);
+    } else if (resultado === null) {
+      next.resultado_hash = null;
+    }
+
     return next as T;
   }
 
   private decryptExamSensitiveFields(exam: MedicalExam): MedicalExam {
+    delete exam.resultado_hash;
     exam.resultado = decryptSensitiveValue(exam.resultado) ?? exam.resultado;
     exam.medico_responsavel = decryptSensitiveValue(exam.medico_responsavel);
     exam.crm_medico = decryptSensitiveValue(exam.crm_medico);
@@ -197,7 +206,7 @@ export class MedicalExamsService {
         'Data de vencimento deve ser posterior à data de realização.',
       );
     }
-    const encryptedPayload = this.encryptExamSensitiveFields(dto);
+    const encryptedPayload = this.encryptExamSensitiveFields(dto, tenantId);
     const exam = this.medicalExamsRepository.create({
       ...encryptedPayload,
       company_id: tenantId,
@@ -303,7 +312,9 @@ export class MedicalExamsService {
         tipo_exame: opts.tipo_exame,
       });
     if (opts?.resultado)
-      qb.andWhere('exam.resultado = :resultado', { resultado: opts.resultado });
+      qb.andWhere('exam.resultado_hash = :resultadoHash', {
+        resultadoHash: hashMedicalExamResult(tenantId, opts.resultado),
+      });
     if (opts?.user_id)
       qb.andWhere('exam.user_id = :user_id', { user_id: opts.user_id });
 
@@ -350,7 +361,9 @@ export class MedicalExamsService {
         tipo_exame: opts.tipo_exame,
       });
     if (opts?.resultado)
-      qb.andWhere('exam.resultado = :resultado', { resultado: opts.resultado });
+      qb.andWhere('exam.resultado_hash = :resultadoHash', {
+        resultadoHash: hashMedicalExamResult(tenantId, opts.resultado),
+      });
     if (opts?.user_id)
       qb.andWhere('exam.user_id = :user_id', { user_id: opts.user_id });
 
@@ -422,7 +435,7 @@ export class MedicalExamsService {
         'Data de vencimento deve ser posterior à data de realização.',
       );
     }
-    Object.assign(exam, this.encryptExamSensitiveFields(dto));
+    Object.assign(exam, this.encryptExamSensitiveFields(dto, exam.company_id));
     const saved = await this.medicalExamsRepository.save(exam);
     return this.decryptExamSensitiveFields(saved);
   }

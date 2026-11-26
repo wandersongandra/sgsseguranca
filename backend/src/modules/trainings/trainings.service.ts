@@ -13,10 +13,13 @@ import {
   type FindManyOptions,
   type FindOptionsSelect,
   type FindOptionsWhere,
+  In,
   Repository,
 } from 'typeorm';
 import { jsonToExcelBuffer } from '../../shared/utils/excel.util';
 import { Training } from './entities/training.entity';
+import { excludeSupersededTrainings } from './training-supersession';
+import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
 import { CreateTrainingDto } from './dto/create-training.dto';
 import { UpdateTrainingDto } from './dto/update-training.dto';
 import { TenantService } from '../../shared/tenant/tenant.service';
@@ -636,6 +639,16 @@ export class TrainingsService {
 
   async update(id: string, updateTrainingDto: UpdateTrainingDto) {
     const training = await this.findOne(id);
+    // O certificado emitido (hash e QR de validação pública) não acompanha
+    // edições. Um `attachPdf` concorrente é barrado pela `row_version` abaixo.
+    if (training.pdf_file_key) {
+      throw new BadRequestException(
+        'Treinamento com certificado (PDF) final emitido não pode ser editado. Para renovar, registre um novo treinamento para o colaborador com o mesmo nome.',
+      );
+    }
+    // Capturada ANTES de qualquer `Object.assign`: é a versão sobre a qual esta
+    // edição foi feita.
+    const loadedVersion = training.row_version;
     if (updateTrainingDto.user_id) {
       await this.assertUserInCurrentScope(
         updateTrainingDto.user_id,
@@ -656,7 +669,18 @@ export class TrainingsService {
       );
     }
     Object.assign(training, updateTrainingDto);
-    return this.trainingsRepository.save(training);
+    // Sem isto, um `attachPdf` confirmado entre a leitura e este `save` seria
+    // desfeito (o `save` reverte `pdf_file_key`/hash para os valores lidos).
+    return this.trainingsRepository.manager.transaction(async (manager) => {
+      await lockAndAssertRowVersion(
+        manager,
+        Training,
+        training.id,
+        loadedVersion,
+        'O treinamento',
+      );
+      return manager.getRepository(Training).save(training);
+    });
   }
 
   async remove(id: string): Promise<void> {
@@ -699,23 +723,65 @@ export class TrainingsService {
   }
 
   async findExpirySummary() {
+    const scope = this.getSiteAccessScopeOrThrow();
+    const tenantId = scope.companyId;
     const now = new Date();
     const limitDate = new Date();
     limitDate.setDate(now.getDate() + 30);
 
-    const [total, expired, expiringSoon] = await Promise.all([
+    const siteWhere = !scope.hasCompanyWideAccess
+      ? { user: { site_id: scope.siteId } }
+      : {};
+
+    const supersessionSelect = {
+      id: true,
+      user_id: true,
+      nome: true,
+      nr_codigo: true,
+      data_conclusao: true,
+      data_vencimento: true,
+      bloqueia_operacao_quando_vencido: true,
+    };
+
+    const [total, expiredRaw, expiringSoonRaw] = await Promise.all([
       this.count(),
-      this.count({
+      this.trainingsRepository.find({
         where: {
+          company_id: tenantId,
           data_vencimento: LessThan(now),
+          ...siteWhere,
         },
+        select: supersessionSelect,
       }),
-      this.count({
+      this.trainingsRepository.find({
         where: {
+          company_id: tenantId,
           data_vencimento: Between(now, limitDate),
+          ...siteWhere,
         },
+        select: supersessionSelect,
       }),
     ]);
+
+    const userIds = [
+      ...new Set([
+        ...expiredRaw.map((t) => t.user_id),
+        ...expiringSoonRaw.map((t) => t.user_id),
+      ]),
+    ];
+    const records = userIds.length
+      ? await this.trainingsRepository.find({
+          where: { company_id: tenantId, user_id: In(userIds) },
+          select: supersessionSelect,
+        })
+      : [];
+
+    const expired = excludeSupersededTrainings(expiredRaw, records, now).length;
+    const expiringSoon = excludeSupersededTrainings(
+      expiringSoonRaw,
+      records,
+      now,
+    ).length;
 
     return {
       total,
@@ -744,7 +810,23 @@ export class TrainingsService {
     qb.andWhere('training.company_id = :tenantId', { tenantId });
     this.applyUserSiteScope(qb, 'user', scope);
 
-    return qb.getMany();
+    const expiring = await qb.getMany();
+    const userIds = [...new Set(expiring.map((t) => t.user_id))];
+    const records = userIds.length
+      ? await this.trainingsRepository.find({
+          where: { company_id: tenantId, user_id: In(userIds) },
+          select: {
+            id: true,
+            user_id: true,
+            nome: true,
+            nr_codigo: true,
+            data_conclusao: true,
+            data_vencimento: true,
+            bloqueia_operacao_quando_vencido: true,
+          },
+        })
+      : [];
+    return excludeSupersededTrainings(expiring, records, now);
   }
 
   async dispatchExpiryNotifications(days: number) {
@@ -773,7 +855,24 @@ export class TrainingsService {
     qb.andWhere('training.company_id = :tenantId', { tenantId });
     this.applyUserSiteScope(qb, 'user', scope);
 
-    const trainings = await qb.getMany();
+    const expired = await qb.getMany();
+    const userIds = [...new Set(expired.map((t) => t.user_id))];
+    const records = userIds.length
+      ? await this.trainingsRepository.find({
+          where: { company_id: tenantId, user_id: In(userIds) },
+          select: {
+            id: true,
+            user_id: true,
+            nome: true,
+            nr_codigo: true,
+            data_conclusao: true,
+            data_vencimento: true,
+            bloqueia_operacao_quando_vencido: true,
+          },
+        })
+      : [];
+    const trainings = excludeSupersededTrainings(expired, records, now);
+
     const usersMap = new Map<string, BlockingTrainingUser>();
     trainings.forEach((t) => {
       if (!usersMap.has(t.user_id)) {
@@ -795,7 +894,11 @@ export class TrainingsService {
   async getComplianceByUser(userId: string) {
     const trainings = await this.findByUserId(userId);
     const now = new Date();
-    const expired = trainings.filter((t) => new Date(t.data_vencimento) < now);
+    const expired = excludeSupersededTrainings(
+      trainings.filter((t) => new Date(t.data_vencimento) < now),
+      trainings,
+      now,
+    );
 
     return {
       userId,

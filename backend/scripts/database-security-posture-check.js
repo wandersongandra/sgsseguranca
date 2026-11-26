@@ -4,6 +4,7 @@ const { connectRuntimePgClient } = require('./lib/pg-runtime-client');
 const {
   inspectPgStatStatementsBoundary,
 } = require('./lib/pg-stat-statements-boundary');
+const { isRoleGatedSuperAdminSource } = require('./lib/rls-role-gate');
 
 const CRITICAL_FORCE_RLS_TABLES = new Set([
   'users',
@@ -33,14 +34,14 @@ function normalizePolicyExpression(value) {
 
 function expressionIncludesTenantIsolation(value) {
   const normalized = normalizePolicyExpression(value);
+  if (normalized.includes("current_setting('app.is_super_admin'")) {
+    return false;
+  }
   const hasTenantContext =
     normalized.includes('current_company()') ||
     normalized.includes("current_setting('app.current_company_id'") ||
     normalized.includes("current_setting('app.current_company_id',");
-  const hasSuperAdminContext =
-    normalized.includes('is_super_admin()') ||
-    normalized.includes("current_setting('app.is_super_admin'") ||
-    normalized.includes("current_setting('app.is_super_admin',");
+  const hasSuperAdminContext = /\bis_super_admin\s*\(\s*\)/.test(normalized);
   return hasTenantContext && hasSuperAdminContext;
 }
 
@@ -62,27 +63,37 @@ function resolveTenantIsolationPolicyCoverage(policyRows) {
     return emptyCoverage;
   }
 
-  const selectOk = policyRows.some(
-    (policy) =>
-      isCommandCovered(policy, 'SELECT') &&
-      expressionIncludesTenantIsolation(policy.qual),
+  const runtimePolicies = policyRows.filter(
+    (policy) => policy.applies_to_current_user !== false,
   );
-  const deleteOk = policyRows.some(
-    (policy) =>
-      isCommandCovered(policy, 'DELETE') &&
-      expressionIncludesTenantIsolation(policy.qual),
-  );
-  const insertOk = policyRows.some(
-    (policy) =>
-      isCommandCovered(policy, 'INSERT') &&
-      expressionIncludesTenantIsolation(policy.with_check),
-  );
-  const updateOk = policyRows.some(
-    (policy) =>
-      isCommandCovered(policy, 'UPDATE') &&
-      expressionIncludesTenantIsolation(policy.qual) &&
-      expressionIncludesTenantIsolation(policy.with_check),
-  );
+  if (runtimePolicies.length === 0) return emptyCoverage;
+
+  const commandCovered = (command) => {
+    const permissivePolicies = runtimePolicies.filter(
+      (policy) =>
+        isCommandCovered(policy, command) &&
+        String(policy.permissive || 'PERMISSIVE').toUpperCase() ===
+          'PERMISSIVE',
+    );
+    return (
+      permissivePolicies.length > 0 &&
+      permissivePolicies.every((policy) => {
+        const usingOk =
+          command === 'INSERT' ||
+          expressionIncludesTenantIsolation(policy.qual);
+        const checkOk =
+          command === 'SELECT' ||
+          command === 'DELETE' ||
+          expressionIncludesTenantIsolation(policy.with_check);
+        return usingOk && checkOk;
+      })
+    );
+  };
+
+  const selectOk = commandCovered('SELECT');
+  const deleteOk = commandCovered('DELETE');
+  const insertOk = commandCovered('INSERT');
+  const updateOk = commandCovered('UPDATE');
 
   return {
     select: selectOk,
@@ -123,7 +134,6 @@ async function runCheck() {
 
   try {
     await client.query('BEGIN READ ONLY');
-    await client.query(`SELECT set_config('app.is_super_admin', 'true', true)`);
 
     checks.identity = await fetchScalar(
       client,
@@ -150,6 +160,45 @@ async function runCheck() {
       `,
     );
 
+    checks.globalRowAudit = await fetchScalar(
+      client,
+      `
+        SELECT CASE
+          WHEN EXISTS (
+            SELECT 1 FROM pg_roles WHERE rolname = 'sgs_rls_bypass'
+          ) THEN pg_has_role(current_user, 'sgs_rls_bypass', 'MEMBER')
+          ELSE false
+        END AS has_rls_bypass_membership
+      `,
+    );
+
+    const hasAdminPolicyAccess = Boolean(
+      checks.globalRowAudit.has_rls_bypass_membership,
+    );
+    const bypassesRlsDirectly = Boolean(
+      checks.runtimeRole.rolsuper || checks.runtimeRole.rolbypassrls,
+    );
+    const canAuditSensitiveRows = hasAdminPolicyAccess || bypassesRlsDirectly;
+    checks.globalRowAudit.scope = bypassesRlsDirectly
+      ? 'direct_rls_bypass'
+      : hasAdminPolicyAccess
+        ? 'role_gated_policies'
+        : 'runtime_visible_rows';
+    checks.globalRowAudit.complete = bypassesRlsDirectly;
+
+    if (canAuditSensitiveRows) {
+      await client.query(
+        `SELECT set_config('app.is_super_admin', 'true', true)`,
+      );
+    }
+    if (!bypassesRlsDirectly) {
+      warnings.push(
+        hasAdminPolicyAccess
+          ? 'A conexao usa policies administrativas role-gated, sem BYPASSRLS direto; as contagens sensiveis nao provam cobertura global de todas as tabelas.'
+          : 'Conexao sem autoridade administrativa de RLS: contagens sensiveis cobrem apenas linhas visiveis ao role runtime; postura global de dados nao verificada.',
+      );
+    }
+
     if (
       checks.runtimeRole.rolsuper ||
       checks.runtimeRole.rolbypassrls ||
@@ -167,7 +216,8 @@ async function runCheck() {
         `
         SELECT
           p.proname,
-          COALESCE(p.proconfig::text, '') AS config
+          COALESCE(p.proconfig::text, '') AS config,
+          p.prosrc AS source
         FROM pg_proc p
         JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname = 'public'
@@ -190,20 +240,40 @@ async function runCheck() {
       if (!String(fn.config).includes('search_path=public')) {
         findings.push(`Funcao RLS sem search_path=public: ${fn.proname}.`);
       }
+      if (
+        fn.proname === 'is_super_admin' &&
+        !isRoleGatedSuperAdminSource(fn.source)
+      ) {
+        findings.push(
+          'Funcao is_super_admin sem role gate antes do GUC administrativo.',
+        );
+      }
+    }
+    if (!checks.contextFunctions.some((fn) => fn.proname === 'is_super_admin')) {
+      findings.push('Funcao RLS obrigatoria ausente: is_super_admin.');
     }
 
     if (await tableExists(client, 'user_sites')) {
       checks.userSitesPolicy = (
         await client.query(`
           SELECT
-            policyname,
-            cmd,
-            qual,
-            with_check
-          FROM pg_policies
-          WHERE schemaname = 'public'
-            AND tablename = 'user_sites'
-          ORDER BY policyname
+            p.policyname,
+            p.cmd,
+            p.qual,
+            p.with_check,
+            p.roles,
+            CASE
+              WHEN 'public' = ANY(p.roles) THEN true
+              ELSE EXISTS (
+                SELECT 1
+                FROM unnest(p.roles) AS assigned(role_name)
+                WHERE pg_has_role(current_user, assigned.role_name, 'USAGE')
+              )
+            END AS applies_to_current_user
+          FROM pg_policies p
+          WHERE p.schemaname = 'public'
+            AND p.tablename = 'user_sites'
+          ORDER BY p.policyname
         `)
       ).rows;
 
@@ -217,11 +287,15 @@ async function runCheck() {
       if (!tenantPolicy) {
         findings.push('Policy tenant_isolation_policy ausente em user_sites.');
       } else if (
+        tenantPolicy.applies_to_current_user === false ||
+        String(tenantPolicy.cmd || '').toUpperCase() !== 'ALL' ||
+        String(tenantPolicy.permissive || '').toUpperCase() !== 'PERMISSIVE' ||
         !policyText.includes('current_company()') ||
-        !policyText.includes('is_super_admin()')
+        !policyText.includes('is_super_admin()') ||
+        policyText.includes("current_setting('app.is_super_admin'")
       ) {
         findings.push(
-          'Policy user_sites nao usa current_company()/is_super_admin() padronizados.',
+          'Policy user_sites nao usa ALL + tenant + is_super_admin() role-gated.',
         );
       }
 
@@ -279,7 +353,7 @@ async function runCheck() {
       }
     }
 
-    if (await tableExists(client, 'users')) {
+    if (canAuditSensitiveRows && (await tableExists(client, 'users'))) {
       checks.usersSensitiveData = await fetchScalar(
         client,
         `
@@ -299,20 +373,35 @@ async function runCheck() {
           'CPF plaintext ainda existe em users; exige remediacao planejada sem apagar dados automaticamente.',
         );
       }
+    } else if (await tableExists(client, 'users')) {
+      checks.usersSensitiveData = {
+        status: 'not_verified',
+        scope: 'runtime_visible_rows',
+      };
     }
 
     // RLS gate: impede que novas tabelas com company_id existam sem RLS+policy.
     const tablePolicies = (
       await client.query(`
         SELECT
-          tablename AS table_name,
-          policyname,
-          cmd,
-          qual,
-          with_check
-        FROM pg_policies
-        WHERE schemaname = 'public'
-        ORDER BY tablename, policyname
+          p.tablename AS table_name,
+          p.policyname,
+          p.cmd,
+          p.permissive,
+          p.qual,
+          p.with_check,
+          p.roles,
+          CASE
+            WHEN 'public' = ANY(p.roles) THEN true
+            ELSE EXISTS (
+              SELECT 1
+              FROM unnest(p.roles) AS assigned(role_name)
+              WHERE pg_has_role(current_user, assigned.role_name, 'USAGE')
+            )
+          END AS applies_to_current_user
+        FROM pg_policies p
+        WHERE p.schemaname = 'public'
+        ORDER BY p.tablename, p.policyname
       `)
     ).rows;
 
@@ -530,7 +619,7 @@ async function runCheck() {
       warnings.push('pg_stat_statements não está habilitado neste banco.');
     }
 
-    if (await tableExists(client, 'signatures')) {
+    if (canAuditSensitiveRows && (await tableExists(client, 'signatures'))) {
       checks.signaturesSensitiveData = await fetchScalar(
         client,
         `
@@ -553,9 +642,15 @@ async function runCheck() {
           'Assinaturas inline ainda existem; externalizar antes de bloquear DB-level.',
         );
       }
+    } else if (await tableExists(client, 'signatures')) {
+      checks.signaturesSensitiveData = {
+        status: 'not_verified',
+        scope: 'runtime_visible_rows',
+      };
     }
 
     if (
+      canAuditSensitiveRows &&
       (await tableExists(client, 'companies')) &&
       (await tableExists(client, 'tenant_document_policies'))
     ) {
@@ -587,6 +682,14 @@ async function runCheck() {
           'Existem empresas sem tenant_document_policies explicita; confirmar fallback ou backfill controlado.',
         );
       }
+    } else if (
+      (await tableExists(client, 'companies')) &&
+      (await tableExists(client, 'tenant_document_policies'))
+    ) {
+      checks.tenantDocumentPolicyCoverage = {
+        status: 'not_verified',
+        scope: 'runtime_visible_rows',
+      };
     }
 
     await client.query('ROLLBACK');
@@ -606,7 +709,12 @@ async function runCheck() {
     type: 'database_security_posture_check',
     generatedAt: new Date().toISOString(),
     target: databaseConfig.target,
-    status: findings.length === 0 ? 'pass' : 'fail',
+    status:
+      findings.length > 0
+        ? 'fail'
+        : checks.globalRowAudit?.complete
+          ? 'pass'
+          : 'incomplete',
     findings,
     warnings,
     checks,
@@ -697,7 +805,11 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}
+
+module.exports = { resolveTenantIsolationPolicyCoverage };

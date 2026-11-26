@@ -49,8 +49,8 @@ import { DbTimingsService } from './db-timings.service';
  *
  * LOGIN (rota pública):
  *   Não há contexto → `app.current_company_id = ''` e `app.is_super_admin = false`.
- *   A AuthService usa `SET LOCAL app.is_super_admin = true` dentro de uma
- *   transação explícita para encontrar o usuário sem restrição de tenant.
+ *   Lookups públicos de autenticação usam funções SECURITY DEFINER revisadas;
+ *   não dependem da flag mutável `app.is_super_admin` para contornar RLS.
  */
 @Injectable()
 export class TenantDbContextService
