@@ -1,5 +1,6 @@
 "use client";
 import { logger } from "@/lib/logger";
+import { extractApiErrorMessage } from "@/lib/error-handler";
 
 import dynamic from "next/dynamic";
 import {
@@ -365,7 +366,19 @@ export default function CatsPage() {
       void loadSummary();
     } catch (error) {
       logger.error("Erro ao atualizar fluxo da CAT:", error);
-      toast.error("Falha ao atualizar o fluxo da CAT.");
+      toast.error(
+        await extractApiErrorMessage(
+          error,
+          "Falha ao atualizar o fluxo da CAT.",
+        ),
+      );
+      const status = (error as { response?: { status?: number } })?.response
+        ?.status;
+      if (status === 409) {
+        // Outra operação alterou a CAT: o modal continua aberto para não perder
+        // o texto digitado, e a lista é recarregada com o estado atual.
+        void loadCats();
+      }
     } finally {
       setWorkflowSaving(false);
     }

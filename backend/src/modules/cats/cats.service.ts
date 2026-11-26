@@ -30,6 +30,7 @@ import {
   resolveSiteAccessScopeFromTenantService,
 } from '../../shared/tenant/site-access-scope.util';
 import { TenantService } from '../../shared/tenant/tenant.service';
+import { readAcrossCompanySites } from '../../shared/tenant/read-across-company-sites';
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import { DocumentRegistryService } from '../document-registry/document-registry.service';
 import {
@@ -48,6 +49,7 @@ import {
   CatAttachmentCategory,
   CatStatus,
 } from './entities/cat.entity';
+import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
 import { MetricsService } from '../../shared/observability/metrics.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 
@@ -183,16 +185,27 @@ export class CatsService {
       opened_at: new Date(),
     });
 
-    const saved = await this.catsRepository.save(cat);
+    const saved = await this.catsRepository.manager.transaction(
+      async (manager) => {
+        const persisted = await manager.getRepository(Cat).save(cat);
+        await this.writeAuditLog(
+          AuditAction.CREATE,
+          persisted,
+          actorId,
+          {
+            event: 'cat_opened',
+            companyId,
+            status: persisted.status,
+          },
+          manager,
+        );
+        return persisted;
+      },
+    );
     this.metricsService?.incrementCatReported(
       saved.company_id,
       saved.gravidade,
     );
-    await this.writeAuditLog(AuditAction.CREATE, saved, actorId, {
-      event: 'cat_opened',
-      companyId,
-      status: saved.status,
-    });
     return saved;
   }
 
@@ -287,6 +300,9 @@ export class CatsService {
     actorId?: string,
   ): Promise<Cat> {
     const cat = await this.findOne(id);
+    // Capturada ANTES do `Object.assign`: é a versão sobre a qual esta edição
+    // foi feita.
+    const loadedVersion = cat.row_version;
     const companyId = cat.company_id;
     if (cat.status === 'fechada') {
       throw new BadRequestException(
@@ -320,13 +336,35 @@ export class CatsService {
         : {}),
     });
 
-    const saved = await this.catsRepository.save(cat);
-    await this.writeAuditLog(AuditAction.UPDATE, saved, actorId, {
-      event: 'cat_updated',
-      companyId: saved.company_id,
-      status: saved.status,
-      fields: Object.keys(updateDto),
-    });
+    // Sem isto, um `attachPdf`/fechamento confirmado entre a leitura e este
+    // `save` seria desfeito (o `save` reverte as colunas para os valores
+    // lidos), e a checagem "CAT fechada não pode ser alterada" acima valeria só
+    // para a leitura, não para a gravação.
+    const saved = await this.catsRepository.manager.transaction(
+      async (manager) => {
+        await lockAndAssertRowVersion(
+          manager,
+          Cat,
+          cat.id,
+          loadedVersion,
+          'A CAT',
+        );
+        const persisted = await manager.getRepository(Cat).save(cat);
+        await this.writeAuditLog(
+          AuditAction.UPDATE,
+          persisted,
+          actorId,
+          {
+            event: 'cat_updated',
+            companyId: persisted.company_id,
+            status: persisted.status,
+            fields: Object.keys(updateDto),
+          },
+          manager,
+        );
+        return persisted;
+      },
+    );
     return saved;
   }
 
@@ -336,6 +374,7 @@ export class CatsService {
     actorId?: string,
   ): Promise<Cat> {
     const cat = await this.findOne(id);
+    const loadedVersion = cat.row_version;
     if (cat.status === 'fechada') {
       throw new BadRequestException(
         'CAT já está fechada e não pode voltar para investigação.',
@@ -349,17 +388,33 @@ export class CatsService {
     cat.investigated_by_id = actorId;
     cat.investigated_at = new Date();
 
-    const saved = await this.catsRepository.save(cat);
-    await this.writeAuditLog(AuditAction.UPDATE, saved, actorId, {
-      event: 'cat_investigation_started',
-      companyId: saved.company_id,
-      status: saved.status,
+    return this.catsRepository.manager.transaction(async (manager) => {
+      await lockAndAssertRowVersion(
+        manager,
+        Cat,
+        cat.id,
+        loadedVersion,
+        'A CAT',
+      );
+      const saved = await manager.getRepository(Cat).save(cat);
+      await this.writeAuditLog(
+        AuditAction.UPDATE,
+        saved,
+        actorId,
+        {
+          event: 'cat_investigation_started',
+          companyId: saved.company_id,
+          status: saved.status,
+        },
+        manager,
+      );
+      return saved;
     });
-    return saved;
   }
 
   async close(id: string, dto: CloseCatDto, actorId?: string): Promise<Cat> {
     const cat = await this.findOne(id);
+    const loadedVersion = cat.row_version;
     if (cat.status === 'fechada') {
       throw new BadRequestException('CAT já está fechada.');
     }
@@ -371,13 +426,28 @@ export class CatsService {
     cat.closed_by_id = actorId;
     cat.closed_at = new Date();
 
-    const saved = await this.catsRepository.save(cat);
-    await this.writeAuditLog(AuditAction.UPDATE, saved, actorId, {
-      event: 'cat_closed',
-      companyId: saved.company_id,
-      status: saved.status,
+    return this.catsRepository.manager.transaction(async (manager) => {
+      await lockAndAssertRowVersion(
+        manager,
+        Cat,
+        cat.id,
+        loadedVersion,
+        'A CAT',
+      );
+      const saved = await manager.getRepository(Cat).save(cat);
+      await this.writeAuditLog(
+        AuditAction.UPDATE,
+        saved,
+        actorId,
+        {
+          event: 'cat_closed',
+          companyId: saved.company_id,
+          status: saved.status,
+        },
+        manager,
+      );
+      return saved;
     });
-    return saved;
   }
 
   /**
@@ -505,16 +575,22 @@ export class CatsService {
         async (locked, manager) => {
           locked.attachments = [...(locked.attachments || []), attachment];
           await manager.getRepository(Cat).save(locked);
+          await this.writeAuditLog(
+            AuditAction.UPDATE,
+            locked,
+            actorId,
+            {
+              event: 'cat_attachment_added',
+              companyId: locked.company_id,
+              attachmentId: attachment.id,
+              category: attachment.category,
+              keyFingerprint: storageKeyFingerprint(attachment.file_key),
+              fileHash: attachment.file_hash,
+            },
+            manager,
+          );
         },
       );
-      await this.writeAuditLog(AuditAction.UPDATE, cat, actorId, {
-        event: 'cat_attachment_added',
-        companyId: cat.company_id,
-        attachmentId: attachment.id,
-        category: attachment.category,
-        keyFingerprint: storageKeyFingerprint(attachment.file_key),
-        fileHash: attachment.file_hash,
-      });
     } catch (error) {
       await cleanupUploadedFile(
         this.logger,
@@ -552,11 +628,23 @@ export class CatsService {
 
         locked.attachments = current.filter((item) => item.id !== attachmentId);
         await manager.getRepository(Cat).save(locked);
+        await this.writeAuditLog(
+          AuditAction.UPDATE,
+          locked,
+          actorId,
+          {
+            event: 'cat_attachment_removed',
+            companyId: locked.company_id,
+            attachmentId,
+            keyFingerprint: storageKeyFingerprint(target.file_key),
+            storageCleanup: 'requested',
+          },
+          manager,
+        );
         return target;
       },
     );
 
-    let storageCleanup: 'deleted' | 'pending_manual_cleanup' = 'deleted';
     try {
       await this.documentStorageService.deleteFile(
         this.documentStorageService.referenceForExistingObject(
@@ -569,19 +657,11 @@ export class CatsService {
         ),
       );
     } catch (error) {
-      storageCleanup = 'pending_manual_cleanup';
       this.logger.error(
         `Falha ao remover arquivo do storage para anexo da CAT ${attachment.id}`,
         error instanceof Error ? error.stack : undefined,
       );
     }
-    await this.writeAuditLog(AuditAction.UPDATE, cat, actorId, {
-      event: 'cat_attachment_removed',
-      companyId: cat.company_id,
-      attachmentId,
-      keyFingerprint: storageKeyFingerprint(attachment.file_key),
-      storageCleanup,
-    });
   }
 
   async getAttachmentAccess(
@@ -692,19 +772,24 @@ export class CatsService {
               pdf_file_hash: computedHash,
               pdf_generated_at: new Date(),
             });
+            await this.writeAuditLog(
+              AuditAction.UPDATE,
+              cat,
+              actorId,
+              {
+                event: 'cat_final_pdf_emitted',
+                companyId: cat.company_id,
+                status: cat.status,
+                keyFingerprint: storageKeyFingerprint(fileKey),
+                folderPath,
+                originalName,
+                documentCode: this.buildDocumentCode(cat),
+                fileHash: computedHash,
+              },
+              manager,
+            );
           },
         });
-
-      await this.writeAuditLog(AuditAction.UPDATE, cat, actorId, {
-        event: 'cat_final_pdf_emitted',
-        companyId: cat.company_id,
-        status: cat.status,
-        keyFingerprint: storageKeyFingerprint(fileKey),
-        folderPath,
-        originalName,
-        documentCode: registryEntry.document_code,
-        fileHash: hash,
-      });
 
       return {
         catId: cat.id,
@@ -1014,11 +1099,19 @@ export class CatsService {
       now.getUTCMonth() + 1,
     ).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}`;
     const prefix = `CAT-${datePart}-`;
-    const totalToday = await this.catsRepository
-      .createQueryBuilder('cat')
-      .where('cat.company_id = :companyId', { companyId })
-      .andWhere('cat.numero LIKE :prefix', { prefix: `${prefix}%` })
-      .getCount();
+    // `withDeleted`: sem ele a contagem ignora CATs excluídas e o número
+    // calculado repete o de uma delas, ou colide com uma CAT ativa.
+    const totalToday = await readAcrossCompanySites(
+      this.tenantService,
+      companyId,
+      () =>
+        this.catsRepository
+          .createQueryBuilder('cat')
+          .withDeleted()
+          .where('cat.company_id = :companyId', { companyId })
+          .andWhere('cat.numero LIKE :prefix', { prefix: `${prefix}%` })
+          .getCount(),
+    );
     return `${prefix}${String(totalToday + 1).padStart(4, '0')}`;
   }
 
@@ -1112,8 +1205,12 @@ export class CatsService {
       query.andWhere('cat.id != :excludeId', { excludeId });
     }
 
-    const alreadyExists = (await query.getCount()) > 0;
-    if (alreadyExists) {
+    const matches = await readAcrossCompanySites(
+      this.tenantService,
+      companyId,
+      () => query.getCount(),
+    );
+    if (matches > 0) {
       throw new BadRequestException('Já existe uma CAT com este número.');
     }
   }
@@ -1123,10 +1220,11 @@ export class CatsService {
     cat: Cat,
     userId?: string,
     metadata?: Record<string, unknown>,
+    manager?: EntityManager,
   ) {
     const actorId = userId || RequestContext.getUserId() || 'system';
     const requestId = RequestContext.getRequestId();
-    await this.auditService.log({
+    const input: Parameters<AuditService['log']>[0] = {
       userId: actorId,
       action,
       entity: 'CAT',
@@ -1138,6 +1236,11 @@ export class CatsService {
       ip: (RequestContext.get('ip') as string) || 'unknown',
       userAgent: RequestContext.get('userAgent') || 'unknown',
       companyId: cat.company_id,
-    });
+    };
+    if (manager) {
+      await this.auditService.log(input, { manager });
+      return;
+    }
+    await this.auditService.log(input);
   }
 }
