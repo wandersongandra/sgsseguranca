@@ -677,6 +677,11 @@ const SAFE_SYSTEM_ENV_KEYS = new Set([
   'OPENAI_API_BASE',
   'REFRESH_ENV_VARS',
   'PUPPETEER_SKIP_DOWNLOAD',
+  // Trae IDE / Gemini CLI — injetadas automaticamente pelo ambiente de desenvolvimento.
+  'AI_AGENT',
+  'GEMINI_CLI_IDE_AUTH_TOKEN',
+  'GEMINI_CLI_IDE_SERVER_PORT',
+  'GEMINI_CLI_IDE_WORKSPACE_PATH',
 ]);
 
 const SGS_NAMESPACE_PREFIXES = [
