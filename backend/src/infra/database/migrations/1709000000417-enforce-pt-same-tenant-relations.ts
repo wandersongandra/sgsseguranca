@@ -223,7 +223,7 @@ export class EnforcePtSameTenantRelations1709000000417 implements MigrationInter
     }
 
     await queryRunner.query(`
-      CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS public."UQ_aprs_id_company_site_id"
+      CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "UQ_aprs_id_company_site_id"
       ON public.aprs (id, company_id, site_id)
     `);
     await this.assertUniqueIndex(

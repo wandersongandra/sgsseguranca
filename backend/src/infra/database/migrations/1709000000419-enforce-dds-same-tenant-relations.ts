@@ -235,11 +235,11 @@ export class EnforceDdsSameTenantRelations1709000000419 implements MigrationInte
     }
 
     await queryRunner.query(`
-      CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS public."UQ_dds_id_company_id"
+      CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "UQ_dds_id_company_id"
       ON public.dds (id, company_id)
     `);
     await queryRunner.query(`
-      CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS public."UQ_signatures_id_company_id"
+      CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "UQ_signatures_id_company_id"
       ON public.signatures (id, company_id)
     `);
     for (const target of TARGET_INDEXES) {

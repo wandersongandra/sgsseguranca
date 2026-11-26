@@ -59,7 +59,7 @@ export class EnforceAprSiteSameTenant1709000000414 implements MigrationInterface
     }
 
     await queryRunner.query(`
-      CREATE INDEX CONCURRENTLY IF NOT EXISTS public."IDX_aprs_site_company_tenant"
+      CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_aprs_site_company_tenant"
       ON public.aprs (site_id, company_id)
     `);
 

@@ -98,7 +98,7 @@ export class RepairArrUniqueIndex1709000000411 implements MigrationInterface {
 
     if (!state) {
       await queryRunner.query(`
-        CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS public."${INDEX_NAME}"
+        CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "${INDEX_NAME}"
         ON public.arrs (company_id, document_code)
         WHERE document_code IS NOT NULL AND deleted_at IS NULL
       `);
