@@ -39,7 +39,7 @@ export class EnforceAprSiteSameTenant1709000000414 implements MigrationInterface
     }
 
     const siteKey = (await queryRunner.query(`
-      SELECT array_agg(attribute.attname ORDER BY key_column.ordinality) AS columns
+      SELECT array_agg(attribute.attname::text ORDER BY key_column.ordinality) AS columns
       FROM pg_index index_info
       CROSS JOIN LATERAL unnest(index_info.indkey) WITH ORDINALITY AS key_column(attnum, ordinality)
       JOIN pg_attribute attribute
@@ -64,7 +64,7 @@ export class EnforceAprSiteSameTenant1709000000414 implements MigrationInterface
     `);
 
     const aprIndex = (await queryRunner.query(`
-      SELECT array_agg(attribute.attname ORDER BY key_column.ordinality) AS columns
+      SELECT array_agg(attribute.attname::text ORDER BY key_column.ordinality) AS columns
       FROM pg_index index_info
       CROSS JOIN LATERAL unnest(index_info.indkey) WITH ORDINALITY AS key_column(attnum, ordinality)
       JOIN pg_attribute attribute

@@ -34,7 +34,7 @@ export class EnforceRdoSameTenantRelations1709000000421 implements MigrationInte
   ): Promise<void> {
     const [state] = (await queryRunner.query(
       `
-        SELECT array_agg(attribute.attname ORDER BY key_column.ordinality) AS columns
+        SELECT array_agg(attribute.attname::text ORDER BY key_column.ordinality) AS columns
         FROM pg_index index_info
         CROSS JOIN LATERAL unnest(index_info.indkey) WITH ORDINALITY AS key_column(attnum, ordinality)
         JOIN pg_attribute attribute
