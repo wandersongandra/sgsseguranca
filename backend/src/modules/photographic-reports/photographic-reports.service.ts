@@ -86,6 +86,8 @@ import {
   PhotographicReportStatus,
   PhotographicReportTone,
 } from './entities/photographic-report.entity';
+import { AuditService } from '../audit-trail/audit.service';
+import { AuditAction } from '../audit-trail/enums/audit-action.enum';
 import { Company } from '../companies/entities/company.entity';
 import { escapeLikePattern } from '../../shared/utils/sql.util';
 import { MailService } from '../../infra/mail/mail.service';
@@ -141,6 +143,7 @@ export class PhotographicReportsService {
     private readonly mailService: MailService,
     @InjectQueue('mail')
     private readonly mailQueue: Queue,
+    private readonly auditService: AuditService,
   ) {}
 
   createUploadOptions(maxFileSize = DEFAULT_IMAGE_MAX_FILE_SIZE) {
@@ -968,6 +971,12 @@ export class PhotographicReportsService {
             day_summary: null,
           }),
         );
+        await this.writeAuditLog(
+          AuditAction.CREATE,
+          persisted,
+          { event: 'photographic_report_created', companyId },
+          manager,
+        );
         return persisted;
       },
     );
@@ -1660,6 +1669,16 @@ export class PhotographicReportsService {
           );
           await imageRepository.insert(createdImages);
           await reportRepository.save(lockedReport);
+          await this.writeAuditLog(
+            AuditAction.UPDATE,
+            lockedReport,
+            {
+              event: 'photographic_report_images_uploaded',
+              companyId,
+              imageCount: createdImages.length,
+            },
+            manager,
+          );
           return lockedReport;
         },
       );
@@ -2908,5 +2927,33 @@ export class PhotographicReportsService {
       documentType: 'PHOTOGRAPHIC_REPORT',
       recipients: to.length,
     };
+  }
+
+  private async writeAuditLog(
+    action: AuditAction,
+    report: PhotographicReport,
+    metadata?: Record<string, unknown>,
+    manager?: EntityManager,
+  ): Promise<void> {
+    const userId = RequestContext.getUserId() || 'system';
+    const requestId = RequestContext.getRequestId();
+    const input: Parameters<AuditService['log']>[0] = {
+      userId,
+      action,
+      entity: 'PhotographicReport',
+      entityId: report.id,
+      changes: {
+        ...(metadata || {}),
+        ...(requestId ? { requestId } : {}),
+      },
+      ip: (RequestContext.get('ip') as string) || 'unknown',
+      userAgent: RequestContext.get('userAgent') || 'unknown',
+      companyId: report.company_id,
+    };
+    if (manager) {
+      await this.auditService.log(input, { manager });
+      return;
+    }
+    await this.auditService.log(input);
   }
 }
