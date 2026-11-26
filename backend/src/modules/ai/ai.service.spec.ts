@@ -1,7 +1,9 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { Logger, UnauthorizedException } from '@nestjs/common';
 import type { Queue } from 'bullmq';
 import type { Repository } from 'typeorm';
 import { AiService } from './ai.service';
+import { AiInteractionPersistenceException } from './ai-interaction-persistence';
+import { DuplicateCodigoNcException } from '../nonconformities/exceptions/duplicate-codigo-nc.exception';
 import { AiInteraction } from './entities/ai-interaction.entity';
 import { requestContextStorage } from '../../shared/middleware/request-context.middleware';
 
@@ -22,7 +24,7 @@ function withRequestContext<T>(
   });
 }
 
-function makeService() {
+function makeService(configOverrides: Record<string, string> = {}) {
   const create = jest.fn((payload: Partial<AiInteraction>) => ({
     id: 'interaction-1',
     ...payload,
@@ -37,6 +39,7 @@ function makeService() {
 
   const configService = {
     get: jest.fn((key: string) => {
+      if (key in configOverrides) return configOverrides[key];
       if (key === 'OPENAI_MODEL') return 'gpt-5-mini';
       if (key === 'OPENAI_REASONING_EFFORT') return 'medium';
       return undefined;
@@ -62,6 +65,7 @@ function makeService() {
 
   const nonConformitiesService = {
     create: jest.fn(),
+    findAll: jest.fn().mockResolvedValue([]),
   };
 
   const pdfQueue = {
@@ -337,6 +341,168 @@ describe('AiService', () => {
     expect(submittedPrompt).not.toContain(sensitiveValue);
     expect(submittedPrompt).toContain('"nonconforming_items":1');
     expect(submittedPrompt).toContain('"alto":1');
+  });
+
+  describe('analyzeChecklist — registro de auditoria e NC automática', () => {
+    const CHECKLIST_ID = '550e8400-e29b-41d4-a716-446655440021';
+
+    function arrange(configOverrides: Record<string, string> = {}) {
+      const made = makeService(configOverrides);
+      made.checklistsService.findOneEntity.mockResolvedValue({
+        id: CHECKLIST_ID,
+        titulo: 'Checklist',
+        status: 'Não Conforme',
+        site_id: SITE_ID,
+        itens: [
+          {
+            item: 'Item',
+            status: 'não',
+            criticidade: 'alto',
+            tipo_resposta: 'sim_nao',
+          },
+        ],
+      });
+      jest
+        .spyOn(
+          made.service as unknown as {
+            callOpenAiJson: () => Promise<unknown>;
+          },
+          'callOpenAiJson',
+        )
+        .mockResolvedValue({
+          data: {
+            summary: 'Análise técnica disponível.',
+            suggestions: ['Priorizar ação corretiva.'],
+            confidence: 'medium',
+            notes: [],
+          },
+          inputTokens: 10,
+          outputTokens: 20,
+        });
+      return made;
+    }
+
+    const run = (service: AiService) =>
+      withRequestContext({ companyId: TENANT_ID, userId: AUTH_USER_ID }, () =>
+        service.analyzeChecklist(CHECKLIST_ID),
+      );
+
+    it('falha da gravação da interação vira 503, não fallback de "IA indisponível"', async () => {
+      const { service, save } = arrange();
+      save.mockRejectedValue(new Error('connection reset'));
+      const logger = (service as unknown as { logger: Logger }).logger;
+      const logError = jest
+        .spyOn(logger, 'error')
+        .mockImplementation(() => undefined);
+
+      await expect(run(service)).rejects.toBeInstanceOf(
+        AiInteractionPersistenceException,
+      );
+
+      // Uma única tentativa: não tenta regravar a mesma interação como ERROR,
+      // o que mascararia a falha como se o provedor tivesse caído.
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(logError.mock.calls)).toContain(
+        'ai_interaction_persist_failed',
+      );
+    });
+
+    it('gravação normal continua devolvendo a resposta da IA', async () => {
+      const { service, save } = arrange();
+
+      const result = await run(service);
+
+      expect(result.summary).toBe('Análise técnica disponível.');
+      expect(save).toHaveBeenCalledTimes(1);
+    });
+
+    it('falha do provedor continua devolvendo o fallback e marcando a interação como ERROR', async () => {
+      const { service, save } = arrange();
+      jest
+        .spyOn(
+          service as unknown as { callOpenAiJson: () => Promise<unknown> },
+          'callOpenAiJson',
+        )
+        .mockRejectedValue(new Error('provider timeout'));
+
+      const result = await run(service);
+
+      expect(result.summary).toContain('indisponivel');
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: 'error',
+          error_message: 'provider timeout',
+        }),
+      );
+    });
+
+    describe('abertura automática de NC (Fase 2)', () => {
+      const phase2 = {
+        SOPHIE_AUTOMATION_PHASE2_ENABLED: 'true',
+        SOPHIE_PHASE2_CHECKLIST_NC_THRESHOLD: '1',
+      };
+
+      it('NC já existente (código duplicado) não é reportada como falha', async () => {
+        const { service, nonConformitiesService } = arrange(phase2);
+        // A varredura de 500 NCs não enxerga a NC existente...
+        nonConformitiesService.findAll.mockResolvedValue([]);
+        // ...e o índice único barra a criação.
+        nonConformitiesService.create.mockRejectedValue(
+          new DuplicateCodigoNcException(),
+        );
+        const logger = (service as unknown as { logger: Logger }).logger;
+        const logError = jest
+          .spyOn(logger, 'error')
+          .mockImplementation(() => undefined);
+
+        const result = await run(service);
+
+        expect(result.automation).toMatchObject({
+          phase2Enabled: true,
+          ncAutoOpened: false,
+          ncCode: 'NC-AUTO-CHK-550E8400',
+        });
+        expect(result.automation?.reasons).toEqual([
+          'NC automática já existente para este checklist.',
+        ]);
+        expect(logError).not.toHaveBeenCalled();
+      });
+
+      it('falha real ao criar a NC continua sendo reportada e logada como erro', async () => {
+        const { service, nonConformitiesService } = arrange(phase2);
+        nonConformitiesService.create.mockRejectedValue(
+          new Error('database unavailable'),
+        );
+        const logger = (service as unknown as { logger: Logger }).logger;
+        const logError = jest
+          .spyOn(logger, 'error')
+          .mockImplementation(() => undefined);
+
+        const result = await run(service);
+
+        expect(result.automation?.ncAutoOpened).toBe(false);
+        expect(result.automation?.reasons).toEqual([
+          'Falha ao abrir NC automática. Necessária ação manual.',
+        ]);
+        expect(logError).toHaveBeenCalledTimes(1);
+      });
+
+      it('abre a NC quando o código ainda não existe', async () => {
+        const { service, nonConformitiesService } = arrange(phase2);
+        nonConformitiesService.create.mockResolvedValue({
+          id: 'nc-1',
+          codigo_nc: 'NC-AUTO-CHK-550E8400',
+        });
+
+        const result = await run(service);
+
+        expect(result.automation).toMatchObject({
+          ncAutoOpened: true,
+          ncId: 'nc-1',
+        });
+      });
+    });
   });
 
   it('reduz a origem de imagem a flags e contagens, sem enviar narrativas livres', async () => {

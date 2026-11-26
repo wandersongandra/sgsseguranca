@@ -15,7 +15,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
-import { UnauthorizedException, HttpException } from '@nestjs/common';
+import { UnauthorizedException, HttpException, Logger } from '@nestjs/common';
+import { AiInteractionPersistenceException } from '../ai-interaction-persistence';
 import { getQueueToken } from '@nestjs/bullmq';
 
 import { SstAgentService } from './sst-agent.service';
@@ -499,6 +500,159 @@ describe('SstAgentService', () => {
 
       // Verificacao: o servico deve ser instanciado sem erros mesmo com apiKey fake
       expect(service).toBeDefined();
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // 5b. Registro de auditoria depois que a IA respondeu (F8/F10)
+  // -------------------------------------------------------------------------
+
+  describe('Falha ao gravar a interação depois da resposta da IA', () => {
+    const agentOutcome = {
+      result: {
+        answer: 'Resposta técnica.',
+        confidence: ConfidenceLevel.HIGH,
+        needsHumanReview: false,
+        sources: [],
+        suggestedActions: [],
+        warnings: [],
+        toolsUsed: [],
+      },
+      inputTokens: 10,
+      outputTokens: 20,
+      toolsUsed: [] as string[],
+    };
+
+    const spyOnAgentLoop = (service: SstAgentService) =>
+      jest.spyOn(
+        service as unknown as {
+          runOpenAiAgentLoop: () => Promise<unknown>;
+        },
+        'runOpenAiAgentLoop',
+      );
+
+    const silenceLogger = (service: SstAgentService) =>
+      jest
+        .spyOn((service as unknown as { logger: Logger }).logger, 'error')
+        .mockImplementation(() => undefined);
+
+    describe('chat()', () => {
+      it('responde 503 em vez de fallback de "IA instável" e contabiliza os tokens gastos', async () => {
+        const { service, repo, rateLimitService } = await makeService({
+          apiKey: 'fake-key',
+        });
+        silenceLogger(service);
+        spyOnAgentLoop(service).mockResolvedValue(agentOutcome);
+        repo.save.mockRejectedValue(new Error('connection reset'));
+
+        await expect(service.chat('pergunta', USER_ID)).rejects.toBeInstanceOf(
+          AiInteractionPersistenceException,
+        );
+
+        // Não tenta regravar como ERROR (isso mascararia o problema de banco
+        // como falha do provedor).
+        expect(repo.save).toHaveBeenCalledTimes(1);
+        expect(rateLimitService.recordTokenUsage).toHaveBeenCalledWith(
+          TENANT_ID,
+          30,
+        );
+      });
+
+      it('falha do provedor continua devolvendo o fallback e gravando ERROR', async () => {
+        const { service, repo } = await makeService({ apiKey: 'fake-key' });
+        silenceLogger(service);
+        spyOnAgentLoop(service).mockRejectedValue(new Error('provider down'));
+
+        const result = await service.chat('pergunta', USER_ID);
+
+        expect(result.status).toBe(AiInteractionStatus.ERROR);
+        expect(repo.save).toHaveBeenCalledWith(
+          expect.objectContaining({
+            status: AiInteractionStatus.ERROR,
+            error_message: 'provider down',
+          }),
+        );
+      });
+    });
+
+    describe('recoverInteraction()', () => {
+      const makeInteraction = (): AiInteraction =>
+        ({
+          id: 'interaction-id-1',
+          company_id: TENANT_ID,
+          user_id: USER_ID,
+          question: 'Pergunta pendente',
+          status: AiInteractionStatus.ERROR,
+        }) as AiInteraction;
+
+      const arrange = async () => {
+        const made = await makeService({ apiKey: 'fake-key' });
+        Object.assign(made.service, { recoveryPersistRetryDelayMs: 0 });
+        silenceLogger(made.service);
+        made.repo.findOne.mockResolvedValue(makeInteraction());
+        return made;
+      };
+
+      it('chama a IA uma única vez mesmo que a gravação falhe de forma transitória', async () => {
+        const { service, repo } = await arrange();
+        const agentLoop =
+          spyOnAgentLoop(service).mockResolvedValue(agentOutcome);
+        repo.save
+          .mockRejectedValueOnce(new Error('timeout'))
+          .mockRejectedValueOnce(new Error('timeout'))
+          .mockImplementation((entity: AiInteraction) =>
+            Promise.resolve(entity),
+          );
+
+        await expect(
+          service.recoverInteraction('interaction-id-1'),
+        ).resolves.toBeUndefined();
+
+        expect(agentLoop).toHaveBeenCalledTimes(1);
+        expect(repo.save).toHaveBeenCalledTimes(3);
+        expect(repo.save).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            status: AiInteractionStatus.SUCCESS,
+            tokens_used: 30,
+          }),
+        );
+      });
+
+      it('contabiliza os tokens e falha explicitamente se a gravação nunca funcionar', async () => {
+        const { service, repo, rateLimitService } = await arrange();
+        const agentLoop =
+          spyOnAgentLoop(service).mockResolvedValue(agentOutcome);
+        repo.save.mockRejectedValue(new Error('down'));
+
+        await expect(
+          service.recoverInteraction('interaction-id-1'),
+        ).rejects.toBeInstanceOf(AiInteractionPersistenceException);
+
+        expect(agentLoop).toHaveBeenCalledTimes(1);
+        expect(repo.save).toHaveBeenCalledTimes(3);
+        expect(rateLimitService.recordTokenUsage).toHaveBeenCalledWith(
+          TENANT_ID,
+          30,
+        );
+      });
+
+      it('falha da IA continua gravando ERROR, relançando o erro e sem contabilizar tokens', async () => {
+        const { service, repo, rateLimitService } = await arrange();
+        spyOnAgentLoop(service).mockRejectedValue(new Error('provider down'));
+
+        await expect(
+          service.recoverInteraction('interaction-id-1'),
+        ).rejects.toThrow('provider down');
+
+        expect(repo.save).toHaveBeenCalledTimes(1);
+        expect(repo.save).toHaveBeenCalledWith(
+          expect.objectContaining({
+            status: AiInteractionStatus.ERROR,
+            error_message: 'provider down',
+          }),
+        );
+        expect(rateLimitService.recordTokenUsage).not.toHaveBeenCalled();
+      });
     });
   });
 
