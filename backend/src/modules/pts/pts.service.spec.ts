@@ -221,6 +221,20 @@ describe('PtsService', () => {
     );
   });
 
+  const useCreateTransaction = (
+    save: jest.Mock = jest.fn((input: Pt) =>
+      Promise.resolve({ ...input, id: 'pt-new' }),
+    ),
+  ) => {
+    const manager = { getRepository: jest.fn(() => ({ save })) };
+    (
+      ptsRepository.manager as unknown as { transaction: jest.Mock }
+    ).transaction.mockImplementationOnce(
+      (callback: (manager: unknown) => Promise<unknown>) => callback(manager),
+    );
+    return { save, manager };
+  };
+
   it('registra a pré-liberação no audit log com ação PRE_APPROVAL', async () => {
     const pt = {
       id: 'pt-1',
@@ -701,6 +715,12 @@ describe('PtsService', () => {
     expect(appendMetadata.currentStatus).toBe(PtStatus.CANCELADA);
     expect(appendMetadata.reason).toBe('Condição insegura');
     expect(appendOptions.manager).toBeDefined();
+    const rejectAuditOptions = (
+      (auditService.log as jest.Mock).mock.calls as Array<
+        [unknown, { manager?: unknown }?]
+      >
+    ).at(-1)?.[1];
+    expect(rejectAuditOptions?.manager).toBe(appendOptions.manager);
   });
 
   it('remove a PT via esteira central e aplica a policy de lifecycle', async () => {
@@ -812,6 +832,7 @@ describe('PtsService', () => {
       }
       return defaultScopedRepository;
     });
+    const { save } = useCreateTransaction();
 
     await service.create({
       numero: 'PT-MULTI-SITE',
@@ -822,12 +843,59 @@ describe('PtsService', () => {
       responsavel_id: 'user-1',
     });
 
-    expect(ptsSaveMock).toHaveBeenCalledWith(
+    expect(save).toHaveBeenCalledWith(
       expect.objectContaining({
         company_id: 'company-1',
         site_id: 'site-b',
       }),
     );
+  });
+
+  describe('create: auditoria na mesma transação', () => {
+    const createDto = {
+      numero: 'PT-AUDIT',
+      titulo: 'PT com auditoria atômica',
+      data_hora_inicio: '2026-03-14T08:00:00.000Z',
+      data_hora_fim: '2026-03-14T18:00:00.000Z',
+      site_id: 'site-1',
+      responsavel_id: 'user-1',
+    };
+
+    beforeEach(() => {
+      jest
+        .spyOn(
+          service as unknown as {
+            validateRelatedEntityScope: () => Promise<void>;
+          },
+          'validateRelatedEntityScope',
+        )
+        .mockResolvedValue(undefined);
+    });
+
+    it('grava a PT e a auditoria com o mesmo manager da transação', async () => {
+      const { manager } = useCreateTransaction();
+
+      await service.create(createDto);
+
+      const [auditInput, auditOptions] = (auditService.log as jest.Mock).mock
+        .calls[0] as [
+        { entity: string; action: string },
+        { manager?: unknown },
+      ];
+      expect(auditInput).toMatchObject({ entity: 'PT', action: 'CREATE' });
+      expect(auditOptions.manager).toBe(manager);
+    });
+
+    it('propaga a falha da auditoria para desfazer a PT e não responde sucesso', async () => {
+      useCreateTransaction();
+      (auditService.log as jest.Mock).mockRejectedValueOnce(
+        new Error('audit insert failed'),
+      );
+
+      await expect(service.create(createDto)).rejects.toThrow(
+        'audit insert failed',
+      );
+    });
   });
 
   it('bloqueia APR de outra obra ao criar a PT', async () => {
@@ -1368,6 +1436,7 @@ describe('PtsService', () => {
       }
       return defaultScopedRepository;
     });
+    const { save } = useCreateTransaction();
 
     await expect(
       service.create({
@@ -1381,7 +1450,7 @@ describe('PtsService', () => {
       }),
     ).resolves.toBeTruthy();
 
-    expect(ptsSaveMock).toHaveBeenCalled();
+    expect(save).toHaveBeenCalled();
   });
 
   it('bloqueia vigia de outra obra ao criar PT', async () => {
@@ -1430,11 +1499,13 @@ describe('PtsService', () => {
         'validateRelatedEntityScope',
       )
       .mockResolvedValue(undefined);
-    ptsSaveMock.mockRejectedValueOnce(
-      new QueryFailedError('insert', [], {
-        code: '23505',
-        constraint: 'UQ_pts_company_numero',
-      } as unknown as Error),
+    useCreateTransaction(
+      jest.fn().mockRejectedValue(
+        new QueryFailedError('insert', [], {
+          code: '23505',
+          constraint: 'UQ_pts_company_numero',
+        } as unknown as Error),
+      ),
     );
 
     await expect(
@@ -1921,6 +1992,10 @@ describe('PtsService', () => {
     >;
     const lastAudit = auditCalls[auditCalls.length - 1]?.[0];
     expect(lastAudit?.changes?.before?.titulo).toBe('Título atual');
+    const approveAuditOptions = (
+      auditLogMock.mock.calls as Array<[unknown, { manager?: unknown }?]>
+    ).at(-1)?.[1];
+    expect(approveAuditOptions?.manager).toBe(manager);
   });
 
   it('bloqueia aprovacao quando o risco residual e CRITICAL sem evidencia de controle', async () => {
@@ -2240,6 +2315,7 @@ describe('PtsService', () => {
         }
         return defaultScopedRepository;
       });
+      const { save } = useCreateTransaction();
 
       await expect(
         service.create({
@@ -2251,7 +2327,7 @@ describe('PtsService', () => {
           responsavel_id: 'user-1',
         }),
       ).resolves.toBeTruthy();
-      expect(ptsSaveMock).toHaveBeenCalled();
+      expect(save).toHaveBeenCalled();
     });
 
     it('update: rejeita quando data_hora_fim atualizada é anterior ao data_hora_inicio existente', async () => {
@@ -2708,6 +2784,162 @@ describe('PtsService', () => {
       expect(saved.data_hora_real_fim).toEqual(
         new Date('2026-06-16T17:30:00.000Z'),
       );
+    });
+  });
+
+  describe('auditoria gravada na mesma transação da mutação', () => {
+    const captureTransactionManager = () => {
+      const transaction = (
+        ptsRepository as unknown as { manager: { transaction: jest.Mock } }
+      ).manager.transaction;
+      const original = transaction.getMockImplementation() as (
+        callback: (manager: unknown) => Promise<unknown>,
+      ) => Promise<unknown>;
+      const captured: { manager?: unknown } = {};
+      transaction.mockImplementationOnce(
+        (callback: (manager: unknown) => Promise<unknown>) =>
+          original((manager) => {
+            captured.manager = manager;
+            return callback(manager);
+          }),
+      );
+      return captured;
+    };
+
+    const expectAuditUsedManager = (captured: { manager?: unknown }) => {
+      const calls = (auditService.log as jest.Mock).mock.calls as Array<
+        [unknown, { manager?: unknown } | undefined]
+      >;
+      expect(calls).toHaveLength(1);
+      expect(captured.manager).toBeDefined();
+      expect(calls[0]?.[1]?.manager).toBe(captured.manager);
+    };
+
+    const approvedPt = () =>
+      ({
+        id: 'pt-1',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        status: PtStatus.APROVADA,
+        pdf_file_key: null,
+        data_hora_inicio: new Date('2026-06-16T08:00:00.000Z'),
+        fotos_evidencia: [],
+        medicoes_atmosfericas: [],
+      }) as unknown as Pt;
+
+    it('finalize audita com o manager da transação', async () => {
+      ptsRepository.findOne.mockResolvedValue(approvedPt());
+      const captured = captureTransactionManager();
+
+      await service.finalize('pt-1', 'user-9', {
+        condicao_area: 'Limpa e liberada',
+        data_hora_real_fim: '2026-06-16T17:30:00.000Z',
+      });
+
+      expectAuditUsedManager(captured);
+    });
+
+    it('finalize não responde sucesso quando a auditoria falha', async () => {
+      ptsRepository.findOne.mockResolvedValue(approvedPt());
+      (auditService.log as jest.Mock).mockRejectedValueOnce(
+        new Error('audit insert failed'),
+      );
+
+      await expect(
+        service.finalize('pt-1', 'user-9', {
+          condicao_area: 'Limpa e liberada',
+          data_hora_real_fim: '2026-06-16T17:30:00.000Z',
+        }),
+      ).rejects.toThrow('audit insert failed');
+    });
+
+    it('appendAtmosphericReading audita com o manager da transação', async () => {
+      ptsRepository.findOne.mockResolvedValue(approvedPt());
+      const captured = captureTransactionManager();
+
+      await service.appendAtmosphericReading(
+        'pt-1',
+        {
+          id: 'm1',
+          hora: '08:30',
+          oxigenio: 20.9,
+          inflamaveis_lel: 0,
+          co: 2,
+          h2s: 0,
+          instrumento: 'Detector MX6',
+          responsavel: 'Fabio TST',
+        },
+        'user-1',
+      );
+
+      expectAuditUsedManager(captured);
+    });
+
+    it('attachEvidencePhoto audita com o manager da transação', async () => {
+      ptsRepository.findOne.mockResolvedValue(approvedPt());
+      const captured = captureTransactionManager();
+
+      await service.attachEvidencePhoto(
+        'pt-1',
+        Buffer.from('fake-image'),
+        'antes.jpg',
+        'image/jpeg',
+        { fase: 'antes' },
+        'user-1',
+      );
+
+      expectAuditUsedManager(captured);
+    });
+
+    it('attachEvidencePhoto remove o arquivo enviado quando a auditoria falha', async () => {
+      ptsRepository.findOne.mockResolvedValue(approvedPt());
+      (auditService.log as jest.Mock).mockRejectedValueOnce(
+        new Error('audit insert failed'),
+      );
+
+      await expect(
+        service.attachEvidencePhoto(
+          'pt-1',
+          Buffer.from('fake-image'),
+          'antes.jpg',
+          'image/jpeg',
+          { fase: 'antes' },
+          'user-1',
+        ),
+      ).rejects.toThrow('audit insert failed');
+
+      expect(documentStorageService.deleteFile).toHaveBeenCalled();
+    });
+
+    it('update audita com o manager da transação', async () => {
+      getRepositoryMock.mockImplementation((entity: unknown) => {
+        if (entity === User) {
+          return {
+            exist: jest.fn().mockResolvedValue(true),
+            count: jest.fn().mockResolvedValue(1),
+          };
+        }
+        if (entity === Site || entity === Apr) {
+          return { exist: jest.fn().mockResolvedValue(true) };
+        }
+        return defaultScopedRepository;
+      });
+      ptsRepository.findOne.mockResolvedValue({
+        id: 'pt-1',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        responsavel_id: 'user-1',
+        status: PtStatus.PENDENTE,
+        pdf_file_key: null,
+        data_hora_inicio: new Date('2026-06-16T08:00:00.000Z'),
+        data_hora_fim: new Date('2026-06-16T18:00:00.000Z'),
+        executantes: [],
+      } as unknown as Pt);
+      const captured = captureTransactionManager();
+
+      await service.update('pt-1', { titulo: 'PT atualizada' });
+
+      expectAuditUsedManager(captured);
     });
   });
 
