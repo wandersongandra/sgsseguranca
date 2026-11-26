@@ -13,6 +13,7 @@ import { PushSubscription } from '../../infra/push/entities/push-subscription.en
 import { Pt } from '../../modules/pts/entities/pt.entity';
 import { Apr } from '../../modules/aprs/entities/apr.entity';
 import { Dds } from '../../modules/dds/entities/dds.entity';
+import { Arr } from '../../modules/arrs/entities/arr.entity';
 import { PhotographicReport } from '../../modules/photographic-reports/entities/photographic-report.entity';
 import { NonConformity } from '../../modules/nonconformities/entities/nonconformity.entity';
 
@@ -27,6 +28,7 @@ describe('soft-delete unique index entity contract', () => {
     [Apr, 'UQ_aprs_company_numero_active'],
     [Apr, 'UQ_aprs_verification_code_active'],
     [Dds, 'UQ_dds_document_code_active'],
+    [Arr, 'UQ_arrs_document_code_company_active'],
     [PhotographicReport, 'UQ_photographic_reports_company_verification_code'],
     [NonConformity, 'UQ_nonconformities_company_codigo_nc_active'],
     [Company, 'UQ_companies_cnpj_active'],
@@ -77,6 +79,12 @@ describe('soft-delete unique index entity contract', () => {
         Dds,
         'UQ_dds_document_code_active',
         ['document_code'],
+        '"document_code" IS NOT NULL AND "deleted_at" IS NULL',
+      ],
+      [
+        Arr,
+        'UQ_arrs_document_code_company_active',
+        ['company_id', 'document_code'],
         '"document_code" IS NOT NULL AND "deleted_at" IS NULL',
       ],
       [
