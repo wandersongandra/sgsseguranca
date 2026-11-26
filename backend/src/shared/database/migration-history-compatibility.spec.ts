@@ -94,7 +94,7 @@ describe('migration history compatibility', () => {
       executedNames,
     ).map((migration) => migration.name);
 
-    expect(pending).toHaveLength(33);
+    expect(pending).toHaveLength(34);
     expect(pending).toEqual([
       'CreateDurableIdempotencyRecords1709000000391',
       'HardenSecurityDefinerFunctions1709000000392',
@@ -129,6 +129,7 @@ describe('migration history compatibility', () => {
       'EnforceRdoSameTenantRelations1709000000421',
       'HardenRdoAuditActorScope1709000000422',
       'HardenEpisRlsRoleGate1709000000423',
+      'AddCorrectiveActionsAndRiskHistoryIndexes1709000000424',
     ]);
   });
 
