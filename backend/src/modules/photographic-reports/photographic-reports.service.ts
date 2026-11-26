@@ -954,15 +954,22 @@ export class PhotographicReportsService {
       created_by: RequestContext.getUserId() || null,
     });
 
-    const saved = await this.reportRepository.save(report);
-
-    await this.dayRepository.save(
-      this.dayRepository.create({
-        company_id: companyId,
-        report_id: saved.id,
-        activity_date: saved.start_date,
-        day_summary: null,
-      }),
+    // Relatório e dia inicial precisam existir juntos: sem o dia, o rascunho
+    // fica sem onde receber as fotos.
+    const saved = await this.reportRepository.manager.transaction(
+      async (manager) => {
+        const persisted = await this.reportRepositoryFor(manager).save(report);
+        const dayRepository = this.dayRepositoryFor(manager);
+        await dayRepository.save(
+          dayRepository.create({
+            company_id: companyId,
+            report_id: persisted.id,
+            activity_date: persisted.start_date,
+            day_summary: null,
+          }),
+        );
+        return persisted;
+      },
     );
 
     return this.findOne(saved.id);
