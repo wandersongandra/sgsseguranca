@@ -160,4 +160,25 @@ describe('Neon pg_stat_statements provider boundary', () => {
       );
     },
   );
+
+  it('rejects memberships delivered by the driver as a name[] literal', () => {
+    const result = classify({
+      runtimePrivilegedMemberships:
+        '{pg_monitor,pg_read_all_stats}' as unknown as string[],
+    });
+
+    expect(result.classification).toBe('FAIL');
+    expect(result.runtimePrivilegedMemberships).toEqual([
+      'pg_monitor',
+      'pg_read_all_stats',
+    ]);
+  });
+
+  it('accepts an empty name[] literal', () => {
+    const result = classify({
+      runtimePrivilegedMemberships: '{}' as unknown as string[],
+    });
+
+    expect(result.failures).toEqual([]);
+  });
 });
