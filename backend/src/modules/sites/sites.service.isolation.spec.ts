@@ -1,5 +1,9 @@
 import type { Repository } from 'typeorm';
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  NotFoundException,
+  ConflictException,
+} from '@nestjs/common';
 import type { TenantService } from '../../shared/tenant/tenant.service';
 import { Site } from './entities/site.entity';
 import { SitesService } from './sites.service';
@@ -41,10 +45,20 @@ const makeTenantService = (
       siteScope: opts.siteScope ?? 'all',
       siteIds: opts.siteIds ?? [],
     }),
+    run: jest.fn((_context: unknown, callback: () => unknown) => callback()),
   }) as unknown as jest.Mocked<TenantService>;
 
-const makeRepo = (): jest.Mocked<Repository<Site>> =>
+const makeRepo = (linkedUsers = 0): jest.Mocked<Repository<Site>> =>
   ({
+    manager: {
+      getRepository: () => ({
+        createQueryBuilder: () => ({
+          where: jest.fn().mockReturnThis(),
+          andWhere: jest.fn().mockReturnThis(),
+          getCount: jest.fn().mockResolvedValue(linkedUsers),
+        }),
+      }),
+    },
     find: jest.fn().mockResolvedValue([]),
     findOne: jest.fn().mockResolvedValue(null),
     create: jest.fn((d: Partial<Site>) => d as Site),
@@ -257,6 +271,16 @@ describe('SitesService — isolamento de tenant', () => {
       expect(repo.softDelete).toHaveBeenCalledWith(SITE_ID);
       // eslint-disable-next-line @typescript-eslint/unbound-method
       expect(repo.remove).not.toHaveBeenCalled();
+    });
+
+    it('recusa a exclusão enquanto há colaboradores ativos vinculados', async () => {
+      const repo = makeRepo(2);
+      repo.findOne.mockResolvedValueOnce(makeSite());
+      const service = new SitesService(repo, makeTenantService());
+
+      await expect(service.remove(SITE_ID)).rejects.toThrow(ConflictException);
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      expect(repo.softDelete).not.toHaveBeenCalled();
     });
 
     it('lança NotFoundException ao remover site inexistente', async () => {
