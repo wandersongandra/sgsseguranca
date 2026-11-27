@@ -105,13 +105,22 @@ export class TrainingsService {
   /**
    * Código documental + token de validação pública (grant). O código é
    * determinístico (o mesmo do anexo do PDF final), então o token vale
-   * antes e depois da emissão.
+   * antes e depois da emissão. Um certificado já registrado mantém o código
+   * com que foi emitido, mesmo que o formato atual seja outro.
    */
   async getValidationContext(
     id: string,
   ): Promise<{ documentCode: string; token: string | null }> {
     const training = await this.findOne(id);
-    const documentCode = this.buildPdfDocumentCode(training);
+    const registryEntry = await this.documentRegistryService.findByDocument(
+      'training',
+      training.id,
+      'pdf',
+      training.company_id,
+      true,
+    );
+    const documentCode =
+      registryEntry?.document_code || this.buildPdfDocumentCode(training);
     let token: string | null = null;
 
     try {
@@ -194,13 +203,14 @@ export class TrainingsService {
     const year = Number.isNaN(parsedDate.getTime())
       ? new Date().getFullYear()
       : parsedDate.getFullYear();
-    const reference = String(training.nr_codigo || training.id || 'training')
-      .trim()
+    // O código identifica um certificado: o código da NR se repete entre
+    // colaboradores, o id não.
+    const reference = training.id
       .replace(/[^A-Za-z0-9]+/g, '')
-      .toUpperCase()
-      .slice(0, 12);
+      .slice(0, 12)
+      .toUpperCase();
 
-    return `TRN-${year}-${reference || training.id.slice(0, 8).toUpperCase()}`;
+    return `TRN-${year}-${reference}`;
   }
 
   private buildPdfTitle(training: Training): string {
