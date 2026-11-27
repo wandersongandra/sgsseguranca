@@ -1998,7 +1998,16 @@ export class PtsService {
         removedFileKey = payload?.fileKey;
 
         pt.fotos_evidencia = photos.filter((_, index) => index !== photoIndex);
-        return manager.getRepository(Pt).save(pt);
+        const persisted = await manager.getRepository(Pt).save(pt);
+        await this.logAudit({
+          action: AuditAction.UPDATE,
+          entityId: persisted.id,
+          before: { fotos_evidencia: photos },
+          after: { fotos_evidencia: persisted.fotos_evidencia },
+          fallbackUserId: userId,
+          manager,
+        });
+        return persisted;
       },
     );
 
@@ -2116,10 +2125,30 @@ export class PtsService {
           );
           previousFileKey = previousRef?.fileKey;
 
+          const before = {
+            checklistField,
+            itemIndex,
+            anexo_ref: item.anexo_ref ?? null,
+            anexo_nome: item.anexo_nome ?? null,
+          };
           item.anexo_ref = anexoReference;
           item.anexo_nome = originalName;
           lockedPt[checklistField] = [...items];
-          return manager.getRepository(Pt).save(lockedPt);
+          const persisted = await manager.getRepository(Pt).save(lockedPt);
+          await this.logAudit({
+            action: AuditAction.UPDATE,
+            entityId: persisted.id,
+            before,
+            after: {
+              checklistField,
+              itemIndex,
+              anexo_ref: anexoReference,
+              anexo_nome: originalName,
+            },
+            fallbackUserId: userId,
+            manager,
+          });
+          return persisted;
         },
       );
     } catch (error) {
