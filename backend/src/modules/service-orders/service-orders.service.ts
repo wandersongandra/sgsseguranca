@@ -253,7 +253,12 @@ export class ServiceOrdersService {
     // foi feita.
     const loadedVersion = order.row_version;
     const scope = this.getSiteAccessScopeOrThrow();
-    const siteId = this.resolveWritableSiteId(dto.site_id, scope);
+    // Sem `site_id` no payload a OS fica na obra em que está: cair na obra
+    // principal do usuário a moveria quando ele tem mais de uma.
+    const siteId = this.resolveWritableSiteId(
+      scope.hasCompanyWideAccess ? dto.site_id : dto.site_id || order.site_id,
+      scope,
+    );
     Object.assign(order, {
       ...dto,
       ...(siteId !== undefined ? { site_id: siteId } : {}),

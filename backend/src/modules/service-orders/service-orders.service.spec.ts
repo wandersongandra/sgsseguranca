@@ -404,7 +404,10 @@ describe('ServiceOrdersService', () => {
       jest
         .useFakeTimers()
         .setSystemTime(new Date('2026-03-20T12:00:00.000Z').getTime());
-      const { svc, tenantService, ctx } = makeScopedService(['obra-a', 'obra-b']);
+      const { svc, tenantService, ctx } = makeScopedService([
+        'obra-a',
+        'obra-b',
+      ]);
 
       const result = await tenantService.run(ctx, () =>
         svc.create({ ...baseDto, site_id: 'obra-b' }),
@@ -414,14 +417,42 @@ describe('ServiceOrdersService', () => {
     });
 
     it('create rejeita obra fora do escopo mesmo com siteIds múltiplos', async () => {
-      jest.useFakeTimers().setSystemTime(new Date('2026-03-20T12:00:00.000Z').getTime());
-      const { svc, tenantService, ctx } = makeScopedService(['obra-a', 'obra-b']);
+      jest
+        .useFakeTimers()
+        .setSystemTime(new Date('2026-03-20T12:00:00.000Z').getTime());
+      const { svc, tenantService, ctx } = makeScopedService([
+        'obra-a',
+        'obra-b',
+      ]);
 
       await expect(
         tenantService.run(ctx, () =>
           svc.create({ ...baseDto, site_id: 'obra-c' }),
         ),
       ).rejects.toThrow('Obra fora do escopo do usuário atual.');
+    });
+
+    it('update sem site_id mantém a OS na obra em que está', async () => {
+      repository.findOne.mockResolvedValueOnce({
+        id: 'os-99',
+        company_id: 'company-1',
+        site_id: 'obra-b',
+        row_version: 1,
+      });
+      lockRepository.findOne.mockResolvedValueOnce({
+        id: 'os-99',
+        row_version: 1,
+      });
+      const { svc, tenantService, ctx } = makeScopedService([
+        'obra-a',
+        'obra-b',
+      ]);
+
+      const updated = await tenantService.run(ctx, () =>
+        svc.update('os-99', { titulo: 'Novo título' }),
+      );
+
+      expect(updated.site_id).toBe('obra-b');
     });
 
     it('findOne retorna OS da segunda obra autorizada', async () => {
@@ -431,7 +462,10 @@ describe('ServiceOrdersService', () => {
         site_id: 'obra-b',
         row_version: 1,
       });
-      const { svc, tenantService, ctx } = makeScopedService(['obra-a', 'obra-b']);
+      const { svc, tenantService, ctx } = makeScopedService([
+        'obra-a',
+        'obra-b',
+      ]);
 
       const order = await tenantService.run(ctx, () => svc.findOne('os-99'));
 
@@ -445,7 +479,10 @@ describe('ServiceOrdersService', () => {
         site_id: 'obra-c',
         row_version: 1,
       });
-      const { svc, tenantService, ctx } = makeScopedService(['obra-a', 'obra-b']);
+      const { svc, tenantService, ctx } = makeScopedService([
+        'obra-a',
+        'obra-b',
+      ]);
 
       await expect(
         tenantService.run(ctx, () => svc.findOne('os-99')),
