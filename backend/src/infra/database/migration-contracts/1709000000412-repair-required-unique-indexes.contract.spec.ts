@@ -184,6 +184,26 @@ describe('0412 required unique-index repair contract', () => {
     );
   });
 
+  it('accepts the company-scoped document code index left by 0427', async () => {
+    const target = REQUIRED_UNIQUE_INDEXES.find(
+      ({ name }) =>
+        name === 'UQ_document_registry_module_document_code_ci_active',
+    );
+    if (!target?.supersedingKeys) {
+      throw new Error('Document code unique-index target missing');
+    }
+    const states = statesForAllIndexes();
+    states.set(target.name, [
+      { ...validState(target), key_expressions: target.supersedingKeys },
+    ]);
+
+    await expect(
+      new RepairRequiredUniqueIndexes1709000000412().up(
+        createQueryRunner(states) as unknown as QueryRunner,
+      ),
+    ).resolves.toBeUndefined();
+  });
+
   it('fails closed when a required table is absent', async () => {
     const queryRunner = createQueryRunner(statesForAllIndexes(), true);
 
