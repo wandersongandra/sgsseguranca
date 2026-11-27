@@ -82,6 +82,21 @@ const DDS_DRAFT_CLAIM_TTL_MS = 2 * 60 * 1000;
 /** Tentativas de vincular o DDS criado à importação antes de apenas logar. */
 const DDS_DRAFT_LINK_ATTEMPTS = 3;
 
+/** UUID estável (formato v5) do DDS que uma importação cria. */
+function deriveImportedDdsId(importId: string): string {
+  const hex = createHash('sha256')
+    .update(`sgs:document-import:dds:${importId}`)
+    .digest('hex');
+  const variant = ((parseInt(hex.charAt(16), 16) & 0x3) | 0x8).toString(16);
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    `5${hex.slice(13, 16)}`,
+    `${variant}${hex.slice(17, 20)}`,
+    hex.slice(20, 32),
+  ].join('-');
+}
+
 @Injectable()
 export class DocumentImportService {
   private readonly logger = new Logger(DocumentImportService.name);
@@ -546,15 +561,7 @@ export class DocumentImportService {
           isSuperAdmin: false,
           siteScope: 'all',
         },
-        () =>
-          this.ddsService.create({
-            tema: dto.tema,
-            conteudo: dto.conteudo,
-            data: dto.data,
-            site_id: dto.site_id,
-            facilitador_id: dto.facilitador_id,
-            participants: dto.participants,
-          }),
+        () => this.createOrReuseImportedDds(record.id, dto),
       );
     } catch (error) {
       // Libera a reserva para que uma nova tentativa (corrigindo o payload,
@@ -570,6 +577,34 @@ export class DocumentImportService {
       ddsId: dds.id,
       status: dds.status,
     };
+  }
+
+  /**
+   * O id do DDS deriva do id da importação: se o processo caiu entre criar e
+   * vincular, a nova tentativa reencontra o mesmo DDS em vez de criar outro.
+   * Se aquele DDS foi excluído, a importação gera um novo, com outro id.
+   */
+  private async createOrReuseImportedDds(
+    importId: string,
+    dto: CreateDdsDraftFromImportDto,
+  ): Promise<Awaited<ReturnType<DdsService['create']>>> {
+    const ddsId = deriveImportedDdsId(importId);
+    const existing = await this.ddsService.findByIdIncludingDeleted(ddsId);
+    if (existing && !existing.deleted_at) {
+      return existing;
+    }
+
+    return this.ddsService.create(
+      {
+        tema: dto.tema,
+        conteudo: dto.conteudo,
+        data: dto.data,
+        site_id: dto.site_id,
+        facilitador_id: dto.facilitador_id,
+        participants: dto.participants,
+      },
+      existing ? undefined : { id: ddsId },
+    );
   }
 
   private async buildLinkedDdsDraftResponse(
@@ -602,9 +637,7 @@ export class DocumentImportService {
    *
    * A reserva expira em `DDS_DRAFT_CLAIM_TTL_MS`: se o processo cair depois de
    * reservar (ou depois de criar o DDS e antes de vinculá-lo), a importação não
-   * fica travada para sempre. Nesse caso raro, uma nova tentativa depois do
-   * prazo pode criar um segundo DDS: só seria evitável tornando a criação do
-   * DDS idempotente na origem (guardar o id da importação no próprio DDS).
+   * fica travada para sempre, e `createOrReuseImportedDds` impede o segundo DDS.
    */
   private async claimDdsDraftCreation(
     record: DocumentImport,
