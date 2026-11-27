@@ -87,7 +87,8 @@ export function TrainingForm({ id }: TrainingFormProps) {
     defaultValues: {
       nome: '',
       nr_codigo: '',
-      bloqueia_operacao_quando_vencido: false,
+      // Mesmo padrão do banco: treinamento vencido bloqueia, salvo se desmarcado.
+      bloqueia_operacao_quando_vencido: true,
       data_conclusao: '',
       data_vencimento: '',
       certificado_url: '',
@@ -137,7 +138,7 @@ export function TrainingForm({ id }: TrainingFormProps) {
           reset({
             nome: trainingData.nome,
             nr_codigo: trainingData.nr_codigo || '',
-            bloqueia_operacao_quando_vencido: trainingData.bloqueia_operacao_quando_vencido ?? false,
+            bloqueia_operacao_quando_vencido: trainingData.bloqueia_operacao_quando_vencido ?? true,
             data_conclusao: toInputDateValue(trainingData.data_conclusao),
             data_vencimento: toInputDateValue(trainingData.data_vencimento),
             certificado_url: trainingData.certificado_url || '',
