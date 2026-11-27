@@ -1,9 +1,10 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { getMetadataArgsStorage, Repository } from 'typeorm';
+import { getMetadataArgsStorage, QueryFailedError, Repository } from 'typeorm';
 import { AuditAction } from '../audit-trail/enums/audit-action.enum';
 import type { AuditService } from '../audit-trail/audit.service';
 import type { DocumentStorageService } from '../../shared/services/document-storage.service';
@@ -372,6 +373,61 @@ describe('CatsService', () => {
         ),
       ).rejects.toThrow('Já existe uma CAT com este número.');
       expect(catsRepository.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('colisão do número da CAT', () => {
+    const dto: CreateCatDto = {
+      data_ocorrencia: '2026-03-19T10:00:00.000Z',
+      descricao: 'Descricao da CAT',
+    };
+    const uniqueViolation = (constraint: string) =>
+      new QueryFailedError(
+        'INSERT',
+        [],
+        Object.assign(new Error('duplicate key value'), {
+          code: '23505',
+          constraint,
+        }),
+      );
+
+    it('recalcula o número gerado quando outra criação o ocupou', async () => {
+      catsRepository.save.mockRejectedValueOnce(
+        uniqueViolation('UQ_cats_company_numero_active'),
+      );
+
+      await service.create(dto, 'user-1');
+
+      expect(catsRepository.save).toHaveBeenCalledTimes(2);
+    });
+
+    it('devolve conflito depois de esgotar as tentativas', async () => {
+      catsRepository.save.mockRejectedValue(
+        uniqueViolation('UQ_cats_company_numero_active'),
+      );
+
+      await expect(service.create(dto, 'user-1')).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(catsRepository.save).toHaveBeenCalledTimes(3);
+    });
+
+    it('não repete nem troca o erro quando o número é do usuário', async () => {
+      const error = uniqueViolation('UQ_cats_company_numero_active');
+      catsRepository.save.mockRejectedValue(error);
+
+      await expect(
+        service.create({ ...dto, numero: 'CAT-X' }, 'user-1'),
+      ).rejects.toBe(error);
+      expect(catsRepository.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('não repete quando a violação é de outra restrição', async () => {
+      const error = uniqueViolation('PK_cats');
+      catsRepository.save.mockRejectedValue(error);
+
+      await expect(service.create(dto, 'user-1')).rejects.toBe(error);
+      expect(catsRepository.save).toHaveBeenCalledTimes(1);
     });
   });
 

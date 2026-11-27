@@ -219,7 +219,8 @@ export class CatsService {
         );
         return saved;
       } catch (error) {
-        if (!this.isDuplicateCatNumeroError(error)) {
+        // Número informado pelo usuário não é recalculado: o erro segue como veio.
+        if (userProvidedNumero || !this.isDuplicateCatNumeroError(error)) {
           throw error;
         }
         this.logger.warn({
@@ -230,7 +231,7 @@ export class CatsService {
       }
     }
 
-    throw new BadRequestException(
+    throw new ConflictException(
       'Não foi possível gerar um número único para a CAT. Tente novamente.',
     );
   }
@@ -1120,27 +1121,15 @@ export class CatsService {
   }
 
   private isDuplicateCatNumeroError(error: unknown): boolean {
-    if (error instanceof QueryFailedError) {
-      const driverError = (
-        error as QueryFailedError & { driverError?: unknown }
-      ).driverError as { code?: string; constraint?: string; detail?: string } | undefined;
-
-      if (driverError?.code === '23505') {
-        const constraint = String(
-          driverError.constraint || driverError.detail || '',
-        ).toLowerCase();
-        return constraint.includes('uq_cats_company_numero_active');
-      }
+    if (!(error instanceof QueryFailedError)) {
+      return false;
     }
-    const message =
-      error instanceof Error
-        ? error.message.toLowerCase()
-        : typeof error === 'string'
-          ? error.toLowerCase()
-          : '';
+    const driverError = error.driverError as
+      { code?: string; constraint?: string } | undefined;
     return (
-      message.includes('uq_cats_company_numero_active') ||
-      message.includes('duplicate key')
+      driverError?.code === '23505' &&
+      String(driverError.constraint || '').toLowerCase() ===
+        'uq_cats_company_numero_active'
     );
   }
 
