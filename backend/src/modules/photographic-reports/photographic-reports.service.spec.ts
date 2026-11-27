@@ -250,6 +250,33 @@ describe('PhotographicReportsService', () => {
     expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
   });
 
+  it('removeImage() preserva o arquivo quando a auditoria falha', async () => {
+    reportRepository.findOne.mockResolvedValue({
+      id: 'report-1',
+      company_id: 'company-1',
+      status: PhotographicReportStatus.RASCUNHO,
+      deleted_at: null,
+      days: [],
+      images: [],
+      exports: [],
+    } as unknown as PhotographicReport);
+    imageRepository.findOne.mockResolvedValue({
+      id: 'image-a-1',
+      image_url: 'companies/company-1/report-1/images/a.jpg',
+    } as unknown as PhotographicReportImage);
+    Object.assign(imageRepository, {
+      delete: jest.fn().mockResolvedValue({ affected: 1 }),
+      find: jest.fn().mockResolvedValue([]),
+    });
+    auditService.log.mockRejectedValueOnce(new Error('audit insert failed'));
+
+    await expect(service.removeImage('report-1', 'image-a-1')).rejects.toThrow(
+      'audit insert failed',
+    );
+
+    expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+  });
+
   it('bloqueia remove() quando o relatório já tem exportação final', async () => {
     const report = {
       id: 'report-1',

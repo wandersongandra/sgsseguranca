@@ -1878,6 +1878,7 @@ export class PhotographicReportsService {
     imageId: string,
   ): Promise<PhotographicReportResponse> {
     const companyId = this.getCompanyIdOrThrow();
+    let removedImage: PhotographicReportImage | undefined;
     await this.withReportMutationLock(
       reportId,
       companyId,
@@ -1893,25 +1894,7 @@ export class PhotographicReportsService {
           manager,
         );
 
-        try {
-          await this.documentStorageService.deleteFile(
-            this.documentStorageService.referenceForExistingObject(
-              image.image_url,
-              {
-                resourceType: 'photographic-report-image',
-                resourceId: image.id,
-              },
-              'p1-document-storage-deleteFile',
-            ),
-          );
-        } catch (error) {
-          this.logger.warn(
-            `Falha ao remover imagem do storage (${image.image_url}): ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          );
-        }
-
+        removedImage = image;
         await this.imageRepositoryFor(manager).delete({ id: image.id });
         await this.renumberImages(report, manager);
         this.markEditingIfNeeded(report, PhotographicReportStatus.EM_EDICAO);
@@ -1919,6 +1902,13 @@ export class PhotographicReportsService {
         return report;
       },
     );
+    // Só depois do commit: se a transação falhar, a foto continua lá.
+    if (removedImage) {
+      await this.deleteStoredReportFile(reportId, removedImage.image_url, {
+        resourceType: 'photographic-report-image',
+        resourceId: removedImage.id,
+      });
+    }
     return this.findOne(reportId);
   }
 
