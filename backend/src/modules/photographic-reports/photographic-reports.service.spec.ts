@@ -86,6 +86,9 @@ describe('PhotographicReportsService', () => {
   const signaturesService = {
     findByDocument: jest.fn().mockResolvedValue([]),
   };
+  const auditService = {
+    log: jest.fn().mockResolvedValue(undefined),
+  };
 
   let service: PhotographicReportsService;
   let reportQueryBuilder: {
@@ -132,6 +135,7 @@ describe('PhotographicReportsService', () => {
       signaturesService as never,
       { sendStoredDocument: jest.fn().mockResolvedValue(undefined) } as never,
       { add: jest.fn().mockResolvedValue(undefined) } as never,
+      auditService as never,
     );
   });
 
@@ -213,6 +217,37 @@ describe('PhotographicReportsService', () => {
       documentGovernanceService.removeFinalDocumentReference,
     ).toHaveBeenCalled();
     expect(reportRepository.softDelete).toHaveBeenCalledWith('report-1');
+    expect(auditService.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'DELETE',
+        entity: 'PhotographicReport',
+        entityId: 'report-1',
+        companyId: 'company-1',
+      }),
+    );
+  });
+
+  it('remove() preserva os arquivos quando a auditoria falha', async () => {
+    reportRepository.findOne.mockResolvedValue({
+      id: 'report-1',
+      company_id: 'company-1',
+      status: PhotographicReportStatus.RASCUNHO,
+      deleted_at: null,
+      images: [
+        {
+          id: 'image-a-1',
+          image_url: 'companies/company-1/report-1/images/a.jpg',
+        },
+      ],
+      exports: [],
+    } as unknown as PhotographicReport);
+    auditService.log.mockRejectedValueOnce(new Error('audit insert failed'));
+
+    await expect(service.remove('report-1')).rejects.toThrow(
+      'audit insert failed',
+    );
+
+    expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
   });
 
   it('bloqueia remove() quando o relatório já tem exportação final', async () => {
@@ -305,22 +340,28 @@ describe('PhotographicReportsService', () => {
       withReportMutationLock: (
         reportId: string,
         companyId: string,
+        audit: { action: string; event: string },
         apply: (
           report: PhotographicReport,
           manager: unknown,
         ) => Promise<unknown>,
       ) => Promise<unknown>;
     };
+    const audit = { action: 'UPDATE', event: 'teste' };
     const firstMutation = privateService.withReportMutationLock(
       'report-1',
       'company-1',
+      audit,
       () => Promise.resolve('first'),
     );
     await firstEnteredPromise;
 
     await expect(
-      privateService.withReportMutationLock('report-1', 'company-1', () =>
-        Promise.resolve('second'),
+      privateService.withReportMutationLock(
+        'report-1',
+        'company-1',
+        audit,
+        () => Promise.resolve('second'),
       ),
     ).rejects.toThrow('Outra operação está finalizando');
 
@@ -395,6 +436,10 @@ describe('PhotographicReportsService', () => {
           },
         ),
       };
+      auditService.log.mockImplementation(() => {
+        events.push('audit');
+        return Promise.resolve(undefined);
+      });
       return { events, daySave };
     };
 
@@ -423,7 +468,7 @@ describe('PhotographicReportsService', () => {
 
       await service.create(createDto);
 
-      expect(events).toEqual(['report', 'day', 'commit']);
+      expect(events).toEqual(['report', 'day', 'audit', 'commit']);
     });
 
     it('desfaz o relatório quando o dia inicial não pode ser gravado', async () => {
