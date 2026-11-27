@@ -2048,6 +2048,7 @@ describe('AprsService', () => {
     const versionQb = {
       select: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
+      withDeleted: jest.fn().mockReturnThis(),
       getRawOne: jest.fn().mockResolvedValue({ max: '1' }),
     };
     aprRepository.createQueryBuilder.mockReturnValue(versionQb);
@@ -2139,6 +2140,7 @@ describe('AprsService', () => {
     const versionQb = {
       select: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
+      withDeleted: jest.fn().mockReturnThis(),
       getRawOne: jest.fn().mockResolvedValue({ max: '3' }),
     };
     aprRepository.createQueryBuilder.mockReturnValue(versionQb);
@@ -2160,6 +2162,8 @@ describe('AprsService', () => {
     const result = await service.createNewVersion('apr-root', 'user-2');
 
     expect(result.versao).toBe(4);
+    // Rascunhos excluídos entram no MAX para o número não ser reutilizado.
+    expect(versionQb.withDeleted).toHaveBeenCalled();
     expect(result.numero).toBe('APR-002-v4');
   });
 });

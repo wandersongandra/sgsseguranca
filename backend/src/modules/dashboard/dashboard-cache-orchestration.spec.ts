@@ -223,7 +223,7 @@ describe('Dashboard cache orchestration', () => {
     expect(snapshotService.read).toHaveBeenCalledWith('company-1', 'kpis');
     expect(snapshotService.upsert).toHaveBeenCalledTimes(1);
     expect(aprsRepo.count).toHaveBeenCalled();
-    expect(trainingsRepo.count).toHaveBeenCalled();
+    expect(trainingsRepo.createQueryBuilder).toHaveBeenCalled();
     expect(inspectionRepo.find).not.toHaveBeenCalled();
     expect(
       aprsRepo.query.mock.calls.map(([sql]) => String(sql)).join('\n'),
@@ -259,7 +259,7 @@ describe('Dashboard cache orchestration', () => {
     });
     expect(snapshotService.upsert).not.toHaveBeenCalled();
     expect(aprsRepo.count).not.toHaveBeenCalled();
-    expect(trainingsRepo.count).not.toHaveBeenCalled();
+    expect(trainingsRepo.createQueryBuilder).not.toHaveBeenCalled();
   });
 
   it('revalidateDashboardQuery para kpis ignora cache e força rebuild', async () => {
@@ -281,7 +281,7 @@ describe('Dashboard cache orchestration', () => {
     expect(snapshotService.read).not.toHaveBeenCalled();
     expect(snapshotService.upsert).toHaveBeenCalled();
     expect(aprsRepo.count).toHaveBeenCalled();
-    expect(trainingsRepo.count).toHaveBeenCalled();
+    expect(trainingsRepo.createQueryBuilder).toHaveBeenCalled();
   });
 
   it('getHeatmap usa cache e persiste snapshot no primeiro build', async () => {
