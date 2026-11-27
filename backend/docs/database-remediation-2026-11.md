@@ -98,6 +98,15 @@ preflight and approval; this file describes the ordering only.
     application path relies on the old behaviour (audit finding F4 found none in
     the code). `0423 down` is intentionally a no-op.
 
+## `0424`–`0427` (outside the deferred list)
+
+These run with the normal `release:migrate` flow and must be applied before the
+application version that contains them is deployed (the production startup guard
+refuses to start while they are pending). `0425` and `0426` add `row_version`
+columns the new code requires. `0427` rebuilds the document-code unique index per
+company without leaving the table unprotected; `0412` accepts either definition,
+so it may run before or after it.
+
 Migrations `0414`–`0416` require a migration connection whose current role has
 `BYPASSRLS` or superuser privileges. They abort before row preflight if RLS
 could hide inconsistent records; an RLS-filtered zero count is not an acceptable
