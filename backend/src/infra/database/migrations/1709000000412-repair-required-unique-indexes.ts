@@ -6,6 +6,7 @@ type UniqueIndexTarget = {
   keys: string[];
   keySql: string;
   predicate: string;
+  supersedingKeys?: string[];
 };
 
 type IndexState = {
@@ -142,9 +143,12 @@ export const REQUIRED_UNIQUE_INDEXES: UniqueIndexTarget[] = [
   {
     table: 'document_registry',
     name: 'UQ_document_registry_module_document_code_ci_active',
-    keys: ['company_id', 'module', 'upper(document_code::text)'],
-    keySql: '"company_id", "module", upper("document_code"::text)',
+    keys: ['module', 'upper(document_code::text)'],
+    keySql: '"module", upper("document_code"::text)',
     predicate: '"deleted_at" IS NULL AND "document_code" IS NOT NULL',
+    // A 0427 redefine este índice por empresa. Em produção a 0412 é diferida e
+    // pode rodar depois dela, então as duas definições são aceitas.
+    supersedingKeys: ['company_id', 'module', 'upper(document_code::text)'],
   },
   {
     table: 'companies',
@@ -222,12 +226,15 @@ function hasExpectedDefinition(
   if (!state || !isTruthy(state.index_exists)) return false;
 
   const keys = parseKeyExpressions(state.key_expressions).map(normalizeSql);
+  const matches = (expected: string[]) =>
+    keys.length === expected.length &&
+    keys.every((key, index) => key === normalizeSql(expected[index]));
   return (
     isTruthy(state.belongs_to_table) &&
     isTruthy(state.is_unique) &&
     isTruthy(state.is_btree) &&
-    keys.length === target.keys.length &&
-    keys.every((key, index) => key === normalizeSql(target.keys[index])) &&
+    (matches(target.keys) ||
+      Boolean(target.supersedingKeys && matches(target.supersedingKeys))) &&
     normalizeSql(state.predicate) === normalizeSql(target.predicate)
   );
 }

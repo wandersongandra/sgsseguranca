@@ -3081,6 +3081,10 @@ describe('PtsService', () => {
         'novo.pdf',
         { folderSegments: ['sites', 'site-2'] },
       );
+      expect(auditService.log).toHaveBeenCalledWith(
+        expect.objectContaining({ entity: 'PT', entityId: 'pt-1' }),
+        { manager },
+      );
     });
 
     it('não remove o anexo anterior se a gravação da substituição falhar', async () => {
@@ -3191,6 +3195,46 @@ describe('PtsService', () => {
 
       expect(documentStorageService.deleteFile).not.toHaveBeenCalledWith(
         expect.objectContaining({ key: photoKey }),
+      );
+    });
+
+    it('audita a remoção na mesma transação', async () => {
+      const pt = {
+        id: 'pt-1',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        status: PtStatus.PENDENTE,
+        pdf_file_key: null,
+        fotos_evidencia: [
+          {
+            ref: 'referencia-legada',
+            fase: 'antes',
+            uploaded_at: new Date().toISOString(),
+          },
+        ],
+      } as unknown as Pt;
+      const manager = {
+        query: jest.fn().mockResolvedValue([pt]),
+        getRepository: jest.fn(() => ({
+          create: jest.fn((input: Pt) => input),
+          save: jest.fn((input: Pt) => Promise.resolve(input)),
+        })),
+      };
+      ptsRepository.findOne.mockResolvedValue(pt);
+      (
+        ptsRepository as unknown as {
+          manager: { transaction: jest.Mock };
+        }
+      ).manager.transaction.mockImplementationOnce(
+        async (callback: (manager: unknown) => Promise<unknown>) =>
+          callback(manager),
+      );
+
+      await service.removeEvidencePhoto('pt-1', 0, 'user-1');
+
+      expect(auditService.log).toHaveBeenCalledWith(
+        expect.objectContaining({ entity: 'PT', entityId: 'pt-1' }),
+        { manager },
       );
     });
   });

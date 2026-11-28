@@ -722,10 +722,12 @@ describe('APR lock (http integration)', () => {
       const builder: {
         select: jest.Mock;
         where: jest.Mock;
+        withDeleted: jest.Mock;
         getRawOne: jest.Mock;
       } = {
         select: jest.fn(),
         where: jest.fn(),
+        withDeleted: jest.fn(),
         getRawOne: jest.fn(() => {
           const versions = [...store.aprs.values()]
             .filter(
@@ -738,6 +740,7 @@ describe('APR lock (http integration)', () => {
         }),
       };
       builder.select.mockImplementation(() => builder);
+      builder.withDeleted.mockImplementation(() => builder);
       builder.where.mockImplementation(
         (
           _query: string,

@@ -166,6 +166,33 @@ describe('TrainingsService governed pdf', () => {
     });
   });
 
+  it('gera códigos distintos para certificados da mesma NR no mesmo ano', async () => {
+    (repository.findOne as jest.Mock)
+      .mockResolvedValueOnce(
+        makeTraining({ id: 'aaaaaaaa-1111-4222-8333-444444444444' }),
+      )
+      .mockResolvedValueOnce(
+        makeTraining({ id: 'bbbbbbbb-1111-4222-8333-444444444444' }),
+      );
+
+    const first = await service.getValidationContext('first');
+    const second = await service.getValidationContext('second');
+
+    expect(first.documentCode).toBe('TRN-2026-AAAAAAAA1111');
+    expect(second.documentCode).toBe('TRN-2026-BBBBBBBB1111');
+  });
+
+  it('mantém o código registrado de um certificado já emitido', async () => {
+    (repository.findOne as jest.Mock).mockResolvedValue(makeTraining());
+    (documentRegistryService.findByDocument as jest.Mock).mockResolvedValue({
+      document_code: 'TRN-2026-NR35',
+    });
+
+    await expect(
+      service.getValidationContext('training-1'),
+    ).resolves.toMatchObject({ documentCode: 'TRN-2026-NR35' });
+  });
+
   it('getPdfAccess retorna not_emitted quando treinamento nao possui PDF oficial', async () => {
     (repository.findOne as jest.Mock).mockResolvedValue(
       makeTraining({ pdf_file_key: undefined }),

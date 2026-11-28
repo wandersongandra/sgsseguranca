@@ -275,7 +275,23 @@ export class DdsService {
     });
   }
 
-  async create(createDdsDto: CreateDdsDto): Promise<Dds> {
+  /**
+   * Lê um DDS da empresa pelo id, inclusive excluído. Usado para tornar
+   * idempotente uma criação com id predeterminado.
+   */
+  async findByIdIncludingDeleted(id: string): Promise<Dds | null> {
+    const scope = this.getSiteAccessScopeOrThrow();
+    return this.ddsRepository.findOne({
+      where: { id, company_id: scope.companyId },
+      withDeleted: true,
+    });
+  }
+
+  /** `options.id` é de uso interno: nunca vem do payload HTTP. */
+  async create(
+    createDdsDto: CreateDdsDto,
+    options?: { id?: string },
+  ): Promise<Dds> {
     const { participants, company_id, ...rest } = createDdsDto;
     const scope = this.getSiteAccessScopeOrThrow();
     const tenantId = scope.companyId;
@@ -297,6 +313,7 @@ export class DdsService {
 
     const dds = this.ddsRepository.create({
       ...rest,
+      ...(options?.id ? { id: options.id } : {}),
       company_id: tenantId,
       participants: participantIds.map((id) => ({ id }) as User),
     });
@@ -1665,6 +1682,8 @@ export class DdsService {
         removalMode: 'soft_delete',
       },
       removeEntityState: async (manager) => {
+        // 409 se o DDS mudou desde a leitura (ex.: aprovado ou com PDF novo).
+        await this.lockDdsForMutation(manager, dds);
         await manager.getRepository(Dds).softDelete(id);
       },
       cleanupStoredFile: (fileKey) =>

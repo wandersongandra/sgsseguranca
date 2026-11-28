@@ -2498,10 +2498,13 @@ export class AprsService {
     }
 
     const rootId = original.parent_apr_id ?? original.id;
+    // withDeleted: inclui rascunhos soft-deletados para evitar que um número
+    // descartado seja reutilizado em versões futuras.
     const maxVersionRow = await this.aprsRepository
       .createQueryBuilder('apr')
       .select('MAX(apr.versao)', 'max')
       .where('(apr.id = :rootId OR apr.parent_apr_id = :rootId)', { rootId })
+      .withDeleted()
       .getRawOne<{ max: string }>();
     const nextVersion = Number(maxVersionRow?.max ?? original.versao) + 1;
     const normalizedRiskItems = Array.isArray(original.risk_items)

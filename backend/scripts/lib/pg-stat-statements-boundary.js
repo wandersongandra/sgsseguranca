@@ -33,10 +33,16 @@ function aclRowsFor(acls, relationName) {
   return acls.filter((row) => String(row.relation_name) === relationName);
 }
 
+// O driver `pg` entrega `name[]` como texto ('{a,b}'): ignorá-lo faria o
+// check de membership privilegiada nunca falhar.
 function normalizeRoleNames(value) {
-  if (!Array.isArray(value)) return [];
-  return value
-    .map((role) => String(role || ''))
+  const roles =
+    typeof value === 'string'
+      ? value.replace(/^\{|\}$/g, '').split(',')
+      : value;
+  if (!Array.isArray(roles)) return [];
+  return roles
+    .map((role) => String(role || '').replace(/^"|"$/g, ''))
     .filter((role) => role.length > 0);
 }
 
@@ -261,7 +267,7 @@ async function inspectPgStatStatementsBoundary(client, options = {}) {
         WHERE am.inherit_option
       )
       SELECT COALESCE(
-        array_agg(r.rolname ORDER BY r.rolname),
+        array_agg(r.rolname::text ORDER BY r.rolname),
         ARRAY[]::text[]
       ) AS runtime_privileged_memberships
       FROM inherited_roles ir

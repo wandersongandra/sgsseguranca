@@ -2,11 +2,14 @@ import {
   Injectable,
   NotFoundException,
   ForbiddenException,
+  ConflictException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository, DeepPartial } from 'typeorm';
 import { Site } from './entities/site.entity';
 import { TenantService } from '../../shared/tenant/tenant.service';
+import { readAcrossCompanySites } from '../../shared/tenant/read-across-company-sites';
+import { User } from '../users/entities/user.entity';
 import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
 import {
   normalizeOffsetPagination,
@@ -147,8 +150,39 @@ export class SitesService {
     // sites.id sem ON DELETE CASCADE. Hard delete além de violar a FK em
     // qualquer obra com documento vinculado, destruiria a trilha probatória
     // de documentos de SST com retenção legal (mesmo padrão de companies.service).
-    await this.findOne(id);
+    const site = await this.findOne(id);
+    await this.assertNoLinkedUsers(site);
     await this.sitesRepository.softDelete(id);
+  }
+
+  // Quem continua vinculado a uma obra excluída não consegue mais criar
+  // documentos nela. A contagem vale para a empresa inteira.
+  private async assertNoLinkedUsers(site: Site): Promise<void> {
+    const linkedUsers = await readAcrossCompanySites(
+      this.tenantService,
+      site.company_id,
+      () =>
+        this.sitesRepository.manager
+          .getRepository(User)
+          .createQueryBuilder('user')
+          .where('user.company_id = :companyId', {
+            companyId: site.company_id,
+          })
+          .andWhere('user.status = :active', { active: true })
+          .andWhere(
+            `(user.site_id = :siteId OR EXISTS (
+              SELECT 1 FROM user_sites us
+               WHERE us.user_id = user.id AND us.site_id = :siteId
+            ))`,
+            { siteId: site.id },
+          )
+          .getCount(),
+    );
+    if (linkedUsers > 0) {
+      throw new ConflictException(
+        `Obra/Setor com ${linkedUsers} colaborador(es) ativo(s) vinculado(s). Transfira-os para outra obra antes de excluir.`,
+      );
+    }
   }
 
   private requireTenantContext(options?: { allowMissingSiteScope?: boolean }): {

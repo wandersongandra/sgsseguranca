@@ -23,6 +23,8 @@ import { handleApiError } from '@/lib/error-handler';
 
 const trainingSchema = z.object({
   nome: z.string().min(2, 'O nome deve ter pelo menos 2 caracteres'),
+  nr_codigo: z.string().optional().or(z.literal('')),
+  bloqueia_operacao_quando_vencido: z.boolean().optional(),
   data_conclusao: z.string().min(1, 'Data de conclusão é obrigatória'),
   data_vencimento: z.string().min(1, 'Data de vencimento é obrigatória'),
   certificado_url: z.string().optional().or(z.literal('')),
@@ -84,6 +86,9 @@ export function TrainingForm({ id }: TrainingFormProps) {
     resolver: zodResolver(trainingSchema),
     defaultValues: {
       nome: '',
+      nr_codigo: '',
+      // Mesmo padrão do banco: treinamento vencido bloqueia, salvo se desmarcado.
+      bloqueia_operacao_quando_vencido: true,
       data_conclusao: '',
       data_vencimento: '',
       certificado_url: '',
@@ -132,6 +137,8 @@ export function TrainingForm({ id }: TrainingFormProps) {
 
           reset({
             nome: trainingData.nome,
+            nr_codigo: trainingData.nr_codigo || '',
+            bloqueia_operacao_quando_vencido: trainingData.bloqueia_operacao_quando_vencido ?? true,
             data_conclusao: toInputDateValue(trainingData.data_conclusao),
             data_vencimento: toInputDateValue(trainingData.data_vencimento),
             certificado_url: trainingData.certificado_url || '',
@@ -485,6 +492,39 @@ export function TrainingForm({ id }: TrainingFormProps) {
                   Use o nome oficial ou a NR para facilitar buscas e controle de vencimento.
                 </p>
               )}
+            </div>
+
+            <div className="space-y-2">
+              <label htmlFor="nr_codigo" className={labelClassName}>
+                Código da NR (Opcional)
+              </label>
+              <input
+                id="nr_codigo"
+                type="text"
+                {...register('nr_codigo')}
+                className={fieldClassName}
+                placeholder="Ex: NR-35"
+              />
+              <p className={helperClassName}>
+                Código da norma regulamentadora. Usado para identificar renovações do mesmo treinamento.
+              </p>
+            </div>
+
+            <div className="flex items-start gap-3 pt-1">
+              <input
+                id="bloqueia_operacao_quando_vencido"
+                type="checkbox"
+                {...register('bloqueia_operacao_quando_vencido')}
+                className="mt-0.5 h-4 w-4 rounded border border-[var(--ds-color-border-default)] accent-[var(--ds-color-action-primary)]"
+              />
+              <div className="space-y-1">
+                <label htmlFor="bloqueia_operacao_quando_vencido" className={labelClassName}>
+                  Bloqueia operação quando vencido
+                </label>
+                <p className={helperClassName}>
+                  Quando marcado, o vencimento deste treinamento impede o colaborador de operar em campo.
+                </p>
+              </div>
             </div>
 
             <div className="space-y-2">

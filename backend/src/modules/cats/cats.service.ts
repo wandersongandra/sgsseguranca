@@ -14,6 +14,7 @@ import {
   EntityManager,
   FindOptionsWhere,
   In,
+  QueryFailedError,
   Repository,
   SelectQueryBuilder,
 } from 'typeorm';
@@ -58,6 +59,8 @@ import { PublicValidationGrantService } from '../../shared/services/public-valid
 
 type CatPdfAvailability =
   'ready' | 'registered_without_signed_url' | 'not_emitted';
+
+const MAX_NUMERO_ATTEMPTS = 3;
 
 @Injectable()
 export class CatsService {
@@ -171,45 +174,66 @@ export class CatsService {
       site_id: createDto.site_id,
       worker_id: createDto.worker_id,
     });
-    const numero = this.normalizeCatNumber(
-      createDto.numero?.trim() || (await this.generateCatNumber(companyId)),
-    );
-    await this.ensureUniqueNumber(companyId, numero);
+    const userProvidedNumero = createDto.numero?.trim();
+    const maxAttempts = userProvidedNumero ? 1 : MAX_NUMERO_ATTEMPTS;
 
-    const cat = this.catsRepository.create({
-      ...createDto,
-      numero,
-      company_id: companyId,
-      data_ocorrencia: new Date(createDto.data_ocorrencia),
-      tipo: createDto.tipo || 'tipico',
-      gravidade: createDto.gravidade || 'moderada',
-      status: 'aberta',
-      opened_by_id: actorId,
-      opened_at: new Date(),
-    });
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const numero = this.normalizeCatNumber(
+        userProvidedNumero || (await this.generateCatNumber(companyId)),
+      );
+      await this.ensureUniqueNumber(companyId, numero);
 
-    const saved = await this.catsRepository.manager.transaction(
-      async (manager) => {
-        const persisted = await manager.getRepository(Cat).save(cat);
-        await this.writeAuditLog(
-          AuditAction.CREATE,
-          persisted,
-          actorId,
-          {
-            event: 'cat_opened',
-            companyId,
-            status: persisted.status,
+      const cat = this.catsRepository.create({
+        ...createDto,
+        numero,
+        company_id: companyId,
+        data_ocorrencia: new Date(createDto.data_ocorrencia),
+        tipo: createDto.tipo || 'tipico',
+        gravidade: createDto.gravidade || 'moderada',
+        status: 'aberta',
+        opened_by_id: actorId,
+        opened_at: new Date(),
+      });
+
+      try {
+        const saved = await this.catsRepository.manager.transaction(
+          async (manager) => {
+            const persisted = await manager.getRepository(Cat).save(cat);
+            await this.writeAuditLog(
+              AuditAction.CREATE,
+              persisted,
+              actorId,
+              {
+                event: 'cat_opened',
+                companyId,
+                status: persisted.status,
+              },
+              manager,
+            );
+            return persisted;
           },
-          manager,
         );
-        return persisted;
-      },
+        this.metricsService?.incrementCatReported(
+          saved.company_id,
+          saved.gravidade,
+        );
+        return saved;
+      } catch (error) {
+        // Número informado pelo usuário não é recalculado: o erro segue como veio.
+        if (userProvidedNumero || !this.isDuplicateCatNumeroError(error)) {
+          throw error;
+        }
+        this.logger.warn({
+          event: 'cat_create_duplicate_numero_retry',
+          companyId,
+          attempt,
+        });
+      }
+    }
+
+    throw new ConflictException(
+      'Não foi possível gerar um número único para a CAT. Tente novamente.',
     );
-    this.metricsService?.incrementCatReported(
-      saved.company_id,
-      saved.gravidade,
-    );
-    return saved;
   }
 
   async findAll(filters?: {
@@ -1094,6 +1118,19 @@ export class CatsService {
       throw new BadRequestException('Contexto de empresa não definido.');
     }
     return tenantId;
+  }
+
+  private isDuplicateCatNumeroError(error: unknown): boolean {
+    if (!(error instanceof QueryFailedError)) {
+      return false;
+    }
+    const driverError = error.driverError as
+      { code?: string; constraint?: string } | undefined;
+    return (
+      driverError?.code === '23505' &&
+      String(driverError.constraint || '').toLowerCase() ===
+        'uq_cats_company_numero_active'
+    );
   }
 
   private async generateCatNumber(companyId: string): Promise<string> {

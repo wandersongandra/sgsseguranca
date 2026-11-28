@@ -53,6 +53,38 @@ describe('TrainingForm em edição', () => {
     jest.mocked(signaturesService.findByDocument).mockResolvedValue([]);
   });
 
+  it('nasce marcado para bloquear a operação quando vencido', async () => {
+    render(<TrainingForm />);
+
+    expect(
+      await screen.findByLabelText('Bloqueia operação quando vencido'),
+    ).toBeChecked();
+  });
+
+  it('respeita o registro que não bloqueia a operação', async () => {
+    mockAccess(false);
+    jest.mocked(trainingsService.findOne).mockResolvedValue({
+      id: 'training-1',
+      nome: 'NR-35',
+      data_conclusao: '2026-01-10',
+      data_vencimento: '2028-01-10',
+      user_id: 'user-1',
+      company_id: 'company-1',
+      bloqueia_operacao_quando_vencido: false,
+    });
+
+    render(<TrainingForm id="training-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue(
+        'NR-35',
+      ),
+    );
+    expect(
+      screen.getByLabelText('Bloqueia operação quando vencido'),
+    ).not.toBeChecked();
+  });
+
   it('trava a edição e orienta a renovação quando o certificado já foi emitido', async () => {
     mockAccess(true);
 

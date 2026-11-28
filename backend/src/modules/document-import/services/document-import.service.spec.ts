@@ -86,6 +86,7 @@ describe('DocumentImportService', () => {
     validateDocument: jest.Mock;
   };
   let ddsService: {
+    findByIdIncludingDeleted: jest.Mock;
     create: jest.Mock;
     findOne: jest.Mock;
   };
@@ -174,6 +175,7 @@ describe('DocumentImportService', () => {
       }),
     };
     ddsService = {
+      findByIdIncludingDeleted: jest.fn().mockResolvedValue(null),
       create: jest.fn(),
       findOne: jest.fn(),
     };
@@ -787,14 +789,21 @@ describe('DocumentImportService', () => {
       },
     );
 
-    expect(ddsService.create).toHaveBeenCalledWith({
-      tema: 'DDS Validado',
-      conteudo: 'Conteúdo validado',
-      data: '2026-03-20',
-      site_id: '11111111-1111-4111-8111-111111111111',
-      facilitador_id: '22222222-2222-4222-8222-222222222222',
-      participants: ['33333333-3333-4333-8333-333333333333'],
-    });
+    expect(ddsService.create).toHaveBeenCalledWith(
+      {
+        tema: 'DDS Validado',
+        conteudo: 'Conteúdo validado',
+        data: '2026-03-20',
+        site_id: '11111111-1111-4111-8111-111111111111',
+        facilitador_id: '22222222-2222-4222-8222-222222222222',
+        participants: ['33333333-3333-4333-8333-333333333333'],
+      },
+      {
+        id: expect.stringMatching(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+        ) as string,
+      },
+    );
     const [, updatePayload] = repository.update.mock.calls.at(-1) as [
       { id: string; empresaId: string },
       { metadata?: DocumentImport['metadata'] },
@@ -916,6 +925,39 @@ describe('DocumentImportService', () => {
           events.push(`update:${patch.metadata?.autoCreateDds?.state ?? '?'}`);
           return Promise.resolve({ affected: 1 });
         },
+      );
+    });
+
+    it('reaproveita o DDS que uma tentativa interrompida já tinha criado', async () => {
+      arrange();
+      ddsService.findByIdIncludingDeleted.mockResolvedValue({
+        id: 'dds-orfao',
+        status: 'rascunho',
+        deleted_at: null,
+      });
+
+      const result = await service.createDdsDraftFromImport(
+        DOCUMENT_ID,
+        COMPANY_ID,
+        dto,
+      );
+
+      expect(result?.ddsId).toBe('dds-orfao');
+      expect(ddsService.create).not.toHaveBeenCalled();
+    });
+
+    it('gera um DDS novo quando o anterior da importação foi excluído', async () => {
+      arrange();
+      ddsService.findByIdIncludingDeleted.mockResolvedValue({
+        id: 'dds-excluido',
+        deleted_at: new Date(),
+      });
+
+      await service.createDdsDraftFromImport(DOCUMENT_ID, COMPANY_ID, dto);
+
+      expect(ddsService.create).toHaveBeenCalledWith(
+        expect.objectContaining({ tema: dto.tema }),
+        undefined,
       );
     });
 

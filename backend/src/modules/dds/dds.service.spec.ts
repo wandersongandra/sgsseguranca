@@ -1,5 +1,9 @@
 import { Repository } from 'typeorm';
-import { BadRequestException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { DdsService } from './dds.service';
 import { Dds, DdsStatus } from './entities/dds.entity';
 import {
@@ -1119,8 +1123,17 @@ describe('DdsService', () => {
       company_id: 'company-1',
     } as Dds;
     const softDelete = jest.fn();
+    const lockQuery = {
+      whereInIds: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      setLock: jest.fn().mockReturnThis(),
+      getOne: jest.fn().mockResolvedValue(dds),
+    };
     const manager = {
-      getRepository: jest.fn(() => ({ softDelete })),
+      getRepository: jest.fn(() => ({
+        softDelete,
+        createQueryBuilder: () => lockQuery,
+      })),
     };
     repository.findOne.mockResolvedValue(dds);
     (
@@ -1138,7 +1151,16 @@ describe('DdsService', () => {
     expect(removeInput.module).toBe('dds');
     expect(removeInput.entityId).toBe('dds-1');
     expect(typeof removeInput.removeEntityState).toBe('function');
+    expect(lockQuery.setLock).toHaveBeenCalledWith('pessimistic_write');
     expect(softDelete).toHaveBeenCalledWith('dds-1');
+
+    // Alterado por outra operação entre a leitura e a exclusão.
+    softDelete.mockClear();
+    repository.findOne.mockResolvedValue({ ...dds, version: 1 });
+    lockQuery.getOne.mockResolvedValue({ ...dds, version: 2 });
+
+    await expect(service.remove('dds-1')).rejects.toThrow(ConflictException);
+    expect(softDelete).not.toHaveBeenCalled();
   });
 
   it('remove o arquivo do DDS do storage quando a governanca falha depois do upload', async () => {

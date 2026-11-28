@@ -230,8 +230,10 @@ describe('DashboardOptimization (Smoke Test)', () => {
         plano_acao: [{ status: 'Concluída' }],
       },
     ]);
-    trainingRepo.count.mockResolvedValueOnce(10);
-    trainingRepo.queryBuilder.getCount.mockResolvedValueOnce(7);
+    // Total e em dia, nessa ordem: ambos ignoram registros substituídos.
+    trainingRepo.queryBuilder.getCount
+      .mockResolvedValueOnce(10)
+      .mockResolvedValueOnce(7);
     nonConformityRepo.queryBuilder.getRawMany
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([]);
@@ -263,6 +265,10 @@ describe('DashboardOptimization (Smoke Test)', () => {
     });
     expect(aprRepo.find).not.toHaveBeenCalled();
     expect(trainingRepo.find).not.toHaveBeenCalled();
+    expect(trainingRepo.queryBuilder.andWhere).toHaveBeenCalledWith(
+      expect.stringContaining('NOT EXISTS'),
+      expect.objectContaining({ companyId: 'company-123' }),
+    );
   });
 
   it('deve montar TST Day com selects leves e sem query builders para exames e treinamentos', async () => {
