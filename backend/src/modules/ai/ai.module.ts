@@ -25,6 +25,7 @@ import { SstAgentService } from './sst-agent/sst-agent.service';
 import { SstAgentController } from './sst-agent/sst-agent.controller';
 import { SstToolsExecutor } from './sst-agent/sst-agent.tools';
 import { SstRateLimitService } from './sst-agent/sst-rate-limit.service';
+import { AiRecoveryResultStore } from './sst-agent/ai-recovery-result.store';
 import { SophieFacadeService } from './sophie-facade.service';
 import { AiAnalysisService } from './services/ai-analysis.service';
 import { SophieModule } from '../sophie/sophie.module';
@@ -71,6 +72,7 @@ import { shouldUseRedisQueueInfra } from '../../infra/queue/redis-queue-infra.ut
     SstAgentService,
     SstToolsExecutor,
     SstRateLimitService,
+    AiRecoveryResultStore,
     SophieFacadeService,
     FeatureAiGuard,
     AiConsentGuard,
