@@ -1,0 +1,14 @@
+changelog:
+  categories:
+    - title: Features
+      labels: [feat, feature, enhancement]
+    - title: Fixes
+      labels: [fix, bug]
+    - title: Security
+      labels: [security]
+    - title: Infra/CI
+      labels: [ci, infra]
+    - title: Docs
+      labels: [docs]
+    - title: Changes
+      labels: ["*"]
