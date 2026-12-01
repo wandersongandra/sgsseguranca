@@ -260,6 +260,8 @@ describe('openai-request.util', () => {
         metadata: {
           name: 'Wanderson',
           role: 'TST',
+          site: 'Obra Alfa',
+          full_name: 'Ana Souza',
         },
         tools: [
           {
@@ -280,7 +282,7 @@ describe('openai-request.util', () => {
           {
             role: 'user',
             content:
-              'Participantes: {"nome":"Wanderson","funcao":"TST","site":"Obra Alfa","email":"w@sgs.com"} CPF 123.456.789-00',
+              'Participantes: {"nome":"Wanderson","funcao":"TST","site":"Obra Alfa","email":"w@sgs.com"} CPF 123.456.789-00. Relato elaborado por Ana Souza na obra Obra Alfa.',
           },
         ],
       },
@@ -305,6 +307,7 @@ describe('openai-request.util', () => {
     expect(messages[0].role).toBe('user');
     expect(tools[0].function.name).toBe('buscar_treinamentos_pendentes');
     expect(JSON.stringify(body)).not.toContain('Wanderson');
+    expect(JSON.stringify(body)).not.toContain('Ana Souza');
     expect(JSON.stringify(body)).not.toContain('Obra Alfa');
     expect(JSON.stringify(body)).not.toContain('TST');
     expect(JSON.stringify(body)).not.toContain('123.456.789-00');
