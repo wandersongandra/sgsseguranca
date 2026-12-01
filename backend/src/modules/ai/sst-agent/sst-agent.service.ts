@@ -57,6 +57,10 @@ import {
 } from '../ai-llm.config';
 import { SstRateLimitService } from './sst-rate-limit.service';
 import {
+  AiRecoveryResultStore,
+  type AiRecoveryOutcome,
+} from './ai-recovery-result.store';
+import {
   OpenAiCircuitBreakerService,
   isOpenAiCircuitBreakerUnavailableError,
 } from '../../../shared/resilience/openai-circuit-breaker.service';
@@ -158,6 +162,7 @@ export class SstAgentService {
     private readonly integration: IntegrationResilienceService,
     private readonly openAiCircuitBreaker: OpenAiCircuitBreakerService,
     private readonly consentsService: ConsentsService,
+    private readonly recoveryResults: AiRecoveryResultStore,
     @Optional()
     @InjectQueue('ai-recovery')
     private readonly aiRecoveryQueue?: Queue,
@@ -633,6 +638,7 @@ export class SstAgentService {
       },
     });
     if (!interaction) {
+      await this.recoveryResults.discard(tenantId, interactionId);
       throw new NotFoundException(
         'Interação da Sophie não encontrada para o tenant informado.',
       );
@@ -641,6 +647,7 @@ export class SstAgentService {
       interaction.status === AiInteractionStatus.SUCCESS ||
       interaction.status === AiInteractionStatus.NEEDS_REVIEW
     ) {
+      await this.recoveryResults.discard(tenantId, interaction.id);
       return;
     }
 
@@ -649,6 +656,7 @@ export class SstAgentService {
       'ai_processing',
     );
     if (!hasActiveConsent) {
+      await this.recoveryResults.discard(tenantId, interaction.id);
       interaction.status = AiInteractionStatus.ERROR;
       interaction.error_message =
         'Recovery cancelado: consentimento de IA ausente, revogado ou desatualizado.';
@@ -658,28 +666,35 @@ export class SstAgentService {
 
     const startedAt = Date.now();
 
-    // A chamada à IA e a gravação do resultado são etapas separadas. Antes, uma
-    // falha só de banco caía no mesmo `catch` da IA: gravava `ERROR`, relançava
-    // e o job retentado CHAMAVA O LLM DE NOVO, pagando os tokens duas vezes.
-    const { result, inputTokens, outputTokens, toolsUsed } =
-      await this.runOpenAiAgentLoop(interaction.question, []).catch(
-        async (error: unknown) => {
-          interaction.status = AiInteractionStatus.ERROR;
-          interaction.error_message =
-            error instanceof Error
-              ? error.message.slice(0, 1000)
-              : String(error);
-          interaction.latency_ms = Date.now() - startedAt;
-          await this.interactionRepo.save(interaction);
-          throw error;
-        },
-      );
+    // Uma tentativa anterior pode ter recebido a resposta e falhado só ao gravar.
+    const stored = await this.recoveryResults.load(tenantId, interaction.id);
+    let outcome: AiRecoveryOutcome;
+    if (stored) {
+      outcome = stored;
+    } else {
+      // A chamada à IA e a gravação do resultado são etapas separadas. Antes,
+      // uma falha só de banco caía no mesmo `catch` da IA: gravava `ERROR`,
+      // relançava e o job retentado CHAMAVA O LLM DE NOVO.
+      const answered = await this.runOpenAiAgentLoop(
+        interaction.question,
+        [],
+      ).catch(async (error: unknown) => {
+        interaction.status = AiInteractionStatus.ERROR;
+        interaction.error_message =
+          error instanceof Error ? error.message.slice(0, 1000) : String(error);
+        interaction.latency_ms = Date.now() - startedAt;
+        await this.interactionRepo.save(interaction);
+        throw error;
+      });
+      outcome = { ...answered, latencyMs: Date.now() - startedAt };
 
-    // Os tokens já foram gastos: contabiliza antes de tentar gravar.
-    void this.rateLimitService.recordTokenUsage(
-      tenantId,
-      inputTokens + outputTokens,
-    );
+      // Os tokens já foram gastos: contabiliza antes de tentar gravar.
+      void this.rateLimitService.recordTokenUsage(
+        tenantId,
+        outcome.inputTokens + outcome.outputTokens,
+      );
+    }
+    const { result, inputTokens, outputTokens, toolsUsed } = outcome;
 
     const reviewReasons = this.detectHumanReviewReasons(
       result,
@@ -694,7 +709,7 @@ export class SstAgentService {
         ? AiInteractionStatus.NEEDS_REVIEW
         : AiInteractionStatus.SUCCESS;
     interaction.error_message = null;
-    interaction.latency_ms = Date.now() - startedAt;
+    interaction.latency_ms = outcome.latencyMs;
     interaction.token_usage_input = inputTokens;
     interaction.token_usage_output = outputTokens;
     interaction.tokens_used = inputTokens + outputTokens;
@@ -709,19 +724,30 @@ export class SstAgentService {
       reviewReasons.length > 0 ? reviewReasons : null;
     interaction.human_review_reason = result.humanReviewReason ?? null;
 
-    // Tenta gravar algumas vezes antes de desistir. Se ainda assim falhar, o
-    // job é retentado pela fila (e chamará a IA de novo): é o limite desta
-    // abordagem, só evitado de vez guardando o resultado fora do banco.
-    await persistAiInteractionOrThrow(
-      this.interactionRepo,
-      interaction,
-      this.logger,
-      'recoverInteraction',
-      {
-        attempts: this.recoveryPersistAttempts,
-        retryDelayMs: this.recoveryPersistRetryDelayMs,
-      },
-    );
+    // Tenta gravar algumas vezes antes de desistir. Se ainda assim falhar, a
+    // resposta fica guardada (cifrada e por pouco tempo) para a retentativa da
+    // fila gravá-la sem chamar a IA de novo.
+    try {
+      await persistAiInteractionOrThrow(
+        this.interactionRepo,
+        interaction,
+        this.logger,
+        'recoverInteraction',
+        {
+          attempts: this.recoveryPersistAttempts,
+          retryDelayMs: this.recoveryPersistRetryDelayMs,
+        },
+      );
+    } catch (error) {
+      // Não regrava o que veio de lá: o prazo conta desde a primeira falha.
+      if (!stored) {
+        await this.recoveryResults.save(tenantId, interaction.id, outcome);
+      }
+      throw error;
+    }
+    if (stored) {
+      await this.recoveryResults.discard(tenantId, interaction.id);
+    }
   }
 
   async getHistory(

@@ -15,13 +15,19 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
-import { UnauthorizedException, HttpException, Logger } from '@nestjs/common';
+import {
+  UnauthorizedException,
+  HttpException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { AiInteractionPersistenceException } from '../ai-interaction-persistence';
 import { getQueueToken } from '@nestjs/bullmq';
 
 import { SstAgentService } from './sst-agent.service';
 import { SstToolsExecutor } from './sst-agent.tools';
 import { SstRateLimitService } from './sst-rate-limit.service';
+import { AiRecoveryResultStore } from './ai-recovery-result.store';
 import { TenantService } from '../../../shared/tenant/tenant.service';
 import { AiInteraction } from '../entities/ai-interaction.entity';
 import { SophieLocalChatService } from '../../sophie/sophie.local-chat.service';
@@ -56,6 +62,12 @@ const mockToolsExecutor = () => ({
 const mockRateLimitService = () => ({
   checkAndConsume: jest.fn(),
   recordTokenUsage: jest.fn(),
+});
+
+const mockRecoveryResultStore = () => ({
+  load: jest.fn().mockResolvedValue(null),
+  save: jest.fn().mockResolvedValue(undefined),
+  discard: jest.fn().mockResolvedValue(undefined),
 });
 
 const mockSophieLocalChatService = () => ({
@@ -125,6 +137,7 @@ const makeService = async (options?: {
   tenantService: ReturnType<typeof mockTenantService>;
   rateLimitService: ReturnType<typeof mockRateLimitService>;
   consentsService: ReturnType<typeof mockConsentsService>;
+  recoveryResults: ReturnType<typeof mockRecoveryResultStore>;
 }> => {
   const tenantId =
     options && 'tenantId' in options ? options.tenantId : TENANT_ID;
@@ -138,6 +151,7 @@ const makeService = async (options?: {
   const integrationMock = mockIntegrationResilienceService();
   const openAiCircuitBreakerMock = mockOpenAiCircuitBreakerService();
   const consentsMock = mockConsentsService();
+  const recoveryResultsMock = mockRecoveryResultStore();
 
   tenantMock.getTenantId.mockReturnValue(tenantId);
   rlMock.checkAndConsume.mockResolvedValue({
@@ -175,6 +189,7 @@ const makeService = async (options?: {
         provide: ConsentsService,
         useValue: consentsMock,
       },
+      { provide: AiRecoveryResultStore, useValue: recoveryResultsMock },
       {
         provide: getQueueToken('ai-recovery'),
         useValue: { add: jest.fn().mockResolvedValue(undefined) },
@@ -188,6 +203,7 @@ const makeService = async (options?: {
     tenantService: tenantMock,
     rateLimitService: rlMock,
     consentsService: consentsMock,
+    recoveryResults: recoveryResultsMock,
   };
 };
 
@@ -652,6 +668,104 @@ describe('SstAgentService', () => {
           }),
         );
         expect(rateLimitService.recordTokenUsage).not.toHaveBeenCalled();
+      });
+
+      it('não guarda nada fora do banco quando a gravação funciona', async () => {
+        const { service, recoveryResults } = await arrange();
+        spyOnAgentLoop(service).mockResolvedValue(agentOutcome);
+
+        await service.recoverInteraction('interaction-id-1');
+
+        expect(recoveryResults.save).not.toHaveBeenCalled();
+        expect(recoveryResults.discard).not.toHaveBeenCalled();
+      });
+
+      it('guarda a resposta quando todas as gravações falham', async () => {
+        const { service, repo, recoveryResults } = await arrange();
+        spyOnAgentLoop(service).mockResolvedValue(agentOutcome);
+        repo.save.mockRejectedValue(new Error('down'));
+
+        await expect(
+          service.recoverInteraction('interaction-id-1'),
+        ).rejects.toBeInstanceOf(AiInteractionPersistenceException);
+
+        expect(recoveryResults.save).toHaveBeenCalledWith(
+          TENANT_ID,
+          'interaction-id-1',
+          expect.objectContaining({
+            inputTokens: agentOutcome.inputTokens,
+            outputTokens: agentOutcome.outputTokens,
+          }),
+        );
+      });
+
+      it('usa a resposta guardada sem chamar a IA nem contar tokens de novo, e a apaga', async () => {
+        const { service, repo, rateLimitService, recoveryResults } =
+          await arrange();
+        const agentLoop = spyOnAgentLoop(service);
+        recoveryResults.load.mockResolvedValue({
+          ...agentOutcome,
+          latencyMs: 1234,
+        });
+
+        await service.recoverInteraction('interaction-id-1');
+
+        expect(agentLoop).not.toHaveBeenCalled();
+        expect(rateLimitService.recordTokenUsage).not.toHaveBeenCalled();
+        expect(repo.save).toHaveBeenCalledWith(
+          expect.objectContaining({
+            status: AiInteractionStatus.SUCCESS,
+            tokens_used: 30,
+            latency_ms: 1234,
+          }),
+        );
+        expect(recoveryResults.discard).toHaveBeenCalledWith(
+          TENANT_ID,
+          'interaction-id-1',
+        );
+      });
+
+      it('não renova o prazo da resposta guardada quando a gravação falha de novo', async () => {
+        const { service, repo, recoveryResults } = await arrange();
+        recoveryResults.load.mockResolvedValue({
+          ...agentOutcome,
+          latencyMs: 1,
+        });
+        repo.save.mockRejectedValue(new Error('down'));
+
+        await expect(
+          service.recoverInteraction('interaction-id-1'),
+        ).rejects.toBeInstanceOf(AiInteractionPersistenceException);
+
+        expect(recoveryResults.save).not.toHaveBeenCalled();
+        expect(recoveryResults.discard).not.toHaveBeenCalled();
+      });
+
+      it('apaga a resposta guardada quando o consentimento foi revogado', async () => {
+        const { service, consentsService, recoveryResults } = await arrange();
+        consentsService.hasActiveConsent.mockResolvedValue(false);
+
+        await service.recoverInteraction('interaction-id-1');
+
+        expect(recoveryResults.discard).toHaveBeenCalledWith(
+          TENANT_ID,
+          'interaction-id-1',
+        );
+        expect(recoveryResults.load).not.toHaveBeenCalled();
+      });
+
+      it('apaga a resposta guardada quando a interação não existe mais', async () => {
+        const { service, repo, recoveryResults } = await arrange();
+        repo.findOne.mockResolvedValue(null);
+
+        await expect(
+          service.recoverInteraction('interaction-id-1'),
+        ).rejects.toThrow(NotFoundException);
+
+        expect(recoveryResults.discard).toHaveBeenCalledWith(
+          TENANT_ID,
+          'interaction-id-1',
+        );
       });
     });
   });
