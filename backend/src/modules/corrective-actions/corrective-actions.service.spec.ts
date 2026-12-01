@@ -13,7 +13,7 @@ function makeService(overrides: {
   correctiveActionsRepository?: Partial<Repository<CorrectiveAction>>;
   tenantId?: string;
   nonConformitiesService?: { findOne: jest.Mock };
-  usersRepository?: { find: jest.Mock };
+  usersRepository?: { find?: jest.Mock; findOne?: jest.Mock };
   notificationsRepository?: { find: jest.Mock };
   notificationsService?: { create: jest.Mock };
 }) {
@@ -53,8 +53,10 @@ function makeService(overrides: {
     ...overrides.correctiveActionsRepository,
   } as unknown as Repository<CorrectiveAction>;
 
-  const usersRepository = (overrides.usersRepository ??
-    {}) as unknown as Repository<User>;
+  const usersRepository = {
+    findOne: jest.fn().mockResolvedValue({ id: 'user-1' }),
+    ...(overrides.usersRepository ?? {}),
+  } as unknown as Repository<User>;
   const notificationsRepository = (overrides.notificationsRepository ??
     {}) as unknown as Repository<Notification>;
   const tenantService = {
@@ -241,6 +243,60 @@ describe('CorrectiveActionsService', () => {
   });
 
   describe('create()', () => {
+    it('rejeita responsável de outra empresa sem revelar a existência do usuário', async () => {
+      const usersRepository = {
+        findOne: jest.fn().mockResolvedValue(null),
+      };
+      const service = makeService({ usersRepository });
+
+      await expect(
+        service.create({
+          title: 'Test',
+          description: 'Descrição',
+          responsible_user_id: 'foreign-user',
+        }),
+      ).rejects.toThrow('Responsável não permitido no escopo atual.');
+      expect(usersRepository.findOne).toHaveBeenCalledWith({
+        where: { id: 'foreign-user', company_id: 'company-1' },
+        select: { id: true },
+      });
+    });
+
+    it('aceita responsável da empresa e ignora estado protegido enviado no body', async () => {
+      const saved: Partial<CorrectiveAction> = {};
+      const repo = {
+        create: jest.fn((dto: Partial<CorrectiveAction>) => cloneAction(dto)),
+        save: jest.fn((entity: Partial<CorrectiveAction>) => {
+          Object.assign(saved, entity);
+          return Promise.resolve(entity as CorrectiveAction);
+        }),
+      };
+      const service = makeService({
+        correctiveActionsRepository: repo as unknown as Partial<
+          Repository<CorrectiveAction>
+        >,
+      });
+      const payload = {
+        title: 'Test',
+        description: 'Descrição',
+        responsible_user_id: 'user-1',
+        company_id: 'foreign-company',
+        site_id: 'foreign-site',
+        status: 'done' as const,
+        closed_at: new Date('2025-01-01'),
+        created_at: new Date('2025-01-01'),
+      };
+
+      await service.create(payload);
+
+      expect(saved.company_id).toBe('company-1');
+      expect(saved.site_id).toBeUndefined();
+      expect(saved.status).toBe('open');
+      expect(saved.closed_at).toBeUndefined();
+      expect(saved.created_at).toBeUndefined();
+      expect(saved.responsible_user_id).toBe('user-1');
+    });
+
     it('uses DEFAULT_SLA_BY_PRIORITY when sla_days and due_date are not provided', async () => {
       const saved: Partial<CorrectiveAction> = {};
       const repo = {
@@ -310,6 +366,83 @@ describe('CorrectiveActionsService', () => {
 
       expect(saved.escalation_level).toBe(0);
       expect(saved.status).toBe('open');
+    });
+  });
+
+  describe('update()', () => {
+    it('rejeita responsável de outra empresa e mantém campos de escopo/fechamento', async () => {
+      const entity = {
+        id: 'action-1',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        title: 'Antes',
+        description: 'Descrição',
+        status: 'open',
+        closed_at: undefined,
+        priority: 'medium',
+        sla_days: 7,
+      } as CorrectiveAction;
+      const repo = {
+        findOne: jest.fn().mockResolvedValue(entity),
+        save: jest.fn().mockResolvedValue(entity),
+      };
+      const usersRepository = { findOne: jest.fn().mockResolvedValue(null) };
+      const service = makeService({
+        correctiveActionsRepository: repo,
+        usersRepository,
+      });
+      const payload = {
+        responsible_user_id: 'foreign-user',
+        company_id: 'foreign-company',
+        site_id: 'foreign-site',
+        status: 'done',
+        closed_at: new Date('2025-01-01'),
+      };
+
+      await expect(service.update('action-1', payload)).rejects.toThrow(
+        'Responsável não permitido no escopo atual.',
+      );
+      expect(repo.save).not.toHaveBeenCalled();
+      expect(entity.company_id).toBe('company-1');
+      expect(entity.site_id).toBe('site-1');
+      expect(entity.status).toBe('open');
+      expect(entity.closed_at).toBeUndefined();
+    });
+
+    it('permite responsável da empresa e ignora company_id/status recebidos', async () => {
+      const entity = {
+        id: 'action-1',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        title: 'Antes',
+        description: 'Descrição',
+        status: 'open',
+        priority: 'medium',
+        sla_days: 7,
+      } as CorrectiveAction;
+      const repo = {
+        findOne: jest.fn().mockResolvedValue(entity),
+        save: jest.fn().mockResolvedValue(entity),
+      };
+      const service = makeService({
+        correctiveActionsRepository: repo,
+      });
+      const payload = {
+        responsible_user_id: 'user-1',
+        company_id: 'foreign-company',
+        site_id: 'foreign-site',
+        status: 'done',
+        closed_at: new Date('2025-01-01'),
+      };
+
+      await service.update('action-1', payload);
+
+      expect(entity.responsible_user_id).toBe('user-1');
+      expect(entity.company_id).toBe('company-1');
+      expect(entity.site_id).toBe('site-1');
+      expect(entity.status).toBe('open');
+      expect(entity.closed_at).toBeUndefined();
+      expect(repo.save).toHaveBeenCalledWith(entity);
     });
   });
 
