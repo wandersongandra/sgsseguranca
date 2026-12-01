@@ -192,6 +192,22 @@ describe('StorageController — Guardrails de Upload PDF (P0)', () => {
 
       expect(response.status).toBe(201);
     });
+
+    it('assina Content-Length quando o cliente informa tamanho válido', async () => {
+      const response = await httpRequest(app)
+        .post('/storage/presigned-url')
+        .send({ filename: 'document.pdf', sizeBytes: 1234 });
+
+      expect(response.status).toBe(201);
+      expect(storageService.getPresignedUploadUrl).toHaveBeenCalledWith(
+        expect.objectContaining({
+          key: stringMatchingMatcher(/^quarantine\//),
+        }),
+        'application/pdf',
+        600,
+        1234,
+      );
+    });
   });
 
   // ─── Validação de extensão ────────────────────────────────────────────────
@@ -263,6 +279,7 @@ describe('StorageController — Guardrails de Upload PDF (P0)', () => {
         }),
         'application/pdf',
         600,
+        undefined,
       );
     });
 
@@ -417,6 +434,7 @@ describe('StorageController — Guardrails de Upload PDF (P0)', () => {
         }),
         'application/pdf',
         expect.any(Number),
+        undefined,
       );
     });
   });
