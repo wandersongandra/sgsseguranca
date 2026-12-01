@@ -54,7 +54,10 @@ describe('PrivacyGovernanceService', () => {
       expect.arrayContaining([
         expect.objectContaining({
           dataDomain: 'Logs de auditoria e segurança',
-          implementationStatus: 'implemented',
+          implementationStatus: 'partially_implemented',
+          evidenceRequired: expect.arrayContaining([
+            expect.stringContaining('forensic_trail_events é append-only'),
+          ]),
         }),
         expect.objectContaining({
           dataDomain: 'Backups',
