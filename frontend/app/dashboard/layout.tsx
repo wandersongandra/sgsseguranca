@@ -58,6 +58,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   // fora do admin_geral nunca veem o banner e nunca conseguem selecionar
   // uma obra, deixando siteStore permanentemente vazio para eles.
   const activeCompanyId = resolveActiveCompanyId();
+  const sophieScopeKey = `${tenantEpoch}:${activeCompanyId ?? ''}:${selectedSite?.companyId ?? ''}:${selectedSite?.siteId ?? ''}`;
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarModal, setSidebarModal] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
@@ -287,7 +288,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
             <Fragment key={tenantEpoch}>{children}</Fragment>
           )}
         </main>
-        <AIButton />
+        <AIButton scopeKey={sophieScopeKey} />
         <CommandPalette />
         <MobileFieldNav />
       </div>
