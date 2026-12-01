@@ -32,100 +32,107 @@ if (!global.TextDecoder) {
   global.TextDecoder = TextDecoder as typeof global.TextDecoder;
 }
 
-if (!window.matchMedia) {
-  Object.defineProperty(window, 'matchMedia', {
+// Testes com `@jest-environment node` (route handlers) não têm DOM.
+if (typeof window !== 'undefined') {
+  setupDom();
+}
+
+function setupDom() {
+  if (!window.matchMedia) {
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: jest.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: jest.fn(),
+        removeListener: jest.fn(),
+        addEventListener: jest.fn(),
+        removeEventListener: jest.fn(),
+        dispatchEvent: jest.fn(),
+      })),
+    });
+  }
+
+  Object.defineProperty(window, 'scrollTo', {
     writable: true,
-    value: jest.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addListener: jest.fn(),
-      removeListener: jest.fn(),
-      addEventListener: jest.fn(),
-      removeEventListener: jest.fn(),
-      dispatchEvent: jest.fn(),
-    })),
+    value: jest.fn(),
   });
-}
 
-Object.defineProperty(window, 'scrollTo', {
-  writable: true,
-  value: jest.fn(),
-});
-
-Object.defineProperty(window, 'open', {
-  writable: true,
-  value: jest.fn(() => null),
-});
-
-Object.defineProperty(window, 'requestAnimationFrame', {
-  writable: true,
-  value: (callback: FrameRequestCallback) =>
-    window.setTimeout(() => callback(Date.now()), 16),
-});
-
-Object.defineProperty(window, 'cancelAnimationFrame', {
-  writable: true,
-  value: (handle: number) => window.clearTimeout(handle),
-});
-
-if (!global.ResizeObserver) {
-  global.ResizeObserver = class ResizeObserver {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as typeof global.ResizeObserver;
-}
-
-if (!global.IntersectionObserver) {
-  global.IntersectionObserver = class IntersectionObserver {
-    readonly root = null;
-    readonly rootMargin = '';
-    readonly thresholds = [];
-
-    disconnect() {}
-    observe() {}
-    takeRecords() {
-      return [];
-    }
-    unobserve() {}
-  } as typeof global.IntersectionObserver;
-}
-
-if (!global.PointerEvent) {
-  global.PointerEvent = MouseEvent as typeof global.PointerEvent;
-}
-
-if (!URL.createObjectURL) {
-  URL.createObjectURL = jest.fn(() => 'blob:jest-object-url');
-}
-
-if (!URL.revokeObjectURL) {
-  URL.revokeObjectURL = jest.fn();
-}
-
-if (!navigator.clipboard) {
-  Object.defineProperty(navigator, 'clipboard', {
+  Object.defineProperty(window, 'open', {
     writable: true,
-    value: {
-      writeText: jest.fn().mockResolvedValue(undefined),
-      readText: jest.fn().mockResolvedValue(''),
-    },
+    value: jest.fn(() => null),
   });
-}
 
-if (!Element.prototype.scrollIntoView) {
-  Element.prototype.scrollIntoView = jest.fn();
-}
+  Object.defineProperty(window, 'requestAnimationFrame', {
+    writable: true,
+    value: (callback: FrameRequestCallback) =>
+      window.setTimeout(() => callback(Date.now()), 16),
+  });
 
-if (!HTMLElement.prototype.setPointerCapture) {
-  HTMLElement.prototype.setPointerCapture = jest.fn();
-}
+  Object.defineProperty(window, 'cancelAnimationFrame', {
+    writable: true,
+    value: (handle: number) => window.clearTimeout(handle),
+  });
 
-if (!HTMLElement.prototype.releasePointerCapture) {
-  HTMLElement.prototype.releasePointerCapture = jest.fn();
-}
+  if (!global.ResizeObserver) {
+    global.ResizeObserver = class ResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as typeof global.ResizeObserver;
+  }
 
-if (!HTMLElement.prototype.hasPointerCapture) {
-  HTMLElement.prototype.hasPointerCapture = jest.fn(() => false);
+  if (!global.IntersectionObserver) {
+    global.IntersectionObserver = class IntersectionObserver {
+      readonly root = null;
+      readonly rootMargin = '';
+      readonly thresholds = [];
+
+      disconnect() {}
+      observe() {}
+      takeRecords() {
+        return [];
+      }
+      unobserve() {}
+    } as typeof global.IntersectionObserver;
+  }
+
+  if (!global.PointerEvent) {
+    global.PointerEvent = MouseEvent as typeof global.PointerEvent;
+  }
+
+  if (!URL.createObjectURL) {
+    URL.createObjectURL = jest.fn(() => 'blob:jest-object-url');
+  }
+
+  if (!URL.revokeObjectURL) {
+    URL.revokeObjectURL = jest.fn();
+  }
+
+  if (!navigator.clipboard) {
+    Object.defineProperty(navigator, 'clipboard', {
+      writable: true,
+      value: {
+        writeText: jest.fn().mockResolvedValue(undefined),
+        readText: jest.fn().mockResolvedValue(''),
+      },
+    });
+  }
+
+  if (!Element.prototype.scrollIntoView) {
+    Element.prototype.scrollIntoView = jest.fn();
+  }
+
+  if (!HTMLElement.prototype.setPointerCapture) {
+    HTMLElement.prototype.setPointerCapture = jest.fn();
+  }
+
+  if (!HTMLElement.prototype.releasePointerCapture) {
+    HTMLElement.prototype.releasePointerCapture = jest.fn();
+  }
+
+  if (!HTMLElement.prototype.hasPointerCapture) {
+    HTMLElement.prototype.hasPointerCapture = jest.fn(() => false);
+  }
 }
