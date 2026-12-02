@@ -23,6 +23,12 @@ function initializeServerSentry() {
     beforeSendSpan(span) {
       return scrubSentrySpan(span);
     },
+    beforeSendLog(log) {
+      return scrubSentryEvent(log);
+    },
+    beforeSendMetric(metric) {
+      return scrubSentryEvent(metric);
+    },
   });
 }
 
@@ -47,6 +53,12 @@ function initializeEdgeSentry() {
     },
     beforeSendSpan(span) {
       return scrubSentrySpan(span);
+    },
+    beforeSendLog(log) {
+      return scrubSentryEvent(log);
+    },
+    beforeSendMetric(metric) {
+      return scrubSentryEvent(metric);
     },
   });
 }

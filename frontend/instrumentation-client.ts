@@ -69,6 +69,12 @@ function initSentryClient() {
         beforeSendSpan(span) {
           return scrubSentrySpan(span);
         },
+        beforeSendLog(log) {
+          return scrubSentryEvent(log);
+        },
+        beforeSendMetric(metric) {
+          return scrubSentryEvent(metric);
+        },
       });
 
       Sentry.addEventProcessor((event) =>

@@ -2,7 +2,7 @@ const REDACTED = '[REDACTED]';
 const MAX_TEXT_LENGTH = 4000;
 const MAX_DEPTH = 12;
 const SENSITIVE_KEY_PATTERN =
-  /password|passwd|secret|token|authorization|cookie|headers?|email|cpf|cnpj|phone|telefone|mobile|address|endereco|medical|health|diagnos|laudo|anamnese|queixa|tratamento|prescri|atestado|user|tenant|company|document|query|payload|vars|ipaddress/i;
+  /password|passwd|secret|token|authorization|cookie|headers?|body|form|email|cpf|cnpj|phone|telefone|mobile|address|endereco|medical|health|diagnos|laudo|anamnese|queixa|tratamento|prescri|atestado|user|tenant|company|document|query|payload|vars|ipaddress/i;
 const SENSITIVE_REQUEST_KEYS = new Set([
   'body',
   'cookies',

@@ -82,6 +82,26 @@ describe('scrubSentryEvent', () => {
     });
   });
 
+  it('scrubs log attributes and metric labels', () => {
+    expect(
+      scrubSentryEvent({
+        body: 'payload text',
+        attributes: { companyId: 'company-123', summary: 'CPF 12345678901' },
+      }),
+    ).toEqual({
+      attributes: { summary: 'CPF [CPF]' },
+    });
+    expect(
+      scrubSentryEvent({
+        name: 'requests',
+        attributes: { tenant: 'Acme', region: 'south' },
+      }),
+    ).toEqual({
+      name: 'requests',
+      attributes: { region: 'south' },
+    });
+  });
+
   it('scrubs span attributes while preserving safe trace metadata', () => {
     const span = {
       trace_id: 'safe-trace-id',
