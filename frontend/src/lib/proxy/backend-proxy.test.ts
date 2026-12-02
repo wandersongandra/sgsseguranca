@@ -1,7 +1,12 @@
 /**
  * @jest-environment node
  */
-import { buildBackendTarget, inspectPathSegment, resolveBackendOrigin } from './backend-proxy';
+import {
+  buildBackendTarget,
+  inspectPathSegment,
+  resolveBackendOrigin,
+  toProxyResponse,
+} from './backend-proxy';
 
 const ORIGIN = 'https://api.exemplo.test';
 
@@ -103,5 +108,32 @@ describe('resolveBackendOrigin', () => {
       }),
     ).toBe(ORIGIN);
     expect(resolveBackendOrigin({ NODE_ENV: 'development' })).toBe('http://localhost:3011');
+  });
+});
+
+describe('toProxyResponse', () => {
+  it('repassa o corpo como stream sem materializá-lo em memória', async () => {
+    const upstream = new Response('conteúdo grande', {
+      headers: { 'content-type': 'application/octet-stream' },
+    });
+    const arrayBuffer = jest.spyOn(upstream, 'arrayBuffer');
+
+    const response = await toProxyResponse(upstream, 'GET');
+
+    expect(arrayBuffer).not.toHaveBeenCalled();
+    expect(response.body).not.toBeNull();
+    expect(await response.text()).toBe('conteúdo grande');
+  });
+
+  it('mantém a resposta HEAD sem corpo', async () => {
+    const upstream = new Response('não deve ser enviado', {
+      headers: { 'content-type': 'application/octet-stream' },
+    });
+    const arrayBuffer = jest.spyOn(upstream, 'arrayBuffer');
+
+    const response = await toProxyResponse(upstream, 'HEAD');
+
+    expect(response.body).toBeNull();
+    expect(arrayBuffer).not.toHaveBeenCalled();
   });
 });
