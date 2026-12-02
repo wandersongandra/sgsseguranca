@@ -55,9 +55,6 @@ describe('PrivacyGovernanceService', () => {
         expect.objectContaining({
           dataDomain: 'Logs de auditoria e segurança',
           implementationStatus: 'partially_implemented',
-          evidenceRequired: expect.arrayContaining([
-            expect.stringContaining('forensic_trail_events é append-only'),
-          ]),
         }),
         expect.objectContaining({
           dataDomain: 'Backups',
@@ -65,6 +62,15 @@ describe('PrivacyGovernanceService', () => {
         }),
       ]),
     );
+
+    const auditRetention = result.entries.find(
+      (entry) => entry.dataDomain === 'Logs de auditoria e segurança',
+    );
+    expect(
+      auditRetention?.evidenceRequired.some((evidence) =>
+        evidence.includes('forensic_trail_events é append-only'),
+      ),
+    ).toBe(true);
   });
 
   it('expoe checklist de offboarding com passos bloqueantes', () => {
