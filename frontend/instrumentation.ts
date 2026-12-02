@@ -1,5 +1,5 @@
 import * as Sentry from '@sentry/nextjs';
-import { scrubbedText } from '@/lib/sentry/scrub';
+import { scrubSentryEvent, scrubSentrySpan } from '@/lib/sentry/scrub';
 
 function initializeServerSentry() {
   const dsn = process.env.SENTRY_DSN ?? process.env.NEXT_PUBLIC_SENTRY_DSN;
@@ -13,20 +13,15 @@ function initializeServerSentry() {
     environment: process.env.APP_ENV ?? process.env.NODE_ENV ?? 'development',
     release: process.env.NEXT_PUBLIC_BUILD_ID,
     tracesSampleRate: process.env.NODE_ENV === 'production' ? 0.1 : 1.0,
+    sendDefaultPii: false,
+    beforeBreadcrumb(breadcrumb) {
+      return scrubSentryEvent(breadcrumb);
+    },
     beforeSend(event) {
-      if (event.message) {
-        event.message = scrubbedText(event.message);
-      }
-
-      if (event.exception?.values) {
-        for (const exception of event.exception.values) {
-          if (exception.value) {
-            exception.value = scrubbedText(exception.value);
-          }
-        }
-      }
-
-      return event;
+      return scrubSentryEvent(event);
+    },
+    beforeSendSpan(span) {
+      return scrubSentrySpan(span);
     },
   });
 }
@@ -43,20 +38,15 @@ function initializeEdgeSentry() {
     environment: process.env.APP_ENV ?? process.env.NODE_ENV ?? 'development',
     release: process.env.NEXT_PUBLIC_BUILD_ID,
     tracesSampleRate: process.env.NODE_ENV === 'production' ? 0.1 : 1.0,
+    sendDefaultPii: false,
+    beforeBreadcrumb(breadcrumb) {
+      return scrubSentryEvent(breadcrumb);
+    },
     beforeSend(event) {
-      if (event.message) {
-        event.message = scrubbedText(event.message);
-      }
-
-      if (event.exception?.values) {
-        for (const exception of event.exception.values) {
-          if (exception.value) {
-            exception.value = scrubbedText(exception.value);
-          }
-        }
-      }
-
-      return event;
+      return scrubSentryEvent(event);
+    },
+    beforeSendSpan(span) {
+      return scrubSentrySpan(span);
     },
   });
 }
