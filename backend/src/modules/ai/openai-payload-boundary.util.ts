@@ -286,12 +286,19 @@ const OPENAI_PROTOCOL_STRING_KEYS = new Set([
   'response_format',
 ]);
 
+const BASE64_IMAGE_DATA_URL_PREFIX = /^data:image\/[a-z0-9.+-]+;base64,/i;
+
+function isBase64ImageDataUrl(value: string): boolean {
+  return BASE64_IMAGE_DATA_URL_PREFIX.test(value);
+}
+
 function sanitizeUnknown(
   value: unknown,
   parentKey?: string,
   sensitiveValues: KnownSensitiveValue[] = [],
 ): unknown {
   if (typeof value === 'string') {
+    if (isBase64ImageDataUrl(value)) return value;
     const redactedValue = redactKnownSensitiveValues(value, sensitiveValues);
     return parentKey
       ? sanitizeByKey(parentKey, redactedValue)
@@ -335,6 +342,7 @@ function sanitizeOpenAiProtocolValue(
   sensitiveValues: KnownSensitiveValue[],
 ): unknown {
   if (typeof value === 'string') {
+    if (isBase64ImageDataUrl(value)) return value;
     const parentKey = path[path.length - 1] || '';
     const normalizedKey = normalizeKey(parentKey);
     if (isOpenAiProtocolStringPath(path, normalizedKey)) {

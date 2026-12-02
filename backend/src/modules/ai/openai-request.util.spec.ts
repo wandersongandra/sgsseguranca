@@ -318,6 +318,50 @@ describe('openai-request.util', () => {
     expect(JSON.stringify(body)).toContain('[CPF]');
   });
 
+  it('preserves image data URLs while redacting correlated identity values', async () => {
+    const imageDataUrl = 'data:image/png;base64,QU5B';
+    const fetchImpl: typeof fetch = jest
+      .fn()
+      .mockResolvedValue(new Response('{}'));
+
+    await requestOpenAiChatCompletionResponse({
+      runtime: openAiRuntime,
+      body: {
+        model: 'gpt-5-mini',
+        metadata: { name: 'QU5B' },
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'Request from QU5B.' },
+              { type: 'image_url', image_url: { url: imageDataUrl } },
+            ],
+          },
+        ],
+      },
+      configService,
+      integration: createIntegrationMock() as unknown as IntegrationResilienceService,
+      circuitBreaker:
+        createCircuitBreakerMock() as unknown as OpenAiCircuitBreakerService,
+      fetchImpl,
+    });
+
+    const [, fetchOptions] = (fetchImpl as jest.Mock).mock.calls[0] as [
+      string,
+      RequestInit,
+    ];
+    const body = JSON.parse(String(fetchOptions.body)) as {
+      metadata: { name: string };
+      messages: Array<{
+        content: Array<{ image_url?: { url?: string }; text?: string }>;
+      }>;
+    };
+
+    expect(body.metadata.name).toBe('[REDACTED_NAME]');
+    expect(body.messages[0].content[0].text).toContain('[REDACTED_NAME]');
+    expect(body.messages[0].content[1].image_url?.url).toBe(imageDataUrl);
+  });
+
   it('transforma abort local em erro de timeout legivel', async () => {
     jest.useFakeTimers();
     const fetchImpl: typeof fetch = jest.fn(
