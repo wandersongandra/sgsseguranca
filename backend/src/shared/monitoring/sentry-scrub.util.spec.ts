@@ -19,6 +19,7 @@ describe('scrubSentryEvent', () => {
       extra: {
         userId: 'user-123',
         companyId: 'tenant-123',
+        ip: '192.0.2.1',
         jobName: 'document-retention',
         detail: 'Contato: (11) 99999-9999',
       },
@@ -50,6 +51,7 @@ describe('scrubSentryEvent', () => {
     expect(sanitized.breadcrumbs[0].data.operation).toBe('upload');
     expect(sanitized.extra.userId).toBeUndefined();
     expect(sanitized.extra.companyId).toBeUndefined();
+    expect(sanitized.extra.ip).toBeUndefined();
     expect(sanitized.extra.jobName).toBe('document-retention');
     expect(sanitized.extra.detail).toContain('[TELEFONE]');
   });

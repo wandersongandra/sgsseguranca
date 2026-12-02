@@ -15,7 +15,8 @@ const SENSITIVE_REQUEST_KEYS = new Set([
 ]);
 
 function isSensitiveKey(key: string): boolean {
-  return SENSITIVE_KEY_PATTERN.test(key.replace(/[^a-zA-Z0-9]/g, ''));
+  const normalizedKey = key.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+  return normalizedKey === 'ip' || SENSITIVE_KEY_PATTERN.test(normalizedKey);
 }
 
 function scrubText(text: string): string {
