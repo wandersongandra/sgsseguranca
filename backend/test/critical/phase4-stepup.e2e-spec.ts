@@ -79,6 +79,11 @@ describe('E2E Fase 4 - step-up MFA', () => {
     await app.init();
   });
 
+  beforeEach(() => {
+    redis.eval.mockReset();
+    jwtService.verifyAsync.mockReset();
+  });
+
   afterAll(async () => {
     await app.close();
   });
@@ -88,6 +93,28 @@ describe('E2E Fase 4 - step-up MFA', () => {
       '/phase4-test/export',
     );
     expect(response.status).toBe(403);
+  });
+
+  it.each([
+    ['access token', 'access'],
+    ['refresh token', 'refresh'],
+    ['MFA challenge token', 'mfa_challenge'],
+    ['missing token_type', undefined],
+  ])('rejeita %s em ação sensível', async (_label, tokenType) => {
+    jwtService.verifyAsync.mockResolvedValue({
+      sub: 'user-1',
+      ...(tokenType ? { token_type: tokenType } : {}),
+      purpose: 'step_up',
+      reason: 'user_data_export',
+      jti: 'stepup-jti-invalid',
+    });
+
+    const response = await request(app.getHttpServer())
+      .get('/phase4-test/export')
+      .set('X-Step-Up-Token', 'signed-step-up-token');
+
+    expect(response.status).toBe(403);
+    expect(redis.eval).not.toHaveBeenCalled();
   });
 
   it('libera ação quando token é válido e single-use', async () => {
