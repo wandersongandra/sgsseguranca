@@ -93,6 +93,7 @@ describe('E2E Fase 4 - step-up MFA', () => {
   it('libera ação quando token é válido e single-use', async () => {
     jwtService.verifyAsync.mockResolvedValue({
       sub: 'user-1',
+      token_type: 'mfa_step_up',
       purpose: 'step_up',
       reason: 'user_data_export',
       jti: 'stepup-jti-1',
