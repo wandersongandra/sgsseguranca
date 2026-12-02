@@ -119,7 +119,11 @@ function sanitizePrimitiveString(value: string): string {
     .replace(HONORIFIC_NAME_PATTERN, '[NOME]');
 }
 
-type KnownSensitiveValue = { value: string; replacement: string };
+type KnownSensitiveValue = {
+  value: string;
+  replacement: string;
+  words: string[];
+};
 
 function redactionForKey(key: string): string | null {
   const normalizedKey = normalizeKey(key);
@@ -161,6 +165,7 @@ function collectKnownSensitiveValues(
       values.set(`${replacement}:${raw.toLowerCase()}`, {
         value: raw,
         replacement,
+        words: raw.split(/\s+/u),
       });
     }
   } else if (Array.isArray(value)) {
@@ -182,26 +187,89 @@ function collectKnownSensitiveValues(
 function getKnownSensitiveValues(value: unknown): KnownSensitiveValue[] {
   const values = new Map<string, KnownSensitiveValue>();
   collectKnownSensitiveValues(value, '', [], values);
-  return [...values.values()];
+  return [...values.values()].sort(
+    (left, right) => right.value.length - left.value.length,
+  );
+}
+
+function codePointAt(value: string, offset: number): string | undefined {
+  const codePoint = value.codePointAt(offset);
+  return codePoint === undefined ? undefined : String.fromCodePoint(codePoint);
+}
+
+function codePointBefore(value: string, offset: number): string | undefined {
+  if (offset <= 0) return undefined;
+  const last = value.charCodeAt(offset - 1);
+  const start =
+    last >= 0xdc00 && last <= 0xdfff && offset >= 2 ? offset - 2 : offset - 1;
+  return value.slice(start, offset);
+}
+
+function isWordCharacter(value: string | undefined): boolean {
+  return value !== undefined && /[\p{L}\p{N}_]/u.test(value);
+}
+
+function matchSensitiveValueAt(
+  input: string,
+  start: number,
+  sensitive: KnownSensitiveValue,
+): number | null {
+  let offset = start;
+
+  for (let wordIndex = 0; wordIndex < sensitive.words.length; wordIndex += 1) {
+    for (const expected of Array.from(sensitive.words[wordIndex])) {
+      const actual = codePointAt(input, offset);
+      if (!actual || actual.toLowerCase() !== expected.toLowerCase()) {
+        return null;
+      }
+      offset += actual.length;
+    }
+
+    if (wordIndex < sensitive.words.length - 1) {
+      let whitespace = codePointAt(input, offset);
+      if (!whitespace || !/\s/u.test(whitespace)) return null;
+      while (whitespace && /\s/u.test(whitespace)) {
+        offset += whitespace.length;
+        whitespace = codePointAt(input, offset);
+      }
+    }
+  }
+
+  return offset;
 }
 
 function redactKnownSensitiveValues(
   value: string,
   sensitiveValues: KnownSensitiveValue[],
 ): string {
-  return sensitiveValues.reduce((current, sensitive) => {
-    const valuePattern = sensitive.value
-      .split(/\s+/)
-      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-      .join('\\s+');
-    const pattern = new RegExp(
-      `(^|[^\\p{L}\\p{N}_])${valuePattern}(?=$|[^\\p{L}\\p{N}_])`,
-      'giu',
-    );
-    return current.replace(pattern, (_match, prefix: string) => {
-      return `${prefix}${sensitive.replacement}`;
-    });
-  }, value);
+  const result: string[] = [];
+  let offset = 0;
+
+  while (offset < value.length) {
+    let matched: { end: number; replacement: string } | undefined;
+    if (!isWordCharacter(codePointBefore(value, offset))) {
+      for (const sensitive of sensitiveValues) {
+        const end = matchSensitiveValueAt(value, offset, sensitive);
+        if (end !== null && !isWordCharacter(codePointAt(value, end))) {
+          matched = { end, replacement: sensitive.replacement };
+          break;
+        }
+      }
+    }
+
+    if (matched) {
+      result.push(matched.replacement);
+      offset = matched.end;
+      continue;
+    }
+
+    const current = codePointAt(value, offset);
+    if (!current) break;
+    result.push(current);
+    offset += current.length;
+  }
+
+  return result.join('');
 }
 
 function sanitizeStructuredString(value: string): string {

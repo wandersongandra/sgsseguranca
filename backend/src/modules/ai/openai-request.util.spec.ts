@@ -282,7 +282,7 @@ describe('openai-request.util', () => {
           {
             role: 'user',
             content:
-              'Participantes: {"nome":"Wanderson","funcao":"TST","site":"Obra Alfa","email":"w@sgs.com"} CPF 123.456.789-00. Relato elaborado por Ana Souza na obra Obra Alfa.',
+              'Participantes: {"nome":"Wanderson","funcao":"TST","site":"Obra Alfa","email":"w@sgs.com"} CPF 123.456.789-00. Relato elaborado por ANA   SOUZA na obra Obra Alfa.',
           },
         ],
       },
@@ -308,6 +308,7 @@ describe('openai-request.util', () => {
     expect(tools[0].function.name).toBe('buscar_treinamentos_pendentes');
     expect(JSON.stringify(body)).not.toContain('Wanderson');
     expect(JSON.stringify(body)).not.toContain('Ana Souza');
+    expect(JSON.stringify(body)).not.toContain('ANA   SOUZA');
     expect(JSON.stringify(body)).not.toContain('Obra Alfa');
     expect(JSON.stringify(body)).not.toContain('TST');
     expect(JSON.stringify(body)).not.toContain('123.456.789-00');
@@ -340,7 +341,8 @@ describe('openai-request.util', () => {
         ],
       },
       configService,
-      integration: createIntegrationMock() as unknown as IntegrationResilienceService,
+      integration:
+        createIntegrationMock() as unknown as IntegrationResilienceService,
       circuitBreaker:
         createCircuitBreakerMock() as unknown as OpenAiCircuitBreakerService,
       fetchImpl,
@@ -350,7 +352,9 @@ describe('openai-request.util', () => {
       string,
       RequestInit,
     ];
-    const body = JSON.parse(String(fetchOptions.body)) as {
+    const rawBody =
+      typeof fetchOptions.body === 'string' ? fetchOptions.body : '{}';
+    const body = JSON.parse(rawBody) as {
       metadata: { name: string };
       messages: Array<{
         content: Array<{ image_url?: { url?: string }; text?: string }>;
