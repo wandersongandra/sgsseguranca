@@ -1,4 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { toast } from 'sonner';
+import { openPdfForPrint, openUrlInNewTab } from '@/lib/print-utils';
 import { usePts } from './usePts';
 
 type TenantScope = { companyId: string; companyName: string } | null;
@@ -129,6 +131,10 @@ describe('usePts mutation safety', () => {
     mockGetPdfAccess.mockReset();
     mockFindByDocument.mockReset();
     mockGeneratePtPdf.mockReset();
+    jest.mocked(openPdfForPrint).mockReset();
+    jest.mocked(openUrlInNewTab).mockReset();
+    jest.mocked(toast.error).mockReset();
+    jest.mocked(toast.warning).mockReset();
   });
 
   it('envia uma única reprovação quando o mesmo alvo é confirmado duas vezes', async () => {
@@ -256,6 +262,11 @@ describe('usePts mutation safety', () => {
       });
 
       expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(mockGeneratePtPdf).toHaveBeenCalledWith(
+        pt,
+        [],
+        expect.objectContaining({ draftWatermark: true }),
+      );
       expect(revokeObjectURL).not.toHaveBeenCalled();
 
       act(() => jest.advanceTimersByTime(60_000));
@@ -265,4 +276,214 @@ describe('usePts mutation safety', () => {
       jest.useRealTimers();
     }
   });
+
+  it.each(['download', 'print'] as const)(
+    'falha fechado ao %s uma PT final sem URL assinada, sem reconstruir o documento',
+    async (action) => {
+      const pt = {
+        id: 'pt-final-123',
+        titulo: 'PT governada',
+        numero: '123',
+        status: 'Encerrada',
+        pdf_file_key: 'companies/company-a/pts/pt-final-123/final.pdf',
+      };
+
+      mockFindOne.mockResolvedValue(pt);
+      mockGetPdfAccess.mockResolvedValue({
+        entityId: pt.id,
+        hasFinalPdf: true,
+        availability: 'registered_without_signed_url',
+        message: 'Storage indisponível para emitir a URL segura.',
+        url: null,
+      });
+
+      const { result } = renderHook(() => usePts());
+      await waitFor(() => expect(mockFindPaginated).toHaveBeenCalled());
+
+      await act(async () => {
+        if (action === 'download') {
+          await result.current.handleDownloadPdf(pt.id);
+        } else {
+          await result.current.handlePrint(pt.id);
+        }
+      });
+
+      expect(mockGeneratePtPdf).not.toHaveBeenCalled();
+      expect(openUrlInNewTab).not.toHaveBeenCalled();
+      expect(openPdfForPrint).not.toHaveBeenCalled();
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining('pt-final-123'),
+      );
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining('Storage indisponível'),
+      );
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'No canteiro, uma cópia gerada localmente não deve ser usada',
+        ),
+      );
+    },
+  );
+
+  it.each(['download', 'print'] as const)(
+    'não gera PDF local ao %s uma PT encerrada sem PDF final registrado',
+    async (action) => {
+      const pt = {
+        id: 'pt-final-sem-arquivo',
+        titulo: 'PT encerrada sem arquivo',
+        numero: '124',
+        status: 'Encerrada',
+        pdf_file_key: null,
+      };
+
+      mockFindOne.mockResolvedValue(pt);
+      mockGetPdfAccess.mockResolvedValue({
+        entityId: pt.id,
+        hasFinalPdf: false,
+        availability: 'not_emitted',
+        message: 'A PT ainda não possui PDF final emitido.',
+        url: null,
+      });
+
+      const { result } = renderHook(() => usePts());
+      await waitFor(() => expect(mockFindPaginated).toHaveBeenCalled());
+
+      await act(async () => {
+        if (action === 'download') {
+          await result.current.handleDownloadPdf(pt.id);
+        } else {
+          await result.current.handlePrint(pt.id);
+        }
+      });
+
+      expect(mockGeneratePtPdf).not.toHaveBeenCalled();
+      expect(openUrlInNewTab).not.toHaveBeenCalled();
+      expect(openPdfForPrint).not.toHaveBeenCalled();
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining('PDF final ainda não foi emitido'),
+      );
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining('pt-final-sem-arquivo'),
+      );
+    },
+  );
+
+  it.each(['download', 'print'] as const)(
+    'não reconstrói uma PT final se a consulta de acesso falhar durante %s',
+    async (action) => {
+      const pt = {
+        id: 'pt-final-erro',
+        titulo: 'PT final',
+        numero: '126',
+        status: 'Encerrada',
+        pdf_file_key: 'companies/company-a/pts/pt-final-erro/final.pdf',
+      };
+
+      mockFindOne.mockResolvedValue(pt);
+      mockGetPdfAccess.mockRejectedValue(
+        new Error('Falha transitória do storage.'),
+      );
+
+      const { result } = renderHook(() => usePts());
+      await waitFor(() => expect(mockFindPaginated).toHaveBeenCalled());
+
+      await act(async () => {
+        if (action === 'download') {
+          await result.current.handleDownloadPdf(pt.id);
+        } else {
+          await result.current.handlePrint(pt.id);
+        }
+      });
+
+      expect(mockGeneratePtPdf).not.toHaveBeenCalled();
+      expect(openUrlInNewTab).not.toHaveBeenCalled();
+      expect(openPdfForPrint).not.toHaveBeenCalled();
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining('pt-final-erro'),
+      );
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining('Falha transitória na consulta'),
+      );
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining('Tente novamente mais tarde'),
+      );
+    },
+  );
+
+  it('mantém o envio de PT final ligado ao documento armazenado, sem reconstrução', async () => {
+    const pt = {
+      id: 'pt-final-email',
+      titulo: 'PT final',
+      numero: '127',
+      status: 'Encerrada',
+      pdf_file_key: 'companies/company-a/pts/pt-final-email/final.pdf',
+    };
+
+    mockFindOne.mockResolvedValue(pt);
+    mockGetPdfAccess.mockResolvedValue({
+      entityId: pt.id,
+      hasFinalPdf: true,
+      availability: 'registered_without_signed_url',
+      message: 'Storage indisponível para emitir a URL segura.',
+      url: null,
+    });
+
+    const { result } = renderHook(() => usePts());
+    await waitFor(() => expect(mockFindPaginated).toHaveBeenCalled());
+
+    await act(async () => result.current.handleSendEmail(pt.id));
+
+    expect(mockGeneratePtPdf).not.toHaveBeenCalled();
+    expect(result.current.isMailModalOpen).toBe(true);
+    expect(result.current.selectedDoc).toEqual(
+      expect.objectContaining({
+        storedDocument: {
+          documentId: pt.id,
+          documentType: 'PT',
+        },
+      }),
+    );
+  });
+
+  it.each(['download', 'print'] as const)(
+    'usa a URL do PDF final recebida do servidor sem recriá-la no fluxo de %s',
+    async (action) => {
+      const signedUrl =
+        'https://storage.sgs.invalid/final.pdf?X-Amz-Signature=test';
+      const pt = {
+        id: 'pt-final-125',
+        titulo: 'PT governada',
+        numero: '125',
+        status: 'Encerrada',
+        pdf_file_key: 'companies/company-a/pts/pt-final-125/final.pdf',
+      };
+
+      mockFindOne.mockResolvedValue(pt);
+      mockGetPdfAccess.mockResolvedValue({
+        entityId: pt.id,
+        hasFinalPdf: true,
+        availability: 'ready',
+        message: 'PDF final disponível.',
+        url: signedUrl,
+      });
+
+      const { result } = renderHook(() => usePts());
+      await waitFor(() => expect(mockFindPaginated).toHaveBeenCalled());
+
+      await act(async () => {
+        if (action === 'download') {
+          await result.current.handleDownloadPdf(pt.id);
+        } else {
+          await result.current.handlePrint(pt.id);
+        }
+      });
+
+      if (action === 'download') {
+        expect(openUrlInNewTab).toHaveBeenCalledWith(signedUrl);
+      } else {
+        expect(openPdfForPrint).toHaveBeenCalledWith(signedUrl, expect.any(Function));
+      }
+      expect(mockGeneratePtPdf).not.toHaveBeenCalled();
+    },
+  );
 });

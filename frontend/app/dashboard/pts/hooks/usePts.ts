@@ -80,6 +80,59 @@ async function loadPtPdfGenerator() {
   return import('@/lib/pdf/ptGenerator');
 }
 
+type PtPdfAccess = Awaited<ReturnType<typeof ptsService.getPdfAccess>>;
+type ReadyPtPdfAccess = PtPdfAccess & {
+  hasFinalPdf: true;
+  availability: 'ready';
+  url: string;
+};
+
+function reportUnavailableFinalPtPdf(ptId: string, cause: string) {
+  const message = [
+    `PT ${ptId}: ${cause}.`,
+    'Tente novamente mais tarde ou contate o responsável pela obra.',
+    'No canteiro, uma cópia gerada localmente não deve ser usada.',
+  ].join(' ');
+  toast.error(message);
+}
+
+async function getFinalPtPdfAccessOrReport(
+  ptId: string,
+): Promise<ReadyPtPdfAccess | null> {
+  let access: PtPdfAccess;
+  try {
+    access = await ptsService.getPdfAccess(ptId);
+  } catch {
+    reportUnavailableFinalPtPdf(
+      ptId,
+      'Falha transitória na consulta ao endpoint autorizado GET /pts/:id/pdf',
+    );
+    return null;
+  }
+
+  if (access.hasFinalPdf && access.availability === 'ready' && access.url) {
+    return {
+      ...access,
+      hasFinalPdf: true,
+      availability: 'ready',
+      url: access.url,
+    };
+  }
+
+  const state = access.hasFinalPdf
+    ? 'O servidor informa que o PDF final está registrado, mas não foi recuperado'
+    : 'O servidor informa que o PDF final ainda não foi emitido';
+  const cause = [
+    state,
+    access.message,
+    `disponibilidade: ${access.availability}`,
+  ]
+    .filter(Boolean)
+    .join('; ');
+  reportUnavailableFinalPtPdf(ptId, cause);
+  return null;
+}
+
 export function usePts() {
   const [pts, setPts] = useState<Pt[]>([]);
   const timerRef = useRef<number | undefined>(undefined);
@@ -659,23 +712,10 @@ export function usePts() {
         const pt = pts.find((item) => item.id === id) || (await ptsService.findOne(id));
 
         if (shouldUseGovernedPdf(pt)) {
-          const access = await ptsService.getPdfAccess(pt.id);
-          if (access.hasFinalPdf && access.url) {
-            openUrlInNewTab(access.url);
-            return;
-          }
+          const access = await getFinalPtPdfAccessOrReport(pt.id);
+          if (!access) return;
 
-          toast.warning(
-            access.message ||
-              'PDF final da PT indisponível no storage. Abrimos uma cópia local sem registrar novo artefato.',
-          );
-          const result = await generatePtPdfPayload(pt, !access.hasFinalPdf);
-          if (!result?.base64) {
-            throw new Error('Falha ao gerar a cópia oficial local da PT.');
-          }
-          const fileURL = URL.createObjectURL(base64ToPdfBlob(result.base64));
-          openUrlInNewTab(fileURL);
-          setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
+          openUrlInNewTab(access.url);
           return;
         }
 
@@ -754,27 +794,12 @@ export function usePts() {
         const pt = pts.find((item) => item.id === id) || (await ptsService.findOne(id));
 
         if (shouldUseGovernedPdf(pt)) {
-          const access = await ptsService.getPdfAccess(pt.id);
-          if (access.hasFinalPdf && access.url) {
-            openPdfForPrint(access.url, () => {
-              toast.info('Pop-up bloqueado. Abrimos o PDF final na mesma aba para impressão.');
-            });
-            return;
-          }
+          const access = await getFinalPtPdfAccessOrReport(pt.id);
+          if (!access) return;
 
-          toast.warning(
-            access.message ||
-              'PDF final da PT indisponível no storage. Abrimos uma cópia local sem registrar novo artefato.',
-          );
-          const result = await generatePtPdfPayload(pt, !access.hasFinalPdf);
-          if (!result?.base64) {
-            throw new Error('Falha ao gerar a cópia oficial local da PT.');
-          }
-          const fileURL = URL.createObjectURL(base64ToPdfBlob(result.base64));
-          openPdfForPrint(fileURL, () => {
-            toast.info('Pop-up bloqueado. Abrimos o PDF na mesma aba para impressão.');
+          openPdfForPrint(access.url, () => {
+            toast.info('Pop-up bloqueado. Abrimos o PDF final na mesma aba para impressão.');
           });
-          setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
           return;
         }
 
