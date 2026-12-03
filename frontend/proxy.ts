@@ -17,6 +17,18 @@ const PUBLIC_ROUTE_PREFIXES = [
   "/api",
 ];
 
+// Chamadas ao proxy que o navegador faz sem sessão (login, recuperação de
+// senha, assinatura e validação públicas, onboarding).
+const PUBLIC_PROXY_PREFIXES = [
+  "/proxy/auth/csrf",
+  "/proxy/auth/login",
+  "/proxy/auth/forgot-password",
+  "/proxy/auth/reset-password",
+  "/proxy/public",
+  "/proxy/tenant-lifecycle/onboarding",
+  "/proxy/health",
+];
+
 function isDashboardRoute(pathname: string): boolean {
   return pathname === "/dashboard" || pathname.startsWith("/dashboard/");
 }
@@ -134,18 +146,25 @@ export function proxy(request: NextRequest) {
     return new NextResponse("Not Found", { status: 404 });
   }
 
-  // /proxy/auth/csrf e /proxy/auth/login devem ser acessíveis sem sessão —
-  // são necessários para o fluxo de login de usuários novos ou sem cookie.
-  const isAuthProxyPath =
-    pathname === "/proxy/auth/csrf" || pathname === "/proxy/auth/login";
+  // A presença do cookie NÃO é autenticação: qualquer cliente pode enviá-lo.
+  // Serve só para levar quem não tem sessão à tela de login. Quem autentica e
+  // autoriza cada chamada é o backend.
+  const requiresSessionCookie =
+    isDashboardRoute(pathname) ||
+    (isProxyRoute(pathname) &&
+      !PUBLIC_PROXY_PREFIXES.some((prefix) =>
+        matchesPathSegment(pathname, prefix),
+      ));
 
-  if (
-    (isDashboardRoute(pathname) ||
-      (isProxyRoute(pathname) && !isAuthProxyPath)) &&
-    !request.cookies.has(REFRESH_CSRF_COOKIE)
-  ) {
+  if (requiresSessionCookie && !request.cookies.has(REFRESH_CSRF_COOKIE)) {
     const loginUrl = new URL("/login", request.url);
     return NextResponse.redirect(loginUrl);
+  }
+
+  // Respostas do proxy não são páginas: sem nonce na requisição repassada, e o
+  // CSP é definido pelo próprio route handler.
+  if (isProxyRoute(pathname)) {
+    return NextResponse.next();
   }
 
   const random = crypto.getRandomValues(new Uint8Array(16));
