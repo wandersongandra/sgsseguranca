@@ -83,17 +83,20 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
     };
   }
 
-  private resolveWritableSiteId(
-    siteId: string | null | undefined,
-    scope: ResolvedSiteAccessScope,
-  ): string | undefined {
-    if (scope.hasCompanyWideAccess) {
-      return siteId ?? undefined;
+  private async assertResponsibleUserBelongsToCompany(
+    userId: string | null | undefined,
+    companyId: string,
+  ): Promise<void> {
+    if (!userId) return;
+    const user = await this.usersRepository.findOne({
+      where: { id: userId, company_id: companyId },
+      select: { id: true },
+    });
+    if (!user) {
+      throw new ForbiddenException(
+        'Responsável não permitido no escopo atual.',
+      );
     }
-    if (siteId && siteId !== scope.siteId) {
-      throw new ForbiddenException('Obra fora do escopo do usuário atual.');
-    }
-    return scope.siteId;
   }
 
   async findOne(
@@ -113,8 +116,13 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
   async create(
     dto: CreateCorrectiveActionDto,
     source: CorrectiveActionSource = 'manual',
+    trustedSourceSiteId?: string | null,
   ): Promise<CorrectiveAction> {
     const scope = this.getSiteAccessScopeOrThrow();
+    await this.assertResponsibleUserBelongsToCompany(
+      dto.responsible_user_id,
+      scope.companyId,
+    );
     const priority = dto.priority || 'medium';
     const slaDays =
       dto.sla_days ||
@@ -125,14 +133,22 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
       : this.addDays(slaDays);
 
     const entity = this.correctiveActionsRepository.create({
-      ...dto,
-      company_id: scope.companyId,
-      site_id: this.resolveWritableSiteId(dto.site_id, scope),
-      due_date: dueDate,
+      title: dto.title,
+      description: dto.description,
       source_type: dto.source_type || source,
-      status: dto.status || 'open',
+      source_id: dto.source_id,
+      responsible_user_id: dto.responsible_user_id,
+      responsible_name: dto.responsible_name,
+      due_date: dueDate,
       priority,
       sla_days: slaDays,
+      evidence_notes: dto.evidence_notes,
+      company_id: scope.companyId,
+      site_id:
+        trustedSourceSiteId === undefined
+          ? scope.siteId
+          : (trustedSourceSiteId ?? undefined),
+      status: 'open',
       escalation_level: 0,
     });
 
@@ -331,6 +347,7 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
         status: 'open',
       },
       'nonconformity',
+      nc.site_id ?? null,
     );
   }
 
@@ -499,6 +516,7 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
         status: 'open',
       },
       'audit',
+      audit.site_id ?? null,
     );
   }
 
@@ -507,6 +525,12 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
       relations: ['responsible_user', 'site'],
     });
     const scope = this.getSiteAccessScopeOrThrow();
+    if (dto.responsible_user_id !== undefined) {
+      await this.assertResponsibleUserBelongsToCompany(
+        dto.responsible_user_id,
+        scope.companyId,
+      );
+    }
     const nextPriority = dto.priority || entity.priority;
     const nextSlaDays =
       dto.sla_days ||
@@ -514,15 +538,22 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
       DEFAULT_SLA_BY_PRIORITY[nextPriority] ||
       DEFAULT_SLA_BY_PRIORITY.medium;
 
-    Object.assign(entity, {
-      ...dto,
-      ...(dto.site_id !== undefined
-        ? { site_id: this.resolveWritableSiteId(dto.site_id, scope) }
-        : {}),
-      ...(dto.due_date ? { due_date: new Date(dto.due_date) } : {}),
-      priority: nextPriority,
-      sla_days: nextSlaDays,
-    });
+    if (dto.title !== undefined) entity.title = dto.title;
+    if (dto.description !== undefined) entity.description = dto.description;
+    if (dto.source_type !== undefined) entity.source_type = dto.source_type;
+    if (dto.source_id !== undefined) entity.source_id = dto.source_id;
+    if (dto.responsible_user_id !== undefined) {
+      entity.responsible_user_id = dto.responsible_user_id;
+    }
+    if (dto.responsible_name !== undefined) {
+      entity.responsible_name = dto.responsible_name;
+    }
+    if (dto.due_date !== undefined) entity.due_date = new Date(dto.due_date);
+    if (dto.priority !== undefined) entity.priority = nextPriority;
+    if (dto.sla_days !== undefined) entity.sla_days = nextSlaDays;
+    if (dto.evidence_notes !== undefined) {
+      entity.evidence_notes = dto.evidence_notes;
+    }
     return this.correctiveActionsRepository.save(entity);
   }
 
