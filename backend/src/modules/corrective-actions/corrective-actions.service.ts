@@ -145,7 +145,9 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
       evidence_notes: dto.evidence_notes,
       company_id: scope.companyId,
       site_id:
-        trustedSourceSiteId === undefined ? scope.siteId : trustedSourceSiteId,
+        trustedSourceSiteId === undefined
+          ? scope.siteId
+          : (trustedSourceSiteId ?? undefined),
       status: 'open',
       escalation_level: 0,
     });

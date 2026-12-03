@@ -12,6 +12,7 @@ const cloneAction = (
 function makeService(overrides: {
   correctiveActionsRepository?: Partial<Repository<CorrectiveAction>>;
   tenantId?: string;
+  siteId?: string;
   nonConformitiesService?: { findOne: jest.Mock };
   auditsService?: { findOne: jest.Mock };
   usersRepository?: { find?: jest.Mock; findOne?: jest.Mock };
@@ -62,6 +63,12 @@ function makeService(overrides: {
     {}) as unknown as Repository<Notification>;
   const tenantService = {
     getTenantId: jest.fn().mockReturnValue(overrides.tenantId ?? 'company-1'),
+    getContext: jest.fn().mockReturnValue({
+      companyId: overrides.tenantId ?? 'company-1',
+      siteId: overrides.siteId,
+      siteIds: overrides.siteId ? [overrides.siteId] : [],
+      siteScope: 'all',
+    }),
   } as unknown as TenantService;
   const nonConformitiesService = (overrides.nonConformitiesService ??
     {}) as never;
@@ -524,6 +531,39 @@ describe('CorrectiveActionsService', () => {
       await service.createFromAudit('audit-1');
 
       expect(saved.site_id).toBe('site-2');
+    });
+
+    it('não herda o site de contexto quando a auditoria não possui site', async () => {
+      const saved: Partial<CorrectiveAction> = {};
+      const repo = {
+        findOne: jest.fn().mockResolvedValue(null),
+        create: jest.fn((dto: Partial<CorrectiveAction>) => cloneAction(dto)),
+        save: jest.fn((entity: Partial<CorrectiveAction>) => {
+          Object.assign(saved, entity);
+          return Promise.resolve(entity as CorrectiveAction);
+        }),
+      };
+      const auditsService = {
+        findOne: jest.fn().mockResolvedValue({
+          id: 'audit-1',
+          titulo: 'Auditoria de teste',
+          site_id: null,
+          auditor_id: null,
+          resultados_nao_conformidades: [],
+          conclusao: 'Ação de teste',
+        }),
+      };
+      const service = makeService({
+        correctiveActionsRepository: repo as unknown as Partial<
+          Repository<CorrectiveAction>
+        >,
+        auditsService,
+        siteId: 'context-site',
+      });
+
+      await service.createFromAudit('audit-1');
+
+      expect(saved.site_id).toBeUndefined();
     });
   });
 
