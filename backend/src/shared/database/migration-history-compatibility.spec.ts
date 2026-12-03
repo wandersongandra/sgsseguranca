@@ -94,7 +94,7 @@ describe('migration history compatibility', () => {
       executedNames,
     ).map((migration) => migration.name);
 
-    expect(pending).toHaveLength(37);
+    expect(pending).toHaveLength(40);
     expect(pending).toEqual([
       'CreateDurableIdempotencyRecords1709000000391',
       'HardenSecurityDefinerFunctions1709000000392',
@@ -133,6 +133,9 @@ describe('migration history compatibility', () => {
       'AddRowVersionToFinalDocumentTables1709000000425',
       'AddRowVersionToChecklists1709000000426',
       'AddCompanyIdToDocumentRegistryCodeIndex1709000000427',
+      'HardenForensicTrailTenantIsolation1709000000428',
+      'AddInspectionsTenantPermissivePolicy1709000000429',
+      'RevokeRuntimeSequenceUpdate1709000000430',
     ]);
   });
 
