@@ -287,7 +287,7 @@
     "handlebars": "^4.7.9",
     "picomatch": "^4.0.4",
     "protobufjs": ">=8.6.4",
-    "ws": "^8.21.0",
+    "ws": "^8.23.0",
     "uuid": ">=14.0.0",
     "basic-ftp": "^5.3.1",
     "ip-address": "^10.2.0",
