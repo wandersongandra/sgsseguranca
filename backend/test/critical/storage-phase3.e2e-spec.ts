@@ -26,6 +26,7 @@ describe('E2E Fase 3 - storage quarantine flow', () => {
     referenceForExistingObject: jest.Mock;
     createReference: jest.Mock;
     getPresignedUploadUrl: jest.Mock;
+    getFileContentLength: jest.Mock;
     downloadFileBuffer: jest.Mock;
     uploadFile: jest.Mock;
     deleteFile: jest.Mock;
@@ -45,6 +46,7 @@ describe('E2E Fase 3 - storage quarantine flow', () => {
       getPresignedUploadUrl: jest
         .fn()
         .mockResolvedValue('https://bucket.example.com/upload'),
+      getFileContentLength: jest.fn().mockResolvedValue(PDF_BUFFER.length),
       downloadFileBuffer: jest.fn().mockResolvedValue(PDF_BUFFER),
       uploadFile: jest.fn().mockResolvedValue(undefined),
       deleteFile: jest.fn().mockResolvedValue(undefined),
