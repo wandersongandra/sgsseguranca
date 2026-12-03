@@ -73,22 +73,27 @@ export function applyDocumentFooter(
 
   for (let page = 1; page <= pages; page++) {
     ctx.doc.setPage(page);
+    const pageWidth = ctx.doc.internal.pageSize.getWidth();
+    const pageHeight = ctx.doc.internal.pageSize.getHeight();
+    const footerRuleY = pageHeight - 13.5;
+    const footerMetaY = pageHeight - 8.3;
+    const footerBottomY = pageHeight - 4.3;
     ctx.doc.setDrawColor(...ctx.theme.tone.border);
     ctx.doc.setLineWidth(0.25);
-    ctx.doc.line(ctx.margin, 283.5, ctx.pageWidth - ctx.margin, 283.5);
+    ctx.doc.line(ctx.margin, footerRuleY, pageWidth - ctx.margin, footerRuleY);
 
     ctx.doc.setFont("helvetica", "bold");
     ctx.doc.setFontSize(ctx.theme.typography.caption);
     ctx.doc.setTextColor(...ctx.theme.tone.textSecondary);
-    ctx.doc.text(issuer, ctx.margin, 288.7);
+    ctx.doc.text(issuer, ctx.margin, footerMetaY);
 
     ctx.doc.setFont("helvetica", "normal");
     ctx.doc.setTextColor(...ctx.theme.tone.textSecondary);
-    ctx.doc.text(`Gerado em ${generatedAt}`, ctx.margin, 292.7);
+    ctx.doc.text(`Gerado em ${generatedAt}`, ctx.margin, footerBottomY);
 
     ctx.doc.setFont("helvetica", "bold");
     ctx.doc.setTextColor(...ctx.theme.tone.textSecondary);
-    ctx.doc.text(`ID: ${options.code}`, ctx.pageWidth - ctx.margin, 288.7, {
+    ctx.doc.text(`ID: ${options.code}`, pageWidth - ctx.margin, footerMetaY, {
       align: "right",
     });
 
@@ -96,8 +101,8 @@ export function applyDocumentFooter(
     ctx.doc.setTextColor(...ctx.theme.tone.textSecondary);
     ctx.doc.text(
       `Página ${page} de ${pages}`,
-      ctx.pageWidth - ctx.margin,
-      292.7,
+      pageWidth - ctx.margin,
+      footerBottomY,
       { align: "right" },
     );
   }
