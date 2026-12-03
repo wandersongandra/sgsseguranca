@@ -13,6 +13,7 @@ function makeService(overrides: {
   correctiveActionsRepository?: Partial<Repository<CorrectiveAction>>;
   tenantId?: string;
   nonConformitiesService?: { findOne: jest.Mock };
+  auditsService?: { findOne: jest.Mock };
   usersRepository?: { find?: jest.Mock; findOne?: jest.Mock };
   notificationsRepository?: { find: jest.Mock };
   notificationsService?: { create: jest.Mock };
@@ -64,7 +65,7 @@ function makeService(overrides: {
   } as unknown as TenantService;
   const nonConformitiesService = (overrides.nonConformitiesService ??
     {}) as never;
-  const auditsService = {} as never;
+  const auditsService = (overrides.auditsService ?? {}) as never;
   const notificationsService = (overrides.notificationsService ?? {}) as never;
 
   return new CorrectiveActionsService(
@@ -484,10 +485,45 @@ describe('CorrectiveActionsService', () => {
       const result = await service.createFromNonConformity('nc-1');
 
       expect(result).toBeDefined();
+      expect(saved.site_id).toBe('site-1');
       expect(saved.due_date).toBeInstanceOf(Date);
       expect((saved.due_date as Date).toISOString()).toBe(
         '2026-08-15T00:00:00.000Z',
       );
+    });
+  });
+
+  describe('createFromAudit()', () => {
+    it('preserva o site da auditoria autorizada', async () => {
+      const saved: Partial<CorrectiveAction> = {};
+      const repo = {
+        findOne: jest.fn().mockResolvedValue(null),
+        create: jest.fn((dto: Partial<CorrectiveAction>) => cloneAction(dto)),
+        save: jest.fn((entity: Partial<CorrectiveAction>) => {
+          Object.assign(saved, entity);
+          return Promise.resolve(entity as CorrectiveAction);
+        }),
+      };
+      const auditsService = {
+        findOne: jest.fn().mockResolvedValue({
+          id: 'audit-1',
+          titulo: 'Auditoria de teste',
+          site_id: 'site-2',
+          auditor_id: null,
+          resultados_nao_conformidades: [],
+          conclusao: 'Ação de teste',
+        }),
+      };
+      const service = makeService({
+        correctiveActionsRepository: repo as unknown as Partial<
+          Repository<CorrectiveAction>
+        >,
+        auditsService,
+      });
+
+      await service.createFromAudit('audit-1');
+
+      expect(saved.site_id).toBe('site-2');
     });
   });
 

@@ -116,6 +116,7 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
   async create(
     dto: CreateCorrectiveActionDto,
     source: CorrectiveActionSource = 'manual',
+    trustedSourceSiteId?: string | null,
   ): Promise<CorrectiveAction> {
     const scope = this.getSiteAccessScopeOrThrow();
     await this.assertResponsibleUserBelongsToCompany(
@@ -143,7 +144,8 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
       sla_days: slaDays,
       evidence_notes: dto.evidence_notes,
       company_id: scope.companyId,
-      site_id: scope.siteId,
+      site_id:
+        trustedSourceSiteId === undefined ? scope.siteId : trustedSourceSiteId,
       status: 'open',
       escalation_level: 0,
     });
@@ -343,6 +345,7 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
         status: 'open',
       },
       'nonconformity',
+      nc.site_id ?? null,
     );
   }
 
@@ -511,6 +514,7 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
         status: 'open',
       },
       'audit',
+      audit.site_id ?? null,
     );
   }
 
