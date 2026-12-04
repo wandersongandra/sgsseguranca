@@ -31,7 +31,7 @@ jobs:
           docker run --rm
           -e LOADTEST_PROXY_KEY
           -v "$GITHUB_WORKSPACE/infra/load-test/proxy/Caddyfile.ci:/etc/caddy/Caddyfile:ro"
-          caddy:2.10.2-alpine caddy validate
+          caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d caddy validate
           --config /etc/caddy/Caddyfile --adapter caddyfile
 
       - name: Validate Nginx configuration
@@ -39,7 +39,7 @@ jobs:
           docker run --rm
           --add-host api-loadtest:127.0.0.1
           -v "$GITHUB_WORKSPACE/infra/load-test/proxy/nginx.conf:/etc/nginx/nginx.conf:ro"
-          nginx:1.27.5-alpine nginx -t
+          nginx:1.27.5-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10 nginx -t
 
       - name: Exercise configured limits through HTTP
         run: node infra/load-test/scripts/test-proxy-body-limits-http.mjs

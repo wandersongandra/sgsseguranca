@@ -107,7 +107,7 @@ try {
   docker([
     'run', '-d', '--name', names[1], '--network', network, '--network-alias', 'proxy-loadtest',
     '-p', '127.0.0.1::80', '-v', `${nginxConfig}:/etc/nginx/nginx.conf:ro`,
-    'nginx:1.27.5-alpine',
+    'nginx:1.27.5-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10',
   ]);
   const mapped = docker(['port', names[1], '80/tcp']).stdout.trim().split(':').at(-1);
   const nginxPort = Number(mapped);
@@ -115,7 +115,7 @@ try {
   docker([
     'run', '-d', '--name', names[2], '--network', network,
     '-p', `127.0.0.1:${edgePort}:80`, '-e', `LOADTEST_PROXY_KEY=${key}`,
-    '-v', `${caddyConfig}:/etc/caddy/Caddyfile:ro`, 'caddy:2.10.2-alpine',
+    '-v', `${caddyConfig}:/etc/caddy/Caddyfile:ro`, 'caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d',
   ]);
 
   await waitFor(`http://127.0.0.1:${upstreamPort}/health/public`);
