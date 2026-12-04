@@ -692,7 +692,7 @@ export function usePts() {
         setEmittingPdfId(null);
       }
     },
-    [acquireMutation, generatePtPdfPayload, loadPts, pts, releaseMutation],
+    [acquireMutation, generatePtPdfPayload, loadPts, releaseMutation],
   );
 
   const handleDownloadPdf = useCallback(
