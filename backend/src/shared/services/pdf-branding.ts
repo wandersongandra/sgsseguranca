@@ -86,7 +86,9 @@ export function drawBackendPdfHeader(doc: jsPDF, options: HeaderOptions) {
     doc.setFontSize(7.2);
     doc.setTextColor(...backendPdfTheme.muted);
     for (const line of options.metaRight.slice(0, 4)) {
-      const wrapped = (doc.splitTextToSize(line, metaW) as string[]).slice(0, 2);
+      const wrapped = (
+        doc.splitTextToSize(line, metaW) as string[]
+      ).slice(0, 2);
       doc.text(wrapped, pageWidth - marginX, rightY, { align: 'right' });
       rightY += wrapped.length * 3.4 + 1.1;
     }

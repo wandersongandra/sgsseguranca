@@ -1,7 +1,7 @@
 import QRCode from "qrcode";
 import type { PdfContext } from "../core/types";
 import { ensureSpace, moveY } from "../core/grid";
-import { sanitize } from "../core/format";
+import { sanitize, wrapLongTokens } from "../core/format";
 
 type IntegrityValidationBlockOptions = {
   code: string;
@@ -10,12 +10,6 @@ type IntegrityValidationBlockOptions = {
   title?: string;
   subtitle?: string;
 };
-
-function wrapLongToken(value: string, chunk = 32) {
-  const source = String(value || "").trim();
-  if (!source) return "";
-  return source.replace(new RegExp(`(.{${chunk}})`, "g"), "$1 ").trim();
-}
 
 export async function drawIntegrityValidationBlock(
   ctx: PdfContext,
@@ -31,7 +25,7 @@ export async function drawIntegrityValidationBlock(
   const urlLines = doc.splitTextToSize(options.url, textWidth) as string[];
   const hashLines = options.hash
     ? (doc.splitTextToSize(
-        `Hash: ${wrapLongToken(options.hash, 28)}`,
+        `Hash: ${wrapLongTokens(options.hash, 28)}`,
         textWidth,
       ) as string[])
     : [];
@@ -87,7 +81,7 @@ export async function drawIntegrityValidationBlock(
   doc.setFontSize(theme.typography.bodySm);
   doc.setTextColor(...theme.tone.textPrimary);
   doc.text(
-    `Código: ${wrapLongToken(sanitize(options.code), 24)}`,
+    `Código: ${wrapLongTokens(sanitize(options.code), 24)}`,
     tx,
     codeY,
     { maxWidth: textWidth },

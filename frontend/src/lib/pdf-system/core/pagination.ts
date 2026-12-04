@@ -70,25 +70,28 @@ export function applyDocumentFooter(
   const issuer = sanitize(
     options.issuer || "SGS — Sistema de Gestão de Segurança",
   );
+  const footerRuleY = ctx.pageHeight - 13.5;
+  const footerPrimaryTextY = ctx.pageHeight - 8.3;
+  const footerSecondaryTextY = ctx.pageHeight - 4.3;
 
   for (let page = 1; page <= pages; page++) {
     ctx.doc.setPage(page);
     ctx.doc.setDrawColor(...ctx.theme.tone.brand);
     ctx.doc.setLineWidth(0.4);
-    ctx.doc.line(ctx.margin, 283.5, ctx.margin + 24, 283.5);
+    ctx.doc.line(ctx.margin, footerRuleY, ctx.margin + 24, footerRuleY);
     ctx.doc.setDrawColor(...ctx.theme.tone.border);
     ctx.doc.setLineWidth(0.16);
     ctx.doc.line(
       ctx.margin + 26,
-      283.5,
+      footerRuleY,
       ctx.pageWidth - ctx.margin,
-      283.5,
+      footerRuleY,
     );
 
     ctx.doc.setFont("helvetica", "bold");
     ctx.doc.setFontSize(ctx.theme.typography.caption);
     ctx.doc.setTextColor(...ctx.theme.tone.textSecondary);
-    ctx.doc.text(issuer, ctx.margin, 288.7);
+    ctx.doc.text(issuer, ctx.margin, footerPrimaryTextY);
 
     ctx.doc.setFont("courier", "normal");
     ctx.doc.setFontSize(Math.max(5.8, ctx.theme.typography.caption - 0.4));
@@ -96,7 +99,7 @@ export function applyDocumentFooter(
     ctx.doc.text(
       `ID ${options.code}`,
       ctx.pageWidth / 2,
-      288.7,
+      footerPrimaryTextY,
       { align: "center" },
     );
 
@@ -106,15 +109,15 @@ export function applyDocumentFooter(
     ctx.doc.text(
       `Página ${page} de ${pages}`,
       ctx.pageWidth - ctx.margin,
-      288.7,
+      footerPrimaryTextY,
       { align: "right" },
     );
 
-    ctx.doc.text(`Gerado em ${generatedAt}`, ctx.margin, 292.7);
+    ctx.doc.text(`Gerado em ${generatedAt}`, ctx.margin, footerSecondaryTextY);
     ctx.doc.text(
       options.draft === true ? "Prévia — documento não oficial" : "Documento eletrônico SGS",
       ctx.pageWidth - ctx.margin,
-      292.7,
+      footerSecondaryTextY,
       { align: "right" },
     );
   }
