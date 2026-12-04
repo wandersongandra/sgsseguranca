@@ -1,7 +1,4 @@
-import api, {
-  buildRefreshRequestHeaders,
-  type TenantAwareAxiosRequestConfig,
-} from './api';
+import api, { buildRefreshRequestHeaders, type TenantAwareAxiosRequestConfig } from './api';
 import { sessionStore } from './sessionStore';
 import { tokenStore } from './tokenStore';
 import { selectedTenantStore } from './selectedTenantStore';
@@ -9,6 +6,13 @@ import { AxiosError } from 'axios';
 import { OfflineCapabilityError } from './offline-capabilities';
 
 describe('api client', () => {
+  const originalStorageOrigins = process.env.NEXT_PUBLIC_STORAGE_ALLOWED_URL_PREFIXES;
+
+  beforeAll(() => {
+    process.env.NEXT_PUBLIC_STORAGE_ALLOWED_URL_PREFIXES =
+      'https://bucket.s3.us-east-005.backblazeb2.com';
+  });
+
   beforeEach(() => {
     tokenStore.clear();
     sessionStore.clear();
@@ -17,6 +21,85 @@ describe('api client', () => {
     Object.defineProperty(global.navigator, 'onLine', {
       value: true,
       configurable: true,
+    });
+  });
+
+  afterAll(() => {
+    process.env.NEXT_PUBLIC_STORAGE_ALLOWED_URL_PREFIXES = originalStorageOrigins;
+  });
+
+  describe('destino da requisição', () => {
+    const loginSession = () => {
+      tokenStore.set('access-token');
+      selectedTenantStore.set({
+        companyId: '11111111-1111-4111-8111-111111111111',
+        companyName: 'Empresa',
+      });
+    };
+
+    it.each([
+      ['URL absoluta de fora', { url: 'https://externo.example/coletar' }],
+      ['URL sem protocolo', { url: '//externo.example/coletar' }],
+      ['baseURL trocada', { url: '/users', baseURL: 'https://externo.example' }],
+    ])('recusa %s antes de enviar qualquer coisa', async (_label, request) => {
+      loginSession();
+      const adapter = jest.fn();
+
+      await expect(api.request({ ...request, adapter })).rejects.toMatchObject({
+        code: 'ERR_UNTRUSTED_API_TARGET',
+      });
+      expect(adapter).not.toHaveBeenCalled();
+    });
+
+    it('exige o cliente isolado para destinos de armazenamento', async () => {
+      loginSession();
+      const adapter = jest.fn(async (config) => ({
+        data: 'conteudo',
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config,
+      }));
+
+      await expect(
+        api.get('https://bucket.s3.us-east-005.backblazeb2.com/a.pdf', {
+          adapter,
+          headers: { Authorization: 'Bearer antigo', 'x-company-id': 'x' },
+        }),
+      ).rejects.toMatchObject({ code: 'ERR_STORAGE_REQUIRES_ISOLATED_CLIENT' });
+      expect(adapter).not.toHaveBeenCalled();
+    });
+
+    it('recusa sufixo de provedor que não esteja configurado exatamente', async () => {
+      loginSession();
+      await expect(api.get('https://forged.r2.cloudflarestorage.com/a.pdf')).rejects.toMatchObject({
+        code: 'ERR_UNTRUSTED_API_TARGET',
+      });
+    });
+
+    it('mantém headers de sessão para a própria API', async () => {
+      loginSession();
+      sessionStore.set({
+        userId: 'user-1',
+        companyId: 'company-1',
+        user: { id: 'user-1', companyId: 'company-1', isAdminGeral: false },
+      });
+      const response = await api.get('/users', {
+        adapter: async (config) => ({
+          data: {
+            authorization: config.headers.Authorization,
+            companyId: config.headers['x-company-id'],
+          },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        }),
+      });
+      expect(response.data).toEqual({
+        authorization: 'Bearer access-token',
+        companyId: 'company-1',
+      });
     });
   });
 
@@ -40,9 +123,7 @@ describe('api client', () => {
         setOfflineRoute(pathname);
         const adapter = jest.fn();
 
-        await expect(
-          api.request({ url: '/resource', method, adapter }),
-        ).rejects.toMatchObject({
+        await expect(api.request({ url: '/resource', method, adapter })).rejects.toMatchObject({
           name: 'OfflineCapabilityError',
           code: 'ERR_OFFLINE_CAPABILITY',
           pathname,
@@ -53,24 +134,19 @@ describe('api client', () => {
       },
     );
 
-    it.each([
-      '/dashboard/aprs',
-      '/dashboard/pts',
-      '/dashboard/checklists',
-    ])('não aplica a barreira offline a mutações read-write em %s', async (pathname) => {
-      setOfflineRoute(pathname);
+    it.each(['/dashboard/aprs', '/dashboard/pts', '/dashboard/checklists'])(
+      'não aplica a barreira offline a mutações read-write em %s',
+      async (pathname) => {
+        setOfflineRoute(pathname);
 
-      await expect(api.post('/resource', {})).rejects.not.toBeInstanceOf(
-        OfflineCapabilityError,
-      );
-    });
+        await expect(api.post('/resource', {})).rejects.not.toBeInstanceOf(OfflineCapabilityError);
+      },
+    );
 
     it('bloqueia mutação offline em /dashboard/nonconformities (online-required)', async () => {
       setOfflineRoute('/dashboard/nonconformities');
 
-      await expect(api.post('/resource', {})).rejects.toBeInstanceOf(
-        OfflineCapabilityError,
-      );
+      await expect(api.post('/resource', {})).rejects.toBeInstanceOf(OfflineCapabilityError);
     });
 
     it.each(['get', 'head', 'options'])(
@@ -78,9 +154,9 @@ describe('api client', () => {
       async (method) => {
         setOfflineRoute('/dashboard/medical-exams');
 
-        await expect(
-          api.request({ url: '/medical-exams', method }),
-        ).rejects.not.toBeInstanceOf(OfflineCapabilityError);
+        await expect(api.request({ url: '/medical-exams', method })).rejects.not.toBeInstanceOf(
+          OfflineCapabilityError,
+        );
       },
     );
 
@@ -390,9 +466,7 @@ describe('api client', () => {
   });
 
   it('monta headers de refresh com x-csrf-token e x-refresh-csrf', () => {
-    expect(
-      buildRefreshRequestHeaders('csrf-token', 'refresh-csrf-token'),
-    ).toEqual({
+    expect(buildRefreshRequestHeaders('csrf-token', 'refresh-csrf-token')).toEqual({
       'x-csrf-token': 'csrf-token',
       'x-refresh-csrf': 'refresh-csrf-token',
     });

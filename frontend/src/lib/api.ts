@@ -9,6 +9,7 @@ import { sessionStore } from './sessionStore';
 import { authRefreshHint } from './authRefreshHint';
 import { selectedTenantStore } from './selectedTenantStore';
 import { normalizePublicApiBaseUrl } from './public-api-url';
+import { classifyApiRequestTarget, type ApiRequestTarget } from './security/api-request-target';
 import { isAdminGeralAccount } from './auth-session-state';
 import { matchesPathSegment } from './route-config';
 import { getBrowserSentrySync } from './sentry/browser-client';
@@ -19,9 +20,7 @@ import {
 } from './offline-capabilities';
 
 const resolveBaseUrl = () => {
-  const explicitApiUrl = normalizePublicApiBaseUrl(
-    process.env.NEXT_PUBLIC_API_URL,
-  );
+  const explicitApiUrl = normalizePublicApiBaseUrl(process.env.NEXT_PUBLIC_API_URL);
 
   if (explicitApiUrl) {
     return explicitApiUrl;
@@ -53,9 +52,7 @@ export function buildApiUrl(path: string): string | null {
     return null;
   }
 
-  const normalizedBase = API_BASE_URL.endsWith('/')
-    ? API_BASE_URL.slice(0, -1)
-    : API_BASE_URL;
+  const normalizedBase = API_BASE_URL.endsWith('/') ? API_BASE_URL.slice(0, -1) : API_BASE_URL;
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
 
   return `${normalizedBase}${normalizedPath}`;
@@ -121,10 +118,7 @@ function isTenantContextError(value: unknown): boolean {
 }
 
 function readHeaderValue(
-  headers:
-    | InternalAxiosRequestConfig['headers']
-    | AxiosRequestConfig['headers']
-    | undefined,
+  headers: InternalAxiosRequestConfig['headers'] | AxiosRequestConfig['headers'] | undefined,
   name: string,
 ): unknown {
   if (!headers) {
@@ -139,10 +133,7 @@ function readHeaderValue(
 }
 
 function removeHeaderValue(
-  headers:
-    | InternalAxiosRequestConfig['headers']
-    | AxiosRequestConfig['headers']
-    | undefined,
+  headers: InternalAxiosRequestConfig['headers'] | AxiosRequestConfig['headers'] | undefined,
   name: string,
 ): void {
   if (!headers) {
@@ -159,10 +150,7 @@ function removeHeaderValue(
 }
 
 function setHeaderValue(
-  headers:
-    | InternalAxiosRequestConfig['headers']
-    | AxiosRequestConfig['headers']
-    | undefined,
+  headers: InternalAxiosRequestConfig['headers'] | AxiosRequestConfig['headers'] | undefined,
   name: string,
   value: string,
 ): void {
@@ -219,10 +207,7 @@ function clampRequestLimit(config: AxiosRequestConfig) {
     return;
   }
 
-  params.limit = Math.min(
-    Math.max(Math.floor(numericLimit), 1),
-    MAX_API_PAGE_LIMIT,
-  );
+  params.limit = Math.min(Math.max(Math.floor(numericLimit), 1), MAX_API_PAGE_LIMIT);
 }
 
 function scheduleLoginRedirect() {
@@ -241,9 +226,7 @@ function scheduleLoginRedirect() {
   }, 0);
 }
 
-function createAuthRequiredError(
-  config: InternalAxiosRequestConfig,
-): AxiosError {
+function createAuthRequiredError(config: InternalAxiosRequestConfig): AxiosError {
   const response: AxiosResponse = {
     data: {
       success: false,
@@ -360,16 +343,11 @@ function randomLockId(): string {
 }
 
 function canUseLocalStorage(): boolean {
-  return (
-    typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
-  );
+  return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
 }
 
 async function withCrossTabRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
-  if (
-    typeof navigator !== 'undefined' &&
-    (navigator as unknown as { locks?: unknown }).locks
-  ) {
+  if (typeof navigator !== 'undefined' && (navigator as unknown as { locks?: unknown }).locks) {
     const locks = (
       navigator as unknown as {
         locks: { request: (name: string, cb: () => Promise<T>) => Promise<T> };
@@ -392,11 +370,7 @@ async function withCrossTabRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
     if (raw) {
       try {
         const parsed = JSON.parse(raw) as { id?: string; expiresAt?: number };
-        if (
-          parsed?.expiresAt &&
-          parsed.expiresAt > now &&
-          parsed.id !== lockId
-        ) {
+        if (parsed?.expiresAt && parsed.expiresAt > now && parsed.id !== lockId) {
           return false;
         }
       } catch {
@@ -417,9 +391,7 @@ async function withCrossTabRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
     if (safeNowMs() >= deadlineMs) {
       break;
     }
-    await new Promise((resolve) =>
-      setTimeout(resolve, 80 + Math.random() * 120),
-    );
+    await new Promise((resolve) => setTimeout(resolve, 80 + Math.random() * 120));
   }
 
   try {
@@ -465,9 +437,7 @@ async function refreshAccessToken(): Promise<string> {
   return refreshInFlight;
 }
 
-async function ensureCsrfToken(
-  forceRefresh = false,
-): Promise<string | undefined> {
+async function ensureCsrfToken(forceRefresh = false): Promise<string | undefined> {
   if (_csrfTokenCache && !forceRefresh) {
     return _csrfTokenCache;
   }
@@ -519,23 +489,47 @@ const api = axios.create({
   withCredentials: true,
 });
 
-api.interceptors.request.use(async (config) => {
-  if (typeof window === 'undefined') {
-    return config;
+function resolveRequestTarget(config: AxiosRequestConfig): ApiRequestTarget {
+  try {
+    // `getUri` monta a URL como o axios a enviará (base, caminho e parâmetros).
+    return classifyApiRequestTarget(api.getUri(config), API_BASE_URL || '');
+  } catch {
+    return 'blocked';
   }
+}
+
+api.interceptors.request.use(async (config) => {
   if (!API_BASE_URL) {
     return Promise.reject(new Error(API_BASE_URL_ERROR_MESSAGE));
   }
+  // O destino é conferido antes de anexar token, empresa ou CSRF.
+  const target = resolveRequestTarget(config);
+  if (target === 'blocked') {
+    return Promise.reject(
+      new AxiosError(
+        'Destino da requisição não permitido pelo cliente SGS.',
+        'ERR_UNTRUSTED_API_TARGET',
+      ),
+    );
+  }
+  if (target === 'storage') {
+    return Promise.reject(
+      new AxiosError(
+        'Use o cliente isolado de armazenamento para baixar arquivos assinados.',
+        'ERR_STORAGE_REQUIRES_ISOLATED_CLIENT',
+      ),
+    );
+  }
+  if (typeof window === 'undefined') {
+    return config;
+  }
   const method = (config.method || 'get').toLowerCase();
-  const isReadMethod =
-    method === 'get' || method === 'head' || method === 'options';
+  const isReadMethod = method === 'get' || method === 'head' || method === 'options';
   if (navigator.onLine === false && !isReadMethod) {
     const pathname = window.location.pathname;
     const { capability } = resolveOfflineRouteCapability(pathname);
     if (!isOfflineActionAllowed(capability, 'write', false)) {
-      return Promise.reject(
-        new OfflineCapabilityError(pathname, method.toUpperCase(), capability),
-      );
+      return Promise.reject(new OfflineCapabilityError(pathname, method.toUpperCase(), capability));
     }
   }
   let token = tokenStore.get();
@@ -543,9 +537,7 @@ api.interceptors.request.use(async (config) => {
   const companyId = session?.companyId || null;
   const isAdminGeral = isAdminGeralAccount(session);
   const isPublicRequest = isPublicApiRequest(config.url);
-  const skipTenantHeader = Boolean(
-    (config as TenantAwareAxiosRequestConfig).skipTenantHeader,
-  );
+  const skipTenantHeader = Boolean((config as TenantAwareAxiosRequestConfig).skipTenantHeader);
   clampRequestLimit(config);
 
   if (!token && !isPublicRequest) {
@@ -601,11 +593,7 @@ api.interceptors.request.use(async (config) => {
       getTraceData?: () => Record<string, string | undefined>;
     };
 
-    const sentryTrace = sentryApi
-      .getCurrentHub?.()
-      .getScope?.()
-      .getSpan?.()
-      .toTraceparent?.();
+    const sentryTrace = sentryApi.getCurrentHub?.().getScope?.().getSpan?.().toTraceparent?.();
 
     if (sentryTrace) {
       config.headers['sentry-trace'] = sentryTrace;
@@ -661,13 +649,16 @@ api.interceptors.response.use(
     }
 
     const status = error.response?.status;
-    if (!status || error.code === 'ERR_NETWORK') {
+    // Resposta do armazenamento não diz nada sobre a API, a sessão ou o tenant.
+    const isFirstParty = resolveRequestTarget(config) === 'first-party';
+    if (isFirstParty && (!status || error.code === 'ERR_NETWORK')) {
       notifyApiStatus(false, config.baseURL || API_BASE_URL || undefined);
     }
 
     // Tenant inválido/divergente por seleção stale no navegador.
     // Permissão comum não deve apagar a empresa selecionada.
     if (
+      isFirstParty &&
       [400, 401, 403].includes(status ?? 0) &&
       isTenantContextError(error.response?.data)
     ) {
@@ -698,7 +689,7 @@ api.interceptors.response.use(
       matchesPathSegment(requestPath, '/auth/refresh') ||
       matchesPathSegment(requestPath, '/auth/logout');
 
-    if (status === 401 && !config.__authRetry && !isAuthEndpoint) {
+    if (isFirstParty && status === 401 && !config.__authRetry && !isAuthEndpoint) {
       config.__authRetry = true;
       try {
         const newToken = await refreshAccessToken();
@@ -722,13 +713,10 @@ api.interceptors.response.use(
       }
     }
 
-    const isIdempotent =
-      method === 'get' || method === 'head' || method === 'options';
+    const isIdempotent = method === 'get' || method === 'head' || method === 'options';
     const shouldRetry =
       isIdempotent &&
-      (error.code === 'ECONNABORTED' ||
-        !status ||
-        (status >= 500 && status <= 599));
+      (error.code === 'ECONNABORTED' || !status || (status >= 500 && status <= 599));
 
     if (!shouldRetry) {
       return Promise.reject(error);
