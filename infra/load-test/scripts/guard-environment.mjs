@@ -24,6 +24,17 @@ function loadCanonicalEnvironmentContract() {
 
 const canonicalEnvironmentContract = loadCanonicalEnvironmentContract();
 
+const LOADTEST_ONLY_ENVIRONMENT_KEYS = [
+  "LOADTEST_COMPANY_TWO_ADMIN_CPF",
+  "LOADTEST_COMPANY_TWO_ADMIN_PASSWORD",
+  "LOADTEST_COLLABORATOR_CPF",
+  "LOADTEST_COLLABORATOR_PASSWORD",
+  "LOADTEST_COMPANY_TWO_ID",
+  "LOADTEST_SITE_TWO_ID",
+  "LOADTEST_COMPANY_TWO_ADMIN_ID",
+  "LOADTEST_COLLABORATOR_ID",
+];
+
 const PRODUCTION_MARKERS = [
   "api.sgsseguranca.com.br",
   "app.sgsseguranca.com.br",
@@ -82,7 +93,15 @@ function reject(reason) {
 export function assertLoadtestEnvironment(env = process.env) {
   if (canonicalEnvironmentContract) {
     try {
-      canonicalEnvironmentContract.assertNoUnknownSgsEnvironmentKeys(env);
+      const allowedLoadtestKeys =
+        env.APP_ENV === "loadtest" && env.NODE_ENV !== "production"
+          ? LOADTEST_ONLY_ENVIRONMENT_KEYS
+          : undefined;
+      canonicalEnvironmentContract.assertNoUnknownSgsEnvironmentKeys(
+        env,
+        undefined,
+        allowedLoadtestKeys,
+      );
     } catch (error) {
       reject(
         error instanceof Error

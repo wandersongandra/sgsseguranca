@@ -1,14 +1,16 @@
 const { randomBytes, createCipheriv, createHmac } = require('node:crypto');
 const { Client } = require('/app/node_modules/pg');
 const argon2 = require('/app/node_modules/argon2');
+const { resolveSyntheticSeedProfile } = require('./seed-loadtest.config.cjs');
 
 const MARKER = 'SGS_LOADTEST_SYNTHETIC';
+const syntheticProfile = resolveSyntheticSeedProfile(process.env);
 const CPF = String(process.env.LOADTEST_ADMIN_CPF || '').replace(/\D/g, '');
 const PASSWORD = String(process.env.LOADTEST_ADMIN_PASSWORD || '');
-const COMPANY_TWO_CPF = String(process.env.LOADTEST_COMPANY_TWO_ADMIN_CPF || '').replace(/\D/g, '');
-const COMPANY_TWO_PASSWORD = String(process.env.LOADTEST_COMPANY_TWO_ADMIN_PASSWORD || '');
-const COLLABORATOR_CPF = String(process.env.LOADTEST_COLLABORATOR_CPF || '').replace(/\D/g, '');
-const COLLABORATOR_PASSWORD = String(process.env.LOADTEST_COLLABORATOR_PASSWORD || '');
+const COMPANY_TWO_CPF = syntheticProfile.companyTwoCpf;
+const COMPANY_TWO_PASSWORD = syntheticProfile.companyTwoPassword;
+const COLLABORATOR_CPF = syntheticProfile.collaboratorCpf;
+const COLLABORATOR_PASSWORD = syntheticProfile.collaboratorPassword;
 
 function fail(message) {
   throw new Error(`[loadtest-seed] ${message}`);

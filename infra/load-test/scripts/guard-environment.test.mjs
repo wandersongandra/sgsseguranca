@@ -19,6 +19,23 @@ test("accepts an isolated load-test configuration", () => {
   assert.equal(assertLoadtestEnvironment(valid), true);
 });
 
+test("accepts the explicitly supported cross-tenant seed inputs", () => {
+  assert.equal(
+    assertLoadtestEnvironment({
+      ...valid,
+      LOADTEST_COMPANY_TWO_ADMIN_CPF: "00000000006",
+      LOADTEST_COMPANY_TWO_ADMIN_PASSWORD: "synthetic-admin-password",
+      LOADTEST_COLLABORATOR_CPF: "00000000007",
+      LOADTEST_COLLABORATOR_PASSWORD: "synthetic-collaborator-password",
+      LOADTEST_COMPANY_TWO_ID: "00000000-0000-4000-8000-000000000004",
+      LOADTEST_SITE_TWO_ID: "00000000-0000-4000-8000-000000000005",
+      LOADTEST_COMPANY_TWO_ADMIN_ID: "00000000-0000-4000-8000-000000000006",
+      LOADTEST_COLLABORATOR_ID: "00000000-0000-4000-8000-000000000007",
+    }),
+    true,
+  );
+});
+
 test("rejects an unknown SGS variable without printing its value", () => {
   assert.throws(
     () =>
