@@ -19,6 +19,13 @@ import { handleApiError } from '@/lib/error-handler';
 import { openPdfForPrint, openUrlInNewTab } from '@/lib/print-utils';
 import { isAiEnabled } from '@/lib/featureFlags';
 import { base64ToPdfBlob } from '@/lib/pdf/pdfFile';
+import { fetchGovernedPdfBlob } from '@/lib/pdf/fetchGovernedPdfBlob';
+import {
+  canIssueInitialPtFinalPdf,
+  hasStoredPtFinalPdf,
+  resolvePtPdfActionAccess,
+  type ReadyPtPdfAccess,
+} from '@/lib/pdf/ptGovernedPdfAccess';
 import { selectedTenantStore } from '@/lib/selectedTenantStore';
 import { siteStore } from '@/lib/siteStore';
 import type {
@@ -80,13 +87,6 @@ async function loadPtPdfGenerator() {
   return import('@/lib/pdf/ptGenerator');
 }
 
-type PtPdfAccess = Awaited<ReturnType<typeof ptsService.getPdfAccess>>;
-type ReadyPtPdfAccess = PtPdfAccess & {
-  hasFinalPdf: true;
-  availability: 'ready';
-  url: string;
-};
-
 function reportUnavailableFinalPtPdf(ptId: string, cause: string) {
   const message = [
     `PT ${ptId}: ${cause}.`,
@@ -96,40 +96,31 @@ function reportUnavailableFinalPtPdf(ptId: string, cause: string) {
   toast.error(message);
 }
 
-async function getFinalPtPdfAccessOrReport(
-  ptId: string,
-): Promise<ReadyPtPdfAccess | null> {
-  let access: PtPdfAccess;
+async function getPtPdfActionAccessOrReport(
+  pt: Pick<Pt, 'id' | 'status' | 'pdf_file_key'>,
+): Promise<
+  { mode: 'stored'; access: ReadyPtPdfAccess } | { mode: 'draft' } | null
+> {
+  let access: Awaited<ReturnType<typeof ptsService.getPdfAccess>>;
   try {
-    access = await ptsService.getPdfAccess(ptId);
+    access = await ptsService.getPdfAccess(pt.id);
   } catch {
     reportUnavailableFinalPtPdf(
-      ptId,
+      pt.id,
       'Falha transitória na consulta ao endpoint autorizado GET /pts/:id/pdf',
     );
     return null;
   }
 
-  if (access.hasFinalPdf && access.availability === 'ready' && access.url) {
-    return {
-      ...access,
-      hasFinalPdf: true,
-      availability: 'ready',
-      url: access.url,
-    };
+  const resolution = resolvePtPdfActionAccess(pt.status, pt.pdf_file_key, access);
+  if (resolution.mode === 'stored' || resolution.mode === 'draft') {
+    return resolution;
   }
 
-  const state = access.hasFinalPdf
-    ? 'O servidor informa que o PDF final está registrado, mas não foi recuperado'
-    : 'O servidor informa que o PDF final ainda não foi emitido';
-  const cause = [
-    state,
-    access.message,
-    `disponibilidade: ${access.availability}`,
-  ]
-    .filter(Boolean)
-    .join('; ');
-  reportUnavailableFinalPtPdf(ptId, cause);
+  reportUnavailableFinalPtPdf(
+    pt.id,
+    `${resolution.message}; disponibilidade: ${access.availability}`,
+  );
   return null;
 }
 
@@ -188,7 +179,6 @@ export function usePts() {
   const [selectedDoc, setSelectedDoc] = useState<{
     name: string;
     filename: string;
-    base64?: string;
     storedDocument?: {
       documentId: string;
       documentType: string;
@@ -248,15 +238,6 @@ export function usePts() {
 
   const buildPtFilename = useCallback(
     (pt: Pt) => `PT_${String(pt.numero || pt.titulo || pt.id).replace(/\s+/g, '_')}.pdf`,
-    [],
-  );
-
-  const shouldUseGovernedPdf = useCallback(
-    (pt: Pick<Pt, 'status' | 'pdf_file_key'>) =>
-      Boolean(pt.pdf_file_key) ||
-      pt.status === 'Aprovada' ||
-      pt.status === 'Encerrada' ||
-      pt.status === 'Expirada',
     [],
   );
 
@@ -688,7 +669,15 @@ export function usePts() {
       if (!acquireMutation(mutationKey)) return;
       setEmittingPdfId(id);
       try {
-        const pt = pts.find((item) => item.id === id) || (await ptsService.findOne(id));
+        const pt = await ptsService.findOne(id);
+        const access = await ptsService.getPdfAccess(pt.id);
+        if (!canIssueInitialPtFinalPdf(pt.status, pt.pdf_file_key, access)) {
+          toast.error(
+            `PT ${id}: a emissão inicial exige status Aprovada e confirmação de que não existe PDF final registrado.`,
+          );
+          return;
+        }
+
         const payload = await generatePtPdfPayload(pt, false);
         if (!payload?.base64) throw new Error('Falha ao gerar PDF');
         const blob = base64ToPdfBlob(payload.base64);
@@ -711,11 +700,14 @@ export function usePts() {
       try {
         const pt = pts.find((item) => item.id === id) || (await ptsService.findOne(id));
 
-        if (shouldUseGovernedPdf(pt)) {
-          const access = await getFinalPtPdfAccessOrReport(pt.id);
-          if (!access) return;
+        const resolution = await getPtPdfActionAccessOrReport(pt);
+        if (!resolution) return;
 
-          openUrlInNewTab(access.url);
+        if (resolution.mode === 'stored') {
+          const { blob } = await fetchGovernedPdfBlob(resolution.access.url);
+          const fileUrl = URL.createObjectURL(blob);
+          openUrlInNewTab(fileUrl);
+          setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000);
           return;
         }
 
@@ -731,7 +723,7 @@ export function usePts() {
         handleApiError(error, 'PDF');
       }
     },
-    [generatePtPdfPayload, pts, shouldUseGovernedPdf],
+    [generatePtPdfPayload, pts],
   );
 
   const handleSendEmail = useCallback(
@@ -739,52 +731,26 @@ export function usePts() {
       try {
         toast.info('Preparando documento...');
         const pt = pts.find((item) => item.id === id) || (await ptsService.findOne(id));
-
-        if (shouldUseGovernedPdf(pt)) {
-          const access = await ptsService.getPdfAccess(pt.id);
-          if (access?.hasFinalPdf) {
-            if (access.message) {
-              toast.info(
-                `${access.message} O envio oficial continuará usando o PDF final governado da PT.`,
-              );
-            }
-            setSelectedDoc({
-              name: pt.titulo,
-              filename: access.originalName || buildPtFilename(pt),
-              storedDocument: {
-                documentId: pt.id,
-                documentType: 'PT',
-              },
-            });
-            setIsMailModalOpen(true);
-            return;
-          }
-
-          if (pt.status === 'Aprovada' || pt.status === 'Encerrada' || pt.status === 'Expirada') {
-            toast.warning('Emita o PDF final governado antes de enviar esta PT por e-mail.');
-            return;
-          }
+        const access = await ptsService.getPdfAccess(pt.id);
+        if (!hasStoredPtFinalPdf(access)) {
+          toast.warning('Emita o PDF final governado antes de enviar esta PT por e-mail.');
+          return;
         }
 
-        toast.warning(
-          'Esta PT ainda não possui PDF final governado emitido. O envio ocorrerá com um PDF local não governado.',
-        );
-
-        const result = await generatePtPdfPayload(pt, true);
-
-        if (result?.base64) {
-          setSelectedDoc({
-            name: pt.titulo,
-            filename: result.filename,
-            base64: result.base64,
-          });
-          setIsMailModalOpen(true);
-        }
+        setSelectedDoc({
+          name: pt.titulo,
+          filename: access.originalName || buildPtFilename(pt),
+          storedDocument: {
+            documentId: pt.id,
+            documentType: 'PT',
+          },
+        });
+        setIsMailModalOpen(true);
       } catch (error) {
         handleApiError(error, 'Email');
       }
     },
-    [buildPtFilename, generatePtPdfPayload, pts, shouldUseGovernedPdf],
+    [buildPtFilename, pts],
   );
 
   const handlePrint = useCallback(
@@ -793,13 +759,16 @@ export function usePts() {
         toast.info('Preparando impressão...');
         const pt = pts.find((item) => item.id === id) || (await ptsService.findOne(id));
 
-        if (shouldUseGovernedPdf(pt)) {
-          const access = await getFinalPtPdfAccessOrReport(pt.id);
-          if (!access) return;
+        const resolution = await getPtPdfActionAccessOrReport(pt);
+        if (!resolution) return;
 
-          openPdfForPrint(access.url, () => {
+        if (resolution.mode === 'stored') {
+          const { blob } = await fetchGovernedPdfBlob(resolution.access.url);
+          const fileUrl = URL.createObjectURL(blob);
+          openPdfForPrint(fileUrl, () => {
             toast.info('Pop-up bloqueado. Abrimos o PDF final na mesma aba para impressão.');
           });
+          setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000);
           return;
         }
 
@@ -815,7 +784,7 @@ export function usePts() {
         handleApiError(error, 'Impressão');
       }
     },
-    [generatePtPdfPayload, pts, shouldUseGovernedPdf],
+    [generatePtPdfPayload, pts],
   );
 
   const handleApprove = useCallback(
