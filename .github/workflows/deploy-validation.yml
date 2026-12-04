@@ -1,0 +1,159 @@
+name: Disposable Deployment Validation
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/deploy-validation.yml'
+      - 'backend/Dockerfile'
+      - 'backend/Dockerfile.worker'
+      - 'backend/package.json'
+      - 'backend/package-lock.json'
+      - 'deploy/**'
+      - 'frontend/Dockerfile'
+      - 'frontend/next.config.mjs'
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-disposable-stack:
+    name: Disposable Compose deployment, smoke, backup and restore
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      SGS_CI_ENV_DIR: ${{ runner.temp }}/sgs-deploy-ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Check local script syntax and tool versions
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          node --version
+          docker version --format 'Docker Engine {{.Server.Version}}'
+          docker compose version
+          bash -n deploy/validation/generate-ci-env.sh
+          bash -n deploy/scripts/run-backup.sh
+          bash -n deploy/scripts/restore-drill.sh
+          node --check deploy/validation/deploy-smoke.cjs
+          node --check deploy/validation/assert-host-isolation.cjs
+          node --test deploy/scripts/check-secrets.test.cjs
+
+      - name: Create synthetic environment files
+        shell: bash
+        run: bash deploy/validation/generate-ci-env.sh "$SGS_CI_ENV_DIR"
+
+      - name: Build disposable service images
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          docker compose --parallel 1 \
+            --env-file "$SGS_CI_ENV_DIR/compose.env" \
+            -f deploy/compose.yml -f deploy/compose.ci.yml \
+            build api worker frontend postgres
+
+      - name: Migrate, seed and start the isolated application stack
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          compose() {
+            docker compose --env-file "$SGS_CI_ENV_DIR/compose.env" \
+              -f deploy/compose.yml -f deploy/compose.ci.yml "$@"
+          }
+
+          compose --profile validation up -d --wait --wait-timeout 240 \
+            postgres redis clamav s3mock
+
+          compose --profile migration run --rm migrations
+          compose run --rm seed-loadtest
+
+          compose up -d --wait --wait-timeout 240 api worker frontend caddy
+
+      - name: Assert database and Redis are not published to the runner host
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          compose() {
+            docker compose --env-file "$SGS_CI_ENV_DIR/compose.env" \
+              -f deploy/compose.yml -f deploy/compose.ci.yml "$@"
+          }
+
+          for service in postgres redis; do
+            container_id="$(compose ps -q "$service")"
+            if [[ -z "$container_id" ]]; then
+              echo "FAIL $service container is not running"
+              exit 1
+            fi
+            published="$(docker inspect --format '{{range $port, $bindings := .NetworkSettings.Ports}}{{if $bindings}}{{$port}} {{end}}{{end}}' "$container_id")"
+            if [[ -n "$published" ]]; then
+              echo "FAIL $service published container ports: $published"
+              exit 1
+            fi
+            addresses="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{if .IPAddress}}{{.IPAddress}} {{end}}{{end}}' "$container_id")"
+            if [[ -z "$addresses" ]]; then
+              echo "FAIL $service has no inspectable container address"
+              exit 1
+            fi
+            if [[ "$service" == postgres ]]; then
+              export SGS_CI_POSTGRES_IPS="$addresses"
+            else
+              export SGS_CI_REDIS_IPS="$addresses"
+            fi
+            echo "PASS $service has no host-published ports"
+          done
+
+          node deploy/validation/assert-host-isolation.cjs
+
+      - name: Smoke test authentication, APR PDF and signed storage upload
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          docker compose --profile validation \
+            --env-file "$SGS_CI_ENV_DIR/compose.env" \
+            -f deploy/compose.yml -f deploy/compose.ci.yml \
+            run --rm smoke-runner
+
+      - name: Run synthetic backup and restore drill
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SGS_COMPOSE_ENV_FILE="$SGS_CI_ENV_DIR/compose.env"
+          export SGS_COMPOSE_FILE="$GITHUB_WORKSPACE/deploy/compose.yml"
+          export SGS_COMPOSE_OVERLAY_FILE="$GITHUB_WORKSPACE/deploy/compose.ci.yml"
+          export SGS_PROJECT_ROOT="$GITHUB_WORKSPACE"
+
+          bash deploy/scripts/run-backup.sh daily
+          started_at=$SECONDS
+          RESTORE_CONFIRMATION=RESTORE_TO_EMPTY_VALIDATION_VOLUME \
+            bash deploy/scripts/restore-drill.sh
+          printf 'PASS synthetic restore drill completed in %s seconds\n' "$((SECONDS - started_at))"
+
+      - name: Tear down disposable project and erase generated environment
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          docker compose --env-file "$SGS_CI_ENV_DIR/compose.env" \
+            -f deploy/compose.yml -f deploy/compose.ci.yml \
+            down --volumes --remove-orphans >/dev/null 2>&1
+          set -e
+
+          temp_root="$(realpath -e "$RUNNER_TEMP")"
+          target="$(realpath -m -- "$SGS_CI_ENV_DIR")"
+          if [[ -L "$SGS_CI_ENV_DIR" || "$(dirname "$target")" != "$temp_root" || \
+                "$(basename "$target")" != sgs-deploy-ci-* ]]; then
+            echo '[deploy-ci] refused unsafe RUNNER_TEMP cleanup path' >&2
+            exit 2
+          fi
+          if [[ -d "$target" ]]; then
+            rm -rf -- "$target"
+          fi

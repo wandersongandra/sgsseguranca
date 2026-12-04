@@ -1,0 +1,113 @@
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    environment:
+      APP_ENV: loadtest
+      APP_LOADTEST_MARKER: sgs-loadtest
+
+  worker:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile.worker
+    environment:
+      APP_ENV: loadtest
+      APP_LOADTEST_MARKER: sgs-loadtest
+
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${API_ORIGIN:?}
+        NEXT_PUBLIC_APP_URL: ${APP_ORIGIN:?}
+        NEXT_PUBLIC_FEATURE_AI_ENABLED: "false"
+        NEXT_PUBLIC_SENTRY_DSN: ""
+        NEXT_PUBLIC_SITE_URL: ${APP_ORIGIN:?}
+        NEXT_PUBLIC_BUILD_ID: ${RELEASE_BUILD_ID:?}
+        NEXT_PUBLIC_STORAGE_ALLOWED_URL_PREFIXES: http://s3mock:9090
+        NEXT_PUBLIC_SOPHIE_AUTOMATION_PHASE1_ENABLED: "false"
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: ""
+
+  postgres:
+    build:
+      context: ..
+      dockerfile: deploy/postgres/Dockerfile
+    depends_on:
+      s3mock:
+        condition: service_healthy
+
+  migrations:
+    environment:
+      APP_ENV: loadtest
+      APP_LOADTEST_MARKER: sgs-loadtest
+      FIELD_ENCRYPTION_KEY: ${FIELD_ENCRYPTION_KEY:?}
+      FIELD_ENCRYPTION_HASH_KEY: ${FIELD_ENCRYPTION_HASH_KEY:?}
+
+  seed-loadtest:
+    image: ${API_IMAGE:?}
+    entrypoint: [node]
+    command: [/opt/load-test/scripts/seed-loadtest.cjs]
+    environment:
+      APP_ENV: loadtest
+      APP_LOADTEST_MARKER: sgs-loadtest
+      DATABASE_NAME: ${POSTGRES_DB:?}
+      DATABASE_MIGRATION_URL: ${DATABASE_MIGRATION_URL:?}
+      FIELD_ENCRYPTION_KEY: ${FIELD_ENCRYPTION_KEY:?}
+      FIELD_ENCRYPTION_HASH_KEY: ${FIELD_ENCRYPTION_HASH_KEY:?}
+      LOADTEST_ADMIN_CPF: ${LOADTEST_ADMIN_CPF:?}
+      LOADTEST_ADMIN_PASSWORD: ${LOADTEST_ADMIN_PASSWORD:?}
+      LOADTEST_COMPANY_ID: ${LOADTEST_COMPANY_ID:?}
+      LOADTEST_SITE_ID: ${LOADTEST_SITE_ID:?}
+      LOADTEST_USER_ID: ${LOADTEST_USER_ID:?}
+    volumes:
+      - ../infra/load-test/scripts/seed-loadtest.cjs:/opt/load-test/scripts/seed-loadtest.cjs:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [app]
+    restart: "no"
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    pids_limit: 32
+    mem_limit: 512m
+    cpus: 0.50
+
+  smoke-runner:
+    image: node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+    profiles: [validation]
+    entrypoint: [node]
+    command: [/opt/sgs/deploy-smoke.cjs]
+    environment:
+      SGS_CI_API_URL: http://api:3001
+      APP_ORIGIN: ${APP_ORIGIN:?}
+      LOADTEST_ADMIN_CPF: ${LOADTEST_ADMIN_CPF:?}
+      LOADTEST_ADMIN_PASSWORD: ${LOADTEST_ADMIN_PASSWORD:?}
+      LOADTEST_COMPANY_ID: ${LOADTEST_COMPANY_ID:?}
+      LOADTEST_SITE_ID: ${LOADTEST_SITE_ID:?}
+      LOADTEST_USER_ID: ${LOADTEST_USER_ID:?}
+    volumes:
+      - ./validation/deploy-smoke.cjs:/opt/sgs/deploy-smoke.cjs:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [app]
+    restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    security_opt: [no-new-privileges:true]
+    pids_limit: 32
+    mem_limit: 256m
+    cpus: 0.25
+
+networks:
+  app:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  egress:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated

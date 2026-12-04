@@ -1,7 +1,7 @@
 # ===============================
 # 🏗 STAGE 1 — BUILD
 # ===============================
-FROM node:22-bookworm AS builder
+FROM node:22.23.5-bookworm@sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e AS builder
 
 WORKDIR /app
 
@@ -18,7 +18,7 @@ RUN npm prune --omit=dev && npm cache clean --force
 # ===============================
 # 🚀 STAGE 2 — RUNTIME
 # ===============================
-FROM node:22-bookworm-slim
+FROM node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 
 # MESMAS dependências da API (evita erro de PDF no worker)
 RUN apt-get update \
