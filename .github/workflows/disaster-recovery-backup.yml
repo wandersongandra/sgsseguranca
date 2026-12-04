@@ -142,13 +142,13 @@ jobs:
           PREFIX="${DR_PREFIX:-backups/}"
           TODAY=$(date -u +%Y-%m-%d)
 
-          echo "Buscando backup de hoje ($TODAY) em s3://$DR_BUCKET/$PREFIX ..." >> $GITHUB_STEP_SUMMARY
+          echo "Buscando backup de hoje ($TODAY) no armazenamento remoto ..." >> $GITHUB_STEP_SUMMARY
 
           RESULT=$(aws s3 ls "s3://$DR_BUCKET/$PREFIX" $ENDPOINT_ARG --recursive \
             | grep "$TODAY" || true)
 
           if [ -z "$RESULT" ]; then
-            echo "❌ FALHA: Nenhum arquivo de backup encontrado para hoje ($TODAY) no bucket $DR_BUCKET." >> $GITHUB_STEP_SUMMARY
+            echo "❌ FALHA: Nenhum arquivo de backup encontrado para hoje ($TODAY)." >> $GITHUB_STEP_SUMMARY
             echo "Verifique os logs do step anterior e confirme que os secrets AWS estão configurados."  >> $GITHUB_STEP_SUMMARY
             exit 1
           fi
@@ -157,7 +157,6 @@ jobs:
           TOTAL_BYTES=$(echo "$RESULT" | awk '{sum += $3} END {print sum}')
 
           echo "✅ Backup verificado: $FILE_COUNT arquivo(s), $TOTAL_BYTES bytes totais." >> $GITHUB_STEP_SUMMARY
-          echo "$RESULT" >> $GITHUB_STEP_SUMMARY
 
           if [ "$TOTAL_BYTES" -lt 1024 ]; then
             echo "⚠️  AVISO: Backup suspeito — tamanho total ($TOTAL_BYTES bytes) menor que 1 KB." >> $GITHUB_STEP_SUMMARY
