@@ -72,4 +72,3 @@ describe("PDF-PAG-001/013 — governança do footer APR na linha main", () => {
     () => expect(traceFooter(210, 297)).toEqual(MAIN_PORTRAIT_TRACE),
   );
 });
-
