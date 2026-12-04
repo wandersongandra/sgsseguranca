@@ -304,7 +304,9 @@ describe('proxy do backend', () => {
       expect(response.headers.get('x-request-id')).toBe('req-1');
       expect(response.headers.get('retry-after')).toBe('5');
       expect(response.headers.get('x-content-type-options')).toBe('nosniff');
-      expect(response.headers.get('content-security-policy')).toContain('sandbox');
+      expect(response.headers.get('content-security-policy')).toBe(
+        "default-src 'none'; frame-ancestors 'none'; sandbox",
+      );
       expect(response.headers.get('access-control-allow-origin')).toBeNull();
       expect(response.headers.get('x-powered-by')).toBeNull();
     });
