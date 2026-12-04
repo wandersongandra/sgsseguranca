@@ -29,6 +29,11 @@ import { ptBR } from "date-fns/locale";
 import { toast } from "sonner";
 import { base64ToPdfBlob, base64ToPdfFile } from "@/lib/pdf/pdfFile";
 import { buildPdfFilename } from "@/lib/pdf-system/core/format";
+import { fetchGovernedPdfBlob } from "@/lib/pdf/fetchGovernedPdfBlob";
+import {
+  canIssueAuditFinalPdf,
+  resolveAuditPdfAccess,
+} from "@/lib/pdf/auditGovernedPdfAccess";
 import { correctiveActionsService } from "@/services/correctiveActionsService";
 import { companiesService } from "@/services/companiesService";
 import { openPdfForPrint, openUrlInNewTab } from "@/lib/print-utils";
@@ -86,10 +91,6 @@ const inputClassName =
   "w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-2.5 text-sm text-[var(--ds-color-text-primary)] motion-safe:transition-all motion-safe:duration-[var(--ds-motion-base)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]";
 
 const loadAuditPdfGenerator = async () => import("@/lib/pdf/auditGenerator");
-const revokeObjectUrlLater = (objectUrl: string) => {
-  setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
-  return objectUrl;
-};
 
 export default function AuditsPage() {
   const [audits, setAudits] = useState<Audit[]>([]);
@@ -120,21 +121,11 @@ const timerRef = useRef<number | undefined>(undefined);
   const [selectedDoc, setSelectedDoc] = useState<{
     name: string;
     filename: string;
-    base64?: string;
     storedDocument?: {
       documentId: string;
       documentType: string;
     };
   } | null>(null);
-  const generatedPdfCacheRef = useRef<
-    Map<
-      string,
-      {
-        filename: string;
-        base64: string;
-      }
-    >
-  >(new Map());
 
   useEffect(() => {
 
@@ -179,26 +170,7 @@ useEffect(() => {
   const getGovernedPdfAccess = async (auditId: string) =>
     auditsService.getPdfAccess(auditId, activeCompanyId || undefined);
 
-  const getCachedGeneratedPdf = (auditId: string) =>
-    generatedPdfCacheRef.current.get(auditId);
-
-  const setCachedGeneratedPdf = (
-    auditId: string,
-    payload: {
-      filename: string;
-      base64: string;
-    },
-  ) => {
-    generatedPdfCacheRef.current.set(auditId, payload);
-    return payload;
-  };
-
-  const generateAuditPdfPayload = async (audit: Audit) => {
-    const cached = getCachedGeneratedPdf(audit.id);
-    if (cached) {
-      return cached;
-    }
-
+  const generateAuditDraftPreview = async (audit: Audit) => {
     const fullAudit = await auditsService.findOne(
       audit.id,
       activeCompanyId || undefined,
@@ -207,47 +179,44 @@ useEffect(() => {
     const result = (await generateAuditPdf(fullAudit, {
       save: false,
       output: "base64",
-      draftWatermark: false,
-    })) as { filename: string; base64: string } | undefined;
+      draftWatermark: true,
+    }));
 
     if (!result?.base64) {
-      throw new Error("Falha ao gerar o PDF oficial da auditoria.");
+      throw new Error("Falha ao gerar a prévia da auditoria.");
     }
 
-    return setCachedGeneratedPdf(audit.id, {
-      filename: result.filename || buildAuditFilename(fullAudit),
-      base64: result.base64,
-    });
+    return result.base64;
   };
 
-  const ensureGovernedPdf = async (
+  const getAuditPdfForBrowser = async (
     audit: Audit,
-    options?: { needLocalPayload?: boolean },
+    allowDraftPreview: boolean,
   ) => {
-    let access = await getGovernedPdfAccess(audit.id);
-    let payload = getCachedGeneratedPdf(audit.id);
+    const access = await getGovernedPdfAccess(audit.id);
+    const resolution = resolveAuditPdfAccess(
+      access,
+      Boolean(audit.pdf_file_key),
+      allowDraftPreview,
+    );
 
-    if (!access.hasFinalPdf) {
-      payload = payload || (await generateAuditPdfPayload(audit));
-      const file = base64ToPdfFile(payload.base64, payload.filename);
-      await auditsService.attachFile(
-        audit.id,
-        file,
-        activeCompanyId || undefined,
-      );
-      await fetchAudits();
-      toast.success("PDF final da auditoria emitido e registrado com sucesso.");
-      access = await auditsService.getPdfAccess(
-        audit.id,
-        activeCompanyId || undefined,
-      );
+    if (resolution.kind === "stored") {
+      const storedPdf = await fetchGovernedPdfBlob(resolution.url);
+      return {
+        blob: storedPdf.blob,
+        source: "stored" as const,
+      };
     }
 
-    if (options?.needLocalPayload && !payload) {
-      payload = await generateAuditPdfPayload(audit);
+    if (resolution.kind === "not_emitted") {
+      const preview = await generateAuditDraftPreview(audit);
+      return {
+        blob: base64ToPdfBlob(preview),
+        source: "preview" as const,
+      };
     }
 
-    return { access, payload };
+    throw new Error(resolution.message);
   };
 
   const fetchAudits = useCallback(async () => {
@@ -333,31 +302,24 @@ useEffect(() => {
     const toastId = `audit-download-${audit.id}`;
     try {
       toast.loading("Preparando download do PDF...", { id: toastId });
-      const { access, payload } = await ensureGovernedPdf(audit, {
-        needLocalPayload: true,
-      });
-      if (access.url) {
-        openUrlInNewTab(access.url);
-        toast.success("PDF final aberto para download.", { id: toastId });
-        return;
-      }
-
-      if (!payload?.base64) {
-        throw new Error("Falha ao preparar o PDF oficial da auditoria.");
-      }
-
-      const fileUrl = revokeObjectUrlLater(
-        URL.createObjectURL(base64ToPdfBlob(payload.base64)),
-      );
+      const pdf = await getAuditPdfForBrowser(audit, true);
+      const fileUrl = URL.createObjectURL(pdf.blob);
       openUrlInNewTab(fileUrl);
-      toast.warning(
-        access.message ||
-          "PDF final emitido, mas a URL segura não está disponível no momento. Abrimos a cópia oficial local.",
-        { id: toastId },
-      );
+      if (pdf.source === "stored") {
+        toast.success("PDF final aberto para download.", { id: toastId });
+      } else {
+        toast.warning("Prévia da auditoria com marca d'água aberta.", {
+          id: toastId,
+        });
+      }
     } catch (error) {
       logger.error("Erro ao gerar PDF:", error);
-      toast.error("Erro ao gerar PDF da auditoria.", { id: toastId });
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Erro ao disponibilizar PDF da auditoria.",
+        { id: toastId },
+      );
     }
   };
 
@@ -365,39 +327,33 @@ useEffect(() => {
     const toastId = `audit-print-${audit.id}`;
     try {
       toast.loading("Preparando impressao...", { id: toastId });
-      const { access, payload } = await ensureGovernedPdf(audit, {
-        needLocalPayload: true,
-      });
-      if (access.url) {
-        openPdfForPrint(access.url, () => {
+      const pdf = await getAuditPdfForBrowser(audit, true);
+      const fileUrl = URL.createObjectURL(pdf.blob);
+      if (pdf.source === "stored") {
+        openPdfForPrint(fileUrl, () => {
           toast.info(
             "Pop-up bloqueado. Abrimos o PDF final na mesma aba para impressao.",
           );
         });
         toast.success("PDF final pronto para impressao.", { id: toastId });
-        return;
+      } else {
+        openPdfForPrint(fileUrl, () => {
+          toast.info(
+            "Pop-up bloqueado. Abrimos a prévia com marca d'água na mesma aba.",
+          );
+        });
+        toast.warning("Impressão da prévia com marca d'água preparada.", {
+          id: toastId,
+        });
       }
-
-      if (!payload?.base64) {
-        throw new Error("Falha ao preparar o PDF oficial da auditoria.");
-      }
-
-      const fileURL = revokeObjectUrlLater(
-        URL.createObjectURL(base64ToPdfBlob(payload.base64)),
-      );
-      openPdfForPrint(fileURL, () => {
-        toast.info(
-          "Pop-up bloqueado. Abrimos o PDF na mesma aba para impressao.",
-        );
-      });
-      toast.warning(
-        access.message ||
-          "PDF final emitido, mas a URL segura não está disponível no momento. Abrimos a cópia oficial local.",
-        { id: toastId },
-      );
     } catch (error) {
       logger.error("Erro ao imprimir:", error);
-      toast.error("Erro ao preparar impressao da auditoria.", { id: toastId });
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Erro ao preparar impressão da auditoria.",
+        { id: toastId },
+      );
     }
   };
 
@@ -405,71 +361,106 @@ useEffect(() => {
     const toastId = `audit-mail-${audit.id}`;
     try {
       toast.loading("Preparando documento para envio...", { id: toastId });
-      const { access, payload } = await ensureGovernedPdf(audit, {
-        needLocalPayload: true,
-      });
-      if (access.hasFinalPdf) {
-        if (access.availability !== "ready" && access.message) {
-          toast.info(
-            `${access.message} O envio oficial continuará usando o PDF final governado da auditoria.`,
-          );
-        }
-        setSelectedDoc({
-          name: audit.titulo,
-          filename: access.originalName || buildAuditFilename(audit),
-          storedDocument: {
-            documentId: audit.id,
-            documentType: "AUDIT",
-          },
-        });
-        setIsMailModalOpen(true);
-        toast.success("Documento pronto para envio.", { id: toastId });
-        return;
+      const access = await getGovernedPdfAccess(audit.id);
+      const resolution = resolveAuditPdfAccess(
+        access,
+        Boolean(audit.pdf_file_key),
+      );
+      if (resolution.kind !== "stored") {
+        throw new Error(resolution.message);
       }
 
-      if (payload?.base64) {
-        setSelectedDoc({
-          name: audit.titulo,
-          filename: payload.filename,
-          base64: payload.base64,
-        });
-        setIsMailModalOpen(true);
-        toast.success("Documento pronto para envio.", { id: toastId });
-      }
+      setSelectedDoc({
+        name: audit.titulo,
+        filename: access.originalName || buildAuditFilename(audit),
+        storedDocument: {
+          documentId: audit.id,
+          documentType: "AUDIT",
+        },
+      });
+      setIsMailModalOpen(true);
+      toast.success("Documento governado pronto para envio.", { id: toastId });
     } catch (error) {
       logger.error("Erro ao preparar e-mail:", error);
-      toast.error("Erro ao preparar o documento para envio.", {
-        id: toastId,
-      });
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Erro ao preparar o documento para envio.",
+        { id: toastId },
+      );
     }
   };
 
   const handleOpenGovernedPdf = async (audit: Audit) => {
     try {
-      toast.info(
-        audit.pdf_file_key
-          ? "Abrindo PDF final governado..."
-          : "Emitindo PDF final governado...",
+      const pdf = await getAuditPdfForBrowser(audit, false);
+      const fileUrl = URL.createObjectURL(pdf.blob);
+      openUrlInNewTab(fileUrl);
+    } catch (error) {
+      logger.error("Erro ao abrir PDF final governado da auditoria:", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Nao foi possivel abrir o PDF final governado da auditoria.",
       );
-      const { access, payload } = await ensureGovernedPdf(audit, {
-        needLocalPayload: true,
-      });
-      if (!access.url) {
-        if (payload?.base64) {
-          openUrlInNewTab(
-            revokeObjectUrlLater(URL.createObjectURL(base64ToPdfBlob(payload.base64))),
-          );
-        }
-        toast.warning(
-          access.message ||
-            "PDF final emitido, mas a URL segura não está disponível no momento.",
-        );
+    }
+  };
+
+  const handleIssueAuditFinalPdf = async (audit: Audit) => {
+    try {
+      const access = await getGovernedPdfAccess(audit.id);
+      const hasStoredFileKey = Boolean(audit.pdf_file_key);
+      const resolution = resolveAuditPdfAccess(access, hasStoredFileKey);
+      if (resolution.kind === "stored") {
+        const storedPdf = await fetchGovernedPdfBlob(resolution.url);
+        openUrlInNewTab(URL.createObjectURL(storedPdf.blob));
         return;
       }
-      openUrlInNewTab(access.url);
+
+      if (!canIssueAuditFinalPdf(access, hasStoredFileKey)) {
+        toast.error(resolution.message);
+        return;
+      }
+
+      const fullAudit = await auditsService.findOne(
+        audit.id,
+        activeCompanyId || undefined,
+      );
+      const { generateAuditPdf } = await loadAuditPdfGenerator();
+      const finalPdf = await generateAuditPdf(fullAudit, {
+        save: false,
+        output: "base64",
+        draftWatermark: false,
+      });
+      if (!finalPdf?.base64) {
+        throw new Error("Falha ao emitir o PDF final da auditoria.");
+      }
+
+      const filename = finalPdf.filename || buildAuditFilename(fullAudit);
+      await auditsService.attachFile(
+        audit.id,
+        base64ToPdfFile(finalPdf.base64, filename),
+        activeCompanyId || undefined,
+      );
+      await fetchAudits();
+
+      const issuedAccess = await getGovernedPdfAccess(audit.id);
+      const issuedResolution = resolveAuditPdfAccess(issuedAccess, false);
+      if (issuedResolution.kind !== "stored") {
+        toast.error(issuedResolution.message);
+        return;
+      }
+
+      const storedPdf = await fetchGovernedPdfBlob(issuedResolution.url);
+      openUrlInNewTab(URL.createObjectURL(storedPdf.blob));
+      toast.success("PDF final da auditoria emitido e registrado.");
     } catch (error) {
-      logger.error("Erro ao emitir/abrir PDF final da auditoria:", error);
-      toast.error("Nao foi possivel emitir ou abrir o PDF final da auditoria.");
+      logger.error("Erro ao emitir PDF final governado da auditoria:", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Nao foi possivel emitir o PDF final governado da auditoria.",
+      );
     }
   };
 
@@ -736,11 +727,15 @@ useEffect(() => {
                             type="button"
                             size="icon"
                             variant="ghost"
-                            onClick={() => handleOpenGovernedPdf(audit)}
+                            onClick={() =>
+                              audit.pdf_file_key
+                                ? handleOpenGovernedPdf(audit)
+                                : handleIssueAuditFinalPdf(audit)
+                            }
                             title={
                               audit.pdf_file_key
                                 ? "Abrir PDF final governado"
-                                : "Emitir PDF final governado"
+                                : "Emitir PDF final governado uma única vez"
                             }
                           >
                             <ShieldCheck className="h-4 w-4 text-[var(--ds-color-success)]" />
@@ -814,7 +809,20 @@ useEffect(() => {
                         <Button type="button" size="sm" variant="outline" onClick={() => handleCreateCapa(audit)} className={cn(catalogMobileActionClassName, "min-h-11")}>
                           <Plus className="h-4 w-4" /> Gerar CAPA
                         </Button>
-                        <Button type="button" size="sm" variant="outline" onClick={() => handleOpenGovernedPdf(audit)} className={cn(catalogMobileActionClassName, "min-h-11")}>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            audit.pdf_file_key
+                              ? handleOpenGovernedPdf(audit)
+                              : handleIssueAuditFinalPdf(audit)
+                          }
+                          className={cn(
+                            catalogMobileActionClassName,
+                            "min-h-11",
+                          )}
+                        >
                           <ShieldCheck className="h-4 w-4 text-[var(--ds-color-success)]" /> {audit.pdf_file_key ? "Abrir PDF final" : "Emitir PDF final"}
                         </Button>
                         <Button type="button" size="sm" variant="outline" onClick={() => handlePrint(audit)} className={cn(catalogMobileActionClassName, "min-h-11")}>
@@ -868,7 +876,6 @@ useEffect(() => {
           }}
           documentName={selectedDoc.name}
           filename={selectedDoc.filename}
-          base64={selectedDoc.base64}
           storedDocument={selectedDoc.storedDocument}
         />
       ) : null}
