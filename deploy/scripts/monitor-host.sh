@@ -80,7 +80,8 @@ else
 fi
 
 if (( ${#alerts[@]} > 0 )); then
-  alert_codes="$(IFS=,; echo "${alerts[*]}")"
+  alert_codes="$(printf '%s,' "${alerts[@]}")"
+  alert_codes="${alert_codes%,}"
   notify "$alert_codes"
   printf '[sgs-monitor] alerts=%s\n' "$alert_codes"
 else

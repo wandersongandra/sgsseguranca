@@ -1,4 +1,5 @@
 const { createHash, createHmac, randomUUID } = require('node:crypto');
+const { cookieHeader } = require('./cookie-header.cjs');
 
 const apiBase = process.env.SGS_CI_API_URL;
 const appOrigin = process.env.APP_ORIGIN;
@@ -46,14 +47,6 @@ function requireStatus(name, result, statuses) {
   if (!statuses.includes(result.response.status)) {
     throw new Error(name + ' returned HTTP ' + result.response.status);
   }
-}
-
-function cookieHeader(headers, name) {
-  const all = typeof headers.getSetCookie === 'function'
-    ? headers.getSetCookie().join(',')
-    : headers.get('set-cookie') || '';
-  const match = all.match(new RegExp('(?:^|,\\s*)' + name + '=([^;,\\s]+)', 'i'));
-  return match ? name + '=' + match[1] : '';
 }
 
 function step(name) {

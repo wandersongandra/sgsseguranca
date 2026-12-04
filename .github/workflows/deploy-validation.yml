@@ -51,7 +51,8 @@ jobs:
           bash -n deploy/scripts/restore-drill.sh
           node --check deploy/validation/deploy-smoke.cjs
           node --check deploy/validation/assert-host-isolation.cjs
-          node --test deploy/scripts/check-secrets.test.cjs
+          node --check deploy/validation/cookie-header.cjs
+          node --test deploy/scripts/check-secrets.test.cjs deploy/validation/cookie-header.test.cjs
 
       - name: Create synthetic environment files
         shell: bash
@@ -61,7 +62,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          docker compose --parallel 1 \
+          docker compose --profile validation --parallel 1 \
             --env-file "$SGS_CI_ENV_DIR/compose.env" \
             -f deploy/compose.yml -f deploy/compose.ci.yml \
             build api worker frontend postgres
