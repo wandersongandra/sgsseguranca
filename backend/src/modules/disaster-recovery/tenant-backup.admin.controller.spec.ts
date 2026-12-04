@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { BadRequestException } from '@nestjs/common';
+import { INTERCEPTORS_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
 import { mkdirSync } from 'node:fs';
 import { promises as fs } from 'node:fs';
@@ -9,6 +10,7 @@ import { PERMISSIONS_KEY } from '../auth/permissions.decorator';
 import { SENSITIVE_ACTION_KEY } from '../../shared/security/sensitive-action.guard';
 import { resolveSgsTempDirectory } from '../../shared/temp-directory.util';
 import { TenantBackupAdminController } from './tenant-backup.admin.controller';
+import { TenantBackupUploadCleanupInterceptor } from './tenant-backup-upload-cleanup.interceptor';
 
 type TenantBackupAdminControllerPrivate = {
   assertUploadedBackupFile(
@@ -49,6 +51,11 @@ describe('TenantBackupAdminController hardening', () => {
     expect(reflector.get<string>(SENSITIVE_ACTION_KEY, restoreHandler)).toBe(
       'tenant_restore',
     );
+    const interceptors = Reflect.getMetadata(
+      INTERCEPTORS_METADATA,
+      restoreHandler,
+    ) as unknown[];
+    expect(interceptors.at(-1)).toBe(TenantBackupUploadCleanupInterceptor);
   });
 
   it('exige permissão explícita para listagem/status de backups', () => {

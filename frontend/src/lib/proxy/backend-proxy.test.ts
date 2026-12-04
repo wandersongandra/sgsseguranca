@@ -47,6 +47,21 @@ describe('buildBackendTarget', () => {
     expect(result.ok && result.url.href).toBe(`${ORIGIN}/aprs/a%20b/x%3Ay/%3Fz%23?q=1`);
   });
 
+  it('preserva a origem do backend quando os segmentos parecem outra autoridade', () => {
+    const result = buildBackendTarget(
+      ORIGIN,
+      ['aprs', 'outro.exemplo.test:8443'],
+      '?next=https://outro.exemplo.test',
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      throw new Error('Esperava um destino válido para o backend configurado.');
+    }
+
+    expect(result.url.origin).toBe(new URL(ORIGIN).origin);
+  });
+
   it.each([
     [['https:', '', 'outro.test']],
     [['https://outro.test']],
