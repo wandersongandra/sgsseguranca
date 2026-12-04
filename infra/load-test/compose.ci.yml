@@ -1,0 +1,58 @@
+services:
+  s3mock-loadtest:
+    image: adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: sgs-loadtest-cycle35
+      COM_ADOBE_TESTING_S3MOCK_STORE_ROOT: /s3mockroot
+    ports:
+      - 127.0.0.1:9000:9090
+    volumes:
+      - s3mock_loadtest_data:/s3mockroot
+    networks: [loadtest-internal]
+    restart: "no"
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, wget, --spider, -q, http://localhost:9090/favicon.ico]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  api-loadtest:
+    environment:
+      FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED: "true"
+      AUTH_COOKIE_DOMAIN: ""
+      AUTH_COOKIE_SECURE: "false"
+      AUTH_COOKIE_SAMESITE: strict
+      CSRF_TOKEN_SECRET: ${CSRF_TOKEN_SECRET:?CSRF_TOKEN_SECRET is required}
+      AWS_BUCKET_NAME: sgs-loadtest-cycle35
+      AWS_REGION: us-east-1
+      AWS_ENDPOINT: http://s3mock-loadtest:9090
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?AWS_ACCESS_KEY_ID is required}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?AWS_SECRET_ACCESS_KEY is required}
+      S3_FORCE_PATH_STYLE: "true"
+      LOCAL_DOCUMENT_STORAGE_DIR: ""
+    depends_on:
+      redis-loadtest:
+        condition: service_healthy
+      s3mock-loadtest:
+        condition: service_healthy
+
+  migrations-loadtest:
+    environment:
+      FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED: "true"
+
+  seed-loadtest:
+    environment:
+      FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED: "true"
+      LOADTEST_COMPANY_TWO_ADMIN_CPF: ${LOADTEST_COMPANY_TWO_ADMIN_CPF:?LOADTEST_COMPANY_TWO_ADMIN_CPF is required}
+      LOADTEST_COMPANY_TWO_ADMIN_PASSWORD: ${LOADTEST_COMPANY_TWO_ADMIN_PASSWORD:?LOADTEST_COMPANY_TWO_ADMIN_PASSWORD is required}
+      LOADTEST_COLLABORATOR_CPF: ${LOADTEST_COLLABORATOR_CPF:?LOADTEST_COLLABORATOR_CPF is required}
+      LOADTEST_COLLABORATOR_PASSWORD: ${LOADTEST_COLLABORATOR_PASSWORD:?LOADTEST_COLLABORATOR_PASSWORD is required}
+      LOADTEST_COMPANY_TWO_ID: ${LOADTEST_COMPANY_TWO_ID:-00000000-0000-4000-8000-000000000004}
+      LOADTEST_SITE_TWO_ID: ${LOADTEST_SITE_TWO_ID:-00000000-0000-4000-8000-000000000005}
+      LOADTEST_COMPANY_TWO_ADMIN_ID: ${LOADTEST_COMPANY_TWO_ADMIN_ID:-00000000-0000-4000-8000-000000000006}
+      LOADTEST_COLLABORATOR_ID: ${LOADTEST_COLLABORATOR_ID:-00000000-0000-4000-8000-000000000007}
+
+volumes:
+  s3mock_loadtest_data:
+    name: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-s3mock-data
