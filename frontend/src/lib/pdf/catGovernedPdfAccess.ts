@@ -11,6 +11,26 @@ export type CatPdfAccessResolution =
   | { kind: "unavailable"; message: string }
   | { kind: "not_emitted" };
 
+type CatPdfAccessWithoutPreview = Exclude<
+  CatPdfAccessResolution,
+  { kind: "not_emitted" }
+>;
+
+export function resolveCatPdfAccess(
+  access: CatPdfAccess,
+  hasStoredFileKey: boolean,
+  allowDraftPreview?: false,
+): CatPdfAccessWithoutPreview;
+export function resolveCatPdfAccess(
+  access: CatPdfAccess,
+  hasStoredFileKey: boolean,
+  allowDraftPreview: true,
+): CatPdfAccessResolution;
+export function resolveCatPdfAccess(
+  access: CatPdfAccess,
+  hasStoredFileKey: boolean,
+  allowDraftPreview: boolean,
+): CatPdfAccessResolution;
 export function resolveCatPdfAccess(
   access: CatPdfAccess,
   hasStoredFileKey: boolean,
