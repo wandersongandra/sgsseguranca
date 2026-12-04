@@ -4,7 +4,7 @@
   "private": true,
   "engines": {
     "node": "22.x",
-    "npm": "10.9.9"
+    "npm": ">=10.9.0 <11"
   },
   "scripts": {
     "dev": "next dev",
