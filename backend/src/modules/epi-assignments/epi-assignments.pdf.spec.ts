@@ -13,7 +13,7 @@ import { stringContainingMatcher } from '../../../test/helpers/typed-matchers';
 import { markAuthorizedStorageReference } from '../../shared/storage/storage-object-reference';
 
 describe('EpiAssignmentsService governed PDF', () => {
-  it('gera o snapshot no backend, escapa HTML e não incorpora assinatura bruta', async () => {
+  it('gera o snapshot uma vez, escapa HTML e reutiliza o PDF já armazenado', async () => {
     const assignment: EpiAssignment = {
       id: '11111111-1111-4111-8111-111111111111',
       company_id: 'company-1',
@@ -108,7 +108,13 @@ describe('EpiAssignmentsService governed PDF', () => {
       pdfService,
       governance,
     );
-    jest.spyOn(service, 'findOne').mockResolvedValue(assignment);
+    jest
+      .spyOn(service, 'findOne')
+      .mockResolvedValueOnce(assignment)
+      .mockResolvedValueOnce({
+        ...assignment,
+        pdf_file_key: 'documents/company-1/epi/final.pdf',
+      });
     jest.spyOn(service, 'getPdfAccess').mockResolvedValue({
       entityId: assignment.id,
       hasFinalPdf: true,
@@ -155,5 +161,17 @@ describe('EpiAssignmentsService governed PDF', () => {
         createdBy: 'actor-1',
       }),
     );
+
+    const repeatedResult = await service.generateFinalPdf(assignment.id, 'actor-2');
+
+    expect(repeatedResult).toMatchObject({
+      generated: false,
+      hasFinalPdf: true,
+      availability: 'ready',
+      url: 'https://storage.invalid/signed',
+    });
+    expect(pdfService.generateFromHtml).toHaveBeenCalledTimes(1);
+    expect(storage.uploadFileWithCapability).toHaveBeenCalledTimes(1);
+    expect(registerFinalDocumentMock).toHaveBeenCalledTimes(1);
   });
 });
