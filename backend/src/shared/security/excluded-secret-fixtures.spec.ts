@@ -3,13 +3,40 @@ import * as path from 'path';
 
 const repositoryRoot = path.resolve(__dirname, '../../../../');
 const allowedHosts = new Set(['host', 'localhost', '127.0.0.1', '::1']);
+const excludedFixtureSpecs = [
+  {
+    pattern: String.raw`^backend/src/modules/disaster-recovery/disaster-recovery-cli\.util\.spec\.ts$`,
+    relativePath:
+      'backend/src/modules/disaster-recovery/disaster-recovery-cli.util.spec.ts',
+    filePath: path.resolve(
+      repositoryRoot,
+      'backend/src/modules/disaster-recovery/disaster-recovery-cli.util.spec.ts',
+    ),
+  },
+  {
+    pattern: String.raw`^backend/src/shared/database/privileged-db\.service\.spec\.ts$`,
+    relativePath: 'backend/src/shared/database/privileged-db.service.spec.ts',
+    filePath: path.resolve(
+      repositoryRoot,
+      'backend/src/shared/database/privileged-db.service.spec.ts',
+    ),
+  },
+  {
+    pattern: String.raw`^backend/src/shared/database/db-ssl\.util\.spec\.ts$`,
+    relativePath: 'backend/src/shared/database/db-ssl.util.spec.ts',
+    filePath: path.resolve(
+      repositoryRoot,
+      'backend/src/shared/database/db-ssl.util.spec.ts',
+    ),
+  },
+] as const;
 
 type FixtureFinding = {
   line: number;
   reason: 'invalid-uri' | 'host-not-allowed' | 'password-too-long';
 };
 
-function excludedSpecPaths(): string[] {
+function listedSpecExclusions(): string[] {
   const exclusions = fs.readFileSync(
     path.join(repositoryRoot, '.github/trufflehog-exclude.txt'),
     'utf8',
@@ -17,42 +44,7 @@ function excludedSpecPaths(): string[] {
 
   return exclusions
     .split(/\r?\n/)
-    .filter((entry) => entry.includes('.spec') || entry.includes('\\.spec'))
-    .map((entry) => {
-      if (!entry.startsWith('^') || !entry.endsWith('\\.spec\\.ts$')) {
-        throw new Error(
-          'Excluded spec paths must use anchored literal regexes',
-        );
-      }
-
-      const relativePath = entry.slice(1, -1).replace(/\\\./g, '.');
-      const hasRegexOperators = [
-        '\\',
-        '*',
-        '+',
-        '?',
-        '{',
-        '}',
-        '|',
-        '(',
-        ')',
-        '[',
-        ']',
-      ].some((operator) => relativePath.includes(operator));
-
-      if (
-        hasRegexOperators ||
-        !relativePath.startsWith('backend/') ||
-        !relativePath.endsWith('.spec.ts') ||
-        relativePath.split('/').includes('..')
-      ) {
-        throw new Error(
-          'Excluded spec path is not a safe repository-relative path',
-        );
-      }
-
-      return relativePath;
-    });
+    .filter((entry) => entry.includes('.spec') || entry.includes('\\.spec'));
 }
 
 function inspectDsnFixtures(source: string): FixtureFinding[] {
@@ -100,18 +92,22 @@ function inspectDsnFixtures(source: string): FixtureFinding[] {
 
 describe('excluded synthetic secret fixtures', () => {
   it('keeps every excluded spec DSN on a reserved local host with a short password', () => {
-    const paths = excludedSpecPaths();
-    expect(paths).toHaveLength(3);
+    expect(listedSpecExclusions()).toEqual(
+      excludedFixtureSpecs.map(({ pattern }) => pattern),
+    );
 
-    const findings = paths.flatMap((relativePath) => {
-      const fixturePath = path.resolve(repositoryRoot, relativePath);
-      expect(fixturePath.startsWith(`${repositoryRoot}${path.sep}`)).toBe(true);
-      expect(fs.existsSync(fixturePath)).toBe(true);
+    const findings = excludedFixtureSpecs.flatMap(
+      ({ relativePath, filePath: fixturePath }) => {
+        expect(fixturePath.startsWith(`${repositoryRoot}${path.sep}`)).toBe(
+          true,
+        );
+        expect(fs.existsSync(fixturePath)).toBe(true);
 
-      return inspectDsnFixtures(fs.readFileSync(fixturePath, 'utf8')).map(
-        (finding) => ({ path: relativePath, ...finding }),
-      );
-    });
+        return inspectDsnFixtures(fs.readFileSync(fixturePath, 'utf8')).map(
+          (finding) => ({ path: relativePath, ...finding }),
+        );
+      },
+    );
 
     expect(findings).toEqual([]);
   });
