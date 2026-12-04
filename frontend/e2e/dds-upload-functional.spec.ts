@@ -124,11 +124,16 @@ async function browserUiLogin(
   await page.getByLabel('CPF').fill(userCpf);
   await page.getByRole('textbox', { name: 'Senha' }).fill(userPassword);
 
+  const csrfBootstrapResponsePromise = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith('/auth/csrf') &&
+    response.request().method() === 'GET',
+  );
   const loginResponsePromise = page.waitForResponse((response) =>
     new URL(response.url()).pathname.endsWith('/auth/login') &&
     response.request().method() === 'POST',
   );
   await page.getByRole('button', { name: 'Acessar' }).click();
+  const csrfBootstrapResponse = await csrfBootstrapResponsePromise;
   let response = await loginResponsePromise;
   let payload = await response.json();
   expect(response.status()).toBe(200);
@@ -156,7 +161,8 @@ async function browserUiLogin(
   expect(refreshCookieHeader).toMatch(/path=\//i);
   expect(refreshCookieHeader).toMatch(/samesite=strict/i);
   expect(refreshCookieHeader).not.toMatch(/(?:^|;)\s*domain=/i);
-  const csrfCookieHeader = setCookieHeaders.find((header) => header.startsWith('csrf-token='));
+  const csrfCookieHeaders = await csrfBootstrapResponse.headerValues('set-cookie');
+  const csrfCookieHeader = csrfCookieHeaders.find((header) => header.startsWith('csrf-token='));
   expect(csrfCookieHeader).toBeTruthy();
   expect(csrfCookieHeader).not.toMatch(/httponly/i);
   expect(csrfCookieHeader).not.toMatch(/(?:^|;)\s*domain=/i);
