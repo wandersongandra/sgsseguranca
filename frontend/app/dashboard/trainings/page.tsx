@@ -10,7 +10,6 @@ import {
   TrainingExpirySummary,
   trainingsService,
 } from "@/services/trainingsService";
-import { signaturesService } from "@/services/signaturesService";
 import {
   Calendar,
   Download,
@@ -36,7 +35,11 @@ import {
 } from "@/components/ui/table";
 import { PaginationControls } from "@/components/PaginationControls";
 import { openPdfForPrint } from "@/lib/print-utils";
-import { base64ToPdfBlob, base64ToPdfFile } from "@/lib/pdf/pdfFile";
+import {
+  fetchTrainingPdf,
+  requireTrainingPdfAccess,
+  TrainingPdfUnavailableError,
+} from "@/lib/pdf/trainingGovernedPdfAccess";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   EmptyState,
@@ -56,8 +59,6 @@ const SendMailModal = dynamic(
     import("@/components/SendMailModal").then((module) => module.SendMailModal),
   { ssr: false },
 );
-const loadTrainingPdfGenerator = async () =>
-  import("@/lib/pdf/trainingGenerator");
 
 function getTrainingStatusTone(dataVencimento: string): StatusTone {
   const now = new Date();
@@ -71,8 +72,6 @@ function getTrainingStatusTone(dataVencimento: string): StatusTone {
     (expiry.getTime() - now.getTime()) / (1000 * 60 * 60 * 24);
   return daysRemaining <= 30 ? "warning" : "success";
 }
-
-type PrintablePdfResult = { base64: string; filename: string };
 
 export default function TrainingsPage() {
   const [trainings, setTrainings] = useState<Training[]>([]);
@@ -100,7 +99,6 @@ const timerRef = useRef<number | undefined>(undefined);
   const [selectedDoc, setSelectedDoc] = useState<{
     name: string;
     filename: string;
-    base64?: string;
     storedDocument?: {
       documentId: string;
       documentType: string;
@@ -195,98 +193,24 @@ useEffect(() => {
     }
   }, [loadBlockingUsers, loadExpirySummary, loadTrainings]);
 
-  const ensureGovernedTrainingPdf = async (
-    training: Training,
-    options?: { needLocalPdf?: boolean },
-  ): Promise<{
-    access: Awaited<ReturnType<typeof trainingsService.getPdfAccess>>;
-    pdfData?: PrintablePdfResult;
-    storedDocument: {
-      documentId: string;
-      documentType: string;
-    };
-  }> => {
-    const storedDocument = {
-      documentId: training.id,
-      documentType: "TRAINING",
-    } as const;
-
-    let access = await trainingsService.getPdfAccess(training.id);
-    let pdfData: PrintablePdfResult | undefined;
-
-    if (!access.hasFinalPdf) {
-      const signatures = await signaturesService.findByTraining(training.id);
-      const { generateTrainingPdf } = await loadTrainingPdfGenerator();
-      pdfData = (await generateTrainingPdf(training, signatures, {
-        save: false,
-        output: "base64",
-        draftWatermark: false,
-      })) as PrintablePdfResult | undefined;
-
-      if (!pdfData?.base64) {
-        throw new Error("Falha ao gerar o PDF oficial do treinamento.");
-      }
-
-      await trainingsService.attachPdf(
-        training.id,
-        base64ToPdfFile(pdfData.base64, pdfData.filename),
-      );
-      access = await trainingsService.getPdfAccess(training.id);
-    }
-
-    if (options?.needLocalPdf && !pdfData) {
-      const signatures = await signaturesService.findByTraining(training.id);
-      const { generateTrainingPdf } = await loadTrainingPdfGenerator();
-      pdfData = (await generateTrainingPdf(training, signatures, {
-        save: false,
-        output: "base64",
-        draftWatermark: false,
-      })) as PrintablePdfResult | undefined;
-    }
-
-    return {
-      access,
-      pdfData,
-      storedDocument,
-    };
-  };
-
   const handleDownloadPdf = async (training: Training) => {
     try {
       setPrintingId(training.id);
-      const { access, pdfData } = await ensureGovernedTrainingPdf(training, {
-        needLocalPdf: true,
-      });
-
-      if (access.url) {
-        const link = document.createElement("a");
-        link.href = access.url;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        link.click();
-        toast.success("PDF oficial do treinamento pronto para download.");
-        return;
-      }
-
-      if (!pdfData?.base64) {
-        throw new Error(
-          "Falha ao preparar o PDF do treinamento para download.",
-        );
-      }
-
-      const fileURL = URL.createObjectURL(base64ToPdfBlob(pdfData.base64));
+      const { blob, filename } = await fetchTrainingPdf(training.id);
+      const fileURL = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = fileURL;
-      link.download = pdfData.filename;
+      link.download = filename;
       link.click();
       setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
-      toast.warning(
-        access.message ||
-          "PDF oficial emitido, mas a URL segura não está disponível agora. Baixamos a cópia local do mesmo documento.",
-      );
+      toast.success("PDF final oficial do treinamento baixado.");
     } catch (error) {
       logger.error("Erro ao gerar PDF:", error);
-      toast.error("Erro ao gerar PDF do treinamento.");
+      toast.error(
+        error instanceof TrainingPdfUnavailableError
+          ? error.message
+          : "PDF final do treinamento indisponível para download.",
+      );
     } finally {
       setPrintingId(null);
     }
@@ -295,24 +219,22 @@ useEffect(() => {
   const handleSendEmail = async (training: Training) => {
     try {
       setPrintingId(training.id);
-      const { access, pdfData, storedDocument } =
-        await ensureGovernedTrainingPdf(training, {
-          needLocalPdf: true,
-        });
+      const { filename, storedDocument } =
+        await requireTrainingPdfAccess(training.id);
 
       setSelectedDoc({
         name: training.nome,
-        filename:
-          access.originalName || pdfData?.filename || "treinamento-oficial.pdf",
-        base64:
-          access.hasFinalPdf && !access.degraded ? undefined : pdfData?.base64,
-        storedDocument:
-          access.hasFinalPdf && !access.degraded ? storedDocument : undefined,
+        filename,
+        storedDocument,
       });
       setIsMailModalOpen(true);
     } catch (error) {
       logger.error("Erro ao enviar e-mail:", error);
-      toast.error("Erro ao enviar e-mail.");
+      toast.error(
+        error instanceof TrainingPdfUnavailableError
+          ? error.message
+          : "PDF final do treinamento indisponível para envio.",
+      );
     } finally {
       setPrintingId(null);
     }
@@ -321,34 +243,21 @@ useEffect(() => {
   const handlePrint = async (training: Training) => {
     try {
       setPrintingId(training.id);
-      const { access, pdfData } = await ensureGovernedTrainingPdf(training, {
-        needLocalPdf: true,
-      });
-      if (access.url) {
-        openPdfForPrint(access.url, () => {
-          toast.info(
-            "Pop-up bloqueado. O PDF oficial foi aberto na mesma aba para impressao.",
-          );
-        });
-        return;
-      }
-
-      if (!pdfData?.base64) {
-        throw new Error(
-          "Falha ao preparar o PDF do treinamento para impressão.",
-        );
-      }
-
-      const fileURL = URL.createObjectURL(base64ToPdfBlob(pdfData.base64));
+      const { blob } = await fetchTrainingPdf(training.id);
+      const fileURL = URL.createObjectURL(blob);
       openPdfForPrint(fileURL, () => {
         toast.info(
-          "Pop-up bloqueado. O PDF foi aberto na mesma aba para impressao.",
+          "Pop-up bloqueado. O PDF oficial foi aberto na mesma aba para impressão.",
         );
       });
       setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
     } catch (error) {
       logger.error("Erro ao imprimir:", error);
-      toast.error("Erro ao preparar impressao do treinamento.");
+      toast.error(
+        error instanceof TrainingPdfUnavailableError
+          ? error.message
+          : "PDF final do treinamento indisponível para impressão.",
+      );
     } finally {
       setPrintingId(null);
     }
