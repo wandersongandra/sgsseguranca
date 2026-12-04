@@ -110,6 +110,48 @@ describe('api client', () => {
     });
   });
 
+  it('não repete upload marcado quando a API responde 401', async () => {
+    tokenStore.set('access-token');
+    sessionStore.set({
+      userId: 'user-1',
+      companyId: 'company-1',
+      user: {
+        id: 'user-1',
+        companyId: 'company-1',
+        isAdminGeral: false,
+      },
+    });
+    let calls = 0;
+
+    await expect(
+      api.post(
+        'https://api.sgsseguranca.com.br/dds/dds-1/videos',
+        new FormData(),
+        {
+          skipAutomaticRetry: true,
+          adapter: async (config) => {
+            calls += 1;
+            throw new AxiosError(
+              'Unauthorized',
+              'ERR_BAD_REQUEST',
+              config,
+              {},
+              {
+                data: {},
+                status: 401,
+                statusText: 'Unauthorized',
+                headers: {},
+                config,
+              },
+            );
+          },
+        } as TenantAwareAxiosRequestConfig,
+      ),
+    ).rejects.toMatchObject({ response: { status: 401 } });
+
+    expect(calls).toBe(1);
+  });
+
   it('não trata endpoint protegido com falso prefixo como público', async () => {
     await expect(
       api.get('/auth/login-evil', {

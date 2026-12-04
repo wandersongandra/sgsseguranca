@@ -40,6 +40,7 @@ const ALLOWED_HOSTS = new Set([
   "postgres-loadtest",
   "redis-loadtest",
   "minio-loadtest",
+  "s3mock-loadtest",
   "api-loadtest.sgsseguranca.com.br",
 ]);
 
