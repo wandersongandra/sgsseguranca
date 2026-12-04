@@ -184,10 +184,10 @@ describe('CleanupTask', () => {
       await task.cleanupStaleTempUploads();
 
       expect(cleanupSpy).toHaveBeenCalledTimes(1);
-      expect(tenantBackupCleanupSpy).toHaveBeenCalledWith({
-        directory: 'tenant-backups',
-        logger: expect.anything(),
-      });
+      expect(tenantBackupCleanupSpy).toHaveBeenCalledTimes(1);
+      const cleanupOptions = tenantBackupCleanupSpy.mock.calls[0]?.[0];
+      expect(cleanupOptions?.directory).toBe('tenant-backups');
+      expect(cleanupOptions?.logger).toBeDefined();
     });
 
     it('nao executa crons quando API_CRONS_DISABLED=true (inclusive as duas retenções)', async () => {
