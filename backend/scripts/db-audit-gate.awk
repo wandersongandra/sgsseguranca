@@ -45,6 +45,8 @@ header == "" || header ~ /^=== 8\./ { next }
 
   if (header ~ /^=== 7\.2 /) {
     if ($0 ~ /^\| *sgs_app / && $0 ~ /\| *t *\|/) fail("sgs_app com BYPASSRLS ou superusuário")
+  } else if (header ~ /^=== 7\.7 /) {
+    fail("índice inválido, não pronto ou não live")
   } else if (header ~ /esperado: f/) {
     if (value == "t") fail("valor t")
   } else if (header ~ /esperado: vazio/) {
