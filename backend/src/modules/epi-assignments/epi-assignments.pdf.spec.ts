@@ -42,8 +42,9 @@ describe('EpiAssignmentsService governed PDF', () => {
       created_at: new Date('2026-08-16T12:00:00.000Z'),
       updated_at: new Date('2026-08-16T12:00:00.000Z'),
     };
-    const pdfService = {
-      generateFromHtml: jest.fn().mockImplementation((html: string) => {
+    const generateFromHtmlMock = jest
+      .fn()
+      .mockImplementation((html: string) => {
         expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
         expect(html).toContain('signature-hash');
         expect(html).not.toContain(
@@ -51,7 +52,9 @@ describe('EpiAssignmentsService governed PDF', () => {
         );
         expect(html).not.toContain('<script>alert(1)</script>');
         return Buffer.from('%PDF-1.7 synthetic');
-      }),
+      });
+    const pdfService = {
+      generateFromHtml: generateFromHtmlMock,
     } as unknown as PdfService;
     const uploadFileMock = jest.fn().mockResolvedValue(undefined);
     const storage: Pick<
@@ -173,7 +176,7 @@ describe('EpiAssignmentsService governed PDF', () => {
       availability: 'ready',
       url: 'https://storage.invalid/signed',
     });
-    expect(pdfService.generateFromHtml).toHaveBeenCalledTimes(1);
+    expect(generateFromHtmlMock).toHaveBeenCalledTimes(1);
     expect(storage.uploadFileWithCapability).toHaveBeenCalledTimes(1);
     expect(registerFinalDocumentMock).toHaveBeenCalledTimes(1);
   });
