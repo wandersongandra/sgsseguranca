@@ -41,6 +41,23 @@ assert.ok(
 );
 assert.ok(extractBlock(caddyfile, 'handle @with_key {').includes('max_size 55MiB'));
 
+const videoRoute = extractBlock(nginx, 'location ~ ^/dds/[^/]+/videos/?$ {');
+assert.match(
+  videoRoute,
+  /if \(\$request_method !~ \^\(GET\|POST\|OPTIONS\)\$\)/,
+  'the video route must permit collection reads and uploads only',
+);
+assert.doesNotMatch(videoRoute, /proxy_set_header (?:Upgrade|Connection)/);
+const restoreRoute = extractBlock(
+  nginx,
+  'location ~ ^/admin/tenants/[^/]+/restore/?$ {',
+);
+assert.match(
+  restoreRoute,
+  /if \(\$request_method !~ \^\(POST\|OPTIONS\)\$\)/,
+  'the restore route must remain restricted to POST and OPTIONS',
+);
+
 const nginxHttpLevel = nginx.split('server {', 1)[0];
 assert.doesNotMatch(nginxHttpLevel, /client_max_body_size\s+90m;/);
 assert.match(nginx, /client_max_body_size 55m;/);

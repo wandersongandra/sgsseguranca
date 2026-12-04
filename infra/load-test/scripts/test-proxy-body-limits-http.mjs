@@ -169,16 +169,19 @@ try {
   await trailingSlash.arrayBuffer();
   console.log('PASS trailing slash and multipart request reach the video upstream');
 
-  for (const [method, pathname] of [
-    ['GET', '/dds/00000000-0000-4000-8000-000000000001/videos'],
-    ['PUT', '/dds/00000000-0000-4000-8000-000000000001/videos'],
-    ['GET', '/admin/tenants/00000000-0000-4000-8000-000000000001/restore'],
+  for (const [method, pathname, expectedStatus] of [
+    ['GET', '/dds/00000000-0000-4000-8000-000000000001/videos', 200],
+    ['PUT', '/dds/00000000-0000-4000-8000-000000000001/videos', 405],
+    ['GET', '/admin/tenants/00000000-0000-4000-8000-000000000001/restore', 405],
   ]) {
     const response = await fetch(`http://127.0.0.1:${nginxPort}${pathname}`, { method });
-    assert.equal(response.status, 405, `${method} ${pathname} must not use an expanded file limit`);
+    assert.equal(response.status, expectedStatus, `${method} ${pathname} has the wrong Nginx method policy`);
+    if (method === 'GET' && pathname.includes('/dds/')) {
+      assert.equal(response.headers.get('x-upstream-method'), 'GET');
+    }
     await response.arrayBuffer();
   }
-  console.log('PASS Nginx rejects methods outside POST on expanded file routes');
+  console.log('PASS Nginx permits video collection GET and rejects other disallowed methods');
 
   const wrongPath = await post(edgePort, '/dds/00000000-0000-4000-8000-000000000001/videos/extra', 55 * 1024 * 1024 + 1, {
     headers: { 'x-loadtest-key': key },
