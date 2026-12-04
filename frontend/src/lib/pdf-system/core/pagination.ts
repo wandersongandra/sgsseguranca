@@ -1,13 +1,13 @@
-﻿import type { PdfContext } from "./types";
-import { formatDateTime, sanitize } from "./format";
+﻿import type { PdfContext } from './types';
+import { formatDateTime, sanitize } from './format';
 
 interface JsPdfWithGState {
   GState?: new (opts: { opacity: number }) => { opacity: number };
 }
 
 const DRAFT_DISCLAIMER_LINES = [
-  "RASCUNHO — NÃO É DOCUMENTO OFICIAL",
-  "O PDF final oficial é gerado somente pelo backend do SGS.",
+  'RASCUNHO — NÃO É DOCUMENTO OFICIAL',
+  'O PDF final oficial é gerado somente pelo backend do SGS.',
 ];
 
 /**
@@ -26,31 +26,26 @@ export function applyDraftWatermark(ctx: PdfContext) {
     doc.setPage(page);
 
     // ── Marca d'água diagonal ────────────────────────────────────────────────
-    doc.setFont("helvetica", "bold");
+    doc.setFont('helvetica', 'bold');
     doc.setFontSize(90);
     doc.setTextColor(150, 150, 150);
     if (GStateClass) {
       doc.setGState(new GStateClass({ opacity: 0.15 }));
     }
-    doc.text(
-      "RASCUNHO — NÃO É DOCUMENTO OFICIAL",
-      pageWidth / 2,
-      pageHeight / 2,
-      {
-        align: "center",
-        angle: 45,
-      },
-    );
+    doc.text('RASCUNHO — NÃO É DOCUMENTO OFICIAL', pageWidth / 2, pageHeight / 2, {
+      align: 'center',
+      angle: 45,
+    });
     if (GStateClass) {
       doc.setGState(new GStateClass({ opacity: 1 }));
     }
 
     // ── Rodapé de aviso (abaixo do footer de governança) ────────────────────
-    doc.setFont("helvetica", "italic");
+    doc.setFont('helvetica', 'italic');
     doc.setFontSize(6);
     doc.setTextColor(120, 120, 120);
     doc.text(DRAFT_DISCLAIMER_LINES, pageWidth / 2, pageHeight - 1.5, {
-      align: "center",
+      align: 'center',
     });
   }
 }
@@ -65,11 +60,8 @@ export function applyDocumentFooter(
   },
 ) {
   const pages = ctx.doc.getNumberOfPages();
-  const generatedAt =
-    options.generatedAt || formatDateTime(new Date().toISOString());
-  const issuer = sanitize(
-    options.issuer || "SGS — Sistema de Gestão de Segurança",
-  );
+  const generatedAt = options.generatedAt || formatDateTime(new Date().toISOString());
+  const issuer = sanitize(options.issuer || 'SGS — Sistema de Gestão de Segurança');
 
   for (let page = 1; page <= pages; page++) {
     ctx.doc.setPage(page);
@@ -82,29 +74,26 @@ export function applyDocumentFooter(
     ctx.doc.setLineWidth(0.25);
     ctx.doc.line(ctx.margin, footerRuleY, pageWidth - ctx.margin, footerRuleY);
 
-    ctx.doc.setFont("helvetica", "bold");
+    ctx.doc.setFont('helvetica', 'bold');
     ctx.doc.setFontSize(ctx.theme.typography.caption);
     ctx.doc.setTextColor(...ctx.theme.tone.textSecondary);
     ctx.doc.text(issuer, ctx.margin, footerMetaY);
 
-    ctx.doc.setFont("helvetica", "normal");
+    ctx.doc.setFont('helvetica', 'normal');
     ctx.doc.setTextColor(...ctx.theme.tone.textSecondary);
     ctx.doc.text(`Gerado em ${generatedAt}`, ctx.margin, footerBottomY);
 
-    ctx.doc.setFont("helvetica", "bold");
+    ctx.doc.setFont('helvetica', 'bold');
     ctx.doc.setTextColor(...ctx.theme.tone.textSecondary);
     ctx.doc.text(`ID: ${options.code}`, pageWidth - ctx.margin, footerMetaY, {
-      align: "right",
+      align: 'right',
     });
 
-    ctx.doc.setFont("helvetica", "normal");
+    ctx.doc.setFont('helvetica', 'normal');
     ctx.doc.setTextColor(...ctx.theme.tone.textSecondary);
-    ctx.doc.text(
-      `Página ${page} de ${pages}`,
-      pageWidth - ctx.margin,
-      footerBottomY,
-      { align: "right" },
-    );
+    ctx.doc.text(`Página ${page} de ${pages}`, pageWidth - ctx.margin, footerBottomY, {
+      align: 'right',
+    });
   }
 
   // Aplica marca d'água e aviso de prévia apenas para PDFs explicitamente em
