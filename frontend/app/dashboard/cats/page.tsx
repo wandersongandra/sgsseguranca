@@ -25,7 +25,8 @@ import { catsService, CatRecord } from "@/services/catsService";
 import { sitesService, Site } from "@/services/sitesService";
 import { usersService, User } from "@/services/usersService";
 import { openUrlInNewTab } from "@/lib/print-utils";
-import { base64ToPdfBlob, base64ToPdfFile } from "@/lib/pdf/pdfFile";
+import { fetchGovernedPdfBlob } from "@/lib/pdf/fetchGovernedPdfBlob";
+import { resolveCatPdfAccess } from "@/lib/pdf/catGovernedPdfAccess";
 import { useAuth } from "@/context/AuthContext";
 import { Permission } from '@/lib/permissions';
 import { useCachedFetch } from "@/hooks/useCachedFetch";
@@ -418,97 +419,39 @@ export default function CatsPage() {
     }
   };
 
-  const buildCatPdfFilename = (cat: CatRecord) =>
-    `${(cat.numero || `cat-${cat.id}`).replace(/[^\w.-]+/g, "-")}.pdf`;
-
-  const generateLocalCatPdfBase64 = async (
-    cat: CatRecord,
-    draftWatermark = true,
-  ) => {
-    const fullCat = await catsService.findOne(cat.id);
-    const { generateCatPdf } = await import("@/lib/pdf/catGenerator");
-    const result = await generateCatPdf(fullCat, {
-      save: false,
-      output: "base64",
-      draftWatermark,
-    });
-    if (!result?.base64) {
-      throw new Error("Falha ao gerar PDF local da CAT.");
-    }
-    return result.base64;
-  };
-
-  const ensureGovernedPdf = async (cat: CatRecord) => {
-    const access = await catsService.getPdfAccess(cat.id);
-    if (access.hasFinalPdf) {
-      return access;
-    }
-
-    if (!canManageCats) {
-      throw new Error(
-        "Voce nao tem permissao para emitir o PDF final governado desta CAT.",
-      );
-    }
-
-    const base64 = await generateLocalCatPdfBase64(cat, false);
-    const file = base64ToPdfFile(base64, buildCatPdfFilename(cat));
-    const result = await catsService.attachFinalPdf(cat.id, file);
-
-    if (result.degraded) {
-      toast.warning(result.message);
-    } else {
-      toast.success(result.message);
-    }
-
-    await loadCats();
-    return catsService.getPdfAccess(cat.id);
-  };
-
   const handleOpenGovernedPdf = async (cat: CatRecord) => {
     try {
-      const access = await ensureGovernedPdf(cat);
-      if (access.availability !== "ready" || !access.url) {
-        const base64 = await generateLocalCatPdfBase64(cat, false);
-        openUrlInNewTab(URL.createObjectURL(base64ToPdfBlob(base64)));
-        toast.warning(
-          access.message ||
-            "PDF final emitido, mas a URL segura não está disponível no momento. Abrimos a cópia oficial local.",
-        );
+      const access = await catsService.getPdfAccess(cat.id);
+      const resolution = resolveCatPdfAccess(access, Boolean(cat.pdf_file_key));
+      if (resolution.kind !== "stored") {
+        toast.error(resolution.message);
         return;
       }
-      openUrlInNewTab(access.url);
+
+      const { blob } = await fetchGovernedPdfBlob(resolution.url);
+      openUrlInNewTab(URL.createObjectURL(blob));
     } catch (error) {
-      logger.error("Erro ao emitir/abrir PDF final da CAT:", error);
-      toast.error("Nao foi possivel emitir ou abrir o PDF final da CAT.");
+      logger.error("Erro ao abrir PDF final governado da CAT:", error);
+      toast.error("Nao foi possivel abrir o PDF final governado da CAT.");
     }
   };
 
   const handlePrepareEmail = async (cat: CatRecord) => {
     try {
-      const access = await ensureGovernedPdf(cat);
-      if (access.hasFinalPdf) {
-        if (access.availability !== "ready") {
-          toast.warning(
-            "PDF final governado existe, mas o storage esta degradado. O envio oficial ainda sera tentado com o documento governado.",
-          );
-        }
-        setMailPayload({
-          name: `CAT ${cat.numero}`,
-          filename: access.originalName || buildCatPdfFilename(cat),
-          storedDocument: {
-            documentId: cat.id,
-            documentType: "CAT",
-          },
-        });
-        setMailModalOpen(true);
+      const access = await catsService.getPdfAccess(cat.id);
+      const resolution = resolveCatPdfAccess(access, Boolean(cat.pdf_file_key));
+      if (resolution.kind !== "stored") {
+        toast.error(resolution.message);
         return;
       }
 
-      const base64 = await generateLocalCatPdfBase64(cat, false);
       setMailPayload({
         name: `CAT ${cat.numero}`,
-        filename: buildCatPdfFilename(cat),
-        base64,
+        filename: access.originalName || `${cat.numero || `cat-${cat.id}`}.pdf`,
+        storedDocument: {
+          documentId: cat.id,
+          documentType: "CAT",
+        },
       });
       setMailModalOpen(true);
     } catch (error) {
@@ -519,22 +462,19 @@ export default function CatsPage() {
 
   const handleDownloadPdf = async (cat: CatRecord) => {
     try {
-      const access = await ensureGovernedPdf(cat);
-      if (access.availability === "ready" && access.url) {
-        openUrlInNewTab(access.url);
-        toast.success("PDF institucional da CAT pronto para download.");
-        return;
-      }
-
-      const base64 = await generateLocalCatPdfBase64(cat, false);
-      openUrlInNewTab(URL.createObjectURL(base64ToPdfBlob(base64)));
-      toast.warning(
-        access.message ||
-          "PDF final emitido, mas a URL segura não está disponível no momento. Abrimos a cópia oficial local.",
+      const source = await catsService.downloadPdf(cat.id);
+      toast.success(
+        source === "stored"
+          ? "PDF final governado pronto para download."
+          : "Prévia local da CAT, com marca d'água, pronta para download.",
       );
     } catch (error) {
-      logger.error("Erro ao gerar PDF da CAT:", error);
-      toast.error("Nao foi possivel gerar o PDF da CAT.");
+      logger.error("Erro ao disponibilizar PDF da CAT:", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Nao foi possivel disponibilizar o PDF da CAT.",
+      );
     }
   };
 
@@ -887,7 +827,7 @@ export default function CatsPage() {
                         onClick={() => void handleDownloadPdf(cat)}
                       >
                         <FileDown className="mr-1 inline h-3 w-3" />
-                        PDF local
+                        Baixar PDF
                       </button>
                       <button
                         type="button"
@@ -897,13 +837,11 @@ export default function CatsPage() {
                         title={
                           cat.pdf_file_key
                             ? "Abrir PDF final governado"
-                            : canManageCats
-                              ? "Emitir PDF final governado"
-                              : "Sem permissao para emitir PDF final governado"
+                            : "PDF final indisponível; use PDF local para prévia com marca d'água"
                         }
                       >
                         <ShieldCheck className="mr-1 inline h-3 w-3 text-[var(--ds-color-success)]" />
-                        {cat.pdf_file_key ? "PDF final" : "Emitir final"}
+                        {cat.pdf_file_key ? "PDF final" : "Final indisponível"}
                       </button>
                       <button
                         type="button"
