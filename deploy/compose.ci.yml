@@ -1,16 +1,16 @@
 services:
   api:
     build:
-      context: ..
-      dockerfile: backend/Dockerfile
+      context: ../backend
+      dockerfile: Dockerfile
     environment:
       APP_ENV: loadtest
       APP_LOADTEST_MARKER: sgs-loadtest
 
   worker:
     build:
-      context: ..
-      dockerfile: backend/Dockerfile.worker
+      context: ../backend
+      dockerfile: Dockerfile.worker
     environment:
       APP_ENV: loadtest
       APP_LOADTEST_MARKER: sgs-loadtest
