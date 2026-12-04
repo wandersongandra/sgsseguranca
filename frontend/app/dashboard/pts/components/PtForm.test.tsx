@@ -1018,14 +1018,12 @@ describe('PtForm', () => {
     render(<PtForm id="pt-draft-mail" />);
     const emailButton = await screen.findByRole('button', { name: 'Enviar por e-mail' });
 
-    await act(async () => {
-      fireEvent.click(emailButton);
-    });
-
-    await waitFor(() => expect(getPtPdfAccess).toHaveBeenCalledWith('pt-draft-mail'));
-    expect(mockToastError).toHaveBeenCalledWith(
-      'Emita o PDF final governado antes de enviar esta PT por e-mail.',
-    );
-    expect(screen.queryByText(/Enviar documento por e-mail/i)).not.toBeInTheDocument();
+    expect(emailButton).toBeDisabled();
+    expect(getPtPdfAccess).not.toHaveBeenCalled();
+    expect(mockGeneratePtPdf).not.toHaveBeenCalled();
+    expect(attachPtFile).not.toHaveBeenCalled();
+    expect(
+      screen.queryByText(/Enviar documento por e-mail/i),
+    ).not.toBeInTheDocument();
   });
 });

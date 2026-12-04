@@ -246,7 +246,7 @@ describe('usePts mutation safety', () => {
       numero: '1',
       status: 'Pendente',
       pdf_file_key: null,
-    } as never;
+    };
     const createObjectURL = jest.fn(() => 'blob:pt-local');
     const revokeObjectURL = jest.fn();
 
@@ -378,7 +378,7 @@ describe('usePts mutation safety', () => {
       expect(openUrlInNewTab).not.toHaveBeenCalled();
       expect(openPdfForPrint).not.toHaveBeenCalled();
       expect(toast.error).toHaveBeenCalledWith(
-        expect.stringContaining('PDF final ainda não foi emitido'),
+        expect.stringContaining('A PT ainda não possui PDF final emitido.'),
       );
       expect(toast.error).toHaveBeenCalledWith(
         expect.stringContaining('pt-final-sem-arquivo'),
