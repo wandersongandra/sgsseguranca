@@ -290,6 +290,7 @@ jobs:
           npm run migration:run
 
       - name: Grant privileged access after reconstruction
+        id: grants
         env:
           PGPASSWORD: ci-postgres-password
         run: |
@@ -328,6 +329,87 @@ jobs:
           END
           $$;
           SQL
+
+      # ------------------------------------------------------------------
+      # Verificações do banco recém-reconstruído, antes de os testes criarem
+      # dados. Todas BLOQUEANTES: qualquer falha reprova o job. Rodam mesmo
+      # quando uma anterior falha (`!cancelled()`), para o log trazer todas as
+      # falhas de uma vez — o job continua vermelho.
+      # Credenciais por DATABASE_USER/DATABASE_PASSWORD (as mesmas do runtime
+      # E2E acima), sem URL com senha no workflow.
+      # ------------------------------------------------------------------
+      - name: RLS regression (forensic_trail_events e inspections)
+        if: ${{ !cancelled() && steps.grants.outcome == 'success' }}
+        env:
+          PGPASSWORD: ci-postgres-password
+        run: |
+          psql -h 127.0.0.1 -p 5433 -U postgres -d sst_test -v ON_ERROR_STOP=1 \
+            -f scripts/rls-regression-checks.sql
+
+      - name: Tenant RLS coverage (runtime role)
+        if: ${{ !cancelled() && steps.grants.outcome == 'success' }}
+        env:
+          DATABASE_USER: sgs_app
+          DATABASE_PASSWORD: sgs_app_e2e
+        run: npm run verify:rls
+
+      - name: Database security posture (strict, runtime role)
+        if: ${{ !cancelled() && steps.grants.outcome == 'success' }}
+        env:
+          DATABASE_USER: sgs_app
+          DATABASE_PASSWORD: sgs_app_e2e
+        run: npm run db:security-posture:strict
+
+      - name: Database remediation audit (admin role)
+        if: ${{ !cancelled() && steps.grants.outcome == 'success' }}
+        env:
+          DATABASE_USER: sgs_admin
+          DATABASE_PASSWORD: sgs_admin_e2e
+        run: npm run db:remediation:audit
+
+      - name: No pending migrations
+        if: ${{ !cancelled() && steps.grants.outcome == 'success' }}
+        run: npm run migration:pending:check
+
+      - name: Tenant onboarding invites RLS
+        if: ${{ !cancelled() && steps.grants.outcome == 'success' }}
+        env:
+          DATABASE_USER: sgs_admin
+          DATABASE_PASSWORD: sgs_admin_e2e
+        run: npm run verify:tenant-onboarding:rls
+
+      - name: GDPR cleanup function smoke (rolled back)
+        if: ${{ !cancelled() && steps.grants.outcome == 'success' }}
+        env:
+          DATABASE_USER: sgs_admin
+          DATABASE_PASSWORD: sgs_admin_e2e
+        run: npm run smoke:gdpr:cleanup
+
+      # Reprova em erro de SQL e pelos valores de cada bloco (ver
+      # scripts/db-audit-gate.awk). 7.3, 7.6 e 7.8 são dívida estrutural já
+      # conhecida (índices de FK, índices duplicados, FKs sem company_id
+      # composto): a linha de base só impede piora; o relatório completo sai
+      # como artefato.
+      - name: SQL integrity audit (read-only)
+        if: ${{ !cancelled() && steps.grants.outcome == 'success' }}
+        env:
+          PGPASSWORD: ci-postgres-password
+        run: |
+          set -euo pipefail
+          mkdir -p temp
+          psql -h 127.0.0.1 -p 5433 -U postgres -d sst_test \
+            -f scripts/db-audit-checks.sql 2>&1 | tee temp/db-audit-checks.txt
+          awk -v baseline_7_3=70 -v baseline_7_6=2 -v baseline_7_8=123 \
+            -f scripts/db-audit-gate.awk temp/db-audit-checks.txt
+
+      - name: Upload SQL integrity audit report
+        if: ${{ !cancelled() && steps.grants.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: db-audit-checks
+          path: backend/temp/db-audit-checks.txt
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Run critical e2e flows
         env:
