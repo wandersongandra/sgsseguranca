@@ -26,9 +26,14 @@ jobs:
     name: Disposable Compose deployment, smoke, backup and restore
     runs-on: ubuntu-24.04
     timeout-minutes: 75
-    env:
-      SGS_CI_ENV_DIR: ${{ runner.temp }}/sgs-deploy-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
+      - name: Set isolated environment path
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          printf 'SGS_CI_ENV_DIR=%s/sgs-deploy-ci-%s-%s\n' \
+            "$RUNNER_TEMP" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -142,6 +147,11 @@ jobs:
         shell: bash
         run: |
           set +e
+          if [[ -z "${SGS_CI_ENV_DIR:-}" ]]; then
+            echo '[deploy-ci] no temporary environment was initialized'
+            exit 0
+          fi
+
           docker compose --env-file "$SGS_CI_ENV_DIR/compose.env" \
             -f deploy/compose.yml -f deploy/compose.ci.yml \
             down --volumes --remove-orphans >/dev/null 2>&1
