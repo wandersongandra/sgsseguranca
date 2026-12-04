@@ -10,6 +10,26 @@ export type AuditPdfAccessResolution =
   | { kind: "unavailable"; message: string }
   | { kind: "not_emitted" };
 
+type AuditPdfAccessWithoutPreview = Exclude<
+  AuditPdfAccessResolution,
+  { kind: "not_emitted" }
+>;
+
+export function resolveAuditPdfAccess(
+  access: AuditPdfAccess,
+  hasStoredFileKey: boolean,
+  allowDraftPreview?: false,
+): AuditPdfAccessWithoutPreview;
+export function resolveAuditPdfAccess(
+  access: AuditPdfAccess,
+  hasStoredFileKey: boolean,
+  allowDraftPreview: true,
+): AuditPdfAccessResolution;
+export function resolveAuditPdfAccess(
+  access: AuditPdfAccess,
+  hasStoredFileKey: boolean,
+  allowDraftPreview: boolean,
+): AuditPdfAccessResolution;
 export function resolveAuditPdfAccess(
   access: AuditPdfAccess,
   hasStoredFileKey: boolean,
