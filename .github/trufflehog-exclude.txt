@@ -17,3 +17,7 @@
 ^frontend/public/logo-sgs\.svg$
 ^frontend/public/logo-white\.svg$
 ^frontend/public/logo\.svg$
+# Synthetic DSN fixtures for history scan, guarded by test.
+^backend/src/modules/disaster-recovery/disaster-recovery-cli\.util\.spec\.ts$
+^backend/src/shared/database/privileged-db\.service\.spec\.ts$
+^backend/src/shared/database/db-ssl\.util\.spec\.ts$
