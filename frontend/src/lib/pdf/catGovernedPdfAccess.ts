@@ -48,3 +48,14 @@ export function resolveCatPdfAccess(
 export function canPreviewCatPdf(status: CatStatus): boolean {
   return status === "aberta" || status === "investigacao";
 }
+
+export function canIssueCatFinalPdf(
+  access: CatPdfAccess,
+  hasStoredFileKey: boolean,
+): boolean {
+  return (
+    !hasStoredFileKey &&
+    !access.hasFinalPdf &&
+    access.availability === "not_emitted"
+  );
+}

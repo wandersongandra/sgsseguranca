@@ -1,4 +1,8 @@
-import { canPreviewCatPdf, resolveCatPdfAccess } from "./catGovernedPdfAccess";
+import {
+  canIssueCatFinalPdf,
+  canPreviewCatPdf,
+  resolveCatPdfAccess,
+} from "./catGovernedPdfAccess";
 
 const notEmitted = {
   hasFinalPdf: false,
@@ -60,5 +64,21 @@ describe("resolveCatPdfAccess", () => {
     expect(
       resolveCatPdfAccess(notEmitted, false, canPreviewCatPdf("fechada")),
     ).toMatchObject({ kind: "unavailable" });
+  });
+
+  it("allows final issuance only when no stored or emitted final exists", () => {
+    expect(canIssueCatFinalPdf(notEmitted, false)).toBe(true);
+    expect(
+      canIssueCatFinalPdf(
+        {
+          hasFinalPdf: true,
+          availability: "registered_without_signed_url",
+          url: null,
+          message: null,
+        },
+        false,
+      ),
+    ).toBe(false);
+    expect(canIssueCatFinalPdf(notEmitted, true)).toBe(false);
   });
 });
