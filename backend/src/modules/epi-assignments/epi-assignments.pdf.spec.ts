@@ -162,7 +162,10 @@ describe('EpiAssignmentsService governed PDF', () => {
       }),
     );
 
-    const repeatedResult = await service.generateFinalPdf(assignment.id, 'actor-2');
+    const repeatedResult = await service.generateFinalPdf(
+      assignment.id,
+      'actor-2',
+    );
 
     expect(repeatedResult).toMatchObject({
       generated: false,
