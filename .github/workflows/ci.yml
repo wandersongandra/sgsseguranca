@@ -24,6 +24,12 @@ jobs:
       - name: Verify scoped request body limits
         run: node infra/load-test/scripts/test-proxy-body-limits.mjs
 
+      - name: Test load-test environment guard
+        run: >-
+          node --test
+          infra/load-test/scripts/guard-environment.test.mjs
+          infra/load-test/scripts/seed-loadtest.config.test.cjs
+
       - name: Validate Nginx config
         run: >-
           docker run --rm

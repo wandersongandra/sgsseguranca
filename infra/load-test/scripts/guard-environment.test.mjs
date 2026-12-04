@@ -15,13 +15,31 @@ const valid = {
   AWS_BUCKET_NAME: "sgs-loadtest-documents",
 };
 
+const fixtureEnvironmentContract = {
+  assertNoUnknownSgsEnvironmentKeys(env, _knownKeys, allowedUnknownKeys = []) {
+    const allowed = new Set(allowedUnknownKeys);
+    const unknownJwtKeys = Object.keys(env).filter(
+      (key) => key.startsWith("JWT_") && !allowed.has(key),
+    );
+    if (unknownJwtKeys.length > 0) {
+      throw new Error(
+        `Unknown SGS environment variable(s): ${unknownJwtKeys.join(", ")}`,
+      );
+    }
+  },
+};
+
+function assertFixtureLoadtestEnvironment(env) {
+  return assertLoadtestEnvironment(env, fixtureEnvironmentContract);
+}
+
 test("accepts an isolated load-test configuration", () => {
-  assert.equal(assertLoadtestEnvironment(valid), true);
+  assert.equal(assertFixtureLoadtestEnvironment(valid), true);
 });
 
 test("accepts the explicitly supported cross-tenant seed inputs", () => {
   assert.equal(
-    assertLoadtestEnvironment({
+    assertFixtureLoadtestEnvironment({
       ...valid,
       LOADTEST_COMPANY_TWO_ADMIN_CPF: "00000000006",
       LOADTEST_COMPANY_TWO_ADMIN_PASSWORD: "synthetic-admin-password",
@@ -39,13 +57,28 @@ test("accepts the explicitly supported cross-tenant seed inputs", () => {
 test("rejects an unknown SGS variable without printing its value", () => {
   assert.throws(
     () =>
-      assertLoadtestEnvironment({
+      assertFixtureLoadtestEnvironment({
         ...valid,
         JWT_AUDIENCEE: "synthetic-secret-value",
       }),
     (error) => {
       assert.match(String(error), /JWT_AUDIENCEE/);
       assert.doesNotMatch(String(error), /synthetic-secret-value/);
+      return true;
+    },
+  );
+});
+
+test("refuses when the canonical environment contract is unavailable without printing values", () => {
+  assert.throws(
+    () =>
+      assertLoadtestEnvironment(
+        { ...valid, JWT_AUDIENCEE: "synthetic-guard-sentinel" },
+        null,
+      ),
+    (error) => {
+      assert.match(String(error), /environment contract unavailable/i);
+      assert.doesNotMatch(String(error), /synthetic-guard-sentinel/);
       return true;
     },
   );
@@ -72,7 +105,7 @@ for (const [name, mutation] of [
 ]) {
   test(`rejects ${name}`, () => {
     assert.throws(
-      () => assertLoadtestEnvironment({ ...valid, ...mutation }),
+      () => assertFixtureLoadtestEnvironment({ ...valid, ...mutation }),
       /REFUSED/,
     );
   });

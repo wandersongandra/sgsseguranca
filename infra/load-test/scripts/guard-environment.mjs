@@ -90,25 +90,33 @@ function reject(reason) {
   throw new Error(`[loadtest-guard] REFUSED: ${reason}`);
 }
 
-export function assertLoadtestEnvironment(env = process.env) {
-  if (canonicalEnvironmentContract) {
-    try {
-      const allowedLoadtestKeys =
-        env.APP_ENV === "loadtest" && env.NODE_ENV !== "production"
-          ? LOADTEST_ONLY_ENVIRONMENT_KEYS
-          : undefined;
-      canonicalEnvironmentContract.assertNoUnknownSgsEnvironmentKeys(
-        env,
-        undefined,
-        allowedLoadtestKeys,
-      );
-    } catch (error) {
-      reject(
-        error instanceof Error
-          ? error.message
-          : "environment contract rejected",
-      );
-    }
+export function assertLoadtestEnvironment(
+  env = process.env,
+  environmentContract = canonicalEnvironmentContract,
+) {
+  if (
+    !environmentContract ||
+    typeof environmentContract.assertNoUnknownSgsEnvironmentKeys !== "function"
+  ) {
+    reject("canonical environment contract unavailable");
+  }
+
+  try {
+    const allowedLoadtestKeys =
+      env.APP_ENV === "loadtest" && env.NODE_ENV !== "production"
+        ? LOADTEST_ONLY_ENVIRONMENT_KEYS
+        : undefined;
+    environmentContract.assertNoUnknownSgsEnvironmentKeys(
+      env,
+      undefined,
+      allowedLoadtestKeys,
+    );
+  } catch (error) {
+    reject(
+      error instanceof Error
+        ? error.message
+        : "environment contract rejected",
+    );
   }
   assertLoadtestIdentity(env);
   assertLoadtestNetwork(env);
