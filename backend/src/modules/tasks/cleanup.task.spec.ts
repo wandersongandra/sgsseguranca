@@ -169,11 +169,25 @@ describe('CleanupTask', () => {
       const cleanupSpy = jest
         .spyOn(uploadUtils, 'runTempUploadCleanupBestEffort')
         .mockResolvedValue(null);
+      const tenantBackupCleanupSpy = jest
+        .spyOn(uploadUtils, 'cleanupStaleTempUploads')
+        .mockResolvedValue({
+          directory: 'tenant-backups',
+          scannedFiles: 0,
+          removedFiles: 0,
+          failedFiles: 0,
+          ttlMs: 0,
+          cutoffTimestamp: new Date(0).toISOString(),
+        });
       const task = buildTask(makePrivilegedDbUnavailable());
 
       await task.cleanupStaleTempUploads();
 
       expect(cleanupSpy).toHaveBeenCalledTimes(1);
+      expect(tenantBackupCleanupSpy).toHaveBeenCalledWith({
+        directory: 'tenant-backups',
+        logger: expect.anything(),
+      });
     });
 
     it('nao executa crons quando API_CRONS_DISABLED=true (inclusive as duas retenções)', async () => {
@@ -181,6 +195,10 @@ describe('CleanupTask', () => {
       const cleanupSpy = jest.spyOn(
         uploadUtils,
         'runTempUploadCleanupBestEffort',
+      );
+      const tenantBackupCleanupSpy = jest.spyOn(
+        uploadUtils,
+        'cleanupStaleTempUploads',
       );
       const slaQueue = { add: jest.fn() };
       const expiryQueue = { add: jest.fn() };
@@ -203,6 +221,7 @@ describe('CleanupTask', () => {
       // API_CRONS_DISABLED corta antes.
       expect(privilegedDb.withRequiredPrivilegedClient).not.toHaveBeenCalled();
       expect(cleanupSpy).not.toHaveBeenCalled();
+      expect(tenantBackupCleanupSpy).not.toHaveBeenCalled();
       expect(companiesService.findAllActive).not.toHaveBeenCalled();
       expect(expiryQueue.add).not.toHaveBeenCalled();
       expect(slaQueue.add).not.toHaveBeenCalled();
