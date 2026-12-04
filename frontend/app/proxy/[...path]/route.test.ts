@@ -280,6 +280,14 @@ describe('proxy do backend', () => {
 
       expect(firstRequest().headers['x-sgs-proxy-auth']).toBeUndefined();
     });
+
+    it('não injeta autenticação do proxy fora da Vercel', async () => {
+      env.TRUSTED_PROXY_AUTH_SECRET = `test-only-${'a'.repeat(40)}`;
+
+      await call('aprs');
+
+      expect(firstRequest().headers['x-sgs-proxy-auth']).toBeUndefined();
+    });
   });
 
   describe('resposta', () => {

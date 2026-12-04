@@ -234,11 +234,14 @@ export function pickRequestHeaders(
     if (value !== null) headers.set(name, value);
   }
 
-  // Na Vercel a própria plataforma escreve este cabeçalho com o IP do cliente,
-  // que o backend usa nos limites por IP. Fora dela o valor viria do cliente.
+  // Na Vercel a plataforma escreve o IP do cliente; o backend só o aceita com
+  // a autenticação interna do proxy configurada no ambiente server-side.
   if (env.VERCEL === '1') {
     const forwardedFor = source.get('x-forwarded-for');
     if (forwardedFor !== null) headers.set('x-forwarded-for', forwardedFor);
+
+    const proxyAuthSecret = env.TRUSTED_PROXY_AUTH_SECRET;
+    if (proxyAuthSecret) headers.set('x-sgs-proxy-auth', proxyAuthSecret);
   }
 
   return headers;
