@@ -122,7 +122,7 @@ async function browserUiLogin(
 ) {
   await page.goto('/login');
   await page.getByLabel('CPF').fill(userCpf);
-  await page.getByLabel('Senha').fill(userPassword);
+  await page.getByRole('textbox', { name: 'Senha' }).fill(userPassword);
 
   const loginResponsePromise = page.waitForResponse((response) =>
     new URL(response.url()).pathname.endsWith('/auth/login') &&
