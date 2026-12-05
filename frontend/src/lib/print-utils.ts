@@ -40,6 +40,27 @@ export function preparePdfPrintWindow(): Window | null {
   return printWindow;
 }
 
+export function openPdfBlobInNewTab(
+  rawUrl: string,
+  onPopupBlocked?: () => void,
+): boolean {
+  const safeUrl = resolveSafeBrowserUrl(rawUrl);
+  if (!safeUrl.startsWith("blob:")) {
+    throw new Error("A abertura temporária exige uma URL blob.");
+  }
+
+  const openedWindow = preparePdfPrintWindow();
+  if (!openedWindow) {
+    URL.revokeObjectURL(safeUrl);
+    onPopupBlocked?.();
+    return false;
+  }
+
+  openedWindow.location.href = safeUrl;
+  revokeBlobUrlLater(safeUrl);
+  return true;
+}
+
 export const openPdfForPrint = (
   fileURL: string,
   onPopupBlocked?: () => void,

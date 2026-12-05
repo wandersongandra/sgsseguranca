@@ -63,7 +63,7 @@ import {
 import { InlineCallout } from "@/components/ui/inline-callout";
 import { ListPageLayout } from "@/components/layout";
 import { cn } from "@/lib/utils";
-import { openPdfForPrint } from "@/lib/print-utils";
+import { openPdfBlobInNewTab, openPdfForPrint } from "@/lib/print-utils";
 import { useDocumentVideos } from "@/hooks/useDocumentVideos";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { base64ToPdfBlob, base64ToPdfFile } from "@/lib/pdf/pdfFile";
@@ -1691,19 +1691,14 @@ useEffect(() => {
         const officialBlob = await rdosService.downloadPdf(rdo.id);
         if (!isCurrent()) return;
         const fileUrl = URL.createObjectURL(officialBlob);
-        const openedWindow = window.open(
-          fileUrl,
-          "_blank",
-          "noopener,noreferrer",
-        );
-        if (!openedWindow) {
-          URL.revokeObjectURL(fileUrl);
-          toast.error(
-            "Não foi possível abrir o PDF final em uma nova janela. Permita pop-ups para continuar.",
-          );
-          return;
-        }
-        setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000);
+        const opened = openPdfBlobInNewTab(fileUrl, () => {
+          if (isCurrent()) {
+            toast.error(
+              "Não foi possível abrir o PDF final em uma nova janela. Permita pop-ups para continuar.",
+            );
+          }
+        });
+        if (!opened) return;
       } catch (error) {
         if (!isCurrent()) return;
         logger.error("Erro ao emitir/abrir PDF final do RDO:", error);
