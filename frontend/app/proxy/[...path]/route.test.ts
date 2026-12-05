@@ -130,7 +130,12 @@ describe('proxy do backend', () => {
   });
 
   afterEach(() => {
-    for (const key of ['BACKEND_PROXY_URL', 'VERCEL', 'NODE_ENV']) {
+    for (const key of [
+      'BACKEND_PROXY_URL',
+      'TRUSTED_PROXY_AUTH_SECRET',
+      'VERCEL',
+      'NODE_ENV',
+    ]) {
       if (originalEnv[key] === undefined) delete env[key];
       else env[key] = originalEnv[key];
     }
@@ -249,6 +254,39 @@ describe('proxy do backend', () => {
       await call('aprs', { headers: { 'x-forwarded-for': '203.0.113.7' } });
 
       expect(firstRequest().headers['x-forwarded-for']).toBe('203.0.113.7');
+    });
+
+    it('na Vercel autentica o proxy com o segredo server-side', async () => {
+      env.VERCEL = '1';
+      env.TRUSTED_PROXY_AUTH_SECRET = `test-only-${'a'.repeat(40)}`;
+
+      await call('aprs', {
+        headers: {
+          'x-forwarded-for': '203.0.113.7',
+          'x-sgs-proxy-auth': 'client-supplied',
+        },
+      });
+
+      expect(firstRequest().headers['x-sgs-proxy-auth']).toBe(
+        env.TRUSTED_PROXY_AUTH_SECRET,
+      );
+      expect(firstRequest().headers['x-forwarded-for']).toBe('203.0.113.7');
+    });
+
+    it('não aceita o segredo de autenticação fornecido pelo cliente', async () => {
+      env.VERCEL = '1';
+
+      await call('aprs', { headers: { 'x-sgs-proxy-auth': 'client-supplied' } });
+
+      expect(firstRequest().headers['x-sgs-proxy-auth']).toBeUndefined();
+    });
+
+    it('não injeta autenticação do proxy fora da Vercel', async () => {
+      env.TRUSTED_PROXY_AUTH_SECRET = `test-only-${'a'.repeat(40)}`;
+
+      await call('aprs');
+
+      expect(firstRequest().headers['x-sgs-proxy-auth']).toBeUndefined();
     });
   });
 
