@@ -49,11 +49,6 @@ describeE2E('Multi-Tenant E2E Tests', () => {
       elaboradorId: techB.id,
     });
 
-    const platformAdmin = testApp.getUser('tenantA', Role.SUPER_ADMIN);
-    await testApp.setupQuery(
-      'UPDATE users SET company_id = NULL WHERE id = $1',
-      [platformAdmin.id],
-    );
     superAdmin = await testApp.loginAs(Role.SUPER_ADMIN, 'tenantA');
   });
 

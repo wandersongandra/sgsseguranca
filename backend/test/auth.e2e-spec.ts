@@ -15,6 +15,12 @@ describeE2E('Authentication E2E', () => {
     adminCpf = testApp.getUser('tenantA', Role.ADMIN_EMPRESA).cpf;
   });
 
+  afterEach(async () => {
+    if (testApp) {
+      await testApp.resetRateLimitState();
+    }
+  });
+
   afterAll(async () => {
     if (testApp) {
       await testApp.close();

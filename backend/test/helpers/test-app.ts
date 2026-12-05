@@ -298,6 +298,10 @@ export class TestApp {
     this.usersRepo = dataSource.getRepository(User);
   }
 
+  async resetRateLimitState(): Promise<void> {
+    await this.resetRedisEphemeralState();
+  }
+
   private async resetRedisEphemeralState(): Promise<void> {
     if (!this.redisClient || process.env.NODE_ENV !== 'test') {
       return;

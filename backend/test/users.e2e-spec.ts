@@ -52,6 +52,7 @@ describeE2E('Users E2E Tests', () => {
   });
 
   it('should create user with tenant profile assignment under the runtime role', async () => {
+    const createPassword = 'E2E-User-' + randomUUID() + '!9';
     createdCpf = createValidCpf();
     createdName = 'E2E User ' + randomUUID();
     const email = 'e2e-' + randomUUID() + '@example.test';
@@ -65,7 +66,7 @@ describeE2E('Users E2E Tests', () => {
         cpf: createdCpf,
         email,
         profile_id: profileId,
-        password: TestApp.defaultPassword,
+        password: createPassword,
         company_id: companyId,
       });
 
@@ -163,10 +164,28 @@ describeE2E('Users E2E Tests', () => {
   });
 
   it('should delete user', async () => {
+    const stepUpResponse = await testApp
+      .request()
+      .post('/auth/step-up/verify')
+      .set(testApp.authHeaders(adminSession))
+      .set(await testApp.csrfHeaders())
+      .send({
+        reason: 'user_delete',
+        password: TestApp.defaultPassword,
+      });
+    expect([200, 201]).toContain(stepUpResponse.status);
+    const stepUpToken = (
+      stepUpResponse.body as { stepUpToken?: string }
+    ).stepUpToken;
+    if (typeof stepUpToken !== 'string' || stepUpToken.length === 0) {
+      throw new Error('Step-up response is missing its token');
+    }
+
     const response = await testApp
       .request()
       .delete('/users/' + createdUserId)
       .set(testApp.authHeaders(adminSession))
+      .set('x-step-up-token', stepUpToken)
       .set(await testApp.csrfHeaders());
 
     expect(response.status).toBe(200);
