@@ -1,4 +1,4 @@
-import { scrubbedText } from '@/lib/sentry/scrub';
+import { scrubSentryEvent, scrubSentrySpan } from '@/lib/sentry/scrub';
 import { triggerStuckRouteRecovery } from '@/lib/stuck-route-recovery';
 
 const dsn = process.env.NEXT_PUBLIC_SENTRY_DSN;
@@ -23,6 +23,7 @@ function initSentryClient() {
           'development',
         release: process.env.NEXT_PUBLIC_BUILD_ID,
         tracesSampleRate: process.env.NODE_ENV === 'production' ? 0.1 : 1.0,
+        sendDefaultPii: false,
         replaysSessionSampleRate: 0,
         replaysOnErrorSampleRate: replayEnabled ? 0.1 : 0,
         integrations: replayEnabled
@@ -31,6 +32,9 @@ function initSentryClient() {
                 maskAllText: true,
                 blockAllMedia: true,
                 maskAllInputs: true,
+                beforeAddRecordingEvent(event) {
+                  return scrubSentryEvent(event);
+                },
               }),
             ]
           : [],
@@ -41,6 +45,9 @@ function initSentryClient() {
           /^safari-extension:\/\//i,
           /^safari-web-extension:\/\//i,
         ],
+        beforeBreadcrumb(breadcrumb) {
+          return scrubSentryEvent(breadcrumb);
+        },
         beforeSend(event) {
           const errorType = event.exception?.values?.[0]?.type ?? '';
           const errorMessage = event.exception?.values?.[0]?.value ?? '';
@@ -57,21 +64,22 @@ function initSentryClient() {
             return null;
           }
 
-          if (event.message) {
-            event.message = scrubbedText(event.message);
-          }
-
-          if (event.exception?.values) {
-            for (const exception of event.exception.values) {
-              if (exception.value) {
-                exception.value = scrubbedText(exception.value);
-              }
-            }
-          }
-
-          return event;
+          return scrubSentryEvent(event);
+        },
+        beforeSendSpan(span) {
+          return scrubSentrySpan(span);
+        },
+        beforeSendLog(log) {
+          return scrubSentryEvent(log);
+        },
+        beforeSendMetric(metric) {
+          return scrubSentryEvent(metric);
         },
       });
+
+      Sentry.addEventProcessor((event) =>
+        event.type === 'replay_event' ? scrubSentryEvent(event) : event,
+      );
 
       captureRouterTransitionStartRef =
         Sentry.captureRouterTransitionStart as (...args: unknown[]) => void;
