@@ -453,6 +453,216 @@ jobs:
           LOCAL_DOCUMENT_STORAGE_DIR: /tmp/e2e-document-storage
         run: npm run test:e2e -- --forceExit
 
+  backend-e2e-extras:
+    name: Backend E2E Extras (non-required)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # Own disposable database services; required E2E job remains unchanged.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-postgres-password
+          POSTGRES_DB: sst_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sst_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      NODE_ENV: test
+      DATABASE_HOST: 127.0.0.1
+      DATABASE_PORT: 5433
+      DATABASE_USER: postgres
+      DATABASE_PASSWORD: ci-postgres-password
+      DATABASE_NAME: sst_test
+      E2E_DATABASE_HOST: 127.0.0.1
+      E2E_DATABASE_PORT: 5433
+      E2E_DATABASE_USER: sgs_app
+      E2E_DATABASE_PASSWORD: sgs_app_e2e
+      E2E_DATABASE_NAME: sst_test
+      E2E_PRESERVE_MIGRATED_SCHEMA: true
+      DATABASE_MIGRATION_URL: postgresql://neondb_owner:neondb_owner_e2e@127.0.0.1:5433/sst_test
+      DATABASE_ADMIN_URL: postgresql://sgs_admin:sgs_admin_e2e@127.0.0.1:5433/sst_test
+      DATABASE_SSL: false
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: 6379
+      E2E_REDIS_HOST: 127.0.0.1
+      E2E_REDIS_PORT: 6379
+      JWT_SECRET: test-jwt-secret-for-e2e-testing-only-0123456789
+      JWT_REFRESH_SECRET: test-refresh-secret-for-e2e-testing-only-0123456789
+      BCRYPT_SALT_ROUNDS: 4
+      THROTTLE_LIMIT: 10000
+      THROTTLE_TTL: 60000
+      LOGIN_THROTTLE_LIMIT: 100
+      FORGOT_PASSWORD_THROTTLE_LIMIT: 100
+      CHANGE_PASSWORD_THROTTLE_LIMIT: 100
+      DISABLE_LOGIN_THROTTLE_IN_DEV: true
+      # As migrations 0406 e 0408 recusam rodar sem a criptografia de campos ativa.
+      # Valores só de teste, os mesmos de backend/test/setup/test-env.ts.
+      FIELD_ENCRYPTION_ENABLED: true
+      FIELD_ENCRYPTION_KEY: test-field-encryption-key-xxxxxx
+      FIELD_ENCRYPTION_HASH_KEY: test-field-encryption-hash-key-0123456789abcdef
+      FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Only postgresql-client (from Ubuntu's own main/universe) is needed here.
+      # `apt-get update` by default also refreshes every third-party repo the
+      # runner image ships pre-configured under sources.list.d/ (Google Chrome,
+      # Microsoft, Docker, ...), none of which this step uses — a transient
+      # hash-mismatch on any of them (observed repeatedly with
+      # dl.google.com/linux/chrome-stable/deb) fails this step even though
+      # Ubuntu's own package index fetched fine. Restricting the update to
+      # Dir::Etc::sourcelist (Ubuntu's sources.list) and skipping
+      # Dir::Etc::sourceparts (sources.list.d/*) keeps hash/signature
+      # verification fully intact — it only narrows *which* repos this one
+      # command consults, scoped to this single invocation via -o flags (no
+      # files on disk are touched, no effect on any other step).
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get \
+            -o Dir::Etc::sourcelist="sources.list" \
+            -o Dir::Etc::sourceparts="-" \
+            -o APT::Get::List-Cleanup="0" \
+            update
+          sudo apt-get install -y postgresql-client
+
+      - name: Prepare RLS roles on clean PostgreSQL
+        env:
+          PGPASSWORD: ci-postgres-password
+        run: |
+          psql -h 127.0.0.1 -p 5433 -U postgres -d sst_test -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'neondb_owner') THEN
+              CREATE ROLE neondb_owner LOGIN PASSWORD 'neondb_owner_e2e' SUPERUSER;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sgs_rls_bypass') THEN
+              CREATE ROLE sgs_rls_bypass NOLOGIN;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sgs_app') THEN
+              CREATE ROLE sgs_app LOGIN PASSWORD 'sgs_app_e2e' NOSUPERUSER NOBYPASSRLS;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sgs_admin') THEN
+              CREATE ROLE sgs_admin LOGIN PASSWORD 'sgs_admin_e2e' NOSUPERUSER NOBYPASSRLS;
+            END IF;
+          END
+          $$;
+          ALTER DATABASE sst_test OWNER TO neondb_owner;
+          GRANT sgs_rls_bypass TO sgs_admin;
+          SQL
+
+      - name: Build and reconstruct schema from migrations
+        run: |
+          npm run build
+          npm run migration:run
+
+      - name: Grant privileged access after reconstruction
+        id: grants
+        env:
+          PGPASSWORD: ci-postgres-password
+        run: |
+          psql -h 127.0.0.1 -p 5433 -U postgres -d sst_test -v ON_ERROR_STOP=1 <<'SQL'
+          GRANT USAGE ON SCHEMA public TO sgs_admin;
+          GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public TO sgs_admin;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO sgs_admin;
+          ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON TABLES TO sgs_admin;
+          ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public
+            GRANT USAGE, SELECT ON SEQUENCES TO sgs_admin;
+          SQL
+
+      - name: Assert E2E runtime uses non-privileged RLS role
+        env:
+          PGPASSWORD: sgs_app_e2e
+        run: |
+          psql -h 127.0.0.1 -p 5433 -U sgs_app -d sst_test -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            runtime_role RECORD;
+          BEGIN
+            SELECT r.rolsuper, r.rolbypassrls
+              INTO runtime_role
+              FROM pg_roles r
+             WHERE r.rolname = current_user;
+            IF current_user <> 'sgs_app' THEN
+              RAISE EXCEPTION 'E2E runtime role inesperado: %', current_user;
+            END IF;
+            IF runtime_role.rolsuper OR runtime_role.rolbypassrls THEN
+              RAISE EXCEPTION 'sgs_app possui privilegio de bypass/superuser';
+            END IF;
+            IF pg_has_role(current_user, 'sgs_rls_bypass', 'member') THEN
+              RAISE EXCEPTION 'sgs_app ainda e membro de sgs_rls_bypass';
+            END IF;
+          END
+          $$;
+          SQL
+
+      # ------------------------------------------------------------------
+      # Verificações do banco recém-reconstruído, antes de os testes criarem
+      # dados. Todas BLOQUEANTES: qualquer falha reprova o job. Rodam mesmo
+      # quando uma anterior falha (`!cancelled()`), para o log trazer todas as
+      # falhas de uma vez — o job continua vermelho.
+      # Credenciais por DATABASE_USER/DATABASE_PASSWORD (as mesmas do runtime
+      # E2E acima), sem URL com senha no workflow.
+      # ------------------------------------------------------------------
+      - name: Run selected backend e2e extras
+        env:
+          NODE_OPTIONS: --experimental-require-module
+          # Armazenamento local: DocumentStorageService usa disco em vez de B2/S3
+          # quando LOCAL_DOCUMENT_STORAGE_DIR está definido (bloqueado em production).
+          LOCAL_DOCUMENT_STORAGE_DIR: /tmp/e2e-document-storage
+        run: |
+          set -euo pipefail
+          failed=0
+          # auth/users E2EHelper.seedDatabase hits profiles with SQLSTATE 42501.
+          # multi-tenant beforeAll fails while seeding userA with SQLSTATE 42501.
+          # Re-add after those fixtures can run under the intended RLS test role.
+          for spec in \
+            test/app.e2e-spec.ts \
+            test/document-import-failures.e2e-spec.ts
+          do
+            echo "Running $spec"
+            if node --max-old-space-size=5120 --expose-gc scripts/run-jest.cjs \
+                --config ./test/jest-e2e-extras.config.cjs \
+                --runInBand --forceExit --runTestsByPath "$spec"; then
+              echo "PASS $spec"
+            else
+              echo "FAIL $spec"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
   backend-dr-e2e:
     name: Backend E2E DR Restore (Dedicated Postgres)
     runs-on: ubuntu-latest
