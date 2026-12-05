@@ -30,6 +30,21 @@ O acesso operacional usa o usuário `sgsops` e a chave local dedicada
   `api-loadtest.sgsseguranca.com.br`, TLS automático e chave
   `X-Loadtest-Key`. O segredo fica apenas no `.env.loadtest` da VPS.
 
+### Limites de corpo para uploads
+
+Os proxies aplicam teto padrão de 55 MiB. `POST /dds/{id}/videos` tem teto de
+90 MiB para acomodar o limite governado de 75 MiB mais o envelope multipart;
+`POST /admin/tenants/{id}/restore` tem teto de 210 MiB para o arquivo de backup
+de até 200 MiB. Ambos os caminhos ainda exigem `X-Loadtest-Key` na borda. Os
+limites da aplicação permanecem independentes e são a autoridade final.
+
+O frontend de QA que fizer upload DDS direto deve compilar com
+`NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS=https://api-loadtest.sgsseguranca.com.br`.
+É uma allowlist pública de origens HTTPS exatas, não um segredo; não use curingas
+e nunca coloque `X-Loadtest-Key` em variável `NEXT_PUBLIC_*`, bundle, cookie ou
+requisição do navegador. A origem do frontend também precisa constar exatamente
+em `CORS_ALLOWED_ORIGINS` do backend efêmero.
+
 Frontend, Grafana, Prometheus, Loki, Kubernetes e MinIO não fazem parte do
 runtime P0. O worker só deve ser habilitado depois da medição de RAM com API,
 banco e Redis estáveis; nesta validação ele foi habilitado com limite próprio e
