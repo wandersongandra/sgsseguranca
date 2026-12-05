@@ -180,7 +180,11 @@ async function browserUiLogin(
   expect(refreshCookieHeader).toMatch(/samesite=strict/i);
   expect(refreshCookieHeader).not.toMatch(/(?:^|;)\s*domain=/i);
   const csrfCookieHeaders = await csrfBootstrapResponse.headerValues('set-cookie');
-  const csrfCookieHeader = csrfCookieHeaders.find((header) => header.startsWith('csrf-token='));
+  const csrfCookieHeader = csrfCookieHeaders.find(
+    (header) =>
+      header.startsWith('csrf-token=') &&
+      Boolean(header.slice('csrf-token='.length).split(';', 1)[0]),
+  );
   expect(csrfCookieHeader).toBeTruthy();
   const csrfBootstrapCookie = csrfCookieHeader
     ?.split(";", 1)[0]
