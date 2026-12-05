@@ -201,7 +201,7 @@ describe('api client', () => {
 
     await expect(
       api.post(
-        'https://api.sgsseguranca.com.br/dds/dds-1/videos',
+        '/dds/dds-1/videos',
         new FormData(),
         {
           skipAutomaticRetry: true,
