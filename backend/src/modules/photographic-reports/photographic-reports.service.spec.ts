@@ -739,9 +739,11 @@ describe('PhotographicReportsService', () => {
         .mockResolvedValue(pdfBuffer);
 
       Object.assign(documentStorageService, {
-        generateDocumentKey: jest.fn().mockReturnValue(
-          'documents/company-1/photographic-report/report-1/final.pdf',
-        ),
+        generateDocumentKey: jest
+          .fn()
+          .mockReturnValue(
+            'documents/company-1/photographic-report/report-1/final.pdf',
+          ),
         createReference: jest.fn((reference: unknown) => reference),
         uploadFileWithCapability: jest.fn().mockResolvedValue({}),
       });
@@ -752,9 +754,7 @@ describe('PhotographicReportsService', () => {
       Object.assign(exportRepository, {
         create: jest.fn((entity: unknown) => entity),
       });
-      exportRepository.save.mockResolvedValue(
-        {} as PhotographicReportExport,
-      );
+      exportRepository.save.mockResolvedValue({} as PhotographicReportExport);
 
       await expect(service.exportPdf('report-1')).resolves.toMatchObject({
         buffer: pdfBuffer,
