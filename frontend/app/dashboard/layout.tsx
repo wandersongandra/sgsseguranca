@@ -12,62 +12,45 @@ import { StaleCacheBanner } from '@/components/StaleCacheBanner';
 import { ResponsiveToaster } from '@/components/ResponsiveToaster';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { useRouter, usePathname } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { selectedTenantStore } from '@/lib/selectedTenantStore';
 import { siteStore } from '@/lib/siteStore';
 import { resolveActiveCompanyId } from '@/lib/tenant-context';
 import { Company } from '@/services/companiesService';
 import { AlertTriangle, Building2, ChevronsUpDown, HardHat } from 'lucide-react';
 import { MobileFieldNav } from '@/components/MobileFieldNav';
-import {
-  isAdminRoute,
-  isHiddenRoute,
-  getRoutePermissionException,
-} from '@/lib/route-config';
+import { isAdminRoute, isHiddenRoute, getRoutePermissionException } from '@/lib/route-config';
 import { cn } from '@/lib/utils';
 
-const CompanySelectorModal = dynamic(
-  () => import('@/components/CompanySelectorModal'),
-  { ssr: false },
-);
-const SiteSelectorModal = dynamic(
-  () => import('@/components/SiteSelectorModal'),
-  { ssr: false },
-);
+const CompanySelectorModal = dynamic(() => import('@/components/CompanySelectorModal'), {
+  ssr: false,
+});
+const SiteSelectorModal = dynamic(() => import('@/components/SiteSelectorModal'), { ssr: false });
 const OnboardingModal = dynamic(
-  () =>
-    import('@/components/OnboardingModal').then(
-      (module) => module.OnboardingModal,
-    ),
+  () => import('@/components/OnboardingModal').then((module) => module.OnboardingModal),
   { ssr: false },
 );
 const CommandPalette = dynamic(
-  () =>
-    import('@/components/CommandPalette').then(
-      (module) => module.CommandPalette,
-    ),
+  () => import('@/components/CommandPalette').then((module) => module.CommandPalette),
   { ssr: false },
 );
-const AIButton = dynamic(
-  () => import('@/components/AIButton').then((module) => module.AIButton),
-  { ssr: false },
-);
+const AIButton = dynamic(() => import('@/components/AIButton').then((module) => module.AIButton), {
+  ssr: false,
+});
 
-function DashboardShell({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+function DashboardShell({ children }: { children: React.ReactNode }) {
   const { user, loading, hasPermission, logout, isAdminGeral } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
 
   const [selectorOpen, setSelectorOpen] = useState(false);
   const [siteSelectorOpen, setSiteSelectorOpen] = useState(false);
-  const [selectedTenant, setSelectedTenant] = useState(() =>
-    selectedTenantStore.get(),
-  );
+  const [selectedTenant, setSelectedTenant] = useState(() => selectedTenantStore.get());
   const [selectedSite, setSelectedSite] = useState(() => siteStore.get());
+  // Muda a cada troca de empresa pelo seletor: remonta cabeçalho e página para
+  // que dados, notificações e formulários da empresa anterior não fiquem na
+  // tela. Seleções feitas dentro de um formulário não passam por aqui.
+  const [tenantEpoch, setTenantEpoch] = useState(0);
   // companyId real do usuário: selectedTenant sozinho só existe para
   // admin_geral (após escolher uma empresa no seletor). Para todo o resto
   // dos perfis, o banner "Selecionar obra" abaixo (e o SiteSelectorModal que
@@ -92,9 +75,7 @@ function DashboardShell({
   }, [loading, user, isAdminGeral, selectedTenant]);
 
   useEffect(() => {
-    const unsub = selectedTenantStore.subscribe((tenant) =>
-      setSelectedTenant(tenant),
-    );
+    const unsub = selectedTenantStore.subscribe((tenant) => setSelectedTenant(tenant));
     return () => {
       unsub();
     };
@@ -119,17 +100,9 @@ function DashboardShell({
     }
 
     const permissionException = getRoutePermissionException(pathname);
-    const hasExceptionPermission = permissionException
-      ? hasPermission(permissionException)
-      : false;
+    const hasExceptionPermission = permissionException ? hasPermission(permissionException) : false;
 
-    if (
-      !loading &&
-      user &&
-      isAdminRoute(pathname) &&
-      !isAdminGeral &&
-      !hasExceptionPermission
-    ) {
+    if (!loading && user && isAdminRoute(pathname) && !isAdminGeral && !hasExceptionPermission) {
       router.push('/dashboard');
     }
   }, [user, loading, router, pathname, hasPermission, isAdminGeral]);
@@ -150,7 +123,7 @@ function DashboardShell({
     // O SiteSelectorModal já atualiza o siteStore internamente
   };
 
-  const handleCompanySelect = async (company: Company) => {
+  const handleCompanySelect = async (company: Company, changed = true) => {
     const nextTenant = {
       companyId: company.id,
       companyName: company.razao_social,
@@ -158,6 +131,7 @@ function DashboardShell({
     await selectedTenantStore.set(nextTenant);
     setSelectedTenant(nextTenant);
     setSelectorOpen(false);
+    if (changed) setTenantEpoch((epoch) => epoch + 1);
   };
 
   const handleLoginRedirect = () => {
@@ -175,18 +149,14 @@ function DashboardShell({
   const isCurrentRouteAuthorized = (() => {
     if (isHiddenRoute(pathname)) return false;
     const permissionException = getRoutePermissionException(pathname);
-    const hasExceptionPermission = permissionException
-      ? hasPermission(permissionException)
-      : false;
+    const hasExceptionPermission = permissionException ? hasPermission(permissionException) : false;
     if (isAdminRoute(pathname) && !isAdminGeral && !hasExceptionPermission) {
       return false;
     }
     return true;
   })();
 
-  const tenantRequired = Boolean(
-    user && isAdminGeral && !selectedTenant,
-  );
+  const tenantRequired = Boolean(user && isAdminGeral && !selectedTenant);
 
   if (loading || !isMounted || (user && !isCurrentRouteAuthorized)) {
     return (
@@ -204,8 +174,8 @@ function DashboardShell({
             Sessão não encontrada
           </h2>
           <p className="mt-2 text-sm text-[var(--ds-color-text-secondary)]">
-            Sua sessão expirou ou o acesso não foi carregado corretamente. Volte
-            para o login e tente novamente.
+            Sua sessão expirou ou o acesso não foi carregado corretamente. Volte para o login e
+            tente novamente.
           </p>
           <button
             type="button"
@@ -221,17 +191,13 @@ function DashboardShell({
 
   return (
     <div className="ds-dashboard-shell ds-shell-backdrop ds-system-scope ds-density-compact flex xl:flex-row">
-      <Sidebar
-        isOpen={sidebarOpen}
-        onClose={closeSidebar}
-        onModalChange={setSidebarModal}
-      />
+      <Sidebar isOpen={sidebarOpen} onClose={closeSidebar} onModalChange={setSidebarModal} />
       <div
         className="flex flex-1 flex-col overflow-hidden"
         inert={sidebarModal ? true : undefined}
         aria-hidden={sidebarModal ? true : undefined}
       >
-        <Header onOpenMobileNav={openSidebar} />
+        <Header key={`header-${tenantEpoch}`} onOpenMobileNav={openSidebar} />
         {isAdminGeral && (
           <div className="sticky top-0 z-40 flex min-h-12 items-center justify-between border-b border-[var(--ds-color-warning-border)] bg-[var(--ds-color-warning-subtle)] px-5 py-3">
             <div className="flex min-w-0 items-center gap-2 text-sm text-[var(--ds-color-warning-fg)]">
@@ -270,9 +236,7 @@ function DashboardShell({
         {activeCompanyId && !selectedSite && (
           <div className="sticky top-0 z-30 flex min-h-10 items-center justify-between border-b border-blue-200 bg-blue-50 px-5 py-2 dark:border-blue-800 dark:bg-blue-950/30">
             <div className="flex min-w-0 items-center gap-2 text-sm text-blue-700 dark:text-blue-300">
-              <span className="min-w-0 truncate font-medium">
-                Nenhuma obra selecionada
-              </span>
+              <span className="min-w-0 truncate font-medium">Nenhuma obra selecionada</span>
             </div>
             <button
               type="button"
@@ -289,8 +253,7 @@ function DashboardShell({
             <div className="flex min-w-0 items-center gap-2 text-sm text-amber-800 dark:text-amber-200">
               <HardHat className="h-4 w-4 shrink-0" />
               <span className="min-w-0 whitespace-nowrap">
-                Obra:{' '}
-                <span className="font-semibold">{selectedSite.siteName}</span>
+                Obra: <span className="font-semibold">{selectedSite.siteName}</span>
               </span>
             </div>
             <button
@@ -321,7 +284,7 @@ function DashboardShell({
               </p>
             </div>
           ) : (
-            children
+            <Fragment key={tenantEpoch}>{children}</Fragment>
           )}
         </main>
         <AIButton />
@@ -348,11 +311,7 @@ function DashboardShell({
   );
 }
 
-export default function DashboardLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
   return (
