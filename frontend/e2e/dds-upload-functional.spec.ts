@@ -257,7 +257,7 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
 
   const preflights: Array<{ status: number; headers: Record<string, string>; url: string }> = [];
   let ddsRequestDiagnostic:
-    | Promise<{ csrfHeaderPresent: boolean; csrfCookiePresent: boolean }>
+    | Promise<{ csrfHeaderPresent: boolean; csrfCookiePresent: boolean; csrfValuesMatch: boolean }>
     | undefined;
   page.on("request", (request) => {
     const url = new URL(request.url());
@@ -269,12 +269,20 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
       return;
     }
 
-    ddsRequestDiagnostic = request.allHeaders().then((headers) => ({
-      csrfHeaderPresent: Boolean(headers["x-csrf-token"]),
-      csrfCookiePresent: (headers.cookie ?? "")
+    ddsRequestDiagnostic = request.allHeaders().then((headers) => {
+      const csrfHeader = headers["x-csrf-token"];
+      const csrfCookie = (headers.cookie ?? "")
         .split(";")
-        .some((part) => part.trim().startsWith("csrf-token=")),
-    }));
+        .map((part) => part.trim())
+        .find((part) => part.startsWith("csrf-token="))
+        ?.slice("csrf-token=".length);
+
+      return {
+        csrfHeaderPresent: Boolean(csrfHeader),
+        csrfCookiePresent: Boolean(csrfCookie),
+        csrfValuesMatch: Boolean(csrfHeader && csrfCookie && csrfHeader === csrfCookie),
+      };
+    });
   });
   let browserSentEdgeKey = false;
   page.on('request', (request) => {
@@ -330,7 +338,9 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
     "[browser-api-diagnostic] POST /dds csrf_header=" +
       Boolean(requestDiagnostic?.csrfHeaderPresent) +
       " csrf_cookie=" +
-      Boolean(requestDiagnostic?.csrfCookiePresent),
+      Boolean(requestDiagnostic?.csrfCookiePresent) +
+      " csrf_match=" +
+      Boolean(requestDiagnostic?.csrfValuesMatch),
   );
   console.error("[browser-api-response] POST /dds status=" + created.status);
   expect(created.status).toBe(201);
