@@ -1,5 +1,16 @@
 import { openPdfForPrint, openUrlInNewTab, resolveSafeBrowserUrl } from './print-utils';
 
+const originalStorageOrigins = process.env.NEXT_PUBLIC_STORAGE_ALLOWED_URL_PREFIXES;
+
+beforeAll(() => {
+  process.env.NEXT_PUBLIC_STORAGE_ALLOWED_URL_PREFIXES =
+    'https://bucket.r2.cloudflarestorage.com/,https://s3.us-east-005.backblazeb2.com/Sgs-Seguranca';
+});
+
+afterAll(() => {
+  process.env.NEXT_PUBLIC_STORAGE_ALLOWED_URL_PREFIXES = originalStorageOrigins;
+});
+
 describe('resolveSafeBrowserUrl', () => {
   const originalAppUrl = process.env.NEXT_PUBLIC_APP_URL;
 
@@ -12,28 +23,20 @@ describe('resolveSafeBrowserUrl', () => {
   });
 
   it('aceita URLs https e blob para documentos', () => {
-    expect(
-      resolveSafeBrowserUrl('https://bucket.r2.cloudflarestorage.com/document.pdf'),
-    ).toBe('https://bucket.r2.cloudflarestorage.com/document.pdf');
-    expect(
-      resolveSafeBrowserUrl(
-        'https://s3.us-east-005.backblazeb2.com/Sgs-Seguranca/document.pdf',
-      ),
-    ).toBe(
-      'https://s3.us-east-005.backblazeb2.com/Sgs-Seguranca/document.pdf',
+    expect(resolveSafeBrowserUrl('https://bucket.r2.cloudflarestorage.com/document.pdf')).toBe(
+      'https://bucket.r2.cloudflarestorage.com/document.pdf',
     );
+    expect(
+      resolveSafeBrowserUrl('https://s3.us-east-005.backblazeb2.com/Sgs-Seguranca/document.pdf'),
+    ).toBe('https://s3.us-east-005.backblazeb2.com/Sgs-Seguranca/document.pdf');
     expect(resolveSafeBrowserUrl('blob:https://app.sgsseguranca.com.br/123')).toBe(
       'blob:https://app.sgsseguranca.com.br/123',
     );
   });
 
   it('rejeita protocolos inseguros para abertura de documentos', () => {
-    expect(() => resolveSafeBrowserUrl('javascript:alert(1)')).toThrow(
-      /URL bloqueada/i,
-    );
-    expect(() => resolveSafeBrowserUrl('data:text/html,evil')).toThrow(
-      /URL bloqueada/i,
-    );
+    expect(() => resolveSafeBrowserUrl('javascript:alert(1)')).toThrow(/URL bloqueada/i);
+    expect(() => resolveSafeBrowserUrl('data:text/html,evil')).toThrow(/URL bloqueada/i);
   });
 });
 
@@ -48,10 +51,7 @@ describe('openPdfForPrint', () => {
     jest.spyOn(window, 'open').mockReturnValue(null);
 
     expect(
-      openPdfForPrint(
-        'https://bucket.r2.cloudflarestorage.com/document.pdf',
-        onPopupBlocked,
-      ),
+      openPdfForPrint('https://bucket.r2.cloudflarestorage.com/document.pdf', onPopupBlocked),
     ).toBe(false);
     expect(onPopupBlocked).toHaveBeenCalledTimes(1);
   });
@@ -74,18 +74,14 @@ describe('openPdfForPrint', () => {
       ),
     ).toBe(true);
     expect(openSpy).not.toHaveBeenCalled();
-    expect(fakeWindow.location.href).toBe(
-      'https://bucket.r2.cloudflarestorage.com/document.pdf',
-    );
+    expect(fakeWindow.location.href).toBe('https://bucket.r2.cloudflarestorage.com/document.pdf');
   });
 
   it('revoga blob URL depois que a janela de impressão teve tempo de consumi-la', () => {
     jest.useFakeTimers();
     const originalAppUrl = process.env.NEXT_PUBLIC_APP_URL;
     process.env.NEXT_PUBLIC_APP_URL = 'https://app.example.test';
-    const revokeObjectURL = jest
-      .spyOn(URL, 'revokeObjectURL')
-      .mockImplementation(() => undefined);
+    const revokeObjectURL = jest.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
     const fakeWindow = {
       opener: {},
       location: { href: '' },
@@ -99,9 +95,7 @@ describe('openPdfForPrint', () => {
 
       jest.advanceTimersByTime(60_000);
 
-      expect(revokeObjectURL).toHaveBeenCalledWith(
-        'blob:https://app.example.test/temporary-pdf',
-      );
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:https://app.example.test/temporary-pdf');
     } finally {
       process.env.NEXT_PUBLIC_APP_URL = originalAppUrl;
     }
@@ -118,10 +112,7 @@ describe('openUrlInNewTab', () => {
     const openSpy = jest.spyOn(window, 'open').mockReturnValue(null);
 
     expect(
-      openUrlInNewTab(
-        'https://bucket.r2.cloudflarestorage.com/document.pdf',
-        onPopupBlocked,
-      ),
+      openUrlInNewTab('https://bucket.r2.cloudflarestorage.com/document.pdf', onPopupBlocked),
     ).toBe(false);
     expect(openSpy).toHaveBeenCalledTimes(1);
     expect(onPopupBlocked).toHaveBeenCalledTimes(1);
