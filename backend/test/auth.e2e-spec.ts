@@ -50,7 +50,7 @@ describeE2E('Authentication (e2e)', () => {
   });
 
   describe('/auth/login (POST)', () => {
-    it('should login with valid credentials', () => {
+    it('should login with valid credentials', async () => {
       return request(getHttpServer())
         .post('/auth/login')
         .set(await getCsrfHeaders(getHttpServer()))
@@ -64,7 +64,7 @@ describeE2E('Authentication (e2e)', () => {
         });
     });
 
-    it('should reject invalid credentials', () => {
+    it('should reject invalid credentials', async () => {
       return request(getHttpServer())
         .post('/auth/login')
         .set(await getCsrfHeaders(getHttpServer()))
@@ -76,7 +76,7 @@ describeE2E('Authentication (e2e)', () => {
         });
     });
 
-    it('should validate input format', () => {
+    it('should validate input format', async () => {
       return request(getHttpServer())
         .post('/auth/login')
         .set(await getCsrfHeaders(getHttpServer()))
