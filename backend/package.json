@@ -281,7 +281,7 @@
     "qs": "6.17.1",
     "path-to-regexp": "^8.4.0",
     "brace-expansion": "^5.0.8",
-    "minimatch": "^11.0.9",
+    "minimatch": "^11.0.10",
     "glob@^10": "^14.0.6",
     "glob@^13": "^14.0.6",
     "yaml": "^2.8.3",
