@@ -329,15 +329,21 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
     }
   });
   const admin = await browserUiLogin(page, cpf!, password!);
-  expectedCsrfHeader = admin.csrfBootstrapToken;
-  expectedCsrfCookie = admin.csrfBootstrapCookie;
-  const csrfToken = admin.csrfToken;
+  const csrfRefresh = await browserApi(page, { path: '/auth/csrf' });
+  expect(csrfRefresh.status).toBe(200);
+  const csrfToken =
+    typeof csrfRefresh.payload?.csrfToken === 'string'
+      ? csrfRefresh.payload.csrfToken
+      : '';
+  expect(csrfToken).toBeTruthy();
   const accessToken = admin.accessToken;
   const user = admin.user;
 
   const cookies = await context.cookies(apiOrigin!);
   const refreshCookie = cookies.find((cookie) => cookie.name === 'refresh_token');
   const csrfCookie = cookies.find((cookie) => cookie.name === 'csrf-token');
+  expectedCsrfHeader = csrfToken;
+  expectedCsrfCookie = csrfCookie?.value;
   expect(refreshCookie?.httpOnly).toBe(true);
   expect(refreshCookie?.path).toBe('/');
   expect(refreshCookie?.domain).toBe('127.0.0.1');
