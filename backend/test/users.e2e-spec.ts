@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Role } from '../src/modules/auth/enums/roles.enum';
+import { generateTotpCode } from '../src/modules/auth/utils/totp.util';
 import { TestApp, type LoginSession } from './helpers/test-app';
 
 const describeE2E =
@@ -101,8 +102,8 @@ describeE2E('Users E2E Tests', () => {
         company_id: companyId,
       });
 
-    expect(response.status).toBe(400);
-    expect((response.body as { statusCode?: number }).statusCode).toBe(400);
+    expect(response.status).toBe(409);
+    expect((response.body as { statusCode?: number }).statusCode).toBe(409);
   });
 
   it('should validate required fields', async () => {
@@ -164,6 +165,30 @@ describeE2E('Users E2E Tests', () => {
   });
 
   it('should delete user', async () => {
+    const enrollmentResponse = await testApp
+      .request()
+      .post('/auth/mfa/enroll')
+      .set(testApp.authHeaders(adminSession))
+      .set(await testApp.csrfHeaders());
+    expect(enrollmentResponse.status).toBe(201);
+
+    const enrollmentBody = enrollmentResponse.body as {
+      manualEntryKey?: unknown;
+    };
+    const manualEntryKey = enrollmentBody.manualEntryKey;
+    if (typeof manualEntryKey !== 'string' || manualEntryKey.length === 0) {
+      throw new Error('MFA enrollment response is missing its TOTP key');
+    }
+    const totpCode = generateTotpCode({ secret: manualEntryKey });
+
+    const activationResponse = await testApp
+      .request()
+      .post('/auth/mfa/activate')
+      .set(testApp.authHeaders(adminSession))
+      .set(await testApp.csrfHeaders())
+      .send({ code: totpCode });
+    expect(activationResponse.status).toBe(201);
+
     const stepUpResponse = await testApp
       .request()
       .post('/auth/step-up/verify')
@@ -171,12 +196,11 @@ describeE2E('Users E2E Tests', () => {
       .set(await testApp.csrfHeaders())
       .send({
         reason: 'user_delete',
-        password: TestApp.defaultPassword,
+        code: totpCode,
       });
     expect([200, 201]).toContain(stepUpResponse.status);
-    const stepUpToken = (
-      stepUpResponse.body as { stepUpToken?: string }
-    ).stepUpToken;
+    const stepUpBody = stepUpResponse.body as { stepUpToken?: string };
+    const stepUpToken = stepUpBody.stepUpToken;
     if (typeof stepUpToken !== 'string' || stepUpToken.length === 0) {
       throw new Error('Step-up response is missing its token');
     }

@@ -55,27 +55,6 @@ describeE2E('Authentication E2E', () => {
 
       expect(response.status).toBe(400);
     });
-
-    it('should apply rate limiting', async () => {
-      const csrfHeaders = await testApp.csrfHeaders();
-      const attempts = Array.from({ length: 10 }, () =>
-        testApp
-          .request()
-          .post('/auth/login')
-          .set(csrfHeaders)
-          .send({ cpf: adminCpf, password: 'invalid-e2e-password' }),
-      );
-
-      await Promise.all(attempts);
-
-      const limitedResponse = await testApp
-        .request()
-        .post('/auth/login')
-        .set(csrfHeaders)
-        .send({ cpf: adminCpf, password: 'invalid-e2e-password' });
-
-      expect(limitedResponse.status).toBe(429);
-    });
   });
 
   describe('token refresh', () => {
@@ -120,7 +99,7 @@ describeE2E('Authentication E2E', () => {
           newPassword: 'E2E-Changed-' + randomUUID() + '!9',
         });
 
-      expect(response.status).toBe(200);
+      expect(response.status).toBe(201);
     });
 
     it('should reject unauthenticated request', async () => {
@@ -134,6 +113,29 @@ describeE2E('Authentication E2E', () => {
         });
 
       expect(response.status).toBe(401);
+    });
+  });
+
+  describe('rate limiting', () => {
+    it('should apply rate limiting', async () => {
+      const csrfHeaders = await testApp.csrfHeaders();
+      const attempts = Array.from({ length: 10 }, () =>
+        testApp
+          .request()
+          .post('/auth/login')
+          .set(csrfHeaders)
+          .send({ cpf: adminCpf, password: 'invalid-e2e-password' }),
+      );
+
+      await Promise.all(attempts);
+
+      const limitedResponse = await testApp
+        .request()
+        .post('/auth/login')
+        .set(csrfHeaders)
+        .send({ cpf: adminCpf, password: 'invalid-e2e-password' });
+
+      expect(limitedResponse.status).toBe(429);
     });
   });
 });
