@@ -15,7 +15,7 @@ import { JwtAuthGuard } from '../src/modules/auth/jwt-auth.guard';
 import { RolesGuard } from '../src/modules/auth/roles.guard';
 import { TenantGuard } from '../src/shared/guards/tenant.guard';
 import { FileInspectionService } from '../src/shared/security/file-inspection.service';
-import { StorageService } from '../src/shared/services/storage.service';
+import { DocumentStorageService } from '../src/shared/services/document-storage.service';
 import { TenantInterceptor } from '../src/shared/tenant/tenant.interceptor';
 import { TenantService } from '../src/shared/tenant/tenant.service';
 import { DdsService } from '../src/modules/dds/dds.service';
@@ -447,7 +447,14 @@ describe('DocumentImport failure flows (e2e)', () => {
   const ddsService = {
     create: jest.fn(),
   };
-  const storageService = {
+  const documentStorageService = {
+    referenceForExistingObject: jest.fn(
+      (
+        key: string,
+        owner: { resourceType: string; resourceId: string },
+        purpose: string,
+      ) => ({ tenantId: COMPANY_ID, key, owner, purpose }),
+    ),
     uploadFile: jest.fn().mockResolvedValue(undefined),
     downloadFileBuffer: jest.fn().mockResolvedValue(Buffer.from('%PDF-1.4')),
     deleteFile: jest.fn().mockResolvedValue(undefined),
@@ -524,8 +531,8 @@ describe('DocumentImport failure flows (e2e)', () => {
           useValue: tenantService,
         },
         {
-          provide: StorageService,
-          useValue: storageService,
+          provide: DocumentStorageService,
+          useValue: documentStorageService,
         },
         {
           provide: FileInspectionService,
@@ -587,11 +594,11 @@ describe('DocumentImport failure flows (e2e)', () => {
       scoreConfianca: 88,
     });
     ddsService.create.mockReset();
-    storageService.uploadFile.mockResolvedValue(undefined);
-    storageService.downloadFileBuffer.mockResolvedValue(
+    documentStorageService.uploadFile.mockResolvedValue(undefined);
+    documentStorageService.downloadFileBuffer.mockResolvedValue(
       Buffer.from('%PDF-1.4'),
     );
-    storageService.deleteFile.mockResolvedValue(undefined);
+    documentStorageService.deleteFile.mockResolvedValue(undefined);
     fileInspectionService.inspect.mockResolvedValue({
       clean: true,
       provider: 'test',

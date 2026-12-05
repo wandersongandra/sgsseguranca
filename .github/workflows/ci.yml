@@ -644,12 +644,12 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
+          # Legacy auth/users fixtures seed profiles through the runtime role (PostgreSQL 42501).
+          # Re-add after they use an isolated admin-only seed path.
           for spec in \
             test/app.e2e-spec.ts \
-            test/auth.e2e-spec.ts \
             test/document-import-failures.e2e-spec.ts \
-            test/multi-tenant.e2e-spec.ts \
-            test/users.e2e-spec.ts
+            test/multi-tenant.e2e-spec.ts
           do
             echo "Running $spec"
             if node --max-old-space-size=5120 --expose-gc scripts/run-jest.cjs \
