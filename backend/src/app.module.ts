@@ -861,6 +861,12 @@ export const validationSchema = Joi.object({
     .valid('openai', 'nvidia', 'anthropic', 'gemini', 'stub', 'local')
     .default('openai'),
   FEATURE_AI_ENABLED: Joi.string().valid('true', 'false').optional(),
+  AI_IMAGE_ANALYSIS_ENABLED: Joi.string()
+    .trim()
+    .valid('true', 'false')
+    .insensitive()
+    .optional()
+    .allow(''),
   OPENAI_API_KEY: Joi.string().optional().allow(''),
   OPENAI_BASE_URL: Joi.string().uri().optional().allow(''),
   OPENAI_MODEL: Joi.string().optional().allow(''),
