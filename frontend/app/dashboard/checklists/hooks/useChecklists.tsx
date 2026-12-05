@@ -9,6 +9,7 @@ import React from 'react';
 import { openPdfForPrint, openUrlInNewTab } from '@/lib/print-utils';
 import { runWithMutationLock } from '@/lib/mutation-lock';
 import { isAiEnabled } from '@/lib/featureFlags';
+import { fetchGovernedPdfBlob } from '@/lib/pdf/fetchGovernedPdfBlob';
 import { resolveGovernedPdfConsumption } from '@/lib/governedPdfFallback';
 import { safeFormatDate } from '@/lib/date/safeFormat';
 import { base64ToPdfBlob } from '@/lib/pdf/pdfFile';
@@ -107,15 +108,33 @@ useEffect(() => {
     loadChecklists();
   }, [loadChecklists]);
 
-  const generateChecklistPdfPayload = useCallback(async (checklist: Checklist, draftWatermark: boolean) => {
+  const generateDraftChecklistPdfPayload = useCallback(async (checklist: Checklist) => {
     const signatures = await signaturesService.findByChecklist(checklist.id);
     const { generateChecklistPdf } = await loadChecklistPdfGenerator();
     return (await generateChecklistPdf(checklist, signatures, {
       save: false,
       output: 'base64',
-      draftWatermark,
+      draftWatermark: true,
     })) as { base64: string; filename: string } | undefined;
   }, []);
+
+  const openGovernedChecklistPdf = useCallback(
+    async (url: string, action: 'download' | 'print') => {
+      const { blob } = await fetchGovernedPdfBlob(url);
+      const fileURL = URL.createObjectURL(blob);
+
+      if (action === 'print') {
+        openPdfForPrint(fileURL, () => {
+          toast.info('Pop-up bloqueado. Abrimos o PDF na mesma aba para impressão.');
+        });
+      } else {
+        openUrlInNewTab(fileURL);
+      }
+
+      setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
+    },
+    [],
+  );
 
   const handleDownloadPdf = useCallback(async (checklist: Checklist) => {
     try {
@@ -127,15 +146,16 @@ useEffect(() => {
         documentLabel: 'checklist',
       });
       if (resolution.mode === 'governed_url') {
-        openUrlInNewTab(resolution.url);
+        await openGovernedChecklistPdf(resolution.url, 'download');
         toast.success('PDF aberto com sucesso!');
         return;
       }
+      if (resolution.mode === 'blocked') {
+        toast.warning(resolution.message);
+        return;
+      }
       toast.info(resolution.message);
-      const result = await generateChecklistPdfPayload(
-        checklist,
-        resolution.mode === 'local_generation',
-      );
+      const result = await generateDraftChecklistPdfPayload(checklist);
       if (!result?.base64) {
         throw new Error('Falha ao gerar o PDF do checklist.');
       }
@@ -148,7 +168,7 @@ useEffect(() => {
     } finally {
       setPrintingId(null);
     }
-  }, [generateChecklistPdfPayload]);
+  }, [generateDraftChecklistPdfPayload, openGovernedChecklistPdf]);
 
   const handleSendEmail = useCallback(async (checklist: Checklist) => {
     try {
@@ -191,16 +211,15 @@ useEffect(() => {
         documentLabel: 'checklist',
       });
       if (resolution.mode === 'governed_url') {
-        openPdfForPrint(resolution.url, () => {
-          toast.info('Pop-up bloqueado. Abrimos o PDF na mesma aba para impressão.');
-        });
+        await openGovernedChecklistPdf(resolution.url, 'print');
+        return;
+      }
+      if (resolution.mode === 'blocked') {
+        toast.warning(resolution.message);
         return;
       }
       toast.info(resolution.message);
-      const result = await generateChecklistPdfPayload(
-        checklist,
-        resolution.mode === 'local_generation',
-      );
+      const result = await generateDraftChecklistPdfPayload(checklist);
       if (result?.base64) {
         const fileURL = URL.createObjectURL(base64ToPdfBlob(result.base64));
         openPdfForPrint(fileURL, () => {
@@ -213,7 +232,7 @@ useEffect(() => {
     } finally {
       setPrintingId(null);
     }
-  }, [generateChecklistPdfPayload]);
+  }, [generateDraftChecklistPdfPayload, openGovernedChecklistPdf]);
 
   const handleAiAnalysis = useCallback(async (id: string) => {
     if (!isAiEnabled()) return;
