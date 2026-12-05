@@ -182,6 +182,16 @@ async function browserUiLogin(
   const csrfCookieHeaders = await csrfBootstrapResponse.headerValues('set-cookie');
   const csrfCookieHeader = csrfCookieHeaders.find((header) => header.startsWith('csrf-token='));
   expect(csrfCookieHeader).toBeTruthy();
+  const csrfBootstrapCookie = csrfCookieHeader
+    ?.split(";", 1)[0]
+    ?.slice("csrf-token=".length);
+  const csrfBootstrapPayload = await csrfBootstrapResponse.json();
+  const csrfBootstrapToken =
+    typeof csrfBootstrapPayload?.csrfToken === "string"
+      ? csrfBootstrapPayload.csrfToken
+      : "";
+  expect(csrfBootstrapCookie).toBeTruthy();
+  expect(csrfBootstrapToken).toBeTruthy();
   expect(csrfCookieHeader).not.toMatch(/httponly/i);
   expect(csrfCookieHeader).not.toMatch(/(?:^|;)\s*domain=/i);
 
@@ -191,6 +201,8 @@ async function browserUiLogin(
   expect(payload?.user?.id).toBeTruthy();
   return {
     csrfToken: String(response.request().headers()['x-csrf-token']),
+    csrfBootstrapToken: String(csrfBootstrapToken),
+    csrfBootstrapCookie: String(csrfBootstrapCookie),
     accessToken: String(payload.accessToken),
     user: payload.user as { id: string; company_id: string },
   };
@@ -257,8 +269,15 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
 
   const preflights: Array<{ status: number; headers: Record<string, string>; url: string }> = [];
   let ddsRequestDiagnostic:
-    | Promise<{ csrfHeaderPresent: boolean; csrfCookiePresent: boolean; csrfValuesMatch: boolean }>
+    | Promise<{
+        csrfHeaderPresent: boolean;
+        csrfCookiePresent: boolean;
+        csrfHeaderMatchesBootstrap: boolean;
+        csrfCookieMatchesBootstrap: boolean;
+      }>
     | undefined;
+  let expectedCsrfHeader: string | undefined;
+  let expectedCsrfCookie: string | undefined;
   page.on("request", (request) => {
     const url = new URL(request.url());
     if (
@@ -280,11 +299,17 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
       return {
         csrfHeaderPresent: Boolean(csrfHeader),
         csrfCookiePresent: Boolean(csrfCookie),
-        csrfValuesMatch: Boolean(csrfHeader && csrfCookie && csrfHeader === csrfCookie),
+        csrfHeaderMatchesBootstrap: Boolean(
+          csrfHeader && expectedCsrfHeader && csrfHeader === expectedCsrfHeader,
+        ),
+        csrfCookieMatchesBootstrap: Boolean(
+          csrfCookie && expectedCsrfCookie && csrfCookie === expectedCsrfCookie,
+        ),
       };
     });
   });
   let browserSentEdgeKey = false;
+
   page.on('request', (request) => {
     if (request.url().startsWith(apiOrigin!) && request.headers()['x-loadtest-key']) {
       browserSentEdgeKey = true;
@@ -300,6 +325,8 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
     }
   });
   const admin = await browserUiLogin(page, cpf!, password!);
+  expectedCsrfHeader = admin.csrfBootstrapToken;
+  expectedCsrfCookie = admin.csrfBootstrapCookie;
   const csrfToken = admin.csrfToken;
   const accessToken = admin.accessToken;
   const user = admin.user;
@@ -339,8 +366,10 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
       Boolean(requestDiagnostic?.csrfHeaderPresent) +
       " csrf_cookie=" +
       Boolean(requestDiagnostic?.csrfCookiePresent) +
-      " csrf_match=" +
-      Boolean(requestDiagnostic?.csrfValuesMatch),
+      " csrf_header_matches_bootstrap=" +
+      Boolean(requestDiagnostic?.csrfHeaderMatchesBootstrap) +
+      " csrf_cookie_matches_bootstrap=" +
+      Boolean(requestDiagnostic?.csrfCookieMatchesBootstrap),
   );
   console.error("[browser-api-response] POST /dds status=" + created.status);
   expect(created.status).toBe(201);
