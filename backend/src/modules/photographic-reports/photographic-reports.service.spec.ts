@@ -7,7 +7,10 @@ import {
 } from './entities/photographic-report.entity';
 import { PhotographicReportDay } from './entities/photographic-report-day.entity';
 import { PhotographicReportImage } from './entities/photographic-report-image.entity';
-import { PhotographicReportExport } from './entities/photographic-report-export.entity';
+import {
+  PhotographicReportExport,
+  PhotographicReportExportType,
+} from './entities/photographic-report-export.entity';
 import { CreatePhotographicReportDto } from './dto/create-photographic-report.dto';
 import { RequestContext } from '../../shared/middleware/request-context.middleware';
 import { DocumentStorageService } from '../../shared/services/document-storage.service';
@@ -24,6 +27,9 @@ type ImageRepoMock = Pick<
 >;
 type ExportRepoMock = Pick<Repository<PhotographicReportExport>, 'save'>;
 type DeleteFileMock = jest.MockedFunction<DocumentStorageService['deleteFile']>;
+type PhotographicReportResponse = Awaited<
+  ReturnType<PhotographicReportsService['findOne']>
+>;
 
 describe('PhotographicReportsService', () => {
   const reportRepository: jest.Mocked<ReportRepoMock> = {
@@ -685,6 +691,122 @@ describe('PhotographicReportsService', () => {
       expect(getNormalizer()([])).toBeNull();
       expect(getNormalizer()(null)).toBeNull();
       expect(getNormalizer()(undefined)).toBeNull();
+    });
+  });
+
+  describe('exportPdf()', () => {
+    it('emite o PDF oficial após exportação Word sem reabrir o relatório', async () => {
+      const updatedAt = new Date('2026-12-04T12:00:00.000Z');
+      const image = { id: 'image-1', updated_at: updatedAt };
+      const wordExport = {
+        id: 'word-export-1',
+        export_type: PhotographicReportExportType.WORD,
+        file_url: 'documents/company-1/report-1/word.docx',
+      };
+      const report = {
+        id: 'report-1',
+        company_id: 'company-1',
+        client_name: 'Cliente sintético',
+        project_name: 'Obra sintética',
+        activity_type: 'Inspeção',
+        start_date: '2026-12-04',
+        end_date: null,
+        status: PhotographicReportStatus.EXPORTADO,
+        updated_at: updatedAt,
+        days: [],
+        images: [image],
+        exports: [wordExport],
+        final_pdf_hash_sha256: null,
+        pdf_generated_at: null,
+      };
+      const lockedReport = {
+        ...report,
+        pdf_file_key: null,
+      } as unknown as PhotographicReport;
+      const pdfBuffer = Buffer.from('synthetic official pdf');
+
+      jest
+        .spyOn(service, 'findOne')
+        .mockResolvedValue(report as unknown as PhotographicReportResponse);
+      reportRepository.findOne.mockResolvedValue(lockedReport);
+      jest
+        .spyOn(
+          service as unknown as {
+            buildPdfBuffer: (value: unknown) => Promise<Buffer>;
+          },
+          'buildPdfBuffer',
+        )
+        .mockResolvedValue(pdfBuffer);
+
+      Object.assign(documentStorageService, {
+        generateDocumentKey: jest.fn().mockReturnValue(
+          'documents/company-1/photographic-report/report-1/final.pdf',
+        ),
+        createReference: jest.fn((reference: unknown) => reference),
+        uploadFileWithCapability: jest.fn().mockResolvedValue({}),
+      });
+      const registerFinalDocument = jest.fn().mockResolvedValue(undefined);
+      Object.assign(documentGovernanceService, { registerFinalDocument });
+      const updateReport = jest.fn().mockResolvedValue({ affected: 1 });
+      Object.assign(reportRepository, { update: updateReport });
+      Object.assign(exportRepository, {
+        create: jest.fn((entity: unknown) => entity),
+      });
+      exportRepository.save.mockResolvedValue(
+        {} as PhotographicReportExport,
+      );
+
+      await expect(service.exportPdf('report-1')).resolves.toMatchObject({
+        buffer: pdfBuffer,
+      });
+      expect(registerFinalDocument).toHaveBeenCalledTimes(1);
+      expect(updateReport).toHaveBeenCalledWith(
+        { id: 'report-1', company_id: 'company-1' },
+        { status: PhotographicReportStatus.EXPORTADO },
+      );
+    });
+
+    it('reusa os bytes do PDF oficial armazenado em vez de renderizá-lo novamente', async () => {
+      const report = {
+        id: 'report-1',
+        company_id: 'company-1',
+        status: PhotographicReportStatus.EXPORTADO,
+        images: [{ id: 'image-1' }],
+        exports: [
+          {
+            id: 'pdf-export-1',
+            export_type: PhotographicReportExportType.PDF,
+            file_url: 'documents/company-1/report-1/final.pdf',
+          },
+        ],
+        final_pdf_hash_sha256: 'synthetic-hash',
+        pdf_generated_at: '2026-12-04T12:00:00.000Z',
+      };
+      const storedBuffer = Buffer.from('stored official pdf');
+
+      jest
+        .spyOn(service, 'findOne')
+        .mockResolvedValue(report as unknown as PhotographicReportResponse);
+      const downloadSpy = jest
+        .spyOn(service, 'downloadExport')
+        .mockResolvedValue({
+          buffer: storedBuffer,
+          fileName: 'official.pdf',
+          mimeType: 'application/pdf',
+        });
+      const buildPdfSpy = jest.spyOn(
+        service as unknown as {
+          buildPdfBuffer: (value: unknown) => Promise<Buffer>;
+        },
+        'buildPdfBuffer',
+      );
+
+      await expect(service.exportPdf('report-1')).resolves.toEqual({
+        buffer: storedBuffer,
+        fileName: 'official.pdf',
+      });
+      expect(downloadSpy).toHaveBeenCalledWith('report-1', 'pdf-export-1');
+      expect(buildPdfSpy).not.toHaveBeenCalled();
     });
   });
 });
