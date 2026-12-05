@@ -47,6 +47,8 @@ import {
 } from '@/services/arrsService';
 const loadArrPdfGenerator = () => import('@/lib/pdf/arrGenerator');
 import { base64ToPdfBlob, base64ToPdfFile } from '@/lib/pdf/pdfFile';
+import { fetchGovernedPdfBlob } from '@/lib/pdf/fetchGovernedPdfBlob';
+import { canPreviewArrPdf, resolveArrPdfAccess } from './governedPdfAccess';
 import { openPdfForPrint, openUrlInNewTab } from '@/lib/print-utils';
 import { buildPdfFilename } from '@/lib/pdf-system/core/format';
 import { cn } from '@/lib/utils';
@@ -215,7 +217,7 @@ useEffect(() => {
 
   const ensureGovernedPdf = async (arr: Arr) => {
     const existingAccess = await arrsService.getPdfAccess(arr.id);
-    if (existingAccess.hasFinalPdf) {
+    if (existingAccess.hasFinalPdf || arr.pdf_file_key) {
       return existingAccess;
     }
 
@@ -246,20 +248,20 @@ useEffect(() => {
     try {
       setBusyArrId(arr.id);
       const access = await ensureGovernedPdf(arr);
-      if (access.availability === 'ready' && access.url) {
-        openUrlInNewTab(access.url);
-        return;
+      const resolution = resolveArrPdfAccess(
+        access,
+        Boolean(arr.pdf_file_key),
+      );
+      if (resolution.kind !== 'stored') {
+        throw new Error(
+          resolution.kind === 'unavailable'
+            ? resolution.message
+            : 'O PDF final governado ainda não foi emitido.',
+        );
       }
 
-      toast.warning(
-        access.message ||
-          'PDF final emitido, mas a URL segura não está disponível agora. Abrimos a cópia oficial local.',
-      );
-      const base64 = await generateLocalArrPdfBase64(arr, {
-        draftWatermark: false,
-        finalMode: true,
-      });
-      const fileUrl = URL.createObjectURL(base64ToPdfBlob(base64));
+      const { blob } = await fetchGovernedPdfBlob(resolution.url);
+      const fileUrl = URL.createObjectURL(blob);
       openUrlInNewTab(fileUrl);
       setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000);
     } catch (error) {
@@ -278,56 +280,15 @@ useEffect(() => {
   const handlePrint = async (arr: Arr) => {
     try {
       setBusyArrId(arr.id);
-      if (canManageArrs) {
-        if (arr.pdf_file_key) {
-          const access = await arrsService.getPdfAccess(arr.id);
-          if (access.availability === 'ready' && access.url) {
-            openPdfForPrint(access.url, () => {
-              toast.info('Pop-up bloqueado. O PDF foi aberto na mesma aba.');
-            });
-            return;
-          }
-
-          toast.warning(
-            access.message ||
-              'PDF final governado encontrado, mas a URL segura não está disponível agora. Abrimos a cópia oficial local para impressão.',
-          );
-          const base64 = await generateLocalArrPdfBase64(arr, {
-            draftWatermark: false,
-            finalMode: true,
-          });
-          const fileUrl = URL.createObjectURL(base64ToPdfBlob(base64));
-          openPdfForPrint(fileUrl, () => {
-            toast.info('Pop-up bloqueado. O PDF foi aberto na mesma aba.');
-          });
-          setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000);
-          return;
-        }
-
-        if (arr.status === 'arquivada') {
-          toast.warning(
-            'Esta ARR arquivada não possui PDF final governado para impressão.',
-          );
-          return;
-        }
-
-        const access = await ensureGovernedPdf(arr);
-        if (access.availability === 'ready' && access.url) {
-          openPdfForPrint(access.url, () => {
-            toast.info('Pop-up bloqueado. O PDF foi aberto na mesma aba.');
-          });
-          return;
-        }
-
-        toast.warning(
-          access.message ||
-            'PDF final emitido, mas a URL segura não está disponível agora. Abrimos a cópia oficial local para impressão.',
-        );
-        const base64 = await generateLocalArrPdfBase64(arr, {
-          draftWatermark: false,
-          finalMode: true,
-        });
-        const fileUrl = URL.createObjectURL(base64ToPdfBlob(base64));
+      const access = await arrsService.getPdfAccess(arr.id);
+      const resolution = resolveArrPdfAccess(
+        access,
+        Boolean(arr.pdf_file_key),
+        canPreviewArrPdf(arr.status),
+      );
+      if (resolution.kind === 'stored') {
+        const { blob } = await fetchGovernedPdfBlob(resolution.url);
+        const fileUrl = URL.createObjectURL(blob);
         openPdfForPrint(fileUrl, () => {
           toast.info('Pop-up bloqueado. O PDF foi aberto na mesma aba.');
         });
@@ -335,14 +296,8 @@ useEffect(() => {
         return;
       }
 
-      if (arr.pdf_file_key) {
-        const access = await arrsService.getPdfAccess(arr.id);
-        if (access.availability === 'ready' && access.url) {
-          openPdfForPrint(access.url, () => {
-            toast.info('Pop-up bloqueado. O PDF foi aberto na mesma aba.');
-          });
-          return;
-        }
+      if (resolution.kind === 'unavailable') {
+        throw new Error(resolution.message);
       }
 
       const base64 = await generateLocalArrPdfBase64(arr, { draftWatermark: true });
@@ -364,9 +319,8 @@ useEffect(() => {
       setBusyArrId(arr.id);
       const currentArr = arrs.find((item) => item.id === arr.id) || arr;
       const hasGovernedPdf = Boolean(currentArr.pdf_file_key);
-      const canUseGovernedPdf = canManageArrs || hasGovernedPdf;
 
-      if (!canUseGovernedPdf) {
+      if (!canManageArrs && !hasGovernedPdf) {
         toast.warning(
           'O envio por e-mail exige um PDF final governado já emitido para esta ARR.',
         );
@@ -380,11 +334,7 @@ useEffect(() => {
         return;
       }
 
-      const access = hasGovernedPdf
-        ? await arrsService.getPdfAccess(currentArr.id)
-        : canManageArrs
-          ? await ensureGovernedPdf(currentArr)
-          : await arrsService.getPdfAccess(currentArr.id);
+      const access = await arrsService.getPdfAccess(currentArr.id);
 
       if (!access.hasFinalPdf) {
         toast.warning(

@@ -660,6 +660,74 @@ describe('CatsService', () => {
     expect(auditService.log).not.toHaveBeenCalled();
   });
 
+  describe('anexos de CAT fechada ou com PDF final', () => {
+    const input = {
+      fileBuffer: Buffer.from('conteudo-cat'),
+      originalName: 'evidencia-cat.pdf',
+      mimeType: 'application/pdf',
+    };
+    const frozen: Array<[string, Partial<Cat>]> = [
+      ['fechada', { status: 'fechada' }],
+      ['com PDF final', { pdf_file_key: 'documents/cat/final.pdf' }],
+    ];
+
+    it.each(frozen)(
+      'não inclui anexo nem envia arquivo em CAT %s',
+      async (_label, state) => {
+        catsRepository.findOne.mockResolvedValue(makeCat(state));
+
+        await expect(
+          service.addAttachment(CAT_ID, input, 'user-1'),
+        ).rejects.toThrow(BadRequestException);
+
+        expect(
+          documentStorageService.uploadFileWithCapability,
+        ).not.toHaveBeenCalled();
+        expect(catsRepository.save).not.toHaveBeenCalled();
+      },
+    );
+
+    it('descarta o upload se a CAT for fechada antes da gravação', async () => {
+      catsRepository.findOne.mockResolvedValue(makeCat());
+      _lockedCatRow = makeCat({ status: 'fechada' }) as unknown as Record<
+        string,
+        unknown
+      >;
+
+      await expect(
+        service.addAttachment(CAT_ID, input, 'user-1'),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(catsRepository.save).not.toHaveBeenCalled();
+      expect(documentStorageService.deleteFile).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(frozen)(
+      'não remove anexo nem apaga o arquivo em CAT %s',
+      async (_label, state) => {
+        const attachment = {
+          id: 'attachment-1',
+          file_name: 'evidencia-cat.pdf',
+          file_key: 'cats/company-1/2026/03/file.pdf',
+          file_type: 'application/pdf',
+          category: 'geral' as const,
+          uploaded_at: new Date('2026-03-19T10:00:00Z'),
+          uploaded_by_id: 'user-1',
+        };
+        const cat = makeCat({ ...state, attachments: [attachment] });
+        catsRepository.findOne.mockResolvedValue(cat);
+        _lockedCatRow = cat as unknown as Record<string, unknown>;
+
+        await expect(
+          service.removeAttachment(CAT_ID, attachment.id, 'user-1'),
+        ).rejects.toThrow(BadRequestException);
+
+        expect(catsRepository.save).not.toHaveBeenCalled();
+        expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+      },
+    );
+  });
+
   it('remove o arquivo do storage ao excluir anexo da CAT', async () => {
     const attachment = {
       id: 'attachment-1',
