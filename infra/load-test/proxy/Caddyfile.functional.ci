@@ -10,7 +10,7 @@
 :80 {
   @preflight {
     method OPTIONS
-    path /auth/* /dds/*
+    path /auth /auth/* /dds /dds/*
   }
   handle @preflight {
     reverse_proxy proxy-loadtest:80 {
@@ -35,7 +35,7 @@
 
   @application_api {
     method GET POST PATCH DELETE
-    path /auth/* /dds/*
+    path /auth /auth/* /dds /dds/*
   }
   handle @application_api {
     request_body {
