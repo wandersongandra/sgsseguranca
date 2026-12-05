@@ -74,3 +74,7 @@ export function canIssueAuditFinalPdf(
     access.availability === "not_emitted"
   );
 }
+
+export function canSendAuditEmail(access: AuditPdfAccess): boolean {
+  return access.hasFinalPdf;
+}

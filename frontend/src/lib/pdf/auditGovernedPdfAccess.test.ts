@@ -1,5 +1,6 @@
 import {
   canIssueAuditFinalPdf,
+  canSendAuditEmail,
   resolveAuditPdfAccess,
 } from "./auditGovernedPdfAccess";
 
@@ -86,5 +87,37 @@ describe("resolveAuditPdfAccess", () => {
       ),
     ).toBe(false);
     expect(canIssueAuditFinalPdf(notEmitted, true)).toBe(false);
+  });
+});
+
+describe("canSendAuditEmail", () => {
+  it("allows server-side delivery of a stored final PDF without a signed URL", () => {
+    expect(
+      canSendAuditEmail(
+        {
+          hasFinalPdf: true,
+          availability: "registered_without_signed_url",
+          url: null,
+          message: "A URL segura não está disponível.",
+        },
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects email when the final PDF has not been emitted", () => {
+    expect(canSendAuditEmail(notEmitted)).toBe(false);
+  });
+
+  it("rejects email when the access endpoint reports no final PDF", () => {
+    expect(
+      canSendAuditEmail(
+        {
+          hasFinalPdf: false,
+          availability: "registered_without_signed_url",
+          url: null,
+          message: null,
+        },
+      ),
+    ).toBe(false);
   });
 });

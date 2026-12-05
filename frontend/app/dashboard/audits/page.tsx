@@ -32,6 +32,7 @@ import { buildPdfFilename } from "@/lib/pdf-system/core/format";
 import { fetchGovernedPdfBlob } from "@/lib/pdf/fetchGovernedPdfBlob";
 import {
   canIssueAuditFinalPdf,
+  canSendAuditEmail,
   resolveAuditPdfAccess,
 } from "@/lib/pdf/auditGovernedPdfAccess";
 import { correctiveActionsService } from "@/services/correctiveActionsService";
@@ -362,12 +363,11 @@ useEffect(() => {
     try {
       toast.loading("Preparando documento para envio...", { id: toastId });
       const access = await getGovernedPdfAccess(audit.id);
-      const resolution = resolveAuditPdfAccess(
-        access,
-        Boolean(audit.pdf_file_key),
-      );
-      if (resolution.kind !== "stored") {
-        throw new Error(resolution.message);
+      if (!canSendAuditEmail(access)) {
+        throw new Error(
+          access.message ||
+            "Esta auditoria ainda não possui PDF final governado.",
+        );
       }
 
       setSelectedDoc({
