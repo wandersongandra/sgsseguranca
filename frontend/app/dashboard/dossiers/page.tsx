@@ -25,7 +25,15 @@ export default function DossiersPage() {
   const [selectedSite, setSelectedSite] = useState<Site | null>(null);
   const [sites, setSites] = useState<Site[]>([]);
   const [loading, setLoading] = useState(true);
-  const [downloading, setDownloading] = useState<null | 'employee' | 'site' | 'employee-bundle' | 'site-bundle'>(
+  const [downloading, setDownloading] = useState<
+    | null
+    | 'employee'
+    | 'site'
+    | 'employee-issue'
+    | 'site-issue'
+    | 'employee-bundle'
+    | 'site-bundle'
+  >(
     null,
   );
   const [userSearch, setUserSearch] = useState('');
@@ -262,12 +270,12 @@ export default function DossiersPage() {
     try {
       setDownloading('employee');
       await dossiersService.downloadEmployeePdf(selectedUserId);
-      toast.success('Dossie do colaborador gerado.');
+      toast.success('PDF final do dossiê do colaborador aberto.');
     } catch (error) {
-      logger.error('Erro ao gerar dossie colaborador:', error);
+      logger.error('Erro ao abrir dossiê do colaborador:', error);
       const message = await extractApiErrorMessage(
         error,
-        'Falha ao gerar dossiê do colaborador.',
+        'Falha ao abrir o PDF final do dossiê do colaborador.',
       );
       toast.error(message);
     } finally {
@@ -288,14 +296,66 @@ export default function DossiersPage() {
     try {
       setDownloading('site');
       await dossiersService.downloadSitePdf(selectedSiteId);
-      toast.success('Dossie da obra/setor gerado.');
+      toast.success('PDF final do dossiê da obra/setor aberto.');
     } catch (error) {
-      logger.error('Erro ao gerar dossie obra:', error);
+      logger.error('Erro ao abrir dossiê da obra:', error);
       const message = await extractApiErrorMessage(
         error,
-        'Falha ao gerar dossiê da obra/setor.',
+        'Falha ao abrir o PDF final do dossiê da obra/setor.',
       );
       toast.error(message);
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  const issueEmployee = async () => {
+    if (!canViewDossiers) {
+      toast.error('Você não tem permissão para emitir o PDF do dossiê.');
+      return;
+    }
+    if (!selectedUserId) {
+      toast.error('Selecione um colaborador.');
+      return;
+    }
+    try {
+      setDownloading('employee-issue');
+      await dossiersService.issueEmployeeFinalPdf(selectedUserId);
+      toast.success('PDF final do dossiê do colaborador emitido.');
+    } catch (error) {
+      logger.error('Erro ao emitir dossiê do colaborador:', error);
+      toast.error(
+        await extractApiErrorMessage(
+          error,
+          'Falha ao emitir o PDF final do dossiê do colaborador.',
+        ),
+      );
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  const issueSite = async () => {
+    if (!canViewDossiers) {
+      toast.error('Você não tem permissão para emitir o PDF do dossiê.');
+      return;
+    }
+    if (!selectedSiteId) {
+      toast.error('Selecione uma obra/setor.');
+      return;
+    }
+    try {
+      setDownloading('site-issue');
+      await dossiersService.issueSiteFinalPdf(selectedSiteId);
+      toast.success('PDF final do dossiê da obra/setor emitido.');
+    } catch (error) {
+      logger.error('Erro ao emitir dossiê da obra:', error);
+      toast.error(
+        await extractApiErrorMessage(
+          error,
+          'Falha ao emitir o PDF final do dossiê da obra/setor.',
+        ),
+      );
     } finally {
       setDownloading(null);
     }
@@ -431,7 +491,18 @@ export default function DossiersPage() {
             className="mt-3 flex w-full items-center justify-center rounded-md bg-[var(--ds-color-action-primary)] px-3 py-2 text-sm font-medium text-white hover:bg-[var(--ds-color-action-primary-hover)] disabled:opacity-60"
           >
             <FileDown className="mr-2 h-4 w-4" />
-            {downloading === 'employee' ? 'Gerando...' : 'Baixar PDF'}
+            {downloading === 'employee' ? 'Abrindo...' : 'Baixar PDF final'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void issueEmployee()}
+            disabled={loading || downloading !== null || !selectedUserId}
+            className="mt-2 flex w-full items-center justify-center rounded-md border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-sm font-medium text-[var(--ds-color-text-primary)] hover:bg-[var(--ds-color-surface-muted)] disabled:opacity-60"
+          >
+            <ShieldCheck className="mr-2 h-4 w-4" />
+            {downloading === 'employee-issue'
+              ? 'Emitindo...'
+              : 'Emitir PDF final'}
           </button>
           <button
             type="button"
@@ -487,7 +558,18 @@ export default function DossiersPage() {
             className="mt-3 flex w-full items-center justify-center rounded-md bg-[var(--ds-color-action-primary)] px-3 py-2 text-sm font-medium text-white hover:bg-[var(--ds-color-action-primary-hover)] disabled:opacity-60"
           >
             <FileDown className="mr-2 h-4 w-4" />
-            {downloading === 'site' ? 'Gerando...' : 'Baixar PDF'}
+            {downloading === 'site' ? 'Abrindo...' : 'Baixar PDF final'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void issueSite()}
+            disabled={loading || downloading !== null || !selectedSiteId}
+            className="mt-2 flex w-full items-center justify-center rounded-md border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-sm font-medium text-[var(--ds-color-text-primary)] hover:bg-[var(--ds-color-surface-muted)] disabled:opacity-60"
+          >
+            <ShieldCheck className="mr-2 h-4 w-4" />
+            {downloading === 'site-issue'
+              ? 'Emitindo...'
+              : 'Emitir PDF final'}
           </button>
           <button
             type="button"
