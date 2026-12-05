@@ -166,7 +166,7 @@ describeE2E('Users E2E Tests', () => {
   });
 
   it('should delete user', async () => {
-    const deletionProfile = testApp.getUser('tenantA', Role.COLABORADOR);
+    const deletionProfile = testApp.getUser('tenantA', Role.TRABALHADOR);
     const deletionProfileId = deletionProfile.profileId;
     const deletionCreateResponse = await testApp
       .request()
