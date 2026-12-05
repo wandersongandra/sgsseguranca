@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/unbound-method */
 import { BadRequestException, UnauthorizedException } from '@nestjs/common';
+import { HTTP_CODE_METADATA } from '@nestjs/common/constants';
 import { AuthController } from './auth.controller';
 import type { AuthService } from './auth.service';
 import type { UsersService } from '../users/users.service';
@@ -35,6 +36,12 @@ type MockResponse = Response & {
 };
 
 describe('AuthController security hardening', () => {
+  it('returns HTTP 200 for successful login', () => {
+    expect(
+      Reflect.getMetadata(HTTP_CODE_METADATA, AuthController.prototype.login),
+    ).toBe(200);
+  });
+
   let controller: AuthController;
   let authService: Pick<
     AuthService,

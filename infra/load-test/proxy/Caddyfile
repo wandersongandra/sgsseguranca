@@ -29,10 +29,6 @@ https://api-loadtest.sgsseguranca.com.br {
     Referrer-Policy "no-referrer"
   }
 
-  request_body {
-    max_size 20MB
-  }
-
   @public_health path /health/public
   handle @public_health {
     reverse_proxy proxy-loadtest:80 {
@@ -45,8 +41,49 @@ https://api-loadtest.sgsseguranca.com.br {
     }
   }
 
+  @video_upload {
+    method POST
+    path_regexp ^/dds/[^/]+/videos/?$
+    header X-Loadtest-Key {$LOADTEST_PROXY_KEY}
+  }
+  handle @video_upload {
+    request_body {
+      max_size 90MiB
+    }
+    reverse_proxy proxy-loadtest:80 {
+      transport http {
+        dial_timeout 5s
+        response_header_timeout 30s
+        read_timeout 60s
+        write_timeout 30s
+      }
+    }
+  }
+
+  @tenant_backup_restore {
+    method POST
+    path_regexp ^/admin/tenants/[^/]+/restore/?$
+    header X-Loadtest-Key {$LOADTEST_PROXY_KEY}
+  }
+  handle @tenant_backup_restore {
+    request_body {
+      max_size 210MiB
+    }
+    reverse_proxy proxy-loadtest:80 {
+      transport http {
+        dial_timeout 5s
+        response_header_timeout 30s
+        read_timeout 60s
+        write_timeout 30s
+      }
+    }
+  }
+
   @with_key header X-Loadtest-Key {$LOADTEST_PROXY_KEY}
   handle @with_key {
+    request_body {
+      max_size 55MiB
+    }
     reverse_proxy proxy-loadtest:80 {
       transport http {
         dial_timeout 5s
