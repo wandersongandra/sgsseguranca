@@ -55,6 +55,9 @@ import {
 } from './auth-principal.service';
 import { isLegacyCpfPlaintextLookupEnabled } from '../privacy/cpf-plaintext-migration.util';
 
+/** Hash que a verificação realmente processa (argon2id ou bcrypt completo). */
+const VERIFIABLE_PASSWORD_HASH =
+  /^(\$argon2id\$v=\d+\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+|\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53})$/;
 const RESET_TOKEN_TTL_SECONDS = 3600; // 1 hora
 const RESET_TOKEN_CONSUMED_TTL_SECONDS = 24 * 3600; // 24h para forense/reuse detection
 const RESET_TOKEN_RATE_LIMIT_ATTEMPTS = 8;
@@ -123,17 +126,11 @@ type ForgotPasswordRateLimitResult = {
 
 @Injectable()
 export class AuthService {
-  // DUMMY_HASH: usado quando o usuário não é encontrado no banco para evitar user
-  // enumeration via timing attack. Mantido em bcrypt durante a migração gradual para
-  // argon2id — passwordService.verify() roteia corretamente pelo prefixo.
-  //
-  // AÇÃO PENDENTE (Fase 3 do plano de segurança):
-  // Antes de trocar para argon2id, confirmar com:
-  //   SELECT COUNT(*) FROM users WHERE password LIKE '$2%';
-  // Se retornar 0, gerar novo hash com:
-  //   node -e "const a=require('argon2');a.hash('dummy-placeholder-not-a-real-password').then(h=>console.log(h))"
-  // E substituir o valor abaixo pelo hash gerado.
-  private readonly DUMMY_HASH: string;
+  // Hash sem dono, conferido quando não há senha a conferir (CPF inexistente,
+  // sem senha ou com hash desconhecido), para o login levar o mesmo tempo e não
+  // revelar quais CPFs estão cadastrados. Sem um valor válido em
+  // AUTH_DUMMY_PASSWORD_HASH, é gerado com os parâmetros argon2id em uso.
+  private dummyHash?: Promise<string>;
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
@@ -152,16 +149,35 @@ export class AuthService {
     private readonly pwnedPasswordService: PwnedPasswordService,
     private readonly tenantService: TenantService,
     private readonly authPrincipalService: AuthPrincipalService,
-  ) {
-    const _envDummyHash = this.configService.get<string>(
+  ) {}
+
+  async onModuleInit(): Promise<void> {
+    // Pronto antes do primeiro login, que assim não leva o tempo de gerá-lo.
+    await this.getDummyHash();
+  }
+
+  private getDummyHash(): Promise<string> {
+    this.dummyHash ??= this.resolveDummyHash().catch((error: unknown) => {
+      this.dummyHash = undefined;
+      throw error;
+    });
+    return this.dummyHash;
+  }
+
+  private async resolveDummyHash(): Promise<string> {
+    const configured = this.configService.get<string>(
       'AUTH_DUMMY_PASSWORD_HASH',
     );
-    if (!_envDummyHash && process.env.NODE_ENV === 'production') {
-      throw new Error('AUTH_DUMMY_PASSWORD_HASH é obrigatório em produção');
+    if (configured && VERIFIABLE_PASSWORD_HASH.test(configured)) {
+      return configured;
     }
-    this.DUMMY_HASH =
-      _envDummyHash ??
-      '$2b$10$tV1AhMRqCdZTnSEV18aoR.MSJ.1zu7PIewZKDn1GkoTSqvrSNENC2';
+    if (configured) {
+      // Um valor que não é hash falha sem custo e denunciaria CPFs cadastrados.
+      this.logger.warn(
+        'AUTH_DUMMY_PASSWORD_HASH não é um hash argon2id ou bcrypt válido e foi ignorado.',
+      );
+    }
+    return this.passwordService.hash(crypto.randomBytes(32).toString('hex'));
   }
 
   private resolveFromAddress() {
@@ -233,15 +249,18 @@ export class AuthService {
     return row;
   }
 
+  private isKnownPasswordHash(storedHash: string): boolean {
+    return (
+      this.passwordService.isLegacyHash(storedHash) ||
+      storedHash.startsWith('$argon2')
+    );
+  }
+
   private async verifyPasswordAgainstStoredHash(
     password: string,
     storedHash: string,
   ): Promise<{ isMatch: boolean; needsRehash: boolean }> {
-    const isKnownHash =
-      this.passwordService.isLegacyHash(storedHash) ||
-      storedHash.startsWith('$argon2');
-
-    if (isKnownHash) {
+    if (this.isKnownPasswordHash(storedHash)) {
       const algorithm = this.passwordService.isLegacyHash(storedHash)
         ? 'bcrypt'
         : 'argon2id';
@@ -348,16 +367,16 @@ export class AuthService {
         let isMatch = false;
         let needsRehash = false;
 
-        if (user) {
-          if (user.password) {
-            const localVerification =
-              await this.verifyPasswordAgainstStoredHash(pass, user.password);
-            isMatch = localVerification.isMatch;
-            needsRehash = localVerification.needsRehash;
-          }
+        if (user?.password && this.isKnownPasswordHash(user.password)) {
+          const localVerification = await this.verifyPasswordAgainstStoredHash(
+            pass,
+            user.password,
+          );
+          isMatch = localVerification.isMatch;
+          needsRehash = localVerification.needsRehash;
         } else {
-          // Usuário não encontrado: verify dummy para evitar user enumeration por timing.
-          await this.passwordService.verify(pass, this.DUMMY_HASH);
+          // Nada a conferir: gasta o mesmo tempo e ignora o resultado.
+          await this.passwordService.verify(pass, await this.getDummyHash());
         }
 
         span.setAttribute('auth.success', isMatch && !!user);
