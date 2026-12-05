@@ -260,6 +260,8 @@ describe('openai-request.util', () => {
         metadata: {
           name: 'Wanderson',
           role: 'TST',
+          site: 'Obra Alfa',
+          full_name: 'Ana Souza',
         },
         tools: [
           {
@@ -280,7 +282,7 @@ describe('openai-request.util', () => {
           {
             role: 'user',
             content:
-              'Participantes: {"nome":"Wanderson","funcao":"TST","site":"Obra Alfa","email":"w@sgs.com"} CPF 123.456.789-00',
+              'Participantes: {"nome":"Wanderson","funcao":"TST","site":"Obra Alfa","email":"w@sgs.com"} CPF 123.456.789-00. Relato elaborado por ANA   SOUZA na obra Obra Alfa.',
           },
         ],
       },
@@ -305,6 +307,8 @@ describe('openai-request.util', () => {
     expect(messages[0].role).toBe('user');
     expect(tools[0].function.name).toBe('buscar_treinamentos_pendentes');
     expect(JSON.stringify(body)).not.toContain('Wanderson');
+    expect(JSON.stringify(body)).not.toContain('Ana Souza');
+    expect(JSON.stringify(body)).not.toContain('ANA   SOUZA');
     expect(JSON.stringify(body)).not.toContain('Obra Alfa');
     expect(JSON.stringify(body)).not.toContain('TST');
     expect(JSON.stringify(body)).not.toContain('123.456.789-00');
@@ -313,6 +317,53 @@ describe('openai-request.util', () => {
     expect(JSON.stringify(body)).toContain('[REDACTED_SITE]');
     expect(JSON.stringify(body)).toContain('[EMAIL]');
     expect(JSON.stringify(body)).toContain('[CPF]');
+  });
+
+  it('preserves image data URLs while redacting correlated identity values', async () => {
+    const imageDataUrl = 'data:image/png;base64,QU5B';
+    const fetchImpl: typeof fetch = jest
+      .fn()
+      .mockResolvedValue(new Response('{}'));
+
+    await requestOpenAiChatCompletionResponse({
+      runtime: openAiRuntime,
+      body: {
+        model: 'gpt-5-mini',
+        metadata: { name: 'QU5B' },
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'Request from QU5B.' },
+              { type: 'image_url', image_url: { url: imageDataUrl } },
+            ],
+          },
+        ],
+      },
+      configService,
+      integration:
+        createIntegrationMock() as unknown as IntegrationResilienceService,
+      circuitBreaker:
+        createCircuitBreakerMock() as unknown as OpenAiCircuitBreakerService,
+      fetchImpl,
+    });
+
+    const [, fetchOptions] = (fetchImpl as jest.Mock).mock.calls[0] as [
+      string,
+      RequestInit,
+    ];
+    const rawBody =
+      typeof fetchOptions.body === 'string' ? fetchOptions.body : '{}';
+    const body = JSON.parse(rawBody) as {
+      metadata: { name: string };
+      messages: Array<{
+        content: Array<{ image_url?: { url?: string }; text?: string }>;
+      }>;
+    };
+
+    expect(body.metadata.name).toBe('[REDACTED_NAME]');
+    expect(body.messages[0].content[0].text).toContain('[REDACTED_NAME]');
+    expect(body.messages[0].content[1].image_url?.url).toBe(imageDataUrl);
   });
 
   it('transforma abort local em erro de timeout legivel', async () => {
