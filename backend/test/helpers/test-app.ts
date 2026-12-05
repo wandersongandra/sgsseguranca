@@ -29,6 +29,7 @@ type SeedUserRecord = {
   email: string;
   role: Role;
   companyId: string;
+  profileId: string;
 };
 
 type SeedTenant = {
@@ -102,6 +103,7 @@ function resolveCookieParser(): CookieParserFactory | null {
 }
 
 export class TestApp {
+  static readonly defaultPassword = DEFAULT_PASSWORD;
   app: INestApplication;
   dataSource: DataSource;
   private companiesRepo: Repository<Company>;
@@ -520,6 +522,7 @@ export class TestApp {
       email: platformAdmin.email,
       role: Role.SUPER_ADMIN,
       companyId: companyA.id,
+      profileId: profileMap[Role.SUPER_ADMIN].id,
     };
 
     const usersTenantB = await this.seedTenantUsers({
@@ -696,6 +699,7 @@ export class TestApp {
         email: adminGeral.email,
         role: Role.ADMIN_GERAL,
         companyId: input.companyId,
+        profileId: input.profileMap[Role.ADMIN_GERAL].id,
       },
       admin: {
         id: admin.id,
@@ -703,6 +707,7 @@ export class TestApp {
         email: admin.email,
         role: Role.ADMIN_EMPRESA,
         companyId: input.companyId,
+        profileId: input.profileMap[Role.ADMIN_EMPRESA].id,
       },
       tst: {
         id: tst.id,
@@ -710,6 +715,7 @@ export class TestApp {
         email: tst.email,
         role: Role.TST,
         companyId: input.companyId,
+        profileId: input.profileMap[Role.TST].id,
       },
       worker: {
         id: worker.id,
@@ -717,6 +723,7 @@ export class TestApp {
         email: worker.email,
         role: Role.TRABALHADOR,
         companyId: input.companyId,
+        profileId: input.profileMap[Role.TRABALHADOR].id,
       },
     };
   }

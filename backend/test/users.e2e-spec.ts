@@ -1,154 +1,183 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import { INestApplication } from '@nestjs/common';
-import request from 'supertest';
-import { E2EHelper } from './helpers/e2e.helper';
-
-type App = Parameters<typeof request>[0];
+import { randomUUID } from 'node:crypto';
+import { Role } from '../src/modules/auth/enums/roles.enum';
+import { TestApp, type LoginSession } from './helpers/test-app';
 
 const describeE2E =
   process.env.E2E_INFRA_AVAILABLE === 'false' ? describe.skip : describe;
 
-describeE2E('Users CRUD (e2e)', () => {
-  let app: INestApplication;
-  let authCookie: string;
+function checkDigit(digits: number[], firstWeight: number): number {
+  const sum = digits.reduce(
+    (total, digit, index) => total + digit * (firstWeight - index),
+    0,
+  );
+  const remainder = sum % 11;
+  return remainder < 2 ? 0 : 11 - remainder;
+}
+
+function createValidCpf(): string {
+  const source = (Date.now().toString() + randomUUID().replace(/\D/g, ''))
+    .slice(-9)
+    .padEnd(9, '0');
+  const base = source.split('').map(Number);
+  if (new Set(base).size === 1) {
+    base[0] = (base[0] + 1) % 10;
+  }
+
+  const first = checkDigit(base, 10);
+  const second = checkDigit([...base, first], 11);
+  return [...base, first, second].join('');
+}
+
+describeE2E('Users E2E Tests', () => {
+  let testApp: TestApp;
+  let adminSession: LoginSession;
+  let companyId: string;
+  let profileId: string;
   let createdUserId: string;
+  let createdCpf: string;
+  let createdName: string;
 
   beforeAll(async () => {
-    app = await E2EHelper.createTestApp();
-    await E2EHelper.seedDatabase(app);
-
-    // Login como admin
-    const res = await request(app.getHttpServer() as App)
-      .post('/auth/login')
-      .send({ cpf: 'admin-cpf', password: 'admin-pass' });
-
-    authCookie = res.headers['set-cookie'];
+    testApp = await TestApp.create();
+    await testApp.resetDatabase();
+    adminSession = await testApp.loginAs(Role.ADMIN_EMPRESA, 'tenantA');
+    companyId = testApp.getTenant('tenantA').companyId;
+    profileId = testApp.getUser('tenantA', Role.TST).profileId;
   });
 
   afterAll(async () => {
-    await E2EHelper.cleanDatabase(app);
-    await app.close();
+    if (testApp) {
+      await testApp.close();
+    }
   });
 
-  describe('POST /users', () => {
-    it('should create user', () => {
-      return request(app.getHttpServer() as App)
-        .post('/users')
-        .set('Cookie', authCookie)
-        .send({
-          nome: 'New User',
-          cpf: '98765432100',
-          email: 'newuser@example.com',
-          profile_id: 'profile-123',
-          password: 'password123',
-          company_id: 'company-123',
-        })
-        .expect(201)
-        .expect((res: request.Response) => {
-          const body = res.body as { id: string; nome: string };
-          expect(body.id).toBeDefined();
-          expect(body.nome).toBe('New User');
-          createdUserId = body.id;
-        });
-    });
+  it('should create user with tenant profile assignment under the runtime role', async () => {
+    createdCpf = createValidCpf();
+    createdName = 'E2E User ' + randomUUID();
+    const email = 'e2e-' + randomUUID() + '@example.test';
+    const response = await testApp
+      .request()
+      .post('/users')
+      .set(testApp.authHeaders(adminSession))
+      .set(await testApp.csrfHeaders())
+      .send({
+        nome: createdName,
+        cpf: createdCpf,
+        email,
+        profile_id: profileId,
+        password: TestApp.defaultPassword,
+        company_id: companyId,
+      });
 
-    it('should reject duplicate CPF', () => {
-      return request(app.getHttpServer() as App)
-        .post('/users')
-        .set('Cookie', authCookie)
-        .send({
-          nome: 'Duplicate',
-          cpf: '98765432100', // mesmo CPF
-          email: 'dup@example.com',
-          profile_id: 'profile-123',
-          password: 'password123',
-          company_id: 'company-123',
-        })
-        .expect(400)
-        .expect((res: request.Response) => {
-          // Check for specific error code if available, or just status
-          // The filter might return standard error format
-          const body = res.body as { statusCode: number };
-          expect(body.statusCode).toBe(400);
-        });
-    });
+    expect(response.status).toBe(201);
+    const body = response.body as { id?: unknown; nome?: unknown };
+    expect(typeof body.id).toBe('string');
+    expect(body.nome).toBe(createdName);
+    createdUserId = String(body.id);
 
-    it('should validate required fields', () => {
-      return request(app.getHttpServer() as App)
-        .post('/users')
-        .set('Cookie', authCookie)
-        .send({
-          // Missing fields
-          nome: 'Invalid User',
-        })
-        .expect(400);
-    });
+    const persisted = await testApp.setupQuery<
+      Array<{ company_id: string; profile_id: string }>
+    >('SELECT company_id, profile_id FROM users WHERE id = $1', [
+      createdUserId,
+    ]);
+    expect(persisted).toHaveLength(1);
+    expect(persisted[0].company_id).toBe(companyId);
+    expect(persisted[0].profile_id).toBe(profileId);
   });
 
-  describe('GET /users', () => {
-    it('should return list of users', () => {
-      return request(app.getHttpServer() as App)
-        .get('/users')
-        .set('Cookie', authCookie)
-        .expect(200)
-        .expect((res: request.Response) => {
-          const body = res.body as { data: any[] };
-          expect(Array.isArray(body.data)).toBe(true);
-          expect(body.data.length).toBeGreaterThan(0);
-        });
-    });
+  it('should reject duplicate CPF', async () => {
+    const response = await testApp
+      .request()
+      .post('/users')
+      .set(testApp.authHeaders(adminSession))
+      .set(await testApp.csrfHeaders())
+      .send({
+        nome: 'Duplicate E2E User',
+        cpf: createdCpf,
+        email: 'duplicate-' + randomUUID() + '@example.test',
+        profile_id: profileId,
+        password: TestApp.defaultPassword,
+        company_id: companyId,
+      });
+
+    expect(response.status).toBe(400);
+    expect((response.body as { statusCode?: number }).statusCode).toBe(400);
   });
 
-  describe('GET /users/:id', () => {
-    it('should return a single user', () => {
-      return request(app.getHttpServer() as App)
-        .get(`/users/${createdUserId}`)
-        .set('Cookie', authCookie)
-        .expect(200)
-        .expect((res: request.Response) => {
-          const body = res.body as { id: string; nome: string };
-          expect(body.id).toBe(createdUserId);
-          expect(body.nome).toBe('New User');
-        });
-    });
+  it('should validate required fields', async () => {
+    const response = await testApp
+      .request()
+      .post('/users')
+      .set(testApp.authHeaders(adminSession))
+      .set(await testApp.csrfHeaders())
+      .send({ nome: 'Incomplete E2E User' });
 
-    it('should return 404 for non-existent user', () => {
-      return request(app.getHttpServer() as App)
-        .get('/users/uuid-non-existent')
-        .set('Cookie', authCookie)
-        .expect(404);
-    });
+    expect(response.status).toBe(400);
   });
 
-  describe('PATCH /users/:id', () => {
-    it('should update user', () => {
-      return request(app.getHttpServer() as App)
-        .patch(`/users/${createdUserId}`)
-        .set('Cookie', authCookie)
-        .send({
-          nome: 'Updated User',
-        })
-        .expect(200)
-        .expect((res: request.Response) => {
-          const body = res.body as { nome: string };
-          expect(body.nome).toBe('Updated User');
-        });
-    });
+  it('should return list of users', async () => {
+    const response = await testApp
+      .request()
+      .get('/users')
+      .set(testApp.authHeaders(adminSession));
+
+    expect(response.status).toBe(200);
+    const data = (response.body as { data?: unknown }).data;
+    expect(Array.isArray(data)).toBe(true);
+    expect((data as unknown[]).length).toBeGreaterThan(0);
   });
 
-  describe('DELETE /users/:id', () => {
-    it('should delete user', () => {
-      return request(app.getHttpServer() as App)
-        .delete(`/users/${createdUserId}`)
-        .set('Cookie', authCookie)
-        .expect(200);
-    });
+  it('should return a single user', async () => {
+    const response = await testApp
+      .request()
+      .get('/users/' + createdUserId)
+      .set(testApp.authHeaders(adminSession));
 
-    it('should return 404 when getting deleted user', () => {
-      return request(app.getHttpServer() as App)
-        .get(`/users/${createdUserId}`)
-        .set('Cookie', authCookie)
-        .expect(404);
-    });
+    expect(response.status).toBe(200);
+    const body = response.body as { id?: string; nome?: string };
+    expect(body.id).toBe(createdUserId);
+    expect(body.nome).toBe(createdName);
+  });
+
+  it('should return 404 for non-existent user', async () => {
+    const response = await testApp
+      .request()
+      .get('/users/' + randomUUID())
+      .set(testApp.authHeaders(adminSession));
+
+    expect(response.status).toBe(404);
+  });
+
+  it('should update user', async () => {
+    const updatedName = 'Updated E2E User';
+    const response = await testApp
+      .request()
+      .patch('/users/' + createdUserId)
+      .set(testApp.authHeaders(adminSession))
+      .set(await testApp.csrfHeaders())
+      .send({ nome: updatedName });
+
+    expect(response.status).toBe(200);
+    expect((response.body as { nome?: string }).nome).toBe(updatedName);
+    createdName = updatedName;
+  });
+
+  it('should delete user', async () => {
+    const response = await testApp
+      .request()
+      .delete('/users/' + createdUserId)
+      .set(testApp.authHeaders(adminSession))
+      .set(await testApp.csrfHeaders());
+
+    expect(response.status).toBe(200);
+  });
+
+  it('should return 404 when getting deleted user', async () => {
+    const response = await testApp
+      .request()
+      .get('/users/' + createdUserId)
+      .set(testApp.authHeaders(adminSession));
+
+    expect(response.status).toBe(404);
   });
 });

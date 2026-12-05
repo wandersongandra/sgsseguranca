@@ -644,12 +644,14 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          # auth/users E2EHelper.seedDatabase hits profiles with SQLSTATE 42501.
-          # multi-tenant beforeAll fails while seeding userA with SQLSTATE 42501.
-          # Re-add after those fixtures can run under the intended RLS test role.
+          # These suites seed via TestApp.resetDatabase and assert product writes through the runtime role.
+          # Keep them in the disposable, non-required E2E job.
           for spec in \
             test/app.e2e-spec.ts \
-            test/document-import-failures.e2e-spec.ts
+            test/document-import-failures.e2e-spec.ts \
+            test/auth.e2e-spec.ts \
+            test/users.e2e-spec.ts \
+            test/multi-tenant.e2e-spec.ts
           do
             echo "Running $spec"
             if node --max-old-space-size=5120 --expose-gc scripts/run-jest.cjs \
