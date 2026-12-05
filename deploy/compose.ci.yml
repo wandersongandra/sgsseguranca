@@ -30,12 +30,95 @@ services:
         NEXT_PUBLIC_SOPHIE_AUTOMATION_PHASE1_ENABLED: "false"
         NEXT_PUBLIC_TURNSTILE_SITE_KEY: ""
 
+  # Retain the internal service DNS name while using the approved SeaweedFS fallback.
   s3mock:
-    # The pinned image owns /s3mockroot for its non-root cnb user.
+    image: chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d
+    command:
+      [
+        server,
+        -s3,
+        -s3.port=9090,
+        -s3.config=/etc/seaweedfs/s3.json,
+        -s3.autoCreateBucket=true,
+        -filer,
+        -filer.port=8888,
+        -filer.defaultStoreDir=/data/filer,
+        -master.port=9333,
+        -master.mdir=/data/master,
+        -master.telemetry=false,
+        -master.volumeSizeLimitMB=100,
+        -volume.max=0,
+        -volume.preStopSeconds=1,
+        -dir=/data/volumes,
+      ]
     environment:
       COM_ADOBE_TESTING_S3MOCK_STORE_ROOT: /s3mockroot
     volumes:
-      - s3mock-ci-data:/s3mockroot
+      - seaweedfs-ci-data:/data
+      - ${SEAWEEDFS_S3_CONFIG_FILE:?SEAWEEDFS_S3_CONFIG_FILE is required}:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: [CMD, curl, --fail, -I, http://localhost:9333/cluster/healthz]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  storage-bootstrap:
+    image: ${API_IMAGE:?API_IMAGE is required}
+    environment:
+      S3_CI_BOOTSTRAP_FILES_ACCESS_KEY: ${S3_CI_BOOTSTRAP_FILES_ACCESS_KEY:?S3_CI_BOOTSTRAP_FILES_ACCESS_KEY is required}
+      S3_CI_BOOTSTRAP_FILES_SECRET_KEY: ${S3_CI_BOOTSTRAP_FILES_SECRET_KEY:?S3_CI_BOOTSTRAP_FILES_SECRET_KEY is required}
+      S3_CI_BOOTSTRAP_BACKUP_ACCESS_KEY: ${S3_CI_BOOTSTRAP_BACKUP_ACCESS_KEY:?S3_CI_BOOTSTRAP_BACKUP_ACCESS_KEY is required}
+      S3_CI_BOOTSTRAP_BACKUP_SECRET_KEY: ${S3_CI_BOOTSTRAP_BACKUP_SECRET_KEY:?S3_CI_BOOTSTRAP_BACKUP_SECRET_KEY is required}
+    command:
+      - node
+      - -e
+      - |
+        const { S3Client, CreateBucketCommand } = require('@aws-sdk/client-s3');
+        const buckets = [
+          {
+            Bucket: 'sgs-files-ci',
+            accessKeyId: process.env.S3_CI_BOOTSTRAP_FILES_ACCESS_KEY,
+            secretAccessKey: process.env.S3_CI_BOOTSTRAP_FILES_SECRET_KEY,
+          },
+          {
+            Bucket: 'sgs-backups-ci',
+            accessKeyId: process.env.S3_CI_BOOTSTRAP_BACKUP_ACCESS_KEY,
+            secretAccessKey: process.env.S3_CI_BOOTSTRAP_BACKUP_SECRET_KEY,
+          },
+        ];
+        (async () => {
+          for (const { Bucket, accessKeyId, secretAccessKey } of buckets) {
+            const client = new S3Client({
+              endpoint: 'http://s3mock:9090',
+              region: 'us-east-1',
+              forcePathStyle: true,
+              credentials: { accessKeyId, secretAccessKey },
+            });
+            try {
+              await client.send(new CreateBucketCommand({ Bucket }));
+              console.log('PASS created disposable bucket ' + Bucket);
+            } catch (error) {
+              if (!['BucketAlreadyOwnedByYou', 'BucketAlreadyExists'].includes(error.name)) throw error;
+              console.log('PASS disposable bucket exists ' + Bucket);
+            } finally {
+              client.destroy();
+            }
+          }
+        })().catch((error) => {
+          console.error(error.name || 'S3_BOOTSTRAP_FAILED');
+          process.exitCode = 1;
+        });
+    depends_on:
+      s3mock:
+        condition: service_healthy
+    networks: [app]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777
+    restart: "no"
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    cpus: 0.25
 
   postgres:
     build:
@@ -44,6 +127,8 @@ services:
     depends_on:
       s3mock:
         condition: service_healthy
+      storage-bootstrap:
+        condition: service_completed_successfully
 
   migrations:
     environment:
@@ -121,4 +206,4 @@ networks:
       com.docker.network.bridge.gateway_mode_ipv4: isolated
 
 volumes:
-  s3mock-ci-data:
+  seaweedfs-ci-data:

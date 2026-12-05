@@ -80,11 +80,55 @@ new_secret admin_password 24
 
 files_access_key='sgs-ci-files'
 backup_access_key='sgs-ci-backups'
+new_secret bootstrap_files_access_key 32
+new_secret bootstrap_files_secret 32
+new_secret bootstrap_backup_access_key 32
+new_secret bootstrap_backup_secret 32
 company_id='00000000-0000-4000-8000-000000000001'
 site_id='00000000-0000-4000-8000-000000000002'
 user_id='00000000-0000-4000-8000-000000000003'
 admin_cpf='52998224725'
 database_url="postgresql://sgs_migrator:${migrator_password}@postgres:5432/sgs_loadtest"
+seaweedfs_s3_config="$out_dir/seaweedfs-s3.json"
+SEAWEEDFS_S3_CONFIG_FILE="$seaweedfs_s3_config" \
+SEAWEEDFS_BOOTSTRAP_FILES_ACCESS_KEY="$bootstrap_files_access_key" \
+SEAWEEDFS_BOOTSTRAP_FILES_SECRET_KEY="$bootstrap_files_secret" \
+SEAWEEDFS_BOOTSTRAP_BACKUP_ACCESS_KEY="$bootstrap_backup_access_key" \
+SEAWEEDFS_BOOTSTRAP_BACKUP_SECRET_KEY="$bootstrap_backup_secret" \
+SEAWEEDFS_FILES_ACCESS_KEY="$files_access_key" \
+SEAWEEDFS_FILES_SECRET_KEY="$file_secret" \
+SEAWEEDFS_BACKUP_ACCESS_KEY="$backup_access_key" \
+SEAWEEDFS_BACKUP_SECRET_KEY="$backup_secret" \
+node -e '
+const { writeFileSync } = require("node:fs");
+const env = process.env;
+const config = {
+  identities: [
+    {
+      name: "sgs-ci-bootstrap-files",
+      credentials: [{ accessKey: env.SEAWEEDFS_BOOTSTRAP_FILES_ACCESS_KEY, secretKey: env.SEAWEEDFS_BOOTSTRAP_FILES_SECRET_KEY }],
+      actions: ["Admin:sgs-files-ci"],
+    },
+    {
+      name: "sgs-ci-bootstrap-backup",
+      credentials: [{ accessKey: env.SEAWEEDFS_BOOTSTRAP_BACKUP_ACCESS_KEY, secretKey: env.SEAWEEDFS_BOOTSTRAP_BACKUP_SECRET_KEY }],
+      actions: ["Admin:sgs-backups-ci"],
+    },
+    {
+      name: "sgs-ci-files",
+      credentials: [{ accessKey: env.SEAWEEDFS_FILES_ACCESS_KEY, secretKey: env.SEAWEEDFS_FILES_SECRET_KEY }],
+      actions: ["Read:sgs-files-ci/*", "Write:sgs-files-ci/*", "List:sgs-files-ci", "Tagging:sgs-files-ci/*"],
+    },
+    {
+      name: "sgs-ci-backups",
+      credentials: [{ accessKey: env.SEAWEEDFS_BACKUP_ACCESS_KEY, secretKey: env.SEAWEEDFS_BACKUP_SECRET_KEY }],
+      actions: ["Read:sgs-backups-ci/*", "Write:sgs-backups-ci/*", "List:sgs-backups-ci", "Tagging:sgs-backups-ci/*"],
+    },
+  ],
+};
+writeFileSync(env.SEAWEEDFS_S3_CONFIG_FILE, JSON.stringify(config), { mode: 0o600, flag: "wx" });
+'
+chmod 0600 "$seaweedfs_s3_config"
 if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
   printf '::add-mask::%s\n' "$database_url"
 fi
@@ -141,6 +185,11 @@ put BACKUP_S3_PORT 9090 "$compose_env"
 put BACKUP_S3_VERIFY_TLS n "$compose_env"
 put BACKUP_S3_REGION us-east-1 "$compose_env"
 put S3MOCK_BUCKETS sgs-files-ci,sgs-backups-ci "$compose_env"
+put SEAWEEDFS_S3_CONFIG_FILE "$seaweedfs_s3_config" "$compose_env"
+put S3_CI_BOOTSTRAP_FILES_ACCESS_KEY "$bootstrap_files_access_key" "$compose_env"
+put S3_CI_BOOTSTRAP_FILES_SECRET_KEY "$bootstrap_files_secret" "$compose_env"
+put S3_CI_BOOTSTRAP_BACKUP_ACCESS_KEY "$bootstrap_backup_access_key" "$compose_env"
+put S3_CI_BOOTSTRAP_BACKUP_SECRET_KEY "$bootstrap_backup_secret" "$compose_env"
 put FIELD_ENCRYPTION_KEY "$field_key" "$compose_env"
 put FIELD_ENCRYPTION_HASH_KEY "$field_hash_key" "$compose_env"
 put LOADTEST_ADMIN_CPF "$admin_cpf" "$compose_env"
