@@ -1,0 +1,11 @@
+[Unit]
+Description=Run SGS host monitoring every five minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+AccuracySec=1min
+Unit=sgs-monitor.service
+
+[Install]
+WantedBy=timers.target

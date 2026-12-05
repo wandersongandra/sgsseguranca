@@ -1,0 +1,13 @@
+[Unit]
+Description=SGS daily encrypted PostgreSQL full backup
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=/etc/sgs/production/backup-alert.env
+Environment=SGS_ENVIRONMENT=production
+ExecStart=/usr/local/sbin/sgs-run-backup.sh daily
+TimeoutStartSec=6h
+UMask=0077

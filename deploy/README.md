@@ -1,0 +1,98 @@
+# Pacote de infraestrutura SGS: producao e staging
+
+Status: proposta Phase G em branch draft. Nada deste pacote foi aplicado em VPS, staging ou producao. O Docker Engine nao esta instalado nesta estacao, entao os builds e a integracao aguardam o workflow de validacao.
+
+## Arquitetura e limites
+
+- Hostinger KVM 4 em Sao Paulo para producao e KVM 2 para staging; a compra e configuracao continuam sendo etapas manuais do proprietario.
+- Cloudflare Tunnel conecta somente a Caddy na rede interna. Nenhum container publica porta no host; UFW libera apenas SSH.
+- Frontend Next standalone, API, worker, PostgreSQL 17, Redis 7, ClamAV e pgBackRest ficam no mesmo Compose; migrations sao um comando de deploy separado.
+- Storage de arquivos e backup usam buckets e credenciais diferentes. O provedor de destino ainda precisa ser escolhido.
+- Imagens de runtime devem ser imutaveis por digest. O workflow construi imagens apenas no runner efemero e nao executa push para registry.
+- Limites configurados totalizam 13.440 MiB em producao incluindo a migration one-shot e 6.496 MiB em staging incluindo a migration one-shot. Sao limites de container, nao medicao de RSS. Nao execute restore enquanto os processos do app estiverem ativos.
+- Caddy aplica 76 MiB a uploads de video, 51 MiB a PDF, 21 MiB a uploads medios e 11 MiB ao restante. A rota maior preserva o contrato atual de video e inclui margem de multipart.
+
+## Preparacao do host
+
+Use uma VPS nova com Ubuntu 24.04. A inicializacao deve ser revisada pelo proprietario e executada como root no host correto; este pacote nao executou esses comandos.
+
+    sudo bash deploy/bootstrap.sh
+
+O bootstrap configura usuario deploy com chave SSH, bloqueia login root e senha, limita UFW a SSH, aplica atualizacoes automaticas, fail2ban, horario America/Sao_Paulo, NTP, swap de 4 GiB e limites de log do Docker. Reiniciar o daemon Docker fica deliberadamente para uma etapa manual depois da revisao do arquivo de configuracao. Associar deploy ao grupo docker equivale a conceder controle de root.
+
+Apos instalar o codigo em /opt/sgs, manter compose.env e arquivos de ambiente fora do checkout, por exemplo em /etc/sgs/production e /etc/sgs/staging. Copiar somente os nomes dos modelos correspondentes e preencher os valores num gestor seguro. Os arquivos reais devem ter dono root/deploy apropriado e permissao 0600. Nunca colocar um .env real no Git.
+
+    install -d -m 0750 /etc/sgs/production /etc/sgs/staging
+    install -m 0600 deploy/.env.production.example /etc/sgs/production/compose.env
+
+O exemplo acima copia placeholders vazios; ainda e necessario preencher os valores e apontar API_ENV_FILE, WORKER_ENV_FILE, POSTGRES_ENV_FILE, MIGRATIONS_ENV_FILE, FRONTEND_ENV_FILE e REDIS_ENV_FILE para arquivos privados separados.
+
+## Build e primeiro deploy
+
+Imagens de API, worker, frontend e PostgreSQL precisam ser construidas em CI e publicadas somente depois de o repositorio deixar de ser publico e o proprietario autorizar a publicacao. Registre o digest imutavel de cada imagem no arquivo compose.env. Este pacote nao publicou imagens.
+
+## Validacao descartavel no GitHub Actions
+
+O workflow nao obrigatorio `.github/workflows/deploy-validation.yml` monta a stack com secrets gerados no runner, PostgreSQL e Redis locais, ClamAV e S3Mock. Ele roda migrations, semeia somente o tenant sintetico de load-test, autentica com bootstrap MFA, cria uma APR, gera o PDF, faz o PUT pela URL assinada sem alteracao da URL e valida o SHA-256 na promocao do arquivo. Tambem executa backup e restore em volume vazio usando o S3Mock.
+
+O workflow nao usa secrets do repositorio, nao publica imagens, nao inicia Cloudflare Tunnel e remove apenas o projeto Compose e o diretorio exclusivo sob `RUNNER_TEMP`. O overlay de CI isola as redes Docker do host; os checks verificam bindings publicados e tentam conexao a partir do host para cada IP de PostgreSQL e Redis. Todo esse caminho permanece `NOT VERIFIED` ate o workflow concluir com sucesso no GitHub Actions.
+
+Validar interpolacao sem iniciar containers:
+
+    docker compose --env-file /etc/sgs/production/compose.env -f deploy/compose.yml config --quiet
+
+Executar migrations como etapa isolada, com credencial sgs_migrator. A API e o worker nao executam migration no boot.
+
+    docker compose --env-file /etc/sgs/production/compose.env --profile migration -f deploy/compose.yml run --rm migrations
+
+Depois da migration aprovada, iniciar os servicos do pacote. O secret preflight bloqueia ausencia, fraqueza ou igualdade dos secrets JWT, refresh e MFA; nao contorne uma falha de preflight.
+
+    docker compose --env-file /etc/sgs/production/compose.env -f deploy/compose.yml up -d
+
+Valide /health/public externamente pelo monitor autorizado e /health/ready antes de liberar trafego. O endpoint /ready do cloudflared usa metricas internas na porta 20241; a imagem distroless nao tem um healthcheck shell/wget confiavel configurado neste compose, entao monitore-o de fora da rede privada. Nunca publique essa porta na internet.
+
+## Atualizacao e rollback
+
+Para atualizar, registre um novo conjunto de digests, revise notas de migracao, rode o mesmo gate de CI do candidato, aplique migration one-shot e entao troque as imagens. Rollback de aplicacao significa restaurar os digests anteriores e reiniciar os servicos; nao reverta migrations automaticamente. Se uma migration nao for compativel com a imagem anterior, siga um plano corretivo testado, nao um downgrade improvisado.
+
+    docker compose --env-file /etc/sgs/production/compose.env -f deploy/compose.yml pull
+    docker compose --env-file /etc/sgs/production/compose.env -f deploy/compose.yml up -d
+
+Registre o SHA de origem, os digests ativos e resultado dos health checks. Esses comandos sao documentacao, nao foram executados.
+
+## Backup e restore
+
+pgBackRest grava backups cifrados no bucket de backup usando credenciais distintas das de arquivos. O plano define backup full diario, WAL continuo com PITR de 30 dias e full mensal com retencao de 12 ciclos. Os timers systemd usam repo 1 diariamente e repo 2 mensalmente. Confirme no provedor a politica de lifecycle e que o usuario de arquivos nao consegue escrever no bucket de backup.
+
+O backup semanal do Hostinger nao substitui WAL continuo nem teste de restore. O primeiro restore deve ocorrer apenas em staging, em volume vazio. O script recusa ambiente diferente de staging e exige a confirmacao literal prevista no proprio script.
+
+    sudo SGS_COMPOSE_ENV_FILE=/etc/sgs/staging/compose.env SGS_COMPOSE_FILE=/opt/sgs/deploy/compose.yml SGS_PROJECT_ROOT=/opt/sgs RESTORE_CONFIRMATION=RESTORE_TO_EMPTY_VALIDATION_VOLUME bash /opt/sgs/deploy/scripts/restore-drill.sh
+
+A duracao real do restore ainda nao foi medida porque Docker nao existe nesta estacao; o workflow disposable deve registrar o tempo de restore sem imprimir configuracao. Registre a duracao do primeiro restore staging antes de fechar o runbook operacional. O monitor do host alerta falha de backup, disco acima de 80%, loops de restart e taxa de 5xx; o endpoint de alerta e configurado apenas em arquivo privado.
+
+## Migracao do storage atual
+
+Nenhuma copia de objeto foi feita. Confirme primeiro se a origem real e Cloudflare R2 ou Backblaze B2 e qual bucket/conta deve permanecer ativo. Teste o procedimento em staging com dados sinteticos, endpoint e credenciais exclusivos.
+
+1. Ative bucket de destino e credencial dedicada para arquivos; mantenha outra credencial e outro bucket para backup.
+2. Gere manifesto de objetos no lado de origem com chave, tamanho e SHA-256 do conteudo. Copie sem sobrescrever silenciosamente objetos diferentes.
+3. Calcule manifesto equivalente no destino e compare conjunto de chaves, tamanhos, SHA-256, content-type e metadados necessarios. Nao use ETag multipart como prova de checksum.
+4. Verifique download por tenant, ACL e URLs assinadas novas usando apenas staging sintetico.
+5. Em janela aprovada, suspenda novos uploads, execute a ultima sincronizacao e compare manifestos. Troque a configuracao do backend somente apos o gate; mantenha a origem read-only durante a janela de rollback.
+6. Retire a origem apenas depois da confirmacao de integridade, retencao e autorizacao do proprietario.
+
+## Vercel e DNS
+
+O frontend passa a rodar na VPS e usa BACKEND_PROXY_URL apontando para o servico interno api. Vercel so pode ser desligado no go-live, depois de frontend, autenticacao, tenant switch, upload, PDF e rollback verificados em staging. DNS e Tunnel so mudam depois da compra das VPS, criacao da zona/rotas e autorizacao do proprietario. Preview da Vercel nao deve ser reabilitado por este pacote.
+
+## Ordem manual antes do primeiro deploy
+
+1. Comprar e validar duas VPS KVM na regiao aprovada; revisar acesso SSH, firewall, discos e limites.
+2. Criar o Tunnel da Cloudflare e token least-privilege para o ambiente; confirmar dominio, hostname e origem interna Caddy.
+3. Escolher provedor S3 em regiao brasileira, criar bucket de arquivos e bucket de backups, credenciais distintas, lifecycle e criptografia.
+4. Configurar DNS/Tunnel sem expor portas 80/443 ou banco/Redis; validar rota de staging.
+5. Gerar todos os secrets fortes, unicos e privados; preencher arquivos separados e validar permissoes sem os imprimir.
+6. Construir imagens em workflow autorizado, revisar SBOM/scans e registrar digests; nunca publicar enquanto o repositorio estiver publico.
+7. Fazer deploy apenas em staging com dados sinteticos; rodar migrations separadas, smoke de login/MFA, tenant switch, APR/PDF, assinatura DDS e limites de upload.
+8. Executar backup, restore e reconciliacao por checksum em staging, registrar tempos e confirmar alertas.
+9. Aprovar cutover, rotacao/invalidaçao de sessoes, retirada de Vercel e migracao de storage separadamente; nenhum item e aprovado por este documento.
