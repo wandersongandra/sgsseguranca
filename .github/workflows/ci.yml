@@ -643,6 +643,7 @@ jobs:
           LOCAL_DOCUMENT_STORAGE_DIR: /tmp/e2e-document-storage
         run: |
           set -euo pipefail
+          failed=0
           for spec in \
             test/app.e2e-spec.ts \
             test/auth.e2e-spec.ts \
@@ -650,10 +651,17 @@ jobs:
             test/multi-tenant.e2e-spec.ts \
             test/users.e2e-spec.ts
           do
-            node --max-old-space-size=5120 --expose-gc scripts/run-jest.cjs \
-              --config ./test/jest-e2e-extras.config.cjs \
-              --runInBand --forceExit --runTestsByPath "$spec"
+            echo "Running $spec"
+            if node --max-old-space-size=5120 --expose-gc scripts/run-jest.cjs \
+                --config ./test/jest-e2e-extras.config.cjs \
+                --runInBand --forceExit --runTestsByPath "$spec"; then
+              echo "PASS $spec"
+            else
+              echo "FAIL $spec"
+              failed=1
+            fi
           done
+          exit "$failed"
 
   backend-dr-e2e:
     name: Backend E2E DR Restore (Dedicated Postgres)
