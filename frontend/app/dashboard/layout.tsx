@@ -198,7 +198,10 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
         inert={sidebarModal ? true : undefined}
         aria-hidden={sidebarModal ? true : undefined}
       >
-        <Header key={`header-${tenantEpoch}`} onOpenMobileNav={openSidebar} />
+        <Header
+          key={`header-${tenantEpoch}-${selectedSite?.companyId ?? ''}-${selectedSite?.siteId ?? ''}`}
+          onOpenMobileNav={openSidebar}
+        />
         {isAdminGeral && (
           <div className="sticky top-0 z-40 flex min-h-12 items-center justify-between border-b border-[var(--ds-color-warning-border)] bg-[var(--ds-color-warning-subtle)] px-5 py-3">
             <div className="flex min-w-0 items-center gap-2 text-sm text-[var(--ds-color-warning-fg)]">

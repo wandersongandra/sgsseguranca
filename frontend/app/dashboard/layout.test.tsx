@@ -1,6 +1,12 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useEffect } from 'react';
+import { selectedTenantStore } from '@/lib/selectedTenantStore';
+import { siteStore } from '@/lib/siteStore';
 import DashboardLayout from './layout';
+
+const mockHeaderMounted = jest.fn();
+const mockHeaderUnmounted = jest.fn();
+let mockAuthUser: { id: string } | null = { id: 'u' };
 
 jest.mock('next/dynamic', () => ({
   __esModule: true,
@@ -35,7 +41,7 @@ jest.mock('next/navigation', () => ({
 jest.mock('@/context/AuthContext', () => ({
   AuthProvider: ({ children }: { children: React.ReactNode }) => children,
   useAuth: () => ({
-    user: { id: 'u' },
+    user: mockAuthUser,
     loading: false,
     isAdminGeral: true,
     hasPermission: () => true,
@@ -43,7 +49,18 @@ jest.mock('@/context/AuthContext', () => ({
   }),
 }));
 jest.mock('@/components/Sidebar', () => ({ Sidebar: () => null }));
-jest.mock('@/components/Header', () => ({ Header: () => null }));
+jest.mock('@/components/Header', () => {
+  const react = jest.requireActual('react') as typeof import('react');
+  return {
+    Header: () => {
+      react.useEffect(() => {
+        mockHeaderMounted();
+        return () => mockHeaderUnmounted();
+      }, []);
+      return null;
+    },
+  };
+});
 jest.mock('@/components/ApiStatusBanner', () => ({ ApiStatusBanner: () => null }));
 jest.mock('@/components/OfflineCapabilityBanner', () => ({
   OfflineCapabilityBanner: () => null,
@@ -79,20 +96,84 @@ describe('troca de empresa no painel', () => {
   };
 
   it('remonta a página só quando a empresa muda', async () => {
+    selectedTenantStore.clear();
+    siteStore.clear();
+    mockHeaderMounted.mockClear();
+    mockHeaderUnmounted.mockClear();
     render(
       <DashboardLayout>
         <Page />
       </DashboardLayout>,
     );
 
+    expect(mockHeaderMounted).toHaveBeenCalledTimes(1);
+
     await choose('a');
     expect(screen.getByText('página')).toBeInTheDocument();
+    expect(mockHeaderUnmounted).toHaveBeenCalledTimes(1);
+    expect(mockHeaderMounted).toHaveBeenCalledTimes(2);
     mounted.mockClear();
+    mockHeaderMounted.mockClear();
+    mockHeaderUnmounted.mockClear();
 
     await choose('a');
     expect(mounted).not.toHaveBeenCalled();
+    expect(mockHeaderUnmounted).not.toHaveBeenCalled();
 
     await choose('b');
     expect(mounted).toHaveBeenCalledTimes(1);
+    expect(mockHeaderUnmounted).toHaveBeenCalledTimes(1);
+    expect(mockHeaderMounted).toHaveBeenCalledTimes(1);
+  });
+
+  it('remonta o cabeçalho quando a obra ativa muda', async () => {
+    siteStore.clear();
+    mockHeaderMounted.mockClear();
+    mockHeaderUnmounted.mockClear();
+
+    const { unmount } = render(
+      <DashboardLayout>
+        <Page />
+      </DashboardLayout>,
+    );
+
+    expect(mockHeaderMounted).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await siteStore.set({
+        siteId: 'site-h6-test',
+        siteName: 'Obra sintética',
+        companyId: 'company-h6-test',
+      });
+    });
+
+    expect(mockHeaderUnmounted).toHaveBeenCalledTimes(1);
+    expect(mockHeaderMounted).toHaveBeenCalledTimes(2);
+
+    unmount();
+    siteStore.clear();
+  });
+
+  it('desmonta o cabeçalho ao encerrar a sessão', () => {
+    mockAuthUser = { id: 'u' };
+    mockHeaderMounted.mockClear();
+    mockHeaderUnmounted.mockClear();
+
+    const { rerender } = render(
+      <DashboardLayout>
+        <Page />
+      </DashboardLayout>,
+    );
+
+    expect(mockHeaderMounted).toHaveBeenCalledTimes(1);
+    mockAuthUser = null;
+    rerender(
+      <DashboardLayout>
+        <Page />
+      </DashboardLayout>,
+    );
+
+    expect(mockHeaderUnmounted).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Sessão não encontrada')).toBeInTheDocument();
+    mockAuthUser = { id: 'u' };
   });
 });
