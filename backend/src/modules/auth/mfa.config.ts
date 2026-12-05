@@ -4,6 +4,9 @@ import { Role } from './enums/roles.enum';
 export type MfaPrivilegedRole =
   'SUPER_ADMIN' | 'ADMIN_GERAL' | 'ADMIN_EMPRESA' | 'NON_PRIVILEGED';
 
+export const MFA_CHALLENGE_TOKEN_TYPE = 'mfa_challenge' as const;
+export const MFA_STEP_UP_TOKEN_TYPE = 'mfa_step_up' as const;
+
 function readConfigValue(
   configService: Pick<ConfigService, 'get'> | undefined,
   key: string,
@@ -42,10 +45,23 @@ export function getMfaIssuer(
 export function getMfaJwtSecret(
   configService?: Pick<ConfigService, 'get'>,
 ): string {
+  const mfaSecret = readConfigValue(configService, 'MFA_JWT_SECRET');
+  const accessSecret = readConfigValue(configService, 'JWT_SECRET');
+  const refreshSecret = readConfigValue(configService, 'JWT_REFRESH_SECRET');
+  if (process.env.NODE_ENV === 'production') {
+    if (!mfaSecret) {
+      throw new Error('MFA_JWT_SECRET is required in production');
+    }
+    if (mfaSecret === accessSecret || mfaSecret === refreshSecret) {
+      throw new Error(
+        'MFA_JWT_SECRET must differ from application JWT secrets',
+      );
+    }
+  }
   const secret =
-    readConfigValue(configService, 'MFA_JWT_SECRET') ||
+    mfaSecret ||
     readConfigValue(configService, 'STEP_UP_TOKEN_SECRET') ||
-    readConfigValue(configService, 'JWT_SECRET');
+    accessSecret;
   if (!secret) {
     throw new Error('MFA_JWT_SECRET or JWT_SECRET is required');
   }

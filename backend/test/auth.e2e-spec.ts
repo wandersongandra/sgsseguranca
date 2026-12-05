@@ -1,119 +1,141 @@
-import { INestApplication } from '@nestjs/common';
-import request from 'supertest';
-import { E2EHelper } from './helpers/e2e.helper';
+import { randomUUID } from 'node:crypto';
+import { Role } from '../src/modules/auth/enums/roles.enum';
+import { TestApp } from './helpers/test-app';
 
-// Pula toda a suite quando Postgres ou Redis não estão disponíveis
 const describeE2E =
   process.env.E2E_INFRA_AVAILABLE === 'false' ? describe.skip : describe;
 
-const readSetCookies = (value: string | string[] | undefined): string[] => {
-  if (Array.isArray(value)) {
-    return value;
-  }
-
-  return typeof value === 'string' ? [value] : [];
-};
-
-describeE2E('Authentication (e2e)', () => {
-  let app: INestApplication;
-  const getHttpServer = (): Parameters<typeof request>[0] =>
-    app.getHttpServer() as Parameters<typeof request>[0];
+describeE2E('Authentication E2E', () => {
+  let testApp: TestApp;
+  let adminCpf: string;
 
   beforeAll(async () => {
-    app = await E2EHelper.createTestApp();
-    await E2EHelper.seedDatabase(app);
+    testApp = await TestApp.create();
+    await testApp.resetDatabase();
+    adminCpf = testApp.getUser('tenantA', Role.ADMIN_EMPRESA).cpf;
+  });
+
+  afterEach(async () => {
+    if (testApp) {
+      await testApp.resetRateLimitState();
+    }
   });
 
   afterAll(async () => {
-    await E2EHelper.cleanDatabase(app);
-    await app.close();
+    if (testApp) {
+      await testApp.close();
+    }
   });
 
-  describe('/auth/login (POST)', () => {
-    it('should login with valid credentials', () => {
-      return request(getHttpServer())
-        .post('/auth/login')
-        .send({ cpf: '12345678900', password: 'password123' })
-        .expect(200)
-        .expect((res) => {
-          const body = res.body as { user?: unknown };
-          expect(body.user).toBeDefined();
-          expect(res.headers['set-cookie']).toBeDefined();
-          expect(res.headers['set-cookie'][0]).toContain('access_token');
-        });
+  describe('login', () => {
+    it('should login with valid credentials', async () => {
+      const session = await testApp.loginAs(Role.ADMIN_EMPRESA, 'tenantA');
+
+      expect(session.accessToken).toBeTruthy();
+      expect(session.refreshCookie).toBeTruthy();
     });
 
-    it('should reject invalid credentials', () => {
-      return request(getHttpServer())
+    it('should reject invalid credentials', async () => {
+      const response = await testApp
+        .request()
         .post('/auth/login')
-        .send({ cpf: '12345678900', password: 'wrongpassword' })
-        .expect(401)
-        .expect((res) => {
-          const body = res.body as { message?: string };
-          expect(body.message).toBeDefined();
-        });
+        .set(await testApp.csrfHeaders())
+        .send({ cpf: adminCpf, password: 'invalid-e2e-password' });
+
+      expect(response.status).toBe(401);
+      expect((response.body as { message?: string }).message).toBeDefined();
     });
 
-    it('should validate input format', () => {
-      return request(getHttpServer())
+    it('should validate input format', async () => {
+      const response = await testApp
+        .request()
         .post('/auth/login')
-        .send({ cpf: 'invalid', password: '' })
-        .expect(400);
-    });
+        .set(await testApp.csrfHeaders())
+        .send({ cpf: 'invalid-cpf', password: 'x' });
 
-    it('should apply rate limiting', async () => {
-      const promises = Array.from({ length: 10 }, () =>
-        request(getHttpServer())
-          .post('/auth/login')
-          .send({ cpf: '12345678900', password: 'wrong' }),
-      );
-      await Promise.all(promises);
-
-      return request(getHttpServer())
-        .post('/auth/login')
-        .send({ cpf: '12345678900', password: 'wrong' })
-        .expect(429);
+      expect(response.status).toBe(400);
     });
   });
 
-  describe('/auth/refresh (POST)', () => {
+  describe('token refresh', () => {
     it('should refresh access token', async () => {
-      const loginRes = await request(getHttpServer())
-        .post('/auth/login')
-        .send({ cpf: '12345678900', password: 'password123' });
-
-      const cookies = readSetCookies(loginRes.headers['set-cookie']);
-
-      return request(getHttpServer())
+      const session = await testApp.loginAs(Role.ADMIN_EMPRESA, 'tenantA');
+      const csrfHeaders = await testApp.csrfHeaders();
+      const response = await testApp
+        .request()
         .post('/auth/refresh')
-        .set('Cookie', cookies)
-        .expect(200)
-        .expect((res) => {
-          expect(res.headers['set-cookie']).toBeDefined();
-        });
+        .set(
+          'Cookie',
+          [
+            session.refreshCookie,
+            session.refreshCsrfCookie,
+            csrfHeaders.Cookie,
+          ].join('; '),
+        )
+        .set('x-refresh-csrf', session.refreshCsrfToken)
+        .set('x-csrf-token', csrfHeaders['x-csrf-token']);
+
+      expect(response.status).toBe(201);
+      const body = response.body as {
+        accessToken?: unknown;
+        access_token?: unknown;
+      };
+      const accessToken = body.accessToken ?? body.access_token;
+      expect(typeof accessToken).toBe('string');
+      expect(String(accessToken).length).toBeGreaterThan(20);
     });
   });
 
-  describe('/auth/change-password (POST)', () => {
+  describe('password change', () => {
     it('should change password when authenticated', async () => {
-      const loginRes = await request(getHttpServer())
-        .post('/auth/login')
-        .send({ cpf: '12345678900', password: 'password123' });
-
-      const cookies = readSetCookies(loginRes.headers['set-cookie']);
-
-      return request(getHttpServer())
+      const session = await testApp.loginAs(Role.ADMIN_EMPRESA, 'tenantA');
+      const response = await testApp
+        .request()
         .post('/auth/change-password')
-        .set('Cookie', cookies)
-        .send({ currentPassword: 'password123', newPassword: 'newpassword123' })
-        .expect(200);
+        .set(testApp.authHeaders(session))
+        .set(await testApp.csrfHeaders())
+        .send({
+          currentPassword: TestApp.defaultPassword,
+          newPassword: 'E2E-Changed-' + randomUUID() + '!9',
+        });
+
+      expect(response.status).toBe(201);
     });
 
-    it('should reject unauthenticated request', () => {
-      return request(getHttpServer())
+    it('should reject unauthenticated request', async () => {
+      const response = await testApp
+        .request()
         .post('/auth/change-password')
-        .send({ currentPassword: 'password123', newPassword: 'newpassword123' })
-        .expect(401);
+        .set(await testApp.csrfHeaders())
+        .send({
+          currentPassword: TestApp.defaultPassword,
+          newPassword: 'E2E-Unauthenticated-' + randomUUID() + '!9',
+        });
+
+      expect(response.status).toBe(401);
+    });
+  });
+
+  describe('rate limiting', () => {
+    it('should apply rate limiting', async () => {
+      const csrfHeaders = await testApp.csrfHeaders();
+      const attempts = Array.from({ length: 10 }, () =>
+        testApp
+          .request()
+          .post('/auth/login')
+          .set(csrfHeaders)
+          .send({ cpf: adminCpf, password: 'invalid-e2e-password' }),
+      );
+
+      await Promise.all(attempts);
+
+      const limitedResponse = await testApp
+        .request()
+        .post('/auth/login')
+        .set(csrfHeaders)
+        .send({ cpf: adminCpf, password: 'invalid-e2e-password' });
+
+      expect(limitedResponse.status).toBe(429);
     });
   });
 });

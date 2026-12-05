@@ -1099,6 +1099,27 @@ function validateSignatureTimestampEnvironment(
   validateSignatureTimestampSecretSeparation(env, values);
 }
 
+function validateMfaJwtSecret(
+  env: NodeJS.ProcessEnv | Record<string, unknown>,
+): void {
+  if (readString(env, 'NODE_ENV').toLowerCase() !== 'production') return;
+
+  const mfaSecret = readString(env, 'MFA_JWT_SECRET');
+  if (!mfaSecret) {
+    throw new EnvironmentContractError(
+      'MFA_JWT_SECRET: REQUIRED_IN_PRODUCTION',
+    );
+  }
+  if (
+    mfaSecret === readString(env, 'JWT_SECRET') ||
+    mfaSecret === readString(env, 'JWT_REFRESH_SECRET')
+  ) {
+    throw new EnvironmentContractError(
+      'MFA_JWT_SECRET: MUST_DIFFER_FROM_APPLICATION_JWT_SECRETS',
+    );
+  }
+}
+
 export function validateCommonEnvironment(
   env: NodeJS.ProcessEnv | Record<string, unknown>,
   options: EnvironmentContractOptions,
@@ -1114,6 +1135,7 @@ export function validateCommonEnvironment(
   if (!['development', 'test', 'staging', 'production'].includes(nodeEnv)) {
     throw new EnvironmentContractError('NODE_ENV: INVALID_VALUE');
   }
+  validateMfaJwtSecret(env);
 
   createTrustedProxyPolicy(env, {
     requireInProduction:

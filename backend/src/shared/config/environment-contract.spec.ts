@@ -331,6 +331,31 @@ describe('environment contract', () => {
     );
   });
 
+  it('exige segredo MFA dedicado e distinto dos JWTs em produção', () => {
+    const missing = { ...apiEnvironment(), NODE_ENV: 'production' };
+    expect(() =>
+      validateCommonEnvironment(missing, { component: 'api' }),
+    ).toThrow('MFA_JWT_SECRET: REQUIRED_IN_PRODUCTION');
+
+    const sharedWithAccess = {
+      ...apiEnvironment(),
+      NODE_ENV: 'production',
+      MFA_JWT_SECRET: strong('access'),
+    };
+    expect(() =>
+      validateCommonEnvironment(sharedWithAccess, { component: 'api' }),
+    ).toThrow('MFA_JWT_SECRET: MUST_DIFFER_FROM_APPLICATION_JWT_SECRETS');
+
+    const sharedWithRefresh = {
+      ...apiEnvironment(),
+      NODE_ENV: 'production',
+      MFA_JWT_SECRET: strong('refresh'),
+    };
+    expect(() =>
+      validateCommonEnvironment(sharedWithRefresh, { component: 'api' }),
+    ).toThrow('MFA_JWT_SECRET: MUST_DIFFER_FROM_APPLICATION_JWT_SECRETS');
+  });
+
   it('aceita rotação com chave ativa separada e chaves históricas somente-verificação', () => {
     const env = apiEnvironment();
     delete env.SIGNATURE_TIMESTAMP_SECRET;

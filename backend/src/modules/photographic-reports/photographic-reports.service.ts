@@ -2754,7 +2754,11 @@ export class PhotographicReportsService {
               'O relatório mudou durante a geração. Gere a exportação novamente.',
             );
           }
-          if (lockedReport.status === PhotographicReportStatus.EXPORTADO) {
+          if (
+            lockedReport.status === PhotographicReportStatus.EXPORTADO &&
+            (params.exportType !== PhotographicReportExportType.PDF ||
+              Boolean(lockedReport.pdf_file_key))
+          ) {
             throw new ConflictException('Relatório já exportado e imutável.');
           }
 
@@ -2799,6 +2803,20 @@ export class PhotographicReportsService {
         'O relatório deve ser finalizado antes de ser exportado como documento governado.',
       );
     }
+
+    const storedPdfExport = (report.exports || []).find(
+      (entry) => entry.export_type === PhotographicReportExportType.PDF,
+    );
+    if (storedPdfExport) {
+      const stored = await this.downloadExport(reportId, storedPdfExport.id);
+      return { buffer: stored.buffer, fileName: stored.fileName };
+    }
+    if (report.final_pdf_hash_sha256 || report.pdf_generated_at) {
+      throw new ConflictException(
+        'O PDF final está registrado, mas sua exportação armazenada não está disponível.',
+      );
+    }
+
     const result = await this.buildExportBufferAndPersist({
       report,
       exportType: PhotographicReportExportType.PDF,

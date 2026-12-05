@@ -12,6 +12,7 @@ import { openUrlInNewTab } from "@/lib/print-utils";
 import { extractApiErrorMessage, handleApiError } from "@/lib/error-handler";
 import { logger } from "@/lib/logger";
 import { fetchGovernedPdfBlob } from "@/lib/pdf/fetchGovernedPdfBlob";
+import { resolveAprPdfAccess } from "@/lib/pdf/aprGovernedPdfAccess";
 
 import type { AprFormData } from "../components/aprForm.schema";
 import type { AprWorkflowEvidenceItem } from "./useAprPdfWorkflow";
@@ -203,15 +204,19 @@ export function useAprWorkflowActions({
       setEmittingGovernedPdf(true);
       const access = await ensureGovernedPdf(currentApr);
       await reloadAprWorkflowContext(id);
+      const resolution = access
+        ? resolveAprPdfAccess(access, Boolean(currentApr.has_final_pdf))
+        : null;
 
-      if (access?.url) {
-        const { blob } = await fetchGovernedPdfBlob(access.url);
+      if (resolution?.kind === "stored") {
+        const { blob } = await fetchGovernedPdfBlob(resolution.url);
         openUrlInNewTab(URL.createObjectURL(blob));
         return;
       }
 
       toast.warning(
-        access?.message ||
+        (resolution?.kind === "unavailable" && resolution.message) ||
+          access?.message ||
           "O PDF final foi emitido, mas a URL segura ainda não está disponível.",
       );
     } catch (error) {
@@ -312,19 +317,27 @@ export function useAprWorkflowActions({
 
     try {
       const access = await aprsService.getPdfAccess(id);
-      if (access.url) {
-        const { blob } = await fetchGovernedPdfBlob(access.url);
+      const resolution = resolveAprPdfAccess(
+        access,
+        Boolean(currentApr.has_final_pdf),
+      );
+      if (resolution.kind === "stored") {
+        const { blob } = await fetchGovernedPdfBlob(resolution.url);
         openUrlInNewTab(URL.createObjectURL(blob));
         return;
       }
 
-      if (currentApr.status === "Aprovada") {
+      if (
+        resolution.kind === "not_emitted" &&
+        currentApr.status === "Aprovada"
+      ) {
         await handleEmitGovernedPdf();
         return;
       }
 
       toast.warning(
-        access.message ||
+        (resolution.kind === "unavailable" && resolution.message) ||
+          access.message ||
           "O PDF final governado não está disponível para abertura agora.",
       );
     } catch (error) {

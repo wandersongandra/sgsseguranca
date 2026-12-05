@@ -63,6 +63,7 @@ describe('SensitiveActionGuard', () => {
   it('aceita token válido, single-use e preso ao jti da sessão', async () => {
     (jwtService.verifyAsync as jest.Mock).mockResolvedValue({
       sub: 'user-1',
+      token_type: 'mfa_step_up',
       purpose: 'step_up',
       reason: 'user_data_export',
       jti: 'stepup-jti-1',
@@ -102,5 +103,30 @@ describe('SensitiveActionGuard', () => {
       'user_data_export',
       'totp',
     );
+  });
+
+  it('rejeita token de step-up sem token_type dedicado', async () => {
+    (jwtService.verifyAsync as jest.Mock).mockResolvedValue({
+      sub: 'user-1',
+      purpose: 'step_up',
+      reason: 'user_data_export',
+      jti: 'stepup-jti-1',
+    });
+    const guard = new SensitiveActionGuard(
+      reflector,
+      redis as never,
+      securityAudit,
+      jwtService,
+      configService,
+    );
+
+    await expect(
+      guard.canActivate(
+        createExecutionContext({
+          user: { userId: 'user-1', jti: 'access-jti-1' },
+          headers: { 'x-step-up-token': 'signed-step-up-token' },
+        }),
+      ),
+    ).rejects.toThrow(ForbiddenException);
   });
 });

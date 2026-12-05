@@ -30,9 +30,8 @@ import {
 } from './shared/redis/redis-connection.util';
 import {
   doesDatabaseUrlRequireSsl,
-  isNeonPoolerHost,
+  findNeonPoolerSetting,
   parseBooleanFlag,
-  resolveDatabaseHostname,
   resolveDbSslOptions,
 } from './shared/database/db-ssl.util';
 import { PostgresApplicationNameService } from './shared/database/postgres-application-name.service';
@@ -239,6 +238,7 @@ const validationSchema = Joi.object({
   DB_PREPARE_THRESHOLD: Joi.number().integer().min(0).max(10).default(0),
   DB_APPLICATION_NAME: Joi.string().optional().allow(''),
   DB_APPLICATION_NAME_WORKER: Joi.string().optional().allow(''),
+  // Ignorada: aceita só para não quebrar ambientes que ainda a definem.
   DATABASE_POOLER_ALLOW_SESSION_RLS: Joi.boolean().default(false),
   DB_TIMINGS_ENABLED: Joi.boolean().default(false),
   LOG_LEVEL: Joi.string()
@@ -419,15 +419,20 @@ const validationSchema = Joi.object({
         const logger = new Logger('WorkerTypeORM');
         const isProduction = config.get('NODE_ENV') === 'production';
         const rawUrl = resolveDatabaseUrl(config);
-        const databaseHostname = resolveDatabaseHostname({ url: rawUrl });
-        if (
-          isProduction &&
-          isNeonPoolerHost(databaseHostname) &&
-          config.get<boolean>('DATABASE_POOLER_ALLOW_SESSION_RLS', false) !==
-            true
-        ) {
+        const neonPoolerSetting = findNeonPoolerSetting([
+          {
+            name: 'DATABASE_URL (ou equivalente)',
+            url: rawUrl,
+            host: resolveDatabaseHost(config),
+          },
+          {
+            name: 'DATABASE_ADMIN_URL',
+            url: config.get<string>('DATABASE_ADMIN_URL'),
+          },
+        ]);
+        if (isProduction && neonPoolerSetting) {
           throw new Error(
-            'DATABASE_URL aponta para Neon -pooler, mas o SGS usa RLS por contexto de sessão. Use endpoint direto Neon ou valide explicitamente DATABASE_POOLER_ALLOW_SESSION_RLS=true.',
+            `${neonPoolerSetting} aponta para Neon -pooler, mas o SGS usa RLS por contexto de sessão. Use o endpoint direto da Neon; o pooler não é suportado.`,
           );
         }
         const url = normalizeDatabaseUrlForPg(rawUrl);

@@ -658,16 +658,21 @@ useEffect(() => {
       toast.info("Preparando impressão...");
       if (dds.pdf_file_key) {
         const access = await ddsService.getPdfAccess(dds.id);
-        if (access.availability === "ready" && access.url) {
+        if (access.hasFinalPdf && access.availability === "ready" && access.url) {
           openPdfForPrint(access.url, () => {
             toast.info("Pop-up bloqueado. Abrimos o PDF final na mesma aba.");
           });
           return;
         }
-        toast.warning(access.message);
+        toast.error(access.message || "O PDF final não está acessível.");
+        return;
       }
 
       const latestDds = await resolveLatestDdsForPdf(dds);
+      if (latestDds.status !== "rascunho") {
+        toast.error("O DDS deixou de ser rascunho; o PDF final exige o artefato governado.");
+        return;
+      }
       const base64 = await generateLocalDdsPdfBase64(latestDds);
       const fileURL = URL.createObjectURL(base64ToPdfBlob(base64));
 
@@ -687,7 +692,11 @@ useEffect(() => {
     try {
       if (dds.pdf_file_key) {
         const access = await ddsService.getPdfAccess(dds.id);
-        if (access.hasFinalPdf) {
+        if (
+          access.hasFinalPdf &&
+          access.availability === "ready" &&
+          access.url
+        ) {
           setSelectedDoc({
             name: `DDS - ${dds.tema}`,
             filename: access.originalName || buildDdsFilename(dds),
@@ -707,9 +716,14 @@ useEffect(() => {
         if (access.message) {
           toast.warning(access.message);
         }
+        return;
       }
 
       const latestDds = await resolveLatestDdsForPdf(dds);
+      if (latestDds.status !== "rascunho") {
+        toast.error("O envio de DDS final exige o artefato oficial armazenado.");
+        return;
+      }
       const base64 = await generateLocalDdsPdfBase64(latestDds);
 
       setSelectedDoc({
@@ -758,30 +772,13 @@ useEffect(() => {
           : "Emitindo PDF final governado...",
       );
       const access = await ensureGovernedPdf(dds);
-      if (access.availability === "ready" && access.url) {
+      if (access.hasFinalPdf && access.availability === "ready" && access.url) {
         openUrlInNewTab(access.url);
         return;
       }
 
-      toast.warning(
-        access.message ||
-          "PDF final emitido, mas a URL segura não está disponível agora. Abrimos a cópia oficial local.",
-      );
-      const latestDds = await resolveLatestDdsForPdf(dds);
-      const validationContext = await ddsService.getValidationContext(
-        latestDds.id,
-      );
-      const ddsForPdf: Dds = {
-        ...latestDds,
-        document_code: validationContext.documentCode,
-        validation_token: validationContext.token,
-      };
-      const base64 = await generateLocalDdsPdfBase64(ddsForPdf, {
-        requireApprovedFlow: true,
-      });
-      const fileUrl = URL.createObjectURL(base64ToPdfBlob(base64));
-      openUrlInNewTab(fileUrl);
-      setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000);
+      toast.error(access.message || "O PDF final não está acessível.");
+      return;
     } catch (error) {
       logger.error("Erro ao emitir/abrir PDF final do DDS:", error);
       const message = getFormErrorMessage(error, {

@@ -29,6 +29,8 @@ import {
   getMfaBootstrapTtlSeconds,
   getMfaIssuer,
   getMfaJwtSecret,
+  MFA_CHALLENGE_TOKEN_TYPE,
+  MFA_STEP_UP_TOKEN_TYPE,
   getMfaLoginChallengeTtlSeconds,
   getMfaMaxChallengeAttempts,
   getMfaStepUpTtlSeconds,
@@ -562,6 +564,7 @@ export class MfaService {
     const secret = getMfaJwtSecret(this.configService);
     const payload = {
       sub: params.userId,
+      token_type: MFA_STEP_UP_TOKEN_TYPE,
       purpose: 'step_up',
       reason: params.reason,
       jti,
@@ -601,6 +604,7 @@ export class MfaService {
     const secret = getMfaJwtSecret(this.configService);
     let payload: {
       sub?: string;
+      token_type?: string;
       purpose?: string;
       reason?: string;
       jti?: string;
@@ -616,6 +620,7 @@ export class MfaService {
 
     if (
       payload.sub !== params.userId ||
+      payload.token_type !== MFA_STEP_UP_TOKEN_TYPE ||
       payload.purpose !== 'step_up' ||
       !payload.jti
     ) {
@@ -708,6 +713,7 @@ export class MfaService {
       {
         sub: params.userId,
         company_id: params.companyId,
+        token_type: MFA_CHALLENGE_TOKEN_TYPE,
         purpose: params.purpose,
         jti,
       },
@@ -787,13 +793,34 @@ export class MfaService {
   private async verifyChallengeToken(token: string): Promise<{
     sub: string;
     company_id: string;
+    token_type: typeof MFA_CHALLENGE_TOKEN_TYPE;
     purpose: ChallengePurpose;
     jti: string;
     exp?: number;
   }> {
     const secret = getMfaJwtSecret(this.configService);
     try {
-      return await this.jwtService.verifyAsync(token, { secret });
+      const payload = await this.jwtService.verifyAsync<
+        Record<string, unknown>
+      >(token, { secret });
+      const purpose = payload.purpose;
+      if (
+        payload.token_type !== MFA_CHALLENGE_TOKEN_TYPE ||
+        typeof payload.sub !== 'string' ||
+        typeof payload.company_id !== 'string' ||
+        typeof payload.jti !== 'string' ||
+        (purpose !== 'login' && purpose !== 'bootstrap')
+      ) {
+        throw new Error('invalid_mfa_challenge_token');
+      }
+      return {
+        sub: payload.sub,
+        company_id: payload.company_id,
+        token_type: MFA_CHALLENGE_TOKEN_TYPE,
+        purpose,
+        jti: payload.jti,
+        exp: typeof payload.exp === 'number' ? payload.exp : undefined,
+      };
     } catch {
       throw new ForbiddenException('Challenge MFA inválido ou expirado');
     }
