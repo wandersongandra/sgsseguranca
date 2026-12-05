@@ -1,7 +1,8 @@
+import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
+import { AppModule } from '../src/app.module';
 import { DataSource } from 'typeorm';
-import { TestApp } from './helpers/test-app';
 
 type App = Parameters<typeof request>[0];
 type IdRow = { id: string };
@@ -57,20 +58,23 @@ const readAprList = (body: unknown): AprListItem[] => {
 describeE2E('Multi-Tenant Isolation (APR) (e2e)', () => {
   let app: INestApplication;
   let dataSource: DataSource;
-  let testApp: TestApp | undefined;
 
   let cookieA: string;
   let cookieB: string;
   let cookieSuper: string;
 
   beforeAll(async () => {
-    const harness = await TestApp.create();
-    testApp = harness;
-    app = harness.app;
-    dataSource = harness.dataSource;
+    const moduleFixture: TestingModule = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+
+    app = moduleFixture.createNestApplication();
+    await app.init();
+
+    dataSource = moduleFixture.get(DataSource);
 
     // Criar perfis mínimos
-    const profile = await harness.setupQuery<IdRow[]>(
+    const profile = await dataSource.query<IdRow[]>(
       `INSERT INTO profiles (id, nome, permissoes, status)
        VALUES (uuid_generate_v4(), 'Colaborador', '{}'::jsonb, true)
        RETURNING id`,
@@ -78,12 +82,12 @@ describeE2E('Multi-Tenant Isolation (APR) (e2e)', () => {
     const profileId = readFirstId(profile, 'profile');
 
     // Criar empresas
-    const companyA = await harness.setupQuery<IdRow[]>(
+    const companyA = await dataSource.query<IdRow[]>(
       `INSERT INTO companies (id, razao_social, cnpj, endereco, responsavel, status)
        VALUES (uuid_generate_v4(), 'Company A', '12345678000199', 'Rua 1', 'Resp A', true)
        RETURNING id`,
     );
-    const companyB = await harness.setupQuery<IdRow[]>(
+    const companyB = await dataSource.query<IdRow[]>(
       `INSERT INTO companies (id, razao_social, cnpj, endereco, responsavel, status)
        VALUES (uuid_generate_v4(), 'Company B', '98765432000188', 'Rua 2', 'Resp B', true)
        RETURNING id`,
@@ -93,13 +97,13 @@ describeE2E('Multi-Tenant Isolation (APR) (e2e)', () => {
     const companyBId = readFirstId(companyB, 'company B');
 
     // Criar sites
-    const siteA = await harness.setupQuery<IdRow[]>(
+    const siteA = await dataSource.query<IdRow[]>(
       `INSERT INTO sites (id, nome, company_id, status)
        VALUES (uuid_generate_v4(), 'Site A', $1, true)
        RETURNING id`,
       [companyAId],
     );
-    const siteB = await harness.setupQuery<IdRow[]>(
+    const siteB = await dataSource.query<IdRow[]>(
       `INSERT INTO sites (id, nome, company_id, status)
        VALUES (uuid_generate_v4(), 'Site B', $1, true)
        RETURNING id`,
@@ -109,13 +113,13 @@ describeE2E('Multi-Tenant Isolation (APR) (e2e)', () => {
     const siteBId = readFirstId(siteB, 'site B');
 
     // Criar usuários (CPFs válidos para passar validação de login)
-    const userA = await harness.setupQuery<IdRow[]>(
+    const userA = await dataSource.query<IdRow[]>(
       `INSERT INTO users (id, nome, cpf, email, password, company_id, profile_id, status)
        VALUES (uuid_generate_v4(), 'User A', '12345678909', 'a@test.com', 'hashed', $1, $2, true)
        RETURNING id`,
       [companyAId, profileId],
     );
-    const userB = await harness.setupQuery<IdRow[]>(
+    const userB = await dataSource.query<IdRow[]>(
       `INSERT INTO users (id, nome, cpf, email, password, company_id, profile_id, status)
        VALUES (uuid_generate_v4(), 'User B', '52998224725', 'b@test.com', 'hashed', $1, $2, true)
        RETURNING id`,
@@ -125,7 +129,7 @@ describeE2E('Multi-Tenant Isolation (APR) (e2e)', () => {
     const userBId = readFirstId(userB, 'user B');
 
     // Criar perfil de plataforma explícito
-    const superAdminProfile = await harness.setupQuery<IdRow[]>(
+    const superAdminProfile = await dataSource.query<IdRow[]>(
       `INSERT INTO profiles (id, nome, permissoes, status)
        VALUES (uuid_generate_v4(), 'SUPER_ADMIN', '{}'::jsonb, true)
        RETURNING id`,
@@ -136,7 +140,7 @@ describeE2E('Multi-Tenant Isolation (APR) (e2e)', () => {
     );
 
     // Criar usuário Super Admin (sem empresa - global)
-    await harness.setupQuery<IdRow[]>(
+    await dataSource.query<IdRow[]>(
       `INSERT INTO users (id, nome, cpf, email, password, company_id, profile_id, status)
        VALUES (uuid_generate_v4(), 'Super Admin', '11111111111', 'super@test.com', 'hashed', NULL, $1, true)
        RETURNING id`,
@@ -144,12 +148,12 @@ describeE2E('Multi-Tenant Isolation (APR) (e2e)', () => {
     );
 
     // Criar APRs mínimas por empresa
-    await harness.setupQuery(
+    await dataSource.query(
       `INSERT INTO aprs (id, numero, titulo, descricao, data_inicio, data_fim, site_id, elaborador_id, company_id, status)
        VALUES (uuid_generate_v4(), 'APR-A-001', 'APR A', NULL, CURRENT_DATE, CURRENT_DATE, $1, $2, $3, 'Pendente')`,
       [siteAId, userAId, companyAId],
     );
-    await harness.setupQuery(
+    await dataSource.query(
       `INSERT INTO aprs (id, numero, titulo, descricao, data_inicio, data_fim, site_id, elaborador_id, company_id, status)
        VALUES (uuid_generate_v4(), 'APR-B-001', 'APR B', NULL, CURRENT_DATE, CURRENT_DATE, $1, $2, $3, 'Pendente')`,
       [siteBId, userBId, companyBId],
@@ -158,25 +162,22 @@ describeE2E('Multi-Tenant Isolation (APR) (e2e)', () => {
     // Login para obter cookies
     const loginA = await request(app.getHttpServer() as App)
       .post('/auth/login')
-      .set(await harness.csrfHeaders())
       .send({ cpf: '12345678909', password: 'password123' });
     cookieA = extractCookieHeader(loginA.headers);
 
     const loginB = await request(app.getHttpServer() as App)
       .post('/auth/login')
-      .set(await harness.csrfHeaders())
       .send({ cpf: '52998224725', password: 'password123' });
     cookieB = extractCookieHeader(loginB.headers);
 
     const loginSuper = await request(app.getHttpServer() as App)
       .post('/auth/login')
-      .set(await harness.csrfHeaders())
       .send({ cpf: '11111111111', password: 'password123' });
     cookieSuper = extractCookieHeader(loginSuper.headers);
   });
 
   afterAll(async () => {
-    await testApp?.close();
+    await app.close();
   });
 
   it('Empresa A não pode ver dados da Empresa B', async () => {

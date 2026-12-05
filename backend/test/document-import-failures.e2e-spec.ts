@@ -11,6 +11,8 @@ import { createHash } from 'crypto';
 import request from 'supertest';
 import { Observable } from 'rxjs';
 import { PermissionsGuard } from '../src/modules/auth/permissions.guard';
+import { AiConsentGuard } from '../src/shared/guards/ai-consent.guard';
+import { FeatureAiGuard } from '../src/shared/guards/feature-ai.guard';
 import { JwtAuthGuard } from '../src/modules/auth/jwt-auth.guard';
 import { RolesGuard } from '../src/modules/auth/roles.guard';
 import { TenantGuard } from '../src/shared/guards/tenant.guard';
@@ -545,6 +547,10 @@ describe('DocumentImport failure flows (e2e)', () => {
       ],
     })
       .overrideGuard(JwtAuthGuard)
+      .useValue(allowGuard)
+      .overrideGuard(FeatureAiGuard)
+      .useValue(allowGuard)
+      .overrideGuard(AiConsentGuard)
       .useValue(allowGuard)
       .overrideGuard(TenantGuard)
       .useValue(allowGuard)
