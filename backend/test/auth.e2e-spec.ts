@@ -85,17 +85,18 @@ describeE2E('Authentication (e2e)', () => {
     });
 
     it('should apply rate limiting', async () => {
+      const csrf = await getCsrfHeaders(getHttpServer());
       const promises = Array.from({ length: 10 }, () =>
         request(getHttpServer())
           .post('/auth/login')
-          .set(await getCsrfHeaders(getHttpServer()))
+          .set(csrf)
           .send({ cpf: '12345678900', password: 'wrong' }),
       );
       await Promise.all(promises);
 
       return request(getHttpServer())
         .post('/auth/login')
-        .set(await getCsrfHeaders(getHttpServer()))
+        .set(csrf)
         .send({ cpf: '12345678900', password: 'wrong' })
         .expect(429);
     });
