@@ -65,9 +65,11 @@ type RetryConfig = AxiosRequestConfig & { __retryCount?: number };
 type AuthRetryConfig = RetryConfig & {
   __authRetry?: boolean;
   __tenantRetry?: boolean;
+  skipAutomaticRetry?: boolean;
 };
 export type TenantAwareAxiosRequestConfig = AxiosRequestConfig & {
   skipTenantHeader?: boolean;
+  skipAutomaticRetry?: boolean;
 };
 const MAX_API_PAGE_LIMIT = 100;
 let loginRedirectScheduled = false;
@@ -657,6 +659,10 @@ api.interceptors.response.use(
   async (error: AxiosError) => {
     const config = error.config as AuthRetryConfig | undefined;
     if (!config) {
+      return Promise.reject(error);
+    }
+
+    if (config.skipAutomaticRetry) {
       return Promise.reject(error);
     }
 
