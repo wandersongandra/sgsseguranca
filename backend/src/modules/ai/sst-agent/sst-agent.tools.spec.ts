@@ -64,6 +64,37 @@ describe('SstToolsExecutor — tools de APR e PT', () => {
     );
   });
 
+  it('não registra valores de input nos logs de execução da ferramenta', async () => {
+    const findPaginated = jest.fn().mockResolvedValue({ total: 0, data: [] });
+    const executor = makeExecutor({ aprs: { findPaginated } });
+    const logger = (
+      executor as unknown as {
+        logger: { debug: (...args: unknown[]) => void };
+      }
+    ).logger;
+    const debugSpy = jest
+      .spyOn(logger, 'debug')
+      .mockImplementation(() => undefined);
+    const narrative = 'synthetic-sensitive-marker-7b13';
+
+    await executor.execute('buscar_aprs', {
+      status: 'Pendente',
+      observacoes: narrative,
+      unknown_field: 'synthetic-email-marker@example.invalid',
+    });
+
+    expect(debugSpy).toHaveBeenCalledWith(
+      '[SstTool] buscar_aprs | input received',
+    );
+    expect(JSON.stringify(debugSpy.mock.calls)).not.toContain(narrative);
+    expect(JSON.stringify(debugSpy.mock.calls)).not.toContain(
+      'synthetic-email-marker@example.invalid',
+    );
+    expect(findPaginated).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'Pendente', limit: 100 }),
+    );
+  });
+
   it('buscar_permissoes_trabalho agrega PTs por status', async () => {
     const findPaginated = jest.fn().mockResolvedValue({
       total: 3,
