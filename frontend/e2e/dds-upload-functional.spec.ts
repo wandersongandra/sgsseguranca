@@ -196,12 +196,55 @@ async function browserUiLogin(
   };
 }
 
+function sanitizeBrowserDiagnostic(message: string): string {
+  return message
+    .replace(/https?:\/\/[^\s<>"']+/gi, (value) => {
+      try {
+        const url = new URL(value);
+        return `${url.origin}${url.pathname}`;
+      } catch {
+        return '[URL REDACTED]';
+      }
+    })
+    .replace(/\?[^\s"']*/g, '')
+    .replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]')
+    .replace(
+      /\b(?:access[_-]?token|refresh[_-]?token|csrf[_-]?token|authorization|secret)["']?\s*[:=]\s*["']?[^\s,;"'}]+/gi,
+      '[CREDENTIAL REDACTED]',
+    )
+    .replace(/\b\d{11}\b/g, '[IDENTIFIER REDACTED]')
+    .slice(0, 1000);
+}
+
+test('browser diagnostics omit URL queries and credential-like values', () => {
+  const diagnostic = sanitizeBrowserDiagnostic(
+    'CORS blocked https://storage.example.invalid/bucket/object?signature=synthetic-value Bearer synthetic-token',
+  );
+  expect(diagnostic).toBe(
+    'CORS blocked https://storage.example.invalid/bucket/object Bearer [REDACTED]',
+  );
+  expect(diagnostic).not.toContain('?');
+});
+
 test.use({ launchOptions: { args: ['--host-resolver-rules=MAP minio-loadtest 127.0.0.1'] } });
 
 test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and deletion', async ({
   page,
   context,
 }) => {
+  page.on('requestfailed', (request) => {
+    const url = new URL(request.url());
+    const failure = sanitizeBrowserDiagnostic(request.failure()?.errorText ?? 'unknown');
+    console.error(
+      `[browser-requestfailed] ${request.method()} ${url.origin}${url.pathname} ${failure}`,
+    );
+  });
+  page.on('console', (message) => {
+    if (message.type() === 'error') {
+      console.error(`[browser-console-error] ${sanitizeBrowserDiagnostic(message.text())}`);
+    }
+  });
+
   expect(apiOrigin).toBeTruthy();
   expect(cpf).toBeTruthy();
   expect(password).toBeTruthy();

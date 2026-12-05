@@ -9,6 +9,10 @@ import { signaturesService } from "@/services/signaturesService";
 import { toast } from "sonner";
 import { handleApiError } from "@/lib/error-handler";
 import { openPdfForPrint, openUrlInNewTab } from "@/lib/print-utils";
+import {
+  canIssueAprFinalPdf,
+  resolveAprPdfAccess,
+} from "@/lib/pdf/aprGovernedPdfAccess";
 import { isAiEnabled, isAprAnalyticsEnabled } from "@/lib/featureFlags";
 import { base64ToPdfBlob } from "@/lib/pdf/pdfFile";
 import { fetchGovernedPdfBlob } from "@/lib/pdf/fetchGovernedPdfBlob";
@@ -380,11 +384,17 @@ useEffect(() => {
   const ensureGovernedPdf = useCallback(
     async (apr: Apr) => {
       const access = await aprsService.getPdfAccess(apr.id);
-      if (access.hasFinalPdf) {
+      const resolution = resolveAprPdfAccess(
+        access,
+        Boolean(apr.has_final_pdf),
+      );
+      if (resolution.kind !== "not_emitted") {
         return access;
       }
 
-      if (apr.status !== "Aprovada") {
+      if (
+        !canIssueAprFinalPdf(access, Boolean(apr.has_final_pdf), apr.status)
+      ) {
         return null;
       }
 
@@ -457,14 +467,18 @@ useEffect(() => {
 
         if (shouldUseGovernedPdf) {
           const access = await ensureGovernedPdf(apr);
-          if (access?.url) {
-            const { blob } = await fetchGovernedPdfBlob(access.url);
+          const resolution = access
+            ? resolveAprPdfAccess(access, Boolean(apr.has_final_pdf))
+            : null;
+          if (resolution?.kind === "stored") {
+            const { blob } = await fetchGovernedPdfBlob(resolution.url);
             openUrlInNewTab(URL.createObjectURL(blob));
             return;
           }
 
           toast.warning(
-            access?.message ||
+            (resolution?.kind === "unavailable" && resolution.message) ||
+              access?.message ||
               "O PDF final da APR existe, mas a URL segura não está disponível no momento. Tente novamente em instantes.",
           );
           return;
@@ -492,8 +506,11 @@ useEffect(() => {
 
         if (shouldUseGovernedPdf) {
           const access = await ensureGovernedPdf(currentApr);
-          if (access?.url) {
-            const { blob } = await fetchGovernedPdfBlob(access.url);
+          const resolution = access
+            ? resolveAprPdfAccess(access, Boolean(currentApr.has_final_pdf))
+            : null;
+          if (resolution?.kind === "stored") {
+            const { blob } = await fetchGovernedPdfBlob(resolution.url);
             openPdfForPrint(URL.createObjectURL(blob), () => {
               toast.info(
                 "Pop-up bloqueado. Abrimos o PDF final da APR na mesma aba para impressão.",
@@ -503,7 +520,8 @@ useEffect(() => {
           }
 
           toast.warning(
-            access?.message ||
+            (resolution?.kind === "unavailable" && resolution.message) ||
+              access?.message ||
               "O PDF final da APR foi emitido, mas a URL segura não está disponível agora. Tente novamente em instantes.",
           );
           return;
@@ -537,7 +555,7 @@ useEffect(() => {
 
         if (shouldUseGovernedPdf) {
           const access = await ensureGovernedPdf(apr);
-          if (access?.hasFinalPdf) {
+          if (access?.hasFinalPdf && access.fileKey) {
             if (access.message) {
               toast.info(
                 `${access.message} O envio oficial continuará usando o PDF final governado da APR.`,
