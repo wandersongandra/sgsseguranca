@@ -13,7 +13,7 @@ import { stringContainingMatcher } from '../../../test/helpers/typed-matchers';
 import { markAuthorizedStorageReference } from '../../shared/storage/storage-object-reference';
 
 describe('EpiAssignmentsService governed PDF', () => {
-  it('gera o snapshot no backend, escapa HTML e não incorpora assinatura bruta', async () => {
+  it('gera o snapshot uma vez, escapa HTML e reutiliza o PDF já armazenado', async () => {
     const assignment: EpiAssignment = {
       id: '11111111-1111-4111-8111-111111111111',
       company_id: 'company-1',
@@ -42,8 +42,9 @@ describe('EpiAssignmentsService governed PDF', () => {
       created_at: new Date('2026-08-16T12:00:00.000Z'),
       updated_at: new Date('2026-08-16T12:00:00.000Z'),
     };
-    const pdfService = {
-      generateFromHtml: jest.fn().mockImplementation((html: string) => {
+    const generateFromHtmlMock = jest
+      .fn()
+      .mockImplementation((html: string) => {
         expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
         expect(html).toContain('signature-hash');
         expect(html).not.toContain(
@@ -51,7 +52,9 @@ describe('EpiAssignmentsService governed PDF', () => {
         );
         expect(html).not.toContain('<script>alert(1)</script>');
         return Buffer.from('%PDF-1.7 synthetic');
-      }),
+      });
+    const pdfService = {
+      generateFromHtml: generateFromHtmlMock,
     } as unknown as PdfService;
     const uploadFileMock = jest.fn().mockResolvedValue(undefined);
     const storage: Pick<
@@ -108,7 +111,13 @@ describe('EpiAssignmentsService governed PDF', () => {
       pdfService,
       governance,
     );
-    jest.spyOn(service, 'findOne').mockResolvedValue(assignment);
+    jest
+      .spyOn(service, 'findOne')
+      .mockResolvedValueOnce(assignment)
+      .mockResolvedValueOnce({
+        ...assignment,
+        pdf_file_key: 'documents/company-1/epi/final.pdf',
+      });
     jest.spyOn(service, 'getPdfAccess').mockResolvedValue({
       entityId: assignment.id,
       hasFinalPdf: true,
@@ -155,5 +164,20 @@ describe('EpiAssignmentsService governed PDF', () => {
         createdBy: 'actor-1',
       }),
     );
+
+    const repeatedResult = await service.generateFinalPdf(
+      assignment.id,
+      'actor-2',
+    );
+
+    expect(repeatedResult).toMatchObject({
+      generated: false,
+      hasFinalPdf: true,
+      availability: 'ready',
+      url: 'https://storage.invalid/signed',
+    });
+    expect(generateFromHtmlMock).toHaveBeenCalledTimes(1);
+    expect(storage.uploadFileWithCapability).toHaveBeenCalledTimes(1);
+    expect(registerFinalDocumentMock).toHaveBeenCalledTimes(1);
   });
 });

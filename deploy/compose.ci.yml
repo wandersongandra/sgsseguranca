@@ -30,6 +30,13 @@ services:
         NEXT_PUBLIC_SOPHIE_AUTOMATION_PHASE1_ENABLED: "false"
         NEXT_PUBLIC_TURNSTILE_SITE_KEY: ""
 
+  s3mock:
+    # The pinned image owns /s3mockroot for its non-root cnb user.
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_ROOT: /s3mockroot
+    volumes:
+      - s3mock-ci-data:/s3mockroot
+
   postgres:
     build:
       context: ..
@@ -112,3 +119,6 @@ networks:
     internal: true
     driver_opts:
       com.docker.network.bridge.gateway_mode_ipv4: isolated
+
+volumes:
+  s3mock-ci-data:

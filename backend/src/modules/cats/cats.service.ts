@@ -536,6 +536,20 @@ export class CatsService {
     );
   }
 
+  /**
+   * Anexos são evidência da CAT: depois do fechamento ou do PDF final, nada é
+   * incluído nem removido (a remoção apaga o arquivo do storage).
+   */
+  private assertCatAttachmentsMutable(
+    cat: Pick<Cat, 'status' | 'pdf_file_key'>,
+  ): void {
+    if (cat.status === 'fechada' || cat.pdf_file_key) {
+      throw new BadRequestException(
+        'CAT fechada ou com PDF final não aceita alteração de anexos.',
+      );
+    }
+  }
+
   async addAttachment(
     id: string,
     input: {
@@ -551,6 +565,8 @@ export class CatsService {
     }
 
     const cat = await this.findOne(id);
+    // Recusa antes do upload; a decisão que vale é a feita sob lock.
+    this.assertCatAttachmentsMutable(cat);
     const timestamp = new Date();
     const safeName = this.sanitizeFilename(
       input.originalName || `cat-anexo-${Date.now()}.bin`,
@@ -600,6 +616,7 @@ export class CatsService {
         cat.id,
         cat.company_id,
         async (locked, manager) => {
+          this.assertCatAttachmentsMutable(locked);
           locked.attachments = [...(locked.attachments || []), attachment];
           await manager.getRepository(Cat).save(locked);
           await this.writeAuditLog(
@@ -647,6 +664,7 @@ export class CatsService {
       cat.id,
       cat.company_id,
       async (locked, manager) => {
+        this.assertCatAttachmentsMutable(locked);
         const current = locked.attachments || [];
         const target = current.find((item) => item.id === attachmentId);
         if (!target) {
