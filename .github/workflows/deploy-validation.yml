@@ -143,6 +143,39 @@ jobs:
             bash deploy/scripts/restore-drill.sh
           printf 'PASS synthetic restore drill completed in %s seconds\n' "$((SECONDS - started_at))"
 
+      - name: Diagnose S3Mock on failure
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t s3mock_containers < <(
+            docker ps -aq --filter 'label=com.docker.compose.service=s3mock'
+          )
+          if ((${#s3mock_containers[@]} == 0)); then
+            echo "S3Mock container unavailable"
+            exit 0
+          fi
+          for container in "${s3mock_containers[@]}"; do
+            echo "S3Mock state"
+            docker inspect --format='ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{.State.Error}} FinishedAt={{.State.FinishedAt}}' "$container"
+            echo "S3Mock logs (last 300 lines; credential patterns redacted)"
+            docker logs --tail 300 "$container" 2>&1 | python3 -c '
+          import re
+          import sys
+
+          patterns = [
+              (re.compile(r"(?i)([\x22\x27]?authorization[\x22\x27]?\s*[:=]\s*[\x22\x27]?(?:bearer|basic)\s+)[^\x22\x27\s,;]+"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)([\x22\x27]?[A-Za-z0-9_.-]*(?:password|secret|token|access[-_]?key|credential|signature|api[-_]?key|private[-_]?key|jwt)[A-Za-z0-9_.-]*[\x22\x27]?\s*[:=]\s*[\x22\x27]?)[^\x22\x27\s,;}&]+"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)(X-Amz-(?:Credential|Signature|Security-Token)=)[^&\s]+"), r"\1[REDACTED]"),
+              (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"), "[REDACTED]"),
+          ]
+          for line in sys.stdin:
+              for pattern, replacement in patterns:
+                  line = pattern.sub(replacement, line)
+              sys.stdout.write(line)
+          '
+          done
+
       - name: Tear down disposable project and erase generated environment
         if: always()
         shell: bash
