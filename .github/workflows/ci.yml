@@ -14,6 +14,40 @@ permissions:
   contents: read
 
 jobs:
+  loadtest-proxy-config:
+    name: Load-test proxy config
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Verify scoped request body limits
+        run: node infra/load-test/scripts/test-proxy-body-limits.mjs
+
+      - name: Test load-test environment guard
+        run: >-
+          node --test
+          infra/load-test/scripts/guard-environment.test.mjs
+          infra/load-test/scripts/seed-loadtest.config.test.cjs
+
+      - name: Validate Nginx config
+        run: >-
+          docker run --rm
+          --add-host api-loadtest:127.0.0.1
+          -v "$GITHUB_WORKSPACE/infra/load-test/proxy/nginx.conf:/etc/nginx/nginx.conf:ro"
+          nginx:1.27.5-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10 nginx -t
+
+      - name: Validate Caddy config
+        if: ${{ !cancelled() }}
+        env:
+          LOADTEST_PROXY_KEY: ci-only-validation-key
+        run: >-
+          docker run --rm
+          -e LOADTEST_PROXY_KEY
+          -v "$GITHUB_WORKSPACE/infra/load-test/proxy/Caddyfile:/etc/caddy/Caddyfile:ro"
+          caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d caddy validate
+          --config /etc/caddy/Caddyfile --adapter caddyfile
+
   backend:
     name: Backend Lint/Test/Build
     runs-on: ubuntu-latest

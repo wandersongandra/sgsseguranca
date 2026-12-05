@@ -264,6 +264,7 @@ export const sophieService = {
   async chat(
     question: string,
     history: SophieConversationMessage[] = [],
+    options: { signal?: AbortSignal } = {},
   ): Promise<SophieResponse> {
     assertAiEnabled();
     const { data } = await api.post<SophieResponse>(
@@ -274,6 +275,7 @@ export const sophieService = {
       },
       {
         timeout: AI_CHAT_TIMEOUT_MS,
+        signal: options.signal,
       },
     );
     return data;
@@ -462,6 +464,7 @@ export const sophieService = {
   async analyzeImageRisk(
     image: File,
     context?: string,
+    options: { signal?: AbortSignal } = {},
   ): Promise<ImageRiskAnalysis> {
     assertAiEnabled();
     const formData = new FormData();
@@ -474,6 +477,7 @@ export const sophieService = {
       formData,
       {
         timeout: AI_IMAGE_TIMEOUT_MS,
+        signal: options.signal,
       },
     );
     return data;
