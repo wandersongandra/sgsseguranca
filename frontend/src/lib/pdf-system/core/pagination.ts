@@ -62,38 +62,44 @@ export function applyDocumentFooter(
   const pages = ctx.doc.getNumberOfPages();
   const generatedAt = options.generatedAt || formatDateTime(new Date().toISOString());
   const issuer = sanitize(options.issuer || 'SGS — Sistema de Gestão de Segurança');
-
   for (let page = 1; page <= pages; page++) {
     ctx.doc.setPage(page);
     const pageWidth = ctx.doc.internal.pageSize.getWidth();
     const pageHeight = ctx.doc.internal.pageSize.getHeight();
     const footerRuleY = pageHeight - 13.5;
-    const footerMetaY = pageHeight - 8.3;
-    const footerBottomY = pageHeight - 4.3;
+    const footerPrimaryTextY = pageHeight - 8.3;
+    const footerSecondaryTextY = pageHeight - 4.3;
+    ctx.doc.setDrawColor(...ctx.theme.tone.brand);
+    ctx.doc.setLineWidth(0.4);
+    ctx.doc.line(ctx.margin, footerRuleY, ctx.margin + 24, footerRuleY);
     ctx.doc.setDrawColor(...ctx.theme.tone.border);
-    ctx.doc.setLineWidth(0.25);
-    ctx.doc.line(ctx.margin, footerRuleY, pageWidth - ctx.margin, footerRuleY);
+    ctx.doc.setLineWidth(0.16);
+    ctx.doc.line(ctx.margin + 26, footerRuleY, pageWidth - ctx.margin, footerRuleY);
 
     ctx.doc.setFont('helvetica', 'bold');
     ctx.doc.setFontSize(ctx.theme.typography.caption);
     ctx.doc.setTextColor(...ctx.theme.tone.textSecondary);
-    ctx.doc.text(issuer, ctx.margin, footerMetaY);
+    ctx.doc.text(issuer, ctx.margin, footerPrimaryTextY);
+
+    ctx.doc.setFont('courier', 'normal');
+    ctx.doc.setFontSize(Math.max(5.8, ctx.theme.typography.caption - 0.4));
+    ctx.doc.setTextColor(...ctx.theme.tone.textMuted);
+    ctx.doc.text(`ID ${options.code}`, pageWidth / 2, footerPrimaryTextY, { align: 'center' });
 
     ctx.doc.setFont('helvetica', 'normal');
-    ctx.doc.setTextColor(...ctx.theme.tone.textSecondary);
-    ctx.doc.text(`Gerado em ${generatedAt}`, ctx.margin, footerBottomY);
-
-    ctx.doc.setFont('helvetica', 'bold');
-    ctx.doc.setTextColor(...ctx.theme.tone.textSecondary);
-    ctx.doc.text(`ID: ${options.code}`, pageWidth - ctx.margin, footerMetaY, {
+    ctx.doc.setFontSize(ctx.theme.typography.caption);
+    ctx.doc.setTextColor(...ctx.theme.tone.textMuted);
+    ctx.doc.text(`Página ${page} de ${pages}`, pageWidth - ctx.margin, footerPrimaryTextY, {
       align: 'right',
     });
 
-    ctx.doc.setFont('helvetica', 'normal');
-    ctx.doc.setTextColor(...ctx.theme.tone.textSecondary);
-    ctx.doc.text(`Página ${page} de ${pages}`, pageWidth - ctx.margin, footerBottomY, {
-      align: 'right',
-    });
+    ctx.doc.text(`Gerado em ${generatedAt}`, ctx.margin, footerSecondaryTextY);
+    ctx.doc.text(
+      options.draft === true ? 'Prévia — documento não oficial' : 'Documento eletrônico SGS',
+      pageWidth - ctx.margin,
+      footerSecondaryTextY,
+      { align: 'right' },
+    );
   }
 
   // Aplica marca d'água e aviso de prévia apenas para PDFs explicitamente em
