@@ -256,6 +256,26 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   expect(fixturePath).toBeTruthy();
 
   const preflights: Array<{ status: number; headers: Record<string, string>; url: string }> = [];
+  let ddsRequestDiagnostic:
+    | Promise<{ csrfHeaderPresent: boolean; csrfCookiePresent: boolean }>
+    | undefined;
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.origin !== apiOrigin ||
+      url.pathname !== "/dds" ||
+      request.method() !== "POST"
+    ) {
+      return;
+    }
+
+    ddsRequestDiagnostic = request.allHeaders().then((headers) => ({
+      csrfHeaderPresent: Boolean(headers["x-csrf-token"]),
+      csrfCookiePresent: (headers.cookie ?? "")
+        .split(";")
+        .some((part) => part.trim().startsWith("csrf-token=")),
+    }));
+  });
   let browserSentEdgeKey = false;
   page.on('request', (request) => {
     if (request.url().startsWith(apiOrigin!) && request.headers()['x-loadtest-key']) {
@@ -305,6 +325,14 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
       facilitador_id: user.id,
     },
   });
+  const requestDiagnostic = await ddsRequestDiagnostic;
+  console.error(
+    "[browser-api-diagnostic] POST /dds csrf_header=" +
+      Boolean(requestDiagnostic?.csrfHeaderPresent) +
+      " csrf_cookie=" +
+      Boolean(requestDiagnostic?.csrfCookiePresent),
+  );
+  console.error("[browser-api-response] POST /dds status=" + created.status);
   expect(created.status).toBe(201);
   const ddsId = created.payload?.id;
   expect(ddsId).toBeTruthy();
