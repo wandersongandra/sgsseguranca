@@ -23,11 +23,11 @@ export type GovernedPdfConsumptionResolution =
       url: string;
     }
   | {
-      mode: 'local_fallback';
+      mode: 'blocked';
       message: string;
     }
   | {
-      mode: 'local_generation';
+      mode: 'draft_preview';
       message: string;
     };
 
@@ -42,38 +42,35 @@ export function resolveGovernedPdfConsumption(
     documentLabel: string;
   },
 ): GovernedPdfConsumptionResolution {
-  if (access.hasFinalPdf && access.availability === 'ready' && access.url) {
-    if (options.action === 'print') {
+  if (access.hasFinalPdf) {
+    if (access.availability === 'ready' && access.url) {
       return {
-        mode: 'local_fallback',
-        message:
-          access.message ||
-          `PDF oficial da ${options.documentLabel} disponível apenas por download restrito. Gerando versão local temporária para impressão.`,
+        mode: 'governed_url',
+        url: access.url,
       };
     }
 
     return {
-      mode: 'governed_url',
-      url: access.url,
+      mode: 'blocked',
+      message:
+        access.message ||
+        `PDF final da ${options.documentLabel} indisponível para ${getActionLabel(options.action)}. A cópia oficial não será recriada localmente.`,
     };
   }
 
-  if (
-    access.hasFinalPdf &&
-    access.availability === 'registered_without_signed_url'
-  ) {
+  if (access.availability !== 'not_emitted' || access.url) {
     return {
-      mode: 'local_fallback',
+      mode: 'blocked',
       message:
         access.message ||
-        `PDF final da ${options.documentLabel} emitido, mas indisponível no armazenamento. Gerando versão local temporária para ${getActionLabel(options.action)}.`,
+        `O acesso ao PDF da ${options.documentLabel} está inconsistente; nenhuma cópia local será gerada.`,
     };
   }
 
   return {
-    mode: 'local_generation',
+    mode: 'draft_preview',
     message:
       access.message ||
-      `PDF final da ${options.documentLabel} ainda não foi emitido. Gerando versão local para ${getActionLabel(options.action)}.`,
+      `PDF final da ${options.documentLabel} ainda não foi emitido. Gerando prévia local com marca d’água para ${getActionLabel(options.action)}.`,
   };
 }
