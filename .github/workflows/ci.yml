@@ -644,6 +644,7 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
+          redis_db=1
           # These suites seed via TestApp.resetDatabase and assert product writes through the runtime role.
           # Keep them in the disposable, non-required E2E job.
           for spec in \
@@ -653,7 +654,8 @@ jobs:
             test/users.e2e-spec.ts \
             test/multi-tenant.e2e-spec.ts
           do
-            echo "Running $spec"
+            export E2E_REDIS_DB="$redis_db"
+            echo "Running $spec with Redis DB $redis_db"
             if node --max-old-space-size=5120 --expose-gc scripts/run-jest.cjs \
                 --config ./test/jest-e2e-extras.config.cjs \
                 --runInBand --forceExit --runTestsByPath "$spec"; then
@@ -662,6 +664,7 @@ jobs:
               echo "FAIL $spec"
               failed=1
             fi
+            redis_db=$((redis_db + 1))
           done
           exit "$failed"
 

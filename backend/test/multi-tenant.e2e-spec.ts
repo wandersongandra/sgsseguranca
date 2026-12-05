@@ -13,9 +13,7 @@ function readAprList(body: unknown): AprSummary[] {
     return [];
   }
 
-  const data = Array.isArray(body)
-    ? body
-    : (body as { data?: unknown }).data;
+  const data = Array.isArray(body) ? body : (body as { data?: unknown }).data;
   return Array.isArray(data) ? (data as AprSummary[]) : [];
 }
 
