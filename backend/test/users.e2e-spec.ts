@@ -35,6 +35,7 @@ describeE2E('Users E2E Tests', () => {
   let companyId: string;
   let profileId: string;
   let createdUserId: string;
+  let deletionUserId: string;
   let createdCpf: string;
   let createdName: string;
 
@@ -165,6 +166,28 @@ describeE2E('Users E2E Tests', () => {
   });
 
   it('should delete user', async () => {
+    const deletionProfile = testApp.getUser('tenantA', Role.COLABORADOR);
+    const deletionProfileId = deletionProfile.profileId;
+    const deletionCreateResponse = await testApp
+      .request()
+      .post('/users')
+      .set(testApp.authHeaders(adminSession))
+      .set(await testApp.csrfHeaders())
+      .send({
+        nome: 'E2E Deletion Target ' + randomUUID(),
+        cpf: createValidCpf(),
+        email: 'e2e-delete-' + randomUUID() + '@example.test',
+        profile_id: deletionProfileId,
+        password: 'E2E-Delete-' + randomUUID() + '!9',
+        company_id: companyId,
+      });
+    expect(deletionCreateResponse.status).toBe(201);
+    const deletionCreateBody = deletionCreateResponse.body as {
+      id?: unknown;
+    };
+    expect(typeof deletionCreateBody.id).toBe('string');
+    deletionUserId = String(deletionCreateBody.id);
+
     const enrollmentResponse = await testApp
       .request()
       .post('/auth/mfa/enroll')
@@ -207,7 +230,7 @@ describeE2E('Users E2E Tests', () => {
 
     const response = await testApp
       .request()
-      .delete('/users/' + createdUserId)
+      .delete('/users/' + deletionUserId)
       .set(testApp.authHeaders(adminSession))
       .set('x-step-up-token', stepUpToken)
       .set(await testApp.csrfHeaders());
@@ -218,7 +241,7 @@ describeE2E('Users E2E Tests', () => {
   it('should return 404 when getting deleted user', async () => {
     const response = await testApp
       .request()
-      .get('/users/' + createdUserId)
+      .get('/users/' + deletionUserId)
       .set(testApp.authHeaders(adminSession));
 
     expect(response.status).toBe(404);
