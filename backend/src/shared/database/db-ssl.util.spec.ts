@@ -1,11 +1,49 @@
 import {
   doesDatabaseUrlRequireSsl,
+  findNeonPoolerSetting,
   parseBooleanFlag,
   resolveDbSslOptions,
   stripDatabaseUrlSslMode,
 } from './db-ssl.util';
 
 describe('db-ssl.util', () => {
+  describe('findNeonPoolerSetting', () => {
+    const scheme = 'postgresql://';
+    const direct = `${scheme}sgs_app:x@ep-example.sa-east-1.aws.neon.tech/db`;
+    const pooled = `${scheme}sgs_app:x@ep-example-pooler.sa-east-1.aws.neon.tech/db`;
+
+    it('aponta qual configuração usa o pooler', () => {
+      expect(
+        findNeonPoolerSetting([
+          { name: 'principal', url: direct },
+          { name: 'replica', url: pooled },
+        ]),
+      ).toBe('replica');
+    });
+
+    it('confere o host quando não há URL', () => {
+      expect(
+        findNeonPoolerSetting([
+          {
+            name: 'principal',
+            url: undefined,
+            host: 'EP-EXAMPLE-POOLER.SA-EAST-1.AWS.NEON.TECH',
+          },
+        ]),
+      ).toBe('principal');
+    });
+
+    it('aceita endpoint direto, valores ausentes e outros provedores', () => {
+      expect(
+        findNeonPoolerSetting([
+          { name: 'principal', url: direct, host: 'ignorado-pooler.neon.tech' },
+          { name: 'replica', url: '' },
+          { name: 'admin', host: 'db-pooler.example.com' },
+        ]),
+      ).toBeUndefined();
+    });
+  });
+
   describe('parseBooleanFlag', () => {
     it('interpreta string true/false e booleanos', () => {
       expect(parseBooleanFlag(true)).toBe(true);

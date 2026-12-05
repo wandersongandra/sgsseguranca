@@ -21,45 +21,80 @@ describe('resolveGovernedPdfConsumption', () => {
     });
   });
 
-  it('troca impressão do PDF oficial por fallback local quando o acesso é attachment restrito', () => {
-    expect(
-      resolveGovernedPdfConsumption(
-        {
-          hasFinalPdf: true,
-          availability: 'ready',
-          url: '/storage/download/token',
-          message: null,
-        },
-        {
-          action: 'print',
-          documentLabel: 'APR',
-        },
-      ),
-    ).toEqual({
-      mode: 'local_fallback',
-      message:
-        'PDF oficial da APR disponível apenas por download restrito. Gerando versão local temporária para impressão.',
-    });
-  });
+  it.each(['download', 'print'] as const)(
+    'usa o PDF armazenado para %s quando o acesso está pronto',
+    (action) => {
+      expect(
+        resolveGovernedPdfConsumption(
+          {
+            hasFinalPdf: true,
+            availability: 'ready',
+            url: '/storage/download/token',
+            message: null,
+          },
+          { action, documentLabel: 'checklist' },
+        ),
+      ).toEqual({ mode: 'governed_url', url: '/storage/download/token' });
+    },
+  );
 
-  it('orienta fallback local explícito quando o PDF final existe sem signed URL', () => {
+  it.each(['download', 'print'] as const)(
+    'falha fechada em %s quando o PDF final não tem URL assinada',
+    (action) => {
+      expect(
+        resolveGovernedPdfConsumption(
+          {
+            hasFinalPdf: true,
+            availability: 'registered_without_signed_url',
+            url: null,
+            message: null,
+          },
+          { action, documentLabel: 'inspeção' },
+        ),
+      ).toEqual({
+        mode: 'blocked',
+        message:
+          `PDF final da inspeção indisponível para ${action === 'print' ? 'impressão' : 'download'}. A cópia oficial não será recriada localmente.`,
+      });
+    },
+  );
+
+  it('gera somente uma prévia local quando o documento ainda não é final', () => {
     expect(
       resolveGovernedPdfConsumption(
         {
-          hasFinalPdf: true,
-          availability: 'registered_without_signed_url',
+          hasFinalPdf: false,
+          availability: 'not_emitted',
           url: null,
           message: null,
         },
         {
-          action: 'print',
-          documentLabel: 'inspeção',
+          action: 'download',
+          documentLabel: 'checklist',
         },
       ),
     ).toEqual({
-      mode: 'local_fallback',
+      mode: 'draft_preview',
       message:
-        'PDF final da inspeção emitido, mas indisponível no armazenamento. Gerando versão local temporária para impressão.',
+        'PDF final da checklist ainda não foi emitido. Gerando prévia local com marca d’água para download.',
+    });
+  });
+
+  it('falha fechada quando a disponibilidade contradiz o estado não final', () => {
+    expect(
+      resolveGovernedPdfConsumption(
+        {
+          hasFinalPdf: false,
+          availability: 'ready',
+          url: '/storage/download/unexpected-token',
+          message: null,
+        },
+        { action: 'print', documentLabel: 'checklist' },
+      ),
+    ).toEqual({
+      mode: 'blocked',
+      message:
+        'O acesso ao PDF da checklist está inconsistente; nenhuma cópia local será gerada.',
     });
   });
 
@@ -78,9 +113,9 @@ describe('resolveGovernedPdfConsumption', () => {
         },
       ),
     ).toEqual({
-      mode: 'local_generation',
+      mode: 'draft_preview',
       message:
-        'PDF final da checklist ainda não foi emitido. Gerando versão local para download.',
+        'PDF final da checklist ainda não foi emitido. Gerando prévia local com marca d’água para download.',
     });
   });
 });

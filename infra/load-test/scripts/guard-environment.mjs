@@ -24,6 +24,17 @@ function loadCanonicalEnvironmentContract() {
 
 const canonicalEnvironmentContract = loadCanonicalEnvironmentContract();
 
+const LOADTEST_ONLY_ENVIRONMENT_KEYS = [
+  "LOADTEST_COMPANY_TWO_ADMIN_CPF",
+  "LOADTEST_COMPANY_TWO_ADMIN_PASSWORD",
+  "LOADTEST_COLLABORATOR_CPF",
+  "LOADTEST_COLLABORATOR_PASSWORD",
+  "LOADTEST_COMPANY_TWO_ID",
+  "LOADTEST_SITE_TWO_ID",
+  "LOADTEST_COMPANY_TWO_ADMIN_ID",
+  "LOADTEST_COLLABORATOR_ID",
+];
+
 const PRODUCTION_MARKERS = [
   "api.sgsseguranca.com.br",
   "app.sgsseguranca.com.br",
@@ -40,6 +51,7 @@ const ALLOWED_HOSTS = new Set([
   "postgres-loadtest",
   "redis-loadtest",
   "minio-loadtest",
+  "s3mock-loadtest",
   "api-loadtest.sgsseguranca.com.br",
 ]);
 
@@ -78,17 +90,33 @@ function reject(reason) {
   throw new Error(`[loadtest-guard] REFUSED: ${reason}`);
 }
 
-export function assertLoadtestEnvironment(env = process.env) {
-  if (canonicalEnvironmentContract) {
-    try {
-      canonicalEnvironmentContract.assertNoUnknownSgsEnvironmentKeys(env);
-    } catch (error) {
-      reject(
-        error instanceof Error
-          ? error.message
-          : "environment contract rejected",
-      );
-    }
+export function assertLoadtestEnvironment(
+  env = process.env,
+  environmentContract = canonicalEnvironmentContract,
+) {
+  if (
+    !environmentContract ||
+    typeof environmentContract.assertNoUnknownSgsEnvironmentKeys !== "function"
+  ) {
+    reject("canonical environment contract unavailable");
+  }
+
+  try {
+    const allowedLoadtestKeys =
+      env.APP_ENV === "loadtest" && env.NODE_ENV !== "production"
+        ? LOADTEST_ONLY_ENVIRONMENT_KEYS
+        : undefined;
+    environmentContract.assertNoUnknownSgsEnvironmentKeys(
+      env,
+      undefined,
+      allowedLoadtestKeys,
+    );
+  } catch (error) {
+    reject(
+      error instanceof Error
+        ? error.message
+        : "environment contract rejected",
+    );
   }
   assertLoadtestIdentity(env);
   assertLoadtestNetwork(env);
