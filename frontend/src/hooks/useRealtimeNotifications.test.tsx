@@ -1,5 +1,6 @@
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { io } from 'socket.io-client';
+import type { AppNotification } from '@/services/notificationsService';
 import { useRealtimeNotifications } from './useRealtimeNotifications';
 
 jest.mock('socket.io-client', () => ({
@@ -41,5 +42,36 @@ describe('useRealtimeNotifications lifecycle', () => {
 
     expect(socket.removeAllListeners).toHaveBeenCalledTimes(1);
     expect(socket.disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts a fresh notification state and socket after the old scope unmounts', () => {
+    const first = renderHook(() => useRealtimeNotifications());
+    const previousSocket = (io as unknown as jest.Mock).mock.results[0]?.value;
+    const notificationHandler = previousSocket.on.mock.calls.find(
+      ([event]: [string]) => event === 'notification',
+    )?.[1] as (notification: AppNotification) => void;
+    const notification: AppNotification = {
+      id: 'notification-h6-test',
+      type: 'test',
+      title: 'Notificação sintética',
+      message: 'Somente fixture do teste',
+      read: false,
+      createdAt: '2026-12-04T00:00:00.000Z',
+    };
+
+    act(() => notificationHandler(notification));
+    expect(first.result.current.notifications).toEqual([notification]);
+    expect(first.result.current.unreadCount).toBe(1);
+
+    first.unmount();
+    expect(previousSocket.disconnect).toHaveBeenCalledTimes(1);
+
+    const next = renderHook(() => useRealtimeNotifications());
+    const nextSocket = (io as unknown as jest.Mock).mock.results[1]?.value;
+
+    expect(next.result.current.notifications).toEqual([]);
+    expect(next.result.current.unreadCount).toBe(0);
+    expect(nextSocket).not.toBe(previousSocket);
+    next.unmount();
   });
 });
