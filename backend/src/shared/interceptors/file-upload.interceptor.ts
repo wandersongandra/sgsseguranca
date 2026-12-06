@@ -2,7 +2,15 @@
 import { diskStorage } from 'multer';
 import type { MulterOptions } from '@nestjs/platform-express/multer/interfaces/multer-options.interface';
 import { mkdirSync } from 'fs';
-import { open, readFile, realpath, readdir, stat, unlink } from 'fs/promises';
+import {
+  mkdir,
+  open,
+  readFile,
+  realpath,
+  readdir,
+  stat,
+  unlink,
+} from 'fs/promises';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { resolveSgsTempDirectory } from '../temp-directory.util';
@@ -335,6 +343,9 @@ export async function cleanupStaleTempUploads(options?: {
   const directory = options?.directory
     ? resolvePathInsideDirectory(TEMP_UPLOAD_DIR, options.directory)
     : prepareTempUploadDir();
+  if (options?.directory) {
+    await mkdir(directory, { recursive: true });
+  }
   const resolvedDirectory = await realpath(directory);
   const ttlMs = options?.ttlMs ?? TEMP_UPLOAD_CLEANUP_TTL_MS;
   const now = options?.now ?? Date.now();

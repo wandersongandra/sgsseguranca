@@ -38,6 +38,7 @@ import { withDefaultJobOptions } from '../../infra/queue/default-job-options';
 import { TenantRestoreDto } from './dto/tenant-restore.dto';
 import { TenantBackupService } from './tenant-backup.service';
 import type { TenantBackupJobData } from './tenant-backup.types';
+import { TenantBackupUploadCleanupInterceptor } from './tenant-backup-upload-cleanup.interceptor';
 
 type RequestUser = {
   user?: {
@@ -178,7 +179,10 @@ export class TenantBackupAdminController {
   @Authorize('can_manage_disaster_recovery')
   @UseGuards(SensitiveActionGuard)
   @SensitiveAction('tenant_restore')
-  @UseInterceptors(FileInterceptor('file', tenantBackupUploadOptions))
+  @UseInterceptors(
+    FileInterceptor('file', tenantBackupUploadOptions),
+    TenantBackupUploadCleanupInterceptor,
+  )
   async restoreTenantBackup(
     @Param('id', new ParseUUIDPipe()) sourceCompanyId: string,
     @Body() body: TenantRestoreDto,

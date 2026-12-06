@@ -69,6 +69,16 @@ describe('PermissionsGuard', () => {
     expect(rbacService.getUserAccess).not.toHaveBeenCalled();
   });
 
+  it('deve negar listagem de vídeos DDS sem usuário autenticado', async () => {
+    reflector.getAllAndOverride.mockReturnValue(['can_view_dds']);
+
+    await expect(guard.canActivate(createContext({}))).rejects.toThrow(
+      ForbiddenException,
+    );
+
+    expect(rbacService.getUserAccess).not.toHaveBeenCalled();
+  });
+
   it('deve negar acesso quando o usuário não possui userId nem id', async () => {
     reflector.getAllAndOverride.mockReturnValue(['apr:read']);
 
@@ -191,6 +201,20 @@ describe('PermissionsGuard', () => {
     expect(rbacService.getUserAccess).toHaveBeenCalledWith('user-999', {
       profileName: undefined,
     });
+  });
+
+  it('deve negar leitura de vídeos DDS quando RBAC não concede can_view_dds', async () => {
+    reflector.getAllAndOverride.mockReturnValue(['can_view_dds']);
+    rbacService.getUserAccess.mockResolvedValue({
+      roles: ['COLABORADOR'],
+      permissions: [],
+    });
+
+    await expect(
+      guard.canActivate(
+        createContext({ user: { userId: 'user-no-dds-view' } }),
+      ),
+    ).rejects.toThrow(ForbiddenException);
   });
 
   it('deve negar acesso mesmo se o request.user tiver permissão local, mas o RBAC não retornar essa permissão', async () => {

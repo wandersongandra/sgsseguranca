@@ -384,6 +384,10 @@ export class CleanupTask {
     }
 
     await uploadUtils.runTempUploadCleanupBestEffort(this.logger);
+    await uploadUtils.cleanupStaleTempUploads({
+      directory: 'tenant-backups',
+      logger: this.logger,
+    });
   }
 
   @Cron(CronExpression.EVERY_HOUR)

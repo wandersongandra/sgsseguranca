@@ -204,6 +204,75 @@ export class ForensicTrailService {
     return Object.assign(new ForensicTrailEvent(), inserted.rows[0]);
   }
 
+  /**
+   * Evento de segurança sem empresa (ex.: bloqueio de conta antes do login).
+   *
+   * O runtime não lê nem grava linhas sem empresa (migration 0428). A gravação
+   * passa por duas funções SECURITY DEFINER que só aceitam os tipos globais
+   * aprovados; o hash continua sendo calculado aqui, como nos demais eventos.
+   */
+  async appendGlobalSecurityEvent(input: {
+    eventType: string;
+    entityId: string;
+    metadata?: ForensicMetadata;
+    occurredAt?: Date;
+  }): Promise<void> {
+    const requestId = RequestContext.getRequestId() ?? null;
+    const ip = RequestContext.get<string>('ip') ?? null;
+    const userAgent = RequestContext.get<string>('userAgent') ?? null;
+    const streamKey = this.buildStreamKey(null, 'security', input.entityId);
+    const occurredAt = input.occurredAt ?? new Date();
+    const normalizedMetadata = this.normalizeMetadata(input.metadata);
+
+    await this.dataSource.transaction(async (manager) => {
+      // Mesmo lock que a função usa: cabeça da cadeia lida e gravada juntas.
+      await this.acquireStreamLock(manager, streamKey);
+      const heads: Array<{ stream_sequence: number; event_hash: string }> =
+        await manager.query(
+          'SELECT stream_sequence, event_hash FROM public.forensic_global_security_stream_head($1)',
+          [input.entityId],
+        );
+      const head = heads[0];
+      const streamSequence = (head?.stream_sequence ?? 0) + 1;
+      const previousEventHash = head?.event_hash ?? null;
+      const eventHash = this.computeEventHash({
+        streamKey,
+        streamSequence,
+        eventType: input.eventType,
+        module: 'security',
+        entityId: input.entityId,
+        companyId: null,
+        userId: null,
+        requestId,
+        ip,
+        userAgent,
+        previousEventHash,
+        occurredAt,
+        metadata: normalizedMetadata,
+      });
+
+      await manager.query(
+        `SELECT public.append_global_security_event(
+           $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10
+         )`,
+        [
+          input.eventType,
+          input.entityId,
+          streamSequence,
+          previousEventHash,
+          eventHash,
+          requestId,
+          ip,
+          userAgent,
+          normalizedMetadata === null
+            ? null
+            : JSON.stringify(normalizedMetadata),
+          occurredAt,
+        ],
+      );
+    });
+  }
+
   private buildStreamKey(
     companyId: string | null,
     module: string,
