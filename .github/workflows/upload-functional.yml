@@ -10,7 +10,14 @@ on:
       - "infra/load-test/proxy/Caddyfile.functional.ci"
       - "infra/load-test/scripts/guard-environment.mjs"
       - "infra/load-test/scripts/seed-loadtest.cjs"
+      - "frontend/e2e/dds-authenticated-cert.spec.ts"
+      - "frontend/e2e/dds-axe-authenticated.spec.ts"
       - "frontend/e2e/dds-upload-functional.spec.ts"
+      - "frontend/e2e/pt-authenticated-visual.spec.ts"
+      - "frontend/e2e/auth-bootstrap.setup.ts"
+      - "frontend/e2e/helpers/auth-bootstrap.ts"
+      - "frontend/e2e/helpers/local-stack-guard.ts"
+      - "frontend/playwright.h8.config.ts"
       - "frontend/src/services/ddsService.ts"
       - "frontend/src/lib/api.ts"
       - "backend/src/modules/dds/**"
@@ -195,24 +202,26 @@ jobs:
           tail -n 80 "$RUNNER_TEMP/sgs-frontend.log"
           exit 1
 
-      - name: Run real browser auth and DDS video upload
+      - name: Run H8 auth bootstrap and authenticated browser specs
         id: browser_test
         working-directory: frontend
         env:
           PLAYWRIGHT_BASE_URL: http://127.0.0.1:8088
-          SGS_FUNCTIONAL_API_ORIGIN: http://127.0.0.1:8089
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:8089
           SGS_FUNCTIONAL_ADMIN_CPF: 52998224725
           SGS_FUNCTIONAL_COMPANY_TWO_ADMIN_CPF: 11144477735
           SGS_FUNCTIONAL_COLLABORATOR_CPF: 12345678909
           SGS_FUNCTIONAL_SITE_ID: 00000000-0000-4000-8000-000000000002
           SGS_FUNCTIONAL_VIDEO_PATH: ${{ runner.temp }}/sgs-functional-video.mp4
+          SGS_FUNCTIONAL_MFA_SECRET_FILE: ${{ runner.temp }}/sgs-h8-mfa-seed
         run: |
           set -euo pipefail
+          umask 077
           export SGS_FUNCTIONAL_ADMIN_PASSWORD="$(sed -n 's/^LOADTEST_ADMIN_PASSWORD=//p' "$SGS_CI_ENV_FILE")"
           export SGS_FUNCTIONAL_COMPANY_TWO_ADMIN_PASSWORD="$(sed -n 's/^LOADTEST_COMPANY_TWO_ADMIN_PASSWORD=//p' "$SGS_CI_ENV_FILE")"
           export SGS_FUNCTIONAL_COLLABORATOR_PASSWORD="$(sed -n 's/^LOADTEST_COLLABORATOR_PASSWORD=//p' "$SGS_CI_ENV_FILE")"
-          npx playwright test e2e/dds-upload-functional.spec.ts --project=desktop-1440x900 --workers=1 --retries=0
-
+          npx playwright test --config=playwright.h8.config.ts --project=auth-bootstrap --workers=1 --retries=0 --trace=retain-on-failure
+          npx playwright test --config=playwright.h8.config.ts --project=h8-browser --workers=1 --retries=0 --trace=retain-on-failure
       - name: Sanitize Playwright failure trace
         id: sanitize_artifacts
         if: always() && steps.browser_test.outcome == 'failure'
@@ -232,6 +241,7 @@ jobs:
             docker compose --env-file "$SGS_CI_ENV_FILE" -f infra/load-test/compose.yml -f infra/load-test/compose.ci.yml down -v --remove-orphans || true
             rm -f "$SGS_CI_ENV_FILE"
           fi
+          rm -f "$RUNNER_TEMP/sgs-h8-mfa-seed"
           if [ -f "$RUNNER_TEMP/sgs-frontend.pid" ]; then kill "$(cat "$RUNNER_TEMP/sgs-frontend.pid")" 2>/dev/null || true; fi
 
       - name: Upload sanitized browser failure artifacts

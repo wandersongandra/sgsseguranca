@@ -1,17 +1,25 @@
 import { createHash, createHmac } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
+import { browserUiLogin, requireLocalApiOrigin, requireRunnerEnv } from './helpers/auth-bootstrap';
+import { isLocalStackUrl } from './helpers/local-stack-guard';
+import {
+  assertNoExternalRequestAttempts,
+  externalRequestAttempts,
+  installLocalStackRequestGuard,
+  sanitizeBrowserDiagnostic,
+  writeFailureArtifacts,
+} from './helpers/local-stack-guard';
 
-const apiOrigin = process.env.SGS_FUNCTIONAL_API_ORIGIN;
-const cpf = process.env.SGS_FUNCTIONAL_ADMIN_CPF;
-const password = process.env.SGS_FUNCTIONAL_ADMIN_PASSWORD;
-const companyTwoAdminCpf = process.env.SGS_FUNCTIONAL_COMPANY_TWO_ADMIN_CPF;
-const companyTwoAdminPassword = process.env.SGS_FUNCTIONAL_COMPANY_TWO_ADMIN_PASSWORD;
-const collaboratorCpf = process.env.SGS_FUNCTIONAL_COLLABORATOR_CPF;
-const collaboratorPassword = process.env.SGS_FUNCTIONAL_COLLABORATOR_PASSWORD;
-const siteId = process.env.SGS_FUNCTIONAL_SITE_ID;
-const fixturePath = process.env.SGS_FUNCTIONAL_VIDEO_PATH;
-
+const apiOrigin = requireLocalApiOrigin();
+const cpf = requireRunnerEnv('SGS_FUNCTIONAL_ADMIN_CPF');
+const password = requireRunnerEnv('SGS_FUNCTIONAL_ADMIN_PASSWORD');
+const companyTwoAdminCpf = requireRunnerEnv('SGS_FUNCTIONAL_COMPANY_TWO_ADMIN_CPF');
+const companyTwoAdminPassword = requireRunnerEnv('SGS_FUNCTIONAL_COMPANY_TWO_ADMIN_PASSWORD');
+const collaboratorCpf = requireRunnerEnv('SGS_FUNCTIONAL_COLLABORATOR_CPF');
+const collaboratorPassword = requireRunnerEnv('SGS_FUNCTIONAL_COLLABORATOR_PASSWORD');
+const siteId = requireRunnerEnv('SGS_FUNCTIONAL_SITE_ID');
+const fixturePath = requireRunnerEnv('SGS_FUNCTIONAL_VIDEO_PATH');
 function decodeBase32(value: string): Buffer {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
   let bits = '';
@@ -128,107 +136,13 @@ async function apiLogin(
   };
 }
 
-async function browserUiLogin(
-  page: import('@playwright/test').Page,
-  userCpf: string,
-  userPassword: string,
-) {
-  await page.goto('/login');
-  await page.getByLabel('CPF').fill(userCpf);
-  await page.getByRole('textbox', { name: 'Senha' }).fill(userPassword);
-
-  const csrfBootstrapResponsePromise = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname.endsWith('/auth/csrf') &&
-      response.request().method() === 'GET',
-  );
-  const loginResponsePromise = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname.endsWith('/auth/login') &&
-      response.request().method() === 'POST',
-  );
-  await page.getByRole('button', { name: 'Acessar' }).click();
-  const csrfBootstrapResponse = await csrfBootstrapResponsePromise;
-  let response = await loginResponsePromise;
-  let payload = await response.json();
-  expect(response.status()).toBe(200);
-  expect(response.request().headers()['x-csrf-token']).toBeTruthy();
-
-  if (payload?.mfaEnrollRequired === true) {
-    await expect(page.getByLabel('Código MFA')).toBeVisible();
-    await page.getByLabel('Código MFA').fill(totp(String(payload.manualEntryKey || '')));
-    const activationResponsePromise = page.waitForResponse(
-      (candidate) =>
-        new URL(candidate.url()).pathname.endsWith('/auth/login/mfa/bootstrap/activate') &&
-        candidate.request().method() === 'POST',
-    );
-    await page.getByRole('button', { name: 'Ativar MFA e entrar' }).click();
-    response = await activationResponsePromise;
-    payload = await response.json();
-    expect(response.status()).toBe(200);
-    expect(response.request().headers()['x-csrf-token']).toBeTruthy();
-  } else if (payload?.mfaRequired === true) {
-    throw new Error('synthetic browser user requires a pre-enrolled MFA secret');
-  }
-
-  const setCookieHeaders = await response.headerValues('set-cookie');
-  const refreshCookieHeader = setCookieHeaders.find((header) =>
-    header.startsWith('refresh_token='),
-  );
-  expect(refreshCookieHeader).toMatch(/httponly/i);
-  expect(refreshCookieHeader).toMatch(/path=\//i);
-  expect(refreshCookieHeader).toMatch(/samesite=strict/i);
-  expect(refreshCookieHeader).not.toMatch(/(?:^|;)\s*domain=/i);
-  const csrfCookieHeaders = await csrfBootstrapResponse.headerValues('set-cookie');
-  const csrfCookieHeader = csrfCookieHeaders.find(
-    (header) =>
-      header.startsWith('csrf-token=') &&
-      Boolean(header.slice('csrf-token='.length).split(';', 1)[0]),
-  );
-  expect(csrfCookieHeader).toBeTruthy();
-  const csrfBootstrapCookie = csrfCookieHeader?.split(';', 1)[0]?.slice('csrf-token='.length);
-  const csrfBootstrapPayload = await csrfBootstrapResponse.json();
-  const csrfBootstrapToken =
-    typeof csrfBootstrapPayload?.csrfToken === 'string' ? csrfBootstrapPayload.csrfToken : '';
-  expect(csrfBootstrapCookie).toBeTruthy();
-  expect(csrfBootstrapToken).toBeTruthy();
-  expect(csrfCookieHeader).not.toMatch(/httponly/i);
-  expect(csrfCookieHeader).not.toMatch(/(?:^|;)\s*domain=/i);
-
-  await page.waitForURL((url) => url.pathname.startsWith('/dashboard'));
-  expect(typeof payload?.accessToken).toBe('string');
-  expect(payload?.user?.company_id).toBeTruthy();
-  expect(payload?.user?.id).toBeTruthy();
-  return {
-    csrfToken: String(response.request().headers()['x-csrf-token']),
-    csrfBootstrapToken: String(csrfBootstrapToken),
-    csrfBootstrapCookie: String(csrfBootstrapCookie),
-    accessToken: String(payload.accessToken),
-    user: payload.user as { id: string; company_id: string },
-  };
-}
-
-function sanitizeBrowserDiagnostic(message: string, maxLength = 1000): string {
-  return message
-    .replace(/https?:\/\/[^\s<>"']+/gi, (value) => {
-      try {
-        const url = new URL(value);
-        return `${url.origin}${url.pathname}`;
-      } catch {
-        return '[URL REDACTED]';
-      }
-    })
-    .replace(/\?[^\s"']*/g, '')
-    .replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]')
-    .replace(
-      /\b(?:access[_-]?token|refresh[_-]?token|csrf[_-]?token|authorization|cookie|set-cookie|secret|password|api[_-]?key)["']?\s*[:=]\s*["']?[^\s,;"'}]+/gi,
-      '[CREDENTIAL REDACTED]',
-    )
-    .replace(/\b\d{11}\b/g, '[IDENTIFIER REDACTED]')
-    .slice(0, maxLength);
-}
-
 test('browser diagnostics omit URL queries and credential-like values', () => {
+  expect(isLocalStackUrl('http://127.0.0.1:8088/login')).toBe(true);
+  expect(isLocalStackUrl('http://127.0.0.1:8089/auth/csrf')).toBe(true);
+  expect(isLocalStackUrl('http://127.0.0.1:9000/bucket/object')).toBe(true);
+  expect(isLocalStackUrl('http://127.0.0.1:5432/')).toBe(false);
+  expect(isLocalStackUrl('https://api.sgsseguranca.com.br/')).toBe(false);
+  expect(isLocalStackUrl('data:text/plain,synthetic')).toBe(false);
   const diagnostic = sanitizeBrowserDiagnostic(
     'CORS blocked https://storage.example.invalid/bucket/object?signature=synthetic-value Bearer synthetic-token',
   );
@@ -239,63 +153,21 @@ test('browser diagnostics omit URL queries and credential-like values', () => {
 });
 
 test.use({
-  launchOptions: { args: ['--host-resolver-rules=MAP minio-loadtest 127.0.0.1'] },
   trace: 'retain-on-failure',
   screenshot: 'off',
   video: 'off',
 });
 
 test.afterEach(async ({ page }, testInfo) => {
-  if (testInfo.status === testInfo.expectedStatus) return;
-
-  const visibleText = await page
-    .locator('body')
-    .innerText({ timeout: 2500 })
-    .catch(() => '[visible page text unavailable]');
-  await writeFile(
-    testInfo.outputPath('failure-visible-text.txt'),
-    sanitizeBrowserDiagnostic(visibleText, 20_000),
-    'utf8',
-  );
-
-  await page.evaluate(() => {
-    const sanitize = (value: string) =>
-      value
-        .replace(/https?:\/\/[^\s<>"']+/gi, (candidate) => {
-          try {
-            const url = new URL(candidate);
-            return `${url.origin}${url.pathname}`;
-          } catch {
-            return '[URL REDACTED]';
-          }
-        })
-        .replace(/\?[^\s"']*/g, '')
-        .replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]')
-        .replace(
-          /\b(?:access[_-]?token|refresh[_-]?token|csrf[_-]?token|authorization|cookie|set-cookie|secret|password|api[_-]?key)["']?\s*[:=]\s*["']?[^\s,;"'}]+/gi,
-          '[CREDENTIAL REDACTED]',
-        )
-        .replace(/\b\d{11}\b/g, '[IDENTIFIER REDACTED]');
-
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      node.textContent = sanitize(node.textContent ?? '');
-    }
-
-    for (const input of document.querySelectorAll('input, textarea')) {
-      if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) {
-        input.value = '';
-      }
-    }
-  });
-  await page.screenshot({ path: testInfo.outputPath('failure-screenshot.png'), fullPage: true });
+  const blockedHosts = externalRequestAttempts(page.context());
+  await writeFailureArtifacts(page, testInfo, blockedHosts.length > 0);
+  assertNoExternalRequestAttempts(page.context());
 });
-
 test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and deletion', async ({
   page,
   context,
 }) => {
+  await installLocalStackRequestGuard(page);
   page.on('requestfailed', (request) => {
     const url = new URL(request.url());
     const failure = sanitizeBrowserDiagnostic(request.failure()?.errorText ?? 'unknown');

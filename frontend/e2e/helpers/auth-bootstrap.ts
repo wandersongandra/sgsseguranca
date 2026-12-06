@@ -1,0 +1,190 @@
+import { createHmac } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+import { expect, type Page } from '@playwright/test';
+import { isLocalStackUrl } from './local-stack-guard';
+
+type LoginPayload = {
+  accessToken?: unknown;
+  manualEntryKey?: unknown;
+  mfaEnrollRequired?: unknown;
+  mfaRequired?: unknown;
+  user?: {
+    company_id?: unknown;
+    id?: unknown;
+  };
+};
+
+export function requireRunnerEnv(name: string): string {
+  const value = process.env[name];
+  if (!value?.trim()) {
+    throw new Error('Required synthetic runner environment variable is missing: ' + name);
+  }
+  return value;
+}
+
+export function requireLocalApiOrigin(): string {
+  const value = requireRunnerEnv('NEXT_PUBLIC_API_URL');
+  let apiUrl: URL;
+  try {
+    apiUrl = new URL(value);
+  } catch {
+    throw new Error('NEXT_PUBLIC_API_URL must be an absolute loopback URL.');
+  }
+  if (!isLocalStackUrl(apiUrl.origin)) {
+    throw new Error('NEXT_PUBLIC_API_URL must resolve to the disposable local stack.');
+  }
+  return apiUrl.origin;
+}
+
+function decodeBase32(value: string): Buffer {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (const character of value.toUpperCase().replace(/=+$/g, '').replace(/\s/g, '')) {
+    const index = alphabet.indexOf(character);
+    if (index < 0) throw new Error('MFA bootstrap returned an invalid synthetic seed.');
+    bits += index.toString(2).padStart(5, '0');
+  }
+  const bytes: number[] = [];
+  for (let offset = 0; offset + 8 <= bits.length; offset += 8) {
+    bytes.push(Number.parseInt(bits.slice(offset, offset + 8), 2));
+  }
+  return Buffer.from(bytes);
+}
+
+function totp(secret: string, now = Date.now()): string {
+  const counter = BigInt(Math.floor(now / 30_000));
+  const message = Buffer.alloc(8);
+  message.writeBigUInt64BE(counter);
+  const digest = createHmac('sha1', decodeBase32(secret)).update(message).digest();
+  const offset = digest.readUInt8(digest.length - 1) & 0x0f;
+  const code = digest.readUInt32BE(offset) & 0x7fffffff;
+  return String(code % 1_000_000).padStart(6, '0');
+}
+
+async function persistMfaSeed(seed: string): Promise<void> {
+  if (!seed.trim()) throw new Error('MFA bootstrap did not return a per-run seed.');
+  const path = requireRunnerEnv('SGS_FUNCTIONAL_MFA_SECRET_FILE');
+  await writeFile(path, seed, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+}
+
+async function readMfaSeed(): Promise<string> {
+  const path = requireRunnerEnv('SGS_FUNCTIONAL_MFA_SECRET_FILE');
+  try {
+    const seed = (await readFile(path, 'utf8')).trim();
+    if (!seed) throw new Error();
+    return seed;
+  } catch {
+    throw new Error('The per-run MFA seed is unavailable in the disposable runner.');
+  }
+}
+
+export async function browserUiLogin(
+  page: Page,
+  userCpf: string,
+  userPassword: string,
+): Promise<{
+  csrfToken: string;
+  csrfBootstrapToken: string;
+  csrfBootstrapCookie: string;
+  accessToken: string;
+  user: { id: string; company_id: string };
+}> {
+  if (!userCpf.trim() || !userPassword.trim()) {
+    throw new Error('Synthetic browser login credentials are required.');
+  }
+
+  await page.goto('/login');
+  await page.getByLabel('CPF').fill(userCpf);
+  await page.getByRole('textbox', { name: 'Senha' }).fill(userPassword);
+
+  const csrfBootstrapResponsePromise = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname.endsWith('/auth/csrf') &&
+      response.request().method() === 'GET',
+  );
+  const loginResponsePromise = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname.endsWith('/auth/login') &&
+      response.request().method() === 'POST',
+  );
+  await page.getByRole('button', { name: 'Acessar' }).click();
+  const csrfBootstrapResponse = await csrfBootstrapResponsePromise;
+  let response = await loginResponsePromise;
+  let payload = (await response.json()) as LoginPayload;
+  expect(response.status()).toBe(200);
+  expect(Boolean(response.request().headers()['x-csrf-token'])).toBe(true);
+
+  if (payload.mfaEnrollRequired === true) {
+    const seed = typeof payload.manualEntryKey === 'string' ? payload.manualEntryKey : '';
+    await persistMfaSeed(seed);
+    await expect(page.getByLabel('Código MFA')).toBeVisible();
+    await page.getByLabel('Código MFA').fill(totp(seed));
+    const activationResponsePromise = page.waitForResponse(
+      (candidate) =>
+        new URL(candidate.url()).pathname.endsWith('/auth/login/mfa/bootstrap/activate') &&
+        candidate.request().method() === 'POST',
+    );
+    await page.getByRole('button', { name: 'Ativar MFA e entrar' }).click();
+    response = await activationResponsePromise;
+    payload = (await response.json()) as LoginPayload;
+    expect(response.status()).toBe(200);
+    expect(Boolean(response.request().headers()['x-csrf-token'])).toBe(true);
+  } else if (payload.mfaRequired === true) {
+    const seed = await readMfaSeed();
+    await expect(page.getByLabel('Código MFA')).toBeVisible();
+    await page.getByLabel('Código MFA').fill(totp(seed));
+    const verificationResponsePromise = page.waitForResponse(
+      (candidate) =>
+        new URL(candidate.url()).pathname.endsWith('/auth/login/mfa/verify') &&
+        candidate.request().method() === 'POST',
+    );
+    await page.getByRole('button', { name: 'Confirmar acesso' }).click();
+    response = await verificationResponsePromise;
+    payload = (await response.json()) as LoginPayload;
+    expect(response.status()).toBe(200);
+    expect(Boolean(response.request().headers()['x-csrf-token'])).toBe(true);
+  }
+
+  const setCookieHeaders = await response.headerValues('set-cookie');
+  const refreshCookieHeader = setCookieHeaders.find((header) =>
+    header.startsWith('refresh_token='),
+  );
+  expect(Boolean(refreshCookieHeader)).toBe(true);
+  expect(/httponly/i.test(refreshCookieHeader ?? '')).toBe(true);
+  expect(/path=\//i.test(refreshCookieHeader ?? '')).toBe(true);
+  expect(/samesite=strict/i.test(refreshCookieHeader ?? '')).toBe(true);
+  expect(/(?:^|;)\s*domain=/i.test(refreshCookieHeader ?? '')).toBe(false);
+
+  const csrfCookieHeaders = await csrfBootstrapResponse.headerValues('set-cookie');
+  const csrfCookieHeader = csrfCookieHeaders.find(
+    (header) =>
+      header.startsWith('csrf-token=') &&
+      Boolean(header.slice('csrf-token='.length).split(';', 1)[0]),
+  );
+  expect(Boolean(csrfCookieHeader)).toBe(true);
+  const csrfBootstrapCookie = csrfCookieHeader?.split(';', 1)[0]?.slice('csrf-token='.length);
+  const csrfBootstrapPayload = (await csrfBootstrapResponse.json()) as {
+    csrfToken?: unknown;
+  };
+  const csrfBootstrapToken =
+    typeof csrfBootstrapPayload.csrfToken === 'string' ? csrfBootstrapPayload.csrfToken : '';
+  expect(Boolean(csrfBootstrapCookie)).toBe(true);
+  expect(Boolean(csrfBootstrapToken)).toBe(true);
+  expect(/httponly/i.test(csrfCookieHeader ?? '')).toBe(false);
+  expect(/(?:^|;)\s*domain=/i.test(csrfCookieHeader ?? '')).toBe(false);
+
+  await page.waitForURL((url) => url.pathname.startsWith('/dashboard'));
+  expect(typeof payload.accessToken).toBe('string');
+  expect(Boolean(payload.user?.company_id)).toBe(true);
+  expect(Boolean(payload.user?.id)).toBe(true);
+  return {
+    csrfToken: String(response.request().headers()['x-csrf-token']),
+    csrfBootstrapToken: String(csrfBootstrapToken),
+    csrfBootstrapCookie: String(csrfBootstrapCookie),
+    accessToken: String(payload.accessToken),
+    user: {
+      id: String(payload.user?.id),
+      company_id: String(payload.user?.company_id),
+    },
+  };
+}
