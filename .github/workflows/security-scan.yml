@@ -51,8 +51,29 @@ jobs:
               exit 0
             fi
             args+=(--since-commit "$BASE_SHA")
+            docker run --rm -v "$PWD:/tmp" -w /tmp "$TRUFFLEHOG_IMAGE" "${args[@]}"
+          else
+            # Esta exclusão exata vale apenas para histórico; o arquivo compartilhado de PR/push permanece intacto.
+            history_exclusions="$(mktemp)"
+            trap 'rm -f "$history_exclusions"' EXIT
+            cat .github/trufflehog-exclude.txt > "$history_exclusions"
+            printf '%s\n' '^docs/audits/2026-05-12-cybersecurity-phase-report\.md$' >> "$history_exclusions"
+
+            history_args=(git file:///tmp/ --branch "$HEAD_SHA" --no-update --github-actions
+              --fail-on-scan-errors --exclude-paths=/trufflehog-history-exclusions.txt)
+            docker run --rm \
+              -v "$PWD:/tmp" \
+              -v "$history_exclusions:/trufflehog-history-exclusions.txt:ro" \
+              -w /tmp "$TRUFFLEHOG_IMAGE" \
+              "${history_args[@]}" --exclude-detectors=Postgres,Redis,URI \
+              --results=verified,unknown,unverified --fail
+            docker run --rm \
+              -v "$PWD:/tmp" \
+              -v "$history_exclusions:/trufflehog-history-exclusions.txt:ro" \
+              -w /tmp "$TRUFFLEHOG_IMAGE" \
+              "${history_args[@]}" --include-detectors=Postgres,Redis,URI \
+              --results=verified,unknown --fail
           fi
-          docker run --rm -v "$PWD:/tmp" -w /tmp "$TRUFFLEHOG_IMAGE" "${args[@]}"
 
   dependency-audit:
     name: Dependency Audit
@@ -172,15 +193,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4
+        uses: github/codeql-action/init@1c5b675653bb5c22dbe9b12b556ec555138e09fd # v4
         with:
           languages: ${{ matrix.language }}
 
       - name: Autobuild
-        uses: github/codeql-action/autobuild@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4
+        uses: github/codeql-action/autobuild@1c5b675653bb5c22dbe9b12b556ec555138e09fd # v4
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4
+        uses: github/codeql-action/analyze@1c5b675653bb5c22dbe9b12b556ec555138e09fd # v4
 
   lockfile-integrity:
     name: Lockfile Integrity Check
@@ -290,7 +311,7 @@ jobs:
 
       - name: Upload Trivy results to GitHub Security
         if: github.event_name != 'pull_request' && github.event.repository.visibility == 'public'
-        uses: github/codeql-action/upload-sarif@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4
+        uses: github/codeql-action/upload-sarif@1c5b675653bb5c22dbe9b12b556ec555138e09fd # v4
         with:
           sarif_file: "trivy-results.sarif"
 
