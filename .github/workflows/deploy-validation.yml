@@ -76,8 +76,47 @@ jobs:
               -f deploy/compose.yml -f deploy/compose.ci.yml "$@"
           }
 
+          project_name="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$SGS_CI_ENV_DIR/compose.env")"
+          s3_config="$(sed -n 's/^SEAWEEDFS_S3_CONFIG_FILE=//p' "$SGS_CI_ENV_DIR/compose.env")"
+          if [[ ! "$project_name" =~ ^sgs-deploy-ci-[0-9]+-[0-9]+$ ]]; then
+            echo "Invalid disposable Compose project name"
+            exit 1
+          fi
+          if [[ "$s3_config" != "$SGS_CI_ENV_DIR/"* || ! -f "$s3_config" ]]; then
+            echo "S3 test-double config is outside the generated temporary directory"
+            exit 1
+          fi
+
+          compose --profile validation up --no-start postgres redis clamav
+          s3mock_container="${project_name}-s3mock"
+          docker run -d --name "$s3mock_container" \
+            --network "${project_name}-app" --network-alias s3mock \
+            --mount "type=bind,src=${s3_config},dst=/etc/seaweedfs/s3.json,readonly" \
+            --health-cmd='curl --fail --silent --show-error -I http://localhost:9333/cluster/healthz >/dev/null' \
+            --health-interval=5s --health-timeout=5s --health-retries=30 \
+            chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d \
+            server -s3 -s3.port=9090 -s3.config=/etc/seaweedfs/s3.json \
+            -s3.autoCreateBucket=true -filer -filer.port=8888 -master.port=9333 \
+            -master.dir=/data -master.telemetry=false -master.volumeSizeLimitMB=100 \
+            -volume.max=0 -volume.preStopSeconds=1 -dir=/data
+
+          s3mock_health=starting
+          for attempt in $(seq 1 90); do
+            s3mock_health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$s3mock_container")"
+            [[ "$s3mock_health" == healthy ]] && break
+            if [[ "$s3mock_health" == unhealthy || "$s3mock_health" == exited || "$s3mock_health" == dead ]]; then
+              echo "S3 test double failed readiness: $s3mock_health"
+              exit 1
+            fi
+            sleep 2
+          done
+          if [[ "$s3mock_health" != healthy ]]; then
+            echo "S3 test double readiness timed out: $s3mock_health"
+            exit 1
+          fi
+
           compose --profile validation up -d --wait --wait-timeout 240 \
-            postgres redis clamav s3mock
+            postgres redis clamav
 
           compose --profile migration run --rm migrations
           compose run --rm seed-loadtest
@@ -143,38 +182,46 @@ jobs:
             bash deploy/scripts/restore-drill.sh
           printf 'PASS synthetic restore drill completed in %s seconds\n' "$((SECONDS - started_at))"
 
-      - name: Diagnose S3Mock on failure
+      - name: Diagnose S3 test double on failure
         if: failure()
         shell: bash
         run: |
-          set -euo pipefail
-          mapfile -t s3mock_containers < <(
-            docker ps -aq --filter 'label=com.docker.compose.service=s3mock'
-          )
-          if ((${#s3mock_containers[@]} == 0)); then
-            echo "S3Mock container unavailable"
+          set +e
+          project_name="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$SGS_CI_ENV_DIR/compose.env" 2>/dev/null)"
+          if [[ ! "$project_name" =~ ^sgs-deploy-ci-[0-9]+-[0-9]+$ ]]; then
+            echo "S3 test-double diagnostics unavailable: invalid Compose project name"
             exit 0
           fi
-          for container in "${s3mock_containers[@]}"; do
-            echo "S3Mock state"
-            docker inspect --format='ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{.State.Error}} FinishedAt={{.State.FinishedAt}}' "$container"
-            echo "S3Mock logs (last 300 lines; credential patterns redacted)"
-            docker logs --tail 300 "$container" 2>&1 | python3 -c '
+
+          container="${project_name}-s3mock"
+          if ! docker inspect "$container" >/dev/null 2>&1; then
+            echo "S3 test-double container unavailable"
+            exit 0
+          fi
+          redact_ci_text() {
+            python3 -c '
           import re
           import sys
 
           patterns = [
-              (re.compile(r"(?i)([\x22\x27]?authorization[\x22\x27]?\s*[:=]\s*[\x22\x27]?(?:bearer|basic)\s+)[^\x22\x27\s,;]+"), r"\1[REDACTED]"),
-              (re.compile(r"(?i)([\x22\x27]?[A-Za-z0-9_.-]*(?:password|secret|token|access[-_]?key|credential|signature|api[-_]?key|private[-_]?key|jwt)[A-Za-z0-9_.-]*[\x22\x27]?\s*[:=]\s*[\x22\x27]?)[^\x22\x27\s,;}&]+"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)([A-Z][A-Z0-9+.-]*://)[^/@\s:]+:[^/@\s]+@"), r"\1[REDACTED]@"),
+              (re.compile(r"(?i)(authorization\s*[:=]\s*(?:bearer|basic)\s+)[^\s,;]+"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)([\w.-]*(?:authorization|cookie|token|password|secret|access[-_]?key|credential|signature|api[-_]?key|jwt)[\w.-]*\s*[:=]\s*)[^\s,;}&]+"), r"\1[REDACTED]"),
               (re.compile(r"(?i)(X-Amz-(?:Credential|Signature|Security-Token)=)[^&\s]+"), r"\1[REDACTED]"),
               (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"), "[REDACTED]"),
+              (re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b"), "[REDACTED_ID]"),
+              (re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I), "[REDACTED_EMAIL]"),
           ]
           for line in sys.stdin:
               for pattern, replacement in patterns:
                   line = pattern.sub(replacement, line)
               sys.stdout.write(line)
           '
-          done
+          }
+          echo "S3 test-double state"
+          docker inspect --format='ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{printf "%q" .State.Error}} Health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' "$container" 2>&1 | redact_ci_text
+          echo "S3 test-double full logs (sensitive patterns redacted)"
+          docker logs --timestamps "$container" 2>&1 | redact_ci_text
 
       - name: Tear down disposable project and erase generated environment
         if: always()
@@ -184,6 +231,11 @@ jobs:
           if [[ -z "${SGS_CI_ENV_DIR:-}" ]]; then
             echo '[deploy-ci] no temporary environment was initialized'
             exit 0
+          fi
+
+          project_name="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$SGS_CI_ENV_DIR/compose.env" 2>/dev/null)"
+          if [[ "$project_name" =~ ^sgs-deploy-ci-[0-9]+-[0-9]+$ ]]; then
+            docker rm -f "${project_name}-s3mock" >/dev/null 2>&1 || true
           fi
 
           docker compose --env-file "$SGS_CI_ENV_DIR/compose.env" \
