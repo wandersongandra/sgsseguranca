@@ -48,7 +48,7 @@ services:
         -master.volumeSizeLimitMB=100,
         -volume.max=0,
         -volume.preStopSeconds=1,
-        -dir=/data/volumes,
+        -dir=/data,
       ]
     environment:
       COM_ADOBE_TESTING_S3MOCK_STORE_ROOT: /s3mockroot

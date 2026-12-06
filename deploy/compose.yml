@@ -6,16 +6,14 @@ services:
     profiles: [ingress]
     command:
       - tunnel
-      - --metrics
-      - 0.0.0.0:20241
       - --no-autoupdate
       - run
       - --token-file
       - /run/secrets/cloudflared_token
     environment:
+      TUNNEL_METRICS: 127.0.0.1:60123
       TUNNEL_TOKEN_FILE: /run/secrets/cloudflared_token
     secrets: [cloudflared_token]
-    expose: ["20241"]
     depends_on:
       caddy:
         condition: service_healthy
@@ -29,7 +27,7 @@ services:
     pids_limit: 64
     security_opt: [no-new-privileges:true]
     healthcheck:
-      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:20241", "ready"]
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:60123", "ready"]
       interval: 10s
       timeout: 5s
       retries: 3
