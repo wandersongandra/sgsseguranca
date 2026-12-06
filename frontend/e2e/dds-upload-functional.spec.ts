@@ -303,6 +303,12 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   const authBootstrapFailed = new Map<string, number>();
   const authBootstrapPending = new Map<string, number>();
   const pageScriptResponses = new Map<string, number>();
+  const authSessionPermissionStates: Array<{
+    status: number;
+    payloadParsed: boolean;
+    canViewDds: boolean;
+    canManageDds: boolean;
+  }> = [];
   const incrementDiagnostic = (counts: Map<string, number>, key: string) => {
     counts.set(key, (counts.get(key) ?? 0) + 1);
   };
@@ -423,6 +429,16 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
           `${response.request().method()} ${family}:${response.status()}`,
         );
         decrementAuthPending(family);
+        if (family === 'session') {
+          const session = await response.json().catch(() => null);
+          const permissions = Array.isArray(session?.permissions) ? session.permissions : [];
+          authSessionPermissionStates.push({
+            status: response.status(),
+            payloadParsed: Boolean(session),
+            canViewDds: permissions.includes('can_view_dds'),
+            canManageDds: permissions.includes('can_manage_dds'),
+          });
+        }
       }
 
       if (
@@ -557,8 +573,16 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
           readyState: document.readyState,
           ddsEditRoute: /^\/dashboard\/dds\/edit\/[^/]+$/.test(location.pathname),
           titleIndicatesDds: document.title.includes('DDS'),
+          ddsEditorFormPresent: Boolean(document.querySelector('.ds-form-page')),
           appDashboardShellPresent: Boolean(document.querySelector('.ds-dashboard-shell')),
           authLoadingIndicatorPresent: Boolean(document.querySelector('[class*="animate-spin"]')),
+          ddsAccessUnavailableMessagePresent: bodyText.includes('Acesso ao DDS indisponível'),
+          ddsManageBlockedMessagePresent: bodyText.includes(
+            'Você não tem permissão para criar ou editar DDS neste tenant.',
+          ),
+          ddsReadOnlyMessagePresent: bodyText.includes(
+            'Seu perfil possui acesso somente leitura neste módulo.',
+          ),
           nextStaticScriptCount: scripts.filter((script) =>
             (script as HTMLScriptElement).src.includes('/_next/static/'),
           ).length,
@@ -596,9 +620,26 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
       .evaluate(() => ({
         readyState: document.readyState,
         ddsEditRoute: /^\/dashboard\/dds\/edit\/[^/]+$/.test(location.pathname),
+        titleIndicatesDds: document.title.includes('DDS'),
+        ddsEditorFormPresent: Boolean(document.querySelector('.ds-form-page')),
         appDashboardShellPresent: Boolean(document.querySelector('.ds-dashboard-shell')),
         authLoadingIndicatorPresent: Boolean(document.querySelector('[class*="animate-spin"]')),
         sessionMissingMessagePresent: document.body.innerText.includes('Sessão não encontrada'),
+        ddsAccessUnavailableMessagePresent: document.body.innerText.includes(
+          'Acesso ao DDS indisponível',
+        ),
+        ddsManageBlockedMessagePresent: document.body.innerText.includes(
+          'Você não tem permissão para criar ou editar DDS neste tenant.',
+        ),
+        ddsReadOnlyMessagePresent: document.body.innerText.includes(
+          'Seu perfil possui acesso somente leitura neste módulo.',
+        ),
+        governedVideoHeadingPresent: Array.from(document.querySelectorAll('h1, h2, h3')).some(
+          (heading) => heading.textContent?.trim() === 'Vídeos governados',
+        ),
+        videoFileInputPresent: Boolean(
+          document.querySelector('input[type="file"][accept*="video/mp4"]'),
+        ),
         mainCount: document.querySelectorAll('main').length,
         headingCount: document.querySelectorAll('h1, h2, h3').length,
         externalScriptCount: document.querySelectorAll('script[src]').length,
@@ -612,6 +653,7 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
         authResponded: diagnosticSnapshot(authBootstrapResponded),
         authFailed: diagnosticSnapshot(authBootstrapFailed),
         authPending: diagnosticSnapshot(authBootstrapPending),
+        authSessionPermissions: authSessionPermissionStates,
         scripts: diagnosticSnapshot(pageScriptResponses),
       })}`,
     );
