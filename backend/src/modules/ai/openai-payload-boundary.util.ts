@@ -356,17 +356,24 @@ const OPENAI_PROTOCOL_STRING_KEYS = new Set([
 
 const BASE64_IMAGE_DATA_URL_PREFIX = /^data:image\/[a-z0-9.+-]+;base64,/i;
 
-function isBase64ImageDataUrl(value: string): boolean {
-  return BASE64_IMAGE_DATA_URL_PREFIX.test(value);
+function isBase64ImageDataUrlField(value: string, path: string[]): boolean {
+  if (!BASE64_IMAGE_DATA_URL_PREFIX.test(value)) return false;
+
+  const normalizedPath = path.map((part) => normalizeKey(part));
+  const key = normalizedPath[normalizedPath.length - 1] || '';
+  const parent = normalizedPath[normalizedPath.length - 2] || '';
+
+  return key === 'imageurl' || (key === 'url' && parent === 'imageurl');
 }
 
 function sanitizeUnknown(
   value: unknown,
-  parentKey?: string,
+  path: string[],
   sensitiveValues: KnownSensitiveValue[] = [],
 ): unknown {
   if (typeof value === 'string') {
-    if (isBase64ImageDataUrl(value)) return value;
+    if (isBase64ImageDataUrlField(value, path)) return value;
+    const parentKey = path[path.length - 1];
     const redactedValue = redactKnownSensitiveValues(value, sensitiveValues);
     return parentKey
       ? sanitizeByKey(parentKey, redactedValue)
@@ -374,15 +381,13 @@ function sanitizeUnknown(
   }
 
   if (Array.isArray(value)) {
-    return value.map((item) =>
-      sanitizeUnknown(item, parentKey, sensitiveValues),
-    );
+    return value.map((item) => sanitizeUnknown(item, path, sensitiveValues));
   }
 
   if (isLooseRecord(value)) {
     const result: LooseRecord = {};
     for (const [key, entry] of Object.entries(value)) {
-      result[key] = sanitizeUnknown(entry, key, sensitiveValues);
+      result[key] = sanitizeUnknown(entry, [...path, key], sensitiveValues);
     }
     return result;
   }
@@ -391,7 +396,7 @@ function sanitizeUnknown(
 }
 
 export function sanitizeForAi(value: unknown): unknown {
-  return sanitizeUnknown(value, undefined, getKnownSensitiveValues(value));
+  return sanitizeUnknown(value, [], getKnownSensitiveValues(value));
 }
 
 export function sanitizeOpenAiRequestBody(
@@ -410,7 +415,7 @@ function sanitizeOpenAiProtocolValue(
   sensitiveValues: KnownSensitiveValue[],
 ): unknown {
   if (typeof value === 'string') {
-    if (isBase64ImageDataUrl(value)) return value;
+    if (isBase64ImageDataUrlField(value, path)) return value;
     const parentKey = path[path.length - 1] || '';
     const normalizedKey = normalizeKey(parentKey);
     if (isOpenAiProtocolStringPath(path, normalizedKey)) {
