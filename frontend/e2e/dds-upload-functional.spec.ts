@@ -246,6 +246,11 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
     }
   });
   const admin = await browserUiLogin(page, cpf!, password!);
+  const onboardingClose = page.getByRole('button', { name: 'Fechar modal' });
+  await onboardingClose.waitFor({ state: 'visible', timeout: 3_000 }).catch(() => undefined);
+  if (await onboardingClose.isVisible()) {
+    await onboardingClose.click();
+  }
   const csrfRefresh = await browserApi(page, { path: '/auth/csrf' });
   expect(csrfRefresh.status).toBe(200);
   const csrfToken =
