@@ -4,7 +4,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from sanitize_playwright_trace import sanitize_trace_archives
+from sanitize_playwright_trace import safe_error_description, sanitize_trace_archives
 
 
 class SanitizePlaywrightTraceTests(unittest.TestCase):
@@ -105,6 +105,11 @@ class SanitizePlaywrightTraceTests(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 sanitize_trace_archives(Path(temporary_directory))
+
+    def test_safe_error_description_does_not_echo_untrusted_detail(self) -> None:
+        detail = safe_error_description(ValueError("untrusted diagnostic marker"))
+        self.assertEqual("invalid trace structure", detail)
+        self.assertNotIn("untrusted diagnostic marker", detail)
 
 
 if __name__ == "__main__":

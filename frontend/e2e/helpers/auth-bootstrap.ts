@@ -188,3 +188,22 @@ export async function browserUiLogin(
     },
   };
 }
+
+export async function persistRunnerAuthState(page: Page): Promise<void> {
+  const currentUrl = new URL(page.url());
+  if (currentUrl.pathname !== '/dashboard' && !currentUrl.pathname.startsWith('/dashboard/')) {
+    return;
+  }
+
+  const refreshCookie = (await page.context().cookies()).find(
+    (cookie) => cookie.name === 'refresh_token' && cookie.httpOnly,
+  );
+  if (!refreshCookie) {
+    throw new Error('Authenticated H8 context lost its refresh cookie.');
+  }
+
+  // Refresh-token rotation invalidates the previous snapshot between isolated contexts.
+  await page.context().storageState({
+    path: requireRunnerEnv('SGS_FUNCTIONAL_AUTH_STATE_FILE'),
+  });
+}

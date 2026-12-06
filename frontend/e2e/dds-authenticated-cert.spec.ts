@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { persistRunnerAuthState } from './helpers/auth-bootstrap';
 import {
   assertNoExternalRequestAttempts,
   externalRequestAttempts,
@@ -18,6 +19,9 @@ test.describe('DDS - certificação autenticada no ambiente sintético', () => {
     const blockedHosts = externalRequestAttempts(page.context());
     await writeFailureArtifacts(page, testInfo, blockedHosts.length > 0);
     assertNoExternalRequestAttempts(page.context());
+    if (testInfo.status === 'passed' && testInfo.expectedStatus === 'passed') {
+      await persistRunnerAuthState(page);
+    }
   });
   test('abre o Cockpit DDS e cria um registro governado', async ({ page }) => {
     await expect(page).toHaveURL(/\/dashboard(?:\/)?$/);

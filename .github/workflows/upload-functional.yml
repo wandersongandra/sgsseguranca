@@ -249,14 +249,21 @@ jobs:
           rm -f "$RUNNER_TEMP/sgs-h8-auth-state.json"
           if [ -f "$RUNNER_TEMP/sgs-frontend.pid" ]; then kill "$(cat "$RUNNER_TEMP/sgs-frontend.pid")" 2>/dev/null || true; fi
 
-      - name: Upload sanitized browser failure artifacts
+      - name: Upload sanitized browser screenshots and visible text
+        if: always() && steps.browser_test.outcome == 'failure'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: disposable-browser-context-${{ github.run_id }}
+          path: |
+            frontend/test-results/**/failure-screenshot.png
+            frontend/test-results/**/failure-visible-text.txt
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload sanitized Playwright traces
         if: always() && steps.browser_test.outcome == 'failure' && steps.sanitize_artifacts.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: disposable-upload-failure-${{ github.run_id }}
-          path: |
-            frontend/test-results/**/trace.zip
-            frontend/test-results/**/failure-screenshot.png
-            frontend/test-results/**/failure-visible-text.txt
+          name: disposable-browser-traces-${{ github.run_id }}
+          path: frontend/test-results/**/trace.zip
           if-no-files-found: error
           retention-days: 7

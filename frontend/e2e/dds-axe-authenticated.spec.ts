@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
+import { persistRunnerAuthState } from './helpers/auth-bootstrap';
 import {
   assertNoExternalRequestAttempts,
   externalRequestAttempts,
@@ -43,6 +44,9 @@ test.describe('DDS - Axe autenticado no ambiente sintético', () => {
     const blockedHosts = externalRequestAttempts(page.context());
     await writeFailureArtifacts(page, testInfo, blockedHosts.length > 0);
     assertNoExternalRequestAttempts(page.context());
+    if (testInfo.status === 'passed' && testInfo.expectedStatus === 'passed') {
+      await persistRunnerAuthState(page);
+    }
   });
   test('não apresenta violações serious/critical no cockpit, lista e formulário DDS', async ({
     page,

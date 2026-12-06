@@ -28,6 +28,26 @@ CREDENTIAL_PATTERN = re.compile(
     r"set-cookie|password|secret|api[_-]?key)\b[\"']?\s*[:=]\s*[\"']?[^\s,;\"']+"
 )
 IDENTIFIER_PATTERN = re.compile(r"\b\d{11}\b")
+SAFE_TRACE_VALUE_ERRORS = {
+    "trace entry contains no valid events",
+    "Playwright trace archive has no trace.trace member",
+}
+
+
+def safe_error_description(error: Exception) -> str:
+    if isinstance(error, json.JSONDecodeError):
+        return f"invalid JSON at line {error.lineno}, column {error.colno}"
+    if isinstance(error, zipfile.BadZipFile):
+        return "invalid trace ZIP archive"
+    if isinstance(error, FileNotFoundError):
+        return "trace artifact file not found"
+    if isinstance(error, ValueError):
+        if str(error) in SAFE_TRACE_VALUE_ERRORS:
+            return str(error)
+        return "invalid trace structure"
+    if isinstance(error, OSError):
+        return "artifact I/O error"
+    return "unexpected sanitization error"
 
 
 def sanitize_url(value: str) -> str:
@@ -120,8 +140,9 @@ def main() -> int:
         count = sanitize_trace_archives(Path(sys.argv[1]))
     except (OSError, ValueError, zipfile.BadZipFile, json.JSONDecodeError) as error:
         error_type = type(error).__name__
+        detail = safe_error_description(error)
         print(
-            f"Playwright trace sanitization failed ({error_type}); "
+            f"Playwright trace sanitization failed ({error_type}: {detail}); "
             "raw artifacts were not uploaded",
             file=sys.stderr,
         )

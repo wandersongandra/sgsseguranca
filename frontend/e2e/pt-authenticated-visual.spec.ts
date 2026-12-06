@@ -1,6 +1,6 @@
 import { expect, test, type Route } from '@playwright/test';
 import { expectInputAvoidsIosZoom, expectNoHorizontalPageOverflow } from './helpers/mobile';
-import { requireLocalApiOrigin } from './helpers/auth-bootstrap';
+import { persistRunnerAuthState, requireLocalApiOrigin } from './helpers/auth-bootstrap';
 import {
   assertNoExternalRequestAttempts,
   externalRequestAttempts,
@@ -169,6 +169,9 @@ test.describe('PT autenticada — smoke visual e acessibilidade', () => {
     const blockedHosts = externalRequestAttempts(page.context());
     await writeFailureArtifacts(page, testInfo, blockedHosts.length > 0);
     assertNoExternalRequestAttempts(page.context());
+    if (testInfo.status === 'passed' && testInfo.expectedStatus === 'passed') {
+      await persistRunnerAuthState(page);
+    }
   });
   test('mantém o PT utilizável sem overflow em viewport autenticado', async ({ page }) => {
     await page.waitForLoadState('networkidle');
