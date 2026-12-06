@@ -82,6 +82,30 @@ class SanitizePlaywrightTraceTests(unittest.TestCase):
             self.assertIn("https://storage.example.invalid/bucket/object", text)
             self.assertIn('"status":201', text)
 
+    def test_preserves_empty_optional_trace_streams(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            archive_path = Path(temporary_directory) / "trace.zip"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("trace.trace", json.dumps({"type": "context-options"}))
+                archive.writestr("trace.network", b"")
+                archive.writestr("trace.stacks", b"")
+
+            self.assertEqual(1, sanitize_trace_archives(Path(temporary_directory)))
+
+            with zipfile.ZipFile(archive_path, "r") as archive:
+                self.assertEqual(b"", archive.read("trace.network"))
+                self.assertEqual(b"", archive.read("trace.stacks"))
+                self.assertIn(b"context-options", archive.read("trace.trace"))
+
+    def test_rejects_empty_required_trace_stream(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            archive_path = Path(temporary_directory) / "trace.zip"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("trace.trace", b"")
+
+            with self.assertRaises(ValueError):
+                sanitize_trace_archives(Path(temporary_directory))
+
 
 if __name__ == "__main__":
     unittest.main()

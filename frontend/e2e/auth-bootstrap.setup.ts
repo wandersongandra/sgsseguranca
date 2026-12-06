@@ -13,6 +13,9 @@ const adminPassword = requireRunnerEnv('SGS_FUNCTIONAL_ADMIN_PASSWORD');
 test('autentica o administrador sintético pelo fluxo real e inicializa MFA', async ({ page }) => {
   await installLocalStackRequestGuard(page);
   await browserUiLogin(page, adminCpf, adminPassword);
+  await page.context().storageState({
+    path: requireRunnerEnv('SGS_FUNCTIONAL_AUTH_STATE_FILE'),
+  });
   await expect(page).toHaveURL(/\/dashboard(?:\/|$)/);
 });
 

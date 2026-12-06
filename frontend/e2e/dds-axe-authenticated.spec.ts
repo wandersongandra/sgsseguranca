@@ -1,6 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
-import { browserUiLogin, requireRunnerEnv } from './helpers/auth-bootstrap';
 import {
   assertNoExternalRequestAttempts,
   externalRequestAttempts,
@@ -8,8 +7,6 @@ import {
   writeFailureArtifacts,
 } from './helpers/local-stack-guard';
 
-const adminCpf = requireRunnerEnv('SGS_FUNCTIONAL_ADMIN_CPF');
-const adminPassword = requireRunnerEnv('SGS_FUNCTIONAL_ADMIN_PASSWORD');
 async function installAxe(page: Page) {
   await page.addScriptTag({
     content: fs.readFileSync('node_modules/axe-core/axe.min.js', 'utf8'),
@@ -38,7 +35,8 @@ async function assertAxe(page: Page, routeName: string) {
 test.describe('DDS - Axe autenticado no ambiente sintético', () => {
   test.beforeEach(async ({ page }) => {
     await installLocalStackRequestGuard(page);
-    await browserUiLogin(page, adminCpf, adminPassword);
+    await page.goto('/dashboard');
+    await expect(page).toHaveURL(/\/dashboard(?:\/)?$/);
   });
 
   test.afterEach(async ({ page }, testInfo) => {

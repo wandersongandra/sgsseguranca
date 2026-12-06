@@ -83,10 +83,15 @@ def sanitize_trace_archive(archive_path: Path) -> None:
         available = set(source.namelist())
         if "trace.trace" not in available:
             raise ValueError("Playwright trace archive has no trace.trace member")
-        safe_entries = {
-            name: sanitize_json_lines(source.read(name))
-            for name in sorted(TRACE_MEMBERS & available)
-        }
+        safe_entries: dict[str, bytes] = {}
+        for name in sorted(TRACE_MEMBERS & available):
+            data = source.read(name)
+            if not data.strip():
+                if name == "trace.trace":
+                    raise ValueError("trace entry contains no valid events")
+                safe_entries[name] = b""
+                continue
+            safe_entries[name] = sanitize_json_lines(data)
 
     temporary_path = archive_path.with_name(f"{archive_path.name}.sanitized")
     try:
@@ -113,8 +118,13 @@ def main() -> int:
         return 2
     try:
         count = sanitize_trace_archives(Path(sys.argv[1]))
-    except (OSError, ValueError, zipfile.BadZipFile, json.JSONDecodeError):
-        print("Playwright trace sanitization failed; raw artifacts were not uploaded", file=sys.stderr)
+    except (OSError, ValueError, zipfile.BadZipFile, json.JSONDecodeError) as error:
+        error_type = type(error).__name__
+        print(
+            f"Playwright trace sanitization failed ({error_type}); "
+            "raw artifacts were not uploaded",
+            file=sys.stderr,
+        )
         return 1
     print(f"Sanitized {count} Playwright trace archive(s)")
     return 0

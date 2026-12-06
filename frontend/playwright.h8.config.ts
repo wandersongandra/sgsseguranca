@@ -39,6 +39,9 @@ export default defineConfig({
         '**/dds-upload-functional.spec.ts',
         '**/pt-authenticated-visual.spec.ts',
       ],
+      use: {
+        storageState: requireRunnerEnv('SGS_FUNCTIONAL_AUTH_STATE_FILE'),
+      },
     },
   ],
 });

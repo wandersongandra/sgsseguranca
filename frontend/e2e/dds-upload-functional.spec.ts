@@ -153,6 +153,7 @@ test('browser diagnostics omit URL queries and credential-like values', () => {
 });
 
 test.use({
+  storageState: { cookies: [], origins: [] },
   trace: 'retain-on-failure',
   screenshot: 'off',
   video: 'off',

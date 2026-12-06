@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test';
-import { browserUiLogin, requireRunnerEnv } from './helpers/auth-bootstrap';
 import {
   assertNoExternalRequestAttempts,
   externalRequestAttempts,
@@ -7,13 +6,12 @@ import {
   writeFailureArtifacts,
 } from './helpers/local-stack-guard';
 
-const adminCpf = requireRunnerEnv('SGS_FUNCTIONAL_ADMIN_CPF');
-const adminPassword = requireRunnerEnv('SGS_FUNCTIONAL_ADMIN_PASSWORD');
 const siteId = '00000000-0000-4000-8000-000000000002';
 test.describe('DDS - certificação autenticada no ambiente sintético', () => {
   test.beforeEach(async ({ page }) => {
     await installLocalStackRequestGuard(page);
-    await browserUiLogin(page, adminCpf, adminPassword);
+    await page.goto('/dashboard');
+    await expect(page).toHaveURL(/\/dashboard(?:\/)?$/);
   });
 
   test.afterEach(async ({ page }, testInfo) => {
@@ -21,7 +19,7 @@ test.describe('DDS - certificação autenticada no ambiente sintético', () => {
     await writeFailureArtifacts(page, testInfo, blockedHosts.length > 0);
     assertNoExternalRequestAttempts(page.context());
   });
-  test('autentica, abre o Cockpit DDS e cria um registro governado', async ({ page }) => {
+  test('abre o Cockpit DDS e cria um registro governado', async ({ page }) => {
     await expect(page).toHaveURL(/\/dashboard(?:\/)?$/);
     await page.goto('/dashboard/dds');
     await expect(page.getByText('Cockpit DDS', { exact: true })).toBeVisible();

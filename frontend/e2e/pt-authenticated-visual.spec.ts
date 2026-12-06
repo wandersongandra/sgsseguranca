@@ -1,6 +1,6 @@
 import { expect, test, type Route } from '@playwright/test';
 import { expectInputAvoidsIosZoom, expectNoHorizontalPageOverflow } from './helpers/mobile';
-import { browserUiLogin, requireLocalApiOrigin, requireRunnerEnv } from './helpers/auth-bootstrap';
+import { requireLocalApiOrigin } from './helpers/auth-bootstrap';
 import {
   assertNoExternalRequestAttempts,
   externalRequestAttempts,
@@ -9,8 +9,6 @@ import {
 } from './helpers/local-stack-guard';
 
 const apiHost = new URL(requireLocalApiOrigin()).host;
-const adminCpf = requireRunnerEnv('SGS_FUNCTIONAL_ADMIN_CPF');
-const adminPassword = requireRunnerEnv('SGS_FUNCTIONAL_ADMIN_PASSWORD');
 const companyId = '00000000-0000-4000-8000-000000000001';
 const siteId = '00000000-0000-4000-8000-000000000002';
 const ptId = '00000000-0000-4000-8000-000000000003';
@@ -157,7 +155,6 @@ test.describe('PT autenticada — smoke visual e acessibilidade', () => {
   test.beforeEach(async ({ page }) => {
     await page.route('**/*', handleSyntheticApiRoute);
     await installLocalStackRequestGuard(page);
-    await browserUiLogin(page, adminCpf, adminPassword);
     await page.goto('/dashboard/pts');
     await expect(page.getByRole('heading', { name: 'Permissão de Trabalho (PT)' })).toBeVisible();
     await expect(page.getByText('PT-2026-001')).toBeVisible();

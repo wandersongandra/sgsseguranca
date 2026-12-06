@@ -16,6 +16,9 @@ on:
       - "frontend/e2e/pt-authenticated-visual.spec.ts"
       - "frontend/e2e/auth-bootstrap.setup.ts"
       - "frontend/e2e/helpers/auth-bootstrap.ts"
+      - "frontend/styles/theme-light.css"
+      - "ops/frontend/scripts/sanitize_playwright_trace.py"
+      - "ops/frontend/scripts/test_sanitize_playwright_trace.py"
       - "frontend/e2e/helpers/local-stack-guard.ts"
       - "frontend/playwright.h8.config.ts"
       - "frontend/src/services/ddsService.ts"
@@ -214,6 +217,7 @@ jobs:
           SGS_FUNCTIONAL_SITE_ID: 00000000-0000-4000-8000-000000000002
           SGS_FUNCTIONAL_VIDEO_PATH: ${{ runner.temp }}/sgs-functional-video.mp4
           SGS_FUNCTIONAL_MFA_SECRET_FILE: ${{ runner.temp }}/sgs-h8-mfa-seed
+          SGS_FUNCTIONAL_AUTH_STATE_FILE: ${{ runner.temp }}/sgs-h8-auth-state.json
         run: |
           set -euo pipefail
           umask 077
@@ -242,6 +246,7 @@ jobs:
             rm -f "$SGS_CI_ENV_FILE"
           fi
           rm -f "$RUNNER_TEMP/sgs-h8-mfa-seed"
+          rm -f "$RUNNER_TEMP/sgs-h8-auth-state.json"
           if [ -f "$RUNNER_TEMP/sgs-frontend.pid" ]; then kill "$(cat "$RUNNER_TEMP/sgs-frontend.pid")" 2>/dev/null || true; fi
 
       - name: Upload sanitized browser failure artifacts
