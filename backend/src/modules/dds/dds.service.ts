@@ -1521,15 +1521,13 @@ export class DdsService {
   }
 
   /**
-   * Atualiza exclusivamente os campos de auditoria do DDS.
-   * Não revalida nem invalida assinaturas — campos de auditoria são
-   * independentes do conteúdo técnico do documento.
+   * Atualiza exclusivamente campos de auditoria de um DDS ainda mutável.
    */
   async updateAudit(id: string, dto: UpdateDdsAuditDto): Promise<Dds> {
     const dds = await this.findOne(id);
     await this.assertNoDdsSignatures(dds);
     if (dds.pdf_file_key) {
-      throw new BadRequestException(
+      throw new ConflictException(
         'DDS com PDF final emitido não pode ter auditoria alterada. Gere um novo DDS para reabrir o fluxo.',
       );
     }
@@ -1561,7 +1559,7 @@ export class DdsService {
           const lockedDds = await this.lockDdsForMutation(manager, dds);
           await this.assertNoDdsSignatures(lockedDds, manager);
           if (lockedDds.pdf_file_key) {
-            throw new BadRequestException(
+            throw new ConflictException(
               'DDS com PDF final emitido não pode ter auditoria alterada. Gere um novo DDS para reabrir o fluxo.',
             );
           }
@@ -1679,6 +1677,7 @@ export class DdsService {
 
   async remove(id: string): Promise<void> {
     const dds = await this.findOne(id);
+    this.assertFinalDocumentMutable(dds);
     await this.assertNoDdsSignatures(dds);
     await this.documentGovernanceService.removeFinalDocumentReference({
       companyId: dds.company_id,
@@ -1691,6 +1690,7 @@ export class DdsService {
       removeEntityState: async (manager) => {
         // 409 se o DDS mudou desde a leitura (ex.: aprovado ou com PDF novo).
         const lockedDds = await this.lockDdsForMutation(manager, dds);
+        this.assertFinalDocumentMutable(lockedDds);
         await this.assertNoDdsSignatures(lockedDds, manager);
         await manager.getRepository(Dds).softDelete(id);
       },
@@ -1928,7 +1928,7 @@ export class DdsService {
 
   private assertFinalDocumentMutable(dds: Dds): void {
     if (dds.pdf_file_key) {
-      throw new BadRequestException(
+      throw new ConflictException(
         'DDS com PDF final anexado. Edição bloqueada. Gere um novo DDS para alterar o documento.',
       );
     }

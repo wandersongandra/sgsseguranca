@@ -1070,7 +1070,7 @@ describe('APR lock (http integration)', () => {
         signature_data: 'data:image/png;base64,AAAA',
         type: 'digital',
       })
-      .expect(400);
+      .expect(409);
 
     const body = getErrorBody(response.body);
     expect(body.message).toBe(
@@ -1095,7 +1095,7 @@ describe('APR lock (http integration)', () => {
     const response = await request(getHttpServer())
       .patch(`/aprs/${PDF_LOCKED_APR_ID}`)
       .send({ titulo: 'APR travada alterada' })
-      .expect(400);
+      .expect(409);
 
     const body = getErrorBody(response.body);
     expect(body.message).toBe(
@@ -1106,13 +1106,14 @@ describe('APR lock (http integration)', () => {
     );
   });
 
-  it('mantém finalize como fluxo formal mesmo quando a APR já possui PDF final', async () => {
-    // Usa a rota canônica PATCH (o alias legado POST foi descontinuado/sunset).
-    await request(getHttpServer())
-      .patch(`/aprs/${PDF_LOCKED_APR_ID}/finalize`)
-      .expect(200);
+  it('bloqueia finalize depois da emissão do PDF final', async () => {
+    const initialStatus = store.aprs.get(PDF_LOCKED_APR_ID)?.status;
 
-    expect(store.aprs.get(PDF_LOCKED_APR_ID)?.status).toBe(AprStatus.ENCERRADA);
+    await request(getHttpServer())
+      .patch('/aprs/' + PDF_LOCKED_APR_ID + '/finalize')
+      .expect(409);
+
+    expect(store.aprs.get(PDF_LOCKED_APR_ID)?.status).toBe(initialStatus);
   });
 
   it('bloqueia mutação lateral de assinatura quando a APR já está fechada com PDF final', async () => {
@@ -1121,7 +1122,7 @@ describe('APR lock (http integration)', () => {
     const response = await request(getHttpServer())
       .delete(`/signatures/document/${PDF_LOCKED_APR_ID}`)
       .query({ document_type: 'APR' })
-      .expect(400);
+      .expect(409);
 
     const body = getErrorBody(response.body);
     expect(body.message).toBe(

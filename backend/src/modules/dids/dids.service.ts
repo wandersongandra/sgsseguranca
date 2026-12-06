@@ -583,12 +583,12 @@ export class DidsService {
 
   async remove(id: string): Promise<void> {
     const did = await this.findOne(id);
-    this.assertDidContentMutable(did);
     if (did.pdf_file_key) {
-      throw new BadRequestException(
+      throw new ConflictException(
         'Somente DIDs sem PDF final podem ser removidos. Use os fluxos formais de cancelamento/encerramento para registros já emitidos.',
       );
     }
+    this.assertDidContentMutable(did);
 
     await this.documentGovernanceService.removeFinalDocumentReference({
       companyId: did.company_id,
@@ -638,7 +638,7 @@ export class DidsService {
 
   private assertFinalDocumentMutable(did: Did): void {
     if (did.pdf_file_key) {
-      throw new BadRequestException(
+      throw new ConflictException(
         'Documento com PDF final emitido. Gere um novo registro para alterações.',
       );
     }

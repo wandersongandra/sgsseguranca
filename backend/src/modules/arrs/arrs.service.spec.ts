@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/unbound-method */
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { EntityManager, Repository } from 'typeorm';
 import { ArrsService } from './arrs.service';
 import { Arr, ArrStatus } from './entities/arr.entity';
@@ -510,7 +510,9 @@ describe('ArrsService', () => {
       pdf_file_key: 'documents/arr-1.pdf',
     } as unknown as Arr);
 
-    await expect(service.remove('arr-1')).rejects.toThrow('sem PDF final');
+    await expect(service.remove('arr-1')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
   });
 
   it('bloqueia atualização de status depois de uma assinatura registrada', async () => {

@@ -308,6 +308,9 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
       console.error(`[browser-console-error] ${sanitizeBrowserDiagnostic(message.text())}`);
     }
   });
+  page.on('pageerror', (error) => {
+    console.error(`[browser-page-error] name=${error.name || 'Error'}`);
+  });
 
   expect(apiOrigin).toBeTruthy();
   expect(cpf).toBeTruthy();
@@ -364,6 +367,19 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
     }
   });
   page.on('response', async (response) => {
+    const responseUrl = new URL(response.url());
+    if (responseUrl.origin === apiOrigin && responseUrl.pathname.startsWith('/dds')) {
+      const routeFamily =
+        responseUrl.pathname === '/dds'
+          ? 'collection'
+          : responseUrl.pathname.endsWith('/videos')
+            ? 'videos'
+            : 'record';
+      console.error(
+        `[browser-dds-response] ${response.request().method()} ${routeFamily} status=${response.status()}`,
+      );
+    }
+
     if (response.request().method() === 'OPTIONS' && response.url().startsWith(apiOrigin!)) {
       preflights.push({
         status: response.status(),
@@ -432,7 +448,34 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   expect(video.subarray(4, 8).toString()).toBe('ftyp');
   const expectedHash = createHash('sha256').update(video).digest('hex');
   await page.goto(`/dashboard/dds/edit/${encodeURIComponent(ddsId)}?resume_videos=1`);
-  await expect(page.getByRole('heading', { name: 'Vídeos governados' })).toBeVisible();
+  const governedVideosHeading = page.getByRole('heading', { name: 'Vídeos governados' });
+  const headingVisible = await governedVideosHeading
+    .isVisible({ timeout: 10_000 })
+    .catch(() => false);
+  if (!headingVisible) {
+    const pageDiagnostic = await page
+      .evaluate(() => {
+        const headings = Array.from(document.querySelectorAll('h1, h2, h3'));
+        return {
+          readyState: document.readyState,
+          ddsEditRoute: /^\/dashboard\/dds\/edit\/[^/]+$/.test(location.pathname),
+          targetHeadingVisible: headings.some(
+            (heading) =>
+              heading.textContent?.trim() === 'Vídeos governados' &&
+              heading.getClientRects().length > 0,
+          ),
+          headingCount: headings.length,
+          videoInputCount: document.querySelectorAll('input[type="file"][accept*="video/mp4"]')
+            .length,
+          alertCount: document.querySelectorAll('[role="alert"]').length,
+          busyIndicatorCount: document.querySelectorAll('[aria-busy="true"], [data-loading="true"]')
+            .length,
+        };
+      })
+      .catch(() => ({ pageStateAvailable: false }));
+    console.error(`[browser-dds-page-state] ${JSON.stringify(pageDiagnostic)}`);
+  }
+  await expect(governedVideosHeading).toBeVisible();
   const uploadResponsePromise = page.waitForResponse(
     (response) =>
       response.url().includes(`/dds/${ddsId}/videos`) && response.request().method() === 'POST',

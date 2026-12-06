@@ -745,6 +745,12 @@ export class SignaturesService {
       );
     }
 
+    await this.assertDocumentSignatureMutable({
+      documentId: signature.document_id,
+      documentType: signature.document_type,
+      companyId: signature.company_id || tenantId || null,
+    });
+
     throw new ConflictException(
       'Assinaturas registradas não podem ser removidas. Gere uma nova versão do documento.',
     );
@@ -791,6 +797,12 @@ export class SignaturesService {
         );
       }
     }
+
+    await this.assertDocumentSignatureMutable({
+      documentId: document_id,
+      documentType: document_type,
+      companyId: tenantId || signatures[0]?.company_id || null,
+    });
 
     throw new ConflictException(
       'Assinaturas registradas não podem ser removidas. Gere uma nova versão do documento.',
@@ -1163,7 +1175,7 @@ export class SignaturesService {
         }
 
         if (hasGovernedFinalPdf || apr.pdf_file_key) {
-          throw new BadRequestException(
+          throw new ConflictException(
             'APR com PDF final emitido está bloqueada para alterações de assinatura. Gere uma nova versão para seguir com alterações.',
           );
         }
@@ -1181,14 +1193,14 @@ export class SignaturesService {
           approvalProgressRows[0]?.count ?? 0,
         );
         if (approvalProgressCount > 0) {
-          throw new BadRequestException(
+          throw new ConflictException(
             'APR com aprovação em andamento está bloqueada para alterações de assinatura. Gere uma nova versão para ajustar signatários.',
           );
         }
 
         const isPendingApr = String(apr.status) === String(AprStatus.PENDENTE);
         if (!isPendingApr) {
-          throw new BadRequestException(
+          throw new ConflictException(
             'Somente APRs pendentes podem ter assinaturas alteradas diretamente. Use nova versão se precisar ajustar signatários.',
           );
         }
@@ -1846,7 +1858,7 @@ export class SignaturesService {
       return;
     }
 
-    throw new BadRequestException(
+    throw new ConflictException(
       `${input.documentLabel} com PDF final emitido está bloqueado para alterações de assinatura.`,
     );
   }

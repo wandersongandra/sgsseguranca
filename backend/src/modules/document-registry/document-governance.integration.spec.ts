@@ -383,7 +383,6 @@ describe('Document governance integration', () => {
       bundleService,
       governanceService,
       buildPublicValidationGrantService(),
-      buildSignaturesService(),
       buildTenantService(companyId),
     );
     ptsService = new PtsService(

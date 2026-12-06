@@ -1,4 +1,4 @@
-﻿import { BadRequestException } from '@nestjs/common';
+﻿import { BadRequestException, ConflictException } from '@nestjs/common';
 import { EntityManager, IsNull, QueryFailedError, Repository } from 'typeorm';
 import { PtsService } from './pts.service';
 import { Pt, PtStatus } from './entities/pt.entity';
@@ -663,7 +663,7 @@ describe('PtsService', () => {
 
     await expect(
       service.update('pt-1', { titulo: 'Novo titulo' }),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toBeInstanceOf(ConflictException);
 
     expect(ptsSaveMock).not.toHaveBeenCalled();
   });
@@ -678,7 +678,7 @@ describe('PtsService', () => {
 
     await expect(
       service.reject('pt-1', 'user-1', 'Rejeitada depois do PDF'),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('registra cancelamento da PT na trilha imutável', async () => {
@@ -769,7 +769,9 @@ describe('PtsService', () => {
     } as unknown as Pt;
     ptsRepository.findOne.mockResolvedValue(pt);
 
-    await expect(service.remove('pt-1')).rejects.toThrow('sem PDF final');
+    await expect(service.remove('pt-1')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
     expect(
       documentGovernanceService.removeFinalDocumentReference,
     ).not.toHaveBeenCalled();
@@ -1250,7 +1252,7 @@ describe('PtsService', () => {
     expect(signaturesService.createWithManager).not.toHaveBeenCalled();
   });
 
-  it('só limpa a evidência antiga depois do commit da transação externa', async () => {
+  it('bloqueia substituição da assinatura PT e preserva a evidência existente', async () => {
     ptsRepository.findOne.mockResolvedValue({
       id: 'pt-1',
       company_id: 'company-1',
@@ -1327,8 +1329,9 @@ describe('PtsService', () => {
         },
         'user-1',
       ),
-    ).rejects.toThrow('commit failed');
+    ).rejects.toThrow('PT assinada não pode ter assinaturas substituídas');
 
+    expect(signaturesRepository.softDelete).not.toHaveBeenCalled();
     expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
   });
 
@@ -2611,7 +2614,7 @@ describe('PtsService', () => {
           'image/jpeg',
           { fase: 'depois' },
         ),
-      ).rejects.toThrow(BadRequestException);
+      ).rejects.toBeInstanceOf(ConflictException);
       expect(documentStorageService.uploadFile).not.toHaveBeenCalled();
     });
 

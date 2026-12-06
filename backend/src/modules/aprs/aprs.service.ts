@@ -232,7 +232,7 @@ export class AprsService {
 
   private assertAprDocumentMutable(apr: Pick<Apr, 'pdf_file_key'>) {
     if (apr.pdf_file_key) {
-      throw new BadRequestException(
+      throw new ConflictException(
         'APR assinada anexada. Edição bloqueada. Crie uma nova versão para alterar.',
       );
     }
@@ -2353,6 +2353,9 @@ export class AprsService {
       ipAddress?: string | null;
     },
   ): Promise<Apr> {
+    const current = await this.findOneForWrite(id);
+    this.assertAprDocumentMutable(current);
+    await this.assertAprUnsigned(current.id);
     await this.aprWorkflowService.finalize(id, userId, actor);
     const apr = await this.findOne(id);
     void this.invalidateAprOverviewCache(apr.company_id);

@@ -744,6 +744,8 @@ describe('DidsService', () => {
       pdf_file_key: 'documents/did-1.pdf',
     } as unknown as Did);
 
-    await expect(service.remove('did-1')).rejects.toThrow('sem PDF final');
+    await expect(service.remove('did-1')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
   });
 });

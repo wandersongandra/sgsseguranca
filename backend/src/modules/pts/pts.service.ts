@@ -200,7 +200,7 @@ export class PtsService {
 
   private assertPtDocumentMutable(pt: Pick<Pt, 'pdf_file_key'>) {
     if (pt.pdf_file_key) {
-      throw new BadRequestException(
+      throw new ConflictException(
         'PT com PDF final anexado. Edição bloqueada. Gere uma nova PT para alterar o documento.',
       );
     }
@@ -1343,8 +1343,8 @@ export class PtsService {
           manager,
         );
 
-        this.assertPtEditableStatus(pt.status);
         await this.assertPtContentMutable(pt);
+        this.assertPtEditableStatus(pt.status);
         const { executantes, status, ...rest } = updatePtDto;
         this.preservePersistedChecklistAnexoRefs(pt, rest);
         this.assertPtUpdateSiteScope(pt, rest.site_id);
@@ -2103,8 +2103,8 @@ export class PtsService {
       saved = await this.executePtWorkflowTransition(
         id,
         async (lockedPt, manager) => {
-          this.assertPtEditableStatus(lockedPt.status);
           this.assertPtDocumentMutable(lockedPt);
+          this.assertPtEditableStatus(lockedPt.status);
           await this.assertPtUnsigned(
             lockedPt,
             'PT assinada não pode ter anexos alterados',
@@ -2660,7 +2660,7 @@ export class PtsService {
     await this.executePtWorkflowTransition(id, async (pt, manager) => {
       await this.assertPtUnsigned(pt, 'PT assinada não pode ser removida');
       if (pt.pdf_file_key) {
-        throw new BadRequestException(
+        throw new ConflictException(
           'Somente PTs sem PDF final podem ser removidas. Use os fluxos formais de cancelamento/encerramento para registros já emitidos.',
         );
       }

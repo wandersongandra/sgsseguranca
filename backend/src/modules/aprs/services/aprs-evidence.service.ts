@@ -2,7 +2,9 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  Inject,
   Injectable,
+  forwardRef,
   Logger,
   NotFoundException,
   ServiceUnavailableException,
@@ -68,6 +70,7 @@ export class AprsEvidenceService {
     private readonly aprLogsRepository: Repository<AprLog>,
     private readonly tenantService: TenantService,
     private readonly documentStorageService: DocumentStorageService,
+    @Inject(forwardRef(() => SignaturesService))
     private readonly signaturesService: SignaturesService,
   ) {}
 

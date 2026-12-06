@@ -418,12 +418,8 @@ describe('SignaturesService', () => {
       'derived-key',
       expect.stringContaining('participante-1'),
     );
-    expect(transactionalRepository.softDelete).toHaveBeenCalledWith(
-      expect.objectContaining({
-        document_id: 'dds-1',
-        document_type: 'DDS',
-      }),
-    );
+    expect(transactionalRepository.softDelete).not.toHaveBeenCalled();
+
     expect(transactionalRepository.delete).not.toHaveBeenCalled();
     const persistedSignature = savedEntities[0];
 
@@ -510,32 +506,30 @@ describe('SignaturesService', () => {
     });
 
     expect(repository.manager.transaction).not.toHaveBeenCalled();
-    expect(transactionalRepository.softDelete).toHaveBeenCalledWith(
-      expect.objectContaining({
-        document_id: 'dds-1',
-        document_type: 'DDS',
-      }),
-    );
+    expect(transactionalRepository.softDelete).not.toHaveBeenCalled();
   });
 
-  it('substitui por soft delete só das assinaturas ativas, preservando o histórico já invalidado', async () => {
-    await service.replaceDocumentSignatures({
-      document_id: 'dds-1',
-      document_type: 'DDS',
-      company_id: 'company-1',
-      authenticated_user_id: 'operador-1',
-      signatures: [],
-    });
+  it('preserva assinaturas registradas sem removê-las por soft delete', async () => {
+    transactionalRepository.find.mockResolvedValue([
+      {
+        id: 'signature-existente',
+        signature_data_key: 'signatures/dds-1/evidence.dat',
+      } as unknown as Signature,
+    ]);
 
-    // Antes: `delete` físico sem filtro, que apagava também as linhas já
-    // invalidadas por uma edição do documento.
+    await expect(
+      service.replaceDocumentSignatures({
+        document_id: 'dds-1',
+        document_type: 'DDS',
+        company_id: 'company-1',
+        authenticated_user_id: 'operador-1',
+        signatures: [],
+      }),
+    ).rejects.toThrow('Assinaturas registradas não podem ser substituídas.');
+
     expect(transactionalRepository.delete).not.toHaveBeenCalled();
-    const [findOptions] = transactionalRepository.find.mock
-      .calls[0] as unknown as [{ where: { deleted_at: unknown } }];
-    const [softDeleteCriteria] = transactionalRepository.softDelete.mock
-      .calls[0] as unknown as [{ deleted_at: unknown }];
-    expect(findOptions.where.deleted_at).toBeDefined();
-    expect(softDeleteCriteria.deleted_at).toBeDefined();
+    expect(transactionalRepository.softDelete).not.toHaveBeenCalled();
+    expect(storageService.deleteFile).not.toHaveBeenCalled();
   });
 
   it('consulta existência de assinatura ativa sem carregar a evidência', async () => {

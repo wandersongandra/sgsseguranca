@@ -640,7 +640,7 @@ describe('DdsService', () => {
 
     await expect(
       service.update('dds-1', { tema: 'Novo tema' }),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toBeInstanceOf(ConflictException);
 
     expect(repository.save).not.toHaveBeenCalled();
   });
@@ -1090,7 +1090,7 @@ describe('DdsService', () => {
 
     await expect(
       service.updateStatus('dds-1', DdsStatus.PUBLICADO),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toBeInstanceOf(ConflictException);
 
     expect(repository.save).not.toHaveBeenCalled();
   });
@@ -1108,13 +1108,28 @@ describe('DdsService', () => {
       buffer: Buffer.from('%PDF-dds'),
     } as Express.Multer.File;
 
-    await expect(service.attachPdf('dds-1', file)).rejects.toThrow(
-      BadRequestException,
+    await expect(service.attachPdf('dds-1', file)).rejects.toBeInstanceOf(
+      ConflictException,
     );
 
     expect(documentStorageService.uploadFile).not.toHaveBeenCalled();
     expect(
       documentGovernanceService.registerFinalDocument,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia remoção de DDS com PDF final emitido', async () => {
+    repository.findOne.mockResolvedValue({
+      id: 'dds-1',
+      company_id: 'company-1',
+      pdf_file_key: 'documents/company-1/dds/dds-1/dds-final.pdf',
+    });
+
+    await expect(service.remove('dds-1')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    expect(
+      documentGovernanceService.removeFinalDocumentReference,
     ).not.toHaveBeenCalled();
   });
 
@@ -1132,6 +1147,7 @@ describe('DdsService', () => {
     };
     const manager = {
       getRepository: jest.fn(() => ({
+        find: jest.fn().mockResolvedValue([]),
         softDelete,
         createQueryBuilder: () => lockQuery,
       })),

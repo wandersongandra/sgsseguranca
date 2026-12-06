@@ -622,6 +622,11 @@ export class ArrsService {
 
   async remove(id: string): Promise<void> {
     const arr = await this.findOne(id);
+    if (arr.pdf_file_key) {
+      throw new ConflictException(
+        'Somente ARRs sem PDF final podem ser removidas. Use os fluxos formais de cancelamento/encerramento para registros já emitidos.',
+      );
+    }
     await this.assertArrContentMutable(arr);
 
     await this.documentGovernanceService.removeFinalDocumentReference({
@@ -682,7 +687,7 @@ export class ArrsService {
 
   private assertFinalDocumentMutable(arr: Arr): void {
     if (arr.pdf_file_key) {
-      throw new BadRequestException(
+      throw new ConflictException(
         'Documento com PDF final emitido. Gere um novo registro para alterações.',
       );
     }
