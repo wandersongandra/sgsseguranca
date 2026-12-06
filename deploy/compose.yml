@@ -1,0 +1,575 @@
+name: ${COMPOSE_PROJECT_NAME:?Set a unique Compose project name}
+
+services:
+  cloudflared:
+    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254}
+    profiles: [ingress]
+    command:
+      - tunnel
+      - --no-autoupdate
+      - run
+      - --token-file
+      - /run/secrets/cloudflared_token
+    environment:
+      TUNNEL_METRICS: 127.0.0.1:60123
+      TUNNEL_TOKEN_FILE: /run/secrets/cloudflared_token
+    secrets: [cloudflared_token]
+    depends_on:
+      caddy:
+        condition: service_healthy
+    networks: [edge]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    restart: unless-stopped
+    mem_limit: ${CLOUDFLARED_MEMORY_LIMIT:?}
+    cpus: ${CLOUDFLARED_CPUS:?}
+    pids_limit: 64
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:60123", "ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging: &default_logging
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+
+  caddy:
+    image: ${CADDY_IMAGE:-caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0}
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set the frontend hostname}
+      API_DOMAIN: ${API_DOMAIN:?Set the API hostname}
+      PUBLIC_SCHEME: ${PUBLIC_SCHEME:-https}
+      TRUSTED_PROXY_AUTH_SECRET: ${TRUSTED_PROXY_AUTH_SECRET:?Set a distinct random proxy authentication secret}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      frontend:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    networks:
+      edge:
+        aliases:
+          - ${APP_DOMAIN:?}
+          - ${API_DOMAIN:?}
+      app:
+        ipv4_address: ${CADDY_APP_IP:?Set the static Caddy app-network address}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    healthcheck:
+      test: [CMD, caddy, validate, --config, /etc/caddy/Caddyfile, --adapter, caddyfile]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    mem_limit: ${CADDY_MEMORY_LIMIT:?}
+    cpus: ${CADDY_CPUS:?}
+    pids_limit: 128
+    security_opt: [no-new-privileges:true]
+    logging: *default_logging
+
+  worker-secret-preflight:
+    image: ${API_IMAGE:?Set the API image by immutable digest}
+    env_file:
+      - ${WORKER_ENV_FILE:?Set an external worker environment file}
+    entrypoint: [node, /opt/sgs-deploy/check-secrets.cjs]
+    command: [--env]
+    volumes:
+      - ./scripts/check-secrets.cjs:/opt/sgs-deploy/check-secrets.cjs:ro
+    network_mode: none
+    restart: "no"
+    mem_limit: 64m
+    cpus: 0.10
+    pids_limit: 32
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    logging: *default_logging
+
+  api-secret-preflight:
+    image: ${API_IMAGE:?Set the API image by immutable digest}
+    env_file:
+      - ${API_ENV_FILE:?Set an external API environment file}
+    entrypoint: [node, /opt/sgs-deploy/check-secrets.cjs]
+    command: [--env]
+    volumes:
+      - ./scripts/check-secrets.cjs:/opt/sgs-deploy/check-secrets.cjs:ro
+    network_mode: none
+    restart: "no"
+    mem_limit: 64m
+    cpus: 0.10
+    pids_limit: 32
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    logging: *default_logging
+
+  frontend:
+    image: ${FRONTEND_IMAGE:?Set the frontend image by immutable digest}
+    env_file:
+      - ${FRONTEND_ENV_FILE:?Set an external frontend environment file}
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      NEXT_PUBLIC_API_URL: ${API_ORIGIN:?Set the public API origin}
+      NEXT_PUBLIC_APP_URL: ${APP_ORIGIN:?Set the public app origin}
+      BACKEND_PROXY_URL: http://api:3001
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      app:
+        ipv4_address: ${FRONTEND_APP_IP:?Set the static frontend app-network address}
+      egress: {}
+    expose: ["3000"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m
+      - /app/.next/cache:rw,noexec,nosuid,nodev,size=256m
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 20s
+      timeout: 8s
+      start_period: 45s
+      retries: 5
+    restart: unless-stopped
+    mem_limit: ${FRONTEND_MEMORY_LIMIT:?}
+    cpus: ${FRONTEND_CPUS:?}
+    pids_limit: 128
+    security_opt: [no-new-privileges:true]
+    logging: *default_logging
+
+  api:
+    image: ${API_IMAGE:?Set the API image by immutable digest}
+    env_file:
+      - ${API_ENV_FILE:?Set an external API environment file without migration credentials}
+    environment:
+      NODE_ENV: production
+      APP_ENV: ${SGS_ENVIRONMENT:?}
+      PORT: "3001"
+      TRUSTED_PROXY_MODE: authenticated
+      TRUSTED_PROXY_CIDRS: ""
+      TRUSTED_FORWARDED_HOP_CIDRS: ${TRUSTED_FORWARDED_HOP_CIDRS:?Set only the approved proxy hop CIDRs}
+      TRUSTED_PROXY_AUTH_SECRET: ${TRUSTED_PROXY_AUTH_SECRET:?}
+      CORS_ALLOWED_ORIGINS: ${APP_ORIGIN:?Set the public app origin}
+      FRONTEND_URL: ${APP_ORIGIN:?}
+      API_PUBLIC_URL: ${API_ORIGIN:?Set the public API origin}
+      DATABASE_TYPE: postgres
+      DATABASE_HOST: postgres
+      DATABASE_PORT: "5432"
+      DATABASE_NAME: ${POSTGRES_DB:?}
+      DATABASE_USER: ${DATABASE_USER:-sgs_app}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?}
+      DATABASE_URL: postgresql://sgs_app:${DATABASE_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
+      DATABASE_ADMIN_URL: postgresql://sgs_admin:${DATABASE_ADMIN_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
+      DATABASE_SSL: "false"
+      REQUIRE_NO_PENDING_MIGRATIONS: "true"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_USERNAME: ${REDIS_USERNAME:-sgs_app}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set the Redis ACL password}
+      REDIS_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
+      REDIS_AUTH_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
+      REDIS_RATE_LIMIT_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
+      REDIS_CACHE_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
+      REDIS_QUEUE_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
+      REDIS_DISABLED: "false"
+      REDIS_FAIL_OPEN: "false"
+      REDIS_ALLOW_IN_MEMORY_FALLBACK_IN_PROD: "false"
+      ANTIVIRUS_PROVIDER: clamav
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: "3310"
+      LOCAL_DOCUMENT_STORAGE_DIR: /tmp/sgs-documents
+      NODE_OPTIONS: --max-old-space-size=${API_NODE_HEAP_MB:?}
+      UV_THREADPOOL_SIZE: ${API_UV_THREADPOOL_SIZE:-8}
+    depends_on:
+      api-secret-preflight:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      clamav:
+        condition: service_healthy
+    networks:
+      app:
+        ipv4_address: ${API_APP_IP:?Set the static API app-network address}
+      egress: {}
+    expose: ["3001"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=768m
+    healthcheck:
+      test: [CMD, node, -e, "require('http').get({host:'127.0.0.1',port:3001,path:'/health/ready',timeout:5000},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 20s
+      timeout: 8s
+      start_period: 90s
+      retries: 10
+    restart: unless-stopped
+    mem_limit: ${API_MEMORY_LIMIT:?}
+    cpus: ${API_CPUS:?}
+    pids_limit: 256
+    security_opt: [no-new-privileges:true]
+    logging: *default_logging
+
+  worker:
+    image: ${WORKER_IMAGE:?Set the worker image by immutable digest}
+    env_file:
+      - ${WORKER_ENV_FILE:?Set an external worker environment file}
+    environment:
+      NODE_ENV: production
+      APP_ENV: ${SGS_ENVIRONMENT:?}
+      PORT: "8080"
+      TRUSTED_PROXY_MODE: authenticated
+      TRUSTED_PROXY_CIDRS: ""
+      TRUSTED_FORWARDED_HOP_CIDRS: ${TRUSTED_FORWARDED_HOP_CIDRS:?}
+      TRUSTED_PROXY_AUTH_SECRET: ${TRUSTED_PROXY_AUTH_SECRET:?}
+      DATABASE_TYPE: postgres
+      DATABASE_HOST: postgres
+      DATABASE_PORT: "5432"
+      DATABASE_NAME: ${POSTGRES_DB:?}
+      DATABASE_USER: ${DATABASE_USER:-sgs_app}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?}
+      DATABASE_URL: postgresql://sgs_app:${DATABASE_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
+      DATABASE_ADMIN_URL: postgresql://sgs_admin:${DATABASE_ADMIN_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
+      DATABASE_SSL: "false"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_USERNAME: ${REDIS_USERNAME:-sgs_app}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set the Redis ACL password}
+      REDIS_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
+      REDIS_AUTH_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
+      REDIS_RATE_LIMIT_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
+      REDIS_CACHE_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
+      REDIS_QUEUE_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
+      ANTIVIRUS_PROVIDER: clamav
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: "3310"
+      LOCAL_DOCUMENT_STORAGE_DIR: /tmp/sgs-documents
+      NODE_OPTIONS: --max-old-space-size=${WORKER_NODE_HEAP_MB:?}
+      UV_THREADPOOL_SIZE: ${WORKER_UV_THREADPOOL_SIZE:-16}
+    depends_on:
+      worker-secret-preflight:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      clamav:
+        condition: service_healthy
+    networks:
+      app:
+        ipv4_address: ${WORKER_APP_IP:?Set the static worker app-network address}
+      egress: {}
+    expose: ["8080"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=1g
+    healthcheck:
+      test: [CMD, node, scripts/healthcheck-worker.js]
+      interval: 30s
+      timeout: 10s
+      start_period: 90s
+      retries: 5
+    restart: unless-stopped
+    mem_limit: ${WORKER_MEMORY_LIMIT:?}
+    cpus: ${WORKER_CPUS:?}
+    pids_limit: 512
+    security_opt: [no-new-privileges:true]
+    logging: *default_logging
+
+  migrations:
+    image: ${API_IMAGE:?}
+    profiles: [migration]
+    env_file:
+      - ${MIGRATIONS_ENV_FILE:?Set an external one-shot migration environment file}
+    environment:
+      NODE_ENV: production
+      APP_ENV: ${SGS_ENVIRONMENT:?}
+      DATABASE_TYPE: postgres
+      DATABASE_HOST: postgres
+      DATABASE_PORT: "5432"
+      DATABASE_NAME: ${POSTGRES_DB:?}
+      DATABASE_USER: ${POSTGRES_MIGRATOR_USER:-sgs_migrator}
+      DATABASE_MIGRATION_URL: ${DATABASE_MIGRATION_URL:?Set the sgs_migrator connection URL}
+      DATABASE_SSL: "false"
+      REQUIRE_NO_PENDING_MIGRATIONS: "false"
+      NODE_OPTIONS: --max-old-space-size=${MIGRATION_NODE_HEAP_MB:?}
+    command: [sh, -lc, "npm run migration:run && node /opt/sgs-deploy/grant-runtime-privileges.cjs"]
+    volumes:
+      - ./scripts/grant-runtime-privileges.cjs:/opt/sgs-deploy/grant-runtime-privileges.cjs:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [app]
+    restart: "no"
+    mem_limit: ${MIGRATION_MEMORY_LIMIT:?}
+    cpus: ${MIGRATION_CPUS:?}
+    pids_limit: 128
+    security_opt: [no-new-privileges:true]
+    logging: *default_logging
+
+  postgres:
+    image: ${POSTGRES_IMAGE:?Set the PostgreSQL image by immutable digest}
+    env_file:
+      - ${POSTGRES_ENV_FILE:?Set an external PostgreSQL environment file}
+    environment:
+      POSTGRES_USER: sgs_bootstrap
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      POSTGRES_PASSWORD: ${POSTGRES_BOOTSTRAP_PASSWORD:?Set a separate bootstrap password}
+      POSTGRES_MIGRATOR_USER: ${POSTGRES_MIGRATOR_USER:-sgs_migrator}
+      POSTGRES_MIGRATOR_PASSWORD: ${POSTGRES_MIGRATOR_PASSWORD:?}
+      DATABASE_USER: ${DATABASE_USER:-sgs_app}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?}
+      DATABASE_ADMIN_USER: ${DATABASE_ADMIN_USER:-sgs_admin}
+      DATABASE_ADMIN_PASSWORD: ${DATABASE_ADMIN_PASSWORD:?}
+      PGBACKREST_STANZA: ${PGBACKREST_STANZA:-sgs}
+      PGBACKREST_REPO1_TYPE: s3
+      PGBACKREST_REPO1_PATH: /${SGS_ENVIRONMENT:?}/daily
+      PGBACKREST_REPO1_S3_BUCKET: ${BACKUP_BUCKET:?Set the separate backups bucket}
+      PGBACKREST_REPO1_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:?Set the S3 hostname without a scheme}
+      PGBACKREST_REPO1_STORAGE_PORT: ${BACKUP_S3_PORT:-443}
+      PGBACKREST_REPO1_STORAGE_VERIFY_TLS: ${BACKUP_S3_VERIFY_TLS:-y}
+      PGBACKREST_REPO1_S3_REGION: ${BACKUP_S3_REGION:?Set the S3 region}
+      PGBACKREST_REPO1_S3_KEY: ${BACKUP_ACCESS_KEY_ID:?Set the separate backup credential}
+      PGBACKREST_REPO1_S3_KEY_SECRET: ${BACKUP_SECRET_ACCESS_KEY:?}
+      PGBACKREST_REPO1_S3_URI_STYLE: path
+      PGBACKREST_REPO1_CIPHER_TYPE: aes-256-cbc
+      PGBACKREST_REPO1_CIPHER_PASS: ${BACKUP_CIPHER_PASSPHRASE:?}
+      PGBACKREST_REPO1_RETENTION_FULL: "30"
+      PGBACKREST_REPO1_RETENTION_FULL_TYPE: count
+      PGBACKREST_REPO1_RETENTION_ARCHIVE: "30"
+      PGBACKREST_REPO1_RETENTION_ARCHIVE_TYPE: full
+      PGBACKREST_REPO2_STORAGE_PORT: ${BACKUP_S3_PORT:-443}
+      PGBACKREST_REPO2_STORAGE_VERIFY_TLS: ${BACKUP_S3_VERIFY_TLS:-y}
+      PGBACKREST_REPO2_TYPE: s3
+      PGBACKREST_REPO2_PATH: /${SGS_ENVIRONMENT:?}/monthly
+      PGBACKREST_REPO2_S3_BUCKET: ${BACKUP_BUCKET:?}
+      PGBACKREST_REPO2_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:?}
+      PGBACKREST_REPO2_S3_REGION: ${BACKUP_S3_REGION:?}
+      PGBACKREST_REPO2_S3_KEY: ${BACKUP_ACCESS_KEY_ID:?}
+      PGBACKREST_REPO2_S3_KEY_SECRET: ${BACKUP_SECRET_ACCESS_KEY:?}
+      PGBACKREST_REPO2_S3_URI_STYLE: path
+      PGBACKREST_REPO2_CIPHER_TYPE: aes-256-cbc
+      PGBACKREST_REPO2_CIPHER_PASS: ${BACKUP_CIPHER_PASSPHRASE:?}
+      PGBACKREST_REPO2_RETENTION_FULL: "12"
+      PGBACKREST_REPO2_RETENTION_FULL_TYPE: count
+      PGBACKREST_REPO2_RETENTION_ARCHIVE: "12"
+      PGBACKREST_REPO2_RETENTION_ARCHIVE_TYPE: full
+      PGBACKREST_PG1_USER: ${POSTGRES_MIGRATOR_USER:-sgs_migrator}
+      PGBACKREST_PG1_PASSWORD: ${POSTGRES_MIGRATOR_PASSWORD:?}
+    command:
+      - postgres
+      - -c
+      - max_connections=${POSTGRES_MAX_CONNECTIONS:?}
+      - -c
+      - shared_buffers=${POSTGRES_SHARED_BUFFERS:?}
+      - -c
+      - work_mem=${POSTGRES_WORK_MEM:?}
+      - -c
+      - maintenance_work_mem=${POSTGRES_MAINTENANCE_WORK_MEM:?}
+      - -c
+      - effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:?}
+      - -c
+      - max_wal_size=${POSTGRES_MAX_WAL_SIZE:?}
+      - -c
+      - wal_compression=on
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_timeout=300s
+      - -c
+      - archive_command=pgbackrest --stanza=${PGBACKREST_STANZA:-sgs} archive-push %p
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - pgbackrest_spool:/var/spool/pgbackrest
+      - pgbackrest_log:/var/log/pgbackrest
+      - ./postgres/init/10-create-roles.sh:/docker-entrypoint-initdb.d/10-create-roles.sh:ro
+      - ./postgres/init/20-create-backup-stanza.sh:/docker-entrypoint-initdb.d/20-create-backup-stanza.sh:ro
+      - ./postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro
+    networks:
+      app: {}
+      egress: {}
+    expose: ["5432"]
+    healthcheck:
+      test: [CMD-SHELL, 'PGPASSWORD="$${DATABASE_PASSWORD}" psql --no-password -h 127.0.0.1 -U "$${DATABASE_USER}" -d "$${POSTGRES_DB}" -Atqc "SELECT 1" >/dev/null']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 45s
+    restart: unless-stopped
+    mem_limit: ${POSTGRES_MEMORY_LIMIT:?}
+    cpus: ${POSTGRES_CPUS:?}
+    pids_limit: 256
+    security_opt: [no-new-privileges:true]
+    logging: *default_logging
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:7.4.12-alpine3.22@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe}
+    env_file:
+      - ${REDIS_ENV_FILE:?Set an external Redis environment file}
+    entrypoint: [/bin/sh, /usr/local/bin/sgs-redis-entrypoint.sh]
+    environment:
+      REDIS_USERNAME: ${REDIS_USERNAME:-sgs_app}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set the Redis ACL password}
+      REDIS_MAXMEMORY: ${REDIS_MAXMEMORY:?}
+    volumes:
+      - redis_data:/data
+      - ./redis/entrypoint.sh:/usr/local/bin/sgs-redis-entrypoint.sh:ro
+    networks: [app]
+    expose: ["6379"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+      - /run/redis:rw,noexec,nosuid,nodev,size=1m,mode=0700
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$${REDIS_PASSWORD}" redis-cli --user "$${REDIS_USERNAME}" ping | grep -q PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    mem_limit: ${REDIS_MEMORY_LIMIT:?}
+    cpus: ${REDIS_CPUS:?}
+    pids_limit: 64
+    security_opt: [no-new-privileges:true]
+    logging: *default_logging
+
+  clamav:
+    image: ${CLAMAV_IMAGE:-clamav/clamav:1.5.5-debian13-slim@sha256:5d5e5c417136d53eb326985c8cb7b39427e8cd70f1d8d1ab039622d80322e7cf}
+    volumes:
+      - clamav_database:/var/lib/clamav
+    networks:
+      app: {}
+      egress: {}
+    expose: ["3310"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m
+      - /run/clamav:rw,noexec,nosuid,nodev,size=16m
+    healthcheck:
+      test: [CMD-SHELL, 'clamdscan --no-summary --ping 1 >/dev/null 2>&1']
+      interval: 30s
+      timeout: 10s
+      start_period: 3m
+      retries: 10
+    restart: unless-stopped
+    mem_limit: ${CLAMAV_MEMORY_LIMIT:?}
+    cpus: ${CLAMAV_CPUS:?}
+    pids_limit: 128
+    security_opt: [no-new-privileges:true]
+    logging: *default_logging
+
+  restore:
+    image: ${POSTGRES_IMAGE:?}
+    profiles: [restore]
+    env_file:
+      - ${POSTGRES_ENV_FILE:?}
+    environment:
+      PGBACKREST_STANZA: ${PGBACKREST_STANZA:-sgs}
+      PGBACKREST_REPO1_TYPE: s3
+      PGBACKREST_REPO1_PATH: /${SGS_ENVIRONMENT:?}/daily
+      PGBACKREST_REPO1_S3_BUCKET: ${BACKUP_BUCKET:?}
+      PGBACKREST_REPO1_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:?}
+      PGBACKREST_REPO1_STORAGE_PORT: ${BACKUP_S3_PORT:-443}
+      PGBACKREST_REPO1_STORAGE_VERIFY_TLS: ${BACKUP_S3_VERIFY_TLS:-y}
+      PGBACKREST_REPO1_S3_REGION: ${BACKUP_S3_REGION:?}
+      PGBACKREST_REPO1_S3_KEY: ${BACKUP_ACCESS_KEY_ID:?}
+      PGBACKREST_REPO1_S3_KEY_SECRET: ${BACKUP_SECRET_ACCESS_KEY:?}
+      PGBACKREST_REPO1_S3_URI_STYLE: path
+      PGBACKREST_REPO1_CIPHER_TYPE: aes-256-cbc
+      PGBACKREST_REPO1_CIPHER_PASS: ${BACKUP_CIPHER_PASSPHRASE:?}
+      PGBACKREST_REPO2_TYPE: s3
+      PGBACKREST_REPO2_PATH: /${SGS_ENVIRONMENT:?}/monthly
+      PGBACKREST_REPO2_S3_BUCKET: ${BACKUP_BUCKET:?}
+      PGBACKREST_REPO2_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:?}
+      PGBACKREST_REPO2_STORAGE_PORT: ${BACKUP_S3_PORT:-443}
+      PGBACKREST_REPO2_STORAGE_VERIFY_TLS: ${BACKUP_S3_VERIFY_TLS:-y}
+      PGBACKREST_REPO2_S3_REGION: ${BACKUP_S3_REGION:?}
+      PGBACKREST_REPO2_S3_KEY: ${BACKUP_ACCESS_KEY_ID:?}
+      PGBACKREST_REPO2_S3_KEY_SECRET: ${BACKUP_SECRET_ACCESS_KEY:?}
+      PGBACKREST_REPO2_S3_URI_STYLE: path
+      PGBACKREST_REPO2_CIPHER_TYPE: aes-256-cbc
+      PGBACKREST_REPO2_CIPHER_PASS: ${BACKUP_CIPHER_PASSPHRASE:?}
+    entrypoint: [pgbackrest]
+    command: ["--stanza=${PGBACKREST_STANZA:-sgs}", --repo=1, restore]
+    volumes:
+      - restore_data:/var/lib/postgresql/data
+      - pgbackrest_spool:/var/spool/pgbackrest
+      - pgbackrest_log:/var/log/pgbackrest
+      - ./postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro
+    networks: [app, egress]
+    restart: "no"
+    mem_limit: ${RESTORE_MEMORY_LIMIT:?}
+    cpus: ${RESTORE_CPUS:?}
+    pids_limit: 128
+    security_opt: [no-new-privileges:true]
+    logging: *default_logging
+
+  restore-verify:
+    image: ${POSTGRES_IMAGE:?}
+    profiles: [restore]
+    environment:
+      POSTGRES_USER: sgs_app
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?}
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      DATABASE_USER: sgs_app
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?}
+    command: [postgres, -c, max_connections=30, -c, shared_buffers=128MB, -c, archive_mode=off]
+    volumes:
+      - restore_data:/var/lib/postgresql/data
+    networks: [app]
+    expose: ["5432"]
+    healthcheck:
+      test: [CMD-SHELL, 'PGPASSWORD="$${DATABASE_PASSWORD}" psql --no-password -h 127.0.0.1 -U "$${DATABASE_USER}" -d "$${POSTGRES_DB}" -Atqc "SELECT 1" >/dev/null']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 45s
+    restart: "no"
+    mem_limit: ${RESTORE_VERIFY_MEMORY_LIMIT:?}
+    cpus: ${RESTORE_VERIFY_CPUS:?}
+    pids_limit: 128
+    security_opt: [no-new-privileges:true]
+    logging: *default_logging
+
+networks:
+  edge:
+    name: ${COMPOSE_PROJECT_NAME:?}-edge
+  app:
+    name: ${COMPOSE_PROJECT_NAME:?}-app
+    internal: true
+    ipam:
+      config:
+        - subnet: ${APP_NETWORK_SUBNET:?Set a non-overlapping private subnet}
+  egress:
+    name: ${COMPOSE_PROJECT_NAME:?}-egress
+
+volumes:
+  postgres_data:
+    name: ${COMPOSE_PROJECT_NAME:?}-postgres
+  restore_data:
+    name: ${COMPOSE_PROJECT_NAME:?}-postgres-restore
+  redis_data:
+    name: ${COMPOSE_PROJECT_NAME:?}-redis
+  clamav_database:
+    name: ${COMPOSE_PROJECT_NAME:?}-clamav-db
+  caddy_data:
+    name: ${COMPOSE_PROJECT_NAME:?}-caddy-data
+  caddy_config:
+    name: ${COMPOSE_PROJECT_NAME:?}-caddy-config
+  pgbackrest_spool:
+    name: ${COMPOSE_PROJECT_NAME:?}-pgbackrest-spool
+  pgbackrest_log:
+    name: ${COMPOSE_PROJECT_NAME:?}-pgbackrest-log
+
+secrets:
+  cloudflared_token:
+    file: ${CLOUDFLARE_TUNNEL_TOKEN_FILE:?Set the external token file path}
