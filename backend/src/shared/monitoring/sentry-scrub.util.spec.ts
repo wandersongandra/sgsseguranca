@@ -77,4 +77,23 @@ describe('scrubSentryEvent', () => {
 
     expect(event.extra.userId).toBe('user-123');
   });
+
+  it('preserves valid Sentry protocol identifiers while scrubbing free text', () => {
+    const eventId = 'abcdef12345678901abcdef123456789';
+    const traceId = '12345678901abcdef123456789abcdef';
+    const spanId = '98765432109abcde';
+    const event = {
+      event_id: eventId,
+      contexts: { trace: { trace_id: traceId, span_id: spanId } },
+      extra: { detail: 'Contato 123.456.789-01' },
+    };
+
+    const sanitized = scrubSentryEvent(event);
+
+    expect(sanitized.event_id).toBe(eventId);
+    expect(sanitized.contexts).toMatchObject({
+      trace: { trace_id: traceId, span_id: spanId },
+    });
+    expect(sanitized.extra).toMatchObject({ detail: 'Contato [CPF]' });
+  });
 });

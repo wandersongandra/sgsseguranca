@@ -33,6 +33,22 @@ function scrubText(text: string): string {
     );
 }
 
+function isSentryProtocolIdentifier(value: string, key: string): boolean {
+  const normalizedKey = key.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+  const expectedLength =
+    normalizedKey === 'eventid' || normalizedKey === 'traceid'
+      ? 32
+      : normalizedKey === 'spanid'
+        ? 16
+        : null;
+
+  return (
+    expectedLength !== null &&
+    value.length === expectedLength &&
+    /^[a-f\d]+$/i.test(value)
+  );
+}
+
 function scrubUrl(value: string): string {
   try {
     const url = new URL(value);
@@ -49,7 +65,10 @@ function scrubValue(
   depth: number,
 ): unknown {
   if (typeof value === 'string') {
-    return key.toLowerCase() === 'url' ? scrubUrl(value) : scrubText(value);
+    if (key.toLowerCase() === 'url') {
+      return scrubUrl(value);
+    }
+    return isSentryProtocolIdentifier(value, key) ? value : scrubText(value);
   }
 
   if (typeof value !== 'object' || value === null) {
