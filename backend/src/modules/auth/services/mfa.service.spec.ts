@@ -305,6 +305,7 @@ describe('MfaService', () => {
     expect(mockedJwtService.signAsync).toHaveBeenCalledWith(
       expect.objectContaining({
         sub: 'user-1',
+        token_type: 'mfa_step_up',
         purpose: 'step_up',
         reason: 'admin_gdpr_delete_user',
         accessJti: 'access-jti-1',
@@ -387,6 +388,7 @@ describe('MfaService', () => {
     expect(signAsyncMock).toHaveBeenCalledWith(
       expect.objectContaining({
         sub: 'user-2',
+        token_type: 'mfa_step_up',
         purpose: 'step_up',
         reason: 'user_role_change',
         accessJti: 'access-jti-2',

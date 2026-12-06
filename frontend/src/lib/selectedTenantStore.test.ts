@@ -1,5 +1,6 @@
 import { clearSensitiveBrowserStorage } from './browser-sensitive-storage';
 import { selectedTenantStore } from './selectedTenantStore';
+import { siteStore } from './siteStore';
 
 jest.mock('./browser-sensitive-storage', () => ({
   clearSensitiveBrowserStorage: jest.fn(),
@@ -13,6 +14,30 @@ describe('selectedTenantStore isolation', () => {
     sessionStorage.clear();
     clearSensitiveStorageMock.mockReset();
     clearSensitiveStorageMock.mockResolvedValue(undefined);
+  });
+
+  it('limpa a obra selecionada ao limpar o tenant', async () => {
+    await selectedTenantStore.set({ companyId: 'tenant-a', companyName: 'Empresa A' });
+    await siteStore.set({ siteId: 'site-a', siteName: 'Obra A', companyId: 'tenant-a' });
+
+    selectedTenantStore.clear();
+
+    expect(siteStore.get()).toBeNull();
+    expect(sessionStorage.getItem('cx_selected_site')).toBeNull();
+  });
+
+  it('continua aceitando trocas depois de uma limpeza que falhou', async () => {
+    await selectedTenantStore.set({ companyId: 'tenant-a', companyName: 'Empresa A' });
+    clearSensitiveStorageMock.mockRejectedValueOnce(new Error('indexeddb'));
+
+    await expect(
+      selectedTenantStore.set({ companyId: 'tenant-b', companyName: 'Empresa B' }),
+    ).rejects.toThrow('indexeddb');
+    // Sem limpar os dados anteriores, a empresa não muda.
+    expect(selectedTenantStore.get()?.companyId).toBe('tenant-a');
+
+    await selectedTenantStore.set({ companyId: 'tenant-c', companyName: 'Empresa C' });
+    expect(selectedTenantStore.get()?.companyId).toBe('tenant-c');
   });
 
   it('clears offline data before changing to another tenant', async () => {
@@ -32,7 +57,10 @@ describe('selectedTenantStore isolation', () => {
     await selectedTenantStore.set({ companyId: 'tenant-a', companyName: 'Empresa A' });
     let finishClear!: () => void;
     clearSensitiveStorageMock.mockImplementationOnce(
-      () => new Promise<void>((resolve) => { finishClear = resolve; }),
+      () =>
+        new Promise<void>((resolve) => {
+          finishClear = resolve;
+        }),
     );
     const listener = jest.fn();
     const unsubscribe = selectedTenantStore.subscribe(listener);

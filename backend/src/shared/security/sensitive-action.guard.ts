@@ -13,7 +13,10 @@ import { REDIS_CLIENT_AUTH } from '../redis/redis.constants';
 import { SecurityAuditService } from './security-audit.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
-import { getMfaJwtSecret } from '../../modules/auth/mfa.config';
+import {
+  getMfaJwtSecret,
+  MFA_STEP_UP_TOKEN_TYPE,
+} from '../../modules/auth/mfa.config';
 
 export const SENSITIVE_ACTION_KEY = 'sensitive_action';
 
@@ -73,6 +76,7 @@ export class SensitiveActionGuard implements CanActivate {
 
     let payload: {
       sub?: string;
+      token_type?: string;
       purpose?: string;
       reason?: string;
       jti?: string;
@@ -93,6 +97,7 @@ export class SensitiveActionGuard implements CanActivate {
 
     if (
       payload.sub !== userId ||
+      payload.token_type !== MFA_STEP_UP_TOKEN_TYPE ||
       payload.purpose !== 'step_up' ||
       payload.reason !== reason ||
       !payload.jti
