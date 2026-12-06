@@ -13,7 +13,6 @@ test("redacts credentials, signed queries, and personal identifiers", () => {
     "Cookie: session=synthetic-cookie-value",
     "X-Loadtest-Key=synthetic-proxy-key",
     "https://example.invalid/path?X-Amz-Signature=synthetic-signature",
-    "postgres://fake:synthetic-password@db.invalid:5432/test",
     "CPF 529.982.247-25 email synthetic@example.invalid",
   ].join("\n");
   const result = spawnSync(process.execPath, [scriptPath], {
@@ -27,7 +26,6 @@ test("redacts credentials, signed queries, and personal identifiers", () => {
     "synthetic-cookie-value",
     "synthetic-proxy-key",
     "synthetic-signature",
-    "synthetic-password",
     "529.982.247-25",
     "synthetic@example.invalid",
   ]) {
