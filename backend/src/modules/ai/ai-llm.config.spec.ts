@@ -103,6 +103,37 @@ describe('ai-llm.config', () => {
       apiKey: 'openai-test-key',
       model: 'gpt-5-mini',
       systemRole: 'developer',
+      imageAnalysisEnabled: false,
     });
   });
+
+  it.each([undefined, 'false', '1', 'yes', ''])(
+    'mantém transferência de imagem desabilitada sem opt-in estrito (%s)',
+    (imageOptIn) => {
+      const runtime = resolveAiLlmRuntimeConfig(
+        config({
+          AI_PROVIDER: 'openai',
+          OPENAI_API_KEY: 'openai-test-key',
+          AI_IMAGE_ANALYSIS_ENABLED: imageOptIn,
+        }),
+      );
+
+      expect(runtime.imageAnalysisEnabled).toBe(false);
+    },
+  );
+
+  it.each(['true', 'TRUE', ' true '])(
+    'habilita transferência de imagem somente com opt-in explícito (%s)',
+    (imageOptIn) => {
+      const runtime = resolveAiLlmRuntimeConfig(
+        config({
+          AI_PROVIDER: 'openai',
+          OPENAI_API_KEY: 'openai-test-key',
+          AI_IMAGE_ANALYSIS_ENABLED: imageOptIn,
+        }),
+      );
+
+      expect(runtime.imageAnalysisEnabled).toBe(true);
+    },
+  );
 });

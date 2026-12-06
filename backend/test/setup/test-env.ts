@@ -14,7 +14,14 @@ function applyForced(key: string, value: string) {
 }
 
 function buildE2ERedisUrl() {
-  return `redis://${process.env.E2E_REDIS_HOST || '127.0.0.1'}:${process.env.E2E_REDIS_PORT || '6379'}`;
+  const database = process.env.E2E_REDIS_DB || '0';
+  if (!/^(?:[0-9]|1[0-5])$/.test(database)) {
+    throw new Error('E2E_REDIS_DB must be between 0 and 15');
+  }
+
+  const host = process.env.E2E_REDIS_HOST || '127.0.0.1';
+  const port = process.env.E2E_REDIS_PORT || '6379';
+  return `redis://${host}:${port}/${database}`;
 }
 
 export function bootstrapBackendTestEnvironment() {
@@ -117,6 +124,8 @@ export function bootstrapBackendTestEnvironment() {
   applyForced('CLAMAV_HOST', process.env.E2E_CLAMAV_HOST || '127.0.0.1');
   applyForced('CLAMAV_PORT', process.env.E2E_CLAMAV_PORT || '3310');
   const e2eRedisUrl = buildE2ERedisUrl();
+  applyForced('REDIS_URL', e2eRedisUrl);
+  applyForced('URL_REDIS', e2eRedisUrl);
   applyForced('REDIS_AUTH_URL', process.env.E2E_REDIS_AUTH_URL || e2eRedisUrl);
   applyForced(
     'REDIS_CACHE_URL',
@@ -125,6 +134,10 @@ export function bootstrapBackendTestEnvironment() {
   applyForced(
     'REDIS_QUEUE_URL',
     process.env.E2E_REDIS_QUEUE_URL || e2eRedisUrl,
+  );
+  applyForced(
+    'REDIS_RATE_LIMIT_URL',
+    process.env.E2E_REDIS_RATE_LIMIT_URL || e2eRedisUrl,
   );
 
   applyForced('DATABASE_URL', '');

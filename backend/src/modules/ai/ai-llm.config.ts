@@ -57,6 +57,14 @@ function readString(config: ConfigGetter, key: string): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+function isExplicitlyEnabled(config: ConfigGetter, key: string): boolean {
+  const value = config.get<unknown>(key);
+  return (
+    value === true ||
+    (typeof value === 'string' && value.trim().toLowerCase() === 'true')
+  );
+}
+
 function parseReasoningEffort(
   rawValue: string,
   allowed: readonly AiReasoningEffort[],
@@ -238,7 +246,8 @@ export function resolveAiLlmRuntimeConfig(
       fallbackModel,
       reasoningEffort: resolveOpenAiReasoningEffort(config),
       systemRole: 'developer',
-      imageAnalysisEnabled: configured,
+      imageAnalysisEnabled:
+        configured && isExplicitlyEnabled(config, 'AI_IMAGE_ANALYSIS_ENABLED'),
       officialProvider: 'openai',
       runtimeMode: configured ? 'online' : 'degraded',
     };
