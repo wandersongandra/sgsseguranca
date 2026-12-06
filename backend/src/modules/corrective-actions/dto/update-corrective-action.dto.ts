@@ -1,6 +1,6 @@
-import { PartialType } from '@nestjs/mapped-types';
+import { OmitType, PartialType } from '@nestjs/mapped-types';
 import { CreateCorrectiveActionDto } from './create-corrective-action.dto';
 
 export class UpdateCorrectiveActionDto extends PartialType(
-  CreateCorrectiveActionDto,
+  OmitType(CreateCorrectiveActionDto, ['site_id', 'status'] as const),
 ) {}

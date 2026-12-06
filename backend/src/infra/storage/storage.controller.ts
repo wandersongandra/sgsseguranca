@@ -26,6 +26,7 @@ import { FileInspectionService } from '../../shared/security/file-inspection.ser
 import { UserThrottle } from '../../shared/decorators/user-throttle.decorator';
 import { TenantThrottle } from '../../shared/decorators/tenant-throttle.decorator';
 import { assertQuarantineKey } from '../../shared/utils/s3-key.util';
+import { StorageObjectSizeLimitError } from '../../shared/storage/s3.service';
 import { getRequestIp } from '../../shared/utils/request-ip.util';
 import {
   ApiBody,
@@ -142,6 +143,7 @@ export class StorageController {
       quarantineReference,
       contentType,
       PRESIGNED_UPLOAD_TTL_SECONDS,
+      body.sizeBytes,
     );
 
     // Guardrail P0: auditoria ao emitir URL de upload
@@ -252,11 +254,10 @@ export class StorageController {
         'storage-quarantine-promotion',
       );
 
-    // Baixar arquivo do S3 para validação server-side
-    let fileBuffer: Buffer;
+    let contentLength: number | undefined;
     try {
-      fileBuffer =
-        await this.documentStorageService.downloadFileBuffer(
+      contentLength =
+        await this.documentStorageService.getFileContentLength(
           quarantineReference,
         );
     } catch {
@@ -265,14 +266,49 @@ export class StorageController {
       );
     }
 
+    if (!Number.isSafeInteger(contentLength) || contentLength === undefined) {
+      await this.discardQuarantineObject(quarantineReference);
+      throw new BadRequestException(
+        'Não foi possível validar o tamanho do arquivo enviado.',
+      );
+    }
+    if (contentLength === 0) {
+      await this.discardQuarantineObject(quarantineReference);
+      throw new BadRequestException('Arquivo enviado está vazio.');
+    }
+    if (contentLength > MAX_DOCUMENT_SIZE_BYTES) {
+      await this.discardQuarantineObject(quarantineReference);
+      throw new BadRequestException(
+        `Arquivo excede o tamanho máximo permitido (${MAX_DOCUMENT_SIZE_BYTES / 1024 / 1024} MB).`,
+      );
+    }
+
+    // Baixar arquivo do S3 para validação server-side
+    let fileBuffer: Buffer;
+    try {
+      fileBuffer = await this.documentStorageService.downloadFileBuffer(
+        quarantineReference,
+        { maxBytes: MAX_DOCUMENT_SIZE_BYTES },
+      );
+    } catch (error) {
+      if (error instanceof StorageObjectSizeLimitError) {
+        await this.discardQuarantineObject(quarantineReference);
+        throw new BadRequestException(
+          `Arquivo excede o tamanho máximo permitido (${MAX_DOCUMENT_SIZE_BYTES / 1024 / 1024} MB).`,
+        );
+      }
+      throw new BadRequestException(
+        'Arquivo não encontrado na quarentena. Verifique se o upload foi concluído.',
+      );
+    }
+
     // Validar tamanho
     if (fileBuffer.length === 0) {
+      await this.discardQuarantineObject(quarantineReference);
       throw new BadRequestException('Arquivo enviado está vazio.');
     }
     if (fileBuffer.length > MAX_DOCUMENT_SIZE_BYTES) {
-      await this.documentStorageService
-        .deleteFile(quarantineReference)
-        .catch(() => undefined);
+      await this.discardQuarantineObject(quarantineReference);
       throw new BadRequestException(
         `Arquivo excede o tamanho máximo permitido (${MAX_DOCUMENT_SIZE_BYTES / 1024 / 1024} MB).`,
       );
@@ -280,9 +316,7 @@ export class StorageController {
 
     // Validar magic bytes (PDF)
     if (!hasPdfMagicBytes(fileBuffer)) {
-      await this.documentStorageService
-        .deleteFile(quarantineReference)
-        .catch(() => undefined);
+      await this.discardQuarantineObject(quarantineReference);
       throw new BadRequestException(
         'O arquivo não é um PDF válido (magic bytes inválidos).',
       );
@@ -296,9 +330,7 @@ export class StorageController {
         .toLowerCase();
       const expectedHash = body.sha256.toLowerCase().trim();
       if (actualHash !== expectedHash) {
-        await this.documentStorageService
-          .deleteFile(quarantineReference)
-          .catch(() => undefined);
+        await this.discardQuarantineObject(quarantineReference);
         throw new BadRequestException(
           'Integridade do arquivo comprometida: SHA-256 não confere.',
         );
@@ -375,5 +407,13 @@ export class StorageController {
       sizeBytes: fileBuffer.length,
       sha256Verified: !!body.sha256,
     };
+  }
+
+  private async discardQuarantineObject(
+    reference: ReturnType<DocumentStorageService['referenceForExistingObject']>,
+  ): Promise<void> {
+    await this.documentStorageService
+      .deleteFile(reference)
+      .catch(() => undefined);
   }
 }
