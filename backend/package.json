@@ -2,7 +2,8 @@
   "name": "backend",
   "version": "0.0.1",
   "engines": {
-    "node": ">=22 <25"
+    "node": "22.x",
+    "npm": ">=10.9.0 <11"
   },
   "description": "",
   "author": "",
@@ -287,7 +288,7 @@
     "handlebars": "^4.7.9",
     "picomatch": "^4.0.4",
     "protobufjs": ">=8.6.4",
-    "ws": "^8.21.0",
+    "ws": "^8.23.0",
     "uuid": ">=14.0.0",
     "basic-ftp": "^5.3.1",
     "ip-address": "^10.2.0",

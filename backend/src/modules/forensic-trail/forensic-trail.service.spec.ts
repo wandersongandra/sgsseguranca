@@ -158,4 +158,82 @@ describe('ForensicTrailService', () => {
     const insertCall = client.query.mock.calls.at(2) as [string, unknown[]];
     expect(insertCall[0]).toContain('INSERT INTO "forensic_trail_events"');
   });
+
+  describe('appendGlobalSecurityEvent', () => {
+    const entityId = 'a'.repeat(64);
+
+    it('encadeia o evento global pela função restrita, sem gravar direto', async () => {
+      manager.query
+        .mockResolvedValueOnce([]) // lock
+        .mockResolvedValueOnce([
+          { stream_sequence: 2, event_hash: 'b'.repeat(64) },
+        ])
+        .mockResolvedValueOnce([{ append_global_security_event: 'event-3' }]);
+
+      await service.appendGlobalSecurityEvent({
+        eventType: 'AUTH_BRUTE_FORCE_ACCOUNT_BLOCKED',
+        entityId,
+        metadata: { subject: 'cpf' },
+      });
+
+      expect(manager.query).toHaveBeenNthCalledWith(
+        1,
+        'SELECT pg_advisory_xact_lock(hashtext($1))',
+        [`global:security:${entityId}`],
+      );
+      expect(manager.query).toHaveBeenNthCalledWith(
+        2,
+        expect.stringContaining(
+          'public.forensic_global_security_stream_head($1)',
+        ),
+        [entityId],
+      );
+      const [sql, params] = manager.query.mock.calls[2] as [string, unknown[]];
+      expect(sql).toContain('public.append_global_security_event(');
+      expect(params.slice(0, 4)).toEqual([
+        'AUTH_BRUTE_FORCE_ACCOUNT_BLOCKED',
+        entityId,
+        3,
+        'b'.repeat(64),
+      ]);
+      expect(params[4]).toMatch(/^[a-f0-9]{64}$/);
+      expect(params[8]).toBe(JSON.stringify({ subject: 'cpf' }));
+      // Nenhuma gravação pelo repositório nem contexto de empresa.
+      expect(repository.save).not.toHaveBeenCalled();
+      expect(manager.query).not.toHaveBeenCalledWith(
+        expect.stringContaining('app.current_company_id'),
+        expect.anything(),
+      );
+    });
+
+    it('começa a cadeia quando não há evento anterior', async () => {
+      manager.query
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([]);
+
+      await service.appendGlobalSecurityEvent({
+        eventType: 'AUTH_BRUTE_FORCE_ACCOUNT_BLOCKED',
+        entityId,
+      });
+
+      const [, params] = manager.query.mock.calls[2] as [string, unknown[]];
+      expect(params[2]).toBe(1);
+      expect(params[3]).toBeNull();
+      expect(params[8]).toBeNull();
+    });
+
+    it('propaga a recusa do banco', async () => {
+      manager.query
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockRejectedValueOnce(
+          new Error('global security event type not allowed'),
+        );
+
+      await expect(
+        service.appendGlobalSecurityEvent({ eventType: 'OUTRO', entityId }),
+      ).rejects.toThrow('not allowed');
+    });
+  });
 });

@@ -1,5 +1,5 @@
 import { ConfigService } from '@nestjs/config';
-import { S3Client } from '@aws-sdk/client-s3';
+import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import type { IntegrationResilienceService } from '../resilience/integration-resilience.service';
 import { S3Service } from './s3.service';
 
@@ -8,6 +8,7 @@ type MockS3ClientInstance = {
 };
 
 const mockS3ClientSend = jest.fn();
+const mockGetSignedUrl = jest.fn();
 
 jest.mock('@aws-sdk/client-s3', () => ({
   S3Client: jest.fn().mockImplementation(function (this: MockS3ClientInstance) {
@@ -33,6 +34,18 @@ jest.mock('@aws-sdk/client-s3', () => ({
     .mockImplementation(
       (input: Record<string, unknown>): Record<string, unknown> => input,
     ),
+}));
+
+jest.mock('@aws-sdk/s3-request-presigner', () => ({
+  getSignedUrl: (...args: unknown[]): Promise<string> => {
+    const result: unknown = mockGetSignedUrl(...args);
+    return Promise.resolve(result).then((url) => {
+      if (typeof url !== 'string') {
+        throw new Error('Signed URL mock did not return a string.');
+      }
+      return url;
+    });
+  },
 }));
 
 const mockIntegrationExecute = jest.fn(
@@ -141,5 +154,54 @@ describe('S3Service', () => {
         'video/mp4',
       ),
     ).rejects.toThrow('S3 is not enabled');
+  });
+
+  it('inclui tamanho esperado no PUT presignado quando informado', async () => {
+    mockGetSignedUrl.mockResolvedValue('https://s3.example.com/signed-put');
+    const service = new S3Service(
+      createConfigService({
+        AWS_S3_BUCKET: 'bucket-test',
+        AWS_REGION: 'us-east-1',
+        AWS_ACCESS_KEY_ID: 'test-key',
+        AWS_SECRET_ACCESS_KEY: 'test-secret',
+      }),
+      mockIntegrationResilienceService,
+    );
+
+    await expect(
+      service.getPresignedUploadUrl(
+        'quarantine/company-1/file.pdf',
+        'application/pdf',
+        600,
+        1234,
+      ),
+    ).resolves.toBe('https://s3.example.com/signed-put');
+    expect(PutObjectCommand).toHaveBeenCalledWith({
+      Bucket: 'bucket-test',
+      Key: 'quarantine/company-1/file.pdf',
+      ContentType: 'application/pdf',
+      ContentLength: 1234,
+    });
+  });
+
+  it('aborta stream assim que o limite de bytes é excedido', async () => {
+    const { Readable } = await import('node:stream');
+    const { StorageObjectSizeLimitError } = await import('./s3.service');
+    const service = new S3Service(
+      createConfigService({
+        AWS_S3_BUCKET: 'bucket-test',
+        AWS_REGION: 'us-east-1',
+        AWS_ACCESS_KEY_ID: 'test-key',
+        AWS_SECRET_ACCESS_KEY: 'test-secret',
+      }),
+      mockIntegrationResilienceService,
+    );
+    const stream = Readable.from([Buffer.alloc(4), Buffer.alloc(4)]);
+    mockS3ClientSend.mockResolvedValueOnce({ Body: stream });
+
+    await expect(
+      service.downloadFile('quarantine/company-1/file.pdf', 5),
+    ).rejects.toBeInstanceOf(StorageObjectSizeLimitError);
+    expect(stream.destroyed).toBe(true);
   });
 });

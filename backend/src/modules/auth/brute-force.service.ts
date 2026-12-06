@@ -29,12 +29,13 @@ export class BruteForceService {
    * ou origem foi bloqueada, justamente o tipo de evento que se precisa provar
    * depois de um incidente.
    *
-   * O bloqueio acontece antes da autenticação, então não há tenant no contexto.
-   * A trilha já contempla esse caso: a policy de `forensic_trail_events` permite
-   * eventos com `company_id` nulo quando `module = 'security'`.
+   * O bloqueio acontece antes da autenticação, então não há empresa. Desde a
+   * migration 0428 o runtime não grava linhas sem empresa diretamente; o evento
+   * vai pela função restrita a eventos globais de autenticação.
    *
    * Nunca propaga erro: falha ao registrar não pode transformar um bloqueio de
-   * segurança bem-sucedido em erro de login.
+   * segurança bem-sucedido em erro de login. A falha sai como erro estruturado,
+   * para alerta.
    */
   private async recordBlockEvent(
     eventType: string,
@@ -46,18 +47,19 @@ export class BruteForceService {
     }
 
     try {
-      await this.forensicTrail.append({
+      await this.forensicTrail.appendGlobalSecurityEvent({
         eventType,
-        module: 'security',
         entityId,
-        companyId: null,
         metadata,
       });
     } catch (err) {
-      this.logger.error(
-        'Falha ao registrar bloqueio de força bruta na trilha forense',
-        err instanceof Error ? err.message : String(err),
-      );
+      this.logger.error({
+        event: 'forensic_global_security_event_failed',
+        severity: 'CRITICAL',
+        eventType,
+        errorType: err instanceof Error ? err.name : typeof err,
+        reason: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 

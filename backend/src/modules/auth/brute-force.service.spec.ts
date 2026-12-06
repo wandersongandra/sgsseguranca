@@ -1,7 +1,8 @@
-import { HttpStatus } from '@nestjs/common';
+import { HttpStatus, Logger } from '@nestjs/common';
 import { BruteForceService } from './brute-force.service';
 import { hashSensitiveValue } from '../../shared/security/field-encryption.util';
 import type { AuthRedisService } from '../../shared/redis/redis.service';
+import type { ForensicTrailService } from '../forensic-trail/forensic-trail.service';
 
 describe('BruteForceService', () => {
   const originalEnv = { ...process.env };
@@ -92,6 +93,58 @@ describe('BruteForceService', () => {
     await service.registerCpfFailure('12345678900');
 
     expect(forensicSpy).not.toHaveBeenCalled();
+  });
+
+  it('registra o bloqueio novo como evento global restrito', async () => {
+    const { client, redisService } = createSut('OK');
+    client.eval.mockResolvedValueOnce(3);
+    const forensicTrail = {
+      append: jest.fn(),
+      appendGlobalSecurityEvent: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new BruteForceService(
+      redisService,
+      forensicTrail as unknown as ForensicTrailService,
+    );
+
+    await service.registerCpfFailure('12345678900');
+
+    expect(forensicTrail.appendGlobalSecurityEvent).toHaveBeenCalledWith({
+      eventType: 'AUTH_BRUTE_FORCE_ACCOUNT_BLOCKED',
+      entityId: hashSensitiveValue('12345678900'),
+      metadata: expect.objectContaining({ subject: 'cpf' }) as unknown,
+    });
+    // O caminho comum usaria a empresa da requisição: não é usado aqui.
+    expect(forensicTrail.append).not.toHaveBeenCalled();
+  });
+
+  it('não transforma falha de registro em erro de login, mas a reporta como crítica', async () => {
+    const { client, redisService } = createSut('OK');
+    client.eval.mockResolvedValueOnce(3);
+    const forensicTrail = {
+      appendGlobalSecurityEvent: jest
+        .fn()
+        .mockRejectedValue(new Error('permission denied')),
+    };
+    const service = new BruteForceService(
+      redisService,
+      forensicTrail as unknown as ForensicTrailService,
+    );
+    const errorSpy = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+
+    await expect(
+      service.registerCpfFailure('12345678900'),
+    ).resolves.toBeUndefined();
+
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'forensic_global_security_event_failed',
+        severity: 'CRITICAL',
+      }),
+    );
+    errorSpy.mockRestore();
   });
 
   it('rejeita login quando conta já está bloqueada', async () => {
