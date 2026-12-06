@@ -1,5 +1,10 @@
-import { buildDocumentCode, buildValidationUrl, sanitize } from './format';
-import { formatDate } from './format';
+import {
+  buildDocumentCode,
+  buildValidationUrl,
+  formatDate,
+  sanitize,
+  wrapLongTokens,
+} from './format';
 
 describe('buildDocumentCode', () => {
   it('usa a data documental quando informada', () => {
@@ -45,6 +50,12 @@ describe('buildValidationUrl', () => {
     ).toBe(
       'http://localhost/validar/DDS-2026-DDS1?token=token-123&module=dds&mode=code',
     );
+  });
+});
+
+describe('wrapLongTokens', () => {
+  it('wraps long tokens at the requested width', () => {
+    expect(wrapLongTokens('ABCDEFGHIJK', 4)).toBe('ABCD EFGH IJK');
   });
 });
 
