@@ -368,15 +368,23 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   });
   page.on('response', async (response) => {
     const responseUrl = new URL(response.url());
-    if (responseUrl.origin === apiOrigin && responseUrl.pathname.startsWith('/dds')) {
+    if (responseUrl.origin === apiOrigin) {
+      const segments = responseUrl.pathname.split('/').filter(Boolean);
+      const root = segments[0] || 'root';
       const routeFamily =
-        responseUrl.pathname === '/dds'
-          ? 'collection'
-          : responseUrl.pathname.endsWith('/videos')
-            ? 'videos'
-            : 'record';
+        root === 'dds'
+          ? segments.length === 1
+            ? 'dds-collection'
+            : segments.at(-1) === 'videos'
+              ? 'dds-videos'
+              : 'dds-record'
+          : ['auth', 'companies', 'sites', 'users', 'permissions', 'profiles', 'roles'].includes(
+                root,
+              )
+            ? root
+            : 'other';
       console.error(
-        `[browser-dds-response] ${response.request().method()} ${routeFamily} status=${response.status()}`,
+        `[browser-api-response] ${response.request().method()} ${routeFamily} status=${response.status()}`,
       );
     }
 
@@ -447,7 +455,12 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   const video = await readFile(fixturePath!);
   expect(video.subarray(4, 8).toString()).toBe('ftyp');
   const expectedHash = createHash('sha256').update(video).digest('hex');
-  await page.goto(`/dashboard/dds/edit/${encodeURIComponent(ddsId)}?resume_videos=1`);
+  const editPageResponse = await page.goto(
+    `/dashboard/dds/edit/${encodeURIComponent(ddsId)}?resume_videos=1`,
+  );
+  console.error(
+    `[browser-page-navigation] route=dds-edit status=${editPageResponse?.status() ?? 0}`,
+  );
   const governedVideosHeading = page.getByRole('heading', { name: 'Vídeos governados' });
   const headingVisible = await governedVideosHeading
     .isVisible({ timeout: 10_000 })
@@ -456,20 +469,31 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
     const pageDiagnostic = await page
       .evaluate(() => {
         const headings = Array.from(document.querySelectorAll('h1, h2, h3'));
+        const root = document.querySelector('#__next');
+        const bodyText = document.body.innerText;
         return {
           readyState: document.readyState,
           ddsEditRoute: /^\/dashboard\/dds\/edit\/[^/]+$/.test(location.pathname),
+          titleIndicatesDds: document.title.includes('DDS'),
+          nextRootPresent: Boolean(root),
+          nextRootChildCount: root?.childElementCount ?? 0,
           targetHeadingVisible: headings.some(
             (heading) =>
               heading.textContent?.trim() === 'Vídeos governados' &&
               heading.getClientRects().length > 0,
           ),
           headingCount: headings.length,
+          mainCount: document.querySelectorAll('main').length,
+          buttonCount: document.querySelectorAll('button').length,
+          formCount: document.querySelectorAll('form').length,
           videoInputCount: document.querySelectorAll('input[type="file"][accept*="video/mp4"]')
             .length,
           alertCount: document.querySelectorAll('[role="alert"]').length,
           busyIndicatorCount: document.querySelectorAll('[aria-busy="true"], [data-loading="true"]')
             .length,
+          permissionDeniedState: /Acesso (?:ao DDS indisponível|bloqueado)/.test(bodyText),
+          loadingState: bodyText.includes('Carregando DDS'),
+          bodyTextLength: bodyText.length,
         };
       })
       .catch(() => ({ pageStateAvailable: false }));

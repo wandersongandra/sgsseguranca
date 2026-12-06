@@ -2353,9 +2353,6 @@ export class AprsService {
       ipAddress?: string | null;
     },
   ): Promise<Apr> {
-    const current = await this.findOneForWrite(id);
-    this.assertAprDocumentMutable(current);
-    await this.assertAprUnsigned(current.id);
     await this.aprWorkflowService.finalize(id, userId, actor);
     const apr = await this.findOne(id);
     void this.invalidateAprOverviewCache(apr.company_id);

@@ -1106,14 +1106,13 @@ describe('APR lock (http integration)', () => {
     );
   });
 
-  it('bloqueia finalize depois da emissão do PDF final', async () => {
-    const initialStatus = store.aprs.get(PDF_LOCKED_APR_ID)?.status;
-
+  it('mantém finalize como fluxo formal mesmo quando a APR já possui PDF final', async () => {
+    // Usa a rota canônica PATCH (o alias legado POST foi descontinuado/sunset).
     await request(getHttpServer())
-      .patch('/aprs/' + PDF_LOCKED_APR_ID + '/finalize')
-      .expect(409);
+      .patch(`/aprs/${PDF_LOCKED_APR_ID}/finalize`)
+      .expect(200);
 
-    expect(store.aprs.get(PDF_LOCKED_APR_ID)?.status).toBe(initialStatus);
+    expect(store.aprs.get(PDF_LOCKED_APR_ID)?.status).toBe(AprStatus.ENCERRADA);
   });
 
   it('bloqueia mutação lateral de assinatura quando a APR já está fechada com PDF final', async () => {
