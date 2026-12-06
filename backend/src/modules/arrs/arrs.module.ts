@@ -6,6 +6,7 @@ import { DocumentRegistryModule } from '../document-registry/document-registry.m
 import { ArrsController } from './arrs.controller';
 import { ArrsService } from './arrs.service';
 import { Arr } from './entities/arr.entity';
+import { SignaturesModule } from '../signatures/signatures.module';
 
 @Module({
   imports: [
@@ -13,6 +14,7 @@ import { Arr } from './entities/arr.entity';
     CommonModule,
     forwardRef(() => AuthModule),
     DocumentRegistryModule,
+    SignaturesModule,
   ],
   controllers: [ArrsController],
   providers: [ArrsService],

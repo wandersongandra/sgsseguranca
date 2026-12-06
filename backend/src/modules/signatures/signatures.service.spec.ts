@@ -8,7 +8,7 @@ import type { UsersService } from '../users/users.service';
 import type { ForensicTrailService } from '../forensic-trail/forensic-trail.service';
 import { FORENSIC_EVENT_TYPES } from '../forensic-trail/forensic-trail.constants';
 import type { AppendForensicTrailEventInput } from '../forensic-trail/forensic-trail.service';
-import type { DataSource, EntityManager } from 'typeorm';
+import type { DataSource, EntityManager, FindOneOptions } from 'typeorm';
 import { Apr, AprStatus } from '../aprs/entities/apr.entity';
 import { Dds } from '../dds/entities/dds.entity';
 import { Cat } from '../cats/entities/cat.entity';
@@ -538,6 +538,28 @@ describe('SignaturesService', () => {
     expect(softDeleteCriteria.deleted_at).toBeDefined();
   });
 
+  it('consulta existência de assinatura ativa sem carregar a evidência', async () => {
+    repository.findOne.mockResolvedValue({ id: 'signature-1' });
+
+    await expect(service.hasActiveSignatures('cat-1', 'CAT')).resolves.toBe(
+      true,
+    );
+
+    const [options] = repository.findOne.mock.calls[0] as unknown as [
+      FindOneOptions<Signature>,
+    ];
+    expect(options.where).toBeDefined();
+    if (!options.where || Array.isArray(options.where)) {
+      throw new Error('Expected one signature lookup criteria object.');
+    }
+    expect(options.where.document_id).toBe('cat-1');
+    expect(options.where.document_type).toBe('CAT');
+    expect(options.where.company_id).toBe('company-1');
+    expect(options.where.deleted_at).toBeDefined();
+    expect(options.select).toEqual(['id']);
+    expect(storageService.downloadFileBuffer).not.toHaveBeenCalled();
+  });
+
   it('hidrata signature_data externalizado ao listar assinaturas do documento', async () => {
     repository.find.mockResolvedValue([
       {
@@ -865,7 +887,7 @@ describe('SignaturesService', () => {
     // Note: softDelete not expected in this negative test path
   });
 
-  it('remove evidência externalizada do storage após excluir assinatura', async () => {
+  it('não remove evidência nem exclui assinatura registrada', async () => {
     repository.findOne.mockResolvedValue({
       id: 'signature-1',
       company_id: 'company-1',
@@ -876,15 +898,15 @@ describe('SignaturesService', () => {
       signature_data_key: 'signatures/apr-1/digital.dat',
     });
 
-    await service.remove('signature-1', 'user-1');
-
-    expect(repository.softDelete).toHaveBeenCalledWith({ id: 'signature-1' });
-    expect(storageService.deleteFile).toHaveBeenCalledWith(
-      expect.objectContaining({ key: 'signatures/apr-1/digital.dat' }),
+    await expect(service.remove('signature-1', 'user-1')).rejects.toThrow(
+      'Assinaturas registradas não podem ser removidas.',
     );
+
+    expect(repository.softDelete).not.toHaveBeenCalled();
+    expect(storageService.deleteFile).not.toHaveBeenCalled();
   });
 
-  it('remove evidências externalizadas do storage após excluir por documento', async () => {
+  it('não remove evidências nem assinaturas registradas por documento', async () => {
     repository.find.mockResolvedValue([
       {
         id: 'signature-1',
@@ -897,11 +919,12 @@ describe('SignaturesService', () => {
       },
     ]);
 
-    await service.removeByDocument('apr-1', 'APR', 'user-1');
+    await expect(
+      service.removeByDocument('apr-1', 'APR', 'user-1'),
+    ).rejects.toThrow('Assinaturas registradas não podem ser removidas.');
 
-    expect(storageService.deleteFile).toHaveBeenCalledWith(
-      expect.objectContaining({ key: 'signatures/apr-1/digital.dat' }),
-    );
+    expect(repository.softDelete).not.toHaveBeenCalled();
+    expect(storageService.deleteFile).not.toHaveBeenCalled();
   });
 
   describe('removeByDocumentSystem (dentro da transação do chamador)', () => {
@@ -1001,7 +1024,7 @@ describe('SignaturesService', () => {
     });
   });
 
-  it('remove evidências externalizadas substituídas no fluxo em lote', async () => {
+  it('recusa substituir assinaturas registradas no fluxo em lote', async () => {
     transactionalRepository.find.mockResolvedValue([
       {
         id: 'signature-antiga',
@@ -1009,17 +1032,18 @@ describe('SignaturesService', () => {
       } as unknown as Signature,
     ]);
 
-    await service.replaceDocumentSignatures({
-      document_id: 'dds-1',
-      document_type: 'DDS',
-      company_id: 'company-1',
-      authenticated_user_id: 'operador-1',
-      signatures: [],
-    });
+    await expect(
+      service.replaceDocumentSignatures({
+        document_id: 'dds-1',
+        document_type: 'DDS',
+        company_id: 'company-1',
+        authenticated_user_id: 'operador-1',
+        signatures: [],
+      }),
+    ).rejects.toThrow('Assinaturas registradas não podem ser substituídas.');
 
-    expect(storageService.deleteFile).toHaveBeenCalledWith(
-      expect.objectContaining({ key: 'signatures/dds-1/team-photo.dat' }),
-    );
+    expect(transactionalRepository.softDelete).not.toHaveBeenCalled();
+    expect(storageService.deleteFile).not.toHaveBeenCalled();
   });
 
   it('incorpora o integrity_context ao envelope canônico da assinatura HMAC', async () => {

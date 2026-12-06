@@ -37,6 +37,7 @@ import { CreateArrDto } from './dto/create-arr.dto';
 import { UpdateArrDto } from './dto/update-arr.dto';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { generateOfficialArrPdf } from './arr-official-pdf';
+import { SignaturesService } from '../signatures/signatures.service';
 
 export type ArrPdfAccessAvailability = GovernedPdfAccessAvailability;
 
@@ -60,6 +61,7 @@ export class ArrsService {
     private readonly documentStorageService: DocumentStorageService,
     private readonly documentGovernanceService: DocumentGovernanceService,
     private readonly publicValidationGrantService: PublicValidationGrantService,
+    private readonly signaturesService: SignaturesService,
   ) {}
 
   /**
@@ -295,7 +297,7 @@ export class ArrsService {
           );
         }
 
-        this.assertFinalDocumentMutable(locked);
+        await this.assertArrContentMutable(locked);
 
         if (rest.site_id) {
           this.assertSiteAllowed(rest.site_id);
@@ -368,11 +370,7 @@ export class ArrsService {
           );
         }
 
-        // SGS-ARR-STATE-006: allow ARQUIVADA even after PDF emission — only
-        // content transitions need assertFinalDocumentMutable
-        if (status !== ArrStatus.ARQUIVADA) {
-          this.assertFinalDocumentMutable(arr);
-        }
+        await this.assertArrContentMutable(arr);
 
         const allowed = ARR_ALLOWED_TRANSITIONS[arr.status] || [];
         if (!allowed.includes(status)) {
@@ -624,11 +622,7 @@ export class ArrsService {
 
   async remove(id: string): Promise<void> {
     const arr = await this.findOne(id);
-    if (arr.pdf_file_key) {
-      throw new BadRequestException(
-        'Somente ARRs sem PDF final podem ser removidas. Use os fluxos formais de cancelamento/encerramento para registros já emitidos.',
-      );
-    }
+    await this.assertArrContentMutable(arr);
 
     await this.documentGovernanceService.removeFinalDocumentReference({
       companyId: arr.company_id,
@@ -696,6 +690,19 @@ export class ArrsService {
     if (arr.status === ArrStatus.ARQUIVADA) {
       throw new BadRequestException(
         'Documento arquivado. Gere um novo registro para retomar o fluxo.',
+      );
+    }
+  }
+
+  private async assertArrContentMutable(arr: Arr): Promise<void> {
+    this.assertFinalDocumentMutable(arr);
+    const signatures = await this.signaturesService.findByDocument(
+      arr.id,
+      'ARR',
+    );
+    if (signatures.length > 0) {
+      throw new ConflictException(
+        'ARR assinada não pode ser alterada. Gere uma nova revisão para retificação.',
       );
     }
   }

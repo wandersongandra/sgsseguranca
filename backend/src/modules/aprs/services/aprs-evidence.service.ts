@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -24,6 +25,7 @@ import { AprLog } from '../entities/apr-log.entity';
 import { AprRiskEvidence } from '../entities/apr-risk-evidence.entity';
 import { AprRiskItem } from '../entities/apr-risk-item.entity';
 import { Apr, AprStatus } from '../entities/apr.entity';
+import { SignaturesService } from '../../signatures/signatures.service';
 
 const APR_EVIDENCE_LOG_ACTION = 'APR_EVIDENCIA_ENVIADA';
 
@@ -66,6 +68,7 @@ export class AprsEvidenceService {
     private readonly aprLogsRepository: Repository<AprLog>,
     private readonly tenantService: TenantService,
     private readonly documentStorageService: DocumentStorageService,
+    private readonly signaturesService: SignaturesService,
   ) {}
 
   // Os três normalizadores abaixo vivem em shared/security/evidence-integrity.util.ts
@@ -115,6 +118,18 @@ export class AprsEvidenceService {
   ): void {
     this.assertAprDocumentMutable(apr);
     this.assertAprEditableStatus(apr.status);
+  }
+
+  private async assertAprUnsigned(aprId: string): Promise<void> {
+    const signatures = await this.signaturesService.findByDocument(
+      aprId,
+      'APR',
+    );
+    if (signatures.length > 0) {
+      throw new ConflictException(
+        'APR assinada não pode ter conteúdo, evidências ou assinaturas alteradas. Gere uma nova versão para retificação.',
+      );
+    }
   }
 
   private async findOneForWrite(id: string): Promise<Apr> {
@@ -196,6 +211,7 @@ export class AprsEvidenceService {
   }> {
     const apr = await this.findOneForWrite(aprId);
     this.assertAprFormMutable(apr);
+    await this.assertAprUnsigned(apr.id);
     this.assertEvidenceUploadAllowed(apr, userId);
 
     const riskItem = await this.aprsRepository.manager

@@ -979,7 +979,7 @@ describe('PtsService', () => {
     expect(ptsSaveMock).not.toHaveBeenCalled();
   });
 
-  it('serializa update dentro da transação com lock da PT', async () => {
+  it('bloqueia update genérico após a primeira assinatura ativa', async () => {
     ptsRepository.findOne.mockResolvedValue({
       id: 'pt-1',
       company_id: 'company-1',
@@ -992,12 +992,18 @@ describe('PtsService', () => {
       control_evidence: false,
       executantes: [],
     } as unknown as Pt);
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      {
+        id: 'signature-1',
+        document_id: 'pt-1',
+        document_type: 'PT',
+        company_id: 'company-1',
+      },
+    ]);
 
     await expect(
       service.update('pt-1', { titulo: 'PT atualizada' }),
-    ).resolves.toEqual(
-      expect.objectContaining({ id: 'pt-1', titulo: 'PT atualizada' }),
-    );
+    ).rejects.toThrow('PT assinada não pode ter conteúdo alterado');
 
     const transactionMock = (
       ptsRepository.manager as unknown as { transaction: jest.Mock }
@@ -1039,7 +1045,7 @@ describe('PtsService', () => {
     );
   });
 
-  it('substitui assinaturas da PT dentro da transação e limita aos executantes', async () => {
+  it('bloqueia substituição de assinaturas já registradas', async () => {
     ptsRepository.findOne.mockResolvedValue({
       id: 'pt-1',
       company_id: 'company-1',
@@ -1072,29 +1078,111 @@ describe('PtsService', () => {
         },
         'user-1',
       ),
-    ).resolves.toEqual({ entityId: 'pt-1', replaced: 1 });
+    ).rejects.toThrow('PT assinada não pode ter assinaturas substituídas');
 
-    expect(signaturesService.createWithManager).toHaveBeenCalledWith(
-      expect.objectContaining({
-        document_id: 'pt-1',
-        document_type: 'PT',
-        company_id: 'company-1',
-        user_id: 'user-1',
-        signer_user_id: 'user-1',
-      }),
-      'user-1',
-      expect.any(Object) as unknown,
-      'user-1',
-    );
+    expect(signaturesService.createWithManager).not.toHaveBeenCalled();
     expect(signaturesService.replaceDocumentSignatures).not.toHaveBeenCalled();
-    expect(signaturesRepository.softDelete).toHaveBeenCalledWith({
-      document_id: 'pt-1',
-      document_type: 'PT',
-      company_id: 'company-1',
-      deleted_at: IsNull(),
-    });
+    expect(signaturesRepository.softDelete).not.toHaveBeenCalled();
     expect(signaturesRepository.delete).not.toHaveBeenCalled();
-    expect(documentStorageService.deleteFile).toHaveBeenCalledTimes(1);
+    expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia foto de evidência depois da assinatura ativa', async () => {
+    ptsRepository.findOne.mockResolvedValue({
+      id: 'pt-1',
+      company_id: 'company-1',
+      site_id: 'site-1',
+      status: PtStatus.PENDENTE,
+      pdf_file_key: null,
+      fotos_evidencia: [],
+    } as unknown as Pt);
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { id: 'signature-1', document_id: 'pt-1', document_type: 'PT' },
+    ]);
+
+    await expect(
+      service.attachEvidencePhoto(
+        'pt-1',
+        Buffer.from('synthetic-photo'),
+        'photo.jpg',
+        'image/jpeg',
+        { fase: 'antes' },
+      ),
+    ).rejects.toThrow('PT assinada não pode ter evidências alteradas');
+
+    expect(
+      documentStorageService.uploadFileWithCapability,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia remoção de foto de evidência depois da assinatura ativa', async () => {
+    ptsRepository.findOne.mockResolvedValue({
+      id: 'pt-1',
+      company_id: 'company-1',
+      site_id: 'site-1',
+      status: PtStatus.PENDENTE,
+      pdf_file_key: null,
+      fotos_evidencia: [{ ref: 'legacy-ref', fase: 'antes' }],
+    } as unknown as Pt);
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { id: 'signature-1', document_id: 'pt-1', document_type: 'PT' },
+    ]);
+
+    await expect(service.removeEvidencePhoto('pt-1', 0)).rejects.toThrow(
+      'PT assinada não pode ter evidências alteradas',
+    );
+
+    expect(ptsSaveMock).not.toHaveBeenCalled();
+    expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia anexo de checklist depois da assinatura ativa', async () => {
+    ptsRepository.findOne.mockResolvedValue({
+      id: 'pt-1',
+      company_id: 'company-1',
+      site_id: 'site-1',
+      status: PtStatus.PENDENTE,
+      pdf_file_key: null,
+      trabalho_altura_checklist: [{ id: 'item-1', pergunta: 'P1' }],
+    } as unknown as Pt);
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { id: 'signature-1', document_id: 'pt-1', document_type: 'PT' },
+    ]);
+
+    await expect(
+      service.attachChecklistItemAttachment(
+        'pt-1',
+        'trabalho_altura_checklist',
+        0,
+        Buffer.from('synthetic-pdf'),
+        'attachment.pdf',
+        'application/pdf',
+      ),
+    ).rejects.toThrow('PT assinada não pode ter anexos alterados');
+
+    expect(
+      documentStorageService.uploadFileWithCapability,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia exclusão da PT depois da assinatura ativa', async () => {
+    ptsRepository.findOne.mockResolvedValue({
+      id: 'pt-1',
+      company_id: 'company-1',
+      status: PtStatus.PENDENTE,
+      pdf_file_key: null,
+    } as unknown as Pt);
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { id: 'signature-1', document_id: 'pt-1', document_type: 'PT' },
+    ]);
+
+    await expect(service.remove('pt-1')).rejects.toThrow(
+      'PT assinada não pode ser removida',
+    );
+
+    expect(
+      documentGovernanceService.removeFinalDocumentReference,
+    ).not.toHaveBeenCalled();
   });
 
   it('cria assinatura avulsa somente para executante e dentro do lock da PT', async () => {
