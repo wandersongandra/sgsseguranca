@@ -154,8 +154,12 @@ jobs:
             -e "LOADTEST_PROXY_KEY=$edge_key" \
             -v "$GITHUB_WORKSPACE/infra/load-test/proxy/Caddyfile.functional.ci:/etc/caddy/Caddyfile:ro" \
             caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+          probe_file="$RUNNER_TEMP/sgs-edge-readiness.txt"
+          : > "$probe_file"
           for attempt in $(seq 1 60); do
-            if curl --insecure --fail --silent https://127.0.0.1:8089/auth/csrf >/dev/null; then exit 0; fi
+            probe="$(curl --insecure --fail --silent --show-error --output /dev/null --write-out 'http=%{http_code}' --max-time 5 https://127.0.0.1:8089/auth/csrf 2>&1 || true)"
+            printf 'attempt=%s %s\n' "$attempt" "$probe" > "$probe_file"
+            if [[ "$probe" == "http=200" ]]; then exit 0; fi
             sleep 2
           done
           echo "Caddy edge did not become ready"
@@ -236,7 +240,56 @@ jobs:
         if: always()
         run: |
           docker compose --env-file "$SGS_CI_ENV_FILE" -f infra/load-test/compose.yml -f infra/load-test/compose.ci.yml ps -a || true
-          docker compose --env-file "$SGS_CI_ENV_FILE" -f infra/load-test/compose.yml -f infra/load-test/compose.ci.yml logs --no-color --tail=120 migrations-loadtest seed-loadtest api-loadtest || true
+
+      - name: Collect sanitized failure diagnostics
+        if: failure()
+        run: |
+          set +e
+          marker="$(node -e 'process.stdout.write(require("node:crypto").randomUUID())')"
+          echo "::stop-commands::$marker"
+          compose=(docker compose --env-file "$SGS_CI_ENV_FILE" -f infra/load-test/compose.yml -f infra/load-test/compose.ci.yml)
+          sanitizer="$GITHUB_WORKSPACE/ops/frontend/scripts/sanitize-ci-diagnostics.mjs"
+          safe_logs() {
+            title="$1"
+            shift
+            printf '\n=== %s ===\n' "$title"
+            "$@" 2>&1 | node "$sanitizer"
+          }
+
+          safe_logs "Disposable stack status" "${compose[@]}" ps -a
+          for service in postgres-loadtest redis-loadtest api-loadtest proxy-loadtest migrations-loadtest seed-loadtest s3mock-loadtest; do
+            ids="$("${compose[@]}" ps -a -q "$service" 2>/dev/null)"
+            if [[ -n "$ids" ]]; then
+              while IFS= read -r id; do
+                [[ -z "$id" ]] && continue
+                safe_logs "$service container state" docker inspect --format '{{.Name}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{printf "%q" .State.Error}} Health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' "$id"
+              done <<< "$ids"
+            fi
+          done
+
+          edge="${COMPOSE_PROJECT_NAME}-edge"
+          if docker inspect "$edge" >/dev/null 2>&1; then
+            safe_logs "Caddy edge state" docker inspect --format '{{.Name}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{printf "%q" .State.Error}} Health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' "$edge"
+            safe_logs "Caddy edge last 200 log lines" docker logs --timestamps --tail=200 "$edge"
+          else
+            printf '\n=== Caddy edge state ===\nnot-created\n'
+          fi
+
+          if [[ -f "$RUNNER_TEMP/sgs-frontend.log" ]]; then
+            printf '\n=== Frontend last 200 log lines ===\n'
+            tail -n 200 "$RUNNER_TEMP/sgs-frontend.log" | node "$sanitizer"
+          else
+            printf '\n=== Frontend log ===\nnot-created\n'
+          fi
+          if [[ -f "$RUNNER_TEMP/sgs-edge-readiness.txt" ]]; then
+            printf '\n=== Last readiness probe output (body withheld) ===\n'
+            cat "$RUNNER_TEMP/sgs-edge-readiness.txt" | node "$sanitizer"
+          fi
+
+          for service in api-loadtest proxy-loadtest postgres-loadtest redis-loadtest migrations-loadtest seed-loadtest s3mock-loadtest; do
+            safe_logs "$service last 200 log lines" "${compose[@]}" logs --no-color --tail=200 "$service"
+          done
+          echo "::$marker::"
 
       - name: Tear down disposable stack
         if: always()
