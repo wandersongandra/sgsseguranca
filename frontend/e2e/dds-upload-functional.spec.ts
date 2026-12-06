@@ -1,5 +1,5 @@
 import { createHash, createHmac } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 
 const apiOrigin = process.env.SGS_FUNCTIONAL_API_ORIGIN;
@@ -186,14 +186,10 @@ async function browserUiLogin(
       Boolean(header.slice('csrf-token='.length).split(';', 1)[0]),
   );
   expect(csrfCookieHeader).toBeTruthy();
-  const csrfBootstrapCookie = csrfCookieHeader
-    ?.split(";", 1)[0]
-    ?.slice("csrf-token=".length);
+  const csrfBootstrapCookie = csrfCookieHeader?.split(';', 1)[0]?.slice('csrf-token='.length);
   const csrfBootstrapPayload = await csrfBootstrapResponse.json();
   const csrfBootstrapToken =
-    typeof csrfBootstrapPayload?.csrfToken === "string"
-      ? csrfBootstrapPayload.csrfToken
-      : "";
+    typeof csrfBootstrapPayload?.csrfToken === 'string' ? csrfBootstrapPayload.csrfToken : '';
   expect(csrfBootstrapCookie).toBeTruthy();
   expect(csrfBootstrapToken).toBeTruthy();
   expect(csrfCookieHeader).not.toMatch(/httponly/i);
@@ -212,7 +208,7 @@ async function browserUiLogin(
   };
 }
 
-function sanitizeBrowserDiagnostic(message: string): string {
+function sanitizeBrowserDiagnostic(message: string, maxLength = 1000): string {
   return message
     .replace(/https?:\/\/[^\s<>"']+/gi, (value) => {
       try {
@@ -225,11 +221,11 @@ function sanitizeBrowserDiagnostic(message: string): string {
     .replace(/\?[^\s"']*/g, '')
     .replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]')
     .replace(
-      /\b(?:access[_-]?token|refresh[_-]?token|csrf[_-]?token|authorization|secret)["']?\s*[:=]\s*["']?[^\s,;"'}]+/gi,
+      /\b(?:access[_-]?token|refresh[_-]?token|csrf[_-]?token|authorization|cookie|set-cookie|secret|password|api[_-]?key)["']?\s*[:=]\s*["']?[^\s,;"'}]+/gi,
       '[CREDENTIAL REDACTED]',
     )
     .replace(/\b\d{11}\b/g, '[IDENTIFIER REDACTED]')
-    .slice(0, 1000);
+    .slice(0, maxLength);
 }
 
 test('browser diagnostics omit URL queries and credential-like values', () => {
@@ -242,7 +238,59 @@ test('browser diagnostics omit URL queries and credential-like values', () => {
   expect(diagnostic).not.toContain('?');
 });
 
-test.use({ launchOptions: { args: ['--host-resolver-rules=MAP minio-loadtest 127.0.0.1'] } });
+test.use({
+  launchOptions: { args: ['--host-resolver-rules=MAP minio-loadtest 127.0.0.1'] },
+  trace: 'retain-on-failure',
+  screenshot: 'off',
+  video: 'off',
+});
+
+test.afterEach(async ({ page }, testInfo) => {
+  if (testInfo.status === testInfo.expectedStatus) return;
+
+  const visibleText = await page
+    .locator('body')
+    .innerText({ timeout: 2500 })
+    .catch(() => '[visible page text unavailable]');
+  await writeFile(
+    testInfo.outputPath('failure-visible-text.txt'),
+    sanitizeBrowserDiagnostic(visibleText, 20_000),
+    'utf8',
+  );
+
+  await page.evaluate(() => {
+    const sanitize = (value: string) =>
+      value
+        .replace(/https?:\/\/[^\s<>"']+/gi, (candidate) => {
+          try {
+            const url = new URL(candidate);
+            return `${url.origin}${url.pathname}`;
+          } catch {
+            return '[URL REDACTED]';
+          }
+        })
+        .replace(/\?[^\s"']*/g, '')
+        .replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]')
+        .replace(
+          /\b(?:access[_-]?token|refresh[_-]?token|csrf[_-]?token|authorization|cookie|set-cookie|secret|password|api[_-]?key)["']?\s*[:=]\s*["']?[^\s,;"'}]+/gi,
+          '[CREDENTIAL REDACTED]',
+        )
+        .replace(/\b\d{11}\b/g, '[IDENTIFIER REDACTED]');
+
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      node.textContent = sanitize(node.textContent ?? '');
+    }
+
+    for (const input of document.querySelectorAll('input, textarea')) {
+      if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) {
+        input.value = '';
+      }
+    }
+  });
+  await page.screenshot({ path: testInfo.outputPath('failure-screenshot.png'), fullPage: true });
+});
 
 test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and deletion', async ({
   page,
@@ -282,23 +330,19 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
     | undefined;
   let expectedCsrfHeader: string | undefined;
   let expectedCsrfCookie: string | undefined;
-  page.on("request", (request) => {
+  page.on('request', (request) => {
     const url = new URL(request.url());
-    if (
-      url.origin !== apiOrigin ||
-      url.pathname !== "/dds" ||
-      request.method() !== "POST"
-    ) {
+    if (url.origin !== apiOrigin || url.pathname !== '/dds' || request.method() !== 'POST') {
       return;
     }
 
     ddsRequestDiagnostic = request.allHeaders().then((headers) => {
-      const csrfHeader = headers["x-csrf-token"];
-      const csrfCookie = (headers.cookie ?? "")
-        .split(";")
+      const csrfHeader = headers['x-csrf-token'];
+      const csrfCookie = (headers.cookie ?? '')
+        .split(';')
         .map((part) => part.trim())
-        .find((part) => part.startsWith("csrf-token="))
-        ?.slice("csrf-token=".length);
+        .find((part) => part.startsWith('csrf-token='))
+        ?.slice('csrf-token='.length);
 
       return {
         csrfHeaderPresent: Boolean(csrfHeader),
@@ -332,9 +376,7 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   const csrfRefresh = await browserApi(page, { path: '/auth/csrf' });
   expect(csrfRefresh.status).toBe(200);
   const csrfToken =
-    typeof csrfRefresh.payload?.csrfToken === 'string'
-      ? csrfRefresh.payload.csrfToken
-      : '';
+    typeof csrfRefresh.payload?.csrfToken === 'string' ? csrfRefresh.payload.csrfToken : '';
   expect(csrfToken).toBeTruthy();
   const accessToken = admin.accessToken;
   const user = admin.user;
@@ -372,16 +414,16 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   });
   const requestDiagnostic = await ddsRequestDiagnostic;
   console.error(
-    "[browser-api-diagnostic] POST /dds csrf_header=" +
+    '[browser-api-diagnostic] POST /dds csrf_header=' +
       Boolean(requestDiagnostic?.csrfHeaderPresent) +
-      " csrf_cookie=" +
+      ' csrf_cookie=' +
       Boolean(requestDiagnostic?.csrfCookiePresent) +
-      " csrf_header_matches_bootstrap=" +
+      ' csrf_header_matches_bootstrap=' +
       Boolean(requestDiagnostic?.csrfHeaderMatchesBootstrap) +
-      " csrf_cookie_matches_bootstrap=" +
+      ' csrf_cookie_matches_bootstrap=' +
       Boolean(requestDiagnostic?.csrfCookieMatchesBootstrap),
   );
-  console.error("[browser-api-response] POST /dds status=" + created.status);
+  console.error('[browser-api-response] POST /dds status=' + created.status);
   expect(created.status).toBe(201);
   const ddsId = created.payload?.id;
   expect(ddsId).toBeTruthy();

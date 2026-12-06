@@ -168,14 +168,25 @@ jobs:
           -metadata creation_time=1970-01-01T00:00:00Z
           -movflags +faststart -f mp4 "$RUNNER_TEMP/sgs-functional-video.mp4"
 
-      - name: Start frontend with separate browser origin
+      - name: Build frontend in production mode
         working-directory: frontend
         env:
           NEXT_PUBLIC_API_URL: http://127.0.0.1:8089
+          NEXT_PUBLIC_APP_URL: http://127.0.0.1:8088
+          NEXT_PUBLIC_SITE_URL: http://127.0.0.1:8088
+          NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS: http://127.0.0.1:8089
+        run: npm run build
+
+      - name: Start production frontend with separate browser origin
+        working-directory: frontend
+        env:
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:8089
+          NEXT_PUBLIC_APP_URL: http://127.0.0.1:8088
+          NEXT_PUBLIC_SITE_URL: http://127.0.0.1:8088
           NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS: http://127.0.0.1:8089
         run: |
           set -euo pipefail
-          npm run dev -- --hostname 127.0.0.1 --port 8088 > "$RUNNER_TEMP/sgs-frontend.log" 2>&1 &
+          npm run start -- --hostname 127.0.0.1 --port 8088 > "$RUNNER_TEMP/sgs-frontend.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/sgs-frontend.pid"
           for attempt in $(seq 1 120); do
             if curl --fail --silent http://127.0.0.1:8088/login >/dev/null; then exit 0; fi
@@ -185,6 +196,7 @@ jobs:
           exit 1
 
       - name: Run real browser auth and DDS video upload
+        id: browser_test
         working-directory: frontend
         env:
           PLAYWRIGHT_BASE_URL: http://127.0.0.1:8088
@@ -201,6 +213,11 @@ jobs:
           export SGS_FUNCTIONAL_COLLABORATOR_PASSWORD="$(sed -n 's/^LOADTEST_COLLABORATOR_PASSWORD=//p' "$SGS_CI_ENV_FILE")"
           npx playwright test e2e/dds-upload-functional.spec.ts --project=desktop-1440x900 --workers=1 --retries=0
 
+      - name: Sanitize Playwright failure trace
+        id: sanitize_artifacts
+        if: always() && steps.browser_test.outcome == 'failure'
+        run: python3 ops/frontend/scripts/sanitize_playwright_trace.py frontend/test-results
+
       - name: Report disposable stack status and migration diagnostics
         if: always()
         run: |
@@ -216,3 +233,15 @@ jobs:
             rm -f "$SGS_CI_ENV_FILE"
           fi
           if [ -f "$RUNNER_TEMP/sgs-frontend.pid" ]; then kill "$(cat "$RUNNER_TEMP/sgs-frontend.pid")" 2>/dev/null || true; fi
+
+      - name: Upload sanitized browser failure artifacts
+        if: always() && steps.browser_test.outcome == 'failure' && steps.sanitize_artifacts.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: disposable-upload-failure-${{ github.run_id }}
+          path: |
+            frontend/test-results/**/trace.zip
+            frontend/test-results/**/failure-screenshot.png
+            frontend/test-results/**/failure-visible-text.txt
+          if-no-files-found: error
+          retention-days: 7
