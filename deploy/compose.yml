@@ -454,6 +454,7 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=256m
       - /run/clamav:rw,noexec,nosuid,nodev,size=16m
+      - /run/lock:rw,noexec,nosuid,nodev,size=16m
     healthcheck:
       test: [CMD-SHELL, 'clamdscan --no-summary --ping 1 >/dev/null 2>&1']
       interval: 30s
