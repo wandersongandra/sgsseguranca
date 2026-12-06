@@ -139,9 +139,7 @@ describe('scrubSentryEvent', () => {
       nested = { child: nested };
     }
 
-    expect(JSON.stringify(scrubSentryEvent({ extra: nested }))).toContain(
-      '[REDACTED]',
-    );
+    expect(JSON.stringify(scrubSentryEvent({ extra: nested }))).toContain('[REDACTED]');
   });
 
   it('skips accessors without invoking them', () => {
@@ -159,9 +157,9 @@ describe('scrubSentryEvent', () => {
   });
 
   it('copies prototype-like keys as inert data', () => {
-    const event = JSON.parse(
-      '{"extra":{"__proto__":{"polluted":true},"constructor":"value"}}',
-    ) as { extra: Record<string, unknown> };
+    const event = JSON.parse('{"extra":{"__proto__":{"polluted":true},"constructor":"value"}}') as {
+      extra: Record<string, unknown>;
+    };
 
     const sanitized = scrubSentryEvent(event);
     const extra = sanitized?.extra;

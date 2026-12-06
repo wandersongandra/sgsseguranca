@@ -14,8 +14,7 @@ const SENSITIVE_REQUEST_KEYS = new Set([
 ]);
 
 export function scrubbedText(text: string): string {
-  const bounded =
-    text.length > MAX_TEXT_LENGTH ? text.slice(0, MAX_TEXT_LENGTH) : text;
+  const bounded = text.length > MAX_TEXT_LENGTH ? text.slice(0, MAX_TEXT_LENGTH) : text;
 
   return bounded
     .replace(/\d{3}\.?\d{3}\.?\d{3}-?\d{2}/g, '[CPF]')
@@ -56,16 +55,9 @@ function scrubUrl(value: string): string {
   }
 }
 
-function scrubValue(
-  value: unknown,
-  key: string,
-  seen: WeakSet<object>,
-  depth: number,
-): unknown {
+function scrubValue(value: unknown, key: string, seen: WeakSet<object>, depth: number): unknown {
   if (typeof value === 'string') {
-    return normalizedKey(key).includes('url')
-      ? scrubUrl(value)
-      : scrubbedText(value);
+    return normalizedKey(key).includes('url') ? scrubUrl(value) : scrubbedText(value);
   }
 
   if (typeof value !== 'object' || value === null) {
@@ -96,8 +88,7 @@ function scrubValue(
     const normalizedChildKey = normalizedKey(childKey);
     if (
       isSensitiveKey(childKey) ||
-      (normalizedKey(key) === 'request' &&
-        SENSITIVE_REQUEST_KEYS.has(normalizedChildKey))
+      (normalizedKey(key) === 'request' && SENSITIVE_REQUEST_KEYS.has(normalizedChildKey))
     ) {
       continue;
     }
@@ -128,8 +119,7 @@ export function scrubSentrySpan<T extends object>(span: T): T {
   const readSafe = (key: string): unknown => {
     try {
       const descriptor = Object.getOwnPropertyDescriptor(span, key);
-      return descriptor &&
-        Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
         ? descriptor.value
         : undefined;
     } catch {

@@ -4,9 +4,7 @@ import { triggerStuckRouteRecovery } from '@/lib/stuck-route-recovery';
 const dsn = process.env.NEXT_PUBLIC_SENTRY_DSN;
 const replayEnabled = process.env.NEXT_PUBLIC_SENTRY_REPLAY_ENABLED === 'true';
 
-let captureRouterTransitionStartRef:
-  | ((...args: unknown[]) => void)
-  | undefined;
+let captureRouterTransitionStartRef: ((...args: unknown[]) => void) | undefined;
 
 function initSentryClient() {
   if (typeof window === 'undefined' || !dsn) {
@@ -17,10 +15,7 @@ function initSentryClient() {
     void import('@sentry/nextjs').then((Sentry) => {
       Sentry.init({
         dsn,
-        environment:
-          process.env.NEXT_PUBLIC_APP_ENV ??
-          process.env.NODE_ENV ??
-          'development',
+        environment: process.env.NEXT_PUBLIC_APP_ENV ?? process.env.NODE_ENV ?? 'development',
         release: process.env.NEXT_PUBLIC_BUILD_ID,
         tracesSampleRate: process.env.NODE_ENV === 'production' ? 0.1 : 1.0,
         sendDefaultPii: false,
@@ -81,8 +76,9 @@ function initSentryClient() {
         event.type === 'replay_event' ? scrubSentryEvent(event) : event,
       );
 
-      captureRouterTransitionStartRef =
-        Sentry.captureRouterTransitionStart as (...args: unknown[]) => void;
+      captureRouterTransitionStartRef = Sentry.captureRouterTransitionStart as (
+        ...args: unknown[]
+      ) => void;
     });
   };
 
@@ -107,10 +103,7 @@ if (typeof window !== 'undefined') {
     );
   };
 
-  const tryRecoverFromChunkError = (
-    message: string | undefined,
-    type: string | undefined,
-  ) => {
+  const tryRecoverFromChunkError = (message: string | undefined, type: string | undefined) => {
     const normalizedMessage = (message || '').trim();
     const normalizedType = (type || '').trim();
     if (!isChunkLoadingFailure(normalizedMessage, normalizedType)) {
@@ -125,9 +118,7 @@ if (typeof window !== 'undefined') {
   });
 
   window.addEventListener('unhandledrejection', (event) => {
-    const reason = event.reason as
-      | { message?: string; name?: string }
-      | undefined;
+    const reason = event.reason as { message?: string; name?: string } | undefined;
     tryRecoverFromChunkError(reason?.message, reason?.name);
   });
 }
