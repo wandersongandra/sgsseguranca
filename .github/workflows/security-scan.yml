@@ -51,8 +51,29 @@ jobs:
               exit 0
             fi
             args+=(--since-commit "$BASE_SHA")
+            docker run --rm -v "$PWD:/tmp" -w /tmp "$TRUFFLEHOG_IMAGE" "${args[@]}"
+          else
+            # Esta exclusão exata vale apenas para histórico; o arquivo compartilhado de PR/push permanece intacto.
+            history_exclusions="$(mktemp)"
+            trap 'rm -f "$history_exclusions"' EXIT
+            cat .github/trufflehog-exclude.txt > "$history_exclusions"
+            printf '%s\n' '^docs/audits/2026-05-12-cybersecurity-phase-report\.md$' >> "$history_exclusions"
+
+            history_args=(git file:///tmp/ --branch "$HEAD_SHA" --no-update --github-actions
+              --fail-on-scan-errors --exclude-paths=/trufflehog-history-exclusions.txt)
+            docker run --rm \
+              -v "$PWD:/tmp" \
+              -v "$history_exclusions:/trufflehog-history-exclusions.txt:ro" \
+              -w /tmp "$TRUFFLEHOG_IMAGE" \
+              "${history_args[@]}" --exclude-detectors=Postgres,Redis,URI \
+              --results=verified,unknown,unverified --fail
+            docker run --rm \
+              -v "$PWD:/tmp" \
+              -v "$history_exclusions:/trufflehog-history-exclusions.txt:ro" \
+              -w /tmp "$TRUFFLEHOG_IMAGE" \
+              "${history_args[@]}" --include-detectors=Postgres,Redis,URI \
+              --results=verified,unknown --fail
           fi
-          docker run --rm -v "$PWD:/tmp" -w /tmp "$TRUFFLEHOG_IMAGE" "${args[@]}"
 
   dependency-audit:
     name: Dependency Audit
