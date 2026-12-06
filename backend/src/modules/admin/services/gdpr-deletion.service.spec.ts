@@ -261,7 +261,7 @@ describe('GDPRDeletionService', () => {
       mockDataSource.query.mockResolvedValue([
         { table_name: 'mail_logs', deleted_count: '100' },
         { table_name: 'user_sessions', deleted_count: '25' },
-        { table_name: 'forensic_trail_events', deleted_count: '5' },
+        { table_name: 'forensic_trail_events', deleted_count: '0' },
         { table_name: 'activities', deleted_count: '10' },
         { table_name: 'audit_logs', deleted_count: '8' },
       ]);
@@ -270,14 +270,19 @@ describe('GDPRDeletionService', () => {
 
       expect(result.status).toBe('success');
       expect(result.run_id).toBe('retention-run-1');
-      expect(result.total_rows_deleted).toBe(148);
+      expect(result.total_rows_deleted).toBe(143);
       expect(result.tables_cleaned).toHaveLength(5);
+      expect(result.tables_cleaned).toEqual(
+        expect.arrayContaining([
+          { table: 'forensic_trail_events', rows_deleted: 0 },
+        ]),
+      );
       expect(mockRetentionRunRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({
           status: 'success',
           triggered_by: 'manual',
           trigger_source: 'admin:gdpr-cleanup-expired',
-          total_rows_deleted: 148,
+          total_rows_deleted: 143,
         }),
       );
     });

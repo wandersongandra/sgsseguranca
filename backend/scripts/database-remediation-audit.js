@@ -80,7 +80,7 @@ async function main() {
         `
       SELECT
         COUNT(*)::int AS total,
-        COUNT(*) FILTER (WHERE tenant_id IS NOT NULL)::int AS tenant_id_present,
+        COUNT(*) FILTER (WHERE ai.company_id IS NOT NULL)::int AS company_id_present,
         COUNT(*) FILTER (WHERE tenant_uuid IS NOT NULL)::int AS tenant_uuid_present,
         COUNT(*) FILTER (WHERE tenant_uuid IS NOT NULL AND c.id IS NOT NULL)::int AS tenant_uuid_valid,
         COUNT(*) FILTER (WHERE user_uuid IS NOT NULL)::int AS user_uuid_present,

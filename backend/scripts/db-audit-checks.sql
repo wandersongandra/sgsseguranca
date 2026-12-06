@@ -453,7 +453,8 @@ WITH candidate_foreign_keys AS (
   GROUP BY fk.oid, fk.conname, child.relname, parent.relname
 )
 SELECT format(
-  'SELECT %L AS relacao, EXISTS (SELECT 1 FROM %I.%I child JOIN %I.%I parent ON %s WHERE child.company_id IS NOT NULL AND parent.company_id IS NOT NULL AND child.company_id <> parent.company_id LIMIT 1) AS has_cross_tenant_reference;',
+  -- `::text`: há tabelas com company_id varchar e outras com uuid.
+  'SELECT %L AS relacao, EXISTS (SELECT 1 FROM %I.%I child JOIN %I.%I parent ON %s WHERE child.company_id IS NOT NULL AND parent.company_id IS NOT NULL AND child.company_id::text <> parent.company_id::text LIMIT 1) AS has_cross_tenant_reference;',
   child_table || '.' || conname,
   'public', child_table,
   'public', parent_table,

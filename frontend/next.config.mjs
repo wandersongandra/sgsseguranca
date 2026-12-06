@@ -171,7 +171,11 @@ const nextConfig = {
         key: "Cross-Origin-Resource-Policy",
         value: "same-site",
       },
-      // CSP restritivo — directives que não dependem de nonces nem de URLs externas
+    ];
+
+    // CSP restritivo — directives que não dependem de nonces nem de URLs
+    // externas. Fica fora de `/proxy/`, onde o route handler define o seu.
+    const pageHeaders = [
       {
         key: "Content-Security-Policy",
         value: [
@@ -195,6 +199,10 @@ const nextConfig = {
       {
         source: "/(.*)",
         headers,
+      },
+      {
+        source: "/((?!proxy/).*)",
+        headers: pageHeaders,
       },
       // Favicons e assets públicos estáticos — cachear por 24h
       {

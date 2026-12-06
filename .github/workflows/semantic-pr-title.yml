@@ -1,7 +1,7 @@
 name: PR Title Convention
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 # Não faz checkout nem usa token: só lê o título que vem no evento.
