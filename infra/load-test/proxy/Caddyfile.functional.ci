@@ -8,6 +8,7 @@
 }
 
 :80 {
+
   @preflight {
     method OPTIONS
     path /auth /auth/* /dds /dds/* /dashboard /dashboard/* /health /health/* /notifications /notifications/* /sites /sites/* /users /users/*

@@ -66,6 +66,31 @@ describe('buildDirectApiUrl', () => {
     );
   });
 
+  it('requires the explicit HTTPS allowlist for production loopback uploads', () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+    const originalDirectUploadOrigins = process.env.NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS;
+    Reflect.set(process.env, 'NODE_ENV', 'production');
+    process.env.NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS = 'https://127.0.0.1:8089';
+
+    try {
+      expect(buildDirectApiUrl('/dds/123/videos', 'https://127.0.0.1:8089')).toBe(
+        'https://127.0.0.1:8089/dds/123/videos',
+      );
+      expect(buildDirectApiUrl('/dds/123/videos', 'http://127.0.0.1:8089')).toBeNull();
+    } finally {
+      if (originalNodeEnv === undefined) {
+        Reflect.deleteProperty(process.env, 'NODE_ENV');
+      } else {
+        Reflect.set(process.env, 'NODE_ENV', originalNodeEnv);
+      }
+      if (originalDirectUploadOrigins === undefined) {
+        delete process.env.NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS;
+      } else {
+        process.env.NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS = originalDirectUploadOrigins;
+      }
+    }
+  });
+
   it('rejects unsafe or incomplete direct API targets', () => {
     expect(
       buildDirectApiUrl('//evil.example/upload', 'https://api.sgsseguranca.com.br'),
