@@ -315,7 +315,11 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
     (response) =>
       response.url().includes(`/dds/${ddsId}/videos`) && response.request().method() === 'POST',
   );
-  await page.locator('input[type="file"][accept*="video/mp4"]').setInputFiles(fixturePath!);
+  const uploadButton = page.getByRole('button', { name: 'Adicionar vídeo' });
+  await expect(uploadButton).toBeEnabled();
+  const fileChooserPromise = page.waitForEvent('filechooser');
+  await uploadButton.click();
+  await (await fileChooserPromise).setFiles(fixturePath!);
   const uploadResponse = await uploadResponsePromise;
   const uploaded = await uploadResponse.json();
   expect(uploadResponse.status()).toBe(201);
