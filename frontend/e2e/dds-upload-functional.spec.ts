@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 
 const apiOrigin = process.env.SGS_FUNCTIONAL_API_ORIGIN;
+const browserOrigin = new URL(process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:3100').origin;
 const cpf = process.env.SGS_FUNCTIONAL_ADMIN_CPF;
 const password = process.env.SGS_FUNCTIONAL_ADMIN_PASSWORD;
 const companyTwoAdminCpf = process.env.SGS_FUNCTIONAL_COMPANY_TWO_ADMIN_CPF;
@@ -388,6 +389,19 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
       );
     }
 
+    if (responseUrl.origin === browserOrigin && response.status() >= 400) {
+      const pageFamily = responseUrl.pathname.startsWith('/_next/static/')
+        ? 'next-static'
+        : responseUrl.pathname.startsWith('/_next/')
+          ? 'next-internal'
+          : responseUrl.pathname.startsWith('/dashboard/dds/edit/')
+            ? 'dds-edit-document'
+            : 'other';
+      console.error(
+        `[browser-page-resource] ${response.request().resourceType()} ${pageFamily} status=${response.status()}`,
+      );
+    }
+
     if (response.request().method() === 'OPTIONS' && response.url().startsWith(apiOrigin!)) {
       preflights.push({
         status: response.status(),
@@ -471,12 +485,20 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
         const headings = Array.from(document.querySelectorAll('h1, h2, h3'));
         const root = document.querySelector('#__next');
         const bodyText = document.body.innerText;
+        const scripts = Array.from(document.querySelectorAll('script[src]'));
         return {
           readyState: document.readyState,
           ddsEditRoute: /^\/dashboard\/dds\/edit\/[^/]+$/.test(location.pathname),
           titleIndicatesDds: document.title.includes('DDS'),
           nextRootPresent: Boolean(root),
           nextRootChildCount: root?.childElementCount ?? 0,
+          nextDataScriptPresent: Boolean(document.querySelector('script#__NEXT_DATA__')),
+          nextStaticScriptCount: scripts.filter((script) =>
+            (script as HTMLScriptElement).src.includes('/_next/static/'),
+          ).length,
+          bodyChildTags: Array.from(document.body.children)
+            .slice(0, 5)
+            .map((element) => element.tagName),
           targetHeadingVisible: headings.some(
             (heading) =>
               heading.textContent?.trim() === 'Vídeos governados' &&
@@ -493,6 +515,8 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
             .length,
           permissionDeniedState: /Acesso (?:ao DDS indisponível|bloqueado)/.test(bodyText),
           loadingState: bodyText.includes('Carregando DDS'),
+          notFoundState: /\b(?:404|not found|não encontrado)\b/i.test(bodyText),
+          serverErrorState: /internal server error|application error/i.test(bodyText),
           bodyTextLength: bodyText.length,
         };
       })
