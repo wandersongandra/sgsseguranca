@@ -96,3 +96,54 @@ describe("proxy auth routing", () => {
     expect(response.url).toBe("https://app.sgsseguranca.com.br/dashboard");
   });
 });
+
+describe("proxy de API sem sessão", () => {
+  const redirected = (path: string, cookies: string[] = []) =>
+    (proxy(makeRequest(path, cookies)) as ProxyResult).kind === "redirect";
+
+  it.each([
+    "/proxy/auth/csrf",
+    "/proxy/auth/login",
+    "/proxy/auth/login/mfa/verify",
+    "/proxy/auth/login/mfa/bootstrap/activate",
+    "/proxy/auth/forgot-password",
+    "/proxy/auth/reset-password",
+    "/proxy/public/dds/signature/token",
+    "/proxy/public/dds/validate",
+    "/proxy/public/signature/verify",
+    "/proxy/tenant-lifecycle/onboarding/token",
+    "/proxy/tenant-lifecycle/onboarding/token/complete",
+    "/proxy/health",
+  ])("libera o fluxo público %s", (path) => {
+    expect(redirected(path)).toBe(false);
+  });
+
+  it.each([
+    "/proxy",
+    "/proxy/aprs",
+    "/proxy/auth/refresh",
+    "/proxy/auth/me",
+    "/proxy/auth/loginx",
+    "/proxy/publicx/y",
+    "/proxy/tenant-lifecycle/invites",
+    "/dashboard/aprs",
+  ])("manda %s para o login", (path) => {
+    expect(redirected(path)).toBe(true);
+  });
+
+  it.each(["/proxy/aprs", "/proxy/auth/login"])(
+    "não acrescenta nonce nem CSP a %s",
+    (path) => {
+      const result = proxy(
+        makeRequest(path, ["refresh_csrf"]),
+      ) as ProxyResult & {
+        init?: unknown;
+        headers: { set: jest.Mock };
+      };
+
+      expect(result.kind).toBe("next");
+      expect(result.init).toBeUndefined();
+      expect(result.headers.set).not.toHaveBeenCalled();
+    },
+  );
+});

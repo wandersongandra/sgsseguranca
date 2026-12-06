@@ -8,6 +8,7 @@ import {
   JoinTable,
   OneToMany,
   Index,
+  VersionColumn,
 } from 'typeorm';
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Site } from '../../sites/entities/site.entity';
@@ -37,6 +38,14 @@ export const APR_ALLOWED_TRANSITIONS: Record<AprStatus, AprStatus[]> = {
 };
 
 @Entity('aprs')
+@Index('UQ_aprs_company_numero_active', ['company_id', 'numero'], {
+  unique: true,
+  where: '"deleted_at" IS NULL',
+})
+@Index('UQ_aprs_verification_code_active', ['verification_code'], {
+  unique: true,
+  where: '"verification_code" IS NOT NULL AND "deleted_at" IS NULL',
+})
 export class Apr extends BaseAuditEntity {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -325,4 +334,12 @@ export class Apr extends BaseAuditEntity {
 
   @Column({ type: 'int', nullable: true })
   complianceScore: number | null;
+
+  /**
+   * Versão da linha: incrementada a cada gravação. Usada por
+   * `lockAndAssertRowVersion` para recusar (409) uma edição feita sobre uma
+   * leitura que já ficou velha. Distinta de qualquer "versão" de negócio.
+   */
+  @VersionColumn({ name: 'row_version' })
+  row_version: number;
 }

@@ -18,6 +18,7 @@ import {
 } from 'typeorm';
 import { jsonToExcelBuffer } from '../../shared/utils/excel.util';
 import { NonConformity } from './entities/nonconformity.entity';
+import { DuplicateCodigoNcException } from './exceptions/duplicate-codigo-nc.exception';
 import { Checklist } from '../checklists/entities/checklist.entity';
 import {
   CreateNonConformityDto,
@@ -387,6 +388,11 @@ export class NonConformitiesService {
     options?: {
       expectedUpdatedAt?: Date | string | null;
       assertLeaseHealthy?: () => void;
+      afterSave?: (
+        saved: NonConformity,
+        result: T,
+        manager: EntityManager,
+      ) => Promise<void>;
     },
   ): Promise<{ saved: NonConformity; result: T }> {
     for (
@@ -411,6 +417,7 @@ export class NonConformitiesService {
             const result = await apply(nc, manager);
             options?.assertLeaseHealthy?.();
             const saved = await manager.getRepository(NonConformity).save(nc);
+            await options?.afterSave?.(saved, result, manager);
             return { saved, result };
           },
         );
@@ -518,9 +525,7 @@ export class NonConformitiesService {
     });
 
     if (existing) {
-      throw new BadRequestException(
-        'Já existe uma não conformidade com este código na empresa atual.',
-      );
+      throw new DuplicateCodigoNcException();
     }
   }
 
@@ -1223,12 +1228,24 @@ export class NonConformitiesService {
     const nonConformity = this.nonConformitiesRepository.create(payload);
     let saved: NonConformity;
     try {
-      saved = await this.nonConformitiesRepository.save(nonConformity);
+      saved = await this.nonConformitiesRepository.manager.transaction(
+        async (manager) => {
+          const persisted = await manager
+            .getRepository(NonConformity)
+            .save(nonConformity);
+          await this.logAudit(
+            AuditAction.CREATE,
+            persisted.id,
+            null,
+            persisted,
+            manager,
+          );
+          return persisted;
+        },
+      );
     } catch (error) {
       if (this.isDuplicateCodigoNcError(error)) {
-        throw new BadRequestException(
-          'Já existe uma não conformidade com este código na empresa atual.',
-        );
+        throw new DuplicateCodigoNcException();
       }
       throw error;
     }
@@ -1239,7 +1256,6 @@ export class NonConformitiesService {
         legacyAttachmentCount,
       });
     }
-    await this.logAudit(AuditAction.CREATE, saved.id, null, saved);
     return this.toNonConformityResponse(saved);
   }
 
@@ -1529,17 +1545,23 @@ export class NonConformitiesService {
         {
           expectedUpdatedAt: nonConformity.updated_at,
           assertLeaseHealthy,
+          afterSave: (savedNc, before, manager) =>
+            this.logAudit(
+              AuditAction.UPDATE,
+              savedNc.id,
+              before,
+              savedNc,
+              manager,
+            ),
         },
       );
     } catch (error) {
       if (this.isDuplicateCodigoNcError(error)) {
-        throw new BadRequestException(
-          'Já existe uma não conformidade com este código na empresa atual.',
-        );
+        throw new DuplicateCodigoNcException();
       }
       throw error;
     }
-    const { saved, result: before } = mutation;
+    const { saved } = mutation;
     const nextAttachmentReferences = new Set(saved.anexos ?? []);
     const removedGovernedAttachments = previousGovernedAttachments.filter(
       ({ reference }) => !nextAttachmentReferences.has(reference),
@@ -1557,7 +1579,6 @@ export class NonConformitiesService {
         legacyAttachmentCount,
       });
     }
-    await this.logAudit(AuditAction.UPDATE, saved.id, before, saved);
     return this.toNonConformityResponse(await this.findOneEntity(saved.id));
   }
 
@@ -1610,6 +1631,7 @@ export class NonConformitiesService {
         before = { ...locked };
         governedAttachments = this.getGovernedAttachmentEntries(locked.anexos);
         await manager.getRepository(NonConformity).softDelete(locked.id);
+        await this.logAudit(AuditAction.DELETE, id, before, null, manager);
       },
       cleanupStoredFile: (fileKey) =>
         this.documentStorageService.deleteFile(
@@ -1631,7 +1653,6 @@ export class NonConformitiesService {
         governedAttachments,
       );
     }
-    await this.logAudit(AuditAction.DELETE, id, before, null);
   }
 
   async listStoredFiles(filters: WeeklyBundleFilters) {
@@ -1844,33 +1865,40 @@ export class NonConformitiesService {
     // Append atômico: re-lê a linha sob lock para não perder referências de
     // anexos gravadas por uploads concorrentes na mesma NC (read-modify-write).
     let saved: NonConformity;
-    let beforeSnapshot: NonConformity;
     try {
-      const { saved: lockedSaved, result: snapshot } =
-        await this.mutateNcLocked(
-          id,
-          nc.company_id,
-          (locked) => {
-            this.assertNcDocumentMutable(locked);
-            const snap = { ...locked };
-            const currentAttachments = locked.anexos ?? [];
-            if (
-              !currentAttachments.includes(reference) &&
-              currentAttachments.length >= MAX_NC_ATTACHMENTS
-            ) {
-              throw new BadRequestException(
-                `Máximo de ${MAX_NC_ATTACHMENTS} anexos por não conformidade. Remova um anexo antes de enviar outro.`,
-              );
-            }
-            locked.anexos = Array.from(
-              new Set([...currentAttachments, reference]),
+      const { saved: lockedSaved } = await this.mutateNcLocked(
+        id,
+        nc.company_id,
+        (locked) => {
+          this.assertNcDocumentMutable(locked);
+          const snap = { ...locked };
+          const currentAttachments = locked.anexos ?? [];
+          if (
+            !currentAttachments.includes(reference) &&
+            currentAttachments.length >= MAX_NC_ATTACHMENTS
+          ) {
+            throw new BadRequestException(
+              `Máximo de ${MAX_NC_ATTACHMENTS} anexos por não conformidade. Remova um anexo antes de enviar outro.`,
             );
-            return snap;
-          },
-          { assertLeaseHealthy },
-        );
+          }
+          locked.anexos = Array.from(
+            new Set([...currentAttachments, reference]),
+          );
+          return snap;
+        },
+        {
+          assertLeaseHealthy,
+          afterSave: (savedNc, snapshot, manager) =>
+            this.logAudit(
+              AuditAction.UPDATE,
+              savedNc.id,
+              snapshot,
+              savedNc,
+              manager,
+            ),
+        },
+      );
       saved = lockedSaved;
-      beforeSnapshot = snapshot;
     } catch (error) {
       if (!uploadedReference) {
         throw error;
@@ -1892,7 +1920,6 @@ export class NonConformitiesService {
       throw error;
     }
 
-    await this.logAudit(AuditAction.UPDATE, saved.id, beforeSnapshot, saved);
     this.logNcEvent('log', 'nc_attachment_uploaded', {
       entityId: saved.id,
       mimeType,
@@ -1951,7 +1978,7 @@ export class NonConformitiesService {
       );
     }
 
-    const { saved, result: before } = await this.mutateNcLocked(
+    const { saved } = await this.mutateNcLocked(
       id,
       nc.company_id,
       (locked) => {
@@ -1980,10 +2007,16 @@ export class NonConformitiesService {
       {
         expectedUpdatedAt: nc.updated_at,
         assertLeaseHealthy,
+        afterSave: (savedNc, before, manager) =>
+          this.logAudit(
+            AuditAction.UPDATE,
+            savedNc.id,
+            before,
+            savedNc,
+            manager,
+          ),
       },
     );
-
-    await this.logAudit(AuditAction.UPDATE, saved.id, before, saved);
 
     try {
       await this.documentStorageService.deleteFile(
@@ -2199,7 +2232,7 @@ export class NonConformitiesService {
     }
     const transitionPreview = { ...nc };
     this.applyValidatedStatusTransition(transitionPreview, requestedStatus);
-    const { saved, result: before } = await this.mutateNcLocked(
+    const { saved } = await this.mutateNcLocked(
       id,
       nc.company_id,
       (locked) => {
@@ -2211,9 +2244,16 @@ export class NonConformitiesService {
       {
         expectedUpdatedAt: nc.updated_at,
         assertLeaseHealthy,
+        afterSave: (savedNc, before, manager) =>
+          this.logAudit(
+            AuditAction.UPDATE,
+            savedNc.id,
+            before,
+            savedNc,
+            manager,
+          ),
       },
     );
-    await this.logAudit(AuditAction.UPDATE, saved.id, before, saved);
     return this.toNonConformityResponse(await this.findOneEntity(saved.id));
   }
 
@@ -2268,28 +2308,32 @@ export class NonConformitiesService {
     entityId: string,
     before: unknown,
     after: unknown,
+    manager?: EntityManager,
   ) {
     const companyId = this.tenantService.getTenantId();
     if (!companyId) return;
     const beforeSnapshot = this.toAuditSnapshot(before);
     const afterSnapshot = this.toAuditSnapshot(after);
-    await this.auditService.log({
-      userId: RequestContext.getUserId() || 'system',
-      action,
-      entity: 'NonConformity',
-      entityId,
-      changes: {
-        schema: 'nonconformity-audit-v2',
-        changedFields: this.getAuditChangedFields(
-          beforeSnapshot,
-          afterSnapshot,
-        ),
-        before: beforeSnapshot,
-        after: afterSnapshot,
+    await this.auditService.log(
+      {
+        userId: RequestContext.getUserId() || 'system',
+        action,
+        entity: 'NonConformity',
+        entityId,
+        changes: {
+          schema: 'nonconformity-audit-v2',
+          changedFields: this.getAuditChangedFields(
+            beforeSnapshot,
+            afterSnapshot,
+          ),
+          before: beforeSnapshot,
+          after: afterSnapshot,
+        },
+        ip: (RequestContext.get('ip') as string) || 'unknown',
+        userAgent: RequestContext.get('userAgent') || 'unknown',
+        companyId,
       },
-      ip: (RequestContext.get('ip') as string) || 'unknown',
-      userAgent: RequestContext.get('userAgent') || 'unknown',
-      companyId,
-    });
+      manager ? { manager } : undefined,
+    );
   }
 }

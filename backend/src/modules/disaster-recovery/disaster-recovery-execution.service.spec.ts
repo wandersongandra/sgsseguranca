@@ -1,4 +1,3 @@
-import type { Repository } from 'typeorm';
 import type { ForensicTrailService } from '../forensic-trail/forensic-trail.service';
 import type { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 import type { TenantService } from '../../shared/tenant/tenant.service';
@@ -33,15 +32,6 @@ function buildExecution(
 }
 
 function createHarness(privilegedEnabled: boolean) {
-  const repository = {
-    create: jest.fn((value: Partial<DisasterRecoveryExecution>) =>
-      Object.assign(new DisasterRecoveryExecution(), value),
-    ),
-    save: jest.fn((value: DisasterRecoveryExecution) =>
-      Promise.resolve(Object.assign(value, { id: value.id || EXECUTION_ID })),
-    ),
-    findOneByOrFail: jest.fn(() => Promise.resolve(buildExecution())),
-  };
   const forensicTrailService = {
     append: jest.fn(() => Promise.resolve({ id: 'forensic-event' })),
     appendWithPrivilegedClient: jest.fn(() =>
@@ -61,15 +51,18 @@ function createHarness(privilegedEnabled: boolean) {
   };
   const privilegedDb = {
     isEnabled: jest.fn(() => privilegedEnabled),
-    withPrivilegedClient: jest.fn(
+    withRequiredPrivilegedClient: jest.fn(
       (
+        _operation: string,
         callback: (input: typeof client) => Promise<DisasterRecoveryExecution>,
-      ) => callback(client),
+      ) =>
+        privilegedEnabled
+          ? callback(client)
+          : Promise.reject(new Error('privileged connection unavailable')),
     ),
   };
 
   const service = new DisasterRecoveryExecutionService(
-    repository as unknown as Repository<DisasterRecoveryExecution>,
     forensicTrailService as unknown as ForensicTrailService,
     tenantService as unknown as TenantService,
     privilegedDb as unknown as PrivilegedDbService,
@@ -77,7 +70,6 @@ function createHarness(privilegedEnabled: boolean) {
 
   return {
     service,
-    repository,
     forensicTrailService,
     tenantService,
     client,
@@ -101,12 +93,13 @@ describe('DisasterRecoveryExecutionService', () => {
     });
 
     expect(result.id).toBe(EXECUTION_ID);
-    expect(harness.privilegedDb.withPrivilegedClient).toHaveBeenCalledTimes(2);
+    expect(
+      harness.privilegedDb.withRequiredPrivilegedClient,
+    ).toHaveBeenCalledTimes(2);
     expect(harness.client.query).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO "disaster_recovery_executions"'),
       expect.any(Array),
     );
-    expect(harness.repository.save).not.toHaveBeenCalled();
     expect(
       harness.forensicTrailService.appendWithPrivilegedClient,
     ).toHaveBeenCalledWith(
@@ -143,8 +136,6 @@ describe('DisasterRecoveryExecutionService', () => {
       expect.stringContaining('UPDATE "disaster_recovery_executions"'),
       expect.arrayContaining([EXECUTION_ID, 'success', 'tenant-backup']),
     );
-    expect(harness.repository.findOneByOrFail).not.toHaveBeenCalled();
-    expect(harness.repository.save).not.toHaveBeenCalled();
     expect(
       harness.forensicTrailService.appendWithPrivilegedClient,
     ).toHaveBeenCalledWith(
@@ -156,19 +147,17 @@ describe('DisasterRecoveryExecutionService', () => {
     );
   });
 
-  it('mantém o fallback legado quando DATABASE_ADMIN_URL não está configurada', async () => {
+  it('falha fechado quando DATABASE_ADMIN_URL não está configurada', async () => {
     const harness = createHarness(false);
 
-    const result = await harness.service.startExecution({
-      operationType: 'database_backup',
-      scope: 'database',
-      environment: 'test',
-      triggerSource: 'manual',
-    });
-
-    expect(result.id).toBe(EXECUTION_ID);
-    expect(harness.repository.create).toHaveBeenCalledTimes(1);
-    expect(harness.repository.save).toHaveBeenCalledTimes(1);
-    expect(harness.privilegedDb.withPrivilegedClient).not.toHaveBeenCalled();
+    await expect(
+      harness.service.startExecution({
+        operationType: 'database_backup',
+        scope: 'database',
+        environment: 'test',
+        triggerSource: 'manual',
+      }),
+    ).rejects.toThrow('privileged connection unavailable');
+    expect(harness.client.query).not.toHaveBeenCalled();
   });
 });

@@ -30,6 +30,7 @@ function makeService(overrides: {
   assignmentsRepository?: Partial<Repository<EpiAssignment>>;
   episRepository?: Partial<Repository<Epi>>;
   usersRepository?: Partial<Repository<User>>;
+  auditService?: AuditService;
 }) {
   // Extract override functions early so the transaction closure captures them
   const epiFindOne =
@@ -78,9 +79,11 @@ function makeService(overrides: {
     getTenantId: jest.fn().mockReturnValue(overrides.tenantId ?? 'company-1'),
   } as unknown as TenantService;
 
-  const auditService = {
-    log: jest.fn().mockResolvedValue(undefined),
-  } as unknown as AuditService;
+  const auditService =
+    overrides.auditService ??
+    ({
+      log: jest.fn().mockResolvedValue(undefined),
+    } as unknown as AuditService);
 
   const signatureTimestampService = {
     issueFromRaw: jest.fn().mockReturnValue({
@@ -360,5 +363,183 @@ describe('EpiAssignmentsService', () => {
         expect(repo.save).not.toHaveBeenCalled();
       },
     );
+  });
+
+  describe('auditoria gravada na mesma transação do estoque', () => {
+    const signature = {
+      signature_data: 'data',
+      signer_name: 'Test',
+      signature_type: 'drawn',
+    } as never;
+
+    const harness = (assignment?: Partial<EpiAssignment>) => {
+      const events: string[] = [];
+      const trx = {
+        getRepository: (entity: unknown) => {
+          if (entity === Epi) {
+            return {
+              findOne: jest.fn().mockResolvedValue({
+                id: 'epi-1',
+                company_id: 'company-1',
+                quantidade_estoque: 10,
+              }),
+            };
+          }
+          return {
+            create: jest.fn((dto: Partial<EpiAssignment>) => dto),
+            findOne: jest.fn().mockResolvedValue(assignment ?? null),
+            save: jest.fn((entity: Partial<EpiAssignment>) => {
+              events.push('save');
+              return Promise.resolve({
+                id: 'assignment-1',
+                company_id: 'company-1',
+                epi_id: 'epi-1',
+                user_id: 'u1',
+                quantidade: 1,
+                ...entity,
+              });
+            }),
+          };
+        },
+        query: jest.fn(() => {
+          events.push('stock');
+          return Promise.resolve(undefined);
+        }),
+      };
+      const auditLog = jest.fn((): Promise<void> => {
+        events.push('audit');
+        return Promise.resolve();
+      });
+      const transaction = jest.fn(
+        async (callback: (manager: unknown) => Promise<unknown>) => {
+          try {
+            const result = await callback(trx);
+            events.push('commit');
+            return result;
+          } catch (error) {
+            events.push('rollback');
+            throw error;
+          }
+        },
+      );
+      const service = makeService({
+        episRepository: {
+          findOne: jest.fn().mockResolvedValue({
+            id: 'epi-1',
+            ca: 'CA-001',
+            validade_ca: null,
+          }),
+        },
+        usersRepository: {
+          findOne: jest
+            .fn()
+            .mockResolvedValue({ id: 'u1', company_id: 'company-1' }),
+        },
+        assignmentsRepository: { manager: { transaction } } as never,
+        auditService: { log: auditLog } as unknown as AuditService,
+      });
+      return { service, events, trx, auditLog };
+    };
+
+    const entregue = () =>
+      ({
+        id: 'assignment-1',
+        company_id: 'company-1',
+        site_id: null,
+        epi_id: 'epi-1',
+        user_id: 'u1',
+        quantidade: 1,
+        status: 'entregue',
+        assinatura_entrega: null,
+        pdf_file_key: null,
+      }) as unknown as EpiAssignment;
+
+    it('create: baixa o estoque e audita com o manager, antes do commit', async () => {
+      const { service, events, trx, auditLog } = harness();
+
+      await service.create(
+        { epi_id: 'epi-1', user_id: 'u1', assinatura_entrega: signature },
+        'actor-1',
+      );
+
+      expect(events).toEqual(['save', 'stock', 'audit', 'commit']);
+      expect((auditLog.mock.calls as unknown[][])[0]?.[1]).toEqual({
+        manager: trx,
+      });
+    });
+
+    it('create: falha da auditoria desfaz a baixa de estoque', async () => {
+      const { service, events, auditLog } = harness();
+      auditLog.mockRejectedValueOnce(new Error('audit insert failed'));
+
+      await expect(
+        service.create(
+          { epi_id: 'epi-1', user_id: 'u1', assinatura_entrega: signature },
+          'actor-1',
+        ),
+      ).rejects.toThrow('audit insert failed');
+
+      expect(events).toEqual(['save', 'stock', 'rollback']);
+    });
+
+    it('update: audita com o manager antes do commit', async () => {
+      const { service, events, trx, auditLog } = harness(entregue());
+
+      await service.update(
+        'assignment-1',
+        { observacoes: 'ajuste' },
+        'actor-1',
+      );
+
+      expect(events).toEqual(['save', 'audit', 'commit']);
+      expect((auditLog.mock.calls as unknown[][])[0]?.[1]).toEqual({
+        manager: trx,
+      });
+    });
+
+    it('returnAssignment: devolve o estoque e audita na mesma transação', async () => {
+      const { service, events, trx, auditLog } = harness(entregue());
+
+      await service.returnAssignment(
+        'assignment-1',
+        { motivo_devolucao: 'fim do uso', assinatura_devolucao: signature },
+        'actor-1',
+      );
+
+      expect(events).toEqual(['save', 'stock', 'audit', 'commit']);
+      expect((auditLog.mock.calls as unknown[][])[0]?.[1]).toEqual({
+        manager: trx,
+      });
+    });
+
+    it('returnAssignment: falha da auditoria desfaz a devolução ao estoque', async () => {
+      const { service, events, auditLog } = harness(entregue());
+      auditLog.mockRejectedValueOnce(new Error('audit insert failed'));
+
+      await expect(
+        service.returnAssignment(
+          'assignment-1',
+          { motivo_devolucao: 'fim do uso', assinatura_devolucao: signature },
+          'actor-1',
+        ),
+      ).rejects.toThrow('audit insert failed');
+
+      expect(events).toEqual(['save', 'stock', 'rollback']);
+    });
+
+    it('replaceAssignment: devolve o estoque e audita na mesma transação', async () => {
+      const { service, events, trx, auditLog } = harness(entregue());
+
+      await service.replaceAssignment(
+        'assignment-1',
+        { motivo_substituicao: 'desgaste' },
+        'actor-1',
+      );
+
+      expect(events).toEqual(['save', 'stock', 'audit', 'commit']);
+      expect((auditLog.mock.calls as unknown[][])[0]?.[1]).toEqual({
+        manager: trx,
+      });
+    });
   });
 });

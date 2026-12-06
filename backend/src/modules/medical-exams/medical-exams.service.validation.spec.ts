@@ -3,6 +3,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { MedicalExamsService } from './medical-exams.service';
 import { MedicalExam } from './entities/medical-exam.entity';
 import type { TenantService } from '../../shared/tenant/tenant.service';
+import { hashMedicalExamResult } from './medical-exam-security.util';
 
 const COMPANY_ID = 'company-uuid-1';
 const USER_ID = 'user-uuid-1';
@@ -83,11 +84,21 @@ describe('MedicalExamsService — validações de cadastro', () => {
     process.env.FIELD_ENCRYPTION_ENABLED = 'true';
     process.env.FIELD_ENCRYPTION_KEY =
       '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    process.env.FIELD_ENCRYPTION_HASH_KEY = 'medical-exam-validation-hash-key';
   });
 
   afterEach(() => {
     process.env = originalEnv;
     jest.clearAllMocks();
+  });
+
+  it('separa os hashes determinísticos de resultado por tenant', () => {
+    const firstTenantHash = hashMedicalExamResult(COMPANY_ID, 'inapto');
+
+    expect(hashMedicalExamResult(COMPANY_ID, 'inapto')).toBe(firstTenantHash);
+    expect(hashMedicalExamResult('company-uuid-2', 'inapto')).not.toBe(
+      firstTenantHash,
+    );
   });
 
   describe('create — validação de datas', () => {
@@ -187,6 +198,26 @@ describe('MedicalExamsService — validações de cadastro', () => {
 
       const arg = repository.create.mock.calls[0][0];
       expect(arg.company_id).toBe(COMPANY_ID);
+    });
+
+    it('persiste hash pesquisável sem expor o resultado cifrado', async () => {
+      const { service, repository } = makeService();
+      repository.save.mockImplementationOnce((payload: MedicalExam) =>
+        Promise.resolve(payload),
+      );
+
+      await service.create({
+        user_id: USER_ID,
+        tipo_exame: 'periodico',
+        resultado: 'apto',
+        data_realizacao: '2025-01-10',
+      });
+
+      const saved = repository.create.mock.calls[0][0];
+      expect(saved.resultado).toMatch(/^enc:v1:/);
+      expect(saved.resultado_hash).toBe(
+        hashMedicalExamResult(COMPANY_ID, 'apto'),
+      );
     });
   });
 

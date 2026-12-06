@@ -1,4 +1,5 @@
 import { RisksService } from './risks.service';
+import { Risk } from './entities/risk.entity';
 
 describe('RisksService (catalog cache)', () => {
   const tenantId = 'tenant-risk-1';
@@ -35,6 +36,22 @@ describe('RisksService (catalog cache)', () => {
     const risksHistoryRepository = {
       create: jest.fn((data: Record<string, unknown>) => data),
       save: jest.fn(),
+    };
+
+    // Executa o callback como o TypeORM faria dentro de uma transação,
+    // entregando um manager que resolve cada entity para o repositório mock.
+    (risksRepository as unknown as { manager: unknown }).manager = {
+      transaction: jest.fn(
+        <TResult>(
+          callback: (manager: {
+            getRepository: (entity: unknown) => unknown;
+          }) => Promise<TResult>,
+        ): Promise<TResult> =>
+          callback({
+            getRepository: (entity: unknown) =>
+              entity === Risk ? risksRepository : risksHistoryRepository,
+          }),
+      ),
     };
 
     const riskCalculationService = {

@@ -34,6 +34,17 @@ function createService(configOverrides: Record<string, string> = {}) {
     save: jest.fn(),
     create: jest.fn((input: Partial<UserMfaRecoveryCode>) => input),
   } as unknown as jest.Mocked<Repository<UserMfaRecoveryCode>>;
+  // Executa o callback como o TypeORM faria dentro de uma transação, entregando
+  // um manager cujo repositório é o próprio mock (para preservar as asserções).
+  const recoveryTransaction = jest.fn(
+    <TResult>(
+      callback: (manager: { getRepository: () => unknown }) => Promise<TResult>,
+    ): Promise<TResult> =>
+      callback({ getRepository: () => recoveryCodeRepository }),
+  );
+  (recoveryCodeRepository as unknown as { manager: unknown }).manager = {
+    transaction: recoveryTransaction,
+  };
   const jwtService = {
     signAsync: jest.fn().mockResolvedValue('signed-step-up-token'),
   } as unknown as jest.Mocked<JwtService>;
@@ -95,6 +106,8 @@ function createService(configOverrides: Record<string, string> = {}) {
     service,
     credentialRepository,
     recoveryCodeRepository,
+    recoveryTransaction,
+    passwordService,
     jwtService,
     configService,
     securityAudit,
@@ -149,6 +162,73 @@ describe('MfaService', () => {
     expect(secondEnrollment.otpAuthUrl).toContain(
       firstEnrollment.manualEntryKey,
     );
+  });
+
+  describe('troca de codigos de recuperacao', () => {
+    const enrollmentParams = {
+      userId: 'admin-1',
+      companyId: 'company-1',
+      label: 'admin@example.com',
+    };
+
+    it('apaga os codigos antigos e grava os novos na mesma transacao', async () => {
+      const { service, recoveryCodeRepository, recoveryTransaction } =
+        createService();
+
+      const result = await service.startEnrollment(enrollmentParams);
+
+      expect(result.recoveryCodes).toHaveLength(10);
+      expect(recoveryTransaction).toHaveBeenCalledTimes(1);
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const deleteMock = recoveryCodeRepository.delete as jest.Mock;
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const saveMock = recoveryCodeRepository.save as jest.Mock;
+      expect(deleteMock).toHaveBeenCalledWith({
+        credential_id: 'credential-1',
+      });
+      expect(saveMock).toHaveBeenCalledTimes(1);
+      const [savedEntities] = saveMock.mock.calls[0] as [unknown[]];
+      expect(savedEntities).toHaveLength(10);
+      expect(deleteMock.mock.invocationCallOrder[0]).toBeLessThan(
+        saveMock.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('nao toca nos codigos antigos quando o hash falha', async () => {
+      const {
+        service,
+        recoveryCodeRepository,
+        recoveryTransaction,
+        passwordService,
+      } = createService();
+      (passwordService.hash as jest.Mock).mockRejectedValue(
+        new Error('argon2 indisponivel'),
+      );
+
+      await expect(service.startEnrollment(enrollmentParams)).rejects.toThrow(
+        'argon2 indisponivel',
+      );
+
+      expect(recoveryTransaction).not.toHaveBeenCalled();
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      expect(recoveryCodeRepository.delete).not.toHaveBeenCalled();
+    });
+
+    it('propaga a falha do save para a transacao desfazer o delete', async () => {
+      const { service, recoveryCodeRepository, recoveryTransaction } =
+        createService();
+      (recoveryCodeRepository.save as jest.Mock).mockRejectedValue(
+        new Error('falha ao gravar'),
+      );
+
+      await expect(service.startEnrollment(enrollmentParams)).rejects.toThrow(
+        'falha ao gravar',
+      );
+
+      // Delete e save rodam dentro do mesmo callback transacional: a rejeicao
+      // faz o TypeORM dar rollback e preserva os codigos antigos.
+      expect(recoveryTransaction).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('resolve auth_user_id UUID valido como fallback no status MFA', async () => {
@@ -225,6 +305,7 @@ describe('MfaService', () => {
     expect(mockedJwtService.signAsync).toHaveBeenCalledWith(
       expect.objectContaining({
         sub: 'user-1',
+        token_type: 'mfa_step_up',
         purpose: 'step_up',
         reason: 'admin_gdpr_delete_user',
         accessJti: 'access-jti-1',
@@ -307,6 +388,7 @@ describe('MfaService', () => {
     expect(signAsyncMock).toHaveBeenCalledWith(
       expect.objectContaining({
         sub: 'user-2',
+        token_type: 'mfa_step_up',
         purpose: 'step_up',
         reason: 'user_role_change',
         accessJti: 'access-jti-2',

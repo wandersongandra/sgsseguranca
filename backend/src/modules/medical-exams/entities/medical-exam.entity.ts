@@ -9,8 +9,16 @@ import {
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
 import { User } from '../../users/entities/user.entity';
+import { encryptedTextTransformer } from '../../../shared/security/encrypted-column.transformer';
 
 @Index('IDX_medical_exams_company_created', ['company_id', 'created_at'])
+@Index(
+  'IDX_medical_exams_company_result_hash',
+  ['company_id', 'resultado_hash'],
+  {
+    where: 'deleted_at IS NULL',
+  },
+)
 @Entity('medical_exams')
 export class MedicalExam extends BaseAuditEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -19,8 +27,11 @@ export class MedicalExam extends BaseAuditEntity {
   @Column()
   tipo_exame: string; // admissional | periodico | retorno | demissional | mudanca_funcao
 
-  @Column()
+  @Column({ transformer: encryptedTextTransformer })
   resultado: string; // apto | inapto | apto_com_restricoes
+
+  @Column({ type: 'varchar', length: 64, nullable: true, select: false })
+  resultado_hash?: string | null;
 
   @Column({ type: 'date' })
   data_realizacao: Date;
@@ -28,13 +39,25 @@ export class MedicalExam extends BaseAuditEntity {
   @Column({ type: 'date', nullable: true })
   data_vencimento: Date | null;
 
-  @Column({ type: 'varchar', nullable: true })
+  @Column({
+    type: 'varchar',
+    nullable: true,
+    transformer: encryptedTextTransformer,
+  })
   medico_responsavel: string | null;
 
-  @Column({ type: 'varchar', nullable: true })
+  @Column({
+    type: 'varchar',
+    nullable: true,
+    transformer: encryptedTextTransformer,
+  })
   crm_medico: string | null;
 
-  @Column({ type: 'text', nullable: true })
+  @Column({
+    type: 'text',
+    nullable: true,
+    transformer: encryptedTextTransformer,
+  })
   observacoes: string | null;
 
   @ManyToOne(() => User)
@@ -61,9 +84,17 @@ export class MedicalExam extends BaseAuditEntity {
   @Column({ type: 'timestamp', nullable: true })
   data_auditoria: Date | null;
 
-  @Column({ type: 'varchar', nullable: true })
+  @Column({
+    type: 'varchar',
+    nullable: true,
+    transformer: encryptedTextTransformer,
+  })
   resultado_auditoria: string | null;
 
-  @Column({ type: 'text', nullable: true })
+  @Column({
+    type: 'text',
+    nullable: true,
+    transformer: encryptedTextTransformer,
+  })
   notas_auditoria: string | null;
 }

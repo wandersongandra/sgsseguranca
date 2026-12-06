@@ -18,6 +18,7 @@ import { safeToLocaleDateString } from '@/lib/date/safeFormat';
 import { ResponsiveDataList } from '@/components/ui/responsive-data-list';
 import { ModalBody, ModalFrame, ModalHeader } from '@/components/ui/modal-frame';
 import { runWithMutationLock } from '@/lib/mutation-lock';
+import { handleApiError } from '@/lib/error-handler';
 import {
   CatalogMobileCard,
   catalogMobileActionClassName,
@@ -87,7 +88,7 @@ export default function SitesPage() {
         void loadSites();
       } catch (error) {
         logger.error('Erro ao excluir site:', error);
-        toast.error('Erro ao excluir obra/setor. Verifique dependencias e tente novamente.');
+        handleApiError(error, 'Excluir obra/setor');
       }
     });
   }

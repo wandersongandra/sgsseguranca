@@ -4,7 +4,6 @@ const RELATIONS = ['pg_stat_statements', 'pg_stat_statements_info'];
 const NEON_EXTENSION_OWNER = 'neondb_owner';
 const NEON_MANAGED_RELATION_OWNER = 'cloud_admin';
 const NEON_MANAGED_ACL_GRANTOR = 'cloud_admin';
-const RUNTIME_ROLE = 'sgs_app';
 const RUNTIME_PRIVILEGED_ROLES = new Set([
   'pg_monitor',
   'pg_read_all_stats',
@@ -33,20 +32,31 @@ function aclRowsFor(acls, relationName) {
   return acls.filter((row) => String(row.relation_name) === relationName);
 }
 
+// O driver `pg` entrega `name[]` como texto ('{a,b}'): ignorá-lo faria o
+// check de membership privilegiada nunca falhar.
 function normalizeRoleNames(value) {
-  if (!Array.isArray(value)) return [];
-  return value
-    .map((role) => String(role || ''))
+  const roles =
+    typeof value === 'string'
+      ? value.replace(/^\{|\}$/g, '').split(',')
+      : value;
+  if (!Array.isArray(roles)) return [];
+  return roles
+    .map((role) => String(role || '').replace(/^"|"$/g, ''))
     .filter((role) => role.length > 0);
 }
 
-function classifyAclEntry({ relationName, acl, requireAdminNormalization }) {
+function classifyAclEntry({
+  relationName,
+  acl,
+  runtimeRole,
+  requireAdminNormalization,
+}) {
   const grantee = String(acl.grantee || '');
   const privilege = String(acl.privilege_type || '');
   const grantor = String(acl.grantor || '');
 
   if (grantee === 'PUBLIC') return [];
-  if (grantee === RUNTIME_ROLE) {
+  if (grantee === runtimeRole) {
     return [`${relationName} has a direct runtime ACL`];
   }
   if (grantee === 'sgs_admin') {
@@ -66,6 +76,7 @@ function classifyAclEntry({ relationName, acl, requireAdminNormalization }) {
 function classifyRelationAcls({
   relationName,
   relationAcls,
+  runtimeRole,
   requireAdminNormalization,
 }) {
   const failures = [];
@@ -95,6 +106,7 @@ function classifyRelationAcls({
       ...classifyAclEntry({
         relationName,
         acl,
+        runtimeRole,
         requireAdminNormalization,
       }),
     );
@@ -109,6 +121,7 @@ function classifyRelationBoundary({
   relationName,
   relationRows,
   acls,
+  runtimeRole,
   requireAdminNormalization,
 }) {
   const relation = relationRows.get(relationName);
@@ -128,6 +141,7 @@ function classifyRelationBoundary({
   const aclResult = classifyRelationAcls({
     relationName,
     relationAcls: aclRowsFor(acls, relationName),
+    runtimeRole,
     requireAdminNormalization,
   });
   return {
@@ -143,6 +157,7 @@ function classifyPgStatStatementsBoundary({
   extensionOwner,
   canSetProviderRole,
   currentUser,
+  runtimeRole,
   runtimePrivilegedMemberships = [],
   requireAdminNormalization = true,
 }) {
@@ -158,7 +173,7 @@ function classifyPgStatStatementsBoundary({
     failures.push('unexpected extension owner for pg_stat_statements');
   }
   if (
-    String(currentUser || '') === NEON_MANAGED_RELATION_OWNER ||
+    String(runtimeRole || currentUser || '') === NEON_MANAGED_RELATION_OWNER ||
     canSetProviderRole
   ) {
     failures.push('unexpected SET ROLE capability for cloud_admin');
@@ -176,6 +191,7 @@ function classifyPgStatStatementsBoundary({
       relationName,
       relationRows,
       acls,
+      runtimeRole: String(runtimeRole || 'sgs_app'),
       requireAdminNormalization,
     });
     failures.push(...result.failures);
@@ -196,17 +212,19 @@ function classifyPgStatStatementsBoundary({
     managedRelationOwner: NEON_MANAGED_RELATION_OWNER,
     managedAclGrantor: NEON_MANAGED_ACL_GRANTOR,
     executorRole: String(currentUser || ''),
+    runtimeRole: String(runtimeRole || currentUser || ''),
     runtimePrivilegedMemberships: normalizedRuntimePrivilegedMemberships,
     pgStatStatementsOwner: relationOwners.pg_stat_statements || null,
     pgStatStatementsInfoOwner: relationOwners.pg_stat_statements_info || null,
     customerCanRevokeProviderAcl: false,
     customerCanSetProviderRole: isTruthy(canSetProviderRole),
-    customerRole: String(currentUser || ''),
+    customerRole: String(runtimeRole || currentUser || ''),
     relations: RELATIONS,
   };
 }
 
 async function inspectPgStatStatementsBoundary(client, options = {}) {
+  const runtimeRole = options.runtimeRole || 'sgs_app';
   const relationResult = await client.query(
     `
       SELECT
@@ -245,15 +263,18 @@ async function inspectPgStatStatementsBoundary(client, options = {}) {
     `,
     [RELATIONS],
   );
-  const roleResult = await client.query(`
-    SELECT
-      current_user AS current_user,
-      pg_has_role(current_user, 'cloud_admin', 'SET') AS can_set_provider_role
-  `);
+  const roleResult = await client.query(
+    `
+      SELECT
+        current_user AS current_user,
+        pg_has_role($1::name, 'cloud_admin', 'SET') AS can_set_provider_role
+    `,
+    [runtimeRole],
+  );
   const runtimeRoleResult = await client.query(
     `
       WITH RECURSIVE inherited_roles(role_oid) AS (
-        SELECT oid FROM pg_roles WHERE rolname = $1
+        SELECT oid FROM pg_roles WHERE rolname = $1::name
         UNION
         SELECT am.roleid
         FROM pg_auth_members am
@@ -261,14 +282,14 @@ async function inspectPgStatStatementsBoundary(client, options = {}) {
         WHERE am.inherit_option
       )
       SELECT COALESCE(
-        array_agg(r.rolname ORDER BY r.rolname),
+        array_agg(r.rolname::text ORDER BY r.rolname),
         ARRAY[]::text[]
       ) AS runtime_privileged_memberships
       FROM inherited_roles ir
       JOIN pg_roles r ON r.oid = ir.role_oid
       WHERE r.rolname = ANY($2::text[])
     `,
-    [RUNTIME_ROLE, [...RUNTIME_PRIVILEGED_ROLES]],
+    [runtimeRole, [...RUNTIME_PRIVILEGED_ROLES]],
   );
 
   const result = classifyPgStatStatementsBoundary({
@@ -277,6 +298,7 @@ async function inspectPgStatStatementsBoundary(client, options = {}) {
     extensionOwner: extensionResult.rows[0]?.extension_owner,
     canSetProviderRole: roleResult.rows[0]?.can_set_provider_role,
     currentUser: roleResult.rows[0]?.current_user,
+    runtimeRole,
     runtimePrivilegedMemberships:
       runtimeRoleResult.rows[0]?.runtime_privileged_memberships,
     requireAdminNormalization: options.requireAdminNormalization !== false,

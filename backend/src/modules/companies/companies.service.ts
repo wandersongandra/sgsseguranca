@@ -36,8 +36,8 @@ import { DDS_THEME_LIBRARY } from '../dds/templates/dds-theme-library';
 import { detectMimeFromMagicBytes } from '../../shared/utils/detect-mime.util';
 import { FileInspectionService } from '../../shared/security/file-inspection.service';
 import { GDPRDeletionService } from '../admin/services/gdpr-deletion.service';
-import { TenantService } from '../../shared/tenant/tenant.service';
 import { ProvisioningDataSourceService } from '../../shared/database/provisioning-datasource.service';
+import { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 
 type ParsedDataUrl = {
   contentType: string;
@@ -76,27 +76,9 @@ export class CompaniesService {
     private readonly documentStorageService: DocumentStorageService,
     private readonly gdprDeletionService: GDPRDeletionService,
     private readonly fileInspectionService: FileInspectionService,
-    private readonly tenantService: TenantService,
     private readonly provisioningDataSource: ProvisioningDataSourceService,
+    private readonly privilegedDb: PrivilegedDbService,
   ) {}
-
-  /**
-   * Executa um callback em contexto super-admin global (RLS bypass).
-   *
-   * Operações inerentemente cross-tenant (enumeração/atualização de empresas
-   * por crons/schedulers) rodam SEM contexto de tenant. Como a tabela
-   * `companies` tem RLS `id = current_company() OR is_super_admin()`, sem este
-   * wrap a RLS filtraria tudo e os jobs (retenção, expiry, SLA, expiração de
-   * trial) seriam enfileirados/atualizados com 0 linhas — silenciosamente.
-   */
-  private runAsGlobalSuperAdmin<T>(callback: () => Promise<T>): Promise<T> {
-    return Promise.resolve(
-      this.tenantService.run(
-        { companyId: undefined, isSuperAdmin: true, siteScope: 'all' },
-        callback,
-      ),
-    );
-  }
 
   async create(
     createCompanyDto: DeepPartial<Company>,
@@ -342,24 +324,30 @@ export class CompaniesService {
 
   /** Marca como trial_expired todos os trials expirados. Retorna a quantidade atualizada. */
   async markExpiredTrials(): Promise<number> {
-    const result = await this.runAsGlobalSuperAdmin(() =>
-      this.companiesRepository
-        .createQueryBuilder()
-        .update(Company)
-        .set({ account_status: 'trial_expired' as const })
-        .where('account_status = :status', { status: 'trialing' })
-        .andWhere('deleted_at IS NULL')
-        .andWhere('trial_ends_at IS NOT NULL')
-        .andWhere('trial_ends_at < :now', { now: new Date() })
-        .execute(),
+    // Operação cross-tenant: roda na conexão privilegiada (sgs_admin) e falha
+    // FECHADO (503) se ela não existir. Na conexão de runtime, a RLS de
+    // `companies` devolveria 0 linhas sem erro desde a migration 361.
+    const result = await this.privilegedDb.withRequiredPrivilegedClient(
+      'companies_mark_expired_trials',
+      (client) =>
+        client.query(
+          `UPDATE "companies"
+              SET "account_status" = 'trial_expired'
+            WHERE "account_status" = 'trialing'
+              AND "deleted_at" IS NULL
+              AND "trial_ends_at" IS NOT NULL
+              AND "trial_ends_at" < $1`,
+          [new Date()],
+        ),
     );
+    const affected = result.rowCount ?? 0;
 
-    if ((result.affected ?? 0) > 0) {
+    if (affected > 0) {
       await this.cacheManager.del('companies:all');
       await this.cacheManager.del('companies:active:ids');
     }
 
-    return result.affected ?? 0;
+    return affected;
   }
 
   /** Retorna empresas em trial expirando em exatamente `daysAhead` dias (janela de 24h). */
@@ -374,21 +362,26 @@ export class CompaniesService {
     );
     const windowEnd = new Date(now.getTime() + daysAhead * 24 * 60 * 60 * 1000);
 
-    return this.runAsGlobalSuperAdmin(() =>
-      this.companiesRepository
-        .createQueryBuilder('company')
-        .select([
-          'company.id',
-          'company.razao_social',
-          'company.email_contato',
-          'company.trial_ends_at',
-        ])
-        .where('company.account_status = :status', { status: 'trialing' })
-        .andWhere('company.status = true')
-        .andWhere('company.deleted_at IS NULL')
-        .andWhere('company.trial_ends_at >= :windowStart', { windowStart })
-        .andWhere('company.trial_ends_at < :windowEnd', { windowEnd })
-        .getMany(),
+    return this.privilegedDb.withRequiredPrivilegedClient(
+      'companies_find_trials_expiring',
+      async (client) => {
+        const result = await client.query<
+          Pick<
+            Company,
+            'id' | 'razao_social' | 'email_contato' | 'trial_ends_at'
+          >
+        >(
+          `SELECT "id", "razao_social", "email_contato", "trial_ends_at"
+             FROM "companies"
+            WHERE "account_status" = 'trialing'
+              AND "status" = true
+              AND "deleted_at" IS NULL
+              AND "trial_ends_at" >= $1
+              AND "trial_ends_at" < $2`,
+          [windowStart, windowEnd],
+        );
+        return result.rows;
+      },
     );
   }
 
@@ -475,13 +468,21 @@ export class CompaniesService {
       return cached;
     }
 
-    const companies = await this.runAsGlobalSuperAdmin(() =>
-      this.companiesRepository.find({
-        select: ['id'],
-        where: { status: true },
-      }),
+    const companies = await this.privilegedDb.withRequiredPrivilegedClient(
+      'companies_find_all_active',
+      async (client) => {
+        const result = await client.query<{ id: string }>(
+          `SELECT "id" FROM "companies"
+            WHERE "status" = true AND "deleted_at" IS NULL`,
+        );
+        return result.rows;
+      },
     );
-    await this.cacheManager.set(cacheKey, companies, 60 * 60 * 1000);
+    // Não cacheia lista vazia: um resultado vazio por falha de visibilidade
+    // desligaria retenção/cleanup/warming por 1h sem nenhum erro.
+    if (companies.length > 0) {
+      await this.cacheManager.set(cacheKey, companies, 60 * 60 * 1000);
+    }
     return companies;
   }
 

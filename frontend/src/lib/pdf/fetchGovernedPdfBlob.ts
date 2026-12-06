@@ -1,5 +1,7 @@
-import api from "@/lib/api";
-import { resolveSafeBrowserUrl } from "@/lib/print-utils";
+import api, { getApiBaseUrl } from '@/lib/api';
+import { resolveSafeBrowserUrl } from '@/lib/print-utils';
+import { classifyApiRequestTarget } from '@/lib/security/api-request-target';
+import { fetchStorageArtifact } from '@/lib/security/fetch-storage-artifact';
 
 /**
  * O link de download de um PDF governado é assinado e de uso único,
@@ -19,12 +21,24 @@ export async function fetchGovernedPdfBlob(
   url: string,
 ): Promise<{ blob: Blob; filename: string | null }> {
   const safeUrl = resolveSafeBrowserUrl(url);
-  const response = await api.get<Blob>(safeUrl, { responseType: "blob" });
-  const contentDisposition = response.headers?.["content-disposition"];
+  const target = classifyApiRequestTarget(safeUrl, getApiBaseUrl() || '');
+  let blob: Blob;
+  let contentDisposition: string | null | undefined;
+
+  if (target === 'storage') {
+    const artifact = await fetchStorageArtifact(safeUrl);
+    blob = artifact.blob;
+    contentDisposition = artifact.contentDisposition;
+  } else if (target === 'first-party') {
+    const response = await api.get<Blob>(safeUrl, { responseType: 'blob' });
+    blob = response.data;
+    contentDisposition = response.headers?.['content-disposition'];
+  } else {
+    throw new Error('Destino do PDF não permitido.');
+  }
+
   const match =
-    typeof contentDisposition === "string"
-      ? contentDisposition.match(/filename="([^"]+)"/)
-      : null;
+    typeof contentDisposition === 'string' ? contentDisposition.match(/filename="([^"]+)"/) : null;
   let filename: string | null = null;
   if (match?.[1]) {
     try {
@@ -33,5 +47,5 @@ export async function fetchGovernedPdfBlob(
       filename = match[1];
     }
   }
-  return { blob: response.data, filename };
+  return { blob, filename };
 }

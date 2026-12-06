@@ -11,7 +11,7 @@ import { Profile } from '../profiles/entities/profile.entity';
 import { Dds } from '../dds/entities/dds.entity';
 import { FileInspectionService } from '../../shared/security/file-inspection.service';
 import { GDPRDeletionService } from '../admin/services/gdpr-deletion.service';
-import { TenantService } from '../../shared/tenant/tenant.service';
+import { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 import { ProvisioningDataSourceService } from '../../shared/database/provisioning-datasource.service';
 import {
   InternalServerErrorException,
@@ -166,10 +166,8 @@ describe('CompaniesService — lifecycle e validação', () => {
           useValue: provisioningDataSource,
         },
         {
-          provide: TenantService,
-          useValue: {
-            run: jest.fn((_ctx: unknown, cb: () => unknown) => cb()),
-          },
+          provide: PrivilegedDbService,
+          useValue: { withRequiredPrivilegedClient: jest.fn() },
         },
       ],
     }).compile();

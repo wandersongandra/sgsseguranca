@@ -1,5 +1,9 @@
 import { Repository } from 'typeorm';
-import { BadRequestException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { DdsService } from './dds.service';
 import { Dds, DdsStatus } from './entities/dds.entity';
 import {
@@ -89,7 +93,11 @@ describe('DdsService', () => {
   >;
   let signaturesService: Pick<
     SignaturesService,
-    'findByDocument' | 'replaceDocumentSignatures' | 'findManyByDocuments'
+    | 'findByDocument'
+    | 'replaceDocumentSignatures'
+    | 'findManyByDocuments'
+    | 'removeByDocumentSystem'
+    | 'cleanupRemovedSignatureEvidence'
   >;
   let publicValidationGrantService: Pick<
     PublicValidationGrantService,
@@ -292,6 +300,10 @@ describe('DdsService', () => {
       findByDocument: jest.fn(() => Promise.resolve([])),
       replaceDocumentSignatures: jest.fn(),
       findManyByDocuments: jest.fn(() => Promise.resolve([])),
+      removeByDocumentSystem: jest.fn(() =>
+        Promise.resolve({ removedCount: 0, evidenceFiles: [] }),
+      ),
+      cleanupRemovedSignatureEvidence: jest.fn(() => Promise.resolve()),
     };
     publicValidationGrantService = {
       issueToken: jest.fn(),
@@ -439,9 +451,18 @@ describe('DdsService', () => {
       data: new Date('2026-03-14T08:00:00.000Z'),
       created_at: new Date('2026-03-14T07:00:00.000Z'),
     } as Dds;
-    const update = jest.fn();
+    const update = jest.fn().mockResolvedValue({ affected: 1 });
+    const lockBuilder = {
+      setLock: jest.fn().mockReturnThis(),
+      whereInIds: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getOne: jest.fn().mockResolvedValue({ ...dds, version: undefined }),
+    };
     const manager = {
-      getRepository: jest.fn(() => ({ update })),
+      getRepository: jest.fn(() => ({
+        update,
+        createQueryBuilder: jest.fn(() => lockBuilder),
+      })),
     };
     repository.findOne.mockResolvedValue(dds);
     (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
@@ -498,8 +519,9 @@ describe('DdsService', () => {
         createdBy: 'user-emissor',
       }),
     );
-    const [id, payload] = update.mock.calls[0] as [
-      string,
+    expect(lockBuilder.setLock).toHaveBeenCalledWith('pessimistic_write');
+    const [criteria, payload] = update.mock.calls[0] as [
+      { id: string; pdf_file_key: unknown },
       {
         pdf_file_key: string;
         pdf_folder_path: string;
@@ -512,7 +534,8 @@ describe('DdsService', () => {
         emitted_user_agent: string | null;
       },
     ];
-    expect(id).toBe('dds-1');
+    expect(criteria.id).toBe('dds-1');
+    expect(criteria.pdf_file_key).toBeDefined();
     expect(payload.pdf_file_key).toBe(
       'documents/company-1/dds/sites/site-1/dds-1/dds-final.pdf',
     );
@@ -526,6 +549,85 @@ describe('DdsService', () => {
     expect(payload.emitted_by_user_id).toBe('user-emissor');
     expect(payload.emitted_ip).toBe('10.10.10.10');
     expect(payload.emitted_user_agent).toBe('jest-agent');
+  });
+
+  describe('attachPdf — conferência dentro da transação do registro governado', () => {
+    const readyDds = () =>
+      ({
+        id: 'dds-1',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        tema: 'DDS Trabalho em Altura',
+        status: DdsStatus.AUDITADO,
+        version: 4,
+        participants: [{ id: 'user-1' }],
+        data: new Date('2026-03-14T08:00:00.000Z'),
+        created_at: new Date('2026-03-14T07:00:00.000Z'),
+      }) as Dds;
+    const pdf = {
+      originalname: 'dds-final.pdf',
+      mimetype: 'application/pdf',
+      buffer: Buffer.from('%PDF-dds'),
+    } as Express.Multer.File;
+
+    /** Executa o `persistEntityMetadata` com um manager cuja linha está na versão dada. */
+    const governanceRuns = (options: {
+      lockedVersion: number;
+      affected: number;
+    }) => {
+      const update = jest
+        .fn()
+        .mockResolvedValue({ affected: options.affected });
+      const manager = {
+        getRepository: jest.fn(() => ({
+          update,
+          createQueryBuilder: jest.fn(() => ({
+            setLock: jest.fn().mockReturnThis(),
+            whereInIds: jest.fn().mockReturnThis(),
+            andWhere: jest.fn().mockReturnThis(),
+            getOne: jest.fn().mockResolvedValue({
+              ...readyDds(),
+              version: options.lockedVersion,
+            }),
+          })),
+        })),
+      };
+      (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+        { user_id: 'user-1', type: 'digital', signature_data: 'sig-1' },
+      ]);
+      (
+        documentGovernanceService.registerFinalDocument as jest.Mock
+      ).mockImplementationOnce(async (input: RegisterFinalDocumentInput) => {
+        await input.persistEntityMetadata?.(manager as never, 'hash-1');
+        return { hash: 'hash-1', registryEntry: { id: 'registry-1' } };
+      });
+      return { update };
+    };
+
+    it('409, nada vinculado e arquivo enviado removido quando o DDS mudou depois da leitura', async () => {
+      // Ex.: uma edição ou reassinatura confirmada entre a leitura e o registro.
+      repository.findOne.mockResolvedValue(readyDds());
+      const { update } = governanceRuns({ lockedVersion: 5, affected: 1 });
+
+      await expect(service.attachPdf('dds-1', pdf)).rejects.toThrow(
+        'O DDS foi modificado por outra operação simultânea',
+      );
+
+      expect(update).not.toHaveBeenCalled();
+      expect(documentStorageService.deleteFile).toHaveBeenCalledTimes(1);
+    });
+
+    it('409 e arquivo removido quando outra emissão já vinculou o PDF', async () => {
+      repository.findOne.mockResolvedValue(readyDds());
+      const { update } = governanceRuns({ lockedVersion: 4, affected: 0 });
+
+      await expect(service.attachPdf('dds-1', pdf)).rejects.toThrow(
+        'O DDS já possui PDF final emitido.',
+      );
+
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(documentStorageService.deleteFile).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('bloqueia atualizacao quando ja existe PDF final anexado', async () => {
@@ -1021,8 +1123,17 @@ describe('DdsService', () => {
       company_id: 'company-1',
     } as Dds;
     const softDelete = jest.fn();
+    const lockQuery = {
+      whereInIds: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      setLock: jest.fn().mockReturnThis(),
+      getOne: jest.fn().mockResolvedValue(dds),
+    };
     const manager = {
-      getRepository: jest.fn(() => ({ softDelete })),
+      getRepository: jest.fn(() => ({
+        softDelete,
+        createQueryBuilder: () => lockQuery,
+      })),
     };
     repository.findOne.mockResolvedValue(dds);
     (
@@ -1040,7 +1151,16 @@ describe('DdsService', () => {
     expect(removeInput.module).toBe('dds');
     expect(removeInput.entityId).toBe('dds-1');
     expect(typeof removeInput.removeEntityState).toBe('function');
+    expect(lockQuery.setLock).toHaveBeenCalledWith('pessimistic_write');
     expect(softDelete).toHaveBeenCalledWith('dds-1');
+
+    // Alterado por outra operação entre a leitura e a exclusão.
+    softDelete.mockClear();
+    repository.findOne.mockResolvedValue({ ...dds, version: 1 });
+    lockQuery.getOne.mockResolvedValue({ ...dds, version: 2 });
+
+    await expect(service.remove('dds-1')).rejects.toThrow(ConflictException);
+    expect(softDelete).not.toHaveBeenCalled();
   });
 
   it('remove o arquivo do DDS do storage quando a governanca falha depois do upload', async () => {
@@ -1375,10 +1495,97 @@ describe('DdsService', () => {
       conteudo: 'Conteudo revisado',
     });
 
-    expect(signatureRepository.delete).toHaveBeenCalledWith({
+    // Soft delete pelo serviço de assinaturas, no manager da transação da
+    // edição; nunca o `delete` físico das linhas.
+    expect(signaturesService.removeByDocumentSystem).toHaveBeenCalledWith(
+      expect.anything(),
+      'dds-1',
+      'DDS',
+      { companyId: 'company-1', siteId: 'site-1' },
+    );
+    expect(signatureRepository.delete).not.toHaveBeenCalled();
+  });
+
+  describe('invalidação de assinaturas no update (soft delete)', () => {
+    const publishedDds = () => ({
+      id: 'dds-1',
       company_id: 'company-1',
-      document_id: 'dds-1',
-      document_type: 'DDS',
+      status: DdsStatus.PUBLICADO,
+      tema: 'DDS antigo',
+      conteudo: 'Conteudo inicial',
+      data: new Date('2026-03-14T08:00:00.000Z'),
+      site_id: 'site-1',
+      facilitador_id: 'facilitador-1',
+      participants: [{ id: 'user-1' }],
+      is_modelo: false,
+    });
+    const evidence = [
+      { id: 'sig-1', signature_data_key: 'signatures/dds-1/team-photo.dat' },
+    ];
+
+    it('invalida pelo mesmo manager da transação e só limpa as evidências depois do commit', async () => {
+      repository.findOne.mockResolvedValue(publishedDds());
+      (
+        signaturesService.removeByDocumentSystem as jest.Mock
+      ).mockResolvedValueOnce({ removedCount: 1, evidenceFiles: evidence });
+      const transaction = (
+        repository as unknown as { manager: { transaction: jest.Mock } }
+      ).manager.transaction;
+      const original = transaction.getMockImplementation() as (
+        callback: (manager: unknown) => Promise<unknown>,
+      ) => Promise<unknown>;
+      let transactionManager: unknown;
+      transaction.mockImplementationOnce(
+        (callback: (manager: unknown) => Promise<unknown>) =>
+          original((manager) => {
+            transactionManager = manager;
+            return callback(manager);
+          }),
+      );
+
+      await service.update('dds-1', {
+        conteudo: 'Conteudo revisado',
+        confirm_signature_reset: true,
+      });
+
+      const removeCalls = (
+        signaturesService.removeByDocumentSystem as jest.Mock
+      ).mock.calls as unknown[][];
+      expect(removeCalls[0]?.[0]).toBe(transactionManager);
+      expect(
+        signaturesService.cleanupRemovedSignatureEvidence,
+      ).toHaveBeenCalledWith(evidence, 'dds-1');
+    });
+
+    it('não toca nas assinaturas quando a edição não as invalida', async () => {
+      repository.findOne.mockResolvedValue(publishedDds());
+
+      await service.update('dds-1', {
+        notas_auditoria: 'apenas nota',
+      } as never);
+
+      expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
+      expect(
+        signaturesService.cleanupRemovedSignatureEvidence,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('desfaz a edição e preserva as evidências quando a invalidação falha', async () => {
+      repository.findOne.mockResolvedValue(publishedDds());
+      (
+        signaturesService.removeByDocumentSystem as jest.Mock
+      ).mockRejectedValueOnce(new Error('signature soft delete failed'));
+
+      await expect(
+        service.update('dds-1', {
+          conteudo: 'Conteudo revisado',
+          confirm_signature_reset: true,
+        }),
+      ).rejects.toThrow('signature soft delete failed');
+
+      expect(
+        signaturesService.cleanupRemovedSignatureEvidence,
+      ).not.toHaveBeenCalled();
     });
   });
 
@@ -1412,6 +1619,100 @@ describe('DdsService', () => {
         conteudo: 'Conteudo revisado',
       }),
     ).rejects.toThrow('DDS com aprovação em andamento não pode ser alterado.');
+  });
+
+  describe('fluxo de aprovação iniciado entre a checagem e a transação', () => {
+    // Iniciar o fluxo não altera a linha do DDS (a `version` não muda), então a
+    // conferência feita antes da transação pode ficar velha.
+    const pendingFlow = () => [
+      {
+        id: 'approval-1',
+        dds_id: 'dds-1',
+        company_id: 'company-1',
+        cycle: 1,
+        level_order: 1,
+        action: DdsApprovalAction.PENDING,
+        created_at: new Date('2026-03-15T09:00:00.000Z'),
+      },
+    ];
+    const publishedDds = () => ({
+      id: 'dds-1',
+      company_id: 'company-1',
+      status: DdsStatus.PUBLICADO,
+      tema: 'DDS antigo',
+      conteudo: 'Conteudo inicial',
+      data: new Date('2026-03-14T08:00:00.000Z'),
+      site_id: 'site-1',
+      facilitador_id: 'facilitador-1',
+      participants: [{ id: 'user-1' }],
+      is_modelo: false,
+    });
+
+    it('update: recusa quando o fluxo ficou pendente depois da checagem inicial', async () => {
+      repository.findOne.mockResolvedValue(publishedDds());
+      approvalRepository.find
+        .mockResolvedValueOnce([]) // checagem antes da transação: sem fluxo
+        .mockResolvedValueOnce(pendingFlow()); // checagem dentro da transação
+
+      await expect(
+        service.update('dds-1', {
+          conteudo: 'Conteudo revisado',
+          confirm_signature_reset: true,
+        }),
+      ).rejects.toThrow(
+        'DDS com aprovação em andamento não pode ser alterado.',
+      );
+
+      expect(transactionalDdsRepository.save).not.toHaveBeenCalled();
+      expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
+    });
+
+    it('replaceSignatures: recusa quando o fluxo ficou pendente depois da checagem inicial', async () => {
+      repository.createQueryBuilder.mockImplementationOnce(() => ({
+        select: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        limit: jest.fn().mockReturnThis(),
+        getRawMany: jest.fn().mockResolvedValue([]),
+      }));
+      repository.findOne.mockResolvedValue(publishedDds());
+      approvalRepository.find
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce(pendingFlow());
+
+      await expect(
+        service.replaceSignatures(
+          'dds-1',
+          {
+            participant_signatures: [
+              { user_id: 'user-1', signature_data: 'sig-1', type: 'digital' },
+            ],
+            team_photos: [],
+          },
+          'operador-1',
+        ),
+      ).rejects.toThrow(
+        'DDS com aprovação em andamento não pode ser alterado.',
+      );
+
+      expect(
+        signaturesService.replaceDocumentSignatures,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('update e replaceSignatures seguem funcionando quando não há fluxo pendente em nenhuma das checagens', async () => {
+      repository.findOne.mockResolvedValue(publishedDds());
+
+      await expect(
+        service.update('dds-1', {
+          conteudo: 'Conteudo revisado',
+          confirm_signature_reset: true,
+        }),
+      ).resolves.toMatchObject({ id: 'dds-1' });
+      // Uma checagem fora e uma dentro da transação.
+      expect(approvalRepository.find).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('replaceSignatures: rejeita quando DDS e um modelo', async () => {

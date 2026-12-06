@@ -857,7 +857,16 @@ export class PtsService {
 
     let saved: Pt;
     try {
-      saved = await this.ptsRepository.save(pt);
+      saved = await this.ptsRepository.manager.transaction(async (manager) => {
+        const persisted = await manager.getRepository(Pt).save(pt);
+        await this.logAudit({
+          action: AuditAction.CREATE,
+          entityId: persisted.id,
+          after: persisted,
+          manager,
+        });
+        return persisted;
+      });
     } catch (error) {
       if (this.isDuplicatePtNumeroError(error)) {
         throw new ConflictException(
@@ -866,11 +875,6 @@ export class PtsService {
       }
       throw error;
     }
-    await this.logAudit({
-      action: AuditAction.CREATE,
-      entityId: saved.id,
-      after: saved,
-    });
     this.logger.log({
       event: 'pt_created',
       ptId: saved.id,
@@ -1309,7 +1313,6 @@ export class PtsService {
   }
 
   async update(id: string, updatePtDto: UpdatePtDto): Promise<Pt> {
-    let before: Pt | null = null;
     const saved = await this.executePtWorkflowTransition(
       id,
       async (lockedRow, manager) => {
@@ -1325,7 +1328,7 @@ export class PtsService {
         this.preservePersistedChecklistAnexoRefs(pt, rest);
         this.assertPtUpdateSiteScope(pt, rest.site_id);
         this.assertPtUpdateDates(pt, rest);
-        before = { ...pt };
+        const before = { ...pt };
 
         await this.validateRelatedEntityScope(
           this.buildPtUpdateScope(pt, rest, executantes),
@@ -1334,15 +1337,16 @@ export class PtsService {
         this.applyPtUpdateFields(pt, rest, status, executantes);
 
         const savedPt = await manager.getRepository(Pt).save(pt);
+        await this.logAudit({
+          action: AuditAction.UPDATE,
+          entityId: savedPt.id,
+          before,
+          after: savedPt,
+          manager,
+        });
         return savedPt;
       },
     );
-    await this.logAudit({
-      action: AuditAction.UPDATE,
-      entityId: saved.id,
-      before,
-      after: saved,
-    });
     this.logger.log({
       event: 'pt_updated',
       ptId: saved.id,
@@ -1633,11 +1637,10 @@ export class PtsService {
     approvedByUserId: string,
     reason?: string,
   ): Promise<Pt> {
-    let before: Pt | null = null;
     const saved = await this.executePtWorkflowTransition(
       id,
       async (pt, manager) => {
-        before = { ...pt };
+        const before = { ...pt };
         this.assertPtDocumentMutable(pt);
         const allowed = PT_ALLOWED_TRANSITIONS[pt.status as PtStatus];
         if (!allowed?.includes(PtStatus.APROVADA)) {
@@ -1662,16 +1665,18 @@ export class PtsService {
         pt.reprovado_por_id = null;
         pt.reprovado_em = undefined;
         pt.reprovado_motivo = undefined;
-        return manager.getRepository(Pt).save(pt);
+        const persisted = await manager.getRepository(Pt).save(pt);
+        await this.logAudit({
+          action: AuditAction.UPDATE,
+          entityId: persisted.id,
+          before,
+          after: persisted,
+          fallbackUserId: approvedByUserId,
+          manager,
+        });
+        return persisted;
       },
     );
-    await this.logAudit({
-      action: AuditAction.UPDATE,
-      entityId: saved.id,
-      before,
-      after: saved,
-      fallbackUserId: approvedByUserId,
-    });
     this.logger.log({
       event: 'pt_approved',
       ptId: saved.id,
@@ -1686,11 +1691,10 @@ export class PtsService {
     rejectedByUserId: string,
     reason: string,
   ): Promise<Pt> {
-    let before: Pt | null = null;
     const saved = await this.executePtWorkflowTransition(
       id,
       async (pt, manager) => {
-        before = { ...pt };
+        const before = { ...pt };
         this.assertPtDocumentMutable(pt);
         const allowed = PT_ALLOWED_TRANSITIONS[pt.status as PtStatus];
         if (!allowed?.includes(PtStatus.CANCELADA)) {
@@ -1719,16 +1723,17 @@ export class PtsService {
           },
           { manager },
         );
+        await this.logAudit({
+          action: AuditAction.UPDATE,
+          entityId: persisted.id,
+          before,
+          after: persisted,
+          fallbackUserId: rejectedByUserId,
+          manager,
+        });
         return persisted;
       },
     );
-    await this.logAudit({
-      action: AuditAction.UPDATE,
-      entityId: saved.id,
-      before,
-      after: saved,
-      fallbackUserId: rejectedByUserId,
-    });
     this.logger.log({
       event: 'pt_rejected',
       ptId: saved.id,
@@ -1743,11 +1748,10 @@ export class PtsService {
     finalizedByUserId: string,
     closure: FinalizePtDto,
   ): Promise<Pt> {
-    let before: Pt | null = null;
     const saved = await this.executePtWorkflowTransition(
       id,
       async (pt, manager) => {
-        before = { ...pt };
+        const before = { ...pt };
         const allowed = PT_ALLOWED_TRANSITIONS[pt.status as PtStatus];
         if (!allowed?.includes(PtStatus.ENCERRADA)) {
           throw new BadRequestException(
@@ -1774,16 +1778,18 @@ export class PtsService {
         pt.data_hora_real_fim = realFim;
         pt.condicao_area_encerramento = closure.condicao_area;
         pt.observacoes_encerramento = closure.observacoes?.trim() || null;
-        return manager.getRepository(Pt).save(pt);
+        const persisted = await manager.getRepository(Pt).save(pt);
+        await this.logAudit({
+          action: AuditAction.UPDATE,
+          entityId: persisted.id,
+          before,
+          after: persisted,
+          fallbackUserId: finalizedByUserId,
+          manager,
+        });
+        return persisted;
       },
     );
-    await this.logAudit({
-      action: AuditAction.UPDATE,
-      entityId: saved.id,
-      before,
-      after: saved,
-      fallbackUserId: finalizedByUserId,
-    });
     this.logger.log({
       event: 'pt_finalized',
       ptId: saved.id,
@@ -1865,7 +1871,15 @@ export class PtsService {
             ...(lockedPt.fotos_evidencia ?? []),
             photo,
           ];
-          return manager.getRepository(Pt).save(lockedPt);
+          const persisted = await manager.getRepository(Pt).save(lockedPt);
+          await this.logAudit({
+            action: AuditAction.UPDATE,
+            entityId: persisted.id,
+            after: { fotos_evidencia: persisted.fotos_evidencia },
+            fallbackUserId: userId,
+            manager,
+          });
+          return persisted;
         },
       );
     } catch (error) {
@@ -1889,12 +1903,6 @@ export class PtsService {
       );
     }
 
-    await this.logAudit({
-      action: AuditAction.UPDATE,
-      entityId: saved.id,
-      after: { fotos_evidencia: saved.fotos_evidencia },
-      fallbackUserId: userId,
-    });
     this.logger.log({
       event: 'pt_evidence_photo_uploaded',
       ptId: saved.id,
@@ -1990,7 +1998,16 @@ export class PtsService {
         removedFileKey = payload?.fileKey;
 
         pt.fotos_evidencia = photos.filter((_, index) => index !== photoIndex);
-        return manager.getRepository(Pt).save(pt);
+        const persisted = await manager.getRepository(Pt).save(pt);
+        await this.logAudit({
+          action: AuditAction.UPDATE,
+          entityId: persisted.id,
+          before: { fotos_evidencia: photos },
+          after: { fotos_evidencia: persisted.fotos_evidencia },
+          fallbackUserId: userId,
+          manager,
+        });
+        return persisted;
       },
     );
 
@@ -2108,10 +2125,30 @@ export class PtsService {
           );
           previousFileKey = previousRef?.fileKey;
 
+          const before = {
+            checklistField,
+            itemIndex,
+            anexo_ref: item.anexo_ref ?? null,
+            anexo_nome: item.anexo_nome ?? null,
+          };
           item.anexo_ref = anexoReference;
           item.anexo_nome = originalName;
           lockedPt[checklistField] = [...items];
-          return manager.getRepository(Pt).save(lockedPt);
+          const persisted = await manager.getRepository(Pt).save(lockedPt);
+          await this.logAudit({
+            action: AuditAction.UPDATE,
+            entityId: persisted.id,
+            before,
+            after: {
+              checklistField,
+              itemIndex,
+              anexo_ref: anexoReference,
+              anexo_nome: originalName,
+            },
+            fallbackUserId: userId,
+            manager,
+          });
+          return persisted;
         },
       );
     } catch (error) {
@@ -2248,16 +2285,17 @@ export class PtsService {
           ...(pt.medicoes_atmosfericas ?? []),
           { ...reading },
         ];
-        return manager.getRepository(Pt).save(pt);
+        const persisted = await manager.getRepository(Pt).save(pt);
+        await this.logAudit({
+          action: AuditAction.UPDATE,
+          entityId: persisted.id,
+          after: { medicoes_atmosfericas: persisted.medicoes_atmosfericas },
+          fallbackUserId: userId,
+          manager,
+        });
+        return persisted;
       },
     );
-
-    await this.logAudit({
-      action: AuditAction.UPDATE,
-      entityId: saved.id,
-      after: { medicoes_atmosfericas: saved.medicoes_atmosfericas },
-      fallbackUserId: userId,
-    });
     this.logger.log({
       event: 'pt_atmospheric_reading_appended',
       ptId: saved.id,
@@ -3028,22 +3066,26 @@ export class PtsService {
     before?: unknown;
     after?: unknown;
     fallbackUserId?: string;
+    manager?: EntityManager;
   }) {
     const userId =
       RequestContext.getUserId() || params.fallbackUserId || 'system';
     const companyId = this.getTenantContextOrThrow().companyId;
-    await this.auditService.log({
-      userId,
-      action: params.action,
-      entity: 'PT',
-      entityId: params.entityId,
-      changes: {
-        before: params.before ?? null,
-        after: params.after ?? null,
+    await this.auditService.log(
+      {
+        userId,
+        action: params.action,
+        entity: 'PT',
+        entityId: params.entityId,
+        changes: {
+          before: params.before ?? null,
+          after: params.after ?? null,
+        },
+        ip: (RequestContext.get('ip') as string) || 'unknown',
+        userAgent: RequestContext.get('userAgent') || 'unknown',
+        companyId,
       },
-      ip: (RequestContext.get('ip') as string) || 'unknown',
-      userAgent: RequestContext.get('userAgent') || 'unknown',
-      companyId,
-    });
+      params.manager ? { manager: params.manager } : undefined,
+    );
   }
 }

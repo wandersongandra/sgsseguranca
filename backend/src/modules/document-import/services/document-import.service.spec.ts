@@ -1,4 +1,6 @@
 ﻿import {
+  ConflictException,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
   UnprocessableEntityException,
@@ -60,7 +62,9 @@ describe('DocumentImportService', () => {
     update: jest.Mock;
     delete: jest.Mock;
     createQueryBuilder: jest.Mock;
+    manager: { transaction: jest.Mock };
   };
+  let events: string[];
   let queryBuilder: {
     where: jest.Mock;
     andWhere: jest.Mock;
@@ -82,6 +86,7 @@ describe('DocumentImportService', () => {
     validateDocument: jest.Mock;
   };
   let ddsService: {
+    findByIdIncludingDeleted: jest.Mock;
     create: jest.Mock;
     findOne: jest.Mock;
   };
@@ -118,7 +123,29 @@ describe('DocumentImportService', () => {
       update: jest.fn().mockResolvedValue({ affected: 1 }),
       delete: jest.fn().mockResolvedValue({ affected: 1 }),
       createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
+      // Executa o callback como o TypeORM faria dentro de uma transação,
+      // entregando um manager que resolve a entity para o repositório mock.
+      manager: {
+        transaction: jest.fn(
+          async <T>(
+            callback: (manager: { getRepository: () => unknown }) => Promise<T>,
+          ): Promise<T> => {
+            events.push('tx:begin');
+            try {
+              const result = await callback({
+                getRepository: () => repository,
+              });
+              events.push('tx:commit');
+              return result;
+            } catch (error) {
+              events.push('tx:rollback');
+              throw error;
+            }
+          },
+        ),
+      },
     };
+    events = [];
     fileParserService = {
       generateFileHash: jest.fn().mockReturnValue('hash-1'),
       extractText: jest.fn().mockResolvedValue('conteudo extraido'),
@@ -148,6 +175,7 @@ describe('DocumentImportService', () => {
       }),
     };
     ddsService = {
+      findByIdIncludingDeleted: jest.fn().mockResolvedValue(null),
       create: jest.fn(),
       findOne: jest.fn(),
     };
@@ -725,23 +753,24 @@ describe('DocumentImportService', () => {
   });
 
   it('cria rascunho DDS somente após confirmação humana', async () => {
-    queryBuilder.getOne.mockResolvedValue(
-      makeDocumentImport({
-        id: DOCUMENT_ID,
-        status: DocumentImportStatus.COMPLETED,
+    const record = makeDocumentImport({
+      id: DOCUMENT_ID,
+      status: DocumentImportStatus.COMPLETED,
+      tipoDocumento: 'DDS',
+      jsonEstruturado: {
         tipoDocumento: 'DDS',
-        jsonEstruturado: {
-          tipoDocumento: 'DDS',
-          tema: 'DDS Importado',
-          conteudo: 'Conteudo importado',
-          data: '2026-03-20T10:00:00.000Z',
-          nrsCitadas: [],
-          riscos: [],
-          epis: [],
-          assinaturas: [],
-        },
-      }),
-    );
+        tema: 'DDS Importado',
+        conteudo: 'Conteudo importado',
+        data: '2026-03-20T10:00:00.000Z',
+        nrsCitadas: [],
+        riscos: [],
+        epis: [],
+        assinaturas: [],
+      },
+    });
+    queryBuilder.getOne.mockResolvedValue(record);
+    // Leitura travada (FOR UPDATE) feita na reserva da criação.
+    repository.findOne.mockResolvedValue(record);
     ddsService.create.mockResolvedValue({
       id: 'dds-1',
       status: 'rascunho',
@@ -760,14 +789,21 @@ describe('DocumentImportService', () => {
       },
     );
 
-    expect(ddsService.create).toHaveBeenCalledWith({
-      tema: 'DDS Validado',
-      conteudo: 'Conteúdo validado',
-      data: '2026-03-20',
-      site_id: '11111111-1111-4111-8111-111111111111',
-      facilitador_id: '22222222-2222-4222-8222-222222222222',
-      participants: ['33333333-3333-4333-8333-333333333333'],
-    });
+    expect(ddsService.create).toHaveBeenCalledWith(
+      {
+        tema: 'DDS Validado',
+        conteudo: 'Conteúdo validado',
+        data: '2026-03-20',
+        site_id: '11111111-1111-4111-8111-111111111111',
+        facilitador_id: '22222222-2222-4222-8222-222222222222',
+        participants: ['33333333-3333-4333-8333-333333333333'],
+      },
+      {
+        id: expect.stringMatching(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+        ) as string,
+      },
+    );
     const [, updatePayload] = repository.update.mock.calls.at(-1) as [
       { id: string; empresaId: string },
       { metadata?: DocumentImport['metadata'] },
@@ -835,6 +871,272 @@ describe('DocumentImportService', () => {
       documentId: DOCUMENT_ID,
       ddsId: 'dds-1',
       status: 'rascunho',
+    });
+  });
+
+  describe('createDdsDraftFromImport — reserva contra DDS duplicado', () => {
+    const dto = {
+      tema: 'DDS Validado',
+      conteudo: 'Conteúdo validado',
+      data: '2026-03-20',
+      site_id: '11111111-1111-4111-8111-111111111111',
+      facilitador_id: '22222222-2222-4222-8222-222222222222',
+      participants: [],
+    };
+
+    const completedImport = (metadata: DocumentImport['metadata'] = {}) =>
+      makeDocumentImport({
+        id: DOCUMENT_ID,
+        status: DocumentImportStatus.COMPLETED,
+        tipoDocumento: 'DDS',
+        metadata,
+        jsonEstruturado: {
+          tipoDocumento: 'DDS',
+          tema: 'DDS Importado',
+          conteudo: 'Conteudo importado',
+          data: '2026-03-20T10:00:00.000Z',
+          nrsCitadas: [],
+          riscos: [],
+          epis: [],
+          assinaturas: [],
+        },
+      });
+
+    /** Leitura sem lock (`queryBuilder`) e leitura travada (`findOne`). */
+    const arrange = (
+      unlocked: DocumentImport['metadata'] = {},
+      locked: DocumentImport['metadata'] = unlocked,
+    ) => {
+      queryBuilder.getOne.mockResolvedValue(completedImport(unlocked));
+      repository.findOne.mockResolvedValue(completedImport(locked));
+    };
+
+    const serviceLogger = () =>
+      (service as unknown as { logger: Logger }).logger;
+
+    beforeEach(() => {
+      Object.assign(service, { ddsLinkRetryDelayMs: 0 });
+      ddsService.create.mockImplementation(() => {
+        events.push('dds:create');
+        return Promise.resolve({ id: 'dds-1', status: 'rascunho' });
+      });
+      repository.update.mockImplementation(
+        (_where: unknown, patch: { metadata?: DocumentImport['metadata'] }) => {
+          events.push(`update:${patch.metadata?.autoCreateDds?.state ?? '?'}`);
+          return Promise.resolve({ affected: 1 });
+        },
+      );
+    });
+
+    it('reaproveita o DDS que uma tentativa interrompida já tinha criado', async () => {
+      arrange();
+      ddsService.findByIdIncludingDeleted.mockResolvedValue({
+        id: 'dds-orfao',
+        status: 'rascunho',
+        deleted_at: null,
+      });
+
+      const result = await service.createDdsDraftFromImport(
+        DOCUMENT_ID,
+        COMPANY_ID,
+        dto,
+      );
+
+      expect(result?.ddsId).toBe('dds-orfao');
+      expect(ddsService.create).not.toHaveBeenCalled();
+    });
+
+    it('gera um DDS novo quando o anterior da importação foi excluído', async () => {
+      arrange();
+      ddsService.findByIdIncludingDeleted.mockResolvedValue({
+        id: 'dds-excluido',
+        deleted_at: new Date(),
+      });
+
+      await service.createDdsDraftFromImport(DOCUMENT_ID, COMPANY_ID, dto);
+
+      expect(ddsService.create).toHaveBeenCalledWith(
+        expect.objectContaining({ tema: dto.tema }),
+        undefined,
+      );
+    });
+
+    it('reserva a criação ANTES de criar o DDS e só depois vincula', async () => {
+      arrange();
+
+      const result = await service.createDdsDraftFromImport(
+        DOCUMENT_ID,
+        COMPANY_ID,
+        dto,
+      );
+
+      expect(events).toEqual([
+        'tx:begin',
+        'update:pending',
+        'tx:commit',
+        'dds:create',
+        'update:created',
+      ]);
+      expect(result).toEqual({
+        documentId: DOCUMENT_ID,
+        ddsId: 'dds-1',
+        status: 'rascunho',
+      });
+    });
+
+    it('lê a linha da importação com FOR UPDATE para serializar requisições simultâneas', async () => {
+      arrange();
+
+      await service.createDdsDraftFromImport(DOCUMENT_ID, COMPANY_ID, dto);
+
+      expect(repository.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({
+          lock: { mode: 'pessimistic_write' },
+          loadEagerRelations: false,
+        }),
+      );
+    });
+
+    it('reserva recente de outra requisição → 409 e nenhum DDS é criado', async () => {
+      arrange({
+        autoCreateDds: {
+          state: 'pending',
+          requestedAt: new Date().toISOString(),
+        },
+      });
+
+      await expect(
+        service.createDdsDraftFromImport(DOCUMENT_ID, COMPANY_ID, dto),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(ddsService.create).not.toHaveBeenCalled();
+      expect(repository.update).not.toHaveBeenCalled();
+    });
+
+    it('reserva expirada (processo caiu) não trava a importação para sempre', async () => {
+      const warn = jest
+        .spyOn(serviceLogger(), 'warn')
+        .mockImplementation(() => undefined);
+      arrange({
+        autoCreateDds: {
+          state: 'pending',
+          requestedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+        },
+      });
+
+      const result = await service.createDdsDraftFromImport(
+        DOCUMENT_ID,
+        COMPANY_ID,
+        dto,
+      );
+
+      expect(ddsService.create).toHaveBeenCalledTimes(1);
+      expect(result?.ddsId).toBe('dds-1');
+      expect(JSON.stringify(warn.mock.calls)).toContain(
+        'document_import_dds_stale_claim_retry',
+      );
+    });
+
+    it('outra requisição vinculou o DDS enquanto esta esperava o lock → reaproveita, sem criar', async () => {
+      arrange(
+        {},
+        {
+          autoCreatedDdsId: 'dds-concorrente',
+          autoCreateDds: { state: 'created', ddsId: 'dds-concorrente' },
+        },
+      );
+      ddsService.findOne.mockResolvedValue({
+        id: 'dds-concorrente',
+        status: 'rascunho',
+      });
+
+      const result = await service.createDdsDraftFromImport(
+        DOCUMENT_ID,
+        COMPANY_ID,
+        dto,
+      );
+
+      expect(ddsService.create).not.toHaveBeenCalled();
+      expect(ddsService.findOne).toHaveBeenCalledWith('dds-concorrente');
+      expect(result?.ddsId).toBe('dds-concorrente');
+    });
+
+    it('falha ao criar o DDS libera a reserva (state failed) e relança o erro', async () => {
+      arrange();
+      ddsService.create.mockRejectedValue(new Error('site inválido'));
+
+      await expect(
+        service.createDdsDraftFromImport(DOCUMENT_ID, COMPANY_ID, dto),
+      ).rejects.toThrow('site inválido');
+
+      expect(events).toContain('update:failed');
+      expect(events).not.toContain('update:created');
+      const [, failedPatch] = repository.update.mock.calls.at(-1) as [
+        unknown,
+        { metadata: DocumentImport['metadata'] },
+      ];
+      expect(failedPatch.metadata?.autoCreateDds?.error).toBe('site inválido');
+    });
+
+    it('uma reserva marcada como failed não bloqueia a nova tentativa', async () => {
+      arrange({
+        autoCreateDds: { state: 'failed', error: 'tentativa anterior' },
+      });
+
+      const result = await service.createDdsDraftFromImport(
+        DOCUMENT_ID,
+        COMPANY_ID,
+        dto,
+      );
+
+      expect(ddsService.create).toHaveBeenCalledTimes(1);
+      expect(result?.ddsId).toBe('dds-1');
+    });
+
+    it('vincula com retentativas se a gravação falhar de forma transitória', async () => {
+      arrange();
+      repository.update
+        .mockResolvedValueOnce({ affected: 1 }) // reserva
+        .mockRejectedValueOnce(new Error('timeout'))
+        .mockRejectedValueOnce(new Error('timeout'))
+        .mockResolvedValueOnce({ affected: 1 });
+
+      const result = await service.createDdsDraftFromImport(
+        DOCUMENT_ID,
+        COMPANY_ID,
+        dto,
+      );
+
+      expect(result?.ddsId).toBe('dds-1');
+      expect(repository.update).toHaveBeenCalledTimes(4);
+      expect(ddsService.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('se o vínculo nunca funcionar, devolve o DDS criado (sem 500) e loga o id para reconciliação', async () => {
+      const error = jest
+        .spyOn(serviceLogger(), 'error')
+        .mockImplementation(() => undefined);
+      arrange();
+      repository.update
+        .mockResolvedValueOnce({ affected: 1 }) // reserva
+        .mockRejectedValue(new Error('db down'));
+
+      const result = await service.createDdsDraftFromImport(
+        DOCUMENT_ID,
+        COMPANY_ID,
+        dto,
+      );
+
+      // Responder 500 convidaria o usuário a repetir e criar um segundo DDS.
+      expect(result).toEqual({
+        documentId: DOCUMENT_ID,
+        ddsId: 'dds-1',
+        status: 'rascunho',
+      });
+      expect(ddsService.create).toHaveBeenCalledTimes(1);
+      const logged = JSON.stringify(error.mock.calls);
+      expect(logged).toContain('document_import_dds_link_failed');
+      expect(logged).toContain('dds-1');
     });
   });
 

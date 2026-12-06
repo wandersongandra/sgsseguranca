@@ -1374,10 +1374,14 @@ export class DashboardService {
               .andWhere('training.deleted_at IS NULL')
               .andWhere('user.company_id = :companyId', { companyId })
               .andWhere('user.site_id = :siteId', { siteId: scope.siteId })
+              .andWhere(this.notSupersededSql(), { companyId, now })
               .getCount()
-          : this.trainingsRepository.count({
-              where: { company_id: companyId } as never,
-            }),
+          : this.trainingsRepository
+              .createQueryBuilder('training')
+              .where('training.company_id = :companyId', { companyId })
+              .andWhere('training.deleted_at IS NULL')
+              .andWhere(this.notSupersededSql(), { companyId, now })
+              .getCount(),
         0,
       ),
       safe(
@@ -1390,12 +1394,14 @@ export class DashboardService {
               .andWhere('training.data_vencimento >= :now', { now })
               .andWhere('user.company_id = :companyId', { companyId })
               .andWhere('user.site_id = :siteId', { siteId: scope.siteId })
+              .andWhere(this.notSupersededSql(), { companyId, now })
               .getCount()
           : this.trainingsRepository
               .createQueryBuilder('training')
               .where('training.company_id = :companyId', { companyId })
               .andWhere('training.deleted_at IS NULL')
               .andWhere('training.data_vencimento >= :now', { now })
+              .andWhere(this.notSupersededSql(), { companyId, now })
               .getCount(),
         0,
       ),
@@ -1572,12 +1578,34 @@ export class DashboardService {
           (SELECT COUNT(*)::int
              FROM "trainings" training
             WHERE training."company_id" = $1
-              AND training."deleted_at" IS NULL) AS "trainingsCount",
+              AND training."deleted_at" IS NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM "trainings" t2
+                 WHERE t2."company_id" = $1
+                   AND t2."deleted_at" IS NULL
+                   AND t2."user_id" = training."user_id"
+                   AND LOWER(TRIM(t2."nome")) = LOWER(TRIM(training."nome"))
+                   AND LOWER(TRIM(COALESCE(t2."nr_codigo", ''))) = LOWER(TRIM(COALESCE(training."nr_codigo", '')))
+                   AND t2."data_vencimento" > training."data_vencimento"
+                   AND t2."data_conclusao" <= $2
+                   AND (t2."data_vencimento" >= $2 OR t2."bloqueia_operacao_quando_vencido" = true)
+              )) AS "trainingsCount",
           (SELECT COUNT(*)::int
              FROM "trainings" training
             WHERE training."company_id" = $1
               AND training."deleted_at" IS NULL
-              AND training."data_vencimento" >= $2) AS "validTrainingsCount",
+              AND training."data_vencimento" >= $2
+              AND NOT EXISTS (
+                SELECT 1 FROM "trainings" t2
+                 WHERE t2."company_id" = $1
+                   AND t2."deleted_at" IS NULL
+                   AND t2."user_id" = training."user_id"
+                   AND LOWER(TRIM(t2."nome")) = LOWER(TRIM(training."nome"))
+                   AND LOWER(TRIM(COALESCE(t2."nr_codigo", ''))) = LOWER(TRIM(COALESCE(training."nr_codigo", '')))
+                   AND t2."data_vencimento" > training."data_vencimento"
+                   AND t2."data_conclusao" <= $2
+                   AND (t2."data_vencimento" >= $2 OR t2."bloqueia_operacao_quando_vencido" = true)
+              )) AS "validTrainingsCount",
           COALESCE((
             SELECT SUM(duplicate_groups.total)::int
               FROM (
@@ -2957,6 +2985,20 @@ export class DashboardService {
         }`,
       );
     }
+  }
+
+  private notSupersededSql(): string {
+    return `NOT EXISTS (
+      SELECT 1 FROM "trainings" t2
+       WHERE t2."company_id" = :companyId
+         AND t2."deleted_at" IS NULL
+         AND t2."user_id" = training."user_id"
+         AND LOWER(TRIM(t2."nome")) = LOWER(TRIM(training."nome"))
+         AND LOWER(TRIM(COALESCE(t2."nr_codigo", ''))) = LOWER(TRIM(COALESCE(training."nr_codigo", '')))
+         AND t2."data_vencimento" > training."data_vencimento"
+         AND t2."data_conclusao" <= :now
+         AND (t2."data_vencimento" >= :now OR t2."bloqueia_operacao_quando_vencido" = true)
+    )`;
   }
 
   private toPercent(value: number, total: number): number {

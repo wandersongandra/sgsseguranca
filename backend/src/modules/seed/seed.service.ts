@@ -241,6 +241,13 @@ export class SeedService implements OnApplicationBootstrap {
         )
       ).filter((u): u is User => u !== null);
 
+      if (isProduction && (targetAdmin || oldAdmins.length > 0)) {
+        this.logger.warn(
+          'Seed em produção não altera contas administrativas existentes; use o fluxo auditado de gestão de usuários.',
+        );
+        return;
+      }
+
       if (targetAdmin) {
         this.logger.log(
           `Atualizando senha do admin existente (CPF=${targetCpfMasked})`,

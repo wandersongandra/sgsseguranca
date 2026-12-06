@@ -23,6 +23,17 @@ export enum DocumentRegistryStatus {
   'iso_week',
 ])
 @Index('IDX_document_registry_module_entity', ['module', 'entity_id'])
+@Index(
+  'UQ_document_registry_source_active',
+  ['module', 'entity_id', 'document_type'],
+  {
+    unique: true,
+    where: '"deleted_at" IS NULL',
+  },
+)
+@Index('UQ_document_registry_module_document_code_ci_active', {
+  synchronize: false,
+})
 @Index('IDX_document_registry_company_status_expiry', [
   'company_id',
   'status',

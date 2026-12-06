@@ -16,6 +16,11 @@ import { PhotographicReportDay } from './photographic-report-day.entity';
   'report_id',
   'image_order',
 ])
+@Index(
+  'UQ_photographic_report_images_report_order_active',
+  ['report_id', 'image_order'],
+  { unique: true, where: '"deleted_at" IS NULL' },
+)
 export class PhotographicReportImage extends BaseAuditEntity {
   @PrimaryGeneratedColumn('uuid')
   id: string;

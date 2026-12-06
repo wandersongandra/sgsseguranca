@@ -20,7 +20,7 @@ describe('file-upload.interceptor helpers', () => {
     const options = createGovernedVideoUploadOptions();
 
     expect(options.storage).toBeDefined();
-    expect(options.limits?.fileSize).toBe(75 * 1024 * 1024 + 1);
+    expect(options.limits).toMatchObject({ fileSize: 75 * 1024 * 1024 + 1 });
   });
 
   afterEach(() => {

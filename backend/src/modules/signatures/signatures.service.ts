@@ -66,6 +66,11 @@ import {
   isAcceptedSignatureType,
 } from './signature-proof.util';
 
+export type RemovedSignatureEvidence = {
+  removedCount: number;
+  evidenceFiles: Array<Pick<Signature, 'id' | 'signature_data_key'>>;
+};
+
 type SignatureWriteInput = Omit<CreateSignatureDto, 'company_id'> & {
   company_id?: string;
   signer_user_id?: string;
@@ -305,16 +310,20 @@ export class SignaturesService {
     });
     const replaceWithinTransaction = async (manager: EntityManager) => {
       const signatureRepository = manager.getRepository(Signature);
+      // Soft delete só das assinaturas ativas: o `delete` físico anterior
+      // apagava também as linhas já invalidadas (por edição do documento),
+      // desfazendo a preservação do histórico de evidências.
       const where = {
         document_id: input.document_id,
         document_type: documentType,
         ...(effectiveCompanyId ? { company_id: effectiveCompanyId } : {}),
+        deleted_at: IsNull(),
       };
       const replacedSignatures = await signatureRepository.find({
         where,
         select: ['id', 'signature_data_key'],
       });
-      await signatureRepository.delete(where);
+      await signatureRepository.softDelete(where);
 
       const created: Signature[] = [];
       for (const signatureInput of input.signatures) {
@@ -786,14 +795,28 @@ export class SignaturesService {
     );
   }
 
+  /**
+   * Invalida (soft delete) as assinaturas ativas de um documento DENTRO da
+   * transação do chamador, para que a invalidação confirme ou desfaça junto com
+   * a mudança do documento que a motivou.
+   *
+   * Os arquivos de evidência externalizados NÃO são apagados aqui (o storage não
+   * participa da transação): o chamador deve passar `evidenceFiles` a
+   * `cleanupRemovedSignatureEvidence` só depois do commit.
+   *
+   * Só as assinaturas ativas são afetadas: sem `deleted_at IS NULL`, repetir a
+   * invalidação reescreveria a data de exclusão das já invalidadas e inflaria a
+   * contagem.
+   */
   async removeByDocumentSystem(
+    manager: EntityManager,
     document_id: string,
     document_type: string,
     knownDocumentScope?: {
       companyId: string;
       siteId?: string | null;
     },
-  ): Promise<number> {
+  ): Promise<RemovedSignatureEvidence> {
     const tenantId = this.tenantService.getTenantId();
     if (knownDocumentScope) {
       this.assertKnownDocumentScopeVisibleForCurrentScope(knownDocumentScope);
@@ -803,27 +826,31 @@ export class SignaturesService {
         documentType: document_type,
       });
     }
-    const where = tenantId
-      ? {
-          document_id,
-          document_type,
-          company_id: tenantId,
-        }
-      : {
-          document_id,
-          document_type,
-        };
-    const signatures = await this.signaturesRepository.find({
-      where: { ...where, deleted_at: IsNull() },
+    const where = {
+      document_id,
+      document_type,
+      ...(tenantId ? { company_id: tenantId } : {}),
+      deleted_at: IsNull(),
+    };
+    const signatureRepository = manager.getRepository(Signature);
+    const evidenceFiles = await signatureRepository.find({
+      where,
       select: ['id', 'signature_data_key'],
     });
-    const deleteResult = await this.signaturesRepository.softDelete(where);
-    await this.cleanupSignatureEvidenceFiles(
-      signatures,
-      `signatures:remove-document-system:${document_id}`,
-    );
+    const deleteResult = await signatureRepository.softDelete(where);
 
-    return deleteResult.affected ?? 0;
+    return { removedCount: deleteResult.affected ?? 0, evidenceFiles };
+  }
+
+  /** Apaga do storage as evidências devolvidas por `removeByDocumentSystem`. */
+  async cleanupRemovedSignatureEvidence(
+    evidenceFiles: RemovedSignatureEvidence['evidenceFiles'],
+    documentId: string,
+  ): Promise<void> {
+    await this.cleanupSignatureEvidenceFiles(
+      evidenceFiles,
+      `signatures:remove-document-system:${documentId}`,
+    );
   }
 
   async verifyById(signatureId: string): Promise<{

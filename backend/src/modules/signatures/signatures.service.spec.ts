@@ -8,7 +8,7 @@ import type { UsersService } from '../users/users.service';
 import type { ForensicTrailService } from '../forensic-trail/forensic-trail.service';
 import { FORENSIC_EVENT_TYPES } from '../forensic-trail/forensic-trail.constants';
 import type { AppendForensicTrailEventInput } from '../forensic-trail/forensic-trail.service';
-import type { DataSource } from 'typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
 import { Apr, AprStatus } from '../aprs/entities/apr.entity';
 import { Dds } from '../dds/entities/dds.entity';
 import { Cat } from '../cats/entities/cat.entity';
@@ -418,12 +418,13 @@ describe('SignaturesService', () => {
       'derived-key',
       expect.stringContaining('participante-1'),
     );
-    expect(transactionalRepository.delete).toHaveBeenCalledWith(
+    expect(transactionalRepository.softDelete).toHaveBeenCalledWith(
       expect.objectContaining({
         document_id: 'dds-1',
         document_type: 'DDS',
       }),
     );
+    expect(transactionalRepository.delete).not.toHaveBeenCalled();
     const persistedSignature = savedEntities[0];
 
     expect(persistedSignature).toEqual(
@@ -509,12 +510,32 @@ describe('SignaturesService', () => {
     });
 
     expect(repository.manager.transaction).not.toHaveBeenCalled();
-    expect(transactionalRepository.delete).toHaveBeenCalledWith(
+    expect(transactionalRepository.softDelete).toHaveBeenCalledWith(
       expect.objectContaining({
         document_id: 'dds-1',
         document_type: 'DDS',
       }),
     );
+  });
+
+  it('substitui por soft delete só das assinaturas ativas, preservando o histórico já invalidado', async () => {
+    await service.replaceDocumentSignatures({
+      document_id: 'dds-1',
+      document_type: 'DDS',
+      company_id: 'company-1',
+      authenticated_user_id: 'operador-1',
+      signatures: [],
+    });
+
+    // Antes: `delete` físico sem filtro, que apagava também as linhas já
+    // invalidadas por uma edição do documento.
+    expect(transactionalRepository.delete).not.toHaveBeenCalled();
+    const [findOptions] = transactionalRepository.find.mock
+      .calls[0] as unknown as [{ where: { deleted_at: unknown } }];
+    const [softDeleteCriteria] = transactionalRepository.softDelete.mock
+      .calls[0] as unknown as [{ deleted_at: unknown }];
+    expect(findOptions.where.deleted_at).toBeDefined();
+    expect(softDeleteCriteria.deleted_at).toBeDefined();
   });
 
   it('hidrata signature_data externalizado ao listar assinaturas do documento', async () => {
@@ -883,48 +904,101 @@ describe('SignaturesService', () => {
     );
   });
 
-  it('remove evidências externalizadas do storage após exclusão interna', async () => {
-    repository.find.mockResolvedValue([
-      {
-        id: 'signature-1',
-        signature_data_key: 'signatures/apr-1/digital.dat',
-      },
-    ]);
+  describe('removeByDocumentSystem (dentro da transação do chamador)', () => {
+    const transactionManager = () =>
+      ({
+        getRepository: jest.fn(() => transactionalRepository),
+      }) as unknown as EntityManager;
 
-    await expect(service.removeByDocumentSystem('apr-1', 'APR')).resolves.toBe(
-      1,
-    );
+    it('invalida pelo manager recebido e devolve as evidências sem apagá-las do storage', async () => {
+      transactionalRepository.find.mockResolvedValue([
+        {
+          id: 'signature-1',
+          signature_data_key: 'signatures/apr-1/digital.dat',
+        } as unknown as Signature,
+      ]);
 
-    expect(storageService.deleteFile).toHaveBeenCalledWith(
-      expect.objectContaining({ key: 'signatures/apr-1/digital.dat' }),
-    );
-  });
+      const result = await service.removeByDocumentSystem(
+        transactionManager(),
+        'apr-1',
+        'APR',
+      );
 
-  it('permite exclusão interna após soft delete quando o escopo conhecido pertence à obra', async () => {
-    repository.find.mockResolvedValue([]);
-    useSiteScopedTenant();
+      expect(result).toEqual({
+        removedCount: 1,
+        evidenceFiles: [
+          {
+            id: 'signature-1',
+            signature_data_key: 'signatures/apr-1/digital.dat',
+          },
+        ],
+      });
+      // O storage não participa da transação: nada é apagado antes do commit.
+      expect(storageService.deleteFile).not.toHaveBeenCalled();
+      expect(repository.softDelete).not.toHaveBeenCalled();
+      expect(repository.manager.transaction).not.toHaveBeenCalled();
+    });
 
-    await expect(
-      service.removeByDocumentSystem('checklist-removido', 'CHECKLIST', {
-        companyId: 'company-1',
-        siteId: 'site-a',
-      }),
-    ).resolves.toBe(1);
-  });
+    it('afeta só as assinaturas ativas (não reescreve a data de exclusão das já invalidadas)', async () => {
+      await service.removeByDocumentSystem(
+        transactionManager(),
+        'apr-1',
+        'APR',
+      );
 
-  it('bloqueia exclusão interna quando o escopo conhecido pertence a outra obra', async () => {
-    useSiteScopedTenant();
+      const [findOptions] = transactionalRepository.find.mock
+        .calls[0] as unknown as [{ where: { deleted_at: unknown } }];
+      const [softDeleteCriteria] = transactionalRepository.softDelete.mock
+        .calls[0] as unknown as [{ deleted_at: unknown }];
+      expect(findOptions.where.deleted_at).toBeDefined();
+      expect(softDeleteCriteria.deleted_at).toBeDefined();
+    });
 
-    await expect(
-      service.removeByDocumentSystem('checklist-obra-b', 'CHECKLIST', {
-        companyId: 'company-1',
-        siteId: 'site-b',
-      }),
-    ).rejects.toThrow('Documento não encontrado para assinaturas.');
-    expect(repository.find).not.toHaveBeenCalled();
-    expect(repository.delete).not.toHaveBeenCalled();
-    // soft delete not asserted in this path
-    // Note: softDelete not expected in this negative test path
+    it('remove as evidências do storage só quando o chamador pede, depois do commit', async () => {
+      const evidenceFiles = [
+        {
+          id: 'signature-1',
+          signature_data_key: 'signatures/apr-1/digital.dat',
+        },
+        { id: 'signature-2', signature_data_key: null },
+      ];
+
+      await service.cleanupRemovedSignatureEvidence(evidenceFiles, 'apr-1');
+
+      expect(storageService.deleteFile).toHaveBeenCalledTimes(1);
+      expect(storageService.deleteFile).toHaveBeenCalledWith(
+        expect.objectContaining({ key: 'signatures/apr-1/digital.dat' }),
+      );
+    });
+
+    it('permite a exclusão interna quando o escopo conhecido pertence à obra', async () => {
+      transactionalRepository.find.mockResolvedValue([]);
+      useSiteScopedTenant();
+
+      await expect(
+        service.removeByDocumentSystem(
+          transactionManager(),
+          'checklist-removido',
+          'CHECKLIST',
+          { companyId: 'company-1', siteId: 'site-a' },
+        ),
+      ).resolves.toMatchObject({ removedCount: 1 });
+    });
+
+    it('bloqueia a exclusão interna quando o escopo conhecido pertence a outra obra', async () => {
+      useSiteScopedTenant();
+
+      await expect(
+        service.removeByDocumentSystem(
+          transactionManager(),
+          'checklist-obra-b',
+          'CHECKLIST',
+          { companyId: 'company-1', siteId: 'site-b' },
+        ),
+      ).rejects.toThrow('Documento não encontrado para assinaturas.');
+      expect(transactionalRepository.find).not.toHaveBeenCalled();
+      expect(transactionalRepository.softDelete).not.toHaveBeenCalled();
+    });
   });
 
   it('remove evidências externalizadas substituídas no fluxo em lote', async () => {

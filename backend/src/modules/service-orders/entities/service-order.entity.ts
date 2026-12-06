@@ -5,6 +5,7 @@ import {
   ManyToOne,
   JoinColumn,
   Index,
+  VersionColumn,
 } from 'typeorm';
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
@@ -22,8 +23,9 @@ export interface EpiNecessario {
 }
 
 @Entity('service_orders')
-@Index('UQ_service_orders_company_numero', ['company_id', 'numero'], {
+@Index('UQ_service_orders_company_numero_active', ['company_id', 'numero'], {
   unique: true,
+  where: '"deleted_at" IS NULL',
 })
 export class ServiceOrder extends BaseAuditEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -94,4 +96,12 @@ export class ServiceOrder extends BaseAuditEntity {
 
   @Column({ type: 'varchar', nullable: true })
   pdf_original_name: string | null;
+
+  /**
+   * Versão da linha: incrementada a cada gravação. Usada por
+   * `lockAndAssertRowVersion` para recusar (409) uma edição feita sobre uma
+   * leitura que já ficou velha. Distinta de qualquer "versão" de negócio.
+   */
+  @VersionColumn({ name: 'row_version' })
+  row_version: number;
 }

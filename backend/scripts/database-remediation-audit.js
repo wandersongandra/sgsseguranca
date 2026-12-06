@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const dotenv = require('dotenv');
 const { connectRuntimePgClient } = require('./lib/pg-runtime-client');
+const { setRoleGatedAdminContext } = require('./lib/rls-role-gate');
 
 for (const envFile of ['.env', '../.env', '../.env.local']) {
   const resolved = path.resolve(__dirname, envFile);
@@ -27,10 +28,6 @@ async function queryRows(client, sql, params = []) {
   return result.rows;
 }
 
-async function setAdminRlsContext(client) {
-  await client.query(`SELECT set_config('app.is_super_admin', 'true', false)`);
-}
-
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   const { client, databaseConfig, warnings } = await connectRuntimePgClient({
@@ -47,7 +44,35 @@ async function main() {
   };
 
   try {
-    await setAdminRlsContext(client);
+    report.checks.audit_scope = await queryOne(
+      client,
+      `
+        SELECT
+          current_user AS runtime_role,
+          COALESCE((
+            SELECT rolsuper OR rolbypassrls
+            FROM pg_roles
+            WHERE rolname = current_user
+          ), false) AS direct_rls_bypass,
+          CASE
+            WHEN EXISTS (
+              SELECT 1 FROM pg_roles WHERE rolname = 'sgs_rls_bypass'
+            ) THEN pg_has_role(current_user, 'sgs_rls_bypass', 'MEMBER')
+            ELSE false
+          END AS role_gated_global_access
+      `,
+    );
+    report.checks.audit_scope.complete =
+      report.checks.audit_scope.direct_rls_bypass === true ||
+      report.checks.audit_scope.direct_rls_bypass === 't' ||
+      report.checks.audit_scope.role_gated_global_access === true ||
+      report.checks.audit_scope.role_gated_global_access === 't';
+    if (!report.checks.audit_scope.complete) {
+      report.warnings.push(
+        'Conexão sem acesso global verificado por RLS; as contagens podem incluir apenas linhas visíveis ao role atual.',
+      );
+    }
+    await setRoleGatedAdminContext(client, report.checks.audit_scope);
 
     try {
       report.checks.ai_interactions = await queryOne(
@@ -55,7 +80,7 @@ async function main() {
         `
       SELECT
         COUNT(*)::int AS total,
-        COUNT(*) FILTER (WHERE tenant_id IS NOT NULL)::int AS tenant_id_present,
+        COUNT(*) FILTER (WHERE ai.company_id IS NOT NULL)::int AS company_id_present,
         COUNT(*) FILTER (WHERE tenant_uuid IS NOT NULL)::int AS tenant_uuid_present,
         COUNT(*) FILTER (WHERE tenant_uuid IS NOT NULL AND c.id IS NOT NULL)::int AS tenant_uuid_valid,
         COUNT(*) FILTER (WHERE user_uuid IS NOT NULL)::int AS user_uuid_present,
@@ -323,13 +348,21 @@ async function main() {
     `,
     );
 
-    report.status = 'ok';
+    const failedChecks = Object.entries(report.checks)
+      .filter(([, result]) => result && typeof result.error === 'string')
+      .map(([check]) => check);
+    if (!report.checks.audit_scope.complete) {
+      failedChecks.push('audit_scope');
+    }
+    report.status = failedChecks.length > 0 ? 'incomplete' : 'ok';
+    report.failedChecks = failedChecks;
   } finally {
     await client.end();
   }
 
   if (options.json) {
     console.log(JSON.stringify(report, null, 2));
+    if (report.status !== 'ok') process.exitCode = 1;
     return;
   }
 
@@ -365,6 +398,7 @@ async function main() {
   console.log(
     `H09 unused_index_rows: ${report.checks.unused_indexes_observability.length}`,
   );
+  if (report.status !== 'ok') process.exitCode = 1;
 }
 
 main().catch((error) => {

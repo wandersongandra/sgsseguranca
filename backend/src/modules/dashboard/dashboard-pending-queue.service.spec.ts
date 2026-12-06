@@ -1,4 +1,5 @@
 import { DashboardPendingQueueService } from './dashboard-pending-queue.service';
+import { hashMedicalExamResult } from '../medical-exams/medical-exam-security.util';
 
 type MockRepo = {
   find: jest.Mock<Promise<unknown[]>, [Record<string, unknown>?]>;
@@ -82,6 +83,30 @@ const DEFAULT_INPUT = {
 };
 
 describe('DashboardPendingQueueService', () => {
+  const encryptionEnv = {
+    enabled: process.env.FIELD_ENCRYPTION_ENABLED,
+    hashKey: process.env.FIELD_ENCRYPTION_HASH_KEY,
+  };
+
+  beforeAll(() => {
+    process.env.FIELD_ENCRYPTION_ENABLED = 'true';
+    process.env.FIELD_ENCRYPTION_HASH_KEY =
+      'dashboard-pending-queue-test-hash-key';
+  });
+
+  afterAll(() => {
+    if (encryptionEnv.enabled === undefined) {
+      delete process.env.FIELD_ENCRYPTION_ENABLED;
+    } else {
+      process.env.FIELD_ENCRYPTION_ENABLED = encryptionEnv.enabled;
+    }
+    if (encryptionEnv.hashKey === undefined) {
+      delete process.env.FIELD_ENCRYPTION_HASH_KEY;
+    } else {
+      process.env.FIELD_ENCRYPTION_HASH_KEY = encryptionEnv.hashKey;
+    }
+  });
+
   // ─── Query strategy ────────────────────────────────────────────────────────
 
   it('usa .find() para APRs, PTs e checklists', async () => {
@@ -575,6 +600,10 @@ describe('DashboardPendingQueueService', () => {
 
       const item = result.items.find((i) => i.module === 'ASO');
       expect(item?.priority).toBe('critical');
+      expect(medicalExams.queryBuilder.andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('medicalExam.resultado_hash = :inaptoHash'),
+        { inaptoHash: hashMedicalExamResult('company-1', 'inapto') },
+      );
     });
 
     it('exame vencido => critical', async () => {

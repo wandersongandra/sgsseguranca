@@ -5,6 +5,7 @@ import { MedicalExam } from './entities/medical-exam.entity';
 import { CreateMedicalExamDto } from './dto/create-medical-exam.dto';
 import { UpdateMedicalExamDto } from './dto/update-medical-exam.dto';
 import type { TenantService } from '../../shared/tenant/tenant.service';
+import { hashMedicalExamResult } from './medical-exam-security.util';
 
 const COMPANY_ID = 'company-1';
 const EXAM_ID = 'exam-uuid-1';
@@ -122,6 +123,7 @@ describe('MedicalExamsService', () => {
       FIELD_ENCRYPTION_ENABLED: 'true',
       FIELD_ENCRYPTION_KEY:
         '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      FIELD_ENCRYPTION_HASH_KEY: 'medical-exam-test-hash-key-32chars!',
     };
     repository = {
       findOne: jest.fn(),
@@ -214,6 +216,18 @@ describe('MedicalExamsService', () => {
     const exam = makeExam();
     repository.findOne.mockResolvedValue(exam);
     await expect(service.findOne(EXAM_ID)).resolves.toEqual(exam);
+  });
+
+  it('filtra resultado pelo HMAC determinístico, não pelo ciphertext', async () => {
+    const qb = makeQueryBuilder();
+    repository.createQueryBuilder.mockReturnValue(qb);
+
+    await service.findPaginated({ resultado: 'apto' });
+
+    expect(qb.andWhere).toHaveBeenCalledWith(
+      'exam.resultado_hash = :resultadoHash',
+      { resultadoHash: hashMedicalExamResult(COMPANY_ID, 'apto') },
+    );
   });
 
   it('lanca NotFoundException quando exame nao existe', async () => {

@@ -86,6 +86,8 @@ import {
   PhotographicReportStatus,
   PhotographicReportTone,
 } from './entities/photographic-report.entity';
+import { AuditService } from '../audit-trail/audit.service';
+import { AuditAction } from '../audit-trail/enums/audit-action.enum';
 import { Company } from '../companies/entities/company.entity';
 import { escapeLikePattern } from '../../shared/utils/sql.util';
 import { MailService } from '../../infra/mail/mail.service';
@@ -112,6 +114,12 @@ const PUBLIC_VALIDATION_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30;
 const PDF_MIME_TYPE = 'application/pdf';
 const WORD_MIME_TYPE =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+type ReportAuditEvent = {
+  action: AuditAction;
+  event: string;
+  details?: Record<string, unknown>;
+};
 
 @Injectable()
 export class PhotographicReportsService {
@@ -141,6 +149,7 @@ export class PhotographicReportsService {
     private readonly mailService: MailService,
     @InjectQueue('mail')
     private readonly mailQueue: Queue,
+    private readonly auditService: AuditService,
   ) {}
 
   createUploadOptions(maxFileSize = DEFAULT_IMAGE_MAX_FILE_SIZE) {
@@ -698,15 +707,31 @@ export class PhotographicReportsService {
   private async withReportMutationLock<T>(
     reportId: string,
     companyId: string,
+    audit: ReportAuditEvent,
     apply: (
       report: PhotographicReport,
       manager: EntityManager | null,
     ) => Promise<T>,
   ): Promise<T> {
+    // A auditoria é gravada na mesma transação: sem ela, a mutação é desfeita.
+    const applyAndAudit = async (
+      report: PhotographicReport,
+      transaction: EntityManager | null,
+    ): Promise<T> => {
+      const result = await apply(report, transaction);
+      await this.writeAuditLog(
+        audit.action,
+        report,
+        { ...audit.details, event: audit.event, companyId },
+        transaction ?? undefined,
+      );
+      return result;
+    };
+
     const manager = this.reportRepository.manager;
     if (!manager?.transaction) {
       const report = await this.findReportEntity(reportId, companyId);
-      return apply(report, null);
+      return applyAndAudit(report, null);
     }
 
     try {
@@ -740,7 +765,7 @@ export class PhotographicReportsService {
         if (!report) {
           throw new NotFoundException('Relatório fotográfico não encontrado.');
         }
-        return apply(report, transactionManager);
+        return applyAndAudit(report, transactionManager);
       });
     } catch (error) {
       if ((error as { code?: string })?.code === '55P03') {
@@ -954,15 +979,28 @@ export class PhotographicReportsService {
       created_by: RequestContext.getUserId() || null,
     });
 
-    const saved = await this.reportRepository.save(report);
-
-    await this.dayRepository.save(
-      this.dayRepository.create({
-        company_id: companyId,
-        report_id: saved.id,
-        activity_date: saved.start_date,
-        day_summary: null,
-      }),
+    // Relatório e dia inicial precisam existir juntos: sem o dia, o rascunho
+    // fica sem onde receber as fotos.
+    const saved = await this.reportRepository.manager.transaction(
+      async (manager) => {
+        const persisted = await this.reportRepositoryFor(manager).save(report);
+        const dayRepository = this.dayRepositoryFor(manager);
+        await dayRepository.save(
+          dayRepository.create({
+            company_id: companyId,
+            report_id: persisted.id,
+            activity_date: persisted.start_date,
+            day_summary: null,
+          }),
+        );
+        await this.writeAuditLog(
+          AuditAction.CREATE,
+          persisted,
+          { event: 'photographic_report_created', companyId },
+          manager,
+        );
+        return persisted;
+      },
     );
 
     return this.findOne(saved.id);
@@ -976,6 +1014,10 @@ export class PhotographicReportsService {
     await this.withReportMutationLock(
       id,
       companyId,
+      {
+        action: AuditAction.UPDATE,
+        event: 'photographic_report_updated',
+      },
       async (report, manager) => {
         let hasMutations = false;
 
@@ -1142,6 +1184,10 @@ export class PhotographicReportsService {
     await this.withReportMutationLock(
       id,
       companyId,
+      {
+        action: AuditAction.UPDATE,
+        event: 'photographic_report_draft_saved',
+      },
       async (report, manager) => {
         if (
           report.status === PhotographicReportStatus.FINALIZADO ||
@@ -1272,9 +1318,15 @@ export class PhotographicReportsService {
 
   async remove(id: string): Promise<void> {
     const companyId = this.getCompanyIdOrThrow();
+    let removedImages: PhotographicReportImage[] = [];
+    let removedExports: PhotographicReportExport[] = [];
     await this.withReportMutationLock(
       id,
       companyId,
+      {
+        action: AuditAction.DELETE,
+        event: 'photographic_report_removed',
+      },
       async (report, manager) => {
         if (
           report.status === PhotographicReportStatus.FINALIZADO ||
@@ -1286,51 +1338,10 @@ export class PhotographicReportsService {
           );
         }
 
-        const imagesToRemove = (report.images || []).filter((entry) =>
+        removedImages = (report.images || []).filter((entry) =>
           Boolean(entry.image_url),
         );
-
-        for (const image of imagesToRemove) {
-          try {
-            await this.documentStorageService.deleteFile(
-              this.documentStorageService.referenceForExistingObject(
-                image.image_url,
-                {
-                  resourceType: 'photographic-report-image',
-                  resourceId: image.id,
-                },
-                'p1-document-storage-deleteFile',
-              ),
-            );
-          } catch (error) {
-            this.logger.warn(
-              `Falha ao limpar imagem do relatório ${report.id}: ${
-                error instanceof Error ? error.message : String(error)
-              }`,
-            );
-          }
-        }
-
-        for (const exportEntity of report.exports || []) {
-          try {
-            await this.documentStorageService.deleteFile(
-              this.documentStorageService.referenceForExistingObject(
-                exportEntity.file_url,
-                {
-                  resourceType: 'photographic-report-export',
-                  resourceId: exportEntity.id,
-                },
-                'p1-document-storage-deleteFile',
-              ),
-            );
-          } catch (error) {
-            this.logger.warn(
-              `Falha ao limpar arquivo do relatório ${report.id}: ${
-                error instanceof Error ? error.message : String(error)
-              }`,
-            );
-          }
-        }
+        removedExports = report.exports || [];
 
         await this.documentGovernanceService.removeFinalDocumentReference({
           companyId: report.company_id,
@@ -1347,6 +1358,45 @@ export class PhotographicReportsService {
         return undefined;
       },
     );
+
+    // Só depois do commit: se a transação falhar, os arquivos continuam lá.
+    for (const image of removedImages) {
+      await this.deleteStoredReportFile(id, image.image_url, {
+        resourceType: 'photographic-report-image',
+        resourceId: image.id,
+      });
+    }
+    for (const exportEntity of removedExports) {
+      await this.deleteStoredReportFile(id, exportEntity.file_url, {
+        resourceType: 'photographic-report-export',
+        resourceId: exportEntity.id,
+      });
+    }
+  }
+
+  private async deleteStoredReportFile(
+    reportId: string,
+    fileKey: string,
+    owner: {
+      resourceType: 'photographic-report-image' | 'photographic-report-export';
+      resourceId: string;
+    },
+  ): Promise<void> {
+    try {
+      await this.documentStorageService.deleteFile(
+        this.documentStorageService.referenceForExistingObject(
+          fileKey,
+          owner,
+          'p1-document-storage-deleteFile',
+        ),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Falha ao limpar arquivo do relatório ${reportId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   async createDay(
@@ -1362,6 +1412,10 @@ export class PhotographicReportsService {
     await this.withReportMutationLock(
       reportId,
       companyId,
+      {
+        action: AuditAction.UPDATE,
+        event: 'photographic_report_day_created',
+      },
       async (report, manager) => {
         const dayRepository = this.dayRepositoryFor(manager);
         const reportRepository = this.reportRepositoryFor(manager);
@@ -1408,6 +1462,11 @@ export class PhotographicReportsService {
     await this.withReportMutationLock(
       reportId,
       companyId,
+      {
+        action: AuditAction.UPDATE,
+        event: 'photographic_report_day_updated',
+        details: { dayId },
+      },
       async (report, manager) => {
         const day = await this.ensureDayBelongsToReport(report, dayId, manager);
 
@@ -1445,6 +1504,11 @@ export class PhotographicReportsService {
     await this.withReportMutationLock(
       reportId,
       companyId,
+      {
+        action: AuditAction.UPDATE,
+        event: 'photographic_report_day_removed',
+        details: { dayId },
+      },
       async (report, manager) => {
         await this.ensureDayBelongsToReport(report, dayId, manager);
         await this.dayRepositoryFor(manager).delete({
@@ -1611,6 +1675,11 @@ export class PhotographicReportsService {
       await this.withReportMutationLock(
         reportId,
         companyId,
+        {
+          action: AuditAction.UPDATE,
+          event: 'photographic_report_images_uploaded',
+          details: { imageCount: createdImages.length },
+        },
         async (lockedReport, manager) => {
           const dayRepository = this.dayRepositoryFor(manager);
           const imageRepository = this.imageRepositoryFor(manager);
@@ -1689,6 +1758,11 @@ export class PhotographicReportsService {
     await this.withReportMutationLock(
       reportId,
       companyId,
+      {
+        action: AuditAction.UPDATE,
+        event: 'photographic_report_image_updated',
+        details: { imageId },
+      },
       async (report, manager) => {
         const image = await this.ensureImageBelongsToReport(
           report,
@@ -1804,9 +1878,15 @@ export class PhotographicReportsService {
     imageId: string,
   ): Promise<PhotographicReportResponse> {
     const companyId = this.getCompanyIdOrThrow();
+    let removedImage: PhotographicReportImage | undefined;
     await this.withReportMutationLock(
       reportId,
       companyId,
+      {
+        action: AuditAction.UPDATE,
+        event: 'photographic_report_image_removed',
+        details: { imageId },
+      },
       async (report, manager) => {
         const image = await this.ensureImageBelongsToReport(
           report,
@@ -1814,25 +1894,7 @@ export class PhotographicReportsService {
           manager,
         );
 
-        try {
-          await this.documentStorageService.deleteFile(
-            this.documentStorageService.referenceForExistingObject(
-              image.image_url,
-              {
-                resourceType: 'photographic-report-image',
-                resourceId: image.id,
-              },
-              'p1-document-storage-deleteFile',
-            ),
-          );
-        } catch (error) {
-          this.logger.warn(
-            `Falha ao remover imagem do storage (${image.image_url}): ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          );
-        }
-
+        removedImage = image;
         await this.imageRepositoryFor(manager).delete({ id: image.id });
         await this.renumberImages(report, manager);
         this.markEditingIfNeeded(report, PhotographicReportStatus.EM_EDICAO);
@@ -1840,6 +1902,13 @@ export class PhotographicReportsService {
         return report;
       },
     );
+    // Só depois do commit: se a transação falhar, a foto continua lá.
+    if (removedImage) {
+      await this.deleteStoredReportFile(reportId, removedImage.image_url, {
+        resourceType: 'photographic-report-image',
+        resourceId: removedImage.id,
+      });
+    }
     return this.findOne(reportId);
   }
 
@@ -1851,6 +1920,10 @@ export class PhotographicReportsService {
     await this.withReportMutationLock(
       reportId,
       companyId,
+      {
+        action: AuditAction.UPDATE,
+        event: 'photographic_report_images_reordered',
+      },
       async (report, manager) => {
         const images = this.sortImages(report.images || []);
 
@@ -1971,6 +2044,11 @@ export class PhotographicReportsService {
     await this.withReportMutationLock(
       reportId,
       companyId,
+      {
+        action: AuditAction.UPDATE,
+        event: 'photographic_report_image_analyzed',
+        details: { imageId },
+      },
       async (lockedReport, manager) => {
         const lockedImage = await this.ensureImageBelongsToReport(
           lockedReport,
@@ -2079,6 +2157,10 @@ export class PhotographicReportsService {
     await this.withReportMutationLock(
       reportId,
       companyId,
+      {
+        action: AuditAction.UPDATE,
+        event: 'photographic_report_analyzed',
+      },
       async (lockedReport, manager) => {
         const lockedImages = this.sortImages(lockedReport.images || []);
         if (
@@ -2145,6 +2227,10 @@ export class PhotographicReportsService {
     await this.withReportMutationLock(
       analyzed.id,
       companyId,
+      {
+        action: AuditAction.UPDATE,
+        event: 'photographic_report_finalized',
+      },
       async (persisted, manager) => {
         if ((persisted.images || []).length === 0) {
           throw new BadRequestException('Relatório sem fotos.');
@@ -2654,6 +2740,11 @@ export class PhotographicReportsService {
       await this.withReportMutationLock(
         params.report.id,
         companyId,
+        {
+          action: AuditAction.UPDATE,
+          event: 'photographic_report_exported',
+          details: { exportId, exportType: params.exportType },
+        },
         async (lockedReport, manager) => {
           if (
             this.buildReportMutationFingerprint(lockedReport) !==
@@ -2663,7 +2754,11 @@ export class PhotographicReportsService {
               'O relatório mudou durante a geração. Gere a exportação novamente.',
             );
           }
-          if (lockedReport.status === PhotographicReportStatus.EXPORTADO) {
+          if (
+            lockedReport.status === PhotographicReportStatus.EXPORTADO &&
+            (params.exportType !== PhotographicReportExportType.PDF ||
+              Boolean(lockedReport.pdf_file_key))
+          ) {
             throw new ConflictException('Relatório já exportado e imutável.');
           }
 
@@ -2708,6 +2803,20 @@ export class PhotographicReportsService {
         'O relatório deve ser finalizado antes de ser exportado como documento governado.',
       );
     }
+
+    const storedPdfExport = (report.exports || []).find(
+      (entry) => entry.export_type === PhotographicReportExportType.PDF,
+    );
+    if (storedPdfExport) {
+      const stored = await this.downloadExport(reportId, storedPdfExport.id);
+      return { buffer: stored.buffer, fileName: stored.fileName };
+    }
+    if (report.final_pdf_hash_sha256 || report.pdf_generated_at) {
+      throw new ConflictException(
+        'O PDF final está registrado, mas sua exportação armazenada não está disponível.',
+      );
+    }
+
     const result = await this.buildExportBufferAndPersist({
       report,
       exportType: PhotographicReportExportType.PDF,
@@ -2901,5 +3010,33 @@ export class PhotographicReportsService {
       documentType: 'PHOTOGRAPHIC_REPORT',
       recipients: to.length,
     };
+  }
+
+  private async writeAuditLog(
+    action: AuditAction,
+    report: PhotographicReport,
+    metadata?: Record<string, unknown>,
+    manager?: EntityManager,
+  ): Promise<void> {
+    const userId = RequestContext.getUserId() || 'system';
+    const requestId = RequestContext.getRequestId();
+    const input: Parameters<AuditService['log']>[0] = {
+      userId,
+      action,
+      entity: 'PhotographicReport',
+      entityId: report.id,
+      changes: {
+        ...(metadata || {}),
+        ...(requestId ? { requestId } : {}),
+      },
+      ip: (RequestContext.get('ip') as string) || 'unknown',
+      userAgent: RequestContext.get('userAgent') || 'unknown',
+      companyId: report.company_id,
+    };
+    if (manager) {
+      await this.auditService.log(input, { manager });
+      return;
+    }
+    await this.auditService.log(input);
   }
 }

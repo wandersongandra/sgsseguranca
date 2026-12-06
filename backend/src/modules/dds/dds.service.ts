@@ -53,7 +53,10 @@ import { storageKeyFingerprint } from '../../shared/storage/storage-compensation
 import { cleanupUploadedFile } from '../../shared/storage/storage-compensation.util';
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import { DocumentVideosService } from '../document-videos/document-videos.service';
-import { SignaturesService } from '../signatures/signatures.service';
+import {
+  SignaturesService,
+  type RemovedSignatureEvidence,
+} from '../signatures/signatures.service';
 import { Signature } from '../signatures/entities/signature.entity';
 import { FORENSIC_EVENT_TYPES } from '../forensic-trail/forensic-trail.constants';
 import { MetricsService } from '../../shared/observability/metrics.service';
@@ -272,7 +275,23 @@ export class DdsService {
     });
   }
 
-  async create(createDdsDto: CreateDdsDto): Promise<Dds> {
+  /**
+   * Lê um DDS da empresa pelo id, inclusive excluído. Usado para tornar
+   * idempotente uma criação com id predeterminado.
+   */
+  async findByIdIncludingDeleted(id: string): Promise<Dds | null> {
+    const scope = this.getSiteAccessScopeOrThrow();
+    return this.ddsRepository.findOne({
+      where: { id, company_id: scope.companyId },
+      withDeleted: true,
+    });
+  }
+
+  /** `options.id` é de uso interno: nunca vem do payload HTTP. */
+  async create(
+    createDdsDto: CreateDdsDto,
+    options?: { id?: string },
+  ): Promise<Dds> {
     const { participants, company_id, ...rest } = createDdsDto;
     const scope = this.getSiteAccessScopeOrThrow();
     const tenantId = scope.companyId;
@@ -294,6 +313,7 @@ export class DdsService {
 
     const dds = this.ddsRepository.create({
       ...rest,
+      ...(options?.id ? { id: options.id } : {}),
       company_id: tenantId,
       participants: participantIds.map((id) => ({ id }) as User),
     });
@@ -854,17 +874,30 @@ export class DdsService {
         createdBy: context.userId,
         fileBuffer: file.buffer,
         persistEntityMetadata: async (manager, hash) => {
-          await manager.getRepository(Dds).update(id, {
-            pdf_file_key: key,
-            pdf_folder_path: folder,
-            pdf_original_name: file.originalname,
-            document_code: documentCode,
-            final_pdf_hash_sha256: hash,
-            pdf_generated_at: pdfGeneratedAt,
-            emitted_by_user_id: context.userId ?? null,
-            emitted_ip: context.ip ?? null,
-            emitted_user_agent: context.userAgent ?? null,
-          });
+          // As pré-condições acima (assinaturas completas, status, sem PDF)
+          // foram conferidas numa leitura anterior ao upload. Se o DDS mudou
+          // desde então, o PDF não pode ser vinculado a ele; o `catch` abaixo
+          // apaga o arquivo enviado.
+          await this.lockDdsForMutation(manager, dds);
+          // Duas emissões simultâneas passam pela conferência inicial, mas só a
+          // primeira encontra `pdf_file_key IS NULL`.
+          const result = await manager.getRepository(Dds).update(
+            { id, pdf_file_key: IsNull() },
+            {
+              pdf_file_key: key,
+              pdf_folder_path: folder,
+              pdf_original_name: file.originalname,
+              document_code: documentCode,
+              final_pdf_hash_sha256: hash,
+              pdf_generated_at: pdfGeneratedAt,
+              emitted_by_user_id: context.userId ?? null,
+              emitted_ip: context.ip ?? null,
+              emitted_user_agent: context.userAgent ?? null,
+            },
+          );
+          if (result.affected !== 1) {
+            throw new ConflictException('O DDS já possui PDF final emitido.');
+          }
         },
       });
     } catch (error) {
@@ -1186,6 +1219,7 @@ export class DdsService {
           'O DDS foi modificado por outra operação simultânea. Atualize e tente novamente.',
         );
       }
+      await this.assertNoPendingApprovalFlowForMutation(lockedDds, manager);
 
       await this.signaturesService.replaceDocumentSignatures({
         document_id: id,
@@ -1357,24 +1391,43 @@ export class DdsService {
       });
     }
 
-    const saved = await this.ddsRepository.manager.transaction(
-      async (manager: EntityManager) => {
-        const lockedDds = await this.lockDdsForMutation(manager, dds);
-        Object.assign(lockedDds, rest);
-        lockedDds.participants = participantIds.map(
-          (participantId) => ({ id: participantId }) as User,
-        );
-        const persistedDds = await manager.getRepository(Dds).save(lockedDds);
-        if (signatureResetReasons.length > 0) {
-          await manager.getRepository(Signature).delete({
-            document_id: id,
-            document_type: 'DDS',
-            company_id: lockedDds.company_id || dds.company_id,
-          });
-        }
-        return persistedDds;
-      },
-    );
+    const { saved, signatureReset } =
+      await this.ddsRepository.manager.transaction(
+        async (manager: EntityManager) => {
+          const lockedDds = await this.lockDdsForMutation(manager, dds);
+          await this.assertNoPendingApprovalFlowForMutation(lockedDds, manager);
+          Object.assign(lockedDds, rest);
+          lockedDds.participants = participantIds.map(
+            (participantId) => ({ id: participantId }) as User,
+          );
+          const persistedDds = await manager.getRepository(Dds).save(lockedDds);
+          // Soft delete (como `checklists` e `pts`), na mesma transação da
+          // edição: as assinaturas invalidadas ficam preservadas para
+          // rastreabilidade e só os arquivos de evidência são apagados, depois
+          // do commit. O `delete` físico anterior removia as linhas e deixava
+          // os arquivos órfãos no storage.
+          const signatureReset: RemovedSignatureEvidence =
+            signatureResetReasons.length > 0
+              ? await this.signaturesService.removeByDocumentSystem(
+                  manager,
+                  id,
+                  'DDS',
+                  {
+                    companyId: lockedDds.company_id || dds.company_id,
+                    siteId: lockedDds.site_id ?? dds.site_id,
+                  },
+                )
+              : { removedCount: 0, evidenceFiles: [] };
+          return { saved: persistedDds, signatureReset };
+        },
+      );
+
+    if (signatureReset.evidenceFiles.length > 0) {
+      await this.signaturesService.cleanupRemovedSignatureEvidence(
+        signatureReset.evidenceFiles,
+        id,
+      );
+    }
 
     this.logger.log({
       event: 'dds_updated',
@@ -1544,8 +1597,9 @@ export class DdsService {
 
   private async getApprovalFlowStatus(
     ddsId: string,
+    manager?: EntityManager,
   ): Promise<'not_started' | 'pending' | 'approved' | 'rejected' | 'canceled'> {
-    const records = await this.ddsRepository.manager
+    const records = await (manager ?? this.ddsRepository.manager)
       .getRepository(DdsApprovalRecord)
       .find({
         where: {
@@ -1599,10 +1653,17 @@ export class DdsService {
     return 'pending';
   }
 
+  /**
+   * Com `manager`, a conferência acontece DENTRO da transação que já travou a
+   * linha do DDS. Iniciar um fluxo de aprovação não altera a linha do DDS (não
+   * muda a `version`), então a conferência feita antes da transação pode ficar
+   * velha: uma edição passaria por cima de um fluxo recém-iniciado.
+   */
   private async assertNoPendingApprovalFlowForMutation(
     dds: Dds,
+    manager?: EntityManager,
   ): Promise<void> {
-    const approvalStatus = await this.getApprovalFlowStatus(dds.id);
+    const approvalStatus = await this.getApprovalFlowStatus(dds.id, manager);
     if (approvalStatus === 'pending') {
       throw new BadRequestException(
         'DDS com aprovação em andamento não pode ser alterado. Reprove/reabra o fluxo ou crie um novo ciclo antes de editar o documento.',
@@ -1621,6 +1682,8 @@ export class DdsService {
         removalMode: 'soft_delete',
       },
       removeEntityState: async (manager) => {
+        // 409 se o DDS mudou desde a leitura (ex.: aprovado ou com PDF novo).
+        await this.lockDdsForMutation(manager, dds);
         await manager.getRepository(Dds).softDelete(id);
       },
       cleanupStoredFile: (fileKey) =>

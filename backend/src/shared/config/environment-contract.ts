@@ -45,6 +45,7 @@ export const KNOWN_SGS_ENV_KEYS = new Set<string>([
   'AI_HISTORY_DEFAULT_DAYS',
   'AI_HISTORY_MAX_DAYS',
   'AI_HISTORY_MAX_LIMIT',
+  'AI_IMAGE_ANALYSIS_ENABLED',
   'AI_PROVIDER',
   'AI_RECOVERY_MAX_AGE_MS',
   'ALERTS_DLQ_COOLDOWN_MS',
@@ -243,6 +244,7 @@ export const KNOWN_SGS_ENV_KEYS = new Set<string>([
   'EXPECT_REFRESH_COOKIES',
   'FEATURE_AI_ENABLED',
   'FIELD_ENCRYPTION_ENABLED',
+  'FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED',
   'FIELD_ENCRYPTION_HASH_KEY',
   'FIELD_ENCRYPTION_KEY',
   'FORBIDDEN_SPIKE_BLOCK_SECONDS',
@@ -676,6 +678,11 @@ const SAFE_SYSTEM_ENV_KEYS = new Set([
   'OPENAI_API_BASE',
   'REFRESH_ENV_VARS',
   'PUPPETEER_SKIP_DOWNLOAD',
+  // Trae IDE / Gemini CLI — injetadas automaticamente pelo ambiente de desenvolvimento.
+  'AI_AGENT',
+  'GEMINI_CLI_IDE_AUTH_TOKEN',
+  'GEMINI_CLI_IDE_SERVER_PORT',
+  'GEMINI_CLI_IDE_WORKSPACE_PATH',
 ]);
 
 const SGS_NAMESPACE_PREFIXES = [
@@ -1092,6 +1099,27 @@ function validateSignatureTimestampEnvironment(
   validateSignatureTimestampSecretSeparation(env, values);
 }
 
+function validateMfaJwtSecret(
+  env: NodeJS.ProcessEnv | Record<string, unknown>,
+): void {
+  if (readString(env, 'NODE_ENV').toLowerCase() !== 'production') return;
+
+  const mfaSecret = readString(env, 'MFA_JWT_SECRET');
+  if (!mfaSecret) {
+    throw new EnvironmentContractError(
+      'MFA_JWT_SECRET: REQUIRED_IN_PRODUCTION',
+    );
+  }
+  if (
+    mfaSecret === readString(env, 'JWT_SECRET') ||
+    mfaSecret === readString(env, 'JWT_REFRESH_SECRET')
+  ) {
+    throw new EnvironmentContractError(
+      'MFA_JWT_SECRET: MUST_DIFFER_FROM_APPLICATION_JWT_SECRETS',
+    );
+  }
+}
+
 export function validateCommonEnvironment(
   env: NodeJS.ProcessEnv | Record<string, unknown>,
   options: EnvironmentContractOptions,
@@ -1107,6 +1135,7 @@ export function validateCommonEnvironment(
   if (!['development', 'test', 'staging', 'production'].includes(nodeEnv)) {
     throw new EnvironmentContractError('NODE_ENV: INVALID_VALUE');
   }
+  validateMfaJwtSecret(env);
 
   createTrustedProxyPolicy(env, {
     requireInProduction:
@@ -1138,6 +1167,13 @@ export function validateCommonEnvironment(
     ].every((aliases) => aliases.some((key) => readString(env, key) !== ''));
     const databaseType =
       readString(env, 'DATABASE_TYPE').toLowerCase() || 'postgres';
+    if (
+      (databaseType === 'sqlite' || databaseType === 'better-sqlite3') &&
+      nodeEnv !== 'development' &&
+      nodeEnv !== 'test'
+    ) {
+      throw new EnvironmentContractError('DATABASE_TYPE: SQLITE_LOCAL_ONLY');
+    }
     if (
       databaseType !== 'sqlite' &&
       databaseType !== 'better-sqlite3' &&
@@ -1268,6 +1304,16 @@ export function validateCommonEnvironment(
 
     const encryptionEnabled =
       readString(env, 'FIELD_ENCRYPTION_ENABLED').toLowerCase() !== 'false';
+    const atRestWriteEnabled =
+      readString(
+        env,
+        'FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED',
+      ).toLowerCase() === 'true';
+    if (isNonLocal && atRestWriteEnabled && !encryptionEnabled) {
+      throw new EnvironmentContractError(
+        'FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED requires FIELD_ENCRYPTION_ENABLED=true',
+      );
+    }
     if (isNonLocal && encryptionEnabled) {
       assertSecret(env, 'FIELD_ENCRYPTION_KEY', {
         required: true,

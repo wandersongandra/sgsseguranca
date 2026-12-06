@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { ObjectSchema, ValidationResult } from 'joi';
 
 describe('AppModule production environment validation', () => {
@@ -13,6 +14,7 @@ describe('AppModule production environment validation', () => {
     REDIS_DISABLED: 'true',
     JWT_SECRET: 'sgs-prod-access-key-A9'.repeat(4),
     JWT_REFRESH_SECRET: 'sgs-prod-refresh-key-B8'.repeat(4),
+    MFA_JWT_SECRET: randomBytes(24).toString('base64url'),
     SIGNATURE_TIMESTAMP_SECRET: 's'.repeat(64),
     JWT_ISSUER: 'https://api.sgsseguranca.com.br',
     JWT_AUDIENCE: 'sgs-app',
@@ -209,6 +211,21 @@ describe('AppModule production environment validation', () => {
     expect(getCustomMessage(result)).toContain(
       'REFRESH_CSRF_ENFORCED: MUST_BE_TRUE_NON_LOCAL',
     );
+  });
+
+  it('bloqueia SQLite em staging, inclusive pelo alias better-sqlite3', () => {
+    for (const databaseType of ['sqlite', 'better-sqlite3']) {
+      const result = validate({
+        ...productionEnv,
+        NODE_ENV: 'staging',
+        DATABASE_TYPE: databaseType,
+      });
+
+      expect(result.error).toBeDefined();
+      expect(getCustomMessage(result)).toContain(
+        'DATABASE_TYPE: SQLITE_LOCAL_ONLY',
+      );
+    }
   });
 
   it('permite REFRESH_CSRF_ENFORCED=false em development local', () => {

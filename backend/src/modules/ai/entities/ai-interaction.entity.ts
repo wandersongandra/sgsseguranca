@@ -11,6 +11,10 @@ import {
   ConfidenceLevel,
   HumanReviewReason,
 } from '../sst-agent/sst-agent.types';
+import {
+  encryptedJsonTransformer,
+  encryptedTextTransformer,
+} from '../../../shared/security/encrypted-column.transformer';
 
 type JsonPrimitive = string | number | boolean | null;
 type JsonValue = JsonPrimitive | object;
@@ -49,14 +53,18 @@ export class AiInteraction {
   user_id: string;
 
   /** Pergunta enviada pelo usuário. */
-  @Column({ type: 'text' })
+  @Column({ type: 'text', transformer: encryptedTextTransformer })
   question: string;
 
   /**
    * Resposta estruturada do agente (chat ou análise de imagem).
    * Armazenada como JSON para permitir consultas e auditoria futura.
    */
-  @Column({ type: 'jsonb', nullable: true })
+  @Column({
+    type: 'jsonb',
+    nullable: true,
+    transformer: encryptedJsonTransformer,
+  })
   response: JsonValue;
 
   /** Nomes das ferramentas chamadas durante a geração da resposta. */
@@ -67,7 +75,11 @@ export class AiInteraction {
   status: AiInteractionStatus;
 
   /** Mensagem de erro técnico, se a interação falhou. */
-  @Column({ type: 'text', nullable: true })
+  @Column({
+    type: 'text',
+    nullable: true,
+    transformer: encryptedTextTransformer,
+  })
   error_message: string | null;
 
   // -------------------------------------------------------------------------
@@ -126,7 +138,11 @@ export class AiInteraction {
   human_review_reasons: HumanReviewReason[] | null;
 
   /** Descrição textual do motivo de revisão humana. */
-  @Column({ type: 'text', nullable: true })
+  @Column({
+    type: 'text',
+    nullable: true,
+    transformer: encryptedTextTransformer,
+  })
   human_review_reason: string | null;
 
   @CreateDateColumn()

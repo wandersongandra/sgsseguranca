@@ -72,6 +72,7 @@ const makeStorageService = () => ({
     .fn()
     .mockResolvedValue('https://s3.example.com/upload'),
   downloadFileBuffer: jest.fn().mockResolvedValue(PDF_VALID_BUFFER),
+  getFileContentLength: jest.fn().mockResolvedValue(PDF_VALID_BUFFER.length),
   uploadFile: jest.fn().mockResolvedValue(undefined),
   deleteFile: jest.fn().mockResolvedValue(undefined),
 });
@@ -276,14 +277,11 @@ describe('StorageController P1 — Quarantine Flow', () => {
       await app.close();
     });
 
-    it('arquivo acima de 50 MB → 400', async () => {
-      const bigBuffer = Buffer.concat([
-        Buffer.from('%PDF-', 'ascii'),
-        Buffer.alloc(51 * 1024 * 1024, 0),
-      ]);
-      const { app } = await buildApp({
+    it('HEAD acima de 50 MB → rejeita, apaga e não baixa o objeto', async () => {
+      const { app, storage } = await buildApp({
         storageService: {
-          downloadFileBuffer: jest.fn().mockResolvedValue(bigBuffer),
+          getFileContentLength: jest.fn().mockResolvedValue(51 * 1024 * 1024),
+          downloadFileBuffer: jest.fn().mockResolvedValue(PDF_VALID_BUFFER),
           deleteFile: jest.fn().mockResolvedValue(undefined),
         },
       });
@@ -291,6 +289,41 @@ describe('StorageController P1 — Quarantine Flow', () => {
         .post('/storage/complete-upload')
         .send({ fileKey: QUARANTINE_KEY });
       expect(res.status).toBe(400);
+      expect(storage.getFileContentLength).toHaveBeenCalledTimes(1);
+      expect(storage.downloadFileBuffer).not.toHaveBeenCalled();
+      expect(storage.deleteFile).toHaveBeenCalledWith(
+        expect.objectContaining({ key: QUARANTINE_KEY }),
+      );
+      await app.close();
+    });
+
+    it('ContentLength ausente → rejeita, apaga e não baixa o objeto', async () => {
+      const { app, storage } = await buildApp({
+        storageService: {
+          getFileContentLength: jest.fn().mockResolvedValue(undefined),
+          deleteFile: jest.fn().mockResolvedValue(undefined),
+        },
+      });
+      const res = await httpRequest(app)
+        .post('/storage/complete-upload')
+        .send({ fileKey: QUARANTINE_KEY });
+      expect(res.status).toBe(400);
+      expect(storage.downloadFileBuffer).not.toHaveBeenCalled();
+      expect(storage.deleteFile).toHaveBeenCalledWith(
+        expect.objectContaining({ key: QUARANTINE_KEY }),
+      );
+      await app.close();
+    });
+
+    it('HEAD valida o tamanho antes do download no fluxo feliz', async () => {
+      const { app, storage } = await buildApp();
+      const res = await httpRequest(app)
+        .post('/storage/complete-upload')
+        .send({ fileKey: QUARANTINE_KEY });
+      expect(res.status).toBe(201);
+      expect(
+        storage.getFileContentLength.mock.invocationCallOrder[0],
+      ).toBeLessThan(storage.downloadFileBuffer.mock.invocationCallOrder[0]);
       await app.close();
     });
 

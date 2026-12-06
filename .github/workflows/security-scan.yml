@@ -1,13 +1,18 @@
 name: Security Scan
 
+# As ferramentas rodam direto pelas imagens oficiais, fixadas por digest: este
+# repositório é privado e a política de Actions só aceita ações do GitHub.
+# O Dependabot não atualiza esses digests; a troca de versão é manual.
+
 on:
   push:
     branches: [main, develop]
   pull_request:
     branches: [main, develop]
   schedule:
-    # Run security scan daily at 2 AM UTC
-    - cron: "0 2 * * *"
+    # Run security scan daily at 5:17 AM UTC
+    - cron: "17 5 * * *"
+  workflow_dispatch:
 
 concurrency:
   group: security-scan-${{ github.workflow }}-${{ github.ref }}
@@ -26,17 +31,28 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: TruffleHog Secret Scan
-        if: ${{ !(github.event_name == 'push' && (github.event.before == github.sha || github.event.before == '0000000000000000000000000000000000000000')) }}
-        uses: trufflesecurity/trufflehog@363923b901c911a9164f50b6c423f47c15372b1c
-        with:
-          path: ./
-          base: ${{ github.event.pull_request.base.sha || github.event.before }}
-          head: ${{ github.event.pull_request.head.sha || github.sha }}
-          # Exclui docs/exemplos/specs com DSNs placeholder (falsos positivos do detector
-          # Postgres). Gitleaks escaneia o repo inteiro como backstop.
-          extra_args: --exclude-paths=.github/trufflehog-exclude.txt
+        env:
+          # v3.99.9
+          TRUFFLEHOG_IMAGE: ghcr.io/trufflesecurity/trufflehog@sha256:2ec535840f860aa27f11fee20222fb790326ecd66325c96bd49d02ec6af46eca
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        # Exclui docs/exemplos/specs com DSNs placeholder (falsos positivos do
+        # detector Postgres). Gitleaks escaneia o repo inteiro como backstop.
+        run: |
+          set -euo pipefail
+          args=(git file:///tmp/ --branch "$HEAD_SHA" --fail --no-update --github-actions
+            --exclude-paths=.github/trufflehog-exclude.txt)
+          if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            if [[ "$BASE_SHA" == "$HEAD_SHA" ]]; then
+              echo "Sem commits novos para varrer."
+              exit 0
+            fi
+            args+=(--since-commit "$BASE_SHA")
+          fi
+          docker run --rm -v "$PWD:/tmp" -w /tmp "$TRUFFLEHOG_IMAGE" "${args[@]}"
 
   dependency-audit:
     name: Dependency Audit
@@ -51,7 +67,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
-          node-version: "20"
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: ${{ matrix.directory }}/package-lock.json
 
@@ -97,30 +113,52 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Run Gitleaks
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash .github/scripts/gitleaks-scan.sh
 
   semgrep:
     name: Semgrep SAST
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      security-events: write
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Run Semgrep
-        uses: semgrep/semgrep-action@713efdd345f3035192eaa63f56867b88e63e4e5d # v1
         with:
-          config: auto
+          fetch-depth: 0
+          persist-credentials: false
+
+      # No pull request reprova pelo que ele introduz. No main e no agendamento
+      # é só relatório (lista tudo no log, sem reprovar).
+      - name: Run Semgrep
+        env:
+          # v1.185.0
+          SEMGREP_IMAGE: semgrep/semgrep@sha256:67518c174185a2043fdbed16c70631b79209499b3671178e7194379b48295a0d
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          args=(semgrep scan --config p/default --metrics=off --disable-version-check)
+          if [[ -n "$BASE_SHA" ]]; then
+            args+=(--baseline-commit "$BASE_SHA" --error)
+          fi
+          docker run --rm \
+            -e GIT_CONFIG_COUNT=1 \
+            -e GIT_CONFIG_KEY_0=safe.directory \
+            -e GIT_CONFIG_VALUE_0=/src \
+            -v "$PWD:/src" -w /src \
+            "$SEMGREP_IMAGE" "${args[@]}"
 
   code-scanning:
     name: CodeQL Analysis
     runs-on: ubuntu-latest
+    # Code scanning não está disponível em repositório privado sem GitHub
+    # Advanced Security: o job fica marcado como pulado, não como aprovado.
+    if: github.event_name != 'pull_request' && github.event.repository.visibility == 'public'
     permissions:
       actions: read
       contents: read
@@ -133,24 +171,15 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Skip CodeQL upload on pull requests
-        if: github.event_name == 'pull_request'
-        run: |
-          echo "Code scanning upload is disabled for pull_request runs in this repository." >> $GITHUB_STEP_SUMMARY
-          echo "The branch remains covered by TruffleHog, Gitleaks, Semgrep, Snyk, npm audit and CI gates." >> $GITHUB_STEP_SUMMARY
-
       - name: Initialize CodeQL
-        if: github.event_name != 'pull_request'
         uses: github/codeql-action/init@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4
         with:
           languages: ${{ matrix.language }}
 
       - name: Autobuild
-        if: github.event_name != 'pull_request'
         uses: github/codeql-action/autobuild@1c5b675653bb5c22dbe9b12b556ec555138e09fd # v4
 
       - name: Perform CodeQL Analysis
-        if: github.event_name != 'pull_request'
         uses: github/codeql-action/analyze@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4
 
   lockfile-integrity:
@@ -166,7 +195,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
-          node-version: "20"
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: ${{ matrix.directory }}/package-lock.json
 
@@ -189,7 +218,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
-          node-version: "20"
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: ${{ matrix.directory }}/package-lock.json
 
@@ -225,21 +254,30 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
-          scan-type: "fs"
-          scan-ref: "."
-          severity: "HIGH,CRITICAL"
-          exit-code: "1"
-          ignore-unfixed: true
-          format: "sarif"
-          output: "trivy-results.sarif"
-          # Sem esta opcao a action monta o SARIF com todas as severidades e
-          # ignora o filtro acima, fazendo findings MEDIUM/LOW derrubarem o
-          # gate. A politica de bloqueio continua sendo HIGH,CRITICAL.
-          limit-severities-for-sarif: true
+          persist-credentials: false
+
+      # A política de bloqueio é HIGH,CRITICAL com correção disponível. A
+      # primeira execução mostra o resultado no log e decide o job; a segunda
+      # só gera o SARIF.
+      - name: Run Trivy vulnerability scanner
+        env:
+          # v0.76.2
+          TRIVY_IMAGE: aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+        run: |
+          set -euo pipefail
+          scan() {
+            docker run --rm \
+              -v "$PWD:/src" -w /src \
+              -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
+              "$TRIVY_IMAGE" fs \
+              --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed \
+              "$@" .
+          }
+          status=0
+          scan --format table --exit-code 1 || status=$?
+          scan --format sarif --output trivy-results.sarif --skip-db-update
+          exit "$status"
 
       - name: Upload Trivy SARIF artifact
         if: always()
@@ -250,13 +288,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
-      - name: Skip SARIF upload on pull requests
-        if: github.event_name == 'pull_request'
-        run: |
-          echo "SARIF upload is skipped on pull_request runs because code scanning is unavailable in this repository." >> $GITHUB_STEP_SUMMARY
-
       - name: Upload Trivy results to GitHub Security
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.event.repository.visibility == 'public'
         uses: github/codeql-action/upload-sarif@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4
         with:
           sarif_file: "trivy-results.sarif"
@@ -276,12 +309,23 @@ jobs:
     if: always()
     steps:
       - name: Security Scan Summary
+        env:
+          SECRET_SCANNING: ${{ needs.secret-scanning.result }}
+          GITLEAKS: ${{ needs.gitleaks.result }}
+          DEPENDENCY_AUDIT: ${{ needs.dependency-audit.result }}
+          SEMGREP: ${{ needs.semgrep.result }}
+          CODE_SCANNING: ${{ needs.code-scanning.result }}
+          DOCKER_SECURITY: ${{ needs.docker-security.result }}
         run: |
-          echo "## 🔒 Security Scan Summary" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "✅ Secret scanning completed" >> $GITHUB_STEP_SUMMARY
-          echo "✅ Dependency audit completed" >> $GITHUB_STEP_SUMMARY
-          echo "✅ Code scanning completed" >> $GITHUB_STEP_SUMMARY
-          echo "✅ Docker security scan completed" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "Check individual job results for details." >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## Security Scan Summary"
+            echo ""
+            echo "| Verificação | Resultado |"
+            echo "|---|---|"
+            echo "| TruffleHog | $SECRET_SCANNING |"
+            echo "| Gitleaks | $GITLEAKS |"
+            echo "| npm audit | $DEPENDENCY_AUDIT |"
+            echo "| Semgrep | $SEMGREP |"
+            echo "| CodeQL | $CODE_SCANNING |"
+            echo "| Trivy | $DOCKER_SECURITY |"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -49,8 +49,8 @@ import { DbTimingsService } from './db-timings.service';
  *
  * LOGIN (rota pública):
  *   Não há contexto → `app.current_company_id = ''` e `app.is_super_admin = false`.
- *   A AuthService usa `SET LOCAL app.is_super_admin = true` dentro de uma
- *   transação explícita para encontrar o usuário sem restrição de tenant.
+ *   Lookups públicos de autenticação usam funções SECURITY DEFINER revisadas;
+ *   não dependem da flag mutável `app.is_super_admin` para contornar RLS.
  */
 @Injectable()
 export class TenantDbContextService
@@ -59,7 +59,6 @@ export class TenantDbContextService
   private readonly logger = new Logger(TenantDbContextService.name);
   private readonly patchedPools = new WeakSet<PgPool>();
   private readonly patchedQuerySymbol = Symbol.for('db_timings_patched_query');
-  private readonly tenantContextKeySymbol = Symbol.for('tenant_db_context_key');
   private readonly pgTimeouts = resolvePgSessionTimeouts();
   private bootstrapWaitInterval?: NodeJS.Timeout;
 
@@ -229,98 +228,66 @@ export class TenantDbContextService
         ctx?.siteScope ?? (ctx?.isSuperAdmin ? 'all' : 'single');
       const siteIds = this.serializeSiteIds(ctx);
       const allowRlsBypass = Boolean(ctx?.isSuperAdmin && !ctx.companyId);
-      const contextKey = this.buildContextKey(ctx);
-      const anyClient = client as unknown as Record<string | symbol, unknown>;
-      const previousContextKey = anyClient[this.tenantContextKeySymbol];
 
       try {
-        if (previousContextKey !== contextKey) {
-          /**
-           * Usa set_config com parâmetros para evitar SQL injection.
-           * is_local = false → nível de sessão (persiste pela conexão até que seja
-           * sobrescrito no próximo pool.connect() para esta conexão).
-           *
-           * Combina os dois SET em uma única query para minimizar round-trips.
-           *
-           * empty string → current_company() lança exceção → capturada → retorna NULL
-           * → RLS bloqueia. Isso é o comportamento correto para rotas sem tenant.
-           */
-          const setStart = process.hrtime.bigint();
-          await client.query(
-            `SELECT
-               set_config('app.current_company',                     $1, false),
-               set_config('app.current_company_id',                  $1, false),
-               set_config('app.is_super_admin',                      $2, false),
-               set_config('app.current_user_id',                     $3, false),
-               set_config('app.current_site_id',                     $4, false),
-               set_config('app.current_site_ids',                    $5, false),
-               set_config('app.current_site_scope',                  $6, false),
-               set_config('statement_timeout',                       $7, false),
-               set_config('lock_timeout',                            $8, false),
-               set_config('idle_in_transaction_session_timeout',     $9, false)`,
-            [
-              ctx?.companyId ?? '',
-              String(allowRlsBypass),
-              ctx?.userId ?? '',
-              ctx?.siteId ?? '',
-              siteIds,
-              siteScope,
-              String(this.pgTimeouts.statementTimeoutMs),
-              String(this.pgTimeouts.lockTimeoutMs),
-              String(this.pgTimeouts.idleInTransactionTimeoutMs),
-            ],
-          );
-          anyClient[this.tenantContextKeySymbol] = contextKey;
-          const setMs = Number(process.hrtime.bigint() - setStart) / 1_000_000;
-          this.dbTimings.recordRlsContextSet(setMs);
-        }
+        /**
+         * O contexto é reescrito em TODO empréstimo. Guardar no objeto JS o que
+         * "já foi aplicado" não prova o estado real da sessão no PostgreSQL
+         * (RESET, SET de sessão feito por outro caminho, pooler): uma conexão
+         * poderia ser entregue com o tenant de outra requisição.
+         *
+         * Usa set_config com parâmetros para evitar SQL injection.
+         * is_local = false → nível de sessão (persiste pela conexão até que seja
+         * sobrescrito no próximo pool.connect() para esta conexão).
+         *
+         * Uma única query para todas as variáveis, para minimizar round-trips.
+         *
+         * empty string → current_company() lança exceção → capturada → retorna NULL
+         * → RLS bloqueia. Isso é o comportamento correto para rotas sem tenant.
+         */
+        const setStart = process.hrtime.bigint();
+        await client.query(
+          `SELECT
+             set_config('app.current_company',                     $1, false),
+             set_config('app.current_company_id',                  $1, false),
+             set_config('app.is_super_admin',                      $2, false),
+             set_config('app.current_user_id',                     $3, false),
+             set_config('app.current_site_id',                     $4, false),
+             set_config('app.current_site_ids',                    $5, false),
+             set_config('app.current_site_scope',                  $6, false),
+             set_config('statement_timeout',                       $7, false),
+             set_config('lock_timeout',                            $8, false),
+             set_config('idle_in_transaction_session_timeout',     $9, false)`,
+          [
+            ctx?.companyId ?? '',
+            String(allowRlsBypass),
+            ctx?.userId ?? '',
+            ctx?.siteId ?? '',
+            siteIds,
+            siteScope,
+            String(this.pgTimeouts.statementTimeoutMs),
+            String(this.pgTimeouts.lockTimeoutMs),
+            String(this.pgTimeouts.idleInTransactionTimeoutMs),
+          ],
+        );
+        const setMs = Number(process.hrtime.bigint() - setStart) / 1_000_000;
+        this.dbTimings.recordRlsContextSet(setMs);
       } catch (err) {
-        // Fail-closed: se não conseguir setar o contexto, zera o tenant para
-        // evitar vazamento cross-tenant em conexões reaproveitadas do pool.
+        // Fail-closed: a sessão pode ter ficado com o contexto anterior. A
+        // conexão é descartada (release com erro) em vez de voltar ao pool.
         logger.error(
           `TenantDbContextService: falha ao injetar contexto RLS na conexão ${label} (fail-closed)`,
           err,
         );
         try {
-          await client.query(
-            `SELECT
-               set_config('app.current_company',                     $1, false),
-               set_config('app.current_company_id',                  $1, false),
-               set_config('app.is_super_admin',                      $2, false),
-               set_config('app.current_user_id',                     $3, false),
-               set_config('app.current_site_id',                     $4, false),
-               set_config('app.current_site_ids',                    $5, false),
-               set_config('app.current_site_scope',                  $6, false),
-               set_config('statement_timeout',                       $7, false),
-               set_config('lock_timeout',                            $8, false),
-               set_config('idle_in_transaction_session_timeout',     $9, false)`,
-            [
-              '',
-              'false',
-              '',
-              '',
-              '',
-              'single',
-              String(this.pgTimeouts.statementTimeoutMs),
-              String(this.pgTimeouts.lockTimeoutMs),
-              String(this.pgTimeouts.idleInTransactionTimeoutMs),
-            ],
+          client.release(err instanceof Error ? err : new Error(String(err)));
+        } catch (releaseError) {
+          logger.error(
+            'TenantDbContextService: falha ao descartar conexão sem contexto RLS',
+            releaseError,
           );
-          anyClient[this.tenantContextKeySymbol] = this.buildContextKey({
-            companyId: '',
-            isSuperAdmin: false,
-            userId: '',
-            siteId: '',
-            siteScope: 'single',
-          });
-        } catch (resetErr) {
-          try {
-            client.release(resetErr as Error);
-          } catch {
-            // ignore
-          }
-          throw resetErr;
         }
+        throw err;
       }
 
       this.patchClientQuery(client);
@@ -376,29 +343,6 @@ export class TenantDbContextService
         this.dbTimings.recordQuery(ms);
       }
     };
-  }
-
-  private buildContextKey(ctx?: {
-    companyId?: string;
-    isSuperAdmin?: boolean;
-    userId?: string;
-    siteId?: string;
-    siteIds?: string[];
-    siteScope?: string;
-  }): string {
-    const siteScope = ctx?.siteScope ?? (ctx?.isSuperAdmin ? 'all' : 'single');
-    const allowRlsBypass = Boolean(ctx?.isSuperAdmin && !ctx.companyId);
-    return [
-      ctx?.companyId ?? '',
-      String(allowRlsBypass),
-      ctx?.userId ?? '',
-      ctx?.siteId ?? '',
-      this.serializeSiteIds(ctx),
-      siteScope,
-      String(this.pgTimeouts.statementTimeoutMs),
-      String(this.pgTimeouts.lockTimeoutMs),
-      String(this.pgTimeouts.idleInTransactionTimeoutMs),
-    ].join('|');
   }
 
   private serializeSiteIds(ctx?: {

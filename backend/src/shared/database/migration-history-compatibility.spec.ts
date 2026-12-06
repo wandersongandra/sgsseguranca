@@ -94,7 +94,7 @@ describe('migration history compatibility', () => {
       executedNames,
     ).map((migration) => migration.name);
 
-    expect(pending).toHaveLength(15);
+    expect(pending).toHaveLength(40);
     expect(pending).toEqual([
       'CreateDurableIdempotencyRecords1709000000391',
       'HardenSecurityDefinerFunctions1709000000392',
@@ -111,6 +111,31 @@ describe('migration history compatibility', () => {
       'DropRedundantAprCompositeIndexes1709000000403',
       'AddMissingAprWorkflowForeignKeys1709000000404',
       'HardenSiteScopeFailClosed1709000000405',
+      'AddMedicalExamResultSearchHash1709000000406',
+      'RevokeRuntimeMaterializedViewAccess1709000000407',
+      'EncryptCatAndAiNarratives1709000000408',
+      'EnforceCatSameTenantRelations1709000000409',
+      'HardenUserSitesRlsRoleGate1709000000410',
+      'RepairArrUniqueIndex1709000000411',
+      'RepairRequiredUniqueIndexes1709000000412',
+      'EnforceUserSitesSameTenantRelations1709000000413',
+      'EnforceAprSiteSameTenant1709000000414',
+      'EnforceAprSameTenantReferences1709000000415',
+      'HardenAprJunctionRelationScope1709000000416',
+      'EnforcePtSameTenantRelations1709000000417',
+      'HardenPtExecutanteRelationScope1709000000418',
+      'EnforceDdsSameTenantRelations1709000000419',
+      'HardenDdsParticipantRelationScope1709000000420',
+      'EnforceRdoSameTenantRelations1709000000421',
+      'HardenRdoAuditActorScope1709000000422',
+      'HardenEpisRlsRoleGate1709000000423',
+      'AddCorrectiveActionsAndRiskHistoryIndexes1709000000424',
+      'AddRowVersionToFinalDocumentTables1709000000425',
+      'AddRowVersionToChecklists1709000000426',
+      'AddCompanyIdToDocumentRegistryCodeIndex1709000000427',
+      'HardenForensicTrailTenantIsolation1709000000428',
+      'AddInspectionsTenantPermissivePolicy1709000000429',
+      'RevokeRuntimeSequenceUpdate1709000000430',
     ]);
   });
 

@@ -18,11 +18,13 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * VERIFICAÇÕES FEITAS ANTES DA MUDANÇA
  *   1. Nenhuma FOREIGN KEY depende destes UNIQUE (todas referenciam PKs), então
  *      substituí-los por índices parciais não invalida integridade referencial.
- *   2. A numeração automática (ex.: `RdosService.generateNumero`) usa
- *      `createQueryBuilder`, que não aplica o filtro de exclusão lógica — o
- *      `MAX(numero)` continua enxergando registros excluídos e portanto não
- *      reutiliza número por conta própria. A mudança não introduz colisão no
- *      fluxo automático; apenas deixa de bloquear restauração e importação.
+ *   2. A numeração automática (RDO, Ordem de Serviço e CAT) não pode reutilizar
+ *      o número de um registro excluído. O TypeORM aplica o filtro de exclusão
+ *      lógica também em `createQueryBuilder`, então esses geradores precisam
+ *      usar `.withDeleted()` — sem isso, estes índices parciais deixam o número
+ *      excluído voltar a ser emitido. (Uma versão anterior deste comentário
+ *      afirmava o contrário.) A unicidade parcial só deixa de bloquear
+ *      restauração e importação.
  *   3. A validação pública de documentos usa `document_registry.document_code`,
  *      não o `numero` das entidades — a rastreabilidade externa não depende
  *      desta unicidade.

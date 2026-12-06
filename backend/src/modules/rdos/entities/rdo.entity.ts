@@ -5,6 +5,7 @@ import {
   ManyToOne,
   JoinColumn,
   Index,
+  VersionColumn,
 } from 'typeorm';
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
@@ -47,7 +48,10 @@ export interface OcorrenciaItem {
 }
 
 @Entity('rdos')
-@Index('UQ_rdos_company_numero', ['company_id', 'numero'], { unique: true })
+@Index('UQ_rdos_company_numero_active', ['company_id', 'numero'], {
+  unique: true,
+  where: '"deleted_at" IS NULL',
+})
 export class Rdo extends BaseAuditEntity {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -150,4 +154,12 @@ export class Rdo extends BaseAuditEntity {
 
   @Column({ type: 'text', nullable: true })
   pdf_original_name?: string | null;
+
+  /**
+   * Versão da linha: incrementada a cada gravação. Usada por
+   * `lockAndAssertRowVersion` para recusar (409) uma edição feita sobre uma
+   * leitura que já ficou velha. Distinta de qualquer "versão" de negócio.
+   */
+  @VersionColumn({ name: 'row_version' })
+  row_version: number;
 }

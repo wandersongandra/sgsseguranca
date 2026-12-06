@@ -310,23 +310,31 @@ export class ConsentsService {
       return existingLabel;
     }
 
-    // Retira versao ativa atual (se houver).
-    const currentActive = await this.versionsRepo.findOne({
-      where: { type: params.type, retired_at: IsNull() },
-    });
-    if (currentActive) {
-      currentActive.retired_at = new Date();
-      await this.versionsRepo.save(currentActive);
-    }
+    // Aposentar a versão ativa e criar a nova precisam ser atômicos: se o
+    // segundo passo falhar depois do primeiro, o tipo fica sem versão ativa e
+    // `getActiveVersion` passa a responder 404 (o seeder só registra `warn`).
+    // O lock pessimista serializa publicações concorrentes do mesmo tipo.
+    return this.versionsRepo.manager.transaction(async (manager) => {
+      const versions = manager.getRepository(ConsentVersion);
 
-    const created = this.versionsRepo.create({
-      type: params.type,
-      version_label: params.versionLabel,
-      body_md: params.bodyMd,
-      body_hash: bodyHash,
-      summary: params.summary ?? null,
-      effective_at: params.effectiveAt ?? new Date(),
+      const currentActive = await versions.findOne({
+        where: { type: params.type, retired_at: IsNull() },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (currentActive) {
+        currentActive.retired_at = new Date();
+        await versions.save(currentActive);
+      }
+
+      const created = versions.create({
+        type: params.type,
+        version_label: params.versionLabel,
+        body_md: params.bodyMd,
+        body_hash: bodyHash,
+        summary: params.summary ?? null,
+        effective_at: params.effectiveAt ?? new Date(),
+      });
+      return versions.save(created);
     });
-    return this.versionsRepo.save(created);
   }
 }

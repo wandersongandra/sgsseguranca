@@ -16,17 +16,27 @@ describe('medical exams date helpers', () => {
   });
 
   it('classifica vencimento com base em data de calendário', () => {
+    // Usa tempo LOCAL, igual ao date-fns (parseISO sem fuso = meia-noite local,
+    // startOfDay = meia-noite local). Usar UTC aqui causava falha entre 21h-24h
+    // Brasília (UTC-3) porque getUTCDate() já retornava o dia seguinte.
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const localKey = (d: Date) =>
+      `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
     const today = new Date();
-    const todayKey = today.toISOString().slice(0, 10);
-    const expiredKey = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - 1))
-      .toISOString()
-      .slice(0, 10);
-    const soonKey = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + 15))
-      .toISOString()
-      .slice(0, 10);
-    const validKey = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + 60))
-      .toISOString()
-      .slice(0, 10);
+    const todayKey = localKey(today);
+
+    const yesterdayDate = new Date(today);
+    yesterdayDate.setDate(today.getDate() - 1);
+    const expiredKey = localKey(yesterdayDate);
+
+    const soonDate = new Date(today);
+    soonDate.setDate(today.getDate() + 15);
+    const soonKey = localKey(soonDate);
+
+    const validDate = new Date(today);
+    validDate.setDate(today.getDate() + 60);
+    const validKey = localKey(validDate);
 
     expect(getMedicalExamExpiryTone(null)).toEqual({
       label: 'Sem vencimento',
