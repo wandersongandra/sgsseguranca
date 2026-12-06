@@ -442,6 +442,28 @@ describe('SstAgentService', () => {
         ),
       ).rejects.toThrow('Análise de imagem indisponível');
     });
+
+    it('bloqueia imagem OpenAI quando a transferência não recebeu opt-in', async () => {
+      const { service } = await makeService({
+        provider: 'openai',
+        apiKey: 'openai-test-key',
+      });
+
+      expect(service.getRuntimeStatus()).toMatchObject({
+        provider: 'openai',
+        configured: true,
+        imageAnalysisEnabled: false,
+      });
+
+      await expect(
+        service.analyzeImageRisk(
+          Buffer.from('fake'),
+          'image/png',
+          USER_ID,
+          'contexto',
+        ),
+      ).rejects.toThrow('Análise de imagem indisponível');
+    });
   });
 
   // -------------------------------------------------------------------------
