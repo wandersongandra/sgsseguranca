@@ -53,6 +53,12 @@
 	handle @api {
 		respond @missing_client_ip 403
 
+		@socketio path /socket.io /socket.io/*
+		handle @socketio {
+			import security_headers
+			import api_upstream
+		}
+
 		@video_upload {
 			method POST
 			path /dds/*/videos /rdos/*/videos

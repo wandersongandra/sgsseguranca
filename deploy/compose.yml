@@ -458,7 +458,7 @@ services:
       test: [CMD-SHELL, 'clamdscan --no-summary --ping 1 >/dev/null 2>&1']
       interval: 30s
       timeout: 10s
-      start_period: 3m
+      start_period: 5m
       retries: 10
     restart: unless-stopped
     mem_limit: ${CLAMAV_MEMORY_LIMIT:?}

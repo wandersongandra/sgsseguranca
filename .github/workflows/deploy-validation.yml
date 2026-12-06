@@ -124,7 +124,7 @@ jobs:
           compose --profile migration run --rm migrations
           compose run --rm seed-loadtest
 
-          compose up -d --wait --wait-timeout 240 api worker frontend caddy
+          compose up -d --wait --wait-timeout 360 api worker frontend caddy
 
       - name: Assert database and Redis are not published to the runner host
         shell: bash
@@ -221,6 +221,18 @@ jobs:
               sys.stdout.write(line)
           '
           }
+          clamav_container="${project_name}-clamav-1"
+          if docker inspect "$clamav_container" >/dev/null 2>&1; then
+            echo "ClamAV state"
+            docker inspect --format='ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Memory={{.HostConfig.Memory}} Error={{printf "%q" .State.Error}} Health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' "$clamav_container" 2>&1 | redact_ci_text
+            echo "ClamAV healthcheck attempts (sensitive patterns redacted)"
+            docker inspect --format='{{if .State.Health}}{{range .State.Health.Log}}Start={{.Start}} ExitCode={{.ExitCode}} Output={{printf "%q" .Output}}{{end}}{{else}}not-configured{{end}}' "$clamav_container" 2>&1 | redact_ci_text
+            echo "ClamAV last 200 log lines (sensitive patterns redacted)"
+            docker logs --timestamps --tail 200 "$clamav_container" 2>&1 | redact_ci_text
+          else
+            echo "ClamAV container unavailable"
+          fi
+
           echo "S3 test-double state"
           docker inspect --format='ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{printf "%q" .State.Error}} Health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' "$container" 2>&1 | redact_ci_text
           echo "S3 test-double full logs (sensitive patterns redacted)"
