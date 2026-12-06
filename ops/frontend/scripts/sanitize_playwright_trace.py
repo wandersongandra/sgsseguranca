@@ -9,7 +9,18 @@ from urllib.parse import urlsplit, urlunsplit
 
 TRACE_MEMBERS = {"trace.trace", "trace.network", "trace.stacks"}
 SENSITIVE_KEY_PARTS = ("authorization", "cookie", "credential", "password", "secret", "token")
-SENSITIVE_FIELDS = {"body", "content", "headers", "postdata"}
+SENSITIVE_FIELDS = {
+    "arg",
+    "args",
+    "arguments",
+    "body",
+    "content",
+    "headers",
+    "params",
+    "postdata",
+    "serializedargs",
+    "serializedarguments",
+}
 URL_PATTERN = re.compile(r'''(?i)\b(?:https?|wss?)://[^\s<>"']+''')
 BEARER_PATTERN = re.compile(r"(?i)\bBearer\s+\S+")
 CREDENTIAL_PATTERN = re.compile(

@@ -501,10 +501,21 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   ).toBe(expectedHash);
   console.log('PASS storage download returned identical bytes');
 
+  const deleteCsrf = await browserApi(page, { path: '/auth/csrf' });
+  expect(deleteCsrf.status).toBe(200);
+  const deleteCsrfToken =
+    typeof deleteCsrf.payload?.csrfToken === 'string' ? deleteCsrf.payload.csrfToken : '';
+  expect(deleteCsrfToken).toBeTruthy();
+  const deleteCsrfCookieMatches = await page.evaluate(
+    (token) => document.cookie.split(';').some((cookie) => cookie.trim() === `csrf-token=${token}`),
+    deleteCsrfToken,
+  );
+  expect(deleteCsrfCookieMatches).toBe(true);
+
   const removed = await browserApi(page, {
     path: `/dds/${encodeURIComponent(ddsId)}/videos/${encodeURIComponent(attachment.id)}`,
     method: 'DELETE',
-    csrf: csrfToken,
+    csrf: deleteCsrfToken,
     accessToken,
     companyId: user.company_id,
   });
