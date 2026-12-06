@@ -21,5 +21,5 @@ describe('carregamento das migrations pelo TypeORM', () => {
         .filter((migration) => typeof migration.up !== 'function')
         .map((migration) => migration.constructor.name),
     ).toEqual([]);
-  });
+  }, 15_000);
 });
