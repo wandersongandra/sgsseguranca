@@ -9,6 +9,7 @@ describe('scrubbedText', () => {
     expect(result).toContain('[CPF]');
     expect(result).toContain('[EMAIL]');
     expect(result).toContain('diagnostico: [REDACTED]');
+    expect(scrubbedText('123456789')).toBe('[RG]');
     expect(scrubbedText('x'.repeat(5000))).toHaveLength(4000);
   });
 });
@@ -104,8 +105,8 @@ describe('scrubSentryEvent', () => {
 
   it('scrubs span attributes while preserving safe trace metadata', () => {
     const span = {
-      trace_id: 'safe-trace-id',
-      span_id: 'safe-span-id',
+      trace_id: '123456789abcdef0123456789abcdef0',
+      span_id: '123456789abcdef0',
       data: {
         requestId: 'request-123',
         'url.full': 'https://sgs.example.test/documents/123?token=secret',
@@ -113,9 +114,24 @@ describe('scrubSentryEvent', () => {
     };
 
     expect(scrubSentrySpan(span)).toEqual({
-      trace_id: 'safe-trace-id',
-      span_id: 'safe-span-id',
+      trace_id: '123456789abcdef0123456789abcdef0',
+      span_id: '123456789abcdef0',
       data: { 'url.full': 'https://sgs.example.test' },
+    });
+  });
+
+  it('preserves valid Sentry event identifiers while scrubbing free text', () => {
+    const event = {
+      event_id: '12345678abcd4abc8abc123456789abc',
+      message: 'Código pessoal 123456789',
+    };
+
+    expect(scrubSentryEvent(event)).toEqual({
+      event_id: '12345678abcd4abc8abc123456789abc',
+      message: 'Código pessoal [RG]',
+    });
+    expect(scrubSentryEvent({ event_id: '123456789' })).toEqual({
+      event_id: '[RG]',
     });
   });
 

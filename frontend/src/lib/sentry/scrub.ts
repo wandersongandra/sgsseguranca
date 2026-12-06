@@ -31,6 +31,14 @@ function normalizedKey(key: string): string {
   return key.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
 }
 
+function isSentryProtocolIdentifier(key: string, value: string): boolean {
+  const normalized = normalizedKey(key);
+  if (normalized === 'eventid' || normalized === 'traceid') {
+    return /^[a-f0-9]{32}$/i.test(value);
+  }
+  return normalized === 'spanid' && /^[a-f0-9]{16}$/i.test(value);
+}
+
 function isSensitiveKey(key: string): boolean {
   const normalized = normalizedKey(key);
   return (
@@ -57,6 +65,9 @@ function scrubUrl(value: string): string {
 
 function scrubValue(value: unknown, key: string, seen: WeakSet<object>, depth: number): unknown {
   if (typeof value === 'string') {
+    if (isSentryProtocolIdentifier(key, value)) {
+      return value;
+    }
     return normalizedKey(key).includes('url') ? scrubUrl(value) : scrubbedText(value);
   }
 
