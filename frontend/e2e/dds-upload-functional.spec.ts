@@ -297,12 +297,47 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   page,
   context,
 }) => {
+  let capturePageBootstrap = false;
+  const authBootstrapRequested = new Map<string, number>();
+  const authBootstrapResponded = new Map<string, number>();
+  const authBootstrapFailed = new Map<string, number>();
+  const authBootstrapPending = new Map<string, number>();
+  const pageScriptResponses = new Map<string, number>();
+  const incrementDiagnostic = (counts: Map<string, number>, key: string) => {
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  };
+  const authRouteFamily = (pathname: string) => {
+    if (pathname === '/auth/csrf') return 'csrf';
+    if (pathname === '/auth/refresh') return 'refresh';
+    if (pathname === '/auth/me') return 'session';
+    return null;
+  };
+  const decrementAuthPending = (family: string) => {
+    const current = authBootstrapPending.get(family) ?? 0;
+    if (current <= 1) authBootstrapPending.delete(family);
+    else authBootstrapPending.set(family, current - 1);
+  };
+  const diagnosticSnapshot = (counts: Map<string, number>) =>
+    Object.fromEntries([...counts.entries()].sort(([left], [right]) => left.localeCompare(right)));
+
   page.on('requestfailed', (request) => {
     const url = new URL(request.url());
+    const authFamily = url.origin === apiOrigin ? authRouteFamily(url.pathname) : null;
+    if (capturePageBootstrap && authFamily) {
+      incrementDiagnostic(authBootstrapFailed, `${request.method()} ${authFamily}`);
+      decrementAuthPending(authFamily);
+    }
+
     const failure = sanitizeBrowserDiagnostic(request.failure()?.errorText ?? 'unknown');
-    console.error(
-      `[browser-requestfailed] ${request.method()} ${url.origin}${url.pathname} ${failure}`,
-    );
+    const requestFamily =
+      url.origin === apiOrigin
+        ? authFamily || 'api'
+        : url.origin === browserOrigin
+          ? url.pathname.startsWith('/_next/static/')
+            ? 'next-static'
+            : 'frontend'
+          : 'external';
+    console.error(`[browser-requestfailed] ${request.resourceType()} ${requestFamily} ${failure}`);
   });
   page.on('console', (message) => {
     if (message.type() === 'error') {
@@ -335,6 +370,16 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   let expectedCsrfHeader: string | undefined;
   let expectedCsrfCookie: string | undefined;
   page.on('request', (request) => {
+    if (capturePageBootstrap) {
+      const requestUrl = new URL(request.url());
+      const family =
+        requestUrl.origin === apiOrigin ? authRouteFamily(requestUrl.pathname) : null;
+      if (family) {
+        incrementDiagnostic(authBootstrapRequested, `${request.method()} ${family}`);
+        incrementDiagnostic(authBootstrapPending, family);
+      }
+    }
+
     const url = new URL(request.url());
     if (url.origin !== apiOrigin || url.pathname !== '/dds' || request.method() !== 'POST') {
       return;
@@ -369,6 +414,28 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   });
   page.on('response', async (response) => {
     const responseUrl = new URL(response.url());
+    if (capturePageBootstrap) {
+      const family =
+        responseUrl.origin === apiOrigin ? authRouteFamily(responseUrl.pathname) : null;
+      if (family) {
+        incrementDiagnostic(
+          authBootstrapResponded,
+          `${response.request().method()} ${family}:${response.status()}`,
+        );
+        decrementAuthPending(family);
+      }
+
+      if (
+        responseUrl.origin === browserOrigin &&
+        response.request().resourceType() === 'script'
+      ) {
+        const scriptFamily = responseUrl.pathname.startsWith('/_next/static/')
+          ? 'next-static'
+          : 'other-script';
+        incrementDiagnostic(pageScriptResponses, `${scriptFamily}:${response.status()}`);
+      }
+    }
+
     if (responseUrl.origin === apiOrigin) {
       const segments = responseUrl.pathname.split('/').filter(Boolean);
       const root = segments[0] || 'root';
@@ -469,6 +536,7 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   const video = await readFile(fixturePath!);
   expect(video.subarray(4, 8).toString()).toBe('ftyp');
   const expectedHash = createHash('sha256').update(video).digest('hex');
+  capturePageBootstrap = true;
   const editPageResponse = await page.goto(
     `/dashboard/dds/edit/${encodeURIComponent(ddsId)}?resume_videos=1`,
   );
@@ -483,16 +551,14 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
     const pageDiagnostic = await page
       .evaluate(() => {
         const headings = Array.from(document.querySelectorAll('h1, h2, h3'));
-        const root = document.querySelector('#__next');
         const bodyText = document.body.innerText;
         const scripts = Array.from(document.querySelectorAll('script[src]'));
         return {
           readyState: document.readyState,
           ddsEditRoute: /^\/dashboard\/dds\/edit\/[^/]+$/.test(location.pathname),
           titleIndicatesDds: document.title.includes('DDS'),
-          nextRootPresent: Boolean(root),
-          nextRootChildCount: root?.childElementCount ?? 0,
-          nextDataScriptPresent: Boolean(document.querySelector('script#__NEXT_DATA__')),
+          appDashboardShellPresent: Boolean(document.querySelector('.ds-dashboard-shell')),
+          authLoadingIndicatorPresent: Boolean(document.querySelector('[class*="animate-spin"]')),
           nextStaticScriptCount: scripts.filter((script) =>
             (script as HTMLScriptElement).src.includes('/_next/static/'),
           ).length,
@@ -523,7 +589,34 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
       .catch(() => ({ pageStateAvailable: false }));
     console.error(`[browser-dds-page-state] ${JSON.stringify(pageDiagnostic)}`);
   }
-  await expect(governedVideosHeading).toBeVisible();
+  try {
+    await expect(governedVideosHeading).toBeVisible();
+  } catch (error) {
+    const pageDiagnostic = await page
+      .evaluate(() => ({
+        readyState: document.readyState,
+        ddsEditRoute: /^\/dashboard\/dds\/edit\/[^/]+$/.test(location.pathname),
+        appDashboardShellPresent: Boolean(document.querySelector('.ds-dashboard-shell')),
+        authLoadingIndicatorPresent: Boolean(document.querySelector('[class*="animate-spin"]')),
+        sessionMissingMessagePresent: document.body.innerText.includes('Sessão não encontrada'),
+        mainCount: document.querySelectorAll('main').length,
+        headingCount: document.querySelectorAll('h1, h2, h3').length,
+        externalScriptCount: document.querySelectorAll('script[src]').length,
+        bodyTextLength: document.body.innerText.length,
+      }))
+      .catch(() => ({ pageStateAvailable: false }));
+    console.error(
+      `[browser-dds-final-state] ${JSON.stringify({
+        page: pageDiagnostic,
+        authRequested: diagnosticSnapshot(authBootstrapRequested),
+        authResponded: diagnosticSnapshot(authBootstrapResponded),
+        authFailed: diagnosticSnapshot(authBootstrapFailed),
+        authPending: diagnosticSnapshot(authBootstrapPending),
+        scripts: diagnosticSnapshot(pageScriptResponses),
+      })}`,
+    );
+    throw error;
+  }
   const uploadResponsePromise = page.waitForResponse(
     (response) =>
       response.url().includes(`/dds/${ddsId}/videos`) && response.request().method() === 'POST',
