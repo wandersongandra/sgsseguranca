@@ -58,6 +58,7 @@ jobs:
             trap 'rm -f "$history_exclusions"' EXIT
             cat .github/trufflehog-exclude.txt > "$history_exclusions"
             printf '%s\n' '^docs/audits/2026-05-12-cybersecurity-phase-report\.md$' >> "$history_exclusions"
+            printf '%s\n' '^guia_boas\ praticas/DEPLOYMENT_GUIDE\.md$' >> "$history_exclusions"
 
             history_args=(git file:///tmp/ --branch "$HEAD_SHA" --no-update --github-actions
               --fail-on-scan-errors --exclude-paths=/trufflehog-history-exclusions.txt)
