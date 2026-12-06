@@ -118,7 +118,7 @@ jobs:
             exit 1
           fi
 
-          compose --profile validation up -d --wait --wait-timeout 240 \
+          compose --profile validation up -d --wait --wait-timeout 360 \
             postgres redis clamav
 
           compose --profile migration run --rm migrations
