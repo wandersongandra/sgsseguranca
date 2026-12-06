@@ -2,6 +2,9 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsHexadecimal,
   IsNotEmpty,
+  IsInt,
+  Max,
+  Min,
   IsOptional,
   IsString,
   MaxLength,
@@ -26,6 +29,17 @@ export class CreatePresignedUploadRequestDto {
   @IsString()
   @MaxLength(100)
   contentType?: string;
+
+  @ApiPropertyOptional({
+    example: 248113,
+    description:
+      'Tamanho exato esperado em bytes. Quando enviado, é incluído na assinatura do PUT. Limite máximo: 50 MB.',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(50 * 1024 * 1024)
+  sizeBytes?: number;
 }
 
 export class CreatePresignedUploadResponseDto {

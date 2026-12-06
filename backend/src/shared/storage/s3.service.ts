@@ -25,6 +25,13 @@ const getErrorStack = (error: unknown): string | undefined =>
 const storageKeyFingerprint = (key: string): string =>
   createHash('sha256').update(key).digest('hex').slice(0, 16);
 
+export class StorageObjectSizeLimitError extends Error {
+  constructor(readonly maxBytes: number) {
+    super(`Storage object exceeded the ${maxBytes}-byte download limit.`);
+    this.name = 'StorageObjectSizeLimitError';
+  }
+}
+
 const hasAsyncIterator = (value: unknown): value is AsyncIterable<unknown> => {
   if (typeof value !== 'object' || value === null) {
     return false;
@@ -166,6 +173,7 @@ export class S3Service implements OnModuleDestroy {
     key: string,
     contentType: string,
     expiresIn = 600,
+    contentLength?: number,
   ): Promise<string> {
     if (!this.useS3) {
       throw new Error('S3 is not enabled');
@@ -175,6 +183,7 @@ export class S3Service implements OnModuleDestroy {
       Bucket: this.bucketName,
       Key: key,
       ContentType: contentType,
+      ...(contentLength !== undefined ? { ContentLength: contentLength } : {}),
     });
 
     return this.integration.execute(
@@ -254,7 +263,7 @@ export class S3Service implements OnModuleDestroy {
   /**
    * Download file from S3
    */
-  async downloadFile(key: string): Promise<Buffer> {
+  async downloadFile(key: string, maxBytes?: number): Promise<Buffer> {
     if (!this.useS3) {
       throw new Error('S3 is not enabled');
     }
@@ -277,8 +286,20 @@ export class S3Service implements OnModuleDestroy {
       }
 
       const chunks: Buffer[] = [];
+      let totalBytes = 0;
       for await (const chunk of stream) {
-        chunks.push(toBufferChunk(chunk));
+        const chunkBuffer = toBufferChunk(chunk);
+        totalBytes += chunkBuffer.length;
+        if (maxBytes !== undefined && totalBytes > maxBytes) {
+          const sizeLimitError = new StorageObjectSizeLimitError(maxBytes);
+          const destroy = (stream as { destroy?: (error?: Error) => unknown })
+            .destroy;
+          if (typeof destroy === 'function') {
+            destroy.call(stream, sizeLimitError);
+          }
+          throw sizeLimitError;
+        }
+        chunks.push(chunkBuffer);
       }
 
       return Buffer.concat(chunks);
@@ -293,6 +314,21 @@ export class S3Service implements OnModuleDestroy {
       );
       throw error;
     }
+  }
+
+  async getObjectContentLength(key: string): Promise<number | undefined> {
+    if (!this.useS3) {
+      throw new Error('S3 is not enabled');
+    }
+    const response = await this.integration.execute(
+      's3_head_object',
+      () =>
+        this.s3Client.send(
+          new HeadObjectCommand({ Bucket: this.bucketName, Key: key }),
+        ),
+      { timeoutMs: 10_000 },
+    );
+    return response.ContentLength;
   }
 
   /**

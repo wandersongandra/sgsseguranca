@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { ObjectSchema, ValidationResult } from 'joi';
 
 describe('AppModule production environment validation', () => {
@@ -13,6 +14,7 @@ describe('AppModule production environment validation', () => {
     REDIS_DISABLED: 'true',
     JWT_SECRET: 'sgs-prod-access-key-A9'.repeat(4),
     JWT_REFRESH_SECRET: 'sgs-prod-refresh-key-B8'.repeat(4),
+    MFA_JWT_SECRET: randomBytes(24).toString('base64url'),
     SIGNATURE_TIMESTAMP_SECRET: 's'.repeat(64),
     JWT_ISSUER: 'https://api.sgsseguranca.com.br',
     JWT_AUDIENCE: 'sgs-app',

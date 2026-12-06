@@ -12,6 +12,7 @@ import { NonConformity } from '../nonconformities/entities/nonconformity.entity'
 import { createRedisDisabledQueueProvider } from '../../infra/queue/redis-disabled-queue';
 import { shouldUseRedisQueueInfra } from '../../infra/queue/redis-queue-infra.util';
 import { TenantBackupAdminController } from './tenant-backup.admin.controller';
+import { TenantBackupUploadCleanupInterceptor } from './tenant-backup-upload-cleanup.interceptor';
 import { TenantBackupService } from './tenant-backup.service';
 import { DisasterRecoveryExecutionService } from './disaster-recovery-execution.service';
 import { DisasterRecoveryIntegrityService } from './disaster-recovery-integrity.service';
@@ -42,6 +43,7 @@ import { DisasterRecoveryExecution } from './entities/disaster-recovery-executio
     DisasterRecoveryIntegrityService,
     DisasterRecoveryReplicaStorageService,
     DisasterRecoveryStorageProtectionService,
+    TenantBackupUploadCleanupInterceptor,
     TenantBackupService,
     ...(!shouldUseRedisQueueInfra()
       ? [createRedisDisabledQueueProvider('tenant-backup')]

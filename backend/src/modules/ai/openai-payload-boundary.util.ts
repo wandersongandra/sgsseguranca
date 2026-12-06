@@ -54,8 +54,8 @@ const CONTEXT_REDACTION_KEYS = new Set([
 
 // Campos de narrativa livre com alta densidade de PII (LGPD art. 5, V — dado sensível)
 // O conteúdo passa pelo sanitizePrimitiveString mas NÃO é suprimido por completo,
-// pois o modelo de IA precisa do texto para análise SST. Nomes sem honorífico são
-// o risco residual documentado que exige DPA contratual com o provedor de IA.
+// pois o modelo de IA precisa do texto para análise SST. Nomes sem honorífico e
+// sem campo de identidade correlato continuam sendo risco residual.
 const SENSITIVE_NARRATIVE_KEYS = new Set([
   'observacoes',
   'observacao',
@@ -117,6 +117,159 @@ function sanitizePrimitiveString(value: string): string {
     .replace(EMAIL_PATTERN, '[EMAIL]')
     .replace(PHONE_PATTERN, '[PHONE]')
     .replace(HONORIFIC_NAME_PATTERN, '[NOME]');
+}
+
+type KnownSensitiveValue = {
+  value: string;
+  replacement: string;
+  words: string[];
+};
+
+function redactionForKey(key: string): string | null {
+  const normalizedKey = normalizeKey(key);
+  if (DIRECT_REDACTION_KEYS.has(normalizedKey)) {
+    if (normalizedKey === 'email') return '[EMAIL]';
+    if (normalizedKey === 'cpf') return '[CPF]';
+    if (normalizedKey === 'cnpj') return '[CNPJ]';
+    if (['telefone', 'phone', 'celular'].includes(normalizedKey)) {
+      return '[PHONE]';
+    }
+    return '[REDACTED_NAME]';
+  }
+  if (!CONTEXT_REDACTION_KEYS.has(normalizedKey)) return null;
+  if (['funcao', 'cargo', 'role'].includes(normalizedKey)) {
+    return '[REDACTED_ROLE]';
+  }
+  if (['site', 'sitename', 'obra'].includes(normalizedKey)) {
+    return '[REDACTED_SITE]';
+  }
+  return '[REDACTED_CONTEXT]';
+}
+
+function collectKnownSensitiveValues(
+  value: unknown,
+  key: string,
+  path: string[],
+  values: Map<string, KnownSensitiveValue>,
+): void {
+  if (typeof value === 'string' || typeof value === 'number') {
+    const replacement = redactionForKey(key);
+    const raw = String(value).trim();
+    if (
+      replacement &&
+      raw.length >= 3 &&
+      raw.length <= 256 &&
+      !/^\[[A-Z_]+\]$/.test(raw) &&
+      !isOpenAiProtocolStringPath(path, normalizeKey(key))
+    ) {
+      values.set(`${replacement}:${raw.toLowerCase()}`, {
+        value: raw,
+        replacement,
+        words: raw.split(/\s+/u),
+      });
+    }
+  } else if (Array.isArray(value)) {
+    for (const item of value) {
+      collectKnownSensitiveValues(item, key, path, values);
+    }
+  } else if (isLooseRecord(value)) {
+    for (const [childKey, childValue] of Object.entries(value)) {
+      collectKnownSensitiveValues(
+        childValue,
+        childKey,
+        [...path, childKey],
+        values,
+      );
+    }
+  }
+}
+
+function getKnownSensitiveValues(value: unknown): KnownSensitiveValue[] {
+  const values = new Map<string, KnownSensitiveValue>();
+  collectKnownSensitiveValues(value, '', [], values);
+  return [...values.values()].sort(
+    (left, right) => right.value.length - left.value.length,
+  );
+}
+
+function codePointAt(value: string, offset: number): string | undefined {
+  const codePoint = value.codePointAt(offset);
+  return codePoint === undefined ? undefined : String.fromCodePoint(codePoint);
+}
+
+function codePointBefore(value: string, offset: number): string | undefined {
+  if (offset <= 0) return undefined;
+  const last = value.charCodeAt(offset - 1);
+  const start =
+    last >= 0xdc00 && last <= 0xdfff && offset >= 2 ? offset - 2 : offset - 1;
+  return value.slice(start, offset);
+}
+
+function isWordCharacter(value: string | undefined): boolean {
+  return value !== undefined && /[\p{L}\p{N}_]/u.test(value);
+}
+
+function matchSensitiveValueAt(
+  input: string,
+  start: number,
+  sensitive: KnownSensitiveValue,
+): number | null {
+  let offset = start;
+
+  for (let wordIndex = 0; wordIndex < sensitive.words.length; wordIndex += 1) {
+    for (const expected of Array.from(sensitive.words[wordIndex])) {
+      const actual = codePointAt(input, offset);
+      if (!actual || actual.toLowerCase() !== expected.toLowerCase()) {
+        return null;
+      }
+      offset += actual.length;
+    }
+
+    if (wordIndex < sensitive.words.length - 1) {
+      let whitespace = codePointAt(input, offset);
+      if (!whitespace || !/\s/u.test(whitespace)) return null;
+      while (whitespace && /\s/u.test(whitespace)) {
+        offset += whitespace.length;
+        whitespace = codePointAt(input, offset);
+      }
+    }
+  }
+
+  return offset;
+}
+
+function redactKnownSensitiveValues(
+  value: string,
+  sensitiveValues: KnownSensitiveValue[],
+): string {
+  const result: string[] = [];
+  let offset = 0;
+
+  while (offset < value.length) {
+    let matched: { end: number; replacement: string } | undefined;
+    if (!isWordCharacter(codePointBefore(value, offset))) {
+      for (const sensitive of sensitiveValues) {
+        const end = matchSensitiveValueAt(value, offset, sensitive);
+        if (end !== null && !isWordCharacter(codePointAt(value, end))) {
+          matched = { end, replacement: sensitive.replacement };
+          break;
+        }
+      }
+    }
+
+    if (matched) {
+      result.push(matched.replacement);
+      offset = matched.end;
+      continue;
+    }
+
+    const current = codePointAt(value, offset);
+    if (!current) break;
+    result.push(current);
+    offset += current.length;
+  }
+
+  return result.join('');
 }
 
 function sanitizeStructuredString(value: string): string {
@@ -201,21 +354,40 @@ const OPENAI_PROTOCOL_STRING_KEYS = new Set([
   'response_format',
 ]);
 
-function sanitizeUnknown(value: unknown, parentKey?: string): unknown {
+const BASE64_IMAGE_DATA_URL_PREFIX = /^data:image\/[a-z0-9.+-]+;base64,/i;
+
+function isBase64ImageDataUrlField(value: string, path: string[]): boolean {
+  if (!BASE64_IMAGE_DATA_URL_PREFIX.test(value)) return false;
+
+  const normalizedPath = path.map((part) => normalizeKey(part));
+  const key = normalizedPath[normalizedPath.length - 1] || '';
+  const parent = normalizedPath[normalizedPath.length - 2] || '';
+
+  return key === 'imageurl' || (key === 'url' && parent === 'imageurl');
+}
+
+function sanitizeUnknown(
+  value: unknown,
+  path: string[],
+  sensitiveValues: KnownSensitiveValue[] = [],
+): unknown {
   if (typeof value === 'string') {
+    if (isBase64ImageDataUrlField(value, path)) return value;
+    const parentKey = path[path.length - 1];
+    const redactedValue = redactKnownSensitiveValues(value, sensitiveValues);
     return parentKey
-      ? sanitizeByKey(parentKey, value)
-      : sanitizeStructuredString(value);
+      ? sanitizeByKey(parentKey, redactedValue)
+      : sanitizeStructuredString(redactedValue);
   }
 
   if (Array.isArray(value)) {
-    return value.map((item) => sanitizeUnknown(item, parentKey));
+    return value.map((item) => sanitizeUnknown(item, path, sensitiveValues));
   }
 
   if (isLooseRecord(value)) {
     const result: LooseRecord = {};
     for (const [key, entry] of Object.entries(value)) {
-      result[key] = sanitizeUnknown(entry, key);
+      result[key] = sanitizeUnknown(entry, [...path, key], sensitiveValues);
     }
     return result;
   }
@@ -224,36 +396,52 @@ function sanitizeUnknown(value: unknown, parentKey?: string): unknown {
 }
 
 export function sanitizeForAi(value: unknown): unknown {
-  return sanitizeUnknown(value);
+  return sanitizeUnknown(value, [], getKnownSensitiveValues(value));
 }
 
 export function sanitizeOpenAiRequestBody(
   body: Record<string, unknown>,
 ): Record<string, unknown> {
-  return sanitizeOpenAiProtocolValue(body, []) as Record<string, unknown>;
+  const sensitiveValues = getKnownSensitiveValues(body);
+  return sanitizeOpenAiProtocolValue(body, [], sensitiveValues) as Record<
+    string,
+    unknown
+  >;
 }
 
-function sanitizeOpenAiProtocolValue(value: unknown, path: string[]): unknown {
+function sanitizeOpenAiProtocolValue(
+  value: unknown,
+  path: string[],
+  sensitiveValues: KnownSensitiveValue[],
+): unknown {
   if (typeof value === 'string') {
+    if (isBase64ImageDataUrlField(value, path)) return value;
     const parentKey = path[path.length - 1] || '';
     const normalizedKey = normalizeKey(parentKey);
     if (isOpenAiProtocolStringPath(path, normalizedKey)) {
       return sanitizePrimitiveString(value);
     }
+    const redactedValue = redactKnownSensitiveValues(value, sensitiveValues);
     if (parentKey) {
-      return sanitizeByKey(parentKey, value);
+      return sanitizeByKey(parentKey, redactedValue);
     }
-    return sanitizeStructuredString(value);
+    return sanitizeStructuredString(redactedValue);
   }
 
   if (Array.isArray(value)) {
-    return value.map((item) => sanitizeOpenAiProtocolValue(item, path));
+    return value.map((item) =>
+      sanitizeOpenAiProtocolValue(item, path, sensitiveValues),
+    );
   }
 
   if (isLooseRecord(value)) {
     const result: LooseRecord = {};
     for (const [key, entry] of Object.entries(value)) {
-      result[key] = sanitizeOpenAiProtocolValue(entry, [...path, key]);
+      result[key] = sanitizeOpenAiProtocolValue(
+        entry,
+        [...path, key],
+        sensitiveValues,
+      );
     }
     return result;
   }
