@@ -7,7 +7,9 @@
   }
 }
 
-:80 {
+127.0.0.1:443 {
+  tls internal
+
   @preflight {
     method OPTIONS
     path /auth /auth/* /dds /dds/* /dashboard /dashboard/* /health /health/* /notifications /notifications/* /sites /sites/* /users /users/*

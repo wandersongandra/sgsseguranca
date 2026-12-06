@@ -18,6 +18,7 @@ export default defineConfig({
   use: {
     baseURL,
     browserName: 'chromium',
+    ignoreHTTPSErrors: true,
     serviceWorkers: 'block',
     trace: 'retain-on-failure',
     screenshot: 'off',

@@ -150,12 +150,12 @@ jobs:
           edge_key="$(sed -n 's/^LOADTEST_PROXY_KEY=//p' "$SGS_CI_ENV_FILE")"
           docker run -d --name "${COMPOSE_PROJECT_NAME}-edge" \
             --network sgs-loadtest-edge \
-            -p 127.0.0.1:8089:80 \
+            -p 127.0.0.1:8089:443 \
             -e "LOADTEST_PROXY_KEY=$edge_key" \
             -v "$GITHUB_WORKSPACE/infra/load-test/proxy/Caddyfile.functional.ci:/etc/caddy/Caddyfile:ro" \
             caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
           for attempt in $(seq 1 60); do
-            if curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8089/auth/csrf | grep -q '^200$'; then exit 0; fi
+            if curl --insecure --fail --silent https://127.0.0.1:8089/auth/csrf >/dev/null; then exit 0; fi
             sleep 2
           done
           echo "Caddy edge did not become ready"
@@ -181,19 +181,19 @@ jobs:
       - name: Build frontend in production mode
         working-directory: frontend
         env:
-          NEXT_PUBLIC_API_URL: http://127.0.0.1:8089
+          NEXT_PUBLIC_API_URL: https://127.0.0.1:8089
           NEXT_PUBLIC_APP_URL: http://127.0.0.1:8088
           NEXT_PUBLIC_SITE_URL: http://127.0.0.1:8088
-          NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS: http://127.0.0.1:8089
+          NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS: https://127.0.0.1:8089
         run: npm run build
 
       - name: Start production frontend with separate browser origin
         working-directory: frontend
         env:
-          NEXT_PUBLIC_API_URL: http://127.0.0.1:8089
+          NEXT_PUBLIC_API_URL: https://127.0.0.1:8089
           NEXT_PUBLIC_APP_URL: http://127.0.0.1:8088
           NEXT_PUBLIC_SITE_URL: http://127.0.0.1:8088
-          NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS: http://127.0.0.1:8089
+          NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS: https://127.0.0.1:8089
         run: |
           set -euo pipefail
           npm run start -- --hostname 127.0.0.1 --port 8088 > "$RUNNER_TEMP/sgs-frontend.log" 2>&1 &
@@ -210,7 +210,8 @@ jobs:
         working-directory: frontend
         env:
           PLAYWRIGHT_BASE_URL: http://127.0.0.1:8088
-          NEXT_PUBLIC_API_URL: http://127.0.0.1:8089
+          NEXT_PUBLIC_API_URL: https://127.0.0.1:8089
+          NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS: https://127.0.0.1:8089
           SGS_FUNCTIONAL_ADMIN_CPF: 52998224725
           SGS_FUNCTIONAL_COMPANY_TWO_ADMIN_CPF: 11144477735
           SGS_FUNCTIONAL_COLLABORATOR_CPF: 12345678909
