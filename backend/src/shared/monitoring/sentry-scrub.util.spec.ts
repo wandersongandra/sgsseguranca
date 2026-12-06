@@ -1,0 +1,99 @@
+import { scrubSentryEvent } from './sentry-scrub.util';
+
+describe('scrubSentryEvent', () => {
+  it('redacts identifiers and sensitive values throughout an event', () => {
+    const event = {
+      message: 'Falha no cadastro de maria@example.com, CPF 123.456.789-09',
+      user: { id: 'user-123', email: 'maria@example.com' },
+      request: {
+        url: 'https://api.example.test/v1/users/123?access_token=secret#section',
+        headers: { authorization: 'Bearer secret' },
+        data: { observacoes: 'informação médica', companyId: 'tenant-123' },
+      },
+      breadcrumbs: [
+        {
+          message: 'Ação por maria@example.com',
+          data: { documentId: 'doc-123', operation: 'upload' },
+        },
+      ],
+      extra: {
+        userId: 'user-123',
+        companyId: 'tenant-123',
+        ip: '192.0.2.1',
+        jobName: 'document-retention',
+        detail: 'Contato: (11) 99999-9999',
+      },
+    };
+
+    const sanitized = scrubSentryEvent(event) as {
+      message: string;
+      user?: unknown;
+      request: {
+        url: string;
+        headers?: unknown;
+        data?: unknown;
+      };
+      breadcrumbs: Array<{
+        message: string;
+        data: { documentId?: unknown; operation: string };
+      }>;
+      extra: Record<string, unknown>;
+    };
+
+    expect(sanitized.message).toContain('[EMAIL]');
+    expect(sanitized.message).toContain('[CPF]');
+    expect(sanitized.user).toBeUndefined();
+    expect(sanitized.request.url).toBe('https://api.example.test');
+    expect(sanitized.request.headers).toBeUndefined();
+    expect(sanitized.request.data).toBeUndefined();
+    expect(sanitized.breadcrumbs[0].message).toContain('[EMAIL]');
+    expect(sanitized.breadcrumbs[0].data.documentId).toBeUndefined();
+    expect(sanitized.breadcrumbs[0].data.operation).toBe('upload');
+    expect(sanitized.extra.userId).toBeUndefined();
+    expect(sanitized.extra.companyId).toBeUndefined();
+    expect(sanitized.extra.ip).toBeUndefined();
+    expect(sanitized.extra.jobName).toBe('document-retention');
+    expect(sanitized.extra.detail).toContain('[TELEFONE]');
+  });
+
+  it('handles cyclic and binary event values without throwing', () => {
+    const context: Record<string, unknown> = { safe: 'value' };
+    context.self = context;
+    context.attachment = new Uint8Array([1, 2, 3]);
+
+    expect(scrubSentryEvent({ extra: context })).toEqual({
+      extra: {
+        safe: 'value',
+        self: '[REDACTED]',
+        attachment: '[REDACTED]',
+      },
+    });
+  });
+
+  it('does not mutate the event supplied by the caller', () => {
+    const event = { extra: { userId: 'user-123' } };
+
+    scrubSentryEvent(event);
+
+    expect(event.extra.userId).toBe('user-123');
+  });
+
+  it('preserves valid Sentry protocol identifiers while scrubbing free text', () => {
+    const eventId = 'abcdef12345678901abcdef123456789';
+    const traceId = '12345678901abcdef123456789abcdef';
+    const spanId = '98765432109abcde';
+    const event = {
+      event_id: eventId,
+      contexts: { trace: { trace_id: traceId, span_id: spanId } },
+      extra: { detail: 'Contato 123.456.789-01' },
+    };
+
+    const sanitized = scrubSentryEvent(event);
+
+    expect(sanitized.event_id).toBe(eventId);
+    expect(sanitized.contexts).toMatchObject({
+      trace: { trace_id: traceId, span_id: spanId },
+    });
+    expect(sanitized.extra).toMatchObject({ detail: 'Contato [CPF]' });
+  });
+});
