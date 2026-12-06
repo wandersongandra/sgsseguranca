@@ -87,6 +87,9 @@ jobs:
             exit 1
           fi
 
+          # mktemp creates an owner-only file; the non-root test container must read its read-only mount.
+          chmod 0444 "$s3_config"
+
           compose --profile validation up --no-start postgres redis clamav
           s3mock_container="${project_name}-s3mock"
           docker run -d --name "$s3mock_container" \
