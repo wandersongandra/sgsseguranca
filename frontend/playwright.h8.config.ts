@@ -10,6 +10,7 @@ if (!isLocalStackUrl(baseURL)) {
 
 export default defineConfig({
   testDir: './e2e',
+  outputDir: './test-results',
   timeout: 60_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,

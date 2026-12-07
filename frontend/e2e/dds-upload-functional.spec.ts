@@ -389,19 +389,22 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   expect(access.status).toBe(200);
   expect(access.payload?.availability).toBe('ready');
   expect(typeof access.payload?.url).toBe('string');
-  const browserStorageUrl = new URL(access.payload.url);
-  expect(browserStorageUrl.hostname).toBe('s3mock-loadtest');
-  browserStorageUrl.hostname = '127.0.0.1';
-  browserStorageUrl.port = '9000';
-  const downloadPage = await context.newPage();
-  const download = await downloadPage.goto(browserStorageUrl.toString());
-  expect(download?.status()).toBe(200);
+  const signedUrl = access.payload.url;
+  const browserStorageUrl = new URL(signedUrl);
+  expect(browserStorageUrl.origin).toBe('http://localhost:9000');
+  const download = await request.get(signedUrl).catch(() => null);
+  if (!download) {
+    throw new Error('Signed storage download failed; URL omitted from logs.');
+  }
+  expect(download.status()).toBe(200);
   expect(
     createHash('sha256')
-      .update(await download!.body())
+      .update(await download.body())
       .digest('hex'),
   ).toBe(expectedHash);
-  console.log('PASS storage download returned identical bytes');
+  console.log(
+    'PASS signed URL used unchanged; S3Mock returned identical bytes (SigV4 validation not covered)',
+  );
 
   const deleteCsrf = await browserApi(page, { path: '/auth/csrf' });
   expect(deleteCsrf.status).toBe(200);
@@ -430,9 +433,11 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
     companyId: user.company_id,
   });
   expect(afterDelete.status).toBe(404);
-  const deletedObject = await downloadPage.goto(browserStorageUrl.toString()).catch(() => null);
-  expect(deletedObject?.status()).toBe(404);
-  await downloadPage.close();
+  const deletedObject = await request.get(signedUrl).catch(() => null);
+  if (!deletedObject) {
+    throw new Error('Signed storage request failed after deletion; URL omitted from logs.');
+  }
+  expect(deletedObject.status()).toBe(404);
   console.log('PASS authorized deletion removed the database attachment and stored object');
 
   const collaborator = await apiLogin(page, collaboratorCpf!, collaboratorPassword!);

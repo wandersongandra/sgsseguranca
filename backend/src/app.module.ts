@@ -646,6 +646,7 @@ export const validationSchema = Joi.object({
   AWS_REGION: Joi.string().default('us-east-1'),
   AWS_S3_BUCKET: Joi.string().optional(),
   AWS_S3_ENDPOINT: Joi.string().optional(),
+  AWS_S3_PUBLIC_ENDPOINT: Joi.string().uri().optional().allow(''),
   AWS_BUCKET_NAME: Joi.string().optional().allow(''),
   AWS_ENDPOINT: Joi.string().uri().optional().allow(''),
   S3_FORCE_PATH_STYLE: Joi.boolean().default(false),
@@ -957,6 +958,7 @@ export const validationSchema = Joi.object({
     AWS_SECRET_ACCESS_KEY?: string;
     AWS_ENDPOINT?: string;
     AWS_S3_ENDPOINT?: string;
+    AWS_S3_PUBLIC_ENDPOINT?: string;
     S3_FORCE_PATH_STYLE?: boolean;
     DR_STORAGE_REPLICA_BUCKET?: string;
     DR_STORAGE_REPLICA_ENDPOINT?: string;
