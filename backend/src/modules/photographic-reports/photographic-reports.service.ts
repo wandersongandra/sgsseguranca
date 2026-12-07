@@ -144,6 +144,7 @@ export class PhotographicReportsService {
     @InjectRepository(Company)
     private readonly companyRepository: Repository<Company>,
     private readonly publicValidationGrantService: PublicValidationGrantService,
+    @Inject(forwardRef(() => SignaturesService))
     private readonly signaturesService: SignaturesService,
     @Inject(forwardRef(() => MailService))
     private readonly mailService: MailService,
