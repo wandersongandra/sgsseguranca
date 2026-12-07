@@ -538,7 +538,7 @@ describe('CorrectiveActionsService', () => {
       expect(save).toHaveBeenCalledWith(
         expect.objectContaining({
           source_type: 'manual',
-          source_id: undefined,
+          source_id: null,
         }),
       );
     });

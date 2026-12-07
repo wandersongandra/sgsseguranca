@@ -106,7 +106,7 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
 
   private async assertSourceReferenceInCurrentScope(
     sourceType: CorrectiveActionSource,
-    sourceId: string | undefined,
+    sourceId: string | null | undefined,
     scope: ResolvedSiteAccessScope,
   ): Promise<void> {
     if (!sourceId) return;
@@ -608,7 +608,7 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
     if (dto.source_id !== undefined) {
       entity.source_id = dto.source_id;
     } else if (dto.source_type === 'manual') {
-      entity.source_id = undefined;
+      entity.source_id = null;
     }
     if (dto.responsible_user_id !== undefined) {
       entity.responsible_user_id = dto.responsible_user_id;
