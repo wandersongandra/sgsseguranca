@@ -1,6 +1,8 @@
 import {
   BadRequestException,
   ConflictException,
+  forwardRef,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -204,6 +206,7 @@ export class NonConformitiesService {
     private readonly auditService: AuditService,
     private readonly publicValidationGrantService: PublicValidationGrantService,
     private readonly workflowLock: NonConformityWorkflowLockService,
+    @Inject(forwardRef(() => SignaturesService))
     private readonly signaturesService: SignaturesService,
   ) {}
 

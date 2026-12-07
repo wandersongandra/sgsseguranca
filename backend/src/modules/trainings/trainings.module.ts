@@ -16,7 +16,7 @@ import { SignaturesModule } from '../signatures/signatures.module';
     TypeOrmModule.forFeature([Training, User, Notification]),
     CommonModule,
     DocumentRegistryModule,
-    SignaturesModule,
+    forwardRef(() => SignaturesModule),
     forwardRef(() => UsersModule),
     forwardRef(() => NotificationsModule),
   ],

@@ -264,7 +264,9 @@ describe('NonConformitiesService', () => {
     } as unknown as NonConformity;
     jest.spyOn(service, 'findOneEntity').mockResolvedValue(nc);
 
-    await expect(service.remove('nc-1')).rejects.toThrow('sem PDF final');
+    await expect(service.remove('nc-1')).rejects.toThrow(
+      'PDF final emitido é imutável',
+    );
     expect(
       documentGovernanceService.removeFinalDocumentReference,
     ).not.toHaveBeenCalled();
@@ -443,14 +445,16 @@ describe('NonConformitiesService', () => {
       verificacao_evidencias: 'Proteção instalada e testada em campo.',
       verificacao_data: new Date('2026-03-21T00:00:00.000Z'),
       verificacao_responsavel: 'Técnico SST',
-      assinatura_responsavel_area: 'Responsável da área',
-      assinatura_tecnico_auditor: 'Técnico SST',
+      assinatura_responsavel_area: null,
+      assinatura_tecnico_auditor: null,
     } as unknown as NonConformity;
     jest.spyOn(service, 'findOneEntity').mockResolvedValue(entity);
     _lockedNcRow = entity as unknown as Record<string, unknown>;
 
     const result = await service.update('nc-1', {
       status: NcStatus.ENCERRADA,
+      assinatura_responsavel_area: 'Responsável da área',
+      assinatura_tecnico_auditor: 'Técnico SST',
     });
 
     expect(result.status).toBe(NcStatus.ENCERRADA);
@@ -1224,8 +1228,8 @@ describe('NonConformitiesService', () => {
         verificacao_evidencias: 'Proteção instalada e testada em campo.',
         verificacao_data: new Date('2026-03-21T00:00:00.000Z'),
         verificacao_responsavel: 'Técnico SST',
-        assinatura_responsavel_area: 'Responsável da área',
-        assinatura_tecnico_auditor: 'Técnico SST',
+        assinatura_responsavel_area: null,
+        assinatura_tecnico_auditor: null,
       }) as unknown as NonConformity;
 
     const attachmentReference = () =>
@@ -1267,7 +1271,11 @@ describe('NonConformitiesService', () => {
       _lockedNcRow = entity as unknown as Record<string, unknown>;
       const captured = captureTransactionManager();
 
-      await service.update('nc-1', { status: NcStatus.ENCERRADA });
+      await service.update('nc-1', {
+        status: NcStatus.ENCERRADA,
+        assinatura_responsavel_area: 'Responsável da área',
+        assinatura_tecnico_auditor: 'Técnico SST',
+      });
 
       expectAuditUsedManager(captured);
     });
@@ -1279,17 +1287,28 @@ describe('NonConformitiesService', () => {
       failNextAudit();
 
       await expect(
-        service.update('nc-1', { status: NcStatus.ENCERRADA }),
+        service.update('nc-1', {
+          status: NcStatus.ENCERRADA,
+          assinatura_responsavel_area: 'Responsável da área',
+          assinatura_tecnico_auditor: 'Técnico SST',
+        }),
       ).rejects.toThrow('audit insert failed');
     });
 
     it('updateStatus audita com o manager da transação', async () => {
-      const entity = readyToCloseNc();
+      const entity = {
+        id: 'nc-1',
+        company_id: 'company-1',
+        status: NcStatus.ABERTA,
+        anexos: [],
+        pdf_file_key: null,
+        deleted_at: null,
+      } as unknown as NonConformity;
       jest.spyOn(service, 'findOneEntity').mockResolvedValue(entity);
       _lockedNcRow = entity as unknown as Record<string, unknown>;
       const captured = captureTransactionManager();
 
-      await service.updateStatus('nc-1', NcStatus.ENCERRADA);
+      await service.updateStatus('nc-1', NcStatus.EM_ANDAMENTO);
 
       expectAuditUsedManager(captured);
     });

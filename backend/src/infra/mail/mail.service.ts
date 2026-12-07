@@ -178,12 +178,14 @@ export class MailService {
     @InjectRepository(Cat)
     private readonly catsRepository: Repository<Cat>,
     private episService: EpisService,
+    @Inject(forwardRef(() => TrainingsService))
     private trainingsService: TrainingsService,
     private ptsService: PtsService,
     private aprsService: AprsService,
     private arrsService: ArrsService,
     @InjectRepository(Checklist)
     private readonly checklistsRepository: Repository<Checklist>,
+    @Inject(forwardRef(() => NonConformitiesService))
     private nonConformitiesService: NonConformitiesService,
     private ddsService: DdsService,
     private didsService: DidsService,

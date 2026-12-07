@@ -202,15 +202,7 @@ describe('ChecklistsService', () => {
     };
     signaturesService = {
       findByDocument: jest.fn(() =>
-        Promise.resolve([
-          {
-            id: 'signature-1',
-            user_id: 'user-1',
-            signature_data: 'data:image/png;base64,AAAA',
-            created_at: '2026-03-14T12:00:00.000Z',
-            user: { nome: 'Maria' },
-          },
-        ] as unknown as SignaturesByDocumentResult),
+        Promise.resolve([] as unknown as SignaturesByDocumentResult),
       ),
       removeByDocumentSystem: jest.fn(() =>
         Promise.resolve(noSignaturesRemoved()),
@@ -343,6 +335,9 @@ describe('ChecklistsService', () => {
       return { hash: 'hash-1', registryEntry: { id: 'registry-1' } };
     });
 
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { id: 'signature-1', document_type: 'CHECKLIST' },
+    ]);
     const result = await service.attachPdf(
       'checklist-1',
       {
@@ -3173,7 +3168,7 @@ describe('ChecklistsService', () => {
       jest.spyOn(service, 'findOneEntity').mockResolvedValue(checklist);
 
       await expect(service.remove('checklist-del')).rejects.toThrow(
-        'sem PDF final',
+        'Checklist com PDF final emitido',
       );
       expect(
         documentGovernanceService.removeFinalDocumentReference,
@@ -3345,6 +3340,12 @@ describe('ChecklistsService', () => {
     });
 
     describe('attachPdf', () => {
+      beforeEach(() => {
+        (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+          { id: 'signature-1', document_type: 'CHECKLIST' },
+        ]);
+      });
+
       const pdf = {
         originalname: 'checklist-oficial.pdf',
         mimetype: 'application/pdf',
@@ -3432,6 +3433,12 @@ describe('ChecklistsService', () => {
 
   describe('imutabilidade de checklists assinados', () => {
     const signature = { id: 'sig-1', document_type: 'CHECKLIST' };
+
+    beforeEach(() => {
+      (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+        signature,
+      ]);
+    });
 
     const signedChecklist = () =>
       ({

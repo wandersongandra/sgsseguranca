@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { NonConformitiesService } from './nonconformities.service';
 import { NonConformitiesPdfService } from './services/nonconformities-pdf.service';
@@ -19,7 +19,7 @@ import { SignaturesModule } from '../signatures/signatures.module';
     CommonModule,
     AuditModule,
     DocumentRegistryModule,
-    SignaturesModule,
+    forwardRef(() => SignaturesModule),
   ],
   controllers: [NonConformitiesController],
   providers: [
