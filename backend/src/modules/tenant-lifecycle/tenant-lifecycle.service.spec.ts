@@ -297,6 +297,33 @@ describe('TenantLifecycleService', () => {
         NotFoundException,
       );
     });
+
+    it('usa a mesma resposta pública para convite expirado e inexistente', async () => {
+      manager.findOne
+        .mockResolvedValueOnce({
+          expires_at: new Date(Date.now() - 1_000),
+        })
+        .mockResolvedValueOnce(null);
+
+      const readInvite = async (token: string): Promise<unknown> => {
+        try {
+          await service.getInvitePublicView(token);
+          return new Error('Expected invite lookup to reject');
+        } catch (error) {
+          return error;
+        }
+      };
+
+      const expired = await readInvite('expired-synthetic-invite');
+      const unknown = await readInvite('unknown-synthetic-invite');
+
+      expect(expired).toBeInstanceOf(NotFoundException);
+      expect(unknown).toBeInstanceOf(NotFoundException);
+      expect((expired as NotFoundException).getStatus()).toBe(
+        (unknown as NotFoundException).getStatus(),
+      );
+      expect((expired as Error).message).toBe((unknown as Error).message);
+    });
   });
 
   describe('completeOnboarding', () => {

@@ -434,7 +434,7 @@ export class MfaService {
     });
 
     if (!verification.valid) {
-      await this.registerChallengeFailure(params.challengeToken, state);
+      await this.registerChallengeFailure(params.challengeToken);
       this.securityAudit.mfaVerificationFailed(
         state.userId,
         'login',
@@ -443,7 +443,7 @@ export class MfaService {
       throw new UnauthorizedException('Código MFA inválido');
     }
 
-    await this.clearChallenge(params.challengeToken);
+    await this.consumeChallengeOnce(params.challengeToken);
     this.securityAudit.mfaUsed(
       state.userId,
       verification.method,
@@ -474,7 +474,7 @@ export class MfaService {
     });
 
     if (!verification.valid) {
-      await this.registerChallengeFailure(params.challengeToken, state);
+      await this.registerChallengeFailure(params.challengeToken);
       this.securityAudit.mfaVerificationFailed(
         state.userId,
         'bootstrap',
@@ -483,6 +483,7 @@ export class MfaService {
       throw new UnauthorizedException('Código MFA inválido');
     }
 
+    await this.consumeChallengeOnce(params.challengeToken);
     credential.is_enabled = true;
     credential.verified_at = new Date();
     credential.disabled_at = null;
@@ -490,7 +491,6 @@ export class MfaService {
     await this.withMfaTenantContext(credential.company_id, state.userId, () =>
       this.credentialRepository.save(credential),
     );
-    await this.clearChallenge(params.challengeToken);
     this.securityAudit.mfaActivated(
       state.userId,
       verification.method,
@@ -758,29 +758,56 @@ export class MfaService {
 
   private async registerChallengeFailure(
     challengeToken: string,
-    state: ChallengeState,
   ): Promise<void> {
     const payload = await this.verifyChallengeToken(challengeToken);
-    const nextState = { ...state, attempts: state.attempts + 1 };
-    const expiresIn = Math.max(
-      5,
-      payload.exp
-        ? payload.exp - Math.floor(Date.now() / 1000)
-        : getMfaLoginChallengeTtlSeconds(this.configService),
+    const result = await this.redisService.getClient().eval(
+      `local raw = redis.call('GET', KEYS[1])
+       if not raw then return 0 end
+       local ok, state = pcall(cjson.decode, raw)
+       if not ok or type(state) ~= 'table' then
+         redis.call('DEL', KEYS[1])
+         return 0
+       end
+       local ttl = redis.call('TTL', KEYS[1])
+       if ttl <= 0 then
+         redis.call('DEL', KEYS[1])
+         return 0
+       end
+       local attempts = (tonumber(state.attempts) or 0) + 1
+       if attempts >= tonumber(ARGV[1]) then
+         redis.call('DEL', KEYS[1])
+         return -1
+       end
+       state.attempts = attempts
+       redis.call('SETEX', KEYS[1], ttl, cjson.encode(state))
+       return 1`,
+      1,
+      this.getChallengeRedisKey(payload.jti),
+      getMfaMaxChallengeAttempts(this.configService),
     );
 
-    if (nextState.attempts >= getMfaMaxChallengeAttempts(this.configService)) {
-      await this.clearChallenge(challengeToken);
+    if (Number(result) === -1) {
       return;
     }
+    if (Number(result) !== 1) {
+      throw new ForbiddenException('Challenge MFA inválido ou expirado');
+    }
+  }
 
-    await this.redisService
-      .getClient()
-      .setex(
-        this.getChallengeRedisKey(payload.jti),
-        expiresIn,
-        JSON.stringify(nextState),
-      );
+  private async consumeChallengeOnce(challengeToken: string): Promise<void> {
+    const payload = await this.verifyChallengeToken(challengeToken);
+    const consumed = await this.redisService.getClient().eval(
+      `local challenge = redis.call('GET', KEYS[1])
+       if not challenge then return 0 end
+       redis.call('DEL', KEYS[1])
+       return 1`,
+      1,
+      this.getChallengeRedisKey(payload.jti),
+    );
+
+    if (Number(consumed) !== 1) {
+      throw new ForbiddenException('Challenge MFA inválido ou expirado');
+    }
   }
 
   private async clearChallenge(challengeToken: string): Promise<void> {

@@ -64,6 +64,8 @@ function createService(configOverrides: Record<string, string> = {}) {
     stepUpFailed: jest.fn(),
     stepUpIssued: jest.fn(),
     mfaVerificationFailed: jest.fn(),
+    mfaUsed: jest.fn(),
+    mfaActivated: jest.fn(),
     mfaRecoveryCodeUsed: jest.fn(),
   } as unknown as jest.Mocked<SecurityAuditService>;
   const redisClient = {
@@ -130,6 +132,338 @@ describe('MfaService', () => {
     });
 
     expect(service.requiresMfa(Role.ADMIN_GERAL)).toBe(true);
+  });
+
+  it('consome o desafio de login uma única vez mesmo com verificações concorrentes', async () => {
+    const { service, jwtService, redisClient, securityAudit } = createService();
+    const mockedJwtService = jwtService as unknown as {
+      verifyAsync: jest.Mock;
+    };
+    const mockedRedis = redisClient as unknown as {
+      get: jest.Mock;
+      eval: jest.Mock;
+    };
+    const internals = service as unknown as {
+      requireCredential: jest.Mock;
+      verifyCredentialCode: jest.Mock;
+    };
+
+    mockedJwtService.verifyAsync = jest.fn().mockResolvedValue({
+      sub: 'user-1',
+      company_id: 'company-1',
+      token_type: 'mfa_challenge',
+      purpose: 'login',
+      jti: 'challenge-1',
+      exp: Math.floor(Date.now() / 1000) + 300,
+    });
+    mockedRedis.get.mockResolvedValue(
+      JSON.stringify({
+        userId: 'user-1',
+        companyId: 'company-1',
+        purpose: 'login',
+        attempts: 0,
+      }),
+    );
+    mockedRedis.eval.mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+    internals.requireCredential = jest
+      .fn()
+      .mockResolvedValue({ company_id: 'company-1' });
+    internals.verifyCredentialCode = jest
+      .fn()
+      .mockResolvedValue({ valid: true, method: 'totp' });
+
+    const results = await Promise.allSettled([
+      service.verifyLoginChallenge({
+        challengeToken: 'synthetic-mfa-challenge',
+        code: '000000',
+      }),
+      service.verifyLoginChallenge({
+        challengeToken: 'synthetic-mfa-challenge',
+        code: '000000',
+      }),
+    ]);
+    const fulfilled = results.filter((result) => result.status === 'fulfilled');
+    const rejected = results.filter(
+      (result): result is PromiseRejectedResult => result.status === 'rejected',
+    );
+
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]?.reason).toBeInstanceOf(ForbiddenException);
+    expect(mockedRedis.eval).toHaveBeenCalledTimes(2);
+    const mfaUsedMock = (securityAudit as unknown as Record<string, unknown>)[
+      'mfaUsed'
+    ] as jest.Mock;
+    expect(mfaUsedMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('não recria desafio já consumido por outra verificação concorrente', async () => {
+    const { service, jwtService, redisClient } = createService();
+    const mockedJwtService = jwtService as unknown as {
+      verifyAsync: jest.Mock;
+    };
+    const mockedRedis = redisClient as unknown as {
+      get: jest.Mock;
+      eval: jest.Mock;
+    };
+    const internals = service as unknown as {
+      requireCredential: jest.Mock;
+      verifyCredentialCode: jest.Mock;
+    };
+
+    mockedJwtService.verifyAsync = jest.fn().mockResolvedValue({
+      sub: 'user-1',
+      company_id: 'company-1',
+      token_type: 'mfa_challenge',
+      purpose: 'login',
+      jti: 'challenge-1',
+      exp: Math.floor(Date.now() / 1000) + 300,
+    });
+    mockedRedis.get.mockResolvedValue(
+      JSON.stringify({
+        userId: 'user-1',
+        companyId: 'company-1',
+        purpose: 'login',
+        attempts: 0,
+      }),
+    );
+    mockedRedis.eval.mockResolvedValue(0);
+    internals.requireCredential = jest
+      .fn()
+      .mockResolvedValue({ company_id: 'company-1' });
+    internals.verifyCredentialCode = jest
+      .fn()
+      .mockResolvedValue({ valid: false, method: 'totp' });
+
+    await expect(
+      service.verifyLoginChallenge({
+        challengeToken: 'synthetic-consumed-challenge',
+        code: '000000',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(mockedRedis.eval).toHaveBeenCalledTimes(1);
+    expect(redisClient.setex).not.toHaveBeenCalled();
+  });
+
+  it('rejeita desafio MFA expirado antes de consultar o estado no Redis', async () => {
+    const { service, jwtService, redisClient } = createService();
+    const mockedJwtService = jwtService as unknown as {
+      verifyAsync: jest.Mock;
+    };
+    const mockedRedis = redisClient as unknown as { get: jest.Mock };
+
+    mockedJwtService.verifyAsync = jest
+      .fn()
+      .mockRejectedValue(new Error('expired'));
+
+    await expect(
+      service.verifyLoginChallenge({
+        challengeToken: 'synthetic-expired-challenge',
+        code: '000000',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(mockedRedis.get).not.toHaveBeenCalled();
+  });
+
+  it('rejeita desafio de bootstrap expirado antes de persistir a ativação', async () => {
+    const { service, jwtService, redisClient, credentialRepository } =
+      createService();
+    const mockedJwtService = jwtService as unknown as {
+      verifyAsync: jest.Mock;
+    };
+
+    mockedJwtService.verifyAsync = jest
+      .fn()
+      .mockRejectedValue(new Error('expired'));
+
+    await expect(
+      service.activateBootstrapChallenge({
+        challengeToken: 'synthetic-expired-bootstrap-challenge',
+        code: '000000',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(redisClient.get).not.toHaveBeenCalled();
+    const credentialSaveMock = (
+      credentialRepository as unknown as Record<string, unknown>
+    )['save'] as jest.Mock;
+    expect(credentialSaveMock).not.toHaveBeenCalled();
+  });
+
+  it('encerra o desafio quando o limite de tentativas já foi atingido', async () => {
+    const { service, jwtService, redisClient } = createService();
+    const mockedJwtService = jwtService as unknown as {
+      verifyAsync: jest.Mock;
+    };
+    const mockedRedis = redisClient as unknown as {
+      get: jest.Mock;
+      del: jest.Mock;
+    };
+    const internals = service as unknown as {
+      requireCredential: jest.Mock;
+    };
+
+    mockedJwtService.verifyAsync = jest.fn().mockResolvedValue({
+      sub: 'user-1',
+      company_id: 'company-1',
+      token_type: 'mfa_challenge',
+      purpose: 'login',
+      jti: 'challenge-1',
+      exp: Math.floor(Date.now() / 1000) + 300,
+    });
+    mockedRedis.get.mockResolvedValue(
+      JSON.stringify({
+        userId: 'user-1',
+        companyId: 'company-1',
+        purpose: 'login',
+        attempts: 99,
+      }),
+    );
+    internals.requireCredential = jest.fn();
+
+    await expect(
+      service.verifyLoginChallenge({
+        challengeToken: 'synthetic-attempt-limited-challenge',
+        code: '000000',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(mockedRedis.del).toHaveBeenCalledTimes(1);
+    expect(internals.requireCredential).not.toHaveBeenCalled();
+  });
+
+  it('consome o desafio de bootstrap após ativar o MFA', async () => {
+    const { service, jwtService, redisClient, securityAudit } = createService();
+    const mockedJwtService = jwtService as unknown as {
+      verifyAsync: jest.Mock;
+    };
+    const mockedRedis = redisClient as unknown as {
+      get: jest.Mock;
+      eval: jest.Mock;
+    };
+    const internals = service as unknown as {
+      requireCredential: jest.Mock;
+      verifyCredentialCode: jest.Mock;
+    };
+    const credential = {
+      id: 'credential-1',
+      company_id: 'company-1',
+      is_enabled: false,
+      verified_at: null,
+      disabled_at: null,
+      last_used_at: null,
+    };
+
+    mockedJwtService.verifyAsync = jest.fn().mockResolvedValue({
+      sub: 'user-1',
+      company_id: 'company-1',
+      token_type: 'mfa_challenge',
+      purpose: 'bootstrap',
+      jti: 'challenge-bootstrap-1',
+      exp: Math.floor(Date.now() / 1000) + 300,
+    });
+    mockedRedis.get.mockResolvedValue(
+      JSON.stringify({
+        userId: 'user-1',
+        companyId: 'company-1',
+        purpose: 'bootstrap',
+        attempts: 0,
+      }),
+    );
+    mockedRedis.eval.mockResolvedValue(1);
+    internals.requireCredential = jest.fn().mockResolvedValue(credential);
+    internals.verifyCredentialCode = jest
+      .fn()
+      .mockResolvedValue({ valid: true, method: 'totp' });
+
+    await expect(
+      service.activateBootstrapChallenge({
+        challengeToken: 'synthetic-bootstrap-challenge',
+        code: '000000',
+      }),
+    ).resolves.toEqual({ userId: 'user-1', companyId: 'company-1' });
+    expect(mockedRedis.eval).toHaveBeenCalledTimes(1);
+    expect(credential.is_enabled).toBe(true);
+    const mfaActivatedMock = (
+      securityAudit as unknown as Record<string, unknown>
+    )['mfaActivated'] as jest.Mock;
+    expect(mfaActivatedMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('persiste a ativação de bootstrap uma única vez sob concorrência', async () => {
+    const {
+      service,
+      jwtService,
+      redisClient,
+      credentialRepository,
+      securityAudit,
+    } = createService();
+    const mockedJwtService = jwtService as unknown as {
+      verifyAsync: jest.Mock;
+    };
+    const mockedRedis = redisClient as unknown as {
+      get: jest.Mock;
+      eval: jest.Mock;
+    };
+    const internals = service as unknown as {
+      requireCredential: jest.Mock;
+      verifyCredentialCode: jest.Mock;
+    };
+    const credential = {
+      id: 'credential-1',
+      company_id: 'company-1',
+      is_enabled: false,
+      verified_at: null,
+      disabled_at: null,
+      last_used_at: null,
+    };
+
+    mockedJwtService.verifyAsync = jest.fn().mockResolvedValue({
+      sub: 'user-1',
+      company_id: 'company-1',
+      token_type: 'mfa_challenge',
+      purpose: 'bootstrap',
+      jti: 'challenge-bootstrap-1',
+      exp: Math.floor(Date.now() / 1000) + 300,
+    });
+    mockedRedis.get.mockResolvedValue(
+      JSON.stringify({
+        userId: 'user-1',
+        companyId: 'company-1',
+        purpose: 'bootstrap',
+        attempts: 0,
+      }),
+    );
+    mockedRedis.eval.mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+    internals.requireCredential = jest.fn().mockResolvedValue(credential);
+    internals.verifyCredentialCode = jest
+      .fn()
+      .mockResolvedValue({ valid: true, method: 'totp' });
+
+    const results = await Promise.allSettled([
+      service.activateBootstrapChallenge({
+        challengeToken: 'synthetic-bootstrap-challenge',
+        code: '000000',
+      }),
+      service.activateBootstrapChallenge({
+        challengeToken: 'synthetic-bootstrap-challenge',
+        code: '000000',
+      }),
+    ]);
+    const fulfilled = results.filter((result) => result.status === 'fulfilled');
+    const rejected = results.filter(
+      (result): result is PromiseRejectedResult => result.status === 'rejected',
+    );
+
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]?.reason).toBeInstanceOf(ForbiddenException);
+    const credentialSaveMock = (
+      credentialRepository as unknown as Record<string, unknown>
+    )['save'] as jest.Mock;
+    expect(credentialSaveMock).toHaveBeenCalledTimes(1);
+    const mfaActivatedMock = (
+      securityAudit as unknown as Record<string, unknown>
+    )['mfaActivated'] as jest.Mock;
+    expect(mfaActivatedMock).toHaveBeenCalledTimes(1);
   });
 
   it('reutiliza segredo TOTP pendente no bootstrap para nao invalidar QR ja escaneado', async () => {
