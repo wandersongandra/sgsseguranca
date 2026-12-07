@@ -180,6 +180,7 @@ export class MailService {
     private episService: EpisService,
     @Inject(forwardRef(() => TrainingsService))
     private trainingsService: TrainingsService,
+    @Inject(forwardRef(() => PtsService))
     private ptsService: PtsService,
     private aprsService: AprsService,
     private arrsService: ArrsService,
