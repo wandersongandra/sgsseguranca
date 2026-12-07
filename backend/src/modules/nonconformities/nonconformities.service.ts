@@ -293,6 +293,7 @@ export class NonConformitiesService {
       | 'assinatura_tecnico_auditor'
       | 'assinatura_gestao'
     >,
+    options: { allowFinalizationTransition?: boolean } = {},
   ): Promise<void> {
     // O PDF final é a versão oficial e imutável da NC. Não é suficiente
     // bloquear somente pelo status: um registro legado/reaberto poderia ficar
@@ -303,24 +304,26 @@ export class NonConformitiesService {
       );
     }
 
-    if (
-      this.hasMeaningfulText(nc.assinatura_responsavel_area) ||
-      this.hasMeaningfulText(nc.assinatura_tecnico_auditor) ||
-      this.hasMeaningfulText(nc.assinatura_gestao)
-    ) {
-      throw new ConflictException(
-        'NC assinada não pode ser alterada ou removida. Gere uma nova revisão para retificação.',
-      );
-    }
+    if (!options.allowFinalizationTransition) {
+      if (
+        this.hasMeaningfulText(nc.assinatura_responsavel_area) ||
+        this.hasMeaningfulText(nc.assinatura_tecnico_auditor) ||
+        this.hasMeaningfulText(nc.assinatura_gestao)
+      ) {
+        throw new ConflictException(
+          'NC assinada não pode ser alterada ou removida. Gere uma nova revisão para retificação.',
+        );
+      }
 
-    const signatures = await this.signaturesService.findByDocument(
-      nc.id,
-      'NONCONFORMITY',
-    );
-    if (signatures.length > 0) {
-      throw new ConflictException(
-        'NC assinada não pode ter conteúdo, anexos ou assinaturas alteradas. Gere uma nova revisão para retificação.',
+      const signatures = await this.signaturesService.findByDocument(
+        nc.id,
+        'NONCONFORMITY',
       );
+      if (signatures.length > 0) {
+        throw new ConflictException(
+          'NC assinada não pode ter conteúdo, anexos ou assinaturas alteradas. Gere uma nova revisão para retificação.',
+        );
+      }
     }
 
     // Comparação direta (não normalizeStatus, que lança para status
@@ -2271,7 +2274,13 @@ export class NonConformitiesService {
       id,
       nc.company_id,
       async (locked) => {
-        await this.assertNcDocumentMutable(locked);
+        const isFinalizationTransition =
+          this.normalizeStatus(locked.status) ===
+            NcStatus.AGUARDANDO_VALIDACAO &&
+          requestedStatus === NcStatus.ENCERRADA;
+        await this.assertNcDocumentMutable(locked, {
+          allowFinalizationTransition: isFinalizationTransition,
+        });
         const beforeSnapshot = { ...locked };
         this.applyValidatedStatusTransition(locked, requestedStatus);
         return beforeSnapshot;

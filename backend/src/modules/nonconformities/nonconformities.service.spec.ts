@@ -461,6 +461,42 @@ describe('NonConformitiesService', () => {
     expect(result.closed_at).toBeInstanceOf(Date);
   });
 
+  it('permite a transição de encerramento após assinatura sem liberar edição de conteúdo', async () => {
+    const entity = {
+      id: 'nc-1',
+      company_id: 'company-1',
+      status: NcStatus.AGUARDANDO_VALIDACAO,
+      anexos: [],
+      closed_at: null,
+      resolved_by: null,
+      acao_definitiva_descricao: 'Instalar a proteção coletiva especificada.',
+      acao_definitiva_responsavel: 'Responsável da manutenção',
+      acao_definitiva_prazo: new Date('2026-03-20T00:00:00.000Z'),
+      verificacao_resultado: 'Sim',
+      verificacao_evidencias: 'Proteção instalada e testada em campo.',
+      verificacao_data: new Date('2026-03-21T00:00:00.000Z'),
+      verificacao_responsavel: 'Técnico SST',
+      assinatura_responsavel_area: 'Responsável da área',
+      assinatura_tecnico_auditor: 'Técnico SST',
+    } as unknown as NonConformity;
+    jest
+      .spyOn(service, 'findOneEntity')
+      .mockResolvedValueOnce(entity)
+      .mockResolvedValueOnce({
+        ...entity,
+        status: NcStatus.ENCERRADA,
+        closed_at: new Date('2026-03-21T12:00:00.000Z'),
+      });
+    _lockedNcRow = entity as unknown as Record<string, unknown>;
+    signaturesService.findByDocument.mockResolvedValue([{ id: 'signature-1' }]);
+
+    const result = await service.updateStatus('nc-1', NcStatus.ENCERRADA);
+
+    expect(result.status).toBe(NcStatus.ENCERRADA);
+    expect(result.closed_at).toBeInstanceOf(Date);
+    expect(signaturesService.findByDocument).not.toHaveBeenCalled();
+  });
+
   it('bloqueia encerramento sem ação, eficácia, evidência e assinaturas', async () => {
     const entity = {
       id: 'nc-1',
