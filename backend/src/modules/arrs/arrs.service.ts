@@ -2,6 +2,8 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  forwardRef,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -61,6 +63,7 @@ export class ArrsService {
     private readonly documentStorageService: DocumentStorageService,
     private readonly documentGovernanceService: DocumentGovernanceService,
     private readonly publicValidationGrantService: PublicValidationGrantService,
+    @Inject(forwardRef(() => SignaturesService))
     private readonly signaturesService: SignaturesService,
   ) {}
 

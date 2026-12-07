@@ -14,7 +14,7 @@ import { SignaturesModule } from '../signatures/signatures.module';
     CommonModule,
     forwardRef(() => AuthModule),
     DocumentRegistryModule,
-    SignaturesModule,
+    forwardRef(() => SignaturesModule),
   ],
   controllers: [ArrsController],
   providers: [ArrsService],
