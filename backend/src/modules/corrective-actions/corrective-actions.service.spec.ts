@@ -1,10 +1,24 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { Repository } from 'typeorm';
+import { getMetadataArgsStorage, Repository } from 'typeorm';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { CorrectiveAction } from './entities/corrective-action.entity';
 import { CorrectiveActionsService } from './corrective-actions.service';
 import { User } from '../users/entities/user.entity';
 import { Notification } from '../notifications/entities/notification.entity';
+
+describe('CorrectiveAction entity metadata', () => {
+  it('maps source_id as a nullable UUID column', () => {
+    const sourceIdColumn = getMetadataArgsStorage().columns.find(
+      ({ target, propertyName }) =>
+        target === CorrectiveAction && propertyName === 'source_id',
+    );
+
+    expect(sourceIdColumn?.options).toMatchObject({
+      type: 'uuid',
+      nullable: true,
+    });
+  });
+});
 
 const cloneAction = (
   dto: Partial<CorrectiveAction>,
