@@ -34,6 +34,10 @@ backend=false
 frontend=false
 while IFS= read -r -d '' path; do
   case "$path" in
+    .nvmrc)
+      backend=true
+      frontend=true
+      ;;
     .github/*)
       backend=true
       frontend=true

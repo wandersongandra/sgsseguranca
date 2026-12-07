@@ -27,6 +27,9 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      - name: Test package path detection
+        run: bash .github/scripts/detect-package-changes.test.sh
+
       - name: Detect package changes
         id: detect
         env:
