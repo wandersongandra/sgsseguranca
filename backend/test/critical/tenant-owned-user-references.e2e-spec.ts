@@ -1,4 +1,9 @@
 import { Role } from '../../src/modules/auth/enums/roles.enum';
+import { Site } from '../../src/modules/sites/entities/site.entity';
+import { User } from '../../src/modules/users/entities/user.entity';
+import { UserSite } from '../../src/modules/users/entities/user-site.entity';
+import { assertTenantOwnedUserReference } from '../../src/shared/tenant/assert-tenant-owned-user-reference';
+import { TenantService } from '../../src/shared/tenant/tenant.service';
 import { TestApp } from '../helpers/test-app';
 
 const describeE2E =
@@ -194,6 +199,61 @@ describeE2E('E2E Critical - tenant-owned user references', () => {
         site_id: testApp.getTenant('tenantA').siteId,
         responsavel_id: responsibleId,
       });
+
+  it('accepts an authorized secondary site link and rejects another company', async () => {
+    const tenantA = testApp.getTenant('tenantA');
+    const tenantBUser = testApp.getUser('tenantB', Role.TST);
+    const tenantService = testApp.app.get(TenantService);
+
+    await tenantService.run(
+      {
+        companyId: tenantA.companyId,
+        isSuperAdmin: false,
+        siteScope: 'all',
+      },
+      async () => {
+        const secondarySite = await testApp.dataSource.getRepository(Site).save(
+          testApp.dataSource.getRepository(Site).create({
+            nome: 'Synthetic secondary assignment site',
+            company_id: tenantA.companyId,
+          }),
+        );
+        const tenantAUser = testApp.getUser('tenantA', Role.TST);
+
+        await testApp.dataSource.getRepository(UserSite).save(
+          testApp.dataSource.getRepository(UserSite).create({
+            company_id: tenantA.companyId,
+            user_id: tenantAUser.id,
+            site_id: secondarySite.id,
+          }),
+        );
+
+        await expect(
+          assertTenantOwnedUserReference(
+            testApp.dataSource.getRepository(User),
+            tenantAUser.id,
+            {
+              companyId: tenantA.companyId,
+              hasCompanyWideAccess: false,
+              siteIds: [secondarySite.id],
+            },
+          ),
+        ).resolves.toMatchObject({ id: tenantAUser.id });
+
+        await expect(
+          assertTenantOwnedUserReference(
+            testApp.dataSource.getRepository(User),
+            tenantBUser.id,
+            {
+              companyId: tenantA.companyId,
+              hasCompanyWideAccess: false,
+              siteIds: [secondarySite.id],
+            },
+          ),
+        ).rejects.toThrow('Referência não encontrada.');
+      },
+    );
+  });
 
   it('rejects foreign responsible users when creating service orders', async () => {
     const foreignUser = testApp.getUser('tenantB', Role.TST);

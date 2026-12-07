@@ -18,12 +18,29 @@ export async function assertTenantOwnedUserReference(
     return null;
   }
 
+  const companyScopedWhere = {
+    id: userId,
+    company_id: scope.companyId,
+  };
+
+  const where = scope.hasCompanyWideAccess
+    ? companyScopedWhere
+    : [
+        {
+          ...companyScopedWhere,
+          site_id: In(scope.siteIds),
+        },
+        {
+          ...companyScopedWhere,
+          site_links: {
+            company_id: scope.companyId,
+            site_id: In(scope.siteIds),
+          },
+        },
+      ];
+
   const user = await usersRepository.findOne({
-    where: {
-      id: userId,
-      company_id: scope.companyId,
-      ...(!scope.hasCompanyWideAccess ? { site_id: In(scope.siteIds) } : {}),
-    },
+    where,
     select: { id: true },
   });
 
