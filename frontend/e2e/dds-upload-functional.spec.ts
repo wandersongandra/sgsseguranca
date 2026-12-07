@@ -490,6 +490,12 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
     }
   });
   const admin = await browserUiLogin(page, cpf!, password!);
+  const onboardingDialog = page.getByRole('dialog', { name: 'Primeiros passos' });
+  await expect(onboardingDialog).toBeVisible();
+  await onboardingDialog.getByRole('button', { name: 'Fechar modal' }).click();
+  await expect(onboardingDialog).toBeHidden();
+  console.log('PASS first-run onboarding dismissed');
+
   const csrfRefresh = await browserApi(page, { path: '/auth/csrf' });
   expect(csrfRefresh.status).toBe(200);
   const csrfToken =
