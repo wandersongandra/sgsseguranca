@@ -39,7 +39,7 @@ import { DdsSignatureInviteService } from './dds-signature-invite.service';
     DocumentVideosModule,
     forwardRef(() => MailModule),
     NotificationsModule,
-    SignaturesModule,
+    forwardRef(() => SignaturesModule),
   ],
   controllers: [
     DdsController,

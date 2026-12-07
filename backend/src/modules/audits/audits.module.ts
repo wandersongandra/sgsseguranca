@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuditsService } from './audits.service';
 import { AuditsController } from './audits.controller';
@@ -14,7 +14,7 @@ import { SignaturesModule } from '../signatures/signatures.module';
     TypeOrmModule.forFeature([Audit, Company, User]),
     CommonModule,
     DocumentRegistryModule,
-    SignaturesModule,
+    forwardRef(() => SignaturesModule),
   ],
   controllers: [AuditsController],
   providers: [AuditsService],

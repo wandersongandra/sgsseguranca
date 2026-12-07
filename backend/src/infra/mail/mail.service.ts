@@ -183,13 +183,16 @@ export class MailService {
     @Inject(forwardRef(() => PtsService))
     private ptsService: PtsService,
     private aprsService: AprsService,
+    @Inject(forwardRef(() => ArrsService))
     private arrsService: ArrsService,
     @InjectRepository(Checklist)
     private readonly checklistsRepository: Repository<Checklist>,
     @Inject(forwardRef(() => NonConformitiesService))
     private nonConformitiesService: NonConformitiesService,
+    @Inject(forwardRef(() => DdsService))
     private ddsService: DdsService,
     private didsService: DidsService,
+    @Inject(forwardRef(() => AuditsService))
     private auditsService: AuditsService,
     @Inject(forwardRef(() => RdosService))
     private rdosService: RdosService,
