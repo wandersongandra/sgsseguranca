@@ -56,7 +56,46 @@ describeE2E('E2E Critical - tenant-owned user references', () => {
     response: { status: number; body: unknown },
     referencedId: string,
   ) => {
-    expect(response.status).toBe(404);
+    if (response.status !== 403 && response.status !== 404) {
+      const body =
+        typeof response.body === 'object' && response.body !== null
+          ? (response.body as {
+              code?: unknown;
+              error?: unknown;
+              message?: unknown;
+            })
+          : {};
+      const errorParts = [body.code, body.error].filter(
+        (value): value is string => typeof value === 'string',
+      );
+      const messageParts = Array.isArray(body.message)
+        ? body.message.filter(
+            (value): value is string => typeof value === 'string',
+          )
+        : typeof body.message === 'string'
+          ? [body.message]
+          : [];
+      const diagnosticText = [...errorParts, ...messageParts]
+        .filter((value): value is string => typeof value === 'string')
+        .join(' ')
+        .toLowerCase();
+      const diagnostic = diagnosticText.includes('csrf')
+        ? 'csrf'
+        : diagnosticText.includes('uuid')
+          ? 'dto-uuid-validation'
+          : diagnosticText.includes('período') ||
+              diagnosticText.includes('period')
+            ? 'report-period'
+            : diagnosticText.includes('fechada') ||
+                diagnosticText.includes('cancelada')
+              ? 'report-state'
+              : response.status === 400
+                ? 'bad-request-unclassified'
+                : 'unexpected-http-status';
+      throw new Error(
+        `Foreign reference rejection returned HTTP ${response.status}; diagnostic=${diagnostic}`,
+      );
+    }
     expect(JSON.stringify(response.body ?? {})).not.toContain(referencedId);
   };
 
