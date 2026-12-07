@@ -735,6 +735,18 @@ describe('DdsService', () => {
         originalName: 'dds-final.pdf',
         module: 'dds',
       },
+      {
+        id: 'dds-outra-empresa',
+        entityId: 'dds-outra-empresa',
+        title: 'Registro de outra empresa',
+        date: new Date('2026-04-28T10:00:00.000Z'),
+        companyId: 'company-2',
+        fileKey:
+          'documents/company-2/dds/sites/site-3/dds-outra-empresa/dds-final.pdf',
+        folderPath: 'documents/company-2/dds/sites/site-3/dds-outra-empresa',
+        originalName: 'dds-outra-empresa.pdf',
+        module: 'dds',
+      },
     ]);
     repository.find.mockResolvedValue([
       Object.assign(new Dds(), {
@@ -771,6 +783,10 @@ describe('DdsService', () => {
         relations: ['site'],
       }),
     );
+    const [findOptions] = repository.find.mock.calls[0] as [
+      { where: { company_id: string } },
+    ];
+    expect(findOptions.where.company_id).toBe('company-1');
   });
 
   it('listStoredFiles: retorna vazio sem consultar documentos quando usuario de obra nao tem site no contexto', async () => {
@@ -828,6 +844,18 @@ describe('DdsService', () => {
           'documents/company-1/dds/sites/site-2/dds-fora-do-escopo/dds-final.pdf',
         folderPath: 'documents/company-1/dds/sites/site-2/dds-fora-do-escopo',
         originalName: 'dds-fora-do-escopo.pdf',
+        module: 'dds',
+      },
+      {
+        id: 'dds-outra-empresa',
+        entityId: 'dds-outra-empresa',
+        title: 'Registro de outra empresa',
+        date: new Date('2026-04-28T10:00:00.000Z'),
+        companyId: 'company-2',
+        fileKey:
+          'documents/company-2/dds/sites/site-3/dds-outra-empresa/dds-final.pdf',
+        folderPath: 'documents/company-2/dds/sites/site-3/dds-outra-empresa',
+        originalName: 'dds-outra-empresa.pdf',
         module: 'dds',
       },
     ]);

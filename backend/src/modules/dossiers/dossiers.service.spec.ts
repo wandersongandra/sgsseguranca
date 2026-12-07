@@ -241,3 +241,74 @@ describe('DossiersService bundle resilience', () => {
     expect(zip.file('falhas-documentos-oficiais.json')).not.toBeNull();
   });
 });
+
+describe('DossiersService site access scope', () => {
+  const tenantService = {
+    getContext: jest.fn(() => ({
+      companyId: 'company-1',
+      userId: 'user-1',
+      siteId: 'site-1',
+      siteIds: ['site-1'],
+      siteScope: 'single' as const,
+      isSuperAdmin: false,
+    })),
+  };
+
+  const createService = (sitesRepository: { findOne: jest.Mock }) =>
+    new DossiersService(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      sitesRepository as never,
+      tenantService as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+  const siteOperations = (service: DossiersService) => [
+    () => service.attachSitePdf('site-2', {} as Express.Multer.File),
+    () => service.getSitePdfAccess('site-2'),
+    () => service.generateSiteBundleArchive('site-2'),
+    () => service.getSiteDossierContext('site-2'),
+  ];
+
+  it('não localiza site de outra empresa nos quatro fluxos por site', async () => {
+    const sitesRepository = { findOne: jest.fn().mockResolvedValue(null) };
+    const service = createService(sitesRepository);
+
+    for (const operation of siteOperations(service)) {
+      await expect(operation()).rejects.toThrow('Obra/setor nao encontrado.');
+    }
+
+    expect(sitesRepository.findOne).toHaveBeenCalledWith({
+      where: { id: 'site-2', company_id: 'company-1' },
+      relations: ['company'],
+    });
+    expect(sitesRepository.findOne).toHaveBeenCalledTimes(4);
+  });
+
+  it('não permite site da mesma empresa fora do escopo nos quatro fluxos por site', async () => {
+    const sitesRepository = {
+      findOne: jest.fn().mockResolvedValue({
+        id: 'site-2',
+        company_id: 'company-1',
+      }),
+    };
+    const service = createService(sitesRepository);
+
+    for (const operation of siteOperations(service)) {
+      await expect(operation()).rejects.toThrow('Obra/setor nao encontrado.');
+    }
+
+    expect(sitesRepository.findOne).toHaveBeenCalledTimes(4);
+  });
+});

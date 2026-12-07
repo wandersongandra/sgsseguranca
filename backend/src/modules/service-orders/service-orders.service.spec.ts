@@ -488,6 +488,53 @@ describe('ServiceOrdersService', () => {
         tenantService.run(ctx, () => svc.findOne('os-99')),
       ).rejects.toThrow('não encontrada');
     });
+
+    it('findPaginated aplica empresa autenticada e rejeita filtro de obra alheia', async () => {
+      const { svc, tenantService, ctx } = makeScopedService([
+        'obra-a',
+        'obra-b',
+      ]);
+
+      await expect(
+        tenantService.run(ctx, () => svc.findPaginated({ site_id: 'obra-c' })),
+      ).rejects.toThrow('Obra fora do escopo do usuário atual.');
+
+      const queryBuilder = repository.createQueryBuilder.mock.results[0]
+        ?.value as {
+        where: jest.Mock;
+        getManyAndCount: jest.Mock;
+      };
+      expect(queryBuilder.where).toHaveBeenCalledWith(
+        'so.company_id = :tenantId',
+        { tenantId: 'company-1' },
+      );
+      expect(queryBuilder.getManyAndCount).not.toHaveBeenCalled();
+    });
+
+    it('findPaginated permite apenas uma obra autorizada no tenant atual', async () => {
+      const { svc, tenantService, ctx } = makeScopedService([
+        'obra-a',
+        'obra-b',
+      ]);
+
+      await tenantService.run(ctx, () =>
+        svc.findPaginated({ site_id: 'obra-b' }),
+      );
+
+      const queryBuilder = repository.createQueryBuilder.mock.results[0]
+        ?.value as {
+        where: jest.Mock;
+        andWhere: jest.Mock;
+      };
+      expect(queryBuilder.where).toHaveBeenCalledWith(
+        'so.company_id = :tenantId',
+        { tenantId: 'company-1' },
+      );
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+        'so.site_id = :site_id',
+        { site_id: 'obra-b' },
+      );
+    });
   });
 
   it('remove() usa soft delete em vez de apagar a linha', async () => {
