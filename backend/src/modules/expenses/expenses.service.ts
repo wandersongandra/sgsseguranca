@@ -549,10 +549,14 @@ export class ExpensesService {
         'closed_by',
         ...(options?.includeChildren ? ['advances', 'items'] : []),
       ],
-      order: {
-        advances: { advance_date: 'ASC' },
-        items: { expense_date: 'ASC' },
-      },
+      ...(options?.includeChildren
+        ? {
+            order: {
+              advances: { advance_date: 'ASC' as const },
+              items: { expense_date: 'ASC' as const },
+            },
+          }
+        : {}),
     });
 
     if (!report) {

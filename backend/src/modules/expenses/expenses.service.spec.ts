@@ -190,6 +190,14 @@ describe('ExpensesService', () => {
     );
   });
 
+  it('não ordena relações filhas quando a consulta não as carrega', async () => {
+    await service.update(reportId, { notes: 'Atualização sintética' });
+
+    expect(reportsRepository.findOne.mock.calls[0]?.[0]).not.toHaveProperty(
+      'order',
+    );
+  });
+
   it('bloqueia obra fora do escopo do usuário site-scoped', async () => {
     await expect(
       service.create({
