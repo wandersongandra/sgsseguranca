@@ -1,3 +1,4 @@
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Repository } from 'typeorm';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { CorrectiveAction } from './entities/corrective-action.entity';
@@ -13,6 +14,7 @@ function makeService(overrides: {
   correctiveActionsRepository?: Partial<Repository<CorrectiveAction>>;
   tenantId?: string;
   siteId?: string;
+  siteScope?: 'single' | 'all';
   nonConformitiesService?: { findOne: jest.Mock };
   auditsService?: { findOne: jest.Mock };
   usersRepository?: { find?: jest.Mock; findOne?: jest.Mock };
@@ -67,7 +69,7 @@ function makeService(overrides: {
       companyId: overrides.tenantId ?? 'company-1',
       siteId: overrides.siteId,
       siteIds: overrides.siteId ? [overrides.siteId] : [],
-      siteScope: 'all',
+      siteScope: overrides.siteScope ?? 'all',
     }),
   } as unknown as TenantService;
   const nonConformitiesService = (overrides.nonConformitiesService ??
@@ -251,6 +253,110 @@ describe('CorrectiveActionsService', () => {
   });
 
   describe('create()', () => {
+    it('returns the same not-found response for inaccessible and missing sources', async () => {
+      const payload = {
+        title: 'Test',
+        description: 'Descrição',
+        source_type: 'nonconformity' as const,
+        source_id: 'source-id',
+      };
+      const inaccessible = makeService({
+        nonConformitiesService: {
+          findOne: jest
+            .fn()
+            .mockRejectedValue(
+              new NotFoundException('registro fora do escopo'),
+            ),
+        },
+      });
+      const missing = makeService({
+        nonConformitiesService: {
+          findOne: jest
+            .fn()
+            .mockRejectedValue(new NotFoundException('registro inexistente')),
+        },
+      });
+      const responseFor = async (service: CorrectiveActionsService) => {
+        try {
+          await service.create(payload);
+          return null;
+        } catch (error) {
+          if (!(error instanceof NotFoundException)) throw error;
+          return { status: error.getStatus(), message: error.message };
+        }
+      };
+
+      const inaccessibleResponse = await responseFor(inaccessible);
+      const missingResponse = await responseFor(missing);
+      expect(inaccessibleResponse).toEqual(missingResponse);
+      expect(inaccessibleResponse).toEqual({
+        status: 404,
+        message: 'Origem da ação não encontrada.',
+      });
+    });
+
+    it('rejects a source from another site in the active site scope', async () => {
+      const nonConformitiesService = {
+        findOne: jest.fn().mockResolvedValue({ id: 'nc-1', site_id: 'site-2' }),
+      };
+      const save = jest.fn();
+      const service = makeService({
+        siteId: 'site-1',
+        siteScope: 'single',
+        nonConformitiesService,
+        correctiveActionsRepository: { save },
+      });
+
+      await expect(
+        service.create({
+          title: 'Test',
+          description: 'Descrição',
+          source_type: 'nonconformity',
+          source_id: 'nc-1',
+        }),
+      ).rejects.toThrow(NotFoundException);
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('validates audit references with the current company and site scope', async () => {
+      const auditsService = {
+        findOne: jest
+          .fn()
+          .mockResolvedValue({ id: 'audit-1', site_id: 'site-1' }),
+      };
+      const service = makeService({
+        tenantId: 'company-1',
+        siteId: 'site-1',
+        siteScope: 'single',
+        auditsService,
+      });
+
+      await service.create({
+        title: 'Test',
+        description: 'Descrição',
+        source_type: 'audit',
+        source_id: 'audit-1',
+      });
+
+      expect(auditsService.findOne).toHaveBeenCalledWith(
+        'audit-1',
+        'company-1',
+      );
+    });
+
+    it('does not allow manual actions to carry a source id', async () => {
+      const service = makeService({});
+
+      await expect(
+        service.create({
+          title: 'Test',
+          description: 'Descrição',
+          source_type: 'manual',
+          source_id: 'nc-1',
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
     it('rejeita responsável de outra empresa sem revelar a existência do usuário', async () => {
       const usersRepository = {
         findOne: jest.fn().mockResolvedValue(null),
@@ -378,6 +484,65 @@ describe('CorrectiveActionsService', () => {
   });
 
   describe('update()', () => {
+    it('rejects a source from another site without saving the action', async () => {
+      const action = {
+        id: 'action-1',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        source_type: 'nonconformity',
+        source_id: 'nc-1',
+        priority: 'medium',
+        sla_days: 7,
+      } as CorrectiveAction;
+      const save = jest.fn();
+      const service = makeService({
+        siteId: 'site-1',
+        siteScope: 'single',
+        nonConformitiesService: {
+          findOne: jest
+            .fn()
+            .mockResolvedValue({ id: 'nc-2', site_id: 'site-2' }),
+        },
+        correctiveActionsRepository: {
+          findOne: jest.fn().mockResolvedValue(action),
+          save,
+        },
+      });
+
+      await expect(
+        service.update('action-1', { source_id: 'nc-2' }),
+      ).rejects.toThrow(NotFoundException);
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('clears an existing source when changing the action to manual', async () => {
+      const action = {
+        id: 'action-1',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        source_type: 'nonconformity',
+        source_id: 'nc-1',
+        priority: 'medium',
+        sla_days: 7,
+      } as CorrectiveAction;
+      const save = jest.fn().mockResolvedValue(action);
+      const service = makeService({
+        correctiveActionsRepository: {
+          findOne: jest.fn().mockResolvedValue(action),
+          save,
+        },
+      });
+
+      await service.update('action-1', { source_type: 'manual' });
+
+      expect(save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source_type: 'manual',
+          source_id: undefined,
+        }),
+      );
+    });
+
     it('rejeita responsável de outra empresa e mantém campos de escopo/fechamento', async () => {
       const entity = {
         id: 'action-1',
