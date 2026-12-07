@@ -378,8 +378,7 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   page.on('request', (request) => {
     if (capturePageBootstrap) {
       const requestUrl = new URL(request.url());
-      const family =
-        requestUrl.origin === apiOrigin ? authRouteFamily(requestUrl.pathname) : null;
+      const family = requestUrl.origin === apiOrigin ? authRouteFamily(requestUrl.pathname) : null;
       if (family) {
         incrementDiagnostic(authBootstrapRequested, `${request.method()} ${family}`);
         incrementDiagnostic(authBootstrapPending, family);
@@ -441,10 +440,7 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
         }
       }
 
-      if (
-        responseUrl.origin === browserOrigin &&
-        response.request().resourceType() === 'script'
-      ) {
+      if (responseUrl.origin === browserOrigin && response.request().resourceType() === 'script') {
         const scriptFamily = responseUrl.pathname.startsWith('/_next/static/')
           ? 'next-static'
           : 'other-script';
@@ -617,34 +613,66 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
     await expect(governedVideosHeading).toBeVisible();
   } catch (error) {
     const pageDiagnostic = await page
-      .evaluate(() => ({
-        readyState: document.readyState,
-        ddsEditRoute: /^\/dashboard\/dds\/edit\/[^/]+$/.test(location.pathname),
-        titleIndicatesDds: document.title.includes('DDS'),
-        ddsEditorFormPresent: Boolean(document.querySelector('.ds-form-page')),
-        appDashboardShellPresent: Boolean(document.querySelector('.ds-dashboard-shell')),
-        authLoadingIndicatorPresent: Boolean(document.querySelector('[class*="animate-spin"]')),
-        sessionMissingMessagePresent: document.body.innerText.includes('Sessão não encontrada'),
-        ddsAccessUnavailableMessagePresent: document.body.innerText.includes(
-          'Acesso ao DDS indisponível',
-        ),
-        ddsManageBlockedMessagePresent: document.body.innerText.includes(
-          'Você não tem permissão para criar ou editar DDS neste tenant.',
-        ),
-        ddsReadOnlyMessagePresent: document.body.innerText.includes(
-          'Seu perfil possui acesso somente leitura neste módulo.',
-        ),
-        governedVideoHeadingPresent: Array.from(document.querySelectorAll('h1, h2, h3')).some(
+      .evaluate(() => {
+        const targetHeading = Array.from(document.querySelectorAll<HTMLElement>('h1, h2, h3')).find(
           (heading) => heading.textContent?.trim() === 'Vídeos governados',
-        ),
-        videoFileInputPresent: Boolean(
-          document.querySelector('input[type="file"][accept*="video/mp4"]'),
-        ),
-        mainCount: document.querySelectorAll('main').length,
-        headingCount: document.querySelectorAll('h1, h2, h3').length,
-        externalScriptCount: document.querySelectorAll('script[src]').length,
-        bodyTextLength: document.body.innerText.length,
-      }))
+        );
+        let current: HTMLElement | null = targetHeading ?? null;
+        const headingAncestors: HTMLElement[] = [];
+        while (current) {
+          headingAncestors.push(current);
+          current = current.parentElement;
+        }
+        const headingVisibility = {
+          present: Boolean(targetHeading),
+          rectCount: targetHeading?.getClientRects().length ?? 0,
+          ariaHiddenInTree: headingAncestors.some(
+            (element) => element.getAttribute('aria-hidden') === 'true',
+          ),
+          inertInTree: headingAncestors.some((element) => element.hasAttribute('inert')),
+          hiddenInTree: headingAncestors.some((element) => element.hasAttribute('hidden')),
+          displayNoneInTree: headingAncestors.some(
+            (element) => getComputedStyle(element).display === 'none',
+          ),
+          visibilityHiddenInTree: headingAncestors.some((element) =>
+            ['hidden', 'collapse'].includes(getComputedStyle(element).visibility),
+          ),
+          opacityZeroInTree: headingAncestors.some(
+            (element) => getComputedStyle(element).opacity === '0',
+          ),
+          ariaLabelPresent: targetHeading?.hasAttribute('aria-label') ?? false,
+          labelledByPresent: targetHeading?.hasAttribute('aria-labelledby') ?? false,
+        };
+
+        return {
+          readyState: document.readyState,
+          ddsEditRoute: /^\/dashboard\/dds\/edit\/[^/]+$/.test(location.pathname),
+          titleIndicatesDds: document.title.includes('DDS'),
+          ddsEditorFormPresent: Boolean(document.querySelector('.ds-form-page')),
+          appDashboardShellPresent: Boolean(document.querySelector('.ds-dashboard-shell')),
+          authLoadingIndicatorPresent: Boolean(document.querySelector('[class*="animate-spin"]')),
+          sessionMissingMessagePresent: document.body.innerText.includes('Sessão não encontrada'),
+          ddsAccessUnavailableMessagePresent: document.body.innerText.includes(
+            'Acesso ao DDS indisponível',
+          ),
+          ddsManageBlockedMessagePresent: document.body.innerText.includes(
+            'Você não tem permissão para criar ou editar DDS neste tenant.',
+          ),
+          ddsReadOnlyMessagePresent: document.body.innerText.includes(
+            'Seu perfil possui acesso somente leitura neste módulo.',
+          ),
+          headingVisibility,
+          videoFileInputPresent: Boolean(
+            document.querySelector('input[type="file"][accept*="video/mp4"]'),
+          ),
+          dialogCount: document.querySelectorAll('[role="dialog"]').length,
+          modalDialogCount: document.querySelectorAll('[role="dialog"][aria-modal="true"]').length,
+          mainCount: document.querySelectorAll('main').length,
+          headingCount: document.querySelectorAll('h1, h2, h3').length,
+          externalScriptCount: document.querySelectorAll('script[src]').length,
+          bodyTextLength: document.body.innerText.length,
+        };
+      })
       .catch(() => ({ pageStateAvailable: false }));
     console.error(
       `[browser-dds-final-state] ${JSON.stringify({
