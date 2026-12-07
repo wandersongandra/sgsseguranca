@@ -10,11 +10,15 @@ function parseDocumentDate(value: string): Date | null {
   return parsed;
 }
 
-function wrapLongTokens(value: string, maxTokenLength = 32): string {
+export function wrapLongTokens(value: string, maxTokenLength = 32): string {
+  const chunkSize =
+    Number.isSafeInteger(maxTokenLength) && maxTokenLength > 0
+      ? maxTokenLength
+      : 32;
   const splitIntoChunks = (segment: string): string[] => {
     const chunks: string[] = [];
-    for (let i = 0; i < segment.length; i += maxTokenLength) {
-      chunks.push(segment.slice(i, i + maxTokenLength));
+    for (let i = 0; i < segment.length; i += chunkSize) {
+      chunks.push(segment.slice(i, i + chunkSize));
     }
     return chunks;
   };
@@ -28,7 +32,7 @@ function wrapLongTokens(value: string, maxTokenLength = 32): string {
           if (
             !segment ||
             /^\s+$/.test(segment) ||
-            segment.length <= maxTokenLength
+            segment.length <= chunkSize
           ) {
             return segment;
           }
