@@ -11,6 +11,7 @@ import { AuditModule } from '../audit-trail/audit.module';
 import { DocumentRegistryModule } from '../document-registry/document-registry.module';
 import { Site } from '../sites/entities/site.entity';
 import { Checklist } from '../checklists/entities/checklist.entity';
+import { SignaturesModule } from '../signatures/signatures.module';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { Checklist } from '../checklists/entities/checklist.entity';
     CommonModule,
     AuditModule,
     DocumentRegistryModule,
+    SignaturesModule,
   ],
   controllers: [NonConformitiesController],
   providers: [

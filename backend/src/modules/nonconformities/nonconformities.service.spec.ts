@@ -12,6 +12,7 @@ import type { DocumentGovernanceService } from '../document-registry/document-go
 import type { AuditService } from '../audit-trail/audit.service';
 import type { Site } from '../sites/entities/site.entity';
 import type { NonConformityWorkflowLockService } from './services/nonconformity-workflow-lock.service';
+import type { SignaturesService } from '../signatures/signatures.service';
 import { stringContainingMatcher } from '../../../test/helpers/typed-matchers';
 import { markAuthorizedStorageReference } from '../../shared/storage/storage-object-reference';
 
@@ -56,6 +57,7 @@ describe('NonConformitiesService', () => {
     | 'listFinalDocuments'
   >;
   let auditService: Pick<AuditService, 'log'>;
+  let signaturesService: { findByDocument: jest.Mock };
   let workflowLock: { runExclusive: jest.Mock };
 
   beforeEach(() => {
@@ -137,6 +139,9 @@ describe('NonConformitiesService', () => {
       listFinalDocuments: jest.fn(),
     };
     auditService = { log: jest.fn() };
+    signaturesService = {
+      findByDocument: jest.fn(() => Promise.resolve([])),
+    };
     workflowLock = {
       runExclusive: jest.fn(
         async (
@@ -173,6 +178,7 @@ describe('NonConformitiesService', () => {
         issueToken: jest.fn().mockResolvedValue('token-mock'),
       } as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
       workflowLock as unknown as NonConformityWorkflowLockService,
+      signaturesService as unknown as SignaturesService,
     );
   });
 
@@ -296,6 +302,82 @@ describe('NonConformitiesService', () => {
     ).rejects.toThrow('Não conformidade com PDF final emitido é imutável');
 
     expect(repository.save).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia alteração do conteúdo após assinatura da NC', async () => {
+    const entity = {
+      id: 'nc-1',
+      company_id: 'company-1',
+      status: NcStatus.EM_ANDAMENTO,
+      anexos: [],
+      descricao: 'Texto original',
+      assinatura_responsavel_area: 'assinatura-sintetica',
+    } as unknown as NonConformity;
+    jest.spyOn(service, 'findOneEntity').mockResolvedValue(entity);
+    _lockedNcRow = entity as unknown as Record<string, unknown>;
+
+    await expect(
+      service.update('nc-1', { descricao: 'Texto alterado' }),
+    ).rejects.toThrow('NC assinada não pode ser alterada');
+
+    expect(repository.save).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia alteração após assinatura registrada no serviço de assinaturas', async () => {
+    const entity = {
+      id: 'nc-1',
+      company_id: 'company-1',
+      status: NcStatus.EM_ANDAMENTO,
+      pdf_file_key: null,
+      anexos: [],
+      descricao: 'Texto original',
+    } as unknown as NonConformity;
+    jest.spyOn(service, 'findOneEntity').mockResolvedValue(entity);
+    _lockedNcRow = entity as unknown as Record<string, unknown>;
+    signaturesService.findByDocument.mockResolvedValue([{ id: 'signature-1' }]);
+
+    await expect(
+      service.update('nc-1', { descricao: 'Texto alterado' }),
+    ).rejects.toThrow('NC assinada não pode ter conteúdo');
+
+    expect(signaturesService.findByDocument).toHaveBeenCalledWith(
+      'nc-1',
+      'NONCONFORMITY',
+    );
+    expect(repository.save).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia exclusão de NC assinada ainda reaberta', async () => {
+    const entity = {
+      id: 'nc-1',
+      company_id: 'company-1',
+      status: NcStatus.ABERTA,
+      anexos: [],
+      assinatura_tecnico_auditor: 'assinatura-sintetica',
+    } as unknown as NonConformity;
+    jest.spyOn(service, 'findOneEntity').mockResolvedValue(entity);
+    const softDelete = jest.fn();
+    const manager = {
+      query: jest.fn().mockResolvedValue([entity]),
+      getRepository: jest.fn(() => ({
+        create: jest.fn((row: NonConformity) => row),
+        softDelete,
+      })),
+    };
+    (
+      documentGovernanceService.removeFinalDocumentReference as jest.Mock
+    ).mockImplementation(async (input: RemoveFinalDocumentReferenceInput) => {
+      await input.removeEntityState?.(manager as never);
+    });
+
+    await expect(service.remove('nc-1')).rejects.toThrow(
+      'NC assinada não pode ser alterada ou removida',
+    );
+
+    expect(
+      documentGovernanceService.removeFinalDocumentReference,
+    ).not.toHaveBeenCalled();
+    expect(softDelete).not.toHaveBeenCalled();
   });
 
   it('bloqueia reabertura de NC com PDF final já emitido', async () => {

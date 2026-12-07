@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { ConflictException } from '@nestjs/common';
 import { DossiersService } from './dossiers.service';
 import type {
   StorageObjectOwner,
@@ -239,5 +240,53 @@ describe('DossiersService bundle resilience', () => {
       await zip.file('documentos-oficiais/01_pt-001.pdf')!.async('string'),
     ).toBe('pdf-1');
     expect(zip.file('falhas-documentos-oficiais.json')).not.toBeNull();
+  });
+
+  it('bloqueia nova emissão sobre PDF final governado do dossiê', async () => {
+    const uploadFileWithCapability = jest.fn();
+    const registerFinalDocument = jest.fn();
+    const service = Object.create(DossiersService.prototype) as DossiersService;
+    Object.assign(service, {
+      documentRegistryService: {
+        findByDocument: jest.fn().mockResolvedValue({
+          file_key: 'documents/dossier/original.pdf',
+          document_code: 'DOS-EMP-001',
+        }),
+      },
+      documentStorageService: {
+        generateDocumentKey: jest
+          .fn()
+          .mockReturnValue('documents/dossier/new.pdf'),
+        referenceForExistingObject: jest.fn((key: string) => ({ key })),
+        uploadFileWithCapability: uploadFileWithCapability.mockResolvedValue({
+          key: 'documents/dossier/new.pdf',
+        }),
+        deleteFile: jest.fn().mockResolvedValue(undefined),
+      },
+      documentGovernanceService: {
+        registerFinalDocument: registerFinalDocument.mockResolvedValue({
+          hash: 'synthetic-hash',
+          registryEntry: { document_code: 'DOS-EMP-001' },
+        }),
+      },
+      logger: { log: jest.fn(), warn: jest.fn() },
+    });
+    await expect(
+      service['attachGovernedPdf']({
+        kind: 'employee',
+        entityId: 'employee-1',
+        companyId: 'company-1',
+        title: 'Dossiê de teste',
+        documentDate: new Date('2026-03-23T10:00:00.000Z'),
+        file: {
+          buffer: Buffer.from('synthetic-pdf'),
+          originalname: 'new.pdf',
+          mimetype: 'application/pdf',
+        } as Express.Multer.File,
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(uploadFileWithCapability).not.toHaveBeenCalled();
+    expect(registerFinalDocument).not.toHaveBeenCalled();
   });
 });

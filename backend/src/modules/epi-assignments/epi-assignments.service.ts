@@ -319,17 +319,10 @@ export class EpiAssignmentsService {
         if (!assignment) {
           throw new NotFoundException(`Ficha EPI com ID ${id} não encontrada.`);
         }
+        this.assertAssignmentMutable(assignment);
         if (assignment.status === 'devolvido') {
           throw new BadRequestException(
             'Ficha já devolvida. Não é possível edição genérica.',
-          );
-        }
-        if (
-          assignment.assinatura_entrega?.signature_hash ||
-          assignment.pdf_file_key
-        ) {
-          throw new ConflictException(
-            'Ficha EPI assinada ou com PDF final não pode ser alterada.',
           );
         }
 
@@ -389,6 +382,7 @@ export class EpiAssignmentsService {
         if (!assignment) {
           throw new NotFoundException(`Ficha EPI com ID ${id} não encontrada.`);
         }
+        this.assertAssignmentMutable(assignment);
         if (assignment.status !== 'entregue') {
           throw new BadRequestException(
             `Somente fichas entregues podem ser devolvidas. Status atual: ${assignment.status}.`,
@@ -471,6 +465,7 @@ export class EpiAssignmentsService {
         if (!assignment) {
           throw new NotFoundException(`Ficha EPI com ID ${id} não encontrada.`);
         }
+        this.assertAssignmentMutable(assignment);
         if (assignment.status !== 'entregue') {
           throw new BadRequestException(
             'Somente fichas em uso podem ser marcadas como substituídas.',
@@ -726,6 +721,17 @@ export class EpiAssignmentsService {
         originalName: assignment.pdf_original_name ?? null,
         url: null,
       };
+    }
+  }
+
+  private assertAssignmentMutable(assignment: EpiAssignment): void {
+    if (
+      assignment.assinatura_entrega?.signature_hash ||
+      assignment.pdf_file_key
+    ) {
+      throw new ConflictException(
+        'Ficha EPI assinada ou com PDF final não pode ser alterada.',
+      );
     }
   }
 

@@ -110,6 +110,7 @@ describe('PhotographicReportsService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    signaturesService.findByDocument.mockResolvedValue([]);
     (reportRepository as unknown as { manager?: unknown }).manager = undefined;
     reportQueryBuilder = {
       leftJoinAndSelect: jest.fn().mockReturnThis(),
@@ -320,6 +321,52 @@ describe('PhotographicReportsService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
 
     expect(reportRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia atualização do relatório depois de uma assinatura registrada', async () => {
+    const report = {
+      id: 'report-1',
+      company_id: 'company-1',
+      client_name: 'Cliente sintético',
+      project_name: 'Obra sintética',
+      activity_type: 'Inspeção',
+      start_date: '2026-12-06',
+      responsible_name: 'Responsável sintético',
+      contractor_company: 'Empresa sintética',
+      status: PhotographicReportStatus.EM_EDICAO,
+      created_at: new Date('2026-12-06T12:00:00.000Z'),
+      updated_at: new Date('2026-12-06T12:00:00.000Z'),
+      deleted_at: null,
+      days: [],
+      images: [],
+      exports: [],
+    } as unknown as PhotographicReport;
+    reportRepository.findOne.mockResolvedValue(report);
+    signaturesService.findByDocument.mockResolvedValue([{ id: 'sig-1' }]);
+
+    await expect(
+      service.update('report-1', { location: 'Local alterado' }),
+    ).rejects.toThrow('Relatório assinado não pode ser alterado');
+
+    expect(reportRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia exclusão do relatório depois de uma assinatura registrada', async () => {
+    reportRepository.findOne.mockResolvedValue({
+      id: 'report-1',
+      company_id: 'company-1',
+      status: PhotographicReportStatus.RASCUNHO,
+      deleted_at: null,
+      images: [],
+      exports: [],
+    } as unknown as PhotographicReport);
+    signaturesService.findByDocument.mockResolvedValue([{ id: 'sig-1' }]);
+
+    await expect(service.remove('report-1')).rejects.toThrow(
+      'Relatório assinado não pode ser alterado',
+    );
+
+    expect(reportRepository.softDelete).not.toHaveBeenCalled();
   });
 
   it('serializa duas mutações concorrentes pelo lock pessimista do relatório', async () => {
@@ -607,6 +654,19 @@ describe('PhotographicReportsService', () => {
         'Área devidamente sinalizada',
       ]);
       expect(imageRepository.save).toHaveBeenCalledWith(image);
+    });
+
+    it('bloqueia edição de foto depois de uma assinatura registrada', async () => {
+      arrangeImage();
+      signaturesService.findByDocument.mockResolvedValue([{ id: 'sig-1' }]);
+
+      await expect(
+        service.updateImage('report-1', 'image-1', {
+          manual_caption: 'legenda alterada',
+        }),
+      ).rejects.toThrow('Relatório assinado não pode ser alterado');
+
+      expect(imageRepository.save).not.toHaveBeenCalled();
     });
 
     it('não toca photo_conditions quando o campo não vem no payload', async () => {

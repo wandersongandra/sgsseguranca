@@ -7,12 +7,14 @@ import { Company } from '../companies/entities/company.entity';
 import { User } from '../users/entities/user.entity';
 import { CommonModule } from '../../shared/common.module';
 import { DocumentRegistryModule } from '../document-registry/document-registry.module';
+import { SignaturesModule } from '../signatures/signatures.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([Audit, Company, User]),
     CommonModule,
     DocumentRegistryModule,
+    SignaturesModule,
   ],
   controllers: [AuditsController],
   providers: [AuditsService],

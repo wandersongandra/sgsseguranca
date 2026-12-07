@@ -1,5 +1,6 @@
 ﻿import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -44,6 +45,7 @@ import {
 } from '../../shared/utils/cursor-pagination.util';
 import { MetricsService } from '../../shared/observability/metrics.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
+import { SignaturesService } from '../signatures/signatures.service';
 
 export interface BlockingTrainingUser {
   user: Training['user'];
@@ -99,6 +101,7 @@ export class TrainingsService {
     private readonly documentGovernanceService: DocumentGovernanceService,
     private readonly documentRegistryService: DocumentRegistryService,
     private readonly publicValidationGrantService: PublicValidationGrantService,
+    private readonly signaturesService: SignaturesService,
     @Optional() private readonly metricsService?: MetricsService,
   ) {}
 
@@ -501,6 +504,19 @@ export class TrainingsService {
     fileHash: string;
   }> {
     const training = await this.findOne(id);
+    if (
+      training.pdf_file_key ||
+      (await this.documentRegistryService.findByDocument(
+        'training',
+        training.id,
+        'pdf',
+        training.company_id,
+      ))
+    ) {
+      throw new ConflictException(
+        'Treinamento já possui certificado final governado e não pode ser substituído.',
+      );
+    }
     const originalName =
       file.originalname?.trim() || this.buildPdfOriginalName(training);
     const fileKey = this.documentStorageService.generateDocumentKey(
@@ -649,6 +665,7 @@ export class TrainingsService {
 
   async update(id: string, updateTrainingDto: UpdateTrainingDto) {
     const training = await this.findOne(id);
+    await this.assertTrainingUnsigned(training);
     // O certificado emitido (hash e QR de validação pública) não acompanha
     // edições. Um `attachPdf` concorrente é barrado pela `row_version` abaixo.
     if (training.pdf_file_key) {
@@ -689,12 +706,14 @@ export class TrainingsService {
         loadedVersion,
         'O treinamento',
       );
+      await this.assertTrainingUnsigned(training);
       return manager.getRepository(Training).save(training);
     });
   }
 
   async remove(id: string): Promise<void> {
     const training = await this.findOne(id);
+    await this.assertTrainingUnsigned(training);
     if (training.pdf_file_key) {
       throw new BadRequestException(
         'Somente treinamentos sem certificado (PDF) final podem ser removidos. Use os fluxos formais de cancelamento para registros já emitidos.',
@@ -707,9 +726,24 @@ export class TrainingsService {
       module: 'training',
       entityId: training.id,
       removeEntityState: async (manager) => {
+        await this.assertTrainingUnsigned(training);
         await manager.getRepository(Training).softDelete(training.id);
       },
     });
+  }
+
+  private async assertTrainingUnsigned(
+    training: Pick<Training, 'id'>,
+  ): Promise<void> {
+    const signatures = await this.signaturesService.findByDocument(
+      training.id,
+      'TREINAMENTO',
+    );
+    if (signatures.length > 0) {
+      throw new ConflictException(
+        'Treinamento assinado não pode ser alterado. Registre uma nova revisão para retificação.',
+      );
+    }
   }
 
   async findByUserId(userId: string): Promise<Training[]> {

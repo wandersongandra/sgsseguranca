@@ -615,6 +615,21 @@ export class ChecklistsService {
     }
   }
 
+  private async assertChecklistContentMutable(
+    checklist: Checklist,
+  ): Promise<void> {
+    this.assertChecklistDocumentMutable(checklist);
+    const signatures = await this.signaturesService.findByDocument(
+      checklist.id,
+      'CHECKLIST',
+    );
+    if (signatures.length > 0) {
+      throw new ConflictException(
+        'Checklist assinado não pode ser alterado ou removido. Gere uma nova revisão para retificação.',
+      );
+    }
+  }
+
   private async assertChecklistReadyForFinalPdf(
     checklist: Pick<
       Checklist,
@@ -2593,6 +2608,7 @@ export class ChecklistsService {
           loadedVersion,
           'O checklist',
         );
+        await this.assertChecklistContentMutable(checklist);
         const persisted: Checklist = await manager
           .getRepository(Checklist)
           .save(checklist);
@@ -2651,6 +2667,7 @@ export class ChecklistsService {
 
   async remove(id: string): Promise<void> {
     const checklist = await this.findOneEntity(id);
+    await this.assertChecklistContentMutable(checklist);
     const loadedVersion = checklist.row_version;
     if (checklist.pdf_file_key) {
       throw new BadRequestException(
@@ -2676,6 +2693,7 @@ export class ChecklistsService {
         loadedVersion,
         'O checklist',
       );
+      await this.assertChecklistContentMutable(checklist);
       await this.documentGovernanceService.removeFinalDocumentReference({
         companyId: checklist.company_id,
         module: 'checklist',
@@ -2746,7 +2764,7 @@ export class ChecklistsService {
     mimeType: string,
   ): Promise<ChecklistPhotoAttachResponse> {
     const checklist = await this.findOneEntity(id);
-    this.assertChecklistDocumentMutable(checklist);
+    await this.assertChecklistContentMutable(checklist);
 
     const sanitizedOriginalName = originalName?.trim() || 'foto-equipamento';
     const fileKey = this.documentStorageService.generateDocumentKey(
@@ -2785,7 +2803,7 @@ export class ChecklistsService {
         saved,
         result: { previous: previousGovernedPhoto, signatureReset },
       } = await this.mutateChecklistLocked(id, async (locked, manager) => {
-        this.assertChecklistDocumentMutable(locked);
+        await this.assertChecklistContentMutable(locked);
         const currentEquipmentPhoto =
           typeof locked.foto_equipamento === 'string'
             ? locked.foto_equipamento
@@ -2864,7 +2882,7 @@ export class ChecklistsService {
     mimeType: string,
   ): Promise<ChecklistPhotoAttachResponse> {
     const checklist = await this.findOneEntity(id);
-    this.assertChecklistDocumentMutable(checklist);
+    await this.assertChecklistContentMutable(checklist);
 
     if (!Array.isArray(checklist.itens) || !checklist.itens[itemIndex]) {
       throw new BadRequestException('Item do checklist não encontrado.');
@@ -2907,7 +2925,7 @@ export class ChecklistsService {
         saved,
         result: { photoIndex, signatureReset },
       } = await this.mutateChecklistLocked(id, async (locked, manager) => {
-        this.assertChecklistDocumentMutable(locked);
+        await this.assertChecklistContentMutable(locked);
         if (!Array.isArray(locked.itens) || !locked.itens[itemIndex]) {
           throw new BadRequestException('Item do checklist não encontrado.');
         }
