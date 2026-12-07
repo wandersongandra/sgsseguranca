@@ -164,6 +164,60 @@ describe('PtsTableRow', () => {
     expect(emitButton).toHaveAttribute('aria-label', 'Emitir PDF final governado');
   });
 
+  it('nomeia as ações só-ícone da tabela de PT', () => {
+    const pt = {
+      id: 'pt-1',
+      numero: 'PT-001',
+      titulo: 'PT pendente',
+      data_hora_inicio: '2026-07-01T08:00:00.000Z',
+      data_hora_fim: '2026-07-01T10:00:00.000Z',
+      status: 'Pendente',
+      company_id: 'company-1',
+      pdf_file_key: null,
+    };
+
+    render(
+      <table>
+        <tbody>
+          <PtsTableRow
+            pt={pt as never}
+            onDelete={jest.fn()}
+            onPrint={jest.fn()}
+            onSendEmail={jest.fn()}
+            onDownloadPdf={jest.fn()}
+            onPrepareApproval={jest.fn()}
+            onApprove={jest.fn()}
+            onReject={jest.fn()}
+            onFinalize={jest.fn()}
+            approvingId={null}
+            rejectingId={null}
+            finalizingId={null}
+            approvalReviewLoadingId={null}
+            approvalChecklist={{
+              reviewedReadiness: false,
+              reviewedWorkers: false,
+              confirmedRelease: false,
+            }}
+            onDismissApprovalIssue={jest.fn()}
+            onDismissApprovalReview={jest.fn()}
+            onUpdateApprovalChecklist={jest.fn()}
+          />
+        </tbody>
+      </table>,
+    );
+
+    expect(screen.getByRole('button', { name: 'Imprimir pré-visualização' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Enviar pré-visualização por e-mail' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Baixar PDF' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Editar PT' })).toHaveAttribute(
+      'href',
+      '/dashboard/pts/edit/pt-1',
+    );
+    expect(screen.getByRole('button', { name: 'Excluir PT' })).toBeInTheDocument();
+  });
+
   it('não deixa o link de edição de PT finalizada ativável por teclado', () => {
     const pt = {
       id: 'pt-1',
