@@ -1,4 +1,9 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   FindOptionsWhere,
@@ -99,6 +104,43 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
     }
   }
 
+  private async assertSourceReferenceInCurrentScope(
+    sourceType: CorrectiveActionSource,
+    sourceId: string | null | undefined,
+    scope: ResolvedSiteAccessScope,
+  ): Promise<void> {
+    if (!sourceId) return;
+    if (sourceType === 'manual') {
+      throw new BadRequestException(
+        'Ações manuais não podem ter uma origem vinculada.',
+      );
+    }
+
+    let sourceSiteId: string | undefined;
+    try {
+      if (sourceType === 'nonconformity') {
+        sourceSiteId = (await this.nonConformitiesService.findOne(sourceId))
+          .site_id;
+      } else {
+        sourceSiteId = (
+          await this.auditsService.findOne(sourceId, scope.companyId)
+        ).site_id;
+      }
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        throw new NotFoundException('Origem da ação não encontrada.');
+      }
+      throw error;
+    }
+
+    if (
+      !scope.hasCompanyWideAccess &&
+      (!sourceSiteId || !scope.siteIds.includes(sourceSiteId))
+    ) {
+      throw new NotFoundException('Origem da ação não encontrada.');
+    }
+  }
+
   async findOne(
     id: string,
     options: {
@@ -123,6 +165,14 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
       dto.responsible_user_id,
       scope.companyId,
     );
+    const sourceType = dto.source_type || source;
+    if (trustedSourceSiteId === undefined) {
+      await this.assertSourceReferenceInCurrentScope(
+        sourceType,
+        dto.source_id,
+        scope,
+      );
+    }
     const priority = dto.priority || 'medium';
     const slaDays =
       dto.sla_days ||
@@ -135,7 +185,7 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
     const entity = this.correctiveActionsRepository.create({
       title: dto.title,
       description: dto.description,
-      source_type: dto.source_type || source,
+      source_type: sourceType,
       source_id: dto.source_id,
       responsible_user_id: dto.responsible_user_id,
       responsible_name: dto.responsible_name,
@@ -531,6 +581,20 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
         scope.companyId,
       );
     }
+    if (dto.source_type !== undefined || dto.source_id !== undefined) {
+      const nextSourceType = dto.source_type ?? entity.source_type;
+      const nextSourceId =
+        dto.source_id !== undefined
+          ? dto.source_id
+          : dto.source_type === 'manual'
+            ? undefined
+            : entity.source_id;
+      await this.assertSourceReferenceInCurrentScope(
+        nextSourceType,
+        nextSourceId,
+        scope,
+      );
+    }
     const nextPriority = dto.priority || entity.priority;
     const nextSlaDays =
       dto.sla_days ||
@@ -541,7 +605,11 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
     if (dto.title !== undefined) entity.title = dto.title;
     if (dto.description !== undefined) entity.description = dto.description;
     if (dto.source_type !== undefined) entity.source_type = dto.source_type;
-    if (dto.source_id !== undefined) entity.source_id = dto.source_id;
+    if (dto.source_id !== undefined) {
+      entity.source_id = dto.source_id;
+    } else if (dto.source_type === 'manual') {
+      entity.source_id = null;
+    }
     if (dto.responsible_user_id !== undefined) {
       entity.responsible_user_id = dto.responsible_user_id;
     }
