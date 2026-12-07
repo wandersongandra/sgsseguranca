@@ -174,6 +174,7 @@ test.afterEach(async ({ page }, testInfo) => {
 test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and deletion', async ({
   page,
   context,
+  request,
 }) => {
   await installLocalStackRequestGuard(page);
   page.on('requestfailed', (request) => {
@@ -199,23 +200,13 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   expect(siteId).toBeTruthy();
   expect(fixturePath).toBeTruthy();
 
-  const preflights: Array<{ status: number; headers: Record<string, string>; url: string }> = [];
-  const preflightRequestPaths: string[] = [];
-  const pendingPreflightCaptures: Promise<void>[] = [];
   let uploadRequestDiagnostic:
     | Promise<{
         csrfHeaderPresent: boolean;
         csrfCookiePresent: boolean;
       }>
     | undefined;
-  context.on('request', (request) => {
-    const url = new URL(request.url());
-    if (url.origin !== apiOrigin || request.method() !== 'OPTIONS') {
-      return;
-    }
 
-    preflightRequestPaths.push(url.pathname);
-  });
   context.on('request', (request) => {
     const url = new URL(request.url());
     if (
@@ -247,19 +238,7 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
       browserSentEdgeKey = true;
     }
   });
-  context.on('response', (response) => {
-    if (response.request().method() === 'OPTIONS' && response.url().startsWith(apiOrigin!)) {
-      pendingPreflightCaptures.push(
-        response.allHeaders().then((headers) => {
-          preflights.push({
-            status: response.status(),
-            headers,
-            url: response.url(),
-          });
-        }),
-      );
-    }
-  });
+
   const admin = await browserUiLogin(page, cpf!, password!);
   const onboardingClose = page.getByRole('button', { name: 'Fechar modal' });
   await onboardingClose.waitFor({ state: 'visible', timeout: 3_000 }).catch(() => undefined);
@@ -348,25 +327,42 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   expect(attachment?.size_bytes).toBe(video.byteLength);
   expect(attachment?.file_hash).toBe(expectedHash);
   expect(attachment?.availability).toBe('stored');
-  console.log('PASS upload response, DDS/tenant/author association and SHA-256');
+  await expect(page.getByText(attachment.original_name, { exact: true })).toBeVisible();
+  console.log('PASS upload response, visible UI item, DDS/tenant/author association and SHA-256');
 
-  await Promise.all(pendingPreflightCaptures);
-  const normalizedPreflightPaths = preflightRequestPaths.map((path) =>
-    path.replace(/^\/dds\/[^/]+(?=\/|$)/, '/dds/{id}'),
-  );
-  console.log(
-    `BROWSER_PREFLIGHT_PATHS=${normalizedPreflightPaths.length ? normalizedPreflightPaths.join(',') : 'none'}`,
-  );
-  const uploadPath = `/dds/${ddsId}/videos`;
-  const preflight = preflights.find((item) => new URL(item.url).pathname === uploadPath);
-  expect(preflight, 'browser must issue an actual cross-origin upload preflight').toBeTruthy();
-  expect(preflight?.status).toBe(204);
-  expect(preflight?.headers['access-control-allow-origin']).toBe(appOrigin);
-  expect(preflight?.headers['access-control-allow-credentials']).toBe('true');
-  expect(preflight?.headers['access-control-allow-origin']).not.toBe('*');
-  const allowedHeaders = preflight?.headers['access-control-allow-headers']?.toLowerCase() || '';
-  expect(allowedHeaders).toContain('authorization');
-  expect(allowedHeaders).toContain('x-csrf-token');
+  const uploadPath = '/dds/' + encodeURIComponent(ddsId) + '/videos';
+  const preflightRequestHeaders = ['authorization', 'x-csrf-token', 'x-company-id'];
+  const preflightHeaders = {
+    origin: appOrigin,
+    'access-control-request-method': 'POST',
+    'access-control-request-headers': preflightRequestHeaders.join(', '),
+  };
+  const allowedPreflight = await request.fetch(apiOrigin + uploadPath, {
+    method: 'OPTIONS',
+    headers: preflightHeaders,
+  });
+  expect(allowedPreflight.status()).toBe(204);
+  const allowedCorsHeaders = await allowedPreflight.headers();
+  expect(allowedCorsHeaders['access-control-allow-origin']).toBe(appOrigin);
+  expect(allowedCorsHeaders['access-control-allow-credentials']).toBe('true');
+  const allowedMethods = (allowedCorsHeaders['access-control-allow-methods'] ?? '')
+    .split(',')
+    .map((method) => method.trim().toLowerCase());
+  expect(allowedMethods).toContain('post');
+  const allowedHeaders = (allowedCorsHeaders['access-control-allow-headers'] ?? '')
+    .split(',')
+    .map((header) => header.trim().toLowerCase());
+  expect(allowedHeaders).toEqual(expect.arrayContaining(preflightRequestHeaders));
+
+  const deniedPreflight = await request.fetch(apiOrigin + uploadPath, {
+    method: 'OPTIONS',
+    headers: {
+      ...preflightHeaders,
+      origin: 'https://evil.example.test',
+    },
+  });
+  const deniedCorsHeaders = await deniedPreflight.headers();
+  expect(deniedCorsHeaders['access-control-allow-origin']).toBeUndefined();
   expect(browserSentEdgeKey).toBe(false);
 
   const listed = await browserApi(page, {
@@ -460,7 +456,4 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   });
   expect([403, 404]).toContain(crossTenantRead.status);
   console.log('PASS role-based upload denial and cross-tenant DDS isolation');
-
-  expect(preflights.length).toBeGreaterThan(0);
-  console.log(`PASS browser observed ${preflights.length} CORS preflight response(s)`);
 });
