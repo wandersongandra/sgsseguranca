@@ -151,6 +151,7 @@ describe('ExpensesService', () => {
     );
     sitesRepository.exist.mockResolvedValue(true);
     usersRepository.exist.mockResolvedValue(true);
+    usersRepository.findOne.mockResolvedValue({ id: userId } as User);
     reportsRepository.save.mockImplementation((value) =>
       Promise.resolve({
         id: reportId,

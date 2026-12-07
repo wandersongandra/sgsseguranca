@@ -35,6 +35,7 @@ import {
   readAcrossCompanySites,
   readFromMasterAcrossCompanySites,
 } from '../../shared/tenant/read-across-company-sites';
+import { assertTenantOwnedUserReference } from '../../shared/tenant/assert-tenant-owned-user-reference';
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import { DocumentRegistryService } from '../document-registry/document-registry.service';
 import {
@@ -170,7 +171,7 @@ export class CatsService {
     const scope = this.getSiteAccessScopeOrThrow();
     const companyId = scope.companyId;
     this.assertSiteAllowed(createDto.site_id, scope);
-    await this.validateScopedRelations(companyId, {
+    await this.validateScopedRelations(scope, {
       site_id: createDto.site_id,
       worker_id: createDto.worker_id,
     });
@@ -184,12 +185,17 @@ export class CatsService {
       await this.ensureUniqueNumber(companyId, numero);
 
       const cat = this.catsRepository.create({
-        ...createDto,
         numero,
-        company_id: companyId,
         data_ocorrencia: new Date(createDto.data_ocorrencia),
         tipo: createDto.tipo || 'tipico',
         gravidade: createDto.gravidade || 'moderada',
+        descricao: createDto.descricao,
+        local_ocorrencia: createDto.local_ocorrencia,
+        pessoas_envolvidas: createDto.pessoas_envolvidas,
+        acao_imediata: createDto.acao_imediata,
+        site_id: createDto.site_id,
+        worker_id: createDto.worker_id,
+        company_id: companyId,
         status: 'aberta',
         opened_by_id: actorId,
         opened_at: new Date(),
@@ -326,7 +332,15 @@ export class CatsService {
     updateDto: UpdateCatDto,
     actorId?: string,
   ): Promise<Cat> {
+    if ('company_id' in updateDto) {
+      throw new BadRequestException(
+        'company_id não é permitido no payload. O tenant autenticado define a empresa.',
+      );
+    }
     const cat = await this.findOne(id);
+    const scope = this.getSiteAccessScopeOrThrow({
+      allowMissingSiteScope: true,
+    });
     // Capturada ANTES do `Object.assign`: é a versão sobre a qual esta edição
     // foi feita.
     const loadedVersion = cat.row_version;
@@ -337,15 +351,12 @@ export class CatsService {
       );
     }
 
-    await this.validateScopedRelations(companyId, {
+    await this.validateScopedRelations(scope, {
       site_id: updateDto.site_id,
       worker_id: updateDto.worker_id,
     });
     if (updateDto.site_id) {
-      this.assertSiteAllowed(
-        updateDto.site_id,
-        this.getSiteAccessScopeOrThrow(),
-      );
+      this.assertSiteAllowed(updateDto.site_id, scope);
     }
 
     const nextNumber = updateDto.numero
@@ -356,10 +367,33 @@ export class CatsService {
     }
 
     Object.assign(cat, {
-      ...updateDto,
-      ...(nextNumber ? { numero: nextNumber } : {}),
+      ...(updateDto.numero !== undefined
+        ? { numero: nextNumber ?? updateDto.numero }
+        : {}),
       ...(updateDto.data_ocorrencia
         ? { data_ocorrencia: new Date(updateDto.data_ocorrencia) }
+        : {}),
+      ...(updateDto.tipo !== undefined ? { tipo: updateDto.tipo } : {}),
+      ...(updateDto.gravidade !== undefined
+        ? { gravidade: updateDto.gravidade }
+        : {}),
+      ...(updateDto.descricao !== undefined
+        ? { descricao: updateDto.descricao }
+        : {}),
+      ...(updateDto.local_ocorrencia !== undefined
+        ? { local_ocorrencia: updateDto.local_ocorrencia }
+        : {}),
+      ...(updateDto.pessoas_envolvidas !== undefined
+        ? { pessoas_envolvidas: updateDto.pessoas_envolvidas }
+        : {}),
+      ...(updateDto.acao_imediata !== undefined
+        ? { acao_imediata: updateDto.acao_imediata }
+        : {}),
+      ...(updateDto.site_id !== undefined
+        ? { site_id: updateDto.site_id }
+        : {}),
+      ...(updateDto.worker_id !== undefined
+        ? { worker_id: updateDto.worker_id }
         : {}),
     });
 
@@ -1213,7 +1247,7 @@ export class CatsService {
   }
 
   private async validateScopedRelations(
-    companyId: string,
+    scope: ResolvedSiteAccessScope,
     payload: {
       site_id?: string;
       worker_id?: string;
@@ -1223,7 +1257,7 @@ export class CatsService {
       const siteExists = await this.sitesRepository.exist({
         where: {
           id: payload.site_id,
-          company_id: companyId,
+          company_id: scope.companyId,
         },
       });
 
@@ -1235,18 +1269,11 @@ export class CatsService {
     }
 
     if (payload.worker_id) {
-      const workerExists = await this.usersRepository.exist({
-        where: {
-          id: payload.worker_id,
-          company_id: companyId,
-        },
-      });
-
-      if (!workerExists) {
-        throw new BadRequestException(
-          'Colaborador informado não pertence à empresa atual.',
-        );
-      }
+      await assertTenantOwnedUserReference(
+        this.usersRepository,
+        payload.worker_id,
+        scope,
+      );
     }
   }
 

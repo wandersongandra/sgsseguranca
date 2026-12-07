@@ -350,6 +350,14 @@ describe('DdsService', () => {
     expect(repository.create).not.toHaveBeenCalled();
   });
 
+  it('rejeita company_id no endpoint genérico de atualização', async () => {
+    await expect(
+      service.update('dds-1', { company_id: 'company-1' } as never),
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(repository.findOne).not.toHaveBeenCalled();
+  });
+
   it('lista pessoas do DDS filtrando por obra selecionada — apenas funcionarios vinculados a essa obra ou sem obra aparecem para selecao de participantes', async () => {
     const getManyAndCount = jest.fn().mockResolvedValue([
       [
@@ -1006,7 +1014,7 @@ describe('DdsService', () => {
         facilitador_id: 'user-1',
         participants: ['user-1'],
       }),
-    ).rejects.toThrow('O site informado não pertence à empresa atual do DDS.');
+    ).rejects.toMatchObject({ status: 404 });
 
     expect(repository.save).not.toHaveBeenCalled();
   });
@@ -1024,9 +1032,7 @@ describe('DdsService', () => {
         facilitador_id: 'facilitador-1',
         participants: ['participante-outra-obra'],
       }),
-    ).rejects.toThrow(
-      'Participantes informado(s) não pertencem à obra/setor selecionada do DDS.',
-    );
+    ).rejects.toMatchObject({ status: 404 });
 
     expect(repository.save).not.toHaveBeenCalled();
   });
@@ -1756,7 +1762,7 @@ describe('DdsService', () => {
       service.operationalizeTemplate('template-1', {
         site_id: 'site-outra-empresa',
       }),
-    ).rejects.toThrow('O site informado não pertence à empresa atual do DDS.');
+    ).rejects.toMatchObject({ status: 404 });
 
     expect(repository.save).not.toHaveBeenCalled();
   });

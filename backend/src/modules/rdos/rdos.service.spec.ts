@@ -413,6 +413,17 @@ describe('RdosService', () => {
     expect(createdArg.company_id).toBe(COMPANY_ID);
   });
 
+  it('rejeita company_id recebido no create antes de persistir', async () => {
+    await expect(
+      service.create({
+        data: '2026-03-16',
+        company_id: COMPANY_ID,
+      } as never),
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(repository.create).not.toHaveBeenCalled();
+  });
+
   it('rejeita create quando o site nao pertence a empresa atual', async () => {
     siteScopedRepository.exist.mockResolvedValue(false);
 
@@ -421,7 +432,7 @@ describe('RdosService', () => {
         data: '2026-03-16',
         site_id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
       }),
-    ).rejects.toThrow('Site inválido para a empresa/tenant atual.');
+    ).rejects.toMatchObject({ status: 404 });
   });
 
   describe('obra do RDO conforme o escopo do usuário', () => {
@@ -1002,7 +1013,7 @@ describe('RdosService', () => {
       service.update(RDO_ID, {
         responsavel_id: 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff',
       }),
-    ).rejects.toThrow('Responsável inválido para a empresa/tenant atual.');
+    ).rejects.toMatchObject({ status: 404 });
   });
 
   it('bloqueia troca de company_id pelo endpoint generico', async () => {

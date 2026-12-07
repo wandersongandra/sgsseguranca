@@ -16,6 +16,7 @@ import {
   resolveSiteAccessScopeFromTenantService,
 } from '../../shared/tenant/site-access-scope.util';
 import { User } from '../users/entities/user.entity';
+import { assertTenantOwnedUserReference } from '../../shared/tenant/assert-tenant-owned-user-reference';
 import {
   normalizeOffsetPagination,
   OffsetPage,
@@ -127,28 +128,31 @@ export class MedicalExamsService {
     userId: string,
     scope: ResolvedSiteAccessScope,
   ): Promise<void> {
-    if (scope.hasCompanyWideAccess) {
-      return;
-    }
-    const user = await this.medicalExamsRepository.manager
-      .getRepository(User)
-      .findOne({
-        where: {
-          id: userId,
-          company_id: scope.companyId,
-          site_id: scope.siteId,
-        },
-        select: { id: true },
-      });
-    if (!user) {
-      throw new NotFoundException('Colaborador não encontrado na obra atual.');
-    }
+    await assertTenantOwnedUserReference(
+      this.medicalExamsRepository.manager.getRepository(User),
+      userId,
+      scope,
+    );
   }
 
   private encryptExamSensitiveFields<
     T extends CreateMedicalExamDto | UpdateMedicalExamDto,
   >(payload: T, companyId: string): T {
     const resultado = payload.resultado;
+    const allowedFields = [
+      'tipo_exame',
+      'resultado',
+      'data_realizacao',
+      'data_vencimento',
+      'medico_responsavel',
+      'crm_medico',
+      'observacoes',
+      'user_id',
+      'auditado_por_id',
+      'data_auditoria',
+      'resultado_auditoria',
+      'notas_auditoria',
+    ] as const;
     const fields = [
       'medico_responsavel',
       'crm_medico',
@@ -158,7 +162,12 @@ export class MedicalExamsService {
       'resultado',
     ] as const;
 
-    const next = { ...payload } as Record<string, unknown>;
+    const next: Record<string, unknown> = {};
+    allowedFields.forEach((field) => {
+      if (Object.prototype.hasOwnProperty.call(payload, field)) {
+        next[field] = payload[field];
+      }
+    });
     fields.forEach((field) => {
       const value = next[field];
       if (typeof value === 'string') {
@@ -417,6 +426,11 @@ export class MedicalExamsService {
   }
 
   async update(id: string, dto: UpdateMedicalExamDto): Promise<MedicalExam> {
+    if (dto.company_id !== undefined) {
+      throw new BadRequestException(
+        'company_id não é permitido no payload. O tenant autenticado define a empresa.',
+      );
+    }
     const exam = await this.findOne(id);
     if (dto.user_id) {
       await this.assertUserInCurrentScope(

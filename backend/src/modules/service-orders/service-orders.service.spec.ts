@@ -1,12 +1,15 @@
+import { NotFoundException } from '@nestjs/common';
 import { QueryFailedError, Repository } from 'typeorm';
 import { ServiceOrdersService } from './service-orders.service';
 import { ServiceOrder } from './entities/service-order.entity';
 import { StaleEntityVersionException } from '../../shared/database/row-version.util';
 import { TenantService } from '../../shared/tenant/tenant.service';
+import { User } from '../users/entities/user.entity';
 
 describe('ServiceOrdersService', () => {
   let service: ServiceOrdersService;
   let lockRepository: { findOne: jest.Mock; save: jest.Mock };
+  let usersRepository: { findOne: jest.Mock };
   let repository: {
     count: jest.Mock;
     create: jest.Mock;
@@ -56,7 +59,13 @@ describe('ServiceOrdersService', () => {
       findOne: jest.fn().mockResolvedValue(null),
       save: jest.fn((input: unknown) => Promise.resolve(input)),
     };
+    usersRepository = {
+      findOne: jest.fn().mockResolvedValue(null),
+    };
     (repository as unknown as { manager: unknown }).manager = {
+      getRepository: jest.fn((entity: unknown) =>
+        entity === User ? usersRepository : lockRepository,
+      ),
       transaction: jest.fn((callback: (manager: unknown) => unknown) =>
         callback({ getRepository: () => lockRepository }),
       ),
@@ -86,6 +95,43 @@ describe('ServiceOrdersService', () => {
     descricao_atividades: 'Descricao',
     data_emissao: '2026-03-20',
   };
+
+  it('rejects a responsible user outside the authenticated tenant on create', async () => {
+    const foreignUserId = 'user-from-another-tenant';
+
+    await expect(
+      service.create({ ...baseDto, responsavel_id: foreignUserId }),
+    ).rejects.toThrow(NotFoundException);
+
+    expect(usersRepository.findOne).toHaveBeenCalledWith({
+      where: { id: foreignUserId, company_id: 'company-1' },
+      select: { id: true },
+    });
+  });
+
+  it('rejects a responsible user outside the authenticated tenant on update', async () => {
+    const foreignUserId = 'user-from-another-tenant';
+    repository.findOne.mockResolvedValueOnce({
+      id: 'os-1',
+      company_id: 'company-1',
+      site_id: 'site-1',
+      row_version: 1,
+    });
+    lockRepository.findOne.mockResolvedValueOnce({
+      id: 'os-1',
+      row_version: 1,
+    });
+
+    await expect(
+      service.update('os-1', { responsavel_id: foreignUserId }),
+    ).rejects.toThrow(NotFoundException);
+
+    expect(usersRepository.findOne).toHaveBeenCalledWith({
+      where: { id: foreignUserId, company_id: 'company-1' },
+      select: { id: true },
+    });
+    expect(lockRepository.save).not.toHaveBeenCalled();
+  });
 
   /**
    * Imita o filtro que o TypeORM aplica às consultas de entidades com

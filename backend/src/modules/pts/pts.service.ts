@@ -157,6 +157,62 @@ const isPtChecklistAttachmentField = (
 ): value is PtChecklistAttachmentField =>
   (PT_CHECKLIST_ATTACHMENT_FIELDS as readonly string[]).includes(value);
 
+const PT_MUTABLE_FIELDS = [
+  'numero',
+  'titulo',
+  'descricao',
+  'data_hora_inicio',
+  'data_hora_fim',
+  'site_id',
+  'apr_id',
+  'responsavel_id',
+  'trabalho_altura',
+  'espaco_confinado',
+  'trabalho_quente',
+  'eletricidade',
+  'escavacao',
+  'probability',
+  'severity',
+  'exposure',
+  'residual_risk',
+  'evidence_photo',
+  'evidence_document',
+  'control_description',
+  'control_evidence',
+  'trabalho_altura_checklist',
+  'trabalho_eletrico_checklist',
+  'trabalho_quente_checklist',
+  'trabalho_espaco_confinado_checklist',
+  'trabalho_escavacao_checklist',
+  'recomendacoes_gerais_checklist',
+  'analise_risco_rapida_checklist',
+  'analise_risco_rapida_observacoes',
+  'medicoes_atmosfericas',
+  'epis_obrigatorios',
+  'contato_emergencia',
+  'plano_resgate',
+  'ponto_encontro',
+  'vigia_user_id',
+  'vigia_nome',
+  'auditado_por_id',
+  'data_auditoria',
+  'resultado_auditoria',
+  'notas_auditoria',
+] as const satisfies readonly (keyof CreatePtDto)[];
+
+const pickPtMutableFields = (
+  input: Partial<CreatePtDto>,
+): Partial<CreatePtDto> => {
+  const fields: Partial<CreatePtDto> = {};
+  for (const key of PT_MUTABLE_FIELDS) {
+    const value = input[key];
+    if (value !== undefined) {
+      Object.assign(fields, { [key]: value });
+    }
+  }
+  return fields;
+};
+
 @Injectable()
 export class PtsService {
   private readonly logger = new Logger(PtsService.name);
@@ -492,7 +548,6 @@ export class PtsService {
     entity: { new (): T },
     companyId: string,
     id: string | null | undefined,
-    label: string,
     manager?: EntityManager,
   ): Promise<void> {
     if (!id) {
@@ -506,9 +561,7 @@ export class PtsService {
       });
 
     if (!exists) {
-      throw new BadRequestException(
-        `${label} inválido para a empresa/tenant atual.`,
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
   }
 
@@ -529,9 +582,7 @@ export class PtsService {
       });
 
     if (!exists) {
-      throw new BadRequestException(
-        'APR vinculada inválida para a obra/setor selecionada.',
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
   }
 
@@ -541,7 +592,6 @@ export class PtsService {
     entity: { new (): T },
     companyId: string,
     ids: string[] | undefined,
-    label: string,
     manager?: EntityManager,
   ): Promise<void> {
     const uniqueIds = Array.from(
@@ -563,9 +613,7 @@ export class PtsService {
       });
 
     if (count !== uniqueIds.length) {
-      throw new BadRequestException(
-        `${label} contém vínculo(s) inválido(s) para a empresa/tenant atual.`,
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
   }
 
@@ -573,7 +621,6 @@ export class PtsService {
     companyId: string,
     siteId: string | null | undefined,
     ids: Array<string | null | undefined>,
-    label: string,
     manager?: EntityManager,
   ): Promise<void> {
     if (!siteId) {
@@ -607,9 +654,7 @@ export class PtsService {
       });
 
     if (count !== uniqueIds.length) {
-      throw new BadRequestException(
-        `${label} contém vínculo(s) inválido(s) para a obra/setor selecionada.`,
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
   }
 
@@ -630,35 +675,30 @@ export class PtsService {
         Site,
         input.companyId,
         input.siteId,
-        'Site',
         manager,
       ),
       this.assertCompanyScopedEntityId(
         Apr,
         input.companyId,
         input.aprId,
-        'APR vinculada',
         manager,
       ),
       this.assertCompanyScopedEntityId(
         User,
         input.companyId,
         input.responsavelId,
-        'Responsável',
         manager,
       ),
       this.assertCompanyScopedEntityId(
         User,
         input.companyId,
         input.auditadoPorId,
-        'Auditado por',
         manager,
       ),
       this.assertCompanyScopedEntityIds(
         User,
         input.companyId,
         input.executantes,
-        'Executantes',
         manager,
       ),
       // Valida vigia designado contra o tenant — impede cross-tenant (SGS-PT-SEC-007).
@@ -666,7 +706,6 @@ export class PtsService {
         User,
         input.companyId,
         input.vigiaUserId,
-        'Vigia designado',
         manager,
       ),
     ]);
@@ -687,7 +726,6 @@ export class PtsService {
         ...(input.executantes ?? []),
         input.vigiaUserId,
       ],
-      'Usuários da PT',
       manager,
     );
   }
@@ -797,6 +835,11 @@ export class PtsService {
   }
 
   async create(createPtDto: CreatePtDto): Promise<Pt> {
+    if ('company_id' in createPtDto) {
+      throw new BadRequestException(
+        'company_id não é permitido no payload. O tenant autenticado define a empresa.',
+      );
+    }
     const { executantes, status, ...rest } = createPtDto;
     // PT recém-criada não pode ter anexos governados — descarta qualquer ref do cliente.
     for (const field of PT_CHECKLIST_ATTACHMENT_FIELDS) {
@@ -845,7 +888,7 @@ export class PtsService {
       null;
 
     const pt = this.ptsRepository.create({
-      ...rest,
+      ...pickPtMutableFields(rest),
       status: this.resolveStatusForGenericCreate(status),
       initial_risk: initialRisk,
       residual_risk: residualRisk,
@@ -1313,6 +1356,12 @@ export class PtsService {
   }
 
   async update(id: string, updatePtDto: UpdatePtDto): Promise<Pt> {
+    if ('company_id' in updatePtDto) {
+      throw new BadRequestException(
+        'company_id não é permitido no payload. O tenant autenticado define a empresa.',
+      );
+    }
+
     const saved = await this.executePtWorkflowTransition(
       id,
       async (lockedRow, manager) => {
@@ -1324,7 +1373,8 @@ export class PtsService {
 
         this.assertPtEditableStatus(pt.status);
         this.assertPtDocumentMutable(pt);
-        const { executantes, status, ...rest } = updatePtDto;
+        const { executantes, status, ...requestedFields } = updatePtDto;
+        const rest = pickPtMutableFields(requestedFields);
         this.preservePersistedChecklistAnexoRefs(pt, rest);
         this.assertPtUpdateSiteScope(pt, rest.site_id);
         this.assertPtUpdateDates(pt, rest);

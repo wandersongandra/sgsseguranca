@@ -815,9 +815,7 @@ describe('NonConformitiesService', () => {
         status: 'ABERTA',
         checklist_id: 'checklist-other',
       }),
-    ).rejects.toThrow(
-      'O checklist informado não foi encontrado ou não pertence à empresa atual.',
-    );
+    ).rejects.toMatchObject({ status: 404 });
 
     expect(repository.save).not.toHaveBeenCalled();
   });

@@ -1161,9 +1161,7 @@ export class NonConformitiesService {
     });
 
     if (!site) {
-      throw new BadRequestException(
-        'O site informado não está ativo ou não pertence à empresa selecionada.',
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
   }
 
@@ -1186,15 +1184,11 @@ export class NonConformitiesService {
     });
 
     if (!checklist) {
-      throw new BadRequestException(
-        'O checklist informado não foi encontrado ou não pertence à empresa atual.',
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
 
     if (!siteId || !checklist.site_id || checklist.site_id !== siteId) {
-      throw new BadRequestException(
-        'O checklist vinculado deve pertencer à mesma obra da não conformidade.',
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
   }
 

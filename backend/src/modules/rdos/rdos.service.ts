@@ -233,7 +233,6 @@ export class RdosService {
     entity: { new (): T },
     companyId: string,
     id: string | null | undefined,
-    label: string,
   ): Promise<void> {
     if (!id) {
       return;
@@ -246,9 +245,7 @@ export class RdosService {
       });
 
     if (!exists) {
-      throw new BadRequestException(
-        `${label} inválido para a empresa/tenant atual.`,
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
   }
 
@@ -258,17 +255,11 @@ export class RdosService {
     responsavelId?: string | null;
   }): Promise<void> {
     await Promise.all([
-      this.assertCompanyScopedEntityId(
-        Site,
-        input.companyId,
-        input.siteId,
-        'Site',
-      ),
+      this.assertCompanyScopedEntityId(Site, input.companyId, input.siteId),
       this.assertCompanyScopedEntityId(
         User,
         input.companyId,
         input.responsavelId,
-        'Responsável',
       ),
     ]);
   }
@@ -831,9 +822,6 @@ export class RdosService {
     if (input.responsavel_id !== undefined) {
       normalized.responsavel_id = input.responsavel_id;
     }
-    if (input.company_id !== undefined) {
-      normalized.company_id = input.company_id;
-    }
     if (input.clima_manha !== undefined) {
       normalized.clima_manha = input.clima_manha;
     }
@@ -1204,6 +1192,12 @@ export class RdosService {
   }
 
   async create(createRdoDto: CreateRdoDto): Promise<Rdo> {
+    if (createRdoDto.company_id !== undefined) {
+      throw new BadRequestException(
+        'company_id não é permitido no payload. O tenant autenticado define a empresa.',
+      );
+    }
+
     const context = this.getTenantContextOrThrow();
     const { companyId } = context;
     const normalizedPayload = this.normalizeRdoPayload(createRdoDto);
@@ -1386,10 +1380,7 @@ export class RdosService {
         'Use PATCH /rdos/:id/status para alterar o status do RDO.',
       );
     }
-    if (
-      updateRdoDto.company_id !== undefined &&
-      updateRdoDto.company_id !== rdo.company_id
-    ) {
+    if (updateRdoDto.company_id !== undefined) {
       throw new BadRequestException(
         'O company_id do RDO não pode ser alterado pelo endpoint genérico.',
       );
