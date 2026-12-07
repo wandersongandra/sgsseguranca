@@ -1,0 +1,270 @@
+name: Disposable Deployment Validation
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/deploy-validation.yml'
+      - 'backend/Dockerfile'
+      - 'backend/Dockerfile.worker'
+      - 'backend/package.json'
+      - 'backend/package-lock.json'
+      - 'deploy/**'
+      - 'frontend/Dockerfile'
+      - 'frontend/next.config.mjs'
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-disposable-stack:
+    name: Disposable Compose deployment, smoke, backup and restore
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - name: Set isolated environment path
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          printf 'SGS_CI_ENV_DIR=%s/sgs-deploy-ci-%s-%s\n' \
+            "$RUNNER_TEMP" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Check local script syntax and tool versions
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          node --version
+          docker version --format 'Docker Engine {{.Server.Version}}'
+          docker compose version
+          bash -n deploy/validation/generate-ci-env.sh
+          bash -n deploy/scripts/run-backup.sh
+          bash -n deploy/scripts/restore-drill.sh
+          node --check deploy/validation/deploy-smoke.cjs
+          node --check deploy/validation/assert-host-isolation.cjs
+          node --check deploy/validation/cookie-header.cjs
+          node --test deploy/scripts/check-secrets.test.cjs deploy/validation/cookie-header.test.cjs
+
+      - name: Create synthetic environment files
+        shell: bash
+        run: bash deploy/validation/generate-ci-env.sh "$SGS_CI_ENV_DIR"
+
+      - name: Build disposable service images
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          docker compose --profile validation --parallel 1 \
+            --env-file "$SGS_CI_ENV_DIR/compose.env" \
+            -f deploy/compose.yml -f deploy/compose.ci.yml \
+            build api worker frontend postgres
+
+      - name: Migrate, seed and start the isolated application stack
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          compose() {
+            docker compose --env-file "$SGS_CI_ENV_DIR/compose.env" \
+              -f deploy/compose.yml -f deploy/compose.ci.yml "$@"
+          }
+
+          project_name="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$SGS_CI_ENV_DIR/compose.env")"
+          s3_config="$(sed -n 's/^SEAWEEDFS_S3_CONFIG_FILE=//p' "$SGS_CI_ENV_DIR/compose.env")"
+          if [[ ! "$project_name" =~ ^sgs-deploy-ci-[0-9]+-[0-9]+$ ]]; then
+            echo "Invalid disposable Compose project name"
+            exit 1
+          fi
+          if [[ "$s3_config" != "$SGS_CI_ENV_DIR/"* || ! -f "$s3_config" ]]; then
+            echo "S3 test-double config is outside the generated temporary directory"
+            exit 1
+          fi
+
+          # mktemp creates an owner-only file; the non-root test container must read its read-only mount.
+          chmod 0444 "$s3_config"
+
+          compose --profile validation up --no-start postgres redis clamav
+          s3mock_container="${project_name}-s3mock"
+          docker run -d --name "$s3mock_container" \
+            --network "${project_name}-app" --network-alias s3mock \
+            --mount "type=bind,src=${s3_config},dst=/etc/seaweedfs/s3.json,readonly" \
+            --health-cmd='curl --fail --silent --show-error -I http://localhost:9333/cluster/healthz >/dev/null' \
+            --health-interval=5s --health-timeout=5s --health-retries=30 \
+            chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d \
+            server -s3 -s3.port=9090 -s3.config=/etc/seaweedfs/s3.json \
+            -s3.autoCreateBucket=true -filer -filer.port=8888 -master.port=9333 \
+            -master.dir=/data -master.telemetry=false -master.volumeSizeLimitMB=100 \
+            -volume.max=0 -volume.preStopSeconds=1 -dir=/data
+
+          s3mock_health=starting
+          for attempt in $(seq 1 90); do
+            s3mock_health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$s3mock_container")"
+            [[ "$s3mock_health" == healthy ]] && break
+            if [[ "$s3mock_health" == unhealthy || "$s3mock_health" == exited || "$s3mock_health" == dead ]]; then
+              echo "S3 test double failed readiness: $s3mock_health"
+              exit 1
+            fi
+            sleep 2
+          done
+          if [[ "$s3mock_health" != healthy ]]; then
+            echo "S3 test double readiness timed out: $s3mock_health"
+            exit 1
+          fi
+
+          compose --profile validation up -d --wait --wait-timeout 360 \
+            postgres redis clamav
+
+          compose --profile migration run --rm migrations
+          compose run --rm seed-loadtest
+
+          compose up -d --wait --wait-timeout 360 api worker frontend caddy
+
+      - name: Assert database and Redis are not published to the runner host
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          compose() {
+            docker compose --env-file "$SGS_CI_ENV_DIR/compose.env" \
+              -f deploy/compose.yml -f deploy/compose.ci.yml "$@"
+          }
+
+          for service in postgres redis; do
+            container_id="$(compose ps -q "$service")"
+            if [[ -z "$container_id" ]]; then
+              echo "FAIL $service container is not running"
+              exit 1
+            fi
+            published="$(docker inspect --format '{{range $port, $bindings := .NetworkSettings.Ports}}{{if $bindings}}{{$port}} {{end}}{{end}}' "$container_id")"
+            if [[ -n "$published" ]]; then
+              echo "FAIL $service published container ports: $published"
+              exit 1
+            fi
+            addresses="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{if .IPAddress}}{{.IPAddress}} {{end}}{{end}}' "$container_id")"
+            if [[ -z "$addresses" ]]; then
+              echo "FAIL $service has no inspectable container address"
+              exit 1
+            fi
+            if [[ "$service" == postgres ]]; then
+              export SGS_CI_POSTGRES_IPS="$addresses"
+            else
+              export SGS_CI_REDIS_IPS="$addresses"
+            fi
+            echo "PASS $service has no host-published ports"
+          done
+
+          node deploy/validation/assert-host-isolation.cjs
+
+      - name: Smoke test authentication, APR PDF and signed storage upload
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          docker compose --profile validation \
+            --env-file "$SGS_CI_ENV_DIR/compose.env" \
+            -f deploy/compose.yml -f deploy/compose.ci.yml \
+            run --rm smoke-runner
+
+      - name: Run synthetic backup and restore drill
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SGS_COMPOSE_ENV_FILE="$SGS_CI_ENV_DIR/compose.env"
+          export SGS_COMPOSE_FILE="$GITHUB_WORKSPACE/deploy/compose.yml"
+          export SGS_COMPOSE_OVERLAY_FILE="$GITHUB_WORKSPACE/deploy/compose.ci.yml"
+          export SGS_PROJECT_ROOT="$GITHUB_WORKSPACE"
+
+          bash deploy/scripts/run-backup.sh daily
+          started_at=$SECONDS
+          RESTORE_CONFIRMATION=RESTORE_TO_EMPTY_VALIDATION_VOLUME \
+            bash deploy/scripts/restore-drill.sh
+          printf 'PASS synthetic restore drill completed in %s seconds\n' "$((SECONDS - started_at))"
+
+      - name: Diagnose S3 test double on failure
+        if: failure()
+        shell: bash
+        run: |
+          set +e
+          project_name="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$SGS_CI_ENV_DIR/compose.env" 2>/dev/null)"
+          if [[ ! "$project_name" =~ ^sgs-deploy-ci-[0-9]+-[0-9]+$ ]]; then
+            echo "S3 test-double diagnostics unavailable: invalid Compose project name"
+            exit 0
+          fi
+
+          container="${project_name}-s3mock"
+          if ! docker inspect "$container" >/dev/null 2>&1; then
+            echo "S3 test-double container unavailable"
+            exit 0
+          fi
+          redact_ci_text() {
+            python3 -c '
+          import re
+          import sys
+
+          patterns = [
+              (re.compile(r"(?i)([A-Z][A-Z0-9+.-]*://)[^/@\s:]+:[^/@\s]+@"), r"\1[REDACTED]@"),
+              (re.compile(r"(?i)(authorization\s*[:=]\s*(?:bearer|basic)\s+)[^\s,;]+"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)([\w.-]*(?:authorization|cookie|token|password|secret|access[-_]?key|credential|signature|api[-_]?key|jwt)[\w.-]*\s*[:=]\s*)[^\s,;}&]+"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)(X-Amz-(?:Credential|Signature|Security-Token)=)[^&\s]+"), r"\1[REDACTED]"),
+              (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"), "[REDACTED]"),
+              (re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b"), "[REDACTED_ID]"),
+              (re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I), "[REDACTED_EMAIL]"),
+          ]
+          for line in sys.stdin:
+              for pattern, replacement in patterns:
+                  line = pattern.sub(replacement, line)
+              sys.stdout.write(line)
+          '
+          }
+          clamav_container="${project_name}-clamav-1"
+          if docker inspect "$clamav_container" >/dev/null 2>&1; then
+            echo "ClamAV state"
+            docker inspect --format='ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Memory={{.HostConfig.Memory}} Error={{printf "%q" .State.Error}} Health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' "$clamav_container" 2>&1 | redact_ci_text
+            echo "ClamAV healthcheck attempts (sensitive patterns redacted)"
+            docker inspect --format='{{if .State.Health}}{{range .State.Health.Log}}Start={{.Start}} ExitCode={{.ExitCode}} Output={{printf "%q" .Output}}{{end}}{{else}}not-configured{{end}}' "$clamav_container" 2>&1 | redact_ci_text
+            echo "ClamAV last 200 log lines (sensitive patterns redacted)"
+            docker logs --timestamps --tail 200 "$clamav_container" 2>&1 | redact_ci_text
+          else
+            echo "ClamAV container unavailable"
+          fi
+
+          echo "S3 test-double state"
+          docker inspect --format='ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{printf "%q" .State.Error}} Health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' "$container" 2>&1 | redact_ci_text
+          echo "S3 test-double full logs (sensitive patterns redacted)"
+          docker logs --timestamps "$container" 2>&1 | redact_ci_text
+
+      - name: Tear down disposable project and erase generated environment
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          if [[ -z "${SGS_CI_ENV_DIR:-}" ]]; then
+            echo '[deploy-ci] no temporary environment was initialized'
+            exit 0
+          fi
+
+          project_name="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$SGS_CI_ENV_DIR/compose.env" 2>/dev/null)"
+          if [[ "$project_name" =~ ^sgs-deploy-ci-[0-9]+-[0-9]+$ ]]; then
+            docker rm -f "${project_name}-s3mock" >/dev/null 2>&1 || true
+          fi
+
+          docker compose --env-file "$SGS_CI_ENV_DIR/compose.env" \
+            -f deploy/compose.yml -f deploy/compose.ci.yml \
+            down --volumes --remove-orphans >/dev/null 2>&1
+          set -e
+
+          temp_root="$(realpath -e "$RUNNER_TEMP")"
+          target="$(realpath -m -- "$SGS_CI_ENV_DIR")"
+          if [[ -L "$SGS_CI_ENV_DIR" || "$(dirname "$target")" != "$temp_root" || \
+                "$(basename "$target")" != sgs-deploy-ci-* ]]; then
+            echo '[deploy-ci] refused unsafe RUNNER_TEMP cleanup path' >&2
+            exit 2
+          fi
+          if [[ -d "$target" ]]; then
+            rm -rf -- "$target"
+          fi

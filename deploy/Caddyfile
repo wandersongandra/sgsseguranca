@@ -1,0 +1,110 @@
+(security_headers) {
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+}
+
+(frontend_upstream) {
+	reverse_proxy frontend:3000 {
+		header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
+		header_up X-Real-IP {http.request.header.CF-Connecting-IP}
+		header_up X-Forwarded-Proto {$PUBLIC_SCHEME}
+		header_up -CF-Connecting-IP
+	}
+}
+
+(api_upstream) {
+	reverse_proxy api:3001 {
+		header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
+		header_up X-Real-IP {http.request.header.CF-Connecting-IP}
+		header_up X-Forwarded-Proto {$PUBLIC_SCHEME}
+		header_up X-SGS-Proxy-Auth {$TRUSTED_PROXY_AUTH_SECRET}
+		header_up -CF-Connecting-IP
+	}
+}
+
+:8080 {
+	log {
+		output stdout
+		format filter {
+			request>uri delete
+			request>remote_ip ip_mask 16 32
+			request>client_ip ip_mask 16 32
+			request>headers>CF-Connecting-IP delete
+			request>headers>X-SGS-Proxy-Auth delete
+		}
+	}
+
+	@frontend host {$APP_DOMAIN}
+	@api host {$API_DOMAIN}
+	@missing_client_ip not header CF-Connecting-IP *
+
+	handle @frontend {
+		respond @missing_client_ip 403
+		import security_headers
+		import frontend_upstream
+	}
+
+	handle @api {
+		respond @missing_client_ip 403
+
+		@socketio path /socket.io /socket.io/*
+		handle @socketio {
+			import security_headers
+			import api_upstream
+		}
+
+		@video_upload {
+			method POST
+			path /dds/*/videos /rdos/*/videos
+		}
+		handle @video_upload {
+			import security_headers
+			request_body {
+				max_size 76MiB
+			}
+			import api_upstream
+		}
+
+		@pdf_upload {
+			method POST
+			path /dds/*/file /rdos/*/file /trainings/*/pdf/file /cats/*/pdf/file /audits/*/file /dossiers/employee/*/pdf/file /dossiers/site/*/pdf/file /dids/*/file /arrs/*/file /pts/*/pdf/file /checklists/*/pdf/file
+		}
+		handle @pdf_upload {
+			import security_headers
+			request_body {
+				max_size 51MiB
+			}
+			import api_upstream
+		}
+
+		@medium_upload {
+			method POST
+			path /aprs/import/excel/preview /aprs/*/risk-items/*/evidence /checklists/*/file /expenses/reports/*/items /photographic-reports/* /nonconformities/*/attachments
+		}
+		handle @medium_upload {
+			import security_headers
+			request_body {
+				max_size 21MiB
+			}
+			import api_upstream
+		}
+
+		handle {
+			import security_headers
+			request_body {
+				max_size 11MiB
+			}
+			import api_upstream
+		}
+	}
+
+	handle {
+		respond 421
+	}
+}

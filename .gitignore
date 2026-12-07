@@ -166,3 +166,10 @@ semgrep-*.json
 # Saídas avulsas de ferramentas e fixtures locais.
 /stdout
 /report-upload.png
+
+# Segredos de deploy ficam fora do checkout; apenas modelos .example são versionados.
+/deploy/.env
+/deploy/.env.*
+!/deploy/.env.example
+!/deploy/.env.production.example
+!/deploy/.env.staging.example
