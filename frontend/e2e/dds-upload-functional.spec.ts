@@ -1,17 +1,31 @@
 import { createHash, createHmac } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
+import {
+  browserUiLogin,
+  persistRunnerAuthState,
+  requireLocalApiOrigin,
+  requireRunnerEnv,
+} from './helpers/auth-bootstrap';
+import { isLocalStackUrl } from './helpers/local-stack-guard';
+import {
+  assertNoExternalRequestAttempts,
+  externalRequestAttempts,
+  installLocalStackRequestGuard,
+  sanitizeBrowserDiagnostic,
+  writeFailureArtifacts,
+} from './helpers/local-stack-guard';
 
-const apiOrigin = process.env.SGS_FUNCTIONAL_API_ORIGIN;
-const cpf = process.env.SGS_FUNCTIONAL_ADMIN_CPF;
-const password = process.env.SGS_FUNCTIONAL_ADMIN_PASSWORD;
-const companyTwoAdminCpf = process.env.SGS_FUNCTIONAL_COMPANY_TWO_ADMIN_CPF;
-const companyTwoAdminPassword = process.env.SGS_FUNCTIONAL_COMPANY_TWO_ADMIN_PASSWORD;
-const collaboratorCpf = process.env.SGS_FUNCTIONAL_COLLABORATOR_CPF;
-const collaboratorPassword = process.env.SGS_FUNCTIONAL_COLLABORATOR_PASSWORD;
-const siteId = process.env.SGS_FUNCTIONAL_SITE_ID;
-const fixturePath = process.env.SGS_FUNCTIONAL_VIDEO_PATH;
-
+const apiOrigin = requireLocalApiOrigin();
+const appOrigin = new URL(requireRunnerEnv('PLAYWRIGHT_BASE_URL')).origin;
+const cpf = requireRunnerEnv('SGS_FUNCTIONAL_ADMIN_CPF');
+const password = requireRunnerEnv('SGS_FUNCTIONAL_ADMIN_PASSWORD');
+const companyTwoAdminCpf = requireRunnerEnv('SGS_FUNCTIONAL_COMPANY_TWO_ADMIN_CPF');
+const companyTwoAdminPassword = requireRunnerEnv('SGS_FUNCTIONAL_COMPANY_TWO_ADMIN_PASSWORD');
+const collaboratorCpf = requireRunnerEnv('SGS_FUNCTIONAL_COLLABORATOR_CPF');
+const collaboratorPassword = requireRunnerEnv('SGS_FUNCTIONAL_COLLABORATOR_PASSWORD');
+const siteId = requireRunnerEnv('SGS_FUNCTIONAL_SITE_ID');
+const fixturePath = requireRunnerEnv('SGS_FUNCTIONAL_VIDEO_PATH');
 function decodeBase32(value: string): Buffer {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
   let bits = '';
@@ -128,107 +142,13 @@ async function apiLogin(
   };
 }
 
-async function browserUiLogin(
-  page: import('@playwright/test').Page,
-  userCpf: string,
-  userPassword: string,
-) {
-  await page.goto('/login');
-  await page.getByLabel('CPF').fill(userCpf);
-  await page.getByRole('textbox', { name: 'Senha' }).fill(userPassword);
-
-  const csrfBootstrapResponsePromise = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname.endsWith('/auth/csrf') &&
-      response.request().method() === 'GET',
-  );
-  const loginResponsePromise = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname.endsWith('/auth/login') &&
-      response.request().method() === 'POST',
-  );
-  await page.getByRole('button', { name: 'Acessar' }).click();
-  const csrfBootstrapResponse = await csrfBootstrapResponsePromise;
-  let response = await loginResponsePromise;
-  let payload = await response.json();
-  expect(response.status()).toBe(200);
-  expect(response.request().headers()['x-csrf-token']).toBeTruthy();
-
-  if (payload?.mfaEnrollRequired === true) {
-    await expect(page.getByLabel('Código MFA')).toBeVisible();
-    await page.getByLabel('Código MFA').fill(totp(String(payload.manualEntryKey || '')));
-    const activationResponsePromise = page.waitForResponse(
-      (candidate) =>
-        new URL(candidate.url()).pathname.endsWith('/auth/login/mfa/bootstrap/activate') &&
-        candidate.request().method() === 'POST',
-    );
-    await page.getByRole('button', { name: 'Ativar MFA e entrar' }).click();
-    response = await activationResponsePromise;
-    payload = await response.json();
-    expect(response.status()).toBe(200);
-    expect(response.request().headers()['x-csrf-token']).toBeTruthy();
-  } else if (payload?.mfaRequired === true) {
-    throw new Error('synthetic browser user requires a pre-enrolled MFA secret');
-  }
-
-  const setCookieHeaders = await response.headerValues('set-cookie');
-  const refreshCookieHeader = setCookieHeaders.find((header) =>
-    header.startsWith('refresh_token='),
-  );
-  expect(refreshCookieHeader).toMatch(/httponly/i);
-  expect(refreshCookieHeader).toMatch(/path=\//i);
-  expect(refreshCookieHeader).toMatch(/samesite=strict/i);
-  expect(refreshCookieHeader).not.toMatch(/(?:^|;)\s*domain=/i);
-  const csrfCookieHeaders = await csrfBootstrapResponse.headerValues('set-cookie');
-  const csrfCookieHeader = csrfCookieHeaders.find(
-    (header) =>
-      header.startsWith('csrf-token=') &&
-      Boolean(header.slice('csrf-token='.length).split(';', 1)[0]),
-  );
-  expect(csrfCookieHeader).toBeTruthy();
-  const csrfBootstrapCookie = csrfCookieHeader?.split(';', 1)[0]?.slice('csrf-token='.length);
-  const csrfBootstrapPayload = await csrfBootstrapResponse.json();
-  const csrfBootstrapToken =
-    typeof csrfBootstrapPayload?.csrfToken === 'string' ? csrfBootstrapPayload.csrfToken : '';
-  expect(csrfBootstrapCookie).toBeTruthy();
-  expect(csrfBootstrapToken).toBeTruthy();
-  expect(csrfCookieHeader).not.toMatch(/httponly/i);
-  expect(csrfCookieHeader).not.toMatch(/(?:^|;)\s*domain=/i);
-
-  await page.waitForURL((url) => url.pathname.startsWith('/dashboard'));
-  expect(typeof payload?.accessToken).toBe('string');
-  expect(payload?.user?.company_id).toBeTruthy();
-  expect(payload?.user?.id).toBeTruthy();
-  return {
-    csrfToken: String(response.request().headers()['x-csrf-token']),
-    csrfBootstrapToken: String(csrfBootstrapToken),
-    csrfBootstrapCookie: String(csrfBootstrapCookie),
-    accessToken: String(payload.accessToken),
-    user: payload.user as { id: string; company_id: string },
-  };
-}
-
-function sanitizeBrowserDiagnostic(message: string, maxLength = 1000): string {
-  return message
-    .replace(/https?:\/\/[^\s<>"']+/gi, (value) => {
-      try {
-        const url = new URL(value);
-        return `${url.origin}${url.pathname}`;
-      } catch {
-        return '[URL REDACTED]';
-      }
-    })
-    .replace(/\?[^\s"']*/g, '')
-    .replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]')
-    .replace(
-      /\b(?:access[_-]?token|refresh[_-]?token|csrf[_-]?token|authorization|cookie|set-cookie|secret|password|api[_-]?key)["']?\s*[:=]\s*["']?[^\s,;"'}]+/gi,
-      '[CREDENTIAL REDACTED]',
-    )
-    .replace(/\b\d{11}\b/g, '[IDENTIFIER REDACTED]')
-    .slice(0, maxLength);
-}
-
 test('browser diagnostics omit URL queries and credential-like values', () => {
+  expect(isLocalStackUrl('http://127.0.0.1:8088/login')).toBe(true);
+  expect(isLocalStackUrl('http://127.0.0.1:8089/auth/csrf')).toBe(true);
+  expect(isLocalStackUrl('http://127.0.0.1:9000/bucket/object')).toBe(true);
+  expect(isLocalStackUrl('http://127.0.0.1:5432/')).toBe(false);
+  expect(isLocalStackUrl('https://api.sgsseguranca.com.br/')).toBe(false);
+  expect(isLocalStackUrl('data:text/plain,synthetic')).toBe(false);
   const diagnostic = sanitizeBrowserDiagnostic(
     'CORS blocked https://storage.example.invalid/bucket/object?signature=synthetic-value Bearer synthetic-token',
   );
@@ -239,63 +159,23 @@ test('browser diagnostics omit URL queries and credential-like values', () => {
 });
 
 test.use({
-  launchOptions: { args: ['--host-resolver-rules=MAP minio-loadtest 127.0.0.1'] },
+  storageState: { cookies: [], origins: [] },
   trace: 'retain-on-failure',
   screenshot: 'off',
   video: 'off',
 });
 
 test.afterEach(async ({ page }, testInfo) => {
-  if (testInfo.status === testInfo.expectedStatus) return;
-
-  const visibleText = await page
-    .locator('body')
-    .innerText({ timeout: 2500 })
-    .catch(() => '[visible page text unavailable]');
-  await writeFile(
-    testInfo.outputPath('failure-visible-text.txt'),
-    sanitizeBrowserDiagnostic(visibleText, 20_000),
-    'utf8',
-  );
-
-  await page.evaluate(() => {
-    const sanitize = (value: string) =>
-      value
-        .replace(/https?:\/\/[^\s<>"']+/gi, (candidate) => {
-          try {
-            const url = new URL(candidate);
-            return `${url.origin}${url.pathname}`;
-          } catch {
-            return '[URL REDACTED]';
-          }
-        })
-        .replace(/\?[^\s"']*/g, '')
-        .replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]')
-        .replace(
-          /\b(?:access[_-]?token|refresh[_-]?token|csrf[_-]?token|authorization|cookie|set-cookie|secret|password|api[_-]?key)["']?\s*[:=]\s*["']?[^\s,;"'}]+/gi,
-          '[CREDENTIAL REDACTED]',
-        )
-        .replace(/\b\d{11}\b/g, '[IDENTIFIER REDACTED]');
-
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      node.textContent = sanitize(node.textContent ?? '');
-    }
-
-    for (const input of document.querySelectorAll('input, textarea')) {
-      if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) {
-        input.value = '';
-      }
-    }
-  });
-  await page.screenshot({ path: testInfo.outputPath('failure-screenshot.png'), fullPage: true });
+  const blockedHosts = externalRequestAttempts(page.context());
+  await writeFailureArtifacts(page, testInfo, blockedHosts.length > 0);
+  await persistRunnerAuthState(page);
+  assertNoExternalRequestAttempts(page.context());
 });
-
 test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and deletion', async ({
   page,
   context,
 }) => {
+  await installLocalStackRequestGuard(page);
   page.on('requestfailed', (request) => {
     const url = new URL(request.url());
     const failure = sanitizeBrowserDiagnostic(request.failure()?.errorText ?? 'unknown');
@@ -320,23 +200,33 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   expect(fixturePath).toBeTruthy();
 
   const preflights: Array<{ status: number; headers: Record<string, string>; url: string }> = [];
-  let ddsRequestDiagnostic:
+  const preflightRequestPaths: string[] = [];
+  const pendingPreflightCaptures: Promise<void>[] = [];
+  let uploadRequestDiagnostic:
     | Promise<{
         csrfHeaderPresent: boolean;
         csrfCookiePresent: boolean;
-        csrfHeaderMatchesBootstrap: boolean;
-        csrfCookieMatchesBootstrap: boolean;
       }>
     | undefined;
-  let expectedCsrfHeader: string | undefined;
-  let expectedCsrfCookie: string | undefined;
-  page.on('request', (request) => {
+  context.on('request', (request) => {
     const url = new URL(request.url());
-    if (url.origin !== apiOrigin || url.pathname !== '/dds' || request.method() !== 'POST') {
+    if (url.origin !== apiOrigin || request.method() !== 'OPTIONS') {
       return;
     }
 
-    ddsRequestDiagnostic = request.allHeaders().then((headers) => {
+    preflightRequestPaths.push(url.pathname);
+  });
+  context.on('request', (request) => {
+    const url = new URL(request.url());
+    if (
+      url.origin !== apiOrigin ||
+      !/^\/dds\/[^/]+\/videos$/.test(url.pathname) ||
+      request.method() !== 'POST'
+    ) {
+      return;
+    }
+
+    uploadRequestDiagnostic = request.allHeaders().then((headers) => {
       const csrfHeader = headers['x-csrf-token'];
       const csrfCookie = (headers.cookie ?? '')
         .split(';')
@@ -347,12 +237,6 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
       return {
         csrfHeaderPresent: Boolean(csrfHeader),
         csrfCookiePresent: Boolean(csrfCookie),
-        csrfHeaderMatchesBootstrap: Boolean(
-          csrfHeader && expectedCsrfHeader && csrfHeader === expectedCsrfHeader,
-        ),
-        csrfCookieMatchesBootstrap: Boolean(
-          csrfCookie && expectedCsrfCookie && csrfCookie === expectedCsrfCookie,
-        ),
       };
     });
   });
@@ -363,16 +247,25 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
       browserSentEdgeKey = true;
     }
   });
-  page.on('response', async (response) => {
+  context.on('response', (response) => {
     if (response.request().method() === 'OPTIONS' && response.url().startsWith(apiOrigin!)) {
-      preflights.push({
-        status: response.status(),
-        headers: await response.allHeaders(),
-        url: response.url(),
-      });
+      pendingPreflightCaptures.push(
+        response.allHeaders().then((headers) => {
+          preflights.push({
+            status: response.status(),
+            headers,
+            url: response.url(),
+          });
+        }),
+      );
     }
   });
   const admin = await browserUiLogin(page, cpf!, password!);
+  const onboardingClose = page.getByRole('button', { name: 'Fechar modal' });
+  await onboardingClose.waitFor({ state: 'visible', timeout: 3_000 }).catch(() => undefined);
+  if (await onboardingClose.isVisible()) {
+    await onboardingClose.click();
+  }
   const csrfRefresh = await browserApi(page, { path: '/auth/csrf' });
   expect(csrfRefresh.status).toBe(200);
   const csrfToken =
@@ -384,27 +277,26 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   const cookies = await context.cookies(apiOrigin!);
   const refreshCookie = cookies.find((cookie) => cookie.name === 'refresh_token');
   const csrfCookie = cookies.find((cookie) => cookie.name === 'csrf-token');
-  expectedCsrfHeader = csrfToken;
-  expectedCsrfCookie = csrfCookie?.value;
   expect(refreshCookie?.httpOnly).toBe(true);
   expect(refreshCookie?.path).toBe('/');
-  expect(refreshCookie?.domain).toBe('127.0.0.1');
+  expect(refreshCookie?.domain).toBe('localhost');
   expect(refreshCookie?.sameSite).toBe('Strict');
-  expect(refreshCookie?.secure).toBe(false);
+  expect(refreshCookie?.secure).toBe(true);
   expect(csrfCookie?.httpOnly).toBe(false);
-  expect(csrfCookie?.domain).toBe('127.0.0.1');
+  expect(csrfCookie?.domain).toBe('localhost');
   expect(csrfCookie?.path).toBe('/');
   expect(csrfCookie?.sameSite).toBe('Strict');
-  expect(csrfCookie?.secure).toBe(false);
+  expect(csrfCookie?.secure).toBe(true);
   console.log('PASS browser login, host-only cookies, strict same-site and CSRF bootstrap');
 
-  const created = await browserApi(page, {
-    path: '/dds',
-    method: 'POST',
-    csrf: csrfToken,
-    accessToken,
-    companyId: user.company_id,
-    body: {
+  const created = await context.request.post(`${apiOrigin}/dds`, {
+    headers: {
+      origin: appOrigin,
+      authorization: `Bearer ${accessToken}`,
+      'x-csrf-token': csrfToken,
+      'x-company-id': user.company_id,
+    },
+    data: {
       tema: 'DDS funcional sintético - Ciclo 35',
       conteudo: 'Registro criado exclusivamente no runner efêmero do GitHub Actions.',
       data: new Date().toISOString().slice(0, 10),
@@ -412,21 +304,12 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
       facilitador_id: user.id,
     },
   });
-  const requestDiagnostic = await ddsRequestDiagnostic;
-  console.error(
-    '[browser-api-diagnostic] POST /dds csrf_header=' +
-      Boolean(requestDiagnostic?.csrfHeaderPresent) +
-      ' csrf_cookie=' +
-      Boolean(requestDiagnostic?.csrfCookiePresent) +
-      ' csrf_header_matches_bootstrap=' +
-      Boolean(requestDiagnostic?.csrfHeaderMatchesBootstrap) +
-      ' csrf_cookie_matches_bootstrap=' +
-      Boolean(requestDiagnostic?.csrfCookieMatchesBootstrap),
-  );
-  console.error('[browser-api-response] POST /dds status=' + created.status);
-  expect(created.status).toBe(201);
-  const ddsId = created.payload?.id;
+  const createdPayload = (await created.json().catch(() => null)) as { id?: string } | null;
+  console.error('[setup-api-response] POST /dds status=' + created.status());
+  expect(created.status()).toBe(201);
+  const ddsId = createdPayload?.id;
   expect(ddsId).toBeTruthy();
+  if (!ddsId) throw new Error('DDS fixture creation returned no id.');
 
   const video = await readFile(fixturePath!);
   expect(video.subarray(4, 8).toString()).toBe('ftyp');
@@ -437,12 +320,27 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
     (response) =>
       response.url().includes(`/dds/${ddsId}/videos`) && response.request().method() === 'POST',
   );
-  await page.locator('input[type="file"][accept*="video/mp4"]').setInputFiles(fixturePath!);
+  const uploadButton = page.getByRole('button', { name: 'Adicionar vídeo' });
+  await expect(uploadButton).toBeEnabled();
+  const fileChooserPromise = page.waitForEvent('filechooser');
+  await uploadButton.click();
+  await (await fileChooserPromise).setFiles(fixturePath!);
   const uploadResponse = await uploadResponsePromise;
   const uploaded = await uploadResponse.json();
   expect(uploadResponse.status()).toBe(201);
   const uploadRequestHeaders = uploadResponse.request().headers();
   expect(uploadRequestHeaders['x-csrf-token']).toBeTruthy();
+  const requestDiagnostic = await uploadRequestDiagnostic;
+  console.error(
+    '[browser-upload-diagnostic] csrf_header=' +
+      Boolean(requestDiagnostic?.csrfHeaderPresent) +
+      ' csrf_cookie=' +
+      Boolean(requestDiagnostic?.csrfCookiePresent),
+  );
+  expect(requestDiagnostic?.csrfHeaderPresent).toBe(true);
+  expect(requestDiagnostic?.csrfCookiePresent).toBe(true);
+  // The UI may refresh CSRF after the initial bootstrap; the server validates
+  // the current header-cookie pair before returning the successful upload.
   const attachment = uploaded?.attachment;
   expect(attachment?.company_id).toBe(user.company_id);
   expect(attachment?.document_id).toBe(ddsId);
@@ -452,10 +350,18 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   expect(attachment?.availability).toBe('stored');
   console.log('PASS upload response, DDS/tenant/author association and SHA-256');
 
-  const preflight = preflights.find((item) => item.url.endsWith(`/dds/${ddsId}/videos`));
+  await Promise.all(pendingPreflightCaptures);
+  const normalizedPreflightPaths = preflightRequestPaths.map((path) =>
+    path.replace(/^\/dds\/[^/]+(?=\/|$)/, '/dds/{id}'),
+  );
+  console.log(
+    `BROWSER_PREFLIGHT_PATHS=${normalizedPreflightPaths.length ? normalizedPreflightPaths.join(',') : 'none'}`,
+  );
+  const uploadPath = `/dds/${ddsId}/videos`;
+  const preflight = preflights.find((item) => new URL(item.url).pathname === uploadPath);
   expect(preflight, 'browser must issue an actual cross-origin upload preflight').toBeTruthy();
   expect(preflight?.status).toBe(204);
-  expect(preflight?.headers['access-control-allow-origin']).toBe('http://127.0.0.1:8088');
+  expect(preflight?.headers['access-control-allow-origin']).toBe(appOrigin);
   expect(preflight?.headers['access-control-allow-credentials']).toBe('true');
   expect(preflight?.headers['access-control-allow-origin']).not.toBe('*');
   const allowedHeaders = preflight?.headers['access-control-allow-headers']?.toLowerCase() || '';

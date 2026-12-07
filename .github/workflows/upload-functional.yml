@@ -10,7 +10,17 @@ on:
       - "infra/load-test/proxy/Caddyfile.functional.ci"
       - "infra/load-test/scripts/guard-environment.mjs"
       - "infra/load-test/scripts/seed-loadtest.cjs"
+      - "frontend/e2e/dds-authenticated-cert.spec.ts"
+      - "frontend/e2e/dds-axe-authenticated.spec.ts"
       - "frontend/e2e/dds-upload-functional.spec.ts"
+      - "frontend/e2e/pt-authenticated-visual.spec.ts"
+      - "frontend/e2e/auth-bootstrap.setup.ts"
+      - "frontend/e2e/helpers/auth-bootstrap.ts"
+      - "frontend/styles/theme-light.css"
+      - "ops/frontend/scripts/sanitize_playwright_trace.py"
+      - "ops/frontend/scripts/test_sanitize_playwright_trace.py"
+      - "frontend/e2e/helpers/local-stack-guard.ts"
+      - "frontend/playwright.h8.config.ts"
       - "frontend/src/services/ddsService.ts"
       - "frontend/src/lib/api.ts"
       - "backend/src/modules/dds/**"
@@ -82,7 +92,7 @@ jobs:
             printf 'LOADTEST_COMPANY_ID=00000000-0000-4000-8000-000000000001\n'
             printf 'LOADTEST_SITE_ID=00000000-0000-4000-8000-000000000002\n'
             printf 'LOADTEST_USER_ID=00000000-0000-4000-8000-000000000003\n'
-            printf 'LOADTEST_FRONTEND_URL=http://127.0.0.1:8088\n'
+            printf 'LOADTEST_FRONTEND_URL=https://localhost:8088\n'
           } > "$env_file"
           while IFS='=' read -r name value; do
             case "$name" in
@@ -97,6 +107,7 @@ jobs:
           docker compose --env-file "$SGS_CI_ENV_FILE" -f infra/load-test/compose.yml -f infra/load-test/compose.ci.yml config --quiet
           edge_key="$(sed -n 's/^LOADTEST_PROXY_KEY=//p' "$SGS_CI_ENV_FILE")"
           docker run --rm -e "LOADTEST_PROXY_KEY=$edge_key" \
+            -e "SGS_FRONTEND_GATEWAY=127.0.0.1" \
             -v "$GITHUB_WORKSPACE/infra/load-test/proxy/Caddyfile.functional.ci:/etc/caddy/Caddyfile:ro" \
             caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
@@ -138,14 +149,23 @@ jobs:
         run: |
           set -euo pipefail
           edge_key="$(sed -n 's/^LOADTEST_PROXY_KEY=//p' "$SGS_CI_ENV_FILE")"
-          docker run -d --name "${COMPOSE_PROJECT_NAME}-edge" \
+          frontend_gateway="$(docker network inspect sgs-loadtest-edge --format '{{(index .IPAM.Config 0).Gateway}}')"
+          edge_id_file="$RUNNER_TEMP/sgs-edge-container-id"
+          edge_id="$(docker run -d --name "${COMPOSE_PROJECT_NAME}-edge" \
             --network sgs-loadtest-edge \
-            -p 127.0.0.1:8089:80 \
+            -p 127.0.0.1:8088:8443 \
+            -p 127.0.0.1:8089:443 \
             -e "LOADTEST_PROXY_KEY=$edge_key" \
+            -e "SGS_FRONTEND_GATEWAY=$frontend_gateway" \
             -v "$GITHUB_WORKSPACE/infra/load-test/proxy/Caddyfile.functional.ci:/etc/caddy/Caddyfile:ro" \
-            caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+            caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d)"
+          printf '%s\n' "$edge_id" > "$edge_id_file"
+          probe_file="$RUNNER_TEMP/sgs-edge-readiness.txt"
+          : > "$probe_file"
           for attempt in $(seq 1 60); do
-            if curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8089/auth/csrf | grep -q '^200$'; then exit 0; fi
+            probe="$(curl --noproxy '*' --insecure --fail --silent --show-error --output /dev/null --write-out 'status=%{http_code}' --max-time 5 https://localhost:8089/auth/csrf 2>&1 || true)"
+            printf 'attempt=%s %s\n' "$attempt" "$probe" > "$probe_file"
+            if [[ "$probe" == "status=200" ]]; then exit 0; fi
             sleep 2
           done
           echo "Caddy edge did not become ready"
@@ -156,6 +176,12 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps chromium
+
+      - name: Trust the disposable Caddy CA in Node-based test clients
+        run: |
+          set -euo pipefail
+          docker cp "${COMPOSE_PROJECT_NAME}-edge:/data/caddy/pki/authorities/local/root.crt" "$RUNNER_TEMP/sgs-functional-caddy-root.crt"
+          test -s "$RUNNER_TEMP/sgs-functional-caddy-root.crt"
 
       - name: Generate deterministic valid synthetic video
         run: >-
@@ -171,48 +197,56 @@ jobs:
       - name: Build frontend in production mode
         working-directory: frontend
         env:
-          NEXT_PUBLIC_API_URL: http://127.0.0.1:8089
-          NEXT_PUBLIC_APP_URL: http://127.0.0.1:8088
-          NEXT_PUBLIC_SITE_URL: http://127.0.0.1:8088
-          NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS: http://127.0.0.1:8089
+          NEXT_PUBLIC_API_URL: https://localhost:8089
+          NEXT_PUBLIC_APP_URL: https://localhost:8088
+          NEXT_PUBLIC_SITE_URL: https://localhost:8088
+          NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS: https://localhost:8089
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/sgs-functional-caddy-root.crt
         run: npm run build
 
       - name: Start production frontend with separate browser origin
         working-directory: frontend
         env:
-          NEXT_PUBLIC_API_URL: http://127.0.0.1:8089
-          NEXT_PUBLIC_APP_URL: http://127.0.0.1:8088
-          NEXT_PUBLIC_SITE_URL: http://127.0.0.1:8088
-          NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS: http://127.0.0.1:8089
+          NEXT_PUBLIC_API_URL: https://localhost:8089
+          NEXT_PUBLIC_APP_URL: https://localhost:8088
+          NEXT_PUBLIC_SITE_URL: https://localhost:8088
+          NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS: https://localhost:8089
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/sgs-functional-caddy-root.crt
         run: |
           set -euo pipefail
-          npm run start -- --hostname 127.0.0.1 --port 8088 > "$RUNNER_TEMP/sgs-frontend.log" 2>&1 &
+          frontend_gateway="$(docker network inspect sgs-loadtest-edge --format '{{(index .IPAM.Config 0).Gateway}}')"
+          npm run start -- --hostname "$frontend_gateway" --port 18088 > "$RUNNER_TEMP/sgs-frontend.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/sgs-frontend.pid"
           for attempt in $(seq 1 120); do
-            if curl --fail --silent http://127.0.0.1:8088/login >/dev/null; then exit 0; fi
+            if curl --noproxy '*' --insecure --fail --silent https://localhost:8088/login >/dev/null; then exit 0; fi
             sleep 2
           done
           tail -n 80 "$RUNNER_TEMP/sgs-frontend.log"
           exit 1
 
-      - name: Run real browser auth and DDS video upload
+      - name: Run H8 auth bootstrap and authenticated browser specs
         id: browser_test
         working-directory: frontend
         env:
-          PLAYWRIGHT_BASE_URL: http://127.0.0.1:8088
-          SGS_FUNCTIONAL_API_ORIGIN: http://127.0.0.1:8089
+          PLAYWRIGHT_BASE_URL: https://localhost:8088
+          NEXT_PUBLIC_API_URL: https://localhost:8089
+          NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS: https://localhost:8089
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/sgs-functional-caddy-root.crt
           SGS_FUNCTIONAL_ADMIN_CPF: 52998224725
           SGS_FUNCTIONAL_COMPANY_TWO_ADMIN_CPF: 11144477735
           SGS_FUNCTIONAL_COLLABORATOR_CPF: 12345678909
           SGS_FUNCTIONAL_SITE_ID: 00000000-0000-4000-8000-000000000002
           SGS_FUNCTIONAL_VIDEO_PATH: ${{ runner.temp }}/sgs-functional-video.mp4
+          SGS_FUNCTIONAL_MFA_SECRET_FILE: ${{ runner.temp }}/sgs-h8-mfa-seed
+          SGS_FUNCTIONAL_AUTH_STATE_FILE: ${{ runner.temp }}/sgs-h8-auth-state.json
         run: |
           set -euo pipefail
+          umask 077
           export SGS_FUNCTIONAL_ADMIN_PASSWORD="$(sed -n 's/^LOADTEST_ADMIN_PASSWORD=//p' "$SGS_CI_ENV_FILE")"
           export SGS_FUNCTIONAL_COMPANY_TWO_ADMIN_PASSWORD="$(sed -n 's/^LOADTEST_COMPANY_TWO_ADMIN_PASSWORD=//p' "$SGS_CI_ENV_FILE")"
           export SGS_FUNCTIONAL_COLLABORATOR_PASSWORD="$(sed -n 's/^LOADTEST_COLLABORATOR_PASSWORD=//p' "$SGS_CI_ENV_FILE")"
-          npx playwright test e2e/dds-upload-functional.spec.ts --project=desktop-1440x900 --workers=1 --retries=0
-
+          npx playwright test --config=playwright.h8.config.ts --project=auth-bootstrap --workers=1 --retries=0 --trace=retain-on-failure
+          npx playwright test --config=playwright.h8.config.ts --project=h8-browser --workers=1 --retries=0 --trace=retain-on-failure
       - name: Sanitize Playwright failure trace
         id: sanitize_artifacts
         if: always() && steps.browser_test.outcome == 'failure'
@@ -222,26 +256,87 @@ jobs:
         if: always()
         run: |
           docker compose --env-file "$SGS_CI_ENV_FILE" -f infra/load-test/compose.yml -f infra/load-test/compose.ci.yml ps -a || true
-          docker compose --env-file "$SGS_CI_ENV_FILE" -f infra/load-test/compose.yml -f infra/load-test/compose.ci.yml logs --no-color --tail=120 migrations-loadtest seed-loadtest api-loadtest || true
+
+      - name: Collect sanitized failure diagnostics
+        if: failure()
+        run: |
+          set +e
+          marker="$(node -e 'process.stdout.write(require("node:crypto").randomUUID())')"
+          echo "::stop-commands::$marker"
+          compose=(docker compose --env-file "$SGS_CI_ENV_FILE" -f infra/load-test/compose.yml -f infra/load-test/compose.ci.yml)
+          sanitizer="$GITHUB_WORKSPACE/ops/frontend/scripts/sanitize-ci-diagnostics.mjs"
+          safe_logs() {
+            title="$1"
+            shift
+            printf '\n=== %s ===\n' "$title"
+            "$@" 2>&1 | node "$sanitizer"
+          }
+
+          safe_logs "Disposable stack status" "${compose[@]}" ps -a
+          for service in postgres-loadtest redis-loadtest api-loadtest proxy-loadtest migrations-loadtest seed-loadtest s3mock-loadtest; do
+            ids="$("${compose[@]}" ps -a -q "$service" 2>/dev/null)"
+            if [[ -n "$ids" ]]; then
+              while IFS= read -r id; do
+                [[ -z "$id" ]] && continue
+                safe_logs "$service container state" docker inspect --format '{{.Name}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{printf "%q" .State.Error}} Health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' "$id"
+              done <<< "$ids"
+            fi
+          done
+
+          edge_id_file="$RUNNER_TEMP/sgs-edge-container-id"
+          if [[ -s "$edge_id_file" ]]; then
+            edge_id="$(cat "$edge_id_file")"
+            safe_logs "Caddy edge state by captured container ID" docker inspect --format '{{.Name}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{printf "%q" .State.Error}} Health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' "$edge_id"
+            safe_logs "Caddy edge last 200 log lines" docker logs --timestamps --tail=200 "$edge_id"
+            safe_logs "Caddy edge network state" docker network inspect --format '{{.Name}} Driver={{.Driver}} Scope={{.Scope}} Internal={{.Internal}}' sgs-loadtest-edge
+          else
+            printf '\n=== Caddy edge state ===\ncontainer-id-not-captured\n'
+          fi
+
+          if [[ -f "$RUNNER_TEMP/sgs-frontend.log" ]]; then
+            printf '\n=== Frontend last 200 log lines ===\n'
+            tail -n 200 "$RUNNER_TEMP/sgs-frontend.log" | node "$sanitizer"
+          else
+            printf '\n=== Frontend log ===\nnot-created\n'
+          fi
+          if [[ -f "$RUNNER_TEMP/sgs-edge-readiness.txt" ]]; then
+            printf '\n=== Last readiness probe output (body withheld) ===\n'
+            cat "$RUNNER_TEMP/sgs-edge-readiness.txt" | node "$sanitizer"
+          fi
+
+          for service in api-loadtest proxy-loadtest postgres-loadtest redis-loadtest migrations-loadtest seed-loadtest s3mock-loadtest; do
+            safe_logs "$service last 200 log lines" "${compose[@]}" logs --no-color --tail=200 "$service"
+          done
+          echo "::$marker::"
 
       - name: Tear down disposable stack
         if: always()
         run: |
           docker rm -f "${COMPOSE_PROJECT_NAME}-edge" >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/sgs-edge-container-id"
           if [ -n "${SGS_CI_ENV_FILE:-}" ]; then
             docker compose --env-file "$SGS_CI_ENV_FILE" -f infra/load-test/compose.yml -f infra/load-test/compose.ci.yml down -v --remove-orphans || true
             rm -f "$SGS_CI_ENV_FILE"
           fi
+          rm -f "$RUNNER_TEMP/sgs-h8-mfa-seed"
+          rm -f "$RUNNER_TEMP/sgs-h8-auth-state.json"
           if [ -f "$RUNNER_TEMP/sgs-frontend.pid" ]; then kill "$(cat "$RUNNER_TEMP/sgs-frontend.pid")" 2>/dev/null || true; fi
 
-      - name: Upload sanitized browser failure artifacts
+      - name: Upload sanitized browser screenshots and visible text
+        if: always() && steps.browser_test.outcome == 'failure'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: disposable-browser-context-${{ github.run_id }}
+          path: |
+            frontend/test-results/**/failure-screenshot.png
+            frontend/test-results/**/failure-visible-text.txt
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload sanitized Playwright traces
         if: always() && steps.browser_test.outcome == 'failure' && steps.sanitize_artifacts.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: disposable-upload-failure-${{ github.run_id }}
-          path: |
-            frontend/test-results/**/trace.zip
-            frontend/test-results/**/failure-screenshot.png
-            frontend/test-results/**/failure-visible-text.txt
+          name: disposable-browser-traces-${{ github.run_id }}
+          path: frontend/test-results/**/trace.zip
           if-no-files-found: error
           retention-days: 7
