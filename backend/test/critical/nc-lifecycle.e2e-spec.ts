@@ -13,6 +13,12 @@ type NonConformityResponse = {
   resolved_by?: string | null;
 };
 
+type CorrectiveActionResponse = {
+  id?: string;
+  source_id?: string | null;
+  source_type?: string;
+};
+
 function buildNcPayload(input: { siteId: string; suffix: string }) {
   return {
     codigo_nc: `NC-E2E-${input.suffix}`,
@@ -107,6 +113,53 @@ describeE2E('E2E Critical - Nonconformity lifecycle', () => {
     expect((aguardandoRes.body as NonConformityResponse).status).toBe(
       NcStatus.AGUARDANDO_VALIDACAO,
     );
+  });
+
+  it('persists a cleared source reference when a linked action becomes manual', async () => {
+    const tenantA = testApp.getTenant('tenantA');
+    const ncResponse = await testApp
+      .request()
+      .post('/nonconformities')
+      .set(testApp.authHeaders(adminTenantA))
+      .set(csrfHeaders)
+      .send(
+        buildNcPayload({
+          siteId: tenantA.siteId,
+          suffix: `SOURCE-${Date.now()}`,
+        }),
+      );
+
+    expect(ncResponse.status).toBe(201);
+    const ncId = String((ncResponse.body as NonConformityResponse).id);
+
+    const createAction = await testApp
+      .request()
+      .post(`/corrective-actions/from/nonconformity/${ncId}`)
+      .set(testApp.authHeaders(adminTenantA))
+      .set(csrfHeaders);
+    expect(createAction.status).toBe(201);
+    const actionId = String((createAction.body as CorrectiveActionResponse).id);
+    expect((createAction.body as CorrectiveActionResponse).source_id).toBe(
+      ncId,
+    );
+
+    const update = await testApp
+      .request()
+      .patch(`/corrective-actions/${actionId}`)
+      .set(testApp.authHeaders(adminTenantA))
+      .set(csrfHeaders)
+      .send({ source_type: 'manual' });
+    expect(update.status).toBe(200);
+
+    const reloaded = await testApp
+      .request()
+      .get(`/corrective-actions/${actionId}`)
+      .set(testApp.authHeaders(adminTenantA));
+    expect(reloaded.status).toBe(200);
+    expect((reloaded.body as CorrectiveActionResponse).source_type).toBe(
+      'manual',
+    );
+    expect((reloaded.body as CorrectiveActionResponse).source_id).toBeNull();
   });
 
   it('deve verificar comportamento ao tentar fechar NC sem evidência', async () => {
