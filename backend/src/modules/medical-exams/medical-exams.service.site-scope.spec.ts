@@ -61,7 +61,9 @@ describe('MedicalExamsService — site-restricted reads', () => {
         typeof condition === 'string' && condition.includes('user_sites'),
     );
     expect(siteScopeCall).toBeDefined();
-    expect(siteScopeCall?.[0]).toContain('user.site_id IN (:...scopeSiteIds)');
+    expect(siteScopeCall?.[0]).toContain(
+      '"user"."site_id" IN (:...scopeSiteIds)',
+    );
     expect(siteScopeCall?.[1]).toEqual({
       scopeSiteIds: SITE_IDS,
       scopeCompanyId: COMPANY_ID,

@@ -1,0 +1,166 @@
+name: Module Operability
+
+# Boots the real API against PostgreSQL 16 (RLS, non-privileged runtime role) and
+# Redis, probes every parameterless GET route of every module as a platform admin,
+# a tenant admin and a worker, and publishes a route matrix. Synthetic data only.
+# Not a required check: it is a manual and weekly proof, not a merge gate.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: module-operability-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  operability:
+    name: Module operability sweep
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-postgres-password
+          POSTGRES_DB: sst_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sst_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      NODE_ENV: test
+      DATABASE_HOST: 127.0.0.1
+      DATABASE_PORT: 5433
+      DATABASE_USER: postgres
+      DATABASE_PASSWORD: ci-postgres-password
+      DATABASE_NAME: sst_test
+      E2E_DATABASE_HOST: 127.0.0.1
+      E2E_DATABASE_PORT: 5433
+      E2E_DATABASE_USER: sgs_app
+      E2E_DATABASE_PASSWORD: sgs_app_e2e
+      E2E_DATABASE_NAME: sst_test
+      E2E_PRESERVE_MIGRATED_SCHEMA: true
+      DATABASE_MIGRATION_URL: postgresql://neondb_owner:neondb_owner_e2e@127.0.0.1:5433/sst_test
+      DATABASE_ADMIN_URL: postgresql://sgs_admin:sgs_admin_e2e@127.0.0.1:5433/sst_test
+      DATABASE_SSL: false
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: 6379
+      E2E_REDIS_HOST: 127.0.0.1
+      E2E_REDIS_PORT: 6379
+      JWT_SECRET: test-jwt-secret-for-e2e-testing-only-0123456789
+      JWT_REFRESH_SECRET: test-refresh-secret-for-e2e-testing-only-0123456789
+      BCRYPT_SALT_ROUNDS: 4
+      THROTTLE_LIMIT: 10000
+      THROTTLE_TTL: 60000
+      LOGIN_THROTTLE_LIMIT: 100
+      FORGOT_PASSWORD_THROTTLE_LIMIT: 100
+      CHANGE_PASSWORD_THROTTLE_LIMIT: 100
+      DISABLE_LOGIN_THROTTLE_IN_DEV: true
+      THROTTLER_API_LIMIT: 1000
+      THROTTLER_DASHBOARD_LIMIT: 500
+      THROTTLER_PUBLIC_LIMIT: 100
+      THROTTLER_AUTH_LIMIT: 100
+      FIELD_ENCRYPTION_ENABLED: true
+      FIELD_ENCRYPTION_KEY: test-field-encryption-key-xxxxxx
+      FIELD_ENCRYPTION_HASH_KEY: test-field-encryption-hash-key-0123456789abcdef
+      FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prepare RLS roles on clean PostgreSQL
+        env:
+          PGPASSWORD: ci-postgres-password
+        run: |
+          psql -h 127.0.0.1 -p 5433 -U postgres -d sst_test -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'neondb_owner') THEN
+              CREATE ROLE neondb_owner LOGIN PASSWORD 'neondb_owner_e2e' SUPERUSER;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sgs_rls_bypass') THEN
+              CREATE ROLE sgs_rls_bypass NOLOGIN;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sgs_app') THEN
+              CREATE ROLE sgs_app LOGIN PASSWORD 'sgs_app_e2e' NOSUPERUSER NOBYPASSRLS;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sgs_admin') THEN
+              CREATE ROLE sgs_admin LOGIN PASSWORD 'sgs_admin_e2e' NOSUPERUSER NOBYPASSRLS;
+            END IF;
+          END
+          $$;
+          ALTER DATABASE sst_test OWNER TO neondb_owner;
+          GRANT sgs_rls_bypass TO sgs_admin;
+          SQL
+
+      - name: Build and reconstruct schema from migrations
+        run: |
+          npm run build
+          npm run migration:run
+
+      - name: Grant privileged access after reconstruction
+        env:
+          PGPASSWORD: ci-postgres-password
+        run: |
+          psql -h 127.0.0.1 -p 5433 -U postgres -d sst_test -v ON_ERROR_STOP=1 <<'SQL'
+          GRANT USAGE ON SCHEMA public TO sgs_admin;
+          GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public TO sgs_admin;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO sgs_admin;
+          ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON TABLES TO sgs_admin;
+          ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public
+            GRANT USAGE, SELECT ON SEQUENCES TO sgs_admin;
+          SQL
+
+      - name: Probe every module
+        env:
+          MODULE_MATRIX_DIR: ${{ runner.temp }}/module-matrix
+        run: npm run test:e2e:operability
+
+      - name: Add matrix to the job summary
+        if: ${{ always() }}
+        run: |
+          if [ -f "$RUNNER_TEMP/module-matrix/modules-matrix.md" ]; then
+            cat "$RUNNER_TEMP/module-matrix/modules-matrix.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload matrix (route paths and status codes only)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: module-operability-matrix
+          path: ${{ runner.temp }}/module-matrix/
+          if-no-files-found: ignore
+          retention-days: 3

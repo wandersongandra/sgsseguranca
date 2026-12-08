@@ -1893,6 +1893,10 @@ export class DashboardService {
             titulo: true,
             status: true,
             residual_risk: true,
+            // Needed by the order below: with `take` and joined relations the
+            // ORM pages through a DISTINCT subquery that can only sort by
+            // selected columns.
+            created_at: true,
             site: {
               nome: true,
             },
@@ -1915,6 +1919,7 @@ export class DashboardService {
             'nc.status',
             'nc.risco_nivel',
             'nc.local_setor_area',
+            'nc.created_at',
             'site.nome',
           ])
           .where('nc.company_id = :companyId', { companyId })

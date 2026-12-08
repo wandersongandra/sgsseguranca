@@ -129,9 +129,13 @@ export class MedicalExamsService {
     // Same rule as assertTenantOwnedUserReference: the user's primary site or
     // one of the user's site links must be inside the actor's authorized sites.
     query.andWhere(
-      `(${userAlias}.site_id IN (:...scopeSiteIds) OR EXISTS (
+      // Identifiers are quoted on purpose: `user` is a reserved word in
+      // PostgreSQL and TypeORM only rewrites `alias.property` when a space,
+      // `=`, `,` or `)` follows it, so a bare `user.id` before a line break
+      // reached the database as invalid SQL.
+      `("${userAlias}"."site_id" IN (:...scopeSiteIds) OR EXISTS (
         SELECT 1 FROM user_sites scope_user_site
-        WHERE scope_user_site.user_id = ${userAlias}.id
+        WHERE scope_user_site.user_id = "${userAlias}"."id"
           AND scope_user_site.company_id = :scopeCompanyId
           AND scope_user_site.site_id IN (:...scopeSiteIds)
       ))`,
