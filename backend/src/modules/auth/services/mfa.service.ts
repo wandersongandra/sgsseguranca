@@ -44,6 +44,10 @@ import {
 import * as crypto from 'crypto';
 
 type SupportedMfaMethod = 'totp' | 'recovery_code' | 'password_fallback';
+type CredentialVerification =
+  | { valid: false; method: 'totp' }
+  | { valid: true; method: 'totp' }
+  | { valid: true; method: 'recovery_code'; recoveryCodeId: string };
 type ChallengePurpose = 'login' | 'bootstrap';
 
 type ChallengeState = {
@@ -274,6 +278,11 @@ export class MfaService {
       throw new UnauthorizedException('Código MFA inválido');
     }
 
+    await this.consumeVerifiedRecoveryCode({
+      credential,
+      userId: params.userId,
+      verification,
+    });
     credential.is_enabled = true;
     credential.verified_at = new Date();
     credential.disabled_at = null;
@@ -313,6 +322,12 @@ export class MfaService {
       throw new UnauthorizedException('Código MFA inválido');
     }
 
+    await this.consumeVerifiedRecoveryCode({
+      credential,
+      userId: params.userId,
+      verification,
+    });
+    credential.last_used_at = new Date();
     credential.is_enabled = false;
     credential.disabled_at = new Date();
     await this.withMfaTenantContext(credential.company_id, params.userId, () =>
@@ -444,6 +459,12 @@ export class MfaService {
     }
 
     await this.consumeChallengeOnce(params.challengeToken);
+    await this.consumeVerifiedRecoveryCode({
+      credential,
+      userId: state.userId,
+      verification,
+    });
+    await this.markCredentialUsed({ credential, userId: state.userId });
     this.securityAudit.mfaUsed(
       state.userId,
       verification.method,
@@ -484,6 +505,11 @@ export class MfaService {
     }
 
     await this.consumeChallengeOnce(params.challengeToken);
+    await this.consumeVerifiedRecoveryCode({
+      credential,
+      userId: state.userId,
+      verification,
+    });
     credential.is_enabled = true;
     credential.verified_at = new Date();
     credential.disabled_at = null;
@@ -528,6 +554,15 @@ export class MfaService {
         );
         throw new UnauthorizedException('Código MFA inválido');
       }
+      await this.consumeVerifiedRecoveryCode({
+        credential,
+        userId: params.userId,
+        verification,
+      });
+      await this.markCredentialUsed({
+        credential,
+        userId: params.userId,
+      });
       method = verification.method;
     } else if (this.canUsePasswordFallback(params.profileName)) {
       if (!params.password) {
@@ -894,16 +929,10 @@ export class MfaService {
     credential: UserMfaCredential;
     userId: string;
     code: string;
-  }): Promise<{ valid: boolean; method: SupportedMfaMethod }> {
+  }): Promise<CredentialVerification> {
     const normalizedCode = String(params.code || '').trim();
     const secret = this.decryptSecret(params.credential);
     if (verifyTotpCode({ secret, code: normalizedCode })) {
-      params.credential.last_used_at = new Date();
-      await this.withMfaTenantContext(
-        params.credential.company_id,
-        params.userId,
-        () => this.credentialRepository.save(params.credential),
-      );
       return { valid: true, method: 'totp' };
     }
 
@@ -929,21 +958,81 @@ export class MfaService {
         continue;
       }
 
-      recoveryCode.consumed_at = new Date();
-      recoveryCode.last_used_at = new Date();
-      await this.withMfaTenantContext(
-        params.credential.company_id,
-        params.userId,
-        () => this.recoveryCodeRepository.save(recoveryCode),
-      );
-      this.securityAudit.mfaRecoveryCodeUsed(
-        params.userId,
-        params.credential.company_id,
-      );
-      return { valid: true, method: 'recovery_code' };
+      return {
+        valid: true,
+        method: 'recovery_code',
+        recoveryCodeId: recoveryCode.id,
+      };
     }
 
     return { valid: false, method: 'totp' };
+  }
+
+  private async consumeVerifiedRecoveryCode(params: {
+    credential: UserMfaCredential;
+    userId: string;
+    verification: CredentialVerification;
+  }): Promise<void> {
+    const recoveryCodeId =
+      params.verification.method === 'recovery_code'
+        ? params.verification.recoveryCodeId
+        : null;
+    if (!recoveryCodeId) {
+      return;
+    }
+
+    const result = await this.withMfaTenantContext(
+      params.credential.company_id,
+      params.userId,
+      () =>
+        this.recoveryCodeRepository.update(
+          {
+            id: recoveryCodeId,
+            credential_id: params.credential.id,
+            user_id: params.userId,
+            company_id: params.credential.company_id,
+            consumed_at: IsNull(),
+          },
+          {
+            consumed_at: new Date(),
+            last_used_at: new Date(),
+          },
+        ),
+    );
+
+    if (result.affected !== 1) {
+      throw new UnauthorizedException('Código MFA inválido');
+    }
+
+    this.securityAudit.mfaRecoveryCodeUsed(
+      params.userId,
+      params.credential.company_id,
+    );
+  }
+
+  private async markCredentialUsed(params: {
+    credential: UserMfaCredential;
+    userId: string;
+  }): Promise<void> {
+    const result = await this.withMfaTenantContext(
+      params.credential.company_id,
+      params.userId,
+      () =>
+        this.credentialRepository.update(
+          {
+            id: params.credential.id,
+            user_id: params.userId,
+            company_id: params.credential.company_id,
+            type: 'totp',
+            is_enabled: true,
+          },
+          { last_used_at: new Date() },
+        ),
+    );
+
+    if (result.affected !== 1) {
+      throw new UnauthorizedException('Credencial MFA inválida');
+    }
   }
 
   private canUsePasswordFallback(profileName?: string | null): boolean {
