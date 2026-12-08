@@ -20,7 +20,7 @@ import {
   encryptedTextTransformer,
 } from '../../shared/security/encrypted-column.transformer';
 import type { CreateCatDto } from './dto/create-cat.dto';
-import type { UpdateCatDto } from './dto/update-cat.dto';
+import { UpdateCatDto } from './dto/update-cat.dto';
 import { Cat } from './entities/cat.entity';
 import { StaleEntityVersionException } from '../../shared/database/row-version.util';
 
@@ -70,7 +70,7 @@ describe('CatsService', () => {
     getRawMany: jest.Mock;
     getCount: jest.Mock;
   };
-  let usersRepository: { exist: jest.Mock };
+  let usersRepository: { exist: jest.Mock; findOne: jest.Mock };
   let sitesRepository: { exist: jest.Mock };
   /** Linha devolvida pela consulta com lock em cada teste. */
   let _lockedCatRow: Record<string, unknown> | null = null;
@@ -191,6 +191,7 @@ describe('CatsService', () => {
     };
     usersRepository = {
       exist: jest.fn().mockResolvedValue(true),
+      findOne: jest.fn().mockResolvedValue({ id: 'worker-1' }),
     };
     sitesRepository = {
       exist: jest.fn().mockResolvedValue(true),
@@ -620,17 +621,45 @@ describe('CatsService', () => {
 
   it('bloqueia update quando o colaborador nao pertence a empresa atual', async () => {
     catsRepository.findOne.mockResolvedValue(makeCat());
-    usersRepository.exist.mockResolvedValue(false);
+    usersRepository.findOne.mockResolvedValue(null);
 
     const dto: UpdateCatDto = {
       worker_id: 'worker-outra-empresa',
     };
 
     await expect(service.update(CAT_ID, dto, 'user-1')).rejects.toThrow(
-      new BadRequestException(
-        'Colaborador informado não pertence à empresa atual.',
-      ),
+      'Referência não encontrada.',
     );
+    expect(catsRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('rejeita company_id forjado no payload de atualização', async () => {
+    const dto = Object.assign(new UpdateCatDto(), {
+      company_id: 'tenant-forjado',
+    });
+
+    await expect(service.update(CAT_ID, dto, 'user-1')).rejects.toThrow(
+      'company_id não é permitido no payload',
+    );
+    expect(catsRepository.findOne).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia create quando o colaborador nao pertence a empresa atual', async () => {
+    useSiteScopedTenant(['site-1']);
+    usersRepository.findOne.mockResolvedValue(null);
+
+    await expect(
+      service.create(
+        {
+          numero: 'CAT-20260319-0101',
+          data_ocorrencia: '2026-03-19T10:00:00.000Z',
+          descricao: 'Descricao da CAT',
+          site_id: 'site-1',
+          worker_id: 'worker-outra-empresa',
+        },
+        'user-1',
+      ),
+    ).rejects.toThrow('Referência não encontrada.');
     expect(catsRepository.save).not.toHaveBeenCalled();
   });
 

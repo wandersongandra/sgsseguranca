@@ -19,6 +19,7 @@ import type { GovernedPdfAccessResponseDto } from '../../shared/dto/governed-pdf
 import { cleanupUploadedFile } from '../../shared/storage/storage-compensation.util';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
+import { assertTenantOwnedUserReference } from '../../shared/tenant/assert-tenant-owned-user-reference';
 import {
   normalizeOffsetPagination,
   toOffsetPage,
@@ -96,18 +97,14 @@ export class EpiAssignmentsService {
       this.episRepository.findOne({
         where: { id: dto.epi_id, company_id: companyId },
       }),
-      this.usersRepository.findOne({
-        where: { id: dto.user_id, company_id: companyId },
-      }),
+      assertTenantOwnedUserReference(this.usersRepository, dto.user_id, scope),
     ]);
 
     if (!epi) {
       throw new NotFoundException('EPI não encontrado para esta empresa.');
     }
     if (!user) {
-      throw new NotFoundException(
-        'Colaborador não encontrado para esta empresa.',
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
 
     // SGS-EPI-BR-006: block delivery of inactive or expired-CA EPIs (NR-6)

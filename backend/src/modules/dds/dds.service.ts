@@ -312,7 +312,12 @@ export class DdsService {
     });
 
     const dds = this.ddsRepository.create({
-      ...rest,
+      tema: rest.tema,
+      ...(rest.conteudo !== undefined ? { conteudo: rest.conteudo } : {}),
+      data: new Date(rest.data),
+      ...(rest.is_modelo !== undefined ? { is_modelo: rest.is_modelo } : {}),
+      site_id: rest.site_id,
+      facilitador_id: rest.facilitador_id,
       ...(options?.id ? { id: options.id } : {}),
       company_id: tenantId,
       participants: participantIds.map((id) => ({ id }) as User),
@@ -1353,32 +1358,58 @@ export class DdsService {
   }
 
   async update(id: string, updateDdsDto: UpdateDdsDto): Promise<Dds> {
+    if ('company_id' in updateDdsDto) {
+      throw new BadRequestException(
+        'company_id não é permitido no payload. O tenant autenticado define a empresa.',
+      );
+    }
+
     const dds = await this.findOne(id);
     this.assertWorkflowMutable(dds);
     await this.assertNoPendingApprovalFlowForMutation(dds);
-    const { participants, confirm_signature_reset, ...rest } = updateDdsDto;
+    const { participants, confirm_signature_reset, ...requestedFields } =
+      updateDdsDto;
+    const mutableFields: Partial<Dds> = {};
+    if (requestedFields.tema !== undefined) {
+      mutableFields.tema = requestedFields.tema;
+    }
+    if (requestedFields.conteudo !== undefined) {
+      mutableFields.conteudo = requestedFields.conteudo;
+    }
+    if (requestedFields.data !== undefined) {
+      mutableFields.data = new Date(requestedFields.data);
+    }
+    if (requestedFields.is_modelo !== undefined) {
+      mutableFields.is_modelo = requestedFields.is_modelo;
+    }
+    if (requestedFields.site_id !== undefined) {
+      mutableFields.site_id = requestedFields.site_id;
+    }
+    if (requestedFields.facilitador_id !== undefined) {
+      mutableFields.facilitador_id = requestedFields.facilitador_id;
+    }
     const participantIds =
       participants !== undefined
         ? this.normalizeUniqueIds(participants)
         : this.getParticipantIds(dds);
-    if (rest.site_id) {
-      this.assertSiteAllowed(rest.site_id);
+    if (requestedFields.site_id) {
+      this.assertSiteAllowed(requestedFields.site_id);
     }
     const siteId = this.resolveRequiredSiteId(
-      rest.site_id ?? dds.site_id,
+      requestedFields.site_id ?? dds.site_id,
       'DDS sem obra/setor não pode ter relações validadas para edição.',
     );
     await this.assertRelationsBelongToCompany({
       companyId: dds.company_id,
       siteId,
-      facilitatorId: rest.facilitador_id ?? dds.facilitador_id,
+      facilitatorId: requestedFields.facilitador_id ?? dds.facilitador_id,
       participantIds,
       auditorId: dds.auditado_por_id ?? undefined,
     });
 
     const signatureResetReasons = this.getSignatureResetReasons(
       dds,
-      rest,
+      requestedFields,
       participantIds,
     );
 
@@ -1396,7 +1427,7 @@ export class DdsService {
         async (manager: EntityManager) => {
           const lockedDds = await this.lockDdsForMutation(manager, dds);
           await this.assertNoPendingApprovalFlowForMutation(lockedDds, manager);
-          Object.assign(lockedDds, rest);
+          Object.assign(lockedDds, mutableFields);
           lockedDds.participants = participantIds.map(
             (participantId) => ({ id: participantId }) as User,
           );
@@ -2006,9 +2037,7 @@ export class DdsService {
       select: ['id'],
     });
     if (!site) {
-      throw new BadRequestException(
-        'O site informado não pertence à empresa atual do DDS.',
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
   }
 
@@ -2073,9 +2102,7 @@ export class DdsService {
     siteLinks.forEach((link) => foundIds.add(link.user_id));
     const missingIds = uniqueUserIds.filter((userId) => !foundIds.has(userId));
     if (missingIds.length > 0) {
-      throw new BadRequestException(
-        `${label} informado(s) não pertencem à obra/setor selecionada do DDS.`,
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
   }
 

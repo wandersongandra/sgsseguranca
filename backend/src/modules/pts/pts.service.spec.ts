@@ -221,6 +221,12 @@ describe('PtsService', () => {
     );
   });
 
+  it('rejeita company_id recebido no create antes de resolver o tenant', async () => {
+    await expect(
+      service.create({ company_id: 'company-1' } as never),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
   const useCreateTransaction = (
     save: jest.Mock = jest.fn((input: Pt) =>
       Promise.resolve({ ...input, id: 'pt-new' }),
@@ -776,6 +782,16 @@ describe('PtsService', () => {
   });
 
   it('bloqueia create generico com status de aprovacao sensivel', async () => {
+    getRepositoryMock.mockImplementation((entity: unknown) => {
+      if (entity === User) {
+        return {
+          exist: jest.fn().mockResolvedValue(true),
+          count: jest.fn().mockResolvedValue(1),
+        };
+      }
+      return defaultScopedRepository;
+    });
+
     await expect(
       service.create({
         numero: 'PT-001',
@@ -810,7 +826,7 @@ describe('PtsService', () => {
         site_id: 'site-fora-tenant',
         responsavel_id: 'user-1',
       }),
-    ).rejects.toThrow('Site inválido para a empresa/tenant atual.');
+    ).rejects.toMatchObject({ status: 404 });
 
     expect(ptsSaveMock).not.toHaveBeenCalled();
   });
@@ -928,7 +944,7 @@ describe('PtsService', () => {
         apr_id: 'apr-site-2',
         responsavel_id: 'user-1',
       }),
-    ).rejects.toThrow('APR vinculada inválida para a obra/setor selecionada.');
+    ).rejects.toMatchObject({ status: 404 });
 
     expect(ptsSaveMock).not.toHaveBeenCalled();
   });
@@ -1379,9 +1395,7 @@ describe('PtsService', () => {
       service.update('pt-1', {
         executantes: ['user-1', 'user-fora-tenant'],
       }),
-    ).rejects.toThrow(
-      'Executantes contém vínculo(s) inválido(s) para a empresa/tenant atual.',
-    );
+    ).rejects.toMatchObject({ status: 404 });
 
     expect(ptsSaveMock).not.toHaveBeenCalled();
   });
@@ -1413,9 +1427,7 @@ describe('PtsService', () => {
         responsavel_id: 'user-1',
         executantes: ['user-1', 'user-outra-obra'],
       }),
-    ).rejects.toThrow(
-      'Usuários da PT contém vínculo(s) inválido(s) para a obra/setor selecionada.',
-    );
+    ).rejects.toMatchObject({ status: 404 });
 
     expect(ptsSaveMock).not.toHaveBeenCalled();
   });
@@ -1481,9 +1493,7 @@ describe('PtsService', () => {
         executantes: ['user-1'],
         vigia_user_id: 'user-outra-obra',
       }),
-    ).rejects.toThrow(
-      'Usuários da PT contém vínculo(s) inválido(s) para a obra/setor selecionada.',
-    );
+    ).rejects.toMatchObject({ status: 404 });
 
     expect(ptsSaveMock).not.toHaveBeenCalled();
   });
