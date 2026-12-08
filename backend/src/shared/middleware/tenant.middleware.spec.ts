@@ -107,6 +107,7 @@ describe('TenantMiddleware', () => {
     ['GET', '/sessions'],
     ['DELETE', '/sessions/session-id'],
     ['GET', '/admin/cache/status'],
+    ['GET', '/health/version'],
     ['POST', '/admin/cache/refresh-dashboard'],
     ['POST', '/auth/change-password'],
     ['POST', '/auth/step-up/verify'],
