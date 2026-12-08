@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { Permission } from '@/lib/permissions';
+
 function readDashboardSource(path: string) {
   return readFileSync(join(__dirname, path), 'utf8');
 }
@@ -14,6 +16,7 @@ describe('dashboard accessibility and confirmation contracts', () => {
   it('keeps EPI management actions behind the management permission', () => {
     const source = readDashboardSource('epi-fichas/page.tsx');
     expect(source).toContain('hasPermission(Permission.CAN_MANAGE_EPI_ASSIGNMENTS)');
+    expect(Permission.CAN_MANAGE_EPI_ASSIGNMENTS).toBeDefined();
     expect(source).toContain("canManageEpi && assignment.status === 'entregue'");
   });
 
