@@ -99,6 +99,7 @@ describeE2E('Module operability sweep', () => {
   let routes: DiscoveredRoute[] = [];
   const results: RouteResult[] = [];
   const databaseErrors = new Set<string>();
+  let queryErrorSpy: jest.SpyInstance | undefined;
 
   async function statusOf(
     path: string,
@@ -186,14 +187,8 @@ describeE2E('Module operability sweep', () => {
     // Several services swallow query failures and answer with an empty list
     // (a 200 that hides a broken query). Recording failed statements at the
     // database logger shows those too.
-    const queryLogger = testApp.dataSource.logger;
-    const logQueryError = queryLogger.logQueryError.bind(queryLogger);
-    queryLogger.logQueryError = (error, query, parameters, queryRunner) => {
-      databaseErrors.add(
-        error instanceof Error ? error.message : String(error),
-      );
-      logQueryError(error, query, parameters, queryRunner);
-    };
+    // The spy calls through, so the failed statement is still logged.
+    queryErrorSpy = jest.spyOn(testApp.dataSource.logger, 'logQueryError');
 
     for (const route of routes) {
       const anonymous = await statusOf(route.path);
@@ -304,6 +299,11 @@ describeE2E('Module operability sweep', () => {
   });
 
   it('runs every statement the read routes issue without a database error', () => {
+    for (const [error] of queryErrorSpy?.mock.calls ?? []) {
+      databaseErrors.add(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
     expect([...databaseErrors].sort()).toEqual([]);
   });
 
