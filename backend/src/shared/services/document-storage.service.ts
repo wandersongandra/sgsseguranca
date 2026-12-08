@@ -1476,6 +1476,7 @@ export class DocumentStorageService {
         'download',
         'downloadFileBuffer',
         'delete',
+        'deleteFile',
         'getSignedUrl',
         'getInlineViewUrl',
         'getPresignedDownloadUrl',
