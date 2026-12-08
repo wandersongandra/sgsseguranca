@@ -14,8 +14,31 @@ permissions:
   contents: read
 
 jobs:
+  changed-paths:
+    name: Detect changed package paths
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.detect.outputs.backend }}
+      frontend: ${{ steps.detect.outputs.frontend }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Detect package changes
+        id: detect
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/scripts/detect-package-changes.sh
+
   migration-0402-pg17:
     name: PostgreSQL 17 Migration 0402 Integration
+    needs: changed-paths
+    if: ${{ !cancelled() && (needs.changed-paths.result != 'success' || needs.changed-paths.outputs.backend == 'true') }}
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -41,7 +64,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: backend/package-lock.json
 

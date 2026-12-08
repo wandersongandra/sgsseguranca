@@ -41,8 +41,12 @@ export const PRIVACY_RETENTION_MATRIX: PrivacyRetentionMatrixEntry[] = [
       'legítimo interesse, prevenção a fraude e apuração de incidentes',
     deletionMode: 'hard_delete',
     sourceOfTruth: 'cleanup_expired_data() / data_retention_policies',
-    implementationStatus: 'implemented',
-    evidenceRequired: ['run em gdpr_retention_cleanup_runs'],
+    implementationStatus: 'partially_implemented',
+    evidenceRequired: [
+      'run em gdpr_retention_cleanup_runs para audit_logs',
+      'trilha forensic_trail_events é append-only e não possui expurgo compatível com a cadeia de hashes',
+      'definir política de retenção e checkpoint verificável antes de habilitar expurgo da trilha forense',
+    ],
   },
   {
     dataDomain: 'Interações com IA',

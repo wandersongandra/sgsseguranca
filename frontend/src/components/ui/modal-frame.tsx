@@ -6,10 +6,7 @@ import {
   type ReactNode,
   type RefObject,
   useContext,
-  useId,
-  useMemo,
   useRef,
-  useState,
 } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
@@ -37,23 +34,15 @@ interface ModalSectionProps {
   className?: string;
 }
 
-interface ModalFrameContextValue {
-  titleId: string;
-  descriptionId: string;
-  hasDescription: boolean;
-  setHasDescription: (value: boolean) => void;
-}
+// Radix owns the title and description ids: ModalHeader renders the visible
+// heading and description as Dialog.Title / Dialog.Description, so the dialog
+// is labelled and described exactly once.
+const ModalFrameContext = createContext(false);
 
-const ModalFrameContext = createContext<ModalFrameContextValue | null>(null);
-
-function useModalFrameContext() {
-  const context = useContext(ModalFrameContext);
-
-  if (!context) {
+function useModalFrameGuard() {
+  if (!useContext(ModalFrameContext)) {
     throw new Error('Modal components must be used within ModalFrame.');
   }
-
-  return context;
 }
 
 export function ModalFrame({
@@ -64,20 +53,7 @@ export function ModalFrame({
   overlayClassName,
   initialFocusRef,
 }: ModalFrameProps) {
-  const titleId = useId();
-  const descriptionId = useId();
-  const [hasDescription, setHasDescription] = useState(false);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
-
-  const contextValue = useMemo<ModalFrameContextValue>(
-    () => ({
-      titleId,
-      descriptionId,
-      hasDescription,
-      setHasDescription,
-    }),
-    [descriptionId, hasDescription, titleId],
-  );
 
   useEffect(() => {
     if (!isOpen) {
@@ -98,14 +74,10 @@ export function ModalFrame({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay
-          className={cn('ds-modal-overlay z-[100]', overlayClassName)}
-        />
-        <ModalFrameContext.Provider value={contextValue}>
+        <Dialog.Overlay className={cn('ds-modal-overlay z-[100]', overlayClassName)} />
+        <ModalFrameContext.Provider value>
           <Dialog.Content
             aria-modal="true"
-            aria-describedby={hasDescription ? descriptionId : undefined}
-            aria-labelledby={titleId}
             className={cn('ds-modal-shell max-h-[calc(100dvh-2rem)]', shellClassName)}
             onCloseAutoFocus={(event) => {
               const restoreTarget = restoreFocusRef.current;
@@ -134,59 +106,27 @@ export function ModalFrame({
   );
 }
 
-export function ModalHeader({
-  title,
-  description,
-  icon,
-  onClose,
-  className,
-}: ModalHeaderProps) {
-  const { titleId, descriptionId, setHasDescription } = useModalFrameContext();
-
-  useEffect(() => {
-    setHasDescription(Boolean(description));
-
-    return () => {
-      setHasDescription(false);
-    };
-  }, [description, setHasDescription]);
+export function ModalHeader({ title, description, icon, onClose, className }: ModalHeaderProps) {
+  useModalFrameGuard();
 
   return (
     <div className={cn('ds-modal-header', className)}>
       <div className="flex min-w-0 items-start gap-3">
         {icon ? <div className="ds-modal-header__icon">{icon}</div> : null}
         <div className="min-w-0">
-          <Dialog.Title className="sr-only">
-            {title}
+          <Dialog.Title asChild>
+            <h2 className="text-lg font-semibold text-[var(--ds-color-text-primary)]">{title}</h2>
           </Dialog.Title>
-          <h2
-            id={titleId}
-            className="text-lg font-semibold text-[var(--ds-color-text-primary)]"
-          >
-            {title}
-          </h2>
           {description ? (
-            <>
-              <Dialog.Description className="sr-only">
-                {description}
-              </Dialog.Description>
-              <p
-                id={descriptionId}
-                className="mt-1 text-sm text-[var(--ds-color-text-secondary)]"
-              >
-                {description}
-              </p>
-            </>
+            <Dialog.Description asChild>
+              <p className="mt-1 text-sm text-[var(--ds-color-text-secondary)]">{description}</p>
+            </Dialog.Description>
           ) : null}
         </div>
       </div>
       {onClose ? (
         <Dialog.Close asChild>
-          <button
-            type="button"
-            className="ds-modal-close"
-            aria-label="Fechar modal"
-          >
+          <button type="button" className="ds-modal-close" aria-label="Fechar modal">
             <X className="h-5 w-5" />
           </button>
         </Dialog.Close>

@@ -16,14 +16,15 @@ preflight.
 
 ## Required security gates
 
-1. Run the pinned Gitleaks action against the candidate with full Git history
-   and the checked-in `.gitleaksignore`.
+1. Run the pinned Gitleaks image (`.github/scripts/gitleaks-scan.sh`) against
+   the candidate with full Git history and the checked-in `.gitleaksignore`.
 2. Require zero unresolved findings. Exact fingerprints may cover only
    findings documented in `docs/security/historical-secret-review.md`.
 3. Findings 12 and 13 are resolved by the owner confirmations recorded in
    `docs/security/historical-secret-review.md`; keep their exact fingerprints
    limited to those reviewed findings and do not add broad exclusions.
-4. Run the pinned TruffleHog action with the checked-in
+4. Run the pinned TruffleHog image (digest in
+   `.github/workflows/security-scan.yml`) with the checked-in
    `.github/trufflehog-exclude.txt`.
 5. Treat `verified`, `unknown`, and `unverified` results as reviewable scan
    evidence. Do not replace the scan with `--only-verified`, broad path

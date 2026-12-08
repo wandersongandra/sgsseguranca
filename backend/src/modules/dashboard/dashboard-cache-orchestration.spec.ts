@@ -103,6 +103,7 @@ describe('Dashboard cache orchestration', () => {
     recordFailure: jest.Mock;
   };
   let pendingQueueService: { getPendingQueue: jest.Mock };
+  let documentPendenciesService: { getDocumentPendencies: jest.Mock };
   let tenantService: {
     getContext: jest.Mock;
     getTenantId: jest.Mock;
@@ -141,6 +142,12 @@ describe('Dashboard cache orchestration', () => {
     };
     pendingQueueService = {
       getPendingQueue: jest.fn(),
+    };
+    documentPendenciesService = {
+      getDocumentPendencies: jest.fn().mockResolvedValue({
+        filtersApplied: { companyId: 'company-1' },
+        failedSources: [],
+      }),
     };
     tenantService = {
       getContext: jest.fn().mockReturnValue({
@@ -194,7 +201,10 @@ describe('Dashboard cache orchestration', () => {
           useValue: pendingQueueService,
         },
         { provide: DashboardQuerySnapshotService, useValue: snapshotService },
-        { provide: DashboardDocumentPendenciesService, useValue: {} },
+        {
+          provide: DashboardDocumentPendenciesService,
+          useValue: documentPendenciesService,
+        },
         { provide: DashboardDocumentPendencyOperationsService, useValue: {} },
         {
           provide: DashboardOperationalNotifierService,
@@ -223,11 +233,88 @@ describe('Dashboard cache orchestration', () => {
     expect(snapshotService.read).toHaveBeenCalledWith('company-1', 'kpis');
     expect(snapshotService.upsert).toHaveBeenCalledTimes(1);
     expect(aprsRepo.count).toHaveBeenCalled();
-    expect(trainingsRepo.count).toHaveBeenCalled();
+    expect(trainingsRepo.createQueryBuilder).toHaveBeenCalled();
     expect(inspectionRepo.find).not.toHaveBeenCalled();
     expect(
       aprsRepo.query.mock.calls.map(([sql]) => String(sql)).join('\n'),
     ).not.toMatch(/inspectionsCount|completedInspectionsCount/);
+  });
+
+  it('document pendencies usa empresa e todas as obras do contexto autenticado', async () => {
+    tenantService.getContext.mockReturnValue({
+      companyId: 'company-1',
+      userId: 'user-1',
+      isSuperAdmin: false,
+      siteScope: 'single',
+      siteIds: ['site-1'],
+    });
+
+    await service.getDocumentPendencies({
+      companyId: 'company-attacker',
+      filters: { page: 2 },
+    });
+
+    const [request] = documentPendenciesService.getDocumentPendencies.mock
+      .calls[0] as [
+      {
+        currentCompanyId: string;
+        isSuperAdmin: boolean;
+        filters: { page?: number; siteId?: string };
+      },
+    ];
+    expect(request.currentCompanyId).toBe('company-1');
+    expect(request.isSuperAdmin).toBe(false);
+    expect(request.filters).toMatchObject({
+      page: 2,
+      siteIds: ['site-1'],
+    });
+  });
+
+  it('document pendencies sem filtro mantém todas as obras autorizadas', async () => {
+    tenantService.getContext.mockReturnValue({
+      companyId: 'company-1',
+      userId: 'user-1',
+      isSuperAdmin: false,
+      siteScope: 'single',
+      siteIds: ['site-1', 'site-2'],
+    });
+
+    await service.getDocumentPendencies({
+      companyId: 'company-1',
+      filters: { page: 1 },
+    });
+
+    const [request] = documentPendenciesService.getDocumentPendencies.mock
+      .calls[0] as [
+      {
+        filters: { siteId?: string; siteIds?: string[] };
+      },
+    ];
+    expect(request.filters).toMatchObject({
+      page: 1,
+      siteIds: ['site-1', 'site-2'],
+    });
+  });
+
+  it('document pendencies rejeita obra fora do escopo antes de consultar dados', async () => {
+    tenantService.getContext.mockReturnValue({
+      companyId: 'company-1',
+      userId: 'user-1',
+      isSuperAdmin: false,
+      siteScope: 'single',
+      siteIds: ['site-1'],
+    });
+
+    await expect(
+      service.getDocumentPendencies({
+        companyId: 'company-1',
+        filters: { siteId: 'site-2', page: 2 },
+      }),
+    ).rejects.toThrow('Obra fora do escopo do usuário atual.');
+
+    expect(
+      documentPendenciesService.getDocumentPendencies,
+    ).not.toHaveBeenCalled();
   });
 
   it('getKpis devolve snapshot quando o cache já está quente', async () => {
@@ -259,7 +346,7 @@ describe('Dashboard cache orchestration', () => {
     });
     expect(snapshotService.upsert).not.toHaveBeenCalled();
     expect(aprsRepo.count).not.toHaveBeenCalled();
-    expect(trainingsRepo.count).not.toHaveBeenCalled();
+    expect(trainingsRepo.createQueryBuilder).not.toHaveBeenCalled();
   });
 
   it('revalidateDashboardQuery para kpis ignora cache e força rebuild', async () => {
@@ -281,7 +368,7 @@ describe('Dashboard cache orchestration', () => {
     expect(snapshotService.read).not.toHaveBeenCalled();
     expect(snapshotService.upsert).toHaveBeenCalled();
     expect(aprsRepo.count).toHaveBeenCalled();
-    expect(trainingsRepo.count).toHaveBeenCalled();
+    expect(trainingsRepo.createQueryBuilder).toHaveBeenCalled();
   });
 
   it('getHeatmap usa cache e persiste snapshot no primeiro build', async () => {

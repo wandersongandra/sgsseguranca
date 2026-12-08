@@ -47,6 +47,14 @@ export enum PhotographicReportShift {
 @Entity('photographic_reports')
 @Index('IDX_photographic_reports_company_created', ['company_id', 'created_at'])
 @Index('IDX_photographic_reports_company_status', ['company_id', 'status'])
+@Index(
+  'UQ_photographic_reports_company_verification_code',
+  ['company_id', 'verification_code'],
+  {
+    unique: true,
+    where: '"verification_code" IS NOT NULL AND "deleted_at" IS NULL',
+  },
+)
 export class PhotographicReport extends BaseAuditEntity {
   @PrimaryGeneratedColumn('uuid')
   id: string;

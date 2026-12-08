@@ -7,9 +7,10 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository, SelectQueryBuilder } from 'typeorm';
+import { EntityManager, IsNull, Repository, SelectQueryBuilder } from 'typeorm';
 import { randomUUID } from 'crypto';
 import { TenantService } from '../../shared/tenant/tenant.service';
+import { assertTenantOwnedUserReference } from '../../shared/tenant/assert-tenant-owned-user-reference';
 import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
 import {
   normalizeOffsetPagination,
@@ -79,7 +80,15 @@ export class ExpensesService {
       tenant,
     );
     await this.assertSiteBelongsToCompany(dto.site_id, tenant.companyId);
-    await this.assertUserBelongsToCompany(dto.responsible_id, tenant.companyId);
+    await assertTenantOwnedUserReference(
+      this.usersRepository,
+      dto.responsible_id,
+      {
+        companyId: tenant.companyId,
+        hasCompanyWideAccess: tenant.isAdmin,
+        siteIds: tenant.siteIds,
+      },
+    );
     this.assertValidPeriod(dto.period_start, dto.period_end);
 
     const report = this.reportsRepository.create({
@@ -218,9 +227,14 @@ export class ExpensesService {
     }
 
     if (dto.responsible_id) {
-      await this.assertUserBelongsToCompany(
+      await assertTenantOwnedUserReference(
+        this.usersRepository,
         dto.responsible_id,
-        report.company_id,
+        {
+          companyId: tenant.companyId,
+          hasCompanyWideAccess: tenant.isAdmin,
+          siteIds: tenant.siteIds,
+        },
       );
       report.responsible_id = dto.responsible_id;
     }
@@ -264,7 +278,9 @@ export class ExpensesService {
       description: dto.description || null,
       created_by_id: userId || null,
     });
-    await this.advancesRepository.save(advance);
+    await this.withLockedOpenReport(report, (manager) =>
+      manager.getRepository(ExpenseAdvance).save(advance),
+    );
     return this.findOne(report.id);
   }
 
@@ -314,7 +330,11 @@ export class ExpensesService {
         receipt_mime_type: file.mimetype || 'application/octet-stream',
         created_by_id: userId || null,
       });
-      await this.itemsRepository.save(item);
+      // Se a prestação foi fechada enquanto o comprovante subia, o lock
+      // detecta e o `catch` abaixo remove o arquivo já enviado.
+      await this.withLockedOpenReport(report, (manager) =>
+        manager.getRepository(ExpenseItem).save(item),
+      );
     } catch (error) {
       await cleanupUploadedFile(
         this.logger,
@@ -345,10 +365,17 @@ export class ExpensesService {
       throw new NotFoundException('Despesa não encontrada nesta prestação.');
     }
 
-    await this.itemsRepository.softDelete({
-      id: item.id,
-      report_id: report.id,
+    await this.withLockedOpenReport(report, async (manager) => {
+      const result = await manager.getRepository(ExpenseItem).softDelete({
+        id: item.id,
+        report_id: report.id,
+      });
+      // Já removida por outra requisição: não apaga o comprovante de novo.
+      if (!result.affected) {
+        throw new NotFoundException('Despesa não encontrada nesta prestação.');
+      }
     });
+    // Só depois de confirmar a exclusão lógica o arquivo é removido.
     await cleanupUploadedFile(
       this.logger,
       `expense-item:${item.id}`,
@@ -366,23 +393,71 @@ export class ExpensesService {
   }
 
   async close(id: string, userId?: string): Promise<ExpenseReportDetail> {
-    const report = await this.findScopedReport(id, {
-      includeChildren: true,
-    });
+    const report = await this.findScopedReport(id);
     this.assertAdminContext(this.requireTenantContext());
     this.assertReportOpen(report);
-    const totals = this.calculateTotals(report);
 
-    report.status = ExpenseReportStatus.FECHADA;
-    report.closed_at = new Date();
-    report.closed_by_id = userId || null;
-    report.total_advances = totals.totalAdvances;
-    report.total_expenses = totals.totalExpenses;
-    report.balance = totals.balance;
-    report.totals_by_category = totals.totalsByCategory;
+    // Os totais congelados precisam refletir exatamente o que existe quando a
+    // prestação passa a FECHADA. Por isso são calculados DEPOIS de travar a
+    // linha do relatório, com adiantamentos e despesas lidos dentro da mesma
+    // transação: qualquer `addItem`/`addAdvance`/`removeItem` concorrente ou já
+    // foi confirmado (e entra na conta) ou espera o lock, enxerga FECHADA e é
+    // recusado.
+    await this.withLockedOpenReport(report, async (manager, locked) => {
+      const advances = await manager
+        .getRepository(ExpenseAdvance)
+        .find({ where: { report_id: locked.id } });
+      const items = await manager
+        .getRepository(ExpenseItem)
+        .find({ where: { report_id: locked.id } });
+      const totals = this.calculateTotals({ advances, items } as ExpenseReport);
 
-    await this.reportsRepository.save(report);
+      locked.status = ExpenseReportStatus.FECHADA;
+      locked.closed_at = new Date();
+      locked.closed_by_id = userId || null;
+      locked.total_advances = totals.totalAdvances;
+      locked.total_expenses = totals.totalExpenses;
+      locked.balance = totals.balance;
+      locked.totals_by_category = totals.totalsByCategory;
+
+      await manager.getRepository(ExpenseReport).save(locked);
+    });
     return this.findOne(report.id);
+  }
+
+  /**
+   * Executa `work` numa transação com a linha da prestação travada
+   * (`FOR UPDATE`) e, já com o lock, confere de novo que ela continua ABERTA.
+   *
+   * A checagem de `assertReportOpen` feita antes (sobre uma leitura sem lock)
+   * continua servindo para responder rápido, mas não basta: entre ela e a
+   * escrita a prestação pode ter sido fechada por outra requisição, e o
+   * fechamento congela totais que não incluiriam a escrita tardia.
+   *
+   * O lock é pedido SEM carregar relações: `FOR UPDATE` com `LEFT JOIN`
+   * falha no PostgreSQL ("cannot be applied to the nullable side of an outer
+   * join").
+   */
+  private async withLockedOpenReport<T>(
+    report: Pick<ExpenseReport, 'id' | 'company_id'>,
+    work: (manager: EntityManager, locked: ExpenseReport) => Promise<T>,
+  ): Promise<T> {
+    return this.reportsRepository.manager.transaction(async (manager) => {
+      const locked = await manager.getRepository(ExpenseReport).findOne({
+        where: {
+          id: report.id,
+          company_id: report.company_id,
+          deleted_at: IsNull(),
+        },
+        lock: { mode: 'pessimistic_write' },
+        loadEagerRelations: false,
+      });
+      if (!locked) {
+        throw new NotFoundException('Prestação de despesas não encontrada.');
+      }
+      this.assertReportOpen(locked);
+      return work(manager, locked);
+    });
   }
 
   async getReceiptAccess(reportId: string, itemId: string) {
@@ -474,10 +549,14 @@ export class ExpensesService {
         'closed_by',
         ...(options?.includeChildren ? ['advances', 'items'] : []),
       ],
-      order: {
-        advances: { advance_date: 'ASC' },
-        items: { expense_date: 'ASC' },
-      },
+      ...(options?.includeChildren
+        ? {
+            order: {
+              advances: { advance_date: 'ASC' as const },
+              items: { expense_date: 'ASC' as const },
+            },
+          }
+        : {}),
     });
 
     if (!report) {
@@ -679,20 +758,6 @@ export class ExpensesService {
     });
     if (!exists) {
       throw new BadRequestException('Obra não pertence ao tenant atual.');
-    }
-  }
-
-  private async assertUserBelongsToCompany(
-    userId: string,
-    companyId: string,
-  ): Promise<void> {
-    const exists = await this.usersRepository.exist({
-      where: { id: userId, company_id: companyId, deletedAt: IsNull() },
-    });
-    if (!exists) {
-      throw new BadRequestException(
-        'Responsável não pertence ao tenant atual.',
-      );
     }
   }
 

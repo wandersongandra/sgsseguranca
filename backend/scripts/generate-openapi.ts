@@ -16,6 +16,9 @@ import { RbacService } from '../src/modules/rbac/rbac.service';
 import { TenantGuard } from '../src/shared/guards/tenant.guard';
 import { TenantInterceptor } from '../src/shared/tenant/tenant.interceptor';
 import { FileInspectionService } from '../src/shared/security/file-inspection.service';
+import { FeatureAiGuard } from '../src/shared/guards/feature-ai.guard';
+import { AiConsentGuard } from '../src/shared/guards/ai-consent.guard';
+import { ConsentsService } from '../src/modules/consents/consents.service';
 
 @Module({
   controllers: [DocumentImportController],
@@ -27,6 +30,24 @@ import { FileInspectionService } from '../src/shared/security/file-inspection.se
         getDocumentStatusResponse: async () => null,
         getDdsDraftPreview: async () => null,
         createDdsDraftFromImport: async () => null,
+      },
+    },
+    {
+      provide: ConsentsService,
+      useValue: {
+        hasActiveConsent: async () => true,
+      },
+    },
+    {
+      provide: FeatureAiGuard,
+      useValue: {
+        canActivate: (_context: ExecutionContext) => true,
+      },
+    },
+    {
+      provide: AiConsentGuard,
+      useValue: {
+        canActivate: (_context: ExecutionContext) => true,
       },
     },
     {

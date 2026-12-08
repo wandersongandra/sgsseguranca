@@ -1,6 +1,12 @@
 ﻿import { randomUUID } from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Inject,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Queue } from 'bullmq';
 import { Counter } from '@opentelemetry/api';
@@ -62,6 +68,7 @@ type DashboardQueryExecutionOptions = {
 type TenantScope = {
   companyId: string;
   siteId?: string;
+  siteIds: string[];
   siteScope: 'single' | 'all';
   isSuperAdmin: boolean;
 };
@@ -199,6 +206,7 @@ export class DashboardService {
     return {
       companyId: scope.companyId,
       siteId: scope.siteId,
+      siteIds: scope.siteIds,
       siteScope: scope.siteScope,
       isSuperAdmin: scope.isSuperAdmin,
     };
@@ -1374,10 +1382,14 @@ export class DashboardService {
               .andWhere('training.deleted_at IS NULL')
               .andWhere('user.company_id = :companyId', { companyId })
               .andWhere('user.site_id = :siteId', { siteId: scope.siteId })
+              .andWhere(this.notSupersededSql(), { companyId, now })
               .getCount()
-          : this.trainingsRepository.count({
-              where: { company_id: companyId } as never,
-            }),
+          : this.trainingsRepository
+              .createQueryBuilder('training')
+              .where('training.company_id = :companyId', { companyId })
+              .andWhere('training.deleted_at IS NULL')
+              .andWhere(this.notSupersededSql(), { companyId, now })
+              .getCount(),
         0,
       ),
       safe(
@@ -1390,12 +1402,14 @@ export class DashboardService {
               .andWhere('training.data_vencimento >= :now', { now })
               .andWhere('user.company_id = :companyId', { companyId })
               .andWhere('user.site_id = :siteId', { siteId: scope.siteId })
+              .andWhere(this.notSupersededSql(), { companyId, now })
               .getCount()
           : this.trainingsRepository
               .createQueryBuilder('training')
               .where('training.company_id = :companyId', { companyId })
               .andWhere('training.deleted_at IS NULL')
               .andWhere('training.data_vencimento >= :now', { now })
+              .andWhere(this.notSupersededSql(), { companyId, now })
               .getCount(),
         0,
       ),
@@ -1572,12 +1586,34 @@ export class DashboardService {
           (SELECT COUNT(*)::int
              FROM "trainings" training
             WHERE training."company_id" = $1
-              AND training."deleted_at" IS NULL) AS "trainingsCount",
+              AND training."deleted_at" IS NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM "trainings" t2
+                 WHERE t2."company_id" = $1
+                   AND t2."deleted_at" IS NULL
+                   AND t2."user_id" = training."user_id"
+                   AND LOWER(TRIM(t2."nome")) = LOWER(TRIM(training."nome"))
+                   AND LOWER(TRIM(COALESCE(t2."nr_codigo", ''))) = LOWER(TRIM(COALESCE(training."nr_codigo", '')))
+                   AND t2."data_vencimento" > training."data_vencimento"
+                   AND t2."data_conclusao" <= $2
+                   AND (t2."data_vencimento" >= $2 OR t2."bloqueia_operacao_quando_vencido" = true)
+              )) AS "trainingsCount",
           (SELECT COUNT(*)::int
              FROM "trainings" training
             WHERE training."company_id" = $1
               AND training."deleted_at" IS NULL
-              AND training."data_vencimento" >= $2) AS "validTrainingsCount",
+              AND training."data_vencimento" >= $2
+              AND NOT EXISTS (
+                SELECT 1 FROM "trainings" t2
+                 WHERE t2."company_id" = $1
+                   AND t2."deleted_at" IS NULL
+                   AND t2."user_id" = training."user_id"
+                   AND LOWER(TRIM(t2."nome")) = LOWER(TRIM(training."nome"))
+                   AND LOWER(TRIM(COALESCE(t2."nr_codigo", ''))) = LOWER(TRIM(COALESCE(training."nr_codigo", '')))
+                   AND t2."data_vencimento" > training."data_vencimento"
+                   AND t2."data_conclusao" <= $2
+                   AND (t2."data_vencimento" >= $2 OR t2."bloqueia_operacao_quando_vencido" = true)
+              )) AS "validTrainingsCount",
           COALESCE((
             SELECT SUM(duplicate_groups.total)::int
               FROM (
@@ -2103,12 +2139,35 @@ export class DashboardService {
       limit?: number;
     };
   }) {
+    const scope = this.getTenantScopeOrThrow();
+    const requestedSiteId = input.filters?.siteId?.trim();
+    const effectiveSiteId = requestedSiteId || undefined;
+    let authorizedSiteIds: string[] | undefined;
+
+    if (scope.siteScope !== 'all') {
+      if (requestedSiteId && !scope.siteIds.includes(requestedSiteId)) {
+        throw new ForbiddenException('Obra fora do escopo do usuário atual.');
+      }
+
+      if (scope.siteIds.length === 0) {
+        throw new ForbiddenException(
+          'Contexto de obra ausente para pendências do dashboard.',
+        );
+      }
+      authorizedSiteIds = scope.siteIds;
+    }
+
+    const filters = {
+      ...input.filters,
+      siteId: effectiveSiteId,
+      siteIds: authorizedSiteIds,
+    };
     const response =
       await this.dashboardDocumentPendenciesService.getDocumentPendencies({
-        currentCompanyId: input.companyId,
-        isSuperAdmin: input.isSuperAdmin,
+        currentCompanyId: scope.companyId,
+        isSuperAdmin: scope.isSuperAdmin,
         permissions: input.permissions,
-        filters: input.filters,
+        filters,
       });
 
     if (this.shouldNotifyDocumentPendencies(input.filters)) {
@@ -2957,6 +3016,20 @@ export class DashboardService {
         }`,
       );
     }
+  }
+
+  private notSupersededSql(): string {
+    return `NOT EXISTS (
+      SELECT 1 FROM "trainings" t2
+       WHERE t2."company_id" = :companyId
+         AND t2."deleted_at" IS NULL
+         AND t2."user_id" = training."user_id"
+         AND LOWER(TRIM(t2."nome")) = LOWER(TRIM(training."nome"))
+         AND LOWER(TRIM(COALESCE(t2."nr_codigo", ''))) = LOWER(TRIM(COALESCE(training."nr_codigo", '')))
+         AND t2."data_vencimento" > training."data_vencimento"
+         AND t2."data_conclusao" <= :now
+         AND (t2."data_vencimento" >= :now OR t2."bloqueia_operacao_quando_vencido" = true)
+    )`;
   }
 
   private toPercent(value: number, total: number): number {

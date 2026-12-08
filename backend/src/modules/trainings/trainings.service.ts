@@ -1,5 +1,8 @@
 ﻿import {
   BadRequestException,
+  ConflictException,
+  forwardRef,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -13,14 +16,18 @@ import {
   type FindManyOptions,
   type FindOptionsSelect,
   type FindOptionsWhere,
+  In,
   Repository,
 } from 'typeorm';
 import { jsonToExcelBuffer } from '../../shared/utils/excel.util';
 import { Training } from './entities/training.entity';
+import { excludeSupersededTrainings } from './training-supersession';
+import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
 import { CreateTrainingDto } from './dto/create-training.dto';
 import { UpdateTrainingDto } from './dto/update-training.dto';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { User } from '../users/entities/user.entity';
+import { assertTenantOwnedUserReference } from '../../shared/tenant/assert-tenant-owned-user-reference';
 import {
   ResolvedSiteAccessScope,
   resolveSiteAccessScopeFromTenantService,
@@ -41,6 +48,7 @@ import {
 } from '../../shared/utils/cursor-pagination.util';
 import { MetricsService } from '../../shared/observability/metrics.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
+import { SignaturesService } from '../signatures/signatures.service';
 
 export interface BlockingTrainingUser {
   user: Training['user'];
@@ -84,6 +92,33 @@ const TRAINING_LIST_SELECT: FindOptionsSelect<Training> = {
   updated_at: true,
 };
 
+// Fields a training update may change. Anything else in the payload is ignored.
+const TRAINING_UPDATABLE_FIELDS = [
+  'nome',
+  'nr_codigo',
+  'carga_horaria',
+  'obrigatorio_para_funcao',
+  'bloqueia_operacao_quando_vencido',
+  'data_conclusao',
+  'data_vencimento',
+  'certificado_url',
+  'user_id',
+  'auditado_por_id',
+  'data_auditoria',
+  'resultado_auditoria',
+  'notas_auditoria',
+] as const satisfies ReadonlyArray<keyof UpdateTrainingDto>;
+
+function pickDefinedTrainingChanges(dto: UpdateTrainingDto): Partial<Training> {
+  const changes: Record<string, unknown> = {};
+  for (const field of TRAINING_UPDATABLE_FIELDS) {
+    if (dto[field] !== undefined) {
+      changes[field] = dto[field];
+    }
+  }
+  return changes;
+}
+
 @Injectable()
 export class TrainingsService {
   private readonly logger = new Logger(TrainingsService.name);
@@ -96,19 +131,30 @@ export class TrainingsService {
     private readonly documentGovernanceService: DocumentGovernanceService,
     private readonly documentRegistryService: DocumentRegistryService,
     private readonly publicValidationGrantService: PublicValidationGrantService,
+    @Inject(forwardRef(() => SignaturesService))
+    private readonly signaturesService: SignaturesService,
     @Optional() private readonly metricsService?: MetricsService,
   ) {}
 
   /**
    * Código documental + token de validação pública (grant). O código é
    * determinístico (o mesmo do anexo do PDF final), então o token vale
-   * antes e depois da emissão.
+   * antes e depois da emissão. Um certificado já registrado mantém o código
+   * com que foi emitido, mesmo que o formato atual seja outro.
    */
   async getValidationContext(
     id: string,
   ): Promise<{ documentCode: string; token: string | null }> {
     const training = await this.findOne(id);
-    const documentCode = this.buildPdfDocumentCode(training);
+    const registryEntry = await this.documentRegistryService.findByDocument(
+      'training',
+      training.id,
+      'pdf',
+      training.company_id,
+      true,
+    );
+    const documentCode =
+      registryEntry?.document_code || this.buildPdfDocumentCode(training);
     let token: string | null = null;
 
     try {
@@ -147,6 +193,28 @@ export class TrainingsService {
     );
   }
 
+  private withUserSiteScope(
+    where: FindOptionsWhere<Training>,
+    scope: ResolvedSiteAccessScope,
+  ): FindOptionsWhere<Training> | FindOptionsWhere<Training>[] {
+    if (scope.hasCompanyWideAccess) {
+      return where;
+    }
+
+    return [
+      { ...where, user: { site_id: In(scope.siteIds) } },
+      {
+        ...where,
+        user: {
+          site_links: {
+            company_id: scope.companyId,
+            site_id: In(scope.siteIds),
+          },
+        },
+      },
+    ];
+  }
+
   private applyUserSiteScope(
     query: {
       andWhere: (
@@ -157,33 +225,37 @@ export class TrainingsService {
     userAlias: string,
     scope: ResolvedSiteAccessScope,
   ) {
-    if (!scope.hasCompanyWideAccess) {
-      query.andWhere(`${userAlias}.site_id = :currentSiteId`, {
-        currentSiteId: scope.siteId,
-      });
+    if (scope.hasCompanyWideAccess) {
+      return;
     }
+
+    if (scope.siteIds.length === 0) {
+      query.andWhere('1 = 0');
+      return;
+    }
+
+    // Same rule as assertTenantOwnedUserReference: the user's primary site or
+    // one of the user's site links must be inside the actor's authorized sites.
+    query.andWhere(
+      `(${userAlias}.site_id IN (:...scopeSiteIds) OR EXISTS (
+        SELECT 1 FROM user_sites scope_user_site
+        WHERE scope_user_site.user_id = ${userAlias}.id
+          AND scope_user_site.company_id = :scopeCompanyId
+          AND scope_user_site.site_id IN (:...scopeSiteIds)
+      ))`,
+      { scopeSiteIds: scope.siteIds, scopeCompanyId: scope.companyId },
+    );
   }
 
   private async assertUserInCurrentScope(
     userId: string,
     scope: ResolvedSiteAccessScope,
   ): Promise<void> {
-    if (scope.hasCompanyWideAccess) {
-      return;
-    }
-    const user = await this.trainingsRepository.manager
-      .getRepository(User)
-      .findOne({
-        where: {
-          id: userId,
-          company_id: scope.companyId,
-          site_id: scope.siteId,
-        },
-        select: { id: true },
-      });
-    if (!user) {
-      throw new NotFoundException('Colaborador não encontrado na obra atual.');
-    }
+    await assertTenantOwnedUserReference(
+      this.trainingsRepository.manager.getRepository(User),
+      userId,
+      scope,
+    );
   }
 
   private buildPdfDocumentCode(training: Training): string {
@@ -191,13 +263,14 @@ export class TrainingsService {
     const year = Number.isNaN(parsedDate.getTime())
       ? new Date().getFullYear()
       : parsedDate.getFullYear();
-    const reference = String(training.nr_codigo || training.id || 'training')
-      .trim()
+    // O código identifica um certificado: o código da NR se repete entre
+    // colaboradores, o id não.
+    const reference = training.id
       .replace(/[^A-Za-z0-9]+/g, '')
-      .toUpperCase()
-      .slice(0, 12);
+      .slice(0, 12)
+      .toUpperCase();
 
-    return `TRN-${year}-${reference || training.id.slice(0, 8).toUpperCase()}`;
+    return `TRN-${year}-${reference}`;
   }
 
   private buildPdfTitle(training: Training): string {
@@ -488,6 +561,19 @@ export class TrainingsService {
     fileHash: string;
   }> {
     const training = await this.findOne(id);
+    if (
+      training.pdf_file_key ||
+      (await this.documentRegistryService.findByDocument(
+        'training',
+        training.id,
+        'pdf',
+        training.company_id,
+      ))
+    ) {
+      throw new ConflictException(
+        'Treinamento já possui certificado final governado e não pode ser substituído.',
+      );
+    }
     const originalName =
       file.originalname?.trim() || this.buildPdfOriginalName(training);
     const fileKey = this.documentStorageService.generateDocumentKey(
@@ -634,18 +720,10 @@ export class TrainingsService {
     };
   }
 
-  async update(id: string, updateTrainingDto: UpdateTrainingDto) {
-    const training = await this.findOne(id);
-    if (updateTrainingDto.user_id) {
-      await this.assertUserInCurrentScope(
-        updateTrainingDto.user_id,
-        this.getSiteAccessScopeOrThrow(),
-      );
-    }
-    const conclusao =
-      updateTrainingDto.data_conclusao ?? training.data_conclusao;
-    const vencimento =
-      updateTrainingDto.data_vencimento ?? training.data_vencimento;
+  private assertTrainingDateOrder(
+    conclusao: Date | string | null | undefined,
+    vencimento: Date | string | null | undefined,
+  ): void {
     if (
       conclusao &&
       vencimento &&
@@ -655,12 +733,55 @@ export class TrainingsService {
         'Data de vencimento não pode ser anterior à data de conclusão.',
       );
     }
-    Object.assign(training, updateTrainingDto);
-    return this.trainingsRepository.save(training);
+  }
+
+  async update(id: string, updateTrainingDto: UpdateTrainingDto) {
+    if (updateTrainingDto.company_id !== undefined) {
+      throw new BadRequestException(
+        'company_id não é permitido no payload. O tenant autenticado define a empresa.',
+      );
+    }
+    const training = await this.findOne(id);
+    await this.assertTrainingUnsigned(training);
+    // O certificado emitido (hash e QR de validação pública) não acompanha
+    // edições. Um `attachPdf` concorrente é barrado pela `row_version` abaixo.
+    if (training.pdf_file_key) {
+      throw new BadRequestException(
+        'Treinamento com certificado (PDF) final emitido não pode ser editado. Para renovar, registre um novo treinamento para o colaborador com o mesmo nome.',
+      );
+    }
+    // Capturada ANTES de qualquer `Object.assign`: é a versão sobre a qual esta
+    // edição foi feita.
+    const loadedVersion = training.row_version;
+    if (updateTrainingDto.user_id) {
+      await this.assertUserInCurrentScope(
+        updateTrainingDto.user_id,
+        this.getSiteAccessScopeOrThrow(),
+      );
+    }
+    this.assertTrainingDateOrder(
+      updateTrainingDto.data_conclusao ?? training.data_conclusao,
+      updateTrainingDto.data_vencimento ?? training.data_vencimento,
+    );
+    Object.assign(training, pickDefinedTrainingChanges(updateTrainingDto));
+    // Sem isto, um `attachPdf` confirmado entre a leitura e este `save` seria
+    // desfeito (o `save` reverte `pdf_file_key`/hash para os valores lidos).
+    return this.trainingsRepository.manager.transaction(async (manager) => {
+      await lockAndAssertRowVersion(
+        manager,
+        Training,
+        training.id,
+        loadedVersion,
+        'O treinamento',
+      );
+      await this.assertTrainingUnsigned(training);
+      return manager.getRepository(Training).save(training);
+    });
   }
 
   async remove(id: string): Promise<void> {
     const training = await this.findOne(id);
+    await this.assertTrainingUnsigned(training);
     if (training.pdf_file_key) {
       throw new BadRequestException(
         'Somente treinamentos sem certificado (PDF) final podem ser removidos. Use os fluxos formais de cancelamento para registros já emitidos.',
@@ -673,9 +794,24 @@ export class TrainingsService {
       module: 'training',
       entityId: training.id,
       removeEntityState: async (manager) => {
+        await this.assertTrainingUnsigned(training);
         await manager.getRepository(Training).softDelete(training.id);
       },
     });
+  }
+
+  private async assertTrainingUnsigned(
+    training: Pick<Training, 'id'>,
+  ): Promise<void> {
+    const signatures = await this.signaturesService.findByDocument(
+      training.id,
+      'TREINAMENTO',
+    );
+    if (signatures.length > 0) {
+      throw new ConflictException(
+        'Treinamento assinado não pode ser alterado. Registre uma nova revisão para retificação.',
+      );
+    }
   }
 
   async findByUserId(userId: string): Promise<Training[]> {
@@ -699,23 +835,59 @@ export class TrainingsService {
   }
 
   async findExpirySummary() {
+    const scope = this.getSiteAccessScopeOrThrow();
+    const tenantId = scope.companyId;
     const now = new Date();
     const limitDate = new Date();
     limitDate.setDate(now.getDate() + 30);
 
-    const [total, expired, expiringSoon] = await Promise.all([
+    const supersessionSelect = {
+      id: true,
+      user_id: true,
+      nome: true,
+      nr_codigo: true,
+      data_conclusao: true,
+      data_vencimento: true,
+      bloqueia_operacao_quando_vencido: true,
+    };
+
+    const [total, expiredRaw, expiringSoonRaw] = await Promise.all([
       this.count(),
-      this.count({
-        where: {
-          data_vencimento: LessThan(now),
-        },
+      this.trainingsRepository.find({
+        where: this.withUserSiteScope(
+          { company_id: tenantId, data_vencimento: LessThan(now) },
+          scope,
+        ),
+        select: supersessionSelect,
       }),
-      this.count({
-        where: {
-          data_vencimento: Between(now, limitDate),
-        },
+      this.trainingsRepository.find({
+        where: this.withUserSiteScope(
+          { company_id: tenantId, data_vencimento: Between(now, limitDate) },
+          scope,
+        ),
+        select: supersessionSelect,
       }),
     ]);
+
+    const userIds = [
+      ...new Set([
+        ...expiredRaw.map((t) => t.user_id),
+        ...expiringSoonRaw.map((t) => t.user_id),
+      ]),
+    ];
+    const records = userIds.length
+      ? await this.trainingsRepository.find({
+          where: { company_id: tenantId, user_id: In(userIds) },
+          select: supersessionSelect,
+        })
+      : [];
+
+    const expired = excludeSupersededTrainings(expiredRaw, records, now).length;
+    const expiringSoon = excludeSupersededTrainings(
+      expiringSoonRaw,
+      records,
+      now,
+    ).length;
 
     return {
       total,
@@ -744,7 +916,23 @@ export class TrainingsService {
     qb.andWhere('training.company_id = :tenantId', { tenantId });
     this.applyUserSiteScope(qb, 'user', scope);
 
-    return qb.getMany();
+    const expiring = await qb.getMany();
+    const userIds = [...new Set(expiring.map((t) => t.user_id))];
+    const records = userIds.length
+      ? await this.trainingsRepository.find({
+          where: { company_id: tenantId, user_id: In(userIds) },
+          select: {
+            id: true,
+            user_id: true,
+            nome: true,
+            nr_codigo: true,
+            data_conclusao: true,
+            data_vencimento: true,
+            bloqueia_operacao_quando_vencido: true,
+          },
+        })
+      : [];
+    return excludeSupersededTrainings(expiring, records, now);
   }
 
   async dispatchExpiryNotifications(days: number) {
@@ -773,7 +961,24 @@ export class TrainingsService {
     qb.andWhere('training.company_id = :tenantId', { tenantId });
     this.applyUserSiteScope(qb, 'user', scope);
 
-    const trainings = await qb.getMany();
+    const expired = await qb.getMany();
+    const userIds = [...new Set(expired.map((t) => t.user_id))];
+    const records = userIds.length
+      ? await this.trainingsRepository.find({
+          where: { company_id: tenantId, user_id: In(userIds) },
+          select: {
+            id: true,
+            user_id: true,
+            nome: true,
+            nr_codigo: true,
+            data_conclusao: true,
+            data_vencimento: true,
+            bloqueia_operacao_quando_vencido: true,
+          },
+        })
+      : [];
+    const trainings = excludeSupersededTrainings(expired, records, now);
+
     const usersMap = new Map<string, BlockingTrainingUser>();
     trainings.forEach((t) => {
       if (!usersMap.has(t.user_id)) {
@@ -795,7 +1000,11 @@ export class TrainingsService {
   async getComplianceByUser(userId: string) {
     const trainings = await this.findByUserId(userId);
     const now = new Date();
-    const expired = trainings.filter((t) => new Date(t.data_vencimento) < now);
+    const expired = excludeSupersededTrainings(
+      trainings.filter((t) => new Date(t.data_vencimento) < now),
+      trainings,
+      now,
+    );
 
     return {
       userId,
@@ -811,21 +1020,11 @@ export class TrainingsService {
     const tenantId = scope.companyId;
 
     const scopedWhere = options?.where;
-    const where = Array.isArray(scopedWhere)
-      ? scopedWhere.map((clause) => ({
-          ...clause,
-          company_id: tenantId,
-          ...(!scope.hasCompanyWideAccess
-            ? { user: { site_id: scope.siteId } }
-            : {}),
-        }))
-      : ({
-          ...(scopedWhere ?? {}),
-          company_id: tenantId,
-          ...(!scope.hasCompanyWideAccess
-            ? { user: { site_id: scope.siteId } }
-            : {}),
-        } satisfies FindOptionsWhere<Training>);
+    const where = (
+      Array.isArray(scopedWhere) ? scopedWhere : [scopedWhere ?? {}]
+    ).flatMap((clause) =>
+      this.withUserSiteScope({ ...clause, company_id: tenantId }, scope),
+    );
 
     return this.trainingsRepository.count({
       ...(options ?? {}),

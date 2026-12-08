@@ -255,6 +255,14 @@ export function handleApiError(error: unknown, context: string) {
       case 400:
         toast.error(message || 'Dados inválidos. Verifique os campos.');
         break;
+      case 409:
+        // Conflito (ex.: o documento foi alterado por outra operação): o
+        // backend já explica o que fazer ("Recarregue e tente novamente").
+        toast.error(
+          message ||
+            'A operação entrou em conflito com o estado atual do documento. Recarregue e tente novamente.',
+        );
+        break;
       case 429: {
         const retryAfterRaw =
           error.response?.headers?.['retry-after'] ??

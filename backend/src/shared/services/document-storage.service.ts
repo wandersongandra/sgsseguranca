@@ -10,6 +10,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
 import * as path from 'node:path';
 import { Readable } from 'stream';
 import { DataSource } from 'typeorm';
@@ -18,7 +19,11 @@ import {
   extractResilienceErrorMessage,
   extractResilienceErrorStatus,
 } from '../resilience/resilience-error.util';
-import { S3Service } from '../storage/s3.service';
+import {
+  S3Service,
+  StorageObjectSizeLimitError,
+  type StorageUploadOptions,
+} from '../storage/s3.service';
 import { sanitizeS3Key } from '../utils/s3-key.util';
 import { TenantService } from '../tenant/tenant.service';
 import { DocumentDownloadGrantService } from './document-download-grant.service';
@@ -172,10 +177,11 @@ export class DocumentStorageService {
     file: Buffer | Readable,
     contentType: string,
     metadata?: Record<string, string>,
+    options?: StorageUploadOptions,
   ): Promise<void> {
     const key = this.assertReference(reference, 'upload');
     this.assertNewUploadReference(reference, key);
-    await this.writeFileToProvider(key, file, contentType, metadata);
+    await this.writeFileToProvider(key, file, contentType, metadata, options);
   }
 
   private async writeFileToProvider(
@@ -183,6 +189,7 @@ export class DocumentStorageService {
     file: Buffer | Readable,
     contentType: string,
     metadata?: Record<string, string>,
+    options?: StorageUploadOptions,
   ): Promise<void> {
     this.ensureStorageConfigured('upload');
     try {
@@ -193,11 +200,23 @@ export class DocumentStorageService {
       }
 
       if (this.shouldUseManagedStorage()) {
-        await this.s3Service.uploadFile(key, file, contentType, metadata);
+        await this.s3Service.uploadFile(
+          key,
+          file,
+          contentType,
+          metadata,
+          options,
+        );
         return;
       }
 
-      await this.s3Service.uploadFile(key, file, contentType, metadata);
+      await this.s3Service.uploadFile(
+        key,
+        file,
+        contentType,
+        metadata,
+        options,
+      );
       return;
     } catch (error) {
       this.handleStorageError('upload', key, error);
@@ -213,8 +232,9 @@ export class DocumentStorageService {
     file: Buffer | Readable,
     contentType: string,
     metadata?: Record<string, string>,
+    options?: StorageUploadOptions,
   ): Promise<AuthorizedStorageObjectReference> {
-    await this.uploadFile(reference, file, contentType, metadata);
+    await this.uploadFile(reference, file, contentType, metadata, options);
     return this.markAuthorizedReference(
       this.createReference({ ...reference, key: reference.key }),
       new Set<StorageOperation>(['delete']),
@@ -300,6 +320,7 @@ export class DocumentStorageService {
     reference: StorageObjectReference,
     contentType: string,
     expiresIn = 600,
+    contentLength?: number,
   ): Promise<string> {
     const key = this.assertReference(reference, 'upload-presign', {
       allowUnresolvedLegacy: true,
@@ -312,11 +333,18 @@ export class DocumentStorageService {
       );
     }
     try {
-      return await this.s3Service.getPresignedUploadUrl(
-        key,
-        contentType,
-        expiresIn,
-      );
+      return contentLength === undefined
+        ? await this.s3Service.getPresignedUploadUrl(
+            key,
+            contentType,
+            expiresIn,
+          )
+        : await this.s3Service.getPresignedUploadUrl(
+            key,
+            contentType,
+            expiresIn,
+            contentLength,
+          );
     } catch (error) {
       this.handleStorageError('presign', key, error);
     }
@@ -352,7 +380,10 @@ export class DocumentStorageService {
     }
   }
 
-  async downloadFileBuffer(reference: StorageObjectReference): Promise<Buffer> {
+  async downloadFileBuffer(
+    reference: StorageObjectReference,
+    options?: { maxBytes?: number },
+  ): Promise<Buffer> {
     const authorized = await this.authorizeExistingReference(
       reference,
       'download',
@@ -361,10 +392,34 @@ export class DocumentStorageService {
     this.ensureStorageConfigured('download');
     try {
       if (this.shouldUseLocalFsStorage()) {
-        return await this.readLocalFile(key);
+        const stream = createReadStream(this.resolveLocalFilePath(key));
+        return await this.toBuffer(stream, options?.maxBytes);
       }
 
-      return await this.s3Service.downloadFile(key);
+      return options?.maxBytes === undefined
+        ? await this.s3Service.downloadFile(key)
+        : await this.s3Service.downloadFile(key, options.maxBytes);
+    } catch (error) {
+      if (error instanceof StorageObjectSizeLimitError) throw error;
+      this.handleStorageError('download', key, error);
+    }
+  }
+
+  async getFileContentLength(
+    reference: StorageObjectReference,
+  ): Promise<number | undefined> {
+    const authorized = await this.authorizeExistingReference(
+      reference,
+      'download',
+    );
+    const key = authorized.key;
+    this.ensureStorageConfigured('download');
+    try {
+      if (this.shouldUseLocalFsStorage()) {
+        const info = await fs.stat(this.resolveLocalFilePath(key));
+        return info.size;
+      }
+      return await this.s3Service.getObjectContentLength(key);
     } catch (error) {
       this.handleStorageError('download', key, error);
     }
@@ -1440,6 +1495,7 @@ export class DocumentStorageService {
         'download',
         'downloadFileBuffer',
         'delete',
+        'deleteFile',
         'getSignedUrl',
         'getInlineViewUrl',
         'getPresignedDownloadUrl',
@@ -1734,20 +1790,32 @@ export class DocumentStorageService {
     });
   }
 
-  private async toBuffer(file: Buffer | Readable): Promise<Buffer> {
+  private async toBuffer(
+    file: Buffer | Readable,
+    maxBytes?: number,
+  ): Promise<Buffer> {
     if (Buffer.isBuffer(file)) {
+      if (maxBytes !== undefined && file.length > maxBytes) {
+        throw new StorageObjectSizeLimitError(maxBytes);
+      }
       return file;
     }
 
     const chunks: Buffer[] = [];
+    let totalBytes = 0;
     for await (const chunk of file) {
-      chunks.push(
-        Buffer.isBuffer(chunk)
-          ? chunk
-          : typeof chunk === 'string'
-            ? Buffer.from(chunk)
-            : Buffer.from(chunk as Uint8Array),
-      );
+      const chunkBuffer = Buffer.isBuffer(chunk)
+        ? chunk
+        : typeof chunk === 'string'
+          ? Buffer.from(chunk)
+          : Buffer.from(chunk as Uint8Array);
+      totalBytes += chunkBuffer.length;
+      if (maxBytes !== undefined && totalBytes > maxBytes) {
+        const sizeLimitError = new StorageObjectSizeLimitError(maxBytes);
+        file.destroy(sizeLimitError);
+        throw sizeLimitError;
+      }
+      chunks.push(chunkBuffer);
     }
     return Buffer.concat(chunks);
   }

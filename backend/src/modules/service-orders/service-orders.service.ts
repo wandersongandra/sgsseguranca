@@ -1,5 +1,6 @@
 import {
   Injectable,
+  Logger,
   NotFoundException,
   BadRequestException,
   ForbiddenException,
@@ -9,11 +10,16 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { QueryFailedError, Repository } from 'typeorm';
 import { jsonToExcelBuffer } from '../../shared/utils/excel.util';
 import { ServiceOrder } from './entities/service-order.entity';
+import { User } from '../users/entities/user.entity';
+import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
 import { CreateServiceOrderDto } from './dto/create-service-order.dto';
 import { UpdateServiceOrderDto } from './dto/update-service-order.dto';
 import { TenantService } from '../../shared/tenant/tenant.service';
+import { readFromMasterAcrossCompanySites } from '../../shared/tenant/read-across-company-sites';
+import { assertTenantOwnedUserReference } from '../../shared/tenant/assert-tenant-owned-user-reference';
 import {
   ResolvedSiteAccessScope,
+  isSiteVisibleToScope,
   resolveSiteAccessScopeFromTenantService,
 } from '../../shared/tenant/site-access-scope.util';
 import {
@@ -34,8 +40,12 @@ const STATUS_LABEL: Record<string, string> = {
   cancelado: 'Cancelado',
 };
 
+const MAX_NUMERO_ATTEMPTS = 3;
+
 @Injectable()
 export class ServiceOrdersService {
+  private readonly logger = new Logger(ServiceOrdersService.name);
+
   constructor(
     @InjectRepository(ServiceOrder)
     private readonly serviceOrdersRepository: Repository<ServiceOrder>,
@@ -66,23 +76,42 @@ export class ServiceOrdersService {
     if (scope.hasCompanyWideAccess) {
       return siteId;
     }
-    if (siteId && siteId !== scope.siteId) {
+    if (siteId && !scope.siteIds.includes(siteId)) {
       throw new ForbiddenException('Obra fora do escopo do usuário atual.');
     }
-    return scope.siteId;
+    return siteId ?? scope.siteId;
   }
 
   private async generateNumero(companyId: string): Promise<string> {
     const now = new Date();
     const yyyymm = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
     const prefix = `OS-${yyyymm}-`;
-    const last = await this.serviceOrdersRepository
-      .createQueryBuilder('so')
-      .select('MAX(so.numero)', 'max')
-      .where('so.company_id = :companyId', { companyId })
-      .andWhere('so.numero LIKE :prefix', { prefix: `${prefix}%` })
-      .getRawOne<{ max: string | null }>();
-    const lastSeq = last?.max ? Number(last.max.slice(prefix.length)) || 0 : 0;
+    // A sequência é extraída e comparada como NÚMERO. `MAX()` sobre a coluna
+    // texto falha ao cruzar uma fronteira de dígitos ('OS-…-999' > 'OS-…-1000'
+    // na ordem lexicográfica): a partir da 1000ª OS do mês o máximo voltava a
+    // 999 e todo `create` seguinte recalculava um número já existente. Mesma
+    // abordagem de `RdosService.generateNumero`. Sufixos não numéricos (números
+    // importados) contam como 0 em vez de quebrar a geração.
+    // `withDeleted`: o número de uma OS excluída não pode ser emitido de novo, e
+    // o TypeORM filtra a exclusão lógica também em `createQueryBuilder`.
+    const rows = await readFromMasterAcrossCompanySites(
+      this.serviceOrdersRepository.manager.connection,
+      this.tenantService,
+      companyId,
+      (qr) =>
+        this.serviceOrdersRepository
+          .createQueryBuilder('so')
+          .setQueryRunner(qr)
+          .withDeleted()
+          .select('so.numero', 'numero')
+          .where('so.company_id = :companyId', { companyId })
+          .andWhere('so.numero LIKE :prefix', { prefix: `${prefix}%` })
+          .getRawMany<{ numero: string }>(),
+    );
+    const lastSeq = rows.reduce((max, row) => {
+      const seq = Number(row.numero.slice(prefix.length)) || 0;
+      return seq > max ? seq : max;
+    }, 0);
     return `${prefix}${String(lastSeq + 1).padStart(3, '0')}`;
   }
 
@@ -128,24 +157,51 @@ export class ServiceOrdersService {
       );
     }
     const siteId = this.resolveWritableSiteId(dto.site_id, scope);
-    const numero = await this.generateNumero(companyId);
-    const order = this.serviceOrdersRepository.create({
-      ...dto,
-      numero,
-      company_id: companyId,
-      site_id: siteId,
-      status: dto.status ?? 'ativo',
-    });
-    try {
-      return await this.serviceOrdersRepository.save(order);
-    } catch (error) {
-      if (this.isDuplicateNumeroError(error)) {
-        throw new BadRequestException(
-          'Já existe uma ordem de serviço com este número na empresa atual.',
-        );
+    await assertTenantOwnedUserReference(
+      this.serviceOrdersRepository.manager.getRepository(User),
+      dto.responsavel_id,
+      scope,
+    );
+
+    // O número é gerado pelo servidor (lê o maior existente e soma 1), então
+    // duas criações simultâneas podem calcular o mesmo valor e uma delas
+    // esbarra no índice único. Isso não é um erro do usuário: recalcula e tenta
+    // de novo, algumas vezes, antes de desistir.
+    for (let attempt = 1; attempt <= MAX_NUMERO_ATTEMPTS; attempt += 1) {
+      const numero = await this.generateNumero(companyId);
+      const order = this.serviceOrdersRepository.create({
+        numero,
+        titulo: dto.titulo,
+        descricao_atividades: dto.descricao_atividades,
+        riscos_identificados: dto.riscos_identificados ?? null,
+        epis_necessarios: dto.epis_necessarios ?? null,
+        responsabilidades: dto.responsabilidades ?? null,
+        data_emissao: dto.data_emissao,
+        data_inicio: dto.data_inicio,
+        data_fim_previsto: dto.data_fim_previsto,
+        responsavel_id: dto.responsavel_id ?? null,
+        company_id: companyId,
+        site_id: siteId ?? null,
+        status: dto.status ?? 'ativo',
+      });
+
+      try {
+        return await this.serviceOrdersRepository.save(order);
+      } catch (error) {
+        if (!this.isDuplicateNumeroError(error)) {
+          throw error;
+        }
+        this.logger.warn({
+          event: 'service_order_create_duplicate_numero_retry',
+          companyId,
+          attempt,
+        });
       }
-      throw error;
     }
+
+    throw new BadRequestException(
+      'Não foi possível gerar um número único para a ordem de serviço. Tente novamente.',
+    );
   }
 
   async findPaginated(opts?: {
@@ -178,10 +234,14 @@ export class ServiceOrdersService {
       qb.andWhere('so.site_id = :site_id', { site_id: opts.site_id });
     }
     if (!scope.hasCompanyWideAccess) {
-      if (opts?.site_id && opts.site_id !== scope.siteId) {
+      if (opts?.site_id && !scope.siteIds.includes(opts.site_id)) {
         throw new ForbiddenException('Obra fora do escopo do usuário atual.');
       }
-      qb.andWhere('so.site_id = :site_id', { site_id: scope.siteId });
+      if (opts?.site_id) {
+        qb.andWhere('so.site_id = :site_id', { site_id: opts.site_id });
+      } else {
+        qb.andWhere('so.site_id IN (:...siteIds)', { siteIds: scope.siteIds });
+      }
     }
 
     const [data, total] = await qb.getManyAndCount();
@@ -191,14 +251,10 @@ export class ServiceOrdersService {
   async findOne(id: string): Promise<ServiceOrder> {
     const scope = this.getSiteAccessScopeOrThrow();
     const order = await this.serviceOrdersRepository.findOne({
-      where: {
-        id,
-        company_id: scope.companyId,
-        ...(!scope.hasCompanyWideAccess ? { site_id: scope.siteId } : {}),
-      },
+      where: { id, company_id: scope.companyId },
       relations: ['responsavel', 'site'],
     });
-    if (!order) {
+    if (!order || !isSiteVisibleToScope(order.site_id, scope)) {
       throw new NotFoundException(
         `Ordem de Serviço com ID ${id} não encontrada`,
       );
@@ -208,17 +264,85 @@ export class ServiceOrdersService {
 
   async update(id: string, dto: UpdateServiceOrderDto): Promise<ServiceOrder> {
     const order = await this.findOne(id);
+    if (dto.company_id !== undefined) {
+      throw new BadRequestException(
+        'company_id não é permitido no payload. O tenant autenticado define a empresa.',
+      );
+    }
+    // Capturada ANTES do `Object.assign`: é a versão sobre a qual esta edição
+    // foi feita.
+    const loadedVersion = order.row_version;
     const scope = this.getSiteAccessScopeOrThrow();
-    const siteId = this.resolveWritableSiteId(dto.site_id, scope);
+    // Sem `site_id` no payload a OS fica na obra em que está: cair na obra
+    // principal do usuário a moveria quando ele tem mais de uma.
+    const siteId = this.resolveWritableSiteId(
+      scope.hasCompanyWideAccess ? dto.site_id : dto.site_id || order.site_id,
+      scope,
+    );
+    if (dto.responsavel_id !== undefined) {
+      await assertTenantOwnedUserReference(
+        this.serviceOrdersRepository.manager.getRepository(User),
+        dto.responsavel_id,
+        scope,
+      );
+    }
     Object.assign(order, {
-      ...dto,
+      ...(dto.titulo !== undefined ? { titulo: dto.titulo } : {}),
+      ...(dto.descricao_atividades !== undefined
+        ? { descricao_atividades: dto.descricao_atividades }
+        : {}),
+      ...(dto.riscos_identificados !== undefined
+        ? { riscos_identificados: dto.riscos_identificados }
+        : {}),
+      ...(dto.epis_necessarios !== undefined
+        ? { epis_necessarios: dto.epis_necessarios }
+        : {}),
+      ...(dto.responsabilidades !== undefined
+        ? { responsabilidades: dto.responsabilidades }
+        : {}),
+      ...(dto.status !== undefined ? { status: dto.status } : {}),
+      ...(dto.data_emissao !== undefined
+        ? { data_emissao: dto.data_emissao }
+        : {}),
+      ...(dto.data_inicio !== undefined
+        ? { data_inicio: dto.data_inicio }
+        : {}),
+      ...(dto.data_fim_previsto !== undefined
+        ? { data_fim_previsto: dto.data_fim_previsto }
+        : {}),
+      ...(dto.responsavel_id !== undefined
+        ? { responsavel_id: dto.responsavel_id }
+        : {}),
       ...(siteId !== undefined ? { site_id: siteId } : {}),
     });
-    return this.serviceOrdersRepository.save(order);
+    return this.saveWithRowVersionCheck(order, loadedVersion);
+  }
+
+  /**
+   * Grava a OS numa transação que antes trava a linha e confere que
+   * `row_version` ainda é a lida (ver `lockAndAssertRowVersion`): sem isso, o
+   * `save` da entidade inteira reverteria colunas gravadas por outra
+   * requisição (por exemplo o PDF final) entre a leitura e a gravação.
+   */
+  private saveWithRowVersionCheck(
+    order: ServiceOrder,
+    loadedVersion: number,
+  ): Promise<ServiceOrder> {
+    return this.serviceOrdersRepository.manager.transaction(async (manager) => {
+      await lockAndAssertRowVersion(
+        manager,
+        ServiceOrder,
+        order.id,
+        loadedVersion,
+        'A ordem de serviço',
+      );
+      return manager.getRepository(ServiceOrder).save(order);
+    });
   }
 
   async updateStatus(id: string, newStatus: string): Promise<ServiceOrder> {
     const order = await this.findOne(id);
+    const loadedVersion = order.row_version;
     const allowed = ALLOWED_STATUS_TRANSITIONS[order.status] ?? [];
     if (!allowed.includes(newStatus)) {
       throw new BadRequestException(
@@ -226,7 +350,7 @@ export class ServiceOrdersService {
       );
     }
     order.status = newStatus;
-    return this.serviceOrdersRepository.save(order);
+    return this.saveWithRowVersionCheck(order, loadedVersion);
   }
 
   async remove(id: string): Promise<void> {
@@ -249,7 +373,7 @@ export class ServiceOrdersService {
       'so.deleted_at IS NULL',
     );
     if (!scope.hasCompanyWideAccess) {
-      qb.andWhere('so.site_id = :siteId', { siteId: scope.siteId });
+      qb.andWhere('so.site_id IN (:...siteIds)', { siteIds: scope.siteIds });
     }
     const orders = await qb.getMany();
 

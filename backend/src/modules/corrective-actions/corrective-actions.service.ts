@@ -1,9 +1,15 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   FindOptionsWhere,
   IsNull,
   LessThan,
+  Like,
   MoreThanOrEqual,
   Repository,
 } from 'typeorm';
@@ -34,6 +40,8 @@ import {
   OffsetPage,
   toOffsetPage,
 } from '../../shared/utils/offset-pagination.util';
+
+const ESCALATION_TITLE_PREFIX = 'Escalonamento SLA CAPA Nível';
 
 const DEFAULT_SLA_BY_PRIORITY: Record<
   'low' | 'medium' | 'high' | 'critical',
@@ -80,17 +88,57 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
     };
   }
 
-  private resolveWritableSiteId(
-    siteId: string | null | undefined,
+  private async assertResponsibleUserBelongsToCompany(
+    userId: string | null | undefined,
+    companyId: string,
+  ): Promise<void> {
+    if (!userId) return;
+    const user = await this.usersRepository.findOne({
+      where: { id: userId, company_id: companyId },
+      select: { id: true },
+    });
+    if (!user) {
+      throw new ForbiddenException(
+        'Responsável não permitido no escopo atual.',
+      );
+    }
+  }
+
+  private async assertSourceReferenceInCurrentScope(
+    sourceType: CorrectiveActionSource,
+    sourceId: string | null | undefined,
     scope: ResolvedSiteAccessScope,
-  ): string | undefined {
-    if (scope.hasCompanyWideAccess) {
-      return siteId ?? undefined;
+  ): Promise<void> {
+    if (!sourceId) return;
+    if (sourceType === 'manual') {
+      throw new BadRequestException(
+        'Ações manuais não podem ter uma origem vinculada.',
+      );
     }
-    if (siteId && siteId !== scope.siteId) {
-      throw new ForbiddenException('Obra fora do escopo do usuário atual.');
+
+    let sourceSiteId: string | undefined;
+    try {
+      if (sourceType === 'nonconformity') {
+        sourceSiteId = (await this.nonConformitiesService.findOne(sourceId))
+          .site_id;
+      } else {
+        sourceSiteId = (
+          await this.auditsService.findOne(sourceId, scope.companyId)
+        ).site_id;
+      }
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        throw new NotFoundException('Origem da ação não encontrada.');
+      }
+      throw error;
     }
-    return scope.siteId;
+
+    if (
+      !scope.hasCompanyWideAccess &&
+      (!sourceSiteId || !scope.siteIds.includes(sourceSiteId))
+    ) {
+      throw new NotFoundException('Origem da ação não encontrada.');
+    }
   }
 
   async findOne(
@@ -110,8 +158,21 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
   async create(
     dto: CreateCorrectiveActionDto,
     source: CorrectiveActionSource = 'manual',
+    trustedSourceSiteId?: string | null,
   ): Promise<CorrectiveAction> {
     const scope = this.getSiteAccessScopeOrThrow();
+    await this.assertResponsibleUserBelongsToCompany(
+      dto.responsible_user_id,
+      scope.companyId,
+    );
+    const sourceType = dto.source_type || source;
+    if (trustedSourceSiteId === undefined) {
+      await this.assertSourceReferenceInCurrentScope(
+        sourceType,
+        dto.source_id,
+        scope,
+      );
+    }
     const priority = dto.priority || 'medium';
     const slaDays =
       dto.sla_days ||
@@ -122,14 +183,22 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
       : this.addDays(slaDays);
 
     const entity = this.correctiveActionsRepository.create({
-      ...dto,
-      company_id: scope.companyId,
-      site_id: this.resolveWritableSiteId(dto.site_id, scope),
+      title: dto.title,
+      description: dto.description,
+      source_type: sourceType,
+      source_id: dto.source_id,
+      responsible_user_id: dto.responsible_user_id,
+      responsible_name: dto.responsible_name,
       due_date: dueDate,
-      source_type: dto.source_type || source,
-      status: dto.status || 'open',
       priority,
       sla_days: slaDays,
+      evidence_notes: dto.evidence_notes,
+      company_id: scope.companyId,
+      site_id:
+        trustedSourceSiteId === undefined
+          ? scope.siteId
+          : (trustedSourceSiteId ?? undefined),
+      status: 'open',
       escalation_level: 0,
     });
 
@@ -328,6 +397,7 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
         status: 'open',
       },
       'nonconformity',
+      nc.site_id ?? null,
     );
   }
 
@@ -496,6 +566,7 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
         status: 'open',
       },
       'audit',
+      audit.site_id ?? null,
     );
   }
 
@@ -504,6 +575,26 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
       relations: ['responsible_user', 'site'],
     });
     const scope = this.getSiteAccessScopeOrThrow();
+    if (dto.responsible_user_id !== undefined) {
+      await this.assertResponsibleUserBelongsToCompany(
+        dto.responsible_user_id,
+        scope.companyId,
+      );
+    }
+    if (dto.source_type !== undefined || dto.source_id !== undefined) {
+      const nextSourceType = dto.source_type ?? entity.source_type;
+      const nextSourceId =
+        dto.source_id !== undefined
+          ? dto.source_id
+          : dto.source_type === 'manual'
+            ? undefined
+            : entity.source_id;
+      await this.assertSourceReferenceInCurrentScope(
+        nextSourceType,
+        nextSourceId,
+        scope,
+      );
+    }
     const nextPriority = dto.priority || entity.priority;
     const nextSlaDays =
       dto.sla_days ||
@@ -511,15 +602,26 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
       DEFAULT_SLA_BY_PRIORITY[nextPriority] ||
       DEFAULT_SLA_BY_PRIORITY.medium;
 
-    Object.assign(entity, {
-      ...dto,
-      ...(dto.site_id !== undefined
-        ? { site_id: this.resolveWritableSiteId(dto.site_id, scope) }
-        : {}),
-      ...(dto.due_date ? { due_date: new Date(dto.due_date) } : {}),
-      priority: nextPriority,
-      sla_days: nextSlaDays,
-    });
+    if (dto.title !== undefined) entity.title = dto.title;
+    if (dto.description !== undefined) entity.description = dto.description;
+    if (dto.source_type !== undefined) entity.source_type = dto.source_type;
+    if (dto.source_id !== undefined) {
+      entity.source_id = dto.source_id;
+    } else if (dto.source_type === 'manual') {
+      entity.source_id = null;
+    }
+    if (dto.responsible_user_id !== undefined) {
+      entity.responsible_user_id = dto.responsible_user_id;
+    }
+    if (dto.responsible_name !== undefined) {
+      entity.responsible_name = dto.responsible_name;
+    }
+    if (dto.due_date !== undefined) entity.due_date = new Date(dto.due_date);
+    if (dto.priority !== undefined) entity.priority = nextPriority;
+    if (dto.sla_days !== undefined) entity.sla_days = nextSlaDays;
+    if (dto.evidence_notes !== undefined) {
+      entity.evidence_notes = dto.evidence_notes;
+    }
     return this.correctiveActionsRepository.save(entity);
   }
 
@@ -590,6 +692,22 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
 
+    // Deduplicação por (destinatário, título, ação). O título é igual para
+    // todas as ações do mesmo nível, então deduplicar só por título descartava
+    // o aviso das demais ações vencidas do mesmo responsável, enquanto o
+    // estado de escalonamento delas era gravado mesmo assim. Uma única consulta
+    // por execução substitui o `findOne` por destinatário.
+    const alreadySent =
+      overdueActions.length > 0
+        ? await this.loadTodaysEscalationKeys(scope.companyId, todayStart)
+        : new Set<string>();
+
+    // Todas as ações da varredura pertencem à mesma empresa (`scopedWhere`),
+    // então os gestores são resolvidos no máximo uma vez por execução.
+    let managerIds: Promise<string[]> | undefined;
+    const loadManagerIds = () =>
+      (managerIds ??= this.findEscalationManagerIds(scope.companyId));
+
     for (const action of overdueActions) {
       const currentLevel = action.escalation_level || 0;
       const nextLevel = Math.min(currentLevel + 1, 2);
@@ -598,26 +716,21 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
       }
 
       const recipients = await this.getEscalationRecipients(
-        action.company_id,
         action.responsible_user_id,
         nextLevel,
+        loadManagerIds,
       );
+      const title = this.escalationTitle(nextLevel);
 
       for (const recipientId of recipients) {
-        const existing = await this.notificationsRepository.findOne({
-          where: {
-            userId: recipientId,
-            title: `Escalonamento SLA CAPA Nível ${nextLevel}`,
-            createdAt: MoreThanOrEqual(todayStart),
-          },
-        });
-        if (existing) continue;
+        const dedupeKey = this.escalationKey(recipientId, title, action.id);
+        if (alreadySent.has(dedupeKey)) continue;
 
         await this.notificationsService.create({
           companyId: action.company_id,
           userId: recipientId,
           type: 'warning',
-          title: `Escalonamento SLA CAPA Nível ${nextLevel}`,
+          title,
           message: `Ação "${action.title}" está vencida. Prioridade ${action.priority.toUpperCase()}.`,
           data: {
             actionUrl: '/dashboard/corrective-actions',
@@ -627,9 +740,14 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
             dueDate: action.due_date,
           },
         });
+        alreadySent.add(dedupeKey);
         notificationsCreated += 1;
       }
 
+      // O estado só é gravado depois das notificações. Se este save falhar, a
+      // próxima execução repete a ação e a chave acima evita notificar de novo
+      // no mesmo dia: o passo é idempotente, sem precisar de transação
+      // atravessando o NotificationsService.
       action.escalation_level = nextLevel;
       action.last_reminder_at = new Date();
       await this.correctiveActionsRepository.save(action);
@@ -641,10 +759,65 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
     };
   }
 
-  private async getEscalationRecipients(
+  private escalationTitle(level: number): string {
+    return `${ESCALATION_TITLE_PREFIX} ${level}`;
+  }
+
+  private escalationKey(
+    userId: string,
+    title: string,
+    actionId: string,
+  ): string {
+    return `${userId}|${title}|${actionId}`;
+  }
+
+  /** Chaves (destinatário, título, ação) já notificadas hoje na empresa. */
+  private async loadTodaysEscalationKeys(
     companyId: string,
+    todayStart: Date,
+  ): Promise<Set<string>> {
+    const sent = await this.notificationsRepository.find({
+      select: ['userId', 'title', 'data'],
+      where: {
+        company_id: companyId,
+        title: Like(`${ESCALATION_TITLE_PREFIX} %`),
+        createdAt: MoreThanOrEqual(todayStart),
+      },
+    });
+
+    const keys = new Set<string>();
+    for (const notification of sent) {
+      const actionId = notification.data?.correctiveActionId;
+      if (typeof actionId === 'string') {
+        keys.add(
+          this.escalationKey(notification.userId, notification.title, actionId),
+        );
+      }
+    }
+    return keys;
+  }
+
+  private async findEscalationManagerIds(companyId: string): Promise<string[]> {
+    const users = await this.usersRepository.find({
+      where: { company_id: companyId, status: true },
+      relations: ['profile'],
+    });
+    return users
+      .filter((user) => {
+        const profile = user.profile?.nome?.toLowerCase() || '';
+        return (
+          profile.includes('administrador') ||
+          profile.includes('supervisor') ||
+          profile.includes('técnico')
+        );
+      })
+      .map((user) => user.id);
+  }
+
+  private async getEscalationRecipients(
     responsibleUserId: string | undefined,
     level: number,
+    loadManagerIds: () => Promise<string[]>,
   ): Promise<string[]> {
     const recipients = new Set<string>();
     if (responsibleUserId) {
@@ -652,20 +825,9 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
     }
 
     if (level >= 2) {
-      const managers = await this.usersRepository.find({
-        where: { company_id: companyId, status: true },
-        relations: ['profile'],
-      });
-      managers
-        .filter((user) => {
-          const profile = user.profile?.nome?.toLowerCase() || '';
-          return (
-            profile.includes('administrador') ||
-            profile.includes('supervisor') ||
-            profile.includes('técnico')
-          );
-        })
-        .forEach((user) => recipients.add(user.id));
+      for (const managerId of await loadManagerIds()) {
+        recipients.add(managerId);
+      }
     }
 
     return [...recipients];

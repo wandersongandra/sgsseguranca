@@ -24,6 +24,12 @@ import {
   RDO_ALLOWED_TRANSITIONS,
 } from "@/services/rdosService";
 import { exportCurrentRdoExcel } from "./rdoExcelExport";
+import { RDO_REMOVAL_SUCCESS_MESSAGE } from './rdoMessages';
+import {
+  canIssueInitialRdoFinalPdf,
+  hasStoredRdoFinalPdf,
+  resolveRdoPrintDisposition,
+} from "./rdoPdfGovernance";
 import {
   Plus,
   Search,
@@ -58,8 +64,7 @@ import {
 import { InlineCallout } from "@/components/ui/inline-callout";
 import { ListPageLayout } from "@/components/layout";
 import { cn } from "@/lib/utils";
-import { openPdfForPrint } from "@/lib/print-utils";
-import { openSafeExternalUrlInNewTab } from "@/lib/security/safe-external-url";
+import { openPdfBlobInNewTab, openPdfForPrint } from "@/lib/print-utils";
 import { useDocumentVideos } from "@/hooks/useDocumentVideos";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { base64ToPdfBlob, base64ToPdfFile } from "@/lib/pdf/pdfFile";
@@ -626,18 +631,26 @@ useEffect(() => {
       if (!tenantPageIsolation.isOperationCurrent(operation)) return null;
       const access = await rdosService.getPdfAccess(rdoId);
       if (!tenantPageIsolation.isOperationCurrent(operation)) return null;
-      return access.hasFinalPdf ? access : null;
+      return hasStoredRdoFinalPdf(access) ? access : null;
     },
     [tenantPageIsolation],
   );
 
-  const ensureGovernedPdf = useCallback(
+  const issueGovernedPdf = useCallback(
     async (rdo: Rdo, operation: RdoTenantOperation) => {
       if (!tenantPageIsolation.isOperationCurrent(operation)) return null;
-      const existingAccess = await getGovernedPdfAccess(rdo.id, operation);
+      const existingAccess = await rdosService.getPdfAccess(rdo.id);
       if (!tenantPageIsolation.isOperationCurrent(operation)) return null;
-      if (existingAccess) return existingAccess;
-      if (rdo.status !== "aprovado") return null;
+      if (hasStoredRdoFinalPdf(existingAccess)) return existingAccess;
+      if (
+        !canIssueInitialRdoFinalPdf(
+          rdo.status,
+          rdo.pdf_file_key,
+          existingAccess,
+        )
+      ) {
+        return null;
+      }
 
       const fullRdo = await rdosService.findOne(rdo.id);
       if (!tenantPageIsolation.isOperationCurrent(operation)) return null;
@@ -661,9 +674,12 @@ useEffect(() => {
       if (!tenantPageIsolation.isOperationCurrent(operation)) return null;
       toast.success("PDF final do RDO emitido e registrado com sucesso.");
       const access = await rdosService.getPdfAccess(rdo.id);
-      return tenantPageIsolation.isOperationCurrent(operation) ? access : null;
+      return tenantPageIsolation.isOperationCurrent(operation) &&
+        hasStoredRdoFinalPdf(access)
+        ? access
+        : null;
     },
-    [getGovernedPdfAccess, refreshRdoDashboard, tenantPageIsolation],
+    [refreshRdoDashboard, tenantPageIsolation],
   );
 
   const handleOpenCreate = async () => {
@@ -741,42 +757,31 @@ useEffect(() => {
       if (!isCurrent()) return;
       toast.info("Preparando impressão do RDO...");
 
-      const shouldUseGovernedPdf =
-        Boolean(rdo.pdf_file_key) || rdo.status === "aprovado";
+      const access = await rdosService.getPdfAccess(rdo.id);
+      if (!isCurrent()) return;
+      const disposition = resolveRdoPrintDisposition(
+        rdo.status,
+        rdo.pdf_file_key,
+        access,
+      );
 
-      if (shouldUseGovernedPdf) {
-        const access = await ensureGovernedPdf(rdo, operation);
+      if (disposition === "stored-final") {
+        if (access.message) toast.warning(access.message);
+        const officialBlob = await rdosService.downloadPdf(rdo.id);
         if (!isCurrent()) return;
-        if (access?.hasFinalPdf && access.url) {
-          openPdfForPrint(access.url, () => {
-            if (isCurrent()) {
-              toast.info(
-                "Pop-up bloqueado. Permita pop-ups para imprimir o PDF final do RDO.",
-              );
-            }
-          });
-          return;
-        }
+        const officialFileUrl = URL.createObjectURL(officialBlob);
+        openPdfForPrint(officialFileUrl, () => {
+          if (isCurrent()) {
+            toast.info(
+              "Pop-up bloqueado. Permita pop-ups para imprimir o PDF final do RDO.",
+            );
+          }
+        });
+        setTimeout(() => URL.revokeObjectURL(officialFileUrl), 60_000);
+        return;
+      }
 
-        if (access?.hasFinalPdf) {
-          toast.warning(
-            access.message ||
-              "O PDF final do RDO foi emitido, mas a URL segura não está disponível agora. Abrimos o download oficial do arquivo para impressão.",
-          );
-          const officialBlob = await rdosService.downloadPdf(rdo.id);
-          if (!isCurrent()) return;
-          const officialFileUrl = URL.createObjectURL(officialBlob);
-          openPdfForPrint(officialFileUrl, () => {
-            if (isCurrent()) {
-              toast.info(
-                "Pop-up bloqueado. Permita pop-ups para imprimir o PDF final do RDO.",
-              );
-            }
-          });
-          setTimeout(() => URL.revokeObjectURL(officialFileUrl), 60_000);
-          return;
-        }
-
+      if (disposition === "blocked") {
         throw new Error(
           "O RDO aprovado precisa do PDF final governado antes da impressão.",
         );
@@ -807,7 +812,7 @@ useEffect(() => {
       });
       setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
     },
-    [ensureGovernedPdf, tenantPageIsolation],
+    [tenantPageIsolation],
   );
 
   const validateRdoForm = () => {
@@ -1185,7 +1190,7 @@ useEffect(() => {
       if (!isCurrent()) return;
       await rdosService.delete(id);
       if (!isCurrent()) return;
-      toast.success("RDO excluído.");
+      toast.success(RDO_REMOVAL_SUCCESS_MESSAGE);
       await refreshRdoDashboard();
     } catch (error) {
       if (!isCurrent()) return;
@@ -1600,45 +1605,31 @@ useEffect(() => {
     void (async () => {
       try {
         if (!isCurrent()) return;
-        const shouldUseGovernedPdf =
-          Boolean(rdo.pdf_file_key) || rdo.status === "aprovado";
+        const access = await rdosService.getPdfAccess(rdo.id);
+        if (!isCurrent()) return;
+        const disposition = resolveRdoPrintDisposition(
+          rdo.status,
+          rdo.pdf_file_key,
+          access,
+        );
 
-        if (shouldUseGovernedPdf) {
-          const access =
-            canManageRdo && !rdo.pdf_file_key
-              ? await ensureGovernedPdf(rdo, operation)
-              : await getGovernedPdfAccess(rdo.id, operation);
+        if (disposition === "stored-final") {
+          if (access.message) toast.warning(access.message);
+          const officialBlob = await rdosService.downloadPdf(rdo.id);
           if (!isCurrent()) return;
-          if (access?.hasFinalPdf && access.url) {
-            openPdfForPrint(access.url, () => {
-              if (isCurrent()) {
-                toast.info(
-                  "Pop-up bloqueado. Permita pop-ups para imprimir o PDF final do RDO.",
-                );
-              }
-            });
-            return;
-          }
+          const fileURL = URL.createObjectURL(officialBlob);
+          openPdfForPrint(fileURL, () => {
+            if (isCurrent()) {
+              toast.info(
+                "Pop-up bloqueado. Permita pop-ups para imprimir o PDF final do RDO.",
+              );
+            }
+          });
+          setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
+          return;
+        }
 
-          if (access?.hasFinalPdf) {
-            toast.warning(
-              access.message ||
-                "O PDF final do RDO foi emitido, mas a URL segura não está disponível agora. Abrimos o download oficial do arquivo para impressão.",
-            );
-            const officialBlob = await rdosService.downloadPdf(rdo.id);
-            if (!isCurrent()) return;
-            const fileURL = URL.createObjectURL(officialBlob);
-            openPdfForPrint(fileURL, () => {
-              if (isCurrent()) {
-                toast.info(
-                  "Pop-up bloqueado. Permita pop-ups para imprimir o PDF final do RDO.",
-                );
-              }
-            });
-            setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
-            return;
-          }
-
+        if (disposition === "blocked") {
           throw new Error(
             "O RDO aprovado precisa do PDF final governado antes da impressão.",
           );
@@ -1680,7 +1671,7 @@ useEffect(() => {
 
         const access =
           canManageRdo && !rdo.pdf_file_key
-            ? await ensureGovernedPdf(rdo, operation)
+            ? await issueGovernedPdf(rdo, operation)
             : await getGovernedPdfAccess(rdo.id, operation);
         if (!isCurrent()) return;
         if (!access) {
@@ -1690,47 +1681,25 @@ useEffect(() => {
           return;
         }
 
-        if (!access.hasFinalPdf) {
+        if (!hasStoredRdoFinalPdf(access)) {
           toast.error(
             "O RDO ainda não possui PDF final governado disponível.",
           );
           return;
         }
 
-        if (!access.url) {
-          toast.warning(
-            access.message ||
-              "PDF final emitido, mas a URL segura não está disponível no momento. Abrimos o download oficial do arquivo.",
-          );
-          const officialBlob = await rdosService.downloadPdf(rdo.id);
-          if (!isCurrent()) return;
-          const fileUrl = URL.createObjectURL(officialBlob);
-          const openedWindow = window.open(
-            fileUrl,
-            "_blank",
-            "noopener,noreferrer",
-          );
-          if (!openedWindow) {
-            toast.error(
-              "Não foi possível abrir o PDF final em uma nova janela. Permita pop-ups para continuar.",
-            );
-            URL.revokeObjectURL(fileUrl);
-            return;
-          }
-          setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000);
-          return;
-        }
-
-        const opened = openSafeExternalUrlInNewTab(access.url, () => {
+        if (access.message) toast.warning(access.message);
+        const officialBlob = await rdosService.downloadPdf(rdo.id);
+        if (!isCurrent()) return;
+        const fileUrl = URL.createObjectURL(officialBlob);
+        const opened = openPdfBlobInNewTab(fileUrl, () => {
           if (isCurrent()) {
             toast.error(
               "Não foi possível abrir o PDF final em uma nova janela. Permita pop-ups para continuar.",
             );
           }
         });
-        if (!opened) {
-          return;
-        }
+        if (!opened) return;
       } catch (error) {
         if (!isCurrent()) return;
         logger.error("Erro ao emitir/abrir PDF final do RDO:", error);
@@ -1740,7 +1709,7 @@ useEffect(() => {
     [
       activeCompanyId,
       canManageRdo,
-      ensureGovernedPdf,
+      issueGovernedPdf,
       getGovernedPdfAccess,
       tenantPageIsolation,
     ],
@@ -1788,9 +1757,10 @@ useEffect(() => {
       toast.success("RDO assinado com sucesso!");
       setSignModal(null);
       setSignForm({ nome: "", cpf: "", tipo: "responsavel" });
-    } catch {
+    } catch (error) {
       if (!isCurrent()) return;
-      toast.error("Erro ao assinar RDO.");
+      logger.error("Erro ao assinar RDO:", error);
+      toast.error(getApiErrorMessage(error) || "Erro ao assinar RDO.");
     } finally {
       if (isCurrent()) setSigning(false);
     }
@@ -1823,7 +1793,7 @@ useEffect(() => {
     try {
       const access = await rdosService.getPdfAccess(emailRdoId);
       if (!isCurrent()) return;
-      if (!access.hasFinalPdf) {
+      if (!hasStoredRdoFinalPdf(access)) {
         toast.info(
           access.message ||
             "Emita o PDF final governado antes de enviar este RDO por e-mail.",

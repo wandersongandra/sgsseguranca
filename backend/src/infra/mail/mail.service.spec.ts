@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { MailService } from './mail.service';
 import { ConfigService } from '@nestjs/config';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import nodemailer from 'nodemailer';
+import nodemailer, { type Transporter } from 'nodemailer';
 import { MailLog } from './entities/mail-log.entity';
 import { EpisService } from '../../modules/epis/epis.service';
 import { TrainingsService } from '../../modules/trainings/trainings.service';
@@ -518,7 +518,7 @@ describe('MailService', () => {
       });
       const smtpTransport = {
         sendMail: smtpSendMail,
-      } as unknown as nodemailer.Transporter;
+      } as unknown as Transporter;
       const createTransportSpy = jest.spyOn(nodemailer, 'createTransport');
       createTransportSpy.mockImplementation(
         (() => smtpTransport) as typeof nodemailer.createTransport,

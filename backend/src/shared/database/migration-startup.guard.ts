@@ -1,21 +1,15 @@
 import appDataSource from '../../data-source';
 import { DataSource } from 'typeorm';
+import { createRequire } from 'node:module';
 import migrationCompatibility from '../../../migration-history-compatibility.json';
+const migrationPolicyRequire = createRequire(__filename);
+const { resolveDeferredMigrationIds: resolveMigrationDeferrals } =
+  migrationPolicyRequire('../../../scripts/migration-deferral-policy.cjs') as {
+    resolveDeferredMigrationIds: (env?: NodeJS.ProcessEnv) => string[];
+  };
 
 const LEGACY_MIGRATION_ALIASES: Record<string, string> =
   migrationCompatibility.aliases;
-
-const DEFERRED_PRODUCTION_MIGRATION_IDS = [
-  '1709000000086',
-  '1709000000087',
-  '1709000000088',
-  '1709000000089',
-  '1709000000090',
-  '1709000000091',
-  '1709000000092',
-  '1709000000093',
-  '1709000000094',
-];
 
 type MigrationMetadata = {
   name?: string;
@@ -48,26 +42,6 @@ export function shouldRequireNoPendingMigrations(
     .toLowerCase();
 
   return isProd && pendingMigrationPolicy !== 'false';
-}
-
-function resolveDeferredMigrationIds(
-  env: NodeJS.ProcessEnv = process.env,
-): Set<string> {
-  const rawValue = (env.MIGRATION_DEFERRED_IDS || '').trim();
-  if (rawValue.length > 0) {
-    return new Set(
-      rawValue
-        .split(',')
-        .map((value) => value.trim())
-        .filter(Boolean),
-    );
-  }
-
-  if (env.NODE_ENV === 'production') {
-    return new Set(DEFERRED_PRODUCTION_MIGRATION_IDS);
-  }
-
-  return new Set();
 }
 
 function isDeferredMigration(
@@ -137,7 +111,7 @@ export async function assertNoPendingMigrationsInProd(): Promise<void> {
     );
   }
 
-  const deferredMigrationIds = resolveDeferredMigrationIds(process.env);
+  const deferredMigrationIds = new Set(resolveMigrationDeferrals(process.env));
   let initializedHere = false;
   const dataSource: DataSource = appDataSource;
 

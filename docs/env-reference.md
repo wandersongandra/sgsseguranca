@@ -145,7 +145,9 @@
 | `AWS_SECRET_ACCESS_KEY` | Sim (prod) | |
 | `AWS_S3_BUCKET` | Sim (prod) | |
 | `AWS_ENDPOINT` | Sim (prod) | `https://s3.us-west-xxx.backblazeb2.com` |
+| `AWS_S3_PUBLIC_ENDPOINT` | Não | Endpoint exclusivo para URLs presignadas; se vazio, mantém o endpoint de storage atual. |
 | `AWS_REGION` | Não | `auto` |
+| `NEXT_PUBLIC_STORAGE_ALLOWED_URL_PREFIXES` | Sim para downloads diretos no frontend | Lista separada por vírgulas de origens HTTPS e prefixos exatos de bucket. Ex.: `https://s3.us-east-005.backblazeb2.com/meu-bucket` ou `https://meu-bucket.r2.cloudflarestorage.com/`. Não use curingas nem sufixos de provedor. |
 
 ---
 
@@ -230,7 +232,7 @@
 | Variável | Default | Descrição |
 |----------|---------|-----------|
 | `DEV_LOGIN_BYPASS` | `false` | Login sem DB |
-| `DEV_ADMIN_CPF` | — | CPF do admin bypass |
+| `DEV_ADMIN_CPF` | — | CPF do usuário de desenvolvimento; sem valor padrão |
 | `DISABLE_LOGIN_THROTTLE_IN_DEV` | `false` | Desliga throttle em dev |
 | `N1_QUERY_DETECTION_ENABLED` | `false` | Detecta N+1 queries |
 

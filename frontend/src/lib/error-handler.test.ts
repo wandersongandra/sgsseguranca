@@ -1,5 +1,50 @@
 import { AxiosError, type InternalAxiosRequestConfig } from "axios";
-import { extractApiErrorMessage } from "./error-handler";
+import { toast } from "sonner";
+import { extractApiErrorMessage, handleApiError } from "./error-handler";
+
+jest.mock("sonner", () => ({
+  toast: { error: jest.fn(), success: jest.fn() },
+}));
+
+function conflictError(data: unknown) {
+  const error = new AxiosError("conflict");
+  error.response = {
+    status: 409,
+    statusText: "Conflict",
+    headers: {},
+    config: {} as InternalAxiosRequestConfig,
+    data,
+  };
+  return error;
+}
+
+describe("handleApiError — conflito (409)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("mostra a mensagem do backend em vez do erro genérico", () => {
+    handleApiError(
+      conflictError({
+        message:
+          "O checklist foi alterado por outra requisição enquanto você editava. Recarregue e tente novamente.",
+      }),
+      "Checklist",
+    );
+
+    expect(toast.error).toHaveBeenCalledWith(
+      "O checklist foi alterado por outra requisição enquanto você editava. Recarregue e tente novamente.",
+    );
+  });
+
+  it("usa uma mensagem de conflito quando o backend não envia texto", () => {
+    handleApiError(conflictError({}), "Checklist");
+
+    expect(toast.error).toHaveBeenCalledWith(
+      expect.stringContaining("Recarregue e tente novamente"),
+    );
+  });
+});
 
 describe("extractApiErrorMessage", () => {
   it("normalizes validation messages from JSON payloads", async () => {

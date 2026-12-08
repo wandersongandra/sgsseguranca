@@ -8,6 +8,7 @@ import type { DocumentRegistryService } from '../document-registry/document-regi
 import type { DocumentRegistryEntry } from '../document-registry/entities/document-registry.entity';
 import type { MetricsService } from '../../shared/observability/metrics.service';
 import { markAuthorizedStorageReference } from '../../shared/storage/storage-object-reference';
+import type { SignaturesService } from '../signatures/signatures.service';
 
 describe('TrainingsService governed pdf', () => {
   let repository: Pick<Repository<Training>, 'findOne'>;
@@ -23,10 +24,11 @@ describe('TrainingsService governed pdf', () => {
   >;
   let documentGovernanceService: Pick<
     DocumentGovernanceService,
-    'registerFinalDocument'
+    'registerFinalDocument' | 'removeFinalDocumentReference'
   >;
   let documentRegistryService: Pick<DocumentRegistryService, 'findByDocument'>;
   let metricsService: Pick<MetricsService, 'incrementTrainingRegistered'>;
+  let signaturesService: Pick<SignaturesService, 'findByDocument'>;
   let service: TrainingsService;
 
   const makeTraining = (overrides: Partial<Training> = {}): Training =>
@@ -87,12 +89,16 @@ describe('TrainingsService governed pdf', () => {
           } as unknown as DocumentRegistryEntry,
         }),
       ),
+      removeFinalDocumentReference: jest.fn(),
     };
     documentRegistryService = {
       findByDocument: jest.fn(() => Promise.resolve(null)),
     };
     metricsService = {
       incrementTrainingRegistered: jest.fn(),
+    };
+    signaturesService = {
+      findByDocument: jest.fn(() => Promise.resolve([])),
     };
 
     service = new TrainingsService(
@@ -104,6 +110,7 @@ describe('TrainingsService governed pdf', () => {
       {
         issueToken: jest.fn().mockResolvedValue('token-mock'),
       } as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
+      signaturesService as SignaturesService,
       metricsService as MetricsService,
     );
   });
@@ -166,6 +173,58 @@ describe('TrainingsService governed pdf', () => {
     });
   });
 
+  it('recusa substituir certificado registrado antes de tocar no storage', async () => {
+    (repository.findOne as jest.Mock).mockResolvedValue(
+      makeTraining({ pdf_file_key: undefined }),
+    );
+    (documentRegistryService.findByDocument as jest.Mock).mockResolvedValueOnce(
+      { file_key: 'documents/company-1/trainings/training-1/final.pdf' },
+    );
+    const file = {
+      originalname: 'treinamento-final.pdf',
+      mimetype: 'application/pdf',
+      buffer: Buffer.from('%PDF-replacement'),
+    } as Express.Multer.File;
+
+    await expect(
+      service.attachPdf('training-1', file, 'user-1'),
+    ).rejects.toThrow('Treinamento já possui certificado final governado');
+
+    expect(
+      documentStorageService.uploadFileWithCapability,
+    ).not.toHaveBeenCalled();
+    expect(
+      documentGovernanceService.registerFinalDocument,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('gera códigos distintos para certificados da mesma NR no mesmo ano', async () => {
+    (repository.findOne as jest.Mock)
+      .mockResolvedValueOnce(
+        makeTraining({ id: 'aaaaaaaa-1111-4222-8333-444444444444' }),
+      )
+      .mockResolvedValueOnce(
+        makeTraining({ id: 'bbbbbbbb-1111-4222-8333-444444444444' }),
+      );
+
+    const first = await service.getValidationContext('first');
+    const second = await service.getValidationContext('second');
+
+    expect(first.documentCode).toBe('TRN-2026-AAAAAAAA1111');
+    expect(second.documentCode).toBe('TRN-2026-BBBBBBBB1111');
+  });
+
+  it('mantém o código registrado de um certificado já emitido', async () => {
+    (repository.findOne as jest.Mock).mockResolvedValue(makeTraining());
+    (documentRegistryService.findByDocument as jest.Mock).mockResolvedValue({
+      document_code: 'TRN-2026-NR35',
+    });
+
+    await expect(
+      service.getValidationContext('training-1'),
+    ).resolves.toMatchObject({ documentCode: 'TRN-2026-NR35' });
+  });
+
   it('getPdfAccess retorna not_emitted quando treinamento nao possui PDF oficial', async () => {
     (repository.findOne as jest.Mock).mockResolvedValue(
       makeTraining({ pdf_file_key: undefined }),
@@ -221,5 +280,32 @@ describe('TrainingsService governed pdf', () => {
       documentCode: 'TRN-2026-NR35',
       url: 'https://storage.example.com/training.pdf',
     });
+  });
+
+  it('remove bloqueia treinamento com certificado PDF final', async () => {
+    (repository.findOne as jest.Mock).mockResolvedValue(
+      makeTraining({ pdf_file_key: 'documents/company-1/training/final.pdf' }),
+    );
+
+    await expect(service.remove('training-1')).rejects.toThrow(
+      'Somente treinamentos sem certificado (PDF) final podem ser removidos',
+    );
+    expect(
+      documentGovernanceService.removeFinalDocumentReference,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('remove bloqueia treinamento assinado', async () => {
+    (repository.findOne as jest.Mock).mockResolvedValue(makeTraining());
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { id: 'signature-1' },
+    ]);
+
+    await expect(service.remove('training-1')).rejects.toThrow(
+      'Treinamento assinado não pode ser alterado',
+    );
+    expect(
+      documentGovernanceService.removeFinalDocumentReference,
+    ).not.toHaveBeenCalled();
   });
 });

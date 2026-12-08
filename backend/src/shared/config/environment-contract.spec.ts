@@ -22,6 +22,7 @@ function apiEnvironment(): NodeJS.ProcessEnv {
     REDIS_DISABLED: 'true',
     MAIL_ENABLED: 'false',
     FEATURE_AI_ENABLED: 'false',
+    AI_IMAGE_ANALYSIS_ENABLED: 'false',
     FIELD_ENCRYPTION_ENABLED: 'true',
     FIELD_ENCRYPTION_KEY: strong('field'),
     FIELD_ENCRYPTION_HASH_KEY: strong('hash'),
@@ -45,6 +46,19 @@ describe('environment contract', () => {
     expect(() =>
       assertNoUnknownSgsEnvironmentKeys({ ...env, JWT_AUDIENCEE: undefined }),
     ).not.toThrow();
+  });
+
+  it('reconhece o opt-in de imagem no contrato e exige booleano definido', () => {
+    const env = { ...apiEnvironment(), AI_IMAGE_ANALYSIS_ENABLED: 'true' };
+
+    expect(() => assertNoUnknownSgsEnvironmentKeys(env)).not.toThrow();
+    expect(parseStrictBoolean(env, 'AI_IMAGE_ANALYSIS_ENABLED')).toBe(true);
+    expect(() =>
+      parseStrictBoolean(
+        { ...env, AI_IMAGE_ANALYSIS_ENABLED: 'enabled' },
+        'AI_IMAGE_ANALYSIS_ENABLED',
+      ),
+    ).toThrow('AI_IMAGE_ANALYSIS_ENABLED: INVALID_BOOLEAN');
   });
 
   it('aceita metadata de identidade do build no runtime', () => {
@@ -123,6 +137,29 @@ describe('environment contract', () => {
     ).not.toThrow();
   });
 
+  it('aceita o rollout de criptografia em repouso apenas com criptografia ativa', () => {
+    expect(() =>
+      validateCommonEnvironment(
+        {
+          ...apiEnvironment(),
+          FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED: 'true',
+        },
+        { component: 'api' },
+      ),
+    ).not.toThrow();
+
+    expect(() =>
+      validateCommonEnvironment(
+        {
+          ...apiEnvironment(),
+          FIELD_ENCRYPTION_ENABLED: 'false',
+          FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED: 'true',
+        },
+        { component: 'api' },
+      ),
+    ).toThrow('FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED');
+  });
+
   it('aceita um alias de cada grupo de credenciais do banco', () => {
     const env: NodeJS.ProcessEnv = {
       ...apiEnvironment(),
@@ -141,6 +178,31 @@ describe('environment contract', () => {
     expect(() => validateCommonEnvironment(env, { component: 'api' })).toThrow(
       'DATABASE_URL or database host credentials: REQUIRED',
     );
+  });
+
+  it('restringe SQLite a development e test', () => {
+    for (const databaseType of ['sqlite', 'better-sqlite3']) {
+      expect(() =>
+        validateCommonEnvironment(
+          { ...apiEnvironment(), DATABASE_TYPE: databaseType },
+          { component: 'api' },
+        ),
+      ).toThrow('DATABASE_TYPE: SQLITE_LOCAL_ONLY');
+
+      for (const nodeEnv of ['development', 'test']) {
+        expect(() =>
+          validateCommonEnvironment(
+            {
+              ...apiEnvironment(),
+              NODE_ENV: nodeEnv,
+              DATABASE_TYPE: databaseType,
+              DATABASE_URL: '',
+            },
+            { component: 'api' },
+          ),
+        ).not.toThrow();
+      }
+    }
   });
 
   it('exige modo explícito de proxy em ambiente semelhante à produção', () => {
@@ -267,6 +329,31 @@ describe('environment contract', () => {
     ).toThrow(
       'SIGNATURE_TIMESTAMP_SECRET: MUST_DIFFER_FROM_JWT_REFRESH_SECRET',
     );
+  });
+
+  it('exige segredo MFA dedicado e distinto dos JWTs em produção', () => {
+    const missing = { ...apiEnvironment(), NODE_ENV: 'production' };
+    expect(() =>
+      validateCommonEnvironment(missing, { component: 'api' }),
+    ).toThrow('MFA_JWT_SECRET: REQUIRED_IN_PRODUCTION');
+
+    const sharedWithAccess = {
+      ...apiEnvironment(),
+      NODE_ENV: 'production',
+      MFA_JWT_SECRET: strong('access'),
+    };
+    expect(() =>
+      validateCommonEnvironment(sharedWithAccess, { component: 'api' }),
+    ).toThrow('MFA_JWT_SECRET: MUST_DIFFER_FROM_APPLICATION_JWT_SECRETS');
+
+    const sharedWithRefresh = {
+      ...apiEnvironment(),
+      NODE_ENV: 'production',
+      MFA_JWT_SECRET: strong('refresh'),
+    };
+    expect(() =>
+      validateCommonEnvironment(sharedWithRefresh, { component: 'api' }),
+    ).toThrow('MFA_JWT_SECRET: MUST_DIFFER_FROM_APPLICATION_JWT_SECRETS');
   });
 
   it('aceita rotação com chave ativa separada e chaves históricas somente-verificação', () => {

@@ -14,7 +14,6 @@ import {
   type EntityManager,
   type EntityTarget,
   DataSource,
-  In,
   IsNull,
   Repository,
 } from 'typeorm';
@@ -65,6 +64,11 @@ import {
   hashSignatureEvidence,
   isAcceptedSignatureType,
 } from './signature-proof.util';
+
+export type RemovedSignatureEvidence = {
+  removedCount: number;
+  evidenceFiles: Array<Pick<Signature, 'id' | 'signature_data_key'>>;
+};
 
 type SignatureWriteInput = Omit<CreateSignatureDto, 'company_id'> & {
   company_id?: string;
@@ -309,12 +313,17 @@ export class SignaturesService {
         document_id: input.document_id,
         document_type: documentType,
         ...(effectiveCompanyId ? { company_id: effectiveCompanyId } : {}),
+        deleted_at: IsNull(),
       };
       const replacedSignatures = await signatureRepository.find({
         where,
         select: ['id', 'signature_data_key'],
       });
-      await signatureRepository.delete(where);
+      if (replacedSignatures.length > 0) {
+        throw new ConflictException(
+          'Assinaturas registradas não podem ser substituídas. Gere uma nova versão do documento.',
+        );
+      }
 
       const created: Signature[] = [];
       for (const signatureInput of input.signatures) {
@@ -659,6 +668,29 @@ export class SignaturesService {
     );
   }
 
+  async hasActiveSignatures(
+    documentId: string,
+    documentType: string,
+  ): Promise<boolean> {
+    const normalizedDocumentType =
+      this.normalizeLegacyReadDocumentType(documentType);
+    await this.assertDocumentSiteVisibleForCurrentScope({
+      documentId,
+      documentType: normalizedDocumentType,
+    });
+    const tenantId = this.tenantService.getTenantId();
+    const signature = await this.signaturesRepository.findOne({
+      where: {
+        document_id: documentId,
+        document_type: normalizedDocumentType,
+        ...(tenantId ? { company_id: tenantId } : {}),
+        deleted_at: IsNull(),
+      },
+      select: ['id'],
+    });
+    return Boolean(signature);
+  }
+
   private async hydrateSignaturesData(
     signatures: Signature[],
   ): Promise<Signature[]> {
@@ -719,11 +751,8 @@ export class SignaturesService {
       companyId: signature.company_id || tenantId || null,
     });
 
-    // Alinhado para soft delete (a entidade suporta deleted_at). Preserva histórico de assinaturas para auditoria/forense.
-    await this.signaturesRepository.softDelete({ id: signature.id });
-    await this.cleanupSignatureEvidenceFiles(
-      [signature],
-      `signatures:remove:${signature.id}`,
+    throw new ConflictException(
+      'Assinaturas registradas não podem ser removidas. Gere uma nova versão do documento.',
     );
   }
 
@@ -775,25 +804,33 @@ export class SignaturesService {
       companyId: tenantId || signatures[0]?.company_id || null,
     });
 
-    // Uso de softDelete para alinhamento com soft-delete de documentos (checklists, etc).
-    // Evidências de arquivo são limpas, mas o registro de assinatura permanece para trilha forense.
-    await this.signaturesRepository.softDelete({
-      id: In(signatures.map((signature) => signature.id)),
-    });
-    await this.cleanupSignatureEvidenceFiles(
-      signatures,
-      `signatures:remove-document:${document_id}`,
+    throw new ConflictException(
+      'Assinaturas registradas não podem ser removidas. Gere uma nova versão do documento.',
     );
   }
 
+  /**
+   * Invalida (soft delete) as assinaturas ativas de um documento DENTRO da
+   * transação do chamador, para que a invalidação confirme ou desfaça junto com
+   * a mudança do documento que a motivou.
+   *
+   * Os arquivos de evidência externalizados NÃO são apagados aqui (o storage não
+   * participa da transação): o chamador deve passar `evidenceFiles` a
+   * `cleanupRemovedSignatureEvidence` só depois do commit.
+   *
+   * Só as assinaturas ativas são afetadas: sem `deleted_at IS NULL`, repetir a
+   * invalidação reescreveria a data de exclusão das já invalidadas e inflaria a
+   * contagem.
+   */
   async removeByDocumentSystem(
+    manager: EntityManager,
     document_id: string,
     document_type: string,
     knownDocumentScope?: {
       companyId: string;
       siteId?: string | null;
     },
-  ): Promise<number> {
+  ): Promise<RemovedSignatureEvidence> {
     const tenantId = this.tenantService.getTenantId();
     if (knownDocumentScope) {
       this.assertKnownDocumentScopeVisibleForCurrentScope(knownDocumentScope);
@@ -803,27 +840,31 @@ export class SignaturesService {
         documentType: document_type,
       });
     }
-    const where = tenantId
-      ? {
-          document_id,
-          document_type,
-          company_id: tenantId,
-        }
-      : {
-          document_id,
-          document_type,
-        };
-    const signatures = await this.signaturesRepository.find({
-      where: { ...where, deleted_at: IsNull() },
+    const where = {
+      document_id,
+      document_type,
+      ...(tenantId ? { company_id: tenantId } : {}),
+      deleted_at: IsNull(),
+    };
+    const signatureRepository = manager.getRepository(Signature);
+    const evidenceFiles = await signatureRepository.find({
+      where,
       select: ['id', 'signature_data_key'],
     });
-    const deleteResult = await this.signaturesRepository.softDelete(where);
-    await this.cleanupSignatureEvidenceFiles(
-      signatures,
-      `signatures:remove-document-system:${document_id}`,
-    );
+    const deleteResult = await signatureRepository.softDelete(where);
 
-    return deleteResult.affected ?? 0;
+    return { removedCount: deleteResult.affected ?? 0, evidenceFiles };
+  }
+
+  /** Apaga do storage as evidências devolvidas por `removeByDocumentSystem`. */
+  async cleanupRemovedSignatureEvidence(
+    evidenceFiles: RemovedSignatureEvidence['evidenceFiles'],
+    documentId: string,
+  ): Promise<void> {
+    await this.cleanupSignatureEvidenceFiles(
+      evidenceFiles,
+      `signatures:remove-document-system:${documentId}`,
+    );
   }
 
   async verifyById(signatureId: string): Promise<{
@@ -1134,7 +1175,7 @@ export class SignaturesService {
         }
 
         if (hasGovernedFinalPdf || apr.pdf_file_key) {
-          throw new BadRequestException(
+          throw new ConflictException(
             'APR com PDF final emitido está bloqueada para alterações de assinatura. Gere uma nova versão para seguir com alterações.',
           );
         }
@@ -1152,14 +1193,14 @@ export class SignaturesService {
           approvalProgressRows[0]?.count ?? 0,
         );
         if (approvalProgressCount > 0) {
-          throw new BadRequestException(
+          throw new ConflictException(
             'APR com aprovação em andamento está bloqueada para alterações de assinatura. Gere uma nova versão para ajustar signatários.',
           );
         }
 
         const isPendingApr = String(apr.status) === String(AprStatus.PENDENTE);
         if (!isPendingApr) {
-          throw new BadRequestException(
+          throw new ConflictException(
             'Somente APRs pendentes podem ter assinaturas alteradas diretamente. Use nova versão se precisar ajustar signatários.',
           );
         }
@@ -1817,7 +1858,7 @@ export class SignaturesService {
       return;
     }
 
-    throw new BadRequestException(
+    throw new ConflictException(
       `${input.documentLabel} com PDF final emitido está bloqueado para alterações de assinatura.`,
     );
   }

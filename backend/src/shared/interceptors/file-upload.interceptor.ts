@@ -1,10 +1,22 @@
 ﻿import { BadRequestException } from '@nestjs/common';
 import { diskStorage } from 'multer';
+import { ServiceUnavailableException } from '@nestjs/common';
 import type { MulterOptions } from '@nestjs/platform-express/multer/interfaces/multer-options.interface';
 import { mkdirSync } from 'fs';
-import { open, readFile, realpath, readdir, stat, unlink } from 'fs/promises';
+import {
+  mkdir,
+  open,
+  readFile,
+  realpath,
+  readdir,
+  stat,
+  unlink,
+} from 'fs/promises';
 import * as path from 'path';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
+import { createReadStream } from 'node:fs';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { resolveSgsTempDirectory } from '../temp-directory.util';
 import { detectMimeFromMagicBytes } from '../utils/detect-mime.util';
 
@@ -37,7 +49,35 @@ type UploadLogger = {
 
 export type FileInspectionServiceLike = {
   inspect(buffer: Buffer, filename: string): Promise<unknown>;
+  inspectStream?(
+    stream: Readable,
+    filename: string,
+  ): Promise<{ clean?: boolean; provider?: string }>;
 };
+
+export type InspectedUploadedVideo = {
+  file: Express.Multer.File;
+  fileHash: string;
+  sizeBytes: number;
+};
+
+function createVideoSizeException(sizeBytes: number): BadRequestException {
+  const maxVideoSizeMb = Math.round(
+    GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES / 1024 / 1024,
+  );
+  return new BadRequestException(
+    `Vídeo excede tamanho máximo de ${maxVideoSizeMb}MB. Tamanho atual: ${Math.round(sizeBytes / 1024 / 1024)}MB`,
+  );
+}
+
+function assertVideoSize(sizeBytes: number): void {
+  if (sizeBytes <= 0) {
+    throw new BadRequestException('Falha ao ler o arquivo enviado.');
+  }
+  if (sizeBytes > GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES) {
+    throw createVideoSizeException(sizeBytes);
+  }
+}
 
 export type TempUploadCleanupSummary = {
   directory: string;
@@ -300,11 +340,135 @@ export async function assertUploadedVideo(
     throw new BadRequestException(missingFileMessage);
   }
 
+  if (file.path && fileInspectionService?.inspectStream && !file.buffer) {
+    return (
+      await assertUploadedVideoAndHash(
+        file,
+        missingFileMessage,
+        fileInspectionService,
+      )
+    ).file;
+  }
+
+  assertVideoSize(file.size || file.buffer?.byteLength || 0);
+
   // Prioritize magic bytes + FileInspection before any mime/extension trust
   const buffer = await readUploadedFileBuffer(file, missingFileMessage);
   validateVideoMagicBytes(buffer);
   await inspectUploadedFileBuffer(buffer, file, fileInspectionService);
   return file;
+}
+
+export async function assertUploadedVideoAndHash(
+  file: Express.Multer.File | undefined,
+  missingFileMessage = 'Nenhum arquivo enviado',
+  fileInspectionService?: FileInspectionServiceLike,
+): Promise<InspectedUploadedVideo> {
+  if (!file) {
+    throw new BadRequestException(missingFileMessage);
+  }
+
+  const declaredSize = file.size || file.buffer?.byteLength || 0;
+  assertVideoSize(declaredSize);
+
+  if (file.buffer) {
+    if (file.buffer.byteLength !== declaredSize) {
+      throw new BadRequestException('Tamanho do arquivo enviado inválido.');
+    }
+    validateVideoMagicBytes(file.buffer);
+    await inspectUploadedFileBuffer(file.buffer, file, fileInspectionService);
+    return {
+      file,
+      fileHash: createHash('sha256').update(file.buffer).digest('hex'),
+      sizeBytes: file.buffer.byteLength,
+    };
+  }
+
+  if (!file.path) {
+    throw new BadRequestException('Falha ao ler o arquivo enviado.');
+  }
+  if (!fileInspectionService?.inspectStream) {
+    throw new ServiceUnavailableException(
+      'Inspeção em streaming indisponível. Upload de vídeo bloqueado.',
+    );
+  }
+
+  const filePath = resolveTempUploadPath(file.path);
+  const source = createReadStream(filePath);
+  const hash = createHash('sha256');
+  const prefix: Buffer[] = [];
+  let prefixBytes = 0;
+  let sizeBytes = 0;
+  const scannerStream = new Transform({
+    transform(chunk: Buffer | string, _encoding, callback) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      sizeBytes += bytes.byteLength;
+      if (sizeBytes > GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES) {
+        callback(createVideoSizeException(sizeBytes));
+        return;
+      }
+
+      hash.update(bytes);
+      if (prefixBytes < 4100) {
+        const prefixChunk = bytes.subarray(0, 4100 - prefixBytes);
+        prefix.push(prefixChunk);
+        prefixBytes += prefixChunk.byteLength;
+      }
+      callback(null, bytes);
+    },
+    flush(callback) {
+      try {
+        validateVideoMagicBytes(Buffer.concat(prefix, prefixBytes));
+        callback();
+      } catch (error) {
+        callback(error instanceof Error ? error : new Error(String(error)));
+      }
+    },
+  });
+  const transfer = pipeline(source, scannerStream);
+
+  try {
+    const result = await fileInspectionService.inspectStream(
+      scannerStream,
+      file.originalname || 'uploaded-video',
+    );
+
+    if (result.provider === 'none') {
+      for await (const _chunk of scannerStream) {
+        // Drain outside production when inspection is explicitly unavailable.
+      }
+    } else if (!scannerStream.readableEnded) {
+      throw new ServiceUnavailableException(
+        'O provedor de inspeção não consumiu o arquivo completo. Upload bloqueado.',
+      );
+    }
+
+    await transfer;
+    if (sizeBytes !== declaredSize) {
+      throw new BadRequestException('Tamanho do arquivo enviado inválido.');
+    }
+
+    return {
+      file,
+      fileHash: hash.digest('hex'),
+      sizeBytes,
+    };
+  } catch (error) {
+    source.destroy();
+    scannerStream.destroy();
+    await transfer.catch(() => undefined);
+    throw error;
+  }
+}
+
+export function createUploadedFileReadStream(
+  file: Express.Multer.File,
+): Readable {
+  if (!file.path) {
+    throw new BadRequestException('Arquivo temporário de vídeo indisponível.');
+  }
+
+  return createReadStream(resolveTempUploadPath(file.path));
 }
 
 export async function cleanupUploadedTempFile(
@@ -335,6 +499,9 @@ export async function cleanupStaleTempUploads(options?: {
   const directory = options?.directory
     ? resolvePathInsideDirectory(TEMP_UPLOAD_DIR, options.directory)
     : prepareTempUploadDir();
+  if (options?.directory) {
+    await mkdir(directory, { recursive: true });
+  }
   const resolvedDirectory = await realpath(directory);
   const ttlMs = options?.ttlMs ?? TEMP_UPLOAD_CLEANUP_TTL_MS;
   const now = options?.now ?? Date.now();

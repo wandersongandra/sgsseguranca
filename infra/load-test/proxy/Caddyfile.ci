@@ -1,0 +1,56 @@
+{
+  auto_https off
+  admin off
+  log {
+    output stdout
+    format json
+  }
+}
+
+:80 {
+  @preflight {
+    method OPTIONS
+    path_regexp ^/(dds/[^/]+/videos/?|admin/tenants/[^/]+/restore/?|auth/[^/]+)$
+  }
+  handle @preflight {
+    reverse_proxy proxy-loadtest:80 {
+      header_up X-Loadtest-Key {$LOADTEST_PROXY_KEY}
+    }
+  }
+
+  @video_upload {
+    method POST
+    path_regexp ^/dds/[^/]+/videos/?$
+    header X-Loadtest-Key {$LOADTEST_PROXY_KEY}
+  }
+  handle @video_upload {
+    request_body {
+      max_size 90MiB
+    }
+    reverse_proxy proxy-loadtest:80
+  }
+
+  @tenant_backup_restore {
+    method POST
+    path_regexp ^/admin/tenants/[^/]+/restore/?$
+    header X-Loadtest-Key {$LOADTEST_PROXY_KEY}
+  }
+  handle @tenant_backup_restore {
+    request_body {
+      max_size 210MiB
+    }
+    reverse_proxy proxy-loadtest:80
+  }
+
+  @with_key header X-Loadtest-Key {$LOADTEST_PROXY_KEY}
+  handle @with_key {
+    request_body {
+      max_size 55MiB
+    }
+    reverse_proxy proxy-loadtest:80
+  }
+
+  handle {
+    respond "Unauthorized" 401
+  }
+}

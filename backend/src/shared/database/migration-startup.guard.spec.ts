@@ -3,6 +3,14 @@ import {
   assertNoPendingMigrationsInProd,
   shouldRequireNoPendingMigrations,
 } from './migration-startup.guard';
+import { createRequire } from 'node:module';
+
+const migrationPolicyRequire = createRequire(__filename);
+const { resolveDeferredMigrationIds } = migrationPolicyRequire(
+  '../../../scripts/migration-deferral-policy.cjs',
+) as {
+  resolveDeferredMigrationIds: (env?: NodeJS.ProcessEnv) => string[];
+};
 
 jest.mock('../../data-source', () => ({
   __esModule: true,
@@ -87,6 +95,29 @@ describe('assertNoPendingMigrationsInProd', () => {
 
     expect(mockedDataSource.initialize).toHaveBeenCalledTimes(1);
     expect(mockedDataSource.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('mantém 0406-0409 deferidas em produção mesmo com override parcial', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.DATABASE_URL = 'postgres://user:pass@localhost:5432/app';
+    process.env.MIGRATION_DEFERRED_IDS = '1709000000086';
+    const deferredIds = [
+      '1709000000406',
+      '1709000000407',
+      '1709000000408',
+      '1709000000409',
+      '1709000000410',
+    ];
+    mockedDataSource.migrations = deferredIds.map((id) => ({
+      name: `SecurityMigration${id}`,
+      timestamp: Number(id),
+    }));
+    mockedDataSource.query.mockResolvedValue([]);
+
+    expect(resolveDeferredMigrationIds(process.env)).toEqual(
+      expect.arrayContaining(['1709000000086', ...deferredIds]),
+    );
+    await expect(assertNoPendingMigrationsInProd()).resolves.toBeUndefined();
   });
 
   it('usa constructor.name como fallback para migrations compiladas sem propriedade name', async () => {

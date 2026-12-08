@@ -1,7 +1,5 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
 import type { PoolClient } from 'pg';
-import { Repository } from 'typeorm';
 import { ForensicTrailService } from '../forensic-trail/forensic-trail.service';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { PrivilegedDbService } from '../../shared/database/privileged-db.service';
@@ -19,8 +17,6 @@ export class DisasterRecoveryExecutionService {
   private readonly logger = new Logger(DisasterRecoveryExecutionService.name);
 
   constructor(
-    @InjectRepository(DisasterRecoveryExecution)
-    private readonly executionRepository: Repository<DisasterRecoveryExecution>,
     private readonly forensicTrailService: ForensicTrailService,
     private readonly tenantService: TenantService,
     private readonly privilegedDb: PrivilegedDbService,
@@ -125,25 +121,6 @@ export class DisasterRecoveryExecutionService {
     input: DisasterRecoveryExecutionInput,
   ): Promise<DisasterRecoveryExecution> {
     const startedAt = new Date();
-    if (!this.privilegedDb.isEnabled()) {
-      return this.executionRepository.save(
-        this.executionRepository.create({
-          operation_type: input.operationType,
-          scope: input.scope,
-          environment: input.environment,
-          target_environment: input.targetEnvironment ?? null,
-          status: 'running',
-          trigger_source: input.triggerSource,
-          requested_by_user_id: input.requestedByUserId ?? null,
-          backup_name: input.backupName ?? null,
-          artifact_path: input.artifactPath ?? null,
-          artifact_storage_key: input.artifactStorageKey ?? null,
-          metadata: input.metadata ?? null,
-          started_at: startedAt,
-        }),
-      );
-    }
-
     return this.withPrivilegedExecutionContext(async (client) => {
       const result = await client.query(
         `
@@ -188,27 +165,6 @@ export class DisasterRecoveryExecutionService {
     input: DisasterRecoveryExecutionResultInput,
   ): Promise<DisasterRecoveryExecution> {
     const completedAt = new Date();
-    if (!this.privilegedDb.isEnabled()) {
-      const execution = await this.executionRepository.findOneByOrFail({
-        id: executionId,
-      });
-
-      execution.status = input.status;
-      execution.backup_name = input.backupName ?? execution.backup_name ?? null;
-      execution.artifact_path =
-        input.artifactPath ?? execution.artifact_path ?? null;
-      execution.artifact_storage_key =
-        input.artifactStorageKey ?? execution.artifact_storage_key ?? null;
-      execution.error_message = input.errorMessage ?? null;
-      execution.metadata = {
-        ...(execution.metadata || {}),
-        ...(input.metadata || {}),
-      };
-      execution.completed_at = completedAt;
-
-      return this.executionRepository.save(execution);
-    }
-
     return this.withPrivilegedExecutionContext(async (client) => {
       const result = await client.query(
         `
@@ -250,33 +206,36 @@ export class DisasterRecoveryExecutionService {
   private withPrivilegedExecutionContext<T>(
     operation: (client: PoolClient) => Promise<T>,
   ): Promise<T> {
-    return this.privilegedDb.withPrivilegedClient(async (client) => {
-      let transactionStarted = false;
-      try {
-        await client.query('BEGIN');
-        transactionStarted = true;
-        await client.query("SET LOCAL app.is_super_admin = 'true'");
-        const result = await operation(client);
-        await client.query('COMMIT');
-        transactionStarted = false;
-        return result;
-      } catch (error) {
-        if (transactionStarted) {
-          try {
-            await client.query('ROLLBACK');
-          } catch (rollbackError) {
-            this.logger.warn({
-              event: 'dr_execution_privileged_rollback_failed',
-              error:
-                rollbackError instanceof Error
-                  ? rollbackError.message
-                  : String(rollbackError),
-            });
+    return this.privilegedDb.withRequiredPrivilegedClient(
+      'disaster_recovery_execution',
+      async (client) => {
+        let transactionStarted = false;
+        try {
+          await client.query('BEGIN');
+          transactionStarted = true;
+          await client.query("SET LOCAL app.is_super_admin = 'true'");
+          const result = await operation(client);
+          await client.query('COMMIT');
+          transactionStarted = false;
+          return result;
+        } catch (error) {
+          if (transactionStarted) {
+            try {
+              await client.query('ROLLBACK');
+            } catch (rollbackError) {
+              this.logger.warn({
+                event: 'dr_execution_privileged_rollback_failed',
+                error:
+                  rollbackError instanceof Error
+                    ? rollbackError.message
+                    : String(rollbackError),
+              });
+            }
           }
+          throw error;
         }
-        throw error;
-      }
-    });
+      },
+    );
   }
 
   private requireExecutionRow(row: unknown): DisasterRecoveryExecution {
@@ -292,10 +251,6 @@ export class DisasterRecoveryExecutionService {
   private appendForensicEvent(
     input: AppendForensicTrailEventInput,
   ): Promise<unknown> {
-    if (!this.privilegedDb.isEnabled()) {
-      return this.forensicTrailService.append(input);
-    }
-
     return this.withPrivilegedExecutionContext((client) =>
       this.forensicTrailService.appendWithPrivilegedClient(input, client),
     );

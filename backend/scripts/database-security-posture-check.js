@@ -4,6 +4,7 @@ const { connectRuntimePgClient } = require('./lib/pg-runtime-client');
 const {
   inspectPgStatStatementsBoundary,
 } = require('./lib/pg-stat-statements-boundary');
+const { isRoleGatedSuperAdminSource } = require('./lib/rls-role-gate');
 
 const CRITICAL_FORCE_RLS_TABLES = new Set([
   'users',
@@ -23,6 +24,89 @@ const DISALLOWED_RUNTIME_TABLE_PRIVILEGES = new Set([
   'REFERENCES',
   'TRUNCATE',
 ]);
+const PRIVILEGED_RUNTIME_MEMBERSHIP_ROLES = new Set([
+  'sgs_admin',
+  'sgs_function_owner',
+  'sgs_rls_bypass',
+  'neondb_owner',
+  'cloud_admin',
+  'neon_superuser',
+  'postgres',
+]);
+
+const RUNTIME_UPDATEABLE_SEQUENCES_QUERY = `
+  SELECT n.nspname AS schema_name, c.relname AS sequence_name
+  FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public'
+    AND CASE
+      WHEN c.relkind = 'S' THEN has_sequence_privilege(
+        COALESCE($1::name, current_user), c.oid, 'UPDATE'
+      )
+      ELSE false
+    END
+  ORDER BY c.relname
+`;
+
+const SECURITY_DEFINER_FUNCTIONS_QUERY = `
+  SELECT
+    p.oid::regprocedure::text AS identity,
+    owner_role.rolname AS owner,
+    owner_role.rolcanlogin AS owner_can_login,
+    owner_role.rolsuper AS owner_superuser,
+    owner_role.rolcreatedb AS owner_createdb,
+    owner_role.rolcreaterole AS owner_createrole,
+    owner_role.rolreplication AS owner_replication,
+    owner_role.rolbypassrls AS owner_bypassrls,
+    has_schema_privilege(owner_role.oid, n.oid, 'CREATE') AS owner_schema_create,
+    pg_has_role(runtime_role.oid, owner_role.oid, 'SET') AS runtime_can_set_owner,
+    COALESCE(array_to_string(p.proconfig, ','), '') AS config,
+    acl.public_execute,
+    acl.admin_execute,
+    acl.other_execute_grants
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  JOIN pg_roles owner_role ON owner_role.oid = p.proowner
+  CROSS JOIN pg_roles runtime_role
+  LEFT JOIN pg_roles admin_role ON admin_role.rolname = 'sgs_admin'
+  LEFT JOIN LATERAL (
+    SELECT
+      COALESCE(bool_or(
+        grant_acl.grantee = 0 AND grant_acl.privilege_type = 'EXECUTE'
+      ), false) AS public_execute,
+      COALESCE(bool_or(
+        grant_acl.grantee = admin_role.oid
+          AND grant_acl.privilege_type = 'EXECUTE'
+      ), false) AS admin_execute,
+      COALESCE(bool_or(
+        CASE
+          WHEN grant_acl.grantee NOT IN (
+            0, owner_role.oid, runtime_role.oid
+          ) AND grant_acl.privilege_type = 'EXECUTE'
+            THEN pg_has_role(runtime_role.oid, grant_acl.grantee, 'MEMBER')
+          ELSE false
+        END
+      ), false) AS other_execute_grants
+    FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) grant_acl
+  ) acl ON true
+  WHERE p.prosecdef
+    AND p.prokind = 'f'
+    AND n.nspname = 'public'
+    AND runtime_role.rolname = COALESCE($1::name, current_user)
+    AND NOT EXISTS (
+      SELECT 1
+      FROM pg_depend extension_dependency
+      WHERE extension_dependency.classid = 'pg_proc'::regclass
+        AND extension_dependency.objid = p.oid
+        AND extension_dependency.refclassid = 'pg_extension'::regclass
+        AND extension_dependency.deptype = 'e'
+    )
+  ORDER BY p.oid::regprocedure::text
+`;
+
+function isDatabaseTrue(value) {
+  return value === true || value === 't' || value === 'true';
+}
 
 function normalizePolicyExpression(value) {
   return String(value || '')
@@ -33,20 +117,138 @@ function normalizePolicyExpression(value) {
 
 function expressionIncludesTenantIsolation(value) {
   const normalized = normalizePolicyExpression(value);
+  if (normalized.includes("current_setting('app.is_super_admin'")) {
+    return false;
+  }
   const hasTenantContext =
     normalized.includes('current_company()') ||
     normalized.includes("current_setting('app.current_company_id'") ||
     normalized.includes("current_setting('app.current_company_id',");
-  const hasSuperAdminContext =
-    normalized.includes('is_super_admin()') ||
-    normalized.includes("current_setting('app.is_super_admin'") ||
-    normalized.includes("current_setting('app.is_super_admin',");
+  const hasSuperAdminContext = /\bis_super_admin\s*\(\s*\)/.test(normalized);
   return hasTenantContext && hasSuperAdminContext;
 }
 
 function isCommandCovered(policy, command) {
   const cmd = String(policy?.cmd || '').toUpperCase();
   return cmd === 'ALL' || cmd === command;
+}
+
+/** Remove parênteses que envolvem a expressão inteira. */
+function stripOuterParentheses(expression) {
+  let value = expression.trim();
+  for (;;) {
+    if (!value.startsWith('(') || !value.endsWith(')')) return value;
+    let depth = 0;
+    let wrapsAll = true;
+    for (let index = 0; index < value.length; index += 1) {
+      if (value[index] === '(') depth += 1;
+      if (value[index] === ')') depth -= 1;
+      if (depth === 0 && index < value.length - 1) {
+        wrapsAll = false;
+        break;
+      }
+    }
+    if (!wrapsAll) return value;
+    value = value.slice(1, -1).trim();
+  }
+}
+
+/** Ramos de nível superior de um OR, recursivamente. */
+function splitTopLevelOr(expression) {
+  const value = stripOuterParentheses(expression);
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  const lower = value.toLowerCase();
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index];
+    if (char === '(') depth += 1;
+    else if (char === ')') depth -= 1;
+    else if (depth === 0 && lower.startsWith(' or ', index)) {
+      parts.push(value.slice(start, index));
+      start = index + 4;
+      index += 3;
+    }
+  }
+  parts.push(value.slice(start));
+  if (parts.length === 1) return [value];
+  return parts.flatMap((part) => splitTopLevelOr(part));
+}
+
+const NULL_TENANT_PATTERN =
+  /\bcompany_id"?\s*\)?\s*(::\s*[a-z ]+)?\s*\)?\s+is\s+null\b/i;
+
+/**
+ * Policies que o role conectado alcança e que aceitam `company_id IS NULL` num
+ * ramo sem `is_super_admin()`: qualquer empresa leria ou gravaria linhas
+ * globais (classe do defeito de forensic_trail_events).
+ */
+function findUnscopedNullTenantPolicies(policyRows) {
+  if (!Array.isArray(policyRows)) return [];
+  return policyRows
+    .filter((policy) => policy.applies_to_current_user !== false)
+    .filter((policy) =>
+      [policy.qual, policy.with_check].some((expression) =>
+        splitTopLevelOr(String(expression || '')).some(
+          (branch) =>
+            NULL_TENANT_PATTERN.test(branch) &&
+            !/\bis_super_admin\s*\(\s*\)/i.test(branch),
+        ),
+      ),
+    )
+    .map((policy) => `${policy.table_name}.${policy.policyname}`);
+}
+
+/**
+ * Tabelas com policy RESTRICTIVE e nenhuma PERMISSIVE: o PostgreSQL nega toda
+ * linha (classe do defeito de inspections).
+ */
+function findRestrictiveOnlyTables(policyRows) {
+  if (!Array.isArray(policyRows)) return [];
+  const byTable = new Map();
+  for (const policy of policyRows.filter(
+    (candidate) => candidate.applies_to_current_user !== false,
+  )) {
+    const table = String(policy.table_name || '');
+    const entry = byTable.get(table) || { permissive: 0, restrictive: 0 };
+    if (
+      String(policy.permissive || 'PERMISSIVE').toUpperCase() === 'RESTRICTIVE'
+    ) {
+      entry.restrictive += 1;
+    } else {
+      entry.permissive += 1;
+    }
+    byTable.set(table, entry);
+  }
+  return [...byTable.entries()]
+    .filter(([, entry]) => entry.restrictive > 0 && entry.permissive === 0)
+    .map(([table]) => table)
+    .sort();
+}
+
+function findUnsafeSecurityDefinerFunctions(functionRows) {
+  if (!Array.isArray(functionRows)) return [];
+  return functionRows
+    .filter(
+      (fn) =>
+        fn.owner !== 'sgs_function_owner' ||
+        isDatabaseTrue(fn.owner_can_login) ||
+        isDatabaseTrue(fn.owner_superuser) ||
+        isDatabaseTrue(fn.owner_createdb) ||
+        isDatabaseTrue(fn.owner_createrole) ||
+        isDatabaseTrue(fn.owner_replication) ||
+        !isDatabaseTrue(fn.owner_bypassrls) ||
+        isDatabaseTrue(fn.owner_schema_create) ||
+        isDatabaseTrue(fn.runtime_can_set_owner) ||
+        !String(fn.config || '').includes(
+          'search_path=pg_catalog, public, pg_temp',
+        ) ||
+        isDatabaseTrue(fn.public_execute) ||
+        isDatabaseTrue(fn.admin_execute) ||
+        isDatabaseTrue(fn.other_execute_grants),
+    )
+    .map((fn) => String(fn.identity || 'unknown function'))
+    .sort();
 }
 
 function resolveTenantIsolationPolicyCoverage(policyRows) {
@@ -62,27 +264,37 @@ function resolveTenantIsolationPolicyCoverage(policyRows) {
     return emptyCoverage;
   }
 
-  const selectOk = policyRows.some(
-    (policy) =>
-      isCommandCovered(policy, 'SELECT') &&
-      expressionIncludesTenantIsolation(policy.qual),
+  const runtimePolicies = policyRows.filter(
+    (policy) => policy.applies_to_current_user !== false,
   );
-  const deleteOk = policyRows.some(
-    (policy) =>
-      isCommandCovered(policy, 'DELETE') &&
-      expressionIncludesTenantIsolation(policy.qual),
-  );
-  const insertOk = policyRows.some(
-    (policy) =>
-      isCommandCovered(policy, 'INSERT') &&
-      expressionIncludesTenantIsolation(policy.with_check),
-  );
-  const updateOk = policyRows.some(
-    (policy) =>
-      isCommandCovered(policy, 'UPDATE') &&
-      expressionIncludesTenantIsolation(policy.qual) &&
-      expressionIncludesTenantIsolation(policy.with_check),
-  );
+  if (runtimePolicies.length === 0) return emptyCoverage;
+
+  const commandCovered = (command) => {
+    const permissivePolicies = runtimePolicies.filter(
+      (policy) =>
+        isCommandCovered(policy, command) &&
+        String(policy.permissive || 'PERMISSIVE').toUpperCase() ===
+          'PERMISSIVE',
+    );
+    return (
+      permissivePolicies.length > 0 &&
+      permissivePolicies.every((policy) => {
+        const usingOk =
+          command === 'INSERT' ||
+          expressionIncludesTenantIsolation(policy.qual);
+        const checkOk =
+          command === 'SELECT' ||
+          command === 'DELETE' ||
+          expressionIncludesTenantIsolation(policy.with_check);
+        return usingOk && checkOk;
+      })
+    );
+  };
+
+  const selectOk = commandCovered('SELECT');
+  const deleteOk = commandCovered('DELETE');
+  const insertOk = commandCovered('INSERT');
+  const updateOk = commandCovered('UPDATE');
 
   return {
     select: selectOk,
@@ -115,15 +327,101 @@ async function fetchScalar(client, sql, params = []) {
   return result.rows[0] || {};
 }
 
-async function runCheck() {
-  const { client, databaseConfig } = await connectRuntimePgClient();
+function isSafeLocalCiAuditUrl(connectionString) {
+  try {
+    const databaseUrl = new URL(connectionString);
+    return (
+      ['postgres:', 'postgresql:'].includes(databaseUrl.protocol) &&
+      ['127.0.0.1', 'localhost', '[::1]'].includes(databaseUrl.hostname) &&
+      databaseUrl.port === '5433' &&
+      databaseUrl.username === 'neondb_owner' &&
+      databaseUrl.pathname === '/sst_test'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isTrustedGithubCiAuditContext({ ci, githubActions, repository }) {
+  return (
+    ci === 'true' &&
+    githubActions === 'true' &&
+    repository === 'wandersongandra/sgsseguranca'
+  );
+}
+
+function assertAdminAuditConnectionContext({ databaseConfig, identity, auditRole }) {
+  if (
+    databaseConfig?.source !== 'DATABASE_MIGRATION_URL' ||
+    identity?.database !== 'sst_test' ||
+    identity?.current_user !== 'neondb_owner' ||
+    identity?.session_user !== 'neondb_owner' ||
+    auditRole?.rolname !== 'neondb_owner' ||
+    auditRole?.rolsuper !== true
+  ) {
+    throw new Error(
+      'Admin posture audit connection identity does not match the isolated CI database contract.',
+    );
+  }
+}
+
+function resolveSecurityPostureAuditOptions({
+  strict,
+  ci,
+  githubActions,
+  repository,
+  databaseUser,
+  requestedRuntimeRole,
+  auditAsAdminRequested,
+}) {
+  if (
+    strict === true &&
+    isTrustedGithubCiAuditContext({ ci, githubActions, repository })
+  ) {
+    if (
+      databaseUser !== 'sgs_app' ||
+      (requestedRuntimeRole && requestedRuntimeRole !== 'sgs_app')
+    ) {
+      throw new Error(
+        'Strict GitHub CI posture gate must evaluate DATABASE_USER=sgs_app.',
+      );
+    }
+    return { runtimeRole: 'sgs_app', auditAsAdmin: true };
+  }
+
+  return {
+    runtimeRole: requestedRuntimeRole || null,
+    auditAsAdmin: auditAsAdminRequested === true,
+  };
+}
+
+function assertLocalCiAuditTarget() {
+  if (
+    !isTrustedGithubCiAuditContext({
+      ci: process.env.CI,
+      githubActions: process.env.GITHUB_ACTIONS,
+      repository: process.env.GITHUB_REPOSITORY,
+    }) ||
+    !isSafeLocalCiAuditUrl(process.env.DATABASE_MIGRATION_URL)
+  ) {
+    throw new Error(
+      '--audit-as-admin requires the neondb_owner role on a loopback database in GitHub CI.',
+    );
+  }
+}
+
+async function runCheck(options = {}) {
+  const runtimeRole = options.runtimeRole || null;
+  if (options.auditAsAdmin) assertLocalCiAuditTarget();
+  const { client, databaseConfig } = await connectRuntimePgClient({
+    useAdministrativeConfig: options.auditAsAdmin === true,
+  });
   const findings = [];
   const warnings = [];
   const checks = {};
 
   try {
     await client.query('BEGIN READ ONLY');
-    await client.query(`SELECT set_config('app.is_super_admin', 'true', true)`);
 
     checks.identity = await fetchScalar(
       client,
@@ -134,6 +432,25 @@ async function runCheck() {
           session_user
       `,
     );
+
+    checks.auditRole = await fetchScalar(
+      client,
+      `
+        SELECT
+          rolname,
+          rolsuper,
+          rolbypassrls
+        FROM pg_roles
+        WHERE rolname = current_user
+      `,
+    );
+    if (options.auditAsAdmin) {
+      assertAdminAuditConnectionContext({
+        databaseConfig,
+        identity: checks.identity,
+        auditRole: checks.auditRole,
+      });
+    }
 
     checks.runtimeRole = await fetchScalar(
       client,
@@ -146,9 +463,194 @@ async function runCheck() {
           rolcreatedb,
           rolreplication
         FROM pg_roles
-        WHERE rolname = current_user
+        WHERE rolname = COALESCE($1::name, current_user)
+      `,
+      [runtimeRole],
+    );
+    if (!checks.runtimeRole.rolname) {
+      throw new Error(`Role de runtime ausente: ${runtimeRole || 'current_user'}.`);
+    }
+
+    checks.runtimeAdministrativeMemberships = (
+      await client.query(
+        `
+          SELECT
+            r.rolname,
+            r.rolsuper,
+            r.rolbypassrls,
+            r.rolcreaterole,
+            r.rolcreatedb,
+            r.rolreplication
+          FROM pg_roles r
+          WHERE r.rolname <> COALESCE($1::name, current_user)
+            AND pg_has_role(COALESCE($1::name, current_user), r.oid, 'MEMBER')
+            AND (
+              r.rolsuper OR r.rolbypassrls OR r.rolcreaterole
+              OR r.rolcreatedb OR r.rolreplication
+              OR r.rolname = ANY($2::text[])
+            )
+          ORDER BY r.rolname
+        `,
+        [runtimeRole, [...PRIVILEGED_RUNTIME_MEMBERSHIP_ROLES]],
+      )
+    ).rows;
+    for (const role of checks.runtimeAdministrativeMemberships) {
+      findings.push(
+        `Role runtime herda ou pode assumir papel privilegiado: ${role.rolname}.`,
+      );
+    }
+
+    checks.runtimeDatabaseCreate = await fetchScalar(
+      client,
+      `
+        SELECT has_database_privilege(
+          COALESCE($1::name, current_user), current_database(), 'CREATE'
+        ) AS can_create_schema
+      `,
+      [runtimeRole],
+    );
+    if (isDatabaseTrue(checks.runtimeDatabaseCreate.can_create_schema)) {
+      findings.push('Role runtime possui CREATE no database.');
+    }
+
+    checks.runtimeSchemaPrivileges = (
+      await client.query(
+        `
+          SELECT
+            n.nspname AS schema_name,
+            has_schema_privilege(
+              COALESCE($1::name, current_user), n.oid, 'USAGE'
+            ) AS can_use,
+            has_schema_privilege(
+              COALESCE($1::name, current_user), n.oid, 'CREATE'
+            ) AS can_create
+          FROM pg_namespace n
+          WHERE n.nspname <> 'information_schema'
+            AND n.nspname !~ '^pg_'
+          ORDER BY n.nspname
+        `,
+        [runtimeRole],
+      )
+    ).rows;
+    for (const schema of checks.runtimeSchemaPrivileges) {
+      if (isDatabaseTrue(schema.can_create)) {
+        findings.push(
+          `Role runtime possui CREATE no schema ${schema.schema_name}.`,
+        );
+      }
+    }
+
+    checks.functionOwnerRole = await fetchScalar(
+      client,
+      `
+        SELECT
+          r.rolname,
+          r.rolcanlogin,
+          r.rolsuper,
+          r.rolcreatedb,
+          r.rolcreaterole,
+          r.rolinherit,
+          r.rolbypassrls,
+          has_schema_privilege(r.oid, 'public', 'USAGE') AS schema_usage,
+          has_schema_privilege(r.oid, 'public', 'CREATE') AS schema_create
+        FROM pg_roles r
+        WHERE r.rolname = 'sgs_function_owner'
       `,
     );
+    checks.functionOwnerMemberships = checks.functionOwnerRole.rolname
+      ? (
+          await client.query(`
+            SELECT r.rolname
+            FROM pg_roles r
+            WHERE r.rolname <> 'sgs_function_owner'
+              AND pg_has_role('sgs_function_owner', r.oid, 'MEMBER')
+            ORDER BY r.rolname
+          `)
+        ).rows
+      : [];
+
+    if (
+      !checks.functionOwnerRole.rolname ||
+      isDatabaseTrue(checks.functionOwnerRole.rolcanlogin) ||
+      isDatabaseTrue(checks.functionOwnerRole.rolsuper) ||
+      isDatabaseTrue(checks.functionOwnerRole.rolcreatedb) ||
+      isDatabaseTrue(checks.functionOwnerRole.rolcreaterole) ||
+      isDatabaseTrue(checks.functionOwnerRole.rolinherit) ||
+      !isDatabaseTrue(checks.functionOwnerRole.rolbypassrls) ||
+      !isDatabaseTrue(checks.functionOwnerRole.schema_usage) ||
+      isDatabaseTrue(checks.functionOwnerRole.schema_create) ||
+      checks.functionOwnerMemberships.length > 0
+    ) {
+      findings.push(
+        'Role sgs_function_owner viola o contrato restrito de ownership de funções.',
+      );
+    }
+
+    checks.runtimeUpdateableSequences = (
+      await client.query(
+        RUNTIME_UPDATEABLE_SEQUENCES_QUERY,
+        [runtimeRole],
+      )
+    ).rows;
+    for (const sequence of checks.runtimeUpdateableSequences) {
+      findings.push(
+        `Role runtime possui UPDATE na sequence public.${sequence.sequence_name}.`,
+      );
+    }
+
+    checks.securityDefinerFunctions = (
+      await client.query(SECURITY_DEFINER_FUNCTIONS_QUERY, [runtimeRole])
+    ).rows;
+    for (const identity of findUnsafeSecurityDefinerFunctions(
+      checks.securityDefinerFunctions,
+    )) {
+      findings.push(
+        `Função SECURITY DEFINER viola o contrato de ownership/grants: ${identity}.`,
+      );
+    }
+
+    checks.globalRowAudit = await fetchScalar(
+      client,
+      `
+        SELECT CASE
+          WHEN EXISTS (
+            SELECT 1 FROM pg_roles WHERE rolname = 'sgs_rls_bypass'
+          ) THEN pg_has_role(COALESCE($1::name, current_user), 'sgs_rls_bypass', 'MEMBER')
+          ELSE false
+        END AS has_rls_bypass_membership
+      `,
+      [runtimeRole],
+    );
+
+    const hasAdminPolicyAccess = Boolean(
+      checks.globalRowAudit.has_rls_bypass_membership,
+    );
+    const auditingRole = options.auditAsAdmin
+      ? checks.auditRole
+      : checks.runtimeRole;
+    const bypassesRlsDirectly = Boolean(
+      auditingRole.rolsuper || auditingRole.rolbypassrls,
+    );
+    const canAuditSensitiveRows = hasAdminPolicyAccess || bypassesRlsDirectly;
+    checks.globalRowAudit.scope = bypassesRlsDirectly
+      ? 'direct_rls_bypass'
+      : hasAdminPolicyAccess
+        ? 'role_gated_policies'
+        : 'runtime_visible_rows';
+    checks.globalRowAudit.complete = bypassesRlsDirectly;
+
+    if (canAuditSensitiveRows) {
+      await client.query(
+        `SELECT set_config('app.is_super_admin', 'true', true)`,
+      );
+    }
+    if (!bypassesRlsDirectly) {
+      warnings.push(
+        hasAdminPolicyAccess
+          ? 'A conexao usa policies administrativas role-gated, sem BYPASSRLS direto; as contagens sensiveis nao provam cobertura global de todas as tabelas.'
+          : 'Conexao sem autoridade administrativa de RLS: contagens sensiveis cobrem apenas linhas visiveis ao role runtime; postura global de dados nao verificada.',
+      );
+    }
 
     if (
       checks.runtimeRole.rolsuper ||
@@ -167,7 +669,8 @@ async function runCheck() {
         `
         SELECT
           p.proname,
-          COALESCE(p.proconfig::text, '') AS config
+          COALESCE(p.proconfig::text, '') AS config,
+          p.prosrc AS source
         FROM pg_proc p
         JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname = 'public'
@@ -190,21 +693,45 @@ async function runCheck() {
       if (!String(fn.config).includes('search_path=public')) {
         findings.push(`Funcao RLS sem search_path=public: ${fn.proname}.`);
       }
+      if (
+        fn.proname === 'is_super_admin' &&
+        !isRoleGatedSuperAdminSource(fn.source)
+      ) {
+        findings.push(
+          'Funcao is_super_admin sem role gate antes do GUC administrativo.',
+        );
+      }
+    }
+    if (!checks.contextFunctions.some((fn) => fn.proname === 'is_super_admin')) {
+      findings.push('Funcao RLS obrigatoria ausente: is_super_admin.');
     }
 
     if (await tableExists(client, 'user_sites')) {
       checks.userSitesPolicy = (
-        await client.query(`
+        await client.query(
+          `
           SELECT
-            policyname,
-            cmd,
-            qual,
-            with_check
-          FROM pg_policies
-          WHERE schemaname = 'public'
-            AND tablename = 'user_sites'
-          ORDER BY policyname
-        `)
+            p.policyname,
+            p.cmd,
+            p.permissive,
+            p.qual,
+            p.with_check,
+            p.roles,
+            CASE
+              WHEN 'public' = ANY(p.roles) THEN true
+              ELSE EXISTS (
+                SELECT 1
+                FROM unnest(p.roles) AS assigned(role_name)
+                WHERE pg_has_role(COALESCE($1::name, current_user), assigned.role_name, 'USAGE')
+              )
+            END AS applies_to_current_user
+          FROM pg_policies p
+          WHERE p.schemaname = 'public'
+            AND p.tablename = 'user_sites'
+          ORDER BY p.policyname
+          `,
+          [runtimeRole],
+        )
       ).rows;
 
       const tenantPolicy = checks.userSitesPolicy.find(
@@ -217,11 +744,15 @@ async function runCheck() {
       if (!tenantPolicy) {
         findings.push('Policy tenant_isolation_policy ausente em user_sites.');
       } else if (
+        tenantPolicy.applies_to_current_user === false ||
+        String(tenantPolicy.cmd || '').toUpperCase() !== 'ALL' ||
+        String(tenantPolicy.permissive || '').toUpperCase() !== 'PERMISSIVE' ||
         !policyText.includes('current_company()') ||
-        !policyText.includes('is_super_admin()')
+        !policyText.includes('is_super_admin()') ||
+        policyText.includes("current_setting('app.is_super_admin'")
       ) {
         findings.push(
-          'Policy user_sites nao usa current_company()/is_super_admin() padronizados.',
+          'Policy user_sites nao usa ALL + tenant + is_super_admin() role-gated.',
         );
       }
 
@@ -279,7 +810,7 @@ async function runCheck() {
       }
     }
 
-    if (await tableExists(client, 'users')) {
+    if (canAuditSensitiveRows && (await tableExists(client, 'users'))) {
       checks.usersSensitiveData = await fetchScalar(
         client,
         `
@@ -299,22 +830,51 @@ async function runCheck() {
           'CPF plaintext ainda existe em users; exige remediacao planejada sem apagar dados automaticamente.',
         );
       }
+    } else if (await tableExists(client, 'users')) {
+      checks.usersSensitiveData = {
+        status: 'not_verified',
+        scope: 'runtime_visible_rows',
+      };
     }
 
     // RLS gate: impede que novas tabelas com company_id existam sem RLS+policy.
     const tablePolicies = (
-      await client.query(`
+      await client.query(
+        `
         SELECT
-          tablename AS table_name,
-          policyname,
-          cmd,
-          qual,
-          with_check
-        FROM pg_policies
-        WHERE schemaname = 'public'
-        ORDER BY tablename, policyname
-      `)
+          p.tablename AS table_name,
+          p.policyname,
+          p.cmd,
+          p.permissive,
+          p.qual,
+          p.with_check,
+          p.roles,
+          CASE
+            WHEN 'public' = ANY(p.roles) THEN true
+            ELSE EXISTS (
+              SELECT 1
+              FROM unnest(p.roles) AS assigned(role_name)
+              WHERE pg_has_role(COALESCE($1::name, current_user), assigned.role_name, 'USAGE')
+            )
+          END AS applies_to_current_user
+        FROM pg_policies p
+        WHERE p.schemaname = 'public'
+        ORDER BY p.tablename, p.policyname
+        `,
+        [runtimeRole],
+      )
     ).rows;
+
+    for (const table of findRestrictiveOnlyTables(tablePolicies)) {
+      findings.push(
+        `Tabela public.${table} so tem policy RESTRICTIVE, sem nenhuma PERMISSIVE: toda linha e negada.`,
+      );
+    }
+    for (const policy of findUnscopedNullTenantPolicies(tablePolicies)) {
+      findings.push(
+        `Policy public.${policy} aceita company_id IS NULL sem is_super_admin(): linhas globais ficam acessiveis a qualquer empresa.`,
+      );
+    }
 
     const policiesByTable = new Map();
     for (const policy of tablePolicies) {
@@ -374,16 +934,17 @@ async function runCheck() {
             grantee,
             table_name,
             privilege_type,
-            (grantee <> current_user) AS inherited_or_public
+            (grantee <> COALESCE($1::text, current_user::text)) AS inherited_or_public
           FROM information_schema.role_table_grants
           WHERE table_schema = 'public'
             AND (
-              grantee = current_user
+              grantee = COALESCE($1::text, current_user::text)
               OR grantee = 'PUBLIC'
-              OR (grantee <> 'PUBLIC' AND pg_has_role(current_user, grantee, 'member'))
+              OR (grantee <> 'PUBLIC' AND pg_has_role(COALESCE($1::name, current_user), grantee, 'member'))
             )
           ORDER BY table_name, grantee, privilege_type
         `,
+        [runtimeRole],
       )
     ).rows;
 
@@ -396,9 +957,12 @@ async function runCheck() {
             WHERE table_schema = 'public'
               AND privilege_type IN ('INSERT', 'UPDATE', 'DELETE')
               AND (
-                grantee = current_user
+                grantee = COALESCE($1::text, current_user::text)
                 OR grantee = 'PUBLIC'
-                OR (grantee <> 'PUBLIC' AND pg_has_role(current_user, grantee, 'member'))
+                OR (
+                  grantee <> 'PUBLIC'
+                  AND pg_has_role(COALESCE($1::name, current_user), grantee, 'member')
+                )
               )
           )
           SELECT
@@ -414,6 +978,7 @@ async function runCheck() {
              OR n.nspname = 'public'
           ORDER BY t.table_name
         `,
+        [runtimeRole],
       )
     ).rows;
 
@@ -504,7 +1069,7 @@ async function runCheck() {
     ) {
       try {
         checks.pgStatStatementsBoundary =
-          await inspectPgStatStatementsBoundary(client);
+          await inspectPgStatStatementsBoundary(client, { runtimeRole });
         if (
           checks.pgStatStatementsBoundary.classification !==
           'MANAGED_PROVIDER_CONSTRAINT'
@@ -530,7 +1095,7 @@ async function runCheck() {
       warnings.push('pg_stat_statements não está habilitado neste banco.');
     }
 
-    if (await tableExists(client, 'signatures')) {
+    if (canAuditSensitiveRows && (await tableExists(client, 'signatures'))) {
       checks.signaturesSensitiveData = await fetchScalar(
         client,
         `
@@ -553,9 +1118,15 @@ async function runCheck() {
           'Assinaturas inline ainda existem; externalizar antes de bloquear DB-level.',
         );
       }
+    } else if (await tableExists(client, 'signatures')) {
+      checks.signaturesSensitiveData = {
+        status: 'not_verified',
+        scope: 'runtime_visible_rows',
+      };
     }
 
     if (
+      canAuditSensitiveRows &&
       (await tableExists(client, 'companies')) &&
       (await tableExists(client, 'tenant_document_policies'))
     ) {
@@ -587,6 +1158,14 @@ async function runCheck() {
           'Existem empresas sem tenant_document_policies explicita; confirmar fallback ou backfill controlado.',
         );
       }
+    } else if (
+      (await tableExists(client, 'companies')) &&
+      (await tableExists(client, 'tenant_document_policies'))
+    ) {
+      checks.tenantDocumentPolicyCoverage = {
+        status: 'not_verified',
+        scope: 'runtime_visible_rows',
+      };
     }
 
     await client.query('ROLLBACK');
@@ -606,7 +1185,12 @@ async function runCheck() {
     type: 'database_security_posture_check',
     generatedAt: new Date().toISOString(),
     target: databaseConfig.target,
-    status: findings.length === 0 ? 'pass' : 'fail',
+    status:
+      findings.length > 0
+        ? 'fail'
+        : checks.globalRowAudit?.complete
+          ? 'pass'
+          : 'incomplete',
     findings,
     warnings,
     checks,
@@ -683,7 +1267,16 @@ async function main() {
   dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
   const args = parseCliArgs(process.argv.slice(2));
-  const report = await runCheck();
+  const auditOptions = resolveSecurityPostureAuditOptions({
+    strict: args.strict === true,
+    ci: process.env.CI,
+    githubActions: process.env.GITHUB_ACTIONS,
+    repository: process.env.GITHUB_REPOSITORY,
+    databaseUser: process.env.DATABASE_USER,
+    requestedRuntimeRole: args['runtime-role'],
+    auditAsAdminRequested: args['audit-as-admin'],
+  });
+  const report = await runCheck(auditOptions);
   const output = JSON.stringify(report, null, 2);
 
   if (args.json) {
@@ -692,12 +1285,33 @@ async function main() {
     console.log(renderHumanReport(report));
   }
 
-  if (args.strict && report.status !== 'pass') {
+  if (args.strict && shouldFailStrictPostureGate(report)) {
     process.exitCode = 1;
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+function shouldFailStrictPostureGate(report) {
+  return Array.isArray(report?.findings) && report.findings.length > 0;
+}
+
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  RUNTIME_UPDATEABLE_SEQUENCES_QUERY,
+  SECURITY_DEFINER_FUNCTIONS_QUERY,
+  findRestrictiveOnlyTables,
+  findUnscopedNullTenantPolicies,
+  isSafeLocalCiAuditUrl,
+  isTrustedGithubCiAuditContext,
+  assertAdminAuditConnectionContext,
+  findUnsafeSecurityDefinerFunctions,
+  shouldFailStrictPostureGate,
+  resolveTenantIsolationPolicyCoverage,
+  resolveSecurityPostureAuditOptions,
+  splitTopLevelOr,
+};

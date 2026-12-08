@@ -2,9 +2,10 @@
 import { NotFoundException } from '@nestjs/common';
 import { MedicalExamsService } from './medical-exams.service';
 import { MedicalExam } from './entities/medical-exam.entity';
-import { CreateMedicalExamDto } from './dto/create-medical-exam.dto';
 import { UpdateMedicalExamDto } from './dto/update-medical-exam.dto';
+import { CreateMedicalExamDto } from './dto/create-medical-exam.dto';
 import type { TenantService } from '../../shared/tenant/tenant.service';
+import { hashMedicalExamResult } from './medical-exam-security.util';
 
 const COMPANY_ID = 'company-1';
 const EXAM_ID = 'exam-uuid-1';
@@ -114,6 +115,7 @@ describe('MedicalExamsService', () => {
     softDelete: jest.Mock;
     createQueryBuilder: jest.Mock;
   };
+  let usersRepository: { findOne: jest.Mock };
   let tenantService: Pick<TenantService, 'getTenantId'>;
 
   beforeEach(() => {
@@ -122,6 +124,7 @@ describe('MedicalExamsService', () => {
       FIELD_ENCRYPTION_ENABLED: 'true',
       FIELD_ENCRYPTION_KEY:
         '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      FIELD_ENCRYPTION_HASH_KEY: 'medical-exam-test-hash-key-32chars!',
     };
     repository = {
       findOne: jest.fn(),
@@ -131,6 +134,12 @@ describe('MedicalExamsService', () => {
       remove: jest.fn().mockResolvedValue(undefined),
       softDelete: jest.fn().mockResolvedValue(undefined),
       createQueryBuilder: jest.fn(() => makeQueryBuilder()),
+    };
+    usersRepository = {
+      findOne: jest.fn().mockResolvedValue({ id: 'user-in-company' }),
+    };
+    (repository as unknown as { manager: unknown }).manager = {
+      getRepository: jest.fn(() => usersRepository),
     };
     tenantService = { getTenantId: jest.fn(() => COMPANY_ID) };
 
@@ -175,6 +184,53 @@ describe('MedicalExamsService', () => {
     expect(repository.create).not.toHaveBeenCalled();
   });
 
+  it('rejeita company_id forjado no payload de atualização', async () => {
+    const dto = Object.assign(new UpdateMedicalExamDto(), {
+      company_id: 'tenant-forjado',
+    });
+
+    await expect(service.update(EXAM_ID, dto)).rejects.toThrow(
+      'company_id não é permitido no payload',
+    );
+    expect(repository.findOne).not.toHaveBeenCalled();
+  });
+
+  it('rejeita usuário de outro tenant mesmo com acesso company-wide', async () => {
+    const foreignUserId = '22222222-2222-4222-8222-222222222222';
+    usersRepository.findOne.mockResolvedValueOnce(null);
+
+    await expect(
+      service.create({
+        tipo_exame: 'admissional',
+        resultado: 'apto',
+        data_realizacao: '2026-03-01',
+        user_id: foreignUserId,
+      }),
+    ).rejects.toThrow(NotFoundException);
+
+    expect(usersRepository.findOne).toHaveBeenCalledWith({
+      where: { id: foreignUserId, company_id: COMPANY_ID },
+      select: { id: true },
+    });
+    expect(repository.create).not.toHaveBeenCalled();
+  });
+
+  it('rejeita usuário de outro tenant ao atualizar exame', async () => {
+    const foreignUserId = '22222222-2222-4222-8222-222222222222';
+    repository.findOne.mockResolvedValueOnce(makeExam());
+    usersRepository.findOne.mockResolvedValueOnce(null);
+
+    await expect(
+      service.update(EXAM_ID, { user_id: foreignUserId }),
+    ).rejects.toThrow(NotFoundException);
+
+    expect(usersRepository.findOne).toHaveBeenCalledWith({
+      where: { id: foreignUserId, company_id: COMPANY_ID },
+      select: { id: true },
+    });
+    expect(repository.save).not.toHaveBeenCalled();
+  });
+
   it('criptografa campos sensíveis médicos em repouso e retorna decriptado na resposta', async () => {
     const dto: CreateMedicalExamDto = {
       tipo_exame: 'periodico',
@@ -214,6 +270,18 @@ describe('MedicalExamsService', () => {
     const exam = makeExam();
     repository.findOne.mockResolvedValue(exam);
     await expect(service.findOne(EXAM_ID)).resolves.toEqual(exam);
+  });
+
+  it('filtra resultado pelo HMAC determinístico, não pelo ciphertext', async () => {
+    const qb = makeQueryBuilder();
+    repository.createQueryBuilder.mockReturnValue(qb);
+
+    await service.findPaginated({ resultado: 'apto' });
+
+    expect(qb.andWhere).toHaveBeenCalledWith(
+      'exam.resultado_hash = :resultadoHash',
+      { resultadoHash: hashMedicalExamResult(COMPANY_ID, 'apto') },
+    );
   });
 
   it('lanca NotFoundException quando exame nao existe', async () => {

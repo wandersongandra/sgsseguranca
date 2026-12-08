@@ -13,6 +13,7 @@ import {
 } from '@/services/didsService';
 const loadDidPdfGenerator = () => import('@/lib/pdf/didGenerator');
 import { base64ToPdfBlob, base64ToPdfFile } from '@/lib/pdf/pdfFile';
+import { fetchGovernedPdfBlob } from '@/lib/pdf/fetchGovernedPdfBlob';
 import { openPdfForPrint, openUrlInNewTab } from '@/lib/print-utils';
 import { buildPdfFilename } from '@/lib/pdf-system/core/format';
 import { getFormErrorMessage } from '@/lib/error-handler';
@@ -157,7 +158,7 @@ useEffect(() => {
   const ensureGovernedPdf = useCallback(
     async (did: Did) => {
       const existingAccess = await didsService.getPdfAccess(did.id);
-      if (existingAccess.hasFinalPdf) {
+      if (existingAccess.hasFinalPdf || did.pdf_file_key) {
         return existingAccess;
       }
 
@@ -197,20 +198,19 @@ useEffect(() => {
       try {
         setBusyDidId(did.id);
         const access = await ensureGovernedPdf(did);
-        if (access.availability === 'ready' && access.url) {
-          openUrlInNewTab(access.url);
-          return;
+        if (
+          !access.hasFinalPdf ||
+          access.availability !== 'ready' ||
+          !access.url
+        ) {
+          throw new Error(
+            access.message ||
+              'O PDF final governado está indisponível; nenhuma cópia local foi gerada.',
+          );
         }
 
-        toast.warning(
-          access.message ||
-            'PDF final emitido, mas a URL segura não está disponível agora. Abrimos a cópia oficial local.',
-        );
-        const base64 = await generateLocalDidPdfBase64(did, {
-          draftWatermark: false,
-          finalMode: true,
-        });
-        const fileUrl = URL.createObjectURL(base64ToPdfBlob(base64));
+        const { blob } = await fetchGovernedPdfBlob(access.url);
+        const fileUrl = URL.createObjectURL(blob);
         openUrlInNewTab(fileUrl);
         setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000);
       } catch (error) {
@@ -225,83 +225,33 @@ useEffect(() => {
         setBusyDidId(null);
       }
     },
-    [ensureGovernedPdf, generateLocalDidPdfBase64],
+    [ensureGovernedPdf],
   );
 
   const handlePrint = useCallback(
     async (did: Did) => {
       try {
         setBusyDidId(did.id);
-        if (canManageDids) {
-          if (did.pdf_file_key) {
-            const access = await didsService.getPdfAccess(did.id);
-            if (access.availability === 'ready' && access.url) {
-              openPdfForPrint(access.url, () => {
-                toast.info('Pop-up bloqueado. O PDF foi aberto na mesma aba.');
-              });
-              return;
-            }
-
-            toast.warning(
+        const access = await didsService.getPdfAccess(did.id);
+        if (access.hasFinalPdf || did.pdf_file_key) {
+          if (
+            !access.hasFinalPdf ||
+            access.availability !== 'ready' ||
+            !access.url
+          ) {
+            throw new Error(
               access.message ||
-                'PDF final governado encontrado, mas a URL segura não está disponível agora. Abrimos a cópia oficial local para impressão.',
+                'O PDF final governado está indisponível; nenhuma cópia local foi gerada.',
             );
-            const base64 = await generateLocalDidPdfBase64(did, {
-              draftWatermark: false,
-              finalMode: true,
-            });
-            const fileUrl = URL.createObjectURL(base64ToPdfBlob(base64));
-            openPdfForPrint(fileUrl, () => {
-              toast.info('Pop-up bloqueado. O PDF foi aberto na mesma aba.');
-            });
-            setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000);
-            return;
           }
 
-          if (!did.pdf_file_key && did.status === 'rascunho') {
-            const base64 = await generateLocalDidPdfBase64(did, {
-              draftWatermark: true,
-            });
-            const fileUrl = URL.createObjectURL(base64ToPdfBlob(base64));
-            openPdfForPrint(fileUrl, () => {
-              toast.info('Pop-up bloqueado. O PDF foi aberto na mesma aba.');
-            });
-            setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000);
-            return;
-          }
-
-          const access = await ensureGovernedPdf(did);
-          if (access.availability === 'ready' && access.url) {
-            openPdfForPrint(access.url, () => {
-              toast.info('Pop-up bloqueado. O PDF foi aberto na mesma aba.');
-            });
-            return;
-          }
-
-          toast.warning(
-            access.message ||
-              'PDF final emitido, mas a URL segura não está disponível agora. Abrimos a cópia oficial local para impressão.',
-          );
-          const base64 = await generateLocalDidPdfBase64(did, {
-            draftWatermark: false,
-            finalMode: true,
-          });
-          const fileUrl = URL.createObjectURL(base64ToPdfBlob(base64));
+          const { blob } = await fetchGovernedPdfBlob(access.url);
+          const fileUrl = URL.createObjectURL(blob);
           openPdfForPrint(fileUrl, () => {
             toast.info('Pop-up bloqueado. O PDF foi aberto na mesma aba.');
           });
           setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000);
           return;
-        }
-
-        if (did.pdf_file_key) {
-          const access = await didsService.getPdfAccess(did.id);
-          if (access.availability === 'ready' && access.url) {
-            openPdfForPrint(access.url, () => {
-              toast.info('Pop-up bloqueado. O PDF foi aberto na mesma aba.');
-            });
-            return;
-          }
         }
 
         const base64 = await generateLocalDidPdfBase64(did, {
@@ -319,7 +269,7 @@ useEffect(() => {
         setBusyDidId(null);
       }
     },
-    [canManageDids, ensureGovernedPdf, generateLocalDidPdfBase64],
+    [generateLocalDidPdfBase64],
   );
 
   const handleEmail = useCallback(
@@ -328,20 +278,15 @@ useEffect(() => {
         setBusyDidId(did.id);
         const currentDid = dids.find((item) => item.id === did.id) || did;
         const hasGovernedPdf = Boolean(currentDid.pdf_file_key);
-        const canUseGovernedPdf = canManageDids || hasGovernedPdf;
 
-        if (!canUseGovernedPdf) {
+        if (!canManageDids && !hasGovernedPdf) {
           toast.warning(
             'O envio por e-mail exige um PDF final governado já emitido para este DID.',
           );
           return;
         }
 
-        const access = hasGovernedPdf
-          ? await didsService.getPdfAccess(currentDid.id)
-          : canManageDids
-            ? await ensureGovernedPdf(currentDid)
-            : await didsService.getPdfAccess(currentDid.id);
+        const access = await didsService.getPdfAccess(currentDid.id);
 
         if (!access.hasFinalPdf) {
           toast.warning(
@@ -377,7 +322,7 @@ useEffect(() => {
         setBusyDidId(null);
       }
     },
-    [buildDidFilename, canManageDids, dids, ensureGovernedPdf],
+    [buildDidFilename, canManageDids, dids],
   );
 
   const handleDelete = useCallback(

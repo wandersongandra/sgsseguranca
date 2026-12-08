@@ -2,6 +2,8 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  forwardRef,
+  Inject,
   GoneException,
   Injectable,
   Logger,
@@ -92,6 +94,7 @@ export class DdsSignatureInviteService implements OnModuleInit {
     @InjectRepository(Dds)
     private readonly ddsRepository: Repository<Dds>,
     private readonly tenantService: TenantService,
+    @Inject(forwardRef(() => SignaturesService))
     private readonly signaturesService: SignaturesService,
     private readonly mailService: MailService,
     private readonly turnstileService: TurnstileService,
@@ -351,9 +354,7 @@ export class DdsSignatureInviteService implements OnModuleInit {
         });
         this.assertInviteUsable(invite, { allowUsed: true });
         if (!invite.used_at) {
-          invite.last_viewed_at = new Date();
-          invite.updated_at = new Date();
-          await this.inviteRepository.save(invite);
+          await this.touchInviteLastViewed(invite);
         }
         const existingSignature = await this.findExistingParticipantSignature(
           invite.dds_id,
@@ -407,6 +408,22 @@ export class DdsSignatureInviteService implements OnModuleInit {
       { companyId: payload.companyId, isSuperAdmin: false, siteScope: 'all' },
       () =>
         this.inviteRepository.manager.transaction(async (manager) => {
+          // Trava a linha do DDS ANTES de ler o convite: a leitura abaixo traz o
+          // DDS por JOIN, e `assertInviteUsable` confere nele versão, status e PDF
+          // final. Sem este lock, uma edição, uma reassinatura em lote ou a
+          // emissão do PDF concorrentes deixariam passar uma assinatura sobre um
+          // conteúdo que já mudou. A ordem (DDS, depois convite) é a mesma de
+          // todos os fluxos que travam o DDS.
+          const lockedDds = await manager.query<Array<{ id: string }>>(
+            `SELECT "id" FROM "dds" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL FOR UPDATE`,
+            [payload.code, payload.companyId],
+          );
+          if (!lockedDds || lockedDds.length === 0) {
+            throw new ForbiddenException(
+              'Link de assinatura inválido ou expirado.',
+            );
+          }
+
           const invite = await this.loadInviteForToken({
             manager,
             inviteId: payload.jti,
@@ -660,12 +677,32 @@ export class DdsSignatureInviteService implements OnModuleInit {
         });
         this.assertInviteUsable(invite, { allowUsed: true });
         if (options.touchLastViewed && !invite.used_at) {
-          invite.last_viewed_at = new Date();
-          invite.updated_at = new Date();
-          await this.inviteRepository.save(invite);
+          await this.touchInviteLastViewed(invite);
         }
         return { invite };
       },
+    );
+  }
+
+  /**
+   * Registra a visualização do link só nas colunas de visualização e só se o
+   * convite continua ativo. Um `save` da linha inteira (lida antes) reverteria
+   * `revoked_at`/`used_at` gravados por uma revogação ou assinatura concorrente
+   * e reativaria um link revogado.
+   */
+  private async touchInviteLastViewed(
+    invite: Pick<DdsSignatureInvite, 'id' | 'company_id' | 'dds_id'>,
+  ): Promise<void> {
+    const viewedAt = new Date();
+    await this.inviteRepository.update(
+      {
+        id: invite.id,
+        company_id: invite.company_id,
+        dds_id: invite.dds_id,
+        used_at: IsNull(),
+        revoked_at: IsNull(),
+      },
+      { last_viewed_at: viewedAt, updated_at: viewedAt },
     );
   }
 
@@ -1023,10 +1060,30 @@ export class DdsSignatureInviteService implements OnModuleInit {
       throw new BadRequestException('Convite já foi revogado anteriormente.');
     }
 
+    // Atualização condicional: um `save` da linha inteira apagaria o `used_at`
+    // de um convite usado para assinar entre a leitura acima e esta gravação.
     const revokedAt = new Date();
-    invite.revoked_at = revokedAt;
-    invite.updated_at = revokedAt;
-    await this.inviteRepository.save(invite);
+    const result = await this.inviteRepository.update(
+      {
+        id: invite.id,
+        dds_id: ddsId,
+        company_id: dds.company_id,
+        used_at: IsNull(),
+        revoked_at: IsNull(),
+      },
+      { revoked_at: revokedAt, updated_at: revokedAt },
+    );
+    if (result.affected !== 1) {
+      const current = await this.inviteRepository.findOne({
+        where: { id: inviteId, dds_id: ddsId, company_id: dds.company_id },
+      });
+      if (current?.used_at) {
+        throw new BadRequestException(
+          'Convite já foi utilizado para assinar e não pode ser revogado.',
+        );
+      }
+      throw new BadRequestException('Convite já foi revogado anteriormente.');
+    }
 
     this.logger.log({
       event: 'dds_signature_invite_revoked',

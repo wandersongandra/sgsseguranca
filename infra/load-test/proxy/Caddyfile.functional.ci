@@ -1,0 +1,69 @@
+{
+  admin off
+  log {
+    output stdout
+    format json
+  }
+}
+
+https://localhost:8443 {
+  bind 0.0.0.0
+  tls internal
+  reverse_proxy {$SGS_FRONTEND_GATEWAY}:18088
+}
+
+https://localhost {
+  bind 0.0.0.0
+  tls internal
+
+  @socketio path /socket.io /socket.io/*
+  handle @socketio {
+    reverse_proxy proxy-loadtest:80 {
+      header_up -X-Loadtest-Key
+      header_up X-Loadtest-Key {$LOADTEST_PROXY_KEY}
+    }
+  }
+
+  @preflight {
+    method OPTIONS
+    path /auth /auth/* /dds /dds/* /dashboard /dashboard/* /health /health/* /notifications /notifications/* /sites /sites/* /users /users/*
+  }
+  handle @preflight {
+    reverse_proxy proxy-loadtest:80 {
+      header_up -X-Loadtest-Key
+      header_up X-Loadtest-Key {$LOADTEST_PROXY_KEY}
+    }
+  }
+
+  @video_upload {
+    method POST
+    path_regexp ^/dds/[^/]+/videos/?$
+  }
+  handle @video_upload {
+    request_body {
+      max_size 90MiB
+    }
+    reverse_proxy proxy-loadtest:80 {
+      header_up -X-Loadtest-Key
+      header_up X-Loadtest-Key {$LOADTEST_PROXY_KEY}
+    }
+  }
+
+  @application_api {
+    method GET POST PATCH DELETE
+    path /auth /auth/* /dds /dds/* /dashboard /dashboard/* /health /health/* /notifications /notifications/* /sites /sites/* /users /users/*
+  }
+  handle @application_api {
+    request_body {
+      max_size 55MiB
+    }
+    reverse_proxy proxy-loadtest:80 {
+      header_up -X-Loadtest-Key
+      header_up X-Loadtest-Key {$LOADTEST_PROXY_KEY}
+    }
+  }
+
+  handle {
+    respond "Not found" 404
+  }
+}

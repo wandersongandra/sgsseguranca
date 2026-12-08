@@ -7,6 +7,7 @@
   Logger,
   NotFoundException,
   Optional,
+  forwardRef,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
@@ -157,6 +158,62 @@ const isPtChecklistAttachmentField = (
 ): value is PtChecklistAttachmentField =>
   (PT_CHECKLIST_ATTACHMENT_FIELDS as readonly string[]).includes(value);
 
+const PT_MUTABLE_FIELDS = [
+  'numero',
+  'titulo',
+  'descricao',
+  'data_hora_inicio',
+  'data_hora_fim',
+  'site_id',
+  'apr_id',
+  'responsavel_id',
+  'trabalho_altura',
+  'espaco_confinado',
+  'trabalho_quente',
+  'eletricidade',
+  'escavacao',
+  'probability',
+  'severity',
+  'exposure',
+  'residual_risk',
+  'evidence_photo',
+  'evidence_document',
+  'control_description',
+  'control_evidence',
+  'trabalho_altura_checklist',
+  'trabalho_eletrico_checklist',
+  'trabalho_quente_checklist',
+  'trabalho_espaco_confinado_checklist',
+  'trabalho_escavacao_checklist',
+  'recomendacoes_gerais_checklist',
+  'analise_risco_rapida_checklist',
+  'analise_risco_rapida_observacoes',
+  'medicoes_atmosfericas',
+  'epis_obrigatorios',
+  'contato_emergencia',
+  'plano_resgate',
+  'ponto_encontro',
+  'vigia_user_id',
+  'vigia_nome',
+  'auditado_por_id',
+  'data_auditoria',
+  'resultado_auditoria',
+  'notas_auditoria',
+] as const satisfies readonly (keyof CreatePtDto)[];
+
+const pickPtMutableFields = (
+  input: Partial<CreatePtDto>,
+): Partial<CreatePtDto> => {
+  const fields: Partial<CreatePtDto> = {};
+  for (const key of PT_MUTABLE_FIELDS) {
+    const value = input[key];
+    if (value !== undefined) {
+      Object.assign(fields, { [key]: value });
+    }
+  }
+  return fields;
+};
+
 @Injectable()
 export class PtsService {
   private readonly logger = new Logger(PtsService.name);
@@ -189,6 +246,7 @@ export class PtsService {
     private readonly documentStorageService: DocumentStorageService,
     private readonly documentGovernanceService: DocumentGovernanceService,
     private readonly documentBundleService: DocumentBundleService,
+    @Inject(forwardRef(() => SignaturesService))
     private readonly signaturesService: SignaturesService,
     private readonly publicValidationGrantService: PublicValidationGrantService,
     private readonly forensicTrailService: ForensicTrailService,
@@ -200,7 +258,7 @@ export class PtsService {
 
   private assertPtDocumentMutable(pt: Pick<Pt, 'pdf_file_key'>) {
     if (pt.pdf_file_key) {
-      throw new BadRequestException(
+      throw new ConflictException(
         'PT com PDF final anexado. Edição bloqueada. Gere uma nova PT para alterar o documento.',
       );
     }
@@ -249,6 +307,27 @@ export class PtsService {
         'Evidências só podem ser alteradas enquanto a PT está pendente, aprovada ou expirada.',
       );
     }
+  }
+
+  private async assertPtUnsigned(
+    pt: Pick<Pt, 'id' | 'company_id'>,
+    message: string,
+  ): Promise<void> {
+    const signatures = await this.signaturesService.findByDocument(pt.id, 'PT');
+
+    if (signatures.length > 0) {
+      throw new ConflictException(message);
+    }
+  }
+
+  private async assertPtContentMutable(
+    pt: Pick<Pt, 'id' | 'company_id' | 'pdf_file_key'>,
+  ): Promise<void> {
+    this.assertPtDocumentMutable(pt);
+    await this.assertPtUnsigned(
+      pt,
+      'PT assinada não pode ter conteúdo alterado',
+    );
   }
 
   private encodeBase64Url(value: string): string {
@@ -492,7 +571,6 @@ export class PtsService {
     entity: { new (): T },
     companyId: string,
     id: string | null | undefined,
-    label: string,
     manager?: EntityManager,
   ): Promise<void> {
     if (!id) {
@@ -506,9 +584,7 @@ export class PtsService {
       });
 
     if (!exists) {
-      throw new BadRequestException(
-        `${label} inválido para a empresa/tenant atual.`,
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
   }
 
@@ -529,9 +605,7 @@ export class PtsService {
       });
 
     if (!exists) {
-      throw new BadRequestException(
-        'APR vinculada inválida para a obra/setor selecionada.',
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
   }
 
@@ -541,7 +615,6 @@ export class PtsService {
     entity: { new (): T },
     companyId: string,
     ids: string[] | undefined,
-    label: string,
     manager?: EntityManager,
   ): Promise<void> {
     const uniqueIds = Array.from(
@@ -563,9 +636,7 @@ export class PtsService {
       });
 
     if (count !== uniqueIds.length) {
-      throw new BadRequestException(
-        `${label} contém vínculo(s) inválido(s) para a empresa/tenant atual.`,
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
   }
 
@@ -573,7 +644,6 @@ export class PtsService {
     companyId: string,
     siteId: string | null | undefined,
     ids: Array<string | null | undefined>,
-    label: string,
     manager?: EntityManager,
   ): Promise<void> {
     if (!siteId) {
@@ -607,9 +677,7 @@ export class PtsService {
       });
 
     if (count !== uniqueIds.length) {
-      throw new BadRequestException(
-        `${label} contém vínculo(s) inválido(s) para a obra/setor selecionada.`,
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
   }
 
@@ -630,35 +698,30 @@ export class PtsService {
         Site,
         input.companyId,
         input.siteId,
-        'Site',
         manager,
       ),
       this.assertCompanyScopedEntityId(
         Apr,
         input.companyId,
         input.aprId,
-        'APR vinculada',
         manager,
       ),
       this.assertCompanyScopedEntityId(
         User,
         input.companyId,
         input.responsavelId,
-        'Responsável',
         manager,
       ),
       this.assertCompanyScopedEntityId(
         User,
         input.companyId,
         input.auditadoPorId,
-        'Auditado por',
         manager,
       ),
       this.assertCompanyScopedEntityIds(
         User,
         input.companyId,
         input.executantes,
-        'Executantes',
         manager,
       ),
       // Valida vigia designado contra o tenant — impede cross-tenant (SGS-PT-SEC-007).
@@ -666,7 +729,6 @@ export class PtsService {
         User,
         input.companyId,
         input.vigiaUserId,
-        'Vigia designado',
         manager,
       ),
     ]);
@@ -687,7 +749,6 @@ export class PtsService {
         ...(input.executantes ?? []),
         input.vigiaUserId,
       ],
-      'Usuários da PT',
       manager,
     );
   }
@@ -797,6 +858,11 @@ export class PtsService {
   }
 
   async create(createPtDto: CreatePtDto): Promise<Pt> {
+    if ('company_id' in createPtDto) {
+      throw new BadRequestException(
+        'company_id não é permitido no payload. O tenant autenticado define a empresa.',
+      );
+    }
     const { executantes, status, ...rest } = createPtDto;
     // PT recém-criada não pode ter anexos governados — descarta qualquer ref do cliente.
     for (const field of PT_CHECKLIST_ATTACHMENT_FIELDS) {
@@ -845,7 +911,7 @@ export class PtsService {
       null;
 
     const pt = this.ptsRepository.create({
-      ...rest,
+      ...pickPtMutableFields(rest),
       status: this.resolveStatusForGenericCreate(status),
       initial_risk: initialRisk,
       residual_risk: residualRisk,
@@ -857,7 +923,16 @@ export class PtsService {
 
     let saved: Pt;
     try {
-      saved = await this.ptsRepository.save(pt);
+      saved = await this.ptsRepository.manager.transaction(async (manager) => {
+        const persisted = await manager.getRepository(Pt).save(pt);
+        await this.logAudit({
+          action: AuditAction.CREATE,
+          entityId: persisted.id,
+          after: persisted,
+          manager,
+        });
+        return persisted;
+      });
     } catch (error) {
       if (this.isDuplicatePtNumeroError(error)) {
         throw new ConflictException(
@@ -866,11 +941,6 @@ export class PtsService {
       }
       throw error;
     }
-    await this.logAudit({
-      action: AuditAction.CREATE,
-      entityId: saved.id,
-      after: saved,
-    });
     this.logger.log({
       event: 'pt_created',
       ptId: saved.id,
@@ -1309,7 +1379,12 @@ export class PtsService {
   }
 
   async update(id: string, updatePtDto: UpdatePtDto): Promise<Pt> {
-    let before: Pt | null = null;
+    if ('company_id' in updatePtDto) {
+      throw new BadRequestException(
+        'company_id não é permitido no payload. O tenant autenticado define a empresa.',
+      );
+    }
+
     const saved = await this.executePtWorkflowTransition(
       id,
       async (lockedRow, manager) => {
@@ -1319,13 +1394,14 @@ export class PtsService {
           manager,
         );
 
+        await this.assertPtContentMutable(pt);
         this.assertPtEditableStatus(pt.status);
-        this.assertPtDocumentMutable(pt);
-        const { executantes, status, ...rest } = updatePtDto;
+        const { executantes, status, ...requestedFields } = updatePtDto;
+        const rest = pickPtMutableFields(requestedFields);
         this.preservePersistedChecklistAnexoRefs(pt, rest);
         this.assertPtUpdateSiteScope(pt, rest.site_id);
         this.assertPtUpdateDates(pt, rest);
-        before = { ...pt };
+        const before = { ...pt };
 
         await this.validateRelatedEntityScope(
           this.buildPtUpdateScope(pt, rest, executantes),
@@ -1334,15 +1410,16 @@ export class PtsService {
         this.applyPtUpdateFields(pt, rest, status, executantes);
 
         const savedPt = await manager.getRepository(Pt).save(pt);
+        await this.logAudit({
+          action: AuditAction.UPDATE,
+          entityId: savedPt.id,
+          before,
+          after: savedPt,
+          manager,
+        });
         return savedPt;
       },
     );
-    await this.logAudit({
-      action: AuditAction.UPDATE,
-      entityId: saved.id,
-      before,
-      after: saved,
-    });
     this.logger.log({
       event: 'pt_updated',
       ptId: saved.id,
@@ -1633,11 +1710,10 @@ export class PtsService {
     approvedByUserId: string,
     reason?: string,
   ): Promise<Pt> {
-    let before: Pt | null = null;
     const saved = await this.executePtWorkflowTransition(
       id,
       async (pt, manager) => {
-        before = { ...pt };
+        const before = { ...pt };
         this.assertPtDocumentMutable(pt);
         const allowed = PT_ALLOWED_TRANSITIONS[pt.status as PtStatus];
         if (!allowed?.includes(PtStatus.APROVADA)) {
@@ -1662,16 +1738,18 @@ export class PtsService {
         pt.reprovado_por_id = null;
         pt.reprovado_em = undefined;
         pt.reprovado_motivo = undefined;
-        return manager.getRepository(Pt).save(pt);
+        const persisted = await manager.getRepository(Pt).save(pt);
+        await this.logAudit({
+          action: AuditAction.UPDATE,
+          entityId: persisted.id,
+          before,
+          after: persisted,
+          fallbackUserId: approvedByUserId,
+          manager,
+        });
+        return persisted;
       },
     );
-    await this.logAudit({
-      action: AuditAction.UPDATE,
-      entityId: saved.id,
-      before,
-      after: saved,
-      fallbackUserId: approvedByUserId,
-    });
     this.logger.log({
       event: 'pt_approved',
       ptId: saved.id,
@@ -1686,11 +1764,10 @@ export class PtsService {
     rejectedByUserId: string,
     reason: string,
   ): Promise<Pt> {
-    let before: Pt | null = null;
     const saved = await this.executePtWorkflowTransition(
       id,
       async (pt, manager) => {
-        before = { ...pt };
+        const before = { ...pt };
         this.assertPtDocumentMutable(pt);
         const allowed = PT_ALLOWED_TRANSITIONS[pt.status as PtStatus];
         if (!allowed?.includes(PtStatus.CANCELADA)) {
@@ -1719,16 +1796,17 @@ export class PtsService {
           },
           { manager },
         );
+        await this.logAudit({
+          action: AuditAction.UPDATE,
+          entityId: persisted.id,
+          before,
+          after: persisted,
+          fallbackUserId: rejectedByUserId,
+          manager,
+        });
         return persisted;
       },
     );
-    await this.logAudit({
-      action: AuditAction.UPDATE,
-      entityId: saved.id,
-      before,
-      after: saved,
-      fallbackUserId: rejectedByUserId,
-    });
     this.logger.log({
       event: 'pt_rejected',
       ptId: saved.id,
@@ -1743,11 +1821,10 @@ export class PtsService {
     finalizedByUserId: string,
     closure: FinalizePtDto,
   ): Promise<Pt> {
-    let before: Pt | null = null;
     const saved = await this.executePtWorkflowTransition(
       id,
       async (pt, manager) => {
-        before = { ...pt };
+        const before = { ...pt };
         const allowed = PT_ALLOWED_TRANSITIONS[pt.status as PtStatus];
         if (!allowed?.includes(PtStatus.ENCERRADA)) {
           throw new BadRequestException(
@@ -1774,16 +1851,18 @@ export class PtsService {
         pt.data_hora_real_fim = realFim;
         pt.condicao_area_encerramento = closure.condicao_area;
         pt.observacoes_encerramento = closure.observacoes?.trim() || null;
-        return manager.getRepository(Pt).save(pt);
+        const persisted = await manager.getRepository(Pt).save(pt);
+        await this.logAudit({
+          action: AuditAction.UPDATE,
+          entityId: persisted.id,
+          before,
+          after: persisted,
+          fallbackUserId: finalizedByUserId,
+          manager,
+        });
+        return persisted;
       },
     );
-    await this.logAudit({
-      action: AuditAction.UPDATE,
-      entityId: saved.id,
-      before,
-      after: saved,
-      fallbackUserId: finalizedByUserId,
-    });
     this.logger.log({
       event: 'pt_finalized',
       ptId: saved.id,
@@ -1820,6 +1899,10 @@ export class PtsService {
         id,
         async (lockedPt, manager) => {
           this.assertPtEvidenceMutable(lockedPt);
+          await this.assertPtUnsigned(
+            lockedPt,
+            'PT assinada não pode ter evidências alteradas',
+          );
           if (!lockedPt.site_id) {
             throw new BadRequestException(
               'PT sem obra/setor vinculado não pode receber evidência fotográfica.',
@@ -1865,7 +1948,15 @@ export class PtsService {
             ...(lockedPt.fotos_evidencia ?? []),
             photo,
           ];
-          return manager.getRepository(Pt).save(lockedPt);
+          const persisted = await manager.getRepository(Pt).save(lockedPt);
+          await this.logAudit({
+            action: AuditAction.UPDATE,
+            entityId: persisted.id,
+            after: { fotos_evidencia: persisted.fotos_evidencia },
+            fallbackUserId: userId,
+            manager,
+          });
+          return persisted;
         },
       );
     } catch (error) {
@@ -1889,12 +1980,6 @@ export class PtsService {
       );
     }
 
-    await this.logAudit({
-      action: AuditAction.UPDATE,
-      entityId: saved.id,
-      after: { fotos_evidencia: saved.fotos_evidencia },
-      fallbackUserId: userId,
-    });
     this.logger.log({
       event: 'pt_evidence_photo_uploaded',
       ptId: saved.id,
@@ -1977,6 +2062,10 @@ export class PtsService {
       id,
       async (pt, manager) => {
         this.assertPtEvidenceMutable(pt);
+        await this.assertPtUnsigned(
+          pt,
+          'PT assinada não pode ter evidências alteradas',
+        );
         const photos = pt.fotos_evidencia ?? [];
         const photo = photos[photoIndex];
         if (!photo) {
@@ -1990,7 +2079,16 @@ export class PtsService {
         removedFileKey = payload?.fileKey;
 
         pt.fotos_evidencia = photos.filter((_, index) => index !== photoIndex);
-        return manager.getRepository(Pt).save(pt);
+        const persisted = await manager.getRepository(Pt).save(pt);
+        await this.logAudit({
+          action: AuditAction.UPDATE,
+          entityId: persisted.id,
+          before: { fotos_evidencia: photos },
+          after: { fotos_evidencia: persisted.fotos_evidencia },
+          fallbackUserId: userId,
+          manager,
+        });
+        return persisted;
       },
     );
 
@@ -2057,8 +2155,12 @@ export class PtsService {
       saved = await this.executePtWorkflowTransition(
         id,
         async (lockedPt, manager) => {
-          this.assertPtEditableStatus(lockedPt.status);
           this.assertPtDocumentMutable(lockedPt);
+          this.assertPtEditableStatus(lockedPt.status);
+          await this.assertPtUnsigned(
+            lockedPt,
+            'PT assinada não pode ter anexos alterados',
+          );
           if (!lockedPt.site_id) {
             throw new BadRequestException(
               'PT sem obra/setor vinculado não pode receber anexo de checklist.',
@@ -2108,10 +2210,30 @@ export class PtsService {
           );
           previousFileKey = previousRef?.fileKey;
 
+          const before = {
+            checklistField,
+            itemIndex,
+            anexo_ref: item.anexo_ref ?? null,
+            anexo_nome: item.anexo_nome ?? null,
+          };
           item.anexo_ref = anexoReference;
           item.anexo_nome = originalName;
           lockedPt[checklistField] = [...items];
-          return manager.getRepository(Pt).save(lockedPt);
+          const persisted = await manager.getRepository(Pt).save(lockedPt);
+          await this.logAudit({
+            action: AuditAction.UPDATE,
+            entityId: persisted.id,
+            before,
+            after: {
+              checklistField,
+              itemIndex,
+              anexo_ref: anexoReference,
+              anexo_nome: originalName,
+            },
+            fallbackUserId: userId,
+            manager,
+          });
+          return persisted;
         },
       );
     } catch (error) {
@@ -2236,7 +2358,7 @@ export class PtsService {
     const saved = await this.executePtWorkflowTransition(
       id,
       async (pt, manager) => {
-        this.assertPtDocumentMutable(pt);
+        await this.assertPtContentMutable(pt);
         const status = pt.status as PtStatus;
         if (status !== PtStatus.PENDENTE && status !== PtStatus.APROVADA) {
           throw new BadRequestException(
@@ -2248,16 +2370,17 @@ export class PtsService {
           ...(pt.medicoes_atmosfericas ?? []),
           { ...reading },
         ];
-        return manager.getRepository(Pt).save(pt);
+        const persisted = await manager.getRepository(Pt).save(pt);
+        await this.logAudit({
+          action: AuditAction.UPDATE,
+          entityId: persisted.id,
+          after: { medicoes_atmosfericas: persisted.medicoes_atmosfericas },
+          fallbackUserId: userId,
+          manager,
+        });
+        return persisted;
       },
     );
-
-    await this.logAudit({
-      action: AuditAction.UPDATE,
-      entityId: saved.id,
-      after: { medicoes_atmosfericas: saved.medicoes_atmosfericas },
-      fallbackUserId: userId,
-    });
     this.logger.log({
       event: 'pt_atmospheric_reading_appended',
       ptId: saved.id,
@@ -2419,6 +2542,11 @@ export class PtsService {
           },
           select: ['id', 'signature_data_key'],
         });
+        if (replacedSignatureFiles.length > 0) {
+          throw new ConflictException(
+            'PT assinada não pode ter assinaturas substituídas',
+          );
+        }
         await signatureRepository.softDelete({
           document_id: pt.id,
           document_type: 'PT',
@@ -2582,8 +2710,9 @@ export class PtsService {
   async remove(id: string): Promise<void> {
     let removedFileKey: string | undefined;
     await this.executePtWorkflowTransition(id, async (pt, manager) => {
+      await this.assertPtUnsigned(pt, 'PT assinada não pode ser removida');
       if (pt.pdf_file_key) {
-        throw new BadRequestException(
+        throw new ConflictException(
           'Somente PTs sem PDF final podem ser removidas. Use os fluxos formais de cancelamento/encerramento para registros já emitidos.',
         );
       }
@@ -3028,22 +3157,26 @@ export class PtsService {
     before?: unknown;
     after?: unknown;
     fallbackUserId?: string;
+    manager?: EntityManager;
   }) {
     const userId =
       RequestContext.getUserId() || params.fallbackUserId || 'system';
     const companyId = this.getTenantContextOrThrow().companyId;
-    await this.auditService.log({
-      userId,
-      action: params.action,
-      entity: 'PT',
-      entityId: params.entityId,
-      changes: {
-        before: params.before ?? null,
-        after: params.after ?? null,
+    await this.auditService.log(
+      {
+        userId,
+        action: params.action,
+        entity: 'PT',
+        entityId: params.entityId,
+        changes: {
+          before: params.before ?? null,
+          after: params.after ?? null,
+        },
+        ip: (RequestContext.get('ip') as string) || 'unknown',
+        userAgent: RequestContext.get('userAgent') || 'unknown',
+        companyId,
       },
-      ip: (RequestContext.get('ip') as string) || 'unknown',
-      userAgent: RequestContext.get('userAgent') || 'unknown',
-      companyId,
-    });
+      params.manager ? { manager: params.manager } : undefined,
+    );
   }
 }

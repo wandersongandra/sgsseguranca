@@ -1,4 +1,4 @@
-﻿import { BadRequestException } from '@nestjs/common';
+﻿import { BadRequestException, ConflictException } from '@nestjs/common';
 import { EntityManager, IsNull, QueryFailedError, Repository } from 'typeorm';
 import { PtsService } from './pts.service';
 import { Pt, PtStatus } from './entities/pt.entity';
@@ -220,6 +220,26 @@ describe('PtsService', () => {
       forensicTrailService as ForensicTrailService,
     );
   });
+
+  it('rejeita company_id recebido no create antes de resolver o tenant', async () => {
+    await expect(
+      service.create({ company_id: 'company-1' } as never),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  const useCreateTransaction = (
+    save: jest.Mock = jest.fn((input: Pt) =>
+      Promise.resolve({ ...input, id: 'pt-new' }),
+    ),
+  ) => {
+    const manager = { getRepository: jest.fn(() => ({ save })) };
+    (
+      ptsRepository.manager as unknown as { transaction: jest.Mock }
+    ).transaction.mockImplementationOnce(
+      (callback: (manager: unknown) => Promise<unknown>) => callback(manager),
+    );
+    return { save, manager };
+  };
 
   it('registra a pré-liberação no audit log com ação PRE_APPROVAL', async () => {
     const pt = {
@@ -649,7 +669,7 @@ describe('PtsService', () => {
 
     await expect(
       service.update('pt-1', { titulo: 'Novo titulo' }),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toBeInstanceOf(ConflictException);
 
     expect(ptsSaveMock).not.toHaveBeenCalled();
   });
@@ -664,7 +684,7 @@ describe('PtsService', () => {
 
     await expect(
       service.reject('pt-1', 'user-1', 'Rejeitada depois do PDF'),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('registra cancelamento da PT na trilha imutável', async () => {
@@ -701,6 +721,12 @@ describe('PtsService', () => {
     expect(appendMetadata.currentStatus).toBe(PtStatus.CANCELADA);
     expect(appendMetadata.reason).toBe('Condição insegura');
     expect(appendOptions.manager).toBeDefined();
+    const rejectAuditOptions = (
+      (auditService.log as jest.Mock).mock.calls as Array<
+        [unknown, { manager?: unknown }?]
+      >
+    ).at(-1)?.[1];
+    expect(rejectAuditOptions?.manager).toBe(appendOptions.manager);
   });
 
   it('remove a PT via esteira central e aplica a policy de lifecycle', async () => {
@@ -749,13 +775,25 @@ describe('PtsService', () => {
     } as unknown as Pt;
     ptsRepository.findOne.mockResolvedValue(pt);
 
-    await expect(service.remove('pt-1')).rejects.toThrow('sem PDF final');
+    await expect(service.remove('pt-1')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
     expect(
       documentGovernanceService.removeFinalDocumentReference,
     ).not.toHaveBeenCalled();
   });
 
   it('bloqueia create generico com status de aprovacao sensivel', async () => {
+    getRepositoryMock.mockImplementation((entity: unknown) => {
+      if (entity === User) {
+        return {
+          exist: jest.fn().mockResolvedValue(true),
+          count: jest.fn().mockResolvedValue(1),
+        };
+      }
+      return defaultScopedRepository;
+    });
+
     await expect(
       service.create({
         numero: 'PT-001',
@@ -790,7 +828,7 @@ describe('PtsService', () => {
         site_id: 'site-fora-tenant',
         responsavel_id: 'user-1',
       }),
-    ).rejects.toThrow('Site inválido para a empresa/tenant atual.');
+    ).rejects.toMatchObject({ status: 404 });
 
     expect(ptsSaveMock).not.toHaveBeenCalled();
   });
@@ -812,6 +850,7 @@ describe('PtsService', () => {
       }
       return defaultScopedRepository;
     });
+    const { save } = useCreateTransaction();
 
     await service.create({
       numero: 'PT-MULTI-SITE',
@@ -822,12 +861,59 @@ describe('PtsService', () => {
       responsavel_id: 'user-1',
     });
 
-    expect(ptsSaveMock).toHaveBeenCalledWith(
+    expect(save).toHaveBeenCalledWith(
       expect.objectContaining({
         company_id: 'company-1',
         site_id: 'site-b',
       }),
     );
+  });
+
+  describe('create: auditoria na mesma transação', () => {
+    const createDto = {
+      numero: 'PT-AUDIT',
+      titulo: 'PT com auditoria atômica',
+      data_hora_inicio: '2026-03-14T08:00:00.000Z',
+      data_hora_fim: '2026-03-14T18:00:00.000Z',
+      site_id: 'site-1',
+      responsavel_id: 'user-1',
+    };
+
+    beforeEach(() => {
+      jest
+        .spyOn(
+          service as unknown as {
+            validateRelatedEntityScope: () => Promise<void>;
+          },
+          'validateRelatedEntityScope',
+        )
+        .mockResolvedValue(undefined);
+    });
+
+    it('grava a PT e a auditoria com o mesmo manager da transação', async () => {
+      const { manager } = useCreateTransaction();
+
+      await service.create(createDto);
+
+      const [auditInput, auditOptions] = (auditService.log as jest.Mock).mock
+        .calls[0] as [
+        { entity: string; action: string },
+        { manager?: unknown },
+      ];
+      expect(auditInput).toMatchObject({ entity: 'PT', action: 'CREATE' });
+      expect(auditOptions.manager).toBe(manager);
+    });
+
+    it('propaga a falha da auditoria para desfazer a PT e não responde sucesso', async () => {
+      useCreateTransaction();
+      (auditService.log as jest.Mock).mockRejectedValueOnce(
+        new Error('audit insert failed'),
+      );
+
+      await expect(service.create(createDto)).rejects.toThrow(
+        'audit insert failed',
+      );
+    });
   });
 
   it('bloqueia APR de outra obra ao criar a PT', async () => {
@@ -860,7 +946,7 @@ describe('PtsService', () => {
         apr_id: 'apr-site-2',
         responsavel_id: 'user-1',
       }),
-    ).rejects.toThrow('APR vinculada inválida para a obra/setor selecionada.');
+    ).rejects.toMatchObject({ status: 404 });
 
     expect(ptsSaveMock).not.toHaveBeenCalled();
   });
@@ -911,7 +997,7 @@ describe('PtsService', () => {
     expect(ptsSaveMock).not.toHaveBeenCalled();
   });
 
-  it('serializa update dentro da transação com lock da PT', async () => {
+  it('bloqueia update genérico após a primeira assinatura ativa', async () => {
     ptsRepository.findOne.mockResolvedValue({
       id: 'pt-1',
       company_id: 'company-1',
@@ -924,12 +1010,18 @@ describe('PtsService', () => {
       control_evidence: false,
       executantes: [],
     } as unknown as Pt);
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      {
+        id: 'signature-1',
+        document_id: 'pt-1',
+        document_type: 'PT',
+        company_id: 'company-1',
+      },
+    ]);
 
     await expect(
       service.update('pt-1', { titulo: 'PT atualizada' }),
-    ).resolves.toEqual(
-      expect.objectContaining({ id: 'pt-1', titulo: 'PT atualizada' }),
-    );
+    ).rejects.toThrow('PT assinada não pode ter conteúdo alterado');
 
     const transactionMock = (
       ptsRepository.manager as unknown as { transaction: jest.Mock }
@@ -971,7 +1063,7 @@ describe('PtsService', () => {
     );
   });
 
-  it('substitui assinaturas da PT dentro da transação e limita aos executantes', async () => {
+  it('bloqueia substituição de assinaturas já registradas', async () => {
     ptsRepository.findOne.mockResolvedValue({
       id: 'pt-1',
       company_id: 'company-1',
@@ -1004,29 +1096,111 @@ describe('PtsService', () => {
         },
         'user-1',
       ),
-    ).resolves.toEqual({ entityId: 'pt-1', replaced: 1 });
+    ).rejects.toThrow('PT assinada não pode ter assinaturas substituídas');
 
-    expect(signaturesService.createWithManager).toHaveBeenCalledWith(
-      expect.objectContaining({
-        document_id: 'pt-1',
-        document_type: 'PT',
-        company_id: 'company-1',
-        user_id: 'user-1',
-        signer_user_id: 'user-1',
-      }),
-      'user-1',
-      expect.any(Object) as unknown,
-      'user-1',
-    );
+    expect(signaturesService.createWithManager).not.toHaveBeenCalled();
     expect(signaturesService.replaceDocumentSignatures).not.toHaveBeenCalled();
-    expect(signaturesRepository.softDelete).toHaveBeenCalledWith({
-      document_id: 'pt-1',
-      document_type: 'PT',
-      company_id: 'company-1',
-      deleted_at: IsNull(),
-    });
+    expect(signaturesRepository.softDelete).not.toHaveBeenCalled();
     expect(signaturesRepository.delete).not.toHaveBeenCalled();
-    expect(documentStorageService.deleteFile).toHaveBeenCalledTimes(1);
+    expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia foto de evidência depois da assinatura ativa', async () => {
+    ptsRepository.findOne.mockResolvedValue({
+      id: 'pt-1',
+      company_id: 'company-1',
+      site_id: 'site-1',
+      status: PtStatus.PENDENTE,
+      pdf_file_key: null,
+      fotos_evidencia: [],
+    } as unknown as Pt);
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { id: 'signature-1', document_id: 'pt-1', document_type: 'PT' },
+    ]);
+
+    await expect(
+      service.attachEvidencePhoto(
+        'pt-1',
+        Buffer.from('synthetic-photo'),
+        'photo.jpg',
+        'image/jpeg',
+        { fase: 'antes' },
+      ),
+    ).rejects.toThrow('PT assinada não pode ter evidências alteradas');
+
+    expect(
+      documentStorageService.uploadFileWithCapability,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia remoção de foto de evidência depois da assinatura ativa', async () => {
+    ptsRepository.findOne.mockResolvedValue({
+      id: 'pt-1',
+      company_id: 'company-1',
+      site_id: 'site-1',
+      status: PtStatus.PENDENTE,
+      pdf_file_key: null,
+      fotos_evidencia: [{ ref: 'legacy-ref', fase: 'antes' }],
+    } as unknown as Pt);
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { id: 'signature-1', document_id: 'pt-1', document_type: 'PT' },
+    ]);
+
+    await expect(service.removeEvidencePhoto('pt-1', 0)).rejects.toThrow(
+      'PT assinada não pode ter evidências alteradas',
+    );
+
+    expect(ptsSaveMock).not.toHaveBeenCalled();
+    expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia anexo de checklist depois da assinatura ativa', async () => {
+    ptsRepository.findOne.mockResolvedValue({
+      id: 'pt-1',
+      company_id: 'company-1',
+      site_id: 'site-1',
+      status: PtStatus.PENDENTE,
+      pdf_file_key: null,
+      trabalho_altura_checklist: [{ id: 'item-1', pergunta: 'P1' }],
+    } as unknown as Pt);
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { id: 'signature-1', document_id: 'pt-1', document_type: 'PT' },
+    ]);
+
+    await expect(
+      service.attachChecklistItemAttachment(
+        'pt-1',
+        'trabalho_altura_checklist',
+        0,
+        Buffer.from('synthetic-pdf'),
+        'attachment.pdf',
+        'application/pdf',
+      ),
+    ).rejects.toThrow('PT assinada não pode ter anexos alterados');
+
+    expect(
+      documentStorageService.uploadFileWithCapability,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia exclusão da PT depois da assinatura ativa', async () => {
+    ptsRepository.findOne.mockResolvedValue({
+      id: 'pt-1',
+      company_id: 'company-1',
+      status: PtStatus.PENDENTE,
+      pdf_file_key: null,
+    } as unknown as Pt);
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { id: 'signature-1', document_id: 'pt-1', document_type: 'PT' },
+    ]);
+
+    await expect(service.remove('pt-1')).rejects.toThrow(
+      'PT assinada não pode ser removida',
+    );
+
+    expect(
+      documentGovernanceService.removeFinalDocumentReference,
+    ).not.toHaveBeenCalled();
   });
 
   it('cria assinatura avulsa somente para executante e dentro do lock da PT', async () => {
@@ -1094,7 +1268,7 @@ describe('PtsService', () => {
     expect(signaturesService.createWithManager).not.toHaveBeenCalled();
   });
 
-  it('só limpa a evidência antiga depois do commit da transação externa', async () => {
+  it('bloqueia substituição da assinatura PT e preserva a evidência existente', async () => {
     ptsRepository.findOne.mockResolvedValue({
       id: 'pt-1',
       company_id: 'company-1',
@@ -1171,8 +1345,9 @@ describe('PtsService', () => {
         },
         'user-1',
       ),
-    ).rejects.toThrow('commit failed');
+    ).rejects.toThrow('PT assinada não pode ter assinaturas substituídas');
 
+    expect(signaturesRepository.softDelete).not.toHaveBeenCalled();
     expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
   });
 
@@ -1311,9 +1486,7 @@ describe('PtsService', () => {
       service.update('pt-1', {
         executantes: ['user-1', 'user-fora-tenant'],
       }),
-    ).rejects.toThrow(
-      'Executantes contém vínculo(s) inválido(s) para a empresa/tenant atual.',
-    );
+    ).rejects.toMatchObject({ status: 404 });
 
     expect(ptsSaveMock).not.toHaveBeenCalled();
   });
@@ -1345,9 +1518,7 @@ describe('PtsService', () => {
         responsavel_id: 'user-1',
         executantes: ['user-1', 'user-outra-obra'],
       }),
-    ).rejects.toThrow(
-      'Usuários da PT contém vínculo(s) inválido(s) para a obra/setor selecionada.',
-    );
+    ).rejects.toMatchObject({ status: 404 });
 
     expect(ptsSaveMock).not.toHaveBeenCalled();
   });
@@ -1368,6 +1539,7 @@ describe('PtsService', () => {
       }
       return defaultScopedRepository;
     });
+    const { save } = useCreateTransaction();
 
     await expect(
       service.create({
@@ -1381,7 +1553,7 @@ describe('PtsService', () => {
       }),
     ).resolves.toBeTruthy();
 
-    expect(ptsSaveMock).toHaveBeenCalled();
+    expect(save).toHaveBeenCalled();
   });
 
   it('bloqueia vigia de outra obra ao criar PT', async () => {
@@ -1412,9 +1584,7 @@ describe('PtsService', () => {
         executantes: ['user-1'],
         vigia_user_id: 'user-outra-obra',
       }),
-    ).rejects.toThrow(
-      'Usuários da PT contém vínculo(s) inválido(s) para a obra/setor selecionada.',
-    );
+    ).rejects.toMatchObject({ status: 404 });
 
     expect(ptsSaveMock).not.toHaveBeenCalled();
   });
@@ -1430,11 +1600,13 @@ describe('PtsService', () => {
         'validateRelatedEntityScope',
       )
       .mockResolvedValue(undefined);
-    ptsSaveMock.mockRejectedValueOnce(
-      new QueryFailedError('insert', [], {
-        code: '23505',
-        constraint: 'UQ_pts_company_numero',
-      } as unknown as Error),
+    useCreateTransaction(
+      jest.fn().mockRejectedValue(
+        new QueryFailedError('insert', [], {
+          code: '23505',
+          constraint: 'UQ_pts_company_numero',
+        } as unknown as Error),
+      ),
     );
 
     await expect(
@@ -1921,6 +2093,10 @@ describe('PtsService', () => {
     >;
     const lastAudit = auditCalls[auditCalls.length - 1]?.[0];
     expect(lastAudit?.changes?.before?.titulo).toBe('Título atual');
+    const approveAuditOptions = (
+      auditLogMock.mock.calls as Array<[unknown, { manager?: unknown }?]>
+    ).at(-1)?.[1];
+    expect(approveAuditOptions?.manager).toBe(manager);
   });
 
   it('bloqueia aprovacao quando o risco residual e CRITICAL sem evidencia de controle', async () => {
@@ -2240,6 +2416,7 @@ describe('PtsService', () => {
         }
         return defaultScopedRepository;
       });
+      const { save } = useCreateTransaction();
 
       await expect(
         service.create({
@@ -2251,7 +2428,7 @@ describe('PtsService', () => {
           responsavel_id: 'user-1',
         }),
       ).resolves.toBeTruthy();
-      expect(ptsSaveMock).toHaveBeenCalled();
+      expect(save).toHaveBeenCalled();
     });
 
     it('update: rejeita quando data_hora_fim atualizada é anterior ao data_hora_inicio existente', async () => {
@@ -2447,7 +2624,7 @@ describe('PtsService', () => {
           'image/jpeg',
           { fase: 'depois' },
         ),
-      ).rejects.toThrow(BadRequestException);
+      ).rejects.toBeInstanceOf(ConflictException);
       expect(documentStorageService.uploadFile).not.toHaveBeenCalled();
     });
 
@@ -2711,6 +2888,162 @@ describe('PtsService', () => {
     });
   });
 
+  describe('auditoria gravada na mesma transação da mutação', () => {
+    const captureTransactionManager = () => {
+      const transaction = (
+        ptsRepository as unknown as { manager: { transaction: jest.Mock } }
+      ).manager.transaction;
+      const original = transaction.getMockImplementation() as (
+        callback: (manager: unknown) => Promise<unknown>,
+      ) => Promise<unknown>;
+      const captured: { manager?: unknown } = {};
+      transaction.mockImplementationOnce(
+        (callback: (manager: unknown) => Promise<unknown>) =>
+          original((manager) => {
+            captured.manager = manager;
+            return callback(manager);
+          }),
+      );
+      return captured;
+    };
+
+    const expectAuditUsedManager = (captured: { manager?: unknown }) => {
+      const calls = (auditService.log as jest.Mock).mock.calls as Array<
+        [unknown, { manager?: unknown } | undefined]
+      >;
+      expect(calls).toHaveLength(1);
+      expect(captured.manager).toBeDefined();
+      expect(calls[0]?.[1]?.manager).toBe(captured.manager);
+    };
+
+    const approvedPt = () =>
+      ({
+        id: 'pt-1',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        status: PtStatus.APROVADA,
+        pdf_file_key: null,
+        data_hora_inicio: new Date('2026-06-16T08:00:00.000Z'),
+        fotos_evidencia: [],
+        medicoes_atmosfericas: [],
+      }) as unknown as Pt;
+
+    it('finalize audita com o manager da transação', async () => {
+      ptsRepository.findOne.mockResolvedValue(approvedPt());
+      const captured = captureTransactionManager();
+
+      await service.finalize('pt-1', 'user-9', {
+        condicao_area: 'Limpa e liberada',
+        data_hora_real_fim: '2026-06-16T17:30:00.000Z',
+      });
+
+      expectAuditUsedManager(captured);
+    });
+
+    it('finalize não responde sucesso quando a auditoria falha', async () => {
+      ptsRepository.findOne.mockResolvedValue(approvedPt());
+      (auditService.log as jest.Mock).mockRejectedValueOnce(
+        new Error('audit insert failed'),
+      );
+
+      await expect(
+        service.finalize('pt-1', 'user-9', {
+          condicao_area: 'Limpa e liberada',
+          data_hora_real_fim: '2026-06-16T17:30:00.000Z',
+        }),
+      ).rejects.toThrow('audit insert failed');
+    });
+
+    it('appendAtmosphericReading audita com o manager da transação', async () => {
+      ptsRepository.findOne.mockResolvedValue(approvedPt());
+      const captured = captureTransactionManager();
+
+      await service.appendAtmosphericReading(
+        'pt-1',
+        {
+          id: 'm1',
+          hora: '08:30',
+          oxigenio: 20.9,
+          inflamaveis_lel: 0,
+          co: 2,
+          h2s: 0,
+          instrumento: 'Detector MX6',
+          responsavel: 'Fabio TST',
+        },
+        'user-1',
+      );
+
+      expectAuditUsedManager(captured);
+    });
+
+    it('attachEvidencePhoto audita com o manager da transação', async () => {
+      ptsRepository.findOne.mockResolvedValue(approvedPt());
+      const captured = captureTransactionManager();
+
+      await service.attachEvidencePhoto(
+        'pt-1',
+        Buffer.from('fake-image'),
+        'antes.jpg',
+        'image/jpeg',
+        { fase: 'antes' },
+        'user-1',
+      );
+
+      expectAuditUsedManager(captured);
+    });
+
+    it('attachEvidencePhoto remove o arquivo enviado quando a auditoria falha', async () => {
+      ptsRepository.findOne.mockResolvedValue(approvedPt());
+      (auditService.log as jest.Mock).mockRejectedValueOnce(
+        new Error('audit insert failed'),
+      );
+
+      await expect(
+        service.attachEvidencePhoto(
+          'pt-1',
+          Buffer.from('fake-image'),
+          'antes.jpg',
+          'image/jpeg',
+          { fase: 'antes' },
+          'user-1',
+        ),
+      ).rejects.toThrow('audit insert failed');
+
+      expect(documentStorageService.deleteFile).toHaveBeenCalled();
+    });
+
+    it('update audita com o manager da transação', async () => {
+      getRepositoryMock.mockImplementation((entity: unknown) => {
+        if (entity === User) {
+          return {
+            exist: jest.fn().mockResolvedValue(true),
+            count: jest.fn().mockResolvedValue(1),
+          };
+        }
+        if (entity === Site || entity === Apr) {
+          return { exist: jest.fn().mockResolvedValue(true) };
+        }
+        return defaultScopedRepository;
+      });
+      ptsRepository.findOne.mockResolvedValue({
+        id: 'pt-1',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        responsavel_id: 'user-1',
+        status: PtStatus.PENDENTE,
+        pdf_file_key: null,
+        data_hora_inicio: new Date('2026-06-16T08:00:00.000Z'),
+        data_hora_fim: new Date('2026-06-16T18:00:00.000Z'),
+        executantes: [],
+      } as unknown as Pt);
+      const captured = captureTransactionManager();
+
+      await service.update('pt-1', { titulo: 'PT atualizada' });
+
+      expectAuditUsedManager(captured);
+    });
+  });
+
   describe('hardening de anexo_ref no update()', () => {
     it('descarta anexo_ref forjado pelo cliente e restaura o valor persistido', async () => {
       getRepositoryMock.mockImplementation((entity: unknown) => {
@@ -2849,6 +3182,10 @@ describe('PtsService', () => {
         'novo.pdf',
         { folderSegments: ['sites', 'site-2'] },
       );
+      expect(auditService.log).toHaveBeenCalledWith(
+        expect.objectContaining({ entity: 'PT', entityId: 'pt-1' }),
+        { manager },
+      );
     });
 
     it('não remove o anexo anterior se a gravação da substituição falhar', async () => {
@@ -2959,6 +3296,46 @@ describe('PtsService', () => {
 
       expect(documentStorageService.deleteFile).not.toHaveBeenCalledWith(
         expect.objectContaining({ key: photoKey }),
+      );
+    });
+
+    it('audita a remoção na mesma transação', async () => {
+      const pt = {
+        id: 'pt-1',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        status: PtStatus.PENDENTE,
+        pdf_file_key: null,
+        fotos_evidencia: [
+          {
+            ref: 'referencia-legada',
+            fase: 'antes',
+            uploaded_at: new Date().toISOString(),
+          },
+        ],
+      } as unknown as Pt;
+      const manager = {
+        query: jest.fn().mockResolvedValue([pt]),
+        getRepository: jest.fn(() => ({
+          create: jest.fn((input: Pt) => input),
+          save: jest.fn((input: Pt) => Promise.resolve(input)),
+        })),
+      };
+      ptsRepository.findOne.mockResolvedValue(pt);
+      (
+        ptsRepository as unknown as {
+          manager: { transaction: jest.Mock };
+        }
+      ).manager.transaction.mockImplementationOnce(
+        async (callback: (manager: unknown) => Promise<unknown>) =>
+          callback(manager),
+      );
+
+      await service.removeEvidencePhoto('pt-1', 0, 'user-1');
+
+      expect(auditService.log).toHaveBeenCalledWith(
+        expect.objectContaining({ entity: 'PT', entityId: 'pt-1' }),
+        { manager },
       );
     });
   });

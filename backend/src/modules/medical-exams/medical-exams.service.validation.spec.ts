@@ -3,6 +3,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { MedicalExamsService } from './medical-exams.service';
 import { MedicalExam } from './entities/medical-exam.entity';
 import type { TenantService } from '../../shared/tenant/tenant.service';
+import { hashMedicalExamResult } from './medical-exam-security.util';
 
 const COMPANY_ID = 'company-uuid-1';
 const USER_ID = 'user-uuid-1';
@@ -51,6 +52,10 @@ const makeService = () => {
     getOne: jest.fn().mockResolvedValue(null),
   };
 
+  const usersRepository = {
+    findOne: jest.fn().mockResolvedValue({ id: USER_ID }),
+  };
+
   const repository = {
     findOne: jest.fn().mockResolvedValue(null),
     find: jest.fn().mockResolvedValue([]),
@@ -61,6 +66,9 @@ const makeService = () => {
     remove: jest.fn().mockResolvedValue(undefined),
     softDelete: jest.fn().mockResolvedValue(undefined),
     createQueryBuilder: jest.fn(() => queryBuilderMock),
+    manager: {
+      getRepository: jest.fn(() => usersRepository),
+    },
   };
 
   const tenantService: Pick<TenantService, 'getTenantId'> = {
@@ -72,7 +80,7 @@ const makeService = () => {
     tenantService as TenantService,
   );
 
-  return { service, repository, tenantService, originalEnv };
+  return { service, repository, usersRepository, tenantService, originalEnv };
 };
 
 describe('MedicalExamsService — validações de cadastro', () => {
@@ -83,6 +91,7 @@ describe('MedicalExamsService — validações de cadastro', () => {
     process.env.FIELD_ENCRYPTION_ENABLED = 'true';
     process.env.FIELD_ENCRYPTION_KEY =
       '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    process.env.FIELD_ENCRYPTION_HASH_KEY = 'medical-exam-validation-hash-key';
   });
 
   afterEach(() => {
@@ -90,7 +99,33 @@ describe('MedicalExamsService — validações de cadastro', () => {
     jest.clearAllMocks();
   });
 
+  it('separa os hashes determinísticos de resultado por tenant', () => {
+    const firstTenantHash = hashMedicalExamResult(COMPANY_ID, 'inapto');
+
+    expect(hashMedicalExamResult(COMPANY_ID, 'inapto')).toBe(firstTenantHash);
+    expect(hashMedicalExamResult('company-uuid-2', 'inapto')).not.toBe(
+      firstTenantHash,
+    );
+  });
+
   describe('create — validação de datas', () => {
+    it('rejeita usuário de outro tenant pela consulta de ownership', async () => {
+      const { service, usersRepository } = makeService();
+      usersRepository.findOne.mockResolvedValueOnce(null);
+
+      await expect(
+        service.create({
+          user_id: 'foreign-user-id',
+          tipo_exame: 'periodico',
+          resultado: 'apto',
+        } as never),
+      ).rejects.toThrow(NotFoundException);
+      expect(usersRepository.findOne).toHaveBeenCalledWith({
+        where: { id: 'foreign-user-id', company_id: COMPANY_ID },
+        select: { id: true },
+      });
+    });
+
     it('lança BadRequestException quando data_vencimento <= data_realizacao (vencimento anterior)', async () => {
       const { service } = makeService();
 
@@ -187,6 +222,26 @@ describe('MedicalExamsService — validações de cadastro', () => {
 
       const arg = repository.create.mock.calls[0][0];
       expect(arg.company_id).toBe(COMPANY_ID);
+    });
+
+    it('persiste hash pesquisável sem expor o resultado cifrado', async () => {
+      const { service, repository } = makeService();
+      repository.save.mockImplementationOnce((payload: MedicalExam) =>
+        Promise.resolve(payload),
+      );
+
+      await service.create({
+        user_id: USER_ID,
+        tipo_exame: 'periodico',
+        resultado: 'apto',
+        data_realizacao: '2025-01-10',
+      });
+
+      const saved = repository.create.mock.calls[0][0];
+      expect(saved.resultado).toMatch(/^enc:v1:/);
+      expect(saved.resultado_hash).toBe(
+        hashMedicalExamResult(COMPANY_ID, 'apto'),
+      );
     });
   });
 

@@ -1,10 +1,49 @@
 import {
   doesDatabaseUrlRequireSsl,
+  findNeonPoolerSetting,
   parseBooleanFlag,
   resolveDbSslOptions,
+  stripDatabaseUrlSslMode,
 } from './db-ssl.util';
 
 describe('db-ssl.util', () => {
+  describe('findNeonPoolerSetting', () => {
+    const scheme = 'postgresql://';
+    const direct = `${scheme}sgs_app:x@ep-example.sa-east-1.aws.neon.tech/db`;
+    const pooled = `${scheme}sgs_app:x@ep-example-pooler.sa-east-1.aws.neon.tech/db`;
+
+    it('aponta qual configuração usa o pooler', () => {
+      expect(
+        findNeonPoolerSetting([
+          { name: 'principal', url: direct },
+          { name: 'replica', url: pooled },
+        ]),
+      ).toBe('replica');
+    });
+
+    it('confere o host quando não há URL', () => {
+      expect(
+        findNeonPoolerSetting([
+          {
+            name: 'principal',
+            url: undefined,
+            host: 'EP-EXAMPLE-POOLER.SA-EAST-1.AWS.NEON.TECH',
+          },
+        ]),
+      ).toBe('principal');
+    });
+
+    it('aceita endpoint direto, valores ausentes e outros provedores', () => {
+      expect(
+        findNeonPoolerSetting([
+          { name: 'principal', url: direct, host: 'ignorado-pooler.neon.tech' },
+          { name: 'replica', url: '' },
+          { name: 'admin', host: 'db-pooler.example.com' },
+        ]),
+      ).toBeUndefined();
+    });
+  });
+
   describe('parseBooleanFlag', () => {
     it('interpreta string true/false e booleanos', () => {
       expect(parseBooleanFlag(true)).toBe(true);
@@ -84,6 +123,14 @@ describe('db-ssl.util', () => {
       ).toBe(true);
     });
 
+    it('trata prefer como TLS obrigatório após normalização segura', () => {
+      expect(
+        doesDatabaseUrlRequireSsl(
+          'postgresql://user:pass@host:5432/db?sslmode=prefer',
+        ),
+      ).toBe(true);
+    });
+
     it('detecta protocolo postgresqls', () => {
       expect(
         doesDatabaseUrlRequireSsl('postgresqls://user:pass@host:5432/db'),
@@ -95,6 +142,16 @@ describe('db-ssl.util', () => {
         doesDatabaseUrlRequireSsl('postgresql://user:pass@host:5432/db'),
       ).toBe(false);
       expect(doesDatabaseUrlRequireSsl(undefined)).toBe(false);
+    });
+  });
+
+  describe('stripDatabaseUrlSslMode', () => {
+    it('remove sslmode para que a opção TLS explícita controle a conexão', () => {
+      expect(
+        stripDatabaseUrlSslMode(
+          'postgresql://user:pass@host:5432/db?sslmode=prefer&application_name=sgs',
+        ),
+      ).toBe('postgresql://user:pass@host:5432/db?application_name=sgs');
     });
   });
 });

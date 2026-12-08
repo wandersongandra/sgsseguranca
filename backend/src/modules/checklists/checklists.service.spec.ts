@@ -3,10 +3,15 @@ import { DataSource, EntityManager, IsNull, Repository } from 'typeorm';
 import { ChecklistsService } from './checklists.service';
 import { Checklist } from './entities/checklist.entity';
 import { CreateChecklistDto } from './dto/create-checklist.dto';
+import { UpdateChecklistDto } from './dto/update-checklist.dto';
+import { StaleEntityVersionException } from '../../shared/database/row-version.util';
 import type { ChecklistItemValue } from './types/checklist-item.type';
 import type { TenantService } from '../../shared/tenant/tenant.service';
 import type { MailService } from '../../infra/mail/mail.service';
-import type { SignaturesService } from '../signatures/signatures.service';
+import type {
+  RemovedSignatureEvidence,
+  SignaturesService,
+} from '../signatures/signatures.service';
 import type { DocumentStorageService } from '../../shared/services/document-storage.service';
 import { markAuthorizedStorageReference } from '../../shared/storage/storage-object-reference';
 import type { UsersService } from '../users/users.service';
@@ -36,9 +41,25 @@ type ChecklistCreatePayload = Partial<Checklist> & {
   itens?: ChecklistItemValue[];
 };
 
+const noSignaturesRemoved = (): RemovedSignatureEvidence => ({
+  removedCount: 0,
+  evidenceFiles: [],
+});
+const signaturesRemoved = (
+  evidenceFiles: RemovedSignatureEvidence['evidenceFiles'] = [],
+): RemovedSignatureEvidence => ({
+  removedCount: Math.max(1, evidenceFiles.length),
+  evidenceFiles,
+});
+
 describe('ChecklistsService', () => {
   let service: ChecklistsService;
   let _lockedChecklistRow: Record<string, unknown> | null = null;
+  /** Linha devolvida pela leitura com lock de `row_version` (o guard). */
+  let _rowVersionLockRead: Record<string, unknown> | null = {
+    id: 'checklist-1',
+  };
+  let lastTransactionRepo: { save: jest.Mock; findOne: jest.Mock } | undefined;
   let repository: {
     create: jest.Mock;
     save: jest.Mock;
@@ -74,7 +95,9 @@ describe('ChecklistsService', () => {
   let notificationsGateway: Pick<NotificationsGateway, 'sendToCompany'>;
   let signaturesService: Pick<
     SignaturesService,
-    'findByDocument' | 'removeByDocumentSystem'
+    | 'findByDocument'
+    | 'removeByDocumentSystem'
+    | 'cleanupRemovedSignatureEvidence'
   >;
   let usersService: Pick<UsersService, 'findOne'>;
   let sitesService: Pick<SitesService, 'findOne'>;
@@ -100,6 +123,8 @@ describe('ChecklistsService', () => {
       count: jest.fn(),
     };
     _lockedChecklistRow = null;
+    _rowVersionLockRead = { id: 'checklist-1' };
+    lastTransactionRepo = undefined;
     (repository as unknown as { manager: { transaction: jest.Mock } }).manager =
       {
         transaction: jest.fn((fn: (m: unknown) => unknown) => {
@@ -113,7 +138,9 @@ describe('ChecklistsService', () => {
                 ...(data as object),
               }),
             ),
+            findOne: jest.fn(() => Promise.resolve(_rowVersionLockRead)),
           };
+          lastTransactionRepo = innerRepo;
           const innerManager = {
             query: jest.fn().mockResolvedValue(lockedRow ? [lockedRow] : []),
             getRepository: jest.fn().mockReturnValue(innerRepo),
@@ -175,17 +202,12 @@ describe('ChecklistsService', () => {
     };
     signaturesService = {
       findByDocument: jest.fn(() =>
-        Promise.resolve([
-          {
-            id: 'signature-1',
-            user_id: 'user-1',
-            signature_data: 'data:image/png;base64,AAAA',
-            created_at: '2026-03-14T12:00:00.000Z',
-            user: { nome: 'Maria' },
-          },
-        ] as unknown as SignaturesByDocumentResult),
+        Promise.resolve([] as unknown as SignaturesByDocumentResult),
       ),
-      removeByDocumentSystem: jest.fn(() => Promise.resolve(0)),
+      removeByDocumentSystem: jest.fn(() =>
+        Promise.resolve(noSignaturesRemoved()),
+      ),
+      cleanupRemovedSignatureEvidence: jest.fn(() => Promise.resolve()),
     };
     usersService = {
       findOne: jest.fn((id: string) =>
@@ -297,7 +319,10 @@ describe('ChecklistsService', () => {
     } as unknown as Checklist;
     const update = jest.fn().mockResolvedValue({ affected: 1 });
     const manager = {
-      getRepository: jest.fn(() => ({ update })),
+      getRepository: jest.fn(() => ({
+        update,
+        findOne: jest.fn().mockResolvedValue({ id: 'checklist-1' }),
+      })),
     };
     jest.spyOn(service, 'findOneEntity').mockResolvedValue(checklist);
     (
@@ -310,6 +335,9 @@ describe('ChecklistsService', () => {
       return { hash: 'hash-1', registryEntry: { id: 'registry-1' } };
     });
 
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { id: 'signature-1', document_type: 'CHECKLIST' },
+    ]);
     const result = await service.attachPdf(
       'checklist-1',
       {
@@ -682,7 +710,56 @@ describe('ChecklistsService', () => {
     expect(repository.save).not.toHaveBeenCalled();
   });
 
-  it('invalida assinaturas quando o checklist sofre alteracao material', async () => {
+  it('bloqueia inclusão de foto depois da assinatura do checklist', async () => {
+    jest.spyOn(service, 'findOneEntity').mockResolvedValue({
+      id: 'checklist-1',
+      company_id: 'company-1',
+      is_modelo: false,
+      pdf_file_key: null,
+      itens: [{ item: 'Item', status: 'ok', fotos: [] }],
+    } as unknown as Checklist);
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { id: 'signature-1', document_type: 'CHECKLIST' },
+    ]);
+
+    await expect(
+      service.attachItemPhoto(
+        'checklist-1',
+        0,
+        Buffer.from('synthetic-photo'),
+        'photo.jpg',
+        'image/jpeg',
+      ),
+    ).rejects.toThrow('Checklist assinado não pode ser alterado');
+
+    expect(
+      documentStorageService.uploadFileWithCapability,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia exclusão do checklist depois da assinatura', async () => {
+    jest.spyOn(service, 'findOneEntity').mockResolvedValue({
+      id: 'checklist-1',
+      company_id: 'company-1',
+      site_id: 'site-1',
+      is_modelo: false,
+      pdf_file_key: null,
+      itens: [],
+    } as unknown as Checklist);
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { id: 'signature-1', document_type: 'CHECKLIST' },
+    ]);
+
+    await expect(service.remove('checklist-1')).rejects.toThrow(
+      'Checklist assinado não pode ser alterado',
+    );
+
+    expect(
+      documentGovernanceService.removeFinalDocumentReference,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia alteração material quando o checklist já possui assinatura', async () => {
     jest.spyOn(service, 'findOneEntity').mockResolvedValue({
       id: 'checklist-1',
       company_id: 'company-1',
@@ -705,19 +782,40 @@ describe('ChecklistsService', () => {
       resultado_auditoria: null,
       notas_auditoria: null,
     } as unknown as Checklist);
-
-    await service.update('checklist-1', {
-      descricao: 'Descricao atualizada',
-    });
-
-    expect(signaturesService.removeByDocumentSystem).toHaveBeenCalledWith(
-      'checklist-1',
-      'CHECKLIST',
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
       {
-        companyId: 'company-1',
-        siteId: 'site-1',
+        id: 'signature-1',
+        document_id: 'checklist-1',
+        document_type: 'CHECKLIST',
       },
-    );
+    ]);
+
+    await expect(
+      service.update('checklist-1', { descricao: 'Descricao atualizada' }),
+    ).rejects.toThrow('Checklist assinado não pode ser alterado');
+
+    expect(repository.save).not.toHaveBeenCalled();
+    expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia alteração de modelo de checklist com assinatura registrada', async () => {
+    jest.spyOn(service, 'findOneEntity').mockResolvedValue({
+      id: 'template-1',
+      company_id: 'company-1',
+      titulo: 'Modelo',
+      is_modelo: true,
+      pdf_file_key: null,
+      itens: [],
+    } as unknown as Checklist);
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { id: 'signature-1', document_type: 'CHECKLIST' },
+    ]);
+
+    await expect(
+      service.update('template-1', { titulo: 'Modelo alterado' }),
+    ).rejects.toThrow('Checklist assinado não pode ser alterado');
+
+    expect(repository.save).not.toHaveBeenCalled();
   });
 
   it('preenche checklist a partir do template por allowlist segura', async () => {
@@ -820,7 +918,10 @@ describe('ChecklistsService', () => {
       if (fn) await fn(manager);
     });
     (signaturesService.removeByDocumentSystem as jest.Mock).mockResolvedValue(
-      2,
+      signaturesRemoved([
+        { id: 'sig-1', signature_data_key: 'signatures/checklist-1/sig-1.dat' },
+        { id: 'sig-2', signature_data_key: null },
+      ]),
     );
     const cleanupSpy = jest
       .spyOn(
@@ -836,9 +937,19 @@ describe('ChecklistsService', () => {
     ).toHaveBeenCalled();
     expect(softDelete).toHaveBeenCalledWith('checklist-1');
     expect(signaturesService.removeByDocumentSystem).toHaveBeenCalledWith(
+      expect.anything(),
       'checklist-1',
       'CHECKLIST',
       { companyId: 'company-1', siteId: 'site-1' },
+    );
+    expect(
+      signaturesService.cleanupRemovedSignatureEvidence,
+    ).toHaveBeenCalledWith(
+      [
+        { id: 'sig-1', signature_data_key: 'signatures/checklist-1/sig-1.dat' },
+        { id: 'sig-2', signature_data_key: null },
+      ],
+      'checklist-1',
     );
     expect(cleanupSpy).toHaveBeenCalled();
   });
@@ -1951,7 +2062,7 @@ describe('ChecklistsService', () => {
     _lockedChecklistRow = checklistData;
     (
       signaturesService.removeByDocumentSystem as jest.Mock
-    ).mockResolvedValueOnce(1);
+    ).mockResolvedValueOnce(signaturesRemoved());
 
     const result = await service.attachItemPhoto(
       'checklist-1',
@@ -1965,6 +2076,7 @@ describe('ChecklistsService', () => {
     expect(result.storageMode).toBe('governed-storage');
     expect(result.photoReference).toContain('gst:checklist-photo:');
     expect(signaturesService.removeByDocumentSystem).toHaveBeenCalledWith(
+      expect.anything(),
       'checklist-1',
       'CHECKLIST',
       {
@@ -1993,7 +2105,7 @@ describe('ChecklistsService', () => {
       .mockResolvedValue(checklistData as unknown as Checklist);
     _lockedChecklistRow = checklistData;
     (signaturesService.removeByDocumentSystem as jest.Mock).mockResolvedValue(
-      1,
+      signaturesRemoved(),
     );
 
     const first = await service.attachItemPhoto(
@@ -2040,7 +2152,7 @@ describe('ChecklistsService', () => {
       .mockResolvedValue(checklistData as unknown as Checklist);
     _lockedChecklistRow = checklistData;
     (signaturesService.removeByDocumentSystem as jest.Mock).mockResolvedValue(
-      1,
+      signaturesRemoved(),
     );
 
     await service.attachItemPhoto(
@@ -2747,7 +2859,7 @@ describe('ChecklistsService', () => {
   // ── update: validações complementares ────────────────────────────────────
 
   describe('update validacoes', () => {
-    it('nao invalida assinaturas quando apenas campos de auditoria pos-assinatura mudam', async () => {
+    it('bloqueia alteração de auditoria depois da assinatura', async () => {
       jest.spyOn(service, 'findOneEntity').mockResolvedValue({
         id: 'checklist-1',
         company_id: 'company-1',
@@ -2770,14 +2882,18 @@ describe('ChecklistsService', () => {
         resultado_auditoria: null,
         notas_auditoria: null,
       } as unknown as Checklist);
+      (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+        { id: 'signature-1', document_type: 'CHECKLIST' },
+      ]);
 
-      // auditado_por_id e data_auditoria sao campos do auditor preenchidos apos a
-      // assinatura do inspetor — nao devem invalidar assinaturas
-      await service.update('checklist-1', {
-        auditado_por_id: 'user-2',
-        data_auditoria: '2026-04-28',
-      });
+      await expect(
+        service.update('checklist-1', {
+          auditado_por_id: 'user-2',
+          data_auditoria: '2026-04-28',
+        }),
+      ).rejects.toThrow('Checklist assinado não pode ser alterado');
 
+      expect(repository.save).not.toHaveBeenCalled();
       expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
     });
 
@@ -3018,12 +3134,12 @@ describe('ChecklistsService', () => {
         )
         .mockResolvedValue(undefined);
 
-      const resetSpy = jest
+      const finishSpy = jest
         .spyOn(
           service as unknown as Record<string, jest.Mock>,
-          'resetChecklistSignatures',
+          'finishChecklistSignaturesReset',
         )
-        .mockResolvedValue(undefined);
+        .mockResolvedValue(false);
 
       await service.remove('checklist-del');
 
@@ -3031,8 +3147,15 @@ describe('ChecklistsService', () => {
         documentGovernanceService.removeFinalDocumentReference,
       ).toHaveBeenCalled();
       expect(softDelete).toHaveBeenCalledWith('checklist-del');
-      // sem entradas de foto governada neste teste, cleanup nao disparado
-      expect(resetSpy).toHaveBeenCalled();
+      // As assinaturas saem dentro da transação da exclusão; o passo posterior
+      // (arquivos de evidência) só roda depois do commit.
+      expect(signaturesService.removeByDocumentSystem).toHaveBeenCalledWith(
+        expect.anything(),
+        'checklist-del',
+        'CHECKLIST',
+        { companyId: 'company-1', siteId: 'site-1' },
+      );
+      expect(finishSpy).toHaveBeenCalledTimes(1);
     });
 
     it('bloqueia remocao de checklist que ja tem PDF final emitido', async () => {
@@ -3045,11 +3168,524 @@ describe('ChecklistsService', () => {
       jest.spyOn(service, 'findOneEntity').mockResolvedValue(checklist);
 
       await expect(service.remove('checklist-del')).rejects.toThrow(
-        'sem PDF final',
+        'Checklist com PDF final emitido',
       );
       expect(
         documentGovernanceService.removeFinalDocumentReference,
       ).not.toHaveBeenCalled();
+    });
+  });
+
+  // ── conferência de row_version (mesma classe do F20) ───────────────────────
+
+  describe('conferência de row_version', () => {
+    const stale = () => StaleEntityVersionException;
+    const lockArgs = {
+      where: { id: 'checklist-1' },
+      select: { id: true, row_version: true },
+      lock: { mode: 'pessimistic_write' },
+      loadEagerRelations: false,
+    };
+
+    const editableChecklist = () =>
+      ({
+        id: 'checklist-1',
+        company_id: 'company-1',
+        titulo: 'Checklist base',
+        descricao: 'Descricao',
+        equipamento: 'Detector',
+        maquina: null,
+        foto_equipamento: null,
+        data: new Date('2026-03-14T12:00:00.000Z'),
+        site_id: 'site-1',
+        inspetor_id: 'user-1',
+        itens: [{ item: 'Verificar trava', status: 'ok', fotos: [] }],
+        is_modelo: false,
+        pdf_file_key: null,
+        row_version: 4,
+        categoria: 'SST',
+        periodicidade: 'Diário',
+        nivel_risco_padrao: 'Médio',
+        auditado_por_id: null,
+        data_auditoria: null,
+        resultado_auditoria: null,
+        notas_auditoria: null,
+      }) as unknown as Checklist;
+
+    describe('update', () => {
+      it('trava a linha e confere a versão antes de gravar', async () => {
+        jest
+          .spyOn(service, 'findOneEntity')
+          .mockResolvedValue(editableChecklist());
+        _rowVersionLockRead = { id: 'checklist-1', row_version: 4 };
+
+        await service.update('checklist-1', { descricao: 'Nova descricao' });
+
+        expect(lastTransactionRepo?.findOne).toHaveBeenCalledWith(lockArgs);
+        expect(lastTransactionRepo?.save).toHaveBeenCalledTimes(1);
+      });
+
+      it('409 e nada gravado nem invalidado quando outra operação confirmou depois da leitura', async () => {
+        // Ex.: um attachPdf (pdf_file_key) ou um anexo de foto confirmado entre
+        // a leitura e esta gravação; o save reverteria essas colunas.
+        jest
+          .spyOn(service, 'findOneEntity')
+          .mockResolvedValue(editableChecklist());
+        _rowVersionLockRead = { id: 'checklist-1', row_version: 5 };
+
+        await expect(
+          service.update('checklist-1', { descricao: 'Nova descricao' }),
+        ).rejects.toBeInstanceOf(stale());
+
+        expect(lastTransactionRepo?.save).not.toHaveBeenCalled();
+        expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
+        expect(notificationsGateway.sendToCompany).not.toHaveBeenCalled();
+      });
+
+      it('checklist excluído nesse meio-tempo também é conflito', async () => {
+        jest
+          .spyOn(service, 'findOneEntity')
+          .mockResolvedValue(editableChecklist());
+        _rowVersionLockRead = null;
+
+        await expect(
+          service.update('checklist-1', { descricao: 'Nova descricao' }),
+        ).rejects.toBeInstanceOf(stale());
+        expect(lastTransactionRepo?.save).not.toHaveBeenCalled();
+      });
+
+      it('um payload com row_version não engana a conferência (a versão é capturada antes)', async () => {
+        jest
+          .spyOn(service, 'findOneEntity')
+          .mockResolvedValue(editableChecklist());
+        _rowVersionLockRead = { id: 'checklist-1', row_version: 5 };
+
+        await expect(
+          service.update('checklist-1', {
+            descricao: 'Nova descricao',
+            row_version: 5,
+          } as unknown as UpdateChecklistDto),
+        ).rejects.toBeInstanceOf(stale());
+      });
+    });
+
+    describe('remove', () => {
+      const removable = () =>
+        ({
+          id: 'checklist-1',
+          company_id: 'company-1',
+          site_id: 'site-1',
+          is_modelo: false,
+          pdf_file_key: null,
+          row_version: 4,
+        }) as unknown as Checklist;
+
+      it('trava a linha e usa a transação do guard na governança do documento', async () => {
+        jest.spyOn(service, 'findOneEntity').mockResolvedValue(removable());
+        _rowVersionLockRead = { id: 'checklist-1', row_version: 4 };
+
+        await service.remove('checklist-1');
+
+        expect(lastTransactionRepo?.findOne).toHaveBeenCalledWith(lockArgs);
+        expect(
+          documentGovernanceService.removeFinalDocumentReference,
+        ).toHaveBeenCalledWith(
+          expect.objectContaining({
+            transactionManager: expect.anything() as unknown,
+          }),
+        );
+      });
+
+      it('409 e nada removido quando um PDF final foi emitido depois da leitura', async () => {
+        // Sem a conferência, a regra "sem PDF final" só valeria para a leitura.
+        jest.spyOn(service, 'findOneEntity').mockResolvedValue(removable());
+        _rowVersionLockRead = { id: 'checklist-1', row_version: 5 };
+
+        await expect(service.remove('checklist-1')).rejects.toBeInstanceOf(
+          stale(),
+        );
+
+        expect(
+          documentGovernanceService.removeFinalDocumentReference,
+        ).not.toHaveBeenCalled();
+        expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+        expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
+      });
+
+      it('só apaga o arquivo do storage depois do commit, e preserva se a governança falha', async () => {
+        jest.spyOn(service, 'findOneEntity').mockResolvedValue(removable());
+        _rowVersionLockRead = { id: 'checklist-1', row_version: 4 };
+        (
+          documentGovernanceService.removeFinalDocumentReference as jest.Mock
+        ).mockRejectedValueOnce(new Error('governance failed'));
+
+        await expect(service.remove('checklist-1')).rejects.toThrow(
+          'governance failed',
+        );
+        expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+
+        (
+          documentGovernanceService.removeFinalDocumentReference as jest.Mock
+        ).mockImplementationOnce(
+          async (input: RemoveFinalDocumentReferenceInput) => {
+            await input.cleanupStoredFile?.('documents/company-1/chk.pdf');
+          },
+        );
+        await service.remove('checklist-1');
+
+        expect(documentStorageService.deleteFile).toHaveBeenCalledWith(
+          expect.objectContaining({ key: 'documents/company-1/chk.pdf' }),
+        );
+      });
+    });
+
+    describe('attachPdf', () => {
+      beforeEach(() => {
+        (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+          { id: 'signature-1', document_type: 'CHECKLIST' },
+        ]);
+      });
+
+      const pdf = {
+        originalname: 'checklist-oficial.pdf',
+        mimetype: 'application/pdf',
+        buffer: Buffer.from('%PDF-checklist-ui'),
+      } as Express.Multer.File;
+      const readyChecklist = () =>
+        ({
+          id: 'checklist-1',
+          company_id: 'company-1',
+          titulo: 'Checklist de campo',
+          data: new Date('2026-03-14T12:00:00.000Z'),
+          site_id: 'site-1',
+          inspetor_id: 'user-1',
+          is_modelo: false,
+          pdf_file_key: null,
+          row_version: 4,
+          created_at: new Date('2026-03-14T12:00:00.000Z'),
+        }) as unknown as Checklist;
+
+      const governanceRuns = (lockedRowVersion: number | null) => {
+        const update = jest.fn().mockResolvedValue({ affected: 1 });
+        const findOne = jest
+          .fn()
+          .mockResolvedValue(
+            lockedRowVersion === null
+              ? null
+              : { id: 'checklist-1', row_version: lockedRowVersion },
+          );
+        (
+          documentGovernanceService.registerFinalDocument as jest.Mock
+        ).mockImplementationOnce(async (input: RegisterFinalDocumentInput) => {
+          await input.persistEntityMetadata?.(
+            { getRepository: () => ({ update, findOne }) } as never,
+            'hash-1',
+          );
+          return { hash: 'hash-1', registryEntry: { id: 'registry-1' } };
+        });
+        return { update, findOne };
+      };
+
+      it('trava a linha e confere a versão antes de vincular o PDF', async () => {
+        jest
+          .spyOn(service, 'findOneEntity')
+          .mockResolvedValue(readyChecklist());
+        const { update, findOne } = governanceRuns(4);
+
+        await service.attachPdf('checklist-1', pdf, 'user-1');
+
+        expect(findOne).toHaveBeenCalledWith(lockArgs);
+        expect(update).toHaveBeenCalledTimes(1);
+        expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+      });
+
+      it('409, nada vinculado e arquivo enviado removido quando o checklist mudou depois da leitura', async () => {
+        // Ex.: uma edição que invalidou as assinaturas entre a leitura e o
+        // registro governado.
+        jest
+          .spyOn(service, 'findOneEntity')
+          .mockResolvedValue(readyChecklist());
+        const { update } = governanceRuns(5);
+
+        await expect(
+          service.attachPdf('checklist-1', pdf, 'user-1'),
+        ).rejects.toBeInstanceOf(stale());
+
+        expect(update).not.toHaveBeenCalled();
+        expect(documentStorageService.deleteFile).toHaveBeenCalledTimes(1);
+      });
+
+      it('checklist excluído nesse meio-tempo também é conflito', async () => {
+        jest
+          .spyOn(service, 'findOneEntity')
+          .mockResolvedValue(readyChecklist());
+        const { update } = governanceRuns(null);
+
+        await expect(
+          service.attachPdf('checklist-1', pdf, 'user-1'),
+        ).rejects.toBeInstanceOf(stale());
+        expect(update).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  // ── imutabilidade de checklists assinados ────────────────────────────────
+
+  describe('imutabilidade de checklists assinados', () => {
+    const signature = { id: 'sig-1', document_type: 'CHECKLIST' };
+
+    beforeEach(() => {
+      (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+        signature,
+      ]);
+    });
+
+    const signedChecklist = () =>
+      ({
+        id: 'checklist-1',
+        company_id: 'company-1',
+        titulo: 'Checklist base',
+        descricao: 'Descricao',
+        equipamento: 'Detector',
+        maquina: null,
+        foto_equipamento: null,
+        data: new Date('2026-03-14T12:00:00.000Z'),
+        site_id: 'site-1',
+        inspetor_id: 'user-1',
+        itens: [{ item: 'Verificar trava', status: 'ok', fotos: [] }],
+        is_modelo: false,
+        pdf_file_key: null,
+        deleted_at: null,
+        row_version: 4,
+        categoria: 'SST',
+        periodicidade: 'Diário',
+        nivel_risco_padrao: 'Médio',
+        auditado_por_id: null,
+        data_auditoria: null,
+        resultado_auditoria: null,
+        notas_auditoria: null,
+      }) as unknown as Checklist;
+
+    describe('update', () => {
+      it('bloqueia update e preserva a assinatura', async () => {
+        jest
+          .spyOn(service, 'findOneEntity')
+          .mockResolvedValue(signedChecklist());
+        _rowVersionLockRead = { id: 'checklist-1', row_version: 4 };
+
+        await expect(
+          service.update('checklist-1', { descricao: 'Nova descricao' }),
+        ).rejects.toThrow('Checklist assinado não pode ser alterado');
+
+        expect(repository.save).not.toHaveBeenCalled();
+        expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
+        expect(
+          signaturesService.cleanupRemovedSignatureEvidence,
+        ).not.toHaveBeenCalled();
+      });
+
+      it('bloqueia remoção de itens de checklist assinado', async () => {
+        jest
+          .spyOn(service, 'findOneEntity')
+          .mockResolvedValue(signedChecklist());
+        _rowVersionLockRead = { id: 'checklist-1', row_version: 4 };
+
+        await expect(
+          service.update('checklist-1', { itens: [] }),
+        ).rejects.toThrow('Checklist assinado não pode ser alterado');
+
+        expect(repository.save).not.toHaveBeenCalled();
+        expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
+        expect(
+          signaturesService.cleanupRemovedSignatureEvidence,
+        ).not.toHaveBeenCalled();
+      });
+
+      it('bloqueia remoção de foto de item de checklist assinado', async () => {
+        const checklist = signedChecklist();
+        checklist.itens = [
+          { item: 'Verificar trava', status: 'ok', fotos: ['foto-governada'] },
+        ];
+        jest.spyOn(service, 'findOneEntity').mockResolvedValue(checklist);
+        _rowVersionLockRead = { id: 'checklist-1', row_version: 4 };
+
+        await expect(
+          service.update('checklist-1', {
+            itens: [{ item: 'Verificar trava', status: 'ok', fotos: [] }],
+          }),
+        ).rejects.toThrow('Checklist assinado não pode ser alterado');
+
+        expect(repository.save).not.toHaveBeenCalled();
+        expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
+      });
+
+      it('bloqueia update mesmo quando o campo não altera o conteúdo documental', async () => {
+        jest
+          .spyOn(service, 'findOneEntity')
+          .mockResolvedValue(signedChecklist());
+        _rowVersionLockRead = { id: 'checklist-1', row_version: 4 };
+
+        await expect(
+          service.update('checklist-1', { ativo: false }),
+        ).rejects.toThrow('Checklist assinado não pode ser alterado');
+
+        expect(repository.save).not.toHaveBeenCalled();
+        expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
+      });
+
+      it('bloqueia update quando a leitura sob lock encontra assinatura', async () => {
+        jest
+          .spyOn(service, 'findOneEntity')
+          .mockResolvedValue(signedChecklist());
+        _rowVersionLockRead = { id: 'checklist-1', row_version: 4 };
+        (signaturesService.findByDocument as jest.Mock).mockResolvedValueOnce([
+          signature,
+        ]);
+
+        await expect(
+          service.update('checklist-1', { descricao: 'Nova descricao' }),
+        ).rejects.toThrow('Checklist assinado não pode ser alterado');
+
+        expect(repository.save).not.toHaveBeenCalled();
+        expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
+        expect(
+          signaturesService.cleanupRemovedSignatureEvidence,
+        ).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('remove', () => {
+      it('bloqueia remoção e preserva a assinatura', async () => {
+        jest
+          .spyOn(service, 'findOneEntity')
+          .mockResolvedValue(signedChecklist());
+        _rowVersionLockRead = { id: 'checklist-1', row_version: 4 };
+
+        await expect(service.remove('checklist-1')).rejects.toThrow(
+          'Checklist assinado não pode ser alterado',
+        );
+
+        expect(
+          documentGovernanceService.removeFinalDocumentReference,
+        ).not.toHaveBeenCalled();
+        expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
+      });
+
+      it('bloqueia exclusão antes de remover qualquer PDF ou evidência', async () => {
+        const checklist = {
+          ...signedChecklist(),
+          pdf_file_key: 'documents/company-1/chk.pdf',
+        };
+        jest.spyOn(service, 'findOneEntity').mockResolvedValue(checklist);
+        _rowVersionLockRead = { id: 'checklist-1', row_version: 4 };
+
+        await expect(service.remove('checklist-1')).rejects.toThrow(
+          'Checklist com PDF final emitido',
+        );
+
+        expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+        expect(
+          documentGovernanceService.removeFinalDocumentReference,
+        ).not.toHaveBeenCalled();
+        expect(
+          signaturesService.cleanupRemovedSignatureEvidence,
+        ).not.toHaveBeenCalled();
+      });
+
+      it('bloqueia remoção se a assinatura aparece durante a esteira transacional', async () => {
+        jest
+          .spyOn(service, 'findOneEntity')
+          .mockResolvedValue(signedChecklist());
+        _rowVersionLockRead = { id: 'checklist-1', row_version: 4 };
+        (signaturesService.findByDocument as jest.Mock)
+          .mockResolvedValueOnce([])
+          .mockResolvedValueOnce([signature]);
+        const softDelete = jest.fn();
+        (
+          documentGovernanceService.removeFinalDocumentReference as jest.Mock
+        ).mockImplementationOnce(
+          async (input: RemoveFinalDocumentReferenceInput) => {
+            await input.removeEntityState?.({
+              getRepository: jest.fn(() => ({ softDelete })),
+            } as never);
+          },
+        );
+
+        await expect(service.remove('checklist-1')).rejects.toThrow(
+          'Checklist assinado não pode ser alterado',
+        );
+
+        expect(softDelete).not.toHaveBeenCalled();
+        expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+      });
+    });
+
+    describe.each([
+      {
+        name: 'attachItemPhoto',
+        run: (service: ChecklistsService) =>
+          service.attachItemPhoto(
+            'checklist-1',
+            0,
+            Buffer.from('png'),
+            'foto.png',
+            'image/png',
+          ),
+      },
+      {
+        name: 'attachEquipmentPhoto',
+        run: (service: ChecklistsService) =>
+          service.attachEquipmentPhoto(
+            'checklist-1',
+            Buffer.from('png'),
+            'foto.png',
+            'image/png',
+          ),
+      },
+    ])('$name', ({ run }) => {
+      const prepare = () => {
+        const checklistData = signedChecklist() as unknown as Record<
+          string,
+          unknown
+        >;
+        jest
+          .spyOn(service, 'findOneEntity')
+          .mockResolvedValue(checklistData as unknown as Checklist);
+        _lockedChecklistRow = checklistData;
+      };
+
+      it('bloqueia a inclusão da foto se o checklist já estiver assinado', async () => {
+        prepare();
+
+        await expect(run(service)).rejects.toThrow(
+          'Checklist assinado não pode ser alterado',
+        );
+
+        expect(
+          documentStorageService.uploadFileWithCapability,
+        ).not.toHaveBeenCalled();
+        expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
+      });
+
+      it('descarta a foto se a assinatura aparece durante a gravação', async () => {
+        prepare();
+        (signaturesService.findByDocument as jest.Mock)
+          .mockResolvedValueOnce([])
+          .mockResolvedValueOnce([signature]);
+
+        await expect(run(service)).rejects.toThrow(
+          'Checklist assinado não pode ser alterado',
+        );
+
+        expect(
+          documentStorageService.uploadFileWithCapability,
+        ).toHaveBeenCalled();
+        expect(documentStorageService.deleteFile).toHaveBeenCalledTimes(1);
+        expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
+        expect(
+          signaturesService.cleanupRemovedSignatureEvidence,
+        ).not.toHaveBeenCalled();
+      });
     });
   });
 

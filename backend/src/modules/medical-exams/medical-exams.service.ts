@@ -16,6 +16,7 @@ import {
   resolveSiteAccessScopeFromTenantService,
 } from '../../shared/tenant/site-access-scope.util';
 import { User } from '../users/entities/user.entity';
+import { assertTenantOwnedUserReference } from '../../shared/tenant/assert-tenant-owned-user-reference';
 import {
   normalizeOffsetPagination,
   OffsetPage,
@@ -31,6 +32,7 @@ import {
   decryptSensitiveValue,
   encryptSensitiveValue,
 } from '../../shared/security/field-encryption.util';
+import { hashMedicalExamResult } from './medical-exam-security.util';
 
 const MEDICAL_EXAM_EXPIRY_SOON_DAYS = 30;
 
@@ -115,38 +117,57 @@ export class MedicalExamsService {
     userAlias: string,
     scope: ResolvedSiteAccessScope,
   ) {
-    if (!scope.hasCompanyWideAccess) {
-      query.andWhere(`${userAlias}.site_id = :currentSiteId`, {
-        currentSiteId: scope.siteId,
-      });
+    if (scope.hasCompanyWideAccess) {
+      return;
     }
+
+    if (scope.siteIds.length === 0) {
+      query.andWhere('1 = 0');
+      return;
+    }
+
+    // Same rule as assertTenantOwnedUserReference: the user's primary site or
+    // one of the user's site links must be inside the actor's authorized sites.
+    query.andWhere(
+      `(${userAlias}.site_id IN (:...scopeSiteIds) OR EXISTS (
+        SELECT 1 FROM user_sites scope_user_site
+        WHERE scope_user_site.user_id = ${userAlias}.id
+          AND scope_user_site.company_id = :scopeCompanyId
+          AND scope_user_site.site_id IN (:...scopeSiteIds)
+      ))`,
+      { scopeSiteIds: scope.siteIds, scopeCompanyId: scope.companyId },
+    );
   }
 
   private async assertUserInCurrentScope(
     userId: string,
     scope: ResolvedSiteAccessScope,
   ): Promise<void> {
-    if (scope.hasCompanyWideAccess) {
-      return;
-    }
-    const user = await this.medicalExamsRepository.manager
-      .getRepository(User)
-      .findOne({
-        where: {
-          id: userId,
-          company_id: scope.companyId,
-          site_id: scope.siteId,
-        },
-        select: { id: true },
-      });
-    if (!user) {
-      throw new NotFoundException('Colaborador não encontrado na obra atual.');
-    }
+    await assertTenantOwnedUserReference(
+      this.medicalExamsRepository.manager.getRepository(User),
+      userId,
+      scope,
+    );
   }
 
   private encryptExamSensitiveFields<
     T extends CreateMedicalExamDto | UpdateMedicalExamDto,
-  >(payload: T): T {
+  >(payload: T, companyId: string): T {
+    const resultado = payload.resultado;
+    const allowedFields = [
+      'tipo_exame',
+      'resultado',
+      'data_realizacao',
+      'data_vencimento',
+      'medico_responsavel',
+      'crm_medico',
+      'observacoes',
+      'user_id',
+      'auditado_por_id',
+      'data_auditoria',
+      'resultado_auditoria',
+      'notas_auditoria',
+    ] as const;
     const fields = [
       'medico_responsavel',
       'crm_medico',
@@ -156,7 +177,12 @@ export class MedicalExamsService {
       'resultado',
     ] as const;
 
-    const next = { ...payload } as Record<string, unknown>;
+    const next: Record<string, unknown> = {};
+    allowedFields.forEach((field) => {
+      if (Object.prototype.hasOwnProperty.call(payload, field)) {
+        next[field] = payload[field];
+      }
+    });
     fields.forEach((field) => {
       const value = next[field];
       if (typeof value === 'string') {
@@ -166,10 +192,17 @@ export class MedicalExamsService {
       }
     });
 
+    if (typeof resultado === 'string') {
+      next.resultado_hash = hashMedicalExamResult(companyId, resultado);
+    } else if (resultado === null) {
+      next.resultado_hash = null;
+    }
+
     return next as T;
   }
 
   private decryptExamSensitiveFields(exam: MedicalExam): MedicalExam {
+    delete exam.resultado_hash;
     exam.resultado = decryptSensitiveValue(exam.resultado) ?? exam.resultado;
     exam.medico_responsavel = decryptSensitiveValue(exam.medico_responsavel);
     exam.crm_medico = decryptSensitiveValue(exam.crm_medico);
@@ -197,7 +230,7 @@ export class MedicalExamsService {
         'Data de vencimento deve ser posterior à data de realização.',
       );
     }
-    const encryptedPayload = this.encryptExamSensitiveFields(dto);
+    const encryptedPayload = this.encryptExamSensitiveFields(dto, tenantId);
     const exam = this.medicalExamsRepository.create({
       ...encryptedPayload,
       company_id: tenantId,
@@ -303,7 +336,9 @@ export class MedicalExamsService {
         tipo_exame: opts.tipo_exame,
       });
     if (opts?.resultado)
-      qb.andWhere('exam.resultado = :resultado', { resultado: opts.resultado });
+      qb.andWhere('exam.resultado_hash = :resultadoHash', {
+        resultadoHash: hashMedicalExamResult(tenantId, opts.resultado),
+      });
     if (opts?.user_id)
       qb.andWhere('exam.user_id = :user_id', { user_id: opts.user_id });
 
@@ -350,7 +385,9 @@ export class MedicalExamsService {
         tipo_exame: opts.tipo_exame,
       });
     if (opts?.resultado)
-      qb.andWhere('exam.resultado = :resultado', { resultado: opts.resultado });
+      qb.andWhere('exam.resultado_hash = :resultadoHash', {
+        resultadoHash: hashMedicalExamResult(tenantId, opts.resultado),
+      });
     if (opts?.user_id)
       qb.andWhere('exam.user_id = :user_id', { user_id: opts.user_id });
 
@@ -404,6 +441,11 @@ export class MedicalExamsService {
   }
 
   async update(id: string, dto: UpdateMedicalExamDto): Promise<MedicalExam> {
+    if (dto.company_id !== undefined) {
+      throw new BadRequestException(
+        'company_id não é permitido no payload. O tenant autenticado define a empresa.',
+      );
+    }
     const exam = await this.findOne(id);
     if (dto.user_id) {
       await this.assertUserInCurrentScope(
@@ -422,7 +464,7 @@ export class MedicalExamsService {
         'Data de vencimento deve ser posterior à data de realização.',
       );
     }
-    Object.assign(exam, this.encryptExamSensitiveFields(dto));
+    Object.assign(exam, this.encryptExamSensitiveFields(dto, exam.company_id));
     const saved = await this.medicalExamsRepository.save(exam);
     return this.decryptExamSensitiveFields(saved);
   }

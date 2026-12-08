@@ -8,10 +8,15 @@ import {
   ManyToOne,
   JoinColumn,
   Index,
+  VersionColumn,
 } from 'typeorm';
 import { Company } from '../../companies/entities/company.entity';
 import { Site } from '../../sites/entities/site.entity';
 import { User } from '../../users/entities/user.entity';
+import {
+  encryptedJsonTransformer,
+  encryptedTextTransformer,
+} from '../../../shared/security/encrypted-column.transformer';
 
 const isSqlite =
   process.env.DATABASE_TYPE === 'sqlite' ||
@@ -38,7 +43,11 @@ export interface CatAttachment {
 @Index(['company_id', 'status'])
 @Index(['company_id', 'created_at'])
 @Index(['company_id', 'worker_id'])
-@Index(['company_id', 'numero'], { unique: true })
+@Index('IDX_cats_company_site', ['company_id', 'site_id'])
+@Index('UQ_cats_company_numero_active', ['company_id', 'numero'], {
+  unique: true,
+  where: '"deleted_at" IS NULL',
+})
 export class Cat {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -76,28 +85,56 @@ export class Cat {
   @Column({ type: 'varchar', default: 'moderada' })
   gravidade: CatGravidade;
 
-  @Column({ type: 'text' })
+  @Column({ type: 'text', transformer: encryptedTextTransformer })
   descricao: string;
 
-  @Column({ type: 'text', nullable: true })
+  @Column({
+    type: 'text',
+    nullable: true,
+    transformer: encryptedTextTransformer,
+  })
   local_ocorrencia?: string;
 
-  @Column({ type: isSqlite ? 'simple-json' : 'jsonb', nullable: true })
+  @Column({
+    type: isSqlite ? 'simple-json' : 'jsonb',
+    nullable: true,
+    transformer: encryptedJsonTransformer,
+  })
   pessoas_envolvidas?: string[];
 
-  @Column({ type: 'text', nullable: true })
+  @Column({
+    type: 'text',
+    nullable: true,
+    transformer: encryptedTextTransformer,
+  })
   acao_imediata?: string;
 
-  @Column({ type: 'text', nullable: true })
+  @Column({
+    type: 'text',
+    nullable: true,
+    transformer: encryptedTextTransformer,
+  })
   investigacao_detalhes?: string;
 
-  @Column({ type: 'text', nullable: true })
+  @Column({
+    type: 'text',
+    nullable: true,
+    transformer: encryptedTextTransformer,
+  })
   causa_raiz?: string;
 
-  @Column({ type: 'text', nullable: true })
+  @Column({
+    type: 'text',
+    nullable: true,
+    transformer: encryptedTextTransformer,
+  })
   plano_acao_fechamento?: string;
 
-  @Column({ type: 'text', nullable: true })
+  @Column({
+    type: 'text',
+    nullable: true,
+    transformer: encryptedTextTransformer,
+  })
   licoes_aprendidas?: string;
 
   @Column({ type: 'varchar', default: 'aberta' })
@@ -133,7 +170,11 @@ export class Cat {
   @Column({ nullable: true })
   closed_at?: Date;
 
-  @Column({ type: isSqlite ? 'simple-json' : 'jsonb', nullable: true })
+  @Column({
+    type: isSqlite ? 'simple-json' : 'jsonb',
+    nullable: true,
+    transformer: encryptedJsonTransformer,
+  })
   attachments?: CatAttachment[];
 
   @Column({ nullable: true })
@@ -142,7 +183,11 @@ export class Cat {
   @Column({ nullable: true })
   pdf_folder_path?: string;
 
-  @Column({ nullable: true })
+  @Column({
+    nullable: true,
+    type: 'text',
+    transformer: encryptedTextTransformer,
+  })
   pdf_original_name?: string;
 
   @Column({ nullable: true })
@@ -159,4 +204,12 @@ export class Cat {
 
   @DeleteDateColumn({ nullable: true })
   deleted_at: Date | null;
+
+  /**
+   * Versão da linha: incrementada a cada gravação. Usada por
+   * `lockAndAssertRowVersion` para recusar (409) uma edição feita sobre uma
+   * leitura que já ficou velha. Distinta de qualquer "versão" de negócio.
+   */
+  @VersionColumn({ name: 'row_version' })
+  row_version: number;
 }

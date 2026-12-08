@@ -14,6 +14,7 @@ import {
   EntityManager,
   FindOptionsWhere,
   In,
+  QueryFailedError,
   Repository,
   SelectQueryBuilder,
 } from 'typeorm';
@@ -30,6 +31,11 @@ import {
   resolveSiteAccessScopeFromTenantService,
 } from '../../shared/tenant/site-access-scope.util';
 import { TenantService } from '../../shared/tenant/tenant.service';
+import {
+  readAcrossCompanySites,
+  readFromMasterAcrossCompanySites,
+} from '../../shared/tenant/read-across-company-sites';
+import { assertTenantOwnedUserReference } from '../../shared/tenant/assert-tenant-owned-user-reference';
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import { DocumentRegistryService } from '../document-registry/document-registry.service';
 import {
@@ -48,11 +54,15 @@ import {
   CatAttachmentCategory,
   CatStatus,
 } from './entities/cat.entity';
+import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
 import { MetricsService } from '../../shared/observability/metrics.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
+import { SignaturesService } from '../signatures/signatures.service';
 
 type CatPdfAvailability =
   'ready' | 'registered_without_signed_url' | 'not_emitted';
+
+const MAX_NUMERO_ATTEMPTS = 3;
 
 @Injectable()
 export class CatsService {
@@ -71,6 +81,7 @@ export class CatsService {
     private readonly documentRegistryService: DocumentRegistryService,
     private readonly auditService: AuditService,
     private readonly publicValidationGrantService: PublicValidationGrantService,
+    private readonly signaturesService: SignaturesService,
     @Optional() private readonly metricsService?: MetricsService,
   ) {}
 
@@ -162,38 +173,75 @@ export class CatsService {
     const scope = this.getSiteAccessScopeOrThrow();
     const companyId = scope.companyId;
     this.assertSiteAllowed(createDto.site_id, scope);
-    await this.validateScopedRelations(companyId, {
+    await this.validateScopedRelations(scope, {
       site_id: createDto.site_id,
       worker_id: createDto.worker_id,
     });
-    const numero = this.normalizeCatNumber(
-      createDto.numero?.trim() || (await this.generateCatNumber(companyId)),
-    );
-    await this.ensureUniqueNumber(companyId, numero);
+    const userProvidedNumero = createDto.numero?.trim();
+    const maxAttempts = userProvidedNumero ? 1 : MAX_NUMERO_ATTEMPTS;
 
-    const cat = this.catsRepository.create({
-      ...createDto,
-      numero,
-      company_id: companyId,
-      data_ocorrencia: new Date(createDto.data_ocorrencia),
-      tipo: createDto.tipo || 'tipico',
-      gravidade: createDto.gravidade || 'moderada',
-      status: 'aberta',
-      opened_by_id: actorId,
-      opened_at: new Date(),
-    });
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const numero = this.normalizeCatNumber(
+        userProvidedNumero || (await this.generateCatNumber(companyId)),
+      );
+      await this.ensureUniqueNumber(companyId, numero);
 
-    const saved = await this.catsRepository.save(cat);
-    this.metricsService?.incrementCatReported(
-      saved.company_id,
-      saved.gravidade,
+      const cat = this.catsRepository.create({
+        numero,
+        data_ocorrencia: new Date(createDto.data_ocorrencia),
+        tipo: createDto.tipo || 'tipico',
+        gravidade: createDto.gravidade || 'moderada',
+        descricao: createDto.descricao,
+        local_ocorrencia: createDto.local_ocorrencia,
+        pessoas_envolvidas: createDto.pessoas_envolvidas,
+        acao_imediata: createDto.acao_imediata,
+        site_id: createDto.site_id,
+        worker_id: createDto.worker_id,
+        company_id: companyId,
+        status: 'aberta',
+        opened_by_id: actorId,
+        opened_at: new Date(),
+      });
+
+      try {
+        const saved = await this.catsRepository.manager.transaction(
+          async (manager) => {
+            const persisted = await manager.getRepository(Cat).save(cat);
+            await this.writeAuditLog(
+              AuditAction.CREATE,
+              persisted,
+              actorId,
+              {
+                event: 'cat_opened',
+                companyId,
+                status: persisted.status,
+              },
+              manager,
+            );
+            return persisted;
+          },
+        );
+        this.metricsService?.incrementCatReported(
+          saved.company_id,
+          saved.gravidade,
+        );
+        return saved;
+      } catch (error) {
+        // Número informado pelo usuário não é recalculado: o erro segue como veio.
+        if (userProvidedNumero || !this.isDuplicateCatNumeroError(error)) {
+          throw error;
+        }
+        this.logger.warn({
+          event: 'cat_create_duplicate_numero_retry',
+          companyId,
+          attempt,
+        });
+      }
+    }
+
+    throw new ConflictException(
+      'Não foi possível gerar um número único para a CAT. Tente novamente.',
     );
-    await this.writeAuditLog(AuditAction.CREATE, saved, actorId, {
-      event: 'cat_opened',
-      companyId,
-      status: saved.status,
-    });
-    return saved;
   }
 
   async findAll(filters?: {
@@ -286,23 +334,37 @@ export class CatsService {
     updateDto: UpdateCatDto,
     actorId?: string,
   ): Promise<Cat> {
+    if ('company_id' in updateDto) {
+      throw new BadRequestException(
+        'company_id não é permitido no payload. O tenant autenticado define a empresa.',
+      );
+    }
     const cat = await this.findOne(id);
+    const scope = this.getSiteAccessScopeOrThrow({
+      allowMissingSiteScope: true,
+    });
+    // Capturada ANTES do `Object.assign`: é a versão sobre a qual esta edição
+    // foi feita.
+    const loadedVersion = cat.row_version;
     const companyId = cat.company_id;
+    if (cat.pdf_file_key) {
+      throw new ConflictException(
+        'CAT com PDF final governado não pode ser alterada. Gere uma nova versão para retificar o documento.',
+      );
+    }
     if (cat.status === 'fechada') {
       throw new BadRequestException(
         'CAT fechada não pode ser alterada por atualização genérica.',
       );
     }
+    await this.assertCatHasNoActiveSignatures(cat);
 
-    await this.validateScopedRelations(companyId, {
+    await this.validateScopedRelations(scope, {
       site_id: updateDto.site_id,
       worker_id: updateDto.worker_id,
     });
     if (updateDto.site_id) {
-      this.assertSiteAllowed(
-        updateDto.site_id,
-        this.getSiteAccessScopeOrThrow(),
-      );
+      this.assertSiteAllowed(updateDto.site_id, scope);
     }
 
     const nextNumber = updateDto.numero
@@ -313,20 +375,66 @@ export class CatsService {
     }
 
     Object.assign(cat, {
-      ...updateDto,
-      ...(nextNumber ? { numero: nextNumber } : {}),
+      ...(updateDto.numero !== undefined
+        ? { numero: nextNumber ?? updateDto.numero }
+        : {}),
       ...(updateDto.data_ocorrencia
         ? { data_ocorrencia: new Date(updateDto.data_ocorrencia) }
         : {}),
+      ...(updateDto.tipo !== undefined ? { tipo: updateDto.tipo } : {}),
+      ...(updateDto.gravidade !== undefined
+        ? { gravidade: updateDto.gravidade }
+        : {}),
+      ...(updateDto.descricao !== undefined
+        ? { descricao: updateDto.descricao }
+        : {}),
+      ...(updateDto.local_ocorrencia !== undefined
+        ? { local_ocorrencia: updateDto.local_ocorrencia }
+        : {}),
+      ...(updateDto.pessoas_envolvidas !== undefined
+        ? { pessoas_envolvidas: updateDto.pessoas_envolvidas }
+        : {}),
+      ...(updateDto.acao_imediata !== undefined
+        ? { acao_imediata: updateDto.acao_imediata }
+        : {}),
+      ...(updateDto.site_id !== undefined
+        ? { site_id: updateDto.site_id }
+        : {}),
+      ...(updateDto.worker_id !== undefined
+        ? { worker_id: updateDto.worker_id }
+        : {}),
     });
 
-    const saved = await this.catsRepository.save(cat);
-    await this.writeAuditLog(AuditAction.UPDATE, saved, actorId, {
-      event: 'cat_updated',
-      companyId: saved.company_id,
-      status: saved.status,
-      fields: Object.keys(updateDto),
-    });
+    // Sem isto, um `attachPdf`/fechamento confirmado entre a leitura e este
+    // `save` seria desfeito (o `save` reverte as colunas para os valores
+    // lidos), e a checagem "CAT fechada não pode ser alterada" acima valeria só
+    // para a leitura, não para a gravação.
+    const saved = await this.catsRepository.manager.transaction(
+      async (manager) => {
+        await lockAndAssertRowVersion(
+          manager,
+          Cat,
+          cat.id,
+          loadedVersion,
+          'A CAT',
+        );
+        await this.assertCatHasNoActiveSignatures(cat);
+        const persisted = await manager.getRepository(Cat).save(cat);
+        await this.writeAuditLog(
+          AuditAction.UPDATE,
+          persisted,
+          actorId,
+          {
+            event: 'cat_updated',
+            companyId: persisted.company_id,
+            status: persisted.status,
+            fields: Object.keys(updateDto),
+          },
+          manager,
+        );
+        return persisted;
+      },
+    );
     return saved;
   }
 
@@ -336,11 +444,13 @@ export class CatsService {
     actorId?: string,
   ): Promise<Cat> {
     const cat = await this.findOne(id);
+    const loadedVersion = cat.row_version;
     if (cat.status === 'fechada') {
       throw new BadRequestException(
         'CAT já está fechada e não pode voltar para investigação.',
       );
     }
+    await this.assertCatHasNoActiveSignatures(cat);
 
     cat.status = 'investigacao';
     cat.investigacao_detalhes = dto.investigacao_detalhes;
@@ -349,20 +459,38 @@ export class CatsService {
     cat.investigated_by_id = actorId;
     cat.investigated_at = new Date();
 
-    const saved = await this.catsRepository.save(cat);
-    await this.writeAuditLog(AuditAction.UPDATE, saved, actorId, {
-      event: 'cat_investigation_started',
-      companyId: saved.company_id,
-      status: saved.status,
+    return this.catsRepository.manager.transaction(async (manager) => {
+      await lockAndAssertRowVersion(
+        manager,
+        Cat,
+        cat.id,
+        loadedVersion,
+        'A CAT',
+      );
+      await this.assertCatHasNoActiveSignatures(cat);
+      const saved = await manager.getRepository(Cat).save(cat);
+      await this.writeAuditLog(
+        AuditAction.UPDATE,
+        saved,
+        actorId,
+        {
+          event: 'cat_investigation_started',
+          companyId: saved.company_id,
+          status: saved.status,
+        },
+        manager,
+      );
+      return saved;
     });
-    return saved;
   }
 
   async close(id: string, dto: CloseCatDto, actorId?: string): Promise<Cat> {
     const cat = await this.findOne(id);
+    const loadedVersion = cat.row_version;
     if (cat.status === 'fechada') {
       throw new BadRequestException('CAT já está fechada.');
     }
+    await this.assertCatHasNoActiveSignatures(cat);
 
     cat.status = 'fechada';
     cat.plano_acao_fechamento = dto.plano_acao_fechamento;
@@ -371,13 +499,29 @@ export class CatsService {
     cat.closed_by_id = actorId;
     cat.closed_at = new Date();
 
-    const saved = await this.catsRepository.save(cat);
-    await this.writeAuditLog(AuditAction.UPDATE, saved, actorId, {
-      event: 'cat_closed',
-      companyId: saved.company_id,
-      status: saved.status,
+    return this.catsRepository.manager.transaction(async (manager) => {
+      await lockAndAssertRowVersion(
+        manager,
+        Cat,
+        cat.id,
+        loadedVersion,
+        'A CAT',
+      );
+      await this.assertCatHasNoActiveSignatures(cat);
+      const saved = await manager.getRepository(Cat).save(cat);
+      await this.writeAuditLog(
+        AuditAction.UPDATE,
+        saved,
+        actorId,
+        {
+          event: 'cat_closed',
+          companyId: saved.company_id,
+          status: saved.status,
+        },
+        manager,
+      );
+      return saved;
     });
-    return saved;
   }
 
   /**
@@ -404,14 +548,18 @@ export class CatsService {
       try {
         return await this.catsRepository.manager.transaction(
           async (manager) => {
-            const rows = await manager.query<Cat[]>(
-              `SELECT * FROM "cats" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL FOR UPDATE NOWAIT`,
-              [id, companyId],
-            );
-            if (!rows || rows.length === 0) {
+            const locked = await manager
+              .getRepository(Cat)
+              .createQueryBuilder('cat')
+              .setLock('pessimistic_write')
+              .setOnLocked('nowait')
+              .where('cat.id = :id', { id })
+              .andWhere('cat.company_id = :companyId', { companyId })
+              .andWhere('cat.deleted_at IS NULL')
+              .getOne();
+            if (!locked) {
               throw new NotFoundException('CAT não encontrada.');
             }
-            const locked = manager.getRepository(Cat).create(rows[0]);
             return apply(locked, manager);
           },
         );
@@ -435,6 +583,30 @@ export class CatsService {
     );
   }
 
+  /**
+   * Anexos são evidência da CAT: depois do fechamento ou do PDF final, nada é
+   * incluído nem removido (a remoção apaga o arquivo do storage).
+   */
+  private assertCatAttachmentsMutable(
+    cat: Pick<Cat, 'status' | 'pdf_file_key'>,
+  ): void {
+    if (cat.status === 'fechada' || cat.pdf_file_key) {
+      throw new BadRequestException(
+        'CAT fechada ou com PDF final não aceita alteração de anexos.',
+      );
+    }
+  }
+
+  private async assertCatHasNoActiveSignatures(
+    cat: Pick<Cat, 'id'>,
+  ): Promise<void> {
+    if (await this.signaturesService.hasActiveSignatures(cat.id, 'CAT')) {
+      throw new ConflictException(
+        'CAT com assinatura registrada não pode ser alterada. Gere uma nova versão para retificação.',
+      );
+    }
+  }
+
   async addAttachment(
     id: string,
     input: {
@@ -450,6 +622,9 @@ export class CatsService {
     }
 
     const cat = await this.findOne(id);
+    // Recusa antes do upload; a decisão que vale é a feita sob lock.
+    this.assertCatAttachmentsMutable(cat);
+    await this.assertCatHasNoActiveSignatures(cat);
     const timestamp = new Date();
     const safeName = this.sanitizeFilename(
       input.originalName || `cat-anexo-${Date.now()}.bin`,
@@ -499,18 +674,26 @@ export class CatsService {
         cat.id,
         cat.company_id,
         async (locked, manager) => {
+          this.assertCatAttachmentsMutable(locked);
+          await this.assertCatHasNoActiveSignatures(locked);
           locked.attachments = [...(locked.attachments || []), attachment];
           await manager.getRepository(Cat).save(locked);
+          await this.writeAuditLog(
+            AuditAction.UPDATE,
+            locked,
+            actorId,
+            {
+              event: 'cat_attachment_added',
+              companyId: locked.company_id,
+              attachmentId: attachment.id,
+              category: attachment.category,
+              keyFingerprint: storageKeyFingerprint(attachment.file_key),
+              fileHash: attachment.file_hash,
+            },
+            manager,
+          );
         },
       );
-      await this.writeAuditLog(AuditAction.UPDATE, cat, actorId, {
-        event: 'cat_attachment_added',
-        companyId: cat.company_id,
-        attachmentId: attachment.id,
-        category: attachment.category,
-        keyFingerprint: storageKeyFingerprint(attachment.file_key),
-        fileHash: attachment.file_hash,
-      });
     } catch (error) {
       await cleanupUploadedFile(
         this.logger,
@@ -540,6 +723,8 @@ export class CatsService {
       cat.id,
       cat.company_id,
       async (locked, manager) => {
+        this.assertCatAttachmentsMutable(locked);
+        await this.assertCatHasNoActiveSignatures(locked);
         const current = locked.attachments || [];
         const target = current.find((item) => item.id === attachmentId);
         if (!target) {
@@ -548,11 +733,23 @@ export class CatsService {
 
         locked.attachments = current.filter((item) => item.id !== attachmentId);
         await manager.getRepository(Cat).save(locked);
+        await this.writeAuditLog(
+          AuditAction.UPDATE,
+          locked,
+          actorId,
+          {
+            event: 'cat_attachment_removed',
+            companyId: locked.company_id,
+            attachmentId,
+            keyFingerprint: storageKeyFingerprint(target.file_key),
+            storageCleanup: 'requested',
+          },
+          manager,
+        );
         return target;
       },
     );
 
-    let storageCleanup: 'deleted' | 'pending_manual_cleanup' = 'deleted';
     try {
       await this.documentStorageService.deleteFile(
         this.documentStorageService.referenceForExistingObject(
@@ -565,19 +762,11 @@ export class CatsService {
         ),
       );
     } catch (error) {
-      storageCleanup = 'pending_manual_cleanup';
       this.logger.error(
         `Falha ao remover arquivo do storage para anexo da CAT ${attachment.id}`,
         error instanceof Error ? error.stack : undefined,
       );
     }
-    await this.writeAuditLog(AuditAction.UPDATE, cat, actorId, {
-      event: 'cat_attachment_removed',
-      companyId: cat.company_id,
-      attachmentId,
-      keyFingerprint: storageKeyFingerprint(attachment.file_key),
-      storageCleanup,
-    });
   }
 
   async getAttachmentAccess(
@@ -640,6 +829,19 @@ export class CatsService {
     fileHash: string;
   }> {
     const cat = await this.findOne(id);
+    if (
+      cat.pdf_file_key ||
+      (await this.documentRegistryService.findByDocument(
+        'cat',
+        cat.id,
+        'pdf',
+        cat.company_id,
+      ))
+    ) {
+      throw new ConflictException(
+        'CAT já possui PDF final governado e não pode ser substituído.',
+      );
+    }
     this.assertReadyForFinalPdf(cat);
     const originalName =
       file.originalname?.trim() || `${cat.numero || `cat-${cat.id}`}.pdf`;
@@ -688,19 +890,24 @@ export class CatsService {
               pdf_file_hash: computedHash,
               pdf_generated_at: new Date(),
             });
+            await this.writeAuditLog(
+              AuditAction.UPDATE,
+              cat,
+              actorId,
+              {
+                event: 'cat_final_pdf_emitted',
+                companyId: cat.company_id,
+                status: cat.status,
+                keyFingerprint: storageKeyFingerprint(fileKey),
+                folderPath,
+                originalName,
+                documentCode: this.buildDocumentCode(cat),
+                fileHash: computedHash,
+              },
+              manager,
+            );
           },
         });
-
-      await this.writeAuditLog(AuditAction.UPDATE, cat, actorId, {
-        event: 'cat_final_pdf_emitted',
-        companyId: cat.company_id,
-        status: cat.status,
-        keyFingerprint: storageKeyFingerprint(fileKey),
-        folderPath,
-        originalName,
-        documentCode: registryEntry.document_code,
-        fileHash: hash,
-      });
 
       return {
         catId: cat.id,
@@ -1004,17 +1211,40 @@ export class CatsService {
     return tenantId;
   }
 
+  private isDuplicateCatNumeroError(error: unknown): boolean {
+    if (!(error instanceof QueryFailedError)) {
+      return false;
+    }
+    const driverError = error.driverError as
+      { code?: string; constraint?: string } | undefined;
+    return (
+      driverError?.code === '23505' &&
+      String(driverError.constraint || '').toLowerCase() ===
+        'uq_cats_company_numero_active'
+    );
+  }
+
   private async generateCatNumber(companyId: string): Promise<string> {
     const now = new Date();
     const datePart = `${now.getUTCFullYear()}${String(
       now.getUTCMonth() + 1,
     ).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}`;
     const prefix = `CAT-${datePart}-`;
-    const totalToday = await this.catsRepository
-      .createQueryBuilder('cat')
-      .where('cat.company_id = :companyId', { companyId })
-      .andWhere('cat.numero LIKE :prefix', { prefix: `${prefix}%` })
-      .getCount();
+    // `withDeleted`: sem ele a contagem ignora CATs excluídas e o número
+    // calculado repete o de uma delas, ou colide com uma CAT ativa.
+    const totalToday = await readFromMasterAcrossCompanySites(
+      this.catsRepository.manager.connection,
+      this.tenantService,
+      companyId,
+      (qr) =>
+        this.catsRepository
+          .createQueryBuilder('cat')
+          .setQueryRunner(qr)
+          .withDeleted()
+          .where('cat.company_id = :companyId', { companyId })
+          .andWhere('cat.numero LIKE :prefix', { prefix: `${prefix}%` })
+          .getCount(),
+    );
     return `${prefix}${String(totalToday + 1).padStart(4, '0')}`;
   }
 
@@ -1056,7 +1286,7 @@ export class CatsService {
   }
 
   private async validateScopedRelations(
-    companyId: string,
+    scope: ResolvedSiteAccessScope,
     payload: {
       site_id?: string;
       worker_id?: string;
@@ -1066,7 +1296,7 @@ export class CatsService {
       const siteExists = await this.sitesRepository.exist({
         where: {
           id: payload.site_id,
-          company_id: companyId,
+          company_id: scope.companyId,
         },
       });
 
@@ -1078,18 +1308,11 @@ export class CatsService {
     }
 
     if (payload.worker_id) {
-      const workerExists = await this.usersRepository.exist({
-        where: {
-          id: payload.worker_id,
-          company_id: companyId,
-        },
-      });
-
-      if (!workerExists) {
-        throw new BadRequestException(
-          'Colaborador informado não pertence à empresa atual.',
-        );
-      }
+      await assertTenantOwnedUserReference(
+        this.usersRepository,
+        payload.worker_id,
+        scope,
+      );
     }
   }
 
@@ -1108,8 +1331,12 @@ export class CatsService {
       query.andWhere('cat.id != :excludeId', { excludeId });
     }
 
-    const alreadyExists = (await query.getCount()) > 0;
-    if (alreadyExists) {
+    const matches = await readAcrossCompanySites(
+      this.tenantService,
+      companyId,
+      () => query.getCount(),
+    );
+    if (matches > 0) {
       throw new BadRequestException('Já existe uma CAT com este número.');
     }
   }
@@ -1119,10 +1346,11 @@ export class CatsService {
     cat: Cat,
     userId?: string,
     metadata?: Record<string, unknown>,
+    manager?: EntityManager,
   ) {
     const actorId = userId || RequestContext.getUserId() || 'system';
     const requestId = RequestContext.getRequestId();
-    await this.auditService.log({
+    const input: Parameters<AuditService['log']>[0] = {
       userId: actorId,
       action,
       entity: 'CAT',
@@ -1134,6 +1362,11 @@ export class CatsService {
       ip: (RequestContext.get('ip') as string) || 'unknown',
       userAgent: RequestContext.get('userAgent') || 'unknown',
       companyId: cat.company_id,
-    });
+    };
+    if (manager) {
+      await this.auditService.log(input, { manager });
+      return;
+    }
+    await this.auditService.log(input);
   }
 }

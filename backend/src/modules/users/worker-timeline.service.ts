@@ -9,6 +9,7 @@ import { DocumentRegistryEntry } from '../document-registry/entities/document-re
 import { EpiAssignment } from '../epi-assignments/entities/epi-assignment.entity';
 import { MedicalExam } from '../medical-exams/entities/medical-exam.entity';
 import { Training } from '../trainings/entities/training.entity';
+import { excludeSupersededTrainings } from '../trainings/training-supersession';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { CpfUtil } from '../../shared/utils/cpf.util';
 import { User } from './entities/user.entity';
@@ -190,6 +191,14 @@ export class WorkerTimelineService {
         }),
       ]);
 
+    const now = new Date();
+    const nonSupersededTrainings = excludeSupersededTrainings(
+      trainings,
+      trainings,
+      now,
+    );
+    const nonSupersededIds = new Set(nonSupersededTrainings.map((t) => t.id));
+
     const status =
       this.workerOperationalStatusService.buildStatusFromLoadedData(user, {
         latestMedicalExam: medicalExams[0] || null,
@@ -223,7 +232,6 @@ export class WorkerTimelineService {
         })
       : [];
 
-    const now = new Date();
     const timeline = [
       {
         id: `worker-created-${user.id}`,
@@ -255,8 +263,9 @@ export class WorkerTimelineService {
         type: 'training' as const,
         title: training.nome,
         description: `Conclusão ${new Date(training.data_conclusao).toLocaleDateString('pt-BR')} · vencimento ${new Date(training.data_vencimento).toLocaleDateString('pt-BR')}`,
-        status:
-          new Date(training.data_vencimento) < now
+        status: !nonSupersededIds.has(training.id)
+          ? ('info' as const)
+          : new Date(training.data_vencimento) < now
             ? training.bloqueia_operacao_quando_vencido
               ? ('danger' as const)
               : ('warning' as const)
@@ -309,8 +318,8 @@ export class WorkerTimelineService {
       },
       status,
       summary: {
-        trainingsTotal: trainings.length,
-        expiredTrainings: trainings.filter(
+        trainingsTotal: nonSupersededTrainings.length,
+        expiredTrainings: nonSupersededTrainings.filter(
           (training) => new Date(training.data_vencimento) < now,
         ).length,
         activeEpis: activeAssignments.length,

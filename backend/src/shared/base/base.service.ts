@@ -62,7 +62,7 @@ export abstract class BaseService<T extends ObjectLiteral> {
     return date;
   }
 
-  private sanitizeWritePayload(data: DeepPartial<T>): DeepPartial<T> {
+  protected sanitizeWritePayload(data: DeepPartial<T>): DeepPartial<T> {
     const next = Object.assign(
       {} as DeepPartial<T> & SensitiveWriteFields,
       data,

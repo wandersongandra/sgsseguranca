@@ -50,6 +50,55 @@ describe('WorkerOperationalStatusService', () => {
     delete process.env.FIELD_ENCRYPTION_ENABLED;
   });
 
+  describe('treinamento vencido já renovado', () => {
+    const user = {
+      id: '22222222-2222-4222-8222-222222222222',
+      nome: 'Operador',
+      cpf: null,
+      funcao: 'Operador',
+      company_id: tenantId,
+    } as unknown as User;
+    const validExam = {
+      resultado: 'apto',
+      data_vencimento: new Date('2099-01-01T00:00:00.000Z'),
+    } as MedicalExam;
+    const training = (id: string, conclusao: string, vencimento: string) =>
+      ({
+        id,
+        user_id: user.id,
+        nome: 'NR-35',
+        data_conclusao: new Date(conclusao),
+        data_vencimento: new Date(vencimento),
+        bloqueia_operacao_quando_vencido: true,
+      }) as Training;
+    const expired = training('old', '2022-01-01', '2024-01-01');
+
+    it('libera o colaborador', () => {
+      const status = service.buildStatusFromLoadedData(user, {
+        latestMedicalExam: validExam,
+        trainings: [expired, training('new', '2024-01-02', '2099-01-02')],
+        activeAssignments: [],
+      });
+
+      expect(status.blocked).toBe(false);
+      expect(status.trainings.expiredBlocking).toEqual([]);
+      expect(status.trainings.total).toBe(2);
+    });
+
+    it('continua bloqueando quando não há renovação', () => {
+      const status = service.buildStatusFromLoadedData(user, {
+        latestMedicalExam: validExam,
+        trainings: [expired],
+        activeAssignments: [],
+      });
+
+      expect(status.blocked).toBe(true);
+      expect(status.trainings.expiredBlocking.map((item) => item.id)).toEqual([
+        'old',
+      ]);
+    });
+  });
+
   it('falha fechado quando nao ha tenant efetivo', async () => {
     tenantService.getTenantId.mockReturnValue(undefined);
 

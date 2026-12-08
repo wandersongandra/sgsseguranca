@@ -39,7 +39,7 @@ export class Signature {
   @JoinColumn({ name: 'user_id' })
   user: User;
 
-  @Column()
+  @Column({ type: 'uuid' })
   user_id: string;
 
   @Column()

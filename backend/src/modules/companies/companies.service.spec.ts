@@ -10,7 +10,7 @@ import { Cache } from 'cache-manager';
 import { DocumentStorageService } from '../../shared/services/document-storage.service';
 import { FileInspectionService } from '../../shared/security/file-inspection.service';
 import { GDPRDeletionService } from '../admin/services/gdpr-deletion.service';
-import { TenantService } from '../../shared/tenant/tenant.service';
+import { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 import { ProvisioningDataSourceService } from '../../shared/database/provisioning-datasource.service';
 import { Site } from '../sites/entities/site.entity';
 import { User } from '../users/entities/user.entity';
@@ -48,7 +48,25 @@ describe('CompaniesService', () => {
     })),
   };
 
+  /**
+   * Executa o callback com um client falso, como `withRequiredPrivilegedClient`
+   * faria com a conexão sgs_admin. `clientQuery` captura o SQL enviado.
+   */
+  const clientQuery = jest.fn();
+  const privilegedDb = {
+    withRequiredPrivilegedClient: jest.fn(
+      (_operation: string, fn: (client: { query: jest.Mock }) => unknown) =>
+        Promise.resolve(fn({ query: clientQuery })),
+    ),
+  };
+
   beforeEach(async () => {
+    clientQuery.mockReset();
+    privilegedDb.withRequiredPrivilegedClient.mockReset();
+    privilegedDb.withRequiredPrivilegedClient.mockImplementation(
+      (_operation: string, fn: (client: { query: jest.Mock }) => unknown) =>
+        Promise.resolve(fn({ query: clientQuery })),
+    );
     downloadFileBufferMock = jest
       .fn<
         ReturnType<DocumentStorageService['downloadFileBuffer']>,
@@ -119,10 +137,8 @@ describe('CompaniesService', () => {
           },
         },
         {
-          provide: TenantService,
-          useValue: {
-            run: jest.fn((_ctx: unknown, cb: () => unknown) => cb()),
-          },
+          provide: PrivilegedDbService,
+          useValue: privilegedDb,
         },
         {
           provide: ProvisioningDataSourceService,
@@ -139,6 +155,75 @@ describe('CompaniesService', () => {
     service = module.get<CompaniesService>(CompaniesService);
     repo = module.get(getRepositoryToken(Company));
     cacheManager = module.get(CACHE_MANAGER);
+  });
+
+  describe('operações cross-tenant (conexão privilegiada)', () => {
+    it('markExpiredTrials usa a conexão privilegiada e invalida o cache quando há linhas', async () => {
+      clientQuery.mockResolvedValue({ rowCount: 2 });
+
+      await expect(service.markExpiredTrials()).resolves.toBe(2);
+
+      expect(privilegedDb.withRequiredPrivilegedClient).toHaveBeenCalledWith(
+        'companies_mark_expired_trials',
+        expect.any(Function),
+      );
+      const [sql] = clientQuery.mock.calls[0] as [string];
+      expect(sql).toContain('UPDATE "companies"');
+      expect(cacheManager.del).toHaveBeenCalledWith('companies:active:ids');
+    });
+
+    it('markExpiredTrials não invalida cache quando nenhuma linha é afetada', async () => {
+      clientQuery.mockResolvedValue({ rowCount: 0 });
+
+      await expect(service.markExpiredTrials()).resolves.toBe(0);
+
+      expect(cacheManager.del).not.toHaveBeenCalled();
+    });
+
+    it('findTrialsExpiringIn consulta pela conexão privilegiada com a janela de 24h', async () => {
+      const rows = [{ id: 'c1', razao_social: 'ACME', email_contato: null }];
+      clientQuery.mockResolvedValue({ rows });
+
+      await expect(service.findTrialsExpiringIn(3)).resolves.toEqual(rows);
+
+      const [sql, params] = clientQuery.mock.calls[0] as [string, Date[]];
+      expect(sql).toContain('"account_status" = \'trialing\'');
+      expect(params).toHaveLength(2);
+      expect(params[1].getTime() - params[0].getTime()).toBe(
+        24 * 60 * 60 * 1000,
+      );
+    });
+
+    it('findAllActive devolve o cache sem tocar no banco', async () => {
+      (cacheManager.get as jest.Mock).mockResolvedValue([{ id: 'c1' }]);
+
+      await expect(service.findAllActive()).resolves.toEqual([{ id: 'c1' }]);
+
+      expect(privilegedDb.withRequiredPrivilegedClient).not.toHaveBeenCalled();
+    });
+
+    it('findAllActive cacheia apenas resultado não vazio', async () => {
+      (cacheManager.get as jest.Mock).mockResolvedValue(undefined);
+      clientQuery.mockResolvedValueOnce({ rows: [{ id: 'c1' }] });
+
+      await service.findAllActive();
+      expect(cacheManager.set).toHaveBeenCalledTimes(1);
+
+      (cacheManager.set as jest.Mock).mockClear();
+      clientQuery.mockResolvedValueOnce({ rows: [] });
+
+      await expect(service.findAllActive()).resolves.toEqual([]);
+      expect(cacheManager.set).not.toHaveBeenCalled();
+    });
+
+    it('falha fechado (propaga o erro) quando a conexão privilegiada não está disponível', async () => {
+      const unavailable = new Error('DATABASE_ADMIN_URL ausente');
+      privilegedDb.withRequiredPrivilegedClient.mockRejectedValue(unavailable);
+
+      await expect(service.findAllActive()).rejects.toBe(unavailable);
+      await expect(service.markExpiredTrials()).rejects.toBe(unavailable);
+      await expect(service.findTrialsExpiringIn(1)).rejects.toBe(unavailable);
+    });
   });
 
   describe('create', () => {

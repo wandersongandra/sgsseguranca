@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import axios from 'axios';
 import { toast } from 'sonner';
 import { handleApiError } from '@/lib/error-handler';
 
@@ -48,6 +49,9 @@ export function useFormSubmit<T>(
       return result;
     } catch (error) {
       handleApiError(error, options?.context || 'Formulário');
+      if (axios.isAxiosError(error) && error.response?.status === 409) {
+        router.refresh();
+      }
     } finally {
       submittingRef.current = false;
       setLoading(false);

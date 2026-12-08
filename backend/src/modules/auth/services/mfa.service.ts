@@ -29,6 +29,8 @@ import {
   getMfaBootstrapTtlSeconds,
   getMfaIssuer,
   getMfaJwtSecret,
+  MFA_CHALLENGE_TOKEN_TYPE,
+  MFA_STEP_UP_TOKEN_TYPE,
   getMfaLoginChallengeTtlSeconds,
   getMfaMaxChallengeAttempts,
   getMfaStepUpTtlSeconds,
@@ -42,6 +44,10 @@ import {
 import * as crypto from 'crypto';
 
 type SupportedMfaMethod = 'totp' | 'recovery_code' | 'password_fallback';
+type CredentialVerification =
+  | { valid: false; method: 'totp' }
+  | { valid: true; method: 'totp' }
+  | { valid: true; method: 'recovery_code'; recoveryCodeId: string };
 type ChallengePurpose = 'login' | 'bootstrap';
 
 type ChallengeState = {
@@ -272,6 +278,11 @@ export class MfaService {
       throw new UnauthorizedException('Código MFA inválido');
     }
 
+    await this.consumeVerifiedRecoveryCode({
+      credential,
+      userId: params.userId,
+      verification,
+    });
     credential.is_enabled = true;
     credential.verified_at = new Date();
     credential.disabled_at = null;
@@ -311,6 +322,12 @@ export class MfaService {
       throw new UnauthorizedException('Código MFA inválido');
     }
 
+    await this.consumeVerifiedRecoveryCode({
+      credential,
+      userId: params.userId,
+      verification,
+    });
+    credential.last_used_at = new Date();
     credential.is_enabled = false;
     credential.disabled_at = new Date();
     await this.withMfaTenantContext(credential.company_id, params.userId, () =>
@@ -432,7 +449,7 @@ export class MfaService {
     });
 
     if (!verification.valid) {
-      await this.registerChallengeFailure(params.challengeToken, state);
+      await this.registerChallengeFailure(params.challengeToken);
       this.securityAudit.mfaVerificationFailed(
         state.userId,
         'login',
@@ -441,7 +458,13 @@ export class MfaService {
       throw new UnauthorizedException('Código MFA inválido');
     }
 
-    await this.clearChallenge(params.challengeToken);
+    await this.consumeChallengeOnce(params.challengeToken);
+    await this.consumeVerifiedRecoveryCode({
+      credential,
+      userId: state.userId,
+      verification,
+    });
+    await this.markCredentialUsed({ credential, userId: state.userId });
     this.securityAudit.mfaUsed(
       state.userId,
       verification.method,
@@ -472,7 +495,7 @@ export class MfaService {
     });
 
     if (!verification.valid) {
-      await this.registerChallengeFailure(params.challengeToken, state);
+      await this.registerChallengeFailure(params.challengeToken);
       this.securityAudit.mfaVerificationFailed(
         state.userId,
         'bootstrap',
@@ -481,6 +504,12 @@ export class MfaService {
       throw new UnauthorizedException('Código MFA inválido');
     }
 
+    await this.consumeChallengeOnce(params.challengeToken);
+    await this.consumeVerifiedRecoveryCode({
+      credential,
+      userId: state.userId,
+      verification,
+    });
     credential.is_enabled = true;
     credential.verified_at = new Date();
     credential.disabled_at = null;
@@ -488,7 +517,6 @@ export class MfaService {
     await this.withMfaTenantContext(credential.company_id, state.userId, () =>
       this.credentialRepository.save(credential),
     );
-    await this.clearChallenge(params.challengeToken);
     this.securityAudit.mfaActivated(
       state.userId,
       verification.method,
@@ -526,6 +554,15 @@ export class MfaService {
         );
         throw new UnauthorizedException('Código MFA inválido');
       }
+      await this.consumeVerifiedRecoveryCode({
+        credential,
+        userId: params.userId,
+        verification,
+      });
+      await this.markCredentialUsed({
+        credential,
+        userId: params.userId,
+      });
       method = verification.method;
     } else if (this.canUsePasswordFallback(params.profileName)) {
       if (!params.password) {
@@ -562,6 +599,7 @@ export class MfaService {
     const secret = getMfaJwtSecret(this.configService);
     const payload = {
       sub: params.userId,
+      token_type: MFA_STEP_UP_TOKEN_TYPE,
       purpose: 'step_up',
       reason: params.reason,
       jti,
@@ -601,6 +639,7 @@ export class MfaService {
     const secret = getMfaJwtSecret(this.configService);
     let payload: {
       sub?: string;
+      token_type?: string;
       purpose?: string;
       reason?: string;
       jti?: string;
@@ -616,6 +655,7 @@ export class MfaService {
 
     if (
       payload.sub !== params.userId ||
+      payload.token_type !== MFA_STEP_UP_TOKEN_TYPE ||
       payload.purpose !== 'step_up' ||
       !payload.jti
     ) {
@@ -668,9 +708,9 @@ export class MfaService {
     userId: string,
     companyId: string,
   ): Promise<string[]> {
-    await this.withMfaTenantContext(companyId, userId, () =>
-      this.recoveryCodeRepository.delete({ credential_id: credential.id }),
-    );
+    // Os hashes (argon2, caros e passíveis de falha) são calculados ANTES de
+    // tocar no banco, e a troca é atômica: se algo falhar, os códigos antigos
+    // continuam valendo em vez de o usuário ficar sem nenhum código.
     const recoveryCodes = Array.from({ length: 10 }, () =>
       generateRecoveryCode(),
     );
@@ -684,8 +724,14 @@ export class MfaService {
         }),
       ),
     );
+    // A transação abre dentro do contexto de tenant: a conexão é adquirida
+    // com o RLS do usuário já aplicado.
     await this.withMfaTenantContext(companyId, userId, () =>
-      this.recoveryCodeRepository.save(entities),
+      this.recoveryCodeRepository.manager.transaction(async (manager) => {
+        const repository = manager.getRepository(UserMfaRecoveryCode);
+        await repository.delete({ credential_id: credential.id });
+        await repository.save(entities);
+      }),
     );
     return recoveryCodes;
   }
@@ -702,6 +748,7 @@ export class MfaService {
       {
         sub: params.userId,
         company_id: params.companyId,
+        token_type: MFA_CHALLENGE_TOKEN_TYPE,
         purpose: params.purpose,
         jti,
       },
@@ -746,29 +793,56 @@ export class MfaService {
 
   private async registerChallengeFailure(
     challengeToken: string,
-    state: ChallengeState,
   ): Promise<void> {
     const payload = await this.verifyChallengeToken(challengeToken);
-    const nextState = { ...state, attempts: state.attempts + 1 };
-    const expiresIn = Math.max(
-      5,
-      payload.exp
-        ? payload.exp - Math.floor(Date.now() / 1000)
-        : getMfaLoginChallengeTtlSeconds(this.configService),
+    const result = await this.redisService.getClient().eval(
+      `local raw = redis.call('GET', KEYS[1])
+       if not raw then return 0 end
+       local ok, state = pcall(cjson.decode, raw)
+       if not ok or type(state) ~= 'table' then
+         redis.call('DEL', KEYS[1])
+         return 0
+       end
+       local ttl = redis.call('TTL', KEYS[1])
+       if ttl <= 0 then
+         redis.call('DEL', KEYS[1])
+         return 0
+       end
+       local attempts = (tonumber(state.attempts) or 0) + 1
+       if attempts >= tonumber(ARGV[1]) then
+         redis.call('DEL', KEYS[1])
+         return -1
+       end
+       state.attempts = attempts
+       redis.call('SETEX', KEYS[1], ttl, cjson.encode(state))
+       return 1`,
+      1,
+      this.getChallengeRedisKey(payload.jti),
+      getMfaMaxChallengeAttempts(this.configService),
     );
 
-    if (nextState.attempts >= getMfaMaxChallengeAttempts(this.configService)) {
-      await this.clearChallenge(challengeToken);
+    if (Number(result) === -1) {
       return;
     }
+    if (Number(result) !== 1) {
+      throw new ForbiddenException('Challenge MFA inválido ou expirado');
+    }
+  }
 
-    await this.redisService
-      .getClient()
-      .setex(
-        this.getChallengeRedisKey(payload.jti),
-        expiresIn,
-        JSON.stringify(nextState),
-      );
+  private async consumeChallengeOnce(challengeToken: string): Promise<void> {
+    const payload = await this.verifyChallengeToken(challengeToken);
+    const consumed = await this.redisService.getClient().eval(
+      `local challenge = redis.call('GET', KEYS[1])
+       if not challenge then return 0 end
+       redis.call('DEL', KEYS[1])
+       return 1`,
+      1,
+      this.getChallengeRedisKey(payload.jti),
+    );
+
+    if (Number(consumed) !== 1) {
+      throw new ForbiddenException('Challenge MFA inválido ou expirado');
+    }
   }
 
   private async clearChallenge(challengeToken: string): Promise<void> {
@@ -781,13 +855,34 @@ export class MfaService {
   private async verifyChallengeToken(token: string): Promise<{
     sub: string;
     company_id: string;
+    token_type: typeof MFA_CHALLENGE_TOKEN_TYPE;
     purpose: ChallengePurpose;
     jti: string;
     exp?: number;
   }> {
     const secret = getMfaJwtSecret(this.configService);
     try {
-      return await this.jwtService.verifyAsync(token, { secret });
+      const payload = await this.jwtService.verifyAsync<
+        Record<string, unknown>
+      >(token, { secret });
+      const purpose = payload.purpose;
+      if (
+        payload.token_type !== MFA_CHALLENGE_TOKEN_TYPE ||
+        typeof payload.sub !== 'string' ||
+        typeof payload.company_id !== 'string' ||
+        typeof payload.jti !== 'string' ||
+        (purpose !== 'login' && purpose !== 'bootstrap')
+      ) {
+        throw new Error('invalid_mfa_challenge_token');
+      }
+      return {
+        sub: payload.sub,
+        company_id: payload.company_id,
+        token_type: MFA_CHALLENGE_TOKEN_TYPE,
+        purpose,
+        jti: payload.jti,
+        exp: typeof payload.exp === 'number' ? payload.exp : undefined,
+      };
     } catch {
       throw new ForbiddenException('Challenge MFA inválido ou expirado');
     }
@@ -834,16 +929,10 @@ export class MfaService {
     credential: UserMfaCredential;
     userId: string;
     code: string;
-  }): Promise<{ valid: boolean; method: SupportedMfaMethod }> {
+  }): Promise<CredentialVerification> {
     const normalizedCode = String(params.code || '').trim();
     const secret = this.decryptSecret(params.credential);
     if (verifyTotpCode({ secret, code: normalizedCode })) {
-      params.credential.last_used_at = new Date();
-      await this.withMfaTenantContext(
-        params.credential.company_id,
-        params.userId,
-        () => this.credentialRepository.save(params.credential),
-      );
       return { valid: true, method: 'totp' };
     }
 
@@ -869,21 +958,81 @@ export class MfaService {
         continue;
       }
 
-      recoveryCode.consumed_at = new Date();
-      recoveryCode.last_used_at = new Date();
-      await this.withMfaTenantContext(
-        params.credential.company_id,
-        params.userId,
-        () => this.recoveryCodeRepository.save(recoveryCode),
-      );
-      this.securityAudit.mfaRecoveryCodeUsed(
-        params.userId,
-        params.credential.company_id,
-      );
-      return { valid: true, method: 'recovery_code' };
+      return {
+        valid: true,
+        method: 'recovery_code',
+        recoveryCodeId: recoveryCode.id,
+      };
     }
 
     return { valid: false, method: 'totp' };
+  }
+
+  private async consumeVerifiedRecoveryCode(params: {
+    credential: UserMfaCredential;
+    userId: string;
+    verification: CredentialVerification;
+  }): Promise<void> {
+    const recoveryCodeId =
+      params.verification.method === 'recovery_code'
+        ? params.verification.recoveryCodeId
+        : null;
+    if (!recoveryCodeId) {
+      return;
+    }
+
+    const result = await this.withMfaTenantContext(
+      params.credential.company_id,
+      params.userId,
+      () =>
+        this.recoveryCodeRepository.update(
+          {
+            id: recoveryCodeId,
+            credential_id: params.credential.id,
+            user_id: params.userId,
+            company_id: params.credential.company_id,
+            consumed_at: IsNull(),
+          },
+          {
+            consumed_at: new Date(),
+            last_used_at: new Date(),
+          },
+        ),
+    );
+
+    if (result.affected !== 1) {
+      throw new UnauthorizedException('Código MFA inválido');
+    }
+
+    this.securityAudit.mfaRecoveryCodeUsed(
+      params.userId,
+      params.credential.company_id,
+    );
+  }
+
+  private async markCredentialUsed(params: {
+    credential: UserMfaCredential;
+    userId: string;
+  }): Promise<void> {
+    const result = await this.withMfaTenantContext(
+      params.credential.company_id,
+      params.userId,
+      () =>
+        this.credentialRepository.update(
+          {
+            id: params.credential.id,
+            user_id: params.userId,
+            company_id: params.credential.company_id,
+            type: 'totp',
+            is_enabled: true,
+          },
+          { last_used_at: new Date() },
+        ),
+    );
+
+    if (result.affected !== 1) {
+      throw new UnauthorizedException('Credencial MFA inválida');
+    }
   }
 
   private canUsePasswordFallback(profileName?: string | null): boolean {

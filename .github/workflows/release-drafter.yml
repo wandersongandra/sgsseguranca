@@ -1,18 +1,53 @@
 name: Release Drafter
 
+# Mantém um rascunho de release com as notas geradas pelo próprio GitHub
+# (categorias em .github/release.yml). Não publica nada.
+
 on:
   push:
     branches:
       - main
 
+concurrency:
+  group: release-draft
+  cancel-in-progress: true
+
 permissions:
   contents: write
-  pull-requests: read
 
 jobs:
   update_release_draft:
     runs-on: ubuntu-latest
     steps:
-      - uses: release-drafter/release-drafter@34d80673e067bdc0c24568d3af899c216adcfaa9 # v7
+      - name: Create or update the draft release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TARGET: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          previous=$(gh api "repos/$REPO/releases?per_page=100" \
+            --jq '[.[] | select((.draft or .prerelease) | not)][0].tag_name // ""')
+          if [[ "$previous" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            next="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
+          else
+            next="v0.0.1"
+          fi
+
+          notes_args=(-f tag_name="$next" -f target_commitish="$TARGET")
+          if [[ -n "$previous" ]]; then
+            notes_args+=(-f previous_tag_name="$previous")
+          fi
+          body=$(gh api "repos/$REPO/releases/generate-notes" "${notes_args[@]}" --jq .body)
+
+          # Só toca no rascunho criado por automação; rascunhos manuais ficam.
+          draft=$(gh api "repos/$REPO/releases?per_page=100" \
+            --jq '[.[] | select(.draft and .author.login == "github-actions[bot]")][0].id // ""')
+          fields=(-f tag_name="$next" -f name="$next" -f target_commitish="$TARGET" -f body="$body")
+          if [[ -n "$draft" ]]; then
+            gh api --method PATCH "repos/$REPO/releases/$draft" "${fields[@]}" >/dev/null
+            echo "Rascunho $next atualizado."
+          else
+            gh api --method POST "repos/$REPO/releases" "${fields[@]}" -F draft=true >/dev/null
+            echo "Rascunho $next criado."
+          fi

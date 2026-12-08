@@ -51,9 +51,8 @@ import {
 } from './shared/redis/redis-connection.util';
 import {
   doesDatabaseUrlRequireSsl,
-  isNeonPoolerHost,
+  findNeonPoolerSetting,
   parseBooleanFlag,
-  resolveDatabaseHostname,
   resolveDbSslOptions,
 } from './shared/database/db-ssl.util';
 import { N1QueryDetectorService } from './shared/database/n1-query-detector.service';
@@ -467,12 +466,10 @@ export const validationSchema = Joi.object({
     .allow(''),
   ADMIN_EMPRESA_STEP_UP_PASSWORD_FALLBACK_ENABLED: Joi.boolean().default(true),
   JWT_REFRESH_SECRET: Joi.string().min(64).required(),
-  AUTH_DUMMY_PASSWORD_HASH: Joi.when('NODE_ENV', {
-    is: 'production',
-    then: Joi.string().min(32).required(),
-    otherwise: Joi.string().optional().allow(''),
-  }),
+  // Opcional: sem um hash válido, o AuthService gera um ao iniciar.
+  AUTH_DUMMY_PASSWORD_HASH: Joi.string().optional().allow(''),
   FIELD_ENCRYPTION_ENABLED: Joi.boolean().default(true),
+  FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED: Joi.boolean().default(false),
   FIELD_ENCRYPTION_KEY: Joi.string().optional().allow(''),
   FIELD_ENCRYPTION_HASH_KEY: Joi.string().optional().allow(''),
   VALIDATION_TOKEN_SECRET: Joi.string().min(32).optional().allow(''),
@@ -649,6 +646,7 @@ export const validationSchema = Joi.object({
   AWS_REGION: Joi.string().default('us-east-1'),
   AWS_S3_BUCKET: Joi.string().optional(),
   AWS_S3_ENDPOINT: Joi.string().optional(),
+  AWS_S3_PUBLIC_ENDPOINT: Joi.string().uri().optional().allow(''),
   AWS_BUCKET_NAME: Joi.string().optional().allow(''),
   AWS_ENDPOINT: Joi.string().uri().optional().allow(''),
   S3_FORCE_PATH_STYLE: Joi.boolean().default(false),
@@ -677,6 +675,8 @@ export const validationSchema = Joi.object({
   DB_PREPARE_THRESHOLD: Joi.number().integer().min(0).max(10).default(0),
   DB_APPLICATION_NAME: Joi.string().optional().allow(''),
   DB_APPLICATION_NAME_WEB: Joi.string().optional().allow(''),
+  // Ignorada: aceita só para não quebrar ambientes que ainda a definem. O
+  // pooler é sempre recusado (RLS depende de contexto por sessão).
   DATABASE_POOLER_ALLOW_SESSION_RLS: Joi.boolean().default(false),
   DB_TIMINGS_ENABLED: Joi.boolean().default(false),
   LOG_LEVEL: Joi.string()
@@ -862,6 +862,12 @@ export const validationSchema = Joi.object({
     .valid('openai', 'nvidia', 'anthropic', 'gemini', 'stub', 'local')
     .default('openai'),
   FEATURE_AI_ENABLED: Joi.string().valid('true', 'false').optional(),
+  AI_IMAGE_ANALYSIS_ENABLED: Joi.string()
+    .trim()
+    .valid('true', 'false')
+    .insensitive()
+    .optional()
+    .allow(''),
   OPENAI_API_KEY: Joi.string().optional().allow(''),
   OPENAI_BASE_URL: Joi.string().uri().optional().allow(''),
   OPENAI_MODEL: Joi.string().optional().allow(''),
@@ -952,6 +958,7 @@ export const validationSchema = Joi.object({
     AWS_SECRET_ACCESS_KEY?: string;
     AWS_ENDPOINT?: string;
     AWS_S3_ENDPOINT?: string;
+    AWS_S3_PUBLIC_ENDPOINT?: string;
     S3_FORCE_PATH_STYLE?: boolean;
     DR_STORAGE_REPLICA_BUCKET?: string;
     DR_STORAGE_REPLICA_ENDPOINT?: string;
@@ -1239,7 +1246,7 @@ export const validationSchema = Joi.object({
       ) => {
         const logger = new Logger('TypeORM');
         const isProduction = config.get('NODE_ENV') === 'production';
-        const dbType = config.get<'postgres' | 'sqlite'>(
+        const dbType = config.get<'postgres' | 'sqlite' | 'better-sqlite3'>(
           'DATABASE_TYPE',
           'postgres',
         );
@@ -1263,16 +1270,19 @@ export const validationSchema = Joi.object({
           maxQueryExecutionTime: 1000,
         };
 
-        // Guard: SQLite é inseguro para multi-tenant (sem RLS) — bloqueia produção
-        if (isProduction && dbType !== 'postgres') {
+        const isSqlite = dbType === 'sqlite' || dbType === 'better-sqlite3';
+        const nodeEnv = config.get<string>('NODE_ENV', 'development');
+
+        // SQLite não oferece RLS e fica restrito aos ambientes locais.
+        if (isSqlite && nodeEnv !== 'development' && nodeEnv !== 'test') {
           throw new Error(
-            'FATAL: DATABASE_TYPE deve ser "postgres" em produção. ' +
+            'FATAL: DATABASE_TYPE deve ser "postgres" fora de development/test. ' +
               'SQLite não oferece RLS e é inseguro para ambientes multi-tenant.',
           );
         }
 
         // Fallback de desenvolvimento: SQLite
-        if (dbType === 'sqlite') {
+        if (isSqlite) {
           const sqlitePath = config.get<string>('SQLITE_DB_PATH', 'dev.sqlite');
           logger.warn(`🟡 Usando SQLite para DESENVOLVIMENTO (${sqlitePath})`);
           return {
@@ -1710,11 +1720,22 @@ export class AppModule implements OnModuleInit {
       ),
     );
     const rawDatabaseUrl = this.configService.get<string>('DATABASE_URL');
-    const databaseHostname = resolveDatabaseHostname({ url: rawDatabaseUrl });
-    const databasePoolerAllowSessionRls = this.configService.get<boolean>(
-      'DATABASE_POOLER_ALLOW_SESSION_RLS',
-      false,
-    );
+    const neonPoolerSetting = findNeonPoolerSetting([
+      {
+        // A URL que o runtime realmente usa, com os nomes alternativos.
+        name: 'DATABASE_URL (ou equivalente)',
+        url: resolveDatabaseUrl(this.configService),
+        host: resolveDatabaseHost(this.configService),
+      },
+      {
+        name: 'DATABASE_REPLICA_URL',
+        url: this.configService.get<string>('DATABASE_REPLICA_URL'),
+      },
+      {
+        name: 'DATABASE_ADMIN_URL',
+        url: this.configService.get<string>('DATABASE_ADMIN_URL'),
+      },
+    ]);
     const accessTokenTtl = getAccessTokenTtl();
     const accessTokenTtlMs = getAccessTokenTtlMs();
     const maxAccessTokenTtlMs = 60 * 60 * 1000;
@@ -1766,11 +1787,8 @@ export class AppModule implements OnModuleInit {
       },
       {
         name: 'DATABASE_POOLER_SESSION_RLS',
-        valid:
-          !isNeonPoolerHost(databaseHostname) ||
-          databasePoolerAllowSessionRls === true,
-        message:
-          'DATABASE_URL aponta para Neon -pooler, mas o SGS usa RLS por contexto de sessão. Use endpoint direto Neon ou defina DATABASE_POOLER_ALLOW_SESSION_RLS=true apenas após validar o contrato RLS.',
+        valid: !neonPoolerSetting,
+        message: `${neonPoolerSetting} aponta para Neon -pooler, mas o SGS usa RLS por contexto de sessão. Use o endpoint direto da Neon; o pooler não é suportado.`,
       },
       {
         name: 'REDIS_TIER_CONNECTIONS',

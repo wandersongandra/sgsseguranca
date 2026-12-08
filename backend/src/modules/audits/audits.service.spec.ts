@@ -2,12 +2,14 @@ import { Repository } from 'typeorm';
 import { BadRequestException } from '@nestjs/common';
 import { AuditsService } from './audits.service';
 import { Audit } from './entities/audit.entity';
+import { StaleEntityVersionException } from '../../shared/database/row-version.util';
 import type { TenantRepositoryFactory } from '../../shared/tenant/tenant-repository';
 import type { DocumentBundleService } from '../../shared/services/document-bundle.service';
 import type { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import type { DocumentStorageService } from '../../shared/services/document-storage.service';
 import type { TenantService } from '../../shared/tenant/tenant.service';
 import { markAuthorizedStorageReference } from '../../shared/storage/storage-object-reference';
+import type { SignaturesService } from '../signatures/signatures.service';
 
 type RegisterFinalDocumentInput = Parameters<
   DocumentGovernanceService['registerFinalDocument']
@@ -25,6 +27,10 @@ describe('AuditsService', () => {
   };
   let tenantRepo: {
     findOne: jest.Mock;
+  };
+  let lockRepository: {
+    findOne: jest.Mock;
+    save: jest.Mock;
   };
   let usersRepository: {
     findOne: jest.Mock;
@@ -46,12 +52,24 @@ describe('AuditsService', () => {
     DocumentGovernanceService,
     'registerFinalDocument' | 'removeFinalDocumentReference'
   >;
+  let signaturesService: { findByDocument: jest.Mock };
 
   beforeEach(() => {
     repository = {
       create: jest.fn((input: Partial<Audit>) => input as Audit),
       save: jest.fn((input) => Promise.resolve(input as unknown as Audit)),
       query: jest.fn(),
+    };
+    // Gravação do `update` (guard de row_version): leitura com lock + `save`
+    // pelo repositório do manager da transação.
+    lockRepository = {
+      findOne: jest.fn().mockResolvedValue(null),
+      save: jest.fn((input: unknown) => Promise.resolve(input)),
+    };
+    (repository as unknown as { manager: unknown }).manager = {
+      transaction: jest.fn((callback: (manager: unknown) => unknown) =>
+        callback({ getRepository: () => lockRepository }),
+      ),
     };
     tenantRepo = {
       findOne: jest.fn(),
@@ -93,6 +111,9 @@ describe('AuditsService', () => {
       registerFinalDocument: jest.fn(),
       removeFinalDocumentReference: jest.fn(),
     };
+    signaturesService = {
+      findByDocument: jest.fn(() => Promise.resolve([])),
+    };
 
     service = new AuditsService(
       repository as unknown as Repository<Audit>,
@@ -106,6 +127,7 @@ describe('AuditsService', () => {
       {
         issueToken: jest.fn().mockResolvedValue('token-mock'),
       } as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
+      signaturesService as unknown as SignaturesService,
       {
         getTenantId: jest.fn(() => 'company-1'),
         getContext: jest.fn(() => ({
@@ -119,6 +141,108 @@ describe('AuditsService', () => {
 
   afterEach(() => {
     jest.clearAllMocks();
+  });
+
+  describe('update — conferência de row_version (F20)', () => {
+    const dto = {
+      titulo: 'Auditoria de campo',
+      data_auditoria: '2026-03-14',
+      tipo_auditoria: 'Interna',
+      site_id: 'site-1',
+      auditor_id: 'user-2',
+    };
+
+    /** Auditoria lida na versão `loadedVersion`, sem PDF final. */
+    const arrange = (loadedVersion: number) => {
+      tenantRepo.findOne.mockResolvedValue({
+        id: 'audit-1',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        titulo: 'Auditoria de campo',
+        pdf_file_key: null,
+        row_version: loadedVersion,
+      });
+      usersRepository.findOne.mockResolvedValue({
+        id: 'user-2',
+        company_id: 'company-1',
+        site_id: 'site-1',
+      });
+    };
+
+    it('trava a linha (FOR UPDATE, só id e row_version) e só então grava', async () => {
+      arrange(4);
+      lockRepository.findOne.mockResolvedValue({
+        id: 'audit-1',
+        row_version: 4,
+      });
+
+      await service.update('audit-1', dto, 'company-1');
+
+      expect(lockRepository.findOne).toHaveBeenCalledWith({
+        where: { id: 'audit-1' },
+        select: { id: true, row_version: true },
+        lock: { mode: 'pessimistic_write' },
+        loadEagerRelations: false,
+      });
+      expect(lockRepository.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('bloqueia update quando existe assinatura registrada', async () => {
+      arrange(4);
+      lockRepository.findOne.mockResolvedValue({
+        id: 'audit-1',
+        row_version: 4,
+      });
+      signaturesService.findByDocument.mockResolvedValue([{ id: 'sig-1' }]);
+
+      await expect(service.update('audit-1', dto, 'company-1')).rejects.toThrow(
+        'Auditoria assinada não pode ser alterada',
+      );
+
+      expect(lockRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('409 e nada gravado quando um attachPdf confirmou depois da leitura', async () => {
+      // Regressão do F20: sem a conferência, o `save` reverteria `pdf_file_key`
+      // para o valor lido (null) e a auditoria perderia o PDF final.
+      arrange(4);
+      lockRepository.findOne.mockResolvedValue({
+        id: 'audit-1',
+        row_version: 5,
+      });
+
+      await expect(
+        service.update('audit-1', dto, 'company-1'),
+      ).rejects.toBeInstanceOf(StaleEntityVersionException);
+
+      expect(lockRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('auditoria excluída nesse meio-tempo também é conflito', async () => {
+      arrange(4);
+      lockRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.update('audit-1', dto, 'company-1'),
+      ).rejects.toBeInstanceOf(StaleEntityVersionException);
+      expect(lockRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('um payload com row_version não engana a conferência (a versão é capturada antes)', async () => {
+      arrange(4);
+      lockRepository.findOne.mockResolvedValue({
+        id: 'audit-1',
+        row_version: 5,
+      });
+
+      await expect(
+        service.update(
+          'audit-1',
+          { ...dto, row_version: 5 } as unknown as typeof dto,
+          'company-1',
+        ),
+      ).rejects.toBeInstanceOf(StaleEntityVersionException);
+    });
   });
 
   it('anexa o PDF final da auditoria pela esteira central', async () => {
@@ -672,6 +796,83 @@ describe('AuditsService', () => {
     expect(
       documentGovernanceService.removeFinalDocumentReference,
     ).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia remoção de auditoria depois de assinatura registrada', async () => {
+    tenantRepo.findOne.mockResolvedValue({
+      id: 'audit-1',
+      company_id: 'company-1',
+      pdf_file_key: null,
+    });
+    signaturesService.findByDocument.mockResolvedValue([{ id: 'sig-1' }]);
+
+    await expect(service.remove('audit-1', 'company-1')).rejects.toThrow(
+      'Auditoria assinada não pode ser alterada',
+    );
+
+    expect(
+      documentGovernanceService.removeFinalDocumentReference,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia remoção de evidência da auditoria depois de assinatura', async () => {
+    tenantRepo.findOne.mockResolvedValue({
+      id: 'audit-1',
+      company_id: 'company-1',
+      pdf_file_key: null,
+      checklist_respostas: [
+        {
+          sectionId: 'section-1',
+          questionId: 'question-1',
+          evidences: [{ id: 'evidence-1', fileName: 'evidence.jpg' }],
+        },
+      ],
+    });
+    signaturesService.findByDocument.mockResolvedValue([{ id: 'sig-1' }]);
+
+    await expect(
+      service.update(
+        'audit-1',
+        {
+          checklist_respostas: [
+            {
+              sectionId: 'section-1',
+              questionId: 'question-1',
+              evidences: [],
+            },
+          ],
+        } as never,
+        'company-1',
+      ),
+    ).rejects.toThrow('Auditoria assinada não pode ser alterada');
+    expect(lockRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia remoção se assinatura entrar durante a esteira transacional', async () => {
+    const audit = {
+      id: 'audit-1',
+      company_id: 'company-1',
+      pdf_file_key: null,
+    } as unknown as Audit;
+    const softDelete = jest.fn();
+    const manager = {
+      getRepository: jest.fn(() => ({ softDelete })),
+    };
+    tenantRepo.findOne.mockResolvedValue(audit);
+    signaturesService.findByDocument
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: 'sig-1' }]);
+    (
+      documentGovernanceService.removeFinalDocumentReference as jest.Mock
+    ).mockImplementation(async (input: RemoveFinalDocumentReferenceInput) => {
+      await input.removeEntityState?.(manager as never);
+    });
+
+    await expect(service.remove('audit-1', 'company-1')).rejects.toThrow(
+      'Auditoria assinada não pode ser alterada',
+    );
+
+    expect(softDelete).not.toHaveBeenCalled();
   });
 
   it('remove o arquivo da auditoria do storage quando a governanca falha depois do upload', async () => {

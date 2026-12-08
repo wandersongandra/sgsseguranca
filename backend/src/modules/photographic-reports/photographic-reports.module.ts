@@ -2,6 +2,7 @@ import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { BullModule } from '@nestjs/bullmq';
 import { CommonModule } from '../../shared/common.module';
+import { AuditModule } from '../audit-trail/audit.module';
 import { DocumentRegistryModule } from '../document-registry/document-registry.module';
 import { AiModule } from '../ai/ai.module';
 import { ConsentsModule } from '../consents/consents.module';
@@ -21,13 +22,11 @@ import { createRedisDisabledQueueProvider } from '../../infra/queue/redis-disabl
 @Module({
   imports: [
     CommonModule,
+    AuditModule,
     DocumentRegistryModule,
     AiModule,
     ConsentsModule,
-    // Sem ciclo: SignaturesModule importa CommonModule, DocumentRegistryModule,
-    // forwardRef(UsersModule) e ForensicTrailModule — nenhum deles alcança
-    // photographic-reports.
-    SignaturesModule,
+    forwardRef(() => SignaturesModule),
     forwardRef(() => MailModule),
     TypeOrmModule.forFeature([
       PhotographicReport,

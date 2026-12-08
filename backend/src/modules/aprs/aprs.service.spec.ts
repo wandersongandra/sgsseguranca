@@ -4,9 +4,11 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
+import type { FindOptionsWhere } from 'typeorm';
 import { AprsService } from './aprs.service';
 import { Apr, AprStatus } from './entities/apr.entity';
+import { StaleEntityVersionException } from '../../shared/database/row-version.util';
 import { AprLog } from './entities/apr-log.entity';
 import type { TenantService } from '../../shared/tenant/tenant.service';
 import type { RiskCalculationService } from '../../shared/services/risk-calculation.service';
@@ -78,10 +80,6 @@ type AprRepositoryMock = {
     >;
   };
 };
-type SignatureLookupResult = Awaited<
-  ReturnType<SignaturesService['findByDocument']>
->;
-
 describe('AprsService', () => {
   let service: AprsService;
   let tenantService: Pick<TenantService, 'getTenantId' | 'getContext' | 'run'>;
@@ -263,12 +261,7 @@ describe('AprsService', () => {
       removeFinalDocumentReference: jest.fn(),
     };
     signaturesService = {
-      findByDocument: jest.fn(() => {
-        const result: SignatureLookupResult = [
-          { user_id: 'user-1', signature_data: 'assinatura' },
-        ] as SignatureLookupResult;
-        return Promise.resolve(result);
-      }),
+      findByDocument: jest.fn(() => Promise.resolve([])),
       resolveSignatureData: jest.fn((signature) =>
         Promise.resolve(signature.signature_data ?? null),
       ),
@@ -391,6 +384,7 @@ describe('AprsService', () => {
       aprLogsRepository as unknown as Repository<AprLog>,
       tenantService as TenantService,
       documentStorageService as DocumentStorageService,
+      signaturesService as SignaturesService,
     );
     const aprWorkflowService = new AprWorkflowService(
       aprRepository as unknown as Repository<Apr>,
@@ -958,6 +952,9 @@ describe('AprsService', () => {
         pdf_folder_path: 'aprs/company-1',
         pdf_original_name: 'APR-001_v1.pdf',
       });
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { user_id: 'user-1', signature_data: 'assinatura-sintetica' },
+    ]);
     (aprRepository as unknown as { manager: unknown }).manager = manager;
     (
       documentGovernanceService.registerFinalDocument as jest.Mock
@@ -1162,6 +1159,31 @@ describe('AprsService', () => {
     ).rejects.toThrow(
       /Somente APRs pendentes podem ser editadas pelo formulário\./,
     );
+  });
+
+  it('bloqueia atualização e exclusão depois da primeira assinatura ativa', async () => {
+    aprRepository.findOne.mockResolvedValue({
+      id: 'apr-1',
+      company_id: 'company-1',
+      status: AprStatus.PENDENTE,
+      pdf_file_key: null,
+      approval_steps: [],
+    });
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { id: 'signature-1', document_id: 'apr-1', document_type: 'APR' },
+    ]);
+
+    await expect(
+      service.update('apr-1', { titulo: 'APR alterada' }, 'user-1'),
+    ).rejects.toThrow('APR assinada não pode ter conteúdo');
+    await expect(service.remove('apr-1', 'user-1')).rejects.toThrow(
+      'APR assinada não pode ter conteúdo',
+    );
+
+    expect(aprRepository.save).not.toHaveBeenCalled();
+    expect(
+      documentGovernanceService.removeFinalDocumentReference,
+    ).not.toHaveBeenCalled();
   });
 
   it('registra cancelamento da APR na trilha imutável', async () => {
@@ -1732,6 +1754,81 @@ describe('AprsService', () => {
     ).resolves.toBeDefined();
   });
 
+  describe('update — conferência de row_version (F20)', () => {
+    /** APR lida na versão `rowVersion`, pendente e sem PDF final. */
+    const loadedApr = (rowVersion: number) => ({
+      id: 'apr-1',
+      company_id: 'company-1',
+      status: AprStatus.PENDENTE,
+      pdf_file_key: null,
+      updated_at: new Date('2026-01-01T10:00:00.000Z'),
+      risk_items: [],
+      itens_risco: [],
+      participants: [],
+      row_version: rowVersion,
+    });
+
+    it('trava a linha (FOR UPDATE, só id e row_version) antes de gravar', async () => {
+      aprRepository.findOne.mockResolvedValue(loadedApr(4));
+      aprRepository.manager.query.mockResolvedValue([]);
+
+      await service.update('apr-1', { titulo: 'APR Atualizada' }, 'user-1');
+
+      expect(aprRepository.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'apr-1' },
+          select: { id: true, row_version: true },
+          lock: { mode: 'pessimistic_write' },
+          loadEagerRelations: false,
+        }),
+      );
+      expect(aprRepository.save).toHaveBeenCalled();
+    });
+
+    it('409 e nada gravado quando a APR mudou depois da leitura (ex.: foi aprovada)', async () => {
+      // Regressão do F20: sem a conferência, o `save` da linha inteira
+      // reverteria `status` e os campos de workflow para os valores lidos.
+      aprRepository.findOne
+        .mockResolvedValueOnce(loadedApr(4)) // leitura do serviço (v4)
+        .mockResolvedValueOnce({
+          ...loadedApr(5),
+        }); // leitura com lock do guard: já na v5
+      aprRepository.manager.query.mockResolvedValue([]);
+
+      await expect(
+        service.update('apr-1', { titulo: 'APR Atualizada' }, 'user-1'),
+      ).rejects.toBeInstanceOf(StaleEntityVersionException);
+
+      expect(aprRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('o 409 passa intacto pelo tratamento de número duplicado', async () => {
+      aprRepository.findOne
+        .mockResolvedValueOnce(loadedApr(4))
+        .mockResolvedValueOnce(loadedApr(9));
+      aprRepository.manager.query.mockResolvedValue([]);
+
+      await expect(
+        service.update('apr-1', { titulo: 'x' }, 'user-1'),
+      ).rejects.toMatchObject({ status: 409 });
+    });
+
+    it('um payload com row_version não engana a conferência (a versão é capturada antes)', async () => {
+      aprRepository.findOne
+        .mockResolvedValueOnce(loadedApr(4))
+        .mockResolvedValueOnce(loadedApr(5));
+      aprRepository.manager.query.mockResolvedValue([]);
+
+      await expect(
+        service.update(
+          'apr-1',
+          { titulo: 'x', row_version: 5 } as never,
+          'user-1',
+        ),
+      ).rejects.toBeInstanceOf(StaleEntityVersionException);
+    });
+  });
+
   // ─── getLogs ───────────────────────────────────────────────────────────────
 
   it('getLogs lança NotFoundException quando a APR não existe', async () => {
@@ -1878,6 +1975,71 @@ describe('AprsService', () => {
     expect(result.mediaScoreRisco).toBe(8);
   });
 
+  it('getAnalyticsOverview restringe empresa e obra mesmo com filtro de outra obra', async () => {
+    (tenantService.getContext as jest.Mock).mockReturnValue({
+      companyId: 'company-1',
+      userId: 'user-1',
+      isSuperAdmin: false,
+      siteScope: 'single',
+      siteIds: ['site-1'],
+    });
+    const count = jest
+      .fn<Promise<number>, [{ where: FindOptionsWhere<Apr> }]>()
+      .mockResolvedValue(0);
+    (aprRepository as unknown as { count: jest.Mock }).count = count;
+    const riskQb = {
+      innerJoin: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      addSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getRawOne: jest.fn().mockResolvedValue({ avg: null, criticos: '0' }),
+    };
+    aprRepository.createQueryBuilder.mockReturnValue(riskQb);
+
+    await service.getAnalyticsOverview('site-2');
+
+    expect(count).toHaveBeenCalledTimes(3);
+    for (const [options] of count.mock.calls) {
+      expect(options.where).toMatchObject({
+        company_id: 'company-1',
+        site_id: In(['site-1']),
+      });
+    }
+  });
+
+  it('getRiskMatrix restringe a matriz à empresa e às obras autorizadas', async () => {
+    (tenantService.getContext as jest.Mock).mockReturnValue({
+      companyId: 'company-1',
+      userId: 'user-1',
+      isSuperAdmin: false,
+      siteScope: 'single',
+      siteIds: ['site-1'],
+    });
+    const riskQb = {
+      innerJoin: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      addSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      groupBy: jest.fn().mockReturnThis(),
+      addGroupBy: jest.fn().mockReturnThis(),
+      getRawMany: jest.fn().mockResolvedValue([]),
+    };
+    aprRepository.createQueryBuilder.mockReturnValue(riskQb);
+
+    await service.getRiskMatrix('site-2');
+
+    expect(riskQb.andWhere).toHaveBeenCalledWith(
+      'apr.company_id = :companyId',
+      { companyId: 'company-1' },
+    );
+    expect(riskQb.andWhere).toHaveBeenCalledWith(
+      'apr.site_id IN (:...siteIds)',
+      { siteIds: ['site-1'] },
+    );
+  });
+
   it('getAnalyticsOverview delega ao cache e evita consulta dupla ao banco', async () => {
     const cached = {
       totalAprs: 5,
@@ -1972,6 +2134,7 @@ describe('AprsService', () => {
     const versionQb = {
       select: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
+      withDeleted: jest.fn().mockReturnThis(),
       getRawOne: jest.fn().mockResolvedValue({ max: '1' }),
     };
     aprRepository.createQueryBuilder.mockReturnValue(versionQb);
@@ -2063,6 +2226,7 @@ describe('AprsService', () => {
     const versionQb = {
       select: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
+      withDeleted: jest.fn().mockReturnThis(),
       getRawOne: jest.fn().mockResolvedValue({ max: '3' }),
     };
     aprRepository.createQueryBuilder.mockReturnValue(versionQb);
@@ -2084,6 +2248,8 @@ describe('AprsService', () => {
     const result = await service.createNewVersion('apr-root', 'user-2');
 
     expect(result.versao).toBe(4);
+    // Rascunhos excluídos entram no MAX para o número não ser reutilizado.
+    expect(versionQb.withDeleted).toHaveBeenCalled();
     expect(result.numero).toBe('APR-002-v4');
   });
 });

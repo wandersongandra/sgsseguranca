@@ -451,6 +451,51 @@ describe('UsersService.exportMyData', () => {
       }),
     );
   });
+
+  it('representa as categorias técnicas da matriz de portabilidade', async () => {
+    const timestamp = new Date('2026-12-07T12:00:00.000Z');
+    repo.findOne.mockResolvedValue({
+      id: 'user-1',
+      nome: 'Usuário de teste',
+      company_id: 'company-1',
+      status: true,
+      created_at: timestamp,
+      updated_at: timestamp,
+      profile: null,
+      site: null,
+    } as unknown as User);
+
+    const result = await service.exportMyData('user-1');
+    const summaryAreas = result.processingSummary.map(({ area }) => area);
+    const limitationAreas = result.limitations.map(({ area }) => area);
+
+    expect(result.profile.id).toBe('user-1');
+    expect(result.consents).toEqual([]);
+    expect(summaryAreas).toEqual(
+      expect.arrayContaining([
+        'medical_exams',
+        'trainings',
+        'epi_assignments',
+        'cats',
+        'signatures',
+        'ai_interactions',
+        'document_registry',
+        'apr_participation',
+        'pt_participation',
+        'dds_participation',
+        'audit_and_security_logs',
+        'mail_logs',
+        'activities',
+      ]),
+    );
+    expect(limitationAreas).toEqual(
+      expect.arrayContaining([
+        'documentos_sst',
+        'arquivos_e_backups',
+        'logs_de_seguranca',
+      ]),
+    );
+  });
 });
 
 describe('UsersService.updateModuleAccess', () => {
@@ -663,8 +708,8 @@ describe('UsersService.findPaginated', () => {
       tenantId: 'company-1',
     });
     // Regressão: a listagem paginada nunca deve retornar usuários soft-deletados
-    // (anonimizados por erasure LGPD). createQueryBuilder não filtra deleted_at
-    // automaticamente — o filtro precisa ser explícito.
+    // (anonimizados por erasure LGPD). O TypeORM já filtra a entidade principal;
+    // o filtro explícito é a garantia caso a consulta passe a usar withDeleted.
     expect(qb.andWhere).toHaveBeenCalledWith('user.deleted_at IS NULL');
     expect(qb.leftJoinAndSelect).toHaveBeenCalledWith(
       'user.company',
