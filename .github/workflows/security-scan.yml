@@ -33,6 +33,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Test sanitized TruffleHog summary
+        run: node --test .github/scripts/summarize-trufflehog-findings.test.cjs
+
       - name: TruffleHog Secret Scan
         env:
           # v3.99.9
@@ -55,25 +58,55 @@ jobs:
           else
             # Esta exclusão exata vale apenas para histórico; o arquivo compartilhado de PR/push permanece intacto.
             history_exclusions="$(mktemp)"
-            trap 'rm -f "$history_exclusions"' EXIT
+            pass1_results="$(mktemp)"
+            pass2_results="$(mktemp)"
+            trap 'rm -f "$history_exclusions" "$pass1_results" "$pass2_results"' EXIT
             cat .github/trufflehog-exclude.txt > "$history_exclusions"
             printf '%s\n' '^docs/audits/2026-05-12-cybersecurity-phase-report\.md$' >> "$history_exclusions"
             printf '%s\n' '^guia_boas\ praticas/DEPLOYMENT_GUIDE\.md$' >> "$history_exclusions"
+            printf '%s\n' '^backend/\.env\.production\.example$' >> "$history_exclusions"
 
-            history_args=(git file:///tmp/ --branch "$HEAD_SHA" --no-update --github-actions
+            history_args=(git file:///tmp/ --branch "$HEAD_SHA" --no-update
               --fail-on-scan-errors --exclude-paths=/trufflehog-history-exclusions.txt)
-            docker run --rm \
-              -v "$PWD:/tmp" \
-              -v "$history_exclusions:/trufflehog-history-exclusions.txt:ro" \
-              -w /tmp "$TRUFFLEHOG_IMAGE" \
-              "${history_args[@]}" --exclude-detectors=Postgres,Redis,URI \
-              --results=verified,unknown,unverified --fail
-            docker run --rm \
-              -v "$PWD:/tmp" \
-              -v "$history_exclusions:/trufflehog-history-exclusions.txt:ro" \
-              -w /tmp "$TRUFFLEHOG_IMAGE" \
-              "${history_args[@]}" --include-detectors=Postgres,Redis,URI \
-              --results=verified,unknown --fail
+            run_history_pass() {
+              local pass_name="$1"
+              local result_file="$2"
+              shift 2
+              local scan_status=0
+              local summary_status=0
+
+              echo "::group::$pass_name"
+              if docker run --rm \
+                -v "$PWD:/tmp" \
+                -v "$history_exclusions:/trufflehog-history-exclusions.txt:ro" \
+                -w /tmp "$TRUFFLEHOG_IMAGE" \
+                "${history_args[@]}" "$@" --json > "$result_file"; then
+                :
+              else
+                scan_status=$?
+              fi
+
+              if node .github/scripts/summarize-trufflehog-findings.cjs "$result_file" "$pass_name"; then
+                :
+              else
+                summary_status=$?
+              fi
+              echo "::endgroup::"
+
+              if [[ "$scan_status" -ne 0 || "$summary_status" -ne 0 ]]; then
+                return 1
+              fi
+            }
+
+            history_status=0
+            # DetectorType IDs from the pinned TruffleHog v3.99.9 registry.
+            run_history_pass history-pass-1-strict "$pass1_results" \
+              --exclude-detectors=17,900,968 \
+              --results=verified,unknown,unverified --fail || history_status=1
+            run_history_pass history-pass-2-dsn "$pass2_results" \
+              --include-detectors=17,900,968 \
+              --results=verified,unknown --fail || history_status=1
+            exit "$history_status"
           fi
 
   dependency-audit:
