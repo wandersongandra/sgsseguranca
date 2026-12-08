@@ -235,6 +235,12 @@ function createHarness() {
   const storage = {
     getSignedUrl: jest.fn().mockResolvedValue('https://signed.example/video'),
     referenceForExistingObject: jest.fn((key: string) => ({ key })),
+    resolveExistingReference: jest.fn(
+      (_reference: unknown, _operation: string) => {
+        events.push('resolveExistingReference');
+        return Promise.resolve({ key: FILE_KEY, capability: 'delete' });
+      },
+    ),
     deleteFile: jest.fn(() => {
       events.push('deleteFile');
       return Promise.resolve();
@@ -434,6 +440,7 @@ describe('DocumentVideosService.removeFromDocument', () => {
     await h.service.removeFromDocument({ ...scoped, removedById: 'user-1' });
 
     expect(h.events).toEqual([
+      'resolveExistingReference',
       'tx:begin',
       'lock',
       'save',
@@ -441,6 +448,14 @@ describe('DocumentVideosService.removeFromDocument', () => {
       'tx:commit',
       'deleteFile',
     ]);
+    expect(h.storage.resolveExistingReference).toHaveBeenCalledWith(
+      expect.objectContaining({ key: FILE_KEY }),
+      'delete',
+    );
+    expect(h.storage.deleteFile).toHaveBeenCalledWith({
+      key: FILE_KEY,
+      capability: 'delete',
+    });
     expect(h.repository.findOne).toHaveBeenCalledWith(
       expect.objectContaining({
         lock: { mode: 'pessimistic_write' },
@@ -469,10 +484,45 @@ describe('DocumentVideosService.removeFromDocument', () => {
     expect(h.storage.deleteFile).not.toHaveBeenCalled();
   });
 
+  it('se a referência não puder ser autorizada, não remove o vínculo nem apaga o arquivo', async () => {
+    const h = createHarness();
+    quiet(h.logger);
+    arrange(h);
+    h.storage.resolveExistingReference.mockRejectedValue(
+      new NotFoundException(),
+    );
+
+    await expect(
+      h.service.removeFromDocument({ ...scoped, removedById: 'user-1' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(h.repository.save).not.toHaveBeenCalled();
+    expect(h.forensicTrail.append).not.toHaveBeenCalled();
+    expect(h.storage.resolveExistingReference).toHaveBeenCalledTimes(1);
+    expect(h.storage.deleteFile).not.toHaveBeenCalled();
+    expect(h.transaction).not.toHaveBeenCalled();
+    expect(h.events).toEqual([]);
+  });
+
   it('remoção simultânea: quem perde a corrida (já removido sob o lock) recebe 404 e não apaga nada', async () => {
     const h = createHarness();
     quiet(h.logger);
     arrange(h, null);
+
+    await expect(
+      h.service.removeFromDocument({ ...scoped, removedById: 'user-1' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(h.repository.save).not.toHaveBeenCalled();
+    expect(h.forensicTrail.append).not.toHaveBeenCalled();
+    expect(h.storage.deleteFile).not.toHaveBeenCalled();
+    expect(h.storage.resolveExistingReference).toHaveBeenCalledTimes(1);
+  });
+
+  it('não apaga uma chave diferente da que foi autorizada antes do lock', async () => {
+    const h = createHarness();
+    quiet(h.logger);
+    arrange(h, makeAttachment({ storage_key: 'documents/company/other.mp4' }));
 
     await expect(
       h.service.removeFromDocument({ ...scoped, removedById: 'user-1' }),

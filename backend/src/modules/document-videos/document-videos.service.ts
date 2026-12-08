@@ -388,7 +388,23 @@ export class DocumentVideosService {
   ): Promise<DocumentVideoAttachmentMutationResponse> {
     this.assertSupportedModule(input.module);
     // Leitura sem lock: valida escopo e responde 404 rápido.
-    await this.findActiveAttachmentOrThrow(input);
+    const activeAttachment = await this.findActiveAttachmentOrThrow(input);
+
+    // Resolva a capability antes da transação: a relação ainda está visível
+    // sob RLS e a capability permanece válida após a remoção lógica.
+    const reference = this.documentStorageService.referenceForExistingObject(
+      activeAttachment.storage_key,
+      {
+        resourceType: 'document-video',
+        resourceId: activeAttachment.id,
+      },
+      'p1-document-storage-deleteFile',
+    );
+    const storageReference =
+      await this.documentStorageService.resolveExistingReference(
+        reference,
+        'delete',
+      );
 
     // A remoção lógica e o evento forense são confirmados juntos, sob lock da
     // linha do anexo. Antes eram gravações separadas (e o arquivo era apagado
@@ -412,6 +428,11 @@ export class DocumentVideosService {
           });
 
           if (!locked) {
+            throw new NotFoundException(
+              'Vídeo anexado não encontrado para o documento solicitado.',
+            );
+          }
+          if (locked.storage_key !== activeAttachment.storage_key) {
             throw new NotFoundException(
               'Vídeo anexado não encontrado para o documento solicitado.',
             );
@@ -450,16 +471,7 @@ export class DocumentVideosService {
     // continua best-effort: falha vira `pending_manual_cleanup` no log).
     let storageCleanup: 'deleted' | 'pending_manual_cleanup' = 'deleted';
     try {
-      await this.documentStorageService.deleteFile(
-        this.documentStorageService.referenceForExistingObject(
-          savedAttachment.storage_key,
-          {
-            resourceType: 'document-video',
-            resourceId: savedAttachment.id,
-          },
-          'p1-document-storage-deleteFile',
-        ),
-      );
+      await this.documentStorageService.deleteFile(storageReference);
     } catch (error) {
       storageCleanup = 'pending_manual_cleanup';
       this.logger.warn({
