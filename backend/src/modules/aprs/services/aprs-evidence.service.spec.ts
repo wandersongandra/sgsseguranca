@@ -58,6 +58,9 @@ describe('AprsEvidenceService', () => {
     | 'deleteFile'
     | 'getSignedUrl'
   >;
+  const signaturesService = {
+    findByDocument: jest.fn().mockResolvedValue([]),
+  };
 
   let riskItemRepository: { findOne: jest.Mock };
   let evidenceRepository: {
@@ -67,6 +70,7 @@ describe('AprsEvidenceService', () => {
   };
 
   beforeEach(() => {
+    signaturesService.findByDocument.mockResolvedValue([]);
     riskItemRepository = { findOne: jest.fn() };
     evidenceRepository = {
       create: jest.fn((input: Record<string, unknown>) => input),
@@ -136,6 +140,7 @@ describe('AprsEvidenceService', () => {
       aprLogsRepository as unknown as Repository<AprLog>,
       tenantService as unknown as TenantService,
       documentStorageService as DocumentStorageService,
+      signaturesService as never,
     );
   });
 
@@ -176,6 +181,26 @@ describe('AprsEvidenceService', () => {
       originalName: 'evidence.jpg',
     });
     expect(result.hashSha256).toHaveLength(64);
+  });
+
+  it('bloqueia evidência depois da primeira assinatura ativa', async () => {
+    aprRepository.findOne.mockResolvedValue(makeApr());
+    riskItemRepository.findOne.mockResolvedValue({
+      id: 'risk-1',
+      apr_id: 'apr-1',
+    });
+    signaturesService.findByDocument.mockResolvedValue([
+      { id: 'signature-1', document_id: 'apr-1', document_type: 'APR' },
+    ]);
+
+    await expect(
+      service.uploadRiskEvidence('apr-1', 'risk-1', makeFile(), {}, 'user-1'),
+    ).rejects.toThrow('APR assinada não pode ter conteúdo');
+
+    expect(
+      documentStorageService.uploadFileWithCapability,
+    ).not.toHaveBeenCalled();
+    expect(riskItemRepository.findOne).not.toHaveBeenCalled();
   });
 
   it('uploadRiskEvidence rejeita arquivo cujo conteúdo real não é JPEG/PNG (polyglot)', async () => {

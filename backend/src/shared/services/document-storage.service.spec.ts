@@ -89,6 +89,46 @@ describe('DocumentStorageService', () => {
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
+  it('resolve a capability de remoção document-video usando o propósito do deleteFile', async () => {
+    const key = 'documents/company-1/dds-videos/dds-1/video.mp4';
+    const dataSource = {
+      query: jest.fn((_sql: string, params: unknown[]) =>
+        Promise.resolve([
+          {
+            tenant_id: params[0],
+            storage_key: params[2],
+          },
+        ]),
+      ),
+    } as unknown as DataSource;
+    const service = new DocumentStorageService(
+      createConfigService(),
+      {} as S3Service,
+      {
+        getTenantId: jest.fn().mockReturnValue(tenantId),
+      } as unknown as TenantService,
+      {} as DocumentDownloadGrantService,
+      dataSource,
+    );
+    const reference = service.referenceForExistingObject(
+      key,
+      { resourceType: 'document-video', resourceId: 'attachment-1' },
+      'p1-document-storage-deleteFile',
+    );
+
+    await expect(
+      service.resolveExistingReference(reference, 'delete'),
+    ).resolves.toMatchObject({
+      tenantId,
+      key,
+      owner: {
+        resourceType: 'document-video',
+        resourceId: 'attachment-1',
+      },
+      purpose: 'document-video',
+    });
+  });
+
   it('usa o S3Service quando AWS_BUCKET_NAME está configurado (managed ou legacy)', async () => {
     const uploadFile = jest.fn().mockResolvedValue('url');
     const service = new DocumentStorageService(
@@ -112,6 +152,7 @@ describe('DocumentStorageService', () => {
       'documents/company-1/video/video.mp4',
       Buffer.from('video'),
       'video/mp4',
+      undefined,
       undefined,
     );
   });
@@ -139,6 +180,7 @@ describe('DocumentStorageService', () => {
       'documents/company-1/video/video.mp4',
       Buffer.from('video'),
       'video/mp4',
+      undefined,
       undefined,
     );
   });

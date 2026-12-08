@@ -1,8 +1,20 @@
-import { ServiceUnavailableException } from '@nestjs/common';
+import {
+  ExecutionContext,
+  ForbiddenException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { Reflector } from '@nestjs/core';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { AppController } from './app.controller';
+import { RbacService } from './modules/rbac/rbac.service';
+import { Role } from './modules/auth/enums/roles.enum';
+import { ROLES_KEY } from './modules/auth/roles.decorator';
+import { RolesGuard } from './modules/auth/roles.guard';
+import { IS_PUBLIC_KEY } from './shared/decorators/public.decorator';
+import { TENANT_OPTIONAL_KEY } from './shared/decorators/tenant-optional.decorator';
 import { RedisService } from './shared/redis/redis.service';
 
 type RedisClientMock = {
@@ -49,6 +61,14 @@ describe('AppController', () => {
         { provide: ConfigService, useValue: configService },
         { provide: DataSource, useValue: dataSource },
         {
+          provide: RbacService,
+          useValue: {
+            getUserAccess: jest
+              .fn()
+              .mockResolvedValue({ roles: [], permissions: [] }),
+          },
+        },
+        {
           provide: RedisService,
           useValue: {
             getClient: () =>
@@ -83,6 +103,56 @@ describe('AppController', () => {
       version: '2026.09.01',
       buildId: 'build-42',
     });
+  });
+
+  it('restringe health/version a SUPER_ADMIN autenticado', async () => {
+    const reflector = new Reflector();
+    const handler = Object.getOwnPropertyDescriptor(
+      AppController.prototype,
+      'runtimeVersion',
+    )?.value as () => unknown;
+    if (!handler) {
+      throw new Error('health/version não está declarado no controller');
+    }
+    const targets = [handler, AppController];
+    const guard = new RolesGuard(reflector, {
+      getUserAccess: jest
+        .fn()
+        .mockResolvedValue({ roles: [], permissions: [] }),
+    } as unknown as RbacService);
+    const createContext = (user: Record<string, unknown>) =>
+      ({
+        getHandler: () => handler,
+        getClass: () => AppController,
+        switchToHttp: () => ({ getRequest: () => ({ user }) }),
+      }) as unknown as ExecutionContext;
+
+    expect(reflector.getAllAndOverride(IS_PUBLIC_KEY, targets)).toBeUndefined();
+    expect(reflector.getAllAndOverride(ROLES_KEY, targets)).toEqual([
+      Role.SUPER_ADMIN,
+    ]);
+    expect(reflector.getAllAndOverride(TENANT_OPTIONAL_KEY, targets)).toBe(
+      true,
+    );
+    expect(reflector.getAllAndMerge(GUARDS_METADATA, targets)).toContain(
+      RolesGuard,
+    );
+    await expect(
+      guard.canActivate(
+        createContext({
+          userId: 'user-1',
+          profile: { nome: Role.SUPER_ADMIN },
+        }),
+      ),
+    ).resolves.toBe(true);
+    await expect(
+      guard.canActivate(
+        createContext({
+          userId: 'user-2',
+          profile: { nome: Role.ADMIN_GERAL },
+        }),
+      ),
+    ).rejects.toThrow(ForbiddenException);
   });
 
   it('deve retornar readiness ok quando banco estiver de pé e redis estiver desabilitado', async () => {

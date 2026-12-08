@@ -205,6 +205,7 @@ export class DashboardDocumentAvailabilitySnapshotService {
   async listUnavailableSnapshots(input: {
     companyId?: string;
     siteId?: string;
+    siteIds?: string[];
     module?: string;
     pendencyTypes?: DashboardDocumentAvailabilityPendencyType[];
     status?: string;
@@ -226,6 +227,15 @@ export class DashboardDocumentAvailabilitySnapshotService {
 
     if (input.siteId) {
       qb.andWhere('snapshot.site_id = :siteId', { siteId: input.siteId });
+    }
+
+    if (input.siteIds !== undefined) {
+      if (input.siteIds.length === 0) {
+        return [];
+      }
+      qb.andWhere('snapshot.site_id IN (:...siteIds)', {
+        siteIds: input.siteIds,
+      });
     }
 
     if (input.module) {

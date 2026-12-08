@@ -24,6 +24,7 @@ import {
   RDO_ALLOWED_TRANSITIONS,
 } from "@/services/rdosService";
 import { exportCurrentRdoExcel } from "./rdoExcelExport";
+import { RDO_REMOVAL_SUCCESS_MESSAGE } from './rdoMessages';
 import {
   canIssueInitialRdoFinalPdf,
   hasStoredRdoFinalPdf,
@@ -1189,7 +1190,7 @@ useEffect(() => {
       if (!isCurrent()) return;
       await rdosService.delete(id);
       if (!isCurrent()) return;
-      toast.success("RDO excluído.");
+      toast.success(RDO_REMOVAL_SUCCESS_MESSAGE);
       await refreshRdoDashboard();
     } catch (error) {
       if (!isCurrent()) return;

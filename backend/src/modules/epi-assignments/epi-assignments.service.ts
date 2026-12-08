@@ -19,6 +19,7 @@ import type { GovernedPdfAccessResponseDto } from '../../shared/dto/governed-pdf
 import { cleanupUploadedFile } from '../../shared/storage/storage-compensation.util';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
+import { assertTenantOwnedUserReference } from '../../shared/tenant/assert-tenant-owned-user-reference';
 import {
   normalizeOffsetPagination,
   toOffsetPage,
@@ -96,18 +97,14 @@ export class EpiAssignmentsService {
       this.episRepository.findOne({
         where: { id: dto.epi_id, company_id: companyId },
       }),
-      this.usersRepository.findOne({
-        where: { id: dto.user_id, company_id: companyId },
-      }),
+      assertTenantOwnedUserReference(this.usersRepository, dto.user_id, scope),
     ]);
 
     if (!epi) {
       throw new NotFoundException('EPI não encontrado para esta empresa.');
     }
     if (!user) {
-      throw new NotFoundException(
-        'Colaborador não encontrado para esta empresa.',
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
 
     // SGS-EPI-BR-006: block delivery of inactive or expired-CA EPIs (NR-6)
@@ -319,17 +316,10 @@ export class EpiAssignmentsService {
         if (!assignment) {
           throw new NotFoundException(`Ficha EPI com ID ${id} não encontrada.`);
         }
+        this.assertAssignmentMutable(assignment);
         if (assignment.status === 'devolvido') {
           throw new BadRequestException(
             'Ficha já devolvida. Não é possível edição genérica.',
-          );
-        }
-        if (
-          assignment.assinatura_entrega?.signature_hash ||
-          assignment.pdf_file_key
-        ) {
-          throw new ConflictException(
-            'Ficha EPI assinada ou com PDF final não pode ser alterada.',
           );
         }
 
@@ -389,6 +379,7 @@ export class EpiAssignmentsService {
         if (!assignment) {
           throw new NotFoundException(`Ficha EPI com ID ${id} não encontrada.`);
         }
+        this.assertAssignmentMutable(assignment);
         if (assignment.status !== 'entregue') {
           throw new BadRequestException(
             `Somente fichas entregues podem ser devolvidas. Status atual: ${assignment.status}.`,
@@ -471,6 +462,7 @@ export class EpiAssignmentsService {
         if (!assignment) {
           throw new NotFoundException(`Ficha EPI com ID ${id} não encontrada.`);
         }
+        this.assertAssignmentMutable(assignment);
         if (assignment.status !== 'entregue') {
           throw new BadRequestException(
             'Somente fichas em uso podem ser marcadas como substituídas.',
@@ -726,6 +718,17 @@ export class EpiAssignmentsService {
         originalName: assignment.pdf_original_name ?? null,
         url: null,
       };
+    }
+  }
+
+  private assertAssignmentMutable(assignment: EpiAssignment): void {
+    if (
+      assignment.assinatura_entrega?.signature_hash ||
+      assignment.pdf_file_key
+    ) {
+      throw new ConflictException(
+        'Ficha EPI assinada ou com PDF final não pode ser alterada.',
+      );
     }
   }
 

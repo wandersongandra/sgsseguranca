@@ -143,4 +143,25 @@ describe('DashboardDocumentAvailabilitySnapshotService', () => {
 
     expect(refreshSpy).not.toHaveBeenCalled();
   });
+
+  it('restringe snapshots ao conjunto completo de obras autorizadas', async () => {
+    const queryBuilder = {
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      addOrderBy: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue([]),
+    };
+    snapshotRepository.createQueryBuilder.mockReturnValue(queryBuilder);
+
+    await service.listUnavailableSnapshots({
+      companyId: 'company-1',
+      siteIds: ['site-1', 'site-2'],
+    });
+
+    expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+      'snapshot.site_id IN (:...siteIds)',
+      { siteIds: ['site-1', 'site-2'] },
+    );
+  });
 });

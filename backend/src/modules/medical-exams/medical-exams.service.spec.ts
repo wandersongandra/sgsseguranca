@@ -2,8 +2,8 @@
 import { NotFoundException } from '@nestjs/common';
 import { MedicalExamsService } from './medical-exams.service';
 import { MedicalExam } from './entities/medical-exam.entity';
-import { CreateMedicalExamDto } from './dto/create-medical-exam.dto';
 import { UpdateMedicalExamDto } from './dto/update-medical-exam.dto';
+import { CreateMedicalExamDto } from './dto/create-medical-exam.dto';
 import type { TenantService } from '../../shared/tenant/tenant.service';
 import { hashMedicalExamResult } from './medical-exam-security.util';
 
@@ -115,6 +115,7 @@ describe('MedicalExamsService', () => {
     softDelete: jest.Mock;
     createQueryBuilder: jest.Mock;
   };
+  let usersRepository: { findOne: jest.Mock };
   let tenantService: Pick<TenantService, 'getTenantId'>;
 
   beforeEach(() => {
@@ -133,6 +134,12 @@ describe('MedicalExamsService', () => {
       remove: jest.fn().mockResolvedValue(undefined),
       softDelete: jest.fn().mockResolvedValue(undefined),
       createQueryBuilder: jest.fn(() => makeQueryBuilder()),
+    };
+    usersRepository = {
+      findOne: jest.fn().mockResolvedValue({ id: 'user-in-company' }),
+    };
+    (repository as unknown as { manager: unknown }).manager = {
+      getRepository: jest.fn(() => usersRepository),
     };
     tenantService = { getTenantId: jest.fn(() => COMPANY_ID) };
 
@@ -175,6 +182,53 @@ describe('MedicalExamsService', () => {
     ).rejects.toThrow('company_id não é permitido no payload');
 
     expect(repository.create).not.toHaveBeenCalled();
+  });
+
+  it('rejeita company_id forjado no payload de atualização', async () => {
+    const dto = Object.assign(new UpdateMedicalExamDto(), {
+      company_id: 'tenant-forjado',
+    });
+
+    await expect(service.update(EXAM_ID, dto)).rejects.toThrow(
+      'company_id não é permitido no payload',
+    );
+    expect(repository.findOne).not.toHaveBeenCalled();
+  });
+
+  it('rejeita usuário de outro tenant mesmo com acesso company-wide', async () => {
+    const foreignUserId = '22222222-2222-4222-8222-222222222222';
+    usersRepository.findOne.mockResolvedValueOnce(null);
+
+    await expect(
+      service.create({
+        tipo_exame: 'admissional',
+        resultado: 'apto',
+        data_realizacao: '2026-03-01',
+        user_id: foreignUserId,
+      }),
+    ).rejects.toThrow(NotFoundException);
+
+    expect(usersRepository.findOne).toHaveBeenCalledWith({
+      where: { id: foreignUserId, company_id: COMPANY_ID },
+      select: { id: true },
+    });
+    expect(repository.create).not.toHaveBeenCalled();
+  });
+
+  it('rejeita usuário de outro tenant ao atualizar exame', async () => {
+    const foreignUserId = '22222222-2222-4222-8222-222222222222';
+    repository.findOne.mockResolvedValueOnce(makeExam());
+    usersRepository.findOne.mockResolvedValueOnce(null);
+
+    await expect(
+      service.update(EXAM_ID, { user_id: foreignUserId }),
+    ).rejects.toThrow(NotFoundException);
+
+    expect(usersRepository.findOne).toHaveBeenCalledWith({
+      where: { id: foreignUserId, company_id: COMPANY_ID },
+      select: { id: true },
+    });
+    expect(repository.save).not.toHaveBeenCalled();
   });
 
   it('criptografa campos sensíveis médicos em repouso e retorna decriptado na resposta', async () => {

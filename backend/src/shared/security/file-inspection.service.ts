@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Inject,
   Injectable,
   Logger,
@@ -8,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Socket, connect } from 'node:net';
+import { Readable } from 'node:stream';
 
 export interface FileInspectionResult {
   clean: boolean;
@@ -18,6 +20,10 @@ export interface FileInspectionResult {
 export interface FileInspectionProvider {
   name: string;
   inspect(buffer: Buffer, filename: string): Promise<FileInspectionResult>;
+  inspectStream?(
+    stream: Readable,
+    filename: string,
+  ): Promise<FileInspectionResult>;
 }
 
 export const FILE_INSPECTION_PROVIDERS = 'FILE_INSPECTION_PROVIDERS';
@@ -35,10 +41,17 @@ export class ClamAvFileInspectionProvider implements FileInspectionProvider {
 
   async inspect(
     buffer: Buffer,
+    filename: string,
+  ): Promise<FileInspectionResult> {
+    return this.inspectStream(Readable.from([buffer]), filename);
+  }
+
+  async inspectStream(
+    stream: Readable,
     _filename: string,
   ): Promise<FileInspectionResult> {
     const response = this.normalizeResponse(
-      await this.scanWithInstream(buffer),
+      await this.scanWithInstream(stream),
     );
 
     if (/FOUND$/i.test(response)) {
@@ -61,7 +74,7 @@ export class ClamAvFileInspectionProvider implements FileInspectionProvider {
     );
   }
 
-  private async scanWithInstream(buffer: Buffer): Promise<string> {
+  private async scanWithInstream(stream: Readable): Promise<string> {
     return new Promise<string>((resolve, reject) => {
       const socket = connect({
         host: this.options.host,
@@ -106,7 +119,7 @@ export class ClamAvFileInspectionProvider implements FileInspectionProvider {
       });
 
       socket.once('connect', () => {
-        void this.writeBuffer(socket, buffer).catch((error) => fail(error));
+        void this.writeStream(socket, stream).catch((error) => fail(error));
       });
     });
   }
@@ -115,16 +128,22 @@ export class ClamAvFileInspectionProvider implements FileInspectionProvider {
     return response.replace(/\0+$/g, '').trim();
   }
 
-  private async writeBuffer(socket: Socket, buffer: Buffer): Promise<void> {
+  private async writeStream(socket: Socket, stream: Readable): Promise<void> {
     await this.writeChunk(socket, Buffer.from('zINSTREAM\0', 'utf8'));
 
     const maxChunkSize = 64 * 1024;
-    for (let offset = 0; offset < buffer.length; offset += maxChunkSize) {
-      const chunk = buffer.subarray(offset, offset + maxChunkSize);
-      const sizeBuffer = Buffer.alloc(4);
-      sizeBuffer.writeUInt32BE(chunk.length, 0);
-      await this.writeChunk(socket, sizeBuffer);
-      await this.writeChunk(socket, chunk);
+    const chunks = stream as AsyncIterable<Buffer | string | Uint8Array>;
+    for await (const rawChunk of chunks) {
+      const buffer = Buffer.isBuffer(rawChunk)
+        ? rawChunk
+        : Buffer.from(rawChunk);
+      for (let offset = 0; offset < buffer.length; offset += maxChunkSize) {
+        const chunk = buffer.subarray(offset, offset + maxChunkSize);
+        const sizeBuffer = Buffer.alloc(4);
+        sizeBuffer.writeUInt32BE(chunk.length, 0);
+        await this.writeChunk(socket, sizeBuffer);
+        await this.writeChunk(socket, chunk);
+      }
     }
 
     await this.writeChunk(socket, Buffer.alloc(4));
@@ -204,6 +223,59 @@ export class FileInspectionService {
       return result;
     } catch (error) {
       if (error instanceof UnprocessableEntityException) {
+        throw error;
+      }
+
+      this.logger.error({
+        event: 'file_inspection_provider_unavailable',
+        severity: 'CRITICAL',
+        filename,
+        provider: provider.name,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      throw new ServiceUnavailableException(
+        `Inspeção de arquivo indisponível no provedor ${provider.name}. Operação bloqueada até restauração do serviço de AV/CDR.`,
+      );
+    }
+  }
+
+  async inspectStream(
+    stream: Readable,
+    filename: string,
+  ): Promise<FileInspectionResult> {
+    if (!this.providerSlug) {
+      return this.handleNoProvider(filename);
+    }
+
+    const provider = this.providersByName.get(this.providerSlug);
+    if (!provider) {
+      return this.handleProviderMisconfigured(filename);
+    }
+
+    if (!provider.inspectStream) {
+      this.logger.error({
+        event: 'file_inspection_stream_unsupported',
+        severity: 'CRITICAL',
+        filename,
+        provider: provider.name,
+      });
+      throw new ServiceUnavailableException(
+        `Inspeção em streaming indisponível no provedor ${provider.name}. Upload bloqueado até suporte seguro ser configurado.`,
+      );
+    }
+
+    try {
+      const result = await provider.inspectStream(stream, filename);
+      if (!result.clean) {
+        this.rejectThreat(filename, result.threat || 'unknown_threat');
+      }
+
+      return result;
+    } catch (error) {
+      if (
+        error instanceof BadRequestException ||
+        error instanceof UnprocessableEntityException
+      ) {
         throw error;
       }
 

@@ -8,6 +8,7 @@ import { MetricsService } from '../../shared/observability/metrics.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import { DocumentRegistryService } from '../document-registry/document-registry.service';
+import { SignaturesService } from '../signatures/signatures.service';
 
 // ---------------------------------------------------------------------------
 // Suite
@@ -51,6 +52,10 @@ describe('TrainingsService — findAll() pagination', () => {
           useValue: mockDocumentRegistryService,
         },
         { provide: MetricsService, useValue: mockMetricsService },
+        {
+          provide: SignaturesService,
+          useValue: { findByDocument: jest.fn().mockResolvedValue([]) },
+        },
         {
           provide: PublicValidationGrantService,
           useValue: { issueToken: jest.fn().mockResolvedValue('token-mock') },
@@ -159,6 +164,10 @@ describe('TrainingsService — findAllForExport()', () => {
           useValue: mockDocumentRegistryService,
         },
         { provide: MetricsService, useValue: mockMetricsService },
+        {
+          provide: SignaturesService,
+          useValue: { findByDocument: jest.fn().mockResolvedValue([]) },
+        },
         {
           provide: PublicValidationGrantService,
           useValue: { issueToken: jest.fn().mockResolvedValue('token-mock') },

@@ -9,6 +9,7 @@ import type { DocumentGovernanceService } from '../document-registry/document-go
 import type { DocumentStorageService } from '../../shared/services/document-storage.service';
 import type { TenantService } from '../../shared/tenant/tenant.service';
 import { markAuthorizedStorageReference } from '../../shared/storage/storage-object-reference';
+import type { SignaturesService } from '../signatures/signatures.service';
 
 type RegisterFinalDocumentInput = Parameters<
   DocumentGovernanceService['registerFinalDocument']
@@ -51,6 +52,7 @@ describe('AuditsService', () => {
     DocumentGovernanceService,
     'registerFinalDocument' | 'removeFinalDocumentReference'
   >;
+  let signaturesService: { findByDocument: jest.Mock };
 
   beforeEach(() => {
     repository = {
@@ -109,6 +111,9 @@ describe('AuditsService', () => {
       registerFinalDocument: jest.fn(),
       removeFinalDocumentReference: jest.fn(),
     };
+    signaturesService = {
+      findByDocument: jest.fn(() => Promise.resolve([])),
+    };
 
     service = new AuditsService(
       repository as unknown as Repository<Audit>,
@@ -122,6 +127,7 @@ describe('AuditsService', () => {
       {
         issueToken: jest.fn().mockResolvedValue('token-mock'),
       } as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
+      signaturesService as unknown as SignaturesService,
       {
         getTenantId: jest.fn(() => 'company-1'),
         getContext: jest.fn(() => ({
@@ -179,6 +185,21 @@ describe('AuditsService', () => {
         loadEagerRelations: false,
       });
       expect(lockRepository.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('bloqueia update quando existe assinatura registrada', async () => {
+      arrange(4);
+      lockRepository.findOne.mockResolvedValue({
+        id: 'audit-1',
+        row_version: 4,
+      });
+      signaturesService.findByDocument.mockResolvedValue([{ id: 'sig-1' }]);
+
+      await expect(service.update('audit-1', dto, 'company-1')).rejects.toThrow(
+        'Auditoria assinada não pode ser alterada',
+      );
+
+      expect(lockRepository.save).not.toHaveBeenCalled();
     });
 
     it('409 e nada gravado quando um attachPdf confirmou depois da leitura', async () => {
@@ -775,6 +796,83 @@ describe('AuditsService', () => {
     expect(
       documentGovernanceService.removeFinalDocumentReference,
     ).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia remoção de auditoria depois de assinatura registrada', async () => {
+    tenantRepo.findOne.mockResolvedValue({
+      id: 'audit-1',
+      company_id: 'company-1',
+      pdf_file_key: null,
+    });
+    signaturesService.findByDocument.mockResolvedValue([{ id: 'sig-1' }]);
+
+    await expect(service.remove('audit-1', 'company-1')).rejects.toThrow(
+      'Auditoria assinada não pode ser alterada',
+    );
+
+    expect(
+      documentGovernanceService.removeFinalDocumentReference,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia remoção de evidência da auditoria depois de assinatura', async () => {
+    tenantRepo.findOne.mockResolvedValue({
+      id: 'audit-1',
+      company_id: 'company-1',
+      pdf_file_key: null,
+      checklist_respostas: [
+        {
+          sectionId: 'section-1',
+          questionId: 'question-1',
+          evidences: [{ id: 'evidence-1', fileName: 'evidence.jpg' }],
+        },
+      ],
+    });
+    signaturesService.findByDocument.mockResolvedValue([{ id: 'sig-1' }]);
+
+    await expect(
+      service.update(
+        'audit-1',
+        {
+          checklist_respostas: [
+            {
+              sectionId: 'section-1',
+              questionId: 'question-1',
+              evidences: [],
+            },
+          ],
+        } as never,
+        'company-1',
+      ),
+    ).rejects.toThrow('Auditoria assinada não pode ser alterada');
+    expect(lockRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia remoção se assinatura entrar durante a esteira transacional', async () => {
+    const audit = {
+      id: 'audit-1',
+      company_id: 'company-1',
+      pdf_file_key: null,
+    } as unknown as Audit;
+    const softDelete = jest.fn();
+    const manager = {
+      getRepository: jest.fn(() => ({ softDelete })),
+    };
+    tenantRepo.findOne.mockResolvedValue(audit);
+    signaturesService.findByDocument
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: 'sig-1' }]);
+    (
+      documentGovernanceService.removeFinalDocumentReference as jest.Mock
+    ).mockImplementation(async (input: RemoveFinalDocumentReferenceInput) => {
+      await input.removeEntityState?.(manager as never);
+    });
+
+    await expect(service.remove('audit-1', 'company-1')).rejects.toThrow(
+      'Auditoria assinada não pode ser alterada',
+    );
+
+    expect(softDelete).not.toHaveBeenCalled();
   });
 
   it('remove o arquivo da auditoria do storage quando a governanca falha depois do upload', async () => {

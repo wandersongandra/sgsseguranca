@@ -12,6 +12,7 @@ import { markAuthorizedStorageReference } from '../../shared/storage/storage-obj
 import { TenantService } from '../../shared/tenant/tenant.service';
 import type { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import type { DocumentRegistryService } from '../document-registry/document-registry.service';
+import type { SignaturesService } from '../signatures/signatures.service';
 import { Site } from '../sites/entities/site.entity';
 import { User } from '../users/entities/user.entity';
 import { CatsService } from './cats.service';
@@ -20,7 +21,7 @@ import {
   encryptedTextTransformer,
 } from '../../shared/security/encrypted-column.transformer';
 import type { CreateCatDto } from './dto/create-cat.dto';
-import type { UpdateCatDto } from './dto/update-cat.dto';
+import { UpdateCatDto } from './dto/update-cat.dto';
 import { Cat } from './entities/cat.entity';
 import { StaleEntityVersionException } from '../../shared/database/row-version.util';
 
@@ -70,7 +71,7 @@ describe('CatsService', () => {
     getRawMany: jest.Mock;
     getCount: jest.Mock;
   };
-  let usersRepository: { exist: jest.Mock };
+  let usersRepository: { exist: jest.Mock; findOne: jest.Mock };
   let sitesRepository: { exist: jest.Mock };
   /** Linha devolvida pela consulta com lock em cada teste. */
   let _lockedCatRow: Record<string, unknown> | null = null;
@@ -94,6 +95,9 @@ describe('CatsService', () => {
     'registerFinalDocument'
   >;
   let documentRegistryService: Pick<DocumentRegistryService, 'findByDocument'>;
+  let signaturesService: jest.Mocked<
+    Pick<SignaturesService, 'hasActiveSignatures'>
+  >;
   let auditService: Pick<AuditService, 'log'>;
 
   it('declara transformers nas narrativas e anexos criptografados', () => {
@@ -191,6 +195,7 @@ describe('CatsService', () => {
     };
     usersRepository = {
       exist: jest.fn().mockResolvedValue(true),
+      findOne: jest.fn().mockResolvedValue({ id: 'worker-1' }),
     };
     sitesRepository = {
       exist: jest.fn().mockResolvedValue(true),
@@ -233,6 +238,9 @@ describe('CatsService', () => {
     documentRegistryService = {
       findByDocument: jest.fn().mockResolvedValue(null),
     };
+    signaturesService = {
+      hasActiveSignatures: jest.fn().mockResolvedValue(false),
+    };
     auditService = {
       log: jest.fn().mockResolvedValue(undefined),
     };
@@ -249,6 +257,7 @@ describe('CatsService', () => {
       {
         issueToken: jest.fn().mockResolvedValue('token-mock'),
       } as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
+      signaturesService as never,
     );
   });
 
@@ -487,6 +496,25 @@ describe('CatsService', () => {
     expect(countOptions.where.site_id).toBeDefined();
   });
 
+  it('intersecta o filtro de obra informado com empresa e escopo autorizados', async () => {
+    useSiteScopedTenant(['site-1']);
+
+    await service.findPaginated({ page: 1, limit: 20, site_id: 'site-2' });
+
+    expect(queryBuilder.where).toHaveBeenCalledWith(
+      'cat.company_id = :companyId',
+      { companyId: COMPANY_ID },
+    );
+    expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+      'cat.site_id = :siteId',
+      { siteId: 'site-2' },
+    );
+    expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+      'cat.site_id IN (:...currentSiteIds)',
+      { currentSiteIds: ['site-1'] },
+    );
+  });
+
   describe('update — conferência de row_version (F20)', () => {
     const dto: UpdateCatDto = { descricao: 'Nova descrição' };
 
@@ -555,6 +583,86 @@ describe('CatsService', () => {
 
       expect(lastInnerCatRepository).toBeUndefined();
     });
+
+    it('bloqueia atualização quando já existe um PDF final governado', async () => {
+      catsRepository.findOne.mockResolvedValue(
+        makeCat({ pdf_file_key: 'documents/cat/final.pdf', row_version: 4 }),
+      );
+      _rowVersionLockRead = { id: CAT_ID, row_version: 4 };
+
+      await expect(
+        service.update(CAT_ID, dto, 'user-1'),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(lastInnerCatRepository).toBeUndefined();
+      expect(catsRepository.save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { name: 'update', run: () => service.update(CAT_ID, dto, 'user-1') },
+      {
+        name: 'investigação',
+        run: () =>
+          service.startInvestigation(
+            CAT_ID,
+            { investigacao_detalhes: 'Análise' },
+            'user-1',
+          ),
+      },
+      {
+        name: 'fechamento',
+        run: () =>
+          service.close(CAT_ID, { plano_acao_fechamento: 'Ação' }, 'user-1'),
+      },
+    ])('bloqueia $name após assinatura ativa', async ({ run }) => {
+      catsRepository.findOne.mockResolvedValue(makeCat({ row_version: 4 }));
+      _rowVersionLockRead = { id: CAT_ID, row_version: 4 };
+      signaturesService.hasActiveSignatures.mockResolvedValue(true);
+
+      await expect(run()).rejects.toBeInstanceOf(ConflictException);
+      expect(catsRepository.save).not.toHaveBeenCalled();
+      expect(auditService.log).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('mutações após assinatura ativa', () => {
+    it.each(['inclusão', 'remoção'] as const)(
+      'bloqueia %s de anexo após assinatura sem alterar storage',
+      async (operation) => {
+        const attachment = {
+          id: 'attachment-1',
+          file_name: 'evidence.pdf',
+          file_key: 'cats/company-1/evidence.pdf',
+          file_type: 'application/pdf',
+          category: 'geral' as const,
+          uploaded_at: new Date('2026-03-19T10:00:00Z'),
+          uploaded_by_id: 'user-1',
+        };
+        const cat = makeCat({ attachments: [attachment] });
+        catsRepository.findOne.mockResolvedValue(cat);
+        _lockedCatRow = cat as unknown as Record<string, unknown>;
+        signaturesService.hasActiveSignatures.mockResolvedValue(true);
+        const mutation =
+          operation === 'inclusão'
+            ? service.addAttachment(
+                CAT_ID,
+                {
+                  fileBuffer: Buffer.from('synthetic'),
+                  originalName: 'evidence.pdf',
+                  mimeType: 'application/pdf',
+                },
+                'user-1',
+              )
+            : service.removeAttachment(CAT_ID, attachment.id, 'user-1');
+
+        await expect(mutation).rejects.toBeInstanceOf(ConflictException);
+        expect(
+          documentStorageService.uploadFileWithCapability,
+        ).not.toHaveBeenCalled();
+        expect(catsRepository.save).not.toHaveBeenCalled();
+        expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe.each([
@@ -620,17 +728,45 @@ describe('CatsService', () => {
 
   it('bloqueia update quando o colaborador nao pertence a empresa atual', async () => {
     catsRepository.findOne.mockResolvedValue(makeCat());
-    usersRepository.exist.mockResolvedValue(false);
+    usersRepository.findOne.mockResolvedValue(null);
 
     const dto: UpdateCatDto = {
       worker_id: 'worker-outra-empresa',
     };
 
     await expect(service.update(CAT_ID, dto, 'user-1')).rejects.toThrow(
-      new BadRequestException(
-        'Colaborador informado não pertence à empresa atual.',
-      ),
+      'Referência não encontrada.',
     );
+    expect(catsRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('rejeita company_id forjado no payload de atualização', async () => {
+    const dto = Object.assign(new UpdateCatDto(), {
+      company_id: 'tenant-forjado',
+    });
+
+    await expect(service.update(CAT_ID, dto, 'user-1')).rejects.toThrow(
+      'company_id não é permitido no payload',
+    );
+    expect(catsRepository.findOne).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia create quando o colaborador nao pertence a empresa atual', async () => {
+    useSiteScopedTenant(['site-1']);
+    usersRepository.findOne.mockResolvedValue(null);
+
+    await expect(
+      service.create(
+        {
+          numero: 'CAT-20260319-0101',
+          data_ocorrencia: '2026-03-19T10:00:00.000Z',
+          descricao: 'Descricao da CAT',
+          site_id: 'site-1',
+          worker_id: 'worker-outra-empresa',
+        },
+        'user-1',
+      ),
+    ).rejects.toThrow('Referência não encontrada.');
     expect(catsRepository.save).not.toHaveBeenCalled();
   });
 
@@ -887,6 +1023,31 @@ describe('CatsService', () => {
         fileHash: 'hash-cat-pdf',
       }),
     );
+  });
+
+  it('recusa substituir PDF registrado antes de tocar no storage', async () => {
+    catsRepository.findOne.mockResolvedValue(
+      makeCat({ status: 'fechada', pdf_file_key: undefined }),
+    );
+    (documentRegistryService.findByDocument as jest.Mock).mockResolvedValueOnce(
+      { id: 'registry-1', file_key: 'documents/company-1/cats/cat-final.pdf' },
+    );
+    const file = {
+      originalname: 'cat-final.pdf',
+      mimetype: 'application/pdf',
+      buffer: Buffer.from('pdf-replacement'),
+    } as Express.Multer.File;
+
+    await expect(service.attachPdf(CAT_ID, file, 'user-1')).rejects.toThrow(
+      'CAT já possui PDF final governado',
+    );
+
+    expect(
+      documentStorageService.uploadFileWithCapability,
+    ).not.toHaveBeenCalled();
+    expect(
+      documentGovernanceService.registerFinalDocument,
+    ).not.toHaveBeenCalled();
   });
 
   it('bloqueia emissao de PDF final para CAT que ainda nao foi fechada', async () => {
