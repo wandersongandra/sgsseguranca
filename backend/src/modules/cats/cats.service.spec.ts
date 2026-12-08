@@ -488,6 +488,25 @@ describe('CatsService', () => {
     expect(countOptions.where.site_id).toBeDefined();
   });
 
+  it('intersecta o filtro de obra informado com empresa e escopo autorizados', async () => {
+    useSiteScopedTenant(['site-1']);
+
+    await service.findPaginated({ page: 1, limit: 20, site_id: 'site-2' });
+
+    expect(queryBuilder.where).toHaveBeenCalledWith(
+      'cat.company_id = :companyId',
+      { companyId: COMPANY_ID },
+    );
+    expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+      'cat.site_id = :siteId',
+      { siteId: 'site-2' },
+    );
+    expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+      'cat.site_id IN (:...currentSiteIds)',
+      { currentSiteIds: ['site-1'] },
+    );
+  });
+
   describe('update — conferência de row_version (F20)', () => {
     const dto: UpdateCatDto = { descricao: 'Nova descrição' };
 

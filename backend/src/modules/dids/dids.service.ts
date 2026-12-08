@@ -178,10 +178,21 @@ export class DidsService {
       maxLimit: 100,
     });
 
-    // Prioridade: obra explicitamente selecionada no formulário (opts.siteId).
-    // Fallback para scope do usuário quando não há obra selecionada.
-    const siteIds = opts?.siteId
-      ? [opts.siteId]
+    const requestedSiteId = opts?.siteId?.trim();
+    if (
+      requestedSiteId &&
+      !scope.hasCompanyWideAccess &&
+      !scope.siteIds.includes(requestedSiteId)
+    ) {
+      throw new ForbiddenException(
+        'DID fora do escopo de obra do usuário atual.',
+      );
+    }
+
+    // Prioridade: obra explicitamente selecionada e autorizada.
+    // Fallback para o escopo do usuário quando não há obra selecionada.
+    const siteIds = requestedSiteId
+      ? [requestedSiteId]
       : scope.hasCompanyWideAccess
         ? []
         : scope.siteIds;

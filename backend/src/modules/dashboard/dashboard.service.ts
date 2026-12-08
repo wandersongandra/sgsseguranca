@@ -1,6 +1,12 @@
 ﻿import { randomUUID } from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Inject,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Queue } from 'bullmq';
 import { Counter } from '@opentelemetry/api';
@@ -62,6 +68,7 @@ type DashboardQueryExecutionOptions = {
 type TenantScope = {
   companyId: string;
   siteId?: string;
+  siteIds: string[];
   siteScope: 'single' | 'all';
   isSuperAdmin: boolean;
 };
@@ -199,6 +206,7 @@ export class DashboardService {
     return {
       companyId: scope.companyId,
       siteId: scope.siteId,
+      siteIds: scope.siteIds,
       siteScope: scope.siteScope,
       isSuperAdmin: scope.isSuperAdmin,
     };
@@ -2131,12 +2139,35 @@ export class DashboardService {
       limit?: number;
     };
   }) {
+    const scope = this.getTenantScopeOrThrow();
+    const requestedSiteId = input.filters?.siteId?.trim();
+    const effectiveSiteId = requestedSiteId || undefined;
+    let authorizedSiteIds: string[] | undefined;
+
+    if (scope.siteScope !== 'all') {
+      if (requestedSiteId && !scope.siteIds.includes(requestedSiteId)) {
+        throw new ForbiddenException('Obra fora do escopo do usuário atual.');
+      }
+
+      if (scope.siteIds.length === 0) {
+        throw new ForbiddenException(
+          'Contexto de obra ausente para pendências do dashboard.',
+        );
+      }
+      authorizedSiteIds = scope.siteIds;
+    }
+
+    const filters = {
+      ...input.filters,
+      siteId: effectiveSiteId,
+      siteIds: authorizedSiteIds,
+    };
     const response =
       await this.dashboardDocumentPendenciesService.getDocumentPendencies({
-        currentCompanyId: input.companyId,
-        isSuperAdmin: input.isSuperAdmin,
+        currentCompanyId: scope.companyId,
+        isSuperAdmin: scope.isSuperAdmin,
         permissions: input.permissions,
-        filters: input.filters,
+        filters,
       });
 
     if (this.shouldNotifyDocumentPendencies(input.filters)) {
