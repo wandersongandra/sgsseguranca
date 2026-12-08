@@ -32,8 +32,8 @@ export class CorrectiveAction extends BaseAuditEntity {
   })
   source_type: CorrectiveActionSource;
 
-  @Column({ nullable: true })
-  source_id?: string;
+  @Column({ type: 'uuid', nullable: true })
+  source_id?: string | null;
 
   @ManyToOne(() => Company)
   @JoinColumn({ name: 'company_id' })
