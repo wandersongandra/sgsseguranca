@@ -1063,6 +1063,53 @@ describe('NonConformitiesService', () => {
     );
   });
 
+  it('removeAttachment não altera NC encerrada', async () => {
+    jest.spyOn(service, 'findOneEntity').mockResolvedValue({
+      id: 'nc-1',
+      company_id: 'company-1',
+      status: NcStatus.ENCERRADA,
+      anexos: [],
+      pdf_file_key: null,
+    } as unknown as NonConformity);
+
+    await expect(service.removeAttachment('nc-1', 0)).rejects.toThrow(
+      BadRequestException,
+    );
+    expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+    expect(repository.save).not.toHaveBeenCalled();
+  });
+
+  it('removeAttachment não altera NC com PDF final', async () => {
+    jest.spyOn(service, 'findOneEntity').mockResolvedValue({
+      id: 'nc-1',
+      company_id: 'company-1',
+      anexos: [],
+      pdf_file_key: 'documents/company-1/nonconformities/nc-1/final.pdf',
+    } as unknown as NonConformity);
+
+    await expect(service.removeAttachment('nc-1', 0)).rejects.toThrow(
+      'PDF final emitido',
+    );
+    expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+    expect(repository.save).not.toHaveBeenCalled();
+  });
+
+  it('removeAttachment não altera NC assinada', async () => {
+    jest.spyOn(service, 'findOneEntity').mockResolvedValue({
+      id: 'nc-1',
+      company_id: 'company-1',
+      anexos: [],
+      pdf_file_key: null,
+      assinatura_responsavel_area: 'Responsável da área',
+    } as unknown as NonConformity);
+
+    await expect(service.removeAttachment('nc-1', 0)).rejects.toThrow(
+      'NC assinada',
+    );
+    expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+    expect(repository.save).not.toHaveBeenCalled();
+  });
+
   it('getAttachmentAccess rejeita referência governada fora da pasta da NC', async () => {
     const governedReference = `gst:nc-attachment:${Buffer.from(
       JSON.stringify({

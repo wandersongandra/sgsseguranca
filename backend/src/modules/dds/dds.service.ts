@@ -1679,7 +1679,7 @@ export class DdsService {
 
   async remove(id: string): Promise<void> {
     const dds = await this.findOne(id);
-    this.assertFinalDocumentMutable(dds);
+    this.assertWorkflowMutable(dds);
     await this.assertNoDdsSignatures(dds);
     await this.documentGovernanceService.removeFinalDocumentReference({
       companyId: dds.company_id,
@@ -1692,7 +1692,7 @@ export class DdsService {
       removeEntityState: async (manager) => {
         // 409 se o DDS mudou desde a leitura (ex.: aprovado ou com PDF novo).
         const lockedDds = await this.lockDdsForMutation(manager, dds);
-        this.assertFinalDocumentMutable(lockedDds);
+        this.assertWorkflowMutable(lockedDds);
         await this.assertNoDdsSignatures(lockedDds, manager);
         await manager.getRepository(Dds).softDelete(id);
       },
