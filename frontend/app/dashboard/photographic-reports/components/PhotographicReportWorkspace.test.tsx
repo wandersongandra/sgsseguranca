@@ -109,3 +109,23 @@ describe("PhotographicReportWorkspace accessibility", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("PhotographicReportWorkspace finalized report", () => {
+  it("mantém o relatório finalizado somente leitura", async () => {
+    jest
+      .mocked(photographicReportsService.findOne)
+      .mockResolvedValue({ ...report, status: "Finalizado" });
+
+    render(<PhotographicReportWorkspace mode="edit" reportId="report-1" />);
+
+    expect(
+      await screen.findByText(/Relatório finalizado ou exportado: somente leitura/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Salvar rascunho/ }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /Finalizar relatório/ }),
+    ).toBeDisabled();
+  });
+});
