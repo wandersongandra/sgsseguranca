@@ -186,7 +186,7 @@
     "@nestjs/websockets": "^12.6.3",
     "@opentelemetry/auto-instrumentations-node": "^0.81.0",
     "@opentelemetry/exporter-prometheus": "^0.223.2",
-    "@opentelemetry/exporter-trace-otlp-http": "^0.223.2",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.302.0",
     "@opentelemetry/instrumentation-fs": "^0.42.0",
     "@opentelemetry/resources": "^2.12.1",
     "@opentelemetry/sdk-metrics": "^2.12.1",
