@@ -41,6 +41,7 @@ export class PushController {
   constructor(private readonly pushService: PushService) {}
 
   @Get('public-key')
+  @Authorize('can_manage_push_subscriptions')
   getPublicKey() {
     return this.pushService.getPublicKey();
   }
