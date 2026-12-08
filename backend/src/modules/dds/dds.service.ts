@@ -53,7 +53,10 @@ import { DocumentStorageService } from '../../shared/services/document-storage.s
 import { storageKeyFingerprint } from '../../shared/storage/storage-compensation.util';
 import { cleanupUploadedFile } from '../../shared/storage/storage-compensation.util';
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
-import { DocumentVideosService } from '../document-videos/document-videos.service';
+import {
+  DocumentVideosService,
+  type DocumentVideoUploadSource,
+} from '../document-videos/document-videos.service';
 import {
   SignaturesService,
   type RemovedSignatureEvidence,
@@ -1269,8 +1272,7 @@ export class DdsService {
 
   async uploadVideoAttachment(
     id: string,
-    input: {
-      buffer: Buffer;
+    input: DocumentVideoUploadSource & {
       originalName: string;
       mimeType: string;
     },
@@ -1281,12 +1283,10 @@ export class DdsService {
     await this.assertNoPendingApprovalFlowForMutation(dds);
 
     const result = await this.documentVideosService.uploadForDocument({
+      ...input,
       companyId: dds.company_id,
       module: 'dds',
       documentId: dds.id,
-      buffer: input.buffer,
-      originalName: input.originalName,
-      mimeType: input.mimeType,
       uploadedById: actorId,
     });
 

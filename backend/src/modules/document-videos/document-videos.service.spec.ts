@@ -5,6 +5,8 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
 import type { Repository } from 'typeorm';
 import type { DocumentStorageService } from '../../shared/services/document-storage.service';
 import type { ForensicTrailService } from '../forensic-trail/forensic-trail.service';
@@ -169,6 +171,85 @@ describe('DocumentVideosService.uploadForDocument', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
 
     expect(storage.uploadFileWithCapability).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('envia o stream e persiste o hash dos mesmos bytes recebidos pelo storage', async () => {
+    const video = Buffer.from('synthetic-video-stream');
+    const received: Buffer[] = [];
+    storage.uploadFileWithCapability.mockImplementation(
+      async (reference: unknown, source: unknown) => {
+        events.push('upload');
+        if (!(source instanceof Readable)) {
+          throw new Error('expected readable upload source');
+        }
+        const chunks = source as AsyncIterable<unknown>;
+        for await (const chunk of chunks) {
+          if (!Buffer.isBuffer(chunk)) {
+            throw new TypeError('expected a Buffer chunk');
+          }
+          received.push(chunk);
+        }
+        return { ...(reference as object), key: FILE_KEY };
+      },
+    );
+
+    const result = await service.uploadForDocument({
+      companyId: COMPANY_ID,
+      module: 'inspection',
+      documentId: DOCUMENT_ID,
+      stream: Readable.from([video.subarray(0, 7), video.subarray(7)]),
+      sizeBytes: video.length,
+      fileHash: createHash('sha256').update(video).digest('hex'),
+      originalName: 'video.mp4',
+      mimeType: 'video/mp4',
+      uploadedById: 'user-1',
+    });
+
+    expect(Buffer.concat(received)).toEqual(video);
+    expect(result.attachment).toMatchObject({
+      size_bytes: video.length,
+      file_hash: createHash('sha256').update(video).digest('hex'),
+    });
+    expect(storage.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it('apaga o objeto se os bytes enviados divergirem dos bytes inspecionados', async () => {
+    const video = Buffer.from('different-synthetic-video');
+    const received: Buffer[] = [];
+    storage.uploadFileWithCapability.mockImplementation(
+      async (reference: unknown, source: unknown) => {
+        events.push('upload');
+        if (!(source instanceof Readable)) {
+          throw new Error('expected readable upload source');
+        }
+        const chunks = source as AsyncIterable<unknown>;
+        for await (const chunk of chunks) {
+          if (!Buffer.isBuffer(chunk)) {
+            throw new TypeError('expected a Buffer chunk');
+          }
+          received.push(chunk);
+        }
+        return { ...(reference as object), key: FILE_KEY };
+      },
+    );
+
+    await expect(
+      service.uploadForDocument({
+        companyId: COMPANY_ID,
+        module: 'inspection',
+        documentId: DOCUMENT_ID,
+        stream: Readable.from(video),
+        sizeBytes: video.length,
+        fileHash: createHash('sha256').update('different-bytes').digest('hex'),
+        originalName: 'video.mp4',
+        mimeType: 'video/mp4',
+        uploadedById: 'user-1',
+      }),
+    ).rejects.toThrow('Conteúdo armazenado não corresponde');
+
+    expect(Buffer.concat(received)).toEqual(video);
+    expect(storage.deleteFile).toHaveBeenCalledTimes(1);
     expect(transaction).not.toHaveBeenCalled();
   });
 });
