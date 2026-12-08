@@ -415,9 +415,8 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   const deleteCsrfToken =
     typeof deleteCsrf.payload?.csrfToken === 'string' ? deleteCsrf.payload.csrfToken : '';
   expect(deleteCsrfToken).toBeTruthy();
-  const deleteCsrfCookieMatches = await page.evaluate(
-    (token) => document.cookie.split(';').some((cookie) => cookie.trim() === `csrf-token=${token}`),
-    deleteCsrfToken,
+  const deleteCsrfCookieMatches = (await page.context().cookies(apiOrigin)).some(
+    (cookie) => cookie.name === 'csrf-token' && cookie.value === deleteCsrfToken,
   );
   expect(deleteCsrfCookieMatches).toBe(true);
 
