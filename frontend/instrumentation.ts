@@ -1,5 +1,6 @@
 import * as Sentry from '@sentry/nextjs';
 import { scrubSentryEvent, scrubSentrySpan } from '@/lib/sentry/scrub';
+import { SENTRY_DATA_COLLECTION } from '@/lib/sentry/data-collection';
 
 function initializeServerSentry() {
   const dsn = process.env.SENTRY_DSN ?? process.env.NEXT_PUBLIC_SENTRY_DSN;
@@ -13,7 +14,7 @@ function initializeServerSentry() {
     environment: process.env.APP_ENV ?? process.env.NODE_ENV ?? 'development',
     release: process.env.NEXT_PUBLIC_BUILD_ID,
     tracesSampleRate: process.env.NODE_ENV === 'production' ? 0.1 : 1.0,
-    sendDefaultPii: false,
+    dataCollection: SENTRY_DATA_COLLECTION,
     beforeBreadcrumb(breadcrumb) {
       return scrubSentryEvent(breadcrumb);
     },
@@ -44,7 +45,7 @@ function initializeEdgeSentry() {
     environment: process.env.APP_ENV ?? process.env.NODE_ENV ?? 'development',
     release: process.env.NEXT_PUBLIC_BUILD_ID,
     tracesSampleRate: process.env.NODE_ENV === 'production' ? 0.1 : 1.0,
-    sendDefaultPii: false,
+    dataCollection: SENTRY_DATA_COLLECTION,
     beforeBreadcrumb(breadcrumb) {
       return scrubSentryEvent(breadcrumb);
     },
