@@ -183,16 +183,15 @@ jobs:
           docker cp "${COMPOSE_PROJECT_NAME}-edge:/data/caddy/pki/authorities/local/root.crt" "$RUNNER_TEMP/sgs-functional-caddy-root.crt"
           test -s "$RUNNER_TEMP/sgs-functional-caddy-root.crt"
 
-      - name: Generate deterministic valid synthetic video
-        run: >-
-          sudo apt-get update -qq &&
-          sudo apt-get install -y -qq --no-install-recommends ffmpeg &&
-          ffmpeg -y -hide_banner -loglevel error
-          -f lavfi -i color=c=black:s=96x96:r=12
-          -t 1 -an -c:v libx264 -pix_fmt yuv420p
-          -threads 1 -fflags +bitexact -flags:v +bitexact
-          -metadata creation_time=1970-01-01T00:00:00Z
-          -movflags +faststart -f mp4 "$RUNNER_TEMP/sgs-functional-video.mp4"
+      # 1 s, 96x96 black H.264 clip generated once with:
+      #   ffmpeg -f lavfi -i color=c=black:s=96x96:r=12 -t 1 -an -c:v libx264
+      #   -pix_fmt yuv420p -threads 1 -fflags +bitexact -flags:v +bitexact
+      #   -metadata creation_time=1970-01-01T00:00:00Z -movflags +faststart
+      # Committed so the job does not install ffmpeg from apt on every run.
+      - name: Stage deterministic valid synthetic video
+        run: |
+          cp frontend/e2e/fixtures/sgs-functional-video.mp4 "$RUNNER_TEMP/sgs-functional-video.mp4"
+          echo "dc306b772ac7f74d12c70b9d2a124ce81d2bdeca701f85866e3dde3c883f866f  $RUNNER_TEMP/sgs-functional-video.mp4" | sha256sum --check --strict
 
       - name: Build frontend in production mode
         working-directory: frontend
