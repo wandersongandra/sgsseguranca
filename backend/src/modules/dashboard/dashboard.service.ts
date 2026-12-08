@@ -2141,24 +2141,26 @@ export class DashboardService {
   }) {
     const scope = this.getTenantScopeOrThrow();
     const requestedSiteId = input.filters?.siteId?.trim();
-    let effectiveSiteId = requestedSiteId || undefined;
+    const effectiveSiteId = requestedSiteId || undefined;
+    let authorizedSiteIds: string[] | undefined;
 
     if (scope.siteScope !== 'all') {
       if (requestedSiteId && !scope.siteIds.includes(requestedSiteId)) {
         throw new ForbiddenException('Obra fora do escopo do usuário atual.');
       }
 
-      effectiveSiteId = requestedSiteId || scope.siteId;
-      if (!effectiveSiteId) {
+      if (scope.siteIds.length === 0) {
         throw new ForbiddenException(
           'Contexto de obra ausente para pendências do dashboard.',
         );
       }
+      authorizedSiteIds = scope.siteIds;
     }
 
     const filters = {
       ...input.filters,
       siteId: effectiveSiteId,
+      siteIds: authorizedSiteIds,
     };
     const response =
       await this.dashboardDocumentPendenciesService.getDocumentPendencies({

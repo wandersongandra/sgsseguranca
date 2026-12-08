@@ -240,7 +240,7 @@ describe('Dashboard cache orchestration', () => {
     ).not.toMatch(/inspectionsCount|completedInspectionsCount/);
   });
 
-  it('document pendencies usa empresa e obra do contexto autenticado', async () => {
+  it('document pendencies usa empresa e todas as obras do contexto autenticado', async () => {
     tenantService.getContext.mockReturnValue({
       companyId: 'company-1',
       userId: 'user-1',
@@ -264,7 +264,36 @@ describe('Dashboard cache orchestration', () => {
     ];
     expect(request.currentCompanyId).toBe('company-1');
     expect(request.isSuperAdmin).toBe(false);
-    expect(request.filters).toEqual({ page: 2, siteId: 'site-1' });
+    expect(request.filters).toMatchObject({
+      page: 2,
+      siteIds: ['site-1'],
+    });
+  });
+
+  it('document pendencies sem filtro mantém todas as obras autorizadas', async () => {
+    tenantService.getContext.mockReturnValue({
+      companyId: 'company-1',
+      userId: 'user-1',
+      isSuperAdmin: false,
+      siteScope: 'single',
+      siteIds: ['site-1', 'site-2'],
+    });
+
+    await service.getDocumentPendencies({
+      companyId: 'company-1',
+      filters: { page: 1 },
+    });
+
+    const [request] = documentPendenciesService.getDocumentPendencies.mock
+      .calls[0] as [
+      {
+        filters: { siteId?: string; siteIds?: string[] };
+      },
+    ];
+    expect(request.filters).toMatchObject({
+      page: 1,
+      siteIds: ['site-1', 'site-2'],
+    });
   });
 
   it('document pendencies rejeita obra fora do escopo antes de consultar dados', async () => {
