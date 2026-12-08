@@ -32,9 +32,9 @@ const inputClassName =
 export default function WorkerTimelinePage() {
   const searchParams = useSearchParams();
   const initialUserId = searchParams.get('userId') || '';
-  const [cpf, setCpf] = useState(searchParams.get('cpf') || '');
+  const [cpf, setCpf] = useState('');
   const [timeline, setTimeline] = useState<WorkerTimelineResponse | null>(null);
-  const [loading, setLoading] = useState(Boolean(initialUserId || searchParams.get('cpf')));
+  const [loading, setLoading] = useState(Boolean(initialUserId));
   const [error, setError] = useState<string | null>(null);
 
   const loadTimelineByCpf = async (targetCpf: string) => {
@@ -71,13 +71,8 @@ export default function WorkerTimelinePage() {
 
   useEffect(() => {
     const userId = searchParams.get('userId');
-    const initialCpf = searchParams.get('cpf');
     if (userId) {
       void loadTimelineByUserId(userId);
-      return;
-    }
-    if (initialCpf) {
-      void loadTimelineByCpf(initialCpf);
     }
   }, [searchParams]);
 

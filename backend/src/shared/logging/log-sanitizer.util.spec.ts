@@ -47,6 +47,28 @@ describe('log-sanitizer.util', () => {
     });
   });
 
+  it('redacts camelCase challenge tokens from request payloads', () => {
+    expect(
+      sanitizeLogObject({
+        challengeToken: 'synthetic-challenge-token',
+        nested: {
+          bootstrapToken: 'synthetic-bootstrap-token',
+          documentDownloadToken: 'synthetic-download-token',
+          onboardingToken: 'synthetic-onboarding-token',
+          resetToken: 'synthetic-reset-token',
+        },
+      }),
+    ).toEqual({
+      challengeToken: '***REDACTED***',
+      nested: {
+        bootstrapToken: '***REDACTED***',
+        documentDownloadToken: '***REDACTED***',
+        onboardingToken: '***REDACTED***',
+        resetToken: '***REDACTED***',
+      },
+    });
+  });
+
   it('redacts the authenticated proxy header from structured audit payloads', () => {
     expect(
       sanitizeLogObject({

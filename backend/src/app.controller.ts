@@ -3,10 +3,15 @@ import {
   Get,
   HttpCode,
   ServiceUnavailableException,
+  UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
+import { Role } from './modules/auth/enums/roles.enum';
+import { Roles } from './modules/auth/roles.decorator';
+import { RolesGuard } from './modules/auth/roles.guard';
 import { Public } from './shared/decorators/public.decorator';
+import { TenantOptional } from './shared/decorators/tenant-optional.decorator';
 import { shouldRequireNoPendingMigrations } from './shared/database/migration-startup.guard';
 import { RedisService } from './shared/redis/redis.service';
 import { getRuntimeBuildMetadata } from './shared/observability/runtime-build-metadata';
@@ -70,8 +75,10 @@ export class AppController {
     return statusPayload;
   }
 
-  @Public()
   @Get('health/version')
+  @TenantOptional()
+  @Roles(Role.SUPER_ADMIN)
+  @UseGuards(RolesGuard)
   runtimeVersion() {
     return getRuntimeBuildMetadata('backend', {
       APP_COMMIT_SHA: this.configService.get<string>('APP_COMMIT_SHA'),

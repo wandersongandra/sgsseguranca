@@ -37,6 +37,7 @@ export interface TenantRequest extends Request {
 }
 
 const GLOBAL_TENANT_OPTIONAL_PATHS = [
+  /^\/health\/version$/,
   /^\/admin(?:\/.*)?$/,
   /^\/companies(?:\/[^/]+)?$/,
   /^\/profiles(?:\/[^/]+)?$/,

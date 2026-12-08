@@ -23,7 +23,7 @@ import { PTS_DOMAIN_METRICS, PtsService } from './pts.service';
     AuditModule,
     forwardRef(() => UsersModule),
     DocumentRegistryModule,
-    SignaturesModule,
+    forwardRef(() => SignaturesModule),
     ForensicTrailModule,
   ],
   controllers: [PtsController],

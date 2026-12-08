@@ -28,6 +28,25 @@ CREDENTIAL_PATTERN = re.compile(
     r"set-cookie|password|secret|api[_-]?key)\b[\"']?\s*[:=]\s*[\"']?[^\s,;\"']+"
 )
 IDENTIFIER_PATTERN = re.compile(r"\b\d{11}\b")
+SAFE_TRACE_VALUE_ERRORS = {
+    "trace entry contains no valid events",
+}
+
+
+def safe_error_description(error: Exception) -> str:
+    if isinstance(error, json.JSONDecodeError):
+        return f"invalid JSON at line {error.lineno}, column {error.colno}"
+    if isinstance(error, zipfile.BadZipFile):
+        return "invalid trace ZIP archive"
+    if isinstance(error, FileNotFoundError):
+        return "trace artifact file not found"
+    if isinstance(error, ValueError):
+        if str(error) in SAFE_TRACE_VALUE_ERRORS:
+            return str(error)
+        return "invalid trace structure"
+    if isinstance(error, OSError):
+        return "artifact I/O error"
+    return "unexpected sanitization error"
 
 
 def sanitize_url(value: str) -> str:
@@ -78,15 +97,20 @@ def sanitize_json_lines(data: bytes) -> bytes:
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
-def sanitize_trace_archive(archive_path: Path) -> None:
+def sanitize_trace_archive(archive_path: Path) -> bool:
     with zipfile.ZipFile(archive_path, "r") as source:
         available = set(source.namelist())
         if "trace.trace" not in available:
-            raise ValueError("Playwright trace archive has no trace.trace member")
-        safe_entries = {
-            name: sanitize_json_lines(source.read(name))
-            for name in sorted(TRACE_MEMBERS & available)
-        }
+            return False
+        safe_entries: dict[str, bytes] = {}
+        for name in sorted(TRACE_MEMBERS & available):
+            data = source.read(name)
+            if not data.strip():
+                if name == "trace.trace":
+                    raise ValueError("trace entry contains no valid events")
+                safe_entries[name] = b""
+                continue
+            safe_entries[name] = sanitize_json_lines(data)
 
     temporary_path = archive_path.with_name(f"{archive_path.name}.sanitized")
     try:
@@ -96,15 +120,22 @@ def sanitize_trace_archive(archive_path: Path) -> None:
         temporary_path.replace(archive_path)
     finally:
         temporary_path.unlink(missing_ok=True)
+    return True
 
 
-def sanitize_trace_archives(root: Path) -> int:
+def sanitize_trace_archives(root: Path) -> tuple[int, int]:
+    if not root.is_dir():
+        return 0, 0
     archives = sorted(root.rglob("trace.zip"))
-    if not archives:
-        raise FileNotFoundError("no Playwright trace archive found")
+    sanitized = 0
+    discarded = 0
     for archive in archives:
-        sanitize_trace_archive(archive)
-    return len(archives)
+        if sanitize_trace_archive(archive):
+            sanitized += 1
+        else:
+            archive.unlink(missing_ok=True)
+            discarded += 1
+    return sanitized, discarded
 
 
 def main() -> int:
@@ -112,11 +143,20 @@ def main() -> int:
         print("usage: sanitize_playwright_trace.py <test-results-directory>", file=sys.stderr)
         return 2
     try:
-        count = sanitize_trace_archives(Path(sys.argv[1]))
-    except (OSError, ValueError, zipfile.BadZipFile, json.JSONDecodeError):
-        print("Playwright trace sanitization failed; raw artifacts were not uploaded", file=sys.stderr)
+        sanitized, discarded = sanitize_trace_archives(Path(sys.argv[1]))
+    except (OSError, ValueError, zipfile.BadZipFile, json.JSONDecodeError) as error:
+        error_type = type(error).__name__
+        detail = safe_error_description(error)
+        print(
+            f"Playwright trace sanitization failed ({error_type}: {detail}); "
+            "raw artifacts were not uploaded",
+            file=sys.stderr,
+        )
         return 1
-    print(f"Sanitized {count} Playwright trace archive(s)")
+    print(
+        f"Sanitized {sanitized} Playwright trace archive(s); "
+        f"discarded {discarded} incomplete archive(s)"
+    )
     return 0
 
 

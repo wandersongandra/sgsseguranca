@@ -10,11 +10,13 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { QueryFailedError, Repository } from 'typeorm';
 import { jsonToExcelBuffer } from '../../shared/utils/excel.util';
 import { ServiceOrder } from './entities/service-order.entity';
+import { User } from '../users/entities/user.entity';
 import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
 import { CreateServiceOrderDto } from './dto/create-service-order.dto';
 import { UpdateServiceOrderDto } from './dto/update-service-order.dto';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { readFromMasterAcrossCompanySites } from '../../shared/tenant/read-across-company-sites';
+import { assertTenantOwnedUserReference } from '../../shared/tenant/assert-tenant-owned-user-reference';
 import {
   ResolvedSiteAccessScope,
   isSiteVisibleToScope,
@@ -155,6 +157,11 @@ export class ServiceOrdersService {
       );
     }
     const siteId = this.resolveWritableSiteId(dto.site_id, scope);
+    await assertTenantOwnedUserReference(
+      this.serviceOrdersRepository.manager.getRepository(User),
+      dto.responsavel_id,
+      scope,
+    );
 
     // O número é gerado pelo servidor (lê o maior existente e soma 1), então
     // duas criações simultâneas podem calcular o mesmo valor e uma delas
@@ -163,10 +170,18 @@ export class ServiceOrdersService {
     for (let attempt = 1; attempt <= MAX_NUMERO_ATTEMPTS; attempt += 1) {
       const numero = await this.generateNumero(companyId);
       const order = this.serviceOrdersRepository.create({
-        ...dto,
         numero,
+        titulo: dto.titulo,
+        descricao_atividades: dto.descricao_atividades,
+        riscos_identificados: dto.riscos_identificados ?? null,
+        epis_necessarios: dto.epis_necessarios ?? null,
+        responsabilidades: dto.responsabilidades ?? null,
+        data_emissao: dto.data_emissao,
+        data_inicio: dto.data_inicio,
+        data_fim_previsto: dto.data_fim_previsto,
+        responsavel_id: dto.responsavel_id ?? null,
         company_id: companyId,
-        site_id: siteId,
+        site_id: siteId ?? null,
         status: dto.status ?? 'ativo',
       });
 
@@ -249,6 +264,11 @@ export class ServiceOrdersService {
 
   async update(id: string, dto: UpdateServiceOrderDto): Promise<ServiceOrder> {
     const order = await this.findOne(id);
+    if (dto.company_id !== undefined) {
+      throw new BadRequestException(
+        'company_id não é permitido no payload. O tenant autenticado define a empresa.',
+      );
+    }
     // Capturada ANTES do `Object.assign`: é a versão sobre a qual esta edição
     // foi feita.
     const loadedVersion = order.row_version;
@@ -259,8 +279,40 @@ export class ServiceOrdersService {
       scope.hasCompanyWideAccess ? dto.site_id : dto.site_id || order.site_id,
       scope,
     );
+    if (dto.responsavel_id !== undefined) {
+      await assertTenantOwnedUserReference(
+        this.serviceOrdersRepository.manager.getRepository(User),
+        dto.responsavel_id,
+        scope,
+      );
+    }
     Object.assign(order, {
-      ...dto,
+      ...(dto.titulo !== undefined ? { titulo: dto.titulo } : {}),
+      ...(dto.descricao_atividades !== undefined
+        ? { descricao_atividades: dto.descricao_atividades }
+        : {}),
+      ...(dto.riscos_identificados !== undefined
+        ? { riscos_identificados: dto.riscos_identificados }
+        : {}),
+      ...(dto.epis_necessarios !== undefined
+        ? { epis_necessarios: dto.epis_necessarios }
+        : {}),
+      ...(dto.responsabilidades !== undefined
+        ? { responsabilidades: dto.responsabilidades }
+        : {}),
+      ...(dto.status !== undefined ? { status: dto.status } : {}),
+      ...(dto.data_emissao !== undefined
+        ? { data_emissao: dto.data_emissao }
+        : {}),
+      ...(dto.data_inicio !== undefined
+        ? { data_inicio: dto.data_inicio }
+        : {}),
+      ...(dto.data_fim_previsto !== undefined
+        ? { data_fim_previsto: dto.data_fim_previsto }
+        : {}),
+      ...(dto.responsavel_id !== undefined
+        ? { responsavel_id: dto.responsavel_id }
+        : {}),
       ...(siteId !== undefined ? { site_id: siteId } : {}),
     });
     return this.saveWithRowVersionCheck(order, loadedVersion);

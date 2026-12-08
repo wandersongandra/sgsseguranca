@@ -210,6 +210,28 @@ export class DashboardDocumentPendenciesService {
       currentCompanyId: input.currentCompanyId,
       isSuperAdmin: input.isSuperAdmin,
     });
+    if (filters.siteIds?.length === 0) {
+      return this.buildPreparedResponse(
+        {
+          failedSources: [],
+          filtersApplied: {
+            companyId: effectiveCompanyId,
+            siteId: filters.siteId,
+            module: filters.module,
+            criticality: filters.criticality,
+            status: filters.status,
+            dateFrom: filters.dateFrom?.toISOString(),
+            dateTo: filters.dateTo?.toISOString(),
+          },
+          items: [],
+          companyNamesById: {},
+          siteNamesById: {},
+          aprReplacementTargetsByDocumentId: {},
+        },
+        filters,
+        permissionSet,
+      );
+    }
     const cacheKey = this.buildPreparedCacheKey({
       filters,
       effectiveCompanyId,
@@ -508,6 +530,7 @@ export class DashboardDocumentPendenciesService {
   ): boolean {
     return Boolean(
       filters.siteId ||
+      filters.siteIds !== undefined ||
       filters.module ||
       filters.criticality ||
       filters.status ||
@@ -524,6 +547,7 @@ export class DashboardDocumentPendenciesService {
       companyId: input.effectiveCompanyId || null,
       filters: {
         siteId: input.filters.siteId || null,
+        siteIds: input.filters.siteIds || null,
         module: input.filters.module || null,
         criticality: input.filters.criticality || null,
         status: input.filters.status || null,
@@ -651,6 +675,16 @@ export class DashboardDocumentPendenciesService {
 
     return {
       siteId: this.normalizeStringFilter(raw?.siteId),
+      siteIds:
+        raw?.siteIds === undefined
+          ? undefined
+          : Array.from(
+              new Set(
+                raw.siteIds
+                  .map((siteId) => this.normalizeStringFilter(siteId))
+                  .filter((siteId): siteId is string => Boolean(siteId)),
+              ),
+            ).sort(),
       module: this.normalizeStringFilter(raw?.module)?.toLowerCase(),
       criticality: this.normalizeCriticality(requestedCriticality),
       status: this.normalizeStringFilter(raw?.status),
@@ -700,6 +734,7 @@ export class DashboardDocumentPendenciesService {
       filters.status || null,
       filters.dateFrom ? filters.dateFrom.toISOString() : null,
       filters.dateTo ? filters.dateTo.toISOString() : null,
+      filters.siteIds ?? null,
     ];
 
     const rows: RawDatabaseBackedPendencyRow[] =
@@ -1289,6 +1324,7 @@ export class DashboardDocumentPendenciesService {
         FROM base_items
         WHERE ($1::text IS NULL OR company_id = $1::text)
           AND ($2::text IS NULL OR site_id = $2::text)
+          AND ($7::text[] IS NULL OR site_id = ANY($7::text[]))
           AND ($3::text IS NULL OR module = $3::text)
           AND (
             $4::text IS NULL
@@ -1632,6 +1668,7 @@ export class DashboardDocumentPendenciesService {
         {
           companyId,
           siteId: filters.siteId,
+          siteIds: filters.siteIds,
           module: filters.module,
           pendencyTypes,
           status: filters.status,
@@ -3569,6 +3606,12 @@ export class DashboardDocumentPendenciesService {
         return false;
       }
       if (filters.siteId && item.siteId !== filters.siteId) {
+        return false;
+      }
+      if (
+        filters.siteIds !== undefined &&
+        (!item.siteId || !filters.siteIds.includes(item.siteId))
+      ) {
         return false;
       }
       if (filters.module && item.module !== filters.module) {

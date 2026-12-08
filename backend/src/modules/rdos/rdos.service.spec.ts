@@ -1,5 +1,9 @@
 import { QueryFailedError, Repository } from 'typeorm';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { RdosService } from './rdos.service';
 import { Rdo } from './entities/rdo.entity';
 import { StaleEntityVersionException } from '../../shared/database/row-version.util';
@@ -413,6 +417,17 @@ describe('RdosService', () => {
     expect(createdArg.company_id).toBe(COMPANY_ID);
   });
 
+  it('rejeita company_id recebido no create antes de persistir', async () => {
+    await expect(
+      service.create({
+        data: '2026-03-16',
+        company_id: COMPANY_ID,
+      } as never),
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(repository.create).not.toHaveBeenCalled();
+  });
+
   it('rejeita create quando o site nao pertence a empresa atual', async () => {
     siteScopedRepository.exist.mockResolvedValue(false);
 
@@ -421,7 +436,7 @@ describe('RdosService', () => {
         data: '2026-03-16',
         site_id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
       }),
-    ).rejects.toThrow('Site inválido para a empresa/tenant atual.');
+    ).rejects.toMatchObject({ status: 404 });
   });
 
   describe('obra do RDO conforme o escopo do usuário', () => {
@@ -1002,7 +1017,7 @@ describe('RdosService', () => {
       service.update(RDO_ID, {
         responsavel_id: 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff',
       }),
-    ).rejects.toThrow('Responsável inválido para a empresa/tenant atual.');
+    ).rejects.toMatchObject({ status: 404 });
   });
 
   it('bloqueia troca de company_id pelo endpoint generico', async () => {
@@ -1190,8 +1205,6 @@ describe('RdosService', () => {
       servicos_executados: [
         { descricao: 'Concretagem', percentual_concluido: 50, fotos: [] },
       ],
-      assinatura_responsavel:
-        '{"nome":"Resp","cpf":"123","signed_at":"2026-03-16T12:00:00.000Z"}',
     });
     repository.findOne.mockResolvedValue(rdoData);
     _lockedRdoRow = rdoData as unknown as Record<string, unknown>;
@@ -1214,10 +1227,43 @@ describe('RdosService', () => {
       expect.objectContaining({
         activityIndex: 0,
         photoIndex: 0,
-        signaturesReset: true,
+        signaturesReset: false,
       }),
       { manager: expect.anything() as unknown },
     );
+  });
+
+  it('bloqueia foto se o RDO for assinado antes do lock de gravação', async () => {
+    repository.findOne.mockResolvedValue(
+      makeRdo({
+        status: 'enviado',
+        servicos_executados: [
+          { descricao: 'Concretagem', percentual_concluido: 50, fotos: [] },
+        ],
+      }),
+    );
+    _lockedRdoRow = makeRdo({
+      status: 'enviado',
+      servicos_executados: [
+        { descricao: 'Concretagem', percentual_concluido: 50, fotos: [] },
+      ],
+      assinatura_responsavel:
+        '{"nome":"Resp","cpf":"123","signed_at":"2026-03-16T12:00:00.000Z"}',
+    }) as unknown as Record<string, unknown>;
+
+    await expect(
+      service.attachActivityPhoto(
+        RDO_ID,
+        0,
+        Buffer.from('synthetic-image'),
+        'atividade.jpg',
+        'image/jpeg',
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(documentStorageService.uploadFileWithCapability).toHaveBeenCalled();
+    expect(documentStorageService.deleteFile).toHaveBeenCalled();
+    expect(repository.save).not.toHaveBeenCalled();
   });
 
   it('retorna acesso assinado para foto governada da atividade', async () => {
@@ -1283,6 +1329,68 @@ describe('RdosService', () => {
       }),
       { manager: expect.anything() as unknown },
     );
+  });
+
+  it('bloqueia remoção de foto se o RDO for assinado antes do lock', async () => {
+    const photo = buildActivityPhotoReference(
+      'documents/company-1/rdo-activity-photos/rdo-1/foto.jpg',
+    );
+    repository.findOne.mockResolvedValue(
+      makeRdo({
+        status: 'enviado',
+        servicos_executados: [
+          {
+            descricao: 'Concretagem',
+            percentual_concluido: 50,
+            fotos: [photo],
+          },
+        ],
+      }),
+    );
+    _lockedRdoRow = makeRdo({
+      status: 'enviado',
+      servicos_executados: [
+        { descricao: 'Concretagem', percentual_concluido: 50, fotos: [photo] },
+      ],
+      assinatura_responsavel:
+        '{"nome":"Resp","cpf":"123","signed_at":"2026-03-16T12:00:00.000Z"}',
+    }) as unknown as Record<string, unknown>;
+
+    await expect(
+      service.removeActivityPhoto(RDO_ID, 0, 0),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(repository.save).not.toHaveBeenCalled();
+    expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia remoção de foto de atividade com PDF final registrado', async () => {
+    repository.findOne.mockResolvedValue(
+      makeRdo({
+        status: 'enviado',
+        pdf_file_key: 'documents/company-1/rdos/rdo-final.pdf',
+        servicos_executados: [
+          {
+            descricao: 'Concretagem',
+            percentual_concluido: 50,
+            fotos: [
+              buildActivityPhotoReference(
+                'documents/company-1/rdo-activity-photos/rdo-1/foto.jpg',
+              ),
+            ],
+          },
+        ],
+      }),
+    );
+    (documentRegistryService.findByDocument as jest.Mock).mockResolvedValue({
+      id: 'registry-1',
+    });
+
+    await expect(
+      service.removeActivityPhoto(RDO_ID, 0, 0),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(repository.save).not.toHaveBeenCalled();
+    expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
   });
 
   // ─── sign ────────────────────────────────────────────────────────────────────
@@ -1833,6 +1941,16 @@ describe('RdosService', () => {
     );
   });
 
+  it('bloqueia remocao fisica de RDO cancelado', async () => {
+    repository.findOne.mockResolvedValue(makeRdo({ status: 'cancelado' }));
+
+    await expect(service.remove(RDO_ID)).rejects.toThrow(
+      'RDOs aprovados ou cancelados não podem ser excluídos fisicamente',
+    );
+    expect(repository.manager.transaction).not.toHaveBeenCalled();
+    expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+  });
+
   it('lanca NotFoundException ao remover RDO inexistente', async () => {
     repository.findOne.mockResolvedValue(null);
     await expect(service.remove('inexistente')).rejects.toThrow(
@@ -1981,7 +2099,7 @@ describe('RdosService', () => {
 
   // ─── assinatura e lifecycle ──────────────────────────────────────────────────
 
-  it('invalida assinaturas e devolve RDO aprovado para enviado quando o conteúdo muda', async () => {
+  it('bloqueia alteração de conteúdo depois de assinado', async () => {
     const rdo = makeRdo({
       status: 'aprovado',
       observacoes: 'Versão original',
@@ -1992,22 +2110,21 @@ describe('RdosService', () => {
     });
     repository.findOne.mockResolvedValue(rdo);
 
-    const result = await service.update(RDO_ID, {
-      observacoes: 'Versão alterada',
-    });
+    await expect(
+      service.update(RDO_ID, { observacoes: 'Versão alterada' }),
+    ).rejects.toBeInstanceOf(ConflictException);
 
-    expect(result.status).toBe('enviado');
-    expect(result.assinatura_responsavel).toBeNull();
-    expect(result.assinatura_engenheiro).toBeNull();
-    expect(rdoAuditService.recordEvent).toHaveBeenCalledWith(
+    expect(rdo.observacoes).toBe('Versão original');
+    expect(repository.save).not.toHaveBeenCalled();
+    expect(rdoAuditService.recordEvent).not.toHaveBeenCalledWith(
       RDO_ID,
       'SIGNATURES_RESET',
-      expect.objectContaining({ reason: 'content_changed' }),
-      { manager: expect.anything() as unknown },
+      expect.anything(),
+      expect.anything(),
     );
   });
 
-  it('limpa assinaturas quando o RDO volta para rascunho', async () => {
+  it('bloqueia retorno para rascunho depois da primeira assinatura', async () => {
     repository.findOne.mockResolvedValue(
       makeRdo({
         status: 'enviado',
@@ -2018,17 +2135,71 @@ describe('RdosService', () => {
       }),
     );
 
-    const result = await service.updateStatus(RDO_ID, 'rascunho');
+    await expect(
+      service.updateStatus(RDO_ID, 'rascunho'),
+    ).rejects.toBeInstanceOf(ConflictException);
 
-    expect(result.status).toBe('rascunho');
-    expect(result.assinatura_responsavel).toBeNull();
-    expect(result.assinatura_engenheiro).toBeNull();
-    expect(rdoAuditService.recordEvent).toHaveBeenCalledWith(
+    expect(repository.save).not.toHaveBeenCalled();
+    expect(rdoAuditService.recordEvent).not.toHaveBeenCalledWith(
       RDO_ID,
       'SIGNATURES_RESET',
-      expect.objectContaining({ reason: 'returned_to_draft' }),
-      { manager: expect.anything() as unknown },
+      expect.anything(),
+      expect.anything(),
     );
+  });
+
+  it('bloqueia exclusão de RDO assinado ainda em revisão', async () => {
+    repository.findOne.mockResolvedValue(
+      makeRdo({
+        status: 'enviado',
+        assinatura_responsavel:
+          '{"nome":"Resp","cpf":"123","signed_at":"2026-03-16T12:00:00.000Z"}',
+      }),
+    );
+
+    await expect(service.remove(RDO_ID)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+
+    expect(
+      documentGovernanceService.removeFinalDocumentReference,
+    ).not.toHaveBeenCalled();
+    expect(repository.softDelete).not.toHaveBeenCalled();
+  });
+
+  it.each(['aprovado', 'cancelado'] as const)(
+    'bloqueia remoção de vídeo de RDO %s',
+    async (status) => {
+      repository.findOne.mockResolvedValue(makeRdo({ status }));
+
+      await expect(
+        service.removeVideoAttachment(RDO_ID, 'video-1'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(documentVideosService.removeFromDocument).not.toHaveBeenCalled();
+    },
+  );
+
+  it('bloqueia remoção de vídeo de RDO assinado', async () => {
+    repository.findOne.mockResolvedValue(
+      makeRdo({ assinatura_responsavel: '{"nome":"Resp"}' }),
+    );
+
+    await expect(
+      service.removeVideoAttachment(RDO_ID, 'video-1'),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(documentVideosService.removeFromDocument).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia remoção de vídeo de RDO com PDF final registrado', async () => {
+    repository.findOne.mockResolvedValue(makeRdo());
+    (documentRegistryService.findByDocument as jest.Mock).mockResolvedValue({
+      id: 'registry-1',
+    });
+
+    await expect(
+      service.removeVideoAttachment(RDO_ID, 'video-1'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(documentVideosService.removeFromDocument).not.toHaveBeenCalled();
   });
 
   // ─── savePdf (cleanup on governance failure) ──────────────────────────────────

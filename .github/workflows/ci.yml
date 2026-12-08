@@ -14,6 +14,30 @@ permissions:
   contents: read
 
 jobs:
+  changed-paths:
+    name: Detect changed package paths
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.detect.outputs.backend }}
+      frontend: ${{ steps.detect.outputs.frontend }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Test package path detection
+        run: bash .github/scripts/detect-package-changes.test.sh
+
+      - name: Detect package changes
+        id: detect
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/scripts/detect-package-changes.sh
+
   loadtest-proxy-config:
     name: Load-test proxy config
     runs-on: ubuntu-latest
@@ -50,6 +74,8 @@ jobs:
 
   backend:
     name: Backend Lint/Test/Build
+    needs: changed-paths
+    if: ${{ !cancelled() && (needs.changed-paths.result != 'success' || needs.changed-paths.outputs.backend == 'true') }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -140,6 +166,8 @@ jobs:
 
   backend-migration-pg17:
     name: PostgreSQL 17 Migration 0392 Integration
+    needs: changed-paths
+    if: ${{ !cancelled() && (needs.changed-paths.result != 'success' || needs.changed-paths.outputs.backend == 'true') }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -183,6 +211,8 @@ jobs:
 
   backend-e2e:
     name: Backend E2E Critical Flows
+    needs: changed-paths
+    if: ${{ !cancelled() && (needs.changed-paths.result != 'success' || needs.changed-paths.outputs.backend == 'true') }}
     runs-on: ubuntu-latest
     # Sem `needs: backend` — de proposito.
     #
@@ -438,7 +468,7 @@ jobs:
 
       - name: Upload SQL integrity audit report
         if: ${{ !cancelled() && steps.grants.outcome == 'success' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: db-audit-checks
           path: backend/temp/db-audit-checks.txt
@@ -455,6 +485,8 @@ jobs:
 
   backend-e2e-extras:
     name: Backend E2E Extras (non-required)
+    needs: changed-paths
+    if: ${{ !cancelled() && (needs.changed-paths.result != 'success' || needs.changed-paths.outputs.backend == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -670,6 +702,8 @@ jobs:
 
   backend-dr-e2e:
     name: Backend E2E DR Restore (Dedicated Postgres)
+    needs: changed-paths
+    if: ${{ !cancelled() && (needs.changed-paths.result != 'success' || needs.changed-paths.outputs.backend == 'true') }}
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -958,7 +992,7 @@ jobs:
 
       - name: Upload DR evidence
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backend-dr-e2e-evidence
           path: |
@@ -969,6 +1003,8 @@ jobs:
 
   frontend:
     name: Frontend Lint/Test/Build
+    needs: changed-paths
+    if: ${{ !cancelled() && (needs.changed-paths.result != 'success' || needs.changed-paths.outputs.frontend == 'true') }}
     runs-on: ubuntu-latest
     env:
       NEXT_PUBLIC_API_URL: https://api.example.test

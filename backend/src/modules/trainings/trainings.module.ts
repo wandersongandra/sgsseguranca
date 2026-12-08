@@ -9,12 +9,14 @@ import { User } from '../users/entities/user.entity';
 import { Notification } from '../notifications/entities/notification.entity';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { UsersModule } from '../users/users.module';
+import { SignaturesModule } from '../signatures/signatures.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([Training, User, Notification]),
     CommonModule,
     DocumentRegistryModule,
+    forwardRef(() => SignaturesModule),
     forwardRef(() => UsersModule),
     forwardRef(() => NotificationsModule),
   ],

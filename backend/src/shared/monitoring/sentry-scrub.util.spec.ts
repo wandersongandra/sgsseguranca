@@ -70,6 +70,44 @@ describe('scrubSentryEvent', () => {
     });
   });
 
+  it('removes MFA challenge tokens from Sentry context and request URLs', () => {
+    const tokens = {
+      challenge: 'synthetic-challenge-token',
+      bootstrap: 'synthetic-bootstrap-token',
+      document: 'synthetic-download-token',
+      onboarding: 'synthetic-onboarding-token',
+      reset: 'synthetic-reset-token',
+    };
+    const sanitized = scrubSentryEvent({
+      request: {
+        url: `https://api.example.test/tenant-lifecycle/onboarding/${tokens.onboarding}/complete?token=${tokens.reset}`,
+        data: {
+          challengeToken: tokens.challenge,
+          bootstrapToken: tokens.bootstrap,
+          documentDownloadToken: tokens.document,
+          onboardingToken: tokens.onboarding,
+          resetToken: tokens.reset,
+        },
+      },
+      extra: {
+        challengeToken: tokens.challenge,
+        bootstrapToken: tokens.bootstrap,
+        documentDownloadToken: tokens.document,
+        onboardingToken: tokens.onboarding,
+        resetToken: tokens.reset,
+      },
+    });
+
+    const serialized = JSON.stringify(sanitized);
+    for (const token of Object.values(tokens)) {
+      expect(serialized).not.toContain(token);
+    }
+    expect(sanitized).toEqual({
+      request: { url: 'https://api.example.test' },
+      extra: {},
+    });
+  });
+
   it('does not mutate the event supplied by the caller', () => {
     const event = { extra: { userId: 'user-123' } };
 

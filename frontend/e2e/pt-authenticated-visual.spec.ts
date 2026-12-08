@@ -1,41 +1,22 @@
 import { expect, test, type Route } from '@playwright/test';
 import { expectInputAvoidsIosZoom, expectNoHorizontalPageOverflow } from './helpers/mobile';
+import {
+  navigateToAuthenticatedRoute,
+  persistRunnerAuthState,
+  requireLocalApiOrigin,
+} from './helpers/auth-bootstrap';
+import {
+  assertNoExternalRequestAttempts,
+  externalRequestAttempts,
+  installLocalStackRequestGuard,
+  writeFailureArtifacts,
+} from './helpers/local-stack-guard';
 
-const apiHost = new URL(
-  process.env.NEXT_PUBLIC_API_URL || 'https://api.sgsseguranca.com.br',
-).host;
-
-const accessToken = 'pt-visual-synthetic-token';
+const apiHost = new URL(requireLocalApiOrigin()).host;
 const companyId = '00000000-0000-4000-8000-000000000001';
 const siteId = '00000000-0000-4000-8000-000000000002';
 const ptId = '00000000-0000-4000-8000-000000000003';
 const userId = '00000000-0000-4000-8000-000000000004';
-
-const syntheticSession = {
-  accessToken,
-  user: {
-    id: userId,
-    nome: 'Usuário PT Sintético',
-    email: 'pt-visual@example.invalid',
-    cpf: null,
-    role: 'Administrador da Empresa',
-    company_id: companyId,
-    site_id: siteId,
-    site_ids: [siteId],
-    profile_id: 'synthetic-pt-admin',
-    created_at: '2026-09-11T00:00:00.000Z',
-    updated_at: '2026-09-11T00:00:00.000Z',
-  },
-  roles: ['Administrador da Empresa'],
-  permissions: [
-    'can_view_pt',
-    'can_manage_pt',
-    'can_approve_pt',
-    'can_manage_mail',
-  ],
-  isAdminGeral: false,
-};
-
 const syntheticPt = {
   id: ptId,
   numero: 'PT-2026-001',
@@ -51,11 +32,7 @@ type SyntheticRouteResponse = {
   headers?: Record<string, string>;
 };
 
-async function fulfillJson(
-  route: Route,
-  body: unknown,
-  headers?: Record<string, string>,
-) {
+async function fulfillJson(route: Route, body: unknown, headers?: Record<string, string>) {
   await route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -65,16 +42,6 @@ async function fulfillJson(
 }
 
 const syntheticResponses = new Map<string, SyntheticRouteResponse>([
-  ['*:/auth/csrf', { body: { csrfToken: 'synthetic-csrf-token' } }],
-  [
-    '*:/auth/login',
-    {
-      body: syntheticSession,
-      headers: { 'set-cookie': 'refresh_csrf=synthetic; Path=/; SameSite=Lax' },
-    },
-  ],
-  ['*:/auth/me', { body: syntheticSession }],
-  ['*:/auth/refresh', { body: { accessToken } }],
   ['GET:/pts', { body: { data: [syntheticPt], total: 1, lastPage: 1 } }],
   [
     '*:/pts/analytics/overview',
@@ -120,13 +87,15 @@ const syntheticResponses = new Map<string, SyntheticRouteResponse>([
     '*:/sites',
     {
       body: {
-        data: [{
-          id: siteId,
-          nome: 'Obra PT Sintética',
-          company_id: companyId,
-          created_at: '2026-09-11T00:00:00.000Z',
-          updated_at: '2026-09-11T00:00:00.000Z',
-        }],
+        data: [
+          {
+            id: siteId,
+            nome: 'Obra PT Sintética',
+            company_id: companyId,
+            created_at: '2026-09-11T00:00:00.000Z',
+            updated_at: '2026-09-11T00:00:00.000Z',
+          },
+        ],
         total: 1,
         lastPage: 1,
       },
@@ -136,13 +105,15 @@ const syntheticResponses = new Map<string, SyntheticRouteResponse>([
     '*:/users',
     {
       body: {
-        data: [{
-          id: userId,
-          nome: 'Usuário PT Sintético',
-          company_id: companyId,
-          site_id: siteId,
-          site_ids: [siteId],
-        }],
+        data: [
+          {
+            id: userId,
+            nome: 'Usuário PT Sintético',
+            company_id: companyId,
+            site_id: siteId,
+            site_ids: [siteId],
+          },
+        ],
         total: 1,
         lastPage: 1,
       },
@@ -158,16 +129,12 @@ function normalizeSyntheticPath(pathname: string): string {
   return pathname;
 }
 
-function resolveSyntheticResponse(
-  pathname: string,
-  method: string,
-): SyntheticRouteResponse {
+function resolveSyntheticResponse(pathname: string, method: string): SyntheticRouteResponse {
   const normalizedPath = normalizeSyntheticPath(pathname);
   return (
     syntheticResponses.get(`${method}:${normalizedPath}`) ??
     syntheticResponses.get(`*:${normalizedPath}`) ??
-    syntheticResponses.get(normalizedPath) ??
-    { body: {} }
+    syntheticResponses.get(normalizedPath) ?? { body: {} }
   );
 }
 
@@ -175,30 +142,24 @@ async function handleSyntheticApiRoute(route: Route) {
   const requestUrl = new URL(route.request().url());
   const isProxyRequest = requestUrl.pathname.startsWith('/proxy');
   if (requestUrl.host !== apiHost && !isProxyRequest) {
-    await route.continue();
+    await route.fallback();
     return;
   }
 
   const pathname = requestUrl.pathname.replace(/^\/proxy(?=\/|$)/, '');
+  if (pathname.startsWith('/auth/')) {
+    await route.fallback();
+    return;
+  }
+
   const response = resolveSyntheticResponse(pathname, route.request().method());
   await fulfillJson(route, response.body, response.headers);
 }
-
 test.describe('PT autenticada — smoke visual e acessibilidade', () => {
   test.beforeEach(async ({ page }) => {
     await page.route('**/*', handleSyntheticApiRoute);
-
-    await page.context().addCookies([
-      {
-        name: 'refresh_csrf',
-        value: 'synthetic',
-        url: 'http://127.0.0.1:3100',
-        sameSite: 'Lax',
-      },
-    ]);
-    await page.goto('/dashboard');
-    await expect(page).toHaveURL(/\/dashboard(?:\/)?$/, { timeout: 30_000 });
-    await page.goto('/dashboard/pts');
+    await installLocalStackRequestGuard(page);
+    await navigateToAuthenticatedRoute(page, '/dashboard/pts');
     await expect(page.getByRole('heading', { name: 'Permissão de Trabalho (PT)' })).toBeVisible();
     await expect(page.getByText('PT-2026-001')).toBeVisible();
     const onboardingClose = page.getByRole('button', { name: 'Fechar modal' });
@@ -208,12 +169,18 @@ test.describe('PT autenticada — smoke visual e acessibilidade', () => {
       .catch(() => undefined);
   });
 
+  test.afterEach(async ({ page }, testInfo) => {
+    const blockedHosts = externalRequestAttempts(page.context());
+    await writeFailureArtifacts(page, testInfo, blockedHosts.length > 0);
+    await persistRunnerAuthState(page);
+    assertNoExternalRequestAttempts(page.context());
+  });
   test('mantém o PT utilizável sem overflow em viewport autenticado', async ({ page }) => {
     await page.waitForLoadState('networkidle');
     await expectNoHorizontalPageOverflow(page);
 
     const filters = page.locator('input:visible, select:visible');
-    for (let index = 0; index < await filters.count(); index += 1) {
+    for (let index = 0; index < (await filters.count()); index += 1) {
       const box = await filters.nth(index).boundingBox();
       expect(box).not.toBeNull();
       expect(box!.height).toBeGreaterThanOrEqual(44);
@@ -263,7 +230,7 @@ test.describe('PT autenticada — smoke visual e acessibilidade', () => {
   });
 
   test('mantém os controles do formulário PT acessíveis no celular', async ({ page }) => {
-    await page.goto('/dashboard/pts/new?field=1');
+    await navigateToAuthenticatedRoute(page, '/dashboard/pts/new?field=1');
     await expect(page.getByRole('heading', { name: 'Nova PT em campo' })).toBeVisible();
     await page.waitForLoadState('networkidle');
     await expectNoHorizontalPageOverflow(page);
@@ -272,7 +239,7 @@ test.describe('PT autenticada — smoke visual e acessibilidade', () => {
       '.ds-pt-form-page input:not([type="checkbox"]):not([type="radio"]):visible, .ds-pt-form-page select:visible, .ds-pt-form-page textarea:visible',
     );
     expect(await controls.count()).toBeGreaterThan(0);
-    for (let index = 0; index < await controls.count(); index += 1) {
+    for (let index = 0; index < (await controls.count()); index += 1) {
       const control = controls.nth(index);
       const box = await control.boundingBox();
       expect(box).not.toBeNull();
@@ -285,7 +252,10 @@ test.describe('PT autenticada — smoke visual e acessibilidade', () => {
       }));
       expect(box!.height, JSON.stringify(controlInfo)).toBeGreaterThanOrEqual(44);
       if ((page.viewportSize()?.width || 0) < 768) {
-        expect(Number.parseFloat(controlInfo.fontSize), JSON.stringify(controlInfo)).toBeGreaterThanOrEqual(16);
+        expect(
+          Number.parseFloat(controlInfo.fontSize),
+          JSON.stringify(controlInfo),
+        ).toBeGreaterThanOrEqual(16);
       }
     }
   });
