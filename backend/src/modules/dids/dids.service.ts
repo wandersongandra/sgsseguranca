@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -345,7 +346,7 @@ export class DidsService {
 
   async update(id: string, updateDidDto: UpdateDidDto): Promise<Did> {
     const did = await this.findOne(id);
-    this.assertFinalDocumentMutable(did);
+    this.assertDidContentMutable(did);
     // Capturada ANTES de qualquer `Object.assign`: é a versão sobre a qual esta
     // edição foi feita.
     const loadedVersion = did.row_version;
@@ -594,10 +595,11 @@ export class DidsService {
   async remove(id: string): Promise<void> {
     const did = await this.findOne(id);
     if (did.pdf_file_key) {
-      throw new BadRequestException(
+      throw new ConflictException(
         'Somente DIDs sem PDF final podem ser removidos. Use os fluxos formais de cancelamento/encerramento para registros já emitidos.',
       );
     }
+    this.assertDidContentMutable(did);
 
     await this.documentGovernanceService.removeFinalDocumentReference({
       companyId: did.company_id,
@@ -647,7 +649,7 @@ export class DidsService {
 
   private assertFinalDocumentMutable(did: Did): void {
     if (did.pdf_file_key) {
-      throw new BadRequestException(
+      throw new ConflictException(
         'Documento com PDF final emitido. Gere um novo registro para alterações.',
       );
     }
@@ -655,6 +657,15 @@ export class DidsService {
     if (did.status === DidStatus.ARQUIVADO) {
       throw new BadRequestException(
         'Documento arquivado. Gere um novo registro para retomar o fluxo.',
+      );
+    }
+  }
+
+  private assertDidContentMutable(did: Did): void {
+    this.assertFinalDocumentMutable(did);
+    if (did.status === DidStatus.EXECUTADO) {
+      throw new ConflictException(
+        'DID executado não pode ter conteúdo alterado ou ser removido. Gere um novo registro para retificar o documento.',
       );
     }
   }

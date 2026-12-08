@@ -57,6 +57,7 @@ import {
 import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
 import { MetricsService } from '../../shared/observability/metrics.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
+import { SignaturesService } from '../signatures/signatures.service';
 
 type CatPdfAvailability =
   'ready' | 'registered_without_signed_url' | 'not_emitted';
@@ -80,6 +81,7 @@ export class CatsService {
     private readonly documentRegistryService: DocumentRegistryService,
     private readonly auditService: AuditService,
     private readonly publicValidationGrantService: PublicValidationGrantService,
+    private readonly signaturesService: SignaturesService,
     @Optional() private readonly metricsService?: MetricsService,
   ) {}
 
@@ -345,11 +347,17 @@ export class CatsService {
     // foi feita.
     const loadedVersion = cat.row_version;
     const companyId = cat.company_id;
+    if (cat.pdf_file_key) {
+      throw new ConflictException(
+        'CAT com PDF final governado não pode ser alterada. Gere uma nova versão para retificar o documento.',
+      );
+    }
     if (cat.status === 'fechada') {
       throw new BadRequestException(
         'CAT fechada não pode ser alterada por atualização genérica.',
       );
     }
+    await this.assertCatHasNoActiveSignatures(cat);
 
     await this.validateScopedRelations(scope, {
       site_id: updateDto.site_id,
@@ -410,6 +418,7 @@ export class CatsService {
           loadedVersion,
           'A CAT',
         );
+        await this.assertCatHasNoActiveSignatures(cat);
         const persisted = await manager.getRepository(Cat).save(cat);
         await this.writeAuditLog(
           AuditAction.UPDATE,
@@ -441,6 +450,7 @@ export class CatsService {
         'CAT já está fechada e não pode voltar para investigação.',
       );
     }
+    await this.assertCatHasNoActiveSignatures(cat);
 
     cat.status = 'investigacao';
     cat.investigacao_detalhes = dto.investigacao_detalhes;
@@ -457,6 +467,7 @@ export class CatsService {
         loadedVersion,
         'A CAT',
       );
+      await this.assertCatHasNoActiveSignatures(cat);
       const saved = await manager.getRepository(Cat).save(cat);
       await this.writeAuditLog(
         AuditAction.UPDATE,
@@ -479,6 +490,7 @@ export class CatsService {
     if (cat.status === 'fechada') {
       throw new BadRequestException('CAT já está fechada.');
     }
+    await this.assertCatHasNoActiveSignatures(cat);
 
     cat.status = 'fechada';
     cat.plano_acao_fechamento = dto.plano_acao_fechamento;
@@ -495,6 +507,7 @@ export class CatsService {
         loadedVersion,
         'A CAT',
       );
+      await this.assertCatHasNoActiveSignatures(cat);
       const saved = await manager.getRepository(Cat).save(cat);
       await this.writeAuditLog(
         AuditAction.UPDATE,
@@ -584,6 +597,16 @@ export class CatsService {
     }
   }
 
+  private async assertCatHasNoActiveSignatures(
+    cat: Pick<Cat, 'id'>,
+  ): Promise<void> {
+    if (await this.signaturesService.hasActiveSignatures(cat.id, 'CAT')) {
+      throw new ConflictException(
+        'CAT com assinatura registrada não pode ser alterada. Gere uma nova versão para retificação.',
+      );
+    }
+  }
+
   async addAttachment(
     id: string,
     input: {
@@ -601,6 +624,7 @@ export class CatsService {
     const cat = await this.findOne(id);
     // Recusa antes do upload; a decisão que vale é a feita sob lock.
     this.assertCatAttachmentsMutable(cat);
+    await this.assertCatHasNoActiveSignatures(cat);
     const timestamp = new Date();
     const safeName = this.sanitizeFilename(
       input.originalName || `cat-anexo-${Date.now()}.bin`,
@@ -651,6 +675,7 @@ export class CatsService {
         cat.company_id,
         async (locked, manager) => {
           this.assertCatAttachmentsMutable(locked);
+          await this.assertCatHasNoActiveSignatures(locked);
           locked.attachments = [...(locked.attachments || []), attachment];
           await manager.getRepository(Cat).save(locked);
           await this.writeAuditLog(
@@ -699,6 +724,7 @@ export class CatsService {
       cat.company_id,
       async (locked, manager) => {
         this.assertCatAttachmentsMutable(locked);
+        await this.assertCatHasNoActiveSignatures(locked);
         const current = locked.attachments || [];
         const target = current.find((item) => item.id === attachmentId);
         if (!target) {
@@ -803,6 +829,19 @@ export class CatsService {
     fileHash: string;
   }> {
     const cat = await this.findOne(id);
+    if (
+      cat.pdf_file_key ||
+      (await this.documentRegistryService.findByDocument(
+        'cat',
+        cat.id,
+        'pdf',
+        cat.company_id,
+      ))
+    ) {
+      throw new ConflictException(
+        'CAT já possui PDF final governado e não pode ser substituído.',
+      );
+    }
     this.assertReadyForFinalPdf(cat);
     const originalName =
       file.originalname?.trim() || `${cat.numero || `cat-${cat.id}`}.pdf`;

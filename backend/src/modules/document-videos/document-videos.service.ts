@@ -8,6 +8,8 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash } from 'crypto';
 import { randomUUID } from 'node:crypto';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { storageKeyFingerprint } from '../../shared/storage/storage-compensation.util';
 import * as path from 'path';
 import { IsNull, Repository } from 'typeorm';
@@ -47,17 +49,30 @@ export type DocumentVideoAttachmentMutationResponse = {
   attachment: DocumentVideoAttachment;
 };
 
+export type DocumentVideoUploadSource =
+  | {
+      buffer: Buffer;
+      stream?: never;
+      sizeBytes?: never;
+      fileHash?: never;
+    }
+  | {
+      stream: Readable;
+      sizeBytes: number;
+      fileHash: string;
+      buffer?: never;
+    };
+
 type UploadVideoAttachmentInput = {
   companyId: string;
   module: DocumentVideoModule;
   documentType?: DocumentVideoModule;
   documentId: string;
-  buffer: Buffer;
   originalName: string;
   mimeType: string;
   uploadedById?: string | null;
   durationSeconds?: number | null;
-};
+} & DocumentVideoUploadSource;
 
 type ScopedAttachmentInput = {
   companyId: string;
@@ -101,10 +116,12 @@ export class DocumentVideosService {
     input: UploadVideoAttachmentInput,
   ): Promise<DocumentVideoAttachmentMutationResponse> {
     this.assertSupportedModule(input.module);
-    this.assertVideoPayload(input.buffer, input.mimeType);
+    const sizeBytes = this.assertVideoUpload(input);
 
     const safeOriginalName = this.sanitizeOriginalName(input.originalName);
-    const fileHash = createHash('sha256').update(input.buffer).digest('hex');
+    const fileHash = input.buffer
+      ? createHash('sha256').update(input.buffer).digest('hex')
+      : input.fileHash;
     const fileKey = this.documentStorageService.generateDocumentKey(
       input.companyId,
       `${input.module}-videos`,
@@ -113,17 +130,30 @@ export class DocumentVideosService {
     );
     const attachmentId = randomUUID();
 
-    const uploadedReference =
-      await this.documentStorageService.uploadFileWithCapability(
-        this.documentStorageService.createReference({
-          tenantId: input.companyId,
-          key: fileKey,
-          owner: { resourceType: 'document-video', resourceId: attachmentId },
-          purpose: 'document-video',
-        }),
-        input.buffer,
-        input.mimeType,
+    const storageReference = this.documentStorageService.createReference({
+      tenantId: input.companyId,
+      key: fileKey,
+      owner: { resourceType: 'document-video', resourceId: attachmentId },
+      purpose: 'document-video',
+    });
+    let uploadedReference: Awaited<
+      ReturnType<DocumentStorageService['uploadFileWithCapability']>
+    >;
+
+    if (input.buffer) {
+      uploadedReference =
+        await this.documentStorageService.uploadFileWithCapability(
+          storageReference,
+          input.buffer,
+          input.mimeType,
+        );
+    } else {
+      uploadedReference = await this.uploadAndVerifyStream(
+        input,
+        storageReference,
+        fileHash,
       );
+    }
 
     const uploadedAt = new Date();
     const attachment = this.documentVideoRepository.create({
@@ -134,7 +164,7 @@ export class DocumentVideosService {
       document_id: input.documentId,
       original_name: safeOriginalName,
       mime_type: input.mimeType,
-      size_bytes: input.buffer.byteLength,
+      size_bytes: sizeBytes,
       file_hash: fileHash,
       storage_key: fileKey,
       uploaded_by_id: input.uploadedById || null,
@@ -520,20 +550,110 @@ export class DocumentVideosService {
     }
   }
 
-  private assertVideoPayload(buffer: Buffer, mimeType: string): void {
-    if (!buffer?.length) {
-      throw new BadRequestException('Arquivo de vídeo não enviado.');
-    }
-
-    if (!GOVERNED_VIDEO_ALLOWED_MIME_TYPES.includes(mimeType as never)) {
+  private assertVideoUpload(input: UploadVideoAttachmentInput): number {
+    if (!GOVERNED_VIDEO_ALLOWED_MIME_TYPES.includes(input.mimeType as never)) {
       throw new BadRequestException('Tipo de vídeo não permitido.');
     }
 
-    if (buffer.byteLength > GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES) {
+    const sizeBytes = input.buffer?.byteLength ?? input.sizeBytes;
+    if (!sizeBytes || sizeBytes <= 0) {
+      throw new BadRequestException('Arquivo de vídeo não enviado.');
+    }
+
+    if (sizeBytes > GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES) {
       throw new BadRequestException(
         `Vídeo excede o limite de ${(GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES / 1024 / 1024).toFixed(0)} MB.`,
       );
     }
+
+    if (input.buffer && input.buffer.byteLength !== sizeBytes) {
+      throw new BadRequestException('Tamanho do arquivo enviado inválido.');
+    }
+
+    if (input.stream && !/^[a-f0-9]{64}$/i.test(input.fileHash || '')) {
+      throw new BadRequestException('Hash do arquivo de vídeo inválido.');
+    }
+
+    return sizeBytes;
+  }
+
+  private async uploadAndVerifyStream(
+    input: Extract<UploadVideoAttachmentInput, { stream: Readable }>,
+    storageReference: Parameters<
+      DocumentStorageService['uploadFileWithCapability']
+    >[0],
+    expectedHash: string,
+  ): Promise<
+    Awaited<ReturnType<DocumentStorageService['uploadFileWithCapability']>>
+  > {
+    const hash = createHash('sha256');
+    let sizeBytes = 0;
+    const verifiedStream = new Transform({
+      transform(chunk: Buffer | string, _encoding, callback) {
+        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        sizeBytes += bytes.byteLength;
+        if (sizeBytes > GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES) {
+          callback(
+            new BadRequestException(
+              `Vídeo excede o limite de ${(GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES / 1024 / 1024).toFixed(0)} MB.`,
+            ),
+          );
+          return;
+        }
+        hash.update(bytes);
+        callback(null, bytes);
+      },
+    });
+    const transfer = pipeline(input.stream, verifiedStream);
+    const upload = this.documentStorageService.uploadFileWithCapability(
+      storageReference,
+      verifiedStream,
+      input.mimeType,
+    );
+    const [uploadResult, transferResult] = await Promise.allSettled([
+      upload,
+      transfer,
+    ]);
+
+    if (uploadResult.status === 'rejected') {
+      throw uploadResult.reason;
+    }
+
+    const uploadedReference = uploadResult.value;
+    if (transferResult.status === 'rejected') {
+      await cleanupUploadedFile(
+        this.logger,
+        `document-video:${input.module}:${input.documentId}`,
+        uploadedReference.key,
+        (key) =>
+          key === uploadedReference.key
+            ? this.documentStorageService.deleteFile(uploadedReference)
+            : Promise.resolve(),
+      );
+      throw transferResult.reason;
+    }
+
+    const actualHash = hash.digest('hex');
+    if (
+      sizeBytes !== input.sizeBytes ||
+      actualHash !== input.fileHash ||
+      actualHash !== expectedHash
+    ) {
+      await cleanupUploadedFile(
+        this.logger,
+        `document-video:${input.module}:${input.documentId}`,
+        uploadedReference.key,
+        (key) =>
+          key === uploadedReference.key
+            ? this.documentStorageService.deleteFile(uploadedReference)
+            : Promise.resolve(),
+      );
+      throw new BadRequestException(
+        'Conteúdo armazenado não corresponde ao vídeo inspecionado.',
+      );
+    }
+
+    return uploadedReference;
   }
 
   private sanitizeOriginalName(originalName?: string): string {

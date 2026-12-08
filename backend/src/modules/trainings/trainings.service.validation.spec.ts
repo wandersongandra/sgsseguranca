@@ -85,6 +85,9 @@ const makeService = (opts: { companyWideAccess?: boolean } = {}) => {
     findByEntityId: jest.fn().mockResolvedValue(null),
     upsertFromEntityEvent: jest.fn().mockResolvedValue(undefined),
   };
+  const signaturesService = {
+    findByDocument: jest.fn().mockResolvedValue([]),
+  };
 
   const service = new TrainingsService(
     trainingsRepository as never,
@@ -93,6 +96,7 @@ const makeService = (opts: { companyWideAccess?: boolean } = {}) => {
     documentGovernanceService as never,
     documentRegistryService as never,
     { issueToken: jest.fn().mockResolvedValue('token-mock') } as never,
+    signaturesService as never,
   );
 
   return {
@@ -102,6 +106,7 @@ const makeService = (opts: { companyWideAccess?: boolean } = {}) => {
     userRepo,
     queryBuilderBase,
     documentGovernanceService,
+    signaturesService,
   };
 };
 
@@ -529,5 +534,65 @@ describe('TrainingsService — validações de cadastro', () => {
         NotFoundException,
       );
     });
+
+    it('bloqueia remoção depois de assinatura registrada', async () => {
+      const {
+        service,
+        trainingsRepository,
+        documentGovernanceService,
+        signaturesService,
+      } = makeService();
+      const training = makeTraining({ row_version: 4 });
+      trainingsRepository.findOne.mockResolvedValueOnce(training);
+      signaturesService.findByDocument.mockResolvedValueOnce([{ id: 'sig-1' }]);
+
+      await expect(service.remove(training.id)).rejects.toThrow(
+        'Treinamento assinado não pode ser alterado',
+      );
+      expect(
+        documentGovernanceService.removeFinalDocumentReference,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('bloqueia remoção se assinatura entrar durante a esteira transacional', async () => {
+      const {
+        service,
+        trainingsRepository,
+        documentGovernanceService,
+        signaturesService,
+      } = makeService();
+      const training = makeTraining({ row_version: 4 });
+      const softDelete = jest.fn();
+      const manager = { getRepository: jest.fn(() => ({ softDelete })) };
+      trainingsRepository.findOne.mockResolvedValueOnce(training);
+      signaturesService.findByDocument
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: 'sig-1' }]);
+      documentGovernanceService.removeFinalDocumentReference.mockImplementationOnce(
+        async (input: {
+          removeEntityState?: (manager: unknown) => Promise<void>;
+        }) => {
+          await input.removeEntityState?.(manager);
+        },
+      );
+
+      await expect(service.remove(training.id)).rejects.toThrow(
+        'Treinamento assinado não pode ser alterado',
+      );
+      expect(softDelete).not.toHaveBeenCalled();
+    });
+  });
+
+  it('bloqueia atualização depois de assinatura registrada', async () => {
+    const { service, trainingsRepository, signaturesService } = makeService();
+    const training = makeTraining({ row_version: 4 });
+    trainingsRepository.findOne
+      .mockResolvedValueOnce(training)
+      .mockResolvedValueOnce({ id: training.id, row_version: 4 });
+    signaturesService.findByDocument.mockResolvedValueOnce([{ id: 'sig-1' }]);
+
+    await expect(
+      service.update(training.id, { nome: 'Outro treinamento' }),
+    ).rejects.toThrow('Treinamento assinado não pode ser alterado');
   });
 });

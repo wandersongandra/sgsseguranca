@@ -80,10 +80,6 @@ type AprRepositoryMock = {
     >;
   };
 };
-type SignatureLookupResult = Awaited<
-  ReturnType<SignaturesService['findByDocument']>
->;
-
 describe('AprsService', () => {
   let service: AprsService;
   let tenantService: Pick<TenantService, 'getTenantId' | 'getContext' | 'run'>;
@@ -265,12 +261,7 @@ describe('AprsService', () => {
       removeFinalDocumentReference: jest.fn(),
     };
     signaturesService = {
-      findByDocument: jest.fn(() => {
-        const result: SignatureLookupResult = [
-          { user_id: 'user-1', signature_data: 'assinatura' },
-        ] as SignatureLookupResult;
-        return Promise.resolve(result);
-      }),
+      findByDocument: jest.fn(() => Promise.resolve([])),
       resolveSignatureData: jest.fn((signature) =>
         Promise.resolve(signature.signature_data ?? null),
       ),
@@ -393,6 +384,7 @@ describe('AprsService', () => {
       aprLogsRepository as unknown as Repository<AprLog>,
       tenantService as TenantService,
       documentStorageService as DocumentStorageService,
+      signaturesService as SignaturesService,
     );
     const aprWorkflowService = new AprWorkflowService(
       aprRepository as unknown as Repository<Apr>,
@@ -960,6 +952,9 @@ describe('AprsService', () => {
         pdf_folder_path: 'aprs/company-1',
         pdf_original_name: 'APR-001_v1.pdf',
       });
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { user_id: 'user-1', signature_data: 'assinatura-sintetica' },
+    ]);
     (aprRepository as unknown as { manager: unknown }).manager = manager;
     (
       documentGovernanceService.registerFinalDocument as jest.Mock
@@ -1164,6 +1159,31 @@ describe('AprsService', () => {
     ).rejects.toThrow(
       /Somente APRs pendentes podem ser editadas pelo formulário\./,
     );
+  });
+
+  it('bloqueia atualização e exclusão depois da primeira assinatura ativa', async () => {
+    aprRepository.findOne.mockResolvedValue({
+      id: 'apr-1',
+      company_id: 'company-1',
+      status: AprStatus.PENDENTE,
+      pdf_file_key: null,
+      approval_steps: [],
+    });
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { id: 'signature-1', document_id: 'apr-1', document_type: 'APR' },
+    ]);
+
+    await expect(
+      service.update('apr-1', { titulo: 'APR alterada' }, 'user-1'),
+    ).rejects.toThrow('APR assinada não pode ter conteúdo');
+    await expect(service.remove('apr-1', 'user-1')).rejects.toThrow(
+      'APR assinada não pode ter conteúdo',
+    );
+
+    expect(aprRepository.save).not.toHaveBeenCalled();
+    expect(
+      documentGovernanceService.removeFinalDocumentReference,
+    ).not.toHaveBeenCalled();
   });
 
   it('registra cancelamento da APR na trilha imutável', async () => {

@@ -1,4 +1,8 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Repository } from 'typeorm';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { EpiAssignment } from './entities/epi-assignment.entity';
@@ -453,6 +457,62 @@ describe('EpiAssignmentsService', () => {
         assinatura_entrega: null,
         pdf_file_key: null,
       }) as unknown as EpiAssignment;
+
+    it.each([
+      {
+        operation: 'return',
+        label: 'assinatura',
+        state: {
+          assinatura_entrega: { signature_hash: 'signed-hash' } as never,
+          pdf_file_key: null,
+        },
+      },
+      {
+        operation: 'return',
+        label: 'PDF final',
+        state: {
+          pdf_file_key: 'documents/company-1/epi/final.pdf',
+        },
+      },
+      {
+        operation: 'replace',
+        label: 'assinatura',
+        state: {
+          assinatura_entrega: { signature_hash: 'signed-hash' } as never,
+          pdf_file_key: null,
+        },
+      },
+      {
+        operation: 'replace',
+        label: 'PDF final',
+        state: {
+          pdf_file_key: 'documents/company-1/epi/final.pdf',
+        },
+      },
+    ])(
+      '$operation rejeita mutação após $label',
+      async ({ operation, state }) => {
+        const { service, events } = harness({ ...entregue(), ...state });
+        const mutation =
+          operation === 'return'
+            ? service.returnAssignment(
+                'assignment-1',
+                {
+                  motivo_devolucao: 'fim do uso',
+                  assinatura_devolucao: signature,
+                },
+                'actor-1',
+              )
+            : service.replaceAssignment(
+                'assignment-1',
+                { motivo_substituicao: 'desgaste' },
+                'actor-1',
+              );
+
+        await expect(mutation).rejects.toBeInstanceOf(ConflictException);
+        expect(events).toEqual(['rollback']);
+      },
+    );
 
     it('create: baixa o estoque e audita com o manager, antes do commit', async () => {
       const { service, events, trx, auditLog } = harness();

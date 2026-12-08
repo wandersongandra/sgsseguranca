@@ -103,7 +103,7 @@ describe('DdsService', () => {
     PublicValidationGrantService,
     'issueToken'
   >;
-  let signatureRepository: { delete: jest.Mock };
+  let signatureRepository: { delete: jest.Mock; find: jest.Mock };
   let approvalRepository: { find: jest.Mock };
   let siteRepository: { findOne: jest.Mock };
   let userRepository: {
@@ -144,6 +144,7 @@ describe('DdsService', () => {
   beforeEach(() => {
     signatureRepository = {
       delete: jest.fn(() => Promise.resolve()),
+      find: jest.fn(() => Promise.resolve([])),
     };
     approvalRepository = {
       find: jest.fn(() =>
@@ -647,7 +648,7 @@ describe('DdsService', () => {
 
     await expect(
       service.update('dds-1', { tema: 'Novo tema' }),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toBeInstanceOf(ConflictException);
 
     expect(repository.save).not.toHaveBeenCalled();
   });
@@ -1123,7 +1124,7 @@ describe('DdsService', () => {
 
     await expect(
       service.updateStatus('dds-1', DdsStatus.PUBLICADO),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toBeInstanceOf(ConflictException);
 
     expect(repository.save).not.toHaveBeenCalled();
   });
@@ -1141,13 +1142,28 @@ describe('DdsService', () => {
       buffer: Buffer.from('%PDF-dds'),
     } as Express.Multer.File;
 
-    await expect(service.attachPdf('dds-1', file)).rejects.toThrow(
-      BadRequestException,
+    await expect(service.attachPdf('dds-1', file)).rejects.toBeInstanceOf(
+      ConflictException,
     );
 
     expect(documentStorageService.uploadFile).not.toHaveBeenCalled();
     expect(
       documentGovernanceService.registerFinalDocument,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia remoção de DDS com PDF final emitido', async () => {
+    repository.findOne.mockResolvedValue({
+      id: 'dds-1',
+      company_id: 'company-1',
+      pdf_file_key: 'documents/company-1/dds/dds-1/dds-final.pdf',
+    });
+
+    await expect(service.remove('dds-1')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    expect(
+      documentGovernanceService.removeFinalDocumentReference,
     ).not.toHaveBeenCalled();
   });
 
@@ -1165,6 +1181,7 @@ describe('DdsService', () => {
     };
     const manager = {
       getRepository: jest.fn(() => ({
+        find: jest.fn().mockResolvedValue([]),
         softDelete,
         createQueryBuilder: () => lockQuery,
       })),
@@ -1505,7 +1522,44 @@ describe('DdsService', () => {
     expect(signaturesService.replaceDocumentSignatures).not.toHaveBeenCalled();
   });
 
-  it('invalida assinaturas existentes quando o conteudo operacional do DDS muda', async () => {
+  it('bloqueia substituição das assinaturas já registradas', async () => {
+    repository.findOne.mockResolvedValue({
+      id: 'dds-1',
+      company_id: 'company-1',
+      status: DdsStatus.PUBLICADO,
+      facilitador_id: 'facilitador-1',
+      participants: [{ id: 'user-1' }],
+      is_modelo: false,
+    });
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      {
+        id: 'signature-1',
+        document_id: 'dds-1',
+        document_type: 'DDS',
+        user_id: 'user-1',
+      },
+    ]);
+
+    await expect(
+      service.replaceSignatures(
+        'dds-1',
+        {
+          participant_signatures: [
+            {
+              user_id: 'user-1',
+              signature_data: 'replacement',
+              type: 'digital',
+            },
+          ],
+        },
+        'operator-1',
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(signaturesService.replaceDocumentSignatures).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia alteração do DDS depois de assinaturas terem sido registradas', async () => {
     repository.findOne.mockResolvedValue({
       id: 'dds-1',
       company_id: 'company-1',
@@ -1518,25 +1572,24 @@ describe('DdsService', () => {
       participants: [{ id: 'user-1' }],
       is_modelo: false,
     });
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      {
+        id: 'signature-1',
+        document_id: 'dds-1',
+        document_type: 'DDS',
+        user_id: 'user-1',
+      },
+    ]);
 
     await expect(
       service.update('dds-1', {
         conteudo: 'Conteudo revisado',
         confirm_signature_reset: true,
       }),
-    ).resolves.toMatchObject({
-      id: 'dds-1',
-      conteudo: 'Conteudo revisado',
-    });
+    ).rejects.toBeInstanceOf(ConflictException);
 
-    // Soft delete pelo serviço de assinaturas, no manager da transação da
-    // edição; nunca o `delete` físico das linhas.
-    expect(signaturesService.removeByDocumentSystem).toHaveBeenCalledWith(
-      expect.anything(),
-      'dds-1',
-      'DDS',
-      { companyId: 'company-1', siteId: 'site-1' },
-    );
+    expect(transactionalDdsRepository.save).not.toHaveBeenCalled();
+    expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
     expect(signatureRepository.delete).not.toHaveBeenCalled();
   });
 

@@ -12,6 +12,7 @@ import { markAuthorizedStorageReference } from '../../shared/storage/storage-obj
 import { TenantService } from '../../shared/tenant/tenant.service';
 import type { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import type { DocumentRegistryService } from '../document-registry/document-registry.service';
+import type { SignaturesService } from '../signatures/signatures.service';
 import { Site } from '../sites/entities/site.entity';
 import { User } from '../users/entities/user.entity';
 import { CatsService } from './cats.service';
@@ -94,6 +95,9 @@ describe('CatsService', () => {
     'registerFinalDocument'
   >;
   let documentRegistryService: Pick<DocumentRegistryService, 'findByDocument'>;
+  let signaturesService: jest.Mocked<
+    Pick<SignaturesService, 'hasActiveSignatures'>
+  >;
   let auditService: Pick<AuditService, 'log'>;
 
   it('declara transformers nas narrativas e anexos criptografados', () => {
@@ -234,6 +238,9 @@ describe('CatsService', () => {
     documentRegistryService = {
       findByDocument: jest.fn().mockResolvedValue(null),
     };
+    signaturesService = {
+      hasActiveSignatures: jest.fn().mockResolvedValue(false),
+    };
     auditService = {
       log: jest.fn().mockResolvedValue(undefined),
     };
@@ -250,6 +257,7 @@ describe('CatsService', () => {
       {
         issueToken: jest.fn().mockResolvedValue('token-mock'),
       } as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
+      signaturesService as never,
     );
   });
 
@@ -575,6 +583,86 @@ describe('CatsService', () => {
 
       expect(lastInnerCatRepository).toBeUndefined();
     });
+
+    it('bloqueia atualização quando já existe um PDF final governado', async () => {
+      catsRepository.findOne.mockResolvedValue(
+        makeCat({ pdf_file_key: 'documents/cat/final.pdf', row_version: 4 }),
+      );
+      _rowVersionLockRead = { id: CAT_ID, row_version: 4 };
+
+      await expect(
+        service.update(CAT_ID, dto, 'user-1'),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(lastInnerCatRepository).toBeUndefined();
+      expect(catsRepository.save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { name: 'update', run: () => service.update(CAT_ID, dto, 'user-1') },
+      {
+        name: 'investigação',
+        run: () =>
+          service.startInvestigation(
+            CAT_ID,
+            { investigacao_detalhes: 'Análise' },
+            'user-1',
+          ),
+      },
+      {
+        name: 'fechamento',
+        run: () =>
+          service.close(CAT_ID, { plano_acao_fechamento: 'Ação' }, 'user-1'),
+      },
+    ])('bloqueia $name após assinatura ativa', async ({ run }) => {
+      catsRepository.findOne.mockResolvedValue(makeCat({ row_version: 4 }));
+      _rowVersionLockRead = { id: CAT_ID, row_version: 4 };
+      signaturesService.hasActiveSignatures.mockResolvedValue(true);
+
+      await expect(run()).rejects.toBeInstanceOf(ConflictException);
+      expect(catsRepository.save).not.toHaveBeenCalled();
+      expect(auditService.log).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('mutações após assinatura ativa', () => {
+    it.each(['inclusão', 'remoção'] as const)(
+      'bloqueia %s de anexo após assinatura sem alterar storage',
+      async (operation) => {
+        const attachment = {
+          id: 'attachment-1',
+          file_name: 'evidence.pdf',
+          file_key: 'cats/company-1/evidence.pdf',
+          file_type: 'application/pdf',
+          category: 'geral' as const,
+          uploaded_at: new Date('2026-03-19T10:00:00Z'),
+          uploaded_by_id: 'user-1',
+        };
+        const cat = makeCat({ attachments: [attachment] });
+        catsRepository.findOne.mockResolvedValue(cat);
+        _lockedCatRow = cat as unknown as Record<string, unknown>;
+        signaturesService.hasActiveSignatures.mockResolvedValue(true);
+        const mutation =
+          operation === 'inclusão'
+            ? service.addAttachment(
+                CAT_ID,
+                {
+                  fileBuffer: Buffer.from('synthetic'),
+                  originalName: 'evidence.pdf',
+                  mimeType: 'application/pdf',
+                },
+                'user-1',
+              )
+            : service.removeAttachment(CAT_ID, attachment.id, 'user-1');
+
+        await expect(mutation).rejects.toBeInstanceOf(ConflictException);
+        expect(
+          documentStorageService.uploadFileWithCapability,
+        ).not.toHaveBeenCalled();
+        expect(catsRepository.save).not.toHaveBeenCalled();
+        expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe.each([
@@ -935,6 +1023,31 @@ describe('CatsService', () => {
         fileHash: 'hash-cat-pdf',
       }),
     );
+  });
+
+  it('recusa substituir PDF registrado antes de tocar no storage', async () => {
+    catsRepository.findOne.mockResolvedValue(
+      makeCat({ status: 'fechada', pdf_file_key: undefined }),
+    );
+    (documentRegistryService.findByDocument as jest.Mock).mockResolvedValueOnce(
+      { id: 'registry-1', file_key: 'documents/company-1/cats/cat-final.pdf' },
+    );
+    const file = {
+      originalname: 'cat-final.pdf',
+      mimetype: 'application/pdf',
+      buffer: Buffer.from('pdf-replacement'),
+    } as Express.Multer.File;
+
+    await expect(service.attachPdf(CAT_ID, file, 'user-1')).rejects.toThrow(
+      'CAT já possui PDF final governado',
+    );
+
+    expect(
+      documentStorageService.uploadFileWithCapability,
+    ).not.toHaveBeenCalled();
+    expect(
+      documentGovernanceService.registerFinalDocument,
+    ).not.toHaveBeenCalled();
   });
 
   it('bloqueia emissao de PDF final para CAT que ainda nao foi fechada', async () => {

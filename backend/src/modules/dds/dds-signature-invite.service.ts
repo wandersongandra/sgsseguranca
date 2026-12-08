@@ -2,6 +2,8 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  forwardRef,
+  Inject,
   GoneException,
   Injectable,
   Logger,
@@ -92,6 +94,7 @@ export class DdsSignatureInviteService implements OnModuleInit {
     @InjectRepository(Dds)
     private readonly ddsRepository: Repository<Dds>,
     private readonly tenantService: TenantService,
+    @Inject(forwardRef(() => SignaturesService))
     private readonly signaturesService: SignaturesService,
     private readonly mailService: MailService,
     private readonly turnstileService: TurnstileService,

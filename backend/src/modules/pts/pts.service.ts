@@ -7,6 +7,7 @@
   Logger,
   NotFoundException,
   Optional,
+  forwardRef,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
@@ -245,6 +246,7 @@ export class PtsService {
     private readonly documentStorageService: DocumentStorageService,
     private readonly documentGovernanceService: DocumentGovernanceService,
     private readonly documentBundleService: DocumentBundleService,
+    @Inject(forwardRef(() => SignaturesService))
     private readonly signaturesService: SignaturesService,
     private readonly publicValidationGrantService: PublicValidationGrantService,
     private readonly forensicTrailService: ForensicTrailService,
@@ -256,7 +258,7 @@ export class PtsService {
 
   private assertPtDocumentMutable(pt: Pick<Pt, 'pdf_file_key'>) {
     if (pt.pdf_file_key) {
-      throw new BadRequestException(
+      throw new ConflictException(
         'PT com PDF final anexado. Edição bloqueada. Gere uma nova PT para alterar o documento.',
       );
     }
@@ -305,6 +307,27 @@ export class PtsService {
         'Evidências só podem ser alteradas enquanto a PT está pendente, aprovada ou expirada.',
       );
     }
+  }
+
+  private async assertPtUnsigned(
+    pt: Pick<Pt, 'id' | 'company_id'>,
+    message: string,
+  ): Promise<void> {
+    const signatures = await this.signaturesService.findByDocument(pt.id, 'PT');
+
+    if (signatures.length > 0) {
+      throw new ConflictException(message);
+    }
+  }
+
+  private async assertPtContentMutable(
+    pt: Pick<Pt, 'id' | 'company_id' | 'pdf_file_key'>,
+  ): Promise<void> {
+    this.assertPtDocumentMutable(pt);
+    await this.assertPtUnsigned(
+      pt,
+      'PT assinada não pode ter conteúdo alterado',
+    );
   }
 
   private encodeBase64Url(value: string): string {
@@ -1371,8 +1394,8 @@ export class PtsService {
           manager,
         );
 
+        await this.assertPtContentMutable(pt);
         this.assertPtEditableStatus(pt.status);
-        this.assertPtDocumentMutable(pt);
         const { executantes, status, ...requestedFields } = updatePtDto;
         const rest = pickPtMutableFields(requestedFields);
         this.preservePersistedChecklistAnexoRefs(pt, rest);
@@ -1876,6 +1899,10 @@ export class PtsService {
         id,
         async (lockedPt, manager) => {
           this.assertPtEvidenceMutable(lockedPt);
+          await this.assertPtUnsigned(
+            lockedPt,
+            'PT assinada não pode ter evidências alteradas',
+          );
           if (!lockedPt.site_id) {
             throw new BadRequestException(
               'PT sem obra/setor vinculado não pode receber evidência fotográfica.',
@@ -2035,6 +2062,10 @@ export class PtsService {
       id,
       async (pt, manager) => {
         this.assertPtEvidenceMutable(pt);
+        await this.assertPtUnsigned(
+          pt,
+          'PT assinada não pode ter evidências alteradas',
+        );
         const photos = pt.fotos_evidencia ?? [];
         const photo = photos[photoIndex];
         if (!photo) {
@@ -2124,8 +2155,12 @@ export class PtsService {
       saved = await this.executePtWorkflowTransition(
         id,
         async (lockedPt, manager) => {
-          this.assertPtEditableStatus(lockedPt.status);
           this.assertPtDocumentMutable(lockedPt);
+          this.assertPtEditableStatus(lockedPt.status);
+          await this.assertPtUnsigned(
+            lockedPt,
+            'PT assinada não pode ter anexos alterados',
+          );
           if (!lockedPt.site_id) {
             throw new BadRequestException(
               'PT sem obra/setor vinculado não pode receber anexo de checklist.',
@@ -2323,7 +2358,7 @@ export class PtsService {
     const saved = await this.executePtWorkflowTransition(
       id,
       async (pt, manager) => {
-        this.assertPtDocumentMutable(pt);
+        await this.assertPtContentMutable(pt);
         const status = pt.status as PtStatus;
         if (status !== PtStatus.PENDENTE && status !== PtStatus.APROVADA) {
           throw new BadRequestException(
@@ -2507,6 +2542,11 @@ export class PtsService {
           },
           select: ['id', 'signature_data_key'],
         });
+        if (replacedSignatureFiles.length > 0) {
+          throw new ConflictException(
+            'PT assinada não pode ter assinaturas substituídas',
+          );
+        }
         await signatureRepository.softDelete({
           document_id: pt.id,
           document_type: 'PT',
@@ -2670,8 +2710,9 @@ export class PtsService {
   async remove(id: string): Promise<void> {
     let removedFileKey: string | undefined;
     await this.executePtWorkflowTransition(id, async (pt, manager) => {
+      await this.assertPtUnsigned(pt, 'PT assinada não pode ser removida');
       if (pt.pdf_file_key) {
-        throw new BadRequestException(
+        throw new ConflictException(
           'Somente PTs sem PDF final podem ser removidas. Use os fluxos formais de cancelamento/encerramento para registros já emitidos.',
         );
       }
