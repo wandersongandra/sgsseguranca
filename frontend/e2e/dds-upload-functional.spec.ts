@@ -171,8 +171,27 @@ function apiFailureDiagnostic(
         : status === 404 || apiStatus === 404 || /not found/.test(message)
           ? 'not_found'
           : 'other';
+  const apiErrorKind = /cannot delete/.test(message)
+    ? 'route_not_found'
+    : /objeto de storage não encontrado para o recurso autorizado/.test(message)
+      ? 'storage_binding_not_found'
+      : /vídeo anexado não encontrado para o documento solicitado/.test(message)
+        ? 'attachment_not_found'
+        : /dds com id .* não encontrado/.test(message)
+          ? 'document_not_found'
+          : 'unclassified';
 
-  return prefix + '; HTTP ' + status + '; API status ' + apiStatus + '; error_class=' + errorClass;
+  return (
+    prefix +
+    '; HTTP ' +
+    status +
+    '; API status ' +
+    apiStatus +
+    '; error_class=' +
+    errorClass +
+    '; api_error_kind=' +
+    apiErrorKind
+  );
 }
 
 async function apiLogin(
@@ -251,12 +270,28 @@ test('API failure diagnostics expose request context without values', () => {
   );
 
   expect(diagnostic).toBe(
-    'method=DELETE; path=/dds/:ddsId/videos/:videoId; responder=API; HTTP 404; API status 404; error_class=not_found',
+    'method=DELETE; path=/dds/:ddsId/videos/:videoId; responder=API; HTTP 404; API status 404; error_class=not_found; api_error_kind=unclassified',
   );
   expect(diagnostic).not.toContain(sentinel);
   expect(diagnostic).not.toContain('synthetic-dds-id');
   expect(diagnostic).not.toContain('synthetic-attachment-id');
   expect(diagnostic).not.toContain('?');
+
+  const storageFailure = apiFailureDiagnostic(
+    404,
+    {
+      statusCode: 404,
+      message: 'Objeto de storage não encontrado para o recurso autorizado.',
+    },
+    {
+      method: 'DELETE',
+      path: '/dds/synthetic-dds-id/videos/synthetic-attachment-id',
+      headers: {},
+    },
+  );
+  expect(storageFailure).toContain('api_error_kind=storage_binding_not_found');
+  expect(storageFailure).not.toContain('synthetic-dds-id');
+  expect(storageFailure).not.toContain('synthetic-attachment-id');
 });
 
 test('failure diagnostics identify proxy and storage-double responses from headers', () => {
