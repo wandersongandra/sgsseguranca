@@ -207,6 +207,13 @@ describe('DocumentVideosService.uploadForDocument', () => {
     });
 
     expect(Buffer.concat(received)).toEqual(video);
+    expect(storage.uploadFileWithCapability).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(Readable),
+      'video/mp4',
+      undefined,
+      { contentLength: video.length },
+    );
     expect(result.attachment).toMatchObject({
       size_bytes: video.length,
       file_hash: createHash('sha256').update(video).digest('hex'),

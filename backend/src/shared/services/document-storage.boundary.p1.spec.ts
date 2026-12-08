@@ -117,6 +117,7 @@ describe('DocumentStorageService — P1 storage boundary', () => {
       expect.any(Buffer),
       'application/pdf',
       undefined,
+      undefined,
     );
     expect(provider.downloadFile).toHaveBeenCalledWith(object.key);
     expect(provider.deleteFile).toHaveBeenCalledWith(object.key);
@@ -150,6 +151,7 @@ describe('DocumentStorageService — P1 storage boundary', () => {
       reference.key,
       expect.any(Buffer),
       'application/pdf',
+      undefined,
       undefined,
     );
     expect(isAuthorizedStorageObjectReference(authorized)).toBe(true);

@@ -60,6 +60,11 @@ const toBufferChunk = (chunk: unknown): Buffer => {
   throw new Error('Chunk inválido recebido do stream S3.');
 };
 
+export interface StorageUploadOptions {
+  /** Exact byte length of the body; required for stream bodies. */
+  contentLength?: number;
+}
+
 @Injectable()
 export class S3Service implements OnModuleDestroy {
   private readonly logger = new Logger(S3Service.name);
@@ -133,6 +138,7 @@ export class S3Service implements OnModuleDestroy {
     file: Buffer | Readable,
     contentType: string,
     metadata?: Record<string, string>,
+    options?: StorageUploadOptions,
   ): Promise<string> {
     if (!this.useS3) {
       throw new Error('S3 is not enabled');
@@ -143,6 +149,11 @@ export class S3Service implements OnModuleDestroy {
         Bucket: this.bucketName,
         Key: key,
         Body: file,
+        // A stream body has no length the SDK can read; without it the PUT
+        // cannot be signed and fails before reaching the provider.
+        ...(options?.contentLength !== undefined
+          ? { ContentLength: options.contentLength }
+          : {}),
         ContentType: contentType,
         Metadata: metadata,
         // Cache control for CDN

@@ -610,6 +610,10 @@ export class DocumentVideosService {
         storageReference,
         verifiedStream,
         input.mimeType,
+        undefined,
+        // validateInput already checked sizeBytes against the limit; the
+        // transform below rejects any stream that sends more.
+        { contentLength: input.sizeBytes },
       )
       .catch((error: unknown) => {
         // Nobody will read the verified stream any more: stop the transfer so
