@@ -166,6 +166,28 @@ export class TrainingsService {
     );
   }
 
+  private withUserSiteScope(
+    where: FindOptionsWhere<Training>,
+    scope: ResolvedSiteAccessScope,
+  ): FindOptionsWhere<Training> | FindOptionsWhere<Training>[] {
+    if (scope.hasCompanyWideAccess) {
+      return where;
+    }
+
+    return [
+      { ...where, user: { site_id: In(scope.siteIds) } },
+      {
+        ...where,
+        user: {
+          site_links: {
+            company_id: scope.companyId,
+            site_id: In(scope.siteIds),
+          },
+        },
+      },
+    ];
+  }
+
   private applyUserSiteScope(
     query: {
       andWhere: (
@@ -176,11 +198,26 @@ export class TrainingsService {
     userAlias: string,
     scope: ResolvedSiteAccessScope,
   ) {
-    if (!scope.hasCompanyWideAccess) {
-      query.andWhere(`${userAlias}.site_id = :currentSiteId`, {
-        currentSiteId: scope.siteId,
-      });
+    if (scope.hasCompanyWideAccess) {
+      return;
     }
+
+    if (scope.siteIds.length === 0) {
+      query.andWhere('1 = 0');
+      return;
+    }
+
+    // Same rule as assertTenantOwnedUserReference: the user's primary site or
+    // one of the user's site links must be inside the actor's authorized sites.
+    query.andWhere(
+      `(${userAlias}.site_id IN (:...scopeSiteIds) OR EXISTS (
+        SELECT 1 FROM user_sites scope_user_site
+        WHERE scope_user_site.user_id = ${userAlias}.id
+          AND scope_user_site.company_id = :scopeCompanyId
+          AND scope_user_site.site_id IN (:...scopeSiteIds)
+      ))`,
+      { scopeSiteIds: scope.siteIds, scopeCompanyId: scope.companyId },
+    );
   }
 
   private async assertUserInCurrentScope(
@@ -814,10 +851,6 @@ export class TrainingsService {
     const limitDate = new Date();
     limitDate.setDate(now.getDate() + 30);
 
-    const siteWhere = !scope.hasCompanyWideAccess
-      ? { user: { site_id: scope.siteId } }
-      : {};
-
     const supersessionSelect = {
       id: true,
       user_id: true,
@@ -831,19 +864,17 @@ export class TrainingsService {
     const [total, expiredRaw, expiringSoonRaw] = await Promise.all([
       this.count(),
       this.trainingsRepository.find({
-        where: {
-          company_id: tenantId,
-          data_vencimento: LessThan(now),
-          ...siteWhere,
-        },
+        where: this.withUserSiteScope(
+          { company_id: tenantId, data_vencimento: LessThan(now) },
+          scope,
+        ),
         select: supersessionSelect,
       }),
       this.trainingsRepository.find({
-        where: {
-          company_id: tenantId,
-          data_vencimento: Between(now, limitDate),
-          ...siteWhere,
-        },
+        where: this.withUserSiteScope(
+          { company_id: tenantId, data_vencimento: Between(now, limitDate) },
+          scope,
+        ),
         select: supersessionSelect,
       }),
     ]);
@@ -999,21 +1030,11 @@ export class TrainingsService {
     const tenantId = scope.companyId;
 
     const scopedWhere = options?.where;
-    const where = Array.isArray(scopedWhere)
-      ? scopedWhere.map((clause) => ({
-          ...clause,
-          company_id: tenantId,
-          ...(!scope.hasCompanyWideAccess
-            ? { user: { site_id: scope.siteId } }
-            : {}),
-        }))
-      : ({
-          ...(scopedWhere ?? {}),
-          company_id: tenantId,
-          ...(!scope.hasCompanyWideAccess
-            ? { user: { site_id: scope.siteId } }
-            : {}),
-        } satisfies FindOptionsWhere<Training>);
+    const where = (
+      Array.isArray(scopedWhere) ? scopedWhere : [scopedWhere ?? {}]
+    ).flatMap((clause) =>
+      this.withUserSiteScope({ ...clause, company_id: tenantId }, scope),
+    );
 
     return this.trainingsRepository.count({
       ...(options ?? {}),

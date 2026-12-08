@@ -252,6 +252,39 @@ describe('DocumentVideosService.uploadForDocument', () => {
     expect(storage.deleteFile).toHaveBeenCalledTimes(1);
     expect(transaction).not.toHaveBeenCalled();
   });
+
+  it('se o storage recusar antes de ler os bytes, encerra o stream e não fica pendurado', async () => {
+    const video = Buffer.alloc(512 * 1024, 7);
+    const chunkSize = 16 * 1024;
+    const source = Readable.from(
+      (function* () {
+        for (let offset = 0; offset < video.length; offset += chunkSize) {
+          yield video.subarray(offset, offset + chunkSize);
+        }
+      })(),
+    );
+    storage.uploadFileWithCapability.mockRejectedValue(
+      new Error('storage indisponível'),
+    );
+
+    await expect(
+      service.uploadForDocument({
+        companyId: COMPANY_ID,
+        module: 'inspection',
+        documentId: DOCUMENT_ID,
+        stream: source,
+        sizeBytes: video.length,
+        fileHash: createHash('sha256').update(video).digest('hex'),
+        originalName: 'video.mp4',
+        mimeType: 'video/mp4',
+        uploadedById: 'user-1',
+      }),
+    ).rejects.toThrow('storage indisponível');
+
+    expect(source.destroyed).toBe(true);
+    expect(storage.deleteFile).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
+  });
 });
 
 // ---------------------------------------------------------------------------

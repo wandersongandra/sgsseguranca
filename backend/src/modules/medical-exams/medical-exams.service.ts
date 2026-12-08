@@ -117,11 +117,26 @@ export class MedicalExamsService {
     userAlias: string,
     scope: ResolvedSiteAccessScope,
   ) {
-    if (!scope.hasCompanyWideAccess) {
-      query.andWhere(`${userAlias}.site_id = :currentSiteId`, {
-        currentSiteId: scope.siteId,
-      });
+    if (scope.hasCompanyWideAccess) {
+      return;
     }
+
+    if (scope.siteIds.length === 0) {
+      query.andWhere('1 = 0');
+      return;
+    }
+
+    // Same rule as assertTenantOwnedUserReference: the user's primary site or
+    // one of the user's site links must be inside the actor's authorized sites.
+    query.andWhere(
+      `(${userAlias}.site_id IN (:...scopeSiteIds) OR EXISTS (
+        SELECT 1 FROM user_sites scope_user_site
+        WHERE scope_user_site.user_id = ${userAlias}.id
+          AND scope_user_site.company_id = :scopeCompanyId
+          AND scope_user_site.site_id IN (:...scopeSiteIds)
+      ))`,
+      { scopeSiteIds: scope.siteIds, scopeCompanyId: scope.companyId },
+    );
   }
 
   private async assertUserInCurrentScope(

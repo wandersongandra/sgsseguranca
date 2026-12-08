@@ -605,11 +605,19 @@ export class DocumentVideosService {
       },
     });
     const transfer = pipeline(input.stream, verifiedStream);
-    const upload = this.documentStorageService.uploadFileWithCapability(
-      storageReference,
-      verifiedStream,
-      input.mimeType,
-    );
+    const upload = this.documentStorageService
+      .uploadFileWithCapability(
+        storageReference,
+        verifiedStream,
+        input.mimeType,
+      )
+      .catch((error: unknown) => {
+        // Nobody will read the verified stream any more: stop the transfer so
+        // the pipeline settles instead of waiting on backpressure forever.
+        verifiedStream.destroy();
+        input.stream.destroy();
+        throw error;
+      });
     const [uploadResult, transferResult] = await Promise.allSettled([
       upload,
       transfer,
