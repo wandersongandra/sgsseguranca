@@ -107,6 +107,14 @@ function normalizeApiDiagnosticPath(path: string): string {
     .replace(/\/videos\/[^/]+(?=\/|$)/g, '/videos/:videoId');
 }
 
+function normalizeSignedObjectPath(signedUrl: string): string {
+  try {
+    return new URL(signedUrl).pathname === '/' ? '/' : '/:bucket/:objectKey';
+  } catch {
+    return '/:invalid-storage-path';
+  }
+}
+
 function classifyFailureResponder(
   payload: unknown,
   headers: Record<string, string>,
@@ -192,6 +200,21 @@ function apiFailureDiagnostic(
     '; api_error_kind=' +
     apiErrorKind
   );
+}
+
+function signedStorageFailureDiagnostic(
+  status: number,
+  signedUrl: string,
+  payload: unknown,
+  headers: Record<string, string>,
+): string {
+  return [
+    'method=GET',
+    'path=' + normalizeSignedObjectPath(signedUrl),
+    'responder=' + classifyFailureResponder(payload, headers),
+    'HTTP ' + status,
+    'error_class=' + (status === 404 ? 'not_found' : 'other'),
+  ].join('; ');
 }
 
 async function apiLogin(
@@ -299,6 +322,21 @@ test('failure diagnostics identify proxy and storage-double responses from heade
   expect(classifyFailureResponder(null, { 'x-amz-request-id': 'synthetic-request-id' })).toBe(
     'storage double',
   );
+});
+
+test('signed storage diagnostics omit query strings and object identifiers', () => {
+  const diagnostic = signedStorageFailureDiagnostic(
+    404,
+    'http://localhost:9000/private-bucket/tenant-42/dds-17/video-3.mp4?X-Amz-Signature=synthetic-signature',
+    null,
+    { 'x-s3mock-error': 'NoSuchKey' },
+  );
+
+  expect(diagnostic).toBe(
+    'method=GET; path=/:bucket/:objectKey; responder=storage double; HTTP 404; error_class=not_found',
+  );
+  expect(diagnostic).not.toContain('synthetic-signature');
+  expect(diagnostic).not.toContain('tenant-42');
 });
 
 test.use({
@@ -538,6 +576,34 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage metadata integrity
   const signedUrl = access.payload.url;
   const browserStorageUrl = new URL(signedUrl);
   expect(browserStorageUrl.origin).toBe('http://localhost:9000');
+  const download = await request.get(signedUrl).catch(() => null);
+  if (!download) {
+    throw new Error(
+      'method=GET; path=/:bucket/:objectKey; responder=unknown; transport_error',
+    );
+  }
+  const downloadHeaders = await download.headers();
+  if (download.status() !== 200) {
+    let payload: unknown = null;
+    if (downloadHeaders['content-type']?.includes('json')) {
+      payload = await download.json().catch(() => null);
+    }
+    throw new Error(
+      'Signed storage download failed (' +
+        signedStorageFailureDiagnostic(
+          download.status(),
+          signedUrl,
+          payload,
+          downloadHeaders,
+        ) +
+        ')',
+    );
+  }
+  expect(
+    createHash('sha256')
+      .update(await download.body())
+      .digest('hex'),
+  ).toBe(expectedHash);
 
   const deleteCsrf = await browserApi(page, { path: '/auth/csrf' });
   expect(deleteCsrf.status).toBe(200);
@@ -572,6 +638,29 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage metadata integrity
     companyId: user.company_id,
   });
   expect(afterDelete.status).toBe(404);
+  const deletedObject = await request.get(signedUrl).catch(() => null);
+  if (!deletedObject) {
+    throw new Error(
+      'method=GET; path=/:bucket/:objectKey; responder=unknown; transport_error after deletion',
+    );
+  }
+  if (deletedObject.status() !== 404) {
+    const headers = await deletedObject.headers();
+    let payload: unknown = null;
+    if (headers['content-type']?.includes('json')) {
+      payload = await deletedObject.json().catch(() => null);
+    }
+    throw new Error(
+      'Deleted object remained accessible (' +
+        signedStorageFailureDiagnostic(
+          deletedObject.status(),
+          signedUrl,
+          payload,
+          headers,
+        ) +
+        ')',
+    );
+  }
   console.log('PASS authorized deletion removed the database attachment and invalidated API access');
 
   const collaborator = await apiLogin(page, collaboratorCpf!, collaboratorPassword!);
