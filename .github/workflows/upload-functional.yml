@@ -324,7 +324,7 @@ jobs:
 
       - name: Upload sanitized browser screenshots and visible text
         if: always() && steps.browser_test.outcome == 'failure'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: disposable-browser-context-${{ github.run_id }}
           path: |
@@ -334,7 +334,7 @@ jobs:
           retention-days: 7
       - name: Upload sanitized Playwright traces
         if: always() && steps.browser_test.outcome == 'failure' && steps.sanitize_artifacts.outcome == 'success'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: disposable-browser-traces-${{ github.run_id }}
           path: frontend/test-results/**/trace.zip
