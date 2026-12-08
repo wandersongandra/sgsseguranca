@@ -92,6 +92,33 @@ const TRAINING_LIST_SELECT: FindOptionsSelect<Training> = {
   updated_at: true,
 };
 
+// Fields a training update may change. Anything else in the payload is ignored.
+const TRAINING_UPDATABLE_FIELDS = [
+  'nome',
+  'nr_codigo',
+  'carga_horaria',
+  'obrigatorio_para_funcao',
+  'bloqueia_operacao_quando_vencido',
+  'data_conclusao',
+  'data_vencimento',
+  'certificado_url',
+  'user_id',
+  'auditado_por_id',
+  'data_auditoria',
+  'resultado_auditoria',
+  'notas_auditoria',
+] as const satisfies ReadonlyArray<keyof UpdateTrainingDto>;
+
+function pickDefinedTrainingChanges(dto: UpdateTrainingDto): Partial<Training> {
+  const changes: Record<string, unknown> = {};
+  for (const field of TRAINING_UPDATABLE_FIELDS) {
+    if (dto[field] !== undefined) {
+      changes[field] = dto[field];
+    }
+  }
+  return changes;
+}
+
 @Injectable()
 export class TrainingsService {
   private readonly logger = new Logger(TrainingsService.name);
@@ -693,6 +720,21 @@ export class TrainingsService {
     };
   }
 
+  private assertTrainingDateOrder(
+    conclusao: Date | string | null | undefined,
+    vencimento: Date | string | null | undefined,
+  ): void {
+    if (
+      conclusao &&
+      vencimento &&
+      new Date(vencimento) <= new Date(conclusao)
+    ) {
+      throw new BadRequestException(
+        'Data de vencimento não pode ser anterior à data de conclusão.',
+      );
+    }
+  }
+
   async update(id: string, updateTrainingDto: UpdateTrainingDto) {
     if (updateTrainingDto.company_id !== undefined) {
       throw new BadRequestException(
@@ -717,63 +759,11 @@ export class TrainingsService {
         this.getSiteAccessScopeOrThrow(),
       );
     }
-    const conclusao =
-      updateTrainingDto.data_conclusao ?? training.data_conclusao;
-    const vencimento =
-      updateTrainingDto.data_vencimento ?? training.data_vencimento;
-    if (
-      conclusao &&
-      vencimento &&
-      new Date(vencimento) <= new Date(conclusao)
-    ) {
-      throw new BadRequestException(
-        'Data de vencimento não pode ser anterior à data de conclusão.',
-      );
-    }
-    Object.assign(training, {
-      ...(updateTrainingDto.nome !== undefined
-        ? { nome: updateTrainingDto.nome }
-        : {}),
-      ...(updateTrainingDto.nr_codigo !== undefined
-        ? { nr_codigo: updateTrainingDto.nr_codigo }
-        : {}),
-      ...(updateTrainingDto.carga_horaria !== undefined
-        ? { carga_horaria: updateTrainingDto.carga_horaria }
-        : {}),
-      ...(updateTrainingDto.obrigatorio_para_funcao !== undefined
-        ? { obrigatorio_para_funcao: updateTrainingDto.obrigatorio_para_funcao }
-        : {}),
-      ...(updateTrainingDto.bloqueia_operacao_quando_vencido !== undefined
-        ? {
-            bloqueia_operacao_quando_vencido:
-              updateTrainingDto.bloqueia_operacao_quando_vencido,
-          }
-        : {}),
-      ...(updateTrainingDto.data_conclusao !== undefined
-        ? { data_conclusao: updateTrainingDto.data_conclusao }
-        : {}),
-      ...(updateTrainingDto.data_vencimento !== undefined
-        ? { data_vencimento: updateTrainingDto.data_vencimento }
-        : {}),
-      ...(updateTrainingDto.certificado_url !== undefined
-        ? { certificado_url: updateTrainingDto.certificado_url }
-        : {}),
-      ...(updateTrainingDto.user_id !== undefined
-        ? { user_id: updateTrainingDto.user_id }
-        : {}),
-      ...(updateTrainingDto.auditado_por_id !== undefined
-        ? { auditado_por_id: updateTrainingDto.auditado_por_id }
-        : {}),
-      ...(updateTrainingDto.data_auditoria !== undefined
-        ? { data_auditoria: updateTrainingDto.data_auditoria }
-        : {}),
-      ...(updateTrainingDto.resultado_auditoria !== undefined
-        ? { resultado_auditoria: updateTrainingDto.resultado_auditoria }
-        : {}),
-      ...(updateTrainingDto.notas_auditoria !== undefined
-        ? { notas_auditoria: updateTrainingDto.notas_auditoria }
-        : {}),
-    });
+    this.assertTrainingDateOrder(
+      updateTrainingDto.data_conclusao ?? training.data_conclusao,
+      updateTrainingDto.data_vencimento ?? training.data_vencimento,
+    );
+    Object.assign(training, pickDefinedTrainingChanges(updateTrainingDto));
     // Sem isto, um `attachPdf` confirmado entre a leitura e este `save` seria
     // desfeito (o `save` reverte `pdf_file_key`/hash para os valores lidos).
     return this.trainingsRepository.manager.transaction(async (manager) => {
