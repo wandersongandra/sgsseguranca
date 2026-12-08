@@ -127,5 +127,10 @@ describe("PhotographicReportWorkspace finalized report", () => {
     expect(
       screen.getByRole("button", { name: /Finalizar relatório/ }),
     ).toBeDisabled();
+    expect(
+      await screen.findByRole("button", { name: "Excluir foto 07" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Salvar ordem/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Salvar foto/ })).toBeDisabled();
   });
 });
