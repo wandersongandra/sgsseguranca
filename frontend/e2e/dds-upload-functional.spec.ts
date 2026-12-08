@@ -100,6 +100,34 @@ async function browserApi(
   );
 }
 
+function apiFailureDiagnostic(status: number, payload: unknown): string {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return `HTTP ${status}; API status unavailable; error_class=unstructured`;
+  }
+
+  const body = payload as Record<string, unknown>;
+  const message = [body.error, body.message]
+    .flatMap((value) => (Array.isArray(value) ? value : [value]))
+    .filter((value): value is string => typeof value === 'string')
+    .join(' ')
+    .toLowerCase();
+  const apiStatus =
+    typeof body.statusCode === 'number' && Number.isInteger(body.statusCode)
+      ? body.statusCode
+      : 'unavailable';
+  const errorClass = /csrf/.test(message)
+    ? 'csrf'
+    : status === 401 || apiStatus === 401 || /unauthorized/.test(message)
+      ? 'unauthorized'
+      : status === 403 || apiStatus === 403 || /forbidden/.test(message)
+        ? 'forbidden'
+        : status === 404 || apiStatus === 404 || /not found/.test(message)
+          ? 'not_found'
+          : 'other';
+
+  return `HTTP ${status}; API status ${apiStatus}; error_class=${errorClass}`;
+}
+
 async function apiLogin(
   page: import('@playwright/test').Page,
   userCpf: string,
@@ -157,6 +185,18 @@ test('browser diagnostics omit URL queries and credential-like values', () => {
     'CORS blocked https://storage.example.invalid/bucket/object Bearer [REDACTED]',
   );
   expect(diagnostic).not.toContain('?');
+});
+
+test('API failure diagnostics expose only status and a fixed category', () => {
+  const sentinel = 'synthetic-secret-must-not-appear';
+  const diagnostic = apiFailureDiagnostic(404, {
+    statusCode: 404,
+    error: 'Not Found',
+    message: sentinel,
+  });
+
+  expect(diagnostic).toBe('HTTP 404; API status 404; error_class=not_found');
+  expect(diagnostic).not.toContain(sentinel);
 });
 
 test.use({
@@ -427,7 +467,10 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
     accessToken,
     companyId: user.company_id,
   });
-  expect(removed.status).toBe(200);
+  expect(
+    removed.status,
+    `DELETE attachment failed (${apiFailureDiagnostic(removed.status, removed.payload)})`,
+  ).toBe(200);
   expect(removed.payload?.attachments).toEqual([]);
   expect(removed.payload?.attachment?.removed_at).toBeTruthy();
   const afterDelete = await browserApi(page, {
