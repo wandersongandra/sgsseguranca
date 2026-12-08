@@ -395,7 +395,7 @@ export class DocumentVideosService {
     // entre elas): uma falha da trilha forense devolvia 500 com o anexo já
     // removido e o arquivo já apagado, e duas remoções simultâneas apagavam o
     // arquivo e registravam o evento duas vezes.
-    const savedAttachment =
+    const { attachment: savedAttachment, storageReference } =
       await this.documentVideoRepository.manager.transaction(
         async (manager) => {
           const repository = manager.getRepository(DocumentVideoAttachment);
@@ -416,6 +416,23 @@ export class DocumentVideosService {
               'Vídeo anexado não encontrado para o documento solicitado.',
             );
           }
+
+          // Autorize enquanto o vínculo ainda está visível sob RLS; a
+          // capability permanece válida para a limpeza após o commit.
+          const reference =
+            this.documentStorageService.referenceForExistingObject(
+              locked.storage_key,
+              {
+                resourceType: 'document-video',
+                resourceId: locked.id,
+              },
+              'p1-document-storage-deleteFile',
+            );
+          const authorizedReference =
+            await this.documentStorageService.resolveExistingReference(
+              reference,
+              'delete',
+            );
 
           locked.removed_at = new Date();
           locked.removed_by_id = input.removedById || null;
@@ -442,7 +459,10 @@ export class DocumentVideosService {
             { manager },
           );
 
-          return persisted;
+          return {
+            attachment: persisted,
+            storageReference: authorizedReference,
+          };
         },
       );
 
@@ -450,16 +470,7 @@ export class DocumentVideosService {
     // continua best-effort: falha vira `pending_manual_cleanup` no log).
     let storageCleanup: 'deleted' | 'pending_manual_cleanup' = 'deleted';
     try {
-      await this.documentStorageService.deleteFile(
-        this.documentStorageService.referenceForExistingObject(
-          savedAttachment.storage_key,
-          {
-            resourceType: 'document-video',
-            resourceId: savedAttachment.id,
-          },
-          'p1-document-storage-deleteFile',
-        ),
-      );
+      await this.documentStorageService.deleteFile(storageReference);
     } catch (error) {
       storageCleanup = 'pending_manual_cleanup';
       this.logger.warn({
