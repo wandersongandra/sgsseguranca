@@ -1167,6 +1167,74 @@ describe('DdsService', () => {
     ).not.toHaveBeenCalled();
   });
 
+  it('bloqueia remoção de DDS auditado mesmo sem PDF final', async () => {
+    repository.findOne.mockResolvedValue({
+      id: 'dds-1',
+      company_id: 'company-1',
+      status: DdsStatus.AUDITADO,
+      pdf_file_key: null,
+    });
+
+    await expect(service.remove('dds-1')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(
+      documentGovernanceService.removeFinalDocumentReference,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia remoção se o DDS é auditado antes da exclusão sob lock', async () => {
+    const dds = {
+      id: 'dds-1',
+      company_id: 'company-1',
+      status: DdsStatus.RASCUNHO,
+      pdf_file_key: null,
+      version: 1,
+    } as unknown as Dds;
+    const softDelete = jest.fn();
+    const lockQuery = {
+      whereInIds: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      setLock: jest.fn().mockReturnThis(),
+      getOne: jest.fn().mockResolvedValue({
+        ...dds,
+        status: DdsStatus.AUDITADO,
+      }),
+    };
+    const manager = {
+      getRepository: jest.fn(() => ({
+        softDelete,
+        createQueryBuilder: () => lockQuery,
+      })),
+    };
+    repository.findOne.mockResolvedValue(dds);
+    (
+      documentGovernanceService.removeFinalDocumentReference as jest.Mock
+    ).mockImplementation(async (input: RemoveFinalDocumentReferenceInput) => {
+      await input.removeEntityState?.(manager as never);
+    });
+
+    await expect(service.remove('dds-1')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(lockQuery.setLock).toHaveBeenCalledWith('pessimistic_write');
+    expect(softDelete).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia remoção de vídeo de DDS auditado', async () => {
+    repository.findOne.mockResolvedValue({
+      id: 'dds-1',
+      company_id: 'company-1',
+      status: DdsStatus.AUDITADO,
+      pdf_file_key: null,
+    });
+
+    await expect(
+      service.removeVideoAttachment('dds-1', 'attachment-1'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(documentVideosService.removeFromDocument).not.toHaveBeenCalled();
+  });
+
   it('remove o DDS via esteira central e aplica a policy de lifecycle', async () => {
     const dds = {
       id: 'dds-1',

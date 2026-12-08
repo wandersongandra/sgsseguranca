@@ -1,5 +1,5 @@
 ﻿import { DeepPartial, IsNull, Repository } from 'typeorm';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { PhotographicReportsService } from './photographic-reports.service';
 import {
   PhotographicReport,
@@ -20,10 +20,13 @@ type ReportRepoMock = Pick<
   Repository<PhotographicReport>,
   'create' | 'save' | 'delete' | 'softDelete' | 'findOne' | 'createQueryBuilder'
 >;
-type DayRepoMock = Pick<Repository<PhotographicReportDay>, 'create' | 'save'>;
+type DayRepoMock = Pick<
+  Repository<PhotographicReportDay>,
+  'create' | 'save' | 'findOne' | 'delete'
+>;
 type ImageRepoMock = Pick<
   Repository<PhotographicReportImage>,
-  'save' | 'findOne'
+  'save' | 'findOne' | 'find' | 'delete'
 >;
 type ExportRepoMock = Pick<Repository<PhotographicReportExport>, 'save'>;
 type DeleteFileMock = jest.MockedFunction<DocumentStorageService['deleteFile']>;
@@ -43,10 +46,14 @@ describe('PhotographicReportsService', () => {
   const dayRepository: jest.Mocked<DayRepoMock> = {
     create: jest.fn(),
     save: jest.fn(),
+    findOne: jest.fn(),
+    delete: jest.fn(),
   };
   const imageRepository: jest.Mocked<ImageRepoMock> = {
     save: jest.fn(),
     findOne: jest.fn(),
+    find: jest.fn(),
+    delete: jest.fn(),
   };
   const exportRepository: jest.Mocked<ExportRepoMock> = {
     save: jest.fn(),
@@ -112,6 +119,10 @@ describe('PhotographicReportsService', () => {
     jest.clearAllMocks();
     signaturesService.findByDocument.mockResolvedValue([]);
     (reportRepository as unknown as { manager?: unknown }).manager = undefined;
+    dayRepository.findOne.mockResolvedValue(null);
+    dayRepository.delete.mockResolvedValue({ affected: 0, raw: [] });
+    imageRepository.find.mockResolvedValue([]);
+    imageRepository.delete.mockResolvedValue({ affected: 0, raw: [] });
     reportQueryBuilder = {
       leftJoinAndSelect: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
@@ -281,6 +292,96 @@ describe('PhotographicReportsService', () => {
       'audit insert failed',
     );
 
+    expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    PhotographicReportStatus.FINALIZADO,
+    PhotographicReportStatus.EXPORTADO,
+  ])('não remove foto de relatório %s', async (status) => {
+    const report = {
+      id: 'report-1',
+      company_id: 'company-1',
+      status,
+      deleted_at: null,
+      days: [],
+      images: [],
+      exports: [],
+    } as unknown as PhotographicReport;
+    reportRepository.findOne.mockResolvedValue(report);
+    imageRepository.findOne.mockResolvedValue({
+      id: 'image-1',
+      report_id: 'report-1',
+      company_id: 'company-1',
+      image_url: 'companies/company-1/report-1/images/image.jpg',
+    } as unknown as PhotographicReportImage);
+
+    await expect(
+      service.removeImage('report-1', 'image-1'),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(imageRepository.delete).not.toHaveBeenCalled();
+    expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    PhotographicReportStatus.FINALIZADO,
+    PhotographicReportStatus.EXPORTADO,
+  ])('não remove dia de relatório %s', async (status) => {
+    reportRepository.findOne.mockResolvedValue({
+      id: 'report-1',
+      company_id: 'company-1',
+      status,
+      deleted_at: null,
+      days: [],
+      images: [],
+      exports: [],
+    } as unknown as PhotographicReport);
+    dayRepository.findOne.mockResolvedValue({
+      id: 'day-1',
+      report_id: 'report-1',
+      company_id: 'company-1',
+    } as unknown as PhotographicReportDay);
+
+    await expect(service.removeDay('report-1', 'day-1')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+
+    expect(dayRepository.delete).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia remoção de dias e fotos do relatório depois de uma assinatura', async () => {
+    reportRepository.findOne.mockResolvedValue({
+      id: 'report-1',
+      company_id: 'company-1',
+      status: PhotographicReportStatus.EM_EDICAO,
+      deleted_at: null,
+      days: [],
+      images: [],
+      exports: [],
+    } as unknown as PhotographicReport);
+    imageRepository.findOne.mockResolvedValue({
+      id: 'image-1',
+      report_id: 'report-1',
+      company_id: 'company-1',
+      image_url: 'companies/company-1/report-1/images/image.jpg',
+    } as unknown as PhotographicReportImage);
+    dayRepository.findOne.mockResolvedValue({
+      id: 'day-1',
+      report_id: 'report-1',
+      company_id: 'company-1',
+    } as unknown as PhotographicReportDay);
+    signaturesService.findByDocument.mockResolvedValue([{ id: 'sig-1' }]);
+
+    await expect(service.removeImage('report-1', 'image-1')).rejects.toThrow(
+      'Relatório assinado não pode ser alterado',
+    );
+    await expect(service.removeDay('report-1', 'day-1')).rejects.toThrow(
+      'Relatório assinado não pode ser alterado',
+    );
+
+    expect(imageRepository.delete).not.toHaveBeenCalled();
+    expect(dayRepository.delete).not.toHaveBeenCalled();
     expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
   });
 

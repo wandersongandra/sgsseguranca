@@ -3484,6 +3484,41 @@ describe('ChecklistsService', () => {
         ).not.toHaveBeenCalled();
       });
 
+      it('bloqueia remoção de itens de checklist assinado', async () => {
+        jest
+          .spyOn(service, 'findOneEntity')
+          .mockResolvedValue(signedChecklist());
+        _rowVersionLockRead = { id: 'checklist-1', row_version: 4 };
+
+        await expect(
+          service.update('checklist-1', { itens: [] }),
+        ).rejects.toThrow('Checklist assinado não pode ser alterado');
+
+        expect(repository.save).not.toHaveBeenCalled();
+        expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
+        expect(
+          signaturesService.cleanupRemovedSignatureEvidence,
+        ).not.toHaveBeenCalled();
+      });
+
+      it('bloqueia remoção de foto de item de checklist assinado', async () => {
+        const checklist = signedChecklist();
+        checklist.itens = [
+          { item: 'Verificar trava', status: 'ok', fotos: ['foto-governada'] },
+        ];
+        jest.spyOn(service, 'findOneEntity').mockResolvedValue(checklist);
+        _rowVersionLockRead = { id: 'checklist-1', row_version: 4 };
+
+        await expect(
+          service.update('checklist-1', {
+            itens: [{ item: 'Verificar trava', status: 'ok', fotos: [] }],
+          }),
+        ).rejects.toThrow('Checklist assinado não pode ser alterado');
+
+        expect(repository.save).not.toHaveBeenCalled();
+        expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
+      });
+
       it('bloqueia update mesmo quando o campo não altera o conteúdo documental', async () => {
         jest
           .spyOn(service, 'findOneEntity')

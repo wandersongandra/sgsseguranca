@@ -687,6 +687,14 @@ export class PhotographicReportsService {
     report: PhotographicReport,
     nextStatus: PhotographicReportStatus,
   ): void {
+    this.assertPhotographicReportContentMutable(report);
+
+    report.status = nextStatus;
+  }
+
+  private assertPhotographicReportContentMutable(
+    report: Pick<PhotographicReport, 'status'>,
+  ): void {
     if (
       report.status === PhotographicReportStatus.FINALIZADO ||
       report.status === PhotographicReportStatus.EXPORTADO
@@ -695,8 +703,6 @@ export class PhotographicReportsService {
         'Relatórios finalizados ou exportados são imutáveis. Use o fluxo formal de revisão.',
       );
     }
-
-    report.status = nextStatus;
   }
 
   private async assertPhotographicReportUnsigned(
@@ -1528,6 +1534,7 @@ export class PhotographicReportsService {
         details: { dayId },
       },
       async (report, manager) => {
+        this.assertPhotographicReportContentMutable(report);
         await this.ensureDayBelongsToReport(report, dayId, manager);
         await this.dayRepositoryFor(manager).delete({
           id: dayId,
@@ -1907,6 +1914,7 @@ export class PhotographicReportsService {
         details: { imageId },
       },
       async (report, manager) => {
+        this.assertPhotographicReportContentMutable(report);
         const image = await this.ensureImageBelongsToReport(
           report,
           imageId,

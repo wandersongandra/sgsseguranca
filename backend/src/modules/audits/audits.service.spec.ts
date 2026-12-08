@@ -815,6 +815,39 @@ describe('AuditsService', () => {
     ).not.toHaveBeenCalled();
   });
 
+  it('bloqueia remoção de evidência da auditoria depois de assinatura', async () => {
+    tenantRepo.findOne.mockResolvedValue({
+      id: 'audit-1',
+      company_id: 'company-1',
+      pdf_file_key: null,
+      checklist_respostas: [
+        {
+          sectionId: 'section-1',
+          questionId: 'question-1',
+          evidences: [{ id: 'evidence-1', fileName: 'evidence.jpg' }],
+        },
+      ],
+    });
+    signaturesService.findByDocument.mockResolvedValue([{ id: 'sig-1' }]);
+
+    await expect(
+      service.update(
+        'audit-1',
+        {
+          checklist_respostas: [
+            {
+              sectionId: 'section-1',
+              questionId: 'question-1',
+              evidences: [],
+            },
+          ],
+        } as never,
+        'company-1',
+      ),
+    ).rejects.toThrow('Auditoria assinada não pode ser alterada');
+    expect(lockRepository.save).not.toHaveBeenCalled();
+  });
+
   it('bloqueia remoção se assinatura entrar durante a esteira transacional', async () => {
     const audit = {
       id: 'audit-1',

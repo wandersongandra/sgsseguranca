@@ -24,7 +24,7 @@ describe('TrainingsService governed pdf', () => {
   >;
   let documentGovernanceService: Pick<
     DocumentGovernanceService,
-    'registerFinalDocument'
+    'registerFinalDocument' | 'removeFinalDocumentReference'
   >;
   let documentRegistryService: Pick<DocumentRegistryService, 'findByDocument'>;
   let metricsService: Pick<MetricsService, 'incrementTrainingRegistered'>;
@@ -89,6 +89,7 @@ describe('TrainingsService governed pdf', () => {
           } as unknown as DocumentRegistryEntry,
         }),
       ),
+      removeFinalDocumentReference: jest.fn(),
     };
     documentRegistryService = {
       findByDocument: jest.fn(() => Promise.resolve(null)),
@@ -279,5 +280,32 @@ describe('TrainingsService governed pdf', () => {
       documentCode: 'TRN-2026-NR35',
       url: 'https://storage.example.com/training.pdf',
     });
+  });
+
+  it('remove bloqueia treinamento com certificado PDF final', async () => {
+    (repository.findOne as jest.Mock).mockResolvedValue(
+      makeTraining({ pdf_file_key: 'documents/company-1/training/final.pdf' }),
+    );
+
+    await expect(service.remove('training-1')).rejects.toThrow(
+      'Somente treinamentos sem certificado (PDF) final podem ser removidos',
+    );
+    expect(
+      documentGovernanceService.removeFinalDocumentReference,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('remove bloqueia treinamento assinado', async () => {
+    (repository.findOne as jest.Mock).mockResolvedValue(makeTraining());
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { id: 'signature-1' },
+    ]);
+
+    await expect(service.remove('training-1')).rejects.toThrow(
+      'Treinamento assinado não pode ser alterado',
+    );
+    expect(
+      documentGovernanceService.removeFinalDocumentReference,
+    ).not.toHaveBeenCalled();
   });
 });
