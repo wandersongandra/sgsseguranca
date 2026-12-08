@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import {
   browserUiLogin,
+  navigateToAuthenticatedRoute,
   persistRunnerAuthState,
   requireLocalApiOrigin,
   requireRunnerEnv,
@@ -293,7 +294,10 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   const video = await readFile(fixturePath!);
   expect(video.subarray(4, 8).toString()).toBe('ftyp');
   const expectedHash = createHash('sha256').update(video).digest('hex');
-  await page.goto(`/dashboard/dds/edit/${encodeURIComponent(ddsId)}?resume_videos=1`);
+  await navigateToAuthenticatedRoute(
+    page,
+    `/dashboard/dds/edit/${encodeURIComponent(ddsId)}?resume_videos=1`,
+  );
   await expect(page.getByRole('heading', { name: 'Vídeos governados' })).toBeVisible();
   const uploadResponsePromise = page.waitForResponse(
     (response) =>

@@ -1,6 +1,10 @@
 import { expect, test, type Route } from '@playwright/test';
 import { expectInputAvoidsIosZoom, expectNoHorizontalPageOverflow } from './helpers/mobile';
-import { persistRunnerAuthState, requireLocalApiOrigin } from './helpers/auth-bootstrap';
+import {
+  navigateToAuthenticatedRoute,
+  persistRunnerAuthState,
+  requireLocalApiOrigin,
+} from './helpers/auth-bootstrap';
 import {
   assertNoExternalRequestAttempts,
   externalRequestAttempts,
@@ -155,7 +159,7 @@ test.describe('PT autenticada — smoke visual e acessibilidade', () => {
   test.beforeEach(async ({ page }) => {
     await page.route('**/*', handleSyntheticApiRoute);
     await installLocalStackRequestGuard(page);
-    await page.goto('/dashboard/pts');
+    await navigateToAuthenticatedRoute(page, '/dashboard/pts');
     await expect(page.getByRole('heading', { name: 'Permissão de Trabalho (PT)' })).toBeVisible();
     await expect(page.getByText('PT-2026-001')).toBeVisible();
     const onboardingClose = page.getByRole('button', { name: 'Fechar modal' });
@@ -226,7 +230,7 @@ test.describe('PT autenticada — smoke visual e acessibilidade', () => {
   });
 
   test('mantém os controles do formulário PT acessíveis no celular', async ({ page }) => {
-    await page.goto('/dashboard/pts/new?field=1');
+    await navigateToAuthenticatedRoute(page, '/dashboard/pts/new?field=1');
     await expect(page.getByRole('heading', { name: 'Nova PT em campo' })).toBeVisible();
     await page.waitForLoadState('networkidle');
     await expectNoHorizontalPageOverflow(page);

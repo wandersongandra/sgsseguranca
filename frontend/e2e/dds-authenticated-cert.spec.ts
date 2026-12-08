@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { persistRunnerAuthState } from './helpers/auth-bootstrap';
+import { navigateToAuthenticatedRoute, persistRunnerAuthState } from './helpers/auth-bootstrap';
 import {
   assertNoExternalRequestAttempts,
   externalRequestAttempts,
@@ -11,7 +11,7 @@ const siteId = '00000000-0000-4000-8000-000000000002';
 test.describe('DDS - certificação autenticada no ambiente sintético', () => {
   test.beforeEach(async ({ page }) => {
     await installLocalStackRequestGuard(page);
-    await page.goto('/dashboard');
+    await navigateToAuthenticatedRoute(page, '/dashboard');
     await expect(page).toHaveURL(/\/dashboard(?:\/)?$/);
   });
 
@@ -23,7 +23,7 @@ test.describe('DDS - certificação autenticada no ambiente sintético', () => {
   });
   test('abre o Cockpit DDS e cria um registro governado', async ({ page }) => {
     await expect(page).toHaveURL(/\/dashboard(?:\/)?$/);
-    await page.goto('/dashboard/dds');
+    await navigateToAuthenticatedRoute(page, '/dashboard/dds');
     await expect(page.getByText('Cockpit DDS', { exact: true })).toBeVisible();
     const onboardingClose = page.getByRole('button', { name: 'Fechar modal' });
     await onboardingClose
@@ -68,7 +68,7 @@ test.describe('DDS - certificação autenticada no ambiente sintético', () => {
 
   test('mantém navegação essencial operável por teclado em mobile', async ({ page }) => {
     await expect(page).toHaveURL(/\/dashboard(?:\/)?$/);
-    await page.goto('/dashboard/dds');
+    await navigateToAuthenticatedRoute(page, '/dashboard/dds');
     await expect(page.getByText('Cockpit DDS', { exact: true })).toBeVisible();
     const onboardingClose = page.getByRole('button', { name: 'Fechar modal' });
     await onboardingClose

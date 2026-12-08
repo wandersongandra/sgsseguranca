@@ -36,6 +36,19 @@ export function requireLocalApiOrigin(): string {
   return apiUrl.origin;
 }
 
+export async function navigateToAuthenticatedRoute(page: Page, path: string): Promise<void> {
+  const sessionResponsePromise = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname.endsWith('/auth/me') &&
+      response.request().method() === 'GET',
+  );
+  await page.goto(path);
+  const sessionResponse = await sessionResponsePromise;
+  expect(sessionResponse.status()).toBe(200);
+  const session = (await sessionResponse.json()) as { user?: { id?: unknown } };
+  expect(typeof session.user?.id).toBe('string');
+}
+
 function decodeBase32(value: string): Buffer {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
   let bits = '';

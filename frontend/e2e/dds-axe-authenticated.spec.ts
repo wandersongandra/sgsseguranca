@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
-import { persistRunnerAuthState } from './helpers/auth-bootstrap';
+import { navigateToAuthenticatedRoute, persistRunnerAuthState } from './helpers/auth-bootstrap';
 import {
   assertNoExternalRequestAttempts,
   externalRequestAttempts,
@@ -36,7 +36,7 @@ async function assertAxe(page: Page, routeName: string) {
 test.describe('DDS - Axe autenticado no ambiente sintético', () => {
   test.beforeEach(async ({ page }) => {
     await installLocalStackRequestGuard(page);
-    await page.goto('/dashboard');
+    await navigateToAuthenticatedRoute(page, '/dashboard');
     await expect(page).toHaveURL(/\/dashboard(?:\/)?$/);
   });
 
@@ -51,11 +51,10 @@ test.describe('DDS - Axe autenticado no ambiente sintético', () => {
   }) => {
     await expect(page).toHaveURL(/\/dashboard(?:\/)?$/);
 
-    await page.goto('/dashboard');
     await expect(page).toHaveTitle(/dashboard|sgs/i);
     await assertAxe(page, 'dashboard');
 
-    await page.goto('/dashboard/dds');
+    await navigateToAuthenticatedRoute(page, '/dashboard/dds');
     await expect(page.getByText('Cockpit DDS', { exact: true })).toBeVisible();
     const onboardingClose = page.getByRole('button', { name: 'Fechar modal' });
     await onboardingClose
@@ -64,7 +63,7 @@ test.describe('DDS - Axe autenticado no ambiente sintético', () => {
       .catch(() => undefined);
     await assertAxe(page, 'dds-list');
 
-    await page.goto('/dashboard/dds/new');
+    await navigateToAuthenticatedRoute(page, '/dashboard/dds/new');
     await expect(page.getByLabel('Tema do DDS')).toBeVisible();
     await assertAxe(page, 'dds-form');
   });
