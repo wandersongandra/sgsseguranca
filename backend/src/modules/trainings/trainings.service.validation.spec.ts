@@ -1,6 +1,7 @@
 ﻿import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { TrainingsService } from './trainings.service';
 import { Training } from './entities/training.entity';
+import { UpdateTrainingDto } from './dto/update-training.dto';
 import { StaleEntityVersionException } from '../../shared/database/row-version.util';
 
 const COMPANY_ID = 'company-uuid-1';
@@ -84,6 +85,9 @@ const makeService = (opts: { companyWideAccess?: boolean } = {}) => {
     findByEntityId: jest.fn().mockResolvedValue(null),
     upsertFromEntityEvent: jest.fn().mockResolvedValue(undefined),
   };
+  const signaturesService = {
+    findByDocument: jest.fn().mockResolvedValue([]),
+  };
 
   const service = new TrainingsService(
     trainingsRepository as never,
@@ -92,6 +96,7 @@ const makeService = (opts: { companyWideAccess?: boolean } = {}) => {
     documentGovernanceService as never,
     documentRegistryService as never,
     { issueToken: jest.fn().mockResolvedValue('token-mock') } as never,
+    signaturesService as never,
   );
 
   return {
@@ -101,6 +106,7 @@ const makeService = (opts: { companyWideAccess?: boolean } = {}) => {
     userRepo,
     queryBuilderBase,
     documentGovernanceService,
+    signaturesService,
   };
 };
 
@@ -202,6 +208,18 @@ describe('TrainingsService — validações de cadastro', () => {
   });
 
   describe('update — validação de datas', () => {
+    it('rejeita company_id forjado no payload de atualização', async () => {
+      const { service, trainingsRepository } = makeService();
+      const dto = Object.assign(new UpdateTrainingDto(), {
+        company_id: 'tenant-forjado',
+      });
+
+      await expect(service.update('training-uuid-1', dto)).rejects.toThrow(
+        'company_id não é permitido no payload',
+      );
+      expect(trainingsRepository.findOne).not.toHaveBeenCalled();
+    });
+
     it('lança BadRequestException quando nova data_vencimento < data_conclusao existente', async () => {
       const { service, trainingsRepository } = makeService();
       trainingsRepository.findOne.mockResolvedValueOnce(
@@ -428,6 +446,29 @@ describe('TrainingsService — validações de cadastro', () => {
       ).resolves.toBeDefined();
     });
 
+    it('rejeita usuário de outro tenant mesmo com scope company-wide', async () => {
+      const foreignUserId = 'user-from-another-company';
+      const { service, trainingsRepository, userRepo } = makeService({
+        companyWideAccess: true,
+      });
+      userRepo.findOne.mockResolvedValueOnce(null);
+
+      await expect(
+        service.create({
+          nome: 'NR-35',
+          user_id: foreignUserId,
+          data_conclusao: '2025-01-01',
+          data_vencimento: '2026-01-01',
+        }),
+      ).rejects.toThrow(NotFoundException);
+
+      expect(userRepo.findOne).toHaveBeenCalledWith({
+        where: { id: foreignUserId, company_id: COMPANY_ID },
+        select: { id: true },
+      });
+      expect(trainingsRepository.save).not.toHaveBeenCalled();
+    });
+
     it('lança NotFoundException quando usuário não pertence à obra atual (site-scoped)', async () => {
       const { service, userRepo } = makeService({ companyWideAccess: false });
       userRepo.findOne.mockResolvedValueOnce(null);
@@ -493,5 +534,65 @@ describe('TrainingsService — validações de cadastro', () => {
         NotFoundException,
       );
     });
+
+    it('bloqueia remoção depois de assinatura registrada', async () => {
+      const {
+        service,
+        trainingsRepository,
+        documentGovernanceService,
+        signaturesService,
+      } = makeService();
+      const training = makeTraining({ row_version: 4 });
+      trainingsRepository.findOne.mockResolvedValueOnce(training);
+      signaturesService.findByDocument.mockResolvedValueOnce([{ id: 'sig-1' }]);
+
+      await expect(service.remove(training.id)).rejects.toThrow(
+        'Treinamento assinado não pode ser alterado',
+      );
+      expect(
+        documentGovernanceService.removeFinalDocumentReference,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('bloqueia remoção se assinatura entrar durante a esteira transacional', async () => {
+      const {
+        service,
+        trainingsRepository,
+        documentGovernanceService,
+        signaturesService,
+      } = makeService();
+      const training = makeTraining({ row_version: 4 });
+      const softDelete = jest.fn();
+      const manager = { getRepository: jest.fn(() => ({ softDelete })) };
+      trainingsRepository.findOne.mockResolvedValueOnce(training);
+      signaturesService.findByDocument
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: 'sig-1' }]);
+      documentGovernanceService.removeFinalDocumentReference.mockImplementationOnce(
+        async (input: {
+          removeEntityState?: (manager: unknown) => Promise<void>;
+        }) => {
+          await input.removeEntityState?.(manager);
+        },
+      );
+
+      await expect(service.remove(training.id)).rejects.toThrow(
+        'Treinamento assinado não pode ser alterado',
+      );
+      expect(softDelete).not.toHaveBeenCalled();
+    });
+  });
+
+  it('bloqueia atualização depois de assinatura registrada', async () => {
+    const { service, trainingsRepository, signaturesService } = makeService();
+    const training = makeTraining({ row_version: 4 });
+    trainingsRepository.findOne
+      .mockResolvedValueOnce(training)
+      .mockResolvedValueOnce({ id: training.id, row_version: 4 });
+    signaturesService.findByDocument.mockResolvedValueOnce([{ id: 'sig-1' }]);
+
+    await expect(
+      service.update(training.id, { nome: 'Outro treinamento' }),
+    ).rejects.toThrow('Treinamento assinado não pode ser alterado');
   });
 });

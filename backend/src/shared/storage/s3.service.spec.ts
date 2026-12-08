@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { ConfigService } from '@nestjs/config';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import type { IntegrationResilienceService } from '../resilience/integration-resilience.service';
@@ -85,6 +86,32 @@ describe('S3Service', () => {
   afterEach(() => {
     jest.clearAllMocks();
     mockS3ClientInstances.length = 0;
+  });
+
+  it('envia o tamanho declarado no PUT quando o corpo é um stream', async () => {
+    mockS3ClientSend.mockResolvedValue({});
+    const service = new S3Service(
+      createConfigService({
+        AWS_S3_BUCKET: 'stream-bucket',
+        AWS_REGION: 'us-east-1',
+        AWS_S3_ENDPOINT: 'https://r2.example.com',
+        AWS_ACCESS_KEY_ID: 'test-key',
+        AWS_SECRET_ACCESS_KEY: 'test-secret',
+      }),
+      mockIntegrationResilienceService,
+    );
+
+    await service.uploadFile(
+      'documents/company/video.mp4',
+      Readable.from([Buffer.from('video')]),
+      'video/mp4',
+      undefined,
+      { contentLength: 5 },
+    );
+
+    expect(PutObjectCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ ContentLength: 5 }),
+    );
   });
 
   it('habilita S3 quando existe bucket legado mesmo sem USE_S3', async () => {

@@ -49,6 +49,8 @@ describe('MailController (http)', () => {
     sendUploadedPdfBuffer: jest.fn(),
     buildDocumentDispatchResponse: jest.fn(),
     assertDispatchAvailable: jest.fn(),
+    listLogs: jest.fn(),
+    exportLogs: jest.fn(),
   };
 
   const mailQueue = {
@@ -66,6 +68,11 @@ describe('MailController (http)', () => {
     mailService.sendUploadedPdfBuffer.mockReset();
     mailService.buildDocumentDispatchResponse.mockReset();
     mailService.assertDispatchAvailable.mockReset();
+    mailService.listLogs.mockReset().mockResolvedValue({ data: [], total: 0 });
+    mailService.exportLogs.mockReset().mockResolvedValue({
+      csv: 'id,status\n',
+      filename: 'mail-logs.csv',
+    });
     mailQueue.add.mockReset();
   });
 
@@ -156,6 +163,28 @@ describe('MailController (http)', () => {
       .expect(503);
 
     expect(mailQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('ignora companyId de outra empresa na listagem de logs do tenant', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+
+    await request(httpServer).get('/mail/logs?companyId=company-2').expect(200);
+
+    expect(mailService.listLogs).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: 'company-1' }),
+    );
+  });
+
+  it('ignora companyId de outra empresa na exportação de logs do tenant', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+
+    await request(httpServer)
+      .get('/mail/logs/export?companyId=company-2')
+      .expect(200);
+
+    expect(mailService.exportLogs).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: 'company-1' }),
+    );
   });
 
   it('rejeita payload inválido no envio de documento armazenado', async () => {

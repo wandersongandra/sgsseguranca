@@ -232,8 +232,20 @@ export class AprsService {
 
   private assertAprDocumentMutable(apr: Pick<Apr, 'pdf_file_key'>) {
     if (apr.pdf_file_key) {
-      throw new BadRequestException(
+      throw new ConflictException(
         'APR assinada anexada. Edição bloqueada. Crie uma nova versão para alterar.',
+      );
+    }
+  }
+
+  private async assertAprUnsigned(aprId: string): Promise<void> {
+    const signatures = await this.signaturesService.findByDocument(
+      aprId,
+      'APR',
+    );
+    if (signatures.length > 0) {
+      throw new ConflictException(
+        'APR assinada não pode ter conteúdo, evidências ou assinaturas alteradas. Gere uma nova versão para retificação.',
       );
     }
   }
@@ -1813,6 +1825,7 @@ export class AprsService {
     const loadedVersion = apr.row_version;
     this.assertAprDocumentMutable(apr);
     this.assertAprFormMutable(apr);
+    await this.assertAprUnsigned(apr.id);
 
     // Detecção de conflito otimista: rejeita apenas se o registro no banco está
     // MAIS NOVO que o snapshot que o cliente carregou — sinal de que outro
@@ -1896,6 +1909,7 @@ export class AprsService {
           loadedVersion,
           'A APR',
         );
+        await this.assertAprUnsigned(apr.id);
 
         // !== undefined (não ??): um payload explícito de site_id: null
         // precisa ser tratado como "mudou" — com ??, cairia silenciosamente
@@ -2050,6 +2064,7 @@ export class AprsService {
 
   async remove(id: string, userId?: string): Promise<void> {
     const apr = await this.findOneForWrite(id);
+    await this.assertAprUnsigned(apr.id);
     this.assertAprRemovable(apr);
     await this.documentGovernanceService.removeFinalDocumentReference({
       companyId: apr.company_id,
@@ -2060,6 +2075,7 @@ export class AprsService {
         removalMode: 'soft_delete',
       },
       removeEntityState: async (manager) => {
+        await this.assertAprUnsigned(apr.id);
         await manager.getRepository(Apr).softDelete(id);
       },
       cleanupStoredFile: (fileKey) =>

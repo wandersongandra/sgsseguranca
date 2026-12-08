@@ -19,7 +19,11 @@ import {
   extractResilienceErrorMessage,
   extractResilienceErrorStatus,
 } from '../resilience/resilience-error.util';
-import { S3Service, StorageObjectSizeLimitError } from '../storage/s3.service';
+import {
+  S3Service,
+  StorageObjectSizeLimitError,
+  type StorageUploadOptions,
+} from '../storage/s3.service';
 import { sanitizeS3Key } from '../utils/s3-key.util';
 import { TenantService } from '../tenant/tenant.service';
 import { DocumentDownloadGrantService } from './document-download-grant.service';
@@ -173,10 +177,11 @@ export class DocumentStorageService {
     file: Buffer | Readable,
     contentType: string,
     metadata?: Record<string, string>,
+    options?: StorageUploadOptions,
   ): Promise<void> {
     const key = this.assertReference(reference, 'upload');
     this.assertNewUploadReference(reference, key);
-    await this.writeFileToProvider(key, file, contentType, metadata);
+    await this.writeFileToProvider(key, file, contentType, metadata, options);
   }
 
   private async writeFileToProvider(
@@ -184,6 +189,7 @@ export class DocumentStorageService {
     file: Buffer | Readable,
     contentType: string,
     metadata?: Record<string, string>,
+    options?: StorageUploadOptions,
   ): Promise<void> {
     this.ensureStorageConfigured('upload');
     try {
@@ -194,11 +200,23 @@ export class DocumentStorageService {
       }
 
       if (this.shouldUseManagedStorage()) {
-        await this.s3Service.uploadFile(key, file, contentType, metadata);
+        await this.s3Service.uploadFile(
+          key,
+          file,
+          contentType,
+          metadata,
+          options,
+        );
         return;
       }
 
-      await this.s3Service.uploadFile(key, file, contentType, metadata);
+      await this.s3Service.uploadFile(
+        key,
+        file,
+        contentType,
+        metadata,
+        options,
+      );
       return;
     } catch (error) {
       this.handleStorageError('upload', key, error);
@@ -214,8 +232,9 @@ export class DocumentStorageService {
     file: Buffer | Readable,
     contentType: string,
     metadata?: Record<string, string>,
+    options?: StorageUploadOptions,
   ): Promise<AuthorizedStorageObjectReference> {
-    await this.uploadFile(reference, file, contentType, metadata);
+    await this.uploadFile(reference, file, contentType, metadata, options);
     return this.markAuthorizedReference(
       this.createReference({ ...reference, key: reference.key }),
       new Set<StorageOperation>(['delete']),

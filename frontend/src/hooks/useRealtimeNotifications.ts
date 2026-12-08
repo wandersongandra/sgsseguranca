@@ -162,6 +162,11 @@ export function useRealtimeNotifications(): UseRealtimeNotificationsResult {
     });
 
     socket.on('notification', (data: AppNotification) => {
+      // The same event can arrive twice (socket reconnects, overlapping
+      // refresh): count and show each notification once.
+      if (notificationsRef.current.some((item) => item.id === data.id)) {
+        return;
+      }
       notificationsRef.current = [data, ...notificationsRef.current];
       unreadCountRef.current += 1;
       setNotifications([...notificationsRef.current]);

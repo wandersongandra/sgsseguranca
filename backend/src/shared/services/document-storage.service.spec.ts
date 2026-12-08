@@ -153,6 +153,7 @@ describe('DocumentStorageService', () => {
       Buffer.from('video'),
       'video/mp4',
       undefined,
+      undefined,
     );
   });
 
@@ -179,6 +180,7 @@ describe('DocumentStorageService', () => {
       'documents/company-1/video/video.mp4',
       Buffer.from('video'),
       'video/mp4',
+      undefined,
       undefined,
     );
   });

@@ -233,7 +233,6 @@ export class RdosService {
     entity: { new (): T },
     companyId: string,
     id: string | null | undefined,
-    label: string,
   ): Promise<void> {
     if (!id) {
       return;
@@ -246,9 +245,7 @@ export class RdosService {
       });
 
     if (!exists) {
-      throw new BadRequestException(
-        `${label} inválido para a empresa/tenant atual.`,
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
   }
 
@@ -258,17 +255,11 @@ export class RdosService {
     responsavelId?: string | null;
   }): Promise<void> {
     await Promise.all([
-      this.assertCompanyScopedEntityId(
-        Site,
-        input.companyId,
-        input.siteId,
-        'Site',
-      ),
+      this.assertCompanyScopedEntityId(Site, input.companyId, input.siteId),
       this.assertCompanyScopedEntityId(
         User,
         input.companyId,
         input.responsavelId,
-        'Responsável',
       ),
     ]);
   }
@@ -831,9 +822,6 @@ export class RdosService {
     if (input.responsavel_id !== undefined) {
       normalized.responsavel_id = input.responsavel_id;
     }
-    if (input.company_id !== undefined) {
-      normalized.company_id = input.company_id;
-    }
     if (input.clima_manha !== undefined) {
       normalized.clima_manha = input.clima_manha;
     }
@@ -1204,6 +1192,12 @@ export class RdosService {
   }
 
   async create(createRdoDto: CreateRdoDto): Promise<Rdo> {
+    if (createRdoDto.company_id !== undefined) {
+      throw new BadRequestException(
+        'company_id não é permitido no payload. O tenant autenticado define a empresa.',
+      );
+    }
+
     const context = this.getTenantContextOrThrow();
     const { companyId } = context;
     const normalizedPayload = this.normalizeRdoPayload(createRdoDto);
@@ -1378,7 +1372,7 @@ export class RdosService {
     // Capturada ANTES do `Object.assign`: é a versão sobre a qual esta edição
     // foi feita; `persistContentMutation` a confere sob lock ao gravar.
     const loadedVersion = rdo.row_version;
-    await this.assertRdoDocumentMutable(rdo);
+    await this.assertRdoContentMutable(rdo);
     this.assertRdoNotCancelled(rdo, 'editado');
     const normalizedPayload = this.normalizeRdoPayload(updateRdoDto);
     if ('status' in updateRdoDto && updateRdoDto.status !== undefined) {
@@ -1386,10 +1380,7 @@ export class RdosService {
         'Use PATCH /rdos/:id/status para alterar o status do RDO.',
       );
     }
-    if (
-      updateRdoDto.company_id !== undefined &&
-      updateRdoDto.company_id !== rdo.company_id
-    ) {
+    if (updateRdoDto.company_id !== undefined) {
       throw new BadRequestException(
         'O company_id do RDO não pode ser alterado pelo endpoint genérico.',
       );
@@ -1488,6 +1479,14 @@ export class RdosService {
     if (!allowed.includes(newStatus)) {
       throw new BadRequestException(
         `Transição de "${rdo.status}" para "${newStatus}" não permitida`,
+      );
+    }
+    if (
+      newStatus === 'rascunho' &&
+      (rdo.assinatura_responsavel || rdo.assinatura_engenheiro)
+    ) {
+      throw new ConflictException(
+        'RDO assinado não pode voltar para rascunho. Crie uma nova versão para alterar o documento.',
       );
     }
     if (newStatus === 'aprovado') {
@@ -1632,6 +1631,15 @@ export class RdosService {
     const loadedVersion = rdo.row_version;
     await this.assertRdoDocumentMutable(rdo);
     this.assertRdoNotCancelled(rdo, 'assinado');
+
+    if (
+      (body.tipo === 'responsavel' && rdo.assinatura_responsavel) ||
+      (body.tipo === 'engenheiro' && rdo.assinatura_engenheiro)
+    ) {
+      throw new ConflictException(
+        'Esta assinatura já foi registrada. Uma assinatura existente não pode ser substituída.',
+      );
+    }
 
     if (rdo.status === 'rascunho') {
       throw new BadRequestException(
@@ -1895,6 +1903,7 @@ export class RdosService {
           id,
           rdo.company_id,
           async (lockedRdo, manager) => {
+            this.assertRdoHasNoSignatures(lockedRdo);
             if (lockedRdo.pdf_file_key) {
               throw new BadRequestException(
                 'RDO com PDF final emitido está bloqueado para edição.',
@@ -2116,6 +2125,7 @@ export class RdosService {
         id,
         rdo.company_id,
         async (lockedRdo, manager) => {
+          this.assertRdoHasNoSignatures(lockedRdo);
           if (lockedRdo.pdf_file_key) {
             throw new BadRequestException(
               'RDO com PDF final emitido está bloqueado para edição.',
@@ -2548,6 +2558,11 @@ export class RdosService {
 
   async remove(id: string): Promise<void> {
     const rdo = await this.findOne(id);
+    if (rdo.assinatura_responsavel || rdo.assinatura_engenheiro) {
+      throw new ConflictException(
+        'RDO assinado não pode ser removido. Preserve o registro e crie uma nova versão para alterações.',
+      );
+    }
     const loadedVersion = rdo.row_version;
     const removedRdoId = rdo.id;
     const removedCompanyId = rdo.company_id;
@@ -2915,10 +2930,37 @@ export class RdosService {
     }
   }
 
-  private async assertRdoVideoMutable(
-    rdo: Pick<Rdo, 'id' | 'company_id' | 'status'>,
+  private async assertRdoContentMutable(
+    rdo: Pick<
+      Rdo,
+      'id' | 'company_id' | 'assinatura_responsavel' | 'assinatura_engenheiro'
+    >,
   ): Promise<void> {
     await this.assertRdoDocumentMutable(rdo);
+    this.assertRdoHasNoSignatures(rdo);
+  }
+
+  private assertRdoHasNoSignatures(
+    rdo: Pick<Rdo, 'assinatura_responsavel' | 'assinatura_engenheiro'>,
+  ): void {
+    if (rdo.assinatura_responsavel || rdo.assinatura_engenheiro) {
+      throw new ConflictException(
+        'RDO assinado não pode ter conteúdo alterado. Crie uma nova versão para modificar o documento.',
+      );
+    }
+  }
+
+  private async assertRdoVideoMutable(
+    rdo: Pick<
+      Rdo,
+      | 'id'
+      | 'company_id'
+      | 'status'
+      | 'assinatura_responsavel'
+      | 'assinatura_engenheiro'
+    >,
+  ): Promise<void> {
+    await this.assertRdoContentMutable(rdo);
 
     if (rdo.status === 'aprovado' || rdo.status === 'cancelado') {
       throw new BadRequestException(
@@ -2928,9 +2970,16 @@ export class RdosService {
   }
 
   private async assertRdoActivityPhotoMutable(
-    rdo: Pick<Rdo, 'id' | 'company_id' | 'status'>,
+    rdo: Pick<
+      Rdo,
+      | 'id'
+      | 'company_id'
+      | 'status'
+      | 'assinatura_responsavel'
+      | 'assinatura_engenheiro'
+    >,
   ): Promise<void> {
-    await this.assertRdoDocumentMutable(rdo);
+    await this.assertRdoContentMutable(rdo);
 
     if (rdo.status === 'aprovado' || rdo.status === 'cancelado') {
       throw new BadRequestException(

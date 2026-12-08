@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/unbound-method */
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { EntityManager, Repository } from 'typeorm';
 import { DidsService } from './dids.service';
 import { Did, DidStatus, DID_ALLOWED_TRANSITIONS } from './entities/did.entity';
@@ -200,7 +200,58 @@ describe('DidsService', () => {
           } as never),
         ).rejects.toBeInstanceOf(StaleEntityVersionException);
       });
+
+      it('bloqueia alteração do conteúdo depois da execução', async () => {
+        arrange(4);
+        lockRepository.findOne.mockResolvedValue({
+          id: 'did-1',
+          row_version: 4,
+        });
+        didRepository.findOne.mockResolvedValue({
+          id: 'did-1',
+          company_id: 'company-1',
+          site_id: 'site-1',
+          responsavel_id: 'user-1',
+          status: DidStatus.EXECUTADO,
+          pdf_file_key: null,
+          participants: [{ id: 'user-1' }],
+          row_version: 4,
+        } as unknown as Did);
+
+        await expect(
+          service.update('did-1', { titulo: 'Título alterado' }),
+        ).rejects.toBeInstanceOf(ConflictException);
+
+        expect(lockRepository.save).not.toHaveBeenCalled();
+      });
     });
+  });
+
+  it('bloqueia exclusão de DID executado, mesmo sem PDF final', async () => {
+    tenantService.getContext = jest.fn(() => ({
+      companyId: 'company-1',
+      isSuperAdmin: true,
+      siteScope: 'all',
+      siteIds: [],
+    }));
+    didRepository.findOne.mockResolvedValue({
+      id: 'did-1',
+      company_id: 'company-1',
+      site_id: 'site-1',
+      responsavel_id: 'user-1',
+      status: DidStatus.EXECUTADO,
+      pdf_file_key: null,
+      participants: [{ id: 'user-1' }],
+      row_version: 4,
+    } as unknown as Did);
+
+    await expect(service.remove('did-1')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+
+    expect(
+      documentGovernanceService.removeFinalDocumentReference,
+    ).not.toHaveBeenCalled();
   });
 
   it('rejeita company_id forjado no payload ao criar DID', async () => {
@@ -476,9 +527,13 @@ describe('DidsService', () => {
       expect.stringContaining('site_id IN (:...siteIds)'),
       { siteIds: ['site-1'] },
     );
+    expect(queryBuilder.where).toHaveBeenCalledWith(
+      'user.company_id = :tenantId',
+      { tenantId: 'company-1' },
+    );
   });
 
-  it('listPeople: TST ve lista vazia ao selecionar obra sem funcionarios vinculados', async () => {
+  it('listPeople: rejeita uma obra fora do escopo do usuário', async () => {
     const queryBuilder = {
       select: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
@@ -499,14 +554,9 @@ describe('DidsService', () => {
 
     await expect(
       service.listPeople({ page: 1, limit: 20, siteId: 'site-2' }),
-    ).resolves.toMatchObject({ total: 0, data: [] });
+    ).rejects.toThrow('DID fora do escopo de obra do usuário atual.');
 
-    expect(usersRepository.createQueryBuilder).toHaveBeenCalled();
-    // filtro de obra aplicado mesmo para TST — obra selecionada delimita os participantes
-    expect(queryBuilder.andWhere).toHaveBeenCalledWith(
-      expect.stringContaining('site_id IN (:...siteIds)'),
-      { siteIds: ['site-2'] },
-    );
+    expect(usersRepository.createQueryBuilder).not.toHaveBeenCalled();
   });
 
   it('emite 20 PDFs finais de DID simultaneamente sem degradar o fluxo governado', async () => {
@@ -693,6 +743,8 @@ describe('DidsService', () => {
       pdf_file_key: 'documents/did-1.pdf',
     } as unknown as Did);
 
-    await expect(service.remove('did-1')).rejects.toThrow('sem PDF final');
+    await expect(service.remove('did-1')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
   });
 });

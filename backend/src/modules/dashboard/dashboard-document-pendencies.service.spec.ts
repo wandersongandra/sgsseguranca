@@ -143,6 +143,68 @@ describe('DashboardDocumentPendenciesService', () => {
     expect(documentImportsRepository.query).toHaveBeenCalledTimes(1);
   });
 
+  it('limita listas e contagens às obras autorizadas', async () => {
+    documentImportsRepository.query.mockResolvedValueOnce(
+      ['site-1', 'site-2', 'site-outside'].map((siteId, index) => ({
+        type: 'missing_final_pdf',
+        module: 'apr',
+        company_id: 'company-1',
+        site_id: siteId,
+        document_id: `apr-${index + 1}`,
+        document_code: `APR-${index + 1}`,
+        title: `APR ${index + 1}`,
+        status: 'aprovada',
+        relevant_date: new Date('2026-12-07T12:00:00.000Z'),
+        required_signatures: null,
+        signed_signatures: null,
+        missing_fields: null,
+        attachment_id: null,
+        attachment_index: null,
+        file_key: null,
+        original_name: null,
+        import_id: null,
+        idempotency_key: null,
+        attempts: null,
+        error_message: null,
+      })),
+    );
+
+    const response = await service.getDocumentPendencies({
+      filters: {
+        siteIds: ['site-1', 'site-2'],
+        module: 'apr',
+      },
+      currentCompanyId: 'company-1',
+      permissions: ['can_view_apr'],
+    });
+
+    expect(response.pagination.total).toBe(2);
+    expect(response.summary.total).toBe(2);
+    expect(response.items.map((item) => item.siteId).sort()).toEqual([
+      'site-1',
+      'site-2',
+    ]);
+    const queryCalls = documentImportsRepository.query.mock
+      .calls as unknown as Array<[string, unknown[]]>;
+    expect(queryCalls[0]?.[1][6]).toEqual(['site-1', 'site-2']);
+  });
+
+  it('não consulta fontes quando a lista de obras autorizadas está vazia', async () => {
+    const response = await service.getDocumentPendencies({
+      filters: { siteIds: [] },
+      currentCompanyId: 'company-1',
+      permissions: ['can_view_apr'],
+    });
+
+    expect(response.items).toEqual([]);
+    expect(response.pagination.total).toBe(0);
+    expect(documentImportsRepository.query).not.toHaveBeenCalled();
+    expect(aprsRepository.find).not.toHaveBeenCalled();
+    expect(
+      documentAvailabilitySnapshotService.listUnavailableSnapshots,
+    ).not.toHaveBeenCalled();
+  });
+
   it('reutiliza o cache base entre páginas sem recalcular todas as fontes', async () => {
     documentImportsRepository.query.mockResolvedValueOnce([
       {

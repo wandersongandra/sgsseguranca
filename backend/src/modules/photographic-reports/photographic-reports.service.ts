@@ -144,6 +144,7 @@ export class PhotographicReportsService {
     @InjectRepository(Company)
     private readonly companyRepository: Repository<Company>,
     private readonly publicValidationGrantService: PublicValidationGrantService,
+    @Inject(forwardRef(() => SignaturesService))
     private readonly signaturesService: SignaturesService,
     @Inject(forwardRef(() => MailService))
     private readonly mailService: MailService,
@@ -686,6 +687,14 @@ export class PhotographicReportsService {
     report: PhotographicReport,
     nextStatus: PhotographicReportStatus,
   ): void {
+    this.assertPhotographicReportContentMutable(report);
+
+    report.status = nextStatus;
+  }
+
+  private assertPhotographicReportContentMutable(
+    report: Pick<PhotographicReport, 'status'>,
+  ): void {
     if (
       report.status === PhotographicReportStatus.FINALIZADO ||
       report.status === PhotographicReportStatus.EXPORTADO
@@ -694,8 +703,20 @@ export class PhotographicReportsService {
         'Relatórios finalizados ou exportados são imutáveis. Use o fluxo formal de revisão.',
       );
     }
+  }
 
-    report.status = nextStatus;
+  private async assertPhotographicReportUnsigned(
+    report: Pick<PhotographicReport, 'id'>,
+  ): Promise<void> {
+    const signatures = await this.signaturesService.findByDocument(
+      report.id,
+      'PHOTOGRAPHIC_REPORT',
+    );
+    if (signatures.length > 0) {
+      throw new ConflictException(
+        'Relatório assinado não pode ser alterado. Gere uma nova revisão para retificação.',
+      );
+    }
   }
 
   /**
@@ -718,6 +739,9 @@ export class PhotographicReportsService {
       report: PhotographicReport,
       transaction: EntityManager | null,
     ): Promise<T> => {
+      if (audit.event !== 'photographic_report_exported') {
+        await this.assertPhotographicReportUnsigned(report);
+      }
       const result = await apply(report, transaction);
       await this.writeAuditLog(
         audit.action,
@@ -1510,6 +1534,7 @@ export class PhotographicReportsService {
         details: { dayId },
       },
       async (report, manager) => {
+        this.assertPhotographicReportContentMutable(report);
         await this.ensureDayBelongsToReport(report, dayId, manager);
         await this.dayRepositoryFor(manager).delete({
           id: dayId,
@@ -1536,6 +1561,7 @@ export class PhotographicReportsService {
   ): Promise<PhotographicReportResponse> {
     const companyId = this.getCompanyIdOrThrow();
     const report = await this.findReportEntity(reportId, companyId);
+    await this.assertPhotographicReportUnsigned(report);
     if (!Array.isArray(files) || !files.length) {
       throw new BadRequestException('Nenhuma foto enviada.');
     }
@@ -1888,6 +1914,7 @@ export class PhotographicReportsService {
         details: { imageId },
       },
       async (report, manager) => {
+        this.assertPhotographicReportContentMutable(report);
         const image = await this.ensureImageBelongsToReport(
           report,
           imageId,
@@ -2017,6 +2044,7 @@ export class PhotographicReportsService {
   ): Promise<PhotographicReportImageResponse> {
     const companyId = this.getCompanyIdOrThrow();
     const report = await this.findReportEntity(reportId, companyId);
+    await this.assertPhotographicReportUnsigned(report);
     const image = await this.ensureImageBelongsToReport(report, imageId);
     const day = image.report_day_id
       ? (report.days || []).find((item) => item.id === image.report_day_id) ||
@@ -2090,6 +2118,7 @@ export class PhotographicReportsService {
   ): Promise<PhotographicReportResponse> {
     const companyId = this.getCompanyIdOrThrow();
     const report = await this.findReportEntity(reportId, companyId);
+    await this.assertPhotographicReportUnsigned(report);
     const sortedImages = this.sortImages(report.images || []);
     if (sortedImages.length === 0) {
       throw new BadRequestException('Relatório sem fotos.');
