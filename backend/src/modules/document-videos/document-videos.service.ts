@@ -388,14 +388,30 @@ export class DocumentVideosService {
   ): Promise<DocumentVideoAttachmentMutationResponse> {
     this.assertSupportedModule(input.module);
     // Leitura sem lock: valida escopo e responde 404 rápido.
-    await this.findActiveAttachmentOrThrow(input);
+    const activeAttachment = await this.findActiveAttachmentOrThrow(input);
+
+    // Resolva a capability antes da transação: a relação ainda está visível
+    // sob RLS e a capability permanece válida após a remoção lógica.
+    const reference = this.documentStorageService.referenceForExistingObject(
+      activeAttachment.storage_key,
+      {
+        resourceType: 'document-video',
+        resourceId: activeAttachment.id,
+      },
+      'p1-document-storage-deleteFile',
+    );
+    const storageReference =
+      await this.documentStorageService.resolveExistingReference(
+        reference,
+        'delete',
+      );
 
     // A remoção lógica e o evento forense são confirmados juntos, sob lock da
     // linha do anexo. Antes eram gravações separadas (e o arquivo era apagado
     // entre elas): uma falha da trilha forense devolvia 500 com o anexo já
     // removido e o arquivo já apagado, e duas remoções simultâneas apagavam o
     // arquivo e registravam o evento duas vezes.
-    const { attachment: savedAttachment, storageReference } =
+    const savedAttachment =
       await this.documentVideoRepository.manager.transaction(
         async (manager) => {
           const repository = manager.getRepository(DocumentVideoAttachment);
@@ -416,23 +432,11 @@ export class DocumentVideosService {
               'Vídeo anexado não encontrado para o documento solicitado.',
             );
           }
-
-          // Autorize enquanto o vínculo ainda está visível sob RLS; a
-          // capability permanece válida para a limpeza após o commit.
-          const reference =
-            this.documentStorageService.referenceForExistingObject(
-              locked.storage_key,
-              {
-                resourceType: 'document-video',
-                resourceId: locked.id,
-              },
-              'p1-document-storage-deleteFile',
+          if (locked.storage_key !== activeAttachment.storage_key) {
+            throw new NotFoundException(
+              'Vídeo anexado não encontrado para o documento solicitado.',
             );
-          const authorizedReference =
-            await this.documentStorageService.resolveExistingReference(
-              reference,
-              'delete',
-            );
+          }
 
           locked.removed_at = new Date();
           locked.removed_by_id = input.removedById || null;
@@ -459,10 +463,7 @@ export class DocumentVideosService {
             { manager },
           );
 
-          return {
-            attachment: persisted,
-            storageReference: authorizedReference,
-          };
+          return persisted;
         },
       );
 
