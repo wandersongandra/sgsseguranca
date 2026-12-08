@@ -48,6 +48,12 @@ while IFS= read -r -d '' path; do
     frontend/*)
       frontend=true
       ;;
+    docs/*|README.md|CHANGELOG.md|CONTRIBUTING.md|CODE_OF_CONDUCT.md|LICENSE)
+      ;;
+    *)
+      backend=true
+      frontend=true
+      ;;
   esac
 done < "$diff_file"
 
