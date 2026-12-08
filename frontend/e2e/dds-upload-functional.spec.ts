@@ -100,9 +100,56 @@ async function browserApi(
   );
 }
 
-function apiFailureDiagnostic(status: number, payload: unknown): string {
+function normalizeApiDiagnosticPath(path: string): string {
+  const pathname = new URL(path, 'http://diagnostic.invalid').pathname;
+  return pathname
+    .replace(/\/dds\/[^/]+(?=\/|$)/g, '/dds/:ddsId')
+    .replace(/\/videos\/[^/]+(?=\/|$)/g, '/videos/:videoId');
+}
+
+function classifyFailureResponder(
+  payload: unknown,
+  headers: Record<string, string>,
+): 'API' | 'Caddy' | 'storage double' | 'unknown' {
+  if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+    const body = payload as Record<string, unknown>;
+    if (
+      typeof body.statusCode === 'number' &&
+      Number.isInteger(body.statusCode) &&
+      (typeof body.error === 'string' || typeof body.message === 'string')
+    ) {
+      return 'API';
+    }
+  }
+
+  const normalizedHeaders = Object.fromEntries(
+    Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value.toLowerCase()]),
+  );
+  if (
+    Object.keys(normalizedHeaders).some(
+      (name) =>
+        name.startsWith('x-amz-') || name.startsWith('x-minio-') || name.startsWith('x-s3mock-'),
+    )
+  ) {
+    return 'storage double';
+  }
+  if (normalizedHeaders.server?.includes('caddy')) return 'Caddy';
+  return 'unknown';
+}
+
+function apiFailureDiagnostic(
+  status: number,
+  payload: unknown,
+  context: { method: string; path: string; headers: Record<string, string> },
+): string {
+  const prefix = [
+    'method=' + context.method.toUpperCase(),
+    'path=' + normalizeApiDiagnosticPath(context.path),
+    'responder=' + classifyFailureResponder(payload, context.headers),
+  ].join('; ');
+
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    return `HTTP ${status}; API status unavailable; error_class=unstructured`;
+    return prefix + '; HTTP ' + status + '; API status unavailable; error_class=unstructured';
   }
 
   const body = payload as Record<string, unknown>;
@@ -125,7 +172,7 @@ function apiFailureDiagnostic(status: number, payload: unknown): string {
           ? 'not_found'
           : 'other';
 
-  return `HTTP ${status}; API status ${apiStatus}; error_class=${errorClass}`;
+  return prefix + '; HTTP ' + status + '; API status ' + apiStatus + '; error_class=' + errorClass;
 }
 
 async function apiLogin(
@@ -187,16 +234,36 @@ test('browser diagnostics omit URL queries and credential-like values', () => {
   expect(diagnostic).not.toContain('?');
 });
 
-test('API failure diagnostics expose only status and a fixed category', () => {
+test('API failure diagnostics expose request context without values', () => {
   const sentinel = 'synthetic-secret-must-not-appear';
-  const diagnostic = apiFailureDiagnostic(404, {
-    statusCode: 404,
-    error: 'Not Found',
-    message: sentinel,
-  });
+  const diagnostic = apiFailureDiagnostic(
+    404,
+    {
+      statusCode: 404,
+      error: 'Not Found',
+      message: sentinel,
+    },
+    {
+      method: 'delete',
+      path: '/dds/synthetic-dds-id/videos/synthetic-attachment-id?token=synthetic-secret',
+      headers: { server: 'Caddy' },
+    },
+  );
 
-  expect(diagnostic).toBe('HTTP 404; API status 404; error_class=not_found');
+  expect(diagnostic).toBe(
+    'method=DELETE; path=/dds/:ddsId/videos/:videoId; responder=API; HTTP 404; API status 404; error_class=not_found',
+  );
   expect(diagnostic).not.toContain(sentinel);
+  expect(diagnostic).not.toContain('synthetic-dds-id');
+  expect(diagnostic).not.toContain('synthetic-attachment-id');
+  expect(diagnostic).not.toContain('?');
+});
+
+test('failure diagnostics identify proxy and storage-double responses from headers', () => {
+  expect(classifyFailureResponder(null, { server: 'Caddy' })).toBe('Caddy');
+  expect(classifyFailureResponder(null, { 'x-amz-request-id': 'synthetic-request-id' })).toBe(
+    'storage double',
+  );
 });
 
 test.use({
@@ -460,17 +527,21 @@ test('browser UI login, CORS/CSRF, tenant DDS upload, storage integrity and dele
   );
   expect(deleteCsrfCookiePresent).toBe(true);
 
+  const deletePath =
+    '/dds/' + encodeURIComponent(ddsId) + '/videos/' + encodeURIComponent(attachment.id);
   const removed = await browserApi(page, {
-    path: `/dds/${encodeURIComponent(ddsId)}/videos/${encodeURIComponent(attachment.id)}`,
+    path: deletePath,
     method: 'DELETE',
     csrf: deleteCsrfToken,
     accessToken,
     companyId: user.company_id,
   });
-  expect(
-    removed.status,
-    `DELETE attachment failed (${apiFailureDiagnostic(removed.status, removed.payload)})`,
-  ).toBe(200);
+  const deleteFailure = apiFailureDiagnostic(removed.status, removed.payload, {
+    method: 'DELETE',
+    path: deletePath,
+    headers: removed.headers,
+  });
+  expect(removed.status, 'DELETE attachment failed (' + deleteFailure + ')').toBe(200);
   expect(removed.payload?.attachments).toEqual([]);
   expect(removed.payload?.attachment?.removed_at).toBeTruthy();
   const afterDelete = await browserApi(page, {
