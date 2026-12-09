@@ -43,9 +43,13 @@ describe('CompaniesService', () => {
    * `remove`). Aqui basta um duplo inerte para o módulo compilar.
    */
   const provisioningManager = {
-    getRepository: jest.fn(() => ({
-      count: jest.fn(() => Promise.resolve(0)),
-    })),
+    getRepository: jest.fn((entity: unknown) =>
+      entity === Company
+        ? repo
+        : {
+            count: jest.fn(() => Promise.resolve(0)),
+          },
+    ),
   };
 
   /**
@@ -53,6 +57,10 @@ describe('CompaniesService', () => {
    * faria com a conexão sgs_admin. `clientQuery` captura o SQL enviado.
    */
   const clientQuery = jest.fn();
+  const requiredTransactionMock = jest.fn(
+    (_operation: string, cb: (m: unknown) => unknown) =>
+      Promise.resolve(cb(provisioningManager)),
+  );
   const privilegedDb = {
     withRequiredPrivilegedClient: jest.fn(
       (_operation: string, fn: (client: { query: jest.Mock }) => unknown) =>
@@ -147,6 +155,7 @@ describe('CompaniesService', () => {
             transaction: jest.fn((cb: (m: unknown) => unknown) =>
               Promise.resolve(cb(provisioningManager)),
             ),
+            requiredTransaction: requiredTransactionMock,
           },
         },
       ],
@@ -236,9 +245,26 @@ describe('CompaniesService', () => {
         .spyOn(service, 'ensureDefaultDdsThemeLibrary')
         .mockResolvedValue(undefined);
 
+      const ensureThemes = jest.spyOn(service, 'ensureDefaultDdsThemeLibrary');
+      requiredTransactionMock.mockClear();
+
       const result = await service.create(dto);
 
       expect((repo.save as jest.Mock).mock.calls).toHaveLength(1);
+      // The insert, the CNPJ check and the DDS theme seed run on the
+      // provisioning connection: the runtime RLS only admits the current
+      // tenant and refused the new company.
+      expect(
+        requiredTransactionMock.mock.calls.map(([operation]) => operation),
+      ).toEqual([
+        'company_create_cnpj_check',
+        'company_create',
+        'company_create_dds_themes',
+      ]);
+      expect(ensureThemes).toHaveBeenCalledWith(
+        company.id,
+        provisioningManager,
+      );
       expect((cacheManager.del as jest.Mock).mock.calls).toContainEqual([
         'companies:all',
       ]);

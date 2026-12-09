@@ -6,6 +6,10 @@ import {
   ForbiddenException,
   UnauthorizedException,
 } from '@nestjs/common';
+import {
+  DOCUMENT_NUMBER_MAX_ATTEMPTS,
+  waitBeforeDocumentNumberRetry,
+} from '../../shared/utils/document-number-retry.util';
 import { InjectRepository } from '@nestjs/typeorm';
 import { QueryFailedError, Repository } from 'typeorm';
 import { jsonToExcelBuffer } from '../../shared/utils/excel.util';
@@ -39,8 +43,6 @@ const STATUS_LABEL: Record<string, string> = {
   concluido: 'Concluído',
   cancelado: 'Cancelado',
 };
-
-const MAX_NUMERO_ATTEMPTS = 3;
 
 @Injectable()
 export class ServiceOrdersService {
@@ -167,7 +169,11 @@ export class ServiceOrdersService {
     // duas criações simultâneas podem calcular o mesmo valor e uma delas
     // esbarra no índice único. Isso não é um erro do usuário: recalcula e tenta
     // de novo, algumas vezes, antes de desistir.
-    for (let attempt = 1; attempt <= MAX_NUMERO_ATTEMPTS; attempt += 1) {
+    for (
+      let attempt = 1;
+      attempt <= DOCUMENT_NUMBER_MAX_ATTEMPTS;
+      attempt += 1
+    ) {
       const numero = await this.generateNumero(companyId);
       const order = this.serviceOrdersRepository.create({
         numero,
@@ -196,6 +202,9 @@ export class ServiceOrdersService {
           companyId,
           attempt,
         });
+        if (attempt < DOCUMENT_NUMBER_MAX_ATTEMPTS) {
+          await waitBeforeDocumentNumberRetry(attempt);
+        }
       }
     }
 

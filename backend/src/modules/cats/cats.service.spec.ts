@@ -23,6 +23,7 @@ import {
 import type { CreateCatDto } from './dto/create-cat.dto';
 import { UpdateCatDto } from './dto/update-cat.dto';
 import { Cat } from './entities/cat.entity';
+import * as documentNumberRetry from '../../shared/utils/document-number-retry.util';
 import { StaleEntityVersionException } from '../../shared/database/row-version.util';
 
 const COMPANY_ID = 'company-1';
@@ -386,6 +387,18 @@ describe('CatsService', () => {
   });
 
   describe('colisão do número da CAT', () => {
+    let waitBeforeRetry: jest.SpyInstance;
+
+    beforeEach(() => {
+      waitBeforeRetry = jest
+        .spyOn(documentNumberRetry, 'waitBeforeDocumentNumberRetry')
+        .mockResolvedValue(undefined);
+    });
+
+    afterEach(() => {
+      waitBeforeRetry.mockRestore();
+    });
+
     const dto: CreateCatDto = {
       data_ocorrencia: '2026-03-19T10:00:00.000Z',
       descricao: 'Descricao da CAT',
@@ -418,7 +431,12 @@ describe('CatsService', () => {
       await expect(service.create(dto, 'user-1')).rejects.toBeInstanceOf(
         ConflictException,
       );
-      expect(catsRepository.save).toHaveBeenCalledTimes(3);
+      expect(catsRepository.save).toHaveBeenCalledTimes(
+        documentNumberRetry.DOCUMENT_NUMBER_MAX_ATTEMPTS,
+      );
+      expect(waitBeforeRetry).toHaveBeenCalledTimes(
+        documentNumberRetry.DOCUMENT_NUMBER_MAX_ATTEMPTS - 1,
+      );
     });
 
     it('não repete nem troca o erro quando o número é do usuário', async () => {

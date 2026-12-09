@@ -1,5 +1,6 @@
 ﻿import { DeepPartial, Repository } from 'typeorm';
 import { UsersService } from './users.service';
+import type { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 import {
   EXPORT_RECORD_QUERIES,
   EXPORT_RECORDS_PER_AREA,
@@ -86,8 +87,32 @@ describe('UsersService.gdprErasure', () => {
   let passwordService: Partial<PasswordService>;
   let auditService: Partial<AuditService>;
   let rbacService: Partial<RbacService>;
+  let privilegedQueries: string[];
+  let privilegedDb: { withRequiredPrivilegedClient: jest.Mock };
+  let runtimeQuery: jest.Mock;
 
   beforeEach(() => {
+    privilegedQueries = [];
+    privilegedDb = {
+      withRequiredPrivilegedClient: jest.fn(
+        (_operation: string, fn: (client: unknown) => Promise<unknown>) =>
+          fn({
+            query: jest.fn((sql: string) => {
+              privilegedQueries.push(sql);
+              if (sql.includes('gdpr_delete_user_data')) {
+                return Promise.resolve({
+                  rows: [
+                    { table_name: 'ai_interactions', deleted_count: 1 },
+                    { table_name: 'user_consents', deleted_count: '2' },
+                  ],
+                });
+              }
+              return Promise.resolve({ rows: [] });
+            }),
+          }),
+      ),
+    };
+    runtimeQuery = jest.fn().mockResolvedValue([]);
     updateMock = jest.fn();
     softDeleteMock = jest.fn();
     auditLogMock = jest.fn();
@@ -99,10 +124,7 @@ describe('UsersService.gdprErasure', () => {
       .fn<Promise<Record<string, never>>, [AuditLogPersistencePayload]>()
       .mockResolvedValue({});
     const transactionManager = {
-      query: jest.fn().mockResolvedValue([
-        { table_name: 'ai_interactions', deleted_count: 1 },
-        { table_name: 'user_consents', deleted_count: '2' },
-      ]),
+      query: runtimeQuery,
       getRepository: jest.fn((entity: unknown) => {
         if (entity === User) {
           return {
@@ -159,6 +181,8 @@ describe('UsersService.gdprErasure', () => {
       } as unknown as AuthRedisService,
       { get: jest.fn() } as unknown as ConfigService,
       { invalidateBridgeCache: jest.fn() } as unknown as AuthPrincipalService,
+      undefined,
+      privilegedDb as unknown as PrivilegedDbService,
     );
   });
 
@@ -214,6 +238,36 @@ describe('UsersService.gdprErasure', () => {
         entityId: user.id,
       }),
     );
+    // The erasure function runs on the privileged connection, never on the
+    // runtime one (no EXECUTE grant there).
+    expect(privilegedDb.withRequiredPrivilegedClient).toHaveBeenCalledWith(
+      'gdpr_delete_user_data',
+      expect.any(Function),
+    );
+    expect(privilegedQueries).toEqual([
+      'BEGIN',
+      "SET LOCAL app.is_super_admin = 'true'",
+      'SELECT table_name, deleted_count FROM gdpr_delete_user_data($1)',
+      'COMMIT',
+    ]);
+    expect(runtimeQuery).not.toHaveBeenCalled();
+  });
+
+  it('falha fechado sem a conexão privilegiada e não anonimiza pela metade', async () => {
+    const user = {
+      id: 'user-2',
+      company_id: 'company-1',
+    } as unknown as User;
+    repo.findOne.mockResolvedValue(user);
+    privilegedDb.withRequiredPrivilegedClient.mockRejectedValueOnce(
+      new Error('privileged connection unavailable'),
+    );
+
+    await expect(service.gdprErasure(user.id)).rejects.toThrow(
+      'privileged connection unavailable',
+    );
+    expect(updateMock).not.toHaveBeenCalled();
+    expect(softDeleteMock).not.toHaveBeenCalled();
   });
 
   it('lança NotFound se usuário não existir', async () => {

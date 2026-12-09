@@ -66,8 +66,30 @@ describe('DocumentStorageService', () => {
     );
 
     expect(key).toMatch(
-      /^documents\/company-1\/dds\/sites\/site-1\/dds-1\/\d+-DDS_Final\.pdf$/,
+      /^documents\/company-1\/dds\/sites\/site-1\/dds-1\/\d+-[0-9a-f-]{36}-DDS_Final\.pdf$/,
     );
+  });
+
+  it('gera chaves distintas para o mesmo documento no mesmo milissegundo', () => {
+    const service = new DocumentStorageService(
+      createConfigService(),
+      {} as S3Service,
+      {
+        getTenantId: jest.fn().mockReturnValue(tenantId),
+      } as unknown as TenantService,
+      {} as DocumentDownloadGrantService,
+    );
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    try {
+      const keys = [0, 1].map(() =>
+        service.generateDocumentKey('company-1', 'arr', 'arr-1', 'ARR.pdf'),
+      );
+
+      expect(keys[0]).not.toBe(keys[1]);
+      expect(keys[0]).toMatch(/\/arr-1\/1700000000000-[0-9a-f-]{36}-ARR\.pdf$/);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('falha de forma explícita quando nenhum storage documental está configurado', async () => {

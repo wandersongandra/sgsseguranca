@@ -5,6 +5,7 @@ import { ServiceOrder } from './entities/service-order.entity';
 import { StaleEntityVersionException } from '../../shared/database/row-version.util';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { User } from '../users/entities/user.entity';
+import * as documentNumberRetry from '../../shared/utils/document-number-retry.util';
 
 describe('ServiceOrdersService', () => {
   let service: ServiceOrdersService;
@@ -284,10 +285,19 @@ describe('ServiceOrdersService', () => {
         constraint: 'UQ_service_orders_company_numero_active',
       } as never);
 
+    let waitBeforeRetry: jest.SpyInstance;
+
     beforeEach(() => {
       jest
         .useFakeTimers()
         .setSystemTime(new Date('2026-03-20T12:00:00.000Z').getTime());
+      waitBeforeRetry = jest
+        .spyOn(documentNumberRetry, 'waitBeforeDocumentNumberRetry')
+        .mockResolvedValue(undefined);
+    });
+
+    afterEach(() => {
+      waitBeforeRetry.mockRestore();
     });
 
     it('recalcula o número e conclui quando outra criação ocupou o mesmo valor', async () => {
@@ -306,13 +316,20 @@ describe('ServiceOrdersService', () => {
       expect(repository.save).toHaveBeenCalledTimes(2);
     });
 
-    it('desiste depois de 3 tentativas com uma mensagem que não culpa o usuário', async () => {
+    it('desiste depois de esgotar as tentativas com uma mensagem que não culpa o usuário', async () => {
       repository.save.mockRejectedValue(duplicateError());
 
       await expect(service.create(baseDto)).rejects.toThrow(
         'Não foi possível gerar um número único para a ordem de serviço. Tente novamente.',
       );
-      expect(repository.save).toHaveBeenCalledTimes(3);
+      expect(repository.save).toHaveBeenCalledTimes(
+        documentNumberRetry.DOCUMENT_NUMBER_MAX_ATTEMPTS,
+      );
+      // A random pause between attempts keeps simultaneous creations from
+      // colliding again in lockstep (none after the last attempt).
+      expect(waitBeforeRetry).toHaveBeenCalledTimes(
+        documentNumberRetry.DOCUMENT_NUMBER_MAX_ATTEMPTS - 1,
+      );
     });
 
     it('não retenta erros que não são de número duplicado', async () => {

@@ -7,7 +7,7 @@
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, IsNull, Repository } from 'typeorm';
+import { EntityManager, IsNull, Raw, Repository } from 'typeorm';
 import { Role } from '../auth/enums/roles.enum';
 import { AuditService } from '../audit-trail/audit.service';
 import { AuditAction } from '../audit-trail/enums/audit-action.enum';
@@ -621,8 +621,15 @@ export class EpiAssignmentsService {
                 pdf_file_key: IsNull(),
                 // The PDF is rendered outside the database transaction. Do
                 // not register a stale render if the assignment changed
-                // while Chromium/storage were busy.
-                updated_at: assignment.updated_at,
+                // while Chromium/storage were busy. PostgreSQL keeps
+                // microseconds and the loaded Date keeps milliseconds, so the
+                // comparison is made at millisecond precision; an exact
+                // equality never matches and every render was refused.
+                updated_at: Raw(
+                  (column) =>
+                    `date_trunc('milliseconds', ${column}) = :renderedFromUpdatedAt`,
+                  { renderedFromUpdatedAt: assignment.updated_at },
+                ),
               },
               {
                 pdf_file_key: key,

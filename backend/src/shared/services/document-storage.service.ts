@@ -8,7 +8,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import * as path from 'node:path';
@@ -149,13 +149,16 @@ export class DocumentStorageService {
     const scopedFolders = (options?.folderSegments ?? []).map((segment) =>
       this.sanitizeFolderSegment(segment),
     );
+    // Unique per upload: two emissions of the same document in the same
+    // millisecond must not share a key, or the request that loses the race
+    // deletes, in its cleanup, the file the winner has just registered.
     return [
       'documents',
       companyId,
       documentType,
       ...scopedFolders,
       documentId,
-      `${timestamp}-${sanitizedFilename}`,
+      `${timestamp}-${randomUUID()}-${sanitizedFilename}`,
     ].join('/');
   }
 

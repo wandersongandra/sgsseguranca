@@ -1,6 +1,28 @@
 import { PayloadTooLargeException } from '@nestjs/common';
 import { FileParserService } from './file-parser.service';
 
+// pdf-parse 2.x exposes a PDFParse class (no default export). The real module
+// needs --experimental-vm-modules inside Jest (pdfjs worker), so the unit test
+// uses a fake with the same shape; the flows suite runs the real module.
+const pdfParseMock = {
+  constructed: [] as Array<{ data: Buffer }>,
+  destroyed: 0,
+};
+jest.mock('pdf-parse', () => ({
+  PDFParse: class {
+    constructor(options: { data: Buffer }) {
+      pdfParseMock.constructed.push(options);
+    }
+    getText() {
+      return Promise.resolve({ text: 'Relatorio sintetico de importacao' });
+    }
+    destroy() {
+      pdfParseMock.destroyed += 1;
+      return Promise.resolve();
+    }
+  },
+}));
+
 function makeOfficeZipWithDeclaredExpansion(uncompressedBytes: number): Buffer {
   const fileName = Buffer.from('[Content_Types].xml');
   const centralDirectory = Buffer.alloc(46 + fileName.length);
@@ -65,5 +87,16 @@ describe('FileParserService', () => {
         'documento.txt',
       ),
     ).rejects.toBeInstanceOf(PayloadTooLargeException);
+  });
+
+  it('extrai o texto de PDF pela API de classe do pdf-parse 2.x', async () => {
+    process.env.DOCUMENT_IMPORT_EXTRACTED_TEXT_MAX_BYTES = '4096';
+    const pdf = Buffer.from('%PDF-1.4\n%%EOF\n', 'latin1');
+
+    const text = await service.extractTextFromPdf(pdf);
+
+    expect(text).toBe('Relatorio sintetico de importacao');
+    expect(pdfParseMock.constructed).toEqual([{ data: pdf }]);
+    expect(pdfParseMock.destroyed).toBe(1);
   });
 });

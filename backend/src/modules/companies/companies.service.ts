@@ -87,12 +87,21 @@ export class CompaniesService {
       ? CnpjUtil.normalize(createCompanyDto.cnpj)
       : undefined;
 
+    // A new company is written through the provisioning connection. On the
+    // runtime connection the RLS of `companies` only admits the current
+    // tenant (`is_super_admin()` is inert for sgs_app since migration 361):
+    // the INSERT of a new id was refused and the CNPJ check could not see
+    // other tenants. Fails closed (503) without the privileged connection.
     if (cnpj) {
-      const existing = await this.companiesRepository.findOne({
-        where: { cnpj },
-        select: ['id'],
-        withDeleted: true,
-      });
+      const existing = await this.provisioningDataSource.requiredTransaction(
+        'company_create_cnpj_check',
+        (manager) =>
+          manager.getRepository(Company).findOne({
+            where: { cnpj },
+            select: ['id'],
+            withDeleted: true,
+          }),
+      );
       if (existing) {
         throw new ConflictException('CNPJ já cadastrado no sistema.');
       }
@@ -131,16 +140,23 @@ export class CompaniesService {
 
     let saved: Company;
     try {
-      const company = this.companiesRepository.create({
-        ...createCompanyDto,
-        id: companyId,
-        cnpj,
-        logo_url: null,
-        logo_storage_key: logoStorageKey,
-        logo_content_type: parsedLogo?.contentType ?? null,
-        logo_sha256: parsedLogo?.sha256 ?? null,
-      });
-      saved = await this.companiesRepository.save(company);
+      saved = await this.provisioningDataSource.requiredTransaction(
+        'company_create',
+        (manager) => {
+          const repository = manager.getRepository(Company);
+          return repository.save(
+            repository.create({
+              ...createCompanyDto,
+              id: companyId,
+              cnpj,
+              logo_url: null,
+              logo_storage_key: logoStorageKey,
+              logo_content_type: parsedLogo?.contentType ?? null,
+              logo_sha256: parsedLogo?.sha256 ?? null,
+            }),
+          );
+        },
+      );
     } catch (error) {
       if (uploadedLogoReference) {
         void this.documentStorageService
@@ -157,8 +173,14 @@ export class CompaniesService {
       throw error;
     }
 
+    // Best effort, outside the creation transaction, but in the same
+    // privileged context: the request's tenant is not the new company, so the
+    // runtime repositories would not see (or write) its rows.
     try {
-      await this.ensureDefaultDdsThemeLibrary(saved.id);
+      await this.provisioningDataSource.requiredTransaction(
+        'company_create_dds_themes',
+        (manager) => this.ensureDefaultDdsThemeLibrary(saved.id, manager),
+      );
     } catch (error) {
       this.logger.warn({
         event: 'dds_theme_library_seed_failed',
@@ -175,15 +197,16 @@ export class CompaniesService {
   /**
    * Semeia a biblioteca padrão de temas de DDS para uma empresa.
    *
-   * `manager` existe para o caminho de **provisionamento de tenant**: ali a
-   * requisição é pública e não tem contexto de tenant nenhum, então as leituras
-   * e escritas precisam correr na conexão privilegiada
+   * `manager` existe para os caminhos que criam empresa — o
+   * **provisionamento de tenant** (requisição pública, sem tenant nenhum) e o
+   * `create()` (o tenant da requisição não é a empresa nova). Ali as leituras e
+   * escritas precisam correr na conexão privilegiada
    * (`ProvisioningDataSourceService`) em vez dos repositórios de runtime. Sem
    * isso, todas as queries abaixo caem na RLS, o método falha e — por ser
    * best-effort no chamador — a empresa nova nasce sem temas, em silêncio.
    *
-   * Chamado sem `manager` (fluxo normal de `create()`), usa os repositórios de
-   * runtime, com o contexto de tenant que o middleware já injetou.
+   * Chamado sem `manager`, usa os repositórios de runtime, com o contexto de
+   * tenant que o middleware já injetou.
    */
   async ensureDefaultDdsThemeLibrary(
     companyId: string,
