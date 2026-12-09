@@ -900,7 +900,7 @@ describe('CatsService', () => {
     await service.removeAttachment(CAT_ID, attachment.id, 'user-1');
 
     expect(attachmentLockQueryBuilder.setLock).toHaveBeenCalledWith(
-      'pessimistic_write',
+      'for_no_key_update',
     );
     expect(attachmentLockQueryBuilder.setOnLocked).toHaveBeenCalledWith(
       'nowait',
