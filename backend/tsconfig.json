@@ -2,7 +2,9 @@
   "compilerOptions": {
     "module": "commonjs",
     "moduleResolution": "node10",
-    "ignoreDeprecations": "5.0",
+    "ignoreDeprecations": "6.0",
+    // TypeScript 6 no longer loads every @types package implicitly.
+    "types": ["node", "jest"],
     "esModuleInterop": true,
     "isolatedModules": true,
     "declaration": true,
@@ -15,6 +17,9 @@
     "sourceMap": true,
     "outDir": "./dist",
     "baseUrl": "./",
+    // TypeScript 6 stopped inferring the common source directory; ts-node runs
+    // the operational scripts through this file and needs it explicit.
+    "rootDir": "./",
     "skipLibCheck": true,
     "strict": true,
     "strictNullChecks": true,
