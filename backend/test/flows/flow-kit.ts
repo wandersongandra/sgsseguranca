@@ -211,54 +211,14 @@ export class FlowActor {
     const expected = Array.isArray(options.expect)
       ? options.expect
       : [options.expect];
-    const csrf = method === 'GET' ? {} : await this.kit.csrfHeaders();
-    const headers: Record<string, string> = {
-      ...csrf,
-      ...(this.session && !options.anonymous
-        ? {
-            Authorization: `Bearer ${this.session.accessToken}`,
-            'x-company-id': options.companyId ?? this.session.companyId,
-          }
-        : {}),
-      ...(options.headers ?? {}),
-    };
-    // Extra cookies (e.g. the refresh pair) are added to the CSRF cookie,
-    // never replace it: the CSRF middleware needs both on every mutation.
-    const extraCookie = options.headers?.Cookie;
-    if (extraCookie && 'Cookie' in csrf) {
-      headers.Cookie = `${csrf.Cookie}; ${extraCookie}`;
-    }
-
-    const http = this.kit.http();
     const verb = method.toLowerCase() as Lowercase<HttpMethod>;
-    let pending = http[verb](path).set(headers);
-    if (options.query) {
-      pending = pending.query(options.query);
-    }
-    if (options.attach?.length) {
-      for (const [name, value] of Object.entries(options.fields ?? {})) {
-        pending = pending.field(name, value);
-      }
-      for (const file of options.attach) {
-        pending = pending.attach(file.field, file.buffer, {
-          filename: file.filename,
-          contentType: file.contentType,
-        });
-      }
-    } else if (options.body !== undefined) {
-      pending = pending.send(options.body as object);
-    }
-
-    if (options.binary) {
-      pending = pending.buffer(true).parse((res, callback) => {
-        const chunks: Buffer[] = [];
-        res.on('data', (chunk: Buffer) => chunks.push(chunk));
-        res.on('end', () => callback(null, Buffer.concat(chunks)));
-      });
-    }
+    const request = this.kit
+      .http()
+      [verb](path)
+      .set(await this.headersFor(method, options));
 
     const started = Date.now();
-    const response = await pending;
+    const response = await withPayload(request, options);
     const ms = Date.now() - started;
     const ok = expected.includes(response.status);
 
@@ -286,6 +246,63 @@ export class FlowActor {
       headers: response.headers,
     };
   }
+
+  private async headersFor(
+    method: HttpMethod,
+    options: CallOptions,
+  ): Promise<Record<string, string>> {
+    const csrf = method === 'GET' ? {} : await this.kit.csrfHeaders();
+    const auth =
+      this.session && !options.anonymous
+        ? {
+            Authorization: `Bearer ${this.session.accessToken}`,
+            'x-company-id': options.companyId ?? this.session.companyId,
+          }
+        : {};
+    const headers: Record<string, string> = {
+      ...csrf,
+      ...auth,
+      ...(options.headers ?? {}),
+    };
+    // Extra cookies (e.g. the refresh pair) are added to the CSRF cookie,
+    // never replace it: the CSRF middleware needs both on every mutation.
+    const extraCookie = options.headers?.Cookie;
+    if (extraCookie && 'Cookie' in csrf) {
+      headers.Cookie = `${csrf.Cookie}; ${extraCookie}`;
+    }
+    return headers;
+  }
+}
+
+type PendingRequest = ReturnType<ReturnType<FlowKit['http']>['get']>;
+
+/** Query, multipart files and fields or JSON body, and binary parsing. */
+function withPayload(
+  request: PendingRequest,
+  options: CallOptions,
+): PendingRequest {
+  let pending = options.query ? request.query(options.query) : request;
+  if (options.attach?.length) {
+    for (const [name, value] of Object.entries(options.fields ?? {})) {
+      pending = pending.field(name, value);
+    }
+    for (const file of options.attach) {
+      pending = pending.attach(file.field, file.buffer, {
+        filename: file.filename,
+        contentType: file.contentType,
+      });
+    }
+  } else if (options.body !== undefined) {
+    pending = pending.send(options.body as object);
+  }
+  if (!options.binary) {
+    return pending;
+  }
+  return pending.buffer(true).parse((res, callback) => {
+    const chunks: Buffer[] = [];
+    res.on('data', (chunk: Buffer) => chunks.push(chunk));
+    res.on('end', () => callback(null, Buffer.concat(chunks)));
+  });
 }
 
 export type FlowActors = {
@@ -617,17 +634,8 @@ export async function validateFinalDocument(
 ): Promise<{ code: string; hash: string | null }> {
   await kit.resetSecurityCounters();
   const hash = input.uploadedHash ?? null;
-  const context = await actor.get<ValidationContext>(
-    `${input.base}/${input.id}/validation-context`,
-    { expect: 200, kind: 'read' },
-  );
-  const code = String(context.body.documentCode ?? context.body.code ?? '');
-  const token = String(context.body.token ?? '');
-  if (!code || !token) {
-    throw new Error(
-      `${input.document}: validation context without code or token`,
-    );
-  }
+  const context = await readValidationContext(actor, input);
+  const { code, token } = context;
 
   const validation = await validatePublicCode(kit, {
     code,
@@ -639,12 +647,12 @@ export async function validateFinalDocument(
   }
   const registeredHash =
     validation.final_document?.file_hash ?? validation.document?.file_hash;
-  const expectedHash = hash ?? context.body.finalPdfHash ?? null;
-  if (registeredHash && expectedHash && registeredHash !== expectedHash) {
-    throw new Error(
-      `${input.document}: registered hash differs from issued PDF`,
-    );
-  }
+  const expectedHash = hash ?? context.finalPdfHash;
+  expectSameHash(
+    registeredHash,
+    expectedHash,
+    `${input.document}: registered hash differs from issued PDF`,
+  );
 
   // The bytes a user downloads must be the bytes the portal vouches for.
   const downloaded = await downloadFinalPdf(kit, actor, {
@@ -654,28 +662,67 @@ export async function validateFinalDocument(
   if (input.rendered) {
     expectRenderedPdf(downloaded);
   }
-  const downloadedHash = sha256(downloaded);
-  const vouchedHash = registeredHash ?? expectedHash;
-  if (vouchedHash && downloadedHash !== vouchedHash) {
+  expectSameHash(
+    sha256(downloaded),
+    registeredHash ?? expectedHash,
+    `${input.document}: downloaded PDF differs from registered hash`,
+  );
+
+  await expectForgedTokenRefused(kit, {
+    code,
+    token,
+    document: input.document,
+  });
+  return { code, hash };
+}
+
+async function readValidationContext(
+  actor: FlowActor,
+  input: { base: string; id: string; document: string },
+): Promise<{ code: string; token: string; finalPdfHash: string | null }> {
+  const context = await actor.get<ValidationContext>(
+    `${input.base}/${input.id}/validation-context`,
+    { expect: 200, kind: 'read' },
+  );
+  const code = String(context.body.documentCode ?? context.body.code ?? '');
+  const token = String(context.body.token ?? '');
+  if (!code || !token) {
     throw new Error(
-      `${input.document}: downloaded PDF differs from registered hash`,
+      `${input.document}: validation context without code or token`,
     );
   }
+  return { code, token, finalPdfHash: context.body.finalPdfHash ?? null };
+}
 
-  // A forged token must not validate: the portal answers an error or a
-  // 200 with valid=false (it does not reveal why).
-  const forged = `${token.slice(0, -4)}AAAA`;
-  const forgedResult = await publicValidationCall<PublicValidation>(kit, {
-    query: { code, token: forged },
+/** Both hashes known and different: the document does not match. */
+function expectSameHash(
+  actual: string | null | undefined,
+  expected: string | null | undefined,
+  message: string,
+): void {
+  if (actual && expected && actual !== expected) {
+    throw new Error(message);
+  }
+}
+
+/**
+ * A forged token must not validate: the portal answers an error or a 200
+ * with valid=false (it does not reveal why).
+ */
+async function expectForgedTokenRefused(
+  kit: FlowKit,
+  input: { code: string; token: string; document: string },
+): Promise<void> {
+  const forged = `${input.token.slice(0, -4)}AAAA`;
+  const result = await publicValidationCall<PublicValidation>(kit, {
+    query: { code: input.code, token: forged },
     expect: [200, 400, 401, 403, 404],
     kind: 'deny',
     document: input.document,
   });
-  if (forgedResult.status === 200 && forgedResult.body.valid !== false) {
+  if (result.status === 200 && result.body.valid !== false) {
     throw new Error(`${input.document}: forged token was accepted`);
   }
-
-  return { code, hash };
 }
 
 export async function validatePublicCode(

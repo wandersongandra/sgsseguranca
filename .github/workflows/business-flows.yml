@@ -225,9 +225,10 @@ jobs:
 
       - name: Add the round summary to the job summary
         if: ${{ always() }}
+        # Also printed to the log: route templates and status codes only.
         run: |
           if [ -f "$RUNNER_TEMP/flows/flows-ledger.jsonl" ]; then
-            node scripts/flows-report.cjs "$RUNNER_TEMP/flows" >> "$GITHUB_STEP_SUMMARY"
+            node scripts/flows-report.cjs "$RUNNER_TEMP/flows" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload ledger and summary (route templates and status codes only)
