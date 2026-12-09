@@ -23,7 +23,16 @@ if (suites.length === 0) {
   process.exit(1);
 }
 
-const rounds = Math.max(1, Number(process.env.FLOWS_REPEAT || 1));
+// A malformed count must fail the run, never skip the suites and pass.
+const MAX_ROUNDS = 10;
+const rawRounds = (process.env.FLOWS_REPEAT || '').trim();
+const rounds = rawRounds ? Number(rawRounds) : 1;
+if (!Number.isInteger(rounds) || rounds < 1 || rounds > MAX_ROUNDS) {
+  console.error(
+    `[flows] FLOWS_REPEAT deve ser um inteiro entre 1 e ${MAX_ROUNDS}`,
+  );
+  process.exit(1);
+}
 const failed = [];
 for (let round = 1; round <= rounds; round += 1) {
   for (const suite of suites) {

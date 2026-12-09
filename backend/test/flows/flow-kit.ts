@@ -435,6 +435,7 @@ export class FlowKit {
         'auth:bf:*',
         'security:forbidden_spike:*',
         'ratelimit:*',
+        'user_rl:*',
       ]) {
         let cursor = '0';
         do {
@@ -1008,6 +1009,28 @@ export function actorFromToken(
     role: input.role,
     companyId: input.companyId,
   });
+}
+
+/**
+ * Integer setting from the environment (workflow inputs). A malformed or out
+ * of range value fails the suite instead of silently running fewer steps.
+ */
+export function envInteger(
+  name: string,
+  fallback: number,
+  range: { min: number; max: number },
+): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) {
+    return fallback;
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < range.min || value > range.max) {
+    throw new Error(
+      `${name} deve ser um inteiro entre ${range.min} e ${range.max}`,
+    );
+  }
+  return value;
 }
 
 /**

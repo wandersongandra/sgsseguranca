@@ -2,6 +2,7 @@ import { Role } from '../../src/modules/auth/enums/roles.enum';
 import {
   dateIn,
   describeFlows,
+  envInteger,
   inBatches,
   isoIn,
   SIGNATURE_DATA_URL,
@@ -14,8 +15,8 @@ import {
 type DocBody = { id: string; status?: string; numero?: string };
 
 /** Documents per type and requests in flight (workflow inputs in CI). */
-const VOLUME = Math.max(2, Number(process.env.FLOWS_VOLUME || 10));
-const CONCURRENCY = Math.max(1, Number(process.env.FLOWS_CONCURRENCY || 5));
+const VOLUME = envInteger('FLOWS_VOLUME', 10, { min: 2, max: 100 });
+const CONCURRENCY = envInteger('FLOWS_CONCURRENCY', 5, { min: 1, max: 20 });
 const PDF_BATCH = Math.min(VOLUME, 4);
 
 describeFlows('Fluxos — volume e concorrência', () => {

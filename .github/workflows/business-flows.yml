@@ -17,17 +17,17 @@ on:
         options: [chromium, simulado]
         default: chromium
       volume:
-        description: 'Documentos por tipo na suíte de volume'
-        type: string
-        default: '20'
+        description: 'Documentos por tipo na suíte de volume (2 a 100)'
+        type: number
+        default: 20
       concorrencia:
-        description: 'Requisições simultâneas na suíte de volume'
-        type: string
-        default: '10'
+        description: 'Requisições simultâneas na suíte de volume (1 a 20)'
+        type: number
+        default: 10
       repeticoes:
-        description: 'Quantas vezes rodar o conjunto inteiro'
-        type: string
-        default: '1'
+        description: 'Quantas vezes rodar o conjunto inteiro (1 a 10)'
+        type: number
+        default: 1
   schedule:
     - cron: '23 7 * * 1'
   pull_request:
