@@ -60,6 +60,13 @@ export class UserMfaCredential {
   @Column({ type: 'timestamptz', nullable: true })
   last_used_at?: Date | null;
 
+  /**
+   * Last accepted TOTP time step. A code is accepted only when its step is
+   * newer, recorded by an atomic conditional update (RFC 6238 section 5.2).
+   */
+  @Column({ type: 'integer', nullable: true })
+  last_totp_step?: number | null;
+
   @CreateDateColumn({ type: 'timestamptz' })
   created_at: Date;
 

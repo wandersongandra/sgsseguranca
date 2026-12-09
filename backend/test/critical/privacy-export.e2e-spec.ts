@@ -104,7 +104,14 @@ describeE2E('Data portability export (real database)', () => {
       .post('/auth/step-up/verify')
       .set(testApp.authHeaders(adminSession))
       .set(await testApp.csrfHeaders())
-      .send({ reason: 'user_data_export', code });
+      // Each TOTP code is accepted once: the step-up uses the next 30 s step.
+      .send({
+        reason: 'user_data_export',
+        code: generateTotpCode({
+          secret: manualEntryKey,
+          time: new Date(Date.now() + 30_000),
+        }),
+      });
     expect([200, 201]).toContain(stepUp.status);
     const token = (stepUp.body as { stepUpToken?: string }).stepUpToken;
     if (typeof token !== 'string' || token.length === 0) {

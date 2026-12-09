@@ -31,6 +31,20 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
   let newUser: FlowActor;
   let mfaSecret: string;
   let usedCode: string;
+  let lastTotpStep = 0;
+
+  /**
+   * A fresh TOTP code: a newer 30 s step than the last one used, still inside
+   * the accepted window. Each code is accepted only once.
+   */
+  const nextTotpCode = (): string => {
+    const step = Math.max(Math.floor(Date.now() / 30_000), lastTotpStep + 1);
+    lastTotpStep = step;
+    return generateTotpCode({
+      secret: mfaSecret,
+      time: new Date(step * 30_000),
+    });
+  };
 
   describe('Empresa, obra e usuário', () => {
     it('cria empresa como administrador da plataforma', async () => {
@@ -299,11 +313,10 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
       }>('/auth/mfa/enroll', { expect: [200, 201], kind: 'setup', body: {} });
       mfaSecret = String(enrollment.body.manualEntryKey ?? '');
       expect(mfaSecret).toBeTruthy();
-      const code = generateTotpCode({ secret: mfaSecret });
       await kit.actors.admin.post('/auth/mfa/activate', {
         expect: [200, 201],
         kind: 'transition',
-        body: { code },
+        body: { code: nextTotpCode() },
       });
       await kit.actors.admin.patch(
         `/users/${kit.user(Role.TRABALHADOR).id}/module-access`,
@@ -313,6 +326,7 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
           body: { module_keys: ['dds'] },
         },
       );
+      const code = nextTotpCode();
       const stepUp = await kit.actors.admin.post<{ stepUpToken?: string }>(
         '/auth/step-up/verify',
         {
@@ -346,16 +360,18 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
       );
     });
 
-    // ACHADO: o mesmo código TOTP aceito uma vez continua aceito enquanto
-    // estiver na janela (±3 passos de 30 s). A RFC 6238 (5.2) pede recusar o
-    // segundo uso. Este passo documenta o comportamento atual; quando a
-    // proteção existir, ele falha e deve passar a exigir 401/403.
-    it('ACHADO: aceita de novo um código TOTP já usado', async () => {
-      await kit.actors.admin.post('/auth/step-up/verify', {
-        expect: [200, 201],
-        kind: 'deny',
-        body: { reason: 'user_module_access_change', code: usedCode },
-      });
+    // RFC 6238 (5.2): um código aceito não vale uma segunda vez, mesmo
+    // dentro da janela de ±3 passos de 30 s.
+    it('recusa o reuso de um código TOTP já aceito', async () => {
+      const replay = await kit.actors.admin.post<{ message?: string }>(
+        '/auth/step-up/verify',
+        {
+          expect: 401,
+          kind: 'deny',
+          body: { reason: 'user_module_access_change', code: usedCode },
+        },
+      );
+      expect(String(replay.body.message)).toMatch(/já utilizado/);
     });
   });
 
@@ -411,12 +427,7 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
     });
 
     it('anonimiza o usuário criado com step-up e ele não entra mais', async () => {
-      // A code from the next 30 s step (inside the accepted window), so the
-      // flow does not depend on reusing the code accepted above.
-      const code = generateTotpCode({
-        secret: mfaSecret,
-        time: new Date(Date.now() + 30_000),
-      });
+      const code = nextTotpCode();
       const stepUp = await kit.actors.admin.post<{ stepUpToken?: string }>(
         '/auth/step-up/verify',
         {
