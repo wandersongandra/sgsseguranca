@@ -16,6 +16,30 @@ compose=(
   -f infra/load-test/compose.modules.ci.yml
 )
 
+startup_ready=false
+diagnose_startup_failure() {
+  local exit_code=$?
+  trap - EXIT
+  if [[ "$startup_ready" != true && "$exit_code" -ne 0 ]]; then
+    set +e
+    printf 'Disposable stack startup diagnostics (service/process state only):\n'
+    "${compose[@]}" ps -a --format '{{.Service}} state={{.State}}' 2>/dev/null || true
+
+    local api_container_id
+    api_container_id="$("${compose[@]}" ps -a -q api-loadtest 2>/dev/null | head -n 1)"
+    if [[ "$api_container_id" =~ ^[0-9a-f]{12,64}$ ]]; then
+      docker inspect --format 'api-loadtest state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' \
+        "$api_container_id" 2>/dev/null || true
+    fi
+
+    printf 'Sanitized API startup error excerpts (tokens, credentials, and PII filtered):\n'
+    "${compose[@]}" logs --no-color --tail=120 api-loadtest 2>/dev/null |
+      node "$GITHUB_WORKSPACE/infra/load-test/scripts/sanitize-startup-diagnostics.mjs" || true
+  fi
+  exit "$exit_code"
+}
+trap diagnose_startup_failure EXIT
+
 "${compose[@]}" config --quiet
 proxy_key="$(sed -n 's/^LOADTEST_PROXY_KEY=//p' "$SGS_CI_ENV_FILE")"
 docker run --rm -e "LOADTEST_PROXY_KEY=$proxy_key" -e SGS_FRONTEND_GATEWAY=127.0.0.1 \
@@ -77,3 +101,5 @@ if [[ ! "$api_container_id" =~ ^[0-9a-f]{12,64}$ ]]; then
 fi
 printf 'SGS_MODULE_API_CONTAINER_ID=%s\n' "$api_container_id" >> "$GITHUB_ENV"
 printf 'Disposable %s stack is ready.\n' "$mode"
+startup_ready=true
+trap - EXIT

@@ -153,7 +153,9 @@ jobs:
       - name: Build and reconstruct schema from migrations
         run: |
           npm run build
-          node --test ../infra/load-test/scripts/guard-environment.test.mjs
+          node --test \
+            ../infra/load-test/scripts/guard-environment.test.mjs \
+            ../infra/load-test/scripts/sanitize-startup-diagnostics.test.mjs
           npm run migration:run
 
       - name: Grant privileged access after reconstruction
