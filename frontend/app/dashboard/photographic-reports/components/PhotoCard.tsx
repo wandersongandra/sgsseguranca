@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import Image from 'next/image';
-import { Trash2, BrainCircuit, Save, ChevronDown, ImageIcon, ShieldCheck, MapPin } from 'lucide-react';
+import { Trash2, BrainCircuit, Save, ChevronDown, ImageIcon, ShieldCheck, MapPin, MapPinOff } from 'lucide-react';
 import { format } from 'date-fns';
 import { Button } from '@/components/ui/button';
 import { ConfirmModal } from '@/components/ui/confirm-modal';
@@ -184,13 +184,21 @@ export function PhotoCard({
               <span className="sr-only">Integridade verificada</span>
             </span>
           )}
-          {image.latitude != null && image.longitude != null && (
+          {image.latitude != null && image.longitude != null ? (
             <span
               className="inline-flex items-center text-[var(--ds-color-info)]"
               title={`Geolocalização capturada: ${image.latitude.toFixed(5)}, ${image.longitude.toFixed(5)}`}
             >
               <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="sr-only">Geolocalização capturada</span>
+            </span>
+          ) : (
+            <span
+              className="inline-flex items-center text-[var(--ds-color-text-secondary)]"
+              title="Esta foto foi enviada sem geolocalização"
+            >
+              <MapPinOff className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="sr-only">Sem geolocalização</span>
             </span>
           )}
         </div>

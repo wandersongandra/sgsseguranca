@@ -467,7 +467,6 @@ export default function EpiFichasPage() {
                 if (found) setEpiSearch(found.nome);
               }}
               className={fieldClassName}
-              aria-labelledby="epi-search"
             >
               <option value="">Selecione um EPI</option>
               {availableEpis.map((item) => (
@@ -492,7 +491,6 @@ export default function EpiFichasPage() {
                 if (found) setUserSearch(found.nome);
               }}
               className={fieldClassName}
-              aria-labelledby="user-search"
             >
               <option value="">Selecione um colaborador</option>
               {availableUsers.map((item) => (
