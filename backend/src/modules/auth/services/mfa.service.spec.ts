@@ -1,4 +1,4 @@
-﻿import { ForbiddenException } from '@nestjs/common';
+﻿import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { Repository } from 'typeorm';
@@ -884,6 +884,142 @@ describe('MfaService', () => {
       'password_fallback',
       undefined,
     );
+  });
+
+  describe('reuso de código TOTP (RFC 6238, seção 5.2)', () => {
+    const totpSecret = 'JBSWY3DPEHPK3PXP';
+
+    function setUpEnabledCredential() {
+      const context = createService();
+      const internals = context.service as unknown as {
+        encryptSecret: (secret: string) => {
+          ciphertext: string;
+          iv: string;
+          tag: string;
+        };
+      };
+      const encrypted = internals.encryptSecret(totpSecret);
+      const credential = {
+        id: 'credential-1',
+        user_id: 'user-1',
+        company_id: 'company-1',
+        type: 'totp' as const,
+        secret_ciphertext: encrypted.ciphertext,
+        secret_iv: encrypted.iv,
+        secret_tag: encrypted.tag,
+        is_enabled: true,
+        last_totp_step: null,
+      } as UserMfaCredential;
+      (context.credentialRepository.findOne as jest.Mock).mockResolvedValue(
+        credential,
+      );
+      // Simula o UPDATE condicional do banco: só grava passo mais novo.
+      let storedStep: number | null = null;
+      const claims: Array<Record<string, unknown>> = [];
+      (context.credentialRepository.update as jest.Mock).mockImplementation(
+        (
+          criteria: Record<string, unknown>,
+          values: { last_totp_step?: number },
+        ) => {
+          if (values.last_totp_step === undefined) {
+            return Promise.resolve({ affected: 1 });
+          }
+          claims.push(criteria);
+          const step = values.last_totp_step;
+          if (storedStep !== null && storedStep >= step) {
+            return Promise.resolve({ affected: 0 });
+          }
+          storedStep = step;
+          return Promise.resolve({ affected: 1 });
+        },
+      );
+      return { ...context, credential, claims };
+    }
+
+    const stepUp = (
+      service: MfaService,
+      code: string,
+    ): Promise<{ stepUpToken: string; expiresIn: number }> =>
+      service.verifyStepUp({
+        userId: 'user-1',
+        companyId: 'company-1',
+        profileName: Role.ADMIN_GERAL,
+        reason: 'user_delete',
+        code,
+        accessJti: 'access-jti-1',
+      });
+
+    it('aceita o código uma vez e recusa o reuso com mensagem própria', async () => {
+      const { service, securityAudit, credential, claims } =
+        setUpEnabledCredential();
+      const now = new Date();
+      const code = generateTotpCode({ secret: totpSecret, time: now });
+
+      await expect(stepUp(service, code)).resolves.toMatchObject({
+        stepUpToken: 'signed-step-up-token',
+      });
+      expect(credential.last_totp_step).toBe(
+        Math.floor(now.getTime() / 1000 / 30),
+      );
+      expect(claims[0]).toMatchObject({
+        id: 'credential-1',
+        user_id: 'user-1',
+        company_id: 'company-1',
+        type: 'totp',
+      });
+      expect(claims[0]).toHaveProperty('last_totp_step');
+
+      const replay = stepUp(service, code);
+      await expect(replay).rejects.toThrow(UnauthorizedException);
+      await expect(stepUp(service, code)).rejects.toThrow(/já utilizado/);
+      const failures = (
+        securityAudit as unknown as { mfaVerificationFailed: jest.Mock }
+      ).mfaVerificationFailed;
+      expect(failures).toHaveBeenCalledWith('user-1', 'step_up', 'company-1');
+    });
+
+    it('aceita o código do passo seguinte depois de um uso', async () => {
+      const { service } = setUpEnabledCredential();
+      const now = new Date();
+
+      await stepUp(
+        service,
+        generateTotpCode({ secret: totpSecret, time: now }),
+      );
+      await expect(
+        stepUp(
+          service,
+          generateTotpCode({
+            secret: totpSecret,
+            time: new Date(now.getTime() + 30_000),
+          }),
+        ),
+      ).resolves.toMatchObject({ stepUpToken: 'signed-step-up-token' });
+    });
+
+    it('recusa código de passo anterior ao último aceito, ainda na janela', async () => {
+      const { service } = setUpEnabledCredential();
+      const now = new Date();
+
+      await stepUp(
+        service,
+        generateTotpCode({
+          secret: totpSecret,
+          time: new Date(now.getTime() + 30_000),
+        }),
+      );
+      await expect(
+        stepUp(service, generateTotpCode({ secret: totpSecret, time: now })),
+      ).rejects.toThrow(/já utilizado/);
+    });
+
+    it('mantém a mensagem genérica para código errado', async () => {
+      const { service } = setUpEnabledCredential();
+
+      await expect(stepUp(service, '000000')).rejects.toThrow(
+        'Código MFA inválido',
+      );
+    });
   });
 
   it('bloqueia fallback por senha de ADMIN_EMPRESA após a data de enforcement', async () => {

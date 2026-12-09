@@ -10,7 +10,7 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { IsNull } from 'typeorm';
+import { IsNull, Raw } from 'typeorm';
 import { PasswordService } from '../../../shared/services/password.service';
 import { SecurityAuditService } from '../../../shared/security/security-audit.service';
 import { AuthRedisService } from '../../../shared/redis/redis.service';
@@ -21,9 +21,9 @@ import { UserMfaRecoveryCode } from '../entities/user-mfa-recovery-code.entity';
 import { AuthService } from '../auth.service';
 import {
   buildOtpauthUri,
+  findTotpStep,
   generateRecoveryCode,
   generateTotpSecret,
-  verifyTotpCode,
 } from '../utils/totp.util';
 import {
   getMfaBootstrapTtlSeconds,
@@ -45,8 +45,8 @@ import * as crypto from 'crypto';
 
 type SupportedMfaMethod = 'totp' | 'recovery_code' | 'password_fallback';
 type CredentialVerification =
-  | { valid: false; method: 'totp' }
-  | { valid: true; method: 'totp' }
+  | { valid: false; method: 'totp'; replayed?: boolean }
+  | { valid: true; method: 'totp'; totpStep: number }
   | { valid: true; method: 'recovery_code'; recoveryCodeId: string };
 type ChallengePurpose = 'login' | 'bootstrap';
 
@@ -275,7 +275,7 @@ export class MfaService {
         'enrollment_activation',
         credential.company_id,
       );
-      throw new UnauthorizedException('Código MFA inválido');
+      throw this.invalidCodeError(verification);
     }
 
     await this.consumeVerifiedRecoveryCode({
@@ -319,7 +319,7 @@ export class MfaService {
         'disable',
         credential.company_id,
       );
-      throw new UnauthorizedException('Código MFA inválido');
+      throw this.invalidCodeError(verification);
     }
 
     await this.consumeVerifiedRecoveryCode({
@@ -455,7 +455,7 @@ export class MfaService {
         'login',
         state.companyId,
       );
-      throw new UnauthorizedException('Código MFA inválido');
+      throw this.invalidCodeError(verification);
     }
 
     await this.consumeChallengeOnce(params.challengeToken);
@@ -501,7 +501,7 @@ export class MfaService {
         'bootstrap',
         state.companyId,
       );
-      throw new UnauthorizedException('Código MFA inválido');
+      throw this.invalidCodeError(verification);
     }
 
     await this.consumeChallengeOnce(params.challengeToken);
@@ -552,7 +552,7 @@ export class MfaService {
           'step_up',
           credential.company_id,
         );
-        throw new UnauthorizedException('Código MFA inválido');
+        throw this.invalidCodeError(verification);
       }
       await this.consumeVerifiedRecoveryCode({
         credential,
@@ -932,8 +932,18 @@ export class MfaService {
   }): Promise<CredentialVerification> {
     const normalizedCode = String(params.code || '').trim();
     const secret = this.decryptSecret(params.credential);
-    if (verifyTotpCode({ secret, code: normalizedCode })) {
-      return { valid: true, method: 'totp' };
+    const totpStep = findTotpStep({ secret, code: normalizedCode });
+    if (totpStep !== null) {
+      // A TOTP code is accepted once (RFC 6238 section 5.2): its time step must
+      // be newer than the last accepted one, claimed atomically.
+      const claimed = await this.claimTotpStep({
+        credential: params.credential,
+        userId: params.userId,
+        step: totpStep,
+      });
+      return claimed
+        ? { valid: true, method: 'totp', totpStep }
+        : { valid: false, method: 'totp', replayed: true };
     }
 
     const recoveryCodes = await this.withMfaTenantContext(
@@ -966,6 +976,52 @@ export class MfaService {
     }
 
     return { valid: false, method: 'totp' };
+  }
+
+  /**
+   * Records the accepted TOTP step with a conditional update: only a step newer
+   * than the stored one is written. Two requests with the same code race on
+   * this row and only one wins; a code reused later finds the step taken.
+   */
+  private async claimTotpStep(params: {
+    credential: UserMfaCredential;
+    userId: string;
+    step: number;
+  }): Promise<boolean> {
+    const result = await this.withMfaTenantContext(
+      params.credential.company_id,
+      params.userId,
+      () =>
+        this.credentialRepository.update(
+          {
+            id: params.credential.id,
+            user_id: params.userId,
+            company_id: params.credential.company_id,
+            type: 'totp',
+            last_totp_step: Raw(
+              (column) => `(${column} IS NULL OR ${column} < :totpStep)`,
+              { totpStep: params.step },
+            ),
+          },
+          { last_totp_step: params.step },
+        ),
+    );
+    if (result.affected !== 1) {
+      return false;
+    }
+    // Later saves of this entity must keep the claimed step.
+    params.credential.last_totp_step = params.step;
+    return true;
+  }
+
+  private invalidCodeError(
+    verification: CredentialVerification,
+  ): UnauthorizedException {
+    return new UnauthorizedException(
+      !verification.valid && verification.replayed
+        ? 'Código MFA já utilizado. Aguarde o próximo código do aplicativo autenticador.'
+        : 'Código MFA inválido',
+    );
   }
 
   private async consumeVerifiedRecoveryCode(params: {

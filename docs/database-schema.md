@@ -78,6 +78,7 @@
 | secret_ciphertext, _iv, _tag, _version | text | TOTP secret |
 | is_enabled | boolean | |
 | verified_at, disabled_at, last_used_at | timestamptz | |
+| last_totp_step | integer | Último passo TOTP aceito; cada código vale uma vez (0431) |
 
 **Unique:** `(user_id, type)`
 

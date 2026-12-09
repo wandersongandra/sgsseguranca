@@ -228,9 +228,13 @@ describeE2E('Users E2E Tests', () => {
       .post('/auth/step-up/verify')
       .set(testApp.authHeaders(adminSession))
       .set(await testApp.csrfHeaders())
+      // Each TOTP code is accepted once: the step-up uses the next 30 s step.
       .send({
         reason: 'user_delete',
-        code: totpCode,
+        code: generateTotpCode({
+          secret: manualEntryKey,
+          time: new Date(Date.now() + 30_000),
+        }),
       });
     expect([200, 201]).toContain(stepUpResponse.status);
     const stepUpBody = stepUpResponse.body as { stepUpToken?: string };
