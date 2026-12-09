@@ -21,3 +21,6 @@ c6c4929a89365254b70460ce69d45315d916ece6:GUIA_INTEGRACAO_MELHORIAS.md:curl-auth-
 # R2 credentials from the first commit; revoked by the owner (2026-12-08).
 355c9000c918fa839705f1fc812d5464aa9b7568:prompts/CLOUDFLARE_R2_CONFIGURADO.md:generic-api-key:13
 355c9000c918fa839705f1fc812d5464aa9b7568:prompts/CLOUDFLARE_R2_CONFIGURADO.md:generic-api-key:14
+# Reviewed synthetic values: a unit-test environment fixture and a documentation placeholder key.
+8eca576cba581ba265a869d7acf1df7a0f95e6ff:backend/src/app.module.production-env.spec.ts:generic-api-key:16
+51269cc224bb1aecd4b11043b775d98999f04a2a:docs/troubleshooting.md:generic-api-key:85
