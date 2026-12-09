@@ -39,6 +39,7 @@ import {
   PrivacyRequestType,
 } from '@/services/privacyRequestsService';
 import { usersService } from '@/services/usersService';
+import { authService } from '@/services/authService';
 import { SophieStatusCard } from '@/components/SophieStatusCard';
 import { UserModuleAccessManager } from '@/components/UserModuleAccessManager';
 import { isTemporarilyVisibleDashboardRoute } from '@/lib/temporarilyHiddenModules';
@@ -158,6 +159,9 @@ const timerRef = useRef<number | undefined>(undefined);
   const [privacyRequestDescription, setPrivacyRequestDescription] =
     useState('');
   const [exportingMyData, setExportingMyData] = useState(false);
+  const [exportConfirmOpen, setExportConfirmOpen] = useState(false);
+  const [exportStepUpValue, setExportStepUpValue] = useState('');
+  const [exportStepUpMethod, setExportStepUpMethod] = useState<'password' | 'code'>('password');
 
   const managementLinks = [
     { label: 'Usuários e Acessos', href: '/dashboard/users', icon: Users, permission: Permission.CAN_MANAGE_USERS },
@@ -701,9 +705,24 @@ useEffect(() => {
   };
 
   const handleExportMyData = async () => {
+    const confirmation = exportStepUpValue.trim();
+    if (!confirmation) {
+      toast.error(
+        exportStepUpMethod === 'code'
+          ? 'Informe o código MFA ou de recuperação.'
+          : 'Informe sua senha.',
+      );
+      return;
+    }
+
     try {
       setExportingMyData(true);
-      const exported = await usersService.exportMyData();
+      const stepUp = await authService.verifyStepUp(
+        exportStepUpMethod === 'code'
+          ? { reason: 'user_data_export', code: confirmation }
+          : { reason: 'user_data_export', password: confirmation },
+      );
+      const exported = await usersService.exportMyData(stepUp.stepUpToken);
       const blob = new Blob([JSON.stringify(exported, null, 2)], {
         type: 'application/json;charset=utf-8',
       });
@@ -715,10 +734,14 @@ useEffect(() => {
       anchor.click();
       anchor.remove();
       URL.revokeObjectURL(url);
+      setExportStepUpValue('');
+      setExportConfirmOpen(false);
       toast.success('Exportação LGPD gerada neste dispositivo.');
     } catch (error) {
       logger.error('Erro ao exportar dados LGPD:', error);
-      toast.error('Não foi possível exportar seus dados agora.');
+      toast.error(
+        'Não foi possível exportar seus dados. Confira a senha ou o código e tente novamente.',
+      );
     } finally {
       setExportingMyData(false);
     }
@@ -797,14 +820,81 @@ useEffect(() => {
           </div>
           <button
             type="button"
-            onClick={handleExportMyData}
+            onClick={() => setExportConfirmOpen((open) => !open)}
             disabled={exportingMyData}
+            aria-expanded={exportConfirmOpen}
             className="inline-flex items-center justify-center gap-2 rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-default)] px-4 py-2 text-sm font-semibold text-[var(--ds-color-text-primary)] motion-safe:transition hover:border-[var(--ds-color-action-primary)] hover:text-[var(--ds-color-action-primary)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Download className="h-4 w-4" />
-            {exportingMyData ? 'Exportando...' : 'Exportar meus dados'}
+            Exportar meus dados
           </button>
         </div>
+
+        {exportConfirmOpen && (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handleExportMyData();
+            }}
+            className="mt-4 rounded-lg border border-[var(--ds-color-border-default)] px-4 py-4"
+          >
+            <fieldset>
+              <legend className="text-sm font-medium text-[var(--ds-color-text-secondary)]">
+                Confirme sua identidade
+              </legend>
+              <div className="mt-2 flex flex-wrap gap-4 text-sm text-[var(--ds-color-text-primary)]">
+                <label className="inline-flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="export-step-up-method"
+                    checked={exportStepUpMethod === 'password'}
+                    onChange={() => {
+                      setExportStepUpMethod('password');
+                      setExportStepUpValue('');
+                    }}
+                  />
+                  Senha
+                </label>
+                <label className="inline-flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="export-step-up-method"
+                    checked={exportStepUpMethod === 'code'}
+                    onChange={() => {
+                      setExportStepUpMethod('code');
+                      setExportStepUpValue('');
+                    }}
+                  />
+                  Código MFA ou de recuperação
+                </label>
+              </div>
+            </fieldset>
+            <div className="mt-3 flex flex-col gap-3 sm:flex-row">
+              <input
+                id="export-step-up"
+                aria-label={
+                  exportStepUpMethod === 'code' ? 'Código MFA ou de recuperação' : 'Senha'
+                }
+                type={exportStepUpMethod === 'code' ? 'text' : 'password'}
+                autoComplete="off"
+                value={exportStepUpValue}
+                onChange={(event) => setExportStepUpValue(event.target.value)}
+                className="w-full rounded-md border px-3 py-2 text-sm"
+                placeholder={
+                  exportStepUpMethod === 'code' ? 'Código MFA ou de recuperação' : 'Sua senha'
+                }
+              />
+              <button
+                type="submit"
+                disabled={exportingMyData || !exportStepUpValue.trim()}
+                className="inline-flex items-center justify-center gap-2 rounded-[var(--ds-radius-md)] bg-[var(--ds-color-action-primary)] px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Download className="h-4 w-4" />
+                {exportingMyData ? 'Exportando...' : 'Baixar exportação'}
+              </button>
+            </div>
+          </form>
+        )}
 
         <div className="mt-5 grid gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
           <div className="rounded-lg border border-[var(--ds-color-border-default)] px-4 py-4">

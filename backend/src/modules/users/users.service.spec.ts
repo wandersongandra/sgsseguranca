@@ -1,5 +1,9 @@
 ﻿import { DeepPartial, Repository } from 'typeorm';
 import { UsersService } from './users.service';
+import {
+  EXPORT_RECORD_QUERIES,
+  EXPORT_RECORDS_PER_AREA,
+} from './users-data-export.records';
 import { User } from './entities/user.entity';
 import { UserSite } from './entities/user-site.entity';
 import { TenantService } from '../../shared/tenant/tenant.service';
@@ -313,6 +317,9 @@ describe('UsersService.exportMyData', () => {
           if (sql.includes('FROM user_consents')) {
             return Promise.resolve([]);
           }
+          if (sql.includes('AS record_id')) {
+            return Promise.resolve([]);
+          }
           return Promise.resolve([{ count: 0 }]);
         }),
       },
@@ -485,16 +492,141 @@ describe('UsersService.exportMyData', () => {
         'dds_participation',
         'audit_and_security_logs',
         'mail_logs',
-        'activities',
       ]),
     );
+    expect(summaryAreas).not.toContain('activities');
     expect(limitationAreas).toEqual(
       expect.arrayContaining([
         'documentos_sst',
+        'saude_ocupacional',
+        'terceiros',
         'arquivos_e_backups',
         'logs_de_seguranca',
       ]),
     );
+  });
+
+  describe('records', () => {
+    const baseUser = () => {
+      const timestamp = new Date('2026-12-07T12:00:00.000Z');
+      return {
+        id: 'user-1',
+        nome: 'Usuário de teste',
+        company_id: 'company-1',
+        status: true,
+        created_at: timestamp,
+        updated_at: timestamp,
+        profile: null,
+        site: null,
+      } as unknown as User;
+    };
+
+    it('lista uma área de registros para cada área de dados do titular', async () => {
+      repo.findOne.mockResolvedValue(baseUser());
+
+      const result = await service.exportMyData('user-1');
+
+      expect(result.recordsPerAreaLimit).toBe(EXPORT_RECORDS_PER_AREA);
+      expect(result.records.map(({ area }) => area)).toEqual(
+        EXPORT_RECORD_QUERIES.map(({ area }) => area),
+      );
+      expect(result.records.every(({ items }) => items.length === 0)).toBe(
+        true,
+      );
+    });
+
+    it('marca saúde ocupacional como sensível e mapeia somente metadados', async () => {
+      repo.findOne.mockResolvedValue(baseUser());
+      (repo.manager.query as jest.Mock).mockImplementation((sql: string) => {
+        if (sql.includes('FROM user_consents')) {
+          return Promise.resolve([]);
+        }
+        if (
+          sql.includes('FROM medical_exams') &&
+          sql.includes('AS record_id')
+        ) {
+          return Promise.resolve([
+            {
+              record_id: 'exam-1',
+              relation: 'titular',
+              title: 'Audiometria',
+              reference: null,
+              status: null,
+              occurred_at: new Date('2026-01-10T00:00:00.000Z'),
+              expires_at: '2027-01-10T00:00:00.000Z',
+              resultado: 'não deve aparecer',
+              resultado_hash: 'não deve aparecer',
+            },
+          ]);
+        }
+        if (sql.includes('AS record_id')) {
+          return Promise.resolve([]);
+        }
+        return Promise.resolve([{ count: 0 }]);
+      });
+
+      const result = await service.exportMyData('user-1');
+      const exams = result.records.find(({ area }) => area === 'medical_exams');
+
+      expect(exams?.sensitivity).toBe('sensivel_saude_ocupacional');
+      expect(exams?.truncated).toBe(false);
+      expect(exams?.items).toEqual([
+        {
+          recordId: 'exam-1',
+          relation: 'titular',
+          title: 'Audiometria',
+          reference: null,
+          status: null,
+          occurredAt: '2026-01-10T00:00:00.000Z',
+          expiresAt: '2027-01-10T00:00:00.000Z',
+        },
+      ]);
+      expect(JSON.stringify(result.records)).not.toContain('não deve aparecer');
+    });
+
+    it('sinaliza truncamento quando a área passa do limite', async () => {
+      repo.findOne.mockResolvedValue(baseUser());
+      const rows = Array.from(
+        { length: EXPORT_RECORDS_PER_AREA + 1 },
+        (_, index) => ({
+          record_id: `training-${index}`,
+          relation: 'titular',
+          title: 'NR-35',
+          reference: 'NR-35',
+          status: null,
+          occurred_at: null,
+          expires_at: null,
+        }),
+      );
+      (repo.manager.query as jest.Mock).mockImplementation((sql: string) => {
+        if (sql.includes('FROM user_consents')) {
+          return Promise.resolve([]);
+        }
+        if (sql.includes('FROM trainings') && sql.includes('AS record_id')) {
+          return Promise.resolve(rows);
+        }
+        if (sql.includes('AS record_id')) {
+          return Promise.resolve([]);
+        }
+        return Promise.resolve([{ count: 0 }]);
+      });
+
+      const result = await service.exportMyData('user-1');
+      const trainings = result.records.find(({ area }) => area === 'trainings');
+
+      expect(trainings?.truncated).toBe(true);
+      expect(trainings?.items).toHaveLength(EXPORT_RECORDS_PER_AREA);
+    });
+
+    it('não consulta colunas de segurança nem identifica terceiros', () => {
+      const sql = EXPORT_RECORD_QUERIES.map(({ sql: text }) => text).join('\n');
+
+      expect(sql).not.toMatch(
+        /\b(file_key|file_hash|folder_path|original_name|signature_hash|signature_data|timestamp_token|integrity_payload|emitted_ip|emitted_user_agent|provider_response|message_id)\b/,
+      );
+      expect(sql).not.toMatch(/\bFROM\s+(audit_logs|forensic_trail_events)\b/);
+      expect(sql).not.toMatch(/\b(cpf|email|"to")\b/);
+    });
   });
 });
 

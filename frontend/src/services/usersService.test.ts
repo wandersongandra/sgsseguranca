@@ -58,6 +58,18 @@ describe("usersService", () => {
     expect(result).toEqual(mockPaginatedResponse);
   });
 
+  it("exporta os dados do titular enviando o step-up token no header", async () => {
+    const payload = { exportedAt: "2026-12-08T00:00:00.000Z", records: [] };
+    (api.get as jest.Mock).mockResolvedValue({ data: payload });
+
+    const result = await usersService.exportMyData("step-up-token-1");
+
+    expect(api.get).toHaveBeenCalledWith("/users/me/export", {
+      headers: { "x-step-up-token": "step-up-token-1" },
+    });
+    expect(result).toEqual(payload);
+  });
+
   it("envia companyId no header tenant-scoped e nao como query param", async () => {
     (api.get as jest.Mock).mockResolvedValue({ data: mockPaginatedResponse });
 

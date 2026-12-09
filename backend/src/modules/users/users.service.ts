@@ -60,6 +60,13 @@ import {
   UserIdentityType,
 } from './constants/user-identity.constant';
 import {
+  EXPORT_RECORD_QUERIES,
+  EXPORT_RECORDS_PER_AREA,
+  mapExportRecordRows,
+  type ExportRecordRow,
+  type ExportRecordsArea,
+} from './users-data-export.records';
+import {
   normalizeUserModuleAccessKeys,
   USER_MODULE_ACCESS_OPTIONS,
 } from './user-module-access.config';
@@ -100,7 +107,17 @@ const DATA_PORTABILITY_LIMITATIONS = [
   {
     area: 'documentos_sst',
     reason:
-      'Documentos de SST podem conter dados de terceiros, dados empresariais e obrigações legais do Cliente controlador; a entrega integral exige validação operacional antes da liberação.',
+      'Documentos de SST são listados somente por metadados (título, código, status e datas). O conteúdo pode conter dados de terceiros, dados empresariais e obrigações legais do Cliente controlador; a entrega integral exige validação operacional antes da liberação.',
+  },
+  {
+    area: 'saude_ocupacional',
+    reason:
+      'Exames e comunicações de acidente são listados como dados sensíveis, sem resultado, laudo nem narrativa clínica; o conteúdo é entregue por requisição formal com validação do controlador.',
+  },
+  {
+    area: 'terceiros',
+    reason:
+      'Outras pessoas presentes nos registros não são identificadas; a relação do titular com cada registro aparece apenas pela função exercida.',
   },
   {
     area: 'arquivos_e_backups',
@@ -327,7 +344,7 @@ export class UsersService {
         description: 'Exames médicos ocupacionais vinculados ao titular.',
         likelyLegalBasis: 'obrigacao_legal_ou_execucao_contrato',
         sensitivity: 'sensivel_saude_ocupacional',
-        sql: 'SELECT COUNT(*)::int AS count FROM medical_exams WHERE user_id = $1 AND company_id = $2',
+        sql: 'SELECT COUNT(*)::int AS count FROM medical_exams WHERE user_id = $1 AND company_id = $2 AND deleted_at IS NULL',
         params: [userId, tenantId],
       },
       {
@@ -335,7 +352,7 @@ export class UsersService {
         description: 'Treinamentos e capacitações vinculados ao titular.',
         likelyLegalBasis: 'obrigacao_legal_ou_execucao_contrato',
         sensitivity: 'ocupacional',
-        sql: 'SELECT COUNT(*)::int AS count FROM trainings WHERE user_id = $1 AND company_id = $2',
+        sql: 'SELECT COUNT(*)::int AS count FROM trainings WHERE user_id = $1 AND company_id = $2 AND deleted_at IS NULL',
         params: [userId, tenantId],
       },
       {
@@ -347,7 +364,8 @@ export class UsersService {
           SELECT COUNT(*)::int AS count
           FROM epi_assignments
           WHERE company_id = $2
-            AND (user_id = $1 OR signer_user_id = $1 OR created_by_id = $1)
+            AND deleted_at IS NULL
+            AND (user_id = $1 OR created_by_id = $1 OR emitted_by_user_id = $1)
         `,
         params: [userId, tenantId],
       },
@@ -356,7 +374,7 @@ export class UsersService {
         description: 'Comunicações de acidente vinculadas ao titular.',
         likelyLegalBasis: 'obrigacao_legal',
         sensitivity: 'sensivel_saude_ocupacional',
-        sql: 'SELECT COUNT(*)::int AS count FROM cats WHERE worker_id = $1 AND company_id = $2',
+        sql: 'SELECT COUNT(*)::int AS count FROM cats WHERE worker_id = $1 AND company_id = $2 AND deleted_at IS NULL',
         params: [userId, tenantId],
       },
       {
@@ -365,7 +383,7 @@ export class UsersService {
           'Assinaturas digitais/eletrônicas realizadas pelo titular.',
         likelyLegalBasis: 'execucao_contrato_ou_obrigacao_legal',
         sensitivity: 'identificador_assinatura',
-        sql: 'SELECT COUNT(*)::int AS count FROM signatures WHERE user_id = $1 AND company_id = $2',
+        sql: 'SELECT COUNT(*)::int AS count FROM signatures WHERE user_id = $1 AND company_id = $2 AND deleted_at IS NULL',
         params: [userId, tenantId],
       },
       {
@@ -396,7 +414,12 @@ export class UsersService {
           FROM aprs apr
           LEFT JOIN apr_participants participant ON participant.apr_id = apr.id
           WHERE apr.company_id = $2
-            AND (apr.aprovado_por_id = $1 OR participant.user_id = $1)
+            AND apr.deleted_at IS NULL
+            AND (
+              apr.elaborador_id = $1
+              OR apr.aprovado_por_id = $1
+              OR participant.user_id = $1
+            )
         `,
         params: [userId, tenantId],
       },
@@ -411,9 +434,11 @@ export class UsersService {
           FROM pts pt
           LEFT JOIN pt_executantes executante ON executante.pt_id = pt.id
           WHERE pt.company_id = $2
+            AND pt.deleted_at IS NULL
             AND (
               pt.responsavel_id = $1
               OR pt.aprovado_por_id = $1
+              OR pt.vigia_user_id = $1
               OR executante.user_id = $1
             )
         `,
@@ -430,7 +455,12 @@ export class UsersService {
           FROM dds dds
           LEFT JOIN dds_participants participant ON participant.dds_id = dds.id
           WHERE dds.company_id = $2
-            AND (dds.emitted_by_user_id = $1 OR participant.user_id = $1)
+            AND dds.deleted_at IS NULL
+            AND (
+              dds.facilitador_id = $1
+              OR dds.emitted_by_user_id = $1
+              OR participant.user_id = $1
+            )
         `,
         params: [userId, tenantId],
       },
@@ -457,15 +487,21 @@ export class UsersService {
         sql: 'SELECT COUNT(*)::int AS count FROM mail_logs WHERE user_id = $1 AND company_id = $2 AND deleted_at IS NULL',
         params: [userId, tenantId],
       },
-      {
-        area: 'activities',
-        description: 'Atividades operacionais associadas ao titular.',
-        likelyLegalBasis: 'execucao_contrato',
-        sensitivity: 'operacional',
-        sql: 'SELECT COUNT(*)::int AS count FROM activities WHERE user_id = $1 AND company_id = $2 AND deleted_at IS NULL',
-        params: [userId, tenantId],
-      },
     ];
+  }
+
+  private async buildDataPortabilityRecords(
+    userId: string,
+    tenantId: string,
+  ): Promise<ExportRecordsArea[]> {
+    return Promise.all(
+      EXPORT_RECORD_QUERIES.map(async (query) => {
+        const rows = await this.usersRepository.manager.query<
+          ExportRecordRow[]
+        >(query.sql, [userId, tenantId, EXPORT_RECORDS_PER_AREA + 1]);
+        return mapExportRecordRows(query, rows);
+      }),
+    );
   }
 
   private async buildDataPortabilitySummary(
@@ -1934,9 +1970,10 @@ export class UsersService {
     const ip = (RequestContext.get('ip') as string) || 'unknown';
     const userAgent = (RequestContext.get('userAgent') as string) || 'system';
     const exportedAt = new Date().toISOString();
-    const [consents, processingSummary] = await Promise.all([
+    const [consents, processingSummary, records] = await Promise.all([
       this.getConsentExportEvents(userId, tenantId),
       this.buildDataPortabilitySummary(userId, tenantId),
+      this.buildDataPortabilityRecords(userId, tenantId),
     ]);
 
     await this.auditService.log({
@@ -1974,6 +2011,8 @@ export class UsersService {
       },
       consents,
       processingSummary,
+      records,
+      recordsPerAreaLimit: EXPORT_RECORDS_PER_AREA,
       limitations: [...DATA_PORTABILITY_LIMITATIONS],
     };
   }

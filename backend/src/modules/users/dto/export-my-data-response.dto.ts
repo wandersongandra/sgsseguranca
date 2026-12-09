@@ -175,6 +175,64 @@ export class ExportMyDataProcessingSummaryDto {
   sensitivity: string;
 }
 
+export class ExportMyDataRecordItemDto {
+  @ApiProperty({ example: '123e4567-e89b-12d3-a456-426614174010' })
+  recordId: string;
+
+  @ApiProperty({
+    example: 'titular',
+    description:
+      'Relação do titular com o registro (titular, autor, aprovador, participante...). Outras pessoas nunca são identificadas.',
+  })
+  relation: string;
+
+  @ApiProperty({ type: String, nullable: true, example: 'NR-35' })
+  title: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'APR-2026-0001' })
+  reference: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'APROVADA' })
+  status: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    format: 'date-time',
+    example: '2026-03-25T12:34:56.000Z',
+  })
+  occurredAt: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    format: 'date-time',
+    example: '2027-03-25T12:34:56.000Z',
+  })
+  expiresAt: string | null;
+}
+
+export class ExportMyDataRecordsAreaDto {
+  @ApiProperty({ example: 'trainings' })
+  area: string;
+
+  @ApiProperty({
+    example: 'sensivel_saude_ocupacional',
+    description:
+      'Classificação da área; dados de saúde ocupacional são marcados como sensíveis.',
+  })
+  sensitivity: string;
+
+  @ApiProperty({
+    description:
+      'Verdadeiro quando há mais registros do que o limite por área; peça a entrega completa por requisição formal.',
+  })
+  truncated: boolean;
+
+  @ApiProperty({ type: () => [ExportMyDataRecordItemDto] })
+  items: ExportMyDataRecordItemDto[];
+}
+
 export class ExportMyDataExportLimitationDto {
   @ApiProperty({ example: 'documentos_sst' })
   area: string;
@@ -225,6 +283,19 @@ export class ExportMyDataResponseDto {
       'Inventário de áreas do sistema em que há dados vinculados ao titular.',
   })
   processingSummary: ExportMyDataProcessingSummaryDto[];
+
+  @ApiProperty({
+    type: () => [ExportMyDataRecordsAreaDto],
+    description:
+      'Registros do titular por área: somente metadados, dados de saúde marcados como sensíveis, terceiros apenas por função e sem dados internos de segurança.',
+  })
+  records: ExportMyDataRecordsAreaDto[];
+
+  @ApiProperty({
+    description: 'Máximo de registros listados por área.',
+    example: 200,
+  })
+  recordsPerAreaLimit: number;
 
   @ApiProperty({
     type: () => [ExportMyDataExportLimitationDto],
