@@ -12,7 +12,7 @@ services:
       MAIL_SECURE: "false"
       MAIL_USER: sgs-ci
       MAIL_PASS: ${LOADTEST_MAIL_PASSWORD:?LOADTEST_MAIL_PASSWORD is required}
-      MAIL_FROM_EMAIL: no-reply@invalid.test
+      MAIL_FROM_EMAIL: no-reply@example.com
       MAIL_FROM_NAME: SGS CI
       GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES: "78643200"
       # The route sweep uses a higher synthetic budget while keeping the guard enabled.
