@@ -49,7 +49,7 @@ services:
     image: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-backend:local
 
   mailpit-loadtest:
-    image: ghcr.io/axllent/mailpit:v1.33.1@sha256:496dcbca337f65368b7e7046a1e247ad0076b22f2fa4ce516cd2feef65f46a47
+    image: ghcr.io/axllent/mailpit:v1.33.1@sha256:c95e8356f55b65520e8b7fd4d74d3e2d06e4a83513f639e316b1e592fbd52646
     environment:
       MP_SMTP_AUTH_ACCEPT_ANY: "true"
     networks: [loadtest-internal]
