@@ -7,6 +7,10 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import {
+  DOCUMENT_NUMBER_MAX_ATTEMPTS,
+  waitBeforeDocumentNumberRetry,
+} from '../../shared/utils/document-number-retry.util';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomUUID } from 'crypto';
 import * as path from 'path';
@@ -61,8 +65,6 @@ import { SignaturesService } from '../signatures/signatures.service';
 
 type CatPdfAvailability =
   'ready' | 'registered_without_signed_url' | 'not_emitted';
-
-const MAX_NUMERO_ATTEMPTS = 3;
 
 @Injectable()
 export class CatsService {
@@ -178,13 +180,19 @@ export class CatsService {
       worker_id: createDto.worker_id,
     });
     const userProvidedNumero = createDto.numero?.trim();
-    const maxAttempts = userProvidedNumero ? 1 : MAX_NUMERO_ATTEMPTS;
+    const maxAttempts = userProvidedNumero ? 1 : DOCUMENT_NUMBER_MAX_ATTEMPTS;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       const numero = this.normalizeCatNumber(
         userProvidedNumero || (await this.generateCatNumber(companyId)),
       );
-      await this.ensureUniqueNumber(companyId, numero);
+      // A number typed by the user gets a clear message when it is taken. A
+      // generated one is not pre-checked: between the check and the insert
+      // another request could take it (that answered 400 without retrying);
+      // the unique index decides and the loop below recomputes.
+      if (userProvidedNumero) {
+        await this.ensureUniqueNumber(companyId, numero);
+      }
 
       const cat = this.catsRepository.create({
         numero,
@@ -236,6 +244,9 @@ export class CatsService {
           companyId,
           attempt,
         });
+        if (attempt < maxAttempts) {
+          await waitBeforeDocumentNumberRetry(attempt);
+        }
       }
     }
 

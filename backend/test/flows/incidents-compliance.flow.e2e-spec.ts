@@ -1,0 +1,278 @@
+import { Role } from '../../src/modules/auth/enums/roles.enum';
+import {
+  attachFinalPdfAndValidate,
+  dateIn,
+  describeFlows,
+  today,
+  useFlowKit,
+} from './flow-kit';
+
+type StatusBody = { id: string; status: string };
+
+describeFlows(
+  'Fluxos — CAT, não conformidade, ação corretiva e auditoria',
+  () => {
+    const kit = useFlowKit('incidentes-conformidade');
+
+    describe('CAT — Comunicação de Acidente de Trabalho', () => {
+      let catId: string;
+
+      it('abre a CAT', async () => {
+        const created = await kit.actors.tst.post<StatusBody>('/cats', {
+          expect: 201,
+          kind: 'issue',
+          document: 'CAT',
+          body: {
+            data_ocorrencia: new Date().toISOString(),
+            descricao: 'Corte superficial na mão durante manuseio de chapa',
+            tipo: 'tipico',
+            gravidade: 'leve',
+            local_ocorrencia: 'Galpão de corte',
+            acao_imediata: 'Primeiros socorros e afastamento da atividade',
+            site_id: kit.tenant().siteId,
+            worker_id: kit.user(Role.TRABALHADOR).id,
+          },
+        });
+        catId = created.body.id;
+        expect(created.body.status).toBe('aberta');
+      });
+
+      it('conduz investigação → fechamento', async () => {
+        const investigating = await kit.actors.tst.post<StatusBody>(
+          `/cats/${catId}/investigation`,
+          {
+            expect: [200, 201],
+            kind: 'transition',
+            body: {
+              investigacao_detalhes: 'Luva inadequada para o tipo de chapa',
+              causa_raiz: 'Especificação de EPI incorreta',
+            },
+          },
+        );
+        expect(investigating.body.status).toBe('investigacao');
+        const closed = await kit.actors.tst.post<StatusBody>(
+          `/cats/${catId}/close`,
+          {
+            expect: [200, 201],
+            kind: 'transition',
+            body: {
+              plano_acao_fechamento: 'Troca do modelo de luva e reciclagem',
+              licoes_aprendidas: 'Revisar a matriz de EPI por atividade',
+            },
+          },
+        );
+        expect(closed.body.status).toBe('fechada');
+      });
+
+      it('emite o PDF final da CAT e valida no portal público', async () => {
+        await attachFinalPdfAndValidate(kit, kit.actors.tst, {
+          base: '/cats',
+          id: catId,
+          document: 'CAT',
+          uploadPath: `/cats/${catId}/pdf/file`,
+        });
+        await kit.actors.admin.get('/cats/statistics', { expect: 200 });
+      });
+    });
+
+    describe('Não conformidade e ação corretiva', () => {
+      let ncId: string;
+      let actionId: string;
+
+      it('registra a não conformidade', async () => {
+        const created = await kit.actors.tst.post<StatusBody>(
+          '/nonconformities',
+          {
+            expect: 201,
+            kind: 'issue',
+            document: 'NC',
+            body: {
+              codigo_nc: 'NC-FLOW-001',
+              tipo: 'Operacional',
+              data_identificacao: today(),
+              local_setor_area: 'Linha de prensas',
+              atividade_envolvida: 'Operação de prensa',
+              responsavel_area: 'Supervisor de turno',
+              auditor_responsavel: 'Técnico SST',
+              descricao: 'Proteção móvel removida da prensa',
+              evidencia_observada: 'Prensa operando sem enclausuramento',
+              condicao_insegura: 'Zona de prensagem exposta',
+              requisito_nr: 'NR-12',
+              requisito_item: '12.38',
+              risco_perigo: 'Esmagamento',
+              risco_associado: 'Amputação',
+              risco_nivel: 'Alto',
+              status: 'ABERTA',
+              site_id: kit.tenant().siteId,
+            },
+          },
+        );
+        ncId = created.body.id;
+      });
+
+      it('abre a ação corretiva a partir da NC e a conclui', async () => {
+        const action = await kit.actors.tst.post<StatusBody>(
+          `/corrective-actions/from/nonconformity/${ncId}`,
+          { expect: 201, kind: 'issue', document: 'Ação corretiva', body: {} },
+        );
+        actionId = action.body.id;
+        for (const status of ['in_progress', 'done']) {
+          const moved = await kit.actors.tst.patch<StatusBody>(
+            `/corrective-actions/${actionId}/status`,
+            {
+              expect: 200,
+              kind: 'transition',
+              body: {
+                status,
+                evidence_notes: 'Proteção reinstalada e testada',
+              },
+            },
+          );
+          expect(moved.body.status).toBe(status);
+        }
+      });
+
+      it('recusa encerrar a NC sem a verificação de eficácia', async () => {
+        for (const status of ['EM_ANDAMENTO', 'AGUARDANDO_VALIDACAO']) {
+          await kit.actors.tst.patch(`/nonconformities/${ncId}/status`, {
+            expect: 200,
+            kind: 'transition',
+            body: { status },
+          });
+        }
+        await kit.actors.tst.patch(`/nonconformities/${ncId}/status`, {
+          expect: 422,
+          kind: 'deny',
+          body: { status: 'ENCERRADA' },
+        });
+      });
+
+      it('registra ação definitiva e eficácia e encerra a NC', async () => {
+        await kit.actors.tst.patch(`/nonconformities/${ncId}`, {
+          expect: 200,
+          kind: 'transition',
+          body: {
+            acao_definitiva_descricao:
+              'Instalação de proteção fixa com intertravamento',
+            acao_definitiva_responsavel: 'Manutenção mecânica',
+            acao_definitiva_prazo: dateIn(5),
+            verificacao_resultado: 'Sim',
+            verificacao_evidencias:
+              'Teste do intertravamento registrado em campo',
+            verificacao_data: today(),
+            verificacao_responsavel: 'Técnico SST',
+            assinatura_responsavel_area: 'Supervisor de turno',
+            assinatura_tecnico_auditor: 'Técnico SST',
+          },
+        });
+        for (const status of ['ENCERRADA']) {
+          const moved = await kit.actors.tst.patch<StatusBody>(
+            `/nonconformities/${ncId}/status`,
+            { expect: 200, kind: 'transition', body: { status } },
+          );
+          expect(moved.body.status).toBe(status);
+        }
+      });
+
+      it('gera o PDF final da NC no servidor e valida no portal público', async () => {
+        await attachFinalPdfAndValidate(kit, kit.actors.tst, {
+          base: '/nonconformities',
+          id: ncId,
+          document: 'NC',
+          mode: 'generate',
+        });
+      });
+
+      it('cria ação corretiva avulsa com prazo e consulta o SLA', async () => {
+        await kit.actors.admin.post('/corrective-actions', {
+          expect: 201,
+          kind: 'issue',
+          document: 'Ação corretiva',
+          body: {
+            title: 'Sinalizar rota de fuga do galpão',
+            description: 'Instalar placas fotoluminescentes',
+            site_id: kit.tenant().siteId,
+            responsible_user_id: kit.user(Role.TST).id,
+            due_date: dateIn(7),
+            priority: 'high',
+          },
+        });
+        await kit.actors.admin.get('/corrective-actions/sla/overview', {
+          expect: 200,
+        });
+        await kit.actors.admin.post('/corrective-actions/sla/escalate', {
+          expect: [200, 201],
+          kind: 'transition',
+          body: {},
+        });
+      });
+    });
+
+    describe('Auditoria', () => {
+      let auditId: string;
+
+      it('registra a auditoria e gera ação corretiva a partir dela', async () => {
+        const created = await kit.actors.admin.post<StatusBody>('/audits', {
+          expect: 201,
+          kind: 'issue',
+          document: 'Auditoria',
+          body: {
+            titulo: 'Auditoria interna NR-12',
+            data_auditoria: today(),
+            tipo_auditoria: 'Interna',
+            site_id: kit.tenant().siteId,
+            auditor_id: kit.user(Role.TST).id,
+            objetivo: 'Verificar proteções de máquinas',
+            resultados_nao_conformidades: [
+              {
+                descricao: 'Prensa sem proteção fixa',
+                requisito: 'NR-12 item 12.38',
+                evidencia: 'Registro fotográfico sintético',
+                classificacao: 'Grave',
+              },
+            ],
+          },
+        });
+        auditId = created.body.id;
+        await kit.actors.admin.post(
+          `/corrective-actions/from/audit/${auditId}`,
+          {
+            expect: 201,
+            kind: 'issue',
+            document: 'Ação corretiva',
+            body: {},
+          },
+        );
+      });
+
+      it('emite o PDF final da auditoria e valida no portal público', async () => {
+        await attachFinalPdfAndValidate(kit, kit.actors.admin, {
+          base: '/audits',
+          id: auditId,
+          document: 'Auditoria',
+        });
+      });
+
+      it('nega a auditoria ao técnico, ao trabalhador e a outra empresa', async () => {
+        await kit.actors.tst.post('/audits', {
+          expect: 403,
+          kind: 'deny',
+          body: {},
+        });
+        await kit.actors.worker.post('/audits', {
+          expect: 403,
+          kind: 'deny',
+          body: {},
+        });
+        await kit.actors.adminB.get(`/audits/${auditId}`, {
+          expect: [403, 404],
+          kind: 'deny',
+        });
+      });
+    });
+
+    it('não registra erro de banco durante os fluxos', () => {
+      kit.expectNoQueryErrors();
+    });
+  },
+);

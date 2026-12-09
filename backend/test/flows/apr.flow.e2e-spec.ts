@@ -1,0 +1,254 @@
+import { Role } from '../../src/modules/auth/enums/roles.enum';
+import {
+  dateIn,
+  describeFlows,
+  downloadFinalPdf,
+  expectRenderedPdf,
+  PNG_1X1,
+  printedVerificationLink,
+  publicValidationCall,
+  sha256,
+  today,
+  useFlowKit,
+} from './flow-kit';
+
+type AprBody = {
+  id: string;
+  status: string;
+  parent_apr_id?: string | null;
+  versao?: number;
+  risk_items?: Array<{ id: string }>;
+};
+type VerifyBody = { valid?: boolean };
+
+describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
+  const kit = useFlowKit('apr');
+  let aprId: string;
+
+  const aprPayload = (numero: string) => ({
+    numero,
+    titulo: `APR sintética ${numero}`,
+    data_inicio: today(),
+    data_fim: dateIn(2),
+    site_id: kit.tenant().siteId,
+    elaborador_id: kit.user(Role.TST).id,
+    participants: [kit.user(Role.TST).id, kit.user(Role.TRABALHADOR).id],
+    risk_items: [
+      {
+        atividade: 'Corte de chapa com esmerilhadeira',
+        agente_ambiental: 'Ruído e partículas',
+        condicao_perigosa: 'Disco sem proteção',
+        fonte_circunstancia: 'Bancada de corte',
+        lesao: 'Corte e lesão ocular',
+        probabilidade: 2,
+        severidade: 3,
+        medidas_prevencao: 'Proteção do disco, óculos e protetor auricular',
+        responsavel: 'Técnico SST',
+      },
+    ],
+  });
+
+  const issueApr = async (numero: string) => {
+    const created = await kit.actors.tst.post<AprBody>('/aprs', {
+      expect: 201,
+      kind: 'issue',
+      document: 'APR',
+      body: aprPayload(numero),
+    });
+    expect(created.body.status).toBe('Pendente');
+    return created.body.id;
+  };
+
+  const signAndApprove = async (id: string) => {
+    // Every participant signs with their own session.
+    for (const actor of [kit.actors.tst, kit.actors.worker]) {
+      await actor.post('/signatures', {
+        expect: 201,
+        kind: 'transition',
+        document: 'Assinatura (APR)',
+        body: {
+          document_id: id,
+          document_type: 'APR',
+          signature_data: 'data:image/png;base64,' + PNG_1X1.toString('base64'),
+          type: 'drawn',
+        },
+      });
+    }
+    const approved = await kit.actors.admin.patch<AprBody>(
+      `/aprs/${id}/approve`,
+      {
+        expect: [200, 201],
+        kind: 'transition',
+        body: { reason: 'Riscos e controles conferidos em campo' },
+      },
+    );
+    expect(approved.body.status).toBe('Aprovada');
+  };
+
+  it('emite a APR e nega aprovação ao trabalhador', async () => {
+    aprId = await issueApr('APR-FLOW-001');
+    await kit.actors.worker.patch(`/aprs/${aprId}/approve`, {
+      expect: 403,
+      kind: 'deny',
+      body: {},
+    });
+    await kit.actors.adminB.get(`/aprs/${aprId}`, {
+      expect: [403, 404],
+      kind: 'deny',
+    });
+  });
+
+  it('registra evidência fotográfica do risco e a verifica publicamente pelo hash', async () => {
+    const apr = await kit.actors.tst.get<AprBody>(`/aprs/${aprId}`, {
+      expect: 200,
+    });
+    const riskItemId = apr.body.risk_items?.[0]?.id;
+    expect(riskItemId).toBeTruthy();
+    const uploaded = await kit.actors.tst.post<{
+      hash_sha256?: string;
+      hash?: string;
+    }>(`/aprs/${aprId}/risk-items/${riskItemId}/evidence`, {
+      expect: [200, 201],
+      kind: 'issue',
+      document: 'Evidência de risco (APR)',
+      fields: { captured_at: new Date().toISOString() },
+      attach: [
+        {
+          field: 'file',
+          buffer: PNG_1X1,
+          filename: 'evidencia.png',
+          contentType: 'image/png',
+        },
+      ],
+    });
+    const hash =
+      uploaded.body.hash_sha256 ?? uploaded.body.hash ?? sha256(PNG_1X1);
+    const verified = await publicValidationCall<{
+      verified?: boolean;
+      valid?: boolean;
+      found?: boolean;
+    }>(kit, {
+      path: '/public/evidence/verify',
+      query: { hash },
+      expect: [200],
+      kind: 'validate',
+      document: 'Evidência de risco (APR)',
+    });
+    expect(
+      verified.body.verified ?? verified.body.valid ?? verified.body.found,
+    ).toBe(true);
+  });
+
+  it('assina e aprova a APR', async () => {
+    await signAndApprove(aprId);
+  });
+
+  it('gera o PDF final com link de verificação e o valida no portal da APR', async () => {
+    await kit.resetSecurityCounters();
+    await kit.actors.admin.post(`/aprs/${aprId}/generate-final-pdf`, {
+      expect: [200, 201],
+      kind: 'issue',
+      document: 'APR (PDF final)',
+      body: {},
+    });
+    const link = printedVerificationLink('/public/aprs/verify');
+    const pdf = await downloadFinalPdf(kit, kit.actors.admin, {
+      accessPath: `/aprs/${aprId}/pdf`,
+      document: 'APR',
+    });
+    expectRenderedPdf(pdf);
+    expect(link).not.toBeNull();
+    const verified = await publicValidationCall<VerifyBody>(kit, {
+      path: '/public/aprs/verify',
+      query: { code: link!.code, token: link!.token },
+      expect: [200],
+      kind: 'validate',
+      document: 'APR',
+    });
+    expect(verified.body.valid).toBe(true);
+    const forged = await publicValidationCall<VerifyBody>(kit, {
+      path: '/public/aprs/verify',
+      query: { code: link!.code, token: `${link!.token.slice(0, -4)}AAAA` },
+      expect: [200, 400, 403],
+      kind: 'deny',
+      document: 'APR',
+    });
+    if (forged.status === 200) {
+      expect(forged.body.valid).toBe(false);
+    }
+  });
+
+  it('encerra a APR', async () => {
+    const finalized = await kit.actors.admin.patch<AprBody>(
+      `/aprs/${aprId}/finalize`,
+      { expect: [200, 201], kind: 'transition', body: {} },
+    );
+    expect(finalized.body.status).toBe('Encerrada');
+  });
+
+  it('cria nova versão de APR aprovada e compara as versões', async () => {
+    const originalId = await issueApr('APR-FLOW-002');
+    await signAndApprove(originalId);
+    const version = await kit.actors.tst.post<AprBody>(
+      `/aprs/${originalId}/new-version`,
+      { expect: 201, kind: 'issue', document: 'APR (nova versão)', body: {} },
+    );
+    expect(version.body.status).toBe('Pendente');
+    expect(version.body.parent_apr_id).toBe(originalId);
+    await kit.actors.tst.get(`/aprs/${version.body.id}/versions`, {
+      expect: 200,
+    });
+    await kit.actors.tst.get(`/aprs/${version.body.id}/compare/${originalId}`, {
+      expect: 200,
+    });
+  });
+
+  it('reprova uma APR exigindo motivo', async () => {
+    const id = await issueApr('APR-FLOW-003');
+    await kit.actors.admin.patch(`/aprs/${id}/reject`, {
+      expect: 400,
+      kind: 'deny',
+      body: { reason: 'curto' },
+    });
+    const rejected = await kit.actors.admin.patch<AprBody>(
+      `/aprs/${id}/reject`,
+      {
+        expect: [200, 201],
+        kind: 'transition',
+        body: { reason: 'Medidas de controle insuficientes para o risco' },
+      },
+    );
+    expect(rejected.body.status).toBe('Cancelada');
+  });
+
+  it('exporta o modelo em Excel e o reimporta em pré-visualização', async () => {
+    const template = await kit.actors.tst.get<Buffer>(
+      '/aprs/export/excel/template',
+      { expect: 200, binary: true },
+    );
+    expect(Buffer.isBuffer(template.body)).toBe(true);
+    await kit.actors.tst.post('/aprs/import/excel/preview', {
+      expect: [200, 201],
+      kind: 'read',
+      attach: [
+        {
+          field: 'file',
+          buffer: template.body,
+          filename: 'modelo-apr.xlsx',
+          contentType:
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        },
+      ],
+    });
+    await kit.actors.tst.get('/aprs/export/excel', { expect: 200 });
+    // APR analytics sits behind the APR_ANALYTICS feature flag (off by default).
+    await kit.actors.tst.get('/aprs/analytics/overview', {
+      expect: [200, 403],
+    });
+    await kit.actors.tst.get('/aprs/risks/matrix', { expect: 200 });
+  });
+
+  it('não registra erro de banco durante os fluxos de APR', () => {
+    kit.expectNoQueryErrors();
+  });
+});

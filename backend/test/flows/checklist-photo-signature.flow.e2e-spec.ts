@@ -1,0 +1,281 @@
+import { Role } from '../../src/modules/auth/enums/roles.enum';
+import {
+  attachFinalPdfAndValidate,
+  describeFlows,
+  PNG_1X1,
+  publicValidationCall,
+  SIGNATURE_DATA_URL,
+  today,
+  useFlowKit,
+} from './flow-kit';
+
+type IdBody = { id: string; status?: string };
+type SignatureBody = { id: string; signature_hash?: string | null };
+
+describeFlows('Fluxos — checklist, relatório fotográfico e assinaturas', () => {
+  const kit = useFlowKit('checklist-fotografico-assinaturas');
+
+  describe('Checklist de inspeção', () => {
+    let templateId: string;
+    let checklistId: string;
+
+    it('cria o modelo de checklist', async () => {
+      const template = await kit.actors.admin.post<IdBody>('/checklists', {
+        expect: 201,
+        kind: 'issue',
+        document: 'Checklist (modelo)',
+        body: {
+          titulo: 'Modelo — inspeção de andaime',
+          data: today(),
+          is_modelo: true,
+          categoria: 'Andaimes',
+          itens: [
+            {
+              item: 'Guarda-corpo instalado em todos os níveis',
+              tipo_resposta: 'sim_nao_na',
+              obrigatorio: true,
+              peso: 1,
+            },
+            {
+              item: 'Sapatas niveladas e travadas',
+              tipo_resposta: 'sim_nao_na',
+              obrigatorio: true,
+              peso: 1,
+            },
+          ],
+        },
+      });
+      templateId = template.body.id;
+    });
+
+    it('preenche o checklist a partir do modelo', async () => {
+      const filled = await kit.actors.admin.post<IdBody>(
+        `/checklists/fill-from-template/${templateId}`,
+        {
+          expect: 201,
+          kind: 'issue',
+          document: 'Checklist',
+          body: {
+            titulo: 'Inspeção de andaime — bloco B',
+            data: today(),
+            site_id: kit.tenant().siteId,
+            inspetor_id: kit.user(Role.TST).id,
+            itens: [
+              {
+                item: 'Guarda-corpo instalado em todos os níveis',
+                status: 'sim',
+                tipo_resposta: 'sim_nao_na',
+                obrigatorio: true,
+                peso: 1,
+              },
+              {
+                item: 'Sapatas niveladas e travadas',
+                status: 'sim',
+                tipo_resposta: 'sim_nao_na',
+                obrigatorio: true,
+                peso: 1,
+              },
+            ],
+          },
+        },
+      );
+      checklistId = filled.body.id;
+      await kit.actors.admin.post(`/checklists/${checklistId}/items/0/photos`, {
+        expect: [200, 201],
+        kind: 'transition',
+        attach: [
+          {
+            field: 'file',
+            buffer: PNG_1X1,
+            filename: 'item-0.png',
+            contentType: 'image/png',
+          },
+        ],
+      });
+    });
+
+    it('assina, emite o PDF final e valida no portal público', async () => {
+      await kit.actors.admin.post('/signatures', {
+        expect: 201,
+        kind: 'transition',
+        document: 'Assinatura (checklist)',
+        body: {
+          document_id: checklistId,
+          document_type: 'CHECKLIST',
+          signature_data: SIGNATURE_DATA_URL,
+          type: 'drawn',
+        },
+      });
+      await attachFinalPdfAndValidate(kit, kit.actors.admin, {
+        base: '/checklists',
+        id: checklistId,
+        document: 'Checklist',
+      });
+    });
+
+    it('nega o checklist ao trabalhador sem permissão de gestão e a outra empresa', async () => {
+      await kit.actors.worker.post('/checklists', {
+        expect: 403,
+        kind: 'deny',
+        body: {},
+      });
+      await kit.actors.adminB.get(`/checklists/${checklistId}`, {
+        expect: [403, 404],
+        kind: 'deny',
+      });
+    });
+  });
+
+  describe('Relatório fotográfico', () => {
+    let reportId: string;
+
+    beforeAll(async () => {
+      // Finalizing runs the AI image analysis, which is behind the LGPD
+      // consent guard: publish a synthetic consent version and accept it.
+      await kit.seedConsentVersion();
+      await kit.actors.admin.post('/users/me/consents', {
+        expect: 201,
+        kind: 'setup',
+        body: { type: 'ai_processing' },
+      });
+    });
+
+    it('emite o relatório, registra o dia e envia fotos', async () => {
+      const created = await kit.actors.admin.post<IdBody>(
+        '/photographic-reports',
+        {
+          expect: 201,
+          kind: 'issue',
+          document: 'Relatório fotográfico',
+          body: {
+            client_name: 'Cliente Sintético Ltda',
+            project_name: 'Ampliação do galpão',
+            activity_type: 'Inspeção de segurança',
+            start_date: today(),
+            start_time: '07:00',
+            end_time: '17:00',
+            responsible_name: 'Técnico Sintético',
+            contractor_company: 'Empreiteira Sintética',
+          },
+        },
+      );
+      reportId = created.body.id;
+      await kit.actors.admin.post(`/photographic-reports/${reportId}/days`, {
+        expect: 201,
+        kind: 'transition',
+        body: { activity_date: today(), day_summary: 'Montagem da cobertura' },
+      });
+      await kit.actors.admin.post(`/photographic-reports/${reportId}/images`, {
+        expect: [200, 201],
+        kind: 'transition',
+        attach: [
+          {
+            field: 'files',
+            buffer: PNG_1X1,
+            filename: 'foto-1.png',
+            contentType: 'image/png',
+          },
+        ],
+      });
+    });
+
+    it('tenta finalizar com análise de IA e exporta o PDF governado', async () => {
+      // Finalizing runs the AI image analysis (feature flag, LGPD consent and
+      // an AI provider). CI has no provider: the API answers 503 and the report
+      // stays open. Export does not depend on it (only a draft is refused).
+      await kit.actors.admin.post(
+        `/photographic-reports/${reportId}/finalize`,
+        {
+          expect: [200, 201, 503],
+          kind: 'transition',
+          body: {},
+        },
+      );
+      await kit.resetSecurityCounters();
+      const exported = await kit.actors.admin.post<Buffer>(
+        `/photographic-reports/${reportId}/export/pdf`,
+        {
+          expect: [200, 201],
+          kind: 'issue',
+          document: 'Relatório fotográfico (PDF final)',
+          body: {},
+          binary: true,
+        },
+      );
+      expect(exported.body.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+      const access = await kit.actors.admin.get<{ availability?: string }>(
+        `/photographic-reports/${reportId}/pdf`,
+        { expect: 200 },
+      );
+      expect(access.body.availability).toBe('ready');
+      await kit.actors.admin.get(`/photographic-reports/${reportId}/exports`, {
+        expect: 200,
+      });
+      // Once exported the report is immutable.
+      await kit.actors.admin.post(`/photographic-reports/${reportId}/days`, {
+        expect: [400, 409],
+        kind: 'deny',
+        body: {
+          activity_date: today(),
+          day_summary: 'Tentativa após exportação',
+        },
+      });
+    });
+  });
+
+  describe('Assinaturas', () => {
+    it('verifica uma assinatura pelo id e publicamente pelo hash', async () => {
+      const document = await kit.actors.tst.post<IdBody>('/cats', {
+        expect: 201,
+        kind: 'issue',
+        document: 'CAT',
+        body: {
+          data_ocorrencia: new Date().toISOString(),
+          descricao: 'Torção leve no tornozelo ao descer escada',
+          site_id: kit.tenant().siteId,
+        },
+      });
+      const signature = await kit.actors.tst.post<SignatureBody>(
+        '/signatures',
+        {
+          expect: 201,
+          kind: 'issue',
+          document: 'Assinatura',
+          body: {
+            document_id: document.body.id,
+            document_type: 'CAT',
+            signature_data: SIGNATURE_DATA_URL,
+            type: 'drawn',
+          },
+        },
+      );
+      await kit.actors.tst.get(`/signatures/verify/${signature.body.id}`, {
+        expect: 200,
+        kind: 'validate',
+        document: 'Assinatura',
+      });
+      if (signature.body.signature_hash) {
+        await kit.resetSecurityCounters();
+        const verified = await publicValidationCall<{
+          valid?: boolean;
+          verified?: boolean;
+        }>(kit, {
+          path: '/public/signature/verify',
+          query: { hash: signature.body.signature_hash },
+          expect: [200],
+          kind: 'validate',
+          document: 'Assinatura',
+        });
+        expect(verified.body.valid ?? verified.body.verified).toBe(true);
+      }
+      await kit.actors.tst.get('/signatures', {
+        expect: 200,
+        query: { document_id: document.body.id, document_type: 'CAT' },
+      });
+    });
+  });
+
+  it('não registra erro de banco durante os fluxos', () => {
+    kit.expectNoQueryErrors();
+  });
+});

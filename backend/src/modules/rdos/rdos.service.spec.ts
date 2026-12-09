@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { RdosService } from './rdos.service';
+import * as documentNumberRetry from '../../shared/utils/document-number-retry.util';
 import { Rdo } from './entities/rdo.entity';
 import { StaleEntityVersionException } from '../../shared/database/row-version.util';
 import { CreateRdoDto } from './dto/create-rdo.dto';
@@ -396,17 +397,29 @@ describe('RdosService', () => {
     expect(lastTransactionRepo?.save).toHaveBeenCalled();
   });
 
-  it('rejeita create quando o banco sinaliza número duplicado na empresa', async () => {
+  it('recalcula o número com pausas e devolve conflito só depois de esgotar as tentativas', async () => {
+    const waitBeforeRetry = jest
+      .spyOn(documentNumberRetry, 'waitBeforeDocumentNumberRetry')
+      .mockResolvedValue(undefined);
     _transactionSaveError = new QueryFailedError('INSERT', [], {
       code: '23505',
       constraint: 'UQ_rdos_company_numero',
     } as never);
 
-    await expect(
-      service.create({
-        data: '2026-03-16',
-      }),
-    ).rejects.toThrow('Já existe um RDO com este número na empresa atual.');
+    try {
+      await expect(
+        service.create({
+          data: '2026-03-16',
+        }),
+      ).rejects.toThrow(
+        'Não foi possível gerar um número único para o RDO agora. Tente novamente.',
+      );
+      expect(waitBeforeRetry).toHaveBeenCalledTimes(
+        documentNumberRetry.DOCUMENT_NUMBER_MAX_ATTEMPTS - 1,
+      );
+    } finally {
+      waitBeforeRetry.mockRestore();
+    }
   });
 
   it('usa company_id do tenant quando o DTO nao fornece', async () => {

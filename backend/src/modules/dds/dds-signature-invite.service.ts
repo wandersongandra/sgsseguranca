@@ -29,6 +29,7 @@ import {
 import { User } from '../users/entities/user.entity';
 import { Signature } from '../signatures/entities/signature.entity';
 import { SignaturesService } from '../signatures/signatures.service';
+import { SIGNATURE_TYPES } from '../signatures/signature-proof.util';
 
 const DDS_PUBLIC_SIGNATURE_PORTAL = 'dds_public_signature';
 const DEFAULT_INVITE_TTL_DAYS = 7;
@@ -466,7 +467,10 @@ export class DdsSignatureInviteService implements OnModuleInit {
               document_id: invite.dds_id,
               document_type: 'DDS',
               signature_data: input.signatureData,
-              type: 'digital',
+              // The public page captures a drawn signature image. 'digital'
+              // is a legacy label that the signature service refuses for new
+              // signatures, which made every public submission fail.
+              type: SIGNATURE_TYPES.DRAWN,
               company_id: invite.company_id,
               integrity_context: {
                 channel: 'dds_public_signature_link',

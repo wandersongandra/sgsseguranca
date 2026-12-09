@@ -9,6 +9,10 @@ import {
   NotFoundException,
   forwardRef,
 } from '@nestjs/common';
+import {
+  DOCUMENT_NUMBER_MAX_ATTEMPTS,
+  waitBeforeDocumentNumberRetry,
+} from '../../shared/utils/document-number-retry.util';
 import { InjectRepository } from '@nestjs/typeorm';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
@@ -1213,7 +1217,11 @@ export class RdosService {
 
     let saved: Rdo | null = null;
 
-    for (let attempt = 1; attempt <= 3; attempt += 1) {
+    for (
+      let attempt = 1;
+      attempt <= DOCUMENT_NUMBER_MAX_ATTEMPTS;
+      attempt += 1
+    ) {
       const numero = await this.generateNumero(companyId);
       const rdo = this.rdosRepository.create({
         ...normalizedPayload,
@@ -1243,18 +1251,24 @@ export class RdosService {
         );
         break;
       } catch (error) {
-        if (this.isDuplicateNumeroError(error) && attempt < 3) {
+        if (
+          this.isDuplicateNumeroError(error) &&
+          attempt < DOCUMENT_NUMBER_MAX_ATTEMPTS
+        ) {
           this.logger.warn({
             event: 'rdo_create_duplicate_numero_retry',
             companyId,
             attempt,
           });
+          await waitBeforeDocumentNumberRetry(attempt);
           continue;
         }
 
         if (this.isDuplicateNumeroError(error)) {
-          throw new BadRequestException(
-            'Já existe um RDO com este número na empresa atual.',
+          // The number is generated here, not typed by the user: running out
+          // of attempts is a transient conflict, not a validation error.
+          throw new ConflictException(
+            'Não foi possível gerar um número único para o RDO agora. Tente novamente.',
           );
         }
 
@@ -2358,6 +2372,10 @@ export class RdosService {
     let availability: RdoPdfAccessAvailability = 'ready';
     let message: string | null = null;
     try {
+      // The final PDF is bound through the document registry, whose purpose
+      // is 'document-registry:rdo:pdf'. Reads use the generic governed
+      // purposes, as the other modules do; 'rdo-pdf' never matched that
+      // binding, so the link was never issued.
       url = await this.documentStorageService.getSignedUrl(
         this.documentStorageService.referenceForExistingObject(
           registryEntry.file_key,
@@ -2365,7 +2383,7 @@ export class RdosService {
             resourceType: 'rdo',
             resourceId: rdo.id,
           },
-          'rdo-pdf',
+          'p1-document-storage-getSignedUrl',
         ),
         3600,
       );
@@ -2410,7 +2428,7 @@ export class RdosService {
           resourceType: 'rdo',
           resourceId: id,
         },
-        'rdo-pdf',
+        'p1-document-storage-downloadFileBuffer',
       ),
     );
 
@@ -2576,7 +2594,7 @@ export class RdosService {
           this.documentStorageService.referenceForExistingObject(
             rdo.pdf_file_key,
             { resourceType: 'rdo', resourceId: removedRdoId },
-            'rdo-pdf',
+            'p1-document-storage-deleteFile',
           ),
           'delete',
         )

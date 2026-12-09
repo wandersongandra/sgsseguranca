@@ -5,7 +5,9 @@
   ConflictException,
   ForbiddenException,
   UnauthorizedException,
+  ServiceUnavailableException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import {
   randomBytes,
@@ -46,6 +48,7 @@ import { normalizeRoleName } from '../auth/role-normalization.util';
 import { RbacService, type RoleScope } from '../rbac/rbac.service';
 import { AuthRedisService } from '../../shared/redis/redis.service';
 import { AuthPrincipalService } from '../auth/auth-principal.service';
+import { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 import { resolvePasswordResetBaseUrl } from '../../shared/utils/password-reset-url.util';
 import { escapeLikePattern } from '../../shared/utils/sql.util';
 import { normalizeOptionalSearchQuery } from '../../shared/utils/query-normalization.util';
@@ -158,6 +161,8 @@ export class UsersService {
     private readonly authPrincipalService: AuthPrincipalService,
     @Inject(forwardRef(() => MailService))
     private readonly mailService?: MailService,
+    @Optional()
+    private readonly privilegedDb?: PrivilegedDbService,
   ) {}
 
   private getTenantIdOrThrow(message?: string): string {
@@ -1610,6 +1615,17 @@ export class UsersService {
     const ip = (RequestContext.get('ip') as string) || 'unknown';
     const userAgent = (RequestContext.get('userAgent') as string) || 'system';
 
+    // The erasure function runs on the privileged connection, as the admin
+    // GDPR service does: the runtime role has no EXECUTE on it (migration 341)
+    // and RLS would hide the subject's rows. It runs first and outside the
+    // runtime transaction, so it never waits on a row this transaction holds;
+    // if anything after it fails, repeating the request finishes the job.
+    const erasureCoverage = await this.runPrivilegedErasure(user.id);
+    const normalizedCoverage = erasureCoverage.map((row) => ({
+      tableName: row.table_name,
+      affectedRows: this.toCount(row.deleted_count),
+    }));
+
     await this.usersRepository.manager.transaction(async (manager) => {
       const userRepo = manager.getRepository(User);
       const auditRepo = manager.getRepository(AuditLog);
@@ -1626,15 +1642,6 @@ export class UsersService {
       });
 
       await userRepo.softDelete(user.id);
-
-      const erasureCoverage = await manager.query<GdprErasureCoverageRow[]>(
-        'SELECT table_name, deleted_count FROM gdpr_delete_user_data($1)',
-        [user.id],
-      );
-      const normalizedCoverage = erasureCoverage.map((row) => ({
-        tableName: row.table_name,
-        affectedRows: this.toCount(row.deleted_count),
-      }));
 
       await auditRepo.save(
         auditRepo.create({
@@ -1657,6 +1664,34 @@ export class UsersService {
 
     await this.rbacService.invalidateUserAccess(user.id);
     await this.invalidateAuthSessionUserCache(user.id);
+  }
+
+  private async runPrivilegedErasure(
+    userId: string,
+  ): Promise<GdprErasureCoverageRow[]> {
+    if (!this.privilegedDb) {
+      throw new ServiceUnavailableException(
+        'Conexão privilegiada indisponível para a exclusão de dados (LGPD).',
+      );
+    }
+    return this.privilegedDb.withRequiredPrivilegedClient(
+      'gdpr_delete_user_data',
+      async (client) => {
+        await client.query('BEGIN');
+        try {
+          await client.query("SET LOCAL app.is_super_admin = 'true'");
+          const result = await client.query<GdprErasureCoverageRow>(
+            'SELECT table_name, deleted_count FROM gdpr_delete_user_data($1)',
+            [userId],
+          );
+          await client.query('COMMIT');
+          return result.rows;
+        } catch (error) {
+          await client.query('ROLLBACK');
+          throw error;
+        }
+      },
+    );
   }
 
   // ---------------------------------------------------------------------------

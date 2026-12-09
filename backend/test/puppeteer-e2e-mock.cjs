@@ -123,7 +123,11 @@ function makeMockPage(parentBrowser) {
     setJavaScriptEnabled: async () => {},
     // Interceptação de rede — chamada pelo PdfService.generateFromHtml()
     setRequestInterception: async () => {},
-    setContent: async () => {},
+    // Keeps the last rendered HTML so flow tests can read what the server
+    // printed (e.g. the public verification link of a document).
+    setContent: async (html) => {
+      globalThis.__SGS_E2E_LAST_PDF_HTML__ = String(html ?? '');
+    },
     emulateMediaType: async () => {},
     setViewport: async () => {},
     setCacheEnabled: async () => {},

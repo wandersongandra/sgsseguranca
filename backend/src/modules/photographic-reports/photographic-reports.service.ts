@@ -1747,7 +1747,15 @@ export class PhotographicReportsService {
             PhotographicReportStatus.AGUARDANDO_ANALISE,
           );
           await imageRepository.insert(createdImages);
-          await reportRepository.save(lockedReport);
+          // Persist only the report's own column. Saving the loaded aggregate
+          // made TypeORM reconcile its `images`/`days` arrays, loaded before
+          // the new rows existed, and detach them (report_id = NULL): RLS
+          // refused that update, so every upload failed, and without RLS the
+          // new photos (and a day created here) would be orphaned.
+          await reportRepository.update(
+            { id: lockedReport.id, company_id: companyId },
+            { status: lockedReport.status },
+          );
           return lockedReport;
         },
       );
