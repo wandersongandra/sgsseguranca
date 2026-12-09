@@ -77,3 +77,42 @@ describe('PhotoCard deletion confirmation', () => {
     expect(onDelete).toHaveBeenCalledWith('image-1');
   });
 });
+
+describe('PhotoCard evidence indicators', () => {
+  const renderCard = (overrides: Partial<PhotographicReportImage>) =>
+    render(
+      <PhotoCard
+        image={{ ...image, ...overrides } as PhotographicReportImage}
+        sortedDays={[]}
+        canManage
+        canUseAi={false}
+        savingImageId={null}
+        onSave={jest.fn()}
+        onAnalyze={jest.fn()}
+        onDelete={jest.fn()}
+      />,
+    );
+
+  it('shows integrity and geolocation for a photo that has both', () => {
+    renderCard({ hash_sha256: 'a'.repeat(64), latitude: -18.85, longitude: -41.95 });
+
+    expect(screen.getByText('Integridade verificada')).toBeInTheDocument();
+    expect(screen.getByText('Geolocalização capturada')).toBeInTheDocument();
+    expect(screen.queryByText('Sem geolocalização')).not.toBeInTheDocument();
+  });
+
+  it('keeps coordinate zero as captured geolocation', () => {
+    renderCard({ latitude: 0, longitude: 0 });
+
+    expect(screen.getByText('Geolocalização capturada')).toBeInTheDocument();
+    expect(screen.queryByText('Sem geolocalização')).not.toBeInTheDocument();
+  });
+
+  it('states explicitly when the photo was uploaded without geolocation', () => {
+    renderCard({ hash_sha256: null, latitude: null, longitude: null });
+
+    expect(screen.getByText('Sem geolocalização')).toBeInTheDocument();
+    expect(screen.queryByText('Geolocalização capturada')).not.toBeInTheDocument();
+    expect(screen.queryByText('Integridade verificada')).not.toBeInTheDocument();
+  });
+});
