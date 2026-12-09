@@ -229,11 +229,10 @@ export class MfaService {
       credential.last_used_at = null;
     }
 
-    const credentialToSave = credential;
-    credential = await this.withMfaTenantContext(
-      params.companyId,
+    credential = await this.saveCredentialState(
+      credential,
       params.userId,
-      () => this.credentialRepository.save(credentialToSave),
+      params.companyId,
     );
     const recoveryCodes = await this.replaceRecoveryCodes(
       credential,
@@ -287,8 +286,10 @@ export class MfaService {
     credential.verified_at = new Date();
     credential.disabled_at = null;
     credential.last_used_at = new Date();
-    await this.withMfaTenantContext(credential.company_id, params.userId, () =>
-      this.credentialRepository.save(credential),
+    await this.saveCredentialState(
+      credential,
+      params.userId,
+      credential.company_id,
     );
     this.securityAudit.mfaActivated(
       params.userId,
@@ -330,8 +331,10 @@ export class MfaService {
     credential.last_used_at = new Date();
     credential.is_enabled = false;
     credential.disabled_at = new Date();
-    await this.withMfaTenantContext(credential.company_id, params.userId, () =>
-      this.credentialRepository.save(credential),
+    await this.saveCredentialState(
+      credential,
+      params.userId,
+      credential.company_id,
     );
     this.securityAudit.mfaDisabled(
       params.userId,
@@ -514,8 +517,10 @@ export class MfaService {
     credential.verified_at = new Date();
     credential.disabled_at = null;
     credential.last_used_at = new Date();
-    await this.withMfaTenantContext(credential.company_id, state.userId, () =>
-      this.credentialRepository.save(credential),
+    await this.saveCredentialState(
+      credential,
+      state.userId,
+      credential.company_id,
     );
     this.securityAudit.mfaActivated(
       state.userId,
@@ -1009,9 +1014,26 @@ export class MfaService {
     if (result.affected !== 1) {
       return false;
     }
-    // Later saves of this entity must keep the claimed step.
     params.credential.last_totp_step = params.step;
     return true;
+  }
+
+  /**
+   * Saves enrollment, activation or disable state. last_totp_step is left out
+   * on purpose: it only moves forward through claimTotpStep, and an entity
+   * loaded before a concurrent claim must not roll it back (save() skips
+   * properties that are absent).
+   */
+  private saveCredentialState(
+    credential: UserMfaCredential,
+    userId: string,
+    companyId: string | null | undefined,
+  ): Promise<UserMfaCredential> {
+    const state: Partial<UserMfaCredential> = { ...credential };
+    delete state.last_totp_step;
+    return this.withMfaTenantContext(companyId, userId, () =>
+      this.credentialRepository.save(state as UserMfaCredential),
+    );
   }
 
   private invalidCodeError(

@@ -69,6 +69,7 @@ function createService(configOverrides: Record<string, string> = {}) {
     mfaVerificationFailed: jest.fn(),
     mfaUsed: jest.fn(),
     mfaActivated: jest.fn(),
+    mfaDisabled: jest.fn(),
     mfaRecoveryCodeUsed: jest.fn(),
   } as unknown as jest.Mocked<SecurityAuditService>;
   const redisClient = {
@@ -1011,6 +1012,41 @@ describe('MfaService', () => {
       await expect(
         stepUp(service, generateTotpCode({ secret: totpSecret, time: now })),
       ).rejects.toThrow(/já utilizado/);
+    });
+
+    it('ativação e desativação nunca regravam o passo aceito', async () => {
+      const { service, credentialRepository, credential } =
+        setUpEnabledCredential();
+      credential.is_enabled = false;
+      const saveMock = (
+        credentialRepository as unknown as Record<string, jest.Mock>
+      )['save'];
+
+      await service.activateEnrollment({
+        userId: 'user-1',
+        companyId: 'company-1',
+        code: generateTotpCode({ secret: totpSecret }),
+      });
+      await service.disableMfa({
+        userId: 'user-1',
+        companyId: 'company-1',
+        code: generateTotpCode({
+          secret: totpSecret,
+          time: new Date(Date.now() + 30_000),
+        }),
+      });
+
+      // Um snapshot carregado antes de um uso concorrente não pode voltar o
+      // passo gravado no banco: o save não leva a coluna.
+      const saved = (saveMock.mock.calls as Array<[object]>).map(
+        ([entity]) => entity,
+      );
+      expect(saved).toHaveLength(2);
+      for (const entity of saved) {
+        expect(entity).not.toHaveProperty('last_totp_step');
+      }
+      expect(saved[0]).toMatchObject({ is_enabled: true });
+      expect(saved[1]).toMatchObject({ is_enabled: false });
     });
 
     it('mantém a mensagem genérica para código errado', async () => {
