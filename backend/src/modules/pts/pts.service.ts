@@ -106,9 +106,11 @@ const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === 'string');
 
 // Coordenação de concorrência das transições de PT (espelha o módulo APR).
-// FOR UPDATE NOWAIT falha imediatamente com 55P03 quando a linha já está
-// travada; reprocessamos com backoff curto e, esgotadas as tentativas,
-// devolvemos um 409 amigável em vez do erro cru do Postgres (500).
+// FOR NO KEY UPDATE NOWAIT falha imediatamente com 55P03 quando outra
+// transição já travou a linha; reprocessamos com backoff curto e, esgotadas
+// as tentativas, devolvemos um 409 amigável em vez do erro cru do Postgres
+// (500). NO KEY UPDATE (e não UPDATE) para não colidir com a checagem de FK
+// de quem grava filhos da PT ao mesmo tempo.
 const POSTGRES_LOCK_NOT_AVAILABLE_CODE = '55P03';
 const PT_ROW_LOCK_RETRY_DELAYS_MS = [50, 100, 200] as const;
 const PT_ALLOWED_ID_BATCH_SIZE = 1000;
@@ -1649,7 +1651,7 @@ export class PtsService {
       try {
         return await this.ptsRepository.manager.transaction(async (manager) => {
           const rows = await manager.query<Pt[]>(
-            `SELECT * FROM "pts" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL${siteClause} FOR UPDATE NOWAIT`,
+            `SELECT * FROM "pts" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL${siteClause} FOR NO KEY UPDATE NOWAIT`,
             params,
           );
 

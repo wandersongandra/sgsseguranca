@@ -768,7 +768,7 @@ export class PhotographicReportsService {
             company_id: companyId,
             deleted_at: IsNull(),
           },
-          lock: { mode: 'pessimistic_write', onLocked: 'nowait' },
+          lock: { mode: 'for_no_key_update', onLocked: 'nowait' },
         });
 
         if (!lockedReport) {

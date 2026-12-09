@@ -543,8 +543,8 @@ export class CatsService {
    * o outro `[A,C]` — a segunda escrita sobrescreve a primeira, e o anexo
    * perdido deixa um arquivo órfão no storage (já cobrado, nunca referenciado).
    *
-   * `FOR UPDATE NOWAIT` falha de imediato com 55P03 quando a linha já está
-   * travada; o retry com backoff cobre a concorrência normal e, esgotado,
+   * `FOR NO KEY UPDATE NOWAIT` falha de imediato com 55P03 quando a linha já
+   * está travada por outra mutação; o retry com backoff cobre a concorrência normal e, esgotado,
    * devolve 409 em vez de 500. Mesmo padrão de `mutateChecklistLocked`,
    * `mutateNcAttachmentsLocked` e `mutateRdoContentLocked`.
    */
@@ -562,7 +562,7 @@ export class CatsService {
             const locked = await manager
               .getRepository(Cat)
               .createQueryBuilder('cat')
-              .setLock('pessimistic_write')
+              .setLock('for_no_key_update')
               .setOnLocked('nowait')
               .where('cat.id = :id', { id })
               .andWhere('cat.company_id = :companyId', { companyId })

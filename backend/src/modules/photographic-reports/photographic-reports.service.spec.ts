@@ -550,7 +550,7 @@ describe('PhotographicReportsService', () => {
     await expect(firstMutation).resolves.toBe('first');
     expect(transactionReportRepository.findOne).toHaveBeenCalledWith(
       expect.objectContaining({
-        lock: { mode: 'pessimistic_write', onLocked: 'nowait' },
+        lock: { mode: 'for_no_key_update', onLocked: 'nowait' },
       }),
     );
   });

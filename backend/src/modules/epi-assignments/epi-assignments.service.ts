@@ -140,7 +140,7 @@ export class EpiAssignmentsService {
         try {
           lockedEpi = await epiRepo.findOne({
             where: { id: dto.epi_id, company_id: companyId },
-            lock: { mode: 'pessimistic_write', onLocked: 'nowait' },
+            lock: { mode: 'for_no_key_update', onLocked: 'nowait' },
           });
         } catch (err) {
           const e = err as { code?: string };
@@ -302,7 +302,7 @@ export class EpiAssignmentsService {
               company_id: scope.companyId,
               ...(!scope.hasCompanyWideAccess ? { site_id: scope.siteId } : {}),
             },
-            lock: { mode: 'pessimistic_write', onLocked: 'nowait' },
+            lock: { mode: 'for_no_key_update', onLocked: 'nowait' },
           });
         } catch (error) {
           if ((error as { code?: string })?.code === '55P03') {
@@ -365,7 +365,7 @@ export class EpiAssignmentsService {
               company_id: scope.companyId,
               ...(!scope.hasCompanyWideAccess ? { site_id: scope.siteId } : {}),
             },
-            lock: { mode: 'pessimistic_write', onLocked: 'nowait' },
+            lock: { mode: 'for_no_key_update', onLocked: 'nowait' },
           });
         } catch (err) {
           const e = err as { code?: string };
@@ -448,7 +448,7 @@ export class EpiAssignmentsService {
               company_id: scope.companyId,
               ...(!scope.hasCompanyWideAccess ? { site_id: scope.siteId } : {}),
             },
-            lock: { mode: 'pessimistic_write', onLocked: 'nowait' },
+            lock: { mode: 'for_no_key_update', onLocked: 'nowait' },
           });
         } catch (err) {
           const e = err as { code?: string };

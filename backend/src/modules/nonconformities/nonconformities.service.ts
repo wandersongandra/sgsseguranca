@@ -144,8 +144,9 @@ type SupportedNcAttachmentMimeType =
   (typeof SUPPORTED_NC_ATTACHMENT_MIME_TYPES)[number];
 
 // Coordenação de concorrência para append de anexos (espelha APR/PT/Checklist).
-// FOR UPDATE NOWAIT falha com 55P03 quando a linha já está travada; reprocessamos
-// com backoff curto e, esgotadas as tentativas, devolvemos 409.
+// FOR NO KEY UPDATE NOWAIT falha com 55P03 quando outra mutação já travou a
+// linha; reprocessamos com backoff curto e, esgotadas as tentativas,
+// devolvemos 409.
 const NC_POSTGRES_LOCK_NOT_AVAILABLE_CODE = '55P03';
 const NC_ROW_LOCK_RETRY_DELAYS_MS = [50, 100, 200] as const;
 
@@ -440,7 +441,7 @@ export class NonConformitiesService {
         return await this.nonConformitiesRepository.manager.transaction(
           async (manager) => {
             const rows = await manager.query<NonConformity[]>(
-              `SELECT * FROM "nonconformities" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL FOR UPDATE NOWAIT`,
+              `SELECT * FROM "nonconformities" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL FOR NO KEY UPDATE NOWAIT`,
               [id, companyId],
             );
             if (!rows || rows.length === 0) {
@@ -1641,7 +1642,7 @@ export class NonConformitiesService {
       },
       removeEntityState: async (manager) => {
         const rows = await manager.query<NonConformity[]>(
-          `SELECT * FROM "nonconformities" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL FOR UPDATE NOWAIT`,
+          `SELECT * FROM "nonconformities" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL FOR NO KEY UPDATE NOWAIT`,
           [id, nonConformity.company_id],
         );
         if (!rows || rows.length === 0) {

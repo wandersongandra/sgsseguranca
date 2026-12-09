@@ -68,12 +68,23 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
     });
   });
 
-  it('aprova a PT', async () => {
-    const approved = await kit.actors.admin.post<PtBody>(
-      `/pts/${ptId}/approve`,
-      { expect: [200, 201], kind: 'transition', body: {} },
+  it('aprova a PT mesmo com um registro filho sendo gravado', async () => {
+    // A checagem de FK de um filho gravado ao mesmo tempo (executante) segura
+    // KEY SHARE na linha da PT; a aprovação não pode falhar por isso.
+    const lock = await kit.holdKeyShareLock(
+      'pts',
+      ptId,
+      kit.actors.admin.companyId,
     );
-    expect(approved.body.status).toBe('Aprovada');
+    try {
+      const approved = await kit.actors.admin.post<PtBody>(
+        `/pts/${ptId}/approve`,
+        { expect: [200, 201], kind: 'transition', body: {} },
+      );
+      expect(approved.body.status).toBe('Aprovada');
+    } finally {
+      await lock.release();
+    }
   });
 
   it('encerra a PT com a condição da área', async () => {
