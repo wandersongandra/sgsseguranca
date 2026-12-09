@@ -161,6 +161,7 @@ const timerRef = useRef<number | undefined>(undefined);
   const [exportingMyData, setExportingMyData] = useState(false);
   const [exportConfirmOpen, setExportConfirmOpen] = useState(false);
   const [exportStepUpValue, setExportStepUpValue] = useState('');
+  const [exportStepUpMethod, setExportStepUpMethod] = useState<'password' | 'code'>('password');
 
   const managementLinks = [
     { label: 'Usuários e Acessos', href: '/dashboard/users', icon: Users, permission: Permission.CAN_MANAGE_USERS },
@@ -706,14 +707,18 @@ useEffect(() => {
   const handleExportMyData = async () => {
     const confirmation = exportStepUpValue.trim();
     if (!confirmation) {
-      toast.error('Confirme com sua senha ou código MFA.');
+      toast.error(
+        exportStepUpMethod === 'code'
+          ? 'Informe o código MFA ou de recuperação.'
+          : 'Informe sua senha.',
+      );
       return;
     }
 
     try {
       setExportingMyData(true);
       const stepUp = await authService.verifyStepUp(
-        /^\d{6,8}$/.test(confirmation)
+        exportStepUpMethod === 'code'
           ? { reason: 'user_data_export', code: confirmation }
           : { reason: 'user_data_export', password: confirmation },
       );
@@ -735,7 +740,7 @@ useEffect(() => {
     } catch (error) {
       logger.error('Erro ao exportar dados LGPD:', error);
       toast.error(
-        'Não foi possível exportar seus dados. Confira a senha ou o código MFA e tente novamente.',
+        'Não foi possível exportar seus dados. Confira a senha ou o código e tente novamente.',
       );
     } finally {
       setExportingMyData(false);
@@ -833,21 +838,51 @@ useEffect(() => {
             }}
             className="mt-4 rounded-lg border border-[var(--ds-color-border-default)] px-4 py-4"
           >
-            <label
-              htmlFor="export-step-up"
-              className="text-sm font-medium text-[var(--ds-color-text-secondary)]"
-            >
-              Confirme sua identidade com a senha ou com o código MFA
-            </label>
-            <div className="mt-2 flex flex-col gap-3 sm:flex-row">
+            <fieldset>
+              <legend className="text-sm font-medium text-[var(--ds-color-text-secondary)]">
+                Confirme sua identidade
+              </legend>
+              <div className="mt-2 flex flex-wrap gap-4 text-sm text-[var(--ds-color-text-primary)]">
+                <label className="inline-flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="export-step-up-method"
+                    checked={exportStepUpMethod === 'password'}
+                    onChange={() => {
+                      setExportStepUpMethod('password');
+                      setExportStepUpValue('');
+                    }}
+                  />
+                  Senha
+                </label>
+                <label className="inline-flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="export-step-up-method"
+                    checked={exportStepUpMethod === 'code'}
+                    onChange={() => {
+                      setExportStepUpMethod('code');
+                      setExportStepUpValue('');
+                    }}
+                  />
+                  Código MFA ou de recuperação
+                </label>
+              </div>
+            </fieldset>
+            <div className="mt-3 flex flex-col gap-3 sm:flex-row">
               <input
                 id="export-step-up"
-                type="password"
+                aria-label={
+                  exportStepUpMethod === 'code' ? 'Código MFA ou de recuperação' : 'Senha'
+                }
+                type={exportStepUpMethod === 'code' ? 'text' : 'password'}
                 autoComplete="off"
                 value={exportStepUpValue}
                 onChange={(event) => setExportStepUpValue(event.target.value)}
                 className="w-full rounded-md border px-3 py-2 text-sm"
-                placeholder="Senha ou código MFA"
+                placeholder={
+                  exportStepUpMethod === 'code' ? 'Código MFA ou de recuperação' : 'Sua senha'
+                }
               />
               <button
                 type="submit"
