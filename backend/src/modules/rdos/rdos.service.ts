@@ -1058,8 +1058,8 @@ export class RdosService {
   }
 
   /**
-   * Serializa mutações no array JSONB de atividades do RDO sob SELECT FOR UPDATE
-   * NOWAIT. Sem este lock, dois uploads/remoções concorrentes de foto na mesma
+   * Serializa mutações no array JSONB de atividades do RDO sob SELECT FOR NO KEY
+   * UPDATE NOWAIT (não colide com a checagem de FK de eventos de auditoria). Sem este lock, dois uploads/remoções concorrentes de foto na mesma
    * atividade fazem `save()` da linha inteira e o segundo sobrescreve o
    * primeiro — foto perdida do documento + arquivo órfão no storage.
    *
@@ -1081,7 +1081,7 @@ export class RdosService {
         return await this.rdosRepository.manager.transaction(
           async (manager) => {
             const rows = await manager.query<Rdo[]>(
-              `SELECT * FROM "rdos" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL FOR UPDATE NOWAIT`,
+              `SELECT * FROM "rdos" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL FOR NO KEY UPDATE NOWAIT`,
               [id, companyId],
             );
             if (!rows || rows.length === 0) {

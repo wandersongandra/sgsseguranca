@@ -317,7 +317,7 @@ describe('EpiAssignmentsService', () => {
       ).rejects.toThrow('Ficha em processamento');
       expect(repo.findOne).toHaveBeenCalledWith(
         expect.objectContaining({
-          lock: { mode: 'pessimistic_write', onLocked: 'nowait' },
+          lock: { mode: 'for_no_key_update', onLocked: 'nowait' },
         }),
       );
       expect(repo.save).not.toHaveBeenCalled();

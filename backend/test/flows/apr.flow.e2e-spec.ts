@@ -139,8 +139,20 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
     ).toBe(true);
   });
 
-  it('assina e aprova a APR', async () => {
-    await signAndApprove(aprId);
+  it('assina e aprova a APR mesmo com um registro filho sendo gravado', async () => {
+    // Um filho gravado ao mesmo tempo (log, evidência, nova versão, PT
+    // vinculada) segura KEY SHARE na linha da APR pela checagem de FK. A
+    // aprovação serializa contra outras transições, não contra isso.
+    const lock = await kit.holdKeyShareLock(
+      'aprs',
+      aprId,
+      kit.actors.admin.companyId,
+    );
+    try {
+      await signAndApprove(aprId);
+    } finally {
+      await lock.release();
+    }
   });
 
   it('gera o PDF final com link de verificação e o valida no portal da APR', async () => {

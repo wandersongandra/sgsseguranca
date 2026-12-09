@@ -419,6 +419,52 @@ export class FlowKit {
   }
 
   /**
+   * Holds a FOR KEY SHARE lock on a document row, as the FK check of a
+   * concurrent child insert does (a log, an evidence, a linked document),
+   * until release(). A workflow transition must not fail because of it.
+   */
+  async holdKeyShareLock(
+    table: string,
+    id: string,
+    companyId: string,
+  ): Promise<{ release: () => Promise<void> }> {
+    if (!/^[a-z_]+$/.test(table)) {
+      throw new Error(`tabela inválida: ${table}`);
+    }
+    const client = new Client({
+      connectionString:
+        process.env.DATABASE_MIGRATION_URL ?? process.env.DATABASE_ADMIN_URL,
+    });
+    await client.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `SELECT set_config('app.current_company_id', $1, true)`,
+        [companyId],
+      );
+      const locked = await client.query(
+        `SELECT 1 FROM "${table}" WHERE "id" = $1 FOR KEY SHARE`,
+        [id],
+      );
+      if (locked.rowCount !== 1) {
+        throw new Error(`${table}: linha não encontrada para travar`);
+      }
+    } catch (error) {
+      await client.end();
+      throw error;
+    }
+    return {
+      release: async () => {
+        try {
+          await client.query('COMMIT');
+        } finally {
+          await client.end();
+        }
+      },
+    };
+  }
+
+  /**
    * Clears rate-limit, brute-force and forbidden-spike counters, so a step
    * that proves a lockout (or a run of expected denials from the single test
    * IP) does not lock the next steps out. Each protection is proved by its

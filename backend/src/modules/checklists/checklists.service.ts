@@ -224,8 +224,10 @@ const CHECKLIST_SEGMENT_KEYWORDS = {
 } satisfies Record<ChecklistSegment, string[]>;
 
 // Coordenação de concorrência das mutações de checklist (espelha APR/PT).
-// FOR UPDATE NOWAIT falha com 55P03 quando a linha já está travada; então
-// reprocessamos com backoff curto e, esgotadas as tentativas, devolvemos 409.
+// FOR NO KEY UPDATE NOWAIT falha com 55P03 quando outra mutação já travou a
+// linha; então reprocessamos com backoff curto e, esgotadas as tentativas,
+// devolvemos 409. NO KEY UPDATE não colide com a checagem de FK de quem cria
+// checklist a partir deste modelo.
 const CHECKLIST_POSTGRES_LOCK_NOT_AVAILABLE_CODE = '55P03';
 const CHECKLIST_ROW_LOCK_RETRY_DELAYS_MS = [50, 100, 200] as const;
 
@@ -516,7 +518,7 @@ export class ChecklistsService {
         return await this.checklistsRepository.manager.transaction(
           async (manager) => {
             const rows = await manager.query<Checklist[]>(
-              `SELECT * FROM "checklists" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL FOR UPDATE NOWAIT`,
+              `SELECT * FROM "checklists" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL FOR NO KEY UPDATE NOWAIT`,
               [id, companyId],
             );
             if (!rows || rows.length === 0) {
