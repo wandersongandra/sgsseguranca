@@ -71,7 +71,7 @@ describeFlows(
           accessPath: `/epi-assignments/${assignmentId}/pdf`,
           document: 'Ficha de EPI',
         });
-        expectRenderedPdf(pdf);
+        await expectRenderedPdf(pdf);
         const repeated = await kit.actors.tst.post<{ generated?: boolean }>(
           `/epi-assignments/${assignmentId}/generate-final-pdf`,
           { expect: [200, 201], kind: 'read', body: {} },

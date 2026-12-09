@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mode="${1:?usage: start-modules-stack.sh browser|stress}"
+if [[ "$mode" != browser && "$mode" != stress ]]; then
+  echo 'Unsupported disposable stack mode.'
+  exit 2
+fi
+
+compose=(
+  docker compose
+  -p "${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}"
+  --env-file "${SGS_CI_ENV_FILE:?SGS_CI_ENV_FILE is required}"
+  -f infra/load-test/compose.yml
+  -f infra/load-test/compose.ci.yml
+  -f infra/load-test/compose.modules.ci.yml
+)
+
+"${compose[@]}" config --quiet
+proxy_key="$(sed -n 's/^LOADTEST_PROXY_KEY=//p' "$SGS_CI_ENV_FILE")"
+docker run --rm -e "LOADTEST_PROXY_KEY=$proxy_key" -e SGS_FRONTEND_GATEWAY=127.0.0.1 \
+  -v "$GITHUB_WORKSPACE/infra/load-test/proxy/Caddyfile.modules.ci:/etc/caddy/Caddyfile:ro" \
+  caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d \
+  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+build_targets=(api-loadtest)
+services=(api-loadtest proxy-loadtest s3mock-loadtest mailpit-loadtest)
+if [[ "$mode" == browser ]]; then
+  build_targets+=(worker-loadtest)
+  services+=(worker-loadtest)
+fi
+"${compose[@]}" build "${build_targets[@]}"
+"${compose[@]}" up -d "${services[@]}"
+
+edge_network="${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-edge"
+frontend_gateway="$(docker network inspect "$edge_network" --format '{{(index .IPAM.Config 0).Gateway}}')"
+edge_id="$(docker run -d --name "${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-edge" \
+  --network "$edge_network" \
+  -p 127.0.0.1:8088:8443 -p 127.0.0.1:8089:443 \
+  -e "LOADTEST_PROXY_KEY=$proxy_key" -e "SGS_FRONTEND_GATEWAY=$frontend_gateway" \
+  -v "$GITHUB_WORKSPACE/infra/load-test/proxy/Caddyfile.modules.ci:/etc/caddy/Caddyfile:ro" \
+  caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d)"
+printf '%s\n' "$edge_id" > "$RUNNER_TEMP/sgs-modules-edge-id"
+
+for attempt in $(seq 1 120); do
+  if curl --noproxy '*' --insecure --fail --silent --max-time 5 \
+    https://localhost:8089/health/ready >/dev/null; then
+    break
+  fi
+  if [[ "$attempt" -eq 120 ]]; then
+    echo 'Disposable API edge did not become ready.'
+    exit 1
+  fi
+  sleep 2
+done
+
+for attempt in $(seq 1 60); do
+  if curl --fail --silent --max-time 5 http://127.0.0.1:9000/favicon.ico >/dev/null; then
+    break
+  fi
+  if [[ "$attempt" -eq 60 ]]; then
+    echo 'Disposable S3Mock did not become ready.'
+    exit 1
+  fi
+  sleep 2
+done
+
+docker cp "$edge_id:/data/caddy/pki/authorities/local/root.crt" \
+  "$RUNNER_TEMP/sgs-modules-caddy-root.crt"
+test -s "$RUNNER_TEMP/sgs-modules-caddy-root.crt"
+printf 'NODE_EXTRA_CA_CERTS=%s/sgs-modules-caddy-root.crt\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+api_container_id="$("${compose[@]}" ps -q api-loadtest)"
+if [[ ! "$api_container_id" =~ ^[0-9a-f]{12,64}$ ]]; then
+  echo 'Disposable API container ID was unavailable.'
+  exit 1
+fi
+printf 'SGS_MODULE_API_CONTAINER_ID=%s\n' "$api_container_id" >> "$GITHUB_ENV"
+printf 'Disposable %s stack is ready.\n' "$mode"

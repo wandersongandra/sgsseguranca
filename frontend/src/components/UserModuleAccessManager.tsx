@@ -217,8 +217,9 @@ export function UserModuleAccessManager({
       return;
     }
 
-    if (!currentPassword.trim()) {
-      toast.error("Confirme sua senha para alterar os módulos.");
+    const stepUpCredential = currentPassword.trim();
+    if (!stepUpCredential) {
+      toast.error("Informe sua senha ou o código MFA para alterar os módulos.");
       return;
     }
 
@@ -226,7 +227,9 @@ export function UserModuleAccessManager({
       setSaving(true);
       const stepUp = await authService.verifyStepUp({
         reason: "user_module_access_change",
-        password: currentPassword,
+        ...(/^\d{6,8}$/.test(stepUpCredential)
+          ? { code: stepUpCredential }
+          : { password: stepUpCredential }),
       });
       const updated = await usersService.updateModuleAccess(
         selectedUser.id,
@@ -434,14 +437,14 @@ export function UserModuleAccessManager({
           <div className="grid gap-3 md:grid-cols-[1fr_auto_auto] md:items-end">
             <div>
               <label className="block text-sm font-medium text-[var(--ds-color-text-secondary)]">
-                Senha para confirmar
+                Senha ou código MFA para confirmar
               </label>
               <input
                 type="password"
                 autoComplete="current-password"
                 value={currentPassword}
                 onChange={(event) => setCurrentPassword(event.target.value)}
-                placeholder="Senha atual"
+                placeholder="Senha atual ou código MFA"
                 className="mt-1 w-full rounded-md border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-sm text-[var(--ds-color-text-primary)]"
                 disabled={!selectedUser}
               />

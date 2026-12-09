@@ -33,3 +33,38 @@ test("uses explicitly supplied synthetic credentials", () => {
   assert.equal(profile.collaboratorCpf, "98765432100");
   assert.equal(profile.collaboratorPassword, "synthetic-collaborator-password");
 });
+
+test("accepts complete optional role-separated users for two tenants", () => {
+  const profile = resolveSyntheticSeedProfile({
+    NODE_ENV: "test",
+    LOADTEST_TST_A_CPF: "98765432100",
+    LOADTEST_TST_A_PASSWORD: "synthetic-tst-a",
+    LOADTEST_WORKER_A_CPF: "11122233396",
+    LOADTEST_WORKER_A_PASSWORD: "synthetic-worker-a",
+    LOADTEST_TST_B_CPF: "44455566619",
+    LOADTEST_TST_B_PASSWORD: "synthetic-tst-b",
+    LOADTEST_WORKER_B_CPF: "22233344405",
+    LOADTEST_WORKER_B_PASSWORD: "synthetic-worker-b",
+  });
+
+  assert.deepEqual(
+    [
+      profile.tstA?.cpf,
+      profile.workerA?.cpf,
+      profile.tstB?.cpf,
+      profile.workerB?.cpf,
+    ],
+    ["98765432100", "11122233396", "44455566619", "22233344405"],
+  );
+});
+
+test("rejects incomplete optional synthetic users", () => {
+  assert.throws(
+    () =>
+      resolveSyntheticSeedProfile({
+        NODE_ENV: "test",
+        LOADTEST_TST_A_CPF: "98765432100",
+      }),
+    /optional synthetic user credentials are incomplete/,
+  );
+});
