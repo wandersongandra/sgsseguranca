@@ -109,9 +109,9 @@ jobs:
             printf '::add-mask::%s\n' "$value"
           done
           {
-            printf 'SGS_CI_OWNER_DB_PASSWORD=%s\n' "$owner_password"
-            printf 'SGS_CI_APP_DB_PASSWORD=%s\n' "$app_password"
-            printf 'SGS_CI_ADMIN_DB_PASSWORD=%s\n' "$admin_password"
+            printf 'CI_SGS_OWNER_DB_PASSWORD=%s\n' "$owner_password"
+            printf 'CI_SGS_APP_DB_PASSWORD=%s\n' "$app_password"
+            printf 'CI_SGS_ADMIN_DB_PASSWORD=%s\n' "$admin_password"
             printf 'DATABASE_MIGRATION_URL=postgresql://neondb_owner:%s@127.0.0.1:5433/sst_test\n' "$owner_password"
             printf 'DATABASE_ADMIN_URL=postgresql://sgs_admin:%s@127.0.0.1:5433/sst_test\n' "$admin_password"
             printf 'E2E_DATABASE_PASSWORD=%s\n' "$app_password"
@@ -139,9 +139,9 @@ jobs:
         run: |
           psql -h 127.0.0.1 -p 5433 -U postgres -d sst_test \
             -v ON_ERROR_STOP=1 \
-            -v owner_password="$SGS_CI_OWNER_DB_PASSWORD" \
-            -v app_password="$SGS_CI_APP_DB_PASSWORD" \
-            -v admin_password="$SGS_CI_ADMIN_DB_PASSWORD" <<'SQL'
+            -v owner_password="$CI_SGS_OWNER_DB_PASSWORD" \
+            -v app_password="$CI_SGS_APP_DB_PASSWORD" \
+            -v admin_password="$CI_SGS_ADMIN_DB_PASSWORD" <<'SQL'
           CREATE ROLE neondb_owner LOGIN PASSWORD :'owner_password' SUPERUSER;
           CREATE ROLE sgs_rls_bypass NOLOGIN;
           CREATE ROLE sgs_app LOGIN PASSWORD :'app_password' NOSUPERUSER NOBYPASSRLS;
@@ -153,6 +153,7 @@ jobs:
       - name: Build and reconstruct schema from migrations
         run: |
           npm run build
+          node --test ../infra/load-test/scripts/guard-environment.test.mjs
           npm run migration:run
 
       - name: Grant privileged access after reconstruction

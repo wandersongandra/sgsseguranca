@@ -24,11 +24,8 @@ export const test = base.extend<{}, { modulePage: Page }>({
       });
       const page = await context.newPage();
       await installLocalStackRequestGuard(page);
-      try {
-        await use(page);
-      } finally {
-        await context.close();
-      }
+      await use(page);
+      await context.close();
     },
     { scope: 'worker' },
   ],
