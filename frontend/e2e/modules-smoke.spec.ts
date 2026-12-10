@@ -1,3 +1,4 @@
+import type { Locator, Page, Response } from '@playwright/test';
 import { test, expect } from './module-test';
 import {
   assertNoExternalRequestAttempts,
@@ -73,7 +74,7 @@ const knownDialogs: Array<{ kind: string; text?: RegExp; label?: string }> = [
 ];
 
 /** Which known dialogs are open (kind names only, never their text). */
-async function openDialogKinds(page: import('@playwright/test').Page): Promise<string[]> {
+async function openDialogKinds(page: Page): Promise<string[]> {
   const dialogs = page.locator('[role="dialog"], [aria-modal="true"]');
   const total = await dialogs.count().catch(() => 0);
   const kinds: string[] = [];
@@ -96,8 +97,8 @@ async function openDialogKinds(page: import('@playwright/test').Page): Promise<s
  * unnamed profile buttons, headers and open dialogs, and whether the named
  * profile shows up after a longer wait (slow page) or never (lost user).
  */
-async function profileDiagnostics(page: import('@playwright/test').Page): Promise<string[]> {
-  const count = async (locator: import('@playwright/test').Locator) => {
+async function profileDiagnostics(page: Page): Promise<string[]> {
+  const count = async (locator: Locator) => {
     const value = await locator.count().catch(() => -1);
     return value < 0 ? 'err' : String(Math.min(value, 99));
   };
@@ -122,7 +123,7 @@ async function profileDiagnostics(page: import('@playwright/test').Page): Promis
   return facts;
 }
 
-function currentPathname(page: import('@playwright/test').Page): string {
+function currentPathname(page: Page): string {
   try {
     return new URL(page.url()).pathname.replace(/\/$/, '') || '/';
   } catch {
@@ -130,231 +131,303 @@ function currentPathname(page: import('@playwright/test').Page): string {
   }
 }
 
-async function checkRoutes(page: import('@playwright/test').Page, routes: RouteCase[]) {
-  const apiOrigin = new URL(requireRunnerEnv('NEXT_PUBLIC_API_URL')).origin;
-  const results: Record<string, 'PASS' | 'FAIL'> = {};
-  const routeDiagnostics: Record<string, string> = {};
-  let pageErrors = 0;
-  const apiErrorStatuses: number[] = [];
-  const authEndpointStatuses = {
-    csrf: [] as number[],
-    refresh: [] as number[],
-    me: [] as number[],
+type RefreshRequestFacts = {
+  hasRefreshTokenCookie: boolean;
+  hasRefreshCsrfCookie: boolean;
+  hasRefreshCsrfHeader: boolean;
+  hasNonEmptyRefreshTokenCookie: boolean;
+  hasNonEmptyRefreshCsrfCookie: boolean;
+  hasMatchingRefreshCsrfHeader: boolean;
+};
+
+/** Which refresh credentials a request carried: presence only, never values. */
+async function readRefreshRequestFacts(response: Response): Promise<RefreshRequestFacts> {
+  try {
+    const headers = await response.request().allHeaders();
+    const cookie = headers.cookie || '';
+    const refreshToken = cookie.match(/(?:^|;\s*)refresh_token=([^;]*)/)?.[1] || '';
+    const refreshCsrfCookie = cookie.match(/(?:^|;\s*)refresh_csrf=([^;]*)/)?.[1] || '';
+    const refreshCsrfHeader = (headers['x-refresh-csrf'] || '').trim();
+    return {
+      hasRefreshTokenCookie: /(?:^|;\s*)refresh_token=/.test(cookie),
+      hasRefreshCsrfCookie: /(?:^|;\s*)refresh_csrf=/.test(cookie),
+      hasRefreshCsrfHeader: Boolean(refreshCsrfHeader),
+      hasNonEmptyRefreshTokenCookie: refreshToken.length > 0,
+      hasNonEmptyRefreshCsrfCookie: refreshCsrfCookie.length > 0,
+      hasMatchingRefreshCsrfHeader:
+        refreshCsrfCookie.length > 0 && refreshCsrfCookie === refreshCsrfHeader,
+    };
+  } catch {
+    return {
+      hasRefreshTokenCookie: false,
+      hasRefreshCsrfCookie: false,
+      hasRefreshCsrfHeader: false,
+      hasNonEmptyRefreshTokenCookie: false,
+      hasNonEmptyRefreshCsrfCookie: false,
+      hasMatchingRefreshCsrfHeader: false,
+    };
+  }
+}
+
+function summarizeRefreshRequests(facts: RefreshRequestFacts[]) {
+  const countWith = (key: keyof RefreshRequestFacts) => facts.filter((item) => item[key]).length;
+  return {
+    total: facts.length,
+    withRefreshTokenCookie: countWith('hasRefreshTokenCookie'),
+    withRefreshCsrfCookie: countWith('hasRefreshCsrfCookie'),
+    withRefreshCsrfHeader: countWith('hasRefreshCsrfHeader'),
+    withNonEmptyRefreshTokenCookie: countWith('hasNonEmptyRefreshTokenCookie'),
+    withNonEmptyRefreshCsrfCookie: countWith('hasNonEmptyRefreshCsrfCookie'),
+    withMatchingRefreshCsrfHeader: countWith('hasMatchingRefreshCsrfHeader'),
   };
-  const refreshFailureKinds: Promise<string>[] = [];
-  // Per-route view of the same calls, reported for failed routes only.
-  let routeAuthCalls: string[] = [];
-  let routeRefreshFailureKinds: Promise<string>[] = [];
-  const refreshRequestMetadata: Promise<{
-    hasRefreshTokenCookie: boolean;
-    hasRefreshCsrfCookie: boolean;
-    hasRefreshCsrfHeader: boolean;
-    hasNonEmptyRefreshTokenCookie: boolean;
-    hasNonEmptyRefreshCsrfCookie: boolean;
-    hasMatchingRefreshCsrfHeader: boolean;
-  }>[] = [];
-  const onPageError = () => {
-    pageErrors += 1;
+}
+
+type AuthEndpoint = 'csrf' | 'refresh' | 'me';
+
+const authEndpoints: Array<{ endpoint: AuthEndpoint; path: string; method: string }> = [
+  { endpoint: 'csrf', path: '/auth/csrf', method: 'GET' },
+  { endpoint: 'refresh', path: '/auth/refresh', method: 'POST' },
+  { endpoint: 'me', path: '/auth/me', method: 'GET' },
+];
+
+/** Auth calls (csrf, refresh, me) and API errors seen while the routes load. */
+function createApiCallRecorder(apiOrigin: string) {
+  const calls = {
+    authEndpointStatuses: { csrf: [] as number[], refresh: [] as number[], me: [] as number[] },
+    apiErrorStatuses: [] as number[],
+    refreshFailureKinds: [] as Promise<string>[],
+    refreshRequestMetadata: [] as Promise<RefreshRequestFacts>[],
+    // Per-route view of the same calls, reported for failed routes only.
+    routeAuthCalls: [] as string[],
+    routeRefreshFailureKinds: [] as Promise<string>[],
   };
-  const onResponse = (response: import('@playwright/test').Response) => {
+  const recordRefresh = (response: Response) => {
+    if (response.status() >= 400) {
+      const kind = response.json().then(
+        (body: unknown) => classifyRefreshFailure(response.status(), body),
+        () => classifyRefreshFailure(response.status()),
+      );
+      calls.refreshFailureKinds.push(kind);
+      calls.routeRefreshFailureKinds.push(kind);
+    }
+    calls.refreshRequestMetadata.push(readRefreshRequestFacts(response));
+  };
+  const onResponse = (response: Response) => {
     try {
       const responseUrl = new URL(response.url());
       if (responseUrl.origin !== apiOrigin) return;
 
       const pathname = responseUrl.pathname.replace(/\/+$/, '') || '/';
       const method = response.request().method();
-      if (pathname === '/auth/csrf' && method === 'GET') {
-        authEndpointStatuses.csrf.push(response.status());
-        routeAuthCalls.push(`csrf${response.status()}`);
-      } else if (pathname === '/auth/refresh' && method === 'POST') {
-        authEndpointStatuses.refresh.push(response.status());
-        routeAuthCalls.push(`refresh${response.status()}`);
-        if (response.status() >= 400) {
-          const kind = response.json().then(
-            (body: unknown) => classifyRefreshFailure(response.status(), body),
-            () => classifyRefreshFailure(response.status()),
-          );
-          refreshFailureKinds.push(kind);
-          routeRefreshFailureKinds.push(kind);
-        }
-        refreshRequestMetadata.push(
-          response
-            .request()
-            .allHeaders()
-            .then((headers) => {
-              const cookie = headers.cookie || '';
-              const refreshToken = cookie.match(/(?:^|;\s*)refresh_token=([^;]*)/)?.[1] || '';
-              const refreshCsrfCookie = cookie.match(/(?:^|;\s*)refresh_csrf=([^;]*)/)?.[1] || '';
-              const refreshCsrfHeader = (headers['x-refresh-csrf'] || '').trim();
-              return {
-                hasRefreshTokenCookie: /(?:^|;\s*)refresh_token=/.test(cookie),
-                hasRefreshCsrfCookie: /(?:^|;\s*)refresh_csrf=/.test(cookie),
-                hasRefreshCsrfHeader: Boolean(refreshCsrfHeader),
-                hasNonEmptyRefreshTokenCookie: refreshToken.length > 0,
-                hasNonEmptyRefreshCsrfCookie: refreshCsrfCookie.length > 0,
-                hasMatchingRefreshCsrfHeader:
-                  refreshCsrfCookie.length > 0 && refreshCsrfCookie === refreshCsrfHeader,
-              };
-            })
-            .catch(() => ({
-              hasRefreshTokenCookie: false,
-              hasRefreshCsrfCookie: false,
-              hasRefreshCsrfHeader: false,
-              hasNonEmptyRefreshTokenCookie: false,
-              hasNonEmptyRefreshCsrfCookie: false,
-              hasMatchingRefreshCsrfHeader: false,
-            })),
-        );
-      } else if (pathname === '/auth/me' && method === 'GET') {
-        authEndpointStatuses.me.push(response.status());
-        routeAuthCalls.push(`me${response.status()}`);
+      const endpoint = authEndpoints.find(
+        (candidate) => candidate.path === pathname && candidate.method === method,
+      )?.endpoint;
+      if (endpoint) {
+        calls.authEndpointStatuses[endpoint].push(response.status());
+        calls.routeAuthCalls.push(`${endpoint}${response.status()}`);
+        if (endpoint === 'refresh') recordRefresh(response);
       }
 
       if (response.status() >= 500 || response.status() === 429) {
-        apiErrorStatuses.push(response.status());
+        calls.apiErrorStatuses.push(response.status());
       }
     } catch {
-      apiErrorStatuses.push(-1);
+      calls.apiErrorStatuses.push(-1);
     }
   };
+  const startRoute = () => {
+    calls.routeAuthCalls = [];
+    calls.routeRefreshFailureKinds = [];
+  };
+  return { calls, onResponse, startRoute };
+}
+
+type RouteVisit = {
+  navigated: boolean;
+  navigationStatus: number | null;
+  finalPathMatched: boolean | null;
+  authenticatedProfileVisible: boolean;
+};
+
+function expectedPathOf(route: RouteCase): string {
+  return (
+    new URL(
+      route.expectedPath ?? route.path,
+      requireRunnerEnv('PLAYWRIGHT_BASE_URL'),
+    ).pathname.replace(/\/$/, '') || '/'
+  );
+}
+
+function passes(check: Promise<unknown>): Promise<boolean> {
+  return check.then(
+    () => true,
+    () => false,
+  );
+}
+
+/**
+ * Loads one route and records what it showed. `visit` is filled step by
+ * step, so a navigation that throws still leaves what was seen before it.
+ */
+async function visitRoute(
+  page: Page,
+  path: string,
+  expectedPath: string,
+  visit: RouteVisit,
+): Promise<void> {
+  // Each hard navigation can issue two refresh requests; keep below the 20/min throttle.
+  const delayMs = Math.max(0, lastRouteNavigationAt + ROUTE_NAVIGATION_INTERVAL_MS - Date.now());
+  if (delayMs > 0) await page.waitForTimeout(delayMs);
+  lastRouteNavigationAt = Date.now();
+  const navigation = await page.goto(path, { waitUntil: 'domcontentloaded' });
+  visit.navigated = Boolean(navigation);
+  visit.navigationStatus = navigation?.status() ?? null;
+  await expect(page.locator('body')).toBeVisible();
+  visit.finalPathMatched = false;
+  visit.finalPathMatched = await passes(
+    page.waitForURL((url) => (url.pathname.replace(/\/$/, '') || '/') === expectedPath, {
+      timeout: 5_000,
+    }),
+  );
+  visit.authenticatedProfileVisible = await passes(
+    expect(page.getByRole('button', { name: /^Perfil de / })).toBeVisible({ timeout: 5_000 }),
+  );
+  await page.waitForTimeout(250);
+}
+
+function routePassed(visit: RouteVisit, pageErrors: number, apiErrors: number): boolean {
+  return (
+    visit.navigated &&
+    visit.navigationStatus !== null &&
+    visit.navigationStatus < 400 &&
+    visit.authenticatedProfileVisible &&
+    visit.finalPathMatched === true &&
+    pageErrors === 0 &&
+    apiErrors === 0
+  );
+}
+
+/** `500x2_429x1`: statuses in order of first appearance. */
+function summarizeStatuses(statuses: number[]): string {
+  const statusCounts = new Map<number, number>();
+  for (const status of statuses) {
+    statusCounts.set(status, (statusCounts.get(status) || 0) + 1);
+  }
+  return [...statusCounts.entries()].map(([status, count]) => `${status}x${count}`).join('_');
+}
+
+type RouteFailure = RouteVisit & {
+  caughtRouteError: boolean;
+  pageErrors: number;
+  apiErrorStatuses: number[];
+  authCalls: string[];
+  refreshFailureKinds: Promise<string>[];
+};
+
+function visitFailureReasons(failure: RouteFailure): string[] {
+  const reasons: string[] = [];
+  if (failure.navigationStatus === null) reasons.push('navigation_missing');
+  else if (failure.navigationStatus >= 400) {
+    reasons.push(`navigation_http_${failure.navigationStatus}`);
+  }
+  if (!failure.authenticatedProfileVisible) reasons.push('auth_profile_missing');
+  if (failure.finalPathMatched === false) reasons.push('final_path_mismatch');
+  if (failure.pageErrors > 0) reasons.push(`page_errors_${failure.pageErrors}`);
+  if (failure.apiErrorStatuses.length > 0) {
+    reasons.push(`api_error_statuses_${summarizeStatuses(failure.apiErrorStatuses)}`);
+  }
+  if (failure.caughtRouteError) reasons.push('route_exception');
+  return reasons;
+}
+
+async function routeFailureReasons(
+  page: Page,
+  expectedPath: string,
+  failure: RouteFailure,
+): Promise<string> {
+  const reasons = visitFailureReasons(failure);
+  // Where the page ended up (path only) and which auth calls this route
+  // made, so a lost session is told apart from a slow page.
+  const endedAtPath = currentPathname(page);
+  if (endedAtPath !== expectedPath) {
+    reasons.push(endedAtPath.startsWith('/login') ? 'ended_at_login' : 'ended_at_other');
+  }
+  const authCalls = summarizeCalls(failure.authCalls);
+  if (authCalls) reasons.push(`auth_${authCalls}`);
+  if (!failure.authenticatedProfileVisible && !failure.caughtRouteError) {
+    reasons.push(...(await profileDiagnostics(page)));
+  }
+  const routeKinds = await Promise.all(failure.refreshFailureKinds);
+  for (const [kind, count] of Object.entries(countValues(routeKinds))) {
+    reasons.push(`refresh_${kind}x${count}`);
+  }
+  return reasons.join(',') || 'unclassified';
+}
+
+async function checkRoutes(page: Page, routes: RouteCase[]) {
+  const recorder = createApiCallRecorder(new URL(requireRunnerEnv('NEXT_PUBLIC_API_URL')).origin);
+  const { calls } = recorder;
+  const results: Record<string, 'PASS' | 'FAIL'> = {};
+  const routeDiagnostics: Record<string, string> = {};
+  let pageErrors = 0;
+  const onPageError = () => {
+    pageErrors += 1;
+  };
   page.on('pageerror', onPageError);
-  page.on('response', onResponse);
+  page.on('response', recorder.onResponse);
 
   for (const route of routes) {
-    routeAuthCalls = [];
-    routeRefreshFailureKinds = [];
+    recorder.startRoute();
     const previousPageErrors = pageErrors;
-    const previousApiErrors = apiErrorStatuses.length;
-    let navigationStatus: number | null = null;
-    let finalPathMatched: boolean | null = null;
-    let authenticatedProfileVisible = false;
+    const previousApiErrors = calls.apiErrorStatuses.length;
+    const expectedPath = expectedPathOf(route);
+    const visit: RouteVisit = {
+      navigated: false,
+      navigationStatus: null,
+      finalPathMatched: null,
+      authenticatedProfileVisible: false,
+    };
     let caughtRouteError = false;
-    const expectedPath =
-      new URL(
-        route.expectedPath ?? route.path,
-        requireRunnerEnv('PLAYWRIGHT_BASE_URL'),
-      ).pathname.replace(/\/$/, '') || '/';
     try {
-      // Each hard navigation can issue two refresh requests; keep below the 20/min throttle.
-      const delayMs = Math.max(
-        0,
-        lastRouteNavigationAt + ROUTE_NAVIGATION_INTERVAL_MS - Date.now(),
-      );
-      if (delayMs > 0) await page.waitForTimeout(delayMs);
-      lastRouteNavigationAt = Date.now();
-      const navigation = await page.goto(route.path, { waitUntil: 'domcontentloaded' });
-      navigationStatus = navigation?.status() ?? null;
-      await expect(page.locator('body')).toBeVisible();
-      finalPathMatched = false;
-      try {
-        await page.waitForURL((url) => (url.pathname.replace(/\/$/, '') || '/') === expectedPath, {
-          timeout: 5_000,
-        });
-        finalPathMatched = true;
-      } catch {
-        finalPathMatched = false;
-      }
-      try {
-        await expect(page.getByRole('button', { name: /^Perfil de / })).toBeVisible({
-          timeout: 5_000,
-        });
-        authenticatedProfileVisible = true;
-      } catch {
-        authenticatedProfileVisible = false;
-      }
-      await page.waitForTimeout(250);
-      const routePageErrors = pageErrors - previousPageErrors;
-      const routeApiErrorStatuses = apiErrorStatuses.slice(previousApiErrors);
-      results[route.key] =
-        Boolean(navigation) &&
-        navigationStatus !== null &&
-        navigationStatus < 400 &&
-        authenticatedProfileVisible &&
-        finalPathMatched === true &&
-        routePageErrors === 0 &&
-        routeApiErrorStatuses.length === 0
-          ? 'PASS'
-          : 'FAIL';
+      await visitRoute(page, route.path, expectedPath, visit);
+      results[route.key] = routePassed(
+        visit,
+        pageErrors - previousPageErrors,
+        calls.apiErrorStatuses.length - previousApiErrors,
+      )
+        ? 'PASS'
+        : 'FAIL';
     } catch {
       results[route.key] = 'FAIL';
       caughtRouteError = true;
     }
 
     if (results[route.key] === 'FAIL') {
-      const reasons: string[] = [];
-      if (navigationStatus === null) reasons.push('navigation_missing');
-      else if (navigationStatus >= 400) reasons.push(`navigation_http_${navigationStatus}`);
-      if (!authenticatedProfileVisible) reasons.push('auth_profile_missing');
-      if (finalPathMatched === false) reasons.push('final_path_mismatch');
-      const routePageErrors = pageErrors - previousPageErrors;
-      if (routePageErrors > 0) reasons.push(`page_errors_${routePageErrors}`);
-      const routeApiErrorStatuses = apiErrorStatuses.slice(previousApiErrors);
-      if (routeApiErrorStatuses.length > 0) {
-        const statusCounts = new Map<number, number>();
-        for (const status of routeApiErrorStatuses) {
-          statusCounts.set(status, (statusCounts.get(status) || 0) + 1);
-        }
-        const statusSummary = [...statusCounts.entries()]
-          .map(([status, count]) => `${status}x${count}`)
-          .join('_');
-        reasons.push(`api_error_statuses_${statusSummary}`);
-      }
-      if (caughtRouteError) reasons.push('route_exception');
-      // Where the page ended up (path only) and which auth calls this route
-      // made, so a lost session is told apart from a slow page.
-      const endedAtPath = currentPathname(page);
-      if (endedAtPath !== expectedPath) {
-        reasons.push(endedAtPath.startsWith('/login') ? 'ended_at_login' : 'ended_at_other');
-      }
-      const authCalls = summarizeCalls(routeAuthCalls);
-      if (authCalls) reasons.push(`auth_${authCalls}`);
-      if (!authenticatedProfileVisible && !caughtRouteError) {
-        reasons.push(...(await profileDiagnostics(page)));
-      }
-      const routeKinds = await Promise.all(routeRefreshFailureKinds);
-      for (const [kind, count] of Object.entries(countValues(routeKinds))) {
-        reasons.push(`refresh_${kind}x${count}`);
-      }
-      routeDiagnostics[route.key] = reasons.join(',') || 'unclassified';
+      routeDiagnostics[route.key] = await routeFailureReasons(page, expectedPath, {
+        ...visit,
+        caughtRouteError,
+        pageErrors: pageErrors - previousPageErrors,
+        apiErrorStatuses: calls.apiErrorStatuses.slice(previousApiErrors),
+        authCalls: calls.routeAuthCalls,
+        refreshFailureKinds: calls.routeRefreshFailureKinds,
+      });
     }
   }
 
   page.off('pageerror', onPageError);
-  page.off('response', onResponse);
-  const refreshFailureKindValues = await Promise.all(refreshFailureKinds);
-  const refreshRequestFacts = await Promise.all(refreshRequestMetadata);
-  const refreshFailureKindCounts = refreshFailureKindValues.reduce<Record<string, number>>(
-    (counts, kind) => {
-      counts[kind] = (counts[kind] || 0) + 1;
-      return counts;
-    },
-    {},
-  );
+  page.off('response', recorder.onResponse);
+  const refreshFailureKindValues = await Promise.all(calls.refreshFailureKinds);
+  const refreshRequestFacts = await Promise.all(calls.refreshRequestMetadata);
   await recordModuleCases(results);
   await recordModuleRouteDiagnostics({
     routeFailures: routeDiagnostics,
     authEndpointStatuses: {
-      csrf: countStatuses(authEndpointStatuses.csrf),
-      refresh: countStatuses(authEndpointStatuses.refresh),
-      me: countStatuses(authEndpointStatuses.me),
+      csrf: countStatuses(calls.authEndpointStatuses.csrf),
+      refresh: countStatuses(calls.authEndpointStatuses.refresh),
+      me: countStatuses(calls.authEndpointStatuses.me),
     },
-    refreshFailureKinds: refreshFailureKindCounts,
-    refreshRequestMetadata: {
-      total: refreshRequestFacts.length,
-      withRefreshTokenCookie: refreshRequestFacts.filter((item) => item.hasRefreshTokenCookie)
-        .length,
-      withRefreshCsrfCookie: refreshRequestFacts.filter((item) => item.hasRefreshCsrfCookie).length,
-      withRefreshCsrfHeader: refreshRequestFacts.filter((item) => item.hasRefreshCsrfHeader).length,
-      withNonEmptyRefreshTokenCookie: refreshRequestFacts.filter(
-        (item) => item.hasNonEmptyRefreshTokenCookie,
-      ).length,
-      withNonEmptyRefreshCsrfCookie: refreshRequestFacts.filter(
-        (item) => item.hasNonEmptyRefreshCsrfCookie,
-      ).length,
-      withMatchingRefreshCsrfHeader: refreshRequestFacts.filter(
-        (item) => item.hasMatchingRefreshCsrfHeader,
-      ).length,
-    },
+    refreshFailureKinds: countValues(refreshFailureKindValues),
+    refreshRequestMetadata: summarizeRefreshRequests(refreshRequestFacts),
   });
   const failedRouteDiagnostics = Object.entries(results)
     .filter(([, result]) => result === 'FAIL')

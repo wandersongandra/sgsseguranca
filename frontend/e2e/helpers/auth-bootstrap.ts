@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
-import { expect, type Page } from '@playwright/test';
+import { expect, type Page, type Response } from '@playwright/test';
 import { isLocalStackUrl } from './local-stack-guard';
 
 type LoginPayload = {
@@ -104,6 +104,116 @@ async function readMfaSeed(): Promise<string> {
   }
 }
 
+type LoginStep = { response: Response; payload: LoginPayload };
+
+function expectCsrfHeaderSent(response: Response): void {
+  expect(Boolean(response.request().headers()['x-csrf-token'])).toBe(true);
+}
+
+/** The password step must be answered by the local API with 200. */
+async function readPasswordStep(response: Response, apiOrigin: string): Promise<LoginStep> {
+  if (new URL(response.url()).origin !== apiOrigin) {
+    throw new Error(
+      `POST /auth/login returned status ${response.status()} from an unexpected origin.`,
+    );
+  }
+  const payload = (await response.json()) as LoginPayload;
+  if (response.status() !== 200) {
+    throw new Error(
+      `POST /auth/login status mismatch: expected 200, received ${response.status()}; ` +
+        `mfaRequired=${payload.mfaRequired === true}; ` +
+        `mfaEnrollRequired=${payload.mfaEnrollRequired === true}.`,
+    );
+  }
+  expectCsrfHeaderSent(response);
+  return { response, payload };
+}
+
+/** Types the current TOTP code and submits one MFA step, which answers 201. */
+async function submitMfaCode(
+  page: Page,
+  apiOrigin: string,
+  step: { seed: string; path: string; button: string },
+): Promise<LoginStep> {
+  await expect(page.getByLabel('Código MFA')).toBeVisible();
+  await page.getByLabel('Código MFA').fill(totp(step.seed));
+  const responsePromise = page.waitForResponse((candidate) =>
+    isExpectedApiResponse(candidate, apiOrigin, step.path, 'POST'),
+  );
+  await page.getByRole('button', { name: step.button }).click();
+  const response = await responsePromise;
+  const payload = (await response.json()) as LoginPayload;
+  if (response.status() !== 201) {
+    throw new Error(
+      `POST ${step.path} status mismatch: expected 201, received ${response.status()}.`,
+    );
+  }
+  expectCsrfHeaderSent(response);
+  return { response, payload };
+}
+
+/** Enrolls MFA on the first login, or verifies it on later ones, when asked to. */
+async function completeMfaIfRequired(
+  page: Page,
+  apiOrigin: string,
+  login: LoginStep,
+): Promise<LoginStep> {
+  if (login.payload.mfaEnrollRequired === true) {
+    const seed =
+      typeof login.payload.manualEntryKey === 'string' ? login.payload.manualEntryKey : '';
+    await persistMfaSeed(seed);
+    return submitMfaCode(page, apiOrigin, {
+      seed,
+      path: '/auth/login/mfa/bootstrap/activate',
+      button: 'Ativar MFA e entrar',
+    });
+  }
+  if (login.payload.mfaRequired === true) {
+    return submitMfaCode(page, apiOrigin, {
+      seed: await readMfaSeed(),
+      path: '/auth/login/mfa/verify',
+      button: 'Confirmar acesso',
+    });
+  }
+  return login;
+}
+
+async function expectRefreshCookie(response: Response): Promise<void> {
+  const setCookieHeaders = await response.headerValues('set-cookie');
+  const refreshCookieHeader =
+    setCookieHeaders.find((header) => header.startsWith('refresh_token=')) ?? '';
+  expect(Boolean(refreshCookieHeader)).toBe(true);
+  expect(/httponly/i.test(refreshCookieHeader)).toBe(true);
+  expect(/path=\//i.test(refreshCookieHeader)).toBe(true);
+  expect(/samesite=strict/i.test(refreshCookieHeader)).toBe(true);
+  expect(/(?:^|;)\s*domain=/i.test(refreshCookieHeader)).toBe(false);
+}
+
+/** The CSRF bootstrap sets a readable csrf-token cookie and returns its token. */
+async function readCsrfBootstrap(
+  response: Response,
+): Promise<{ csrfBootstrapCookie: string; csrfBootstrapToken: string }> {
+  const csrfCookieHeaders = await response.headerValues('set-cookie');
+  const csrfCookieHeader =
+    csrfCookieHeaders.find(
+      (header) =>
+        header.startsWith('csrf-token=') &&
+        Boolean(header.slice('csrf-token='.length).split(';', 1)[0]),
+    ) ?? '';
+  expect(Boolean(csrfCookieHeader)).toBe(true);
+  const csrfBootstrapCookie = (csrfCookieHeader.split(';', 1)[0] ?? '').slice('csrf-token='.length);
+  const csrfBootstrapPayload = (await response.json()) as {
+    csrfToken?: unknown;
+  };
+  const csrfBootstrapToken =
+    typeof csrfBootstrapPayload.csrfToken === 'string' ? csrfBootstrapPayload.csrfToken : '';
+  expect(Boolean(csrfBootstrapCookie)).toBe(true);
+  expect(Boolean(csrfBootstrapToken)).toBe(true);
+  expect(/httponly/i.test(csrfCookieHeader)).toBe(false);
+  expect(/(?:^|;)\s*domain=/i.test(csrfCookieHeader)).toBe(false);
+  return { csrfBootstrapCookie, csrfBootstrapToken };
+}
+
 export async function browserUiLogin(
   page: Page,
   userCpf: string,
@@ -134,92 +244,12 @@ export async function browserUiLogin(
   );
   await page.getByRole('button', { name: 'Acessar' }).click();
   const csrfBootstrapResponse = await csrfBootstrapResponsePromise;
-  let response = await loginResponsePromise;
-  const responseOriginMatchesApi = new URL(response.url()).origin === apiOrigin;
-  if (!responseOriginMatchesApi) {
-    throw new Error(
-      `POST /auth/login returned status ${response.status()} from an unexpected origin.`,
-    );
-  }
-  let payload = (await response.json()) as LoginPayload;
-  if (response.status() !== 200) {
-    throw new Error(
-      `POST /auth/login status mismatch: expected 200, received ${response.status()}; ` +
-        `mfaRequired=${payload.mfaRequired === true}; ` +
-        `mfaEnrollRequired=${payload.mfaEnrollRequired === true}.`,
-    );
-  }
-  expect(Boolean(response.request().headers()['x-csrf-token'])).toBe(true);
+  const login = await readPasswordStep(await loginResponsePromise, apiOrigin);
+  const { response, payload } = await completeMfaIfRequired(page, apiOrigin, login);
 
-  if (payload.mfaEnrollRequired === true) {
-    const seed = typeof payload.manualEntryKey === 'string' ? payload.manualEntryKey : '';
-    await persistMfaSeed(seed);
-    await expect(page.getByLabel('Código MFA')).toBeVisible();
-    await page.getByLabel('Código MFA').fill(totp(seed));
-    const activationResponsePromise = page.waitForResponse(
-      (candidate) =>
-        isExpectedApiResponse(
-          candidate,
-          apiOrigin,
-          '/auth/login/mfa/bootstrap/activate',
-          'POST',
-        ),
-    );
-    await page.getByRole('button', { name: 'Ativar MFA e entrar' }).click();
-    response = await activationResponsePromise;
-    payload = (await response.json()) as LoginPayload;
-    if (response.status() !== 201) {
-      throw new Error(
-        `POST /auth/login/mfa/bootstrap/activate status mismatch: expected 201, received ${response.status()}.`,
-      );
-    }
-    expect(Boolean(response.request().headers()['x-csrf-token'])).toBe(true);
-  } else if (payload.mfaRequired === true) {
-    const seed = await readMfaSeed();
-    await expect(page.getByLabel('Código MFA')).toBeVisible();
-    await page.getByLabel('Código MFA').fill(totp(seed));
-    const verificationResponsePromise = page.waitForResponse(
-      (candidate) =>
-        isExpectedApiResponse(candidate, apiOrigin, '/auth/login/mfa/verify', 'POST'),
-    );
-    await page.getByRole('button', { name: 'Confirmar acesso' }).click();
-    response = await verificationResponsePromise;
-    payload = (await response.json()) as LoginPayload;
-    if (response.status() !== 201) {
-      throw new Error(
-        `POST /auth/login/mfa/verify status mismatch: expected 201, received ${response.status()}.`,
-      );
-    }
-    expect(Boolean(response.request().headers()['x-csrf-token'])).toBe(true);
-  }
-
-  const setCookieHeaders = await response.headerValues('set-cookie');
-  const refreshCookieHeader = setCookieHeaders.find((header) =>
-    header.startsWith('refresh_token='),
-  );
-  expect(Boolean(refreshCookieHeader)).toBe(true);
-  expect(/httponly/i.test(refreshCookieHeader ?? '')).toBe(true);
-  expect(/path=\//i.test(refreshCookieHeader ?? '')).toBe(true);
-  expect(/samesite=strict/i.test(refreshCookieHeader ?? '')).toBe(true);
-  expect(/(?:^|;)\s*domain=/i.test(refreshCookieHeader ?? '')).toBe(false);
-
-  const csrfCookieHeaders = await csrfBootstrapResponse.headerValues('set-cookie');
-  const csrfCookieHeader = csrfCookieHeaders.find(
-    (header) =>
-      header.startsWith('csrf-token=') &&
-      Boolean(header.slice('csrf-token='.length).split(';', 1)[0]),
-  );
-  expect(Boolean(csrfCookieHeader)).toBe(true);
-  const csrfBootstrapCookie = csrfCookieHeader?.split(';', 1)[0]?.slice('csrf-token='.length);
-  const csrfBootstrapPayload = (await csrfBootstrapResponse.json()) as {
-    csrfToken?: unknown;
-  };
-  const csrfBootstrapToken =
-    typeof csrfBootstrapPayload.csrfToken === 'string' ? csrfBootstrapPayload.csrfToken : '';
-  expect(Boolean(csrfBootstrapCookie)).toBe(true);
-  expect(Boolean(csrfBootstrapToken)).toBe(true);
-  expect(/httponly/i.test(csrfCookieHeader ?? '')).toBe(false);
-  expect(/(?:^|;)\s*domain=/i.test(csrfCookieHeader ?? '')).toBe(false);
+  await expectRefreshCookie(response);
+  const { csrfBootstrapCookie, csrfBootstrapToken } =
+    await readCsrfBootstrap(csrfBootstrapResponse);
 
   await page.waitForURL((url) => url.pathname.startsWith('/dashboard'));
   expect(typeof payload.accessToken).toBe('string');
@@ -227,8 +257,8 @@ export async function browserUiLogin(
   expect(Boolean(payload.user?.id)).toBe(true);
   return {
     csrfToken: String(response.request().headers()['x-csrf-token']),
-    csrfBootstrapToken: String(csrfBootstrapToken),
-    csrfBootstrapCookie: String(csrfBootstrapCookie),
+    csrfBootstrapToken,
+    csrfBootstrapCookie,
     accessToken: String(payload.accessToken),
     user: {
       id: String(payload.user?.id),

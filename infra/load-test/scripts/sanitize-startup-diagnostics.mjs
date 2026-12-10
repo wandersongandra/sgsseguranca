@@ -13,6 +13,10 @@ const ERROR_CATEGORIES = [
   ["personal-data", /\b(?:CPF|PHONE|MOBILE|TELEFONE)\b|@|\b\d{10,11}\b/i],
 ];
 
+// ESC (0x1b) is built at runtime: a control character written into a regex
+// literal trips no-control-regex.
+const ANSI_COLOR_CODE = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;]*m`, "g");
+
 function classifySensitiveError(line) {
   const categories = ERROR_CATEGORIES.filter(([, pattern]) => pattern.test(line)).map(
     ([category]) => category,
@@ -27,7 +31,7 @@ export function sanitizeStartupDiagnostics(input) {
     .map((line) => {
       if (SENSITIVE_LINE.test(line)) return classifySensitiveError(line);
       return line
-        .replace(/\u001b\[[0-9;]*m/g, "")
+        .replace(ANSI_COLOR_CODE, "")
         .replace(/\b[0-9a-f]{32,}\b/gi, "[REDACTED_HEX]")
         .replace(/\b\d{11}\b/g, "[REDACTED_ID]");
     })

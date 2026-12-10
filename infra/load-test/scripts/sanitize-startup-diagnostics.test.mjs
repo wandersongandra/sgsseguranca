@@ -12,6 +12,13 @@ test("keeps non-sensitive startup errors and redacts long opaque identifiers", (
   assert.doesNotMatch(output, new RegExp("a".repeat(64)));
 });
 
+test("strips terminal color codes from kept error lines", () => {
+  assert.equal(
+    sanitizeStartupDiagnostics("\u001b[31mError: worker failed to start\u001b[0m"),
+    "Error: worker failed to start",
+  );
+});
+
 test("classifies sensitive errors without including credential or personal values", () => {
   const output = sanitizeStartupDiagnostics(
     [
