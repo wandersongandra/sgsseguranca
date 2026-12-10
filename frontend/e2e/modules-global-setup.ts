@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { chromium } from '@playwright/test';
+import { chromium, type Page } from '@playwright/test';
 import { browserUiLogin, requireRunnerEnv } from './helpers/auth-bootstrap';
 import {
   assertNoExternalRequestAttempts,
@@ -55,6 +55,22 @@ function sanitizeSetupDiagnostic(message: string): string {
     .slice(0, 400);
 }
 
+/**
+ * The first dashboard visit of a synthetic user opens the onboarding tour, a
+ * modal dialog that hides the rest of the page from assistive technology.
+ * Close it once, as a returning user would have, before saving the session.
+ */
+async function dismissOnboardingTour(page: Page): Promise<void> {
+  const tour = page.getByRole('dialog').filter({ hasText: 'Primeiros passos' });
+  const shown = await tour
+    .waitFor({ state: 'visible', timeout: 8_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!shown) return;
+  await tour.getByRole('button', { name: 'Fechar modal' }).first().click();
+  await tour.waitFor({ state: 'hidden', timeout: 5_000 });
+}
+
 export default async function globalSetup(): Promise<void> {
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   let stage = 'browser launch';
@@ -75,6 +91,8 @@ export default async function globalSetup(): Promise<void> {
           requireRunnerEnv(account.cpf),
           requireRunnerEnv(account.password),
         );
+        stage = `${account.role} onboarding`;
+        await dismissOnboardingTour(page);
         assertNoExternalRequestAttempts(context);
         await context.storageState({ path: requireRunnerEnv(account.state) });
       } finally {

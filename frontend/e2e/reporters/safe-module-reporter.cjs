@@ -41,6 +41,7 @@ const moduleRouteReasonPatterns = [
   /^profile_(?:named|named_any|unnamed)_(?:err|\d{1,2})$/,
   /^(?:headers|dialogs)_(?:err|\d{1,2})$/,
   /^profile_(?:after_wait|never)$/,
+  /^dialog_(?:onboarding|site_selector|company_selector|ai_consent|sidebar|command_palette|other)$/,
 ];
 const moduleAccessDiagnosticsMarker = '[module-access-diagnostics]';
 // key=value facts only: counts, booleans, status summaries and step names.

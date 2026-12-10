@@ -63,6 +63,34 @@ function summarizeCalls(calls: string[]): string {
     .join('_');
 }
 
+const knownDialogs: Array<{ kind: string; text?: RegExp; label?: string }> = [
+  { kind: 'onboarding', text: /Primeiros passos/ },
+  { kind: 'site_selector', text: /Selecionar Obra/ },
+  { kind: 'company_selector', text: /Selecionar empresa/ },
+  { kind: 'ai_consent', text: /Consentimento para uso da IA/ },
+  { kind: 'sidebar', label: 'Menu lateral' },
+  { kind: 'command_palette', label: 'Paleta de comandos' },
+];
+
+/** Which known dialogs are open (kind names only, never their text). */
+async function openDialogKinds(page: import('@playwright/test').Page): Promise<string[]> {
+  const dialogs = page.locator('[role="dialog"], [aria-modal="true"]');
+  const total = await dialogs.count().catch(() => 0);
+  const kinds: string[] = [];
+  for (let index = 0; index < Math.min(total, 5); index += 1) {
+    const dialog = dialogs.nth(index);
+    const label = (await dialog.getAttribute('aria-label').catch(() => null)) || '';
+    const text = (await dialog.innerText({ timeout: 1_000 }).catch(() => '')) || '';
+    const known = knownDialogs.find(
+      (candidate) =>
+        (candidate.label && candidate.label === label) ||
+        (candidate.text && candidate.text.test(text)),
+    );
+    kinds.push(`dialog_${known ? known.kind : 'other'}`);
+  }
+  return [...new Set(kinds)];
+}
+
 /**
  * What the header shows when the profile check failed: named, hidden and
  * unnamed profile buttons, headers and open dialogs, and whether the named
@@ -82,6 +110,7 @@ async function profileDiagnostics(page: import('@playwright/test').Page): Promis
     )}`,
     `headers_${await count(page.locator('header'))}`,
     `dialogs_${await count(page.locator('[role="dialog"], [aria-modal="true"]'))}`,
+    ...(await openDialogKinds(page)),
   ];
   const appearedLater = await expect(page.getByRole('button', { name: named }).first())
     .toBeVisible({ timeout: 10_000 })

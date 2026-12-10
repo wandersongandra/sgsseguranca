@@ -204,7 +204,8 @@ test('forwards session diagnostics of failed routes', () => {
     reporter.onStdErr(
       '[module-route-failures] documentos.new[auth_profile_missing,ended_at_login,' +
         'auth_csrf200x1_refresh401x1_me401x2,refresh_refresh_token_replayedx1,' +
-        'profile_named_0,profile_named_any_1,profile_unnamed_0,headers_1,dialogs_0,profile_never]\n',
+        'profile_named_0,profile_named_any_1,profile_unnamed_0,headers_1,dialogs_1,' +
+        'dialog_onboarding,profile_never]\n',
     ),
   );
 
@@ -212,7 +213,8 @@ test('forwards session diagnostics of failed routes', () => {
     output,
     '[module-route-failures] documentos.new[auth_profile_missing,ended_at_login,' +
       'auth_csrf200x1_refresh401x1_me401x2,refresh_refresh_token_replayedx1,' +
-      'profile_named_0,profile_named_any_1,profile_unnamed_0,headers_1,dialogs_0,profile_never]\n',
+      'profile_named_0,profile_named_any_1,profile_unnamed_0,headers_1,dialogs_1,' +
+      'dialog_onboarding,profile_never]\n',
   );
 });
 
