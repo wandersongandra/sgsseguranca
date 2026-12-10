@@ -41,7 +41,9 @@ concurrency:
 jobs:
   browser-upload:
     name: Disposable browser auth and DDS upload
-    runs-on: ubuntu-latest
+    # Pinned: `playwright install --with-deps` fails on the ubuntu-26.04 image
+    # that ubuntu-latest is rolling out to (font packages it asks for are gone).
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       COMPOSE_PROJECT_NAME: sgs-cycle35-${{ github.run_id }}
