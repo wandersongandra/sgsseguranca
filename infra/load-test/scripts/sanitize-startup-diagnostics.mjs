@@ -1,20 +1,36 @@
 import { fileURLToPath } from "node:url";
 
 const SENSITIVE_LINE =
-  /\b(?:password|passwd|secret|credential|credentials|token|cookie|authorization|bearer|cpf|phone|mobile|telefone|jwt)\b|api[_-]?key|access[_-]?key|(?:DATABASE|REDIS|AWS)_[A-Z0-9_]*|\b\d{10,11}\b|@/i;
+  /\b(?:password|passwd|pass|secret|credential|credentials|token|cookie|authorization|bearer|cpf|phone|mobile|telefone|jwt)\b|api[_-]?key|access[_-]?key|(?:DATABASE|POSTGRES|REDIS|AWS|MAIL|SMTP|JWT|MFA|CSRF|FIELD_ENCRYPTION)_[A-Z0-9_]*|\b\d{10,11}\b|@/i;
 const ERROR_LINE =
   /\b(?:error|exception|fatal|refused|failed|cannot|unable|invalid|missing|rejected)\b/i;
+const ERROR_CATEGORIES = [
+  ["database-config", /(?:DATABASE|POSTGRES|PGHOST|PGUSER|PGPASSWORD|SQL)(?:_[A-Z0-9]+)*/i],
+  ["mail-config", /(?:MAIL|SMTP|EMAIL)(?:_[A-Z0-9]+)*/i],
+  ["redis-config", /REDIS(?:_[A-Z0-9]+)*/i],
+  ["storage-config", /(?:AWS|S3|MINIO|STORAGE)(?:_[A-Z0-9]+)*/i],
+  ["auth-config", /(?:JWT|MFA|AUTH|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)(?:_[A-Z0-9]+)*/i],
+  ["personal-data", /\b(?:CPF|PHONE|MOBILE|TELEFONE)\b|@|\b\d{10,11}\b/i],
+];
+
+function classifySensitiveError(line) {
+  const categories = ERROR_CATEGORIES.filter(([, pattern]) => pattern.test(line)).map(
+    ([category]) => category,
+  );
+  return `Sensitive startup error redacted (category: ${categories.join(", ") || "unspecified"}).`;
+}
 
 export function sanitizeStartupDiagnostics(input) {
   const lines = String(input)
     .split(/\r?\n/)
-    .filter((line) => ERROR_LINE.test(line) && !SENSITIVE_LINE.test(line))
-    .map((line) =>
-      line
+    .filter((line) => ERROR_LINE.test(line))
+    .map((line) => {
+      if (SENSITIVE_LINE.test(line)) return classifySensitiveError(line);
+      return line
         .replace(/\u001b\[[0-9;]*m/g, "")
         .replace(/\b[0-9a-f]{32,}\b/gi, "[REDACTED_HEX]")
-        .replace(/\b\d{11}\b/g, "[REDACTED_ID]"),
-    )
+        .replace(/\b\d{11}\b/g, "[REDACTED_ID]");
+    })
     .slice(-20);
 
   return lines.length > 0

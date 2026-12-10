@@ -25,14 +25,27 @@ diagnose_startup_failure() {
     printf 'Disposable stack startup diagnostics (service/process state only):\n'
     "${compose[@]}" ps -a --format '{{.Service}} state={{.State}}' 2>/dev/null || true
 
-    local api_container_id
-    api_container_id="$("${compose[@]}" ps -a -q api-loadtest 2>/dev/null | head -n 1)"
-    if [[ "$api_container_id" =~ ^[0-9a-f]{12,64}$ ]]; then
-      docker inspect --format 'api-loadtest state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' \
-        "$api_container_id" 2>/dev/null || true
+    for service in api-loadtest mailpit-loadtest; do
+      local container_id
+      container_id="$("${compose[@]}" ps -a -q "$service" 2>/dev/null | head -n 1)"
+      if [[ "$container_id" =~ ^[0-9a-f]{12,64}$ ]]; then
+        docker inspect --format "$service state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}" \
+          "$container_id" 2>/dev/null || true
+        if [[ "$service" == mailpit-loadtest ]]; then
+          printf 'Sanitized Mailpit startup error excerpts (sensitive values redacted):\n'
+          docker logs --tail=120 "$container_id" 2>/dev/null |
+            node "$GITHUB_WORKSPACE/infra/load-test/scripts/sanitize-startup-diagnostics.mjs" || true
+        fi
+      fi
+    done
+
+    local edge_container_id="${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-edge"
+    if docker container inspect "$edge_container_id" >/dev/null 2>&1; then
+      docker inspect --format 'module-edge state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' \
+        "$edge_container_id" 2>/dev/null || true
     fi
 
-    printf 'Sanitized API startup error excerpts (tokens, credentials, and PII filtered):\n'
+    printf 'Sanitized API startup error excerpts (sensitive values redacted):\n'
     "${compose[@]}" logs --no-color --tail=120 api-loadtest 2>/dev/null |
       node "$GITHUB_WORKSPACE/infra/load-test/scripts/sanitize-startup-diagnostics.mjs" || true
   fi

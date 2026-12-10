@@ -12,7 +12,7 @@ test("keeps non-sensitive startup errors and redacts long opaque identifiers", (
   assert.doesNotMatch(output, new RegExp("a".repeat(64)));
 });
 
-test("omits credential, token, cookie, and personal-data log lines", () => {
+test("classifies sensitive errors without including credential or personal values", () => {
   const output = sanitizeStartupDiagnostics(
     [
       "Error: password=synthetic-do-not-print",
@@ -23,11 +23,25 @@ test("omits credential, token, cookie, and personal-data log lines", () => {
     ].join("\n"),
   );
 
-  assert.equal(output, "TypeError: module initialization failed safely");
+  assert.match(output, /category: auth-config/);
+  assert.match(output, /category: personal-data/);
+  assert.match(output, /TypeError: module initialization failed safely/);
   assert.doesNotMatch(
     output,
     /synthetic-do-not-print|synthetic-token-value|12345678901/i,
   );
+});
+
+test("reports only component categories for sensitive startup failures", () => {
+  const output = sanitizeStartupDiagnostics(
+    "Error: DATABASE_ADMIN_URL rejected for user sgs-admin with password not-a-secret",
+  );
+
+  assert.equal(
+    output,
+    "Sensitive startup error redacted (category: database-config, auth-config).",
+  );
+  assert.doesNotMatch(output, /sgs-admin|not-a-secret|DATABASE_ADMIN_URL/i);
 });
 
 test("returns a safe fallback when no non-sensitive error excerpt exists", () => {
