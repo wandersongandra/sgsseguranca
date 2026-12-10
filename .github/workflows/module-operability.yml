@@ -156,6 +156,7 @@ jobs:
           node --test \
             ../infra/load-test/scripts/guard-environment.test.mjs \
             ../infra/load-test/scripts/sanitize-startup-diagnostics.test.mjs \
+            ../infra/load-test/scripts/forward-modules-edge.test.mjs \
             ../frontend/e2e/reporters/aggregate-module-reports.test.cjs
           npm run migration:run
 

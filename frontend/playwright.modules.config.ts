@@ -22,6 +22,9 @@ export default defineConfig({
   use: {
     baseURL,
     browserName: 'chromium',
+    launchOptions: {
+      args: ['--host-resolver-rules=MAP localhost 127.0.0.1'],
+    },
     ignoreHTTPSErrors: true,
     serviceWorkers: 'block',
     trace: 'off',

@@ -51,10 +51,24 @@ diagnose_startup_failure() {
     if docker container inspect "$edge_container_id" >/dev/null 2>&1; then
       docker inspect --format 'module-edge state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' \
         "$edge_container_id" 2>/dev/null || true
-      docker inspect --format 'module-edge published ports={{json .NetworkSettings.Ports}}' \
+      docker inspect --format 'module-edge private IPv4={{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
         "$edge_container_id" 2>/dev/null || true
       printf 'Sanitized module-edge startup error excerpts (sensitive values redacted):\n'
       docker logs --tail=120 "$edge_container_id" 2>/dev/null |
+        node "$GITHUB_WORKSPACE/infra/load-test/scripts/sanitize-startup-diagnostics.mjs" || true
+    fi
+    if [[ -s "$RUNNER_TEMP/sgs-modules-edge-forwarder.pid" ]]; then
+      local forwarder_pid
+      forwarder_pid="$(cat "$RUNNER_TEMP/sgs-modules-edge-forwarder.pid")"
+      if [[ "$forwarder_pid" =~ ^[0-9]+$ ]] && kill -0 "$forwarder_pid" 2>/dev/null; then
+        printf 'module-edge loopback forwarder state=running\n'
+      else
+        printf 'module-edge loopback forwarder state=exited\n'
+      fi
+    fi
+    if [[ -s "$RUNNER_TEMP/sgs-modules-edge-forwarder.log" ]]; then
+      printf 'Sanitized loopback forwarder error excerpt (sensitive values redacted):\n'
+      tail -n 40 "$RUNNER_TEMP/sgs-modules-edge-forwarder.log" |
         node "$GITHUB_WORKSPACE/infra/load-test/scripts/sanitize-startup-diagnostics.mjs" || true
     fi
 
@@ -86,11 +100,14 @@ edge_network="${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-edge"
 frontend_gateway="$(docker network inspect "$edge_network" --format '{{(index .IPAM.Config 0).Gateway}}')"
 edge_id="$(docker run -d --name "${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-edge" \
   --network "$edge_network" \
-  -p 127.0.0.1:8088:8443 -p 127.0.0.1:8089:443 \
   -e "LOADTEST_PROXY_KEY=$proxy_key" -e "SGS_FRONTEND_GATEWAY=$frontend_gateway" \
   -v "$GITHUB_WORKSPACE/infra/load-test/proxy/Caddyfile.modules.ci:/etc/caddy/Caddyfile:ro" \
   caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d)"
 printf '%s\n' "$edge_id" > "$RUNNER_TEMP/sgs-modules-edge-id"
+edge_ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$edge_id")"
+SGS_MODULE_EDGE_IP="$edge_ip" node "$GITHUB_WORKSPACE/infra/load-test/scripts/forward-modules-edge.mjs" \
+  > "$RUNNER_TEMP/sgs-modules-edge-forwarder.log" 2>&1 &
+printf '%s\n' "$!" > "$RUNNER_TEMP/sgs-modules-edge-forwarder.pid"
 
 for attempt in $(seq 1 120); do
   if api_edge_http_status="$(curl --noproxy '*' --insecure --silent --output /dev/null --max-time 5 \

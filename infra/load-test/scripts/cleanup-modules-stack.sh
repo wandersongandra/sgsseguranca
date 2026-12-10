@@ -7,6 +7,10 @@ if [[ -s "${RUNNER_TEMP:-}/sgs-modules-frontend.pid" ]]; then
   frontend_pid="$(cat "$RUNNER_TEMP/sgs-modules-frontend.pid")"
   if [[ "$frontend_pid" =~ ^[0-9]+$ ]]; then kill -TERM "$frontend_pid" 2>/dev/null; fi
 fi
+if [[ -s "${RUNNER_TEMP:-}/sgs-modules-edge-forwarder.pid" ]]; then
+  forwarder_pid="$(cat "$RUNNER_TEMP/sgs-modules-edge-forwarder.pid")"
+  if [[ "$forwarder_pid" =~ ^[0-9]+$ ]]; then kill -TERM "$forwarder_pid" 2>/dev/null; fi
+fi
 if [[ -s "${RUNNER_TEMP:-}/sgs-modules-edge-id" ]]; then
   edge_id="$(cat "$RUNNER_TEMP/sgs-modules-edge-id")"
   if [[ "$edge_id" =~ ^[0-9a-f]{12,64}$ ]]; then docker rm -f "$edge_id" >/dev/null 2>&1; fi
@@ -27,6 +31,8 @@ for path in \
   "${RUNNER_TEMP:-}/sgs-module-mfa-seed" \
   "${RUNNER_TEMP:-}/sgs-modules-caddy-root.crt" \
   "${RUNNER_TEMP:-}/sgs-modules-edge-id" \
+  "${RUNNER_TEMP:-}/sgs-modules-edge-forwarder.pid" \
+  "${RUNNER_TEMP:-}/sgs-modules-edge-forwarder.log" \
   "${RUNNER_TEMP:-}/sgs-modules-frontend.pid" \
   "${RUNNER_TEMP:-}/sgs-modules-frontend.log"; do
   if [[ -f "$path" ]]; then rm -f -- "$path"; fi
