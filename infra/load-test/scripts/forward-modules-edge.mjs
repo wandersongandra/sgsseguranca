@@ -1,10 +1,13 @@
 import net from 'node:net';
 import { pathToFileURL } from 'node:url';
 
-const FORWARDINGS = [
-  { listenPort: 8088, targetPort: 8443 },
-  { listenPort: 8089, targetPort: 443 },
-];
+export function getLoopbackForwardings({ edgeIp, s3mockIp }) {
+  return [
+    { listenPort: 8088, targetHost: edgeIp, targetPort: 8443 },
+    { listenPort: 8089, targetHost: edgeIp, targetPort: 443 },
+    { listenPort: 9000, targetHost: s3mockIp, targetPort: 9090 },
+  ];
+}
 
 export async function createLoopbackForwarder({
   listenPort,
@@ -54,17 +57,19 @@ export async function createLoopbackForwarder({
 }
 
 async function main() {
-  const targetHost = process.env.SGS_MODULE_EDGE_IP;
-  if (!net.isIPv4(targetHost ?? '')) {
+  const edgeIp = process.env.SGS_MODULE_EDGE_IP;
+  if (!net.isIPv4(edgeIp ?? '')) {
     throw new Error('Disposable edge private IPv4 is unavailable.');
+  }
+  const s3mockIp = process.env.SGS_MODULE_S3MOCK_IP;
+  if (!net.isIPv4(s3mockIp ?? '')) {
+    throw new Error('Disposable S3Mock private IPv4 is unavailable.');
   }
 
   const servers = [];
   try {
-    for (const forwarding of FORWARDINGS) {
-      servers.push(
-        await createLoopbackForwarder({ ...forwarding, targetHost }),
-      );
+    for (const forwarding of getLoopbackForwardings({ edgeIp, s3mockIp })) {
+      servers.push(await createLoopbackForwarder(forwarding));
     }
   } catch (error) {
     await Promise.all(

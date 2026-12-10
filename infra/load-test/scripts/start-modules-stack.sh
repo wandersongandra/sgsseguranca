@@ -113,7 +113,14 @@ edge_id="$(docker run -d --name "${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is
   caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d)"
 printf '%s\n' "$edge_id" > "$RUNNER_TEMP/sgs-modules-edge-id"
 edge_ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$edge_id")"
-SGS_MODULE_EDGE_IP="$edge_ip" node "$GITHUB_WORKSPACE/infra/load-test/scripts/forward-modules-edge.mjs" \
+s3mock_id="$("${compose[@]}" ps -q s3mock-loadtest)"
+if [[ ! "$s3mock_id" =~ ^[0-9a-f]{12,64}$ ]]; then
+  echo 'Disposable S3Mock container ID was unavailable.'
+  exit 1
+fi
+s3mock_ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$s3mock_id")"
+SGS_MODULE_EDGE_IP="$edge_ip" SGS_MODULE_S3MOCK_IP="$s3mock_ip" \
+  node "$GITHUB_WORKSPACE/infra/load-test/scripts/forward-modules-edge.mjs" \
   > "$RUNNER_TEMP/sgs-modules-edge-forwarder.log" 2>&1 &
 printf '%s\n' "$!" > "$RUNNER_TEMP/sgs-modules-edge-forwarder.pid"
 

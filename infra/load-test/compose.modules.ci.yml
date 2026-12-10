@@ -1,4 +1,7 @@
 services:
+  s3mock-loadtest:
+    ports: !reset []
+
   postgres-loadtest:
     image: postgres:17-alpine
 

@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import { once } from 'node:events';
 import { test } from 'node:test';
-import { createLoopbackForwarder } from './forward-modules-edge.mjs';
+import {
+  createLoopbackForwarder,
+  getLoopbackForwardings,
+} from './forward-modules-edge.mjs';
 
 function closeServer(server) {
   return new Promise((resolve, reject) => {
@@ -57,5 +60,16 @@ test('rejects a non-IPv4 upstream target', async () => {
       targetPort: 8443,
     }),
     /Invalid disposable edge forwarding configuration/,
+  );
+});
+
+test('routes the browser storage host to the private S3Mock address', () => {
+  assert.deepEqual(
+    getLoopbackForwardings({ edgeIp: '172.30.0.2', s3mockIp: '172.29.0.4' }),
+    [
+      { listenPort: 8088, targetHost: '172.30.0.2', targetPort: 8443 },
+      { listenPort: 8089, targetHost: '172.30.0.2', targetPort: 443 },
+      { listenPort: 9000, targetHost: '172.29.0.4', targetPort: 9090 },
+    ],
   );
 });
