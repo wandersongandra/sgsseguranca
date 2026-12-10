@@ -4,10 +4,21 @@ import {
   externalRequestAttempts,
   writeFailureArtifacts,
 } from './helpers/local-stack-guard';
-import { recordModuleCases } from './helpers/module-report';
+import {
+  recordModuleCases,
+  recordModuleRouteDiagnostics,
+} from './helpers/module-report';
 import { requireRunnerEnv } from './helpers/auth-bootstrap';
 
 type RouteCase = { key: string; path: string; expectedPath?: string };
+
+function countStatuses(statuses: number[]): Record<string, number> {
+  return statuses.reduce<Record<string, number>>((counts, status) => {
+    const key = String(status);
+    counts[key] = (counts[key] || 0) + 1;
+    return counts;
+  }, {});
+}
 
 async function checkRoutes(page: import('@playwright/test').Page, routes: RouteCase[]) {
   const apiOrigin = new URL(requireRunnerEnv('NEXT_PUBLIC_API_URL')).origin;
@@ -15,15 +26,53 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
   const routeDiagnostics: Record<string, string> = {};
   let pageErrors = 0;
   const apiErrorStatuses: number[] = [];
+  const authEndpointStatuses = {
+    csrf: [] as number[],
+    refresh: [] as number[],
+    me: [] as number[],
+  };
+  const refreshRequestMetadata: Promise<{
+    hasRefreshTokenCookie: boolean;
+    hasRefreshCsrfCookie: boolean;
+    hasRefreshCsrfHeader: boolean;
+  }>[] = [];
   const onPageError = () => {
     pageErrors += 1;
   };
   const onResponse = (response: import('@playwright/test').Response) => {
     try {
-      if (
-        new URL(response.url()).origin === apiOrigin &&
-        (response.status() >= 500 || response.status() === 429)
-      ) {
+      const responseUrl = new URL(response.url());
+      if (responseUrl.origin !== apiOrigin) return;
+
+      const pathname = responseUrl.pathname.replace(/\/+$/, '') || '/';
+      const method = response.request().method();
+      if (pathname === '/auth/csrf' && method === 'GET') {
+        authEndpointStatuses.csrf.push(response.status());
+      } else if (pathname === '/auth/refresh' && method === 'POST') {
+        authEndpointStatuses.refresh.push(response.status());
+        refreshRequestMetadata.push(
+          response
+            .request()
+            .allHeaders()
+            .then((headers) => {
+              const cookie = headers.cookie || '';
+              return {
+                hasRefreshTokenCookie: /(?:^|;\s*)refresh_token=/.test(cookie),
+                hasRefreshCsrfCookie: /(?:^|;\s*)refresh_csrf=/.test(cookie),
+                hasRefreshCsrfHeader: Boolean(headers['x-refresh-csrf']),
+              };
+            })
+            .catch(() => ({
+              hasRefreshTokenCookie: false,
+              hasRefreshCsrfCookie: false,
+              hasRefreshCsrfHeader: false,
+            })),
+        );
+      } else if (pathname === '/auth/me' && method === 'GET') {
+        authEndpointStatuses.me.push(response.status());
+      }
+
+      if (response.status() >= 500 || response.status() === 429) {
         apiErrorStatuses.push(response.status());
       }
     } catch {
@@ -109,7 +158,25 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
 
   page.off('pageerror', onPageError);
   page.off('response', onResponse);
+  const refreshRequestFacts = await Promise.all(refreshRequestMetadata);
   await recordModuleCases(results);
+  await recordModuleRouteDiagnostics({
+    routeFailures: routeDiagnostics,
+    authEndpointStatuses: {
+      csrf: countStatuses(authEndpointStatuses.csrf),
+      refresh: countStatuses(authEndpointStatuses.refresh),
+      me: countStatuses(authEndpointStatuses.me),
+    },
+    refreshRequestMetadata: {
+      total: refreshRequestFacts.length,
+      withRefreshTokenCookie: refreshRequestFacts.filter((item) => item.hasRefreshTokenCookie)
+        .length,
+      withRefreshCsrfCookie: refreshRequestFacts.filter((item) => item.hasRefreshCsrfCookie)
+        .length,
+      withRefreshCsrfHeader: refreshRequestFacts.filter((item) => item.hasRefreshCsrfHeader)
+        .length,
+    },
+  });
   const failedRouteDiagnostics = Object.entries(results)
     .filter(([, result]) => result === 'FAIL')
     .map(([key]) => `${key}[${routeDiagnostics[key] || 'unclassified'}]`);
