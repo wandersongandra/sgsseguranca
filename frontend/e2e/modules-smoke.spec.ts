@@ -11,6 +11,37 @@ import {
 import { requireRunnerEnv } from './helpers/auth-bootstrap';
 
 type RouteCase = { key: string; path: string; expectedPath?: string };
+const ROUTE_NAVIGATION_INTERVAL_MS = 7_000;
+let lastRouteNavigationAt = 0;
+
+const refreshFailureKindByMessage = new Map<string, string>([
+  ['Origem não autorizada para refresh', 'origin_rejected'],
+  ['CSRF token ausente para refresh', 'csrf_missing'],
+  ['CSRF token inválido para refresh', 'csrf_mismatch'],
+  ['Refresh token não encontrado', 'refresh_token_missing'],
+  ['Refresh token inválido', 'refresh_token_invalid'],
+  ['Refresh token revogado ou já utilizado', 'refresh_token_replayed'],
+  ['Usuário inativo ou sem empresa vinculada', 'identity_invalid'],
+  ['Sessão inválida após alteração de empresa', 'tenant_context_changed'],
+  ['Sessão inválida (contexto divergente)', 'context_binding_mismatch'],
+  ['Contexto atual do usuário não resolvido', 'identity_context_unresolved'],
+]);
+
+function classifyRefreshFailure(status: number, body?: unknown): string {
+  if (status === 429) return 'rate_limited';
+  const message =
+    typeof body === 'object' &&
+    body !== null &&
+    typeof (body as { message?: unknown }).message === 'string'
+      ? (body as { message: string }).message
+      : '';
+  const knownKind = refreshFailureKindByMessage.get(message);
+  if (knownKind) return knownKind;
+  if (status === 401) return 'unauthorized_other';
+  if (status === 403) return 'forbidden_other';
+  if (status >= 500) return 'server_error';
+  return 'http_error_other';
+}
 
 function countStatuses(statuses: number[]): Record<string, number> {
   return statuses.reduce<Record<string, number>>((counts, status) => {
@@ -31,10 +62,14 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
     refresh: [] as number[],
     me: [] as number[],
   };
+  const refreshFailureKinds: string[] = [];
   const refreshRequestMetadata: Promise<{
     hasRefreshTokenCookie: boolean;
     hasRefreshCsrfCookie: boolean;
     hasRefreshCsrfHeader: boolean;
+    hasNonEmptyRefreshTokenCookie: boolean;
+    hasNonEmptyRefreshCsrfCookie: boolean;
+    hasMatchingRefreshCsrfHeader: boolean;
   }>[] = [];
   const onPageError = () => {
     pageErrors += 1;
@@ -50,22 +85,42 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
         authEndpointStatuses.csrf.push(response.status());
       } else if (pathname === '/auth/refresh' && method === 'POST') {
         authEndpointStatuses.refresh.push(response.status());
+        if (response.status() >= 400) {
+          refreshFailureKinds.push(
+            response.json().then(
+              (body: unknown) => classifyRefreshFailure(response.status(), body),
+              () => classifyRefreshFailure(response.status()),
+            ),
+          );
+        }
         refreshRequestMetadata.push(
           response
             .request()
             .allHeaders()
             .then((headers) => {
               const cookie = headers.cookie || '';
+              const refreshToken =
+                cookie.match(/(?:^|;\s*)refresh_token=([^;]*)/)?.[1] || '';
+              const refreshCsrfCookie =
+                cookie.match(/(?:^|;\s*)refresh_csrf=([^;]*)/)?.[1] || '';
+              const refreshCsrfHeader = (headers['x-refresh-csrf'] || '').trim();
               return {
                 hasRefreshTokenCookie: /(?:^|;\s*)refresh_token=/.test(cookie),
                 hasRefreshCsrfCookie: /(?:^|;\s*)refresh_csrf=/.test(cookie),
-                hasRefreshCsrfHeader: Boolean(headers['x-refresh-csrf']),
+                hasRefreshCsrfHeader: Boolean(refreshCsrfHeader),
+                hasNonEmptyRefreshTokenCookie: refreshToken.length > 0,
+                hasNonEmptyRefreshCsrfCookie: refreshCsrfCookie.length > 0,
+                hasMatchingRefreshCsrfHeader:
+                  refreshCsrfCookie.length > 0 && refreshCsrfCookie === refreshCsrfHeader,
               };
             })
             .catch(() => ({
               hasRefreshTokenCookie: false,
               hasRefreshCsrfCookie: false,
               hasRefreshCsrfHeader: false,
+              hasNonEmptyRefreshTokenCookie: false,
+              hasNonEmptyRefreshCsrfCookie: false,
+              hasMatchingRefreshCsrfHeader: false,
             })),
         );
       } else if (pathname === '/auth/me' && method === 'GET') {
@@ -93,6 +148,13 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
       new URL(route.expectedPath ?? route.path, requireRunnerEnv('PLAYWRIGHT_BASE_URL'))
         .pathname.replace(/\/$/, '') || '/';
     try {
+      // Each hard navigation can issue two refresh requests; keep below the 20/min throttle.
+      const delayMs = Math.max(
+        0,
+        lastRouteNavigationAt + ROUTE_NAVIGATION_INTERVAL_MS - Date.now(),
+      );
+      if (delayMs > 0) await page.waitForTimeout(delayMs);
+      lastRouteNavigationAt = Date.now();
       const navigation = await page.goto(route.path, { waitUntil: 'domcontentloaded' });
       navigationStatus = navigation?.status() ?? null;
       await expect(page.locator('body')).toBeVisible();
@@ -159,6 +221,13 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
   page.off('pageerror', onPageError);
   page.off('response', onResponse);
   const refreshRequestFacts = await Promise.all(refreshRequestMetadata);
+  const refreshFailureKindCounts = refreshFailureKinds.reduce<Record<string, number>>(
+    (counts, kind) => {
+      counts[kind] = (counts[kind] || 0) + 1;
+      return counts;
+    },
+    {},
+  );
   await recordModuleCases(results);
   await recordModuleRouteDiagnostics({
     routeFailures: routeDiagnostics,
@@ -167,6 +236,7 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
       refresh: countStatuses(authEndpointStatuses.refresh),
       me: countStatuses(authEndpointStatuses.me),
     },
+    refreshFailureKinds: refreshFailureKindCounts,
     refreshRequestMetadata: {
       total: refreshRequestFacts.length,
       withRefreshTokenCookie: refreshRequestFacts.filter((item) => item.hasRefreshTokenCookie)
@@ -175,6 +245,15 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
         .length,
       withRefreshCsrfHeader: refreshRequestFacts.filter((item) => item.hasRefreshCsrfHeader)
         .length,
+      withNonEmptyRefreshTokenCookie: refreshRequestFacts.filter(
+        (item) => item.hasNonEmptyRefreshTokenCookie,
+      ).length,
+      withNonEmptyRefreshCsrfCookie: refreshRequestFacts.filter(
+        (item) => item.hasNonEmptyRefreshCsrfCookie,
+      ).length,
+      withMatchingRefreshCsrfHeader: refreshRequestFacts.filter(
+        (item) => item.hasMatchingRefreshCsrfHeader,
+      ).length,
     },
   });
   const failedRouteDiagnostics = Object.entries(results)

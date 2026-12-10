@@ -27,11 +27,15 @@ export type ModuleRouteDiagnostics = {
     refresh: Record<string, number>;
     me: Record<string, number>;
   };
+  refreshFailureKinds: Record<string, number>;
   refreshRequestMetadata: {
     total: number;
     withRefreshTokenCookie: number;
     withRefreshCsrfCookie: number;
     withRefreshCsrfHeader: number;
+    withNonEmptyRefreshTokenCookie: number;
+    withNonEmptyRefreshCsrfCookie: number;
+    withMatchingRefreshCsrfHeader: number;
   };
 };
 
@@ -45,11 +49,15 @@ export async function recordModuleRouteDiagnostics(
   let current: ModuleRouteDiagnostics = {
     routeFailures: {},
     authEndpointStatuses: { csrf: {}, refresh: {}, me: {} },
+    refreshFailureKinds: {},
     refreshRequestMetadata: {
       total: 0,
       withRefreshTokenCookie: 0,
       withRefreshCsrfCookie: 0,
       withRefreshCsrfHeader: 0,
+      withNonEmptyRefreshTokenCookie: 0,
+      withNonEmptyRefreshCsrfCookie: 0,
+      withMatchingRefreshCsrfHeader: 0,
     },
   };
   try {
@@ -76,6 +84,10 @@ export async function recordModuleRouteDiagnostics(
       ),
       me: mergeCounts(current.authEndpointStatuses.me, diagnostics.authEndpointStatuses.me),
     },
+    refreshFailureKinds: mergeCounts(
+      current.refreshFailureKinds,
+      diagnostics.refreshFailureKinds,
+    ),
     refreshRequestMetadata: {
       total: current.refreshRequestMetadata.total + diagnostics.refreshRequestMetadata.total,
       withRefreshTokenCookie:
@@ -87,6 +99,15 @@ export async function recordModuleRouteDiagnostics(
       withRefreshCsrfHeader:
         current.refreshRequestMetadata.withRefreshCsrfHeader +
         diagnostics.refreshRequestMetadata.withRefreshCsrfHeader,
+      withNonEmptyRefreshTokenCookie:
+        current.refreshRequestMetadata.withNonEmptyRefreshTokenCookie +
+        diagnostics.refreshRequestMetadata.withNonEmptyRefreshTokenCookie,
+      withNonEmptyRefreshCsrfCookie:
+        current.refreshRequestMetadata.withNonEmptyRefreshCsrfCookie +
+        diagnostics.refreshRequestMetadata.withNonEmptyRefreshCsrfCookie,
+      withMatchingRefreshCsrfHeader:
+        current.refreshRequestMetadata.withMatchingRefreshCsrfHeader +
+        diagnostics.refreshRequestMetadata.withMatchingRefreshCsrfHeader,
     },
   };
   await writeFile(file, `${JSON.stringify(combined, null, 2)}\n`, {
