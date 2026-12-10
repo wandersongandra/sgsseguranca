@@ -21,8 +21,8 @@ const moduleRouteReasonPatterns = [
   /^unclassified$/,
 ];
 
-function sanitizeModuleRouteFailures(error) {
-  const lines = String(error?.message || '').split(/\r?\n/);
+function sanitizeModuleRouteFailures(message) {
+  const lines = String(message || '').split(/\r?\n/);
   for (const line of lines) {
     const markerIndex = line.indexOf(moduleRouteFailureMarker);
     if (markerIndex < 0) continue;
@@ -84,6 +84,7 @@ function sanitizeError(error) {
 class SafeModuleReporter {
   constructor() {
     this.globalErrors = [];
+    this.stderrBuffer = '';
   }
 
   onError(error) {
@@ -92,24 +93,26 @@ class SafeModuleReporter {
     }
   }
 
-  onTestEnd(...args) {
-    const result = args[1];
-    if (result.status === 'passed') return;
-    const errors = Array.isArray(result.errors)
-      ? result.errors
-      : result.error
-        ? [result.error]
-        : [];
-    for (const error of errors) {
-      const diagnostic = sanitizeModuleRouteFailures(error);
+  onStdErr(chunk) {
+    const lines = `${this.stderrBuffer}${String(chunk)}`.split(/\r?\n/);
+    this.stderrBuffer = lines.pop() || '';
+    if (this.stderrBuffer.length > 4096) this.stderrBuffer = '';
+
+    for (const line of lines) {
+      const diagnostic = sanitizeModuleRouteFailures(line);
       if (diagnostic) {
         process.stderr.write(`${diagnostic}\n`);
-        return;
       }
     }
   }
 
   onEnd(result) {
+    if (this.stderrBuffer) {
+      const diagnostic = sanitizeModuleRouteFailures(this.stderrBuffer);
+      if (diagnostic) process.stderr.write(`${diagnostic}\n`);
+      this.stderrBuffer = '';
+    }
+
     const directory = process.env.MODULE_REPORT_DIR;
     if (!directory) throw new Error('MODULE_REPORT_DIR is required.');
     fs.mkdirSync(directory, { recursive: true });

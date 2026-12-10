@@ -119,7 +119,7 @@ test('writes sanitized global Playwright errors to the shard report', (t) => {
   }
 });
 
-test('forwards only allowlisted module route diagnostics from failed tests', () => {
+test('forwards only allowlisted module route diagnostics from worker stderr', () => {
   const reporter = new SafeModuleReporter();
   const originalWrite = process.stderr.write;
   let output = '';
@@ -129,16 +129,10 @@ test('forwards only allowlisted module route diagnostics from failed tests', () 
   };
 
   try {
-    reporter.onTestEnd({}, {
-      status: 'failed',
-      errors: [
-        {
-          message:
-            'Error: [module-route-failures] companies.edit.synthetic[auth_me_http_401];sites.new[route_exception]\n' +
-            'untrusted error details are ignored',
-        },
-      ],
-    });
+    reporter.onStdErr(
+      '[module-route-failures] companies.edit.synthetic[auth_me_http_401];sites.new[route_',
+    );
+    reporter.onStdErr('exception]\nuntrusted error details are ignored\n');
   } finally {
     process.stderr.write = originalWrite;
   }
@@ -150,7 +144,7 @@ test('forwards only allowlisted module route diagnostics from failed tests', () 
   assert.equal(output.includes('untrusted error details'), false);
 });
 
-test('suppresses malformed module route diagnostics', () => {
+test('suppresses malformed module route diagnostics from worker stderr', () => {
   const reporter = new SafeModuleReporter();
   const originalWrite = process.stderr.write;
   let output = '';
@@ -160,15 +154,9 @@ test('suppresses malformed module route diagnostics', () => {
   };
 
   try {
-    reporter.onTestEnd({}, {
-      status: 'failed',
-      errors: [
-        {
-          message:
-            '[module-route-failures] companies.edit[password=synthetic-value];sites.new[route_exception]',
-        },
-      ],
-    });
+    reporter.onStdErr(
+      '[module-route-failures] companies.edit[password=synthetic-value];sites.new[route_exception]\n',
+    );
   } finally {
     process.stderr.write = originalWrite;
   }
