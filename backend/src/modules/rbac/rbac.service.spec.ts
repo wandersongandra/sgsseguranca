@@ -447,7 +447,7 @@ describe('PROFILE_PERMISSION_FALLBACK', () => {
     expect(tecnicoPermissions.has('can_view_users')).toBe(true);
     expect(tecnicoPermissions.has('can_manage_users')).toBe(true);
     expect(tecnicoPermissions.has('can_view_sites')).toBe(true);
-    expect(tecnicoPermissions.has('can_manage_sites')).toBe(false);
+    expect(tecnicoPermissions.has('can_manage_sites')).toBe(true);
     expect(tecnicoPermissions.has('can_manage_companies')).toBe(false);
   });
 

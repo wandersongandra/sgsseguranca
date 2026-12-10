@@ -335,7 +335,11 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
 
     await recordModuleCases(cases);
   } catch (error) {
-    console.error('[module-access-diagnostics] stage=' + diagnosticStage);
+    cases['rbac.tst-same-tenant-ui-list'] = 'FAIL';
+    await recordModuleCases(cases);
+    process.stderr.write(
+      '[module-access-diagnostics] stage=' + diagnosticStage + '\n',
+    );
     throw error;
   } finally {
     page.off('request', onRequest);

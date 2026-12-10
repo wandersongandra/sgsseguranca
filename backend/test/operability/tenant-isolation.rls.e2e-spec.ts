@@ -57,10 +57,11 @@ describeMigratedRls('TST tenant isolation with migrated PostgreSQL RLS', () => {
   beforeAll(async () => {
     testApp = await TestApp.create();
     await testApp.resetDatabase();
-    await testApp.setupQuery(
-      'UPDATE profiles SET permissoes = $1::jsonb WHERE nome = $2',
+    const profileRows = await testApp.setupQuery<Array<{ id: string }>>(
+      'UPDATE profiles SET permissoes = $1::jsonb WHERE nome = $2 RETURNING id',
       [JSON.stringify(MIGRATED_TST_PROFILE_PERMISSIONS), Role.TST],
     );
+    expect(profileRows).toHaveLength(1);
     tstA = await testApp.loginAs(Role.TST, 'tenantA');
     tstB = await testApp.loginAs(Role.TST, 'tenantB');
   }, 120_000);
