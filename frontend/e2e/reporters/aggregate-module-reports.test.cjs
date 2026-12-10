@@ -130,7 +130,7 @@ test('forwards only allowlisted module route diagnostics from worker stderr', ()
 
   try {
     reporter.onStdErr(
-      '[module-route-failures] companies.edit.synthetic[auth_me_http_401];sites.new[api_error_statuses_429x2,route_',
+      '[module-route-failures] companies.edit.synthetic[auth_profile_missing];sites.new[api_error_statuses_429x2,route_',
     );
     reporter.onStdErr('exception]\nuntrusted error details are ignored\n');
   } finally {
@@ -139,7 +139,7 @@ test('forwards only allowlisted module route diagnostics from worker stderr', ()
 
   assert.equal(
     output,
-    '[module-route-failures] companies.edit.synthetic[auth_me_http_401];sites.new[api_error_statuses_429x2,route_exception]\n',
+    '[module-route-failures] companies.edit.synthetic[auth_profile_missing];sites.new[api_error_statuses_429x2,route_exception]\n',
   );
   assert.equal(output.includes('untrusted error details'), false);
 });

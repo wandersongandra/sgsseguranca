@@ -7,7 +7,7 @@ import {
 import { recordModuleCases } from './helpers/module-report';
 import { requireRunnerEnv } from './helpers/auth-bootstrap';
 
-type RouteCase = { key: string; path: string };
+type RouteCase = { key: string; path: string; expectedPath?: string };
 
 async function checkRoutes(page: import('@playwright/test').Page, routes: RouteCase[]) {
   const apiOrigin = new URL(requireRunnerEnv('NEXT_PUBLIC_API_URL')).origin;
@@ -37,33 +37,42 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
     const previousPageErrors = pageErrors;
     const previousApiErrors = apiErrorStatuses.length;
     let navigationStatus: number | null = null;
-    let sessionStatus: number | null = null;
     let finalPathMatched: boolean | null = null;
+    let authenticatedProfileVisible = false;
     let caughtRouteError = false;
+    const expectedPath =
+      new URL(route.expectedPath ?? route.path, requireRunnerEnv('PLAYWRIGHT_BASE_URL'))
+        .pathname.replace(/\/$/, '') || '/';
     try {
-      const sessionPromise = page.waitForResponse(
-        (response) =>
-          new URL(response.url()).origin === apiOrigin &&
-          new URL(response.url()).pathname.endsWith('/auth/me') &&
-          response.request().method() === 'GET',
-        { timeout: 20_000 },
-      );
       const navigation = await page.goto(route.path, { waitUntil: 'domcontentloaded' });
       navigationStatus = navigation?.status() ?? null;
-      const session = await sessionPromise;
-      sessionStatus = session.status();
       await expect(page.locator('body')).toBeVisible();
+      finalPathMatched = false;
+      try {
+        await page.waitForURL(
+          (url) => (url.pathname.replace(/\/$/, '') || '/') === expectedPath,
+          { timeout: 5_000 },
+        );
+        finalPathMatched = true;
+      } catch {
+        finalPathMatched = false;
+      }
+      try {
+        await expect(page.getByRole('button', { name: /^Perfil de / })).toBeVisible({
+          timeout: 5_000,
+        });
+        authenticatedProfileVisible = true;
+      } catch {
+        authenticatedProfileVisible = false;
+      }
       await page.waitForTimeout(250);
-      const requestedPath = new URL(route.path, page.url()).pathname.replace(/\/$/, '') || '/';
-      const finalPath = new URL(page.url()).pathname.replace(/\/$/, '') || '/';
-      finalPathMatched = finalPath === requestedPath;
       const routePageErrors = pageErrors - previousPageErrors;
       const routeApiErrorStatuses = apiErrorStatuses.slice(previousApiErrors);
       results[route.key] =
         Boolean(navigation) &&
         navigationStatus !== null &&
         navigationStatus < 400 &&
-        sessionStatus === 200 &&
+        authenticatedProfileVisible &&
         finalPathMatched === true &&
         routePageErrors === 0 &&
         routeApiErrorStatuses.length === 0
@@ -78,8 +87,7 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
       const reasons: string[] = [];
       if (navigationStatus === null) reasons.push('navigation_missing');
       else if (navigationStatus >= 400) reasons.push(`navigation_http_${navigationStatus}`);
-      if (sessionStatus === null) reasons.push('auth_me_missing');
-      else if (sessionStatus !== 200) reasons.push(`auth_me_http_${sessionStatus}`);
+      if (!authenticatedProfileVisible) reasons.push('auth_profile_missing');
       if (finalPathMatched === false) reasons.push('final_path_mismatch');
       const routePageErrors = pageErrors - previousPageErrors;
       if (routePageErrors > 0) reasons.push(`page_errors_${routePageErrors}`);
@@ -138,7 +146,11 @@ const groupOne: RouteCase[] = [
 ];
 
 const groupTwo: RouteCase[] = [
-  { key: 'documentos.new', path: '/dashboard/documentos/novo' },
+  {
+    key: 'documentos.new',
+    path: '/dashboard/documentos/novo',
+    expectedPath: '/dashboard/documentos/importar',
+  },
   { key: 'documentos.import', path: '/dashboard/documentos/importar' },
   { key: 'document-pendencies', path: '/dashboard/document-pendencies' },
   { key: 'document-registry', path: '/dashboard/document-registry' },
@@ -150,7 +162,11 @@ const groupTwo: RouteCase[] = [
   { key: 'epis.new', path: '/dashboard/epis/new' },
   { key: 'executive', path: '/dashboard/executive' },
   { key: 'expenses', path: '/dashboard/expenses' },
-  { key: 'import', path: '/dashboard/import' },
+  {
+    key: 'import',
+    path: '/dashboard/import',
+    expectedPath: '/dashboard/documentos/importar',
+  },
   { key: 'kpis', path: '/dashboard/kpis' },
   { key: 'machines.list', path: '/dashboard/machines' },
   { key: 'machines.new', path: '/dashboard/machines/new' },

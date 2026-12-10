@@ -12,8 +12,7 @@ const moduleRouteKeyPattern = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/;
 const moduleRouteReasonPatterns = [
   /^navigation_missing$/,
   /^navigation_http_[1-5]\d{2}$/,
-  /^auth_me_missing$/,
-  /^auth_me_http_[1-5]\d{2}$/,
+  /^auth_profile_missing$/,
   /^final_path_mismatch$/,
   /^page_errors_[1-9]\d{0,3}$/,
   /^api_error_statuses_(?:(?:-1|[1-5]\d{2})x[1-9]\d{0,5})(?:_(?:(?:-1|[1-5]\d{2})x[1-9]\d{0,5})){0,15}$/,
