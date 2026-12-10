@@ -13,6 +13,18 @@ test('module access change accepts step-up from an MFA-enabled company admin', a
   modulePage,
 }) => {
   const page = modulePage;
+  const apiOrigin = new URL(requireRunnerEnv('NEXT_PUBLIC_API_URL')).origin;
+  const initialUsersResponsePromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      url.origin === apiOrigin &&
+      url.pathname.replace(/\/+$/, '') === '/users' &&
+      response.request().method() === 'GET' &&
+      url.searchParams.get('page') === '1' &&
+      url.searchParams.get('limit') === '25' &&
+      !url.searchParams.has('search')
+    );
+  });
   await page.goto('/dashboard/settings');
   const onboardingClose = page.getByRole('button', { name: 'Fechar modal' });
   const onboardingVisible = await onboardingClose
@@ -23,9 +35,13 @@ test('module access change accepts step-up from an MFA-enabled company admin', a
   await expect(page.getByRole('heading', { name: 'Módulos por usuário' })).toBeVisible();
 
   await expect(page.getByText('Empresa atual', { exact: true })).toBeVisible();
+  const initialUsersResponse = await initialUsersResponsePromise;
+  expect(initialUsersResponse.status()).toBe(200);
   const userSearch = page.getByPlaceholder('Nome, CPF ou e-mail');
   await expect(userSearch).toBeEnabled();
-  await userSearch.fill('SGS_LOADTEST_SYNTHETIC Worker A');
+  const searchTerm = 'SGS_LOADTEST_SYNTHETIC Worker A';
+  await userSearch.fill(searchTerm);
+  await expect(userSearch).toHaveValue(searchTerm);
   const userSelect = page.locator('select').first();
   const targetId = requireRunnerEnv('LOADTEST_WORKER_A_ID');
   await expect(
