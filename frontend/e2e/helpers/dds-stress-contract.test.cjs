@@ -6,6 +6,7 @@ const {
   evaluateConcurrentUploadStatuses,
   evaluateRateLimitStatuses,
   processRssDeltaBytes,
+  classifyMetricsFailure,
   sanitizeFailureStage,
   sanitizedFailureDetails,
 } = require('./dds-stress-contract.cjs');
@@ -50,6 +51,17 @@ test('process RSS delta uses bytes and does not report negative growth', () => {
 test('failure stage diagnostics accept only known stage identifiers', () => {
   assert.equal(sanitizeFailureStage('tenant_a_login'), 'tenant_a_login');
   assert.equal(sanitizeFailureStage('password=synthetic-value'), 'unknown');
+});
+
+test('metrics diagnostics expose allowlisted reason codes only', () => {
+  assert.equal(
+    classifyMetricsFailure('METRICS_FAILURE=cgroup_memory_metrics_unavailable'),
+    'cgroup_memory_metrics_unavailable',
+  );
+  assert.equal(
+    classifyMetricsFailure('password=synthetic-value'),
+    'command_failed',
+  );
 });
 
 test('failure diagnostics keep safe reason codes and suppress raw error text', () => {

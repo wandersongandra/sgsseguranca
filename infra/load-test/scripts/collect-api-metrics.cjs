@@ -97,13 +97,38 @@ function collectSnapshot() {
   };
 }
 
+function failureReasonCode(error) {
+  if (error instanceof Error && error.message === 'Expected exactly one backend process.') {
+    return 'backend_process_count';
+  }
+  if (
+    error instanceof Error &&
+    error.message === 'Container cgroup memory metrics are unavailable.'
+  ) {
+    return 'cgroup_memory_metrics_unavailable';
+  }
+  if (error && typeof error === 'object' && error.code === 'EACCES') {
+    return 'metrics_permission_denied';
+  }
+  if (error && typeof error === 'object' && error.code === 'ENOENT') {
+    return 'metrics_path_missing';
+  }
+  return 'metrics_collection_unavailable';
+}
+
 if (require.main === module) {
   try {
     process.stdout.write(JSON.stringify(collectSnapshot()) + '\n');
-  } catch {
-    process.stderr.write('Disposable API metrics unavailable.\n');
+  } catch (error) {
+    process.stderr.write(`METRICS_FAILURE=${failureReasonCode(error)}\n`);
     process.exitCode = 1;
   }
 }
 
-module.exports = { collectSnapshot, findApiProcess, measureTempFiles, readCgroupMemory };
+module.exports = {
+  collectSnapshot,
+  failureReasonCode,
+  findApiProcess,
+  measureTempFiles,
+  readCgroupMemory,
+};

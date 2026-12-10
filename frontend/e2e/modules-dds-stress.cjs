@@ -10,6 +10,7 @@ const {
   evaluateConcurrentUploadStatuses,
   evaluateRateLimitStatuses,
   processRssDeltaBytes,
+  classifyMetricsFailure,
   sanitizeFailureStage,
   sanitizedFailureDetails,
 } = require('./helpers/dds-stress-contract.cjs');
@@ -202,11 +203,20 @@ async function deleteAttachment(api, session, documentId, attachmentId) {
 }
 
 async function collectApiMetrics(containerId) {
-  const { stdout } = await execFileAsync(
-    'docker',
-    ['exec', containerId, 'node', METRICS_SCRIPT],
-    { timeout: 5_000, windowsHide: true, maxBuffer: 1024 * 1024 },
-  );
+  let stdout;
+  try {
+    ({ stdout } = await execFileAsync(
+      'docker',
+      ['exec', containerId, 'node', METRICS_SCRIPT],
+      { timeout: 5_000, windowsHide: true, maxBuffer: 1024 * 1024 },
+    ));
+  } catch (error) {
+    const stderr =
+      error && typeof error === 'object' && 'stderr' in error
+        ? error.stderr
+        : '';
+    throw new Error('metrics_' + classifyMetricsFailure(stderr));
+  }
   const metrics = JSON.parse(stdout);
   for (const name of [
     'processRssBytes',

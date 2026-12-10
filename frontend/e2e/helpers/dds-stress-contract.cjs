@@ -19,9 +19,21 @@ const failureStages = new Set([
   'final_metrics',
   'report_generation',
 ]);
+const metricsFailureReasons = new Set([
+  'backend_process_count',
+  'cgroup_memory_metrics_unavailable',
+  'metrics_collection_unavailable',
+  'metrics_path_missing',
+  'metrics_permission_denied',
+]);
 
 function sanitizeFailureStage(stage) {
   return failureStages.has(stage) ? stage : 'unknown';
+}
+
+function classifyMetricsFailure(stderr) {
+  const match = /^METRICS_FAILURE=([a-z_]{1,48})$/m.exec(String(stderr || ''));
+  return match && metricsFailureReasons.has(match[1]) ? match[1] : 'command_failed';
 }
 
 function evaluateConcurrentUploadStatuses(statuses, expectedUploads) {
@@ -75,6 +87,7 @@ module.exports = {
   evaluateConcurrentUploadStatuses,
   evaluateRateLimitStatuses,
   processRssDeltaBytes,
+  classifyMetricsFailure,
   sanitizeFailureStage,
   sanitizedFailureDetails,
 };
