@@ -36,11 +36,24 @@ export function requireLocalApiOrigin(): string {
   return apiUrl.origin;
 }
 
+function isExpectedApiResponse(
+  response: { url(): string; request(): { method(): string } },
+  apiOrigin: string,
+  path: string,
+  method: string,
+): boolean {
+  const url = new URL(response.url());
+  return (
+    url.origin === apiOrigin &&
+    url.pathname.endsWith(path) &&
+    response.request().method() === method
+  );
+}
+
 export async function navigateToAuthenticatedRoute(page: Page, path: string): Promise<void> {
+  const apiOrigin = requireLocalApiOrigin();
   const sessionResponsePromise = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname.endsWith('/auth/me') &&
-      response.request().method() === 'GET',
+    (response) => isExpectedApiResponse(response, apiOrigin, '/auth/me', 'GET'),
   );
   await page.goto(path);
   const sessionResponse = await sessionResponsePromise;
@@ -105,15 +118,14 @@ export async function browserUiLogin(
   if (!userCpf.trim() || !userPassword.trim()) {
     throw new Error('Synthetic browser login credentials are required.');
   }
+  const apiOrigin = requireLocalApiOrigin();
 
   await page.goto('/login');
   await page.getByLabel('CPF').fill(userCpf);
   await page.getByRole('textbox', { name: 'Senha' }).fill(userPassword);
 
   const csrfBootstrapResponsePromise = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname.endsWith('/auth/csrf') &&
-      response.request().method() === 'GET',
+    (response) => isExpectedApiResponse(response, apiOrigin, '/auth/csrf', 'GET'),
   );
   const loginResponsePromise = page.waitForResponse(
     (response) =>
@@ -123,8 +135,20 @@ export async function browserUiLogin(
   await page.getByRole('button', { name: 'Acessar' }).click();
   const csrfBootstrapResponse = await csrfBootstrapResponsePromise;
   let response = await loginResponsePromise;
+  const responseOriginMatchesApi = new URL(response.url()).origin === apiOrigin;
+  if (!responseOriginMatchesApi) {
+    throw new Error(
+      `POST /auth/login returned status ${response.status()} from an unexpected origin.`,
+    );
+  }
   let payload = (await response.json()) as LoginPayload;
-  expect(response.status()).toBe(200);
+  if (response.status() !== 200) {
+    throw new Error(
+      `POST /auth/login status mismatch: expected 200, received ${response.status()}; ` +
+        `mfaRequired=${payload.mfaRequired === true}; ` +
+        `mfaEnrollRequired=${payload.mfaEnrollRequired === true}.`,
+    );
+  }
   expect(Boolean(response.request().headers()['x-csrf-token'])).toBe(true);
 
   if (payload.mfaEnrollRequired === true) {
@@ -134,8 +158,12 @@ export async function browserUiLogin(
     await page.getByLabel('Código MFA').fill(totp(seed));
     const activationResponsePromise = page.waitForResponse(
       (candidate) =>
-        new URL(candidate.url()).pathname.endsWith('/auth/login/mfa/bootstrap/activate') &&
-        candidate.request().method() === 'POST',
+        isExpectedApiResponse(
+          candidate,
+          apiOrigin,
+          '/auth/login/mfa/bootstrap/activate',
+          'POST',
+        ),
     );
     await page.getByRole('button', { name: 'Ativar MFA e entrar' }).click();
     response = await activationResponsePromise;
@@ -148,8 +176,7 @@ export async function browserUiLogin(
     await page.getByLabel('Código MFA').fill(totp(seed));
     const verificationResponsePromise = page.waitForResponse(
       (candidate) =>
-        new URL(candidate.url()).pathname.endsWith('/auth/login/mfa/verify') &&
-        candidate.request().method() === 'POST',
+        isExpectedApiResponse(candidate, apiOrigin, '/auth/login/mfa/verify', 'POST'),
     );
     await page.getByRole('button', { name: 'Confirmar acesso' }).click();
     response = await verificationResponsePromise;
