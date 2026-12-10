@@ -63,6 +63,36 @@ function summarizeCalls(calls: string[]): string {
     .join('_');
 }
 
+/**
+ * What the header shows when the profile check failed: named, hidden and
+ * unnamed profile buttons, headers and open dialogs, and whether the named
+ * profile shows up after a longer wait (slow page) or never (lost user).
+ */
+async function profileDiagnostics(page: import('@playwright/test').Page): Promise<string[]> {
+  const count = async (locator: import('@playwright/test').Locator) => {
+    const value = await locator.count().catch(() => -1);
+    return value < 0 ? 'err' : String(Math.min(value, 99));
+  };
+  const named = /^Perfil de /;
+  const facts = [
+    `profile_named_${await count(page.getByRole('button', { name: named }))}`,
+    `profile_named_any_${await count(page.getByRole('button', { name: named, includeHidden: true }))}`,
+    `profile_unnamed_${await count(
+      page.getByRole('button', { name: 'Perfil do usuário', includeHidden: true }),
+    )}`,
+    `headers_${await count(page.locator('header'))}`,
+    `dialogs_${await count(page.locator('[role="dialog"], [aria-modal="true"]'))}`,
+  ];
+  const appearedLater = await expect(page.getByRole('button', { name: named }).first())
+    .toBeVisible({ timeout: 10_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  facts.push(appearedLater ? 'profile_after_wait' : 'profile_never');
+  return facts;
+}
+
 function currentPathname(page: import('@playwright/test').Page): string {
   try {
     return new URL(page.url()).pathname.replace(/\/$/, '') || '/';
@@ -249,6 +279,9 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
       }
       const authCalls = summarizeCalls(routeAuthCalls);
       if (authCalls) reasons.push(`auth_${authCalls}`);
+      if (!authenticatedProfileVisible && !caughtRouteError) {
+        reasons.push(...(await profileDiagnostics(page)));
+      }
       const routeKinds = await Promise.all(routeRefreshFailureKinds);
       for (const [kind, count] of Object.entries(countValues(routeKinds))) {
         reasons.push(`refresh_${kind}x${count}`);

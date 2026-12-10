@@ -19,6 +19,7 @@ async function logAccessDiagnostics(
   page: import('@playwright/test').Page,
   stage: string,
   usersCalls: UsersCall[],
+  stepUpStatus: number | null,
 ): Promise<void> {
   const counts = await Promise.all(usersCalls.map((call) => call.count));
   const statusSummary = (calls: UsersCall[]) =>
@@ -66,6 +67,7 @@ async function logAccessDiagnostics(
     `searchValueLength=${searchValueLength}`,
     `optionCount=${optionCount}`,
     `errorToast=${errorToast}`,
+    `stepUpStatus=${stepUpStatus ?? 'none'}`,
     `onSettings=${pathname.startsWith('/dashboard/settings')}`,
     `onLogin=${pathname.startsWith('/login')}`,
   ];
@@ -99,6 +101,7 @@ test('module access change accepts step-up from an MFA-enabled company admin', a
     }
   });
   let stage = 'start';
+  let stepUpStatus: number | null = null;
   try {
     const initialUsersResponsePromise = page.waitForResponse((response) => {
       const url = new URL(response.url());
@@ -167,13 +170,15 @@ test('module access change accepts step-up from an MFA-enabled company admin', a
     );
     await manager.getByRole('button', { name: 'Salvar módulos' }).click();
     const response = await stepUpResponsePromise;
-    const passed = response.status() === 200;
+    stepUpStatus = response.status();
+    // POST /auth/step-up/verify answers 201 Created (Nest default for POST).
+    const passed = response.status() === 200 || response.status() === 201;
     await recordModuleCases({ 'mfa.module-access-step-up': passed ? 'PASS' : 'FAIL' });
-    expect(response.status()).toBe(200);
+    expect([200, 201]).toContain(response.status());
     stage = 'saved_toast';
     await expect(page.getByText('Módulos do usuário atualizados com sucesso.')).toBeVisible();
   } catch (error) {
-    await logAccessDiagnostics(page, stage, usersCalls);
+    await logAccessDiagnostics(page, stage, usersCalls, stepUpStatus);
     throw error;
   }
 });

@@ -203,14 +203,16 @@ test('forwards session diagnostics of failed routes', () => {
   const output = captureStderr(() =>
     reporter.onStdErr(
       '[module-route-failures] documentos.new[auth_profile_missing,ended_at_login,' +
-        'auth_csrf200x1_refresh401x1_me401x2,refresh_refresh_token_replayedx1]\n',
+        'auth_csrf200x1_refresh401x1_me401x2,refresh_refresh_token_replayedx1,' +
+        'profile_named_0,profile_named_any_1,profile_unnamed_0,headers_1,dialogs_0,profile_never]\n',
     ),
   );
 
   assert.equal(
     output,
     '[module-route-failures] documentos.new[auth_profile_missing,ended_at_login,' +
-      'auth_csrf200x1_refresh401x1_me401x2,refresh_refresh_token_replayedx1]\n',
+      'auth_csrf200x1_refresh401x1_me401x2,refresh_refresh_token_replayedx1,' +
+      'profile_named_0,profile_named_any_1,profile_unnamed_0,headers_1,dialogs_0,profile_never]\n',
   );
 });
 
@@ -219,7 +221,7 @@ test('forwards module access diagnostics made only of allowlisted facts', () => 
   const line =
     '[module-access-diagnostics] stage=search_result usersGet=2 usersStatus=200x2 ' +
     'usersSearchGet=1 usersSearchStatus=200x1 lastSearchCount=1 searchValueLength=31 ' +
-    'optionCount=2 errorToast=false onSettings=true onLogin=false';
+    'optionCount=2 errorToast=false stepUpStatus=201 onSettings=true onLogin=false';
   const output = captureStderr(() => reporter.onStdErr(`${line}\n`));
 
   assert.equal(output, `${line}\n`);

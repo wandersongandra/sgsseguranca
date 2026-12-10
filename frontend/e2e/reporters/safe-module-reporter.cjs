@@ -38,6 +38,9 @@ const moduleRouteReasonPatterns = [
   /^ended_at_(?:login|other)$/,
   /^auth_(?:csrf|refresh|me)[1-5]\d{2}x[1-9]\d{0,3}(?:_(?:csrf|refresh|me)[1-5]\d{2}x[1-9]\d{0,3}){0,11}$/,
   new RegExp(`^refresh_(?:${refreshFailureKinds.join('|')})x[1-9]\\d{0,3}$`),
+  /^profile_(?:named|named_any|unnamed)_(?:err|\d{1,2})$/,
+  /^(?:headers|dialogs)_(?:err|\d{1,2})$/,
+  /^profile_(?:after_wait|never)$/,
 ];
 const moduleAccessDiagnosticsMarker = '[module-access-diagnostics]';
 // key=value facts only: counts, booleans, status summaries and step names.
@@ -53,6 +56,7 @@ const moduleAccessFactPatterns = {
   errorToast: /^(?:true|false)$/,
   onSettings: /^(?:true|false)$/,
   onLogin: /^(?:true|false)$/,
+  stepUpStatus: /^(?:none|[1-5]\d{2})$/,
 };
 
 function sanitizeModuleAccessDiagnostics(line) {
