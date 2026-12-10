@@ -22,7 +22,10 @@ test('module access change accepts step-up from an MFA-enabled company admin', a
   if (onboardingVisible) await onboardingClose.click();
   await expect(page.getByRole('heading', { name: 'Módulos por usuário' })).toBeVisible();
 
-  await page.getByPlaceholder('Nome, CPF ou e-mail').fill('SGS_LOADTEST_SYNTHETIC Worker A');
+  await expect(page.getByText('Empresa atual', { exact: true })).toBeVisible();
+  const userSearch = page.getByPlaceholder('Nome, CPF ou e-mail');
+  await expect(userSearch).toBeEnabled();
+  await userSearch.fill('SGS_LOADTEST_SYNTHETIC Worker A');
   const userSelect = page.locator('select').first();
   const targetId = requireRunnerEnv('LOADTEST_WORKER_A_ID');
   await expect(
