@@ -52,6 +52,8 @@ services:
     image: ghcr.io/axllent/mailpit:v1.33.1@sha256:c95e8356f55b65520e8b7fd4d74d3e2d06e4a83513f639e316b1e592fbd52646
     environment:
       MP_SMTP_AUTH_ACCEPT_ANY: "true"
+      # CI-only Mailpit is isolated on an internal network and receives synthetic credentials.
+      MP_SMTP_AUTH_ALLOW_INSECURE: "true"
     networks: [loadtest-internal]
     restart: "no"
     security_opt: [no-new-privileges:true]
