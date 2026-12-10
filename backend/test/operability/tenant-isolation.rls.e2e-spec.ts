@@ -7,7 +7,9 @@ const canRunMigratedRlsChecks =
 const mustRunMigratedRlsChecks =
   process.env.E2E_REQUIRE_MIGRATED_RLS === 'true';
 if (mustRunMigratedRlsChecks && !canRunMigratedRlsChecks) {
-  throw new Error('Required migrated RLS operability environment is unavailable.');
+  throw new Error(
+    'Required migrated RLS operability environment is unavailable.',
+  );
 }
 const describeMigratedRls = canRunMigratedRlsChecks ? describe : describe.skip;
 
@@ -29,6 +31,17 @@ type SitePolicyRow = {
   with_check: string | null;
 };
 
+function requireStringField(payload: unknown, field: string): string {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('Expected response object is unavailable.');
+  }
+  const value = (payload as Record<string, unknown>)[field];
+  if (typeof value !== 'string') {
+    throw new Error('Expected response string field is unavailable: ' + field);
+  }
+  return value;
+}
+
 describeMigratedRls('TST tenant isolation with migrated PostgreSQL RLS', () => {
   let testApp: TestApp;
   let tstA: LoginSession;
@@ -46,16 +59,16 @@ describeMigratedRls('TST tenant isolation with migrated PostgreSQL RLS', () => {
   });
 
   it('connects as the non-privileged runtime role and applies the TST/RLS migrations', async () => {
-    const roleRows = (await testApp.dataSource.query(
+    const roleRows = await testApp.dataSource.query<RuntimeRoleRow[]>(
       'SELECT current_user, role.rolsuper, role.rolbypassrls ' +
         'FROM pg_roles role WHERE role.rolname = current_user',
-    )) as RuntimeRoleRow[];
+    );
     expect(roleRows).toHaveLength(1);
     expect(roleRows[0].current_user).toBe('sgs_app');
     expect(roleRows[0].rolsuper).toBe(false);
     expect(roleRows[0].rolbypassrls).toBe(false);
 
-    const policyRows = (await testApp.setupQuery(
+    const policyRows = await testApp.setupQuery<SitePolicyRow[]>(
       'SELECT relation.relrowsecurity, relation.relforcerowsecurity, ' +
         'policy.qual, policy.with_check ' +
         'FROM pg_class relation ' +
@@ -64,7 +77,7 @@ describeMigratedRls('TST tenant isolation with migrated PostgreSQL RLS', () => {
         'AND policy.tablename = relation.relname ' +
         "AND policy.policyname = 'tenant_isolation_policy' " +
         "WHERE namespace.nspname = 'public' AND relation.relname = 'sites'",
-    )) as SitePolicyRow[];
+    );
     expect(policyRows).toHaveLength(1);
     expect(policyRows[0].relrowsecurity).toBe(true);
     expect(policyRows[0].relforcerowsecurity).toBe(true);
@@ -76,10 +89,10 @@ describeMigratedRls('TST tenant isolation with migrated PostgreSQL RLS', () => {
       'RlsTenantPolicyWithCheck1709000000029',
       'GrantTstUsersAndSitesManagement1709000000170',
     ];
-    const migrationRows = (await testApp.setupQuery(
+    const migrationRows = await testApp.setupQuery<Array<{ name: string }>>(
       'SELECT name FROM migrations WHERE name = ANY($1::text[])',
       [requiredMigrations],
-    )) as Array<{ name: string }>;
+    );
     expect(migrationRows.map((migration) => migration.name).sort()).toEqual(
       [...requiredMigrations].sort(),
     );
@@ -93,10 +106,10 @@ describeMigratedRls('TST tenant isolation with migrated PostgreSQL RLS', () => {
 
     try {
       await queryRunner.startTransaction();
-      const noContext = (await queryRunner.query(
+      const noContext = await queryRunner.query<SiteRow[]>(
         'SELECT id, company_id FROM sites WHERE id = ANY($1::uuid[])',
         [[tenantA.siteId, tenantB.siteId]],
-      )) as SiteRow[];
+      );
       expect(noContext).toEqual([]);
       await queryRunner.rollbackTransaction();
 
@@ -105,13 +118,18 @@ describeMigratedRls('TST tenant isolation with migrated PostgreSQL RLS', () => {
         "SELECT set_config('app.current_company_id', $1, true)",
         [tenantA.companyId],
       );
-      await queryRunner.query("SELECT set_config('app.is_super_admin', 'false', true)");
-      const visibleToA = (await queryRunner.query(
+      await queryRunner.query(
+        "SELECT set_config('app.is_super_admin', 'false', true)",
+      );
+      const visibleToA = await queryRunner.query<SiteRow[]>(
         'SELECT id, company_id FROM sites WHERE id = ANY($1::uuid[])',
         [[tenantA.siteId, tenantB.siteId]],
-      )) as SiteRow[];
+      );
       expect(visibleToA).toEqual([
-        expect.objectContaining({ id: tenantA.siteId, company_id: tenantA.companyId }),
+        expect.objectContaining({
+          id: tenantA.siteId,
+          company_id: tenantA.companyId,
+        }),
       ]);
       await queryRunner.rollbackTransaction();
 
@@ -120,17 +138,24 @@ describeMigratedRls('TST tenant isolation with migrated PostgreSQL RLS', () => {
         "SELECT set_config('app.current_company_id', $1, true)",
         [tenantB.companyId],
       );
-      await queryRunner.query("SELECT set_config('app.is_super_admin', 'false', true)");
-      const visibleToB = (await queryRunner.query(
+      await queryRunner.query(
+        "SELECT set_config('app.is_super_admin', 'false', true)",
+      );
+      const visibleToB = await queryRunner.query<SiteRow[]>(
         'SELECT id, company_id FROM sites WHERE id = ANY($1::uuid[])',
         [[tenantA.siteId, tenantB.siteId]],
-      )) as SiteRow[];
+      );
       expect(visibleToB).toEqual([
-        expect.objectContaining({ id: tenantB.siteId, company_id: tenantB.companyId }),
+        expect.objectContaining({
+          id: tenantB.siteId,
+          company_id: tenantB.companyId,
+        }),
       ]);
       await queryRunner.rollbackTransaction();
     } finally {
-      if (queryRunner.isTransactionActive) await queryRunner.rollbackTransaction();
+      if (queryRunner.isTransactionActive) {
+        await queryRunner.rollbackTransaction();
+      }
       await queryRunner.release();
     }
   }, 30_000);
@@ -148,23 +173,28 @@ describeMigratedRls('TST tenant isolation with migrated PostgreSQL RLS', () => {
         "SELECT set_config('app.current_company_id', $1, true)",
         [tenantA.companyId],
       );
-      await queryRunner.query("SELECT set_config('app.is_super_admin', 'false', true)");
+      await queryRunner.query(
+        "SELECT set_config('app.is_super_admin', 'false', true)",
+      );
       await queryRunner.query('SAVEPOINT before_cross_tenant_update');
       try {
-        await queryRunner.query('UPDATE sites SET company_id = $1 WHERE id = $2', [
-          tenantB.companyId,
-          tenantA.siteId,
-        ]);
+        await queryRunner.query(
+          'UPDATE sites SET company_id = $1 WHERE id = $2',
+          [tenantB.companyId, tenantA.siteId],
+        );
       } catch (error) {
-        const databaseError = error as { message?: string };
         rlsWriteDenied =
-          typeof databaseError.message === 'string' &&
-          /row-level security policy/i.test(databaseError.message);
-        await queryRunner.query('ROLLBACK TO SAVEPOINT before_cross_tenant_update');
+          error instanceof Error &&
+          /row-level security policy/i.test(error.message);
+        await queryRunner.query(
+          'ROLLBACK TO SAVEPOINT before_cross_tenant_update',
+        );
       }
       await queryRunner.rollbackTransaction();
     } finally {
-      if (queryRunner.isTransactionActive) await queryRunner.rollbackTransaction();
+      if (queryRunner.isTransactionActive) {
+        await queryRunner.rollbackTransaction();
+      }
       await queryRunner.release();
     }
     expect(rlsWriteDenied).toBe(true);
@@ -176,15 +206,20 @@ describeMigratedRls('TST tenant isolation with migrated PostgreSQL RLS', () => {
       .set({ ...testApp.authHeaders(tstA), ...csrfA })
       .send({ nome: 'Site criado pelo TST A na suíte RLS', local: 'fixture sintética' });
     expect(sameTenantSite.status).toBe(201);
-    expect(sameTenantSite.body.company_id).toBe(tenantA.companyId);
+    const sameTenantSiteId = requireStringField(sameTenantSite.body, 'id');
+    expect(requireStringField(sameTenantSite.body, 'company_id')).toBe(
+      tenantA.companyId,
+    );
 
     const sameTenantUpdate = await testApp
       .request()
-      .patch('/sites/' + sameTenantSite.body.id)
+      .patch('/sites/' + sameTenantSiteId)
       .set({ ...testApp.authHeaders(tstA), ...csrfA })
       .send({ nome: 'Site atualizado pelo TST A na suíte RLS' });
     expect(sameTenantUpdate.status).toBe(200);
-    expect(sameTenantUpdate.body.company_id).toBe(tenantA.companyId);
+    expect(requireStringField(sameTenantUpdate.body, 'company_id')).toBe(
+      tenantA.companyId,
+    );
 
     const crossTenantRead = await testApp
       .request()
@@ -216,22 +251,27 @@ describeMigratedRls('TST tenant isolation with migrated PostgreSQL RLS', () => {
       .get('/sites/' + tenantB.siteId)
       .set(testApp.authHeaders(tstB));
     expect(tenantBControl.status).toBe(200);
-    expect(tenantBControl.body.id).toBe(tenantB.siteId);
-    expect(tenantBControl.body.company_id).toBe(tenantB.companyId);
-    expect(tenantBControl.body.nome).toBe('Site B');
+    expect(requireStringField(tenantBControl.body, 'id')).toBe(tenantB.siteId);
+    expect(requireStringField(tenantBControl.body, 'company_id')).toBe(
+      tenantB.companyId,
+    );
+    expect(requireStringField(tenantBControl.body, 'nome')).toBe('Site B');
 
     const sameTenantDelete = await testApp
       .request()
-      .delete('/sites/' + sameTenantSite.body.id)
+      .delete('/sites/' + sameTenantSiteId)
       .set({ ...testApp.authHeaders(tstA), ...csrfA });
     expect(sameTenantDelete.status).toBe(200);
 
-    const sourceRows = (await testApp.setupQuery(
+    const sourceRows = await testApp.setupQuery<SiteRow[]>(
       'SELECT id, company_id FROM sites WHERE id = $1',
       [tenantA.siteId],
-    )) as SiteRow[];
+    );
     expect(sourceRows).toEqual([
-      expect.objectContaining({ id: tenantA.siteId, company_id: tenantA.companyId }),
+      expect.objectContaining({
+        id: tenantA.siteId,
+        company_id: tenantA.companyId,
+      }),
     ]);
   }, 60_000);
 });

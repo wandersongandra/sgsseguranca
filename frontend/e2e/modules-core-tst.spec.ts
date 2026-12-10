@@ -26,6 +26,14 @@ function readRuntimeEnv(filePath: string): Record<string, string> {
   );
 }
 
+function requireRuntimeValue(runtime: Record<string, string>, name: string): string {
+  const value = runtime[name];
+  if (!value?.trim()) {
+    throw new Error('Required synthetic runtime setting is missing: ' + name);
+  }
+  return value;
+}
+
 function assertDeniedWithoutTenantData(
   status: number,
   payload: unknown,
@@ -59,6 +67,10 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
   const page = modulePage;
   const apiOrigin = requireLocalApiOrigin();
   const runtime = readRuntimeEnv(requireRunnerEnv('SGS_CI_ENV_FILE'));
+  const expectedCompanyAId = requireRuntimeValue(runtime, 'LOADTEST_COMPANY_ID');
+  const siteAId = requireRuntimeValue(runtime, 'LOADTEST_SITE_ID');
+  const companyBId = requireRuntimeValue(runtime, 'LOADTEST_COMPANY_TWO_ID');
+  const siteBId = requireRuntimeValue(runtime, 'LOADTEST_SITE_TWO_ID');
   let authorization = '';
   const onRequest = (request: import('@playwright/test').Request) => {
     if (!authorization && new URL(request.url()).origin === apiOrigin) {
@@ -81,7 +93,7 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
     const session = await sessionResponse.json();
     const companyAId =
       typeof session.user?.company_id === 'string' ? session.user.company_id : '';
-    expect(companyAId).toBe(runtime.LOADTEST_COMPANY_ID);
+    expect(companyAId).toBe(expectedCompanyAId);
 
     const authHeaders = {
       authorization,
@@ -97,12 +109,12 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
     cases['rbac.tst-same-tenant-ui-list'] = 'PASS';
 
     const siteAResponse = await page.request.get(
-      apiOrigin + '/sites/' + encodeURIComponent(runtime.LOADTEST_SITE_ID),
+      apiOrigin + '/sites/' + encodeURIComponent(siteAId),
       { headers: authHeaders, timeout: 20_000 },
     );
     expect(siteAResponse.status()).toBe(200);
     const siteA = (await readJson(siteAResponse)) as SiteRecord;
-    expect(siteA.id).toBe(runtime.LOADTEST_SITE_ID);
+    expect(siteA.id).toBe(siteAId);
     expect(siteA.company_id).toBe(companyAId);
     cases['rbac.tst-same-tenant-api-read'] = 'PASS';
 
@@ -160,8 +172,6 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
     expect(removedRead.status()).toBe(404);
     cases['rbac.tst-same-tenant-api-create-read-update-delete'] = 'PASS';
 
-    const companyBId = runtime.LOADTEST_COMPANY_TWO_ID;
-    const siteBId = runtime.LOADTEST_SITE_TWO_ID;
     const siteBName = 'SGS_LOADTEST_SYNTHETIC Site B';
 
     const crossTenantRead = await page.request.get(
@@ -184,7 +194,7 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
     const sitePage = (await readJson(crossTenantList)) as { data?: SiteRecord[] };
     expect(Array.isArray(sitePage.data)).toBe(true);
     expect(
-      sitePage.data?.some((site) => site.id === runtime.LOADTEST_SITE_ID),
+      sitePage.data?.some((site) => site.id === siteAId),
     ).toBe(true);
     expect(sitePage.data?.some((site) => site.id === siteBId)).toBe(false);
     expect(sitePage.data?.every((site) => site.company_id === companyAId)).toBe(true);
@@ -235,7 +245,7 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
       const spoofedPage = (await readJson(spoofedHeaderList)) as { data?: SiteRecord[] };
       expect(Array.isArray(spoofedPage.data)).toBe(true);
       expect(
-        spoofedPage.data?.some((site) => site.id === runtime.LOADTEST_SITE_ID),
+        spoofedPage.data?.some((site) => site.id === siteAId),
       ).toBe(true);
       expect(spoofedPage.data?.some((site) => site.id === siteBId)).toBe(false);
       expect(spoofedPage.data?.every((site) => site.company_id === companyAId)).toBe(true);
@@ -255,7 +265,7 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
         const manipulatedPage = (await readJson(manipulatedQuery)) as { data?: SiteRecord[] };
         expect(Array.isArray(manipulatedPage.data)).toBe(true);
         expect(
-          manipulatedPage.data?.some((site) => site.id === runtime.LOADTEST_SITE_ID),
+          manipulatedPage.data?.some((site) => site.id === siteAId),
         ).toBe(true);
         expect(manipulatedPage.data?.some((site) => site.id === siteBId)).toBe(false);
         expect(manipulatedPage.data?.every((site) => site.company_id === companyAId)).toBe(true);
