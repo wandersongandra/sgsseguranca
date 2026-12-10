@@ -130,7 +130,7 @@ test('forwards only allowlisted module route diagnostics from worker stderr', ()
 
   try {
     reporter.onStdErr(
-      '[module-route-failures] companies.edit.synthetic[auth_me_http_401];sites.new[route_',
+      '[module-route-failures] companies.edit.synthetic[auth_me_http_401];sites.new[api_error_statuses_429x2,route_',
     );
     reporter.onStdErr('exception]\nuntrusted error details are ignored\n');
   } finally {
@@ -139,9 +139,30 @@ test('forwards only allowlisted module route diagnostics from worker stderr', ()
 
   assert.equal(
     output,
-    '[module-route-failures] companies.edit.synthetic[auth_me_http_401];sites.new[route_exception]\n',
+    '[module-route-failures] companies.edit.synthetic[auth_me_http_401];sites.new[api_error_statuses_429x2,route_exception]\n',
   );
   assert.equal(output.includes('untrusted error details'), false);
+});
+
+test('redacts unrecognized module route reason values', () => {
+  const reporter = new SafeModuleReporter();
+  const originalWrite = process.stderr.write;
+  let output = '';
+  process.stderr.write = (chunk) => {
+    output += String(chunk);
+    return true;
+  };
+
+  try {
+    reporter.onStdErr(
+      '[module-route-failures] companies.edit.synthetic[password=synthetic-value]\n',
+    );
+  } finally {
+    process.stderr.write = originalWrite;
+  }
+
+  assert.equal(output, '[module-route-failures] companies.edit.synthetic[unclassified]\n');
+  assert.equal(output.includes('synthetic-value'), false);
 });
 
 test('suppresses malformed module route diagnostics from worker stderr', () => {
@@ -154,9 +175,7 @@ test('suppresses malformed module route diagnostics from worker stderr', () => {
   };
 
   try {
-    reporter.onStdErr(
-      '[module-route-failures] companies.edit[password=synthetic-value];sites.new[route_exception]\n',
-    );
+    reporter.onStdErr('[module-route-failures] ../companies[route_exception]\n');
   } finally {
     process.stderr.write = originalWrite;
   }

@@ -85,7 +85,14 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
       if (routePageErrors > 0) reasons.push(`page_errors_${routePageErrors}`);
       const routeApiErrorStatuses = apiErrorStatuses.slice(previousApiErrors);
       if (routeApiErrorStatuses.length > 0) {
-        reasons.push(`api_error_statuses_${routeApiErrorStatuses.join('_')}`);
+        const statusCounts = new Map<number, number>();
+        for (const status of routeApiErrorStatuses) {
+          statusCounts.set(status, (statusCounts.get(status) || 0) + 1);
+        }
+        const statusSummary = [...statusCounts.entries()]
+          .map(([status, count]) => `${status}x${count}`)
+          .join('_');
+        reasons.push(`api_error_statuses_${statusSummary}`);
       }
       if (caughtRouteError) reasons.push('route_exception');
       routeDiagnostics[route.key] = reasons.join(',') || 'unclassified';

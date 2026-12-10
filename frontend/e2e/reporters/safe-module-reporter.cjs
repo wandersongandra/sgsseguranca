@@ -16,7 +16,7 @@ const moduleRouteReasonPatterns = [
   /^auth_me_http_[1-5]\d{2}$/,
   /^final_path_mismatch$/,
   /^page_errors_[1-9]\d{0,3}$/,
-  /^api_error_statuses_(?:-1|[1-5]\d{2})(?:_(?:-1|[1-5]\d{2})){0,31}$/,
+  /^api_error_statuses_(?:(?:-1|[1-5]\d{2})x[1-9]\d{0,5})(?:_(?:(?:-1|[1-5]\d{2})x[1-9]\d{0,5})){0,15}$/,
   /^route_exception$/,
   /^unclassified$/,
 ];
@@ -40,14 +40,14 @@ function sanitizeModuleRouteFailures(message) {
         return null;
       }
       const reasons = match[2].split(',');
-      if (
-        reasons.length > 8 ||
-        reasons.some((reason) => !moduleRouteReasonPatterns.some((pattern) => pattern.test(reason)))
-      ) {
-        return null;
-      }
+      if (reasons.length > 8) return null;
+      const safeReasons = [...new Set(reasons.map((reason) =>
+        moduleRouteReasonPatterns.some((pattern) => pattern.test(reason))
+          ? reason
+          : 'unclassified',
+      ))];
       seenKeys.add(match[1]);
-      sanitizedEntries.push(`${match[1]}[${reasons.join(',')}]`);
+      sanitizedEntries.push(`${match[1]}[${safeReasons.join(',')}]`);
     }
 
     return `${moduleRouteFailureMarker} ${sanitizedEntries.join(';')}`;
