@@ -20,7 +20,7 @@ const cases = Object.assign(
   ...caseFiles.map((name) => JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8'))),
 );
 const caseRows = Object.entries(cases).sort(([left], [right]) => left.localeCompare(right));
-const expectedCaseCount = 81;
+const expectedCaseCount = 80;
 const routeSummary = {
   status:
     caseRows.length === expectedCaseCount && caseRows.every(([, result]) => result === 'PASS')

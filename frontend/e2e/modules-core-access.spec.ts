@@ -33,7 +33,8 @@ test('module access change accepts step-up from an MFA-enabled company admin', a
     await readFile(requireRunnerEnv('SGS_FUNCTIONAL_MFA_SECRET_FILE'), 'utf8')
   ).trim();
   const code = generateTotpCode({ secret, time: new Date(Date.now() + 30_000) });
-  await page.getByPlaceholder('Senha atual ou código MFA').fill(code);
+  await page.getByLabel('Método de confirmação').selectOption('mfa');
+  await page.getByPlaceholder('Código MFA').fill(code);
   const stepUpResponsePromise = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname.endsWith('/auth/step-up/verify') &&
