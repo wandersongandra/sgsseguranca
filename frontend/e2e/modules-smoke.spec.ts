@@ -62,7 +62,7 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
     refresh: [] as number[],
     me: [] as number[],
   };
-  const refreshFailureKinds: string[] = [];
+  const refreshFailureKinds: Promise<string>[] = [];
   const refreshRequestMetadata: Promise<{
     hasRefreshTokenCookie: boolean;
     hasRefreshCsrfCookie: boolean;
@@ -220,8 +220,9 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
 
   page.off('pageerror', onPageError);
   page.off('response', onResponse);
+  const refreshFailureKindValues = await Promise.all(refreshFailureKinds);
   const refreshRequestFacts = await Promise.all(refreshRequestMetadata);
-  const refreshFailureKindCounts = refreshFailureKinds.reduce<Record<string, number>>(
+  const refreshFailureKindCounts = refreshFailureKindValues.reduce<Record<string, number>>(
     (counts, kind) => {
       counts[kind] = (counts[kind] || 0) + 1;
       return counts;
