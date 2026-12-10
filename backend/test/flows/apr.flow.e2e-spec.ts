@@ -168,7 +168,7 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
       accessPath: `/aprs/${aprId}/pdf`,
       document: 'APR',
     });
-    expectRenderedPdf(pdf);
+    await expectRenderedPdf(pdf);
     expect(link).not.toBeNull();
     const verified = await publicValidationCall<VerifyBody>(kit, {
       path: '/public/aprs/verify',

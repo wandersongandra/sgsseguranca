@@ -1,0 +1,82 @@
+services:
+  s3mock-loadtest:
+    ports: !reset []
+
+  postgres-loadtest:
+    image: postgres:17-alpine
+
+  api-loadtest:
+    image: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-backend:local
+    environment: &module_mail_environment
+      ADMIN_EMPRESA_MFA_REQUIRED: "true"
+      MAIL_ENABLED: "true"
+      MAIL_HOST: mailpit-loadtest
+      MAIL_PORT: "1025"
+      MAIL_SECURE: "false"
+      MAIL_USER: sgs-ci
+      MAIL_PASS: ${LOADTEST_MAIL_PASSWORD:?LOADTEST_MAIL_PASSWORD is required}
+      MAIL_FROM_EMAIL: no-reply@example.com
+      MAIL_FROM_NAME: SGS CI
+      GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES: "78643200"
+      # The route sweep uses a higher synthetic budget while keeping the guard enabled.
+      TENANT_RATE_LIMIT_DEFAULT_PLAN: ENTERPRISE
+    depends_on:
+      mailpit-loadtest:
+        condition: service_started
+
+  worker-loadtest:
+    image: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-worker:local
+    environment:
+      <<: *module_mail_environment
+    depends_on:
+      mailpit-loadtest:
+        condition: service_started
+
+  seed-loadtest:
+    image: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-backend:local
+    environment:
+      LOADTEST_TST_A_CPF: ${LOADTEST_TST_A_CPF:?LOADTEST_TST_A_CPF is required}
+      LOADTEST_TST_A_PASSWORD: ${LOADTEST_TST_A_PASSWORD:?LOADTEST_TST_A_PASSWORD is required}
+      LOADTEST_TST_A_ID: ${LOADTEST_TST_A_ID:-00000000-0000-4000-8000-000000000008}
+      LOADTEST_WORKER_A_CPF: ${LOADTEST_WORKER_A_CPF:?LOADTEST_WORKER_A_CPF is required}
+      LOADTEST_WORKER_A_PASSWORD: ${LOADTEST_WORKER_A_PASSWORD:?LOADTEST_WORKER_A_PASSWORD is required}
+      LOADTEST_WORKER_A_ID: ${LOADTEST_WORKER_A_ID:-00000000-0000-4000-8000-000000000009}
+      LOADTEST_TST_B_CPF: ${LOADTEST_TST_B_CPF:?LOADTEST_TST_B_CPF is required}
+      LOADTEST_TST_B_PASSWORD: ${LOADTEST_TST_B_PASSWORD:?LOADTEST_TST_B_PASSWORD is required}
+      LOADTEST_TST_B_ID: ${LOADTEST_TST_B_ID:-00000000-0000-4000-8000-000000000010}
+      LOADTEST_WORKER_B_CPF: ${LOADTEST_WORKER_B_CPF:?LOADTEST_WORKER_B_CPF is required}
+      LOADTEST_WORKER_B_PASSWORD: ${LOADTEST_WORKER_B_PASSWORD:?LOADTEST_WORKER_B_PASSWORD is required}
+      LOADTEST_WORKER_B_ID: ${LOADTEST_WORKER_B_ID:-00000000-0000-4000-8000-000000000011}
+
+  migrations-loadtest:
+    image: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-backend:local
+
+  mailpit-loadtest:
+    image: ghcr.io/axllent/mailpit:v1.33.1@sha256:c95e8356f55b65520e8b7fd4d74d3e2d06e4a83513f639e316b1e592fbd52646
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "true"
+      # CI-only Mailpit is isolated on an internal network and receives synthetic credentials.
+      MP_SMTP_AUTH_ALLOW_INSECURE: "true"
+    networks: [loadtest-internal]
+    restart: "no"
+    security_opt: [no-new-privileges:true]
+
+networks:
+  loadtest-internal:
+    internal: true
+    name: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-internal
+  loadtest-edge:
+    internal: true
+    name: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-edge
+
+volumes:
+  postgres_loadtest_data:
+    name: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-postgres
+  redis_loadtest_data:
+    name: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-redis
+  loadtest_documents:
+    name: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-documents
+  caddy_loadtest_data:
+    name: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-caddy-data
+  caddy_loadtest_config:
+    name: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-caddy-config

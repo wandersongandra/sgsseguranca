@@ -11,6 +11,60 @@ const COMPANY_TWO_CPF = syntheticProfile.companyTwoCpf;
 const COMPANY_TWO_PASSWORD = syntheticProfile.companyTwoPassword;
 const COLLABORATOR_CPF = syntheticProfile.collaboratorCpf;
 const COLLABORATOR_PASSWORD = syntheticProfile.collaboratorPassword;
+const OPTIONAL_USERS = [
+  {
+    prefix: 'LOADTEST_TST_A',
+    credentials: syntheticProfile.tstA,
+    id: process.env.LOADTEST_TST_A_ID,
+    companyId: process.env.LOADTEST_COMPANY_ID,
+    siteId: process.env.LOADTEST_SITE_ID,
+    profile: 'tst',
+    name: `${MARKER} TST A`,
+    function: 'Técnico de Segurança do Trabalho',
+    email: 'loadtest.tst-a@invalid.test',
+  },
+  {
+    prefix: 'LOADTEST_WORKER_A',
+    credentials: syntheticProfile.workerA,
+    id: process.env.LOADTEST_WORKER_A_ID,
+    companyId: process.env.LOADTEST_COMPANY_ID,
+    siteId: process.env.LOADTEST_SITE_ID,
+    profile: 'worker',
+    name: `${MARKER} Worker A`,
+    function: 'Trabalhador operacional',
+    email: 'loadtest.worker-a@invalid.test',
+  },
+  {
+    prefix: 'LOADTEST_TST_B',
+    credentials: syntheticProfile.tstB,
+    id: process.env.LOADTEST_TST_B_ID,
+    companyId:
+      process.env.LOADTEST_COMPANY_TWO_ID ||
+      '00000000-0000-4000-8000-000000000004',
+    siteId:
+      process.env.LOADTEST_SITE_TWO_ID ||
+      '00000000-0000-4000-8000-000000000005',
+    profile: 'tst',
+    name: `${MARKER} TST B`,
+    function: 'Técnico de Segurança do Trabalho',
+    email: 'loadtest.tst-b@invalid.test',
+  },
+  {
+    prefix: 'LOADTEST_WORKER_B',
+    credentials: syntheticProfile.workerB,
+    id: process.env.LOADTEST_WORKER_B_ID,
+    companyId:
+      process.env.LOADTEST_COMPANY_TWO_ID ||
+      '00000000-0000-4000-8000-000000000004',
+    siteId:
+      process.env.LOADTEST_SITE_TWO_ID ||
+      '00000000-0000-4000-8000-000000000005',
+    profile: 'worker',
+    name: `${MARKER} Worker B`,
+    function: 'Trabalhador operacional',
+    email: 'loadtest.worker-b@invalid.test',
+  },
+];
 
 function fail(message) {
   throw new Error(`[loadtest-seed] ${message}`);
@@ -52,11 +106,21 @@ function assertConfig() {
     process.env.LOADTEST_SITE_TWO_ID,
     process.env.LOADTEST_COMPANY_TWO_ADMIN_ID,
     process.env.LOADTEST_COLLABORATOR_ID,
+    ...OPTIONAL_USERS.filter((user) => user.credentials).map((user) => user.id),
   ];
   if (
     ids.some((id) => !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id || '')) ||
     new Set(ids).size !== ids.length
   ) fail('synthetic company, site and user IDs must be valid and unique UUIDs');
+  const cpfs = [
+    CPF,
+    COMPANY_TWO_CPF,
+    COLLABORATOR_CPF,
+    ...OPTIONAL_USERS.filter((user) => user.credentials).map(
+      (user) => user.credentials.cpf,
+    ),
+  ];
+  if (new Set(cpfs).size !== cpfs.length) fail('synthetic user CPFs must be unique');
   if (!/^[a-f0-9]{64}$/i.test(process.env.FIELD_ENCRYPTION_KEY || '')) fail('field encryption key is missing');
   if (!/^[a-f0-9]{64}$/i.test(process.env.FIELD_ENCRYPTION_HASH_KEY || '')) fail('field encryption hash key is missing');
 }
@@ -76,6 +140,8 @@ async function main() {
   const profiles = {
     admin: 'Administrador da Empresa',
     collaborator: 'Operador / Colaborador',
+    tst: 'Técnico de Segurança do Trabalho (TST)',
+    worker: 'Trabalhador',
   };
 
   await client.connect();
@@ -91,9 +157,17 @@ async function main() {
        VALUES ('Operador / Colaborador', '[]'::jsonb, true)
        ON CONFLICT DO NOTHING`,
     );
+    if (OPTIONAL_USERS.some((user) => user.credentials)) {
+      await client.query(
+        `INSERT INTO profiles (nome, permissoes, status)
+         VALUES ($1, '[]'::jsonb, true), ($2, '[]'::jsonb, true)
+         ON CONFLICT DO NOTHING`,
+        [profiles.tst, profiles.worker],
+      );
+    }
     const profileRows = await client.query(
       `SELECT id, nome FROM profiles WHERE nome = ANY($1::varchar[])`,
-      [[profiles.admin, profiles.collaborator]],
+      [[profiles.admin, profiles.collaborator, profiles.tst, profiles.worker]],
     );
     const profileIds = new Map(profileRows.rows.map((row) => [row.nome, row.id]));
     if (!profileIds.has(profiles.admin) || !profileIds.has(profiles.collaborator)) {
@@ -158,6 +232,26 @@ async function main() {
         profileId: profileIds.get(profiles.collaborator),
       },
     ];
+
+    for (const user of OPTIONAL_USERS) {
+      if (!user.credentials) continue;
+      if (!user.id) {
+        fail(
+          `${user.prefix}_ID is required when optional credentials are provided`,
+        );
+      }
+      users.push({
+        id: user.id,
+        cpf: user.credentials.cpf,
+        password: user.credentials.password,
+        email: user.email,
+        name: user.name,
+        function: user.function,
+        companyId: user.companyId,
+        siteId: user.siteId,
+        profileId: profileIds.get(profiles[user.profile]),
+      });
+    }
 
     for (const user of users) {
       const passwordHash = await argon2.hash(user.password, {

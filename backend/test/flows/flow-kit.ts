@@ -15,6 +15,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { PDFParse } from 'pdf-parse';
 import { Client } from 'pg';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import { computeConsentBodyHash } from '../../src/modules/consents/consents.service';
@@ -707,7 +708,7 @@ export async function validateFinalDocument(
     document: input.document,
   });
   if (input.rendered) {
-    expectRenderedPdf(downloaded);
+    await expectRenderedPdf(downloaded);
   }
   expectSameHash(
     sha256(downloaded),
@@ -896,10 +897,10 @@ export async function downloadFinalPdf(
 }
 
 /**
- * A PDF rendered by the server. With real Chromium it must be a real document
- * (the mock produces a stub, so only the header is checked there).
+ * A PDF rendered by the server. With real Chromium, require extractable text
+ * so the flow proves a usable document rather than only a PDF-shaped response.
  */
-export function expectRenderedPdf(pdf: Buffer): void {
+export async function expectRenderedPdf(pdf: Buffer): Promise<void> {
   if (pdf.subarray(0, 5).toString('latin1') !== '%PDF-') {
     throw new Error('rendered file is not a PDF');
   }
@@ -907,6 +908,17 @@ export function expectRenderedPdf(pdf: Buffer): void {
     throw new Error(
       `rendered PDF is too small for a real document (${pdf.length} bytes)`,
     );
+  }
+  if (process.env.FLOWS_PDF_RENDERER !== 'chromium') return;
+
+  const parser = new PDFParse({ data: pdf });
+  try {
+    const result = await parser.getText();
+    if (!result.text.replace(/\s+/g, ' ').trim()) {
+      throw new Error('rendered PDF has no extractable text');
+    }
+  } finally {
+    await parser.destroy();
   }
 }
 
