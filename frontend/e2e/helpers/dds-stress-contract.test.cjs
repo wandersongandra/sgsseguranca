@@ -6,6 +6,7 @@ const {
   evaluateConcurrentUploadStatuses,
   evaluateRateLimitStatuses,
   processRssDeltaBytes,
+  sanitizeFailureStage,
   sanitizedFailureDetails,
 } = require('./dds-stress-contract.cjs');
 
@@ -44,6 +45,11 @@ test('rate-limit contract requires the configured number of accepted requests an
 test('process RSS delta uses bytes and does not report negative growth', () => {
   assert.equal(processRssDeltaBytes(100 * 1024 * 1024, 350 * 1024 * 1024), 250 * 1024 * 1024);
   assert.equal(processRssDeltaBytes(350, 100), 0);
+});
+
+test('failure stage diagnostics accept only known stage identifiers', () => {
+  assert.equal(sanitizeFailureStage('tenant_a_login'), 'tenant_a_login');
+  assert.equal(sanitizeFailureStage('password=synthetic-value'), 'unknown');
 });
 
 test('failure diagnostics keep safe reason codes and suppress raw error text', () => {

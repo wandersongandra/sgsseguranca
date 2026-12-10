@@ -143,6 +143,12 @@ async function main() {
     tst: 'Técnico de Segurança do Trabalho (TST)',
     worker: 'Trabalhador',
   };
+  const tstProfilePermissions = [
+    'can_view_users',
+    'can_manage_users',
+    'can_view_sites',
+    'can_manage_sites',
+  ];
 
   await client.connect();
   try {
@@ -163,6 +169,30 @@ async function main() {
          VALUES ($1, '[]'::jsonb, true), ($2, '[]'::jsonb, true)
          ON CONFLICT DO NOTHING`,
         [profiles.tst, profiles.worker],
+      );
+    }
+    if (OPTIONAL_USERS.some((user) => user.credentials && user.profile === 'tst')) {
+      await client.query(
+        `UPDATE profiles AS profile
+         SET permissoes = (
+           SELECT COALESCE(
+             jsonb_agg(to_jsonb(permission_name) ORDER BY permission_name),
+             '[]'::jsonb
+           )
+           FROM (
+             SELECT DISTINCT permission_name
+             FROM jsonb_array_elements_text(
+               (
+                 CASE
+                   WHEN jsonb_typeof(profile.permissoes) = 'array' THEN profile.permissoes
+                   ELSE '[]'::jsonb
+                 END
+               ) || $2::jsonb
+             ) AS merged(permission_name)
+           ) permissions
+         )
+         WHERE profile.nome = $1`,
+        [profiles.tst, JSON.stringify(tstProfilePermissions)],
       );
     }
     const profileRows = await client.query(

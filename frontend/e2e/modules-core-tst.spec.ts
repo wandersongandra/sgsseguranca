@@ -72,6 +72,7 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
   const companyBId = requireRuntimeValue(runtime, 'LOADTEST_COMPANY_TWO_ID');
   const siteBId = requireRuntimeValue(runtime, 'LOADTEST_SITE_TWO_ID');
   let authorization = '';
+  let diagnosticStage = 'tst_session';
   const onRequest = (request: import('@playwright/test').Request) => {
     if (!authorization && new URL(request.url()).origin === apiOrigin) {
       const value = request.headers()['authorization'] || '';
@@ -100,6 +101,7 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
       'x-company-id': companyAId,
     };
 
+    diagnosticStage = 'tst_sites_ui';
     await page.goto('/dashboard/sites');
     await expect(page.getByRole('heading', { name: 'Obras/Setores' })).toBeVisible();
     await expect(page.getByText('SGS_LOADTEST_SYNTHETIC Site A', { exact: true })).toBeVisible();
@@ -107,7 +109,9 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
       page.getByText('SGS_LOADTEST_SYNTHETIC Site B', { exact: true }),
     ).toHaveCount(0);
     cases['rbac.tst-same-tenant-ui-list'] = 'PASS';
+    await recordModuleCases(cases);
 
+    diagnosticStage = 'tst_sites_read';
     const siteAResponse = await page.request.get(
       apiOrigin + '/sites/' + encodeURIComponent(siteAId),
       { headers: authHeaders, timeout: 20_000 },
@@ -117,7 +121,9 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
     expect(siteA.id).toBe(siteAId);
     expect(siteA.company_id).toBe(companyAId);
     cases['rbac.tst-same-tenant-api-read'] = 'PASS';
+    await recordModuleCases(cases);
 
+    diagnosticStage = 'tst_sites_crud';
     const csrfResponse = await page.request.get(apiOrigin + '/auth/csrf');
     expect(csrfResponse.status()).toBe(200);
     const csrfPayload = await readJson(csrfResponse);
@@ -171,7 +177,9 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
     );
     expect(removedRead.status()).toBe(404);
     cases['rbac.tst-same-tenant-api-create-read-update-delete'] = 'PASS';
+    await recordModuleCases(cases);
 
+    diagnosticStage = 'tst_cross_tenant_read';
     const siteBName = 'SGS_LOADTEST_SYNTHETIC Site B';
 
     const crossTenantRead = await page.request.get(
@@ -185,7 +193,9 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
       companyBId,
     );
     cases['rbac.tst-cross-tenant-site-read'] = 'PASS';
+    await recordModuleCases(cases);
 
+    diagnosticStage = 'tst_cross_tenant_list';
     const crossTenantList = await page.request.get(
       apiOrigin + '/sites?page=1&limit=100',
       { headers: authHeaders, timeout: 20_000 },
@@ -199,7 +209,9 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
     expect(sitePage.data?.some((site) => site.id === siteBId)).toBe(false);
     expect(sitePage.data?.every((site) => site.company_id === companyAId)).toBe(true);
     cases['rbac.tst-cross-tenant-site-list'] = 'PASS';
+    await recordModuleCases(cases);
 
+    diagnosticStage = 'tst_cross_mutation';
     const crossTenantUpdate = await page.request.patch(
       apiOrigin + '/sites/' + encodeURIComponent(siteBId),
       {
@@ -215,6 +227,7 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
       companyBId,
     );
     cases['rbac.tst-cross-tenant-site-update'] = 'PASS';
+    await recordModuleCases(cases);
 
     const crossTenantDelete = await page.request.delete(
       apiOrigin + '/sites/' + encodeURIComponent(siteBId),
@@ -227,7 +240,9 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
       companyBId,
     );
     cases['rbac.tst-cross-tenant-site-delete'] = 'PASS';
+    await recordModuleCases(cases);
 
+    diagnosticStage = 'tst_header_spoof';
     const spoofedHeaderList = await page.request.get(apiOrigin + '/sites?page=1&limit=100', {
       headers: { ...authHeaders, 'x-company-id': companyBId },
       timeout: 20_000,
@@ -251,7 +266,9 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
       expect(spoofedPage.data?.every((site) => site.company_id === companyAId)).toBe(true);
     }
     cases['rbac.tst-cross-tenant-header-spoof'] = 'PASS';
+    await recordModuleCases(cases);
 
+    diagnosticStage = 'tst_query_spoof';
     for (const query of [
       'companyId=' + encodeURIComponent(companyBId),
       'tenantId=' + encodeURIComponent(companyBId),
@@ -281,7 +298,9 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
       }
     }
     cases['rbac.tst-cross-tenant-query-spoof'] = 'PASS';
+    await recordModuleCases(cases);
 
+    diagnosticStage = 'tst_body_spoof';
     for (const body of [
       { nome: 'SGS CI forged company_id', company_id: companyBId },
       { nome: 'SGS CI forged companyId', companyId: companyBId },
@@ -315,6 +334,9 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
     cases['rbac.tst-cross-tenant-body-spoof'] = 'PASS';
 
     await recordModuleCases(cases);
+  } catch (error) {
+    console.error('[module-access-diagnostics] stage=' + diagnosticStage);
+    throw error;
   } finally {
     page.off('request', onRequest);
   }

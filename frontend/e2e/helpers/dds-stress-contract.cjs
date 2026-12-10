@@ -1,5 +1,29 @@
 'use strict';
 
+const failureStages = new Set([
+  'runner_setup',
+  'api_readiness',
+  'tenant_a_login',
+  'tenant_b_login',
+  'video_fixture',
+  'backend_preflight',
+  'metrics_preflight',
+  'storage_preflight',
+  'concurrent_dds_setup',
+  'concurrent_uploads',
+  'concurrent_integrity',
+  'concurrent_cleanup',
+  'oversized_upload',
+  'tenant_rate_limit',
+  'storage_recovery',
+  'final_metrics',
+  'report_generation',
+]);
+
+function sanitizeFailureStage(stage) {
+  return failureStages.has(stage) ? stage : 'unknown';
+}
+
 function evaluateConcurrentUploadStatuses(statuses, expectedUploads) {
   const accepted = statuses.filter((status) => status === 201).length;
   const unexpected = statuses.filter((status) => status !== 201).length;
@@ -51,5 +75,6 @@ module.exports = {
   evaluateConcurrentUploadStatuses,
   evaluateRateLimitStatuses,
   processRssDeltaBytes,
+  sanitizeFailureStage,
   sanitizedFailureDetails,
 };

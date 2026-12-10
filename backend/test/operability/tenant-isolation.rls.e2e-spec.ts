@@ -31,6 +31,13 @@ type SitePolicyRow = {
   with_check: string | null;
 };
 
+const MIGRATED_TST_PROFILE_PERMISSIONS = [
+  'can_view_users',
+  'can_manage_users',
+  'can_view_sites',
+  'can_manage_sites',
+];
+
 function requireStringField(payload: unknown, field: string): string {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw new Error('Expected response object is unavailable.');
@@ -50,6 +57,10 @@ describeMigratedRls('TST tenant isolation with migrated PostgreSQL RLS', () => {
   beforeAll(async () => {
     testApp = await TestApp.create();
     await testApp.resetDatabase();
+    await testApp.setupQuery(
+      'UPDATE profiles SET permissoes = $1::jsonb WHERE nome = $2',
+      [JSON.stringify(MIGRATED_TST_PROFILE_PERMISSIONS), Role.TST],
+    );
     tstA = await testApp.loginAs(Role.TST, 'tenantA');
     tstB = await testApp.loginAs(Role.TST, 'tenantB');
   }, 120_000);
@@ -204,7 +215,10 @@ describeMigratedRls('TST tenant isolation with migrated PostgreSQL RLS', () => {
       .request()
       .post('/sites')
       .set({ ...testApp.authHeaders(tstA), ...csrfA })
-      .send({ nome: 'Site criado pelo TST A na suíte RLS', local: 'fixture sintética' });
+      .send({
+        nome: 'Site criado pelo TST A na suíte RLS',
+        local: 'fixture sintética',
+      });
     expect(sameTenantSite.status).toBe(201);
     const sameTenantSiteId = requireStringField(sameTenantSite.body, 'id');
     expect(requireStringField(sameTenantSite.body, 'company_id')).toBe(

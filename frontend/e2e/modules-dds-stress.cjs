@@ -10,6 +10,7 @@ const {
   evaluateConcurrentUploadStatuses,
   evaluateRateLimitStatuses,
   processRssDeltaBytes,
+  sanitizeFailureStage,
   sanitizedFailureDetails,
 } = require('./helpers/dds-stress-contract.cjs');
 
@@ -330,6 +331,8 @@ async function writeReport(result) {
     unhandledRejectionsAfter: result.unhandledRejectionsAfter ?? null,
     cleanupFailures: result.cleanupFailures ?? 0,
     failureClass: result.failureClass ?? null,
+    failureStage:
+      result.status === 'PASS' ? null : sanitizeFailureStage(result.failureStage),
     errorType: result.errorType ?? null,
     errorCode: result.errorCode ?? null,
     errorReasonCode: result.errorReasonCode ?? null,
@@ -348,6 +351,7 @@ async function writeReport(result) {
     '- Rate-limit responses: ' + report.rateLimitStatuses.join(', ') + '\n' +
     '- Induced storage failure response: HTTP ' + (report.failureInducedStatus ?? 'unavailable') + '\n' +
     '- Cleanup failures: ' + report.cleanupFailures + '\n' +
+    '- Failure stage: ' + (report.failureStage ?? 'none') + '\n' +
     '- Backend process RSS (Linux /proc VmRSS; baseline / peak / after): ' +
     (rss ? [rss.baseline, rss.peak, rss.after].map(mib).join(' / ') + ' MiB' : 'unavailable') + '\n' +
     '- Process RSS delta (peak minus baseline): ' +
@@ -402,6 +406,7 @@ async function main() {
   const result = {
     status: 'FAIL',
     failureClass: 'setup_failed',
+    failureStage: 'runner_setup',
     concurrentResponseStatuses: [],
     rateLimitStatuses: [],
     acceptedAndPersisted: 0,
@@ -427,15 +432,18 @@ async function main() {
   let samplingError = false;
 
   try {
+    result.failureStage = 'api_readiness';
     const ready = await api.get(API_ORIGIN + '/health/ready', { timeout: 10_000 });
     expectStatus(ready, [200], 'api_readiness');
 
+    result.failureStage = 'tenant_a_login';
     const tenantA = await loginSynthetic(
       api,
       runtime.LOADTEST_TST_A_CPF,
       runtime.LOADTEST_TST_A_PASSWORD,
       'synthetic_tst_a',
     );
+    result.failureStage = 'tenant_b_login';
     const tenantB = await loginSynthetic(
       api,
       runtime.LOADTEST_TST_B_CPF,
@@ -443,6 +451,7 @@ async function main() {
       'synthetic_tst_b',
     );
 
+    result.failureStage = 'video_fixture';
     const fixture = await readFile(path.join(__dirname, 'fixtures', 'sgs-functional-video.mp4'));
     if (fixture.length < 8 || fixture.subarray(4, 8).toString('ascii') !== 'ftyp') {
       throw new Error('synthetic_video_fixture_invalid');
@@ -455,6 +464,7 @@ async function main() {
     const tooLargeVideo = Buffer.alloc(MAX_FILE_BYTES + 2);
     fixture.copy(tooLargeVideo);
 
+    result.failureStage = 'backend_preflight';
     result.backendBefore = await inspectContainer(apiContainerId);
     if (
       result.backendBefore.state !== 'running' ||
@@ -467,11 +477,14 @@ async function main() {
     if (result.unhandledRejectionsBefore !== 0) {
       throw new Error('backend_unhandled_rejection_present_before_test');
     }
+    result.failureStage = 'metrics_preflight';
     result.initialTempFiles = await collectApiMetrics(apiContainerId);
     assertTempClean(result.initialTempFiles, 'initial');
+    result.failureStage = 'storage_preflight';
     const initialStorage = await summarizeStorage(apiContainerId);
 
     result.failureClass = 'concurrent_upload_contract';
+    result.failureStage = 'concurrent_dds_setup';
     const concurrentDocuments = [];
     for (let index = 0; index < CONCURRENT_UPLOADS; index += 1) {
       const id = await createSyntheticDds(
@@ -507,6 +520,7 @@ async function main() {
       }
     })();
 
+    result.failureStage = 'concurrent_uploads';
     const concurrentResponses = await Promise.all(
       concurrentDocuments.map((documentId, index) =>
         uploadVideo(
@@ -529,6 +543,7 @@ async function main() {
     }
 
     for (const documentId of concurrentDocuments) {
+      result.failureStage = 'concurrent_integrity';
       const attachmentId = await verifyStoredVideo(
         api,
         tenantA,
@@ -550,6 +565,7 @@ async function main() {
     }
 
     for (const attachment of result.attachments) {
+      result.failureStage = 'concurrent_cleanup';
       await deleteAttachment(
         api,
         attachment.session,
@@ -564,6 +580,7 @@ async function main() {
     assertTempClean(await collectApiMetrics(apiContainerId), 'concurrent');
 
     result.failureClass = 'oversized_payload_rejection';
+    result.failureStage = 'oversized_upload';
     const tooLargeDocument = await createSyntheticDds(
       api,
       tenantA,
@@ -591,6 +608,7 @@ async function main() {
     assertTempClean(await collectApiMetrics(apiContainerId), 'oversized');
 
     result.failureClass = 'tenant_rate_limit';
+    result.failureStage = 'tenant_rate_limit';
     const rateLimitDocument = await createSyntheticDds(
       api,
       tenantB,
@@ -670,6 +688,7 @@ async function main() {
     }
     assertTempClean(await collectApiMetrics(apiContainerId), 'rate_limit');
     result.failureClass = 'induced_storage_failure';
+    result.failureStage = 'storage_recovery';
     const failureDocument = await createSyntheticDds(
       api,
       tenantA,
@@ -726,6 +745,7 @@ async function main() {
       ...result.metricsDuring.map((sample) => sample.cgroupFileCacheBytes),
     );
     result.metricsAfter = [];
+    result.failureStage = 'final_metrics';
     for (let index = 0; index < 3; index += 1) {
       await delay(index === 0 ? 1000 : 250);
       result.metricsAfter.push(await collectApiMetrics(apiContainerId));
@@ -866,6 +886,8 @@ async function main() {
         : (report.processRssDeltaBytes / (1024 * 1024)).toFixed(1)) +
       ' failure_class=' +
       (report.failureClass ?? 'none') +
+      ' failure_stage=' +
+      (report.failureStage ?? 'none') +
       ' error_type=' +
       (report.errorType ?? 'NA') +
       ' error_code=' +
@@ -881,6 +903,7 @@ main().catch(async (error) => {
     const report = await writeReport({
       status: 'FAIL',
       failureClass: 'test_runner_error',
+      failureStage: 'report_generation',
       ...sanitizedFailureDetails(error),
     });
     console.log('DDS-DOS-001 ' + report.status + ' failure_class=' + report.failureClass);
