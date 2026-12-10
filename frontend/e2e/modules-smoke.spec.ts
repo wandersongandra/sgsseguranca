@@ -95,11 +95,13 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
   page.off('pageerror', onPageError);
   page.off('response', onResponse);
   await recordModuleCases(results);
-  expect(
-    Object.entries(results)
-      .filter(([, result]) => result === 'FAIL')
-      .map(([key]) => `${key}[${routeDiagnostics[key] || 'unclassified'}]`),
-  ).toEqual([]);
+  const failedRouteDiagnostics = Object.entries(results)
+    .filter(([, result]) => result === 'FAIL')
+    .map(([key]) => `${key}[${routeDiagnostics[key] || 'unclassified'}]`);
+  if (failedRouteDiagnostics.length > 0) {
+    console.error(`[module-route-failures] ${failedRouteDiagnostics.join(';')}`);
+  }
+  expect(failedRouteDiagnostics).toEqual([]);
 }
 
 const groupOne: RouteCase[] = [
