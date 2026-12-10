@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const SafeModuleReporter = require('./safe-module-reporter.cjs');
 
 const aggregatorPath = path.join(__dirname, 'aggregate-module-reports.cjs');
 
@@ -62,4 +63,58 @@ test('fails closed when a module case is missing', () => {
   assert.equal(exitCode, 1);
   assert.equal(report.status, 'failed');
   assert.equal(report.routes.status, 'FAIL');
+});
+
+test('writes sanitized global Playwright errors to the shard report', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'sgs-module-reporter-'));
+  const previousDirectory = process.env.MODULE_REPORT_DIR;
+  const previousShard = process.env.MODULE_SHARD;
+  process.env.MODULE_REPORT_DIR = directory;
+  process.env.MODULE_SHARD = '2';
+  t.after(() => {
+    if (previousDirectory === undefined) delete process.env.MODULE_REPORT_DIR;
+    else process.env.MODULE_REPORT_DIR = previousDirectory;
+    if (previousShard === undefined) delete process.env.MODULE_SHARD;
+    else process.env.MODULE_SHARD = previousShard;
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+
+  const reporter = new SafeModuleReporter();
+  reporter.onBegin({}, { allTests: () => [] });
+  reporter.onError(
+    new Error(
+      [
+        'Login failed for 12345678901 user@example.invalid secret=synthetic-secret {"secret":"json-secret"} ',
+        'postgresql://db.invalid/sst_test ',
+        'https://localhost:8089/auth/login/reset-token?refresh_token=private-value ',
+        '{"session":"synthetic-session"} Cookie: session=synthetic-cookie; csrf=synthetic-cookie',
+      ].join(''),
+    ),
+  );
+  reporter.onEnd({ status: 'failed' });
+
+  const report = JSON.parse(
+    fs.readFileSync(path.join(directory, 'modules-report-shard-2.json'), 'utf8'),
+  );
+  const serialized = JSON.stringify(report);
+  assert.equal(report.globalErrors.length, 1);
+  assert.match(serialized, /IDENTIFIER REDACTED/);
+  assert.match(serialized, /EMAIL REDACTED/);
+  assert.match(serialized, /CREDENTIAL REDACTED/);
+  assert.match(serialized, /URL REDACTED/);
+  assert.match(serialized, /COOKIE REDACTED/);
+  for (const value of [
+    '12345678901',
+    'user@example.invalid',
+    'private-value',
+    'synthetic-secret',
+    'json-secret',
+    'synthetic-session',
+    'synthetic-cookie',
+    'reset-token',
+    'db.invalid',
+    'sst_test',
+  ]) {
+    assert.equal(serialized.includes(value), false);
+  }
 });

@@ -11,23 +11,57 @@ const accounts = [
     cpf: 'SGS_FUNCTIONAL_ADMIN_CPF',
     password: 'SGS_FUNCTIONAL_ADMIN_PASSWORD',
     state: 'SGS_MODULE_ADMIN_STATE_FILE',
+    role: 'company admin',
   },
   {
     cpf: 'SGS_MODULE_TST_CPF',
     password: 'SGS_MODULE_TST_PASSWORD',
     state: 'SGS_MODULE_TST_STATE_FILE',
+    role: 'TST',
   },
   {
     cpf: 'SGS_MODULE_WORKER_CPF',
     password: 'SGS_MODULE_WORKER_PASSWORD',
     state: 'SGS_MODULE_WORKER_STATE_FILE',
+    role: 'worker',
   },
 ] as const;
 
+const credentialPattern = new RegExp(
+  String.raw`\b[\w-]*(?:token|secret|password|key|credential|authorization|session)[\w-]*["']?` +
+    String.raw`\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s]+)`,
+  'gi',
+);
+const cookiePattern = /\b[\w-]*cookie["']?\s*[:=]\s*[^\r\n]*/gi;
+
+function sanitizeSetupDiagnostic(message: string): string {
+  return message
+    .replace(/[A-Za-z][A-Za-z\d+.-]*:\/\/[^\s<>"']+/gi, '[URL REDACTED]')
+    .replace(/\?[^\s"']*/g, '')
+    .replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]')
+    .replace(/\bBasic\s+\S+/gi, 'Basic [REDACTED]')
+    .replace(cookiePattern, '[COOKIE REDACTED]')
+    .replace(credentialPattern, '[CREDENTIAL REDACTED]')
+    .replace(/\b\d{11}\b/g, '[IDENTIFIER REDACTED]')
+    .replace(
+      /\b(?:\+?55[\s.-]?)?(?:\(?\d{2}\)?[\s.-]?)?\d{4,5}[\s.-]?\d{4}\b/g,
+      '[PHONE REDACTED]',
+    )
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[EMAIL REDACTED]')
+    .replace(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, '[ID REDACTED]')
+    .replace(/\b[A-Za-z0-9+/_=-]{32,}\b/g, '[VALUE REDACTED]')
+    .replace(/\b[A-Z]:\\Users\\[^\\\s]+/gi, '[USER PATH REDACTED]')
+    .replace(/\s+/g, ' ')
+    .slice(0, 400);
+}
+
 export default async function globalSetup(): Promise<void> {
-  const browser = await chromium.launch();
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+  let stage = 'browser launch';
   try {
+    browser = await chromium.launch();
     for (const account of accounts) {
+      stage = `${account.role} login`;
       const context = await browser.newContext({
         baseURL: requireRunnerEnv('PLAYWRIGHT_BASE_URL'),
         ignoreHTTPSErrors: true,
@@ -48,9 +82,15 @@ export default async function globalSetup(): Promise<void> {
       }
     }
 
+    stage = 'synthetic MFA seed validation';
     const seed = await readFile(requireRunnerEnv('SGS_FUNCTIONAL_MFA_SECRET_FILE'), 'utf8');
     if (!seed.trim()) throw new Error('Synthetic MFA setup did not produce a seed.');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown setup error.';
+    const safeMessage = sanitizeSetupDiagnostic(message);
+    console.error(`[module-global-setup] ${stage} failed: ${safeMessage}`);
+    throw new Error(`Module browser setup failed during ${stage}.`);
   } finally {
-    await browser.close();
+    await browser?.close();
   }
 }
