@@ -1,0 +1,46 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const {
+  evaluateConcurrentUploadStatuses,
+  evaluateRateLimitStatuses,
+  processRssDeltaBytes,
+} = require('./dds-stress-contract.cjs');
+
+test('concurrent upload contract rejects zero accepted uploads', () => {
+  const result = evaluateConcurrentUploadStatuses([413, 429, 413, 429, 413], 5);
+  assert.equal(result.passed, false);
+  assert.equal(result.accepted, 0);
+});
+
+test('concurrent upload contract rejects fewer than the expected uploads', () => {
+  const result = evaluateConcurrentUploadStatuses([201, 201, 201, 201, 429], 5);
+  assert.equal(result.passed, false);
+  assert.equal(result.accepted, 4);
+});
+
+test('concurrent upload contract accepts only the full successful batch', () => {
+  const result = evaluateConcurrentUploadStatuses([201, 201, 201, 201, 201], 5);
+  assert.equal(result.passed, true);
+});
+
+test('rate-limit contract requires the configured number of accepted requests and one 429', () => {
+  assert.equal(
+    evaluateRateLimitStatuses([...Array(10).fill(201), 429], 10).passed,
+    true,
+  );
+  assert.equal(
+    evaluateRateLimitStatuses([...Array(10).fill(429), 429], 10).passed,
+    false,
+  );
+  assert.equal(
+    evaluateRateLimitStatuses([...Array(9).fill(201), 429, 429], 10).passed,
+    false,
+  );
+});
+
+test('process RSS delta uses bytes and does not report negative growth', () => {
+  assert.equal(processRssDeltaBytes(100 * 1024 * 1024, 350 * 1024 * 1024), 250 * 1024 * 1024);
+  assert.equal(processRssDeltaBytes(350, 100), 0);
+});

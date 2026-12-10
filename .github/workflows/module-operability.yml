@@ -68,6 +68,7 @@ jobs:
       E2E_DATABASE_USER: sgs_app
       E2E_DATABASE_NAME: sst_test
       E2E_PRESERVE_MIGRATED_SCHEMA: true
+      E2E_REQUIRE_MIGRATED_RLS: true
       DATABASE_SSL: false
       REDIS_HOST: 127.0.0.1
       REDIS_PORT: 6379
@@ -129,6 +130,9 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: backend/package-lock.json
+
+      - name: Verify DDS stress regression contract
+        run: node --test ../frontend/e2e/helpers/dds-stress-contract.test.cjs
 
       - name: Install dependencies
         run: npm ci
@@ -400,7 +404,7 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      - name: Run five concurrent maximum-size DDS uploads
+      - name: Run DDS concurrency, rejection, rate-limit and recovery scenarios
         timeout-minutes: 25
         working-directory: frontend
         run: node e2e/modules-dds-stress.cjs
