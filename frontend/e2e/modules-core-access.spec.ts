@@ -14,6 +14,12 @@ test('module access change accepts step-up from an MFA-enabled company admin', a
 }) => {
   const page = modulePage;
   await page.goto('/dashboard/settings');
+  const onboardingClose = page.getByRole('button', { name: 'Fechar modal' });
+  const onboardingVisible = await onboardingClose
+    .waitFor({ state: 'visible', timeout: 3_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (onboardingVisible) await onboardingClose.click();
   await expect(page.getByRole('heading', { name: 'Módulos por usuário' })).toBeVisible();
 
   await page.getByPlaceholder('Nome, CPF ou e-mail').fill('SGS_LOADTEST_SYNTHETIC Worker A');
