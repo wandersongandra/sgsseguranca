@@ -19,6 +19,8 @@ compose=(
 startup_ready=false
 api_edge_http_status=000
 api_edge_curl_exit=0
+s3mock_http_status=000
+s3mock_curl_exit=0
 diagnose_startup_failure() {
   local exit_code=$?
   trap - EXIT
@@ -28,8 +30,10 @@ diagnose_startup_failure() {
     "${compose[@]}" ps -a --format '{{.Service}} state={{.State}}' 2>/dev/null || true
     printf 'API edge readiness probe: http_status=%s curl_exit=%s\n' \
       "$api_edge_http_status" "$api_edge_curl_exit"
+    printf 'S3Mock readiness probe: http_status=%s curl_exit=%s\n' \
+      "$s3mock_http_status" "$s3mock_curl_exit"
 
-    for service in api-loadtest mailpit-loadtest proxy-loadtest; do
+    for service in api-loadtest mailpit-loadtest proxy-loadtest s3mock-loadtest; do
       local container_id
       container_id="$("${compose[@]}" ps -a -q "$service" 2>/dev/null | head -n 1)"
       if [[ "$container_id" =~ ^[0-9a-f]{12,64}$ ]]; then
@@ -37,6 +41,10 @@ diagnose_startup_failure() {
           "$container_id" 2>/dev/null || true
         if [[ "$service" == api-loadtest ]]; then
           docker inspect --format 'api-loadtest health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' \
+            "$container_id" 2>/dev/null || true
+        fi
+        if [[ "$service" == s3mock-loadtest ]]; then
+          docker inspect --format 's3mock-loadtest health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}} published_ports={{json .NetworkSettings.Ports}}' \
             "$container_id" 2>/dev/null || true
         fi
         if [[ "$service" == mailpit-loadtest ]]; then
@@ -130,11 +138,19 @@ for attempt in $(seq 1 120); do
 done
 
 for attempt in $(seq 1 60); do
-  if curl --fail --silent --max-time 5 http://127.0.0.1:9000/favicon.ico >/dev/null; then
+  if s3mock_http_status="$(curl --noproxy '*' --fail --silent --output /dev/null \
+    --max-time 5 --write-out '%{http_code}' \
+    http://127.0.0.1:9000/favicon.ico)"; then
+    s3mock_curl_exit=0
+  else
+    s3mock_curl_exit=$?
+  fi
+  if [[ "$s3mock_http_status" == 200 ]]; then
     break
   fi
   if [[ "$attempt" -eq 60 ]]; then
-    echo 'Disposable S3Mock did not become ready.'
+    printf 'Disposable S3Mock did not become ready (http_status=%s curl_exit=%s).\n' \
+      "$s3mock_http_status" "$s3mock_curl_exit"
     exit 1
   fi
   sleep 2
