@@ -12,8 +12,9 @@ type RouteCase = { key: string; path: string };
 async function checkRoutes(page: import('@playwright/test').Page, routes: RouteCase[]) {
   const apiOrigin = new URL(requireRunnerEnv('NEXT_PUBLIC_API_URL')).origin;
   const results: Record<string, 'PASS' | 'FAIL'> = {};
+  const routeDiagnostics: Record<string, string> = {};
   let pageErrors = 0;
-  let apiErrors = 0;
+  const apiErrorStatuses: number[] = [];
   const onPageError = () => {
     pageErrors += 1;
   };
@@ -23,10 +24,10 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
         new URL(response.url()).origin === apiOrigin &&
         (response.status() >= 500 || response.status() === 429)
       ) {
-        apiErrors += 1;
+        apiErrorStatuses.push(response.status());
       }
     } catch {
-      apiErrors += 1;
+      apiErrorStatuses.push(-1);
     }
   };
   page.on('pageerror', onPageError);
@@ -34,30 +35,60 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
 
   for (const route of routes) {
     const previousPageErrors = pageErrors;
-    const previousApiErrors = apiErrors;
+    const previousApiErrors = apiErrorStatuses.length;
+    let navigationStatus: number | null = null;
+    let sessionStatus: number | null = null;
+    let finalPathMatched: boolean | null = null;
+    let caughtRouteError = false;
     try {
       const sessionPromise = page.waitForResponse(
         (response) =>
+          new URL(response.url()).origin === apiOrigin &&
           new URL(response.url()).pathname.endsWith('/auth/me') &&
           response.request().method() === 'GET',
         { timeout: 20_000 },
       );
       const navigation = await page.goto(route.path, { waitUntil: 'domcontentloaded' });
+      navigationStatus = navigation?.status() ?? null;
       const session = await sessionPromise;
+      sessionStatus = session.status();
       await expect(page.locator('body')).toBeVisible();
       await page.waitForTimeout(250);
       const requestedPath = new URL(route.path, page.url()).pathname.replace(/\/$/, '') || '/';
       const finalPath = new URL(page.url()).pathname.replace(/\/$/, '') || '/';
+      finalPathMatched = finalPath === requestedPath;
+      const routePageErrors = pageErrors - previousPageErrors;
+      const routeApiErrorStatuses = apiErrorStatuses.slice(previousApiErrors);
       results[route.key] =
-        Boolean(navigation && navigation.status() < 400) &&
-        session.status() === 200 &&
-        finalPath === requestedPath &&
-        pageErrors === previousPageErrors &&
-        apiErrors === previousApiErrors
+        Boolean(navigation) &&
+        navigationStatus !== null &&
+        navigationStatus < 400 &&
+        sessionStatus === 200 &&
+        finalPathMatched === true &&
+        routePageErrors === 0 &&
+        routeApiErrorStatuses.length === 0
           ? 'PASS'
           : 'FAIL';
     } catch {
       results[route.key] = 'FAIL';
+      caughtRouteError = true;
+    }
+
+    if (results[route.key] === 'FAIL') {
+      const reasons: string[] = [];
+      if (navigationStatus === null) reasons.push('navigation_missing');
+      else if (navigationStatus >= 400) reasons.push(`navigation_http_${navigationStatus}`);
+      if (sessionStatus === null) reasons.push('auth_me_missing');
+      else if (sessionStatus !== 200) reasons.push(`auth_me_http_${sessionStatus}`);
+      if (finalPathMatched === false) reasons.push('final_path_mismatch');
+      const routePageErrors = pageErrors - previousPageErrors;
+      if (routePageErrors > 0) reasons.push(`page_errors_${routePageErrors}`);
+      const routeApiErrorStatuses = apiErrorStatuses.slice(previousApiErrors);
+      if (routeApiErrorStatuses.length > 0) {
+        reasons.push(`api_error_statuses_${routeApiErrorStatuses.join('_')}`);
+      }
+      if (caughtRouteError) reasons.push('route_exception');
+      routeDiagnostics[route.key] = reasons.join(',') || 'unclassified';
     }
   }
 
@@ -67,7 +98,7 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
   expect(
     Object.entries(results)
       .filter(([, result]) => result === 'FAIL')
-      .map(([key]) => key),
+      .map(([key]) => `${key}[${routeDiagnostics[key] || 'unclassified'}]`),
   ).toEqual([]);
 }
 
