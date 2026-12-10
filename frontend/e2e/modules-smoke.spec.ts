@@ -98,10 +98,12 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
   const failedRouteDiagnostics = Object.entries(results)
     .filter(([, result]) => result === 'FAIL')
     .map(([key]) => `${key}[${routeDiagnostics[key] || 'unclassified'}]`);
-  if (failedRouteDiagnostics.length > 0) {
-    console.error(`[module-route-failures] ${failedRouteDiagnostics.join(';')}`);
-  }
-  expect(failedRouteDiagnostics).toEqual([]);
+  expect(
+    failedRouteDiagnostics,
+    failedRouteDiagnostics.length > 0
+      ? `[module-route-failures] ${failedRouteDiagnostics.join(';')}`
+      : undefined,
+  ).toEqual([]);
 }
 
 const groupOne: RouteCase[] = [

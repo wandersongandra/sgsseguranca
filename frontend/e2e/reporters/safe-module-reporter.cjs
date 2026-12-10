@@ -7,6 +7,53 @@ const credentialPattern = new RegExp(
   'gi',
 );
 const cookiePattern = /\b[\w-]*cookie["']?\s*[:=]\s*[^\r\n]*/gi;
+const moduleRouteFailureMarker = '[module-route-failures]';
+const moduleRouteKeyPattern = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/;
+const moduleRouteReasonPatterns = [
+  /^navigation_missing$/,
+  /^navigation_http_[1-5]\d{2}$/,
+  /^auth_me_missing$/,
+  /^auth_me_http_[1-5]\d{2}$/,
+  /^final_path_mismatch$/,
+  /^page_errors_[1-9]\d{0,3}$/,
+  /^api_error_statuses_(?:-1|[1-5]\d{2})(?:_(?:-1|[1-5]\d{2})){0,31}$/,
+  /^route_exception$/,
+  /^unclassified$/,
+];
+
+function sanitizeModuleRouteFailures(error) {
+  const lines = String(error?.message || '').split(/\r?\n/);
+  for (const line of lines) {
+    const markerIndex = line.indexOf(moduleRouteFailureMarker);
+    if (markerIndex < 0) continue;
+
+    const payload = line.slice(markerIndex + moduleRouteFailureMarker.length).trim();
+    if (!payload || payload.length > 4096) return null;
+    const entries = payload.split(';');
+    if (entries.length > 30) return null;
+
+    const seenKeys = new Set();
+    const sanitizedEntries = [];
+    for (const entry of entries) {
+      const match = /^([a-z][a-z0-9]*(?:[.-][a-z0-9]+)*)\[([^\]]+)\]$/.exec(entry);
+      if (!match || !moduleRouteKeyPattern.test(match[1]) || seenKeys.has(match[1])) {
+        return null;
+      }
+      const reasons = match[2].split(',');
+      if (
+        reasons.length > 8 ||
+        reasons.some((reason) => !moduleRouteReasonPatterns.some((pattern) => pattern.test(reason)))
+      ) {
+        return null;
+      }
+      seenKeys.add(match[1]);
+      sanitizedEntries.push(`${match[1]}[${reasons.join(',')}]`);
+    }
+
+    return `${moduleRouteFailureMarker} ${sanitizedEntries.join(';')}`;
+  }
+  return null;
+}
 
 function sanitizeError(error) {
   const message = String(error?.message || 'Unknown runner error')
@@ -42,6 +89,23 @@ class SafeModuleReporter {
   onError(error) {
     if (this.globalErrors.length < 5) {
       this.globalErrors.push(sanitizeError(error));
+    }
+  }
+
+  onTestEnd(...args) {
+    const result = args[1];
+    if (result.status === 'passed') return;
+    const errors = Array.isArray(result.errors)
+      ? result.errors
+      : result.error
+        ? [result.error]
+        : [];
+    for (const error of errors) {
+      const diagnostic = sanitizeModuleRouteFailures(error);
+      if (diagnostic) {
+        process.stderr.write(`${diagnostic}\n`);
+        return;
+      }
     }
   }
 

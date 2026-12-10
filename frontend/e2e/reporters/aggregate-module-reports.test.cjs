@@ -118,3 +118,60 @@ test('writes sanitized global Playwright errors to the shard report', (t) => {
     assert.equal(serialized.includes(value), false);
   }
 });
+
+test('forwards only allowlisted module route diagnostics from failed tests', () => {
+  const reporter = new SafeModuleReporter();
+  const originalWrite = process.stderr.write;
+  let output = '';
+  process.stderr.write = (chunk) => {
+    output += String(chunk);
+    return true;
+  };
+
+  try {
+    reporter.onTestEnd({}, {
+      status: 'failed',
+      errors: [
+        {
+          message:
+            'Error: [module-route-failures] companies.edit.synthetic[auth_me_http_401];sites.new[route_exception]\n' +
+            'untrusted error details are ignored',
+        },
+      ],
+    });
+  } finally {
+    process.stderr.write = originalWrite;
+  }
+
+  assert.equal(
+    output,
+    '[module-route-failures] companies.edit.synthetic[auth_me_http_401];sites.new[route_exception]\n',
+  );
+  assert.equal(output.includes('untrusted error details'), false);
+});
+
+test('suppresses malformed module route diagnostics', () => {
+  const reporter = new SafeModuleReporter();
+  const originalWrite = process.stderr.write;
+  let output = '';
+  process.stderr.write = (chunk) => {
+    output += String(chunk);
+    return true;
+  };
+
+  try {
+    reporter.onTestEnd({}, {
+      status: 'failed',
+      errors: [
+        {
+          message:
+            '[module-route-failures] companies.edit[password=synthetic-value];sites.new[route_exception]',
+        },
+      ],
+    });
+  } finally {
+    process.stderr.write = originalWrite;
+  }
+
+  assert.equal(output, '');
+});
