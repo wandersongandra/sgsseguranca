@@ -182,3 +182,56 @@ test('suppresses malformed module route diagnostics from worker stderr', () => {
 
   assert.equal(output, '');
 });
+
+function captureStderr(run) {
+  const originalWrite = process.stderr.write;
+  let output = '';
+  process.stderr.write = (chunk) => {
+    output += String(chunk);
+    return true;
+  };
+  try {
+    run();
+  } finally {
+    process.stderr.write = originalWrite;
+  }
+  return output;
+}
+
+test('forwards session diagnostics of failed routes', () => {
+  const reporter = new SafeModuleReporter();
+  const output = captureStderr(() =>
+    reporter.onStdErr(
+      '[module-route-failures] documentos.new[auth_profile_missing,ended_at_login,' +
+        'auth_csrf200x1_refresh401x1_me401x2,refresh_refresh_token_replayedx1]\n',
+    ),
+  );
+
+  assert.equal(
+    output,
+    '[module-route-failures] documentos.new[auth_profile_missing,ended_at_login,' +
+      'auth_csrf200x1_refresh401x1_me401x2,refresh_refresh_token_replayedx1]\n',
+  );
+});
+
+test('forwards module access diagnostics made only of allowlisted facts', () => {
+  const reporter = new SafeModuleReporter();
+  const line =
+    '[module-access-diagnostics] stage=search_result usersGet=2 usersStatus=200x2 ' +
+    'usersSearchGet=1 usersSearchStatus=200x1 lastSearchCount=1 searchValueLength=31 ' +
+    'optionCount=2 errorToast=false onSettings=true onLogin=false';
+  const output = captureStderr(() => reporter.onStdErr(`${line}\n`));
+
+  assert.equal(output, `${line}\n`);
+});
+
+test('drops module access diagnostics with unknown keys or values', () => {
+  const reporter = new SafeModuleReporter();
+  const output = captureStderr(() => {
+    reporter.onStdErr('[module-access-diagnostics] stage=search_result token=synthetic-value\n');
+    reporter.onStdErr('[module-access-diagnostics] stage=Search-Result usersGet=2\n');
+    reporter.onStdErr('[module-access-diagnostics] usersStatus=200x2_name\n');
+  });
+
+  assert.equal(output, '');
+});

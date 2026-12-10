@@ -276,10 +276,16 @@ export function UserModuleAccessManager({
   }
 
   return (
-    <div className="rounded-xl border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-6 shadow-sm">
+    <section
+      aria-labelledby="module-access-title"
+      className="rounded-xl border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-6 shadow-sm"
+    >
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-lg font-semibold text-[var(--ds-color-text-primary)]">
+          <h2
+            id="module-access-title"
+            className="text-lg font-semibold text-[var(--ds-color-text-primary)]"
+          >
             Módulos por usuário
           </h2>
           <p className="text-sm text-[var(--ds-color-text-secondary)]">
@@ -338,12 +344,16 @@ export function UserModuleAccessManager({
             </div>
           )}
 
-          <label className="block text-sm font-medium text-[var(--ds-color-text-secondary)]">
+          <label
+            htmlFor="module-access-user-search"
+            className="block text-sm font-medium text-[var(--ds-color-text-secondary)]"
+          >
             Buscar usuário
           </label>
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ds-color-text-secondary)]" />
             <input
+              id="module-access-user-search"
               type="search"
               value={userSearch}
               onChange={(event) => setUserSearch(event.target.value)}
@@ -353,10 +363,14 @@ export function UserModuleAccessManager({
             />
           </div>
 
-          <label className="block text-sm font-medium text-[var(--ds-color-text-secondary)]">
+          <label
+            htmlFor="module-access-user"
+            className="block text-sm font-medium text-[var(--ds-color-text-secondary)]"
+          >
             Usuário
           </label>
           <select
+            id="module-access-user"
             value={selectedUserId}
             onChange={(event) => setSelectedUserId(event.target.value)}
             className="w-full rounded-md border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-sm text-[var(--ds-color-text-primary)]"
@@ -533,6 +547,6 @@ export function UserModuleAccessManager({
           Nenhum módulo configurável disponível.
         </div>
       )}
-    </div>
+    </section>
   );
 }

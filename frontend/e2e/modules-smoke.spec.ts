@@ -4,10 +4,7 @@ import {
   externalRequestAttempts,
   writeFailureArtifacts,
 } from './helpers/local-stack-guard';
-import {
-  recordModuleCases,
-  recordModuleRouteDiagnostics,
-} from './helpers/module-report';
+import { recordModuleCases, recordModuleRouteDiagnostics } from './helpers/module-report';
 import { requireRunnerEnv } from './helpers/auth-bootstrap';
 
 type RouteCase = { key: string; path: string; expectedPath?: string };
@@ -51,6 +48,29 @@ function countStatuses(statuses: number[]): Record<string, number> {
   }, {});
 }
 
+function countValues(values: string[]): Record<string, number> {
+  return values.reduce<Record<string, number>>((counts, value) => {
+    counts[value] = (counts[value] || 0) + 1;
+    return counts;
+  }, {});
+}
+
+/** `csrf200x1_refresh401x2`: auth calls of one route, in order of first use. */
+function summarizeCalls(calls: string[]): string {
+  return Object.entries(countValues(calls))
+    .slice(0, 12)
+    .map(([call, count]) => `${call}x${count}`)
+    .join('_');
+}
+
+function currentPathname(page: import('@playwright/test').Page): string {
+  try {
+    return new URL(page.url()).pathname.replace(/\/$/, '') || '/';
+  } catch {
+    return '';
+  }
+}
+
 async function checkRoutes(page: import('@playwright/test').Page, routes: RouteCase[]) {
   const apiOrigin = new URL(requireRunnerEnv('NEXT_PUBLIC_API_URL')).origin;
   const results: Record<string, 'PASS' | 'FAIL'> = {};
@@ -63,6 +83,9 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
     me: [] as number[],
   };
   const refreshFailureKinds: Promise<string>[] = [];
+  // Per-route view of the same calls, reported for failed routes only.
+  let routeAuthCalls: string[] = [];
+  let routeRefreshFailureKinds: Promise<string>[] = [];
   const refreshRequestMetadata: Promise<{
     hasRefreshTokenCookie: boolean;
     hasRefreshCsrfCookie: boolean;
@@ -83,15 +106,17 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
       const method = response.request().method();
       if (pathname === '/auth/csrf' && method === 'GET') {
         authEndpointStatuses.csrf.push(response.status());
+        routeAuthCalls.push(`csrf${response.status()}`);
       } else if (pathname === '/auth/refresh' && method === 'POST') {
         authEndpointStatuses.refresh.push(response.status());
+        routeAuthCalls.push(`refresh${response.status()}`);
         if (response.status() >= 400) {
-          refreshFailureKinds.push(
-            response.json().then(
-              (body: unknown) => classifyRefreshFailure(response.status(), body),
-              () => classifyRefreshFailure(response.status()),
-            ),
+          const kind = response.json().then(
+            (body: unknown) => classifyRefreshFailure(response.status(), body),
+            () => classifyRefreshFailure(response.status()),
           );
+          refreshFailureKinds.push(kind);
+          routeRefreshFailureKinds.push(kind);
         }
         refreshRequestMetadata.push(
           response
@@ -99,10 +124,8 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
             .allHeaders()
             .then((headers) => {
               const cookie = headers.cookie || '';
-              const refreshToken =
-                cookie.match(/(?:^|;\s*)refresh_token=([^;]*)/)?.[1] || '';
-              const refreshCsrfCookie =
-                cookie.match(/(?:^|;\s*)refresh_csrf=([^;]*)/)?.[1] || '';
+              const refreshToken = cookie.match(/(?:^|;\s*)refresh_token=([^;]*)/)?.[1] || '';
+              const refreshCsrfCookie = cookie.match(/(?:^|;\s*)refresh_csrf=([^;]*)/)?.[1] || '';
               const refreshCsrfHeader = (headers['x-refresh-csrf'] || '').trim();
               return {
                 hasRefreshTokenCookie: /(?:^|;\s*)refresh_token=/.test(cookie),
@@ -125,6 +148,7 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
         );
       } else if (pathname === '/auth/me' && method === 'GET') {
         authEndpointStatuses.me.push(response.status());
+        routeAuthCalls.push(`me${response.status()}`);
       }
 
       if (response.status() >= 500 || response.status() === 429) {
@@ -138,6 +162,8 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
   page.on('response', onResponse);
 
   for (const route of routes) {
+    routeAuthCalls = [];
+    routeRefreshFailureKinds = [];
     const previousPageErrors = pageErrors;
     const previousApiErrors = apiErrorStatuses.length;
     let navigationStatus: number | null = null;
@@ -145,8 +171,10 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
     let authenticatedProfileVisible = false;
     let caughtRouteError = false;
     const expectedPath =
-      new URL(route.expectedPath ?? route.path, requireRunnerEnv('PLAYWRIGHT_BASE_URL'))
-        .pathname.replace(/\/$/, '') || '/';
+      new URL(
+        route.expectedPath ?? route.path,
+        requireRunnerEnv('PLAYWRIGHT_BASE_URL'),
+      ).pathname.replace(/\/$/, '') || '/';
     try {
       // Each hard navigation can issue two refresh requests; keep below the 20/min throttle.
       const delayMs = Math.max(
@@ -160,10 +188,9 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
       await expect(page.locator('body')).toBeVisible();
       finalPathMatched = false;
       try {
-        await page.waitForURL(
-          (url) => (url.pathname.replace(/\/$/, '') || '/') === expectedPath,
-          { timeout: 5_000 },
-        );
+        await page.waitForURL((url) => (url.pathname.replace(/\/$/, '') || '/') === expectedPath, {
+          timeout: 5_000,
+        });
         finalPathMatched = true;
       } catch {
         finalPathMatched = false;
@@ -214,6 +241,18 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
         reasons.push(`api_error_statuses_${statusSummary}`);
       }
       if (caughtRouteError) reasons.push('route_exception');
+      // Where the page ended up (path only) and which auth calls this route
+      // made, so a lost session is told apart from a slow page.
+      const endedAtPath = currentPathname(page);
+      if (endedAtPath !== expectedPath) {
+        reasons.push(endedAtPath.startsWith('/login') ? 'ended_at_login' : 'ended_at_other');
+      }
+      const authCalls = summarizeCalls(routeAuthCalls);
+      if (authCalls) reasons.push(`auth_${authCalls}`);
+      const routeKinds = await Promise.all(routeRefreshFailureKinds);
+      for (const [kind, count] of Object.entries(countValues(routeKinds))) {
+        reasons.push(`refresh_${kind}x${count}`);
+      }
       routeDiagnostics[route.key] = reasons.join(',') || 'unclassified';
     }
   }
@@ -242,10 +281,8 @@ async function checkRoutes(page: import('@playwright/test').Page, routes: RouteC
       total: refreshRequestFacts.length,
       withRefreshTokenCookie: refreshRequestFacts.filter((item) => item.hasRefreshTokenCookie)
         .length,
-      withRefreshCsrfCookie: refreshRequestFacts.filter((item) => item.hasRefreshCsrfCookie)
-        .length,
-      withRefreshCsrfHeader: refreshRequestFacts.filter((item) => item.hasRefreshCsrfHeader)
-        .length,
+      withRefreshCsrfCookie: refreshRequestFacts.filter((item) => item.hasRefreshCsrfCookie).length,
+      withRefreshCsrfHeader: refreshRequestFacts.filter((item) => item.hasRefreshCsrfHeader).length,
       withNonEmptyRefreshTokenCookie: refreshRequestFacts.filter(
         (item) => item.hasNonEmptyRefreshTokenCookie,
       ).length,

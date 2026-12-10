@@ -289,9 +289,12 @@ jobs:
         if: always() && steps.browser_tests.outcome != 'skipped'
         env:
           MODULE_SHARD: "${{ matrix.shard }}"
+        # Also printed to the log: counts, route keys and reason codes only.
         run: |
           report="$RUNNER_TEMP/module-report/modules-report-shard-$MODULE_SHARD.md"
-          if [[ -f "$report" ]]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [[ -f "$report" ]]; then tee -a "$GITHUB_STEP_SUMMARY" < "$report"; fi
+          diagnostics="$RUNNER_TEMP/module-report/module-diagnostics-shard-$MODULE_SHARD.json"
+          if [[ -f "$diagnostics" ]]; then cat "$diagnostics"; fi
 
       - name: Upload sanitized report and failure screenshots
         if: always()

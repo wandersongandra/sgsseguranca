@@ -25,6 +25,13 @@ export const test = base.extend<{}, { modulePage: Page }>({
       const page = await context.newPage();
       await installLocalStackRequestGuard(page);
       await use(page);
+      // Every refresh rotates the refresh token, and replaying a rotated one
+      // makes the API revoke all of the user's sessions. Playwright starts a
+      // new worker after a failed test; saving the session this worker ended
+      // with lets the next one continue it instead of replaying the token the
+      // global setup captured.
+      await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => undefined);
+      await context.storageState({ path: requireRunnerEnv(stateName) }).catch(() => undefined);
       await context.close();
     },
     { scope: 'worker' },

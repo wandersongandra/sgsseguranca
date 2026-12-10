@@ -9,6 +9,23 @@ const credentialPattern = new RegExp(
 const cookiePattern = /\b[\w-]*cookie["']?\s*[:=]\s*[^\r\n]*/gi;
 const moduleRouteFailureMarker = '[module-route-failures]';
 const moduleRouteKeyPattern = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/;
+const refreshFailureKinds = [
+  'origin_rejected',
+  'csrf_missing',
+  'csrf_mismatch',
+  'refresh_token_missing',
+  'refresh_token_invalid',
+  'refresh_token_replayed',
+  'identity_invalid',
+  'tenant_context_changed',
+  'context_binding_mismatch',
+  'identity_context_unresolved',
+  'rate_limited',
+  'unauthorized_other',
+  'forbidden_other',
+  'server_error',
+  'http_error_other',
+];
 const moduleRouteReasonPatterns = [
   /^navigation_missing$/,
   /^navigation_http_[1-5]\d{2}$/,
@@ -18,7 +35,40 @@ const moduleRouteReasonPatterns = [
   /^api_error_statuses_(?:(?:-1|[1-5]\d{2})x[1-9]\d{0,5})(?:_(?:(?:-1|[1-5]\d{2})x[1-9]\d{0,5})){0,15}$/,
   /^route_exception$/,
   /^unclassified$/,
+  /^ended_at_(?:login|other)$/,
+  /^auth_(?:csrf|refresh|me)[1-5]\d{2}x[1-9]\d{0,3}(?:_(?:csrf|refresh|me)[1-5]\d{2}x[1-9]\d{0,3}){0,11}$/,
+  new RegExp(`^refresh_(?:${refreshFailureKinds.join('|')})x[1-9]\\d{0,3}$`),
 ];
+const moduleAccessDiagnosticsMarker = '[module-access-diagnostics]';
+// key=value facts only: counts, booleans, status summaries and step names.
+const moduleAccessFactPatterns = {
+  stage: /^[a-z_]{1,24}$/,
+  usersGet: /^\d{1,4}$/,
+  usersStatus: /^(?:none|[1-5]\d{2}x\d{1,4}(?:_[1-5]\d{2}x\d{1,4}){0,7})$/,
+  usersSearchGet: /^\d{1,4}$/,
+  usersSearchStatus: /^(?:none|[1-5]\d{2}x\d{1,4}(?:_[1-5]\d{2}x\d{1,4}){0,7})$/,
+  lastSearchCount: /^-?\d{1,4}$/,
+  searchValueLength: /^-?\d{1,4}$/,
+  optionCount: /^-?\d{1,4}$/,
+  errorToast: /^(?:true|false)$/,
+  onSettings: /^(?:true|false)$/,
+  onLogin: /^(?:true|false)$/,
+};
+
+function sanitizeModuleAccessDiagnostics(line) {
+  const markerIndex = String(line || '').indexOf(moduleAccessDiagnosticsMarker);
+  if (markerIndex < 0) return null;
+  const payload = line.slice(markerIndex + moduleAccessDiagnosticsMarker.length).trim();
+  if (!payload || payload.length > 1024) return null;
+  const facts = [];
+  for (const token of payload.split(' ')) {
+    const match = /^([A-Za-z]{1,24})=(.{1,64})$/.exec(token);
+    const pattern = match && moduleAccessFactPatterns[match[1]];
+    if (!pattern || !pattern.test(match[2])) return null;
+    facts.push(`${match[1]}=${match[2]}`);
+  }
+  return `${moduleAccessDiagnosticsMarker} ${facts.join(' ')}`;
+}
 
 function sanitizeModuleRouteFailures(message) {
   const lines = String(message || '').split(/\r?\n/);
@@ -39,7 +89,7 @@ function sanitizeModuleRouteFailures(message) {
         return null;
       }
       const reasons = match[2].split(',');
-      if (reasons.length > 8) return null;
+      if (reasons.length > 16) return null;
       const safeReasons = [...new Set(reasons.map((reason) =>
         moduleRouteReasonPatterns.some((pattern) => pattern.test(reason))
           ? reason
@@ -98,7 +148,8 @@ class SafeModuleReporter {
     if (this.stderrBuffer.length > 4096) this.stderrBuffer = '';
 
     for (const line of lines) {
-      const diagnostic = sanitizeModuleRouteFailures(line);
+      const diagnostic =
+        sanitizeModuleRouteFailures(line) || sanitizeModuleAccessDiagnostics(line);
       if (diagnostic) {
         process.stderr.write(`${diagnostic}\n`);
       }
@@ -107,7 +158,9 @@ class SafeModuleReporter {
 
   onEnd(result) {
     if (this.stderrBuffer) {
-      const diagnostic = sanitizeModuleRouteFailures(this.stderrBuffer);
+      const diagnostic =
+        sanitizeModuleRouteFailures(this.stderrBuffer) ||
+        sanitizeModuleAccessDiagnostics(this.stderrBuffer);
       if (diagnostic) process.stderr.write(`${diagnostic}\n`);
       this.stderrBuffer = '';
     }
