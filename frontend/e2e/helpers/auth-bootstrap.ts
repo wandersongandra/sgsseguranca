@@ -168,7 +168,11 @@ export async function browserUiLogin(
     await page.getByRole('button', { name: 'Ativar MFA e entrar' }).click();
     response = await activationResponsePromise;
     payload = (await response.json()) as LoginPayload;
-    expect(response.status()).toBe(200);
+    if (response.status() !== 201) {
+      throw new Error(
+        `POST /auth/login/mfa/bootstrap/activate status mismatch: expected 201, received ${response.status()}.`,
+      );
+    }
     expect(Boolean(response.request().headers()['x-csrf-token'])).toBe(true);
   } else if (payload.mfaRequired === true) {
     const seed = await readMfaSeed();
@@ -181,7 +185,11 @@ export async function browserUiLogin(
     await page.getByRole('button', { name: 'Confirmar acesso' }).click();
     response = await verificationResponsePromise;
     payload = (await response.json()) as LoginPayload;
-    expect(response.status()).toBe(200);
+    if (response.status() !== 201) {
+      throw new Error(
+        `POST /auth/login/mfa/verify status mismatch: expected 201, received ${response.status()}.`,
+      );
+    }
     expect(Boolean(response.request().headers()['x-csrf-token'])).toBe(true);
   }
 
