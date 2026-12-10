@@ -51,6 +51,11 @@ diagnose_startup_failure() {
     if docker container inspect "$edge_container_id" >/dev/null 2>&1; then
       docker inspect --format 'module-edge state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' \
         "$edge_container_id" 2>/dev/null || true
+      docker inspect --format 'module-edge published ports={{json .NetworkSettings.Ports}}' \
+        "$edge_container_id" 2>/dev/null || true
+      printf 'Sanitized module-edge startup error excerpts (sensitive values redacted):\n'
+      docker logs --tail=120 "$edge_container_id" 2>/dev/null |
+        node "$GITHUB_WORKSPACE/infra/load-test/scripts/sanitize-startup-diagnostics.mjs" || true
     fi
 
     printf 'Sanitized API startup error excerpts (sensitive values redacted):\n'
@@ -90,6 +95,7 @@ printf '%s\n' "$edge_id" > "$RUNNER_TEMP/sgs-modules-edge-id"
 for attempt in $(seq 1 120); do
   if api_edge_http_status="$(curl --noproxy '*' --insecure --silent --output /dev/null --max-time 5 \
     --write-out '%{http_code}' \
+    --resolve 'localhost:8089:127.0.0.1' \
     https://localhost:8089/health/ready)"; then
     api_edge_curl_exit=0
   else

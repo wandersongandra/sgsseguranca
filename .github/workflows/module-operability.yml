@@ -260,7 +260,9 @@ jobs:
           npm run start -- --hostname "$frontend_gateway" --port 18088 > "$RUNNER_TEMP/sgs-modules-frontend.log" 2>&1 &
           printf '%s\n' "$!" > "$RUNNER_TEMP/sgs-modules-frontend.pid"
           for attempt in $(seq 1 120); do
-            if curl --noproxy '*' --insecure --fail --silent --max-time 5 https://localhost:8088/login >/dev/null; then
+            if curl --noproxy '*' --insecure --fail --silent --max-time 5 \
+              --resolve 'localhost:8088:127.0.0.1' \
+              https://localhost:8088/login >/dev/null; then
               exit 0
             fi
             if [[ "$attempt" -eq 120 ]]; then
