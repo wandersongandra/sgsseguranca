@@ -10,6 +10,7 @@ const {
   evaluateConcurrentUploadStatuses,
   evaluateRateLimitStatuses,
   processRssDeltaBytes,
+  sanitizedFailureDetails,
 } = require('./helpers/dds-stress-contract.cjs');
 
 const execFileAsync = promisify(execFile);
@@ -330,6 +331,8 @@ async function writeReport(result) {
     cleanupFailures: result.cleanupFailures ?? 0,
     failureClass: result.failureClass ?? null,
     errorType: result.errorType ?? null,
+    errorCode: result.errorCode ?? null,
+    errorReasonCode: result.errorReasonCode ?? null,
   };
   const mib = (bytes) => (bytes / (1024 * 1024)).toFixed(1);
   const rss = report.processRssBytes;
@@ -340,6 +343,7 @@ async function writeReport(result) {
     'Status: **' + report.status + '**\n\n' +
     '- Concurrent uploads accepted, persisted and integrity-checked: ' +
     report.acceptedAndPersisted + '/' + report.expectedConcurrentAcceptances + '\n' +
+    '- Concurrent upload HTTP statuses: ' + report.concurrentResponseStatuses.join(', ') + '\n' +
     '- Oversized payload rejection: HTTP ' + (report.oversizedPayloadStatus ?? 'unavailable') + '\n' +
     '- Rate-limit responses: ' + report.rateLimitStatuses.join(', ') + '\n' +
     '- Induced storage failure response: HTTP ' + (report.failureInducedStatus ?? 'unavailable') + '\n' +
@@ -789,7 +793,7 @@ async function main() {
     result.status = 'PASS';
   } catch (error) {
     result.status = 'FAIL';
-    result.errorType = error instanceof Error ? error.name : 'unknown';
+    Object.assign(result, sanitizedFailureDetails(error));
   } finally {
     sampling = false;
     if (samplingTask) {
@@ -846,6 +850,8 @@ async function main() {
       report.acceptedAndPersisted +
       '/' +
       CONCURRENT_UPLOADS +
+      ' concurrent_http=' +
+      report.concurrentResponseStatuses.join(',') +
       ' oversized_http=' +
       (report.oversizedPayloadStatus ?? 'NA') +
       ' rate_limit=' +
@@ -857,7 +863,15 @@ async function main() {
       ' rss_delta_mib=' +
       (report.processRssDeltaBytes === null
         ? 'NA'
-        : (report.processRssDeltaBytes / (1024 * 1024)).toFixed(1)),
+        : (report.processRssDeltaBytes / (1024 * 1024)).toFixed(1)) +
+      ' failure_class=' +
+      (report.failureClass ?? 'none') +
+      ' error_type=' +
+      (report.errorType ?? 'NA') +
+      ' error_code=' +
+      (report.errorCode ?? 'NA') +
+      ' reason=' +
+      (report.errorReasonCode ?? 'NA'),
   );
   if (report.status !== 'PASS') process.exitCode = 1;
 }
@@ -867,7 +881,7 @@ main().catch(async (error) => {
     const report = await writeReport({
       status: 'FAIL',
       failureClass: 'test_runner_error',
-      errorType: error instanceof Error ? error.name : 'unknown',
+      ...sanitizedFailureDetails(error),
     });
     console.log('DDS-DOS-001 ' + report.status + ' failure_class=' + report.failureClass);
   } finally {

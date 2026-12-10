@@ -32,8 +32,24 @@ function processRssDeltaBytes(baselineBytes, peakBytes) {
   return Math.max(0, peakBytes - baselineBytes);
 }
 
+function sanitizedFailureDetails(error) {
+  const errorType =
+    error instanceof Error && /^[A-Za-z][A-Za-z0-9]{0,31}$/.test(error.name)
+      ? error.name
+      : 'unknown';
+  const message = error instanceof Error ? error.message : '';
+  const errorReasonCode = /^[a-z][a-z0-9_]{1,80}$/.test(message) ? message : null;
+  const rawCode =
+    error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+  const errorCode =
+    typeof rawCode === 'string' && /^[A-Z0-9_]{2,32}$/.test(rawCode) ? rawCode : null;
+
+  return { errorType, errorCode, errorReasonCode };
+}
+
 module.exports = {
   evaluateConcurrentUploadStatuses,
   evaluateRateLimitStatuses,
   processRssDeltaBytes,
+  sanitizedFailureDetails,
 };

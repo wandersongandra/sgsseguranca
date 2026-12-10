@@ -48,6 +48,26 @@ function runAggregator(caseCount) {
   }
 }
 
+test('writes a failed summary when every browser shard stops before reporting', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sgs-module-aggregate-empty-'));
+  const directory = path.join(root, 'missing-reports');
+  try {
+    const result = spawnSync(process.execPath, [aggregatorPath], {
+      encoding: 'utf8',
+      env: { ...process.env, MODULE_REPORT_DIR: directory },
+    });
+    const report = JSON.parse(
+      fs.readFileSync(path.join(directory, 'modules-report.json'), 'utf8'),
+    );
+
+    assert.equal(result.status, 1);
+    assert.equal(report.status, 'failed');
+    assert.equal(report.shards, 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('accepts the 80 module cases emitted by the current matrix', () => {
   const { exitCode, report } = runAggregator(80);
 

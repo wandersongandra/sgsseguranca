@@ -6,6 +6,7 @@ const {
   evaluateConcurrentUploadStatuses,
   evaluateRateLimitStatuses,
   processRssDeltaBytes,
+  sanitizedFailureDetails,
 } = require('./dds-stress-contract.cjs');
 
 test('concurrent upload contract rejects zero accepted uploads', () => {
@@ -43,4 +44,21 @@ test('rate-limit contract requires the configured number of accepted requests an
 test('process RSS delta uses bytes and does not report negative growth', () => {
   assert.equal(processRssDeltaBytes(100 * 1024 * 1024, 350 * 1024 * 1024), 250 * 1024 * 1024);
   assert.equal(processRssDeltaBytes(350, 100), 0);
+});
+
+test('failure diagnostics keep safe reason codes and suppress raw error text', () => {
+  assert.deepEqual(
+    sanitizedFailureDetails(new Error('concurrent_upload_threshold_not_met')),
+    {
+      errorType: 'Error',
+      errorCode: null,
+      errorReasonCode: 'concurrent_upload_threshold_not_met',
+    },
+  );
+  const unsafe = sanitizedFailureDetails(
+    new Error('request failed https://api.invalid path password=synthetic'),
+  );
+  assert.equal(unsafe.errorReasonCode, null);
+  assert.equal(JSON.stringify(unsafe).includes('api.invalid'), false);
+  assert.equal(JSON.stringify(unsafe).includes('synthetic'), false);
 });
