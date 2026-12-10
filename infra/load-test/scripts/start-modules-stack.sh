@@ -17,6 +17,8 @@ compose=(
 )
 
 startup_ready=false
+api_edge_http_status=000
+api_edge_curl_exit=0
 diagnose_startup_failure() {
   local exit_code=$?
   trap - EXIT
@@ -24,13 +26,19 @@ diagnose_startup_failure() {
     set +e
     printf 'Disposable stack startup diagnostics (service/process state only):\n'
     "${compose[@]}" ps -a --format '{{.Service}} state={{.State}}' 2>/dev/null || true
+    printf 'API edge readiness probe: http_status=%s curl_exit=%s\n' \
+      "$api_edge_http_status" "$api_edge_curl_exit"
 
-    for service in api-loadtest mailpit-loadtest; do
+    for service in api-loadtest mailpit-loadtest proxy-loadtest; do
       local container_id
       container_id="$("${compose[@]}" ps -a -q "$service" 2>/dev/null | head -n 1)"
       if [[ "$container_id" =~ ^[0-9a-f]{12,64}$ ]]; then
         docker inspect --format "$service state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}" \
           "$container_id" 2>/dev/null || true
+        if [[ "$service" == api-loadtest ]]; then
+          docker inspect --format 'api-loadtest health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' \
+            "$container_id" 2>/dev/null || true
+        fi
         if [[ "$service" == mailpit-loadtest ]]; then
           printf 'Sanitized Mailpit startup error excerpts (sensitive values redacted):\n'
           docker logs --tail=120 "$container_id" 2>/dev/null |
@@ -80,12 +88,19 @@ edge_id="$(docker run -d --name "${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is
 printf '%s\n' "$edge_id" > "$RUNNER_TEMP/sgs-modules-edge-id"
 
 for attempt in $(seq 1 120); do
-  if curl --noproxy '*' --insecure --fail --silent --max-time 5 \
-    https://localhost:8089/health/ready >/dev/null; then
+  if api_edge_http_status="$(curl --noproxy '*' --insecure --silent --output /dev/null --max-time 5 \
+    --write-out '%{http_code}' \
+    https://localhost:8089/health/ready)"; then
+    api_edge_curl_exit=0
+  else
+    api_edge_curl_exit=$?
+  fi
+  if [[ "$api_edge_http_status" == 200 ]]; then
     break
   fi
   if [[ "$attempt" -eq 120 ]]; then
-    echo 'Disposable API edge did not become ready.'
+    printf 'Disposable API edge did not become ready (http_status=%s curl_exit=%s).\n' \
+      "$api_edge_http_status" "$api_edge_curl_exit"
     exit 1
   fi
   sleep 2
