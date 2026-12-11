@@ -125,7 +125,7 @@
     "test:e2e:down": "docker compose -f ../ops/test/compose/docker-compose.e2e.yml down -v --remove-orphans",
     "test:e2e:ci": "node scripts/run-e2e.cjs",
     "test:e2e:flows": "node scripts/run-flows.cjs",
-    "test:e2e:operability": "node --max-old-space-size=5120 --expose-gc scripts/run-jest.cjs --config ./test/jest-e2e-operability.config.cjs operability/modules-routes.e2e-spec.ts",
+    "test:e2e:operability": "node --max-old-space-size=5120 --expose-gc scripts/run-jest.cjs --config ./test/jest-e2e-operability.config.cjs operability/modules-routes.e2e-spec.ts operability/tenant-isolation.rls.e2e-spec.ts",
     "test:e2e:documental": "node --max-old-space-size=4096 scripts/run-jest.cjs --config ./test/jest-e2e.json --runInBand test/document-import-failures.e2e-spec.ts",
     "ci:migration:check": "node scripts/check-migrations.js",
     "loadtest:smoke": "k6 run test/load/k6-enterprise-scale.js -e K6_SCENARIO_PROFILE=smoke",

@@ -1,17 +1,30 @@
 'use strict';
 
-const { readFile, mkdir, writeFile } = require('node:fs/promises');
+const { createHash } = require('node:crypto');
+const { mkdir, readFile, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { request } = require('@playwright/test');
+const {
+  evaluateConcurrentUploadStatuses,
+  evaluateRateLimitStatuses,
+  processRssDeltaBytes,
+  classifyMetricsFailure,
+  sanitizeFailureStage,
+  sanitizedFailureDetails,
+} = require('./helpers/dds-stress-contract.cjs');
 
 const execFileAsync = promisify(execFile);
 const API_ORIGIN = 'https://localhost:8089';
 const APP_ORIGIN = 'https://localhost:8088';
+const STORAGE_ORIGIN = 'http://localhost:9000';
 const MAX_FILE_BYTES = 75 * 1024 * 1024;
 const CONCURRENT_UPLOADS = 5;
+const RATE_LIMIT_PER_MINUTE = 10;
 const MEMORY_DELTA_LIMIT_BYTES = 300 * 1024 * 1024;
+const METRICS_SCRIPT = '/opt/load-test/scripts/collect-api-metrics.cjs';
+const STORAGE_SUMMARY_SCRIPT = '/opt/load-test/scripts/s3mock-object-summary.cjs';
 
 const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
@@ -36,36 +49,267 @@ async function jsonOrNull(response) {
   }
 }
 
-async function responseStatusOrThrow(response, expected, operation) {
-  if (expected.includes(response.status())) return response;
-  throw new Error(operation + ' returned HTTP ' + response.status());
+function expectStatus(response, accepted, operation) {
+  if (!accepted.includes(response.status())) {
+    throw new Error(operation + '_http_' + response.status());
+  }
 }
 
-function memoryUsageBytes(output) {
-  const memory = output.trim().match(/^([\d.]+)(B|KiB|MiB|GiB|TiB)\s*\//);
-  if (!memory) throw new Error('Docker memory metrics were not parseable.');
-  const unit = {
-    B: 1,
-    KiB: 1024,
-    MiB: 1024 ** 2,
-    GiB: 1024 ** 3,
-    TiB: 1024 ** 4,
-  }[memory[2]];
-  return Math.round(Number(memory[1]) * unit);
+async function loginSynthetic(api, cpf, password, label) {
+  const csrfResponse = await api.get(API_ORIGIN + '/auth/csrf');
+  expectStatus(csrfResponse, [200], label + '_csrf');
+  const csrfPayload = await jsonOrNull(csrfResponse);
+  const csrfToken =
+    csrfPayload && typeof csrfPayload.csrfToken === 'string' ? csrfPayload.csrfToken : '';
+  if (!csrfToken) throw new Error(label + '_csrf_token_missing');
+
+  const loginResponse = await api.post(API_ORIGIN + '/auth/login', {
+    headers: { 'x-csrf-token': csrfToken },
+    data: { cpf, password },
+  });
+  expectStatus(loginResponse, [200], label + '_login');
+  const login = await jsonOrNull(loginResponse);
+  if (
+    !login ||
+    typeof login.accessToken !== 'string' ||
+    !login.user ||
+    typeof login.user.id !== 'string' ||
+    typeof login.user.company_id !== 'string' ||
+    login.mfaRequired === true ||
+    login.mfaEnrollRequired === true
+  ) {
+    throw new Error(label + '_login_session_shape_invalid');
+  }
+
+  return {
+    user: login.user,
+    headers: {
+      authorization: 'Bearer ' + login.accessToken,
+      'x-csrf-token': csrfToken,
+      'x-company-id': login.user.company_id,
+    },
+  };
 }
 
-async function sampleApiMemory(containerId) {
+async function createSyntheticDds(api, session, runtime, suffix, tenant) {
+  const isTenantB = tenant === 'B';
+  const response = await api.post(API_ORIGIN + '/dds', {
+    headers: session.headers,
+    data: {
+      tema: 'DDS sintético de teste ' + suffix,
+      conteudo: 'Registro efêmero criado exclusivamente no runner do GitHub Actions.',
+      data: new Date().toISOString().slice(0, 10),
+      site_id: isTenantB ? runtime.LOADTEST_SITE_TWO_ID : runtime.LOADTEST_SITE_ID,
+      facilitador_id: session.user.id,
+      participants: [
+        isTenantB ? runtime.LOADTEST_WORKER_B_ID : runtime.LOADTEST_WORKER_A_ID,
+      ],
+    },
+  });
+  expectStatus(response, [201], 'synthetic_dds_setup');
+  const document = await jsonOrNull(response);
+  if (!document || typeof document.id !== 'string') {
+    throw new Error('synthetic_dds_setup_response_invalid');
+  }
+  return document.id;
+}
+
+async function uploadVideo(api, session, documentId, fileName, buffer, timeout = 60_000) {
+  return api.post(API_ORIGIN + '/dds/' + encodeURIComponent(documentId) + '/videos', {
+    headers: session.headers,
+    multipart: {
+      file: { name: fileName, mimeType: 'video/mp4', buffer },
+    },
+    timeout,
+    maxRedirects: 0,
+  });
+}
+
+async function listAttachments(api, session, documentId) {
+  const response = await api.get(
+    API_ORIGIN + '/dds/' + encodeURIComponent(documentId) + '/videos',
+    { headers: session.headers, timeout: 20_000 },
+  );
+  expectStatus(response, [200], 'video_attachment_list');
+  const attachments = await jsonOrNull(response);
+  if (!Array.isArray(attachments)) throw new Error('video_attachment_list_shape_invalid');
+  return attachments;
+}
+
+async function verifyStoredVideo(api, session, documentId, expectedSize, expectedHash) {
+  const attachments = await listAttachments(api, session, documentId);
+  if (attachments.length !== 1) throw new Error('video_attachment_persistence_mismatch');
+  const attachment = attachments[0];
+  if (
+    typeof attachment.id !== 'string' ||
+    Number(attachment.size_bytes) !== expectedSize ||
+    attachment.file_hash !== expectedHash
+  ) {
+    throw new Error('video_attachment_metadata_mismatch');
+  }
+
+  const accessResponse = await api.get(
+    API_ORIGIN +
+      '/dds/' +
+      encodeURIComponent(documentId) +
+      '/videos/' +
+      encodeURIComponent(attachment.id) +
+      '/access',
+    { headers: session.headers, timeout: 20_000 },
+  );
+  expectStatus(accessResponse, [200], 'video_attachment_access');
+  const access = await jsonOrNull(accessResponse);
+  if (typeof access?.url !== 'string' || access.availability !== 'ready') {
+    throw new Error('video_attachment_storage_access_unavailable');
+  }
+
+  let signedUrl;
+  try {
+    signedUrl = new URL(access.url);
+  } catch {
+    throw new Error('video_attachment_storage_url_invalid');
+  }
+  if (signedUrl.origin !== STORAGE_ORIGIN) {
+    throw new Error('video_attachment_storage_destination_not_local');
+  }
+
+  let download;
+  try {
+    download = await api.get(access.url, { timeout: 30_000, maxRedirects: 0 });
+  } catch {
+    throw new Error('video_attachment_storage_download_transport_failed');
+  }
+  expectStatus(download, [200], 'video_attachment_storage_download');
+  const bytes = await download.body();
+  if (
+    bytes.length !== expectedSize ||
+    createHash('sha256').update(bytes).digest('hex') !== expectedHash
+  ) {
+    throw new Error('video_attachment_storage_integrity_mismatch');
+  }
+  return attachment.id;
+}
+
+async function deleteAttachment(api, session, documentId, attachmentId) {
+  const response = await api.delete(
+    API_ORIGIN +
+      '/dds/' +
+      encodeURIComponent(documentId) +
+      '/videos/' +
+      encodeURIComponent(attachmentId),
+    { headers: session.headers, timeout: 30_000 },
+  );
+  expectStatus(response, [200], 'synthetic_video_cleanup');
+}
+
+async function collectApiMetrics(containerId) {
+  let stdout;
+  try {
+    ({ stdout } = await execFileAsync(
+      'docker',
+      ['exec', containerId, 'node', METRICS_SCRIPT],
+      { timeout: 5_000, windowsHide: true, maxBuffer: 1024 * 1024 },
+    ));
+  } catch (error) {
+    const stderr =
+      error && typeof error === 'object' && 'stderr' in error
+        ? error.stderr
+        : '';
+    throw new Error('metrics_' + classifyMetricsFailure(stderr));
+  }
+  const metrics = JSON.parse(stdout);
+  for (const name of [
+    'processRssBytes',
+    'cgroupCurrentBytes',
+    'cgroupFileCacheBytes',
+    'tempFileCount',
+    'tempFileBytes',
+  ]) {
+    if (!Number.isFinite(metrics[name]) || metrics[name] < 0) {
+      throw new Error('backend_metrics_invalid');
+    }
+  }
+  return metrics;
+}
+
+async function summarizeStorage(containerId) {
   const { stdout } = await execFileAsync(
     'docker',
-    ['stats', '--no-stream', '--format', '{{.MemUsage}}', containerId],
+    ['exec', containerId, 'node', STORAGE_SUMMARY_SCRIPT],
+    { timeout: 15_000, windowsHide: true, maxBuffer: 1024 * 1024 },
+  );
+  const summary = JSON.parse(stdout);
+  if (
+    !Number.isInteger(summary.objectCount) ||
+    !Number.isFinite(summary.totalBytes) ||
+    typeof summary.manifestSha256 !== 'string'
+  ) {
+    throw new Error('storage_summary_invalid');
+  }
+  return summary;
+}
+
+async function inspectContainer(containerId) {
+  const { stdout } = await execFileAsync(
+    'docker',
+    ['inspect', '--format', '{{.State.Status}}|{{.RestartCount}}|{{.State.OOMKilled}}', containerId],
     { timeout: 5_000, windowsHide: true, maxBuffer: 1024 * 1024 },
   );
-  return memoryUsageBytes(stdout);
+  const [state, restartCount, oomKilled] = stdout.trim().split('|');
+  return {
+    state,
+    restartCount: Number(restartCount),
+    oomKilled: oomKilled === 'true',
+  };
+}
+
+async function countUnhandledRejections(containerId) {
+  const { stdout } = await execFileAsync(
+    'docker',
+    ['logs', containerId],
+    { timeout: 10_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+  );
+  return (stdout.match(/unhandledpromise|unhandledrejection/gi) || []).length;
+}
+
+async function s3MockRequest(containerId, action) {
+  await execFileAsync(
+    'docker',
+    [action, containerId],
+    { timeout: 10_000, windowsHide: true, maxBuffer: 1024 * 1024 },
+  );
+}
+
+async function waitForS3Mock(api) {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    try {
+      const response = await api.get(STORAGE_ORIGIN + '/favicon.ico', { timeout: 3_000 });
+      if (response.status() === 200) return;
+    } catch {
+      // The disposable storage container is allowed up to 30 seconds to restart.
+    }
+    await delay(500);
+  }
+  throw new Error('disposable_s3mock_did_not_restart');
 }
 
 function median(values) {
   const sorted = [...values].sort((left, right) => left - right);
   return sorted[Math.floor(sorted.length / 2)];
+}
+
+function assertTempClean(metrics, label) {
+  if (metrics.tempFileCount !== 0 || metrics.tempFileBytes !== 0) {
+    throw new Error(label + '_temporary_upload_cleanup_failed');
+  }
+}
+
+function sameStorageSummary(left, right) {
+  return (
+    left.objectCount === right.objectCount &&
+    left.totalBytes === right.totalBytes &&
+    left.manifestSha256 === right.manifestSha256
+  );
 }
 
 async function writeReport(result) {
@@ -77,51 +321,73 @@ async function writeReport(result) {
     id: 'DDS-DOS-001',
     status: result.status,
     concurrentUploads: CONCURRENT_UPLOADS,
+    expectedConcurrentAcceptances: CONCURRENT_UPLOADS,
     payloadBytesEach: MAX_FILE_BYTES,
-    responseStatuses: result.responseStatuses ?? [],
-    accepted: (result.responseStatuses ?? []).filter((status) => status === 201).length,
-    rejectedByConfiguredLimit: (result.responseStatuses ?? []).filter((status) =>
-      [413, 429].includes(status),
-    ).length,
-    backendIdleRssBytes: result.backendIdleRssBytes ?? null,
-    backendPeakRssBytes: result.backendPeakRssBytes ?? null,
-    backendDeltaBytes: result.backendDeltaBytes ?? null,
+    concurrentResponseStatuses: result.concurrentResponseStatuses ?? [],
+    acceptedAndPersisted: result.acceptedAndPersisted ?? 0,
+    integrityChecks: result.integrityChecks ?? 0,
+    oversizedPayloadStatus: result.oversizedPayloadStatus ?? null,
+    rateLimitStatuses: result.rateLimitStatuses ?? [],
+    failureInducedStatus: result.failureInducedStatus ?? null,
+    processRssBytes: result.processRssBytes ?? null,
+    processRssDeltaBytes: result.processRssDeltaBytes ?? null,
+    processRssDeltaLimitBytes: MEMORY_DELTA_LIMIT_BYTES,
+    containerCgroupBytes: result.containerCgroupBytes ?? null,
+    containerFileCacheBytes: result.containerFileCacheBytes ?? null,
+    tempFiles: result.tempFiles ?? null,
+    backendRestartCountBefore: result.backendBefore?.restartCount ?? null,
+    backendRestartCountAfter: result.backendAfter?.restartCount ?? null,
+    unhandledRejectionsBefore: result.unhandledRejectionsBefore ?? null,
+    unhandledRejectionsAfter: result.unhandledRejectionsAfter ?? null,
+    cleanupFailures: result.cleanupFailures ?? 0,
     failureClass: result.failureClass ?? null,
+    failureStage:
+      result.status === 'PASS' ? null : sanitizeFailureStage(result.failureStage),
+    errorType: result.errorType ?? null,
+    errorCode: result.errorCode ?? null,
+    errorReasonCode: result.errorReasonCode ?? null,
   };
+  const mib = (bytes) => (bytes / (1024 * 1024)).toFixed(1);
+  const rss = report.processRssBytes;
+  const cgroup = report.containerCgroupBytes;
+  const cache = report.containerFileCacheBytes;
   const markdown =
     '# DDS-DOS-001\n\n' +
-    'Status: **' +
-    report.status +
-    '**\n\n' +
-    '- Concurrent uploads: ' +
-    report.concurrentUploads +
-    '\n' +
-    '- File size: ' +
-    report.payloadBytesEach +
-    ' bytes each\n' +
-    '- Accepted: ' +
-    report.accepted +
-    '\n' +
-    '- Rejected by configured limit: ' +
-    report.rejectedByConfiguredLimit +
-    '\n' +
-    '- Backend idle RSS: ' +
-    (report.backendIdleRssBytes ?? 'unavailable') +
-    ' bytes\n' +
-    '- Backend peak RSS: ' +
-    (report.backendPeakRssBytes ?? 'unavailable') +
-    ' bytes\n' +
-    '- Backend delta: ' +
-    (report.backendDeltaBytes ?? 'unavailable') +
-    ' bytes\n';
+    'Status: **' + report.status + '**\n\n' +
+    '- Concurrent uploads accepted, persisted and integrity-checked: ' +
+    report.acceptedAndPersisted + '/' + report.expectedConcurrentAcceptances + '\n' +
+    '- Concurrent upload HTTP statuses: ' + report.concurrentResponseStatuses.join(', ') + '\n' +
+    '- Oversized payload rejection: HTTP ' + (report.oversizedPayloadStatus ?? 'unavailable') + '\n' +
+    '- Rate-limit responses: ' + report.rateLimitStatuses.join(', ') + '\n' +
+    '- Induced storage failure response: HTTP ' + (report.failureInducedStatus ?? 'unavailable') + '\n' +
+    '- Cleanup failures: ' + report.cleanupFailures + '\n' +
+    '- Failure stage: ' + (report.failureStage ?? 'none') + '\n' +
+    '- Backend process RSS (Linux /proc VmRSS; baseline / peak / after): ' +
+    (rss ? [rss.baseline, rss.peak, rss.after].map(mib).join(' / ') + ' MiB' : 'unavailable') + '\n' +
+    '- Process RSS delta (peak minus baseline): ' +
+    (report.processRssDeltaBytes === null ? 'unavailable' : mib(report.processRssDeltaBytes) + ' MiB') +
+    ' (limit 300 MiB)\n' +
+    '- Container cgroup memory.current (baseline / peak / after): ' +
+    (cgroup ? [cgroup.baseline, cgroup.peak, cgroup.after].map(mib).join(' / ') + ' MiB' : 'unavailable') +
+    ' (includes cgroup-accounted file cache)\n' +
+    '- Container cgroup file cache (baseline / peak / after): ' +
+    (cache ? [cache.baseline, cache.peak, cache.after].map(mib).join(' / ') + ' MiB' : 'unavailable') + '\n' +
+    '- Temporary upload files (before / during peak / after): ' +
+    (report.tempFiles
+      ? report.tempFiles.before.fileCount + '/' + report.tempFiles.duringPeak.fileCount + '/' +
+        report.tempFiles.after.fileCount + ' files; ' +
+        report.tempFiles.before.bytes + '/' + report.tempFiles.duringPeak.bytes + '/' +
+        report.tempFiles.after.bytes + ' bytes'
+      : 'unavailable') + '\n' +
+    '- Backend restarts: ' +
+    (report.backendRestartCountBefore === null
+      ? 'unavailable'
+      : report.backendRestartCountBefore + ' → ' + report.backendRestartCountAfter) + '\n';
 
   await writeFile(
     path.join(directory, 'dds-dos-001.json'),
     JSON.stringify(report, null, 2) + '\n',
-    {
-      encoding: 'utf8',
-      mode: 0o600,
-    },
+    { encoding: 'utf8', mode: 0o600 },
   );
   await writeFile(path.join(directory, 'dds-dos-001.md'), markdown, {
     encoding: 'utf8',
@@ -132,172 +398,524 @@ async function writeReport(result) {
 
 async function main() {
   const runtime = readRuntimeEnv(process.env.SGS_CI_ENV_FILE);
-  const containerId = process.env.SGS_MODULE_API_CONTAINER_ID || '';
-  if (!/^[0-9a-f]{12,64}$/.test(containerId)) {
+  const apiContainerId = process.env.SGS_MODULE_API_CONTAINER_ID || '';
+  const s3MockContainerId = process.env.SGS_MODULE_S3MOCK_CONTAINER_ID || '';
+  if (!/^[0-9a-f]{12,64}$/.test(apiContainerId)) {
     throw new Error('Disposable API container ID is unavailable.');
+  }
+  if (!/^[0-9a-f]{12,64}$/.test(s3MockContainerId)) {
+    throw new Error('Disposable S3Mock container ID is unavailable.');
   }
 
   const api = await request.newContext({
     ignoreHTTPSErrors: true,
     extraHTTPHeaders: { origin: APP_ORIGIN },
-    timeout: 5 * 60 * 1000,
+    timeout: 60_000,
   });
 
-  let result = {
+  const result = {
     status: 'FAIL',
-    responseStatuses: [],
     failureClass: 'setup_failed',
+    failureStage: 'runner_setup',
+    concurrentResponseStatuses: [],
+    rateLimitStatuses: [],
+    acceptedAndPersisted: 0,
+    integrityChecks: 0,
+    documentIds: [],
+    attachments: [],
+    api: null,
+    storage: null,
+    metricsBefore: [],
+    metricsDuring: [],
+    metricsAfter: [],
+    initialTempFiles: null,
+    peakTempFiles: null,
+    backendBefore: null,
+    backendAfter: null,
+    unhandledRejectionsBefore: null,
+    unhandledRejectionsAfter: null,
+    cleanupFailures: 0,
+    s3MockStopped: false,
   };
+  let sampling = false;
+  let samplingTask;
+  let samplingError = false;
+
   try {
+    result.failureStage = 'api_readiness';
     const ready = await api.get(API_ORIGIN + '/health/ready', { timeout: 10_000 });
-    await responseStatusOrThrow(ready, [200], 'API readiness check');
+    expectStatus(ready, [200], 'api_readiness');
 
-    const csrfResponse = await api.get(API_ORIGIN + '/auth/csrf');
-    await responseStatusOrThrow(csrfResponse, [200], 'CSRF bootstrap');
-    const csrfPayload = await jsonOrNull(csrfResponse);
-    const csrfToken =
-      csrfPayload && typeof csrfPayload.csrfToken === 'string' ? csrfPayload.csrfToken : '';
-    if (!csrfToken) throw new Error('CSRF bootstrap did not return a token.');
+    result.failureStage = 'tenant_a_login';
+    const tenantA = await loginSynthetic(
+      api,
+      runtime.LOADTEST_TST_A_CPF,
+      runtime.LOADTEST_TST_A_PASSWORD,
+      'synthetic_tst_a',
+    );
+    result.failureStage = 'tenant_b_login';
+    const tenantB = await loginSynthetic(
+      api,
+      runtime.LOADTEST_TST_B_CPF,
+      runtime.LOADTEST_TST_B_PASSWORD,
+      'synthetic_tst_b',
+    );
 
-    const loginResponse = await api.post(API_ORIGIN + '/auth/login', {
-      headers: { 'x-csrf-token': csrfToken },
-      data: {
-        cpf: runtime.LOADTEST_TST_A_CPF,
-        password: runtime.LOADTEST_TST_A_PASSWORD,
-      },
-    });
-    await responseStatusOrThrow(loginResponse, [200], 'Synthetic TST login');
-    const login = await jsonOrNull(loginResponse);
-    if (
-      !login ||
-      typeof login.accessToken !== 'string' ||
-      !login.user ||
-      typeof login.user.id !== 'string' ||
-      typeof login.user.company_id !== 'string' ||
-      login.mfaRequired === true ||
-      login.mfaEnrollRequired === true
-    ) {
-      throw new Error('Synthetic TST login did not return the expected session shape.');
-    }
-
-    const authHeaders = {
-      authorization: 'Bearer ' + login.accessToken,
-      'x-csrf-token': csrfToken,
-      'x-company-id': login.user.company_id,
-    };
-    const documentIds = [];
-    for (let index = 0; index < CONCURRENT_UPLOADS; index += 1) {
-      const created = await api.post(API_ORIGIN + '/dds', {
-        headers: authHeaders,
-        data: {
-          tema: 'DDS sintético de teste concorrente ' + (index + 1),
-          conteudo: 'Registro efêmero criado exclusivamente no runner do GitHub Actions.',
-          data: new Date().toISOString().slice(0, 10),
-          site_id: runtime.LOADTEST_SITE_ID,
-          facilitador_id: login.user.id,
-          participants: [runtime.LOADTEST_WORKER_A_ID],
-        },
-      });
-      await responseStatusOrThrow(created, [201], 'Synthetic DDS setup');
-      const document = await jsonOrNull(created);
-      if (!document || typeof document.id !== 'string') {
-        throw new Error('Synthetic DDS setup did not return a document ID.');
-      }
-      documentIds.push(document.id);
-    }
-
+    result.failureStage = 'video_fixture';
     const fixture = await readFile(path.join(__dirname, 'fixtures', 'sgs-functional-video.mp4'));
     if (fixture.length < 8 || fixture.subarray(4, 8).toString('ascii') !== 'ftyp') {
-      throw new Error('The committed synthetic video fixture is invalid.');
+      throw new Error('synthetic_video_fixture_invalid');
     }
-    const video = Buffer.alloc(MAX_FILE_BYTES);
-    fixture.copy(video);
+    const expectedHash = createHash('sha256').update(
+      Buffer.concat([fixture, Buffer.alloc(MAX_FILE_BYTES - fixture.length)]),
+    ).digest('hex');
+    const concurrentVideo = Buffer.alloc(MAX_FILE_BYTES);
+    fixture.copy(concurrentVideo);
+    const tooLargeVideo = Buffer.alloc(MAX_FILE_BYTES + 2);
+    fixture.copy(tooLargeVideo);
 
-    const baselineSamples = [];
+    result.failureStage = 'backend_preflight';
+    result.backendBefore = await inspectContainer(apiContainerId);
+    if (
+      result.backendBefore.state !== 'running' ||
+      result.backendBefore.oomKilled ||
+      result.backendBefore.restartCount !== 0
+    ) {
+      throw new Error('backend_not_stable_before_test');
+    }
+    result.unhandledRejectionsBefore = await countUnhandledRejections(apiContainerId);
+    if (result.unhandledRejectionsBefore !== 0) {
+      throw new Error('backend_unhandled_rejection_present_before_test');
+    }
+    result.failureStage = 'metrics_preflight';
+    result.initialTempFiles = await collectApiMetrics(apiContainerId);
+    assertTempClean(result.initialTempFiles, 'initial');
+    result.failureStage = 'storage_preflight';
+    const initialStorage = await summarizeStorage(apiContainerId);
+
+    result.failureClass = 'concurrent_upload_contract';
+    result.failureStage = 'concurrent_dds_setup';
+    const concurrentDocuments = [];
+    for (let index = 0; index < CONCURRENT_UPLOADS; index += 1) {
+      const id = await createSyntheticDds(
+        api,
+        tenantA,
+        runtime,
+        'concorrente ' + (index + 1),
+        'A',
+      );
+      result.documentIds.push({ id, session: tenantA });
+      concurrentDocuments.push(id);
+    }
+
     for (let index = 0; index < 3; index += 1) {
-      baselineSamples.push(await sampleApiMemory(containerId));
+      result.metricsBefore.push(await collectApiMetrics(apiContainerId));
       if (index < 2) await delay(300);
     }
-    const idleRss = median(baselineSamples);
-    const samples = [];
-    let sampling = true;
-    const samplingTask = (async () => {
+    const processRssBaseline = median(result.metricsBefore.map((sample) => sample.processRssBytes));
+    const cgroupBaseline = median(result.metricsBefore.map((sample) => sample.cgroupCurrentBytes));
+    const cacheBaseline = median(result.metricsBefore.map((sample) => sample.cgroupFileCacheBytes));
+
+    sampling = true;
+    samplingTask = (async () => {
       while (sampling) {
         try {
-          samples.push(await sampleApiMemory(containerId));
+          result.metricsDuring.push(await collectApiMetrics(apiContainerId));
         } catch {
-          // A missed sample is recorded by the final minimum-sample gate.
+          samplingError = true;
+          sampling = false;
+          break;
         }
-        await delay(250);
+        if (sampling) await delay(500);
       }
     })();
 
-    let responseStatuses;
-    try {
-      const uploads = documentIds.map((documentId, index) =>
-        api.post(API_ORIGIN + '/dds/' + encodeURIComponent(documentId) + '/videos', {
-          headers: authHeaders,
-          multipart: {
-            file: {
-              name: 'synthetic-dds-video-' + (index + 1) + '.mp4',
-              mimeType: 'video/mp4',
-              buffer: video,
-            },
-          },
-          timeout: 5 * 60 * 1000,
-          maxRedirects: 0,
-        }),
-      );
-      const responses = await Promise.all(uploads);
-      responseStatuses = responses.map((response) => response.status());
-    } catch {
-      throw new Error('Concurrent synthetic upload transport failed.');
-    } finally {
-      sampling = false;
-      await samplingTask;
+    result.failureStage = 'concurrent_uploads';
+    const concurrentResponses = await Promise.all(
+      concurrentDocuments.map((documentId, index) =>
+        uploadVideo(
+          api,
+          tenantA,
+          documentId,
+          'synthetic-dds-video-' + (index + 1) + '.mp4',
+          concurrentVideo,
+          5 * 60 * 1000,
+        ),
+      ),
+    );
+    result.concurrentResponseStatuses = concurrentResponses.map((response) => response.status());
+    const concurrentContract = evaluateConcurrentUploadStatuses(
+      result.concurrentResponseStatuses,
+      CONCURRENT_UPLOADS,
+    );
+    if (!concurrentContract.passed) {
+      throw new Error('concurrent_upload_threshold_not_met');
     }
 
-    if (samples.length < 3) throw new Error('Backend memory metrics were unavailable.');
-    const peakRss = Math.max(...samples);
-    const delta = Math.max(0, peakRss - idleRss);
-    const validStatuses = responseStatuses.every((status) => [201, 413, 429].includes(status));
-    result = {
-      status: validStatuses && delta <= MEMORY_DELTA_LIMIT_BYTES ? 'PASS' : 'FAIL',
-      responseStatuses,
-      backendIdleRssBytes: idleRss,
-      backendPeakRssBytes: peakRss,
-      backendDeltaBytes: delta,
-      failureClass: validStatuses ? null : 'unexpected_upload_status',
+    for (const documentId of concurrentDocuments) {
+      result.failureStage = 'concurrent_integrity';
+      const attachmentId = await verifyStoredVideo(
+        api,
+        tenantA,
+        documentId,
+        MAX_FILE_BYTES,
+        expectedHash,
+      );
+      result.attachments.push({ documentId, attachmentId, session: tenantA });
+      result.acceptedAndPersisted += 1;
+      result.integrityChecks += 1;
+    }
+    const afterConcurrentStorage = await summarizeStorage(apiContainerId);
+    if (
+      afterConcurrentStorage.objectCount - initialStorage.objectCount !== CONCURRENT_UPLOADS ||
+      afterConcurrentStorage.totalBytes - initialStorage.totalBytes !==
+        CONCURRENT_UPLOADS * MAX_FILE_BYTES
+    ) {
+      throw new Error('concurrent_storage_object_count_or_size_mismatch');
+    }
+
+    for (const attachment of result.attachments) {
+      result.failureStage = 'concurrent_cleanup';
+      await deleteAttachment(
+        api,
+        attachment.session,
+        attachment.documentId,
+        attachment.attachmentId,
+      );
+    }
+    result.attachments = [];
+    if (!sameStorageSummary(await summarizeStorage(apiContainerId), initialStorage)) {
+      throw new Error('concurrent_storage_cleanup_mismatch');
+    }
+    assertTempClean(await collectApiMetrics(apiContainerId), 'concurrent');
+
+    result.failureClass = 'oversized_payload_rejection';
+    result.failureStage = 'oversized_upload';
+    const tooLargeDocument = await createSyntheticDds(
+      api,
+      tenantA,
+      runtime,
+      'rejeição de tamanho',
+      'A',
+    );
+    result.documentIds.push({ id: tooLargeDocument, session: tenantA });
+    const storageBeforeOversize = await summarizeStorage(apiContainerId);
+    const tooLargeResponse = await uploadVideo(
+      api,
+      tenantA,
+      tooLargeDocument,
+      'synthetic-dds-video-oversized.mp4',
+      tooLargeVideo,
+    );
+    result.oversizedPayloadStatus = tooLargeResponse.status();
+    expectStatus(tooLargeResponse, [400, 413], 'oversized_payload');
+    if ((await listAttachments(api, tenantA, tooLargeDocument)).length !== 0) {
+      throw new Error('oversized_payload_created_database_attachment');
+    }
+    if (!sameStorageSummary(await summarizeStorage(apiContainerId), storageBeforeOversize)) {
+      throw new Error('oversized_payload_created_storage_object');
+    }
+    assertTempClean(await collectApiMetrics(apiContainerId), 'oversized');
+
+    result.failureClass = 'tenant_rate_limit';
+    result.failureStage = 'tenant_rate_limit';
+    const rateLimitDocument = await createSyntheticDds(
+      api,
+      tenantB,
+      runtime,
+      'rate limit',
+      'B',
+    );
+    result.documentIds.push({ id: rateLimitDocument, session: tenantB });
+    const rateLimitStorageBefore = await summarizeStorage(apiContainerId);
+    const allowedRateLimitResponses = await Promise.all(
+      Array.from({ length: RATE_LIMIT_PER_MINUTE }, (_, index) =>
+        uploadVideo(
+          api,
+          tenantB,
+          rateLimitDocument,
+          'synthetic-rate-limit-' + (index + 1) + '.mp4',
+          fixture,
+        ),
+      ),
+    );
+    const allowedRateLimitStatuses = allowedRateLimitResponses.map((response) =>
+      response.status(),
+    );
+    if (allowedRateLimitStatuses.some((status) => status !== 201)) {
+      result.rateLimitStatuses = allowedRateLimitStatuses;
+      throw new Error('tenant_rate_limit_allowed_request_rejected');
+    }
+    const storageAfterAllowedRateLimit = await summarizeStorage(apiContainerId);
+    const limitedResponse = await uploadVideo(
+      api,
+      tenantB,
+      rateLimitDocument,
+      'synthetic-rate-limit-blocked.mp4',
+      fixture,
+    );
+    result.rateLimitStatuses = [...allowedRateLimitStatuses, limitedResponse.status()];
+    const rateLimitContract = evaluateRateLimitStatuses(
+      result.rateLimitStatuses,
+      RATE_LIMIT_PER_MINUTE,
+    );
+    if (!rateLimitContract.passed) {
+      throw new Error('tenant_rate_limit_contract_not_met');
+    }
+    const rateLimitAttachments = await listAttachments(api, tenantB, rateLimitDocument);
+    if (rateLimitAttachments.length !== RATE_LIMIT_PER_MINUTE) {
+      throw new Error('rate_limited_request_created_database_attachment');
+    }
+    for (const attachment of rateLimitAttachments) {
+      result.attachments.push({
+        documentId: rateLimitDocument,
+        attachmentId: attachment.id,
+        session: tenantB,
+      });
+    }
+    const rateLimitStorageAfter = await summarizeStorage(apiContainerId);
+    if (
+      rateLimitStorageAfter.objectCount - rateLimitStorageBefore.objectCount !==
+        RATE_LIMIT_PER_MINUTE ||
+      rateLimitStorageAfter.totalBytes - rateLimitStorageBefore.totalBytes !==
+        RATE_LIMIT_PER_MINUTE * fixture.length
+    ) {
+      throw new Error('rate_limit_storage_object_count_or_size_mismatch');
+    }
+    if (!sameStorageSummary(rateLimitStorageAfter, storageAfterAllowedRateLimit)) {
+      throw new Error('rate_limited_request_created_storage_object');
+    }
+    for (const attachment of result.attachments.filter(
+      (item) => item.documentId === rateLimitDocument,
+    )) {
+      await deleteAttachment(api, attachment.session, attachment.documentId, attachment.attachmentId);
+    }
+    result.attachments = result.attachments.filter(
+      (item) => item.documentId !== rateLimitDocument,
+    );
+    if (!sameStorageSummary(await summarizeStorage(apiContainerId), rateLimitStorageBefore)) {
+      throw new Error('rate_limit_storage_cleanup_mismatch');
+    }
+    assertTempClean(await collectApiMetrics(apiContainerId), 'rate_limit');
+    result.failureClass = 'induced_storage_failure';
+    result.failureStage = 'storage_recovery';
+    const failureDocument = await createSyntheticDds(
+      api,
+      tenantA,
+      runtime,
+      'falha de storage',
+      'A',
+    );
+    result.documentIds.push({ id: failureDocument, session: tenantA });
+    const storageBeforeFailure = await summarizeStorage(apiContainerId);
+    const tempBeforeFailure = await collectApiMetrics(apiContainerId);
+    await s3MockRequest(s3MockContainerId, 'stop');
+    result.s3MockStopped = true;
+    try {
+      const failureResponse = await uploadVideo(
+        api,
+        tenantA,
+        failureDocument,
+        'synthetic-storage-failure.mp4',
+        fixture,
+        45_000,
+      );
+      result.failureInducedStatus = failureResponse.status();
+      if (failureResponse.status() < 500 || failureResponse.status() > 599) {
+        throw new Error('induced_storage_failure_not_reported_as_server_error');
+      }
+    } finally {
+      await s3MockRequest(s3MockContainerId, 'start');
+      result.s3MockStopped = false;
+    }
+    await waitForS3Mock(api);
+    const recovered = await api.get(API_ORIGIN + '/health/ready', { timeout: 10_000 });
+    expectStatus(recovered, [200], 'api_recovery_after_storage_failure');
+    if ((await listAttachments(api, tenantA, failureDocument)).length !== 0) {
+      throw new Error('induced_storage_failure_created_database_attachment');
+    }
+    if (!sameStorageSummary(await summarizeStorage(apiContainerId), storageBeforeFailure)) {
+      throw new Error('induced_storage_failure_created_storage_object');
+    }
+    const tempAfterFailure = await collectApiMetrics(apiContainerId);
+    assertTempClean(tempAfterFailure, 'induced_failure');
+
+    sampling = false;
+    await samplingTask;
+    if (samplingError) throw new Error('backend_metrics_sampling_failed');
+    if (result.metricsDuring.length < 3) throw new Error('backend_memory_samples_insufficient');
+
+    const peakProcessRss = Math.max(
+      ...result.metricsDuring.map((sample) => sample.processRssBytes),
+    );
+    const peakCgroup = Math.max(
+      ...result.metricsDuring.map((sample) => sample.cgroupCurrentBytes),
+    );
+    const peakCache = Math.max(
+      ...result.metricsDuring.map((sample) => sample.cgroupFileCacheBytes),
+    );
+    result.metricsAfter = [];
+    result.failureStage = 'final_metrics';
+    for (let index = 0; index < 3; index += 1) {
+      await delay(index === 0 ? 1000 : 250);
+      result.metricsAfter.push(await collectApiMetrics(apiContainerId));
+    }
+
+    result.backendAfter = await inspectContainer(apiContainerId);
+    result.unhandledRejectionsAfter = await countUnhandledRejections(apiContainerId);
+    if (
+      result.backendAfter.state !== 'running' ||
+      result.backendAfter.oomKilled ||
+      result.backendAfter.restartCount !== result.backendBefore.restartCount
+    ) {
+      throw new Error('backend_crash_or_restart_detected');
+    }
+    if (result.unhandledRejectionsAfter !== result.unhandledRejectionsBefore) {
+      throw new Error('backend_unhandled_rejection_detected');
+    }
+
+    const processRssAfter = median(
+      result.metricsAfter.map((sample) => sample.processRssBytes),
+    );
+    const cgroupAfter = median(
+      result.metricsAfter.map((sample) => sample.cgroupCurrentBytes),
+    );
+    const cacheAfter = median(
+      result.metricsAfter.map((sample) => sample.cgroupFileCacheBytes),
+    );
+    const processRssDelta = processRssDeltaBytes(processRssBaseline, peakProcessRss);
+    if (processRssDelta > MEMORY_DELTA_LIMIT_BYTES) {
+      throw new Error('backend_process_rss_delta_over_300_mib');
+    }
+    assertTempClean(result.metricsAfter.at(-1), 'after_test');
+
+    result.processRssBytes = {
+      baseline: processRssBaseline,
+      peak: peakProcessRss,
+      after: processRssAfter,
     };
-    if (delta > MEMORY_DELTA_LIMIT_BYTES) result.failureClass = 'backend_memory_delta_over_300_mib';
+    result.processRssDeltaBytes = processRssDelta;
+    result.containerCgroupBytes = {
+      baseline: cgroupBaseline,
+      peak: peakCgroup,
+      after: cgroupAfter,
+    };
+    result.containerFileCacheBytes = {
+      baseline: cacheBaseline,
+      peak: peakCache,
+      after: cacheAfter,
+    };
+    result.tempFiles = {
+      before: {
+        fileCount: result.initialTempFiles.tempFileCount,
+        bytes: result.initialTempFiles.tempFileBytes,
+      },
+      duringPeak: {
+        fileCount: Math.max(...result.metricsDuring.map((sample) => sample.tempFileCount)),
+        bytes: Math.max(...result.metricsDuring.map((sample) => sample.tempFileBytes)),
+      },
+      after: {
+        fileCount: result.metricsAfter.at(-1).tempFileCount,
+        bytes: result.metricsAfter.at(-1).tempFileBytes,
+      },
+    };
+    result.failureClass = null;
+    result.status = 'PASS';
+  } catch (error) {
+    result.status = 'FAIL';
+    Object.assign(result, sanitizedFailureDetails(error));
   } finally {
+    sampling = false;
+    if (samplingTask) {
+      try {
+        await samplingTask;
+      } catch {
+        samplingError = true;
+      }
+    }
+    if (result.s3MockStopped) {
+      await s3MockRequest(s3MockContainerId, 'start').catch(() => undefined);
+      result.s3MockStopped = false;
+      await waitForS3Mock(api).catch(() => undefined);
+    }
+    for (const attachment of result.attachments) {
+      try {
+        await deleteAttachment(
+          api,
+          attachment.session,
+          attachment.documentId,
+          attachment.attachmentId,
+        );
+      } catch {
+        result.cleanupFailures += 1;
+      }
+    }
+    for (const document of result.documentIds) {
+      try {
+        const response = await api.delete(
+          API_ORIGIN + '/dds/' + encodeURIComponent(document.id),
+          {
+          headers: document.session.headers,
+          timeout: 20_000,
+          },
+        );
+        expectStatus(response, [200, 204], 'synthetic_dds_cleanup');
+      } catch {
+        result.cleanupFailures += 1;
+      }
+    }
     await api.dispose();
   }
 
+  if (result.cleanupFailures > 0 || samplingError) {
+    result.status = 'FAIL';
+    result.failureClass =
+      result.failureClass || (samplingError ? 'memory_sampling_failed' : 'cleanup_failed');
+  }
   const report = await writeReport(result);
-  const toMiB = (bytes) => (bytes / 1024 / 1024).toFixed(1);
   console.log(
     'DDS-DOS-001 ' +
       report.status +
-      ' requests=' +
-      report.responseStatuses.length +
-      ' accepted=' +
-      report.accepted +
-      ' limited=' +
-      report.rejectedByConfiguredLimit +
-      ' idle_mib=' +
-      (report.backendIdleRssBytes === null ? 'NA' : toMiB(report.backendIdleRssBytes)) +
-      ' peak_mib=' +
-      (report.backendPeakRssBytes === null ? 'NA' : toMiB(report.backendPeakRssBytes)) +
-      ' delta_mib=' +
-      (report.backendDeltaBytes === null ? 'NA' : toMiB(report.backendDeltaBytes)),
+      ' concurrent_accepted=' +
+      report.acceptedAndPersisted +
+      '/' +
+      CONCURRENT_UPLOADS +
+      ' concurrent_http=' +
+      report.concurrentResponseStatuses.join(',') +
+      ' oversized_http=' +
+      (report.oversizedPayloadStatus ?? 'NA') +
+      ' rate_limit=' +
+      report.rateLimitStatuses.join(',') +
+      ' failure_http=' +
+      (report.failureInducedStatus ?? 'NA') +
+      ' cleanup_failures=' +
+      report.cleanupFailures +
+      ' rss_delta_mib=' +
+      (report.processRssDeltaBytes === null
+        ? 'NA'
+        : (report.processRssDeltaBytes / (1024 * 1024)).toFixed(1)) +
+      ' failure_class=' +
+      (report.failureClass ?? 'none') +
+      ' failure_stage=' +
+      (report.failureStage ?? 'none') +
+      ' error_type=' +
+      (report.errorType ?? 'NA') +
+      ' error_code=' +
+      (report.errorCode ?? 'NA') +
+      ' reason=' +
+      (report.errorReasonCode ?? 'NA'),
   );
   if (report.status !== 'PASS') process.exitCode = 1;
 }
 
-main().catch(async () => {
+main().catch(async (error) => {
   try {
-    const report = await writeReport({ status: 'FAIL', failureClass: 'test_runner_error' });
+    const report = await writeReport({
+      status: 'FAIL',
+      failureClass: 'test_runner_error',
+      failureStage: 'report_generation',
+      ...sanitizedFailureDetails(error),
+    });
     console.log('DDS-DOS-001 ' + report.status + ' failure_class=' + report.failureClass);
   } finally {
     process.exitCode = 1;

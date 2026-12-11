@@ -3,6 +3,7 @@ const path = require('node:path');
 
 const directory = process.env.MODULE_REPORT_DIR;
 if (!directory) throw new Error('MODULE_REPORT_DIR is required.');
+fs.mkdirSync(directory, { recursive: true });
 
 const reports = fs
   .readdirSync(directory)

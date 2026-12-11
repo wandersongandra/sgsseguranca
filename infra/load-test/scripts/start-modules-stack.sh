@@ -118,6 +118,7 @@ if [[ ! "$s3mock_id" =~ ^[0-9a-f]{12,64}$ ]]; then
   echo 'Disposable S3Mock container ID was unavailable.'
   exit 1
 fi
+printf 'SGS_MODULE_S3MOCK_CONTAINER_ID=%s\n' "$s3mock_id" >> "$GITHUB_ENV"
 s3mock_ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$s3mock_id")"
 SGS_MODULE_EDGE_IP="$edge_ip" SGS_MODULE_S3MOCK_IP="$s3mock_ip" \
   node "$GITHUB_WORKSPACE/infra/load-test/scripts/forward-modules-edge.mjs" \

@@ -1,8 +1,7 @@
 name: Security Scan
 
-# As ferramentas rodam direto pelas imagens oficiais, fixadas por digest: este
-# repositório é privado e a política de Actions só aceita ações do GitHub.
-# O Dependabot não atualiza esses digests; a troca de versão é manual.
+# As ferramentas rodam em imagens oficiais fixadas por digest; as actions são
+# fixadas por SHA. O Dependabot não atualiza esses digests; a troca é manual.
 
 on:
   push:
@@ -211,8 +210,8 @@ jobs:
   code-scanning:
     name: CodeQL Analysis
     runs-on: ubuntu-latest
-    # Code scanning não está disponível em repositório privado sem GitHub
-    # Advanced Security: o job fica marcado como pulado, não como aprovado.
+    # A análise publica SARIF somente em eventos confiáveis, nunca no evento
+    # pull_request. O commit squash é analisado pelo push em main.
     if: github.event_name != 'pull_request' && github.event.repository.visibility == 'public'
     permissions:
       actions: read

@@ -18,6 +18,7 @@ services:
       MAIL_FROM_EMAIL: no-reply@example.com
       MAIL_FROM_NAME: SGS CI
       GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES: "78643200"
+      DDS_VIDEO_UPLOAD_TENANT_THROTTLE_LIMIT: "10"
       # The route sweep uses a higher synthetic budget while keeping the guard enabled.
       TENANT_RATE_LIMIT_DEFAULT_PLAN: ENTERPRISE
     depends_on:

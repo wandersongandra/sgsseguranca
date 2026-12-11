@@ -1,6 +1,6 @@
 # SGS — Operação Canônica
 
-Status: documento operacional único do repositório. Atualizado em 2026-08-21.
+Status: documento operacional único do repositório. Atualizado em 2026-12-10.
 
 Este é o guia que deve ser seguido para analisar, corrigir, testar e promover mudanças no SGS. Ele define a ordem do trabalho e a autoridade de cada tipo de informação; não substitui as evidências detalhadas nem os contratos do código.
 
@@ -17,9 +17,9 @@ Quando houver conflito, confirmar no código e no ambiente autorizado; registrar
 
 ## 2. Regra absoluta de ambientes
 
-Todo trabalho de validação começa na VPS de teste isolada. Isso inclui migrations, smoke, E2E, RLS, tenant/site, RBAC, storage, PDF, Axe, carga e disaster recovery.
+Para esta rodada e para a suíte automatizada, validações integradas e pesadas rodam exclusivamente nos ambientes descartáveis do GitHub Actions. Não execute essa suíte na estação local, em VPS ou em produção. O workflow deve gerar credenciais temporárias, usar somente fixtures sintéticas e destruir os recursos isolados ao terminar.
 
-Não alterar produção durante a validação. Não usar credenciais, banco, bucket, domínio ou dados de produção em testes. A promoção só pode ocorrer depois de todos os gates verdes e de autorização explícita do usuário para a publicação.
+Não alterar nem consultar produção durante a validação. Não usar credenciais, banco, bucket, domínio ou dados de produção em testes. Um teste em staging/VPS exige autorização operacional separada e não é implicitamente autorizado por este processo. A promoção só pode ocorrer depois de todos os gates verdes e de autorização explícita do usuário para a publicação.
 
 Os dados do ambiente de teste devem ser sintéticos. Tokens, cookies, senhas, chaves, CPF, URLs presigned e valores de ambiente nunca entram em logs, commits, relatórios ou mensagens.
 
@@ -30,7 +30,7 @@ Os dados do ambiente de teste devem ser sintéticos. Tokens, cookies, senhas, ch
 - Confirmar branch, SHA, worktree e ambiente-alvo.
 - Ler este guia, a infraestrutura atual e o README de testes.
 - Verificar se há mudanças do usuário; preservá-las.
-- Conferir que o alvo é a VPS de teste e que há guardrail contra produção.
+- Conferir que o alvo é um runner GitHub descartável e que há guardrail contra endpoints externos e produção.
 - Criar um `run-id` e uma pasta de evidência fora do Git, conforme o contrato de testes.
 - Nunca exibir ou copiar valores de `.env`; relatórios devem ser redigidos.
 
@@ -40,22 +40,20 @@ Os dados do ambiente de teste devem ser sintéticos. Tokens, cookies, senhas, ch
 - Corrigir na camada correta, mantendo tenant, site, RBAC, LGPD e compatibilidade.
 - Alteração de schema exige migration TypeORM reversível/compatível.
 - Não remover filtros de tenant nem confiar em autorização somente no frontend.
-- Executar os checks locais proporcionais à mudança: TypeScript, lint, testes unitários e build.
+- Executar localmente somente checks leves que caibam na estação. Typecheck amplo, build, suites integradas, browser e carga ficam no GitHub Actions.
 
-### Fase C — Validar na VPS de teste
+### Fase C — Validar no GitHub Actions
 
-Executar, na ordem adequada ao módulo:
+Executar nos workflows aplicáveis, em runners e serviços efêmeros com dados sintéticos:
 
-1. health, readiness, versão/SHA e migrations pendentes;
-2. autenticação, CSRF, sessão e `/auth/me`;
-3. isolamento cross-tenant e cross-site, incluindo RLS quando aplicável;
-4. permissões e fluxos de aprovação;
-5. concorrência, replay, expiração e locks;
-6. upload, inspeção, hash/magic bytes, download autorizado, IDOR, tamper, ACL/TLS e cleanup do storage;
-7. geração, registry, integridade e renderização visual de PDF;
-8. E2E autenticado e Axe nos viewports móveis e desktop relevantes;
-9. backup, restore e recuperação quando o gate exigir;
-10. carga somente com perfil e dados sintéticos autorizados.
+1. conferir SHA, checks requeridos e resultado terminal do workflow;
+2. autenticação, CSRF, sessão e `/auth/me` nos fluxos cobertos;
+3. isolamento cross-tenant e cross-site com role runtime não privilegiada e RLS;
+4. permissões, fluxos de negócio, concorrência e locks;
+5. upload, limites HTTP, hash, download autorizado, storage e cleanup;
+6. geração, registry, integridade e renderização de PDF quando cobertos;
+7. E2E autenticado, browser e viewports cobertos pelo workflow;
+8. backup, restore e carga somente quando houver workflow descartável dedicado.
 
 Cada resultado deve registrar comando, ambiente, SHA, perfil, resultado e evidência redigida. Um teste não executado é `INCOMPLETE` ou `BLOCKED`, nunca `PASS` por inferência.
 
@@ -72,7 +70,7 @@ Cada resultado deve registrar comando, ambiente, SHA, perfil, resultado e evidê
 
 Somente com gates verdes e autorização explícita:
 
-- confirmar que o commit publicado é o SHA validado na VPS de teste;
+- confirmar que o commit publicado é o SHA aprovado nos gates de CI e, quando separado e autorizado, nos gates de staging;
 - executar migrations antes da aplicação, quando houver pendências;
 - publicar web e worker sequencialmente, nunca em deploy concorrente;
 - confirmar deploy concluído, health, readiness, versão, logs e heartbeat;
@@ -101,7 +99,7 @@ Este guia não autoriza produção por si só. A decisão final precisa estar do
 
 ## 6. Checklist curto antes de responder “está pronto”
 
-- [ ] VPS de teste foi o primeiro e único alvo da validação.
+- [ ] CI descartável foi o alvo das validações integradas e pesadas; qualquer staging foi autorizado separadamente.
 - [ ] Código, migration, testes e build foram verificados conforme o risco.
 - [ ] Auth, tenant/site, RBAC, storage, PDF, accessibility e DR foram cobertos quando aplicáveis.
 - [ ] Nenhum segredo ou dado pessoal foi exposto na evidência.

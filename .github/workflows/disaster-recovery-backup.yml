@@ -1,5 +1,8 @@
 name: Disaster Recovery Backup
 
+permissions:
+  contents: read
+
 on:
   workflow_dispatch:
   schedule:

@@ -1,0 +1,311 @@
+import { Role } from '../../src/modules/auth/enums/roles.enum';
+import { TestApp, type LoginSession } from '../helpers/test-app';
+
+const canRunMigratedRlsChecks =
+  process.env.E2E_PRESERVE_MIGRATED_SCHEMA === 'true' &&
+  process.env.E2E_DATABASE_USER === 'sgs_app';
+const mustRunMigratedRlsChecks =
+  process.env.E2E_REQUIRE_MIGRATED_RLS === 'true';
+if (mustRunMigratedRlsChecks && !canRunMigratedRlsChecks) {
+  throw new Error(
+    'Required migrated RLS operability environment is unavailable.',
+  );
+}
+const describeMigratedRls = canRunMigratedRlsChecks ? describe : describe.skip;
+
+type SiteRow = {
+  id: string;
+  company_id: string;
+};
+
+type RuntimeRoleRow = {
+  current_user: string;
+  rolsuper: boolean;
+  rolbypassrls: boolean;
+};
+
+type SitePolicyRow = {
+  relrowsecurity: boolean;
+  relforcerowsecurity: boolean;
+  qual: string | null;
+  with_check: string | null;
+};
+
+const MIGRATED_TST_PROFILE_PERMISSIONS = [
+  'can_view_users',
+  'can_manage_users',
+  'can_view_sites',
+  'can_manage_sites',
+];
+
+function requireStringField(payload: unknown, field: string): string {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('Expected response object is unavailable.');
+  }
+  const value = (payload as Record<string, unknown>)[field];
+  if (typeof value !== 'string') {
+    throw new Error('Expected response string field is unavailable: ' + field);
+  }
+  return value;
+}
+
+describeMigratedRls('TST tenant isolation with migrated PostgreSQL RLS', () => {
+  let testApp: TestApp;
+  let tstA: LoginSession;
+  let tstB: LoginSession;
+
+  beforeAll(async () => {
+    testApp = await TestApp.create();
+    await testApp.resetDatabase();
+    const tstProfileIds = [
+      ...new Set([
+        testApp.seed.tenantA.users.tst.profileId,
+        testApp.seed.tenantB.users.tst.profileId,
+      ]),
+    ].sort();
+    expect(tstProfileIds.length).toBeGreaterThan(0);
+    await testApp.setupQuery(
+      'UPDATE profiles SET permissoes = $1::jsonb ' +
+        'WHERE id = ANY($2::uuid[])',
+      [JSON.stringify(MIGRATED_TST_PROFILE_PERMISSIONS), tstProfileIds],
+    );
+    const profileRows = await testApp.setupQuery<
+      Array<{ id: string; permissoes: string[] }>
+    >(
+      'SELECT id, permissoes FROM profiles WHERE id = ANY($1::uuid[]) ORDER BY id',
+      [tstProfileIds],
+    );
+    expect(profileRows.map(({ id }) => id).sort()).toEqual(tstProfileIds);
+    expect(profileRows.map(({ permissoes }) => permissoes)).toEqual(
+      Array.from({ length: tstProfileIds.length }, () =>
+        MIGRATED_TST_PROFILE_PERMISSIONS,
+      ),
+    );
+    tstA = await testApp.loginAs(Role.TST, 'tenantA');
+    tstB = await testApp.loginAs(Role.TST, 'tenantB');
+  }, 120_000);
+
+  afterAll(async () => {
+    await testApp?.close();
+  });
+
+  it('connects as the non-privileged runtime role and applies the TST/RLS migrations', async () => {
+    const roleRows = await testApp.dataSource.query<RuntimeRoleRow[]>(
+      'SELECT current_user, role.rolsuper, role.rolbypassrls ' +
+        'FROM pg_roles role WHERE role.rolname = current_user',
+    );
+    expect(roleRows).toHaveLength(1);
+    expect(roleRows[0].current_user).toBe('sgs_app');
+    expect(roleRows[0].rolsuper).toBe(false);
+    expect(roleRows[0].rolbypassrls).toBe(false);
+
+    const policyRows = await testApp.setupQuery<SitePolicyRow[]>(
+      'SELECT relation.relrowsecurity, relation.relforcerowsecurity, ' +
+        'policy.qual, policy.with_check ' +
+        'FROM pg_class relation ' +
+        'JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace ' +
+        'LEFT JOIN pg_policies policy ON policy.schemaname = namespace.nspname ' +
+        'AND policy.tablename = relation.relname ' +
+        "AND policy.policyname = 'tenant_isolation_policy' " +
+        "WHERE namespace.nspname = 'public' AND relation.relname = 'sites'",
+    );
+    expect(policyRows).toHaveLength(1);
+    expect(policyRows[0].relrowsecurity).toBe(true);
+    expect(policyRows[0].relforcerowsecurity).toBe(true);
+    expect(policyRows[0].qual).toContain('current_company()');
+    expect(policyRows[0].with_check).toContain('current_company()');
+
+    const requiredMigrations = [
+      'RlsAllTenantTables1709000000021',
+      'RlsTenantPolicyWithCheck1709000000029',
+      'GrantTstUsersAndSitesManagement1709000000170',
+    ];
+    const migrationRows = await testApp.setupQuery<Array<{ name: string }>>(
+      'SELECT name FROM migrations WHERE name = ANY($1::text[])',
+      [requiredMigrations],
+    );
+    expect(migrationRows.map((migration) => migration.name).sort()).toEqual(
+      [...requiredMigrations].sort(),
+    );
+  }, 30_000);
+
+  it('fails closed without tenant context and isolates both seeded tenant rows', async () => {
+    const tenantA = testApp.getTenant('tenantA');
+    const tenantB = testApp.getTenant('tenantB');
+    const queryRunner = testApp.dataSource.createQueryRunner();
+    await queryRunner.connect();
+
+    try {
+      await queryRunner.startTransaction();
+      const noContext = await queryRunner.query<SiteRow[]>(
+        'SELECT id, company_id FROM sites WHERE id = ANY($1::uuid[])',
+        [[tenantA.siteId, tenantB.siteId]],
+      );
+      expect(noContext).toEqual([]);
+      await queryRunner.rollbackTransaction();
+
+      await queryRunner.startTransaction();
+      await queryRunner.query(
+        "SELECT set_config('app.current_company_id', $1, true)",
+        [tenantA.companyId],
+      );
+      await queryRunner.query(
+        "SELECT set_config('app.is_super_admin', 'false', true)",
+      );
+      const visibleToA = await queryRunner.query<SiteRow[]>(
+        'SELECT id, company_id FROM sites WHERE id = ANY($1::uuid[])',
+        [[tenantA.siteId, tenantB.siteId]],
+      );
+      expect(visibleToA).toEqual([
+        expect.objectContaining({
+          id: tenantA.siteId,
+          company_id: tenantA.companyId,
+        }),
+      ]);
+      await queryRunner.rollbackTransaction();
+
+      await queryRunner.startTransaction();
+      await queryRunner.query(
+        "SELECT set_config('app.current_company_id', $1, true)",
+        [tenantB.companyId],
+      );
+      await queryRunner.query(
+        "SELECT set_config('app.is_super_admin', 'false', true)",
+      );
+      const visibleToB = await queryRunner.query<SiteRow[]>(
+        'SELECT id, company_id FROM sites WHERE id = ANY($1::uuid[])',
+        [[tenantA.siteId, tenantB.siteId]],
+      );
+      expect(visibleToB).toEqual([
+        expect.objectContaining({
+          id: tenantB.siteId,
+          company_id: tenantB.companyId,
+        }),
+      ]);
+      await queryRunner.rollbackTransaction();
+    } finally {
+      if (queryRunner.isTransactionActive) {
+        await queryRunner.rollbackTransaction();
+      }
+      await queryRunner.release();
+    }
+  }, 30_000);
+
+  it('enforces WITH CHECK and proves TST same-tenant CRUD and cross-tenant IDOR denial', async () => {
+    const tenantA = testApp.getTenant('tenantA');
+    const tenantB = testApp.getTenant('tenantB');
+    const queryRunner = testApp.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    let rlsWriteDenied = false;
+
+    try {
+      await queryRunner.startTransaction();
+      await queryRunner.query(
+        "SELECT set_config('app.current_company_id', $1, true)",
+        [tenantA.companyId],
+      );
+      await queryRunner.query(
+        "SELECT set_config('app.is_super_admin', 'false', true)",
+      );
+      await queryRunner.query('SAVEPOINT before_cross_tenant_update');
+      try {
+        await queryRunner.query(
+          'UPDATE sites SET company_id = $1 WHERE id = $2',
+          [tenantB.companyId, tenantA.siteId],
+        );
+      } catch (error) {
+        rlsWriteDenied =
+          error instanceof Error &&
+          /row-level security policy/i.test(error.message);
+        await queryRunner.query(
+          'ROLLBACK TO SAVEPOINT before_cross_tenant_update',
+        );
+      }
+      await queryRunner.rollbackTransaction();
+    } finally {
+      if (queryRunner.isTransactionActive) {
+        await queryRunner.rollbackTransaction();
+      }
+      await queryRunner.release();
+    }
+    expect(rlsWriteDenied).toBe(true);
+
+    const csrfA = await testApp.csrfHeaders();
+    const sameTenantSite = await testApp
+      .request()
+      .post('/sites')
+      .set({ ...testApp.authHeaders(tstA), ...csrfA })
+      .send({
+        nome: 'Site criado pelo TST A na suíte RLS',
+        local: 'fixture sintética',
+      });
+    expect(sameTenantSite.status).toBe(201);
+    const sameTenantSiteId = requireStringField(sameTenantSite.body, 'id');
+    expect(requireStringField(sameTenantSite.body, 'company_id')).toBe(
+      tenantA.companyId,
+    );
+
+    const sameTenantUpdate = await testApp
+      .request()
+      .patch('/sites/' + sameTenantSiteId)
+      .set({ ...testApp.authHeaders(tstA), ...csrfA })
+      .send({ nome: 'Site atualizado pelo TST A na suíte RLS' });
+    expect(sameTenantUpdate.status).toBe(200);
+    expect(requireStringField(sameTenantUpdate.body, 'company_id')).toBe(
+      tenantA.companyId,
+    );
+
+    const crossTenantRead = await testApp
+      .request()
+      .get('/sites/' + tenantB.siteId)
+      .set(testApp.authHeaders(tstA));
+    expect([403, 404]).toContain(crossTenantRead.status);
+    expect(crossTenantRead.body).not.toHaveProperty('company_id');
+    expect(crossTenantRead.body).not.toHaveProperty('nome');
+
+    const crossTenantUpdate = await testApp
+      .request()
+      .patch('/sites/' + tenantB.siteId)
+      .set({ ...testApp.authHeaders(tstA), ...csrfA })
+      .send({ nome: 'Tentativa de alteração cross-tenant' });
+    expect([403, 404]).toContain(crossTenantUpdate.status);
+    expect(crossTenantUpdate.body).not.toHaveProperty('company_id');
+    expect(crossTenantUpdate.body).not.toHaveProperty('nome');
+
+    const crossTenantDelete = await testApp
+      .request()
+      .delete('/sites/' + tenantB.siteId)
+      .set({ ...testApp.authHeaders(tstA), ...csrfA });
+    expect([403, 404]).toContain(crossTenantDelete.status);
+    expect(crossTenantDelete.body).not.toHaveProperty('company_id');
+    expect(crossTenantDelete.body).not.toHaveProperty('nome');
+
+    const tenantBControl = await testApp
+      .request()
+      .get('/sites/' + tenantB.siteId)
+      .set(testApp.authHeaders(tstB));
+    expect(tenantBControl.status).toBe(200);
+    expect(requireStringField(tenantBControl.body, 'id')).toBe(tenantB.siteId);
+    expect(requireStringField(tenantBControl.body, 'company_id')).toBe(
+      tenantB.companyId,
+    );
+    expect(requireStringField(tenantBControl.body, 'nome')).toBe('Site B');
+
+    const sameTenantDelete = await testApp
+      .request()
+      .delete('/sites/' + sameTenantSiteId)
+      .set({ ...testApp.authHeaders(tstA), ...csrfA });
+    expect(sameTenantDelete.status).toBe(200);
+
+    const sourceRows = await testApp.setupQuery<SiteRow[]>(
+      'SELECT id, company_id FROM sites WHERE id = $1',
+      [tenantA.siteId],
+    );
+    expect(sourceRows).toEqual([
+      expect.objectContaining({
+        id: tenantA.siteId,
+        company_id: tenantA.companyId,
+      }),
+    ]);
+  }, 60_000);
+});

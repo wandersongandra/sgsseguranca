@@ -87,6 +87,8 @@ const TECNICO_FALLBACK_PERMISSIONS = [
   // TST precisa cadastrar e visualizar funcionários das obras que gerencia.
   'can_view_users',
   'can_manage_users',
+  // Migration 170 grants site management to TST profiles and normalized roles.
+  'can_manage_sites',
 ] as const;
 
 const SUPERVISOR_FALLBACK_PERMISSIONS = [
