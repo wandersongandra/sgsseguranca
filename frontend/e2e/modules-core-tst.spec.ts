@@ -101,10 +101,12 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
       'x-company-id': companyAId,
     };
 
-    diagnosticStage = 'tst_sites_ui';
+    diagnosticStage = 'tst_sites_ui_heading';
     await page.goto('/dashboard/sites');
     await expect(page.getByRole('heading', { name: 'Obras/Setores' })).toBeVisible();
+    diagnosticStage = 'tst_sites_ui_site_a';
     await expect(page.getByText('SGS_LOADTEST_SYNTHETIC Site A', { exact: true })).toBeVisible();
+    diagnosticStage = 'tst_sites_ui_site_b';
     await expect(
       page.getByText('SGS_LOADTEST_SYNTHETIC Site B', { exact: true }),
     ).toHaveCount(0);
