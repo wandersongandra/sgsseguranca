@@ -16,7 +16,7 @@ function findApiProcess() {
     const procPath = path.join('/proc', entry);
     try {
       const command = fs.readFileSync(path.join(procPath, 'cmdline'), 'utf8');
-      if (!command.includes('dist/main.js')) continue;
+      if (!isApiProcessCommand(command)) continue;
 
       const status = fs.readFileSync(path.join(procPath, 'status'), 'utf8');
       const rssKb = Number(status.match(/^VmRSS:\s+(\d+)\s+kB$/m)?.[1]);
@@ -28,10 +28,27 @@ function findApiProcess() {
     }
   }
 
-  if (matches.length !== 1) {
-    throw new Error('Expected exactly one backend process.');
+  if (matches.length === 0) {
+    throw new Error('Backend API process not found.');
+  }
+  if (matches.length > 1) {
+    throw new Error('Multiple backend API processes found.');
   }
   return matches[0];
+}
+
+function isApiProcessCommand(commandLine) {
+  const args = String(commandLine || '').split('\0').filter(Boolean);
+  const executableName = path.posix.basename(args[0] || '');
+  if (!['node', 'nodejs'].includes(executableName)) return false;
+
+  return args.slice(1).some((argument) => {
+    const normalizedArgument = argument.replace(/\\/g, '/');
+    return (
+      normalizedArgument === 'dist/main.js' ||
+      normalizedArgument.endsWith('/dist/main.js')
+    );
+  });
 }
 
 function readCgroupMemory() {
@@ -98,8 +115,17 @@ function collectSnapshot() {
 }
 
 function failureReasonCode(error) {
-  if (error instanceof Error && error.message === 'Expected exactly one backend process.') {
-    return 'backend_process_count';
+  if (
+    error instanceof Error &&
+    error.message === 'Backend API process not found.'
+  ) {
+    return 'backend_process_missing';
+  }
+  if (
+    error instanceof Error &&
+    error.message === 'Multiple backend API processes found.'
+  ) {
+    return 'backend_process_ambiguous';
   }
   if (
     error instanceof Error &&
@@ -129,6 +155,7 @@ module.exports = {
   collectSnapshot,
   failureReasonCode,
   findApiProcess,
+  isApiProcessCommand,
   measureTempFiles,
   readCgroupMemory,
 };

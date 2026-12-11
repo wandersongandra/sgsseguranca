@@ -10,6 +10,9 @@ const {
   sanitizeFailureStage,
   sanitizedFailureDetails,
 } = require('./dds-stress-contract.cjs');
+const {
+  isApiProcessCommand,
+} = require('../../../infra/load-test/scripts/collect-api-metrics.cjs');
 
 test('concurrent upload contract rejects zero accepted uploads', () => {
   const result = evaluateConcurrentUploadStatuses([413, 429, 413, 429, 413], 5);
@@ -55,12 +58,40 @@ test('failure stage diagnostics accept only known stage identifiers', () => {
 
 test('metrics diagnostics expose allowlisted reason codes only', () => {
   assert.equal(
+    classifyMetricsFailure('METRICS_FAILURE=backend_process_missing'),
+    'backend_process_missing',
+  );
+  assert.equal(
+    classifyMetricsFailure('METRICS_FAILURE=backend_process_ambiguous'),
+    'backend_process_ambiguous',
+  );
+  assert.equal(
     classifyMetricsFailure('METRICS_FAILURE=cgroup_memory_metrics_unavailable'),
     'cgroup_memory_metrics_unavailable',
   );
   assert.equal(
     classifyMetricsFailure('password=synthetic-value'),
     'command_failed',
+  );
+});
+
+test('backend RSS matching ignores shell wrappers and other node scripts', () => {
+  assert.equal(isApiProcessCommand('/usr/local/bin/node\0dist/main.js\0'), true);
+  assert.equal(
+    isApiProcessCommand('/usr/local/bin/node\0/app/backend/dist/main.js\0'),
+    true,
+  );
+  assert.equal(
+    isApiProcessCommand(
+      '/bin/sh\0-lc\0node /opt/load-test/guard.mjs && node dist/main.js\0',
+    ),
+    false,
+  );
+  assert.equal(
+    isApiProcessCommand(
+      '/usr/local/bin/node\0/opt/load-test/scripts/collect-api-metrics.cjs\0',
+    ),
+    false,
   );
 });
 

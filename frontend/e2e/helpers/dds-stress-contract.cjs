@@ -20,7 +20,8 @@ const failureStages = new Set([
   'report_generation',
 ]);
 const metricsFailureReasons = new Set([
-  'backend_process_count',
+  'backend_process_ambiguous',
+  'backend_process_missing',
   'cgroup_memory_metrics_unavailable',
   'metrics_collection_unavailable',
   'metrics_path_missing',
