@@ -1,9 +1,10 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
-const { ListObjectsV2Command, S3Client } = require('@aws-sdk/client-s3');
+const { classifyS3SummaryFailure } = require('./s3mock-object-summary-errors.cjs');
 
 async function summarizeObjects() {
+  const { ListObjectsV2Command, S3Client } = require('@aws-sdk/client-s3');
   const endpoint = new URL(process.env.AWS_ENDPOINT || '');
   const bucket = process.env.AWS_BUCKET_NAME || process.env.AWS_S3_BUCKET;
   if (
@@ -62,8 +63,10 @@ async function summarizeObjects() {
 if (require.main === module) {
   summarizeObjects()
     .then((summary) => process.stdout.write(JSON.stringify(summary) + '\n'))
-    .catch(() => {
-      process.stderr.write('Disposable S3Mock object summary unavailable.\n');
+    .catch((error) => {
+      process.stderr.write(
+        'S3_SUMMARY_FAILURE=' + classifyS3SummaryFailure(error) + '\n',
+      );
       process.exitCode = 1;
     });
 }

@@ -13,6 +13,9 @@ const {
 const {
   isApiProcessCommand,
 } = require('../../../infra/load-test/scripts/collect-api-metrics.cjs');
+const {
+  classifyS3SummaryFailure,
+} = require('../../../infra/load-test/scripts/s3mock-object-summary-errors.cjs');
 
 test('concurrent upload contract rejects zero accepted uploads', () => {
   const result = evaluateConcurrentUploadStatuses([413, 429, 413, 429, 413], 5);
@@ -110,4 +113,41 @@ test('failure diagnostics keep safe reason codes and suppress raw error text', (
   assert.equal(unsafe.errorReasonCode, null);
   assert.equal(JSON.stringify(unsafe).includes('api.invalid'), false);
   assert.equal(JSON.stringify(unsafe).includes('synthetic'), false);
+});
+
+test('failure diagnostics accept only allowlisted S3 summary codes from child stderr', () => {
+  const safe = new Error('Command failed: docker exec');
+  safe.stderr = 'S3_SUMMARY_FAILURE=s3_endpoint_unreachable\n';
+  assert.deepEqual(sanitizedFailureDetails(safe), {
+    errorType: 'Error',
+    errorCode: null,
+    errorReasonCode: 's3_endpoint_unreachable',
+  });
+
+  const unknown = new Error('Command failed: docker exec');
+  unknown.stderr = 'S3_SUMMARY_FAILURE=unapproved_detail\n';
+  assert.equal(sanitizedFailureDetails(unknown).errorReasonCode, null);
+});
+
+test('S3 summary diagnostics classify only allowlisted error metadata', () => {
+  assert.equal(
+    classifyS3SummaryFailure({ code: 'ECONNREFUSED' }),
+    's3_endpoint_unreachable',
+  );
+  assert.equal(
+    classifyS3SummaryFailure({ code: 'ERR_INVALID_URL' }),
+    's3_configuration_invalid',
+  );
+  assert.equal(
+    classifyS3SummaryFailure({ name: 'NoSuchBucket' }),
+    's3_bucket_missing',
+  );
+  assert.equal(
+    classifyS3SummaryFailure({ $metadata: { httpStatusCode: 403 } }),
+    's3_access_denied',
+  );
+  assert.equal(
+    classifyS3SummaryFailure({ message: 'unrecognized error text' }),
+    's3_request_failed',
+  );
 });

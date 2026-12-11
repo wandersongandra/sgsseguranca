@@ -27,6 +27,15 @@ const metricsFailureReasons = new Set([
   'metrics_path_missing',
   'metrics_permission_denied',
 ]);
+const s3SummaryFailureReasons = new Set([
+  's3_access_denied',
+  's3_bucket_missing',
+  's3_configuration_invalid',
+  's3_dependency_missing',
+  's3_endpoint_unreachable',
+  's3_request_failed',
+  's3_service_error',
+]);
 
 function sanitizeFailureStage(stage) {
   return failureStages.has(stage) ? stage : 'unknown';
@@ -75,7 +84,21 @@ function sanitizedFailureDetails(error) {
       ? error.name
       : 'unknown';
   const message = error instanceof Error ? error.message : '';
-  const errorReasonCode = /^[a-z][a-z0-9_]{1,80}$/.test(message) ? message : null;
+  const stderr =
+    error && typeof error === 'object' && 'stderr' in error
+      ? Buffer.isBuffer(error.stderr)
+        ? error.stderr.toString('utf8')
+        : typeof error.stderr === 'string'
+          ? error.stderr
+          : ''
+      : '';
+  const s3Failure = /^S3_SUMMARY_FAILURE=([a-z][a-z0-9_]{1,48})$/m.exec(stderr);
+  const errorReasonCode =
+    s3Failure && s3SummaryFailureReasons.has(s3Failure[1])
+      ? s3Failure[1]
+      : /^[a-z][a-z0-9_]{1,80}$/.test(message)
+        ? message
+        : null;
   const rawCode =
     error && typeof error === 'object' && 'code' in error ? error.code : undefined;
   const errorCode =
