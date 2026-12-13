@@ -413,25 +413,73 @@ function assertTempClean(metrics, label) {
   }
 }
 
-// Conexões TCP estabelecidas na porta 3001 da API e bytes recebidos que a
-// aplicação ainda não leu: distingue "o proxy não repassou" de "a API recebeu
-// e não consumiu o corpo".
-async function apiSocketDiagnostics(containerId) {
+// Conexões TCP estabelecidas e bytes parados em cada salto (Caddy, Nginx, API),
+// para localizar onde o upload interrompido fica retido. Só contagens, sem dados.
+function tcpPortStats(procNetTcp, portHex, column) {
+  let established = 0;
+  let received = 0;
+  let sent = 0;
+  for (const line of procNetTcp.split('\n')) {
+    const fields = line.trim().split(/\s+/);
+    if (fields.length < 5 || fields[3] !== '01') continue;
+    if (!fields[column].toUpperCase().endsWith(':' + portHex)) continue;
+    const [txQueue, rxQueue] = fields[4].split(':').map((value) => Number.parseInt(value, 16) || 0);
+    established += 1;
+    received += rxQueue;
+    sent += txQueue;
+  }
+  return { established, rxKiB: Math.round(received / 1024), txKiB: Math.round(sent / 1024) };
+}
+
+async function readProcNetTcp(containerId) {
+  const { stdout } = await execFileAsync(
+    'docker',
+    ['exec', containerId, 'sh', '-c', 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null; true'],
+    { timeout: 5_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+  );
+  return stdout;
+}
+
+async function findContainer(filters) {
+  const { stdout } = await execFileAsync(
+    'docker',
+    ['ps', '-q', ...filters.flatMap((filter) => ['--filter', filter])],
+    { timeout: 5_000, windowsHide: true, maxBuffer: 1024 * 1024 },
+  );
+  const id = stdout.trim().split('\n')[0];
+  return /^[0-9a-f]{12,64}$/.test(id) ? id : null;
+}
+
+async function abortPathDiagnostics(apiContainerId) {
+  const project = process.env.COMPOSE_PROJECT_NAME || '';
+  const validProject = /^[a-z0-9_-]+$/.test(project);
   try {
-    const { stdout } = await execFileAsync(
-      'docker',
-      ['exec', containerId, 'sh', '-c', 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null; true'],
-      { timeout: 5_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
-    );
-    let established = 0;
-    let unreadBytes = 0;
-    for (const line of stdout.split('\n')) {
-      const fields = line.trim().split(/\s+/);
-      if (fields.length < 5 || !/:0BB9$/i.test(fields[1]) || fields[3] !== '01') continue;
-      established += 1;
-      unreadBytes += Number.parseInt(fields[4].split(':')[1], 16) || 0;
+    const nginxId = validProject
+      ? await findContainer([
+          'label=com.docker.compose.project=' + project,
+          'label=com.docker.compose.service=proxy-loadtest',
+        ])
+      : null;
+    const edgeId = validProject ? await findContainer(['name=' + project + '-edge']) : null;
+    const api = tcpPortStats(await readProcNetTcp(apiContainerId), '0BB9', 1);
+    const parts = ['a' + api.established + '_' + api.rxKiB];
+    if (nginxId) {
+      const net = await readProcNetTcp(nginxId);
+      const inbound = tcpPortStats(net, '0050', 1);
+      const outbound = tcpPortStats(net, '0BB9', 2);
+      parts.push('n' + inbound.established + '_' + inbound.rxKiB + '_' + outbound.established + '_' + outbound.txKiB);
+    } else {
+      parts.push('nx');
     }
-    return 'est_' + established + '_unread_' + unreadBytes;
+    if (edgeId) {
+      const net = await readProcNetTcp(edgeId);
+      const inbound = tcpPortStats(net, '01BB', 1);
+      const outbound = tcpPortStats(net, '0050', 2);
+      parts.push('c' + inbound.established + '_' + inbound.rxKiB + '_' + outbound.established + '_' + outbound.txKiB);
+    } else {
+      parts.push('cx');
+    }
+    return parts.join('_');
   } catch {
     return 'sockets_unavailable';
   }
@@ -444,7 +492,7 @@ async function waitForBackendUpload(containerId) {
     await delay(150);
   }
   throw new Error(
-    'client_abort_backend_not_reached_' + (await apiSocketDiagnostics(containerId)),
+    'client_abort_backend_not_reached_' + (await abortPathDiagnostics(containerId)),
   );
 }
 
