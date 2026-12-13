@@ -3,6 +3,7 @@ const path = require('node:path');
 
 const directory = process.env.MODULE_REPORT_DIR;
 if (!directory) throw new Error('MODULE_REPORT_DIR is required.');
+fs.mkdirSync(directory, { recursive: true });
 
 const reports = fs
   .readdirSync(directory)
@@ -20,7 +21,7 @@ const cases = Object.assign(
   ...caseFiles.map((name) => JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8'))),
 );
 const caseRows = Object.entries(cases).sort(([left], [right]) => left.localeCompare(right));
-const expectedCaseCount = 80;
+const expectedCaseCount = 89;
 const routeSummary = {
   status:
     caseRows.length === expectedCaseCount && caseRows.every(([, result]) => result === 'PASS')

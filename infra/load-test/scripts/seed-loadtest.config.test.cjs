@@ -1,6 +1,23 @@
+const fs = require("node:fs");
+const path = require("node:path");
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { resolveSyntheticSeedProfile } = require("./seed-loadtest.config.cjs");
+
+test("passes the out-of-scope TST site fixture to the disposable seed service", () => {
+  const compose = fs
+    .readFileSync(path.join(__dirname, "..", "compose.yml"), "utf8")
+    .replace(/\r\n/g, "\n");
+  const seedService = compose.match(
+    /^  seed-loadtest:\n([\s\S]*?)(?=^  [\w-]+:|^networks:|^volumes:)/m,
+  );
+
+  assert.ok(seedService, "seed-loadtest service must exist in compose.yml");
+  assert.match(
+    seedService[1],
+    /^\s{6}LOADTEST_SITE_OUT_OF_SCOPE_ID:\s*\$\{LOADTEST_SITE_OUT_OF_SCOPE_ID:-00000000-0000-4000-8000-000000000012\}$/m,
+  );
+});
 
 test("creates isolated synthetic seed credentials in test mode", () => {
   const profile = resolveSyntheticSeedProfile({ NODE_ENV: "test" });

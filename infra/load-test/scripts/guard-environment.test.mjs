@@ -24,6 +24,7 @@ const fixtureEnvironmentContract = {
       "LOADTEST_API_URL",
       "LOADTEST_COMPANY_ID",
       "LOADTEST_SITE_ID",
+      "LOADTEST_SITE_OUT_OF_SCOPE_ID",
       "LOADTEST_USER_ID",
     ]);
     const unknownKeys = Object.keys(env).filter((key) => {
@@ -77,6 +78,7 @@ test("accepts role-separated module seed inputs only in load-test mode", () => {
     LOADTEST_TST_B_CPF: "synthetic-tst-b",
     LOADTEST_TST_B_PASSWORD: "synthetic-password-c",
     LOADTEST_TST_B_ID: "00000000-0000-4000-8000-000000000010",
+    LOADTEST_SITE_OUT_OF_SCOPE_ID: "00000000-0000-4000-8000-000000000012",
     LOADTEST_WORKER_B_CPF: "synthetic-worker-b",
     LOADTEST_WORKER_B_PASSWORD: "synthetic-password-d",
     LOADTEST_WORKER_B_ID: "00000000-0000-4000-8000-000000000011",
@@ -130,6 +132,9 @@ test("refuses when the canonical environment contract is unavailable without pri
 for (const [name, mutation] of [
   ["production API", { API_PUBLIC_URL: "https://api.sgsseguranca.com.br" }],
   ["production app", { BASE_URL: "https://app.sgsseguranca.com.br" }],
+  ["external storage SDK endpoint", { AWS_S3_ENDPOINT: "https://storage-sdk.example.invalid" }],
+  ["external public storage endpoint", { AWS_S3_PUBLIC_ENDPOINT: "https://storage.example.invalid" }],
+  ["external replica endpoint", { DR_STORAGE_REPLICA_ENDPOINT: "https://replica.example.invalid" }],
   [
     "Neon",
     {

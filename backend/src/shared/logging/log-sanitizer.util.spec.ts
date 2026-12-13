@@ -5,13 +5,13 @@ import {
 } from './log-sanitizer.util';
 
 describe('log-sanitizer.util', () => {
-  it('redacts token query params and masks CPF/e-mail in URLs', () => {
+  it('redacts token and tenant query params and masks CPF/e-mail in URLs', () => {
     expect(
       sanitizeLogUrl(
-        '/documentos/publicos?token=abc123&cpf=123.456.789-00&email=user@example.com&page=1',
+        '/documentos/publicos?token=abc123&cpf=123.456.789-00&email=user@example.com&page=1&companyId=tenant-alpha&tenant_id=tenant-beta&tenantId=tenant-gamma',
       ),
     ).toBe(
-      '/documentos/publicos?token=***REDACTED***&cpf=123.***.***-**&email=u***%40example.com&page=1',
+      '/documentos/publicos?token=***REDACTED***&cpf=123.***.***-**&email=u***%40example.com&page=1&companyId=***REDACTED***&tenant_id=***REDACTED***&tenantId=***REDACTED***',
     );
   });
 

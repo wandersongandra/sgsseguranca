@@ -8,7 +8,12 @@ import { IntegrationResilienceService } from '../../src/shared/resilience/integr
 import { RetryService } from '../../src/shared/resilience/retry.service';
 import { DisasterRecoveryReplicaStorageService } from '../../src/modules/disaster-recovery/disaster-recovery-replica-storage.service';
 import { resolveDrReplicaStorageConfig } from '../../src/shared/config/dr-replica-storage.config';
-import { formatCommandFailure } from '../../src/modules/disaster-recovery/disaster-recovery-cli.util';
+import {
+  formatCommandFailure,
+  sanitizeCommandDetails,
+} from '../../src/modules/disaster-recovery/disaster-recovery-cli.util';
+
+export { sanitizeCommandDetails };
 
 type CliArgValue = string | boolean;
 export type CliArgs = Record<string, CliArgValue>;
@@ -168,19 +173,18 @@ export async function runCommand(input: {
       return;
     }
 
+    const maxDiagnosticChars = 16_384;
     let stdout = '';
     let stderr = '';
+    const appendDiagnostic = (current: string, chunk: Buffer): string =>
+      (current + chunk.toString('utf8')).slice(-maxDiagnosticChars);
 
     child.stdout?.on('data', (chunk: Buffer) => {
-      const text = chunk.toString();
-      stdout += text;
-      process.stdout.write(text);
+      stdout = appendDiagnostic(stdout, chunk);
     });
 
     child.stderr?.on('data', (chunk: Buffer) => {
-      const text = chunk.toString();
-      stderr += text;
-      process.stderr.write(text);
+      stderr = appendDiagnostic(stderr, chunk);
     });
 
     child.on('error', reject);

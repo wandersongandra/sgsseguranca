@@ -86,6 +86,7 @@ describe('RbacService cache curto', () => {
       permissions: ['can_view_dashboard'],
     });
     expect(userRolesQueryMock).not.toHaveBeenCalled();
+    expect(redisSetexMock).not.toHaveBeenCalled();
   });
 
   it('calcula e persiste bundle quando cache está vazio', async () => {
@@ -141,11 +142,7 @@ describe('RbacService cache curto', () => {
     expect(result.permissions).not.toContain('can_view_system_health');
     expect(userRolesQueryMock).toHaveBeenCalledTimes(1);
     expect(usersQueryMock).toHaveBeenCalledTimes(2);
-    expect(redisSetexMock).toHaveBeenCalledWith(
-      'rbac:access:user-1',
-      120,
-      JSON.stringify(result),
-    );
+    expect(redisSetexMock).not.toHaveBeenCalled();
   });
 
   it('ignora hint do token quando RBAC normalizado já resolve acesso no banco', async () => {
@@ -387,6 +384,54 @@ describe('RbacService cache curto', () => {
     expect(userRolesQueryMock).toHaveBeenCalledTimes(1);
   });
 
+  it('descarta lookup iniciado antes da invalidação do acesso', async () => {
+    redisGetMock.mockResolvedValue(null);
+    redisSetexMock.mockResolvedValue('OK');
+    redisDelMock.mockResolvedValue(1);
+    usersQueryMock.mockResolvedValue([]);
+
+    let resolveStaleLookup: ((value: unknown[]) => void) | undefined;
+    let markStaleLookupStarted: (() => void) | undefined;
+    const staleLookupStarted = new Promise<void>((resolve) => {
+      markStaleLookupStarted = resolve;
+    });
+    userRolesQueryMock
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveStaleLookup = resolve;
+            markStaleLookupStarted?.();
+          }),
+      )
+      .mockResolvedValueOnce([
+        {
+          role_names: ['Visualizador'],
+          permission_names: ['can_view_dashboard'],
+        },
+      ]);
+
+    const staleRequest = service.getUserAccess('user-race-revocation');
+    await staleLookupStarted;
+    await service.invalidateUserAccess('user-race-revocation');
+
+    const currentAccess = await service.getUserAccess('user-race-revocation');
+    resolveStaleLookup?.([
+      {
+        role_names: ['Administrador da Empresa'],
+        permission_names: ['can_manage_companies'],
+      },
+    ]);
+    const accessFromStaleRequest = await staleRequest;
+
+    expect(currentAccess.permissions).not.toContain('can_manage_companies');
+    expect(accessFromStaleRequest).toEqual(currentAccess);
+    expect(redisSetexMock).toHaveBeenLastCalledWith(
+      'rbac:access:user-race-revocation',
+      120,
+      JSON.stringify(currentAccess),
+    );
+  });
+
   it('expõe o escopo efetivo coerente para aliases do produto', () => {
     expect(service.getRoleScope('ADMIN_GERAL')).toBe('ADMIN_EMPRESA');
     expect(service.getRoleScope('SUPER_ADMIN')).toBe('SUPER_ADMIN');
@@ -447,8 +492,24 @@ describe('PROFILE_PERMISSION_FALLBACK', () => {
     expect(tecnicoPermissions.has('can_view_users')).toBe(true);
     expect(tecnicoPermissions.has('can_manage_users')).toBe(true);
     expect(tecnicoPermissions.has('can_view_sites')).toBe(true);
-    expect(tecnicoPermissions.has('can_manage_sites')).toBe(false);
+    expect(tecnicoPermissions.has('can_manage_sites')).toBe(true);
     expect(tecnicoPermissions.has('can_manage_companies')).toBe(false);
+  });
+
+  it('reserva a gestão de obras ao TST e aos administradores autorizados', () => {
+    const tst = new Set(PROFILE_PERMISSION_FALLBACK.TST || []);
+    const supervisor = new Set(
+      PROFILE_PERMISSION_FALLBACK['Supervisor / Encarregado'] || [],
+    );
+    const gerente = new Set(PROFILE_PERMISSION_FALLBACK.GERENTE || []);
+    const adminEmpresa = new Set(
+      PROFILE_PERMISSION_FALLBACK.ADMIN_EMPRESA || [],
+    );
+
+    expect(tst.has('can_manage_sites')).toBe(true);
+    expect(supervisor.has('can_manage_sites')).toBe(false);
+    expect(gerente.has('can_manage_sites')).toBe(false);
+    expect(adminEmpresa.has('can_manage_sites')).toBe(true);
   });
 
   it('mantém Supervisor com acesso operacional sem fechar despesas', () => {

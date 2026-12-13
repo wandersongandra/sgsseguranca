@@ -93,6 +93,7 @@ jobs:
             printf 'LOADTEST_COLLABORATOR_PASSWORD=%s\n' "$(openssl rand -hex 24)"
             printf 'LOADTEST_COMPANY_ID=00000000-0000-4000-8000-000000000001\n'
             printf 'LOADTEST_SITE_ID=00000000-0000-4000-8000-000000000002\n'
+            printf 'LOADTEST_SITE_OUT_OF_SCOPE_ID=00000000-0000-4000-8000-000000000012\n'
             printf 'LOADTEST_USER_ID=00000000-0000-4000-8000-000000000003\n'
             printf 'LOADTEST_FRONTEND_URL=https://localhost:8088\n'
           } > "$env_file"

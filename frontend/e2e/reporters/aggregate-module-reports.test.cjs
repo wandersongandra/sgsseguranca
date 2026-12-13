@@ -48,17 +48,37 @@ function runAggregator(caseCount) {
   }
 }
 
-test('accepts the 80 module cases emitted by the current matrix', () => {
-  const { exitCode, report } = runAggregator(80);
+test('writes a failed summary when every browser shard stops before reporting', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sgs-module-aggregate-empty-'));
+  const directory = path.join(root, 'missing-reports');
+  try {
+    const result = spawnSync(process.execPath, [aggregatorPath], {
+      encoding: 'utf8',
+      env: { ...process.env, MODULE_REPORT_DIR: directory },
+    });
+    const report = JSON.parse(
+      fs.readFileSync(path.join(directory, 'modules-report.json'), 'utf8'),
+    );
+
+    assert.equal(result.status, 1);
+    assert.equal(report.status, 'failed');
+    assert.equal(report.shards, 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('accepts the 89 module cases emitted by the current matrix', () => {
+  const { exitCode, report } = runAggregator(89);
 
   assert.equal(exitCode, 0);
   assert.equal(report.status, 'passed');
-  assert.equal(report.routes.total, 80);
+  assert.equal(report.routes.total, 89);
   assert.equal(report.routes.failed, 0);
 });
 
 test('fails closed when a module case is missing', () => {
-  const { exitCode, report } = runAggregator(79);
+  const { exitCode, report } = runAggregator(88);
 
   assert.equal(exitCode, 1);
   assert.equal(report.status, 'failed');
@@ -227,6 +247,35 @@ test('forwards module access diagnostics made only of allowlisted facts', () => 
   const output = captureStderr(() => reporter.onStdErr(`${line}\n`));
 
   assert.equal(output, `${line}\n`);
+});
+
+test('forwards bounded TST browser and API diagnostics without raw paths', () => {
+  const reporter = new SafeModuleReporter();
+  const line =
+    '[module-access-diagnostics] stage=tst_sites_ui_heading sitesNavMs=184 ' +
+    'sitesHeadingMs=23 apiAuthMe=200x1 apiAuthMeMaxMs=31 apiSites=200x1 ' +
+    'apiSitesMaxMs=44 apiOther=none apiOtherMaxMs=0 apiFailures=1 ' +
+    'headingCount=1 mainHeadingCount=1 visibleHeadingCount=1 ' +
+    'documentReadyState=complete';
+  const output = captureStderr(() => reporter.onStdErr(`${line}\n`));
+
+  assert.equal(output, `${line}\n`);
+});
+
+test('forwards only allowlisted query-spoof denial classifications', () => {
+  const reporter = new SafeModuleReporter();
+  const safeLine =
+    '[module-access-diagnostics] stage=tst_query_spoof ' +
+    'querySpoof=companyId_400_-1_0_0_0_tenant_id_reflected';
+  const output = captureStderr(() => {
+    reporter.onStdErr(`${safeLine}\n`);
+    reporter.onStdErr(
+      '[module-access-diagnostics] stage=tst_query_spoof ' +
+        'querySpoof=companyId_400_-1_0_0_0_raw-response-value\n',
+    );
+  });
+
+  assert.equal(output, `${safeLine}\n`);
 });
 
 test('drops module access diagnostics with unknown keys or values', () => {
