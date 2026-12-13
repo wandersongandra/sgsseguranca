@@ -413,13 +413,39 @@ function assertTempClean(metrics, label) {
   }
 }
 
+// Conexões TCP estabelecidas na porta 3001 da API e bytes recebidos que a
+// aplicação ainda não leu: distingue "o proxy não repassou" de "a API recebeu
+// e não consumiu o corpo".
+async function apiSocketDiagnostics(containerId) {
+  try {
+    const { stdout } = await execFileAsync(
+      'docker',
+      ['exec', containerId, 'sh', '-c', 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null; true'],
+      { timeout: 5_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+    );
+    let established = 0;
+    let unreadBytes = 0;
+    for (const line of stdout.split('\n')) {
+      const fields = line.trim().split(/\s+/);
+      if (fields.length < 5 || !/:0BB9$/i.test(fields[1]) || fields[3] !== '01') continue;
+      established += 1;
+      unreadBytes += Number.parseInt(fields[4].split(':')[1], 16) || 0;
+    }
+    return 'est_' + established + '_unread_' + unreadBytes;
+  } catch {
+    return 'sockets_unavailable';
+  }
+}
+
 async function waitForBackendUpload(containerId) {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
     if ((await collectApiMetrics(containerId)).tempFileCount > 0) return;
     await delay(150);
   }
-  throw new Error('client_abort_backend_not_reached');
+  throw new Error(
+    'client_abort_backend_not_reached_' + (await apiSocketDiagnostics(containerId)),
+  );
 }
 
 async function waitForTempClean(containerId, label) {
