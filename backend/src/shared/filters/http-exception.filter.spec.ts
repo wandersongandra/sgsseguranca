@@ -152,7 +152,7 @@ describe('AllExceptionsFilter', () => {
     const status = jest.fn().mockReturnThis();
     const json = jest.fn();
     const request = {
-      url: '/public/validate?token=abc123&email=titular@example.com',
+      url: '/public/validate?token=abc123&email=titular@example.com&companyId=tenant-alpha&tenantId=tenant-beta',
       method: 'GET',
       requestId: 'req-sensitive',
       user: {
@@ -173,13 +173,13 @@ describe('AllExceptionsFilter', () => {
 
     const jsonPayload = getFirstMockArg<TestErrorResponsePayload>(json);
     expect(jsonPayload.error.path).toBe(
-      '/public/validate?token=***REDACTED***&email=t***%40example.com',
+      '/public/validate?token=***REDACTED***&email=t***%40example.com&companyId=***REDACTED***&tenantId=***REDACTED***',
     );
     expect(jsonPayload.error.message).toBe('CPF 123.***.***-** não encontrado');
 
     const logPayload = getFirstMockArg<TestLogPayload>(mockLogger.warn);
     expect(logPayload.path).toBe(
-      '/public/validate?token=***REDACTED***&email=t***%40example.com',
+      '/public/validate?token=***REDACTED***&email=t***%40example.com&companyId=***REDACTED***&tenantId=***REDACTED***',
     );
     expect(String(logPayload.message)).not.toContain('123.456.789-00');
   });
