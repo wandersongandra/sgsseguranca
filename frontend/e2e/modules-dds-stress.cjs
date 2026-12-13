@@ -143,6 +143,7 @@ function abortVideoUpload(session, documentId, buffer, waitUntilBackendReceiving
       'Content-Disposition: form-data; name="file"; filename="synthetic-aborted.mp4"\r\n' +
       'Content-Type: video/mp4\r\n\r\n',
   );
+  const suffix = Buffer.from('\r\n--' + boundary + '--\r\n');
   const chunk = buffer.subarray(0, Math.min(buffer.length, 1024 * 1024));
 
   return new Promise((resolve, reject) => {
@@ -169,7 +170,8 @@ function abortVideoUpload(session, documentId, buffer, waitUntilBackendReceiving
           ...session.headers,
           origin: APP_ORIGIN,
           'content-type': 'multipart/form-data; boundary=' + boundary,
-          'transfer-encoding': 'chunked',
+          // Declara o corpo inteiro, como um navegador faz, e envia só o começo.
+          'content-length': String(prefix.length + buffer.length + suffix.length),
         },
       },
     );
