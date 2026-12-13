@@ -12,6 +12,7 @@ const {
   evaluateRateLimitStatuses,
   processRssDeltaBytes,
   classifyMetricsFailure,
+  classifyForbiddenResponse,
   sanitizeFailureStage,
   sanitizedFailureDetails,
 } = require('./helpers/dds-stress-contract.cjs');
@@ -102,11 +103,13 @@ async function createSyntheticDds(api, session, runtime, suffix, tenant) {
       data: new Date().toISOString().slice(0, 10),
       site_id: isTenantB ? runtime.LOADTEST_SITE_TWO_ID : runtime.LOADTEST_SITE_ID,
       facilitador_id: session.user.id,
-      participants: [
-        isTenantB ? runtime.LOADTEST_WORKER_B_ID : runtime.LOADTEST_WORKER_A_ID,
-      ],
+      participants: [isTenantB ? runtime.LOADTEST_WORKER_B_ID : runtime.LOADTEST_WORKER_A_ID],
     },
   });
+  if (response.status() === 403) {
+    const errorPayload = await jsonOrNull(response);
+    throw new Error('synthetic_dds_setup_http_403_' + classifyForbiddenResponse(errorPayload));
+  }
   expectStatus(response, [201], 'synthetic_dds_setup');
   const document = await jsonOrNull(response);
   if (!document || typeof document.id !== 'string') {
@@ -129,7 +132,9 @@ async function uploadVideo(api, session, documentId, fileName, buffer, timeout =
 function abortVideoUpload(session, documentId, buffer) {
   const boundary = 'sgs-ci-abort-' + Date.now();
   const prefix = Buffer.from(
-    '--' + boundary + '\r\n' +
+    '--' +
+      boundary +
+      '\r\n' +
       'Content-Disposition: form-data; name="file"; filename="synthetic-aborted.mp4"\r\n' +
       'Content-Type: video/mp4\r\n\r\n',
   );
@@ -287,16 +292,13 @@ async function deleteAttachment(api, session, documentId, attachmentId) {
 async function collectApiMetrics(containerId) {
   let stdout;
   try {
-    ({ stdout } = await execFileAsync(
-      'docker',
-      ['exec', containerId, 'node', METRICS_SCRIPT],
-      { timeout: 5_000, windowsHide: true, maxBuffer: 1024 * 1024 },
-    ));
+    ({ stdout } = await execFileAsync('docker', ['exec', containerId, 'node', METRICS_SCRIPT], {
+      timeout: 5_000,
+      windowsHide: true,
+      maxBuffer: 1024 * 1024,
+    }));
   } catch (error) {
-    const stderr =
-      error && typeof error === 'object' && 'stderr' in error
-        ? error.stderr
-        : '';
+    const stderr = error && typeof error === 'object' && 'stderr' in error ? error.stderr : '';
     throw new Error('metrics_' + classifyMetricsFailure(stderr));
   }
   const metrics = JSON.parse(stdout);
@@ -334,7 +336,12 @@ async function summarizeStorage(containerId) {
 async function inspectContainer(containerId) {
   const { stdout } = await execFileAsync(
     'docker',
-    ['inspect', '--format', '{{.State.Status}}|{{.RestartCount}}|{{.State.OOMKilled}}', containerId],
+    [
+      'inspect',
+      '--format',
+      '{{.State.Status}}|{{.RestartCount}}|{{.State.OOMKilled}}',
+      containerId,
+    ],
     { timeout: 5_000, windowsHide: true, maxBuffer: 1024 * 1024 },
   );
   const [state, restartCount, oomKilled] = stdout.trim().split('|');
@@ -346,20 +353,20 @@ async function inspectContainer(containerId) {
 }
 
 async function countUnhandledRejections(containerId) {
-  const { stdout } = await execFileAsync(
-    'docker',
-    ['logs', containerId],
-    { timeout: 10_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
-  );
+  const { stdout } = await execFileAsync('docker', ['logs', containerId], {
+    timeout: 10_000,
+    windowsHide: true,
+    maxBuffer: 4 * 1024 * 1024,
+  });
   return (stdout.match(/unhandledpromise|unhandledrejection/gi) || []).length;
 }
 
 async function s3MockRequest(containerId, action) {
-  await execFileAsync(
-    'docker',
-    [action, containerId],
-    { timeout: 10_000, windowsHide: true, maxBuffer: 1024 * 1024 },
-  );
+  await execFileAsync('docker', [action, containerId], {
+    timeout: 10_000,
+    windowsHide: true,
+    maxBuffer: 1024 * 1024,
+  });
 }
 
 async function waitForS3Mock(api) {
@@ -425,8 +432,7 @@ async function writeReport(result) {
     unhandledRejectionsAfter: result.unhandledRejectionsAfter ?? null,
     cleanupFailures: result.cleanupFailures ?? 0,
     failureClass: result.failureClass ?? null,
-    failureStage:
-      result.status === 'PASS' ? null : sanitizeFailureStage(result.failureStage),
+    failureStage: result.status === 'PASS' ? null : sanitizeFailureStage(result.failureStage),
     errorType: result.errorType ?? null,
     errorCode: result.errorCode ?? null,
     errorReasonCode: result.errorReasonCode ?? null,
@@ -437,13 +443,26 @@ async function writeReport(result) {
   const cache = report.containerFileCacheBytes;
   const markdown =
     '# DDS-DOS-001\n\n' +
-    'Status: **' + report.status + '**\n\n' +
+    'Status: **' +
+    report.status +
+    '**\n\n' +
     '- Concurrent uploads accepted, persisted and integrity-checked: ' +
-    report.acceptedAndPersisted + '/' + report.expectedConcurrentAcceptances + '\n' +
-    '- Concurrent upload HTTP statuses: ' + report.concurrentResponseStatuses.join(', ') + '\n' +
-    '- Oversized payload rejection: HTTP ' + (report.oversizedPayloadStatus ?? 'unavailable') + '\n' +
-    '- Rate-limit responses: ' + report.rateLimitStatuses.join(', ') + '\n' +
-    '- Induced storage failure response: HTTP ' + (report.failureInducedStatus ?? 'unavailable') + '\n' +
+    report.acceptedAndPersisted +
+    '/' +
+    report.expectedConcurrentAcceptances +
+    '\n' +
+    '- Concurrent upload HTTP statuses: ' +
+    report.concurrentResponseStatuses.join(', ') +
+    '\n' +
+    '- Oversized payload rejection: HTTP ' +
+    (report.oversizedPayloadStatus ?? 'unavailable') +
+    '\n' +
+    '- Rate-limit responses: ' +
+    report.rateLimitStatuses.join(', ') +
+    '\n' +
+    '- Induced storage failure response: HTTP ' +
+    (report.failureInducedStatus ?? 'unavailable') +
+    '\n' +
     '- Cross-tenant attachment list/access/delete checks: ' +
     (report.attachmentTenantIsolation
       ? [
@@ -453,32 +472,56 @@ async function writeReport(result) {
         ].join('/') +
         '; retained object integrity: ' +
         (report.attachmentTenantIsolation.retainedAndIntegrityVerified ? 'verified' : 'failed')
-      : 'not run') + '\n' +
+      : 'not run') +
+    '\n' +
     '- Interrupted client upload cleanup: ' +
-    (report.clientAbortCleanupVerified ? 'verified' : 'not verified') + '\n' +
-    '- Cleanup failures: ' + report.cleanupFailures + '\n' +
-    '- Failure stage: ' + (report.failureStage ?? 'none') + '\n' +
+    (report.clientAbortCleanupVerified ? 'verified' : 'not verified') +
+    '\n' +
+    '- Cleanup failures: ' +
+    report.cleanupFailures +
+    '\n' +
+    '- Failure stage: ' +
+    (report.failureStage ?? 'none') +
+    '\n' +
     '- Backend process RSS (Linux /proc VmRSS; baseline / peak / after): ' +
-    (rss ? [rss.baseline, rss.peak, rss.after].map(mib).join(' / ') + ' MiB' : 'unavailable') + '\n' +
+    (rss ? [rss.baseline, rss.peak, rss.after].map(mib).join(' / ') + ' MiB' : 'unavailable') +
+    '\n' +
     '- Process RSS delta (peak minus baseline): ' +
-    (report.processRssDeltaBytes === null ? 'unavailable' : mib(report.processRssDeltaBytes) + ' MiB') +
+    (report.processRssDeltaBytes === null
+      ? 'unavailable'
+      : mib(report.processRssDeltaBytes) + ' MiB') +
     ' (limit 300 MiB)\n' +
     '- Container cgroup memory.current (baseline / peak / after): ' +
-    (cgroup ? [cgroup.baseline, cgroup.peak, cgroup.after].map(mib).join(' / ') + ' MiB' : 'unavailable') +
+    (cgroup
+      ? [cgroup.baseline, cgroup.peak, cgroup.after].map(mib).join(' / ') + ' MiB'
+      : 'unavailable') +
     ' (includes cgroup-accounted file cache)\n' +
     '- Container cgroup file cache (baseline / peak / after): ' +
-    (cache ? [cache.baseline, cache.peak, cache.after].map(mib).join(' / ') + ' MiB' : 'unavailable') + '\n' +
+    (cache
+      ? [cache.baseline, cache.peak, cache.after].map(mib).join(' / ') + ' MiB'
+      : 'unavailable') +
+    '\n' +
     '- Temporary upload files (before / during peak / after): ' +
     (report.tempFiles
-      ? report.tempFiles.before.fileCount + '/' + report.tempFiles.duringPeak.fileCount + '/' +
-        report.tempFiles.after.fileCount + ' files; ' +
-        report.tempFiles.before.bytes + '/' + report.tempFiles.duringPeak.bytes + '/' +
-        report.tempFiles.after.bytes + ' bytes'
-      : 'unavailable') + '\n' +
+      ? report.tempFiles.before.fileCount +
+        '/' +
+        report.tempFiles.duringPeak.fileCount +
+        '/' +
+        report.tempFiles.after.fileCount +
+        ' files; ' +
+        report.tempFiles.before.bytes +
+        '/' +
+        report.tempFiles.duringPeak.bytes +
+        '/' +
+        report.tempFiles.after.bytes +
+        ' bytes'
+      : 'unavailable') +
+    '\n' +
     '- Backend restarts: ' +
     (report.backendRestartCountBefore === null
       ? 'unavailable'
-      : report.backendRestartCountBefore + ' → ' + report.backendRestartCountAfter) + '\n';
+      : report.backendRestartCountBefore + ' → ' + report.backendRestartCountAfter) +
+    '\n';
 
   await writeFile(
     path.join(directory, 'dds-dos-001.json'),
@@ -564,9 +607,9 @@ async function main() {
     if (fixture.length < 8 || fixture.subarray(4, 8).toString('ascii') !== 'ftyp') {
       throw new Error('synthetic_video_fixture_invalid');
     }
-    const expectedHash = createHash('sha256').update(
-      Buffer.concat([fixture, Buffer.alloc(MAX_FILE_BYTES - fixture.length)]),
-    ).digest('hex');
+    const expectedHash = createHash('sha256')
+      .update(Buffer.concat([fixture, Buffer.alloc(MAX_FILE_BYTES - fixture.length)]))
+      .digest('hex');
     const concurrentVideo = Buffer.alloc(MAX_FILE_BYTES);
     fixture.copy(concurrentVideo);
     const tooLargeVideo = Buffer.alloc(MAX_FILE_BYTES + 2);
@@ -595,13 +638,7 @@ async function main() {
     result.failureStage = 'concurrent_dds_setup';
     const concurrentDocuments = [];
     for (let index = 0; index < CONCURRENT_UPLOADS; index += 1) {
-      const id = await createSyntheticDds(
-        api,
-        tenantA,
-        runtime,
-        'concorrente ' + (index + 1),
-        'A',
-      );
+      const id = await createSyntheticDds(api, tenantA, runtime, 'concorrente ' + (index + 1), 'A');
       result.documentIds.push({ id, session: tenantA });
       concurrentDocuments.push(id);
     }
@@ -666,17 +703,10 @@ async function main() {
     result.failureStage = 'cross_tenant_attachment_isolation';
     const protectedAttachment = result.attachments[0];
     const crossTenantAttachmentList = await api.get(
-      API_ORIGIN +
-        '/dds/' +
-        encodeURIComponent(protectedAttachment.documentId) +
-        '/videos',
+      API_ORIGIN + '/dds/' + encodeURIComponent(protectedAttachment.documentId) + '/videos',
       { headers: tenantB.headers, timeout: 20_000 },
     );
-    expectStatus(
-      crossTenantAttachmentList,
-      [403, 404],
-      'cross_tenant_attachment_list',
-    );
+    expectStatus(crossTenantAttachmentList, [403, 404], 'cross_tenant_attachment_list');
     const crossTenantAttachmentAccess = await api.get(
       API_ORIGIN +
         '/dds/' +
@@ -686,11 +716,7 @@ async function main() {
         '/access',
       { headers: tenantB.headers, timeout: 20_000 },
     );
-    expectStatus(
-      crossTenantAttachmentAccess,
-      [403, 404],
-      'cross_tenant_attachment_access',
-    );
+    expectStatus(crossTenantAttachmentAccess, [403, 404], 'cross_tenant_attachment_access');
     if (exposesStorageLocator(await jsonOrNull(crossTenantAttachmentAccess))) {
       throw new Error('cross_tenant_attachment_storage_locator_exposed');
     }
@@ -702,11 +728,7 @@ async function main() {
         encodeURIComponent(protectedAttachment.attachmentId),
       { headers: tenantB.headers, timeout: 20_000 },
     );
-    expectStatus(
-      crossTenantAttachmentDelete,
-      [403, 404],
-      'cross_tenant_attachment_delete',
-    );
+    expectStatus(crossTenantAttachmentDelete, [403, 404], 'cross_tenant_attachment_delete');
     const retainedAttachmentId = await verifyStoredVideo(
       api,
       tenantA,
@@ -718,8 +740,7 @@ async function main() {
       listStatus: crossTenantAttachmentList.status(),
       accessStatus: crossTenantAttachmentAccess.status(),
       deleteStatus: crossTenantAttachmentDelete.status(),
-      retainedAndIntegrityVerified:
-        retainedAttachmentId === protectedAttachment.attachmentId,
+      retainedAndIntegrityVerified: retainedAttachmentId === protectedAttachment.attachmentId,
     };
     if (!result.attachmentTenantIsolation.retainedAndIntegrityVerified) {
       throw new Error('cross_tenant_attachment_mutation_detected');
@@ -763,11 +784,7 @@ async function main() {
     assertTempClean(metricsBeforeAbort, 'before_client_abort');
     await abortVideoUpload(tenantA, abortedUploadDocument, concurrentVideo);
     await delay(500);
-    const abortedAttachments = await listAttachments(
-      api,
-      tenantA,
-      abortedUploadDocument,
-    );
+    const abortedAttachments = await listAttachments(api, tenantA, abortedUploadDocument);
     if (abortedAttachments.length !== 0) {
       throw new Error('client_aborted_upload_created_attachment');
     }
@@ -807,13 +824,7 @@ async function main() {
 
     result.failureClass = 'tenant_rate_limit';
     result.failureStage = 'tenant_rate_limit';
-    const rateLimitDocument = await createSyntheticDds(
-      api,
-      tenantB,
-      runtime,
-      'rate limit',
-      'B',
-    );
+    const rateLimitDocument = await createSyntheticDds(api, tenantB, runtime, 'rate limit', 'B');
     result.documentIds.push({ id: rateLimitDocument, session: tenantB });
     const rateLimitStorageBefore = await summarizeStorage(apiContainerId);
     const allowedRateLimitResponses = await Promise.all(
@@ -827,9 +838,7 @@ async function main() {
         ),
       ),
     );
-    const allowedRateLimitStatuses = allowedRateLimitResponses.map((response) =>
-      response.status(),
-    );
+    const allowedRateLimitStatuses = allowedRateLimitResponses.map((response) => response.status());
     if (allowedRateLimitStatuses.some((status) => status !== 201)) {
       result.rateLimitStatuses = allowedRateLimitStatuses;
       throw new Error('tenant_rate_limit_allowed_request_rejected');
@@ -876,11 +885,14 @@ async function main() {
     for (const attachment of result.attachments.filter(
       (item) => item.documentId === rateLimitDocument,
     )) {
-      await deleteAttachment(api, attachment.session, attachment.documentId, attachment.attachmentId);
+      await deleteAttachment(
+        api,
+        attachment.session,
+        attachment.documentId,
+        attachment.attachmentId,
+      );
     }
-    result.attachments = result.attachments.filter(
-      (item) => item.documentId !== rateLimitDocument,
-    );
+    result.attachments = result.attachments.filter((item) => item.documentId !== rateLimitDocument);
     if (!sameStorageSummary(await summarizeStorage(apiContainerId), rateLimitStorageBefore)) {
       throw new Error('rate_limit_storage_cleanup_mismatch');
     }
@@ -936,9 +948,7 @@ async function main() {
     const peakProcessRss = Math.max(
       ...result.metricsDuring.map((sample) => sample.processRssBytes),
     );
-    const peakCgroup = Math.max(
-      ...result.metricsDuring.map((sample) => sample.cgroupCurrentBytes),
-    );
+    const peakCgroup = Math.max(...result.metricsDuring.map((sample) => sample.cgroupCurrentBytes));
     const peakCache = Math.max(
       ...result.metricsDuring.map((sample) => sample.cgroupFileCacheBytes),
     );
@@ -962,15 +972,9 @@ async function main() {
       throw new Error('backend_unhandled_rejection_detected');
     }
 
-    const processRssAfter = median(
-      result.metricsAfter.map((sample) => sample.processRssBytes),
-    );
-    const cgroupAfter = median(
-      result.metricsAfter.map((sample) => sample.cgroupCurrentBytes),
-    );
-    const cacheAfter = median(
-      result.metricsAfter.map((sample) => sample.cgroupFileCacheBytes),
-    );
+    const processRssAfter = median(result.metricsAfter.map((sample) => sample.processRssBytes));
+    const cgroupAfter = median(result.metricsAfter.map((sample) => sample.cgroupCurrentBytes));
+    const cacheAfter = median(result.metricsAfter.map((sample) => sample.cgroupFileCacheBytes));
     const processRssDelta = processRssDeltaBytes(processRssBaseline, peakProcessRss);
     if (processRssDelta > MEMORY_DELTA_LIMIT_BYTES) {
       throw new Error('backend_process_rss_delta_over_300_mib');
@@ -1028,24 +1032,18 @@ async function main() {
     }
     const attachmentsToDelete = new Map();
     for (const attachment of result.attachments) {
-      attachmentsToDelete.set(
-        attachment.documentId + ':' + attachment.attachmentId,
-        attachment,
-      );
+      attachmentsToDelete.set(attachment.documentId + ':' + attachment.attachmentId, attachment);
     }
     for (const document of result.documentIds) {
       try {
         const attachments = await listAttachments(api, document.session, document.id);
         for (const attachment of attachments) {
           if (typeof attachment?.id !== 'string') continue;
-          attachmentsToDelete.set(
-            document.id + ':' + attachment.id,
-            {
-              documentId: document.id,
-              attachmentId: attachment.id,
-              session: document.session,
-            },
-          );
+          attachmentsToDelete.set(document.id + ':' + attachment.id, {
+            documentId: document.id,
+            attachmentId: attachment.id,
+            session: document.session,
+          });
         }
       } catch {
         result.cleanupFailures += 1;
@@ -1065,13 +1063,10 @@ async function main() {
     }
     for (const document of result.documentIds) {
       try {
-        const response = await api.delete(
-          API_ORIGIN + '/dds/' + encodeURIComponent(document.id),
-          {
+        const response = await api.delete(API_ORIGIN + '/dds/' + encodeURIComponent(document.id), {
           headers: document.session.headers,
           timeout: 20_000,
-          },
-        );
+        });
         expectStatus(response, [200, 204], 'synthetic_dds_cleanup');
       } catch {
         result.cleanupFailures += 1;

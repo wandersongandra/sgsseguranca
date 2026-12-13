@@ -48,6 +48,26 @@ function classifyMetricsFailure(stderr) {
   return match && metricsFailureReasons.has(match[1]) ? match[1] : 'command_failed';
 }
 
+function classifyForbiddenResponse(payload) {
+  const values = [payload?.message, payload?.error, payload?.code];
+  const message = values
+    .flatMap((value) => (Array.isArray(value) ? value : [value]))
+    .filter((value) => typeof value === 'string')
+    .join(' ')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  if (/csrf|cross.site request forgery/.test(message)) return 'csrf_rejected';
+  if (/site|obra|escopo/.test(message)) return 'site_scope_denied';
+  if (/tenant|empresa|company/.test(message)) return 'tenant_scope_denied';
+  if (/role|papel/.test(message)) return 'role_denied';
+  if (/permission|permiss|forbidden|unauthor/.test(message)) {
+    return 'permission_denied';
+  }
+  return 'unknown_forbidden';
+}
+
 function evaluateConcurrentUploadStatuses(statuses, expectedUploads) {
   const accepted = statuses.filter((status) => status === 201).length;
   const unexpected = statuses.filter((status) => status !== 201).length;
@@ -66,10 +86,7 @@ function evaluateRateLimitStatuses(statuses, limit) {
   const rateLimited = statuses.filter((status) => status === 429).length;
 
   return {
-    passed:
-      statuses.length === limit + 1 &&
-      accepted === limit &&
-      rateLimited === 1,
+    passed: statuses.length === limit + 1 && accepted === limit && rateLimited === 1,
     limit,
     accepted,
     rateLimited,
@@ -101,8 +118,7 @@ function sanitizedFailureDetails(error) {
       : /^[a-z][a-z0-9_]{1,80}$/.test(message)
         ? message
         : null;
-  const rawCode =
-    error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+  const rawCode = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
   const errorCode =
     typeof rawCode === 'string' && /^[A-Z0-9_]{2,32}$/.test(rawCode) ? rawCode : null;
 
@@ -114,6 +130,7 @@ module.exports = {
   evaluateRateLimitStatuses,
   processRssDeltaBytes,
   classifyMetricsFailure,
+  classifyForbiddenResponse,
   sanitizeFailureStage,
   sanitizedFailureDetails,
 };
