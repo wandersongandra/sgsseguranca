@@ -3,7 +3,10 @@ const SENSITIVE_ARGUMENT_NAME =
 
 export function sanitizeCommandDetails(details: string): string {
   return details
-    .replace(/\b((?:postgres|postgresql):\/\/)[^\s"'<>]+/gi, '$1[REDACTED]')
+    .replace(
+      /\b(?:postgres|postgresql):\/\/[^\s"'<>]+/gi,
+      '[REDACTED CONNECTION STRING]',
+    )
     .replace(
       /\b(authorization|proxy-authorization)\s*[:=]\s*(?:bearer|basic)\s+[^\s,;]+/gi,
       '$1=[REDACTED]',

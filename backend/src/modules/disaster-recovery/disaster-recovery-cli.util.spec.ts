@@ -88,7 +88,7 @@ describe('disaster recovery CLI redaction', () => {
       'connection failed: postgresql://db.invalid/sgs_test?sslmode=require',
     );
 
-    expect(diagnostic).toBe('connection failed: postgresql://[REDACTED]');
+    expect(diagnostic).toBe('connection failed: [REDACTED CONNECTION STRING]');
     expect(diagnostic).not.toContain('db.invalid');
     expect(diagnostic).not.toContain('sgs_test');
   });
