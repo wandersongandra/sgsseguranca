@@ -63,6 +63,34 @@ function requireStringField(payload: unknown, field: string): string {
   return value;
 }
 
+function requireSiteIds(payload: unknown): string[] {
+  if (
+    !payload ||
+    typeof payload !== 'object' ||
+    Array.isArray(payload) ||
+    !('data' in payload)
+  ) {
+    throw new Error('Expected sites response object to contain data.');
+  }
+
+  const data = payload.data;
+  if (!Array.isArray(data)) {
+    throw new Error('Expected sites response data to contain an array.');
+  }
+
+  return (data as unknown[]).map((row: unknown) => {
+    if (
+      !row ||
+      typeof row !== 'object' ||
+      !('id' in row) ||
+      typeof row.id !== 'string'
+    ) {
+      throw new Error('Expected sites response row to contain a string id.');
+    }
+    return row.id;
+  });
+}
+
 describeMigratedRls('TST tenant isolation with migrated PostgreSQL RLS', () => {
   let testApp: TestApp;
   let tstA: LoginSession;
@@ -325,9 +353,8 @@ describeMigratedRls('TST tenant isolation with migrated PostgreSQL RLS', () => {
       .get('/sites?page=1&limit=100')
       .set(testApp.authHeaders(tstA));
     expect(outOfScopeList.status).toBe(200);
-    expect(
-      outOfScopeList.body.data.map((row: SiteRow) => row.id),
-    ).not.toContain(outOfScopeSiteId);
+    const outOfScopeListBody: unknown = outOfScopeList.body;
+    expect(requireSiteIds(outOfScopeListBody)).not.toContain(outOfScopeSiteId);
 
     const sameTenantUpdate = await testApp
       .request()
