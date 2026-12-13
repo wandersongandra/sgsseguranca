@@ -14,6 +14,13 @@ type SiteRecord = {
   company_id?: unknown;
 };
 
+type DenialResponseClassification =
+  | 'safe'
+  | 'unexpected_status'
+  | 'site_name_reflected'
+  | 'tenant_id_reflected'
+  | 'site_record_field_reflected';
+
 type QuerySpoofDiagnostic = {
   field: 'companyId' | 'tenantId' | 'company_id';
   status: number;
@@ -21,6 +28,7 @@ type QuerySpoofDiagnostic = {
   siteA: boolean;
   siteB: boolean;
   tenantMismatch: boolean;
+  denial: DenialResponseClassification | 'not_denied';
 };
 
 function readRuntimeEnv(filePath: string): Record<string, string> {
@@ -50,16 +58,37 @@ function assertDeniedWithoutTenantData(
   forbiddenCompanyId?: string,
   acceptedStatuses: number[] = [403, 404],
 ): void {
-  expect(acceptedStatuses).toContain(status);
+  expect(
+    classifyDeniedResponse(
+      status,
+      payload,
+      forbiddenSiteName,
+      forbiddenCompanyId,
+      acceptedStatuses,
+    ),
+  ).toBe('safe');
+}
+
+function classifyDeniedResponse(
+  status: number,
+  payload: unknown,
+  forbiddenSiteName: string,
+  forbiddenCompanyId?: string,
+  acceptedStatuses: number[] = [403, 404],
+): DenialResponseClassification {
+  if (!acceptedStatuses.includes(status)) return 'unexpected_status';
   const serialized =
     payload && typeof payload === 'object' ? JSON.stringify(payload) : String(payload ?? '');
-  expect(serialized).not.toContain(forbiddenSiteName);
-  if (forbiddenCompanyId) expect(serialized).not.toContain(forbiddenCompanyId);
-  if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
-    expect(payload).not.toHaveProperty('company_id');
-    expect(payload).not.toHaveProperty('nome');
-    expect(payload).not.toHaveProperty('site');
+  if (serialized.includes(forbiddenSiteName)) return 'site_name_reflected';
+  if (forbiddenCompanyId && serialized.includes(forbiddenCompanyId)) {
+    return 'tenant_id_reflected';
   }
+  if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+    if (['company_id', 'nome', 'site'].some((key) => key in payload)) {
+      return 'site_record_field_reflected';
+    }
+  }
+  return 'safe';
 }
 
 async function readJson(response: import('@playwright/test').APIResponse): Promise<unknown> {
@@ -427,6 +456,7 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
         siteA: false,
         siteB: false,
         tenantMismatch: false,
+        denial: 'not_denied',
       };
       querySpoofDiagnostics.push(queryDiagnostic);
       if (manipulatedQuery.status() === 200) {
@@ -447,10 +477,17 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
         expect(manipulatedPage.data?.some((site) => site.id === siteBId)).toBe(false);
         expect(manipulatedPage.data?.every((site) => site.company_id === companyAId)).toBe(true);
       } else {
-        expect([400, 403, 404]).toContain(manipulatedQuery.status());
+        const deniedPayload = await readJson(manipulatedQuery);
+        queryDiagnostic.denial = classifyDeniedResponse(
+          manipulatedQuery.status(),
+          deniedPayload,
+          siteBName,
+          companyBId,
+          [400, 403, 404],
+        );
         assertDeniedWithoutTenantData(
           manipulatedQuery.status(),
-          await readJson(manipulatedQuery),
+          deniedPayload,
           siteBName,
           companyBId,
           [400, 403, 404],
@@ -537,6 +574,7 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
         Number(lastQuerySpoof.siteA),
         Number(lastQuerySpoof.siteB),
         Number(lastQuerySpoof.tenantMismatch),
+        lastQuerySpoof.denial,
       ].join('_');
     }
     if (diagnosticStage.startsWith('tst_sites_ui_')) {

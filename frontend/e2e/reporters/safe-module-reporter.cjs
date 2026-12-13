@@ -71,7 +71,8 @@ const moduleAccessFactPatterns = {
   apiOther: /^(?:none|(?:(?:[1-5]\d{2}|failure)x[1-9]\d{0,2})(?:_(?:(?:[1-5]\d{2}|failure)x[1-9]\d{0,2})){0,3})$/,
   apiOtherMaxMs: /^\d{1,6}$/,
   apiFailures: /^\d{1,3}$/,
-  querySpoof: /^(?:companyId|tenantId|company_id)_[1-5]\d{2}_-?\d{1,3}_[01]_[01]_[01]$/,
+  querySpoof:
+    /^(?:companyId|tenantId|company_id)_[1-5]\d{2}_-?\d{1,3}_[01]_[01]_[01]_(?:not_denied|safe|unexpected_status|site_name_reflected|tenant_id_reflected|site_record_field_reflected)$/,
 };
 
 function sanitizeModuleAccessDiagnostics(line) {

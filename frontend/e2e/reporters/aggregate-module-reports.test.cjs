@@ -262,6 +262,22 @@ test('forwards bounded TST browser and API diagnostics without raw paths', () =>
   assert.equal(output, `${line}\n`);
 });
 
+test('forwards only allowlisted query-spoof denial classifications', () => {
+  const reporter = new SafeModuleReporter();
+  const safeLine =
+    '[module-access-diagnostics] stage=tst_query_spoof ' +
+    'querySpoof=companyId_400_-1_0_0_0_tenant_id_reflected';
+  const output = captureStderr(() => {
+    reporter.onStdErr(`${safeLine}\n`);
+    reporter.onStdErr(
+      '[module-access-diagnostics] stage=tst_query_spoof ' +
+        'querySpoof=companyId_400_-1_0_0_0_raw-response-value\n',
+    );
+  });
+
+  assert.equal(output, `${safeLine}\n`);
+});
+
 test('drops module access diagnostics with unknown keys or values', () => {
   const reporter = new SafeModuleReporter();
   const output = captureStderr(() => {
