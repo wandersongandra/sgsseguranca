@@ -61,7 +61,8 @@ describe('disaster recovery CLI redaction', () => {
       command: 'pg_dump',
       args: ['--dbname=synthetic-database-target', '--format=custom'],
       code: 1,
-      details: 'password=synthetic-test-sentinel; access_key=synthetic-access-sentinel',
+      details:
+        'password=synthetic-test-sentinel; access_key=synthetic-access-sentinel',
     });
 
     expect(message).toContain('--dbname=[REDACTED]');

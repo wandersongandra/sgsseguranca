@@ -13,7 +13,8 @@ type MutableOptions = Record<string, unknown>;
 
 /** Reserved `.invalid` host ensures these fixture URLs cannot reach a real DB. */
 const URL_RUNTIME_TESTE = 'postgresql://runtime_test@db.invalid:5432/sgs_test';
-const URL_ADMIN_TESTE = 'postgresql://admin_test@db.invalid:5432/sgs_admin_test';
+const URL_ADMIN_TESTE =
+  'postgresql://admin_test@db.invalid:5432/sgs_admin_test';
 
 /** URL administrativa usada nos testes de `requiredTransaction`. */
 

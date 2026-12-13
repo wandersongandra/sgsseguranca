@@ -8,10 +8,7 @@ export function sanitizeCommandDetails(details: string): string {
       /\b(authorization|proxy-authorization)\s*[:=]\s*(?:bearer|basic)\s+[^\s,;]+/gi,
       '$1=[REDACTED]',
     )
-    .replace(
-      /\b(set-cookie|cookie)\s*[:=]\s*[^\r\n]+/gi,
-      '$1=[REDACTED]',
-    )
+    .replace(/\b(set-cookie|cookie)\s*[:=]\s*[^\r\n]+/gi, '$1=[REDACTED]')
     .replace(
       /\b([A-Za-z0-9_-]*(?:password|passwd|pwd|secret|token|access[_-]?key|credential|cookie)[A-Za-z0-9_-]*)\s*[:=]\s*("[^"]*"|'[^']*'|[^\s,;]+)/gi,
       '$1=[REDACTED]',
