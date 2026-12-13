@@ -24,6 +24,7 @@ import {
   resolveDatabaseRuntimeConfig,
   runWithSuperAdminContext,
   runCommand,
+  sanitizeCommandDetails,
   statFile,
   withNestAppContext,
   writeJsonFile,
@@ -101,9 +102,9 @@ async function main() {
       };
   try {
     databaseConfig = resolveDatabaseRuntimeConfig();
-  } catch (error) {
+  } catch {
     if (!dryRun) {
-      throw error;
+      throw new Error('backup_failed');
     }
 
     databaseConfig = {
@@ -250,10 +251,12 @@ async function main() {
       );
     }
   } catch (error) {
+    const safeFailure =
+      error instanceof Error
+        ? sanitizeCommandDetails(error.message)
+        : 'backup_failed';
     manifest.status = 'failed';
-    manifest.notes.push(
-      error instanceof Error ? error.message : 'Falha desconhecida no backup.',
-    );
+    manifest.notes.push(safeFailure || 'backup_failed');
     if (executionId) {
       await withNestAppContext(appContextOverrides, async (app) => {
         const executionService = app.get(DisasterRecoveryExecutionService);
@@ -263,8 +266,7 @@ async function main() {
             backupName,
             artifactPath,
             artifactStorageKey: manifest.storageReplication.storageKey,
-            errorMessage:
-              error instanceof Error ? error.message : 'backup_failed',
+            errorMessage: safeFailure || 'backup_failed',
             metadata: {
               retentionDays,
               uploadToStorage,
@@ -284,10 +286,10 @@ async function main() {
       metadata: {
         backupName,
         environment,
-        errorMessage: error instanceof Error ? error.message : 'unknown',
+        errorMessage: safeFailure || 'backup_failed',
       },
     });
-    throw error;
+    throw new Error('backup_failed');
   }
 
   manifest.completedAt = new Date().toISOString();
@@ -335,9 +337,8 @@ async function main() {
       {
         status: manifest.status,
         backupName,
-        artifactPath,
-        manifestPath,
-        storageKey: manifest.storageReplication.storageKey,
+        sizeBytes: manifest.artifact.sizeBytes,
+        uploaded: manifest.storageReplication.uploaded,
       },
       null,
       2,
@@ -384,10 +385,7 @@ main()
   .then(() => {
     process.exit(0);
   })
-  .catch((error) => {
-    console.error(
-      '[DR][BACKUP] Falha:',
-      error instanceof Error ? error.message : error,
-    );
+  .catch(() => {
+    console.error('[DR][BACKUP] Falha: backup_failed');
     process.exit(1);
   });

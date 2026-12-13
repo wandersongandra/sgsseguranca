@@ -1,5 +1,12 @@
 name: Disaster Recovery Backup
 
+permissions:
+  contents: read
+
+concurrency:
+  group: disaster-recovery-backup-${{ github.ref }}
+  cancel-in-progress: false
+
 on:
   workflow_dispatch:
   schedule:
@@ -8,6 +15,7 @@ on:
 jobs:
   backup-database:
     name: Backup Database
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -29,6 +37,34 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Validate required DR configuration
+        env:
+          DATABASE_URL: ${{ secrets.DR_BACKUP_DATABASE_URL }}
+          JWT_SECRET: ${{ secrets.DR_PLACEHOLDER_JWT_SECRET }}
+          JWT_REFRESH_SECRET: ${{ secrets.DR_PLACEHOLDER_JWT_REFRESH_SECRET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.DR_BACKUP_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.DR_BACKUP_AWS_SECRET_ACCESS_KEY }}
+          AWS_BUCKET_NAME: ${{ secrets.DR_BACKUP_AWS_BUCKET_NAME }}
+          DR_STORAGE_REPLICA_BUCKET: ${{ secrets.DR_STORAGE_REPLICA_BUCKET }}
+          DR_STORAGE_REPLICA_ENDPOINT: ${{ secrets.DR_STORAGE_REPLICA_ENDPOINT }}
+          DR_STORAGE_REPLICA_ACCESS_KEY_ID: ${{ secrets.DR_STORAGE_REPLICA_ACCESS_KEY_ID }}
+          DR_STORAGE_REPLICA_SECRET_ACCESS_KEY: ${{ secrets.DR_STORAGE_REPLICA_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in DATABASE_URL JWT_SECRET JWT_REFRESH_SECRET AWS_ACCESS_KEY_ID \
+            AWS_SECRET_ACCESS_KEY AWS_BUCKET_NAME DR_STORAGE_REPLICA_BUCKET \
+            DR_STORAGE_REPLICA_ENDPOINT DR_STORAGE_REPLICA_ACCESS_KEY_ID \
+            DR_STORAGE_REPLICA_SECRET_ACCESS_KEY; do
+            if [ -z "${!name}" ]; then missing+=("$name"); fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            printf 'DR backup blocked: required configuration is missing (%s).\n' \
+              "$(IFS=', '; printf '%s' "${missing[*]}")" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          printf 'DR configuration preflight passed; values were not displayed.\n' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run governed backup
         env:
@@ -61,6 +97,10 @@ jobs:
             echo "DR backup failed: backup storage credentials are not configured." >> $GITHUB_STEP_SUMMARY
             exit 1
           fi
+          if [ -z "$AWS_BUCKET_NAME" ]; then
+            echo "DR backup failed: DR_BACKUP_AWS_BUCKET_NAME is not configured." >> $GITHUB_STEP_SUMMARY
+            exit 1
+          fi
           npm run dr:backup -- --trigger-source=github-actions --upload-to-storage
 
       - name: Replicate governed storage to secondary bucket
@@ -88,20 +128,25 @@ jobs:
           DR_STORAGE_PROTECTION_LIMIT_PER_SOURCE: ${{ vars.DR_STORAGE_PROTECTION_LIMIT_PER_SOURCE }}
         run: |
           if [ -z "$DATABASE_URL" ]; then
-            echo "DR storage protection skipped: DR_BACKUP_DATABASE_URL not configured." >> $GITHUB_STEP_SUMMARY
-            exit 0
+            echo "DR storage protection failed: DR_BACKUP_DATABASE_URL not configured." >> $GITHUB_STEP_SUMMARY
+            exit 1
           fi
           if [ -z "$JWT_SECRET" ] || [ -z "$JWT_REFRESH_SECRET" ]; then
-            echo "DR storage protection skipped: placeholder JWT secrets not configured." >> $GITHUB_STEP_SUMMARY
-            exit 0
+            echo "DR storage protection failed: placeholder JWT secrets not configured." >> $GITHUB_STEP_SUMMARY
+            exit 1
           fi
           if [ -z "$DR_STORAGE_REPLICA_BUCKET" ]; then
-            echo "DR storage protection skipped: replica bucket not configured." >> $GITHUB_STEP_SUMMARY
-            exit 0
+            echo "DR storage protection failed: replica bucket not configured." >> $GITHUB_STEP_SUMMARY
+            exit 1
           fi
           if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
-            echo "DR storage protection skipped: backup storage credentials are not configured." >> $GITHUB_STEP_SUMMARY
-            exit 0
+            echo "DR storage protection failed: backup storage credentials are not configured." >> $GITHUB_STEP_SUMMARY
+            exit 1
+          fi
+          if [ -z "$DR_STORAGE_REPLICA_ENDPOINT" ] || [ -z "$DR_STORAGE_REPLICA_ACCESS_KEY_ID" ] || \
+            [ -z "$DR_STORAGE_REPLICA_SECRET_ACCESS_KEY" ]; then
+            echo "DR storage protection failed: secondary storage replication credentials are incomplete." >> $GITHUB_STEP_SUMMARY
+            exit 1
           fi
 
           LIMIT_ARG=""
@@ -119,12 +164,7 @@ jobs:
           DR_BUCKET: ${{ secrets.DR_BACKUP_AWS_BUCKET_NAME }}
           DR_PREFIX: ${{ vars.DR_STORAGE_BACKUP_PREFIX }}
           DR_ENDPOINT: ${{ secrets.DR_BACKUP_AWS_ENDPOINT }}
-          DR_DATABASE_URL: ${{ secrets.DR_BACKUP_DATABASE_URL }}
         run: |
-          if [ -z "$DR_DATABASE_URL" ]; then
-            echo "Verify failed: DR_BACKUP_DATABASE_URL is not configured." >> $GITHUB_STEP_SUMMARY
-            exit 1
-          fi
           if [ -z "$DR_BUCKET" ]; then
             echo "Verify failed: DR_BACKUP_AWS_BUCKET_NAME is not configured." >> $GITHUB_STEP_SUMMARY
             exit 1
@@ -134,18 +174,18 @@ jobs:
             exit 1
           fi
 
-          ENDPOINT_ARG=""
-          if [ -n "$DR_ENDPOINT" ]; then
-            ENDPOINT_ARG="--endpoint-url $DR_ENDPOINT"
-          fi
-
           PREFIX="${DR_PREFIX:-backups/}"
           TODAY=$(date -u +%Y-%m-%d)
 
           echo "Buscando backup de hoje ($TODAY) no armazenamento remoto ..." >> $GITHUB_STEP_SUMMARY
 
-          RESULT=$(aws s3 ls "s3://$DR_BUCKET/$PREFIX" $ENDPOINT_ARG --recursive \
-            | grep "$TODAY" || true)
+          if [ -n "$DR_ENDPOINT" ]; then
+            RESULT=$(aws s3 ls "s3://$DR_BUCKET/$PREFIX" --endpoint-url "$DR_ENDPOINT" --recursive \
+              | grep "$TODAY" || true)
+          else
+            RESULT=$(aws s3 ls "s3://$DR_BUCKET/$PREFIX" --recursive \
+              | grep "$TODAY" || true)
+          fi
 
           if [ -z "$RESULT" ]; then
             echo "❌ FALHA: Nenhum arquivo de backup encontrado para hoje ($TODAY)." >> $GITHUB_STEP_SUMMARY
@@ -162,14 +202,3 @@ jobs:
             echo "⚠️  AVISO: Backup suspeito — tamanho total ($TOTAL_BYTES bytes) menor que 1 KB." >> $GITHUB_STEP_SUMMARY
             exit 1
           fi
-
-      - name: Upload DR artifacts
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: disaster-recovery-backup
-          # Database dumps remain in governed private storage. The GitHub artifact
-          # contains only non-sensitive manifests needed to audit the run.
-          path: backend/output/disaster-recovery/**/manifest.json
-          if-no-files-found: ignore
-          retention-days: 30

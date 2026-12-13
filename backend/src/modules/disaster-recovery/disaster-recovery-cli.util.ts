@@ -1,5 +1,27 @@
 const SENSITIVE_ARGUMENT_NAME =
-  /^--(?:target-db-url|database-url|[^=]*(?:secret|password|token)[^=]*)$/i;
+  /^--(?:dbname|db-url|connection-string|conninfo|target-db-url|database-url|[^=]*(?:secret|password|token)[^=]*)$/i;
+
+export function sanitizeCommandDetails(details: string): string {
+  return details
+    .replace(/\b((?:postgres|postgresql):\/\/)[^\s"'<>]+/gi, '$1[REDACTED]')
+    .replace(
+      /\b(authorization|proxy-authorization)\s*[:=]\s*(?:bearer|basic)\s+[^\s,;]+/gi,
+      '$1=[REDACTED]',
+    )
+    .replace(
+      /\b(set-cookie|cookie)\s*[:=]\s*[^\r\n]+/gi,
+      '$1=[REDACTED]',
+    )
+    .replace(
+      /\b([A-Za-z0-9_-]*(?:password|passwd|pwd|secret|token|access[_-]?key|credential|cookie)[A-Za-z0-9_-]*)\s*[:=]\s*("[^"]*"|'[^']*'|[^\s,;]+)/gi,
+      '$1=[REDACTED]',
+    )
+    .replace(
+      /([?&]X-Amz-(?:Credential|Signature|Security-Token)=)[^&\s]+/gi,
+      '$1[REDACTED]',
+    )
+    .slice(-16_384);
+}
 
 export function redactCliArg(argument: string): string {
   const separatorIndex = argument.indexOf('=');
@@ -44,6 +66,8 @@ export function formatCommandFailure(input: {
   code: number | null;
   details?: string;
 }): string {
-  const details = input.details?.trim();
+  const details = input.details
+    ? sanitizeCommandDetails(input.details.trim())
+    : '';
   return `Command failed: ${input.command} ${redactCliArgs(input.args).join(' ')} (exit ${input.code ?? 'unknown'})${details ? `\n${details}` : ''}`;
 }
