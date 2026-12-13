@@ -268,12 +268,33 @@ export class RbacService {
     }
 
     const lookupPromise = this.lookupUserAccess(userId, options)
-      .then((access) => {
+      .then(async (access) => {
+        if (this.accessLookupsInFlight.get(userId) !== lookupPromise) {
+          return this.getUserAccess(userId, options);
+        }
+
+        await this.cacheUserAccess(userId, access);
+        if (this.accessLookupsInFlight.get(userId) !== lookupPromise) {
+          if (this.localAccessCache.get(userId)?.value === access) {
+            this.localAccessCache.delete(userId);
+          }
+          try {
+            await this.redisService
+              .getClient()
+              .del(this.getAccessCacheKey(userId));
+          } catch {
+            // Invalidation continua sendo melhor esforço quando Redis falha.
+          }
+          return this.getUserAccess(userId, options);
+        }
+
         this.setRequestScopedAccess(userId, access);
         return access;
       })
       .finally(() => {
-        this.accessLookupsInFlight.delete(userId);
+        if (this.accessLookupsInFlight.get(userId) === lookupPromise) {
+          this.accessLookupsInFlight.delete(userId);
+        }
       });
     this.accessLookupsInFlight.set(userId, lookupPromise);
     return lookupPromise;
@@ -681,8 +702,6 @@ export class RbacService {
       }
 
       const normalized = this.normalizeAccessBundle(parsed);
-      this.setLocalAccess(userId, normalized);
-      this.setRequestScopedAccess(userId, normalized);
       this.logAccessResolution('redis_cache_hit', userId);
       return normalized;
     } catch {
@@ -734,7 +753,6 @@ export class RbacService {
           ...new Set([...normalizedAccess.permissions, ...modulePermissions]),
         ].sort(),
       });
-      await this.cacheUserAccess(userId, access);
       this.logAccessResolution('normalized_roles', userId);
       return access;
     }
@@ -747,7 +765,6 @@ export class RbacService {
           ...new Set([...access.permissions, ...modulePermissions]),
         ].sort(),
       });
-      await this.cacheUserAccess(userId, mergedAccess);
       this.logAccessResolution('profile_legacy_fallback', userId);
       return mergedAccess;
     }
@@ -762,7 +779,6 @@ export class RbacService {
           ...new Set([...hintedAccess.permissions, ...modulePermissions]),
         ].sort(),
       });
-      await this.cacheUserAccess(userId, mergedHintedAccess);
       this.logAccessResolution('profile_hint_cache_only', userId, {
         profileName: options?.profileName || undefined,
       });
@@ -775,7 +791,6 @@ export class RbacService {
         ...new Set([...access.permissions, ...modulePermissions]),
       ].sort(),
     });
-    await this.cacheUserAccess(userId, mergedEmptyAccess);
     this.logAccessResolution('empty_access_bundle', userId);
     return mergedEmptyAccess;
   }
