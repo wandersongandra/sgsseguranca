@@ -14,6 +14,15 @@ type SiteRecord = {
   company_id?: unknown;
 };
 
+type QuerySpoofDiagnostic = {
+  field: 'companyId' | 'tenantId' | 'company_id';
+  status: number;
+  rows: number;
+  siteA: boolean;
+  siteB: boolean;
+  tenantMismatch: boolean;
+};
+
 function readRuntimeEnv(filePath: string): Record<string, string> {
   return Object.fromEntries(
     readFileSync(filePath, 'utf8')
@@ -106,6 +115,7 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
   let sitesNavigationDurationMs: number | null = null;
   let sitesHeadingWaitStartedAt: number | null = null;
   let sitesHeadingWaitMs: number | null = null;
+  const querySpoofDiagnostics: QuerySpoofDiagnostic[] = [];
   const sitesApiTimings: Array<{
     route: 'auth_me' | 'sites' | 'other';
     status: number | 'request_failed';
@@ -404,30 +414,31 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
     await recordModuleCases(cases);
 
     diagnosticStage = 'tst_query_spoof';
-    for (const query of [
-      'companyId=' + encodeURIComponent(companyBId),
-      'tenantId=' + encodeURIComponent(companyBId),
-      'company_id=' + encodeURIComponent(companyBId),
-    ]) {
+    for (const field of ['companyId', 'tenantId', 'company_id'] as const) {
+      const query = field + '=' + encodeURIComponent(companyBId);
       const manipulatedQuery = await page.request.get(
         apiOrigin + '/sites?page=1&limit=100&' + query,
         { headers: authHeaders, timeout: 20_000 },
       );
+      const queryDiagnostic: QuerySpoofDiagnostic = {
+        field,
+        status: manipulatedQuery.status(),
+        rows: -1,
+        siteA: false,
+        siteB: false,
+        tenantMismatch: false,
+      };
+      querySpoofDiagnostics.push(queryDiagnostic);
       if (manipulatedQuery.status() === 200) {
         const manipulatedPage = (await readJson(manipulatedQuery)) as { data?: SiteRecord[] };
         const queryRows: SiteRecord[] = Array.isArray(manipulatedPage.data)
           ? manipulatedPage.data
           : [];
-        console.log(
-          [
-            '[tst-query-spoof-diagnostic]',
-            'field=' + query.slice(0, query.indexOf('=')),
-            'rows=' + queryRows.length,
-            'siteA=' + Number(queryRows.some((site) => site.id === siteAId)),
-            'siteB=' + Number(queryRows.some((site) => site.id === siteBId)),
-            'tenantMismatch=' +
-              Number(queryRows.some((site) => site.company_id !== companyAId)),
-          ].join(' '),
+        queryDiagnostic.rows = queryRows.length;
+        queryDiagnostic.siteA = queryRows.some((site) => site.id === siteAId);
+        queryDiagnostic.siteB = queryRows.some((site) => site.id === siteBId);
+        queryDiagnostic.tenantMismatch = queryRows.some(
+          (site) => site.company_id !== companyAId,
         );
         expect(Array.isArray(manipulatedPage.data)).toBe(true);
         expect(
@@ -517,6 +528,17 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
       apiOtherMaxMs: otherApi.maxMs,
       apiFailures: sitesApiTimings.filter(({ status }) => status === 'request_failed').length,
     };
+    const lastQuerySpoof = querySpoofDiagnostics.at(-1);
+    if (lastQuerySpoof) {
+      diagnostics.querySpoof = [
+        lastQuerySpoof.field,
+        lastQuerySpoof.status,
+        lastQuerySpoof.rows,
+        Number(lastQuerySpoof.siteA),
+        Number(lastQuerySpoof.siteB),
+        Number(lastQuerySpoof.tenantMismatch),
+      ].join('_');
+    }
     if (diagnosticStage.startsWith('tst_sites_ui_')) {
       try {
         const heading = page.getByRole('heading', {
