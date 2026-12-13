@@ -136,7 +136,7 @@ async function uploadVideo(api, session, documentId, fileName, buffer, timeout =
   });
 }
 
-function abortVideoUpload(session, documentId, buffer) {
+function abortVideoUpload(session, documentId, buffer, waitUntilBackendReceiving) {
   const boundary = 'sgs-ci-abort-' + Date.now();
   const prefix = Buffer.from(
     '--' + boundary + '\r\n' +
@@ -159,7 +159,7 @@ function abortVideoUpload(session, documentId, buffer) {
     const timeout = setTimeout(() => {
       uploadRequest?.destroy();
       finish(new Error('client_abort_timeout'));
-    }, 10_000);
+    }, 20_000);
 
     uploadRequest = https.request(
       new URL(API_ORIGIN + '/dds/' + encodeURIComponent(documentId) + '/videos'),
@@ -195,8 +195,20 @@ function abortVideoUpload(session, documentId, buffer) {
           finish(new Error('client_abort_transport_failed'));
           return;
         }
-        abortInitiated = true;
-        uploadRequest.destroy();
+        // Interrompe só depois que a API começou a gravar o upload no diretório
+        // temporário; antes disso, as checagens de limpeza passariam sem que o
+        // backend tivesse recebido a requisição.
+        waitUntilBackendReceiving().then(
+          () => {
+            if (settled) return;
+            abortInitiated = true;
+            uploadRequest.destroy();
+          },
+          (error) => {
+            finish(error);
+            uploadRequest.destroy();
+          },
+        );
       });
     });
   });
@@ -397,6 +409,25 @@ function assertTempClean(metrics, label) {
   if (metrics.tempFileCount !== 0 || metrics.tempFileBytes !== 0) {
     throw new Error(label + '_temporary_upload_cleanup_failed');
   }
+}
+
+async function waitForBackendUpload(containerId) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    if ((await collectApiMetrics(containerId)).tempFileCount > 0) return;
+    await delay(150);
+  }
+  throw new Error('client_abort_backend_not_reached');
+}
+
+async function waitForTempClean(containerId, label) {
+  const deadline = Date.now() + 10_000;
+  let metrics = await collectApiMetrics(containerId);
+  while ((metrics.tempFileCount !== 0 || metrics.tempFileBytes !== 0) && Date.now() < deadline) {
+    await delay(250);
+    metrics = await collectApiMetrics(containerId);
+  }
+  assertTempClean(metrics, label);
 }
 
 function sameStorageSummary(left, right) {
@@ -785,8 +816,10 @@ async function main() {
     const storageBeforeAbort = await summarizeStorage(apiContainerId);
     const metricsBeforeAbort = await collectApiMetrics(apiContainerId);
     assertTempClean(metricsBeforeAbort, 'before_client_abort');
-    await abortVideoUpload(tenantA, abortedUploadDocument, concurrentVideo);
-    await delay(500);
+    await abortVideoUpload(tenantA, abortedUploadDocument, concurrentVideo, () =>
+      waitForBackendUpload(apiContainerId),
+    );
+    await waitForTempClean(apiContainerId, 'after_client_abort');
     const abortedAttachments = await listAttachments(
       api,
       tenantA,
@@ -798,7 +831,6 @@ async function main() {
     if (!sameStorageSummary(await summarizeStorage(apiContainerId), storageBeforeAbort)) {
       throw new Error('client_aborted_upload_created_storage_object');
     }
-    assertTempClean(await collectApiMetrics(apiContainerId), 'after_client_abort');
     result.clientAbortCleanupVerified = true;
 
     result.failureClass = 'oversized_payload_rejection';
