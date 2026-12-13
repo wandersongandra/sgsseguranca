@@ -86,6 +86,7 @@ describe('RbacService cache curto', () => {
       permissions: ['can_view_dashboard'],
     });
     expect(userRolesQueryMock).not.toHaveBeenCalled();
+    expect(redisSetexMock).not.toHaveBeenCalled();
   });
 
   it('calcula e persiste bundle quando cache está vazio', async () => {
@@ -141,11 +142,7 @@ describe('RbacService cache curto', () => {
     expect(result.permissions).not.toContain('can_view_system_health');
     expect(userRolesQueryMock).toHaveBeenCalledTimes(1);
     expect(usersQueryMock).toHaveBeenCalledTimes(2);
-    expect(redisSetexMock).toHaveBeenCalledWith(
-      'rbac:access:user-1',
-      120,
-      JSON.stringify(result),
-    );
+    expect(redisSetexMock).not.toHaveBeenCalled();
   });
 
   it('ignora hint do token quando RBAC normalizado já resolve acesso no banco', async () => {

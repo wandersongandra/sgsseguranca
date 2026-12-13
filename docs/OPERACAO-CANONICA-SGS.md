@@ -107,3 +107,17 @@ Este guia não autoriza produção por si só. A decisão final precisa estar do
 - [ ] Worktree, SHA e checks finais foram confirmados.
 - [ ] Relatório contém lacunas explícitas; não há `INCOMPLETE`/`BLOCKED` escondido como `PASS`.
 - [ ] Produção só será tocada após autorização explícita do usuário.
+
+## 7. Cache de permissões e escala da API
+
+`RbacService` mantém cache local por padrão por 60 segundos (`RBAC_ACCESS_LOCAL_CACHE_TTL_SECONDS`, limitado a 120) e cache Redis por padrão por 120 segundos (`RBAC_ACCESS_CACHE_TTL_SECONDS`). Uma leitura atendida pelo Redis pode preencher o cache local, mas não renova o TTL Redis. Somente um resultado recalculado a partir das consultas persistidas pode gravar o bundle no Redis; um resultado obtido apenas pelo hint de perfil da sessão não é persistido lá.
+
+Alterações de role/permissão devem chamar a invalidação de acesso existente. Na mesma instância, a invalidação remove o cache local imediatamente; após sucesso do `DEL`, outras instâncias deixam de ler a chave Redis, mas podem conservar a cópia local anterior por até `RBAC_ACCESS_LOCAL_CACHE_TTL_SECONDS`. Antes de operar mais de uma instância da API, implementar e testar invalidação distribuída por pub/sub no Redis. Pub/sub não faz parte desta alteração.
+
+Se uma mudança for feita diretamente no banco sem chamar a invalidação, ou se o `DEL` Redis falhar, a aplicação fica sujeita à expiração dos caches; não declarar revogação imediata nesse cenário. A duração observável pode incluir a expiração Redis e uma nova janela do cache local quando uma instância relê a chave perto de sua expiração. Para mudanças administrativas, preferir o fluxo de serviço que invalida o usuário.
+
+O teste de regressão de cache exige que hit Redis não chame `SETEX`, que resultado de banco continue sendo persistido e que lookup iniciado antes da invalidação não volte a publicar acesso obsoleto.
+
+## 8. Runbook de backup e restore
+
+O inventário dos 15 nomes DR, seus formatos, fontes autorizadas, SQL restrito para `pg_dump` e critérios de evidência está em [`DR-BACKUP-GITHUB-ACTIONS-RUNBOOK.md`](./DR-BACKUP-GITHUB-ACTIONS-RUNBOOK.md). O workflow atual é de backup/replicação; sua verificação por listagem e tamanho não comprova restore. Um restore só é `PASS` após recuperação isolada a partir do artefato e validação de integridade.

@@ -162,6 +162,11 @@ type AccessBundle = {
   permissions: string[];
 };
 
+type AccessLookupResult = {
+  access: AccessBundle;
+  source: 'redis' | 'database' | 'profile_hint';
+};
+
 type RbacAccessAggregateRow = {
   role_names?: unknown;
   permission_names?: unknown;
@@ -268,12 +273,12 @@ export class RbacService {
     }
 
     const lookupPromise = this.lookupUserAccess(userId, options)
-      .then(async (access) => {
+      .then(async ({ access, source }) => {
         if (this.accessLookupsInFlight.get(userId) !== lookupPromise) {
           return this.getUserAccess(userId, options);
         }
 
-        await this.cacheUserAccess(userId, access);
+        await this.cacheUserAccess(userId, access, source);
         if (this.accessLookupsInFlight.get(userId) !== lookupPromise) {
           if (this.localAccessCache.get(userId)?.value === access) {
             this.localAccessCache.delete(userId);
@@ -712,8 +717,13 @@ export class RbacService {
   private async cacheUserAccess(
     userId: string,
     access: AccessBundle,
+    source: AccessLookupResult['source'],
   ): Promise<void> {
     this.setLocalAccess(userId, access);
+    if (source !== 'database') {
+      return;
+    }
+
     const ttlSeconds = this.getAccessCacheTtlSeconds();
     if (ttlSeconds <= 0) {
       return;
@@ -735,10 +745,10 @@ export class RbacService {
   private async lookupUserAccess(
     userId: string,
     options?: { profileName?: string | null },
-  ): Promise<AccessBundle> {
+  ): Promise<AccessLookupResult> {
     const cached = await this.getCachedUserAccess(userId);
     if (cached) {
-      return cached;
+      return { access: cached, source: 'redis' };
     }
 
     const [normalizedAccess, modulePermissions] = await Promise.all([
@@ -754,7 +764,7 @@ export class RbacService {
         ].sort(),
       });
       this.logAccessResolution('normalized_roles', userId);
-      return access;
+      return { access, source: 'database' };
     }
 
     const access = await this.getFallbackAccessFromProfile(userId);
@@ -766,7 +776,7 @@ export class RbacService {
         ].sort(),
       });
       this.logAccessResolution('profile_legacy_fallback', userId);
-      return mergedAccess;
+      return { access: mergedAccess, source: 'database' };
     }
 
     // Último recurso: hint de perfil vindo do token/cache de sessão.
@@ -782,7 +792,7 @@ export class RbacService {
       this.logAccessResolution('profile_hint_cache_only', userId, {
         profileName: options?.profileName || undefined,
       });
-      return mergedHintedAccess;
+      return { access: mergedHintedAccess, source: 'profile_hint' };
     }
 
     const mergedEmptyAccess = this.normalizeAccessBundle({
@@ -792,7 +802,7 @@ export class RbacService {
       ].sort(),
     });
     this.logAccessResolution('empty_access_bundle', userId);
-    return mergedEmptyAccess;
+    return { access: mergedEmptyAccess, source: 'database' };
   }
 
   private getAccessFromProfileName(
