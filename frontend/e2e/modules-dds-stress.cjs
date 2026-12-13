@@ -1,7 +1,8 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
-const https = require('node:https');
+const http = require('node:http');
+const net = require('node:net');
 const { mkdir, readFile, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
@@ -136,7 +137,11 @@ async function uploadVideo(api, session, documentId, fileName, buffer, timeout =
   });
 }
 
-function abortVideoUpload(session, documentId, buffer, waitUntilBackendReceiving) {
+// O upload interrompido vai direto ao contêiner da API. O Caddy e o Nginx da
+// pilha de teste retêm o corpo até ele chegar inteiro (medido: nenhuma conexão
+// alcançava a porta 3001 enquanto o cliente enviava), então pelo proxy o abort
+// nunca chegaria ao Nest e a limpeza do backend não seria exercitada.
+function abortVideoUpload(session, documentId, buffer, direct) {
   const boundary = 'sgs-ci-abort-' + Date.now();
   const prefix = Buffer.from(
     '--' + boundary + '\r\n' +
@@ -162,13 +167,19 @@ function abortVideoUpload(session, documentId, buffer, waitUntilBackendReceiving
       finish(new Error('client_abort_timeout'));
     }, 20_000);
 
-    uploadRequest = https.request(
-      new URL(API_ORIGIN + '/dds/' + encodeURIComponent(documentId) + '/videos'),
+    uploadRequest = http.request(
+      new URL(direct.origin + '/dds/' + encodeURIComponent(documentId) + '/videos'),
       {
         method: 'POST',
         headers: {
           ...session.headers,
+          cookie: direct.cookie,
           origin: APP_ORIGIN,
+          // Os mesmos cabeçalhos de encaminhamento que o Nginx da pilha envia.
+          host: 'api-loadtest.sgsseguranca.com.br',
+          'x-real-ip': '127.0.0.1',
+          'x-forwarded-for': '127.0.0.1',
+          'x-forwarded-proto': 'http',
           'content-type': 'multipart/form-data; boundary=' + boundary,
           // Declara o corpo inteiro, como um navegador faz, e envia só o começo.
           'content-length': String(prefix.length + buffer.length + suffix.length),
@@ -200,7 +211,7 @@ function abortVideoUpload(session, documentId, buffer, waitUntilBackendReceiving
         // Interrompe só depois que a API começou a gravar o upload no diretório
         // temporário; antes disso, as checagens de limpeza passariam sem que o
         // backend tivesse recebido a requisição.
-        waitUntilBackendReceiving().then(
+        direct.waitUntilBackendReceiving().then(
           () => {
             if (settled) return;
             abortInitiated = true;
@@ -413,76 +424,47 @@ function assertTempClean(metrics, label) {
   }
 }
 
-// Conexões TCP estabelecidas e bytes parados em cada salto (Caddy, Nginx, API),
-// para localizar onde o upload interrompido fica retido. Só contagens, sem dados.
-function tcpPortStats(procNetTcp, portHex, column) {
-  let established = 0;
-  let received = 0;
-  let sent = 0;
-  for (const line of procNetTcp.split('\n')) {
-    const fields = line.trim().split(/\s+/);
-    if (fields.length < 5 || fields[3] !== '01') continue;
-    if (!fields[column].toUpperCase().endsWith(':' + portHex)) continue;
-    const [txQueue, rxQueue] = fields[4].split(':').map((value) => Number.parseInt(value, 16) || 0);
-    established += 1;
-    received += rxQueue;
-    sent += txQueue;
-  }
-  return { established, rxKiB: Math.round(received / 1024), txKiB: Math.round(sent / 1024) };
-}
-
-async function readProcNetTcp(containerId) {
-  const { stdout } = await execFileAsync(
-    'docker',
-    ['exec', containerId, 'sh', '-c', 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null; true'],
-    { timeout: 5_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
-  );
-  return stdout;
-}
-
-async function findContainer(filters) {
-  const { stdout } = await execFileAsync(
-    'docker',
-    ['ps', '-q', ...filters.flatMap((filter) => ['--filter', filter])],
-    { timeout: 5_000, windowsHide: true, maxBuffer: 1024 * 1024 },
-  );
-  const id = stdout.trim().split('\n')[0];
-  return /^[0-9a-f]{12,64}$/.test(id) ? id : null;
-}
-
-async function abortPathDiagnostics(apiContainerId) {
-  const project = process.env.COMPOSE_PROJECT_NAME || '';
-  const validProject = /^[a-z0-9_-]+$/.test(project);
+// Conexões estabelecidas na porta 3001 da API e KiB recebidos que ela ainda não
+// leu, para o motivo da falha dizer se a requisição chegou ao processo.
+async function apiSocketDiagnostics(containerId) {
   try {
-    const nginxId = validProject
-      ? await findContainer([
-          'label=com.docker.compose.project=' + project,
-          'label=com.docker.compose.service=proxy-loadtest',
-        ])
-      : null;
-    const edgeId = validProject ? await findContainer(['name=' + project + '-edge']) : null;
-    const api = tcpPortStats(await readProcNetTcp(apiContainerId), '0BB9', 1);
-    const parts = ['a' + api.established + '_' + api.rxKiB];
-    if (nginxId) {
-      const net = await readProcNetTcp(nginxId);
-      const inbound = tcpPortStats(net, '0050', 1);
-      const outbound = tcpPortStats(net, '0BB9', 2);
-      parts.push('n' + inbound.established + '_' + inbound.rxKiB + '_' + outbound.established + '_' + outbound.txKiB);
-    } else {
-      parts.push('nx');
+    const { stdout } = await execFileAsync(
+      'docker',
+      ['exec', containerId, 'sh', '-c', 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null; true'],
+      { timeout: 5_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+    );
+    let established = 0;
+    let unread = 0;
+    for (const line of stdout.split('\n')) {
+      const fields = line.trim().split(/\s+/);
+      if (fields.length < 5 || fields[3] !== '01' || !/:0BB9$/i.test(fields[1])) continue;
+      established += 1;
+      unread += Number.parseInt(fields[4].split(':')[1], 16) || 0;
     }
-    if (edgeId) {
-      const net = await readProcNetTcp(edgeId);
-      const inbound = tcpPortStats(net, '01BB', 1);
-      const outbound = tcpPortStats(net, '0050', 2);
-      parts.push('c' + inbound.established + '_' + inbound.rxKiB + '_' + outbound.established + '_' + outbound.txKiB);
-    } else {
-      parts.push('cx');
-    }
-    return parts.join('_');
+    return 'est_' + established + '_unread_kib_' + Math.round(unread / 1024);
   } catch {
     return 'sockets_unavailable';
   }
+}
+
+// O cookie de CSRF que o contexto do Playwright guarda desde o login; sem ele
+// a API recusaria o POST antes do upload começar.
+async function csrfCookieHeader(session) {
+  const state = await session.api.storageState();
+  const csrf = state.cookies.find((cookie) => cookie.name === 'csrf-token');
+  if (!csrf) throw new Error('client_abort_csrf_cookie_missing');
+  return 'csrf-token=' + csrf.value;
+}
+
+async function apiDirectOriginOf(containerId) {
+  const { stdout } = await execFileAsync(
+    'docker',
+    ['inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}', containerId],
+    { timeout: 5_000, windowsHide: true, maxBuffer: 1024 * 1024 },
+  );
+  const address = stdout.trim().split(/\s+/).find((value) => net.isIPv4(value));
+  if (!address) throw new Error('client_abort_api_address_unavailable');
+  return 'http://' + address + ':3001';
 }
 
 async function waitForBackendUpload(containerId) {
@@ -492,7 +474,7 @@ async function waitForBackendUpload(containerId) {
     await delay(150);
   }
   throw new Error(
-    'client_abort_backend_not_reached_' + (await abortPathDiagnostics(containerId)),
+    'client_abort_backend_not_reached_' + (await apiSocketDiagnostics(containerId)),
   );
 }
 
@@ -892,9 +874,11 @@ async function main() {
     const storageBeforeAbort = await summarizeStorage(apiContainerId);
     const metricsBeforeAbort = await collectApiMetrics(apiContainerId);
     assertTempClean(metricsBeforeAbort, 'before_client_abort');
-    await abortVideoUpload(tenantA, abortedUploadDocument, concurrentVideo, () =>
-      waitForBackendUpload(apiContainerId),
-    );
+    await abortVideoUpload(tenantA, abortedUploadDocument, concurrentVideo, {
+      origin: await apiDirectOriginOf(apiContainerId),
+      cookie: await csrfCookieHeader(tenantA),
+      waitUntilBackendReceiving: () => waitForBackendUpload(apiContainerId),
+    });
     await waitForTempClean(apiContainerId, 'after_client_abort');
     const abortedAttachments = await listAttachments(
       api,
