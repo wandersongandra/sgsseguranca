@@ -86,7 +86,10 @@ function evaluateRateLimitStatuses(statuses, limit) {
   const rateLimited = statuses.filter((status) => status === 429).length;
 
   return {
-    passed: statuses.length === limit + 1 && accepted === limit && rateLimited === 1,
+    passed:
+      statuses.length === limit + 1 &&
+      accepted === limit &&
+      rateLimited === 1,
     limit,
     accepted,
     rateLimited,
@@ -118,7 +121,8 @@ function sanitizedFailureDetails(error) {
       : /^[a-z][a-z0-9_]{1,80}$/.test(message)
         ? message
         : null;
-  const rawCode = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+  const rawCode =
+    error && typeof error === 'object' && 'code' in error ? error.code : undefined;
   const errorCode =
     typeof rawCode === 'string' && /^[A-Z0-9_]{2,32}$/.test(rawCode) ? rawCode : null;
 

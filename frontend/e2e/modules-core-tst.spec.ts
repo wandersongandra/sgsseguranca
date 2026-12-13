@@ -415,6 +415,20 @@ test('TST tenant isolation has same-tenant controls and blocks cross-tenant site
       );
       if (manipulatedQuery.status() === 200) {
         const manipulatedPage = (await readJson(manipulatedQuery)) as { data?: SiteRecord[] };
+        const queryRows: SiteRecord[] = Array.isArray(manipulatedPage.data)
+          ? manipulatedPage.data
+          : [];
+        console.log(
+          [
+            '[tst-query-spoof-diagnostic]',
+            'field=' + query.slice(0, query.indexOf('=')),
+            'rows=' + queryRows.length,
+            'siteA=' + Number(queryRows.some((site) => site.id === siteAId)),
+            'siteB=' + Number(queryRows.some((site) => site.id === siteBId)),
+            'tenantMismatch=' +
+              Number(queryRows.some((site) => site.company_id !== companyAId)),
+          ].join(' '),
+        );
         expect(Array.isArray(manipulatedPage.data)).toBe(true);
         expect(
           manipulatedPage.data?.some((site) => site.id === siteAId),
