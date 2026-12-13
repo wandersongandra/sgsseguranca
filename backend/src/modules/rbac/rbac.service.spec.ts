@@ -447,8 +447,24 @@ describe('PROFILE_PERMISSION_FALLBACK', () => {
     expect(tecnicoPermissions.has('can_view_users')).toBe(true);
     expect(tecnicoPermissions.has('can_manage_users')).toBe(true);
     expect(tecnicoPermissions.has('can_view_sites')).toBe(true);
-    expect(tecnicoPermissions.has('can_manage_sites')).toBe(false);
+    expect(tecnicoPermissions.has('can_manage_sites')).toBe(true);
     expect(tecnicoPermissions.has('can_manage_companies')).toBe(false);
+  });
+
+  it('reserva a gestão de obras ao TST e aos administradores autorizados', () => {
+    const tst = new Set(PROFILE_PERMISSION_FALLBACK.TST || []);
+    const supervisor = new Set(
+      PROFILE_PERMISSION_FALLBACK['Supervisor / Encarregado'] || [],
+    );
+    const gerente = new Set(PROFILE_PERMISSION_FALLBACK.GERENTE || []);
+    const adminEmpresa = new Set(
+      PROFILE_PERMISSION_FALLBACK.ADMIN_EMPRESA || [],
+    );
+
+    expect(tst.has('can_manage_sites')).toBe(true);
+    expect(supervisor.has('can_manage_sites')).toBe(false);
+    expect(gerente.has('can_manage_sites')).toBe(false);
+    expect(adminEmpresa.has('can_manage_sites')).toBe(true);
   });
 
   it('mantém Supervisor com acesso operacional sem fechar despesas', () => {
