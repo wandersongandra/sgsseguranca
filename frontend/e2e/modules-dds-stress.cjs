@@ -84,6 +84,7 @@ async function loginSynthetic(api, cpf, password, label) {
   }
 
   return {
+    api,
     user: login.user,
     headers: {
       authorization: 'Bearer ' + login.accessToken,
@@ -95,7 +96,8 @@ async function loginSynthetic(api, cpf, password, label) {
 
 async function createSyntheticDds(api, session, runtime, suffix, tenant) {
   const isTenantB = tenant === 'B';
-  const response = await api.post(API_ORIGIN + '/dds', {
+  const requestApi = session.api || api;
+  const response = await requestApi.post(API_ORIGIN + '/dds', {
     headers: session.headers,
     data: {
       tema: 'DDS sintético de teste ' + suffix,
@@ -123,7 +125,8 @@ async function createSyntheticDds(api, session, runtime, suffix, tenant) {
 }
 
 async function uploadVideo(api, session, documentId, fileName, buffer, timeout = 60_000) {
-  return api.post(API_ORIGIN + '/dds/' + encodeURIComponent(documentId) + '/videos', {
+  const requestApi = session.api || api;
+  return requestApi.post(API_ORIGIN + '/dds/' + encodeURIComponent(documentId) + '/videos', {
     headers: session.headers,
     multipart: {
       file: { name: fileName, mimeType: 'video/mp4', buffer },
@@ -200,7 +203,8 @@ function abortVideoUpload(session, documentId, buffer) {
 }
 
 async function listAttachments(api, session, documentId) {
-  const response = await api.get(
+  const requestApi = session.api || api;
+  const response = await requestApi.get(
     API_ORIGIN + '/dds/' + encodeURIComponent(documentId) + '/videos',
     { headers: session.headers, timeout: 20_000 },
   );
@@ -226,6 +230,7 @@ function exposesStorageLocator(value) {
 }
 
 async function verifyStoredVideo(api, session, documentId, expectedSize, expectedHash) {
+  const requestApi = session.api || api;
   const attachments = await listAttachments(api, session, documentId);
   if (attachments.length !== 1) throw new Error('video_attachment_persistence_mismatch');
   const attachment = attachments[0];
@@ -237,7 +242,7 @@ async function verifyStoredVideo(api, session, documentId, expectedSize, expecte
     throw new Error('video_attachment_metadata_mismatch');
   }
 
-  const accessResponse = await api.get(
+  const accessResponse = await requestApi.get(
     API_ORIGIN +
       '/dds/' +
       encodeURIComponent(documentId) +
@@ -280,7 +285,8 @@ async function verifyStoredVideo(api, session, documentId, expectedSize, expecte
 }
 
 async function deleteAttachment(api, session, documentId, attachmentId) {
-  const response = await api.delete(
+  const requestApi = session.api || api;
+  const response = await requestApi.delete(
     API_ORIGIN +
       '/dds/' +
       encodeURIComponent(documentId) +
@@ -514,6 +520,7 @@ async function main() {
     extraHTTPHeaders: { origin: APP_ORIGIN },
     timeout: 60_000,
   });
+  const sessionApis = [];
 
   const result = {
     status: 'FAIL',
@@ -552,15 +559,25 @@ async function main() {
     expectStatus(ready, [200], 'api_readiness');
 
     result.failureStage = 'tenant_a_login';
+    const tenantAApi = await request.newContext({
+      extraHTTPHeaders: { origin: APP_ORIGIN },
+      timeout: 60_000,
+    });
+    sessionApis.push(tenantAApi);
     const tenantA = await loginSynthetic(
-      api,
+      tenantAApi,
       runtime.LOADTEST_TST_A_CPF,
       runtime.LOADTEST_TST_A_PASSWORD,
       'synthetic_tst_a',
     );
     result.failureStage = 'tenant_b_login';
+    const tenantBApi = await request.newContext({
+      extraHTTPHeaders: { origin: APP_ORIGIN },
+      timeout: 60_000,
+    });
+    sessionApis.push(tenantBApi);
     const tenantB = await loginSynthetic(
-      api,
+      tenantBApi,
       runtime.LOADTEST_TST_B_CPF,
       runtime.LOADTEST_TST_B_PASSWORD,
       'synthetic_tst_b',
@@ -672,7 +689,7 @@ async function main() {
     }
     result.failureStage = 'cross_tenant_attachment_isolation';
     const protectedAttachment = result.attachments[0];
-    const crossTenantAttachmentList = await api.get(
+    const crossTenantAttachmentList = await tenantB.api.get(
       API_ORIGIN +
         '/dds/' +
         encodeURIComponent(protectedAttachment.documentId) +
@@ -684,7 +701,7 @@ async function main() {
       [403, 404],
       'cross_tenant_attachment_list',
     );
-    const crossTenantAttachmentAccess = await api.get(
+    const crossTenantAttachmentAccess = await tenantB.api.get(
       API_ORIGIN +
         '/dds/' +
         encodeURIComponent(protectedAttachment.documentId) +
@@ -701,7 +718,7 @@ async function main() {
     if (exposesStorageLocator(await jsonOrNull(crossTenantAttachmentAccess))) {
       throw new Error('cross_tenant_attachment_storage_locator_exposed');
     }
-    const crossTenantAttachmentDelete = await api.delete(
+    const crossTenantAttachmentDelete = await tenantB.api.delete(
       API_ORIGIN +
         '/dds/' +
         encodeURIComponent(protectedAttachment.documentId) +
@@ -1072,7 +1089,7 @@ async function main() {
     }
     for (const document of result.documentIds) {
       try {
-        const response = await api.delete(
+        const response = await document.session.api.delete(
           API_ORIGIN + '/dds/' + encodeURIComponent(document.id),
           {
           headers: document.session.headers,
@@ -1093,6 +1110,7 @@ async function main() {
         result.cleanupFailures += 1;
       }
     }
+    for (const sessionApi of sessionApis) await sessionApi.dispose();
     await api.dispose();
   }
 
