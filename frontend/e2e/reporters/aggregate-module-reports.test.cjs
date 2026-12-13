@@ -48,6 +48,26 @@ function runAggregator(caseCount) {
   }
 }
 
+test('writes a failed summary when every browser shard stops before reporting', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sgs-module-aggregate-empty-'));
+  const directory = path.join(root, 'missing-reports');
+  try {
+    const result = spawnSync(process.execPath, [aggregatorPath], {
+      encoding: 'utf8',
+      env: { ...process.env, MODULE_REPORT_DIR: directory },
+    });
+    const report = JSON.parse(
+      fs.readFileSync(path.join(directory, 'modules-report.json'), 'utf8'),
+    );
+
+    assert.equal(result.status, 1);
+    assert.equal(report.status, 'failed');
+    assert.equal(report.shards, 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('accepts the 80 module cases emitted by the current matrix', () => {
   const { exitCode, report } = runAggregator(80);
 
@@ -224,6 +244,19 @@ test('forwards module access diagnostics made only of allowlisted facts', () => 
     '[module-access-diagnostics] stage=search_result usersGet=2 usersStatus=200x2 ' +
     'usersSearchGet=1 usersSearchStatus=200x1 lastSearchCount=1 searchValueLength=31 ' +
     'optionCount=2 errorToast=false stepUpStatus=201 onSettings=true onLogin=false';
+  const output = captureStderr(() => reporter.onStdErr(`${line}\n`));
+
+  assert.equal(output, `${line}\n`);
+});
+
+test('forwards bounded TST browser and API diagnostics without raw paths', () => {
+  const reporter = new SafeModuleReporter();
+  const line =
+    '[module-access-diagnostics] stage=tst_sites_ui_heading sitesNavMs=184 ' +
+    'sitesHeadingMs=23 apiAuthMe=200x1 apiAuthMeMaxMs=31 apiSites=200x1 ' +
+    'apiSitesMaxMs=44 apiOther=none apiOtherMaxMs=0 apiFailures=1 ' +
+    'headingCount=1 mainHeadingCount=1 visibleHeadingCount=1 ' +
+    'documentReadyState=complete';
   const output = captureStderr(() => reporter.onStdErr(`${line}\n`));
 
   assert.equal(output, `${line}\n`);

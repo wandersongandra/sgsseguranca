@@ -58,6 +58,19 @@ const moduleAccessFactPatterns = {
   onSettings: /^(?:true|false)$/,
   onLogin: /^(?:true|false)$/,
   stepUpStatus: /^(?:none|[1-5]\d{2})$/,
+  sitesNavMs: /^(?:-1|\d{1,6})$/,
+  sitesHeadingMs: /^(?:-1|\d{1,6})$/,
+  headingCount: /^(?:-1|\d{1,3})$/,
+  mainHeadingCount: /^(?:-1|\d{1,3})$/,
+  visibleHeadingCount: /^(?:-1|\d{1,3})$/,
+  documentReadyState: /^(?:loading|interactive|complete|unavailable)$/,
+  apiAuthMe: /^(?:none|(?:(?:[1-5]\d{2}|failure)x[1-9]\d{0,2})(?:_(?:(?:[1-5]\d{2}|failure)x[1-9]\d{0,2})){0,3})$/,
+  apiAuthMeMaxMs: /^\d{1,6}$/,
+  apiSites: /^(?:none|(?:(?:[1-5]\d{2}|failure)x[1-9]\d{0,2})(?:_(?:(?:[1-5]\d{2}|failure)x[1-9]\d{0,2})){0,3})$/,
+  apiSitesMaxMs: /^\d{1,6}$/,
+  apiOther: /^(?:none|(?:(?:[1-5]\d{2}|failure)x[1-9]\d{0,2})(?:_(?:(?:[1-5]\d{2}|failure)x[1-9]\d{0,2})){0,3})$/,
+  apiOtherMaxMs: /^\d{1,6}$/,
+  apiFailures: /^\d{1,3}$/,
 };
 
 function sanitizeModuleAccessDiagnostics(line) {
