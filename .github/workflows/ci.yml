@@ -1327,6 +1327,13 @@ jobs:
               *"does not exist"*) failure_class='postgres_object_missing' ;;
               *"AccessDenied"*|*"InvalidAccessKeyId"*|*"SignatureDoesNotMatch"*) failure_class='object_store_auth' ;;
               *"ECONNREFUSED"*|*"ENOTFOUND"*|*"ETIMEDOUT"*) failure_class='network' ;;
+              *"UnknownDependenciesException"*) failure_class='nest_dependency_resolution' ;;
+              *"QueryFailedError"*) failure_class='database_query_failed' ;;
+              *"ForbiddenException"*|*"Acesso de DR exige"*) failure_class='backup_role_contract' ;;
+              *"Cannot find module"*|*"ERR_MODULE_NOT_FOUND"*) failure_class='module_load_failed' ;;
+              *"TypeError"*|*"ReferenceError"*|*"SyntaxError"*) failure_class='runtime_type_error' ;;
+              *"FATAL ERROR"*|*"heap out of memory"*) failure_class='runtime_memory_failure' ;;
+              *"Error"*|*"Exception"*) failure_class='runtime_error' ;;
               *)
                 if [ -n "$sqlstate" ]; then
                   failure_class="postgres_${sqlstate,,}"
