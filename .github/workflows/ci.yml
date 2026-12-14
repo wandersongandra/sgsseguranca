@@ -704,7 +704,11 @@ jobs:
     name: Backend E2E DR Restore (Dedicated Postgres)
     needs: changed-paths
     if: ${{ !cancelled() && (needs.changed-paths.result != 'success' || needs.changed-paths.outputs.backend == 'true') }}
-    runs-on: ubuntu-latest
+    # ubuntu-24.04 instala o postgresql-client 16, a mesma versão do Postgres de
+    # produção (Neon) e do contêiner de teste. No ubuntu-latest (26.04) vem o 18,
+    # cujo pg_dump grava SET transaction_timeout, que um servidor 16 recusa, e o
+    # restore do dump para logo no começo.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16-alpine
