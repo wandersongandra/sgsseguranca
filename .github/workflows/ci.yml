@@ -1226,7 +1226,12 @@ jobs:
             if [ -n "$role_reason" ]; then
               printf 'BACKUP_PREFLIGHT_ROLE_FAILURE=%s\n' "$role_reason"
             else
-              echo 'BACKUP_PREFLIGHT_RESULT=unexpected_failure'
+              failure_reason=$(printf '%s\n' "$output" | sed -n 's/.*Falha: backup_failed:\([a-z0-9_]*\).*/\1/p' | head -n 1)
+              if [ -n "$failure_reason" ]; then
+                printf 'BACKUP_PREFLIGHT_SAFE_FAILURE=%s\n' "$failure_reason"
+              else
+                echo 'BACKUP_PREFLIGHT_RESULT=unexpected_failure'
+              fi
             fi
             echo 'BACKUP_PREFLIGHT_PROBE_TABLE_LISTED=false'
             echo 'The manifest backup preflight did not reject the synthetic RLS table.'

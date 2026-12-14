@@ -31,7 +31,10 @@ jest.mock('../../../scripts/disaster-recovery/manifest-backup', () => {
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
-import { main } from '../../../scripts/dr-backup';
+import {
+  classifySafeBackupFailure,
+  main,
+} from '../../../scripts/dr-backup';
 import {
   assertBackupRolePreflight,
   resolveBackupRoleConfig,
@@ -63,6 +66,27 @@ describe('DR backup manifest mode contract', () => {
   afterEach(() => {
     jest.clearAllMocks();
     delete process.env.PGOPTIONS;
+  });
+
+  it('reports only allowlisted backup failure codes', () => {
+    const postgresError = Object.assign(
+      new Error('connection details must remain private'),
+      { code: '42501' },
+    );
+    const networkError = Object.assign(new Error('private endpoint'), {
+      code: 'ECONNREFUSED',
+    });
+    const unrecognizedError = Object.assign(new Error('private token'), {
+      code: 'TOKEN_VALUE',
+    });
+
+    expect(classifySafeBackupFailure(postgresError)).toBe(
+      'backup_failed:postgres_42501',
+    );
+    expect(classifySafeBackupFailure(networkError)).toBe(
+      'backup_failed:econnrefused',
+    );
+    expect(classifySafeBackupFailure(unrecognizedError)).toBe('backup_failed');
   });
 
   it('restringe chaves do backup legado ao prefixo e segmentos permitidos', () => {

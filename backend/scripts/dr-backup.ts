@@ -59,6 +59,32 @@ type BackupManifest = {
   notes: string[];
 };
 
+const SAFE_BACKUP_ERROR_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EAI_AGAIN',
+  'ENOTFOUND',
+  'ETIMEDOUT',
+]);
+
+export function classifySafeBackupFailure(error: unknown): string {
+  if (typeof error !== 'object' || error === null || !('code' in error)) {
+    return 'backup_failed';
+  }
+
+  const { code } = error as { code?: unknown };
+  if (typeof code !== 'string') {
+    return 'backup_failed';
+  }
+  if (/^[0-9A-Z]{5}$/.test(code)) {
+    return `backup_failed:postgres_${code.toLowerCase()}`;
+  }
+  if (SAFE_BACKUP_ERROR_CODES.has(code)) {
+    return `backup_failed:${code.toLowerCase()}`;
+  }
+  return 'backup_failed';
+}
+
 export async function main(argv = process.argv.slice(2)) {
   const args = parseCliArgs(argv);
   if (getStringArg(args, 'trail') === 'manifest') {
@@ -452,7 +478,9 @@ if (require.main === module) {
           );
         }
       } else {
-        console.error('[DR][BACKUP] Falha: backup_failed');
+        console.error(
+          `[DR][BACKUP] Falha: ${classifySafeBackupFailure(error)}`,
+        );
       }
       process.exit(1);
     });
