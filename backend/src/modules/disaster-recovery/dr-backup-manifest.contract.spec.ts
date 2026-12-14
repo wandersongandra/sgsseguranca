@@ -31,10 +31,7 @@ jest.mock('../../../scripts/disaster-recovery/manifest-backup', () => {
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
-import {
-  classifySafeBackupFailure,
-  main,
-} from '../../../scripts/dr-backup';
+import { classifySafeBackupFailure, main } from '../../../scripts/dr-backup';
 import {
   assertBackupRolePreflight,
   resolveBackupRoleConfig,

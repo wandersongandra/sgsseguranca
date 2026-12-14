@@ -11,7 +11,11 @@ jest.mock('../../../scripts/disaster-recovery/common', () => {
   };
 });
 
-import { main, runCli } from '../../../scripts/dr-protect-storage';
+import {
+  classifySafeStorageFailure,
+  main,
+  runCli,
+} from '../../../scripts/dr-protect-storage';
 import * as common from '../../../scripts/disaster-recovery/common';
 
 type UploadInput = {
@@ -51,6 +55,40 @@ describe('dr-protect-storage synthetic CLI mode', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  it('classifica falhas sem expor mensagens ou códigos desconhecidos', () => {
+    const databaseFailure = Object.assign(new Error('synthetic detail'), {
+      name: 'QueryFailedError',
+      driverError: { code: '42501' },
+    });
+
+    expect(classifySafeStorageFailure(databaseFailure)).toBe('postgres_42501');
+    expect(
+      classifySafeStorageFailure(new Error('synthetic private detail')),
+    ).toBe('runtime_error');
+  });
+
+  it('emite apenas uma classe segura no erro do modo manifest', async () => {
+    const databaseUrl = process.env.DR_BACKUP_DATABASE_URL;
+    delete process.env.DR_BACKUP_DATABASE_URL;
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation();
+
+    try {
+      await expect(
+        runCli(['--trail=manifest', '--execute']),
+      ).resolves.toBe(1);
+      expect(errorSpy).toHaveBeenCalledWith(
+        '[DR][STORAGE] status=failed DR_STORAGE_FAILURE_CLASS=database_url_missing',
+      );
+    } finally {
+      if (databaseUrl === undefined) {
+        delete process.env.DR_BACKUP_DATABASE_URL;
+      } else {
+        process.env.DR_BACKUP_DATABASE_URL = databaseUrl;
+      }
+      errorSpy.mockRestore();
+    }
   });
 
   it('não inicializa Nest/DB nem chama o fluxo de artefatos governados', async () => {

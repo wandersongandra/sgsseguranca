@@ -1318,7 +1318,12 @@ jobs:
           fi
           if [ "$protect_status" -ne 0 ]; then
             sqlstate=$(printf '%s\n' "$protect_output" | sed -nE 's/.*(SQLSTATE|code)[^0-9A-Z]*([0-9A-Z]{5}).*/\2/ip' | grep -E '^(42P01|42501|42703|42883|42601|28P01|3D000|08001|08006|23503|23505|40001|40P01|0A000|55000|57014|XX000)$' | head -n 1 || true)
-            case "$protect_output" in
+            safe_class_pattern='manifest_integrity|manifest_configuration_invalid|storage_checksum_mismatch|replication_summary_failed|database_url_missing|backup_name_missing|manifest_mode_invalid|postgres_permission_denied|postgres_object_missing|object_store_auth|object_store_missing|object_store_error|network|nest_dependency_resolution|database_query_failed|backup_role_contract|module_load_failed|runtime_type_error|runtime_memory_failure|runtime_error|postgres_[0-9a-z]{5}'
+            safe_class=$(printf '%s\n' "$protect_output" | sed -nE "s/.*DR_STORAGE_FAILURE_CLASS=($safe_class_pattern).*/\1/p" | tail -n 1)
+            if [ -n "$safe_class" ]; then
+              failure_class="$safe_class"
+            else
+              case "$protect_output" in
               *"storage_manifest_integrity_invalid"*) failure_class='manifest_integrity' ;;
               *"storage_protection_failed"*) failure_class='replication_summary_failed' ;;
               *"backup_database_url_missing"*) failure_class='database_url_missing' ;;
@@ -1343,7 +1348,8 @@ jobs:
                   failure_class='unclassified'
                 fi
                 ;;
-            esac
+              esac
+            fi
             printf 'DR_STORAGE_STATUS=failed\nDR_STORAGE_FAILURE_CLASS=%s\n' "$failure_class"
             exit "$protect_status"
           fi

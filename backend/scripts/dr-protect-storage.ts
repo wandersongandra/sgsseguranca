@@ -43,6 +43,118 @@ function manifestPrefix(env: NodeJS.ProcessEnv, backupName: string): string {
   return `${prefix}/${environment}/storage-protection/${backupName}/manifest.json`;
 }
 
+const SAFE_POSTGRES_ERROR_CODES = new Set([
+  '42P01',
+  '42501',
+  '42703',
+  '42883',
+  '42601',
+  '28P01',
+  '3D000',
+  '08001',
+  '08006',
+  '23503',
+  '23505',
+  '40001',
+  '40P01',
+  '0A000',
+  '55000',
+  '57014',
+  'XX000',
+]);
+const SAFE_OBJECT_STORE_AUTH_CODES = new Set([
+  'AccessDenied',
+  'InvalidAccessKeyId',
+  'SignatureDoesNotMatch',
+]);
+const SAFE_OBJECT_STORE_MISSING_CODES = new Set([
+  'NoSuchBucket',
+  'NoSuchKey',
+  'NotFound',
+]);
+const SAFE_NETWORK_ERROR_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ENOTFOUND',
+  'ETIMEDOUT',
+]);
+const SAFE_RUNTIME_TYPE_ERRORS = new Set([
+  'TypeError',
+  'ReferenceError',
+  'SyntaxError',
+]);
+
+type SafeStorageFailureShape = {
+  name?: unknown;
+  message?: unknown;
+  code?: unknown;
+  driverError?: unknown;
+};
+
+export function classifySafeStorageFailure(error: unknown): string {
+  if (typeof error !== 'object' || error === null) return 'runtime_error';
+
+  const failure = error as SafeStorageFailureShape;
+  const message = typeof failure.message === 'string' ? failure.message : '';
+  const name = typeof failure.name === 'string' ? failure.name : '';
+  const driverError =
+    typeof failure.driverError === 'object' && failure.driverError !== null
+      ? (failure.driverError as { code?: unknown })
+      : undefined;
+  const codes = [failure.code, driverError?.code].filter(
+    (code): code is string => typeof code === 'string',
+  );
+
+  if (message === 'storage_manifest_integrity_invalid') {
+    return 'manifest_integrity';
+  }
+  if (message === 'storage_manifest_prefix_invalid') {
+    return 'manifest_configuration_invalid';
+  }
+  if (message === 'storage_checksum_mismatch') {
+    return 'storage_checksum_mismatch';
+  }
+  if (message === 'storage_protection_failed') {
+    return 'replication_summary_failed';
+  }
+  if (message === 'backup_database_url_missing') {
+    return 'database_url_missing';
+  }
+  if (message === 'backup_name_missing') return 'backup_name_missing';
+  if (message === 'manifest_trail_requires_execute') {
+    return 'manifest_mode_invalid';
+  }
+  if (/FATAL ERROR|heap out of memory/i.test(message)) {
+    return 'runtime_memory_failure';
+  }
+
+  if (SAFE_OBJECT_STORE_AUTH_CODES.has(name)) return 'object_store_auth';
+  if (SAFE_OBJECT_STORE_MISSING_CODES.has(name)) {
+    return 'object_store_missing';
+  }
+
+  for (const code of codes) {
+    if (SAFE_POSTGRES_ERROR_CODES.has(code)) {
+      return `postgres_${code.toLowerCase()}`;
+    }
+    if (SAFE_OBJECT_STORE_AUTH_CODES.has(code)) return 'object_store_auth';
+    if (SAFE_OBJECT_STORE_MISSING_CODES.has(code)) {
+      return 'object_store_missing';
+    }
+    if (SAFE_NETWORK_ERROR_CODES.has(code)) return 'network';
+    if (code === 'ERR_MODULE_NOT_FOUND') return 'module_load_failed';
+  }
+
+  if (name === 'UnknownDependenciesException') {
+    return 'nest_dependency_resolution';
+  }
+  if (name === 'QueryFailedError') return 'database_query_failed';
+  if (name === 'ForbiddenException') return 'backup_role_contract';
+  if (SAFE_RUNTIME_TYPE_ERRORS.has(name)) return 'runtime_type_error';
+  if (name === 'S3ServiceException') return 'object_store_error';
+  return 'runtime_error';
+}
+
 async function writeStorageProtectionManifest(
   backupName: string,
   report: Awaited<
@@ -412,7 +524,10 @@ export async function runCli(argv = process.argv.slice(2)): Promise<number> {
     const manifestTrail =
       getStringArg(parseCliArgs(argv), 'trail') === 'manifest';
     if (manifestTrail) {
-      console.error('[DR][STORAGE] Falha: status=failed');
+      const failureClass = classifySafeStorageFailure(error);
+      console.error(
+        `[DR][STORAGE] status=failed DR_STORAGE_FAILURE_CLASS=${failureClass}`,
+      );
       return 1;
     }
     const auditPath = path.resolve(
