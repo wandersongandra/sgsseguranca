@@ -159,6 +159,12 @@ async function assertEmptyTarget(target: DatabaseTarget): Promise<void> {
       END
       $restore$
     `);
+    // O dump usa --schema=public e por isso traz o próprio CREATE SCHEMA public,
+    // com o comentário do banco de origem. O banco de destino já nasce com um
+    // public vazio; sem removê-lo, o replay para em "schema public already
+    // exists". Sem CASCADE: se houver qualquer objeto nele, o DROP falha e o
+    // restore não segue.
+    await client.query('DROP SCHEMA IF EXISTS public');
   } finally {
     await client.end().catch(() => undefined);
   }

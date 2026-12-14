@@ -11,6 +11,7 @@ import {
 } from '../../src/modules/disaster-recovery/disaster-recovery.util';
 import {
   buildPgDumpArgs,
+  resolveBackupSchemas,
   checkCommandAvailable,
   getStringArg,
   runCommand,
@@ -37,6 +38,25 @@ type BackupRoleClient = {
   end(): Promise<void>;
   query(sql: string): Promise<{ rows: Array<Record<string, unknown>> }>;
 };
+
+// Com --schema, o pg_dump não leva as extensões, e o restore para na primeira
+// coluna com DEFAULT uuid_generate_v4(). Lista as instaladas nos schemas do
+// backup para o dump criar cada uma logo depois do próprio schema.
+export async function listSchemaExtensions(
+  client: BackupRoleClient,
+  schemas: string[],
+): Promise<string[]> {
+  const result = await client.query(`
+    SELECT e.extname, n.nspname
+      FROM pg_catalog.pg_extension e
+      JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace
+  `);
+  return result.rows
+    .filter((row) => schemas.includes(String(row.nspname)))
+    .map((row) => String(row.extname))
+    .filter((name) => /^[A-Za-z0-9_-]+$/.test(name))
+    .sort();
+}
 
 async function queryBackupPreflight(
   client: BackupRoleClient,
@@ -433,6 +453,10 @@ export async function runManifestBackup(
     replica = dependencies.createReplicaStore(env);
     await client.connect();
     await assertBackupRolePreflight(client);
+    const extensions = await listSchemaExtensions(
+      client,
+      resolveBackupSchemas(env),
+    );
     await primary.ensureBucket();
     await replica.ensureBucket();
 
@@ -446,7 +470,7 @@ export async function runManifestBackup(
         target: 'sgs_backup',
       },
       dumpPath,
-      { superAdminContext: false, rowSecuritySafeOutput: true },
+      { superAdminContext: false, rowSecuritySafeOutput: true, extensions },
     );
     delete dump.env.PGOPTIONS;
     dump.env.PGSSLMODE = databaseConfig.ssl ? 'verify-full' : 'disable';

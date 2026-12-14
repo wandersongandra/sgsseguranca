@@ -309,18 +309,25 @@ export function buildPgEnv(baseEnv?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return nextEnv;
 }
 
+export function resolveBackupSchemas(
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  return (env.DR_BACKUP_SCHEMAS || 'public')
+    .split(',')
+    .map((schema) => schema.trim())
+    .filter((schema) => schema.length > 0);
+}
+
 export function buildPgDumpArgs(
   config: DatabaseRuntimeConfig,
   outputFilePath: string,
   options: {
     superAdminContext?: boolean;
     rowSecuritySafeOutput?: boolean;
+    extensions?: string[];
   } = {},
 ): { args: string[]; env: NodeJS.ProcessEnv } {
-  const schemas = (process.env.DR_BACKUP_SCHEMAS || 'public')
-    .split(',')
-    .map((schema) => schema.trim())
-    .filter((schema) => schema.length > 0);
+  const schemas = resolveBackupSchemas();
 
   const args = [
     `--format=${options.rowSecuritySafeOutput ? 'plain' : 'custom'}`,
@@ -330,6 +337,7 @@ export function buildPgDumpArgs(
     ...(options.rowSecuritySafeOutput ? ['--inserts'] : []),
     `--file=${outputFilePath}`,
     ...schemas.map((schema) => `--schema=${schema}`),
+    ...(options.extensions ?? []).map((name) => `--extension=${name}`),
   ];
 
   const env = buildPgEnv();

@@ -34,6 +34,7 @@ import * as path from 'path';
 import { classifySafeBackupFailure, main } from '../../../scripts/dr-backup';
 import {
   assertBackupRolePreflight,
+  listSchemaExtensions,
   resolveBackupRoleConfig,
 } from '../../../scripts/disaster-recovery/manifest-backup';
 import { resolveRestoreTarget } from '../../../scripts/disaster-recovery/manifest-restore';
@@ -158,6 +159,51 @@ describe('DR backup manifest mode contract', () => {
     expect(manifest.args).not.toContain('--format=custom');
     expect(legacy.args).toContain('--format=custom');
     expect(legacy.args).not.toContain('--inserts');
+    expect(manifest.args.some((arg) => arg.startsWith('--extension='))).toBe(
+      false,
+    );
+  });
+
+  it('leva as extensões dos schemas copiados para o dump', () => {
+    const config = {
+      host: '127.0.0.1',
+      port: 5432,
+      username: 'sgs_backup',
+      password: 'synthetic-only',
+      database: 'sgs_test',
+      target: 'synthetic',
+    };
+
+    const manifest = buildPgDumpArgs(config, 'manifest.dump', {
+      superAdminContext: false,
+      rowSecuritySafeOutput: true,
+      extensions: ['pgcrypto', 'uuid-ossp'],
+    });
+
+    expect(manifest.args).toContain('--schema=public');
+    expect(manifest.args).toContain('--extension=pgcrypto');
+    expect(manifest.args).toContain('--extension=uuid-ossp');
+  });
+
+  it('lista só as extensões dos schemas do backup e descarta nomes fora do padrão', async () => {
+    const client = {
+      connect: jest.fn().mockResolvedValue(undefined),
+      end: jest.fn().mockResolvedValue(undefined),
+      query: jest.fn().mockResolvedValue({
+        rows: [
+          { extname: 'uuid-ossp', nspname: 'public' },
+          { extname: 'plpgsql', nspname: 'pg_catalog' },
+          { extname: 'pg_trgm', nspname: 'public' },
+          { extname: 'synthetic*pattern', nspname: 'public' },
+          { extname: 'pgcrypto', nspname: 'extensions' },
+        ],
+      }),
+    };
+
+    await expect(listSchemaExtensions(client, ['public'])).resolves.toEqual([
+      'pg_trgm',
+      'uuid-ossp',
+    ]);
   });
 
   it('aceita somente URL para sgs_backup e aplica política TLS explícita', () => {
