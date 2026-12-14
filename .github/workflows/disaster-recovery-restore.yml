@@ -102,6 +102,9 @@ jobs:
           DATABASE_SSL: 'false'
           JWT_SECRET: synthetic-dr-restore-access-secret-only-0123456789abcdef0123456789abcdef0123456789abcdef
           JWT_REFRESH_SECRET: synthetic-dr-restore-refresh-only-fedcba9876543210fedcba9876543210fedcba9876543210
+          # O AppModule exige emissor e audiência; o scan não emite nem valida tokens.
+          JWT_ISSUER: https://dr.sgs.invalid
+          JWT_AUDIENCE: sgs-dr
           AWS_BUCKET_NAME: ${{ secrets.DR_BACKUP_AWS_BUCKET_NAME }}
           AWS_REGION: ${{ secrets.DR_BACKUP_AWS_REGION }}
           AWS_ENDPOINT: ${{ secrets.DR_BACKUP_AWS_ENDPOINT }}
