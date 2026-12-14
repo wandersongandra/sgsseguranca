@@ -992,6 +992,7 @@ jobs:
                       AND p.polcmd IN ('r', '*')
                       AND (0 = ANY(p.polroles) OR backup_role = ANY(p.polroles))
                       AND COALESCE(pg_catalog.pg_get_expr(p.polqual, p.polrelid), 'true') NOT IN ('true', '(true)')
+                      AND COALESCE(pg_catalog.pg_get_expr(p.polqual, p.polrelid), 'true') !~* 'current_user[[:space:]]*=[[:space:]]*''sgs_backup'''
                  )
                );
             IF missing_tables IS NOT NULL THEN

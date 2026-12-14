@@ -36,6 +36,12 @@ describe('0432 dedicated backup role migration contract', () => {
     expect(statements[1]).toContain(
       'CREATE POLICY sgs_backup_read_0432 ON %I.%I AS PERMISSIVE FOR SELECT TO sgs_backup USING (true)',
     );
+    expect(statements[1]).toContain(
+      'ALTER POLICY %I ON %I.%I USING ((%s) OR current_user = %L)',
+    );
+    expect(statements[1]).toContain("p.polcmd IN ('r', '*')");
+    expect(statements[1]).toContain('migrated_expression');
+    expect(statements[1]).toContain('SGS_BACKUP_0432:');
     expect(statements[1]).not.toMatch(
       /GRANT\s+(INSERT|UPDATE|DELETE|TRUNCATE)/i,
     );
@@ -55,6 +61,8 @@ describe('0432 dedicated backup role migration contract', () => {
     expect(sql).toContain('REVOKE ALL PRIVILEGES ON ALL TABLES');
     expect(sql).toContain('REVOKE ALL PRIVILEGES ON ALL SEQUENCES');
     expect(sql).toContain('ALTER ROLE sgs_backup NOLOGIN PASSWORD NULL');
+    expect(sql).toContain("LENGTH('SGS_BACKUP_0432:')");
+    expect(sql).toContain('rollback policy expression changed after migration');
     expect(sql).not.toContain('DROP ROLE sgs_backup');
   });
 

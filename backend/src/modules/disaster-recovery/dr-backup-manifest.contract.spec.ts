@@ -144,7 +144,7 @@ describe('DR backup manifest mode contract', () => {
       NODE_ENV: 'test',
       DATABASE_SSL: 'false',
       DR_BACKUP_DATABASE_URL:
-        'postgresql://sgs_backup:synthetic-only@127.0.0.1:5432/sgs_test',
+        'postgresql://sgs_backup:fake@127.0.0.1:5432/sgs_test',
     });
     expect(config.username).toBe('sgs_backup');
     expect(config.host).toBe('127.0.0.1');
@@ -152,7 +152,7 @@ describe('DR backup manifest mode contract', () => {
       resolveBackupRoleConfig({
         NODE_ENV: 'test',
         DR_BACKUP_DATABASE_URL:
-          'postgresql://postgres:synthetic-only@127.0.0.1:5432/sgs_test',
+          'postgresql://postgres:fake@127.0.0.1:5432/sgs_test',
       }),
     ).toThrow('Backup database URL must target the sgs_backup role.');
   });
@@ -233,6 +233,9 @@ describe('DR backup manifest mode contract', () => {
     expect(policyQuery).toContain('p.polpermissive');
     expect(policyQuery).toContain('NOT p.polpermissive');
     expect(policyQuery).toContain('0 = ANY(p.polroles)');
+    expect(policyQuery).toContain(
+      "current_user[[:space:]]*=[[:space:]]*''sgs_backup'''",
+    );
     expect(roleQuery).toContain('has_function_privilege');
     expect(roleQuery).toContain('has_database_privilege');
   });

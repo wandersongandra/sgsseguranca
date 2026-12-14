@@ -270,6 +270,7 @@ export async function assertBackupRolePreflight(
                   (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = current_user) = ANY(p.polroles)
                 )
                 AND COALESCE(pg_catalog.pg_get_expr(p.polqual, p.polrelid), 'true') NOT IN ('true', '(true)')
+                AND COALESCE(pg_catalog.pg_get_expr(p.polqual, p.polrelid), 'true') !~* 'current_user[[:space:]]*=[[:space:]]*''sgs_backup'''
            )
          )
        ORDER BY n.nspname, c.relname

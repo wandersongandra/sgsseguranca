@@ -562,7 +562,9 @@ export class DocumentStorageService {
       );
     }
 
-    const [identity] = (await this.dataSource.query(`
+    const [identity] = await this.dataSource.query<
+      Array<Record<string, unknown>>
+    >(`
       SELECT current_user AS role_name,
              r.rolcanlogin,
              r.rolinherit,
@@ -641,12 +643,13 @@ export class DocumentStorageService {
                          AND p.polcmd IN ('r', '*')
                          AND (0 = ANY(p.polroles) OR r.oid = ANY(p.polroles))
                          AND COALESCE(pg_catalog.pg_get_expr(p.polqual, p.polrelid), 'true') NOT IN ('true', '(true)')
+                         AND COALESCE(pg_catalog.pg_get_expr(p.polqual, p.polrelid), 'true') !~* 'current_user[[:space:]]*=[[:space:]]*''sgs_backup'''
                     )
                   )
              ) AS has_incomplete_rls_access
         FROM pg_catalog.pg_roles r
        WHERE r.rolname = current_user
-    `)) as Array<Record<string, unknown>>;
+    `);
 
     if (
       !identity ||
