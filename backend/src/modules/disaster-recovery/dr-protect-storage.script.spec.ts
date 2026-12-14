@@ -75,9 +75,7 @@ describe('dr-protect-storage synthetic CLI mode', () => {
     const errorSpy = jest.spyOn(console, 'error').mockImplementation();
 
     try {
-      await expect(
-        runCli(['--trail=manifest', '--execute']),
-      ).resolves.toBe(1);
+      await expect(runCli(['--trail=manifest', '--execute'])).resolves.toBe(1);
       expect(errorSpy).toHaveBeenCalledWith(
         '[DR][STORAGE] status=failed DR_STORAGE_FAILURE_CLASS=database_url_missing',
       );
