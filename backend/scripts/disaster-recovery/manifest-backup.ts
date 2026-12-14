@@ -38,6 +38,26 @@ type BackupRoleClient = {
   query(sql: string): Promise<{ rows: Array<Record<string, unknown>> }>;
 };
 
+async function queryBackupPreflight(
+  client: BackupRoleClient,
+  sql: string,
+  phase: 'identity' | 'policies',
+): Promise<{ rows: Array<Record<string, unknown>> }> {
+  try {
+    return await client.query(sql);
+  } catch (error) {
+    const code =
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      typeof error.code === 'string' &&
+      /^[0-9A-Z]{5}$/.test(error.code)
+        ? `:postgres_${error.code.toLowerCase()}`
+        : '';
+    throw new Error(`backup_preflight_query_failed:${phase}${code}`);
+  }
+}
+
 type Store = Pick<
   ManifestObjectStore,
   'ensureBucket' | 'put' | 'putFile' | 'get' | 'getToFile' | 'destroy'
@@ -164,7 +184,9 @@ export async function assertBackupRolePreflight(
   client: BackupRoleClient,
 ): Promise<void> {
   const [identity] = (
-    await client.query(`
+    await queryBackupPreflight(
+      client,
+      `
       SELECT current_user AS role_name,
              r.rolcanlogin,
              r.rolinherit,
@@ -217,7 +239,9 @@ export async function assertBackupRolePreflight(
                   AND n.nspname !~ '^pg_'
                   AND has_function_privilege(current_user, p.oid, 'EXECUTE')
              ) AS can_execute_security_definer
-    `)
+      `,
+      'identity',
+    )
   ).rows;
 
   let roleInvalidReason: string | undefined;
@@ -255,7 +279,9 @@ export async function assertBackupRolePreflight(
   }
 
   const missingPolicies = (
-    await client.query(`
+    await queryBackupPreflight(
+      client,
+      `
       SELECT format('%I.%I', n.nspname, c.relname) AS table_name
         FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -288,7 +314,9 @@ export async function assertBackupRolePreflight(
            )
          )
        ORDER BY n.nspname, c.relname
-    `)
+      `,
+      'policies',
+    )
   ).rows;
 
   if (missingPolicies.length > 0) {

@@ -280,6 +280,32 @@ describe('DR backup manifest mode contract', () => {
     expect(query).toHaveBeenCalledTimes(1);
   });
 
+  it('classifica falhas das consultas de preflight sem propagar a mensagem', async () => {
+    const query = jest
+      .fn<Promise<{ rows: Array<Record<string, unknown>> }>, [string]>()
+      .mockRejectedValueOnce(
+        Object.assign(new Error('private database detail'), { code: '42P01' }),
+      );
+    const client = {
+      connect: jest.fn().mockResolvedValue(undefined),
+      end: jest.fn().mockResolvedValue(undefined),
+      query,
+    };
+
+    const expectedFailure =
+      'backup_preflight_query_failed:identity:postgres_42p01';
+    await expect(assertBackupRolePreflight(client)).rejects.toThrow(
+      expectedFailure,
+    );
+    expect(
+      classifySafeBackupFailure(new Error(`${expectedFailure}:private detail`)),
+    ).toBe('backup_failed');
+    expect(classifySafeBackupFailure(new Error(expectedFailure))).toBe(
+      expectedFailure,
+    );
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
   it('exige TLS e senha para conexões remotas mesmo em NODE_ENV=test', () => {
     expect(() =>
       resolveBackupRoleConfig({

@@ -68,6 +68,14 @@ const SAFE_BACKUP_ERROR_CODES = new Set([
 ]);
 
 export function classifySafeBackupFailure(error: unknown): string {
+  if (error instanceof Error) {
+    const preflightFailure = error.message.match(
+      /^backup_preflight_query_failed:(identity|policies)(:postgres_[0-9a-z]{5})?$/,
+    );
+    if (preflightFailure) {
+      return error.message;
+    }
+  }
   if (typeof error !== 'object' || error === null || !('code' in error)) {
     return 'backup_failed';
   }
