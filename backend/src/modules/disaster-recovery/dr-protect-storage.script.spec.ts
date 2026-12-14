@@ -50,7 +50,9 @@ const getUploadedInput = (storage: CliStorageMock): UploadInput => {
 describe('dr-protect-storage synthetic CLI mode', () => {
   const createStandaloneReplicaStorageService =
     common.createStandaloneReplicaStorageService as jest.Mock;
-  const withNestAppContext = common.withNestAppContext as jest.Mock;
+  const withNestAppContext = common.withNestAppContext as jest.MockedFunction<
+    typeof common.withNestAppContext
+  >;
   const appendAuditLog = common.appendAuditLog as jest.Mock;
 
   beforeEach(() => {
@@ -139,26 +141,29 @@ describe('dr-protect-storage synthetic CLI mode', () => {
     try {
       const privateMessage = 'connect ECONNREFUSED 127.0.0.1:5432';
       withNestAppContext.mockImplementationOnce(
-        async (_overrides, _callback, options) => {
-          options.logger.error(privateMessage);
-          throw new Error('private bootstrap details');
+        (_overrides, _callback, options) => {
+          const logger = options?.logger;
+          if (!logger || logger === false || Array.isArray(logger)) {
+            throw new Error('Synthetic bootstrap logger was not provided.');
+          }
+          logger.error(privateMessage);
+          return Promise.reject(new Error('private bootstrap details'));
         },
       );
 
       await expect(runCli(['--trail=manifest', '--execute'])).resolves.toBe(1);
 
-      expect(withNestAppContext).toHaveBeenCalledWith(
-        expect.objectContaining({
-          DATABASE_URL: syntheticEnv.DR_BACKUP_DATABASE_URL,
-          DATABASE_ADMIN_URL: undefined,
-          DATABASE_MIGRATION_URL: undefined,
-        }),
-        expect.any(Function),
-        {
-          logger: expect.objectContaining({ error: expect.any(Function) }),
-          abortOnError: false,
-        },
+      const contextCall = withNestAppContext.mock.calls[0];
+      expect(contextCall).toBeDefined();
+      expect(contextCall?.[0].DATABASE_URL).toBe(
+        syntheticEnv.DR_BACKUP_DATABASE_URL,
       );
+      expect(contextCall?.[0].DATABASE_ADMIN_URL).toBeUndefined();
+      expect(contextCall?.[0].DATABASE_MIGRATION_URL).toBeUndefined();
+      const options = contextCall?.[2];
+      expect(options?.abortOnError).toBe(false);
+      expect(options?.logger).not.toBe(false);
+      expect(Array.isArray(options?.logger)).toBe(false);
       expect(errorSpy).toHaveBeenCalledWith(
         '[DR][STORAGE] status=failed DR_STORAGE_FAILURE_CLASS=network',
       );
