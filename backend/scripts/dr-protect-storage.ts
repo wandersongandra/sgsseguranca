@@ -88,9 +88,11 @@ const SAFE_RUNTIME_TYPE_ERRORS = new Set([
 type SafeStorageFailureShape = {
   name?: unknown;
   message?: unknown;
+  stack?: unknown;
   code?: unknown;
   driverError?: unknown;
   safeFailureClass?: unknown;
+  safeFailureSource?: unknown;
 };
 
 const SAFE_STORAGE_FAILURE_CLASSES = new Set([
@@ -145,6 +147,27 @@ class SafeManifestBootstrapLogger implements LoggerService {
     this.error(message, ...optionalParams);
   }
 }
+
+type SafeStorageFailureSource =
+  | 'postgres_driver'
+  | 'typeorm'
+  | 'redis'
+  | 'object_storage_sdk'
+  | 'nestjs_injector'
+  | 'application_provider'
+  | 'node_runtime'
+  | 'unknown';
+
+const SAFE_STORAGE_FAILURE_SOURCES = new Set<SafeStorageFailureSource>([
+  'postgres_driver',
+  'typeorm',
+  'redis',
+  'object_storage_sdk',
+  'nestjs_injector',
+  'application_provider',
+  'node_runtime',
+  'unknown',
+]);
 
 type ManifestStoragePhase =
   | 'cli_started'
@@ -263,6 +286,57 @@ export function classifySafeStorageFailure(error: unknown): string {
   if (SAFE_RUNTIME_TYPE_ERRORS.has(name)) return 'runtime_type_error';
   if (name === 'S3ServiceException') return 'object_store_error';
   return 'runtime_error';
+}
+
+function classifySafeStorageFailureSource(
+  error: unknown,
+): SafeStorageFailureSource {
+  if (typeof error !== 'object' || error === null) return 'unknown';
+
+  const failure = error as SafeStorageFailureShape;
+  if (
+    failure.name === 'SafeManifestBootstrapFailure' &&
+    typeof failure.safeFailureSource === 'string' &&
+    SAFE_STORAGE_FAILURE_SOURCES.has(
+      failure.safeFailureSource as SafeStorageFailureSource,
+    )
+  ) {
+    return failure.safeFailureSource as SafeStorageFailureSource;
+  }
+
+  const failureClass = classifySafeStorageFailure(error);
+  if (failureClass.startsWith('postgres_')) return 'postgres_driver';
+  if (failureClass === 'database_query_failed') return 'typeorm';
+  if (
+    failureClass === 'object_store_auth' ||
+    failureClass === 'object_store_missing' ||
+    failureClass === 'object_store_error'
+  ) {
+    return 'object_storage_sdk';
+  }
+  if (failureClass === 'nest_dependency_resolution') {
+    return 'nestjs_injector';
+  }
+
+  const stack = typeof failure.stack === 'string' ? failure.stack : '';
+  if (/node_modules[\\/]pg(?:-protocol|-pool)?[\\/]/i.test(stack)) {
+    return 'postgres_driver';
+  }
+  if (/node_modules[\\/]typeorm[\\/]/i.test(stack)) return 'typeorm';
+  if (/node_modules[\\/](?:ioredis|bullmq)[\\/]/i.test(stack)) {
+    return 'redis';
+  }
+  if (/node_modules[\\/]@aws-sdk[\\/]/i.test(stack)) {
+    return 'object_storage_sdk';
+  }
+  if (/node_modules[\\/]@nestjs[\\/]core[\\/]injector[\\/]/i.test(stack)) {
+    return 'nestjs_injector';
+  }
+  if (/[\\/]backend[\\/]src[\\/]/i.test(stack)) {
+    return 'application_provider';
+  }
+  if (/node:internal[\\/]/i.test(stack)) return 'node_runtime';
+  return 'unknown';
 }
 
 async function writeStorageProtectionManifest(
@@ -434,6 +508,7 @@ async function runManifestStorageProtection(args: CliArgs): Promise<void> {
           bootstrapLogger.failureClass !== 'runtime_error'
             ? bootstrapLogger.failureClass
             : classifySafeStorageFailure(error),
+        safeFailureSource: classifySafeStorageFailureSource(error),
       },
     );
     throw safeFailure;
@@ -662,8 +737,9 @@ export async function runCli(argv = process.argv.slice(2)): Promise<number> {
   } catch (error) {
     if (manifestTrail) {
       const failureClass = classifySafeStorageFailure(error);
+      const failureSource = classifySafeStorageFailureSource(error);
       console.error(
-        `[DR][STORAGE] status=failed DR_STORAGE_FAILURE_CLASS=${failureClass}`,
+        `[DR][STORAGE] status=failed DR_STORAGE_FAILURE_CLASS=${failureClass} DR_STORAGE_FAILURE_SOURCE=${failureSource}`,
       );
       return 1;
     }

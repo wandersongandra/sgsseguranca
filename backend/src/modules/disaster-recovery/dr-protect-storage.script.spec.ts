@@ -165,7 +165,9 @@ describe('dr-protect-storage synthetic CLI mode', () => {
       expect(options?.logger).not.toBe(false);
       expect(Array.isArray(options?.logger)).toBe(false);
       expect(errorSpy).toHaveBeenCalledWith(
-        '[DR][STORAGE] status=failed DR_STORAGE_FAILURE_CLASS=network',
+        expect.stringMatching(
+          /^\[DR\]\[STORAGE\] status=failed DR_STORAGE_FAILURE_CLASS=network DR_STORAGE_FAILURE_SOURCE=(postgres_driver|typeorm|redis|object_storage_sdk|nestjs_injector|application_provider|node_runtime|unknown)$/,
+        ),
       );
       expect(
         `${errorSpy.mock.calls.flat().join(' ')}${logSpy.mock.calls.flat().join(' ')}`,
