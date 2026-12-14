@@ -112,6 +112,12 @@ const NETWORK_ERROR_CODES = new Set([
 ]);
 const RUNTIME_TYPE_ERROR_MESSAGE =
   /Cannot read properties of (?:undefined|null)|is not defined/i;
+const RUNTIME_TYPE_ERROR_NAMES = new Set([
+  'TypeError',
+  'RangeError',
+  'ReferenceError',
+  'SyntaxError',
+]);
 
 type BootstrapErrorShape = {
   name?: unknown;
@@ -143,9 +149,8 @@ export class SafeDrNestBootstrapFailure extends Error {
 }
 
 function getErrorShape(error: unknown): BootstrapErrorShape {
-  return typeof error === 'object' && error !== null
-    ? error
-    : {};
+  if (typeof error !== 'object' || error === null) return {};
+  return error;
 }
 
 function errorMessage(error: unknown): string {
@@ -261,9 +266,7 @@ const SAFE_FAILURE_RULES: readonly {
   {
     failureClass: 'runtime_type_error',
     matches: ({ name, message }) =>
-      ['TypeError', 'RangeError', 'ReferenceError', 'SyntaxError'].includes(
-        name,
-      ) ||
+      RUNTIME_TYPE_ERROR_NAMES.has(name) ||
       RUNTIME_TYPE_ERROR_MESSAGE.test(message),
   },
 ];
@@ -308,10 +311,7 @@ const STACK_SOURCE_RULES: readonly [RegExp, SafeDrBootstrapFailureSource][] = [
   [/node_modules[\\/]typeorm[\\/]/i, 'typeorm'],
   [/node_modules[\\/](?:ioredis|bullmq)[\\/]/i, 'redis'],
   [/node_modules[\\/]@aws-sdk[\\/]/i, 'object_storage_sdk'],
-  [
-    /node_modules[\\/]@nestjs[\\/]core[\\/]injector[\\/]/i,
-    'nestjs_injector',
-  ],
+  [/node_modules[\\/]@nestjs[\\/]core[\\/]injector[\\/]/i, 'nestjs_injector'],
   [/[\\/]backend[\\/]src[\\/]/i, 'application_provider'],
   [/node:internal[\\/]/i, 'node_runtime'],
 ];
