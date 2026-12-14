@@ -143,7 +143,7 @@ describe('dr-protect-storage synthetic CLI mode', () => {
       withNestAppContext.mockImplementationOnce(
         (_overrides, _callback, options) => {
           const logger = options?.logger;
-          if (!logger || logger === false || Array.isArray(logger)) {
+          if (!logger || Array.isArray(logger)) {
             throw new Error('Synthetic bootstrap logger was not provided.');
           }
           logger.error(privateMessage);
