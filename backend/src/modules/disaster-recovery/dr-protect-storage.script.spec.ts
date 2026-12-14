@@ -89,7 +89,7 @@ describe('dr-protect-storage synthetic CLI mode', () => {
     ).toBe('nest_dependency_resolution');
   });
 
-  it('emite apenas uma classe segura no erro do modo manifest', async () => {
+  it('emite classificações seguras no erro do modo manifest', async () => {
     const databaseUrl = process.env.DR_BACKUP_DATABASE_URL;
     delete process.env.DR_BACKUP_DATABASE_URL;
     const errorSpy = jest.spyOn(console, 'error').mockImplementation();
@@ -99,7 +99,7 @@ describe('dr-protect-storage synthetic CLI mode', () => {
       await expect(runCli(['--trail=manifest', '--execute'])).resolves.toBe(1);
       expect(logSpy).toHaveBeenCalledWith('[DR][STORAGE] phase=cli_started');
       expect(errorSpy).toHaveBeenCalledWith(
-        '[DR][STORAGE] status=failed DR_STORAGE_FAILURE_CLASS=database_url_missing',
+        '[DR][STORAGE] status=failed DR_STORAGE_FAILURE_CLASS=database_url_missing DR_STORAGE_FAILURE_SOURCE=application_provider',
       );
     } finally {
       if (databaseUrl === undefined) {
