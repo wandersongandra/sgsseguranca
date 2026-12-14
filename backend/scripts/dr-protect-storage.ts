@@ -315,7 +315,8 @@ async function runManifestStorageProtection(args: CliArgs): Promise<void> {
         throw new Error('storage_protection_failed');
       }
     },
-    { logger: false },
+    // Keep bootstrap failures catchable so CI receives only the safe classifier.
+    { logger: false, abortOnError: false },
   );
 }
 

@@ -404,6 +404,7 @@ export async function withNestAppContext<T>(
   fn: (app: import('@nestjs/common').INestApplicationContext) => Promise<T>,
   options: {
     logger?: false | ('error' | 'warn' | 'log' | 'debug' | 'verbose')[];
+    abortOnError?: boolean;
   } = {},
 ): Promise<T> {
   return withTemporaryEnv(overrides, async () => {
@@ -417,6 +418,7 @@ export async function withNestAppContext<T>(
         options.logger === false
           ? false
           : options.logger || ['error', 'warn', 'log'],
+      abortOnError: options.abortOnError ?? true,
     });
 
     try {
