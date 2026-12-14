@@ -11,6 +11,15 @@ const allowedHosts = new Set([
 ]);
 const excludedFixtureSpecs = [
   {
+    pattern: String.raw`^backend/src/modules/disaster-recovery/dr-backup-manifest\.contract\.spec\.ts$`,
+    relativePath:
+      'backend/src/modules/disaster-recovery/dr-backup-manifest.contract.spec.ts',
+    filePath: path.resolve(
+      repositoryRoot,
+      'backend/src/modules/disaster-recovery/dr-backup-manifest.contract.spec.ts',
+    ),
+  },
+  {
     pattern: String.raw`^backend/src/modules/disaster-recovery/disaster-recovery-cli\.util\.spec\.ts$`,
     relativePath:
       'backend/src/modules/disaster-recovery/disaster-recovery-cli.util.spec.ts',

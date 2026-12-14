@@ -1,4 +1,5 @@
 import * as path from 'path';
+import { resolveBackupRoleConfig } from './disaster-recovery/manifest-backup';
 import { runSyntheticStorageProbe } from '../src/modules/disaster-recovery/disaster-recovery-synthetic-probe';
 import { DisasterRecoveryStorageProtectionService } from '../src/modules/disaster-recovery/disaster-recovery-storage-protection.service';
 import { DISASTER_RECOVERY_DEFAULT_BACKUP_ROOT } from '../src/modules/disaster-recovery/disaster-recovery.constants';
@@ -15,6 +16,472 @@ import {
   writeJsonFile,
 } from './disaster-recovery/common';
 import type { CliArgs } from './disaster-recovery/common';
+import {
+  createPrimaryManifestStore,
+  createReplicaManifestStore,
+  validateManifestStorageConfiguration,
+} from './disaster-recovery/manifest-storage';
+import * as fs from 'fs/promises';
+
+function manifestPrefix(env: NodeJS.ProcessEnv, backupName: string): string {
+  const prefix = (env.DR_STORAGE_BACKUP_PREFIX || 'backups')
+    .trim()
+    .replace(/^\/+|\/+$/g, '');
+  const environment = resolveDisasterRecoveryEnvironment(
+    env.DR_ENVIRONMENT_NAME,
+    env.NODE_ENV,
+  );
+  if (
+    !/^[A-Za-z0-9._/-]+$/.test(prefix) ||
+    prefix.includes('..') ||
+    !/^[A-Za-z0-9_-]{1,40}$/.test(environment) ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/.test(backupName) ||
+    backupName.includes('..')
+  ) {
+    throw new Error('storage_manifest_prefix_invalid');
+  }
+  return `${prefix}/${environment}/storage-protection/${backupName}/manifest.json`;
+}
+
+const SAFE_POSTGRES_ERROR_CODES = new Set([
+  '42P01',
+  '42501',
+  '42703',
+  '42883',
+  '42601',
+  '28P01',
+  '3D000',
+  '08001',
+  '08006',
+  '23503',
+  '23505',
+  '40001',
+  '40P01',
+  '0A000',
+  '55000',
+  '57014',
+  'XX000',
+]);
+const SAFE_OBJECT_STORE_AUTH_CODES = new Set([
+  'AccessDenied',
+  'InvalidAccessKeyId',
+  'SignatureDoesNotMatch',
+]);
+const SAFE_OBJECT_STORE_MISSING_CODES = new Set([
+  'NoSuchBucket',
+  'NoSuchKey',
+  'NotFound',
+]);
+const SAFE_NETWORK_ERROR_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ENOTFOUND',
+  'ETIMEDOUT',
+]);
+const SAFE_RUNTIME_TYPE_ERRORS = new Set([
+  'TypeError',
+  'ReferenceError',
+  'SyntaxError',
+]);
+
+type SafeStorageFailureShape = {
+  name?: unknown;
+  message?: unknown;
+  stack?: unknown;
+  code?: unknown;
+  driverError?: unknown;
+  safeFailureClass?: unknown;
+  safeFailureSource?: unknown;
+};
+
+const SAFE_STORAGE_FAILURE_CLASSES = new Set([
+  'configuration_validation',
+  'manifest_integrity',
+  'manifest_configuration_invalid',
+  'storage_checksum_mismatch',
+  'replication_summary_failed',
+  'database_url_missing',
+  'backup_name_missing',
+  'manifest_mode_invalid',
+  'runtime_memory_failure',
+  'object_store_auth',
+  'object_store_missing',
+  'network',
+  'module_load_failed',
+  'nest_dependency_resolution',
+  'database_query_failed',
+  'backup_role_contract',
+  'runtime_type_error',
+  'object_store_error',
+  'runtime_error',
+  ...[...SAFE_POSTGRES_ERROR_CODES].map(
+    (code) => `postgres_${code.toLowerCase()}`,
+  ),
+]);
+
+type SafeStorageFailureSource =
+  | 'postgres_driver'
+  | 'typeorm'
+  | 'redis'
+  | 'object_storage_sdk'
+  | 'nestjs_injector'
+  | 'application_provider'
+  | 'node_runtime'
+  | 'unknown';
+
+const SAFE_STORAGE_FAILURE_SOURCES = new Set<SafeStorageFailureSource>([
+  'postgres_driver',
+  'typeorm',
+  'redis',
+  'object_storage_sdk',
+  'nestjs_injector',
+  'application_provider',
+  'node_runtime',
+  'unknown',
+]);
+
+type ManifestStoragePhase =
+  | 'cli_started'
+  | 'nest_context_started'
+  | 'nest_context_ready'
+  | 'replication_complete'
+  | 'manifest_written';
+
+function logManifestStoragePhase(phase: ManifestStoragePhase): void {
+  console.log(`[DR][STORAGE] phase=${phase}`);
+}
+
+export function classifySafeStorageFailure(error: unknown): string {
+  if (typeof error !== 'object' || error === null) return 'runtime_error';
+
+  const failure = error as SafeStorageFailureShape;
+  if (
+    (failure.name === 'SafeManifestBootstrapFailure' ||
+      failure.name === 'SafeDrNestBootstrapFailure') &&
+    typeof failure.safeFailureClass === 'string' &&
+    SAFE_STORAGE_FAILURE_CLASSES.has(failure.safeFailureClass)
+  ) {
+    return failure.safeFailureClass;
+  }
+  const message = typeof failure.message === 'string' ? failure.message : '';
+  const name = typeof failure.name === 'string' ? failure.name : '';
+  const driverError =
+    typeof failure.driverError === 'object' && failure.driverError !== null
+      ? (failure.driverError as { code?: unknown })
+      : undefined;
+  const codes = [failure.code, driverError?.code].filter(
+    (code): code is string => typeof code === 'string',
+  );
+
+  if (message === 'storage_manifest_integrity_invalid') {
+    return 'manifest_integrity';
+  }
+  if (message === 'storage_manifest_prefix_invalid') {
+    return 'manifest_configuration_invalid';
+  }
+  if (message === 'storage_checksum_mismatch') {
+    return 'storage_checksum_mismatch';
+  }
+  if (message === 'storage_protection_failed') {
+    return 'replication_summary_failed';
+  }
+  if (message === 'backup_database_url_missing') {
+    return 'database_url_missing';
+  }
+  if (message === 'backup_name_missing') return 'backup_name_missing';
+  if (message === 'manifest_trail_requires_execute') {
+    return 'manifest_mode_invalid';
+  }
+  if (/FATAL ERROR|heap out of memory/i.test(message)) {
+    return 'runtime_memory_failure';
+  }
+
+  if (SAFE_OBJECT_STORE_AUTH_CODES.has(name)) return 'object_store_auth';
+  if (SAFE_OBJECT_STORE_MISSING_CODES.has(name)) {
+    return 'object_store_missing';
+  }
+
+  for (const code of codes) {
+    if (SAFE_POSTGRES_ERROR_CODES.has(code)) {
+      return `postgres_${code.toLowerCase()}`;
+    }
+    if (SAFE_OBJECT_STORE_AUTH_CODES.has(code)) return 'object_store_auth';
+    if (SAFE_OBJECT_STORE_MISSING_CODES.has(code)) {
+      return 'object_store_missing';
+    }
+    if (SAFE_NETWORK_ERROR_CODES.has(code)) return 'network';
+    if (code === 'ERR_MODULE_NOT_FOUND') return 'module_load_failed';
+  }
+
+  if (/\b(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT)\b/.test(message)) {
+    return 'network';
+  }
+  if (
+    /\b(?:AccessDenied|InvalidAccessKeyId|SignatureDoesNotMatch)\b/.test(
+      message,
+    )
+  ) {
+    return 'object_store_auth';
+  }
+  if (/\b(?:NoSuchBucket|NoSuchKey|NotFound)\b/.test(message)) {
+    return 'object_store_missing';
+  }
+
+  const messageCode = message
+    .match(/\b(?:SQLSTATE|code)\s*[=: ]\s*([0-9A-Z]{5})\b/i)?.[1]
+    ?.toUpperCase();
+  if (messageCode && SAFE_POSTGRES_ERROR_CODES.has(messageCode)) {
+    return `postgres_${messageCode.toLowerCase()}`;
+  }
+  if (
+    /UnknownDependenciesException|Nest can(?:not|'t) resolve dependencies/i.test(
+      message,
+    )
+  ) {
+    return 'nest_dependency_resolution';
+  }
+  if (/QueryFailedError/i.test(message)) return 'database_query_failed';
+  if (/ERR_MODULE_NOT_FOUND|Cannot find module/i.test(message)) {
+    return 'module_load_failed';
+  }
+  if (
+    /Cannot read properties of (?:undefined|null)|is not defined/i.test(message)
+  ) {
+    return 'runtime_type_error';
+  }
+
+  if (name === 'UnknownDependenciesException') {
+    return 'nest_dependency_resolution';
+  }
+  if (name === 'QueryFailedError') return 'database_query_failed';
+  if (name === 'ForbiddenException') return 'backup_role_contract';
+  if (SAFE_RUNTIME_TYPE_ERRORS.has(name)) return 'runtime_type_error';
+  if (name === 'S3ServiceException') return 'object_store_error';
+  return 'runtime_error';
+}
+
+function classifySafeStorageFailureSource(
+  error: unknown,
+): SafeStorageFailureSource {
+  if (typeof error !== 'object' || error === null) return 'unknown';
+
+  const failure = error as SafeStorageFailureShape;
+  if (
+    (failure.name === 'SafeManifestBootstrapFailure' ||
+      failure.name === 'SafeDrNestBootstrapFailure') &&
+    typeof failure.safeFailureSource === 'string' &&
+    SAFE_STORAGE_FAILURE_SOURCES.has(
+      failure.safeFailureSource as SafeStorageFailureSource,
+    )
+  ) {
+    return failure.safeFailureSource as SafeStorageFailureSource;
+  }
+
+  const failureClass = classifySafeStorageFailure(error);
+  if (failureClass.startsWith('postgres_')) return 'postgres_driver';
+  if (failureClass === 'database_query_failed') return 'typeorm';
+  if (
+    failureClass === 'object_store_auth' ||
+    failureClass === 'object_store_missing' ||
+    failureClass === 'object_store_error'
+  ) {
+    return 'object_storage_sdk';
+  }
+  if (failureClass === 'nest_dependency_resolution') {
+    return 'nestjs_injector';
+  }
+
+  const stack = typeof failure.stack === 'string' ? failure.stack : '';
+  if (/node_modules[\\/]pg(?:-protocol|-pool)?[\\/]/i.test(stack)) {
+    return 'postgres_driver';
+  }
+  if (/node_modules[\\/]typeorm[\\/]/i.test(stack)) return 'typeorm';
+  if (/node_modules[\\/](?:ioredis|bullmq)[\\/]/i.test(stack)) {
+    return 'redis';
+  }
+  if (/node_modules[\\/]@aws-sdk[\\/]/i.test(stack)) {
+    return 'object_storage_sdk';
+  }
+  if (/node_modules[\\/]@nestjs[\\/]core[\\/]injector[\\/]/i.test(stack)) {
+    return 'nestjs_injector';
+  }
+  if (/[\\/]backend[\\/]src[\\/]/i.test(stack)) {
+    return 'application_provider';
+  }
+  if (/node:internal[\\/]/i.test(stack)) return 'node_runtime';
+  return 'unknown';
+}
+
+async function writeStorageProtectionManifest(
+  backupName: string,
+  report: Awaited<
+    ReturnType<
+      DisasterRecoveryStorageProtectionService['replicateGovernedArtifacts']
+    >
+  >,
+): Promise<void> {
+  const now = new Date().toISOString();
+  const manifest = {
+    version: 1,
+    type: 'storage_replication',
+    backupName,
+    status:
+      report.summary.failed === 0 && report.summary.sourceMissing === 0
+        ? 'success'
+        : 'failed',
+    startedAt: report.summary.startedAt,
+    completedAt: report.summary.completedAt || now,
+    commit: /^[A-Za-z0-9._-]{1,80}$/.test(process.env.GITHUB_SHA || '')
+      ? process.env.GITHUB_SHA
+      : 'local',
+    counts: {
+      inventory: report.summary.totalInventory,
+      copied: report.summary.copied,
+      skippedExisting: report.summary.skippedExisting,
+      sourceMissing: report.summary.sourceMissing,
+      failed: report.summary.failed,
+    },
+  };
+  const body = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
+  const key = manifestPrefix(process.env, backupName);
+  const primary = createPrimaryManifestStore();
+  const replica = createReplicaManifestStore();
+  try {
+    await Promise.all([primary.ensureBucket(), replica.ensureBucket()]);
+    await Promise.all([
+      primary.put(key, body, 'application/json'),
+      replica.put(key, body, 'application/json'),
+    ]);
+    const [primaryCopy, replicaCopy] = await Promise.all([
+      primary.get(key),
+      replica.get(key),
+    ]);
+    if (!primaryCopy.equals(body) || !replicaCopy.equals(body)) {
+      throw new Error('storage_manifest_integrity_invalid');
+    }
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      await fs.appendFile(
+        process.env.GITHUB_STEP_SUMMARY,
+        [
+          '### DR storage protection',
+          '',
+          `- Status: \`${manifest.status}\``,
+          `- Inventory: ${manifest.counts.inventory}`,
+          `- Copied: ${manifest.counts.copied}`,
+          `- Existing verified: ${manifest.counts.skippedExisting}`,
+          `- Missing: ${manifest.counts.sourceMissing}`,
+          `- Failed: ${manifest.counts.failed}`,
+          '- Manifest stored and read back from primary and replica.',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+    }
+  } finally {
+    primary.destroy();
+    replica.destroy();
+  }
+}
+
+async function runManifestStorageProtection(args: CliArgs): Promise<void> {
+  if (!hasFlag(args, 'execute') || hasFlag(args, 'dry-run')) {
+    throw new Error('manifest_trail_requires_execute');
+  }
+  const databaseUrl = process.env.DR_BACKUP_DATABASE_URL?.trim();
+  if (!databaseUrl) throw new Error('backup_database_url_missing');
+  const databaseConfig = resolveBackupRoleConfig(process.env);
+  validateManifestStorageConfiguration(process.env);
+  const triggerSource = getStringArg(args, 'trigger-source') || 'manual';
+  const companyId = getStringArg(args, 'company-id');
+  const limitValue = getStringArg(args, 'limit-per-source');
+  const limitValueFromEnv =
+    limitValue || process.env.DR_STORAGE_PROTECTION_LIMIT_PER_SOURCE;
+  const limitPerSource =
+    limitValueFromEnv &&
+    Number.isInteger(Number(limitValueFromEnv)) &&
+    Number(limitValueFromEnv) > 0
+      ? Number(limitValueFromEnv)
+      : undefined;
+  const backupName = process.env.DR_BACKUP_NAME?.trim();
+  if (!backupName) throw new Error('backup_name_missing');
+  const envOverrides = {
+    NODE_ENV: 'test',
+    DATABASE_URL: databaseUrl,
+    DR_BACKUP_DATABASE_URL: undefined,
+    DR_BACKUP_NAME: undefined,
+    DR_RESTORE_DATABASE_URL: undefined,
+    DR_STORAGE_PROTECTION_LIMIT_PER_SOURCE: undefined,
+    DR_TEST_AUTO_CREATE_BUCKETS: undefined,
+    DATABASE_ADMIN_URL: undefined,
+    DATABASE_MIGRATION_URL: undefined,
+    DATABASE_DIRECT_URL: undefined,
+    DATABASE_PUBLIC_URL: undefined,
+    DATABASE_READ_REPLICA_URL: undefined,
+    DATABASE_HOST: undefined,
+    DATABASE_PORT: undefined,
+    DATABASE_USER: undefined,
+    DATABASE_PASSWORD: undefined,
+    DATABASE_NAME: undefined,
+    DATABASE_SSL: databaseConfig.ssl ? 'true' : 'false',
+    DATABASE_SSL_ALLOW_INSECURE: undefined,
+    REDIS_DISABLED: 'true',
+    API_CRONS_DISABLED: 'true',
+  };
+
+  logManifestStoragePhase('nest_context_started');
+  let contextCallbackStarted = false;
+  try {
+    await withNestAppContext(
+      envOverrides,
+      async (app) => {
+        contextCallbackStarted = true;
+        logManifestStoragePhase('nest_context_ready');
+        const service = app.get(DisasterRecoveryStorageProtectionService);
+        const report = await service.replicateGovernedArtifacts({
+          dryRun: false,
+          triggerSource,
+          companyId,
+          limitPerSource,
+          forceReplace: hasFlag(args, 'force-replace'),
+          artifactPath: null,
+          trailManifest: true,
+        });
+        logManifestStoragePhase('replication_complete');
+        await writeStorageProtectionManifest(backupName, report);
+        logManifestStoragePhase('manifest_written');
+        console.log(
+          JSON.stringify({
+            status:
+              report.summary.failed === 0 && report.summary.sourceMissing === 0
+                ? 'success'
+                : 'failed',
+            inventory: report.summary.totalInventory,
+            copied: report.summary.copied,
+            skippedExisting: report.summary.skippedExisting,
+            sourceMissing: report.summary.sourceMissing,
+            failed: report.summary.failed,
+          }),
+        );
+        if (report.summary.failed > 0 || report.summary.sourceMissing > 0) {
+          throw new Error('storage_protection_failed');
+        }
+      },
+      { abortOnError: false },
+    );
+  } catch (error) {
+    if (contextCallbackStarted) throw error;
+
+    const safeFailure = Object.assign(
+      new Error('manifest_storage_bootstrap_failed'),
+      {
+        name: 'SafeManifestBootstrapFailure',
+        safeFailureClass: classifySafeStorageFailure(error),
+        safeFailureSource: classifySafeStorageFailureSource(error),
+      },
+    );
+    throw safeFailure;
+  }
+}
 
 function resolveSourceStorageSummary(env: NodeJS.ProcessEnv): {
   mode: 'managed' | 'legacy' | 'unconfigured';
@@ -207,6 +674,10 @@ async function runGovernedReplication(
 
 export async function main(argv = process.argv.slice(2)) {
   const args = parseCliArgs(argv);
+  if (getStringArg(args, 'trail') === 'manifest') {
+    await runManifestStorageProtection(args);
+    return;
+  }
   const execute = hasFlag(args, 'execute');
   const dryRun = !execute || hasFlag(args, 'dry-run');
 
@@ -225,10 +696,21 @@ export async function main(argv = process.argv.slice(2)) {
 }
 
 export async function runCli(argv = process.argv.slice(2)): Promise<number> {
+  const manifestTrail =
+    getStringArg(parseCliArgs(argv), 'trail') === 'manifest';
   try {
+    if (manifestTrail) logManifestStoragePhase('cli_started');
     await main(argv);
     return 0;
   } catch (error) {
+    if (manifestTrail) {
+      const failureClass = classifySafeStorageFailure(error);
+      const failureSource = classifySafeStorageFailureSource(error);
+      console.error(
+        `[DR][STORAGE] status=failed DR_STORAGE_FAILURE_CLASS=${failureClass} DR_STORAGE_FAILURE_SOURCE=${failureSource}`,
+      );
+      return 1;
+    }
     const auditPath = path.resolve(
       process.cwd(),
       process.env.DR_BACKUP_ROOT || DISASTER_RECOVERY_DEFAULT_BACKUP_ROOT,

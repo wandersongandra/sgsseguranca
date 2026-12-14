@@ -467,6 +467,16 @@ async function apiDirectOriginOf(containerId) {
   return 'http://' + address + ':3001';
 }
 
+// O limite por empresa conta em janelas fixas do relógio
+// (ratelimit:<empresa>:<escopo>:minute:<floor(agora/60s)>). Se a sequência
+// cruzar a virada do minuto, o contador zera no meio e a 11ª requisição passa
+// sem que o limite tenha falhado. Começa logo depois de uma virada.
+async function waitForFreshMinuteWindow(minimumRemainingMs) {
+  const remainingMs = 60_000 - (Date.now() % 60_000);
+  if (remainingMs < minimumRemainingMs) await delay(remainingMs + 500);
+  return Math.floor(Date.now() / 60_000);
+}
+
 async function waitForBackendUpload(containerId) {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
@@ -932,6 +942,7 @@ async function main() {
     );
     result.documentIds.push({ id: rateLimitDocument, session: tenantB });
     const rateLimitStorageBefore = await summarizeStorage(apiContainerId);
+    const rateLimitWindow = await waitForFreshMinuteWindow(40_000);
     const allowedRateLimitResponses = await Promise.all(
       Array.from({ length: RATE_LIMIT_PER_MINUTE }, (_, index) =>
         uploadVideo(
@@ -951,6 +962,9 @@ async function main() {
       throw new Error('tenant_rate_limit_allowed_request_rejected');
     }
     const storageAfterAllowedRateLimit = await summarizeStorage(apiContainerId);
+    if (Math.floor(Date.now() / 60_000) !== rateLimitWindow) {
+      throw new Error('tenant_rate_limit_window_crossed');
+    }
     const limitedResponse = await uploadVideo(
       api,
       tenantB,

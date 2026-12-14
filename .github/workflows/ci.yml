@@ -704,7 +704,11 @@ jobs:
     name: Backend E2E DR Restore (Dedicated Postgres)
     needs: changed-paths
     if: ${{ !cancelled() && (needs.changed-paths.result != 'success' || needs.changed-paths.outputs.backend == 'true') }}
-    runs-on: ubuntu-latest
+    # ubuntu-24.04 instala o postgresql-client 16, a mesma versão do Postgres de
+    # produção (Neon) e do contêiner de teste. No ubuntu-latest (26.04) vem o 18,
+    # cujo pg_dump grava SET transaction_timeout, que um servidor 16 recusa, e o
+    # restore do dump para logo no começo.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16-alpine
@@ -751,8 +755,13 @@ jobs:
       REDIS_PORT: 6380
       E2E_REDIS_HOST: 127.0.0.1
       E2E_REDIS_PORT: 6380
-      JWT_SECRET: test-jwt-secret-for-e2e-testing-only-0123456789
-      JWT_REFRESH_SECRET: test-refresh-secret-for-e2e-testing-only-0123456789
+      # Os scripts de DR sobem o AppModule fora do setup de teste do Jest, então
+      # o job precisa dos mesmos valores que backend/test/setup/test-env.ts força:
+      # segredos JWT com 64+ caracteres, emissor e audiência.
+      JWT_SECRET: test-jwt-secret-for-e2e-testing-only-0123456789-padded-to-64-chars
+      JWT_REFRESH_SECRET: test-refresh-secret-for-e2e-testing-only-0123456789-padded-64chars
+      JWT_ISSUER: https://jwt.test.sgs.local
+      JWT_AUDIENCE: sgs-test
       BCRYPT_SALT_ROUNDS: 4
       THROTTLE_LIMIT: 10000
       THROTTLE_TTL: 60000
@@ -876,6 +885,201 @@ jobs:
           $$;
           SQL
 
+      - name: Enforce backup SELECT policies after migrations
+        env:
+          PGPASSWORD: ci-postgres-password
+        run: |
+          psql -h 127.0.0.1 -p 5434 -U postgres -d sst_test_dr -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            missing_tables text[];
+            backup_role oid;
+          BEGIN
+            SELECT oid INTO backup_role
+              FROM pg_catalog.pg_roles WHERE rolname = 'sgs_backup';
+            IF backup_role IS NULL THEN
+              RAISE EXCEPTION 'sgs_backup role missing after migrations';
+            END IF;
+            IF (SELECT rolcanlogin
+                  FROM pg_catalog.pg_authid WHERE oid = backup_role) THEN
+              RAISE EXCEPTION 'sgs_backup unexpectedly has LOGIN after migrations';
+            END IF;
+            IF (SELECT rolinherit
+                  FROM pg_catalog.pg_authid WHERE oid = backup_role) THEN
+              RAISE EXCEPTION 'sgs_backup unexpectedly has INHERIT after migrations';
+            END IF;
+            IF (SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls
+                  FROM pg_catalog.pg_authid WHERE oid = backup_role) THEN
+              RAISE EXCEPTION 'sgs_backup has elevated role attributes after migrations';
+            END IF;
+            IF (SELECT rolpassword IS NOT NULL
+                  FROM pg_catalog.pg_authid WHERE oid = backup_role) THEN
+              RAISE EXCEPTION 'sgs_backup unexpectedly has a password after migrations';
+            END IF;
+            IF EXISTS (
+              SELECT 1 FROM pg_catalog.pg_auth_members
+               WHERE roleid = backup_role OR member = backup_role
+            ) THEN
+              RAISE EXCEPTION 'sgs_backup role has membership';
+            END IF;
+            IF has_database_privilege('sgs_backup', current_database(), 'CREATE') THEN
+              RAISE EXCEPTION 'sgs_backup can create schemas';
+            END IF;
+            IF EXISTS (
+              SELECT 1
+                FROM pg_catalog.pg_proc p
+                JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+               WHERE p.prosecdef
+                 AND n.nspname <> 'information_schema'
+                 AND n.nspname !~ '^pg_'
+                 AND has_function_privilege('sgs_backup', p.oid, 'EXECUTE')
+            ) THEN
+              RAISE EXCEPTION 'sgs_backup can execute SECURITY DEFINER routines';
+            END IF;
+            IF EXISTS (
+              SELECT 1
+                FROM pg_catalog.pg_class c
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+               WHERE c.relkind = 'S'
+                 AND n.nspname <> 'information_schema'
+                 AND n.nspname !~ '^pg_'
+                 AND (has_sequence_privilege('sgs_backup', c.oid, 'USAGE')
+                      OR has_sequence_privilege('sgs_backup', c.oid, 'UPDATE'))
+            ) THEN
+              RAISE EXCEPTION 'sgs_backup can write sequences';
+            END IF;
+            IF EXISTS (
+              SELECT 1
+                FROM pg_catalog.pg_class c
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+               WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+                 AND n.nspname <> 'information_schema'
+                 AND n.nspname !~ '^pg_'
+                 AND (has_table_privilege('sgs_backup', c.oid, 'INSERT')
+                      OR has_table_privilege('sgs_backup', c.oid, 'UPDATE')
+                      OR has_table_privilege('sgs_backup', c.oid, 'DELETE')
+                      OR has_table_privilege('sgs_backup', c.oid, 'TRUNCATE')
+                      OR has_table_privilege('sgs_backup', c.oid, 'REFERENCES')
+                      OR has_table_privilege('sgs_backup', c.oid, 'TRIGGER'))
+            ) THEN
+              RAISE EXCEPTION 'sgs_backup can write table objects';
+            END IF;
+            IF EXISTS (
+              SELECT 1
+                FROM pg_catalog.pg_namespace n
+               WHERE n.nspname <> 'information_schema'
+                 AND n.nspname !~ '^pg_'
+                 AND has_schema_privilege('sgs_backup', n.oid, 'CREATE')
+            ) THEN
+              RAISE EXCEPTION 'sgs_backup can create schema objects';
+            END IF;
+            SELECT array_agg(format('%I.%I', n.nspname, c.relname)
+                             ORDER BY n.nspname, c.relname)
+              INTO missing_tables
+              FROM pg_catalog.pg_class c
+              JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+             WHERE c.relkind IN ('r', 'p')
+               AND c.relrowsecurity
+               AND n.nspname <> 'information_schema'
+               AND n.nspname !~ '^pg_'
+               AND (
+                 NOT has_table_privilege('sgs_backup', c.oid, 'SELECT') OR
+                 NOT EXISTS (
+                   SELECT 1
+                     FROM pg_catalog.pg_policy p
+                    WHERE p.polrelid = c.oid
+                      AND p.polcmd = 'r'
+                      AND p.polpermissive
+                      AND backup_role = ANY(p.polroles)
+                      AND pg_catalog.pg_get_expr(p.polqual, p.polrelid) IN ('true', '(true)')
+                 )
+                 OR EXISTS (
+                   SELECT 1
+                     FROM pg_catalog.pg_policy p
+                    WHERE p.polrelid = c.oid
+                      AND NOT p.polpermissive
+                      AND p.polcmd IN ('r', '*')
+                      AND (0 = ANY(p.polroles) OR backup_role = ANY(p.polroles))
+                      AND COALESCE(pg_catalog.pg_get_expr(p.polqual, p.polrelid), 'true') NOT IN ('true', '(true)')
+                      AND COALESCE(pg_catalog.pg_get_expr(p.polqual, p.polrelid), 'true') !~* 'current_user[[:space:]]*=[[:space:]]*''sgs_backup'''
+                 )
+               );
+            IF missing_tables IS NOT NULL THEN
+              RAISE EXCEPTION 'backup SELECT policy missing for tables: %',
+                array_to_string(missing_tables, ', ');
+            END IF;
+          END
+          $$;
+          SQL
+
+      - name: Enable backup role only in this synthetic CI database
+        env:
+          PGPASSWORD: ci-postgres-password
+        run: |
+          psql -h 127.0.0.1 -p 5434 -U postgres -d sst_test_dr -v ON_ERROR_STOP=1 <<'SQL'
+          ALTER ROLE sgs_backup LOGIN PASSWORD 'ci-sgs-backup-test-only';
+          DO $$
+          BEGIN
+            IF (SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls
+                  FROM pg_catalog.pg_roles WHERE rolname = 'sgs_backup') THEN
+              RAISE EXCEPTION 'sgs_backup role has elevated attributes';
+            END IF;
+            IF pg_has_role('sgs_backup', 'sgs_rls_bypass', 'member') THEN
+              RAISE EXCEPTION 'sgs_backup is a member of sgs_rls_bypass';
+            END IF;
+          END
+          $$;
+          SQL
+
+      - name: Prove backup role cannot write persistent database objects
+        env:
+          PGPASSWORD: ci-sgs-backup-test-only
+        run: |
+          set +e
+          psql -h 127.0.0.1 -p 5434 -U sgs_backup -d sst_test_dr -v ON_ERROR_STOP=1 \
+            -c "INSERT INTO migrations(name) VALUES ('synthetic-write-probe')" >/dev/null 2>&1
+          insert_status=$?
+          psql -h 127.0.0.1 -p 5434 -U sgs_backup -d sst_test_dr -v ON_ERROR_STOP=1 \
+            -c 'CREATE TABLE public.dr_backup_write_probe (id integer)' >/dev/null 2>&1
+          ddl_status=$?
+          set -e
+          if [ "$insert_status" -eq 0 ] || [ "$ddl_status" -eq 0 ]; then
+            PGPASSWORD=ci-postgres-password psql -h 127.0.0.1 -p 5434 -U postgres -d sst_test_dr -v ON_ERROR_STOP=1 \
+              -c "DELETE FROM migrations WHERE name = 'synthetic-write-probe'; DROP TABLE IF EXISTS public.dr_backup_write_probe" >/dev/null
+            echo 'The backup role unexpectedly wrote to the synthetic database.'
+            exit 1
+          fi
+          echo 'The backup role cannot write table data or create persistent schema objects.'
+
+      - name: Start isolated MinIO primary and replica
+        run: |
+          set -euo pipefail
+          image='ghcr.io/projekt-manager-org/minio@sha256:a1a8bd4ac40ad7881a245bab97323e18f971e4d4cba2c2007ec1bedd21cbaba2'
+          docker run --pull=always -d --name sgs-dr-minio-primary \
+            -p 127.0.0.1:9000:9000 \
+            -e MINIO_ROOT_USER=ci-primary \
+            -e MINIO_ROOT_PASSWORD=ci-primary-test-only \
+            "$image" server /data --address ':9000' --console-address ':9001' >/dev/null
+          docker run --pull=always -d --name sgs-dr-minio-replica \
+            -p 127.0.0.1:9001:9000 \
+            -e MINIO_ROOT_USER=ci-replica \
+            -e MINIO_ROOT_PASSWORD=ci-replica-test-only \
+            "$image" server /data --address ':9000' --console-address ':9001' >/dev/null
+          for endpoint in http://127.0.0.1:9000 http://127.0.0.1:9001; do
+            ready=0
+            for attempt in $(seq 1 60); do
+              if curl --fail --silent "$endpoint/minio/health/ready" >/dev/null; then
+                ready=1
+                break
+              fi
+              sleep 2
+            done
+            if [ "$ready" -ne 1 ]; then
+              echo 'Synthetic MinIO service did not become ready.'
+              exit 1
+            fi
+          done
+
       - name: Assert DR E2E runtime uses non-privileged RLS role
         env:
           PGPASSWORD: sgs_app_e2e
@@ -989,6 +1193,267 @@ jobs:
           END
           $$;
           SQL
+
+      - name: Run focused DR backup mode contracts
+        run: npm run test:ci -- --runTestsByPath src/modules/disaster-recovery/dr-backup-manifest.contract.spec.ts
+
+      - name: Verify backup preflight blocks an RLS table without its policy
+        env:
+          PGPASSWORD: ci-postgres-password
+          DR_BACKUP_DATABASE_URL: postgresql://sgs_backup:ci-sgs-backup-test-only@127.0.0.1:5434/sst_test_dr
+          NODE_ENV: test
+          DATABASE_SSL: 'false'
+          AWS_BUCKET_NAME: sgs-dr-ci-primary
+          AWS_REGION: us-east-1
+          AWS_ENDPOINT: http://127.0.0.1:9000
+          AWS_ACCESS_KEY_ID: ci-primary
+          AWS_SECRET_ACCESS_KEY: ci-primary-test-only
+          DR_STORAGE_REPLICA_BUCKET: sgs-dr-ci-replica
+          DR_STORAGE_REPLICA_REGION: us-east-1
+          DR_STORAGE_REPLICA_ENDPOINT: http://127.0.0.1:9001
+          DR_STORAGE_REPLICA_ACCESS_KEY_ID: ci-replica
+          DR_STORAGE_REPLICA_SECRET_ACCESS_KEY: ci-replica-test-only
+          DR_STORAGE_REPLICA_FORCE_PATH_STYLE: 'true'
+          DR_TEST_AUTO_CREATE_BUCKETS: 'true'
+        run: |
+          set -euo pipefail
+          psql -h 127.0.0.1 -p 5434 -U postgres -d sst_test_dr -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE public.dr_ci_missing_policy_probe (id integer NOT NULL);
+          ALTER TABLE public.dr_ci_missing_policy_probe ENABLE ROW LEVEL SECURITY;
+          GRANT SELECT ON public.dr_ci_missing_policy_probe TO sgs_backup;
+          SQL
+          set +e
+          output=$(npm run dr:backup -- --trail=manifest --label=policy-negative 2>&1)
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo 'BACKUP_PREFLIGHT_RESULT=unexpected_success'
+            exit 1
+          fi
+          if [[ "$output" != *'public.dr_ci_missing_policy_probe'* ]]; then
+            role_reason=$(printf '%s\n' "$output" | sed -n 's/.*backup_role_invalid:\([a-z_]*\).*/\1/p' | head -n 1)
+            if [ -n "$role_reason" ]; then
+              printf 'BACKUP_PREFLIGHT_ROLE_FAILURE=%s\n' "$role_reason"
+            else
+              query_failure=$(printf '%s\n' "$output" | sed -n 's/.*Falha: \(backup_preflight_query_failed:\(identity\|policies\)\(:postgres_[0-9a-z]\{5\}\)\{0,1\}\).*/\1/p' | head -n 1)
+              if [ -n "$query_failure" ]; then
+                printf 'BACKUP_PREFLIGHT_QUERY_FAILURE=%s\n' "$query_failure"
+              else
+                failure_reason=$(printf '%s\n' "$output" | sed -n 's/.*Falha: backup_failed:\([a-z0-9_]*\).*/\1/p' | head -n 1)
+                if [ -n "$failure_reason" ]; then
+                  printf 'BACKUP_PREFLIGHT_SAFE_FAILURE=%s\n' "$failure_reason"
+                else
+                  echo 'BACKUP_PREFLIGHT_RESULT=unexpected_failure'
+                fi
+              fi
+            fi
+            echo 'BACKUP_PREFLIGHT_PROBE_TABLE_LISTED=false'
+            echo 'The manifest backup preflight did not reject the synthetic RLS table.'
+            exit 1
+          fi
+          echo 'The manifest backup preflight rejected the table and listed only its name.'
+          psql -h 127.0.0.1 -p 5434 -U postgres -d sst_test_dr -v ON_ERROR_STOP=1 \
+            -c 'DROP TABLE public.dr_ci_missing_policy_probe'
+
+      - name: Seed synthetic governed storage object
+        id: seed-dr-storage
+        env:
+          NODE_ENV: test
+          DATABASE_MIGRATION_URL: postgresql://neondb_owner:neondb_owner_e2e@127.0.0.1:5434/sst_test_dr
+          AWS_BUCKET_NAME: sgs-dr-ci-primary
+          AWS_REGION: us-east-1
+          AWS_ENDPOINT: http://127.0.0.1:9000
+          AWS_ACCESS_KEY_ID: ci-primary
+          AWS_SECRET_ACCESS_KEY: ci-primary-test-only
+          S3_FORCE_PATH_STYLE: 'true'
+          DR_TEST_AUTO_CREATE_BUCKETS: 'true'
+        run: node -r ts-node/register/transpile-only scripts/disaster-recovery/seed-ci-storage-probe.ts
+
+      - name: Run manifest backup and verify primary and replica checksums
+        id: manifest-backup
+        env:
+          NODE_ENV: test
+          DR_ENVIRONMENT_NAME: test
+          DR_BACKUP_DATABASE_URL: postgresql://sgs_backup:ci-sgs-backup-test-only@127.0.0.1:5434/sst_test_dr
+          DATABASE_SSL: 'false'
+          DR_STORAGE_BACKUP_PREFIX: ci-dr-backups
+          AWS_BUCKET_NAME: sgs-dr-ci-primary
+          AWS_REGION: us-east-1
+          AWS_ENDPOINT: http://127.0.0.1:9000
+          AWS_ACCESS_KEY_ID: ci-primary
+          AWS_SECRET_ACCESS_KEY: ci-primary-test-only
+          S3_FORCE_PATH_STYLE: 'true'
+          DR_STORAGE_REPLICA_BUCKET: sgs-dr-ci-replica
+          DR_STORAGE_REPLICA_REGION: us-east-1
+          DR_STORAGE_REPLICA_ENDPOINT: http://127.0.0.1:9001
+          DR_STORAGE_REPLICA_ACCESS_KEY_ID: ci-replica
+          DR_STORAGE_REPLICA_SECRET_ACCESS_KEY: ci-replica-test-only
+          DR_STORAGE_REPLICA_FORCE_PATH_STYLE: 'true'
+          DR_TEST_AUTO_CREATE_BUCKETS: 'true'
+        run: npm run dr:backup -- --trail=manifest --label=ci
+
+      - name: Replicate governed storage read-only and verify checksum
+        env:
+          NODE_ENV: test
+          DR_ENVIRONMENT_NAME: test
+          DR_BACKUP_NAME: ${{ steps.manifest-backup.outputs.backup_name }}
+          DR_BACKUP_DATABASE_URL: postgresql://sgs_backup:ci-sgs-backup-test-only@127.0.0.1:5434/sst_test_dr
+          DATABASE_SSL: 'false'
+          AWS_BUCKET_NAME: sgs-dr-ci-primary
+          AWS_REGION: us-east-1
+          AWS_ENDPOINT: http://127.0.0.1:9000
+          AWS_ACCESS_KEY_ID: ci-primary
+          AWS_SECRET_ACCESS_KEY: ci-primary-test-only
+          S3_FORCE_PATH_STYLE: 'true'
+          DR_STORAGE_REPLICA_BUCKET: sgs-dr-ci-replica
+          DR_STORAGE_REPLICA_REGION: us-east-1
+          DR_STORAGE_REPLICA_ENDPOINT: http://127.0.0.1:9001
+          DR_STORAGE_REPLICA_ACCESS_KEY_ID: ci-replica
+          DR_STORAGE_REPLICA_SECRET_ACCESS_KEY: ci-replica-test-only
+          DR_STORAGE_REPLICA_FORCE_PATH_STYLE: 'true'
+          DR_STORAGE_BACKUP_PREFIX: ci-dr-backups
+          DR_TEST_AUTO_CREATE_BUCKETS: 'true'
+          COMPANY_ID: ${{ steps.seed-dr-storage.outputs.company_id }}
+        run: |
+          set -euo pipefail
+          before=$(PGPASSWORD=ci-postgres-password psql -h 127.0.0.1 -p 5434 -U postgres -d sst_test_dr -tAc 'SELECT count(*) FROM disaster_recovery_executions')
+          set +e
+          protect_output=$(npm run dr:protect-storage -- --trail=manifest --execute --company-id="$COMPANY_ID" 2>&1)
+          protect_status=$?
+          set -e
+          summary=$(printf '%s\n' "$protect_output" | sed -nE 's/.*(\{"status":"(success|failed)","inventory":[0-9]+,"copied":[0-9]+,"skippedExisting":[0-9]+,"sourceMissing":[0-9]+,"failed":[0-9]+\}).*/\1/p' | tail -n 1)
+          if [ -n "$summary" ]; then
+            printf '%s\n' "$summary"
+          fi
+          if [ "$protect_status" -ne 0 ]; then
+            sqlstate=$(printf '%s\n' "$protect_output" | sed -nE 's/.*(SQLSTATE|code)[^0-9A-Z]*([0-9A-Z]{5}).*/\2/ip' | grep -E '^(42P01|42501|42703|42883|42601|28P01|3D000|08001|08006|23503|23505|40001|40P01|0A000|55000|57014|XX000)$' | head -n 1 || true)
+            safe_class=$(printf '%s\n' "$protect_output" | sed -nE 's/.*DR_STORAGE_FAILURE_CLASS=([a-z0-9_]+).*/\1/p' | tail -n 1)
+            safe_source=$(printf '%s\n' "$protect_output" | sed -nE 's/.*DR_STORAGE_FAILURE_SOURCE=(postgres_driver|typeorm|redis|object_storage_sdk|nestjs_injector|application_provider|node_runtime|unknown).*/\1/p' | tail -n 1)
+            safe_nest_category=$(printf '%s\n' "$protect_output" | sed -nE 's/.*DR_NEST_FAILURE_CATEGORY=([a-z0-9_]+).*/\1/p' | tail -n 1)
+            raw_nest_env_vars=$(printf '%s\n' "$protect_output" | sed -nE 's/.*DR_NEST_ENV_VARS=([A-Z0-9_,]+).*/\1/p' | tail -n 1)
+            storage_phase=$(printf '%s\n' "$protect_output" | sed -nE 's/.*\[DR\]\[STORAGE\] phase=(cli_started|nest_context_started|nest_context_ready|replication_complete|manifest_written).*/\1/p' | tail -n 1)
+            case "$safe_source" in
+              postgres_driver|typeorm|redis|object_storage_sdk|nestjs_injector|application_provider|node_runtime|unknown) ;;
+              *) safe_source='unknown' ;;
+            esac
+            case "$safe_class" in
+              configuration_validation|manifest_integrity|manifest_configuration_invalid|storage_checksum_mismatch|\
+              replication_summary_failed|database_url_missing|backup_name_missing|\
+              manifest_mode_invalid|postgres_permission_denied|postgres_object_missing|\
+              object_store_auth|object_store_missing|object_store_error|network|\
+              nest_dependency_resolution|database_query_failed|backup_role_contract|\
+              module_load_failed|runtime_type_error|runtime_memory_failure|runtime_error|\
+              postgres_[0-9a-z][0-9a-z][0-9a-z][0-9a-z][0-9a-z])
+                failure_class="$safe_class"
+                ;;
+              *)
+              case "$protect_output" in
+              *"storage_manifest_integrity_invalid"*) failure_class='manifest_integrity' ;;
+              *"storage_protection_failed"*) failure_class='replication_summary_failed' ;;
+              *"backup_database_url_missing"*) failure_class='database_url_missing' ;;
+              *"backup_name_missing"*) failure_class='backup_name_missing' ;;
+              *"permission denied"*) failure_class='postgres_permission_denied' ;;
+              *"does not exist"*) failure_class='postgres_object_missing' ;;
+              *"AccessDenied"*|*"InvalidAccessKeyId"*|*"SignatureDoesNotMatch"*) failure_class='object_store_auth' ;;
+              *"ECONNREFUSED"*|*"ENOTFOUND"*|*"ETIMEDOUT"*) failure_class='network' ;;
+              *"UnknownDependenciesException"*) failure_class='nest_dependency_resolution' ;;
+              *"QueryFailedError"*) failure_class='database_query_failed' ;;
+              *"ForbiddenException"*|*"Acesso de DR exige"*) failure_class='backup_role_contract' ;;
+              *"Cannot find module"*|*"ERR_MODULE_NOT_FOUND"*) failure_class='module_load_failed' ;;
+              *"TypeError"*|*"ReferenceError"*|*"SyntaxError"*) failure_class='runtime_type_error' ;;
+              *"FATAL ERROR"*|*"heap out of memory"*) failure_class='runtime_memory_failure' ;;
+              *"Error"*|*"Exception"*) failure_class='runtime_error' ;;
+              *)
+                if [ -n "$sqlstate" ]; then
+                  failure_class="postgres_${sqlstate,,}"
+                elif [ -z "$protect_output" ]; then
+                  failure_class='cli_no_output'
+                elif [[ "$protect_output" == *"[DR][STORAGE] status=failed DR_STORAGE_FAILURE_CLASS="* ]]; then
+                  failure_class='cli_failed'
+                else
+                  failure_class='unclassified'
+                fi
+                ;;
+              esac
+                ;;
+            esac
+            [ -n "$storage_phase" ] || storage_phase='not_observed'
+            case "$safe_nest_category" in
+              configuration_validation|nest_dependency_resolution|database_query_failed|backup_role_contract|object_store_auth|object_store_missing|network|module_load_failed|runtime_type_error|runtime_error) ;;
+              *) safe_nest_category='not_observed' ;;
+            esac
+            safe_nest_env_vars=''
+            if [ -n "$raw_nest_env_vars" ]; then
+              IFS=',' read -r -a nest_env_candidates <<< "$raw_nest_env_vars"
+              for env_name in "${nest_env_candidates[@]}"; do
+                case "$env_name" in
+                  API_CRONS_DISABLED|AWS_ACCESS_KEY_ID|AWS_BUCKET_NAME|AWS_ENDPOINT|AWS_REGION|AWS_S3_BUCKET|AWS_S3_ENDPOINT|AWS_SECRET_ACCESS_KEY|CSRF_SECRET|DATABASE_ADMIN_URL|DATABASE_DIRECT_URL|DATABASE_HOST|DATABASE_MIGRATION_URL|DATABASE_NAME|DATABASE_PASSWORD|DATABASE_PORT|DATABASE_PUBLIC_URL|DATABASE_READ_REPLICA_URL|DATABASE_SSL|DATABASE_SSL_ALLOW_INSECURE|DATABASE_URL|DATABASE_USER|DR_BACKUP_DATABASE_URL|DR_BACKUP_NAME|DR_BACKUP_ROOT|DR_ENVIRONMENT_NAME|DR_RESTORE_DATABASE_URL|DR_STORAGE_BACKUP_PREFIX|DR_STORAGE_PROTECTION_LIMIT_PER_SOURCE|DR_STORAGE_REPLICA_ACCESS_KEY_ID|DR_STORAGE_REPLICA_BUCKET|DR_STORAGE_REPLICA_ENDPOINT|DR_STORAGE_REPLICA_FORCE_PATH_STYLE|DR_STORAGE_REPLICA_REGION|DR_STORAGE_REPLICA_SECRET_ACCESS_KEY|DR_TEST_AUTO_CREATE_BUCKETS|JWT_AUDIENCE|JWT_ISSUER|JWT_REFRESH_SECRET|JWT_SECRET|MFA_JWT_SECRET|NODE_ENV|REDIS_DISABLED|REDIS_URL|S3_FORCE_PATH_STYLE)
+                    safe_nest_env_vars="${safe_nest_env_vars:+$safe_nest_env_vars,}$env_name"
+                    ;;
+                esac
+              done
+            fi
+            [ -n "$safe_nest_env_vars" ] || safe_nest_env_vars='none'
+            printf 'DR_STORAGE_STATUS=failed\nDR_STORAGE_FAILURE_CLASS=%s\nDR_STORAGE_FAILURE_SOURCE=%s\nDR_STORAGE_PHASE=%s\nDR_NEST_FAILURE_CATEGORY=%s\nDR_NEST_ENV_VARS=%s\nDR_STORAGE_EXIT_CODE=%s\nDR_STORAGE_OUTPUT_BYTES=%s\n' "$failure_class" "$safe_source" "$storage_phase" "$safe_nest_category" "$safe_nest_env_vars" "$protect_status" "${#protect_output}"
+            exit "$protect_status"
+          fi
+          after=$(PGPASSWORD=ci-postgres-password psql -h 127.0.0.1 -p 5434 -U postgres -d sst_test_dr -tAc 'SELECT count(*) FROM disaster_recovery_executions')
+          if [ "$before" != "$after" ]; then
+            echo 'Manifest storage protection wrote a database execution record.'
+            exit 1
+          fi
+          echo 'Manifest storage protection did not write a database execution record.'
+
+      - name: Create isolated restore database
+        env:
+          PGPASSWORD: ci-postgres-password
+        run: psql -h 127.0.0.1 -p 5434 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE sgs_dr_restore'
+
+      - name: Restore manifest backup into ephemeral PostgreSQL
+        env:
+          NODE_ENV: test
+          DR_ENVIRONMENT_NAME: test
+          DR_BACKUP_NAME: ${{ steps.manifest-backup.outputs.backup_name }}
+          DR_RESTORE_DATABASE_URL: postgresql://postgres:ci-postgres-password@127.0.0.1:5434/sgs_dr_restore
+          DR_STORAGE_BACKUP_PREFIX: ci-dr-backups
+          AWS_BUCKET_NAME: sgs-dr-ci-primary
+          AWS_REGION: us-east-1
+          AWS_ENDPOINT: http://127.0.0.1:9000
+          AWS_ACCESS_KEY_ID: ci-primary
+          AWS_SECRET_ACCESS_KEY: ci-primary-test-only
+          S3_FORCE_PATH_STYLE: 'true'
+        run: npm run dr:restore -- --trail=manifest --execute
+
+      - name: Run sanitized integrity scan after restore
+        env:
+          NODE_ENV: test
+          DR_ENVIRONMENT_NAME: test
+          DR_RESTORE_DATABASE_URL: postgresql://postgres:ci-postgres-password@127.0.0.1:5434/sgs_dr_restore
+          DATABASE_SSL: 'false'
+          JWT_SECRET: synthetic-dr-ci-access-secret-0123456789abcdef0123456789abcdef0123456789abcdef
+          JWT_REFRESH_SECRET: synthetic-dr-ci-refresh-secret-fedcba9876543210fedcba9876543210fedcba9876543210
+          AWS_BUCKET_NAME: sgs-dr-ci-primary
+          AWS_REGION: us-east-1
+          AWS_ENDPOINT: http://127.0.0.1:9000
+          AWS_ACCESS_KEY_ID: ci-primary
+          AWS_SECRET_ACCESS_KEY: ci-primary-test-only
+          S3_FORCE_PATH_STYLE: 'true'
+        run: npm run dr:scan -- --trail=manifest
+
+      - name: Verify synthetic storage record was restored
+        env:
+          PGPASSWORD: ci-postgres-password
+          COMPANY_ID: ${{ steps.seed-dr-storage.outputs.company_id }}
+        run: |
+          count=$(psql -h 127.0.0.1 -p 5434 -U postgres -d sgs_dr_restore -tAc "SELECT count(*) FROM document_registry WHERE company_id = '$COMPANY_ID'::uuid")
+          if [ "$count" -ne 1 ]; then
+            echo 'The synthetic governed storage row was not restored.'
+            exit 1
+          fi
+
+      - name: Stop isolated MinIO containers
+        if: always()
+        run: docker rm -f sgs-dr-minio-primary sgs-dr-minio-replica >/dev/null 2>&1 || true
 
       - name: Upload DR evidence
         if: always()
