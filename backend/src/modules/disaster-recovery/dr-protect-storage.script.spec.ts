@@ -110,7 +110,7 @@ describe('dr-protect-storage synthetic CLI mode', () => {
     }
   });
 
-  it('deixa falhas de bootstrap retornarem ao classificador do modo manifest', async () => {
+  it('classifica bootstrap do modo manifest sem imprimir detalhes privados', async () => {
     const syntheticEnv: Record<string, string> = {
       NODE_ENV: 'test',
       DR_BACKUP_DATABASE_URL: 'postgresql://sgs_backup@127.0.0.1:5432/sgs_test',
@@ -134,8 +134,18 @@ describe('dr-protect-storage synthetic CLI mode', () => {
       process.env[key] = value;
     }
 
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation();
+    const logSpy = jest.spyOn(console, 'log').mockImplementation();
     try {
-      await main(['--trail=manifest', '--execute']);
+      const privateMessage = 'connect ECONNREFUSED 127.0.0.1:5432';
+      withNestAppContext.mockImplementationOnce(
+        async (_overrides, _callback, options) => {
+          options.logger.error(privateMessage);
+          throw new Error('private bootstrap details');
+        },
+      );
+
+      await expect(runCli(['--trail=manifest', '--execute'])).resolves.toBe(1);
 
       expect(withNestAppContext).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -144,9 +154,23 @@ describe('dr-protect-storage synthetic CLI mode', () => {
           DATABASE_MIGRATION_URL: undefined,
         }),
         expect.any(Function),
-        { logger: false, abortOnError: false },
+        {
+          logger: expect.objectContaining({ error: expect.any(Function) }),
+          abortOnError: false,
+        },
+      );
+      expect(errorSpy).toHaveBeenCalledWith(
+        '[DR][STORAGE] status=failed DR_STORAGE_FAILURE_CLASS=network',
+      );
+      expect(
+        `${errorSpy.mock.calls.flat().join(' ')}${logSpy.mock.calls.flat().join(' ')}`,
+      ).not.toContain(privateMessage);
+      expect(errorSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining('private bootstrap details'),
       );
     } finally {
+      errorSpy.mockRestore();
+      logSpy.mockRestore();
       for (const [key, value] of previousValues.entries()) {
         if (value === undefined) {
           delete process.env[key];

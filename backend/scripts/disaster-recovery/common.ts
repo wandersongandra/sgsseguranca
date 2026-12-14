@@ -403,7 +403,10 @@ export async function withNestAppContext<T>(
   overrides: AppContextEnvOverrides,
   fn: (app: import('@nestjs/common').INestApplicationContext) => Promise<T>,
   options: {
-    logger?: false | ('error' | 'warn' | 'log' | 'debug' | 'verbose')[];
+    logger?:
+      | false
+      | ('error' | 'warn' | 'log' | 'debug' | 'verbose')[]
+      | import('@nestjs/common').LoggerService;
     abortOnError?: boolean;
   } = {},
 ): Promise<T> {
