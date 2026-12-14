@@ -35,6 +35,7 @@ import { classifySafeBackupFailure, main } from '../../../scripts/dr-backup';
 import {
   assertBackupRolePreflight,
   listSchemaExtensions,
+  pgDumpSslEnv,
   resolveBackupRoleConfig,
 } from '../../../scripts/disaster-recovery/manifest-backup';
 import { resolveRestoreTarget } from '../../../scripts/disaster-recovery/manifest-restore';
@@ -183,6 +184,23 @@ describe('DR backup manifest mode contract', () => {
     expect(manifest.args).toContain('--schema=public');
     expect(manifest.args).toContain('--extension=pgcrypto');
     expect(manifest.args).toContain('--extension=uuid-ossp');
+  });
+
+  it('dá ao pg_dump uma raiz de certificados quando exige verify-full', () => {
+    expect(pgDumpSslEnv(false)).toEqual({ PGSSLMODE: 'disable' });
+    expect(pgDumpSslEnv({ rejectUnauthorized: true })).toEqual({
+      PGSSLMODE: 'verify-full',
+      PGSSLROOTCERT: 'system',
+    });
+    expect(
+      pgDumpSslEnv(
+        { rejectUnauthorized: true, ca: 'synthetic-ca' },
+        '/tmp/synthetic/database-root-ca.pem',
+      ),
+    ).toEqual({
+      PGSSLMODE: 'verify-full',
+      PGSSLROOTCERT: '/tmp/synthetic/database-root-ca.pem',
+    });
   });
 
   it('lista só as extensões dos schemas do backup e descarta nomes fora do padrão', async () => {

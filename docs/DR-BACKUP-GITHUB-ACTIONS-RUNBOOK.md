@@ -15,7 +15,7 @@ Cadastre os nomes abaixo em **Settings → Secrets and variables → Actions →
 | `DR_BACKUP_DATABASE_SSL_ALLOW_INSECURE` | `false`; não desabilitar verificação TLS | Definição operacional do owner |
 | `DR_PLACEHOLDER_JWT_SECRET` | Valor aleatório de placeholder com pelo menos 64 caracteres para inicialização do contexto de proteção de storage; não reutilizar segredo JWT da aplicação | Gerenciador de segredos aprovado pelo owner |
 | `DR_PLACEHOLDER_JWT_REFRESH_SECRET` | Placeholder independente com pelo menos 64 caracteres; não reutilizar segredo JWT da aplicação | Gerenciador de segredos aprovado pelo owner |
-| `DR_BACKUP_AWS_ACCESS_KEY_ID` | Identificador de serviço do bucket primário no B2, limitado ao prefixo de DR | Backblaze B2, credencial S3 do primário |
+| `DR_BACKUP_AWS_ACCESS_KEY_ID` | Identificador da chave do bucket primário no B2, com `listFiles`, `readFiles` e `writeFiles` no bucket inteiro e sem `deleteFiles`. Não restrinja ao prefixo de DR: a proteção de storage lê os documentos originais, fora desse prefixo | Backblaze B2, Application Key do primário |
 | `DR_BACKUP_AWS_SECRET_ACCESS_KEY` | Chave correspondente do primário, sem permissão administrativa | Backblaze B2 |
 | `DR_BACKUP_AWS_BUCKET_NAME` | Nome do bucket primário já provisionado no B2 | Backblaze B2 |
 | `DR_BACKUP_AWS_REGION` | Região do bucket primário | Backblaze B2 |
@@ -46,7 +46,7 @@ Depois da migration 0432 estar aplicada no banco que será protegido:
    ```
 
 2. Defina a senha da role no painel seguro de gerenciamento de roles do Neon. Não cole a senha em SQL Editor, shell, ticket, chat ou log: histórico do editor e histórico de comandos não são locais de armazenamento de credenciais.
-3. Monte `DR_BACKUP_DATABASE_URL` com essa role e `sslmode=require`; cadastre-o nos Repository secrets.
+3. Monte `DR_BACKUP_DATABASE_URL` com essa role e `sslmode=require`; cadastre-o nos Repository secrets. O `pg_dump` do backup valida o certificado do banco (`verify-full`) com os CAs do sistema do runner (`sslrootcert=system`), que já cobrem o Neon; não é preciso cadastrar CA.
 4. Confirme que a role não tem atributos elevados, associação a papéis e escrita:
 
    ```sql
@@ -119,7 +119,7 @@ O `pg_dump` usa `--enable-row-security` em SQL texto com `INSERT` (`--inserts`):
 
 ## 3. Storage primário e réplica B2
 
-Use buckets previamente criados e credenciais independentes. A credencial primária precisa gravar e ler os objetos do prefixo DR; a da réplica precisa gravar e ler o bucket/prefixo de réplica. Não conceda administração de conta ou criação de bucket. A proteção de storage lê o inventário sob `sgs_backup`, obtém os documentos referenciados e copia para a réplica; para cada objeto verifica SHA-256 e tamanho após download de volta. Objetos existentes também são comparados antes de serem preservados.
+Use buckets previamente criados e credenciais independentes. A credencial primária precisa ler os documentos originais do bucket inteiro, porque a proteção de storage os copia para a réplica, e gravar e ler o prefixo DR, onde ficam o dump e os manifestos. O B2 aplica o mesmo escopo a todas as capacidades de uma chave, então ela não pode ficar restrita ao prefixo DR; como o fluxo nunca apaga objetos, deixe a chave sem `deleteFiles`. A da réplica precisa gravar e ler o bucket/prefixo de réplica. Não conceda administração de conta ou criação de bucket. A proteção de storage lê o inventário sob `sgs_backup`, obtém os documentos referenciados e copia para a réplica; para cada objeto verifica SHA-256 e tamanho após download de volta. Objetos existentes também são comparados antes de serem preservados.
 
 O manifesto de banco contém nome lógico do backup, SHA-256, tamanho, horários, commit e resultado da conferência primária/réplica. O manifesto de proteção contém somente status, horários, commit e contagens. Nenhum manifesto ou resumo contém bucket, endpoint, caminho ou chave de objeto. Logs não mostram credenciais nem dados dos documentos.
 

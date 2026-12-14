@@ -58,6 +58,19 @@ export async function listSchemaExtensions(
     .sort();
 }
 
+// O libpq não usa os CAs do Node. Com verify-full e sem raiz configurada, ele
+// procura ~/.postgresql/root.crt e o pg_dump falha mesmo com o preflight (feito
+// pelo driver do Node) passando. Usa a CA informada em DATABASE_SSL_CA, se
+// houver, ou o repositório de CAs do sistema (sslrootcert=system, PostgreSQL
+// 16+), que já confia no certificado do Neon.
+export function pgDumpSslEnv(
+  ssl: BackupRoleConfig['ssl'],
+  caFilePath?: string,
+): { PGSSLMODE: string; PGSSLROOTCERT?: string } {
+  if (!ssl) return { PGSSLMODE: 'disable' };
+  return { PGSSLMODE: 'verify-full', PGSSLROOTCERT: caFilePath ?? 'system' };
+}
+
 async function queryBackupPreflight(
   client: BackupRoleClient,
   sql: string,
@@ -473,7 +486,12 @@ export async function runManifestBackup(
       { superAdminContext: false, rowSecuritySafeOutput: true, extensions },
     );
     delete dump.env.PGOPTIONS;
-    dump.env.PGSSLMODE = databaseConfig.ssl ? 'verify-full' : 'disable';
+    let caFilePath: string | undefined;
+    if (databaseConfig.ssl && databaseConfig.ssl.ca) {
+      caFilePath = path.join(tempDir, 'database-root-ca.pem');
+      await fs.writeFile(caFilePath, databaseConfig.ssl.ca, { mode: 0o600 });
+    }
+    Object.assign(dump.env, pgDumpSslEnv(databaseConfig.ssl, caFilePath));
     await dependencies.runDump(dump);
 
     const fileStats = await fs.stat(dumpPath);
