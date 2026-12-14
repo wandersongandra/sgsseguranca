@@ -49,6 +49,11 @@ export class DisasterRecoveryIntegrityService {
   async scan(
     options: DisasterRecoveryIntegrityScanOptions = {},
   ): Promise<DisasterRecoveryIntegrityScanReport> {
+    if (options.backupRoleStorageAccess && options.includeOrphans) {
+      throw new Error(
+        'Leitura de DR com sgs_backup não permite enumeração global do storage.',
+      );
+    }
     const startedAt = new Date();
     const environment = resolveDisasterRecoveryEnvironment(
       process.env.DR_ENVIRONMENT_NAME,
@@ -206,6 +211,7 @@ export class DisasterRecoveryIntegrityService {
       const exists = await this.safeFileExists(
         entry.company_id,
         entry.file_key,
+        options.backupRoleStorageAccess,
       );
       if (!exists) {
         issues.push({
@@ -230,6 +236,7 @@ export class DisasterRecoveryIntegrityService {
         const actualHash = await this.safeComputeHash(
           entry.company_id,
           entry.file_key,
+          options.backupRoleStorageAccess,
         );
         if (actualHash && actualHash !== entry.file_hash) {
           issues.push({
@@ -295,6 +302,7 @@ export class DisasterRecoveryIntegrityService {
       const exists = await this.safeFileExists(
         attachment.company_id,
         attachment.storage_key,
+        options.backupRoleStorageAccess,
       );
       if (!exists) {
         issues.push({
@@ -355,6 +363,7 @@ export class DisasterRecoveryIntegrityService {
         const exists = await this.safeFileExists(
           cat.company_id,
           attachment.file_key,
+          options.backupRoleStorageAccess,
         );
         if (!exists) {
           issues.push({
@@ -416,6 +425,7 @@ export class DisasterRecoveryIntegrityService {
         const exists = await this.safeFileExists(
           nc.company_id,
           attachment.fileKey,
+          options.backupRoleStorageAccess,
         );
         if (!exists) {
           issues.push({
@@ -508,6 +518,7 @@ export class DisasterRecoveryIntegrityService {
       const originalExists = await this.safeFileExists(
         companyId,
         evidence.file_key,
+        options.backupRoleStorageAccess,
       );
       if (!originalExists) {
         issues.push({
@@ -528,6 +539,7 @@ export class DisasterRecoveryIntegrityService {
         const actualHash = await this.safeComputeHash(
           companyId,
           evidence.file_key,
+          options.backupRoleStorageAccess,
         );
         if (actualHash && actualHash !== evidence.hash_sha256) {
           issues.push({
@@ -553,6 +565,7 @@ export class DisasterRecoveryIntegrityService {
         const watermarkedExists = await this.safeFileExists(
           companyId,
           evidence.watermarked_file_key,
+          options.backupRoleStorageAccess,
         );
         if (!watermarkedExists) {
           issues.push({
@@ -636,24 +649,29 @@ export class DisasterRecoveryIntegrityService {
   private async safeFileExists(
     tenantId: string | null,
     key: string,
+    backupStorageAccess?: import('../../shared/services/document-storage.service').DrBackupStorageAccess,
   ): Promise<boolean> {
     try {
       if (!tenantId) return false;
-      return await this.documentStorageService.fileExistsPrivileged({
-        tenantId,
-        key,
-        owner: {
-          resourceType: 'disaster-recovery',
-          resourceId: 'integrity-scan',
-        },
-        purpose: 'disaster-recovery-integrity',
-      });
+      return backupStorageAccess
+        ? await backupStorageAccess.fileExists({ tenantId, key })
+        : await this.documentStorageService.fileExistsPrivileged({
+            tenantId,
+            key,
+            owner: {
+              resourceType: 'disaster-recovery',
+              resourceId: 'integrity-scan',
+            },
+            purpose: 'disaster-recovery-integrity',
+          });
     } catch (error) {
-      this.logger.warn({
-        event: 'dr_storage_exists_probe_failed',
-        keyFingerprint: this.storageDiagnosticFingerprint(key),
-        errorName: error instanceof Error ? error.name : 'unknown_error',
-      });
+      if (!backupStorageAccess) {
+        this.logger.warn({
+          event: 'dr_storage_exists_probe_failed',
+          keyFingerprint: this.storageDiagnosticFingerprint(key),
+          errorName: error instanceof Error ? error.name : 'unknown_error',
+        });
+      }
       return false;
     }
   }
@@ -661,26 +679,30 @@ export class DisasterRecoveryIntegrityService {
   private async safeComputeHash(
     tenantId: string | null,
     key: string,
+    backupStorageAccess?: import('../../shared/services/document-storage.service').DrBackupStorageAccess,
   ): Promise<string | null> {
     try {
       if (!tenantId) return null;
-      const buffer =
-        await this.documentStorageService.downloadFileBufferPrivileged({
-          tenantId,
-          key,
-          owner: {
-            resourceType: 'disaster-recovery',
-            resourceId: 'integrity-scan',
-          },
-          purpose: 'disaster-recovery-integrity',
-        });
+      const buffer = backupStorageAccess
+        ? await backupStorageAccess.downloadFileBuffer({ tenantId, key })
+        : await this.documentStorageService.downloadFileBufferPrivileged({
+            tenantId,
+            key,
+            owner: {
+              resourceType: 'disaster-recovery',
+              resourceId: 'integrity-scan',
+            },
+            purpose: 'disaster-recovery-integrity',
+          });
       return createHash('sha256').update(buffer).digest('hex');
     } catch (error) {
-      this.logger.warn({
-        event: 'dr_storage_hash_probe_failed',
-        keyFingerprint: this.storageDiagnosticFingerprint(key),
-        errorName: error instanceof Error ? error.name : 'unknown_error',
-      });
+      if (!backupStorageAccess) {
+        this.logger.warn({
+          event: 'dr_storage_hash_probe_failed',
+          keyFingerprint: this.storageDiagnosticFingerprint(key),
+          errorName: error instanceof Error ? error.name : 'unknown_error',
+        });
+      }
       return null;
     }
   }

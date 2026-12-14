@@ -1,7 +1,5 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { DocumentStorageService } from '../src/shared/services/document-storage.service';
-import { DisasterRecoveryExecutionService } from '../src/modules/disaster-recovery/disaster-recovery-execution.service';
 import {
   DISASTER_RECOVERY_DEFAULT_BACKUP_RETENTION_DAYS,
   DISASTER_RECOVERY_DEFAULT_BACKUP_ROOT,
@@ -58,8 +56,26 @@ type BackupManifest = {
   notes: string[];
 };
 
-async function main() {
-  const args = parseCliArgs(process.argv.slice(2));
+export async function main(argv = process.argv.slice(2)) {
+  const args = parseCliArgs(argv);
+  if (getStringArg(args, 'trail') === 'manifest') {
+    const { runManifestBackup } = await import('./disaster-recovery/manifest-backup');
+    const summary = await runManifestBackup(args);
+    console.log(JSON.stringify({
+      status: summary.status,
+      sha256: summary.sha256,
+      sizeBytes: summary.sizeBytes,
+      primarySha256Matches: summary.primarySha256Matches,
+      replicaSha256Matches: summary.replicaSha256Matches,
+    }));
+    return;
+  }
+
+  const [{ DocumentStorageService }, { DisasterRecoveryExecutionService }] =
+    await Promise.all([
+      import('../src/shared/services/document-storage.service'),
+      import('../src/modules/disaster-recovery/disaster-recovery-execution.service'),
+    ]);
   const dryRun = hasFlag(args, 'dry-run');
   const uploadToStorage = hasFlag(args, 'upload-to-storage');
   const triggerSource = getStringArg(args, 'trigger-source') || 'manual';
@@ -381,11 +397,28 @@ async function cleanupExpiredBackups(
   return deletedPaths;
 }
 
-main()
-  .then(() => {
-    process.exit(0);
-  })
-  .catch(() => {
-    console.error('[DR][BACKUP] Falha: backup_failed');
-    process.exit(1);
-  });
+if (require.main === module) {
+  main()
+    .then(() => {
+      process.exit(0);
+    })
+    .catch(async (error) => {
+      const message = error instanceof Error ? error.message : '';
+      const missingPolicyPrefix = 'rls_policy_missing:';
+      if (message.startsWith(missingPolicyPrefix)) {
+        const tableNames = message
+          .slice(missingPolicyPrefix.length)
+          .split(',')
+          .map((name) => name.trim())
+          .filter((name) => /^[\w$". -]+$/.test(name));
+        const summary = `DR backup blocked: RLS SELECT policy missing for ${tableNames.join(', ')}.`;
+        console.error(summary);
+        if (process.env.GITHUB_STEP_SUMMARY) {
+          await fs.appendFile(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`, 'utf8');
+        }
+      } else {
+        console.error('[DR][BACKUP] Falha: backup_failed');
+      }
+      process.exit(1);
+    });
+}

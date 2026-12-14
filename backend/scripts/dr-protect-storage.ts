@@ -1,4 +1,5 @@
 import * as path from 'path';
+import { resolveBackupRoleConfig } from './disaster-recovery/manifest-backup';
 import { runSyntheticStorageProbe } from '../src/modules/disaster-recovery/disaster-recovery-synthetic-probe';
 import { DisasterRecoveryStorageProtectionService } from '../src/modules/disaster-recovery/disaster-recovery-storage-protection.service';
 import { DISASTER_RECOVERY_DEFAULT_BACKUP_ROOT } from '../src/modules/disaster-recovery/disaster-recovery.constants';
@@ -15,6 +16,181 @@ import {
   writeJsonFile,
 } from './disaster-recovery/common';
 import type { CliArgs } from './disaster-recovery/common';
+import {
+  createPrimaryManifestStore,
+  createReplicaManifestStore,
+  validateManifestStorageConfiguration,
+} from './disaster-recovery/manifest-storage';
+import * as fs from 'fs/promises';
+
+function manifestPrefix(env: NodeJS.ProcessEnv, backupName: string): string {
+  const prefix = (env.DR_STORAGE_BACKUP_PREFIX || 'backups')
+    .trim()
+    .replace(/^\/+|\/+$/g, '');
+  const environment = resolveDisasterRecoveryEnvironment(
+    env.DR_ENVIRONMENT_NAME,
+    env.NODE_ENV,
+  );
+  if (
+    !/^[A-Za-z0-9._/-]+$/.test(prefix) ||
+    prefix.includes('..') ||
+    !/^[A-Za-z0-9_-]{1,40}$/.test(environment) ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/.test(backupName) ||
+    backupName.includes('..')
+  ) {
+    throw new Error('storage_manifest_prefix_invalid');
+  }
+  return `${prefix}/${environment}/storage-protection/${backupName}/manifest.json`;
+}
+
+async function writeStorageProtectionManifest(
+  backupName: string,
+  report: Awaited<
+    ReturnType<DisasterRecoveryStorageProtectionService['replicateGovernedArtifacts']>
+  >,
+): Promise<void> {
+  const now = new Date().toISOString();
+  const manifest = {
+    version: 1,
+    type: 'storage_replication',
+    backupName,
+    status:
+      report.summary.failed === 0 && report.summary.sourceMissing === 0
+        ? 'success'
+        : 'failed',
+    startedAt: report.summary.startedAt,
+    completedAt: report.summary.completedAt || now,
+    commit: /^[A-Za-z0-9._-]{1,80}$/.test(process.env.GITHUB_SHA || '')
+      ? process.env.GITHUB_SHA
+      : 'local',
+    counts: {
+      inventory: report.summary.totalInventory,
+      copied: report.summary.copied,
+      skippedExisting: report.summary.skippedExisting,
+      sourceMissing: report.summary.sourceMissing,
+      failed: report.summary.failed,
+    },
+  };
+  const body = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
+  const key = manifestPrefix(process.env, backupName);
+  const primary = createPrimaryManifestStore();
+  const replica = createReplicaManifestStore();
+  try {
+    await Promise.all([primary.ensureBucket(), replica.ensureBucket()]);
+    await Promise.all([
+      primary.put(key, body, 'application/json'),
+      replica.put(key, body, 'application/json'),
+    ]);
+    const [primaryCopy, replicaCopy] = await Promise.all([
+      primary.get(key),
+      replica.get(key),
+    ]);
+    if (!primaryCopy.equals(body) || !replicaCopy.equals(body)) {
+      throw new Error('storage_manifest_integrity_invalid');
+    }
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      await fs.appendFile(
+        process.env.GITHUB_STEP_SUMMARY,
+        [
+          '### DR storage protection',
+          '',
+          `- Status: \`${manifest.status}\``,
+          `- Inventory: ${manifest.counts.inventory}`,
+          `- Copied: ${manifest.counts.copied}`,
+          `- Existing verified: ${manifest.counts.skippedExisting}`,
+          `- Missing: ${manifest.counts.sourceMissing}`,
+          `- Failed: ${manifest.counts.failed}`,
+          '- Manifest stored and read back from primary and replica.',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+    }
+  } finally {
+    primary.destroy();
+    replica.destroy();
+  }
+}
+
+async function runManifestStorageProtection(args: CliArgs): Promise<void> {
+  if (!hasFlag(args, 'execute') || hasFlag(args, 'dry-run')) {
+    throw new Error('manifest_trail_requires_execute');
+  }
+  const databaseUrl = process.env.DR_BACKUP_DATABASE_URL?.trim();
+  if (!databaseUrl) throw new Error('backup_database_url_missing');
+  const databaseConfig = resolveBackupRoleConfig(process.env);
+  validateManifestStorageConfiguration(process.env);
+  const triggerSource = getStringArg(args, 'trigger-source') || 'manual';
+  const companyId = getStringArg(args, 'company-id');
+  const limitValue = getStringArg(args, 'limit-per-source');
+  const limitValueFromEnv =
+    limitValue || process.env.DR_STORAGE_PROTECTION_LIMIT_PER_SOURCE;
+  const limitPerSource =
+    limitValueFromEnv &&
+    Number.isInteger(Number(limitValueFromEnv)) &&
+    Number(limitValueFromEnv) > 0
+      ? Number(limitValueFromEnv)
+      : undefined;
+  const backupName = process.env.DR_BACKUP_NAME?.trim();
+  if (!backupName) throw new Error('backup_name_missing');
+  const envOverrides = {
+    NODE_ENV: 'test',
+    DATABASE_URL: databaseUrl,
+    DR_BACKUP_DATABASE_URL: undefined,
+    DR_BACKUP_NAME: undefined,
+    DR_RESTORE_DATABASE_URL: undefined,
+    DR_STORAGE_PROTECTION_LIMIT_PER_SOURCE: undefined,
+    DR_TEST_AUTO_CREATE_BUCKETS: undefined,
+    DATABASE_ADMIN_URL: undefined,
+    DATABASE_MIGRATION_URL: undefined,
+    DATABASE_DIRECT_URL: undefined,
+    DATABASE_PUBLIC_URL: undefined,
+    DATABASE_READ_REPLICA_URL: undefined,
+    DATABASE_HOST: undefined,
+    DATABASE_PORT: undefined,
+    DATABASE_USER: undefined,
+    DATABASE_PASSWORD: undefined,
+    DATABASE_NAME: undefined,
+    DATABASE_SSL: databaseConfig.ssl ? 'true' : 'false',
+    DATABASE_SSL_ALLOW_INSECURE: undefined,
+    REDIS_DISABLED: 'true',
+    API_CRONS_DISABLED: 'true',
+  };
+
+  await withNestAppContext(
+    envOverrides,
+    async (app) => {
+      const service = app.get(DisasterRecoveryStorageProtectionService);
+      const report = await service.replicateGovernedArtifacts({
+        dryRun: false,
+        triggerSource,
+        companyId,
+        limitPerSource,
+        forceReplace: hasFlag(args, 'force-replace'),
+        artifactPath: null,
+        trailManifest: true,
+      });
+      await writeStorageProtectionManifest(backupName, report);
+      console.log(
+        JSON.stringify({
+          status:
+            report.summary.failed === 0 && report.summary.sourceMissing === 0
+              ? 'success'
+              : 'failed',
+          inventory: report.summary.totalInventory,
+          copied: report.summary.copied,
+          skippedExisting: report.summary.skippedExisting,
+          sourceMissing: report.summary.sourceMissing,
+          failed: report.summary.failed,
+        }),
+      );
+      if (report.summary.failed > 0 || report.summary.sourceMissing > 0) {
+        throw new Error('storage_protection_failed');
+      }
+    },
+    { logger: false },
+  );
+}
 
 function resolveSourceStorageSummary(env: NodeJS.ProcessEnv): {
   mode: 'managed' | 'legacy' | 'unconfigured';
@@ -207,6 +383,10 @@ async function runGovernedReplication(
 
 export async function main(argv = process.argv.slice(2)) {
   const args = parseCliArgs(argv);
+  if (getStringArg(args, 'trail') === 'manifest') {
+    await runManifestStorageProtection(args);
+    return;
+  }
   const execute = hasFlag(args, 'execute');
   const dryRun = !execute || hasFlag(args, 'dry-run');
 
@@ -229,6 +409,12 @@ export async function runCli(argv = process.argv.slice(2)): Promise<number> {
     await main(argv);
     return 0;
   } catch (error) {
+    const manifestTrail =
+      getStringArg(parseCliArgs(argv), 'trail') === 'manifest';
+    if (manifestTrail) {
+      console.error('[DR][STORAGE] Falha: status=failed');
+      return 1;
+    }
     const auditPath = path.resolve(
       process.cwd(),
       process.env.DR_BACKUP_ROOT || DISASTER_RECOVERY_DEFAULT_BACKUP_ROOT,

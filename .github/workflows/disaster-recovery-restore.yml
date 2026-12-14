@@ -1,0 +1,117 @@
+name: Disaster Recovery Restore
+
+permissions:
+  contents: read
+
+concurrency:
+  group: disaster-recovery-restore-${{ github.ref }}
+  cancel-in-progress: false
+
+on:
+  workflow_dispatch:
+    inputs:
+      backup_name:
+        description: Logical backup name from the successful backup summary
+        required: true
+        type: string
+
+jobs:
+  restore-ephemeral:
+    name: Restore and scan in ephemeral PostgreSQL
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-postgres-password
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Validate logical backup name
+        env:
+          DR_BACKUP_NAME: ${{ inputs.backup_name }}
+        run: |
+          node -e 'const v = process.env.DR_BACKUP_NAME || ""; if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/.test(v) || v.includes("..")) process.exit(1)'
+
+      - name: Validate primary S3 endpoint
+        env:
+          AWS_ENDPOINT: ${{ secrets.DR_BACKUP_AWS_ENDPOINT }}
+        run: |
+          node -e 'const v = process.env.AWS_ENDPOINT || ""; let u; try { u = new URL(v); } catch { process.exit(1); } if (u.protocol !== "https:") process.exit(1);'
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get \
+            -o Dir::Etc::sourcelist="sources.list" \
+            -o Dir::Etc::sourceparts="-" \
+            -o APT::Get::List-Cleanup="0" \
+            update
+          sudo apt-get install -y postgresql-client
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Create isolated restore database
+        env:
+          PGPASSWORD: ci-postgres-password
+        run: psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE sgs_dr_restore'
+
+      - name: Verify backup and restore into ephemeral PostgreSQL
+        env:
+          NODE_ENV: test
+          DR_ENVIRONMENT_NAME: production
+          DR_BACKUP_NAME: ${{ inputs.backup_name }}
+          DR_RESTORE_DATABASE_URL: postgresql://postgres:ci-postgres-password@127.0.0.1:5432/sgs_dr_restore
+          DR_STORAGE_BACKUP_PREFIX: ${{ vars.DR_STORAGE_BACKUP_PREFIX || 'backups' }}
+          AWS_BUCKET_NAME: ${{ secrets.DR_BACKUP_AWS_BUCKET_NAME }}
+          AWS_REGION: ${{ secrets.DR_BACKUP_AWS_REGION }}
+          AWS_ENDPOINT: ${{ secrets.DR_BACKUP_AWS_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.DR_BACKUP_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.DR_BACKUP_AWS_SECRET_ACCESS_KEY }}
+          S3_FORCE_PATH_STYLE: 'true'
+        run: npm run dr:restore -- --trail=manifest --execute
+
+      - name: Run sanitized integrity scan
+        env:
+          NODE_ENV: test
+          DR_ENVIRONMENT_NAME: production
+          DR_RESTORE_DATABASE_URL: postgresql://postgres:ci-postgres-password@127.0.0.1:5432/sgs_dr_restore
+          DATABASE_SSL: 'false'
+          JWT_SECRET: synthetic-dr-restore-access-secret-only-0123456789abcdef0123456789abcdef0123456789abcdef
+          JWT_REFRESH_SECRET: synthetic-dr-restore-refresh-only-fedcba9876543210fedcba9876543210fedcba9876543210
+          AWS_BUCKET_NAME: ${{ secrets.DR_BACKUP_AWS_BUCKET_NAME }}
+          AWS_REGION: ${{ secrets.DR_BACKUP_AWS_REGION }}
+          AWS_ENDPOINT: ${{ secrets.DR_BACKUP_AWS_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.DR_BACKUP_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.DR_BACKUP_AWS_SECRET_ACCESS_KEY }}
+          S3_FORCE_PATH_STYLE: 'true'
+        run: npm run dr:scan -- --trail=manifest
+
+      - name: Remove ephemeral restore database
+        if: always()
+        env:
+          PGPASSWORD: ci-postgres-password
+        run: psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS sgs_dr_restore WITH (FORCE)'

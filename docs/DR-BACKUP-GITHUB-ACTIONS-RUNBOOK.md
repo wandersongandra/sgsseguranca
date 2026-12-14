@@ -1,122 +1,144 @@
-# Runbook do backup DR pelo GitHub Actions
+# Runbook de backup e restore DR no GitHub Actions
 
-Status: instrução para o owner; não provisiona segredos, não executa workflow e não autoriza acesso à produção. Atualizado em 2026-12-13.
+Este runbook descreve o fluxo de disaster recovery executado pelo owner. O fluxo manifest usa uma conexão PostgreSQL somente leitura com `sgs_backup`; não inicializa o módulo Nest no backup, não grava em `disaster_recovery_executions` e não habilita `app.is_super_admin`. O backup e a proteção do storage escrevem apenas objetos e manifestos no storage S3 compatível primário e na réplica B2.
 
-## 1. Limite de prova e bloqueio atual
+Os workflows de produção não foram executados durante a implementação. Os testes de CI usam PostgreSQL, objetos e credenciais sintéticos em serviços efêmeros do runner. CI verde comprova somente esse cenário sintético.
 
-O workflow [`disaster-recovery-backup.yml`](../.github/workflows/disaster-recovery-backup.yml) aceita `workflow_dispatch`, mas o job só executa na branch `main` e define `DR_ENVIRONMENT_NAME=production`. Executá-lo com os segredos reais acessa o banco e os buckets configurados. Este runbook não autoriza essa execução; primeiro valide a configuração em ambiente sintético e obtenha autorização operacional do owner.
+## 1. Segredos do repositório
 
-O workflow lê 15 nomes `DR_*` listados abaixo. O preflight verifica apenas se alguns valores não estão vazios; isso não prova conexão, privilégio mínimo, integridade ou restore. `DR_BACKUP_DATABASE_SSL_ALLOW_INSECURE` deve permanecer `false`; o código de conexão rejeita modo inseguro em produção.
+Cadastre os nomes abaixo em **Settings → Secrets and variables → Actions → Repository secrets**. O workflow não referencia um GitHub Environment. Não inclua URLs, senhas, chaves ou valores reais em issues, comentários, logs ou arquivos do repositório.
 
-Há um bloqueio estrutural antes de considerar o workflow operacional: `dr:backup` grava o ciclo governado e eventos forenses pelo `DisasterRecoveryExecutionService`, que usa `PrivilegedDbService` e exige `DATABASE_ADMIN_URL`. O workflow atual não fornece essa variável. Não coloque uma credencial administrativa em `DR_BACKUP_DATABASE_URL` nem conceda escrita à role de dump para contornar isso. A solução deve separar a role somente leitura do dump da identidade estritamente necessária à trilha operacional, ou ajustar o contrato do serviço em alteração revisada.
-
-O step `Verify backup exists in S3` confere listagem, quantidade e tamanho mínimo. Ele não baixa o objeto, não compara SHA-256 remoto e não restaura o banco. O workflow de backup sozinho não prova restore. O job `Backend E2E DR Restore (Dedicated Postgres)` do CI é sintético e não demonstra que um objeto arquivado real foi restaurado.
-
-## 2. Segredos usados pelo workflow
-
-Cadastre os valores somente no Environment do GitHub aprovado pelo owner, nunca no repositório, workflow, issue, log ou relatório. Os nomes abaixo são os 15 secrets únicos referenciados pelo workflow. Valores não são exibidos nem incluídos neste documento.
-
-| Nome | Conteúdo esperado | Fonte autorizada / restrição |
+| Secret | Conteúdo esperado | Origem |
 |---|---|---|
-| `DR_BACKUP_DATABASE_URL` | URI PostgreSQL direta para a role dedicada de dump; não usar pooler em modo transacional. | Secret manager do banco após provisionar `sgs_backup` e validar no banco sintético. Não usar URL de `sgs_admin`, `neondb_owner` ou `sgs_app`. |
-| `DR_BACKUP_DATABASE_SSL` | Booleano reconhecido pelo parser do backend; `true` no workflow de produção. | Requisito TLS do endpoint PostgreSQL e contrato de `db-ssl.util.ts`. |
-| `DR_BACKUP_DATABASE_SSL_ALLOW_INSECURE` | Booleano `false`. | Valor fixo de configuração segura; não copiar configuração insegura de ambiente local. |
-| `DR_PLACEHOLDER_JWT_SECRET` | Chave aleatória exclusiva para satisfazer configuração do processo; nunca a chave de autenticação do SGS. | Gerar no ambiente seguro do owner e cadastrar diretamente no secret manager. Não reutilizar segredo de produção. |
-| `DR_PLACEHOLDER_JWT_REFRESH_SECRET` | Outra chave aleatória, distinta da anterior e da chave real de refresh. | Gerar separadamente no ambiente seguro do owner e cadastrar diretamente no secret manager. |
-| `DR_BACKUP_AWS_ACCESS_KEY_ID` | Identificador da identidade de serviço do bucket primário de backup. | Console/secret manager do provedor de storage primário; identidade exclusiva e restrita ao bucket/prefixo DR. |
-| `DR_BACKUP_AWS_SECRET_ACCESS_KEY` | Chave da mesma identidade de serviço. | Emitir/rotacionar pelo provedor de storage primário; permissões mínimas para upload e verificação exigida pelo fluxo. |
-| `DR_BACKUP_AWS_BUCKET_NAME` | Nome do bucket primário de backup. | Configuração do bucket aprovado pelo owner; não inferir de fixtures. |
-| `DR_BACKUP_AWS_REGION` | Região S3 do bucket primário. | Configuração do bucket/provedor. |
-| `DR_BACKUP_AWS_ENDPOINT` | Endpoint S3 compatível; vazio apenas se o provedor usar endpoint AWS padrão. | Console/documentação do provedor aprovado. Não usar endpoint de produção em validação sintética. |
-| `DR_STORAGE_REPLICA_BUCKET` | Nome do bucket secundário da réplica. | Configuração do storage secundário aprovado, distinto do bucket primário. |
-| `DR_STORAGE_REPLICA_ENDPOINT` | Endpoint S3 do bucket secundário. | Console/documentação do provedor secundário. |
-| `DR_STORAGE_REPLICA_ACCESS_KEY_ID` | Identificador da identidade de serviço da réplica. | Emitir no provedor secundário, restrita ao bucket/prefixo necessário. |
-| `DR_STORAGE_REPLICA_SECRET_ACCESS_KEY` | Chave da identidade da réplica. | Emitir/rotacionar no provedor secundário; conceder somente operações requeridas pelo fluxo de proteção. |
-| `DR_STORAGE_REPLICA_REGION` | Região S3 do bucket secundário. | Configuração do bucket/provedor secundário. |
+| `DR_BACKUP_DATABASE_URL` | URL PostgreSQL da role `sgs_backup`; username obrigatório `sgs_backup`, TLS obrigatório | Neon, depois de ativar LOGIN e definir a senha da role |
+| `DR_BACKUP_DATABASE_SSL` | `true` para TLS | Configuração TLS do Neon |
+| `DR_BACKUP_DATABASE_SSL_ALLOW_INSECURE` | `false`; não desabilitar verificação TLS | Definição operacional do owner |
+| `DR_PLACEHOLDER_JWT_SECRET` | Valor aleatório de placeholder com pelo menos 64 caracteres para inicialização do contexto de proteção de storage; não reutilizar segredo JWT da aplicação | Gerenciador de segredos aprovado pelo owner |
+| `DR_PLACEHOLDER_JWT_REFRESH_SECRET` | Placeholder independente com pelo menos 64 caracteres; não reutilizar segredo JWT da aplicação | Gerenciador de segredos aprovado pelo owner |
+| `DR_BACKUP_AWS_ACCESS_KEY_ID` | Identificador de serviço do bucket primário no B2, limitado ao prefixo de DR | Backblaze B2, credencial S3 do primário |
+| `DR_BACKUP_AWS_SECRET_ACCESS_KEY` | Chave correspondente do primário, sem permissão administrativa | Backblaze B2 |
+| `DR_BACKUP_AWS_BUCKET_NAME` | Nome do bucket primário já provisionado no B2 | Backblaze B2 |
+| `DR_BACKUP_AWS_REGION` | Região do bucket primário | Backblaze B2 |
+| `DR_BACKUP_AWS_ENDPOINT` | Endpoint S3 HTTPS obrigatório do primário | Backblaze B2 |
+| `DR_STORAGE_REPLICA_ACCESS_KEY_ID` | Identificador independente para a réplica B2, restrito ao bucket/prefixo DR | Backblaze B2, credencial S3 da réplica |
+| `DR_STORAGE_REPLICA_SECRET_ACCESS_KEY` | Segredo correspondente da credencial da réplica | Backblaze B2 |
+| `DR_STORAGE_REPLICA_BUCKET` | Nome do bucket de réplica B2 | Backblaze B2 |
+| `DR_STORAGE_REPLICA_REGION` | Região S3 da réplica | Backblaze B2 |
+| `DR_STORAGE_REPLICA_ENDPOINT` | Endpoint S3 HTTPS da réplica B2 | Backblaze B2 |
 
-Variáveis GitHub `DR_BACKUP_RETENTION_DAYS`, `DR_STORAGE_BACKUP_PREFIX`, `DR_STORAGE_REPLICA_FORCE_PATH_STYLE` e `DR_STORAGE_PROTECTION_LIMIT_PER_SOURCE` não são secrets; definir com valores aprovados pelo owner. O workflow não lê `DATABASE_ADMIN_URL`, certificado CA PostgreSQL nem secret para restore. Não inventar novos nomes de secrets sem alteração revisada do workflow.
+As variáveis `DR_BACKUP_RETENTION_DAYS`, `DR_STORAGE_BACKUP_PREFIX`, `DR_STORAGE_REPLICA_FORCE_PATH_STYLE` e `DR_STORAGE_PROTECTION_LIMIT_PER_SOURCE` ficam em **Actions variables**, não em secrets. Não use o mesmo bucket ou as mesmas credenciais no primário e na réplica.
 
-## 3. Papel PostgreSQL somente leitura
+## 2. Criar e habilitar `sgs_backup` no Neon
 
-O exemplo abaixo é para provisionamento e ensaio em banco sintético. Não foi executado. Aplicar DDL apenas por uma identidade proprietária/migration, nunca pela própria role de backup.
+A migration `1709000000432-create-sgs-backup-read-role` cria `sgs_backup` como `NOLOGIN`, sem senha, sem associação a outros papéis, sem `BYPASSRLS` e sem privilégios de escrita. Ela concede `SELECT` e cria uma policy explícita `FOR SELECT TO sgs_backup USING (true)` para cada tabela que já tenha RLS ativo. O gate do CI reprova qualquer tabela RLS sem essa policy; o preflight de cada backup repete a verificação antes de chamar `pg_dump`.
 
-```sql
-CREATE ROLE sgs_backup
-  LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE
-  NOREPLICATION NOBYPASSRLS;
+Depois da migration 0432 estar aplicada no banco que será protegido:
 
--- No psql, definir a senha interativamente; não colocar valor no SQL, shell ou log.
-\password sgs_backup
+1. No **Neon SQL Editor**, confirme o papel e habilite somente o login:
 
-SELECT format(
-  'GRANT CONNECT ON DATABASE %I TO sgs_backup', current_database()
-) \gexec
-GRANT USAGE ON SCHEMA public TO sgs_backup;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO sgs_backup;
-GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO sgs_backup;
-```
+   ```sql
+   SELECT rolname, rolcanlogin, rolinherit, rolsuper, rolcreatedb,
+          rolcreaterole, rolreplication, rolbypassrls
+   FROM pg_catalog.pg_roles
+   WHERE rolname = 'sgs_backup';
 
-`GRANT SELECT` não ignora RLS. Para um dump integral com `pg_dump --enable-row-security`, cada tabela com RLS deve ter uma policy `FOR SELECT` destinada à role de backup. Exemplo por tabela, aplicado pelo owner da tabela em base sintética e revisado para o inventário real:
+   ALTER ROLE sgs_backup LOGIN;
+   ```
 
-```sql
-CREATE POLICY sgs_backup_read
-  ON public.<tabela_com_rls>
-  FOR SELECT TO sgs_backup
-  USING (true);
-```
+2. Defina a senha da role no painel seguro de gerenciamento de roles do Neon. Não cole a senha em SQL Editor, shell, ticket, chat ou log: histórico do editor e histórico de comandos não são locais de armazenamento de credenciais.
+3. Monte `DR_BACKUP_DATABASE_URL` com essa role e `sslmode=require`; cadastre-o nos Repository secrets.
+4. Confirme que a role não tem atributos elevados, associação a papéis e escrita:
 
-Essa policy expõe todas as linhas da tabela à role de backup; por isso a credencial é de alta confidencialidade, apesar de não poder escrever. Não conceder `BYPASSRLS`, associação a `sgs_rls_bypass`, propriedade de tabelas, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `CREATE` ou privilégios de sequência para escrita. Repita o `GRANT SELECT` e a policy apenas nos schemas/tabelas incluídos no inventário autorizado. Toda nova tabela com RLS precisa entrar no inventário e receber a policy de leitura antes do backup seguinte.
+   ```sql
+   SELECT r.rolcanlogin, r.rolinherit, r.rolsuper, r.rolcreatedb,
+          r.rolcreaterole, r.rolreplication, r.rolbypassrls,
+          has_database_privilege('sgs_backup', current_database(), 'CREATE') AS can_create_schemas,
+          EXISTS (
+            SELECT 1 FROM pg_catalog.pg_auth_members m
+            WHERE m.roleid = r.oid OR m.member = r.oid
+          ) AS has_membership
+   FROM pg_catalog.pg_roles r
+   WHERE r.rolname = 'sgs_backup';
 
-Verificações de catálogo para executar sob uma sessão de auditoria no banco sintético:
+   SELECT format('%I.%I', n.nspname, c.relname) AS table_name
+   FROM pg_catalog.pg_class c
+   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+   WHERE c.relkind IN ('r', 'p') AND c.relrowsecurity
+     AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+     AND (
+       NOT has_table_privilege('sgs_backup', c.oid, 'SELECT') OR
+       NOT EXISTS (
+         SELECT 1 FROM pg_catalog.pg_policy p
+         WHERE p.polrelid = c.oid AND p.polcmd = 'r'
+           AND p.polpermissive
+           AND (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'sgs_backup') = ANY(p.polroles)
+           AND pg_catalog.pg_get_expr(p.polqual, p.polrelid) = 'true'
+       )
+       OR EXISTS (
+         SELECT 1 FROM pg_catalog.pg_policy p
+         WHERE p.polrelid = c.oid AND NOT p.polpermissive
+           AND p.polcmd IN ('r', '*')
+           AND (0 = ANY(p.polroles) OR
+                (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'sgs_backup') = ANY(p.polroles))
+           AND COALESCE(pg_catalog.pg_get_expr(p.polqual, p.polrelid), 'true') <> 'true'
+       )
+     )
+   ORDER BY n.nspname, c.relname;
 
-```sql
-SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
-       rolreplication, rolbypassrls
-FROM pg_roles WHERE rolname = 'sgs_backup';
+   SELECT format('%I.%I', n.nspname, c.relname) AS table_name
+   FROM pg_catalog.pg_class c
+   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+   WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+     AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+     AND (has_table_privilege('sgs_backup', c.oid, 'INSERT')
+       OR has_table_privilege('sgs_backup', c.oid, 'UPDATE')
+       OR has_table_privilege('sgs_backup', c.oid, 'DELETE')
+       OR has_table_privilege('sgs_backup', c.oid, 'TRUNCATE')
+       OR has_table_privilege('sgs_backup', c.oid, 'REFERENCES')
+       OR has_table_privilege('sgs_backup', c.oid, 'TRIGGER'))
+   ORDER BY n.nspname, c.relname;
 
-SELECT pg_has_role('sgs_backup', 'sgs_rls_bypass', 'MEMBER') AS is_rls_bypass_member;
+   SELECT n.nspname AS schema_name
+   FROM pg_catalog.pg_namespace n
+   WHERE n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+     AND has_schema_privilege('sgs_backup', n.oid, 'CREATE')
+   UNION ALL
+   SELECT format('%I.%I', n.nspname, c.relname)
+   FROM pg_catalog.pg_class c
+   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+   WHERE c.relkind = 'S'
+     AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+     AND (has_sequence_privilege('sgs_backup', c.oid, 'USAGE')
+       OR has_sequence_privilege('sgs_backup', c.oid, 'UPDATE'));
+   ```
 
-SELECT granted.rolname AS granted_role
-FROM pg_auth_members membership
-JOIN pg_roles granted ON granted.oid = membership.roleid
-JOIN pg_roles member ON member.oid = membership.member
-WHERE member.rolname = 'sgs_backup';
+   As duas consultas de objetos graváveis devem retornar zero linhas; a consulta de atributos deve mostrar `rolcanlogin=true`, `can_create_schemas=false`, todos os atributos elevados e `has_membership=false`. Se faltar policy, aplique a migration corretiva revisada como owner de cada tabela; não conceda `BYPASSRLS` e não altere a policy para liberar outra role.
+5. Em uma base descartável, valide que uma tentativa de escrita como `sgs_backup` falha por falta de privilégio. Não faça esse teste com dados reais nem contorne o erro.
 
-SELECT n.nspname, c.relname,
-       has_table_privilege('sgs_backup', c.oid, 'SELECT') AS can_select,
-       has_table_privilege('sgs_backup', c.oid, 'INSERT') AS can_insert,
-       has_table_privilege('sgs_backup', c.oid, 'UPDATE') AS can_update,
-       has_table_privilege('sgs_backup', c.oid, 'DELETE') AS can_delete,
-       has_table_privilege('sgs_backup', c.oid, 'TRUNCATE') AS can_truncate
-FROM pg_class c
-JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE c.relkind IN ('r', 'p', 'v', 'm')
-  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-ORDER BY n.nspname, c.relname;
-```
+O `pg_dump` usa `--enable-row-security` em SQL texto com `INSERT` (`--inserts`): a opção de RLS é ignorada para arquivos de formato archive/custom. O restore executa esse SQL com `psql --single-transaction` no banco efêmero. Uma policy ausente, política restritiva que filtre linhas, privilégio de escrita, associação a outro papel, função `SECURITY DEFINER` executável ou role fora do escopo bloqueia o backup antes do dump. A proteção do storage valida a mesma role/TLS antes de iniciar o contexto Nest em modo `test`; esse contexto não recebe URLs administrativas, e a role não consegue gravar trilha no banco. Nenhum fallback usa `DATABASE_ADMIN_URL`, `PrivilegedDbService` ou flag de superadmin. Consulte [`pg_dump` do PostgreSQL 17](https://www.postgresql.org/docs/17/app-pgdump.html#PG-DUMP-OPTIONS-ENABLE-ROW-SECURITY) para a limitação de formato.
 
-Aceite: role sem atributos elevados, sem associação a bypass, `SELECT` apenas no escopo aprovado e todas as colunas `can_insert/update/delete/truncate = false`. Em banco descartável, execute `pg_dump --enable-row-security` e confira a contagem de linhas sintéticas por tenant. O dump só é completo se todas as tabelas RLS previstas tiverem policy de leitura e o manifesto declarar sucesso. Não use a role de backup para as gravações de `disaster_recovery_executions`/trilha forense.
+## 3. Storage primário e réplica B2
 
-## 4. Disparo manual pelo owner
+Use buckets previamente criados e credenciais independentes. A credencial primária precisa gravar e ler os objetos do prefixo DR; a da réplica precisa gravar e ler o bucket/prefixo de réplica. Não conceda administração de conta ou criação de bucket. A proteção de storage lê o inventário sob `sgs_backup`, obtém os documentos referenciados e copia para a réplica; para cada objeto verifica SHA-256 e tamanho após download de volta. Objetos existentes também são comparados antes de serem preservados.
 
-Somente depois de resolver o bloqueio `DATABASE_ADMIN_URL`, cadastrar/configurar secrets pelo canal aprovado e validar permissões em infraestrutura sintética:
+O manifesto de banco contém nome lógico do backup, SHA-256, tamanho, horários, commit e resultado da conferência primária/réplica. O manifesto de proteção contém somente status, horários, commit e contagens. Nenhum manifesto ou resumo contém bucket, endpoint, caminho ou chave de objeto. Logs não mostram credenciais nem dados dos documentos.
 
-1. GitHub → **Actions** → **Disaster Recovery Backup** → **Run workflow**.
-2. Selecionar `main` somente para uma execução operacional explicitamente aprovada pelo owner. O job tem `if: github.ref == 'refs/heads/main'` e usa rótulo `production`; não disparar enquanto a intenção for apenas teste.
-3. Abrir o run e confirmar o SHA executado. Não baixar artefatos com dados reais para a estação local.
-4. No log de `Run governed backup`, conferir o resumo JSON sanitizado com `status=success`, `backupName`, `sizeBytes` e `uploaded=true`, sem copiar o log inteiro. Esse step não publica o manifesto como artefato do GitHub; o manifesto permanece no runner efêmero e não fica disponível para auditoria posterior.
-5. Exigir os steps de replicação secundária e `Verify backup exists in S3` verdes. O resumo do job contém somente preflight e a quantidade/tamanho dos objetos listados no prefixo do dia. A verificação não compara o SHA-256 do objeto remoto com o manifesto e pode encontrar um objeto do mesmo dia sem provar que é o artefato desta execução.
+## 4. Executar backup manual
 
-Qualquer segredo vazio, erro ou step ignorado é `FAIL`/`BLOCKED`, nunca aprovação por inferência. O preflight atual não valida todos os 15 nomes e não testa permissões. Com o contrato atual, resumo verde prova apenas que os comandos terminaram e que objetos acima do tamanho mínimo foram listados; não é suficiente para declarar integridade durável do backup comprovada. Para fechar esse gate, o workflow precisa publicar um resumo sanitizado com SHA-256 do dump, tamanho, status de upload e verificação remota do mesmo objeto por checksum, sem expor bucket/path sensível nem dados.
+1. Confirme que a migration 0432 foi aplicada, que `sgs_backup` está habilitada e que os 15 Repository secrets e as Actions variables necessárias estão cadastrados.
+2. No GitHub, abra **Actions → Disaster Recovery Backup → Run workflow** e selecione `main`. O job não usa Environment secrets. A execução agenda uma cópia do banco e a replicação do storage governado.
+3. No resumo do job, confirme `status=success`, tamanho maior que zero, SHA-256 verificado no primário e na réplica, e status/counts da proteção de storage. Confirme que ambos os passos terminaram sem valores de configuração ausentes.
+4. Copie o `Backup` exibido no resumo do passo do backup. Esse identificador é a entrada do workflow de restore. Não copie logs completos nem baixe objetos para a estação local.
 
-## 5. Critério separado para restore comprovado
+Uma execução só comprova o backup se o job terminar verde e ambos os checksums remotos corresponderem ao manifesto. Um resultado local ou o CI sintético não comprova a execução de backup neste banco.
 
-Restore só é comprovado quando um workflow descartável independente:
+## 5. Executar restore isolado manual
 
-1. baixa o artefato exato do backup e valida checksum contra manifesto confiável;
-2. restaura em um PostgreSQL efêmero isolado, sem endereço ou credencial de produção;
-3. executa `pg_restore` e as verificações pós-restore/`dr:scan` esperadas;
-4. compara contagens e invariantes sintéticos conhecidos e publica resumo sem dados, URLs ou secrets;
-5. destrói o banco efêmero ao final e registra SHA do backup, SHA do workflow e resultado terminal.
+O workflow **Disaster Recovery Restore** aceita somente `workflow_dispatch`, somente a branch `main` e o owner do repositório. Ele lê o objeto do storage primário, valida SHA e tamanho contra o manifesto, restaura em um PostgreSQL efêmero do runner e executa `dr:scan --trail=manifest`. A role de restore exige banco vazio, PostgreSQL local efêmero e nome `sgs_dr_restore`; nunca aceita o Neon como destino. O job não publica artifacts e não faz upload ao storage.
 
-O workflow de backup atual não faz esses passos e não existe workflow dedicado de restore remoto entre os workflows versionados observados nesta branch. Portanto, um backup verde não comprova restore; **restore permanece NÃO COMPROVADO** até existir e passar essa validação isolada. Não restaurar backup com dados reais neste fluxo autorizado a usar somente dados sintéticos.
+1. Faça backup aprovado no passo anterior e copie o identificador lógico `Backup` do resumo.
+2. Abra **Actions → Disaster Recovery Restore → Run workflow**, selecione `main` e informe somente esse nome no input `backup_name`.
+3. Confirme no resumo `status=success`, checksum e tamanho verificados antes do restore, integridade sem issues críticos/altos e contagens por tabela. O workflow não mostra linhas, conteúdo de documentos, URLs, hashes, chaves ou nomes de buckets.
+4. Se a entrada ou a integridade falhar, trate o restore como não comprovado. Não repita em um destino não efêmero e não aprove um scan incompleto.
+
+O CI com PostgreSQL e MinIO prova upload, download, comparação dos hashes no primário/réplica, restore e `dr:scan` usando apenas fixtures sintéticas. Isso é uma prova de integração de software, não uma comprovação de restore de um backup real.

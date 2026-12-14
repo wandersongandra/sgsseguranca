@@ -18,6 +18,8 @@ export const DISASTER_RECOVERY_EXECUTION_STATUSES = [
   'partial',
 ] as const;
 
+import type { DrBackupStorageAccess } from '../../shared/services/document-storage.service';
+
 export type DisasterRecoveryExecutionStatus =
   (typeof DISASTER_RECOVERY_EXECUTION_STATUSES)[number];
 
@@ -111,6 +113,7 @@ export type DisasterRecoveryIntegrityScanOptions = {
   verifyHashes?: boolean;
   includeOrphans?: boolean;
   limitPerSource?: number;
+  backupRoleStorageAccess?: DrBackupStorageAccess;
 };
 
 export type DisasterRecoveryIntegrityScanSummary = {

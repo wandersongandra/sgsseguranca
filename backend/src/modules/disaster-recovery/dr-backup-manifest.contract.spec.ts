@@ -1,0 +1,204 @@
+jest.mock('../../../scripts/disaster-recovery/common', () => {
+  const actual = jest.requireActual<
+    typeof import('../../../scripts/disaster-recovery/common')
+  >('../../../scripts/disaster-recovery/common');
+  return {
+    ...actual,
+    appendAuditLog: jest.fn().mockResolvedValue(undefined),
+    withNestAppContext: jest.fn(),
+  };
+});
+
+jest.mock('../../../scripts/disaster-recovery/manifest-backup', () => {
+  const actual = jest.requireActual<
+    typeof import('../../../scripts/disaster-recovery/manifest-backup')
+  >('../../../scripts/disaster-recovery/manifest-backup');
+  return {
+    ...actual,
+    runManifestBackup: jest.fn().mockResolvedValue({
+      backupName: 'synthetic-backup',
+      status: 'success',
+      sha256: 'a'.repeat(64),
+      sizeBytes: 12,
+      completedAt: '2026-12-13T00:00:00.000Z',
+      commit: 'synthetic',
+      primarySha256Matches: true,
+      replicaSha256Matches: true,
+    }),
+  };
+});
+
+import * as fs from 'fs/promises';
+import * as os from 'os';
+import * as path from 'path';
+import { main } from '../../../scripts/dr-backup';
+import {
+  assertBackupRolePreflight,
+  resolveBackupRoleConfig,
+} from '../../../scripts/disaster-recovery/manifest-backup';
+import { resolveRestoreTarget } from '../../../scripts/disaster-recovery/manifest-restore';
+import { buildPgDumpArgs } from '../../../scripts/disaster-recovery/common';
+import * as common from '../../../scripts/disaster-recovery/common';
+
+describe('DR backup manifest mode contract', () => {
+  afterEach(() => {
+    jest.clearAllMocks();
+    delete process.env.PGOPTIONS;
+  });
+
+  it('preserva o contexto legado e remove PGOPTIONS no dump sgs_backup', () => {
+    process.env.PGOPTIONS = '-c statement_timeout=5000';
+    const config = {
+      host: '127.0.0.1',
+      port: 5432,
+      username: 'sgs_backup',
+      password: 'synthetic-only',
+      database: 'sgs_test',
+      target: 'synthetic',
+    };
+
+    const legacy = buildPgDumpArgs(config, 'legacy.dump');
+    const manifest = buildPgDumpArgs(config, 'manifest.dump', {
+      superAdminContext: false,
+      rowSecuritySafeOutput: true,
+    });
+
+    expect(legacy.env.PGOPTIONS).toContain('app.is_super_admin=true');
+    expect(manifest.env.PGOPTIONS).toBeUndefined();
+    expect(manifest.env.PGPASSWORD).toBe('synthetic-only');
+    expect(manifest.args).toContain('--format=plain');
+    expect(manifest.args).toContain('--enable-row-security');
+    expect(manifest.args).toContain('--inserts');
+    expect(manifest.args).not.toContain('--format=custom');
+    expect(legacy.args).toContain('--format=custom');
+    expect(legacy.args).not.toContain('--inserts');
+  });
+
+  it('aceita somente URL para sgs_backup e aplica política TLS explícita', () => {
+    const config = resolveBackupRoleConfig({
+      NODE_ENV: 'test',
+      DATABASE_SSL: 'false',
+      DR_BACKUP_DATABASE_URL:
+        'postgresql://sgs_backup:synthetic-only@127.0.0.1:5432/sgs_test',
+    });
+    expect(config.username).toBe('sgs_backup');
+    expect(config.host).toBe('127.0.0.1');
+    expect(() =>
+      resolveBackupRoleConfig({
+        NODE_ENV: 'test',
+        DR_BACKUP_DATABASE_URL:
+          'postgresql://postgres:synthetic-only@127.0.0.1:5432/sgs_test',
+      }),
+    ).toThrow('Backup database URL must target the sgs_backup role.');
+  });
+
+  it('restringe o restore manifest a um banco PostgreSQL local efêmero', () => {
+    expect(
+      resolveRestoreTarget({
+        NODE_ENV: 'test',
+        DR_RESTORE_DATABASE_URL:
+          'postgresql://postgres:synthetic@127.0.0.1:5432/sgs_dr_restore',
+      }),
+    ).toMatchObject({
+      host: '127.0.0.1',
+      username: 'postgres',
+      database: 'sgs_dr_restore',
+    });
+    expect(() =>
+      resolveRestoreTarget({
+        NODE_ENV: 'test',
+        DR_RESTORE_DATABASE_URL:
+          'postgresql://postgres:synthetic@db.example.invalid:5432/sgs_dr_restore',
+      }),
+    ).toThrow('restore_target_not_ephemeral');
+    expect(() =>
+      resolveRestoreTarget({
+        NODE_ENV: 'test',
+        DR_RESTORE_DATABASE_URL:
+          'postgresql://postgres:synthetic@127.0.0.1:5432/production',
+      }),
+    ).toThrow('restore_target_not_ephemeral');
+  });
+
+  it('bloqueia tabela RLS sem policy e cita somente a tabela', async () => {
+    const client = {
+      query: jest
+        .fn()
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              role_name: 'sgs_backup',
+              rolcanlogin: true,
+              rolinherit: false,
+              rolsuper: false,
+              rolcreatedb: false,
+              rolcreaterole: false,
+              rolreplication: false,
+              rolbypassrls: false,
+              super_admin_context: null,
+              has_role_membership: false,
+              can_create_schemas: false,
+              can_write_tables: false,
+              can_write_sequences: false,
+              can_execute_security_definer: false,
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          rows: [{ table_name: 'public.synthetic_rls_without_policy' }],
+        }),
+    };
+
+    await expect(
+      assertBackupRolePreflight(client as never),
+    ).rejects.toThrow('rls_policy_missing:public.synthetic_rls_without_policy');
+    expect(client.query).toHaveBeenCalledTimes(2);
+    const policyQuery = String(client.query.mock.calls[1]?.[0] || '');
+    const roleQuery = String(client.query.mock.calls[0]?.[0] || '');
+    expect(policyQuery).toContain('p.polpermissive');
+    expect(policyQuery).toContain('NOT p.polpermissive');
+    expect(policyQuery).toContain('0 = ANY(p.polroles)');
+    expect(roleQuery).toContain('has_function_privilege');
+    expect(roleQuery).toContain('has_database_privilege');
+  });
+
+  it('exige TLS e senha para conexões remotas mesmo em NODE_ENV=test', () => {
+    expect(() =>
+      resolveBackupRoleConfig({
+        NODE_ENV: 'test',
+        DATABASE_SSL: 'false',
+        DR_BACKUP_DATABASE_URL:
+          'postgresql://sgs_backup:fake@db.example.invalid:5432/sgs_test',
+      }),
+    ).toThrow('Backup database connection requires credentials and TLS.');
+
+    const config = resolveBackupRoleConfig({
+      NODE_ENV: 'test',
+      DATABASE_SSL: 'true',
+      DR_BACKUP_DATABASE_URL:
+        'postgresql://sgs_backup:fake@db.example.invalid:5432/sgs_test',
+    });
+    expect(config.ssl).toEqual({ rejectUnauthorized: true });
+  });
+
+  it('seleciona --trail=manifest sem inicializar Nest', async () => {
+    const log = jest.spyOn(console, 'log').mockImplementation();
+    await main(['--trail=manifest']);
+    expect(common.withNestAppContext).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledTimes(1);
+    log.mockRestore();
+  });
+
+  it('mantém o caminho legado selecionado quando --trail não é informado', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sgs-dr-backup-contract-'));
+    const log = jest.spyOn(console, 'log').mockImplementation();
+    try {
+      await main(['--dry-run', `--backup-root=${root}`]);
+      expect(common.withNestAppContext).not.toHaveBeenCalled();
+      expect(log).toHaveBeenCalledTimes(1);
+    } finally {
+      log.mockRestore();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+});

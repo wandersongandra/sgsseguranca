@@ -126,23 +126,19 @@ export async function statFile(filePath: string): Promise<number> {
 }
 
 export function checkCommandAvailable(command: string): boolean {
-  const result =
-    command === 'pg_dump'
-      ? spawnSync('pg_dump', ['--version'], { stdio: 'ignore', shell: false })
-      : command === 'pg_restore'
-        ? spawnSync('pg_restore', ['--version'], {
-            stdio: 'ignore',
-            shell: false,
-          })
-        : command === 'node'
-          ? spawnSync('node', ['--version'], {
-              stdio: 'ignore',
-              shell: false,
-            })
-          : undefined;
-  if (!result) {
-    return false;
-  }
+  const executableByCommand: Record<string, string> = {
+    pg_dump: 'pg_dump',
+    pg_restore: 'pg_restore',
+    psql: 'psql',
+    node: 'node',
+  };
+  const executable = executableByCommand[command];
+  if (!executable) return false;
+
+  const result = spawnSync(executable, ['--version'], {
+    stdio: 'ignore',
+    shell: false,
+  });
   return result.status === 0;
 }
 
@@ -159,14 +155,16 @@ export async function runCommand(input: {
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: false,
     };
-    const child =
-      input.command === 'pg_dump'
-        ? spawn('pg_dump', input.args, options)
-        : input.command === 'pg_restore'
-          ? spawn('pg_restore', input.args, options)
-          : input.command === 'node'
-            ? spawn('node', input.args, options)
-            : undefined;
+    const executableByCommand: Record<string, string> = {
+      pg_dump: 'pg_dump',
+      pg_restore: 'pg_restore',
+      psql: 'psql',
+      node: 'node',
+    };
+    const executable = executableByCommand[input.command];
+    const child = executable
+      ? spawn(executable, input.args, options)
+      : undefined;
 
     if (!child) {
       reject(new Error(`Comando não permitido: ${input.command}`));
@@ -238,6 +236,10 @@ export function buildPgEnv(baseEnv?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 export function buildPgDumpArgs(
   config: DatabaseRuntimeConfig,
   outputFilePath: string,
+  options: {
+    superAdminContext?: boolean;
+    rowSecuritySafeOutput?: boolean;
+  } = {},
 ): { args: string[]; env: NodeJS.ProcessEnv } {
   const schemas = (process.env.DR_BACKUP_SCHEMAS || 'public')
     .split(',')
@@ -245,10 +247,11 @@ export function buildPgDumpArgs(
     .filter((schema) => schema.length > 0);
 
   const args = [
-    '--format=custom',
+    `--format=${options.rowSecuritySafeOutput ? 'plain' : 'custom'}`,
     '--no-owner',
     '--no-privileges',
     '--enable-row-security',
+    ...(options.rowSecuritySafeOutput ? ['--inserts'] : []),
     `--file=${outputFilePath}`,
     ...schemas.map((schema) => `--schema=${schema}`),
   ];
@@ -256,7 +259,9 @@ export function buildPgDumpArgs(
   const env = buildPgEnv();
   const basePgOptions = (env.PGOPTIONS || '').trim();
   const superAdminOption = '-c app.is_super_admin=true';
-  if (!basePgOptions.includes(superAdminOption)) {
+  if (options.superAdminContext === false) {
+    delete env.PGOPTIONS;
+  } else if (!basePgOptions.includes(superAdminOption)) {
     env.PGOPTIONS = [basePgOptions, superAdminOption]
       .filter((part) => part.length > 0)
       .join(' ');
@@ -321,6 +326,7 @@ export async function withTemporaryEnv<T>(
 export async function withNestAppContext<T>(
   overrides: AppContextEnvOverrides,
   fn: (app: import('@nestjs/common').INestApplicationContext) => Promise<T>,
+  options: { logger?: false | ('error' | 'warn' | 'log' | 'debug' | 'verbose')[] } = {},
 ): Promise<T> {
   return withTemporaryEnv(overrides, async () => {
     const [{ NestFactory }, { AppModule }] = await Promise.all([
@@ -329,7 +335,7 @@ export async function withNestAppContext<T>(
     ]);
 
     const app = await NestFactory.createApplicationContext(AppModule, {
-      logger: ['error', 'warn', 'log'],
+      logger: options.logger === false ? false : options.logger || ['error', 'warn', 'log'],
     });
 
     try {

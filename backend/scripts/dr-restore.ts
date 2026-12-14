@@ -42,8 +42,20 @@ type RestoreManifest = {
   notes: string[];
 };
 
-async function main() {
-  const args = parseCliArgs(process.argv.slice(2));
+export async function main(argv = process.argv.slice(2)) {
+  const args = parseCliArgs(argv);
+  if (getStringArg(args, 'trail') === 'manifest') {
+    if (!hasFlag(args, 'execute') || hasFlag(args, 'dry-run')) {
+      throw new Error('manifest_restore_requires_execute');
+    }
+    const { runManifestRestore } = await import('./disaster-recovery/manifest-restore');
+    const summary = await runManifestRestore();
+    console.log(JSON.stringify({
+      status: 'success',
+      checksumVerified: summary.checksumVerified,
+    }));
+    return;
+  }
   const execute = hasFlag(args, 'execute');
   const dryRun = !execute || hasFlag(args, 'dry-run');
   const manifestPath = path.resolve(
@@ -341,14 +353,22 @@ async function runPostRestoreSqlValidation(targetDatabaseUrl: string) {
   }
 }
 
-main()
-  .then(() => {
-    process.exit(0);
-  })
-  .catch((error) => {
-    console.error(
-      '[DR][RESTORE] Falha:',
-      error instanceof Error ? error.message : error,
-    );
-    process.exit(1);
-  });
+if (require.main === module) {
+  main()
+    .then(() => {
+      process.exit(0);
+    })
+    .catch((error) => {
+      const manifestMode =
+        getStringArg(parseCliArgs(process.argv.slice(2)), 'trail') === 'manifest';
+      if (manifestMode) {
+        console.error('[DR][RESTORE] Falha: status=failed');
+      } else {
+        console.error(
+          '[DR][RESTORE] Falha:',
+          error instanceof Error ? error.message : error,
+        );
+      }
+      process.exit(1);
+    });
+}
