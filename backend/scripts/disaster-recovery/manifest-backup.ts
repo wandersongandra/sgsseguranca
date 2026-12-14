@@ -220,24 +220,38 @@ export async function assertBackupRolePreflight(
     `)
   ).rows;
 
-  const roleInvalid =
-    !identity ||
-    identity.role_name !== 'sgs_backup' ||
-    identity.rolcanlogin !== true ||
-    identity.rolinherit !== false ||
+  let roleInvalidReason: string | undefined;
+  if (!identity) {
+    roleInvalidReason = 'identity_missing';
+  } else if (identity.role_name !== 'sgs_backup') {
+    roleInvalidReason = 'role_name';
+  } else if (identity.rolcanlogin !== true) {
+    roleInvalidReason = 'login';
+  } else if (identity.rolinherit !== false) {
+    roleInvalidReason = 'inherit';
+  } else if (
     identity.rolsuper === true ||
     identity.rolcreatedb === true ||
     identity.rolcreaterole === true ||
     identity.rolreplication === true ||
-    identity.rolbypassrls === true ||
-    identity.super_admin_context === 'true' ||
-    identity.has_role_membership === true ||
-    identity.can_create_schemas === true ||
-    identity.can_write_tables === true ||
-    identity.can_write_sequences === true ||
-    identity.can_execute_security_definer === true;
-  if (roleInvalid) {
-    throw new Error('backup_role_invalid');
+    identity.rolbypassrls === true
+  ) {
+    roleInvalidReason = 'elevated_attributes';
+  } else if (identity.super_admin_context === 'true') {
+    roleInvalidReason = 'super_admin_context';
+  } else if (identity.has_role_membership === true) {
+    roleInvalidReason = 'role_membership';
+  } else if (identity.can_create_schemas === true) {
+    roleInvalidReason = 'database_create';
+  } else if (identity.can_write_tables === true) {
+    roleInvalidReason = 'table_write';
+  } else if (identity.can_write_sequences === true) {
+    roleInvalidReason = 'sequence_write';
+  } else if (identity.can_execute_security_definer === true) {
+    roleInvalidReason = 'security_definer_execute';
+  }
+  if (roleInvalidReason) {
+    throw new Error(`backup_role_invalid:${roleInvalidReason}`);
   }
 
   const missingPolicies = (

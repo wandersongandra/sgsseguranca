@@ -240,6 +240,22 @@ describe('DR backup manifest mode contract', () => {
     expect(roleQuery).toContain('has_database_privilege');
   });
 
+  it('classifica role inválida sem incluir valores da conexão', async () => {
+    const query = jest
+      .fn<Promise<{ rows: Array<Record<string, unknown>> }>, [string]>()
+      .mockResolvedValueOnce({ rows: [{ role_name: 'synthetic-role' }] });
+    const client = {
+      connect: jest.fn().mockResolvedValue(undefined),
+      end: jest.fn().mockResolvedValue(undefined),
+      query,
+    };
+
+    await expect(assertBackupRolePreflight(client)).rejects.toThrow(
+      'backup_role_invalid:role_name',
+    );
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
   it('exige TLS e senha para conexões remotas mesmo em NODE_ENV=test', () => {
     expect(() =>
       resolveBackupRoleConfig({

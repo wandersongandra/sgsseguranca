@@ -428,7 +428,15 @@ if (require.main === module) {
     .catch(async (error) => {
       const message = error instanceof Error ? error.message : '';
       const missingPolicyPrefix = 'rls_policy_missing:';
-      if (message.startsWith(missingPolicyPrefix)) {
+      const invalidRolePrefix = 'backup_role_invalid:';
+      if (message.startsWith(invalidRolePrefix)) {
+        const reason = message.slice(invalidRolePrefix.length);
+        if (/^[a-z_]+$/.test(reason)) {
+          console.error(`[DR][BACKUP] Falha: backup_role_invalid:${reason}`);
+        } else {
+          console.error('[DR][BACKUP] Falha: backup_role_invalid');
+        }
+      } else if (message.startsWith(missingPolicyPrefix)) {
         const tableNames = message
           .slice(missingPolicyPrefix.length)
           .split(',')

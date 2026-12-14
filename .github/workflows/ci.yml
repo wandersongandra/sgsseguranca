@@ -1217,7 +1217,18 @@ jobs:
           output=$(npm run dr:backup -- --trail=manifest --label=policy-negative 2>&1)
           status=$?
           set -e
-          if [ "$status" -eq 0 ] || [[ "$output" != *'public.dr_ci_missing_policy_probe'* ]]; then
+          if [ "$status" -eq 0 ]; then
+            echo 'BACKUP_PREFLIGHT_RESULT=unexpected_success'
+            exit 1
+          fi
+          if [[ "$output" != *'public.dr_ci_missing_policy_probe'* ]]; then
+            role_reason=$(printf '%s\n' "$output" | sed -n 's/.*backup_role_invalid:\([a-z_]*\).*/\1/p' | head -n 1)
+            if [ -n "$role_reason" ]; then
+              printf 'BACKUP_PREFLIGHT_ROLE_FAILURE=%s\n' "$role_reason"
+            else
+              echo 'BACKUP_PREFLIGHT_RESULT=unexpected_failure'
+            fi
+            echo 'BACKUP_PREFLIGHT_PROBE_TABLE_LISTED=false'
             echo 'The manifest backup preflight did not reject the synthetic RLS table.'
             exit 1
           fi
