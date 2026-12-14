@@ -175,28 +175,100 @@ describe('AppModule production environment validation', () => {
     expect(getCustomMessage(result)).toContain('DATABASE_SSL_ALLOW_INSECURE');
   });
 
-  it('bloqueia bucket DR sem endpoint de réplica', () => {
-    const result = validate({
-      ...productionEnv,
-      DR_STORAGE_REPLICA_ENDPOINT: '',
-    });
+  const unconfiguredReplica = {
+    DR_STORAGE_REPLICA_BUCKET: '',
+    DR_STORAGE_REPLICA_ENDPOINT: '',
+    DR_STORAGE_REPLICA_ACCESS_KEY_ID: '',
+    DR_STORAGE_REPLICA_SECRET_ACCESS_KEY: '',
+    DR_STORAGE_REPLICA_FORCE_PATH_STYLE: false,
+  };
+
+  function expectReplicaError(
+    values: Record<string, unknown>,
+    expectedDetail: string,
+  ) {
+    const result = validate(values);
+    const message = getCustomMessage(result);
 
     expect(result.error).toBeDefined();
-    expect(getCustomMessage(result)).toContain(
-      'DR_STORAGE_REPLICA_BUCKET foi configurado',
+    expect(message).toContain('Configuração da réplica de DR inválida');
+    expect(message).toContain(expectedDetail);
+    for (const secret of [
+      'primary-test-access-key',
+      'primary-test-secret',
+      'dr-test-access-key',
+      'dr-test-secret',
+    ]) {
+      expect(message).not.toContain(secret);
+    }
+  }
+
+  it('aceita produção sem réplica de DR configurada', () => {
+    const result = validate({ ...productionEnv, ...unconfiguredReplica });
+
+    expect(result.error).toBeUndefined();
+  });
+
+  it('bloqueia bucket DR sem endpoint de réplica', () => {
+    expectReplicaError(
+      { ...productionEnv, DR_STORAGE_REPLICA_ENDPOINT: '' },
+      'DR_STORAGE_REPLICA_ENDPOINT',
     );
   });
 
   it('exige credenciais DR canônicas mesmo quando credenciais primárias existem', () => {
-    const result = validate({
-      ...productionEnv,
-      DR_STORAGE_REPLICA_ACCESS_KEY_ID: '',
-      DR_STORAGE_REPLICA_SECRET_ACCESS_KEY: '',
-    });
+    expectReplicaError(
+      {
+        ...productionEnv,
+        DR_STORAGE_REPLICA_ACCESS_KEY_ID: '',
+        DR_STORAGE_REPLICA_SECRET_ACCESS_KEY: '',
+      },
+      'DR_STORAGE_REPLICA_ACCESS_KEY_ID, DR_STORAGE_REPLICA_SECRET_ACCESS_KEY',
+    );
+  });
 
-    expect(result.error).toBeDefined();
-    expect(getCustomMessage(result)).toContain(
-      'DR_STORAGE_REPLICA_BUCKET foi configurado',
+  it('exige o bucket da réplica quando só endpoint e credenciais de DR existem', () => {
+    expectReplicaError(
+      { ...productionEnv, DR_STORAGE_REPLICA_BUCKET: '' },
+      'DR_STORAGE_REPLICA_BUCKET',
+    );
+  });
+
+  it('exige a réplica completa quando só a credencial de DR foi informada', () => {
+    expectReplicaError(
+      {
+        ...productionEnv,
+        ...unconfiguredReplica,
+        DR_STORAGE_REPLICA_ACCESS_KEY_ID: 'dr-test-access-key',
+      },
+      'DR_STORAGE_REPLICA_BUCKET, DR_STORAGE_REPLICA_ENDPOINT, DR_STORAGE_REPLICA_SECRET_ACCESS_KEY',
+    );
+  });
+
+  it('bloqueia réplica de DR no mesmo bucket do storage primário', () => {
+    expectReplicaError(
+      { ...productionEnv, DR_STORAGE_REPLICA_BUCKET: 'sgs-01' },
+      'replica bucket must be independent',
+    );
+  });
+
+  it('bloqueia réplica de DR com a chave de acesso do storage primário', () => {
+    expectReplicaError(
+      {
+        ...productionEnv,
+        DR_STORAGE_REPLICA_ACCESS_KEY_ID: 'primary-test-access-key',
+      },
+      'replica access key must be independent',
+    );
+  });
+
+  it('bloqueia réplica de DR com o segredo do storage primário', () => {
+    expectReplicaError(
+      {
+        ...productionEnv,
+        DR_STORAGE_REPLICA_SECRET_ACCESS_KEY: 'primary-test-secret',
+      },
+      'replica secret must be independent',
     );
   });
 
