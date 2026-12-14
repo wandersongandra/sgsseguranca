@@ -10,6 +10,8 @@ import {
   hasFlag,
   parseCliArgs,
   runWithSuperAdminContext,
+  sanitizeOperatorPath,
+  sanitizePathSegment,
   withNestAppContext,
   writeJsonFile,
 } from './disaster-recovery/common';
@@ -145,17 +147,23 @@ export async function main(argv = process.argv.slice(2)) {
   );
   const outputPath = path.resolve(
     process.cwd(),
-    getStringArg(args, 'output') ||
-      path.join(
-        process.env.DR_BACKUP_ROOT || DISASTER_RECOVERY_DEFAULT_BACKUP_ROOT,
-        'reports',
-        environment,
-        `integrity-scan-${new Date().toISOString().replace(/[:.]/g, '-')}.json`,
-      ),
+    sanitizeOperatorPath(
+      getStringArg(args, 'output') ||
+        path.join(
+          sanitizeOperatorPath(
+            process.env.DR_BACKUP_ROOT || DISASTER_RECOVERY_DEFAULT_BACKUP_ROOT,
+          ),
+          'reports',
+          sanitizePathSegment(environment),
+          `integrity-scan-${new Date().toISOString().replace(/[:.]/g, '-')}.json`,
+        ),
+    ),
   );
   const auditPath = path.resolve(
     process.cwd(),
-    process.env.DR_BACKUP_ROOT || DISASTER_RECOVERY_DEFAULT_BACKUP_ROOT,
+    sanitizeOperatorPath(
+      process.env.DR_BACKUP_ROOT || DISASTER_RECOVERY_DEFAULT_BACKUP_ROOT,
+    ),
     'audit',
     'integrity-scan.jsonl',
   );
@@ -283,7 +291,8 @@ if (require.main === module) {
     })
     .catch((error) => {
       const manifestMode =
-        getStringArg(parseCliArgs(process.argv.slice(2)), 'trail') === 'manifest';
+        getStringArg(parseCliArgs(process.argv.slice(2)), 'trail') ===
+        'manifest';
       console.error(
         manifestMode
           ? '[DR][SCAN] Falha: status=failed'

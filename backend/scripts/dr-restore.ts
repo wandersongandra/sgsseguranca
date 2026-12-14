@@ -15,6 +15,9 @@ import {
   parseCliArgs,
   runWithSuperAdminContext,
   runCommand,
+  resolveManifestArtifactPath,
+  sanitizeOperatorPath,
+  sanitizePathSegment,
   withNestAppContext,
   writeJsonFile,
 } from './disaster-recovery/common';
@@ -48,19 +51,28 @@ export async function main(argv = process.argv.slice(2)) {
     if (!hasFlag(args, 'execute') || hasFlag(args, 'dry-run')) {
       throw new Error('manifest_restore_requires_execute');
     }
-    const { runManifestRestore } = await import('./disaster-recovery/manifest-restore');
+    const { runManifestRestore } =
+      await import('./disaster-recovery/manifest-restore');
     const summary = await runManifestRestore();
-    console.log(JSON.stringify({
-      status: 'success',
-      checksumVerified: summary.checksumVerified,
-    }));
+    console.log(
+      JSON.stringify({
+        status: 'success',
+        checksumVerified: summary.checksumVerified,
+      }),
+    );
     return;
   }
   const execute = hasFlag(args, 'execute');
   const dryRun = !execute || hasFlag(args, 'dry-run');
+  const manifestPathInput = getStringArg(args, 'backup-manifest');
+  if (!manifestPathInput) {
+    throw new Error(
+      'Informe --backup-manifest=/caminho/para/manifest.json para restaurar o backup.',
+    );
+  }
   const manifestPath = path.resolve(
     process.cwd(),
-    getStringArg(args, 'backup-manifest') || '',
+    sanitizeOperatorPath(manifestPathInput),
   );
   const explicitBackupPath = getStringArg(args, 'backup-file');
   const triggerSource = getStringArg(args, 'trigger-source') || 'manual';
@@ -86,14 +98,16 @@ export async function main(argv = process.argv.slice(2)) {
   const skipPostRestoreScan = hasFlag(args, 'skip-post-restore-scan');
   const outputPath = path.resolve(
     process.cwd(),
-    getStringArg(args, 'output') ||
-      path.join(
-        'output',
-        'disaster-recovery',
-        'reports',
-        targetEnvironment,
-        `restore-${new Date().toISOString().replace(/[:.]/g, '-')}.json`,
-      ),
+    sanitizeOperatorPath(
+      getStringArg(args, 'output') ||
+        path.join(
+          'output',
+          'disaster-recovery',
+          'reports',
+          sanitizePathSegment(targetEnvironment),
+          `restore-${new Date().toISOString().replace(/[:.]/g, '-')}.json`,
+        ),
+    ),
   );
   const auditPath = path.resolve(
     process.cwd(),
@@ -102,12 +116,6 @@ export async function main(argv = process.argv.slice(2)) {
     'audit',
     'database-restore.jsonl',
   );
-
-  if (!manifestPath) {
-    throw new Error(
-      'Informe --backup-manifest=/caminho/para/manifest.json para restaurar o backup.',
-    );
-  }
 
   if (!targetDatabaseUrl && execute) {
     throw new Error(
@@ -130,10 +138,12 @@ export async function main(argv = process.argv.slice(2)) {
     environment?: string;
   };
 
-  const sourceBackupPath = path.resolve(
-    process.cwd(),
-    explicitBackupPath || backupManifest.artifact?.filePath || '',
-  );
+  const sourceBackupPath = explicitBackupPath
+    ? path.resolve(process.cwd(), sanitizeOperatorPath(explicitBackupPath))
+    : resolveManifestArtifactPath(
+        manifestPath,
+        backupManifest.artifact?.filePath || '',
+      );
   const restoreManifest: RestoreManifest = {
     version: 1,
     type: 'database_restore',
@@ -360,7 +370,8 @@ if (require.main === module) {
     })
     .catch((error) => {
       const manifestMode =
-        getStringArg(parseCliArgs(process.argv.slice(2)), 'trail') === 'manifest';
+        getStringArg(parseCliArgs(process.argv.slice(2)), 'trail') ===
+        'manifest';
       if (manifestMode) {
         console.error('[DR][RESTORE] Falha: status=failed');
       } else {

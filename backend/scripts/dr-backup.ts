@@ -24,6 +24,8 @@ import {
   runWithSuperAdminContext,
   runCommand,
   sanitizeCommandDetails,
+  sanitizeOperatorPath,
+  sanitizePathSegment,
   statFile,
   withNestAppContext,
   writeJsonFile,
@@ -96,24 +98,36 @@ export async function main(argv = process.argv.slice(2)) {
   const label = getStringArg(args, 'label');
   const backupRoot = path.resolve(
     process.cwd(),
-    getStringArg(args, 'backup-root') ||
-      process.env.DR_BACKUP_ROOT ||
-      DISASTER_RECOVERY_DEFAULT_BACKUP_ROOT,
+    sanitizeOperatorPath(
+      getStringArg(args, 'backup-root') ||
+        process.env.DR_BACKUP_ROOT ||
+        DISASTER_RECOVERY_DEFAULT_BACKUP_ROOT,
+    ),
   );
   const backupName = buildBackupArtifactName({
     environment,
     label,
   });
   const backupDir = path.join(
-    backupRoot,
+    sanitizeOperatorPath(backupRoot),
     'backups',
-    environment,
+    sanitizePathSegment(environment),
     'database',
-    backupName,
+    sanitizePathSegment(backupName),
   );
-  const artifactPath = path.join(backupDir, `${backupName}.dump`);
-  const manifestPath = path.join(backupDir, 'manifest.json');
-  const auditPath = path.join(backupRoot, 'audit', 'database-backup.jsonl');
+  const artifactPath = path.join(
+    sanitizeOperatorPath(backupDir),
+    sanitizePathSegment(`${backupName}.dump`),
+  );
+  const manifestPath = path.join(
+    sanitizeOperatorPath(backupDir),
+    'manifest.json',
+  );
+  const auditPath = path.join(
+    sanitizeOperatorPath(backupRoot),
+    'audit',
+    'database-backup.jsonl',
+  );
 
   let databaseConfig:
     | ReturnType<typeof resolveDatabaseRuntimeConfig>
@@ -235,7 +249,12 @@ export async function main(argv = process.argv.slice(2)) {
       manifest.artifact.sha256 = await computeFileSha256(artifactPath);
       manifest.artifact.sizeBytes = await statFile(artifactPath);
       const deletedPaths = await cleanupExpiredBackups(
-        path.join(backupRoot, 'backups', environment, 'database'),
+        path.join(
+          sanitizeOperatorPath(backupRoot),
+          'backups',
+          sanitizePathSegment(environment),
+          'database',
+        ),
         retentionDays,
         backupDir,
       );

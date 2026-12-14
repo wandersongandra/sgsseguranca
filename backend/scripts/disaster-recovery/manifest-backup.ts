@@ -14,6 +14,7 @@ import {
   checkCommandAvailable,
   getStringArg,
   runCommand,
+  sanitizeOperatorPath,
   type CliArgs,
 } from './common';
 import {
@@ -372,7 +373,7 @@ export async function runManifestBackup(
   const dumpKey = `${root}/${backupName}.sql`;
   const manifestKey = `${root}/manifest.json`;
   const tempDir = await fs.mkdtemp(
-    path.join(dependencies.tempRoot, 'sgs-dr-backup-'),
+    path.join(sanitizeOperatorPath(dependencies.tempRoot), 'sgs-dr-backup-'),
   );
   const dumpPath = path.join(tempDir, 'database.sql');
   const primaryDownloadPath = path.join(tempDir, 'primary-verified.sql');

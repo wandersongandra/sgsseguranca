@@ -891,11 +891,21 @@ jobs:
             IF backup_role IS NULL THEN
               RAISE EXCEPTION 'sgs_backup role missing after migrations';
             END IF;
-            IF (SELECT rolcanlogin OR rolinherit OR rolsuper OR rolcreatedb
-                       OR rolcreaterole OR rolreplication OR rolbypassrls
-                       OR rolpassword IS NOT NULL
-                  FROM pg_catalog.pg_roles WHERE oid = backup_role) THEN
-              RAISE EXCEPTION 'sgs_backup role attributes are not locked down';
+            IF (SELECT rolcanlogin
+                  FROM pg_catalog.pg_authid WHERE oid = backup_role) THEN
+              RAISE EXCEPTION 'sgs_backup unexpectedly has LOGIN after migrations';
+            END IF;
+            IF (SELECT rolinherit
+                  FROM pg_catalog.pg_authid WHERE oid = backup_role) THEN
+              RAISE EXCEPTION 'sgs_backup unexpectedly has INHERIT after migrations';
+            END IF;
+            IF (SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls
+                  FROM pg_catalog.pg_authid WHERE oid = backup_role) THEN
+              RAISE EXCEPTION 'sgs_backup has elevated role attributes after migrations';
+            END IF;
+            IF (SELECT rolpassword IS NOT NULL
+                  FROM pg_catalog.pg_authid WHERE oid = backup_role) THEN
+              RAISE EXCEPTION 'sgs_backup unexpectedly has a password after migrations';
             END IF;
             IF EXISTS (
               SELECT 1 FROM pg_catalog.pg_auth_members

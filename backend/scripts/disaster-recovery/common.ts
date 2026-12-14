@@ -18,6 +18,48 @@ export { sanitizeCommandDetails };
 type CliArgValue = string | boolean;
 export type CliArgs = Record<string, CliArgValue>;
 
+// CLI paths are operator-selected; manifest-supplied artifacts use a separate containment check.
+export function sanitizeOperatorPath(input: string): string {
+  if (!input.trim() || /[\u0000-\u001f\u007f]/.test(input)) {
+    throw new Error('DR local path is invalid.');
+  }
+  return input;
+}
+
+export function sanitizePathSegment(input: string): string {
+  const value = sanitizeOperatorPath(input);
+  if (
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(value) ||
+    value.includes('..')
+  ) {
+    throw new Error('DR path segment is invalid.');
+  }
+  return value;
+}
+
+export function resolveManifestArtifactPath(
+  manifestPath: string,
+  artifactPath: string,
+): string {
+  const manifestDirectory = path.dirname(
+    path.resolve(sanitizeOperatorPath(manifestPath)),
+  );
+  const resolved = path.resolve(
+    manifestDirectory,
+    sanitizeOperatorPath(artifactPath),
+  );
+  const relative = path.relative(manifestDirectory, resolved);
+  if (
+    !relative ||
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    throw new Error('DR manifest artifact path is outside its directory.');
+  }
+  return resolved;
+}
+
 type DatabaseRuntimeConfig =
   | {
       url: string;

@@ -40,15 +40,22 @@ import { resolveRestoreTarget } from '../../../scripts/disaster-recovery/manifes
 import {
   buildBackupStorageKey,
   buildPgDumpArgs,
+  resolveManifestArtifactPath,
+  sanitizeOperatorPath,
+  sanitizePathSegment,
 } from '../../../scripts/disaster-recovery/common';
 import * as common from '../../../scripts/disaster-recovery/common';
 
-function syntheticDatabaseUrl(host: string, database: string): string {
+function syntheticDatabaseUrl(
+  host: string,
+  database: string,
+  username = 'sgs_backup',
+): string {
   const url = new URL('postgresql://db.invalid:5432/template');
   url.hostname = host;
   url.pathname = `/${database}`;
-  url.username = 'synthetic-user';
-  url.password = 'test-only-password';
+  url.username = username;
+  url.password = 'fake';
   return url.toString();
 }
 
@@ -75,6 +82,33 @@ describe('DR backup manifest mode contract', () => {
         fileName: 'backup.dump',
       }),
     ).toThrow('Backup storage key is invalid.');
+  });
+
+  it('valida caminhos locais e mantém artefatos do manifesto no mesmo diretório', () => {
+    expect(sanitizeOperatorPath('output/backup.dump')).toBe(
+      'output/backup.dump',
+    );
+    expect(() => sanitizeOperatorPath('invalid\u0000path')).toThrow(
+      'DR local path is invalid.',
+    );
+    expect(sanitizePathSegment('backup-2026.dump')).toBe('backup-2026.dump');
+    expect(() => sanitizePathSegment('../outside.dump')).toThrow(
+      'DR path segment is invalid.',
+    );
+
+    const manifestPath = path.resolve(os.tmpdir(), 'sgs-dr', 'manifest.json');
+    expect(resolveManifestArtifactPath(manifestPath, 'backup.dump')).toBe(
+      path.resolve(os.tmpdir(), 'sgs-dr', 'backup.dump'),
+    );
+    expect(() =>
+      resolveManifestArtifactPath(manifestPath, '../outside.dump'),
+    ).toThrow('DR manifest artifact path is outside its directory.');
+    expect(() =>
+      resolveManifestArtifactPath(
+        manifestPath,
+        path.resolve(os.tmpdir(), 'outside.dump'),
+      ),
+    ).toThrow('DR manifest artifact path is outside its directory.');
   });
 
   it('preserva o contexto legado e remove PGOPTIONS no dump sgs_backup', () => {
@@ -184,7 +218,11 @@ describe('DR backup manifest mode contract', () => {
       .mockResolvedValueOnce({
         rows: [{ table_name: 'public.synthetic_rls_without_policy' }],
       });
-    const client = { query };
+    const client = {
+      connect: jest.fn().mockResolvedValue(undefined),
+      end: jest.fn().mockResolvedValue(undefined),
+      query,
+    };
 
     await expect(assertBackupRolePreflight(client)).rejects.toThrow(
       'rls_policy_missing:public.synthetic_rls_without_policy',
@@ -220,6 +258,9 @@ describe('DR backup manifest mode contract', () => {
       ),
     });
     expect(config.ssl).toEqual({ rejectUnauthorized: true });
+    expect(config.host).toBe('db.example.invalid');
+    expect(config.username).toBe('sgs_backup');
+    expect(config.password.length).toBeLessThanOrEqual(12);
   });
 
   it('seleciona --trail=manifest sem inicializar Nest', async () => {
