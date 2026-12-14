@@ -144,7 +144,7 @@ export class SafeDrNestBootstrapFailure extends Error {
 
 function getErrorShape(error: unknown): BootstrapErrorShape {
   return typeof error === 'object' && error !== null
-    ? (error as BootstrapErrorShape)
+    ? error
     : {};
 }
 
