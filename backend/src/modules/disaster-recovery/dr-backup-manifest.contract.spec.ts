@@ -260,6 +260,9 @@ describe('DR backup manifest mode contract', () => {
     expect(policyQuery).toContain(
       "current_user[[:space:]]*=[[:space:]]*''sgs_backup'''",
     );
+    expect(roleQuery).toMatch(
+      /FROM pg_catalog\.pg_roles r\s+WHERE r\.rolname = current_user/i,
+    );
     expect(roleQuery).toContain('has_function_privilege');
     expect(roleQuery).toContain('has_database_privilege');
   });

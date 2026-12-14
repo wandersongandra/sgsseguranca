@@ -239,6 +239,8 @@ export async function assertBackupRolePreflight(
                   AND n.nspname !~ '^pg_'
                   AND has_function_privilege(current_user, p.oid, 'EXECUTE')
              ) AS can_execute_security_definer
+        FROM pg_catalog.pg_roles r
+       WHERE r.rolname = current_user
       `,
       'identity',
     )
