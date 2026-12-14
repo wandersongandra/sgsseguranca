@@ -1308,7 +1308,38 @@ jobs:
         run: |
           set -euo pipefail
           before=$(PGPASSWORD=ci-postgres-password psql -h 127.0.0.1 -p 5434 -U postgres -d sst_test_dr -tAc 'SELECT count(*) FROM disaster_recovery_executions')
-          npm run dr:protect-storage -- --trail=manifest --execute --company-id="$COMPANY_ID"
+          set +e
+          protect_output=$(npm run dr:protect-storage -- --trail=manifest --execute --company-id="$COMPANY_ID" 2>&1)
+          protect_status=$?
+          set -e
+          summary=$(printf '%s\n' "$protect_output" | sed -nE 's/.*(\{"status":"(success|failed)","inventory":[0-9]+,"copied":[0-9]+,"skippedExisting":[0-9]+,"sourceMissing":[0-9]+,"failed":[0-9]+\}).*/\1/p' | tail -n 1)
+          if [ -n "$summary" ]; then
+            printf '%s\n' "$summary"
+          fi
+          if [ "$protect_status" -ne 0 ]; then
+            sqlstate=$(printf '%s\n' "$protect_output" | sed -nE 's/.*(SQLSTATE|code)[^0-9A-Z]*([0-9A-Z]{5}).*/\2/ip' | grep -E '^(42P01|42501|42703|42883|42601|28P01|3D000|08001|08006|23503|23505|40001|40P01|0A000|55000|57014|XX000)$' | head -n 1 || true)
+            case "$protect_output" in
+              *"storage_manifest_integrity_invalid"*) failure_class='manifest_integrity' ;;
+              *"storage_protection_failed"*) failure_class='replication_summary_failed' ;;
+              *"backup_database_url_missing"*) failure_class='database_url_missing' ;;
+              *"backup_name_missing"*) failure_class='backup_name_missing' ;;
+              *"permission denied"*) failure_class='postgres_permission_denied' ;;
+              *"does not exist"*) failure_class='postgres_object_missing' ;;
+              *"AccessDenied"*|*"InvalidAccessKeyId"*|*"SignatureDoesNotMatch"*) failure_class='object_store_auth' ;;
+              *"ECONNREFUSED"*|*"ENOTFOUND"*|*"ETIMEDOUT"*) failure_class='network' ;;
+              *)
+                if [ -n "$sqlstate" ]; then
+                  failure_class="postgres_${sqlstate,,}"
+                elif [[ "$protect_output" == *"[DR][STORAGE] Falha: status=failed"* ]]; then
+                  failure_class='cli_failed'
+                else
+                  failure_class='unclassified'
+                fi
+                ;;
+            esac
+            printf 'DR_STORAGE_STATUS=failed\nDR_STORAGE_FAILURE_CLASS=%s\n' "$failure_class"
+            exit "$protect_status"
+          fi
           after=$(PGPASSWORD=ci-postgres-password psql -h 127.0.0.1 -p 5434 -U postgres -d sst_test_dr -tAc 'SELECT count(*) FROM disaster_recovery_executions')
           if [ "$before" != "$after" ]; then
             echo 'Manifest storage protection wrote a database execution record.'
