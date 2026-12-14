@@ -91,6 +91,35 @@ export function getStringArg(args: CliArgs, key: string): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
+export function buildBackupStorageKey(input: {
+  prefix: string;
+  environment: string;
+  backupName: string;
+  fileName: string;
+}): string {
+  const prefix = input.prefix.trim().replace(/^\/+|\/+$/g, '');
+  const fileName = input.fileName.trim();
+  if (
+    !/^[A-Za-z0-9._/-]+$/.test(prefix) ||
+    prefix.includes('..') ||
+    !/^[A-Za-z0-9_-]{1,40}$/.test(input.environment) ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/.test(input.backupName) ||
+    input.backupName.includes('..') ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(fileName) ||
+    fileName.includes('..')
+  ) {
+    throw new Error('Backup storage key is invalid.');
+  }
+
+  return [
+    prefix,
+    input.environment,
+    'database',
+    input.backupName,
+    fileName,
+  ].join('/');
+}
+
 export function hasFlag(args: CliArgs, key: string): boolean {
   return args[key] === true;
 }
@@ -126,20 +155,20 @@ export async function statFile(filePath: string): Promise<number> {
 }
 
 export function checkCommandAvailable(command: string): boolean {
-  const executableByCommand: Record<string, string> = {
-    pg_dump: 'pg_dump',
-    pg_restore: 'pg_restore',
-    psql: 'psql',
-    node: 'node',
-  };
-  const executable = executableByCommand[command];
-  if (!executable) return false;
+  const options: SpawnOptions = { stdio: 'ignore', shell: false };
 
-  const result = spawnSync(executable, ['--version'], {
-    stdio: 'ignore',
-    shell: false,
-  });
-  return result.status === 0;
+  switch (command) {
+    case 'pg_dump':
+      return spawnSync('pg_dump', ['--version'], options).status === 0;
+    case 'pg_restore':
+      return spawnSync('pg_restore', ['--version'], options).status === 0;
+    case 'psql':
+      return spawnSync('psql', ['--version'], options).status === 0;
+    case 'node':
+      return spawnSync('node', ['--version'], options).status === 0;
+    default:
+      return false;
+  }
 }
 
 export async function runCommand(input: {
@@ -155,16 +184,21 @@ export async function runCommand(input: {
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: false,
     };
-    const executableByCommand: Record<string, string> = {
-      pg_dump: 'pg_dump',
-      pg_restore: 'pg_restore',
-      psql: 'psql',
-      node: 'node',
-    };
-    const executable = executableByCommand[input.command];
-    const child = executable
-      ? spawn(executable, input.args, options)
-      : undefined;
+    let child: ReturnType<typeof spawn> | undefined;
+    switch (input.command) {
+      case 'pg_dump':
+        child = spawn('pg_dump', input.args, options);
+        break;
+      case 'pg_restore':
+        child = spawn('pg_restore', input.args, options);
+        break;
+      case 'psql':
+        child = spawn('psql', input.args, options);
+        break;
+      case 'node':
+        child = spawn('node', input.args, options);
+        break;
+    }
 
     if (!child) {
       reject(new Error(`Comando não permitido: ${input.command}`));
@@ -326,7 +360,9 @@ export async function withTemporaryEnv<T>(
 export async function withNestAppContext<T>(
   overrides: AppContextEnvOverrides,
   fn: (app: import('@nestjs/common').INestApplicationContext) => Promise<T>,
-  options: { logger?: false | ('error' | 'warn' | 'log' | 'debug' | 'verbose')[] } = {},
+  options: {
+    logger?: false | ('error' | 'warn' | 'log' | 'debug' | 'verbose')[];
+  } = {},
 ): Promise<T> {
   return withTemporaryEnv(overrides, async () => {
     const [{ NestFactory }, { AppModule }] = await Promise.all([
@@ -335,7 +371,10 @@ export async function withNestAppContext<T>(
     ]);
 
     const app = await NestFactory.createApplicationContext(AppModule, {
-      logger: options.logger === false ? false : options.logger || ['error', 'warn', 'log'],
+      logger:
+        options.logger === false
+          ? false
+          : options.logger || ['error', 'warn', 'log'],
     });
 
     try {

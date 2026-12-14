@@ -26,12 +26,19 @@ describe('0432 dedicated backup role migration contract', () => {
     expect(statements[1]).toContain('NOINHERIT');
     expect(statements[1]).toContain('pg_auth_members');
     expect(statements[1]).toContain('GRANT SELECT ON ALL TABLES');
+    expect(statements[1]).toContain(
+      'GRANT SELECT ON TABLE %I.%I TO sgs_backup',
+    );
     expect(statements[1]).toContain('GRANT SELECT ON ALL SEQUENCES');
-    expect(statements[1]).toContain('REVOKE CREATE ON DATABASE %I FROM sgs_backup');
+    expect(statements[1]).toContain(
+      'REVOKE CREATE ON DATABASE %I FROM sgs_backup',
+    );
     expect(statements[1]).toContain(
       'CREATE POLICY sgs_backup_read_0432 ON %I.%I AS PERMISSIVE FOR SELECT TO sgs_backup USING (true)',
     );
-    expect(statements[1]).not.toMatch(/GRANT\s+(INSERT|UPDATE|DELETE|TRUNCATE)/i);
+    expect(statements[1]).not.toMatch(
+      /GRANT\s+(INSERT|UPDATE|DELETE|TRUNCATE)/i,
+    );
   });
 
   it('removes only the migration policy and access grants on rollback', async () => {
@@ -41,7 +48,9 @@ describe('0432 dedicated backup role migration contract', () => {
       runner as unknown as QueryRunner,
     );
 
-    const sql = runner.query.mock.calls.map(([statement]) => String(statement)).join('\n');
+    const sql = runner.query.mock.calls
+      .map(([statement]) => String(statement))
+      .join('\n');
     expect(sql).toContain('DROP POLICY sgs_backup_read_0432');
     expect(sql).toContain('REVOKE ALL PRIVILEGES ON ALL TABLES');
     expect(sql).toContain('REVOKE ALL PRIVILEGES ON ALL SEQUENCES');

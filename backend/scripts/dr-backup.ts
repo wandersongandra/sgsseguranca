@@ -12,6 +12,7 @@ import {
 } from '../src/modules/disaster-recovery/disaster-recovery.util';
 import {
   appendAuditLog,
+  buildBackupStorageKey,
   buildPgDumpArgs,
   checkCommandAvailable,
   computeFileSha256,
@@ -59,21 +60,24 @@ type BackupManifest = {
 export async function main(argv = process.argv.slice(2)) {
   const args = parseCliArgs(argv);
   if (getStringArg(args, 'trail') === 'manifest') {
-    const { runManifestBackup } = await import('./disaster-recovery/manifest-backup');
+    const { runManifestBackup } =
+      await import('./disaster-recovery/manifest-backup');
     const summary = await runManifestBackup(args);
-    console.log(JSON.stringify({
-      status: summary.status,
-      sha256: summary.sha256,
-      sizeBytes: summary.sizeBytes,
-      primarySha256Matches: summary.primarySha256Matches,
-      replicaSha256Matches: summary.replicaSha256Matches,
-    }));
+    console.log(
+      JSON.stringify({
+        status: summary.status,
+        sha256: summary.sha256,
+        sizeBytes: summary.sizeBytes,
+        primarySha256Matches: summary.primarySha256Matches,
+        replicaSha256Matches: summary.replicaSha256Matches,
+      }),
+    );
     return;
   }
 
-  const [{ DocumentStorageService }, { DisasterRecoveryExecutionService }] =
+  const [{ S3Service }, { DisasterRecoveryExecutionService }] =
     await Promise.all([
-      import('../src/shared/services/document-storage.service'),
+      import('../src/shared/storage/s3.service'),
       import('../src/modules/disaster-recovery/disaster-recovery-execution.service'),
     ]);
   const dryRun = hasFlag(args, 'dry-run');
@@ -239,18 +243,18 @@ export async function main(argv = process.argv.slice(2)) {
 
       if (uploadToStorage) {
         await withNestAppContext(appContextOverrides, async (app) => {
-          const storageService = app.get(DocumentStorageService);
+          const s3Service = app.get(S3Service);
           const buffer = await fs.readFile(artifactPath);
-          const storageKey = [
-            process.env.DR_STORAGE_BACKUP_PREFIX ||
+          const storageKey = buildBackupStorageKey({
+            prefix:
+              process.env.DR_STORAGE_BACKUP_PREFIX ||
               DISASTER_RECOVERY_DEFAULT_STORAGE_BACKUP_PREFIX,
             environment,
-            'database',
             backupName,
-            path.basename(artifactPath),
-          ].join('/');
+            fileName: path.basename(artifactPath),
+          });
 
-          await storageService.uploadFile(
+          await s3Service.uploadFile(
             storageKey,
             buffer,
             'application/octet-stream',
@@ -414,7 +418,11 @@ if (require.main === module) {
         const summary = `DR backup blocked: RLS SELECT policy missing for ${tableNames.join(', ')}.`;
         console.error(summary);
         if (process.env.GITHUB_STEP_SUMMARY) {
-          await fs.appendFile(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`, 'utf8');
+          await fs.appendFile(
+            process.env.GITHUB_STEP_SUMMARY,
+            `${summary}\n`,
+            'utf8',
+          );
         }
       } else {
         console.error('[DR][BACKUP] Falha: backup_failed');

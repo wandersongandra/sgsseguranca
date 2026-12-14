@@ -4,9 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { Client } from 'pg';
 import { resolveDbSslOptions } from '../../src/shared/database/db-ssl.util';
-import {
-  DISASTER_RECOVERY_DEFAULT_STORAGE_BACKUP_PREFIX,
-} from '../../src/modules/disaster-recovery/disaster-recovery.constants';
+import { DISASTER_RECOVERY_DEFAULT_STORAGE_BACKUP_PREFIX } from '../../src/modules/disaster-recovery/disaster-recovery.constants';
 import {
   buildBackupArtifactName,
   resolveDisasterRecoveryEnvironment,
@@ -80,10 +78,7 @@ export type ManifestBackupDependencies = {
   createPrimaryStore(env: NodeJS.ProcessEnv): Store;
   createReplicaStore(env: NodeJS.ProcessEnv): Store;
   commandAvailable(command: string): boolean;
-  runDump(input: {
-    args: string[];
-    env: NodeJS.ProcessEnv;
-  }): Promise<void>;
+  runDump(input: { args: string[]; env: NodeJS.ProcessEnv }): Promise<void>;
   now(): Date;
   tempRoot: string;
 };
@@ -262,7 +257,7 @@ export async function assertBackupRolePreflight(
                 AND p.polcmd = 'r'
                 AND p.polpermissive
                 AND (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = current_user) = ANY(p.polroles)
-                AND pg_catalog.pg_get_expr(p.polqual, p.polrelid) = 'true'
+                AND pg_catalog.pg_get_expr(p.polqual, p.polrelid) IN ('true', '(true)')
            ) OR EXISTS (
              SELECT 1
                FROM pg_catalog.pg_policy p
@@ -273,7 +268,7 @@ export async function assertBackupRolePreflight(
                   0 = ANY(p.polroles) OR
                   (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = current_user) = ANY(p.polroles)
                 )
-                AND COALESCE(pg_catalog.pg_get_expr(p.polqual, p.polrelid), 'true') <> 'true'
+                AND COALESCE(pg_catalog.pg_get_expr(p.polqual, p.polrelid), 'true') NOT IN ('true', '(true)')
            )
          )
        ORDER BY n.nspname, c.relname
@@ -376,8 +371,10 @@ export async function runManifestBackup(
   const root = backupObjectRoot(prefix, environment, backupName);
   const dumpKey = `${root}/${backupName}.sql`;
   const manifestKey = `${root}/manifest.json`;
-  const tempDir = await fs.mkdtemp(path.join(dependencies.tempRoot, 'sgs-dr-backup-'));
-  const dumpPath = path.join(tempDir, `${backupName}.sql`);
+  const tempDir = await fs.mkdtemp(
+    path.join(dependencies.tempRoot, 'sgs-dr-backup-'),
+  );
+  const dumpPath = path.join(tempDir, 'database.sql');
   const primaryDownloadPath = path.join(tempDir, 'primary-verified.sql');
   const replicaDownloadPath = path.join(tempDir, 'replica-verified.sql');
 
@@ -420,9 +417,11 @@ export async function runManifestBackup(
     const primaryCheck = await primary.getToFile(dumpKey, primaryDownloadPath);
     const replicaCheck = await replica.getToFile(dumpKey, replicaDownloadPath);
     const primaryMatches =
-      primaryCheck.sha256 === sha256 && primaryCheck.sizeBytes === fileStats.size;
+      primaryCheck.sha256 === sha256 &&
+      primaryCheck.sizeBytes === fileStats.size;
     const replicaMatches =
-      replicaCheck.sha256 === sha256 && replicaCheck.sizeBytes === fileStats.size;
+      replicaCheck.sha256 === sha256 &&
+      replicaCheck.sizeBytes === fileStats.size;
     if (!primaryMatches || !replicaMatches) {
       throw new Error('storage_checksum_mismatch');
     }

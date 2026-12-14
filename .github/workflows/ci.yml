@@ -972,7 +972,7 @@ jobs:
                       AND p.polcmd = 'r'
                       AND p.polpermissive
                       AND backup_role = ANY(p.polroles)
-                      AND pg_catalog.pg_get_expr(p.polqual, p.polrelid) = 'true'
+                      AND pg_catalog.pg_get_expr(p.polqual, p.polrelid) IN ('true', '(true)')
                  )
                  OR EXISTS (
                    SELECT 1
@@ -981,7 +981,7 @@ jobs:
                       AND NOT p.polpermissive
                       AND p.polcmd IN ('r', '*')
                       AND (0 = ANY(p.polroles) OR backup_role = ANY(p.polroles))
-                      AND COALESCE(pg_catalog.pg_get_expr(p.polqual, p.polrelid), 'true') <> 'true'
+                      AND COALESCE(pg_catalog.pg_get_expr(p.polqual, p.polrelid), 'true') NOT IN ('true', '(true)')
                  )
                );
             IF missing_tables IS NOT NULL THEN

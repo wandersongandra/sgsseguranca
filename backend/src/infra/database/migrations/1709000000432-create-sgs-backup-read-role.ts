@@ -4,9 +4,7 @@ const isSqlite = (queryRunner: QueryRunner): boolean =>
   queryRunner.connection.options.type === 'sqlite' ||
   queryRunner.connection.options.type === 'better-sqlite3';
 
-export class CreateSgsBackupReadRole1709000000432
-  implements MigrationInterface
-{
+export class CreateSgsBackupReadRole1709000000432 implements MigrationInterface {
   name = 'CreateSgsBackupReadRole1709000000432';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
@@ -106,6 +104,11 @@ export class CreateSgsBackupReadRole1709000000432
                AND c.relkind IN ('r', 'p')
                AND c.relrowsecurity
           LOOP
+            EXECUTE format(
+              'GRANT SELECT ON TABLE %I.%I TO sgs_backup',
+              schema_record.nspname,
+              table_record.relname
+            );
             EXECUTE format(
               'CREATE POLICY sgs_backup_read_0432 ON %I.%I AS PERMISSIVE FOR SELECT TO sgs_backup USING (true)',
               schema_record.nspname,

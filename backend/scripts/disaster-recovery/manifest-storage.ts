@@ -9,7 +9,8 @@ import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
-import { createWriteStream, Readable } from 'stream';
+import { createWriteStream } from 'fs';
+import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { resolveDrReplicaStorageConfig } from '../../src/shared/config/dr-replica-storage.config';
 
@@ -56,23 +57,27 @@ function validateEndpoint(
   if (env.NODE_ENV === 'production' && parsed.protocol !== 'https:') {
     throw new Error('Production S3 endpoints must use HTTPS.');
   }
-  if (parsed.protocol !== 'https:' && !(isLocalEndpoint && env.NODE_ENV === 'test')) {
+  if (
+    parsed.protocol !== 'https:' &&
+    !(isLocalEndpoint && env.NODE_ENV === 'test')
+  ) {
     throw new Error('Non-TLS S3 endpoints are restricted to local test mode.');
   }
 }
 
 function primaryConfig(env: NodeJS.ProcessEnv): ManifestStoreConfig {
-  const bucket =
-    env.AWS_BUCKET_NAME?.trim() || env.AWS_S3_BUCKET?.trim() || '';
+  const bucket = env.AWS_BUCKET_NAME?.trim() || env.AWS_S3_BUCKET?.trim() || '';
   const endpoint =
     env.AWS_ENDPOINT?.trim() || env.AWS_S3_ENDPOINT?.trim() || undefined;
   const config = {
     bucket: bucket || requiredValue(env, 'AWS_BUCKET_NAME'),
     endpoint,
-    region: env.AWS_REGION?.trim() || env.AWS_DEFAULT_REGION?.trim() || 'us-east-1',
+    region:
+      env.AWS_REGION?.trim() || env.AWS_DEFAULT_REGION?.trim() || 'us-east-1',
     accessKeyId: requiredValue(env, 'AWS_ACCESS_KEY_ID'),
     secretAccessKey: requiredValue(env, 'AWS_SECRET_ACCESS_KEY'),
-    forcePathStyle: /^true$/i.test(env.S3_FORCE_PATH_STYLE || '') || Boolean(endpoint),
+    forcePathStyle:
+      /^true$/i.test(env.S3_FORCE_PATH_STYLE || '') || Boolean(endpoint),
   };
   validateEndpoint(config.endpoint, env);
   return config;
@@ -125,7 +130,9 @@ export class ManifestObjectStore {
       !endpoint ||
       !['localhost', '127.0.0.1', '::1'].includes(new URL(endpoint).hostname)
     ) {
-      throw new Error('Automatic bucket creation is restricted to local tests.');
+      throw new Error(
+        'Automatic bucket creation is restricted to local tests.',
+      );
     }
 
     try {
@@ -187,7 +194,9 @@ export class ManifestObjectStore {
     }
 
     const chunks: Buffer[] = [];
-    for await (const chunk of body as AsyncIterable<Buffer | Uint8Array | string>) {
+    for await (const chunk of body as AsyncIterable<
+      Buffer | Uint8Array | string
+    >) {
       chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     }
     return Buffer.concat(chunks);
@@ -218,7 +227,10 @@ export class ManifestObjectStore {
       }
     })();
     try {
-      await pipeline(Readable.from(source), createWriteStream(filePath, { flags: 'wx' }));
+      await pipeline(
+        Readable.from(source),
+        createWriteStream(filePath, { flags: 'wx' }),
+      );
     } catch (error) {
       await fsPromises.rm(filePath, { force: true });
       throw error;

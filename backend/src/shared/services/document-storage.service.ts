@@ -632,7 +632,7 @@ export class DocumentStorageService {
                          AND p.polcmd = 'r'
                          AND p.polpermissive
                          AND r.oid = ANY(p.polroles)
-                         AND pg_catalog.pg_get_expr(p.polqual, p.polrelid) = 'true'
+                         AND pg_catalog.pg_get_expr(p.polqual, p.polrelid) IN ('true', '(true)')
                     ) OR EXISTS (
                       SELECT 1
                         FROM pg_catalog.pg_policy p
@@ -640,7 +640,7 @@ export class DocumentStorageService {
                          AND NOT p.polpermissive
                          AND p.polcmd IN ('r', '*')
                          AND (0 = ANY(p.polroles) OR r.oid = ANY(p.polroles))
-                         AND COALESCE(pg_catalog.pg_get_expr(p.polqual, p.polrelid), 'true') <> 'true'
+                         AND COALESCE(pg_catalog.pg_get_expr(p.polqual, p.polrelid), 'true') NOT IN ('true', '(true)')
                     )
                   )
              ) AS has_incomplete_rls_access
@@ -680,8 +680,13 @@ export class DocumentStorageService {
       }
 
       const keyTenantId = this.extractKeyTenantId(cleanKey);
-      if (keyTenantId && keyTenantId.toLowerCase() !== normalizedTenantId.toLowerCase()) {
-        throw new ForbiddenException('A referência de storage não corresponde ao tenant.');
+      if (
+        keyTenantId &&
+        keyTenantId.toLowerCase() !== normalizedTenantId.toLowerCase()
+      ) {
+        throw new ForbiddenException(
+          'A referência de storage não corresponde ao tenant.',
+        );
       }
       return cleanKey;
     };
