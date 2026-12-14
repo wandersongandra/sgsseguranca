@@ -219,6 +219,32 @@ export interface DossierAttachPdfResult {
   fileHash: string;
 }
 
+type DossierPdfAccessState = Pick<
+  DossierPdfAccess,
+  'availability' | 'fileKey' | 'hasFinalPdf' | 'url'
+>;
+
+export function canIssueInitialDossierFinalPdf(
+  access: DossierPdfAccessState,
+): boolean {
+  return (
+    !access.hasFinalPdf &&
+    access.availability === 'not_emitted' &&
+    !access.fileKey &&
+    !access.url
+  );
+}
+
+export function hasReadyStoredDossierFinalPdf(
+  access: DossierPdfAccessState,
+): access is DossierPdfAccessState & { fileKey: string; url: string } {
+  return (
+    access.hasFinalPdf &&
+    access.availability === 'ready' &&
+    Boolean(access.fileKey && access.url)
+  );
+}
+
 async function openPdfUrl(url: string, fallbackFilename: string) {
   const safeUrl = safeExternalArtifactUrl(url);
   if (!safeUrl) {
@@ -264,6 +290,69 @@ async function rethrowFriendlyBlobError(
 ): Promise<never> {
   const message = await extractApiErrorMessage(error, fallback);
   throw new Error(message);
+}
+
+async function issueInitialDossierFinalPdf(
+  kind: 'employee' | 'site',
+  entityId: string,
+) {
+  const access =
+    kind === 'employee'
+      ? await dossiersService.getEmployeePdfAccess(entityId)
+      : await dossiersService.getSitePdfAccess(entityId);
+  if (!canIssueInitialDossierFinalPdf(access)) {
+    throw new Error(
+      access.message ||
+        'A emissão inicial exige um dossiê sem PDF final registrado.',
+    );
+  }
+
+  const context =
+    kind === 'employee'
+      ? await dossiersService.getEmployeeContext(entityId)
+      : await dossiersService.getSiteContext(entityId);
+  const { generateDossierPdf } = await import('@/lib/pdf/dossierGenerator');
+  const { base64, filename } = (await generateDossierPdf(context, {
+    save: false,
+    output: 'base64',
+    draftWatermark: false,
+  })) as { base64: string; filename: string };
+  const { base64ToPdfFile } = await import('@/lib/pdf/pdfFile');
+  const file = base64ToPdfFile(base64, filename);
+
+  if (kind === 'employee') {
+    await dossiersService.attachEmployeeFinalPdf(entityId, file);
+  } else {
+    await dossiersService.attachSiteFinalPdf(entityId, file);
+  }
+
+  const finalAccess =
+    kind === 'employee'
+      ? await dossiersService.getEmployeePdfAccess(entityId)
+      : await dossiersService.getSitePdfAccess(entityId);
+  if (!hasReadyStoredDossierFinalPdf(finalAccess)) {
+    throw new Error(
+      finalAccess.message ||
+        'O PDF final foi registrado, mas não está disponível para abertura segura.',
+    );
+  }
+
+  await openPdfUrl(
+    finalAccess.url,
+    finalAccess.originalName || filename,
+  );
+  return finalAccess;
+}
+
+async function requireReadyStoredDossierFinalPdf(
+  access: DossierPdfAccess,
+  fallback: string,
+) {
+  if (!hasReadyStoredDossierFinalPdf(access)) {
+    throw new Error(access.message || fallback);
+  }
+
+  return access;
 }
 
 export const dossiersService = {
@@ -323,75 +412,35 @@ export const dossiersService = {
 
   downloadEmployeePdf: async (userId: string) => {
     const access = await dossiersService.getEmployeePdfAccess(userId);
-    if (access.hasFinalPdf) {
-      if (!access.url || access.availability !== 'ready') {
-        throw new Error(access.message ?? undefined);
-      }
-      await openPdfUrl(
-        access.url,
-        access.originalName || `dossie_colaborador_${userId}.pdf`,
-      );
-      return access;
-    }
-
-    const context = await dossiersService.getEmployeeContext(userId);
-    const { generateDossierPdf } = await import('@/lib/pdf/dossierGenerator');
-    const { base64, filename } = (await generateDossierPdf(context, {
-      save: false,
-      output: 'base64',
-      draftWatermark: false,
-    })) as { base64: string; filename: string };
-    const { base64ToPdfFile } = await import('@/lib/pdf/pdfFile');
-    const file = base64ToPdfFile(base64, filename);
-    await dossiersService.attachEmployeeFinalPdf(userId, file);
-
-    const finalAccess = await dossiersService.getEmployeePdfAccess(userId);
-    if (!finalAccess.url || finalAccess.availability !== 'ready') {
-      throw new Error(finalAccess.message ?? undefined);
-    }
-
+    const finalAccess = await requireReadyStoredDossierFinalPdf(
+      access,
+      'O PDF final do dossiê ainda não foi emitido. Use “Emitir PDF final”.',
+    );
     await openPdfUrl(
       finalAccess.url,
-      finalAccess.originalName || filename || `dossie_colaborador_${userId}.pdf`,
+      finalAccess.originalName || `dossie_colaborador_${userId}.pdf`,
     );
     return finalAccess;
   },
+
+  issueEmployeeFinalPdf: async (userId: string) =>
+    issueInitialDossierFinalPdf('employee', userId),
 
   downloadSitePdf: async (siteId: string) => {
     const access = await dossiersService.getSitePdfAccess(siteId);
-    if (access.hasFinalPdf) {
-      if (!access.url || access.availability !== 'ready') {
-        throw new Error(access.message ?? undefined);
-      }
-      await openPdfUrl(
-        access.url,
-        access.originalName || `dossie_unidade_${siteId}.pdf`,
-      );
-      return access;
-    }
-
-    const context = await dossiersService.getSiteContext(siteId);
-    const { generateDossierPdf } = await import('@/lib/pdf/dossierGenerator');
-    const { base64, filename } = (await generateDossierPdf(context, {
-      save: false,
-      output: 'base64',
-      draftWatermark: false,
-    })) as { base64: string; filename: string };
-    const { base64ToPdfFile } = await import('@/lib/pdf/pdfFile');
-    const file = base64ToPdfFile(base64, filename);
-    await dossiersService.attachSiteFinalPdf(siteId, file);
-
-    const finalAccess = await dossiersService.getSitePdfAccess(siteId);
-    if (!finalAccess.url || finalAccess.availability !== 'ready') {
-      throw new Error(finalAccess.message ?? undefined);
-    }
-
+    const finalAccess = await requireReadyStoredDossierFinalPdf(
+      access,
+      'O PDF final do dossiê ainda não foi emitido. Use “Emitir PDF final”.',
+    );
     await openPdfUrl(
       finalAccess.url,
-      finalAccess.originalName || filename || `dossie_unidade_${siteId}.pdf`,
+      finalAccess.originalName || `dossie_unidade_${siteId}.pdf`,
     );
     return finalAccess;
   },
+
+  issueSiteFinalPdf: async (siteId: string) =>
+    issueInitialDossierFinalPdf('site', siteId),
 
   downloadEmployeeBundle: async (userId: string) => {
     try {

@@ -1,7 +1,5 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { DocumentStorageService } from '../src/shared/services/document-storage.service';
-import { DisasterRecoveryExecutionService } from '../src/modules/disaster-recovery/disaster-recovery-execution.service';
 import {
   DISASTER_RECOVERY_DEFAULT_BACKUP_RETENTION_DAYS,
   DISASTER_RECOVERY_DEFAULT_BACKUP_ROOT,
@@ -14,6 +12,7 @@ import {
 } from '../src/modules/disaster-recovery/disaster-recovery.util';
 import {
   appendAuditLog,
+  buildBackupStorageKey,
   buildPgDumpArgs,
   checkCommandAvailable,
   computeFileSha256,
@@ -24,6 +23,9 @@ import {
   resolveDatabaseRuntimeConfig,
   runWithSuperAdminContext,
   runCommand,
+  sanitizeCommandDetails,
+  sanitizeOperatorPath,
+  sanitizePathSegment,
   statFile,
   withNestAppContext,
   writeJsonFile,
@@ -57,8 +59,63 @@ type BackupManifest = {
   notes: string[];
 };
 
-async function main() {
-  const args = parseCliArgs(process.argv.slice(2));
+const SAFE_BACKUP_ERROR_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EAI_AGAIN',
+  'ENOTFOUND',
+  'ETIMEDOUT',
+]);
+
+export function classifySafeBackupFailure(error: unknown): string {
+  if (error instanceof Error) {
+    const preflightFailure = error.message.match(
+      /^backup_preflight_query_failed:(identity|policies)(:postgres_[0-9a-z]{5})?$/,
+    );
+    if (preflightFailure) {
+      return error.message;
+    }
+  }
+  if (typeof error !== 'object' || error === null || !('code' in error)) {
+    return 'backup_failed';
+  }
+
+  const { code } = error as { code?: unknown };
+  if (typeof code !== 'string') {
+    return 'backup_failed';
+  }
+  if (/^[0-9A-Z]{5}$/.test(code)) {
+    return `backup_failed:postgres_${code.toLowerCase()}`;
+  }
+  if (SAFE_BACKUP_ERROR_CODES.has(code)) {
+    return `backup_failed:${code.toLowerCase()}`;
+  }
+  return 'backup_failed';
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const args = parseCliArgs(argv);
+  if (getStringArg(args, 'trail') === 'manifest') {
+    const { runManifestBackup } =
+      await import('./disaster-recovery/manifest-backup');
+    const summary = await runManifestBackup(args);
+    console.log(
+      JSON.stringify({
+        status: summary.status,
+        sha256: summary.sha256,
+        sizeBytes: summary.sizeBytes,
+        primarySha256Matches: summary.primarySha256Matches,
+        replicaSha256Matches: summary.replicaSha256Matches,
+      }),
+    );
+    return;
+  }
+
+  const [{ S3Service }, { DisasterRecoveryExecutionService }] =
+    await Promise.all([
+      import('../src/shared/storage/s3.service'),
+      import('../src/modules/disaster-recovery/disaster-recovery-execution.service'),
+    ]);
   const dryRun = hasFlag(args, 'dry-run');
   const uploadToStorage = hasFlag(args, 'upload-to-storage');
   const triggerSource = getStringArg(args, 'trigger-source') || 'manual';
@@ -75,24 +132,36 @@ async function main() {
   const label = getStringArg(args, 'label');
   const backupRoot = path.resolve(
     process.cwd(),
-    getStringArg(args, 'backup-root') ||
-      process.env.DR_BACKUP_ROOT ||
-      DISASTER_RECOVERY_DEFAULT_BACKUP_ROOT,
+    sanitizeOperatorPath(
+      getStringArg(args, 'backup-root') ||
+        process.env.DR_BACKUP_ROOT ||
+        DISASTER_RECOVERY_DEFAULT_BACKUP_ROOT,
+    ),
   );
   const backupName = buildBackupArtifactName({
     environment,
     label,
   });
   const backupDir = path.join(
-    backupRoot,
+    sanitizeOperatorPath(backupRoot),
     'backups',
-    environment,
+    sanitizePathSegment(environment),
     'database',
-    backupName,
+    sanitizePathSegment(backupName),
   );
-  const artifactPath = path.join(backupDir, `${backupName}.dump`);
-  const manifestPath = path.join(backupDir, 'manifest.json');
-  const auditPath = path.join(backupRoot, 'audit', 'database-backup.jsonl');
+  const artifactPath = path.join(
+    sanitizeOperatorPath(backupDir),
+    sanitizePathSegment(`${backupName}.dump`),
+  );
+  const manifestPath = path.join(
+    sanitizeOperatorPath(backupDir),
+    'manifest.json',
+  );
+  const auditPath = path.join(
+    sanitizeOperatorPath(backupRoot),
+    'audit',
+    'database-backup.jsonl',
+  );
 
   let databaseConfig:
     | ReturnType<typeof resolveDatabaseRuntimeConfig>
@@ -101,9 +170,9 @@ async function main() {
       };
   try {
     databaseConfig = resolveDatabaseRuntimeConfig();
-  } catch (error) {
+  } catch {
     if (!dryRun) {
-      throw error;
+      throw new Error('backup_failed');
     }
 
     databaseConfig = {
@@ -214,7 +283,12 @@ async function main() {
       manifest.artifact.sha256 = await computeFileSha256(artifactPath);
       manifest.artifact.sizeBytes = await statFile(artifactPath);
       const deletedPaths = await cleanupExpiredBackups(
-        path.join(backupRoot, 'backups', environment, 'database'),
+        path.join(
+          sanitizeOperatorPath(backupRoot),
+          'backups',
+          sanitizePathSegment(environment),
+          'database',
+        ),
         retentionDays,
         backupDir,
       );
@@ -222,18 +296,18 @@ async function main() {
 
       if (uploadToStorage) {
         await withNestAppContext(appContextOverrides, async (app) => {
-          const storageService = app.get(DocumentStorageService);
+          const s3Service = app.get(S3Service);
           const buffer = await fs.readFile(artifactPath);
-          const storageKey = [
-            process.env.DR_STORAGE_BACKUP_PREFIX ||
+          const storageKey = buildBackupStorageKey({
+            prefix:
+              process.env.DR_STORAGE_BACKUP_PREFIX ||
               DISASTER_RECOVERY_DEFAULT_STORAGE_BACKUP_PREFIX,
             environment,
-            'database',
             backupName,
-            path.basename(artifactPath),
-          ].join('/');
+            fileName: path.basename(artifactPath),
+          });
 
-          await storageService.uploadFile(
+          await s3Service.uploadFile(
             storageKey,
             buffer,
             'application/octet-stream',
@@ -250,10 +324,12 @@ async function main() {
       );
     }
   } catch (error) {
+    const safeFailure =
+      error instanceof Error
+        ? sanitizeCommandDetails(error.message)
+        : 'backup_failed';
     manifest.status = 'failed';
-    manifest.notes.push(
-      error instanceof Error ? error.message : 'Falha desconhecida no backup.',
-    );
+    manifest.notes.push(safeFailure || 'backup_failed');
     if (executionId) {
       await withNestAppContext(appContextOverrides, async (app) => {
         const executionService = app.get(DisasterRecoveryExecutionService);
@@ -263,8 +339,7 @@ async function main() {
             backupName,
             artifactPath,
             artifactStorageKey: manifest.storageReplication.storageKey,
-            errorMessage:
-              error instanceof Error ? error.message : 'backup_failed',
+            errorMessage: safeFailure || 'backup_failed',
             metadata: {
               retentionDays,
               uploadToStorage,
@@ -284,10 +359,10 @@ async function main() {
       metadata: {
         backupName,
         environment,
-        errorMessage: error instanceof Error ? error.message : 'unknown',
+        errorMessage: safeFailure || 'backup_failed',
       },
     });
-    throw error;
+    throw new Error('backup_failed');
   }
 
   manifest.completedAt = new Date().toISOString();
@@ -335,9 +410,8 @@ async function main() {
       {
         status: manifest.status,
         backupName,
-        artifactPath,
-        manifestPath,
-        storageKey: manifest.storageReplication.storageKey,
+        sizeBytes: manifest.artifact.sizeBytes,
+        uploaded: manifest.storageReplication.uploaded,
       },
       null,
       2,
@@ -380,14 +454,42 @@ async function cleanupExpiredBackups(
   return deletedPaths;
 }
 
-main()
-  .then(() => {
-    process.exit(0);
-  })
-  .catch((error) => {
-    console.error(
-      '[DR][BACKUP] Falha:',
-      error instanceof Error ? error.message : error,
-    );
-    process.exit(1);
-  });
+if (require.main === module) {
+  main()
+    .then(() => {
+      process.exit(0);
+    })
+    .catch(async (error) => {
+      const message = error instanceof Error ? error.message : '';
+      const missingPolicyPrefix = 'rls_policy_missing:';
+      const invalidRolePrefix = 'backup_role_invalid:';
+      if (message.startsWith(invalidRolePrefix)) {
+        const reason = message.slice(invalidRolePrefix.length);
+        if (/^[a-z_]+$/.test(reason)) {
+          console.error(`[DR][BACKUP] Falha: backup_role_invalid:${reason}`);
+        } else {
+          console.error('[DR][BACKUP] Falha: backup_role_invalid');
+        }
+      } else if (message.startsWith(missingPolicyPrefix)) {
+        const tableNames = message
+          .slice(missingPolicyPrefix.length)
+          .split(',')
+          .map((name) => name.trim())
+          .filter((name) => /^[\w$". -]+$/.test(name));
+        const summary = `DR backup blocked: RLS SELECT policy missing for ${tableNames.join(', ')}.`;
+        console.error(summary);
+        if (process.env.GITHUB_STEP_SUMMARY) {
+          await fs.appendFile(
+            process.env.GITHUB_STEP_SUMMARY,
+            `${summary}\n`,
+            'utf8',
+          );
+        }
+      } else {
+        console.error(
+          `[DR][BACKUP] Falha: ${classifySafeBackupFailure(error)}`,
+        );
+      }
+      process.exit(1);
+    });
+}

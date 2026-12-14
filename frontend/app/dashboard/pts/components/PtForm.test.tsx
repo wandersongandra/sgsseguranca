@@ -207,6 +207,7 @@ const createPt = jest.fn();
 const updatePt = jest.fn();
 const attachPtFile = jest.fn();
 const findPt = jest.fn();
+const getPtPdfAccess = jest.fn();
 const getPreApprovalHistory = jest.fn();
 const findCompaniesPaginated = jest.fn();
 const findCompany = jest.fn();
@@ -267,6 +268,7 @@ jest.mock('@/services/ptsService', () => ({
     update: (...args: unknown[]) => updatePt(...args),
     attachFile: (...args: unknown[]) => attachPtFile(...args),
     findOne: (...args: unknown[]) => findPt(...args),
+    getPdfAccess: (...args: unknown[]) => getPtPdfAccess(...args),
     getPreApprovalHistory: (...args: unknown[]) => getPreApprovalHistory(...args),
     replaceSignatures: (...args: unknown[]) => replaceSignatures(...args),
   },
@@ -328,12 +330,22 @@ describe('PtForm', () => {
     localStorage.clear();
     mockToastError.mockClear();
     mockLoggerError.mockClear();
+    mockGeneratePtPdf.mockClear();
+    getPtPdfAccess.mockReset();
     searchParamsGet.mockImplementation(() => null);
 
     createPt.mockResolvedValue({ id: 'pt-1' });
     updatePt.mockResolvedValue({ id: 'pt-1' });
     attachPtFile.mockResolvedValue(undefined);
     findPt.mockResolvedValue(null);
+    getPtPdfAccess.mockResolvedValue({
+      entityId: 'pt-a',
+      hasFinalPdf: false,
+      availability: 'not_emitted',
+      message: 'A PT ainda não possui PDF final emitido.',
+      fileKey: null,
+      url: null,
+    });
     getPreApprovalHistory.mockResolvedValue([]);
     findCompaniesPaginated.mockResolvedValue({ data: [] });
     findCompany.mockResolvedValue({
@@ -964,5 +976,54 @@ describe('PtForm', () => {
       attachment.resolve();
       await attachment.promise;
     });
+  });
+
+  it('bloqueia nova emissão quando o servidor já registra o PDF final', async () => {
+    findPt.mockResolvedValue({
+      ...makePtFixture('pt-final-exists', 'company-1', 'site-a'),
+      status: 'Aprovada',
+      pdf_file_key: null,
+    });
+    getPtPdfAccess.mockResolvedValue({
+      entityId: 'pt-final-exists',
+      hasFinalPdf: true,
+      availability: 'ready',
+      message: 'PDF final disponível.',
+      fileKey: 'companies/company-1/pts/pt-final-exists/final.pdf',
+      url: 'https://storage.sgs.invalid/final.pdf?signature=synthetic',
+    });
+
+    render(<PtForm id="pt-final-exists" />);
+    const emitButton = await screen.findByRole('button', { name: 'Emitir PDF final' });
+
+    await act(async () => {
+      fireEvent.click(emitButton);
+    });
+
+    await waitFor(() => expect(getPtPdfAccess).toHaveBeenCalledWith('pt-final-exists'));
+    expect(mockGeneratePtPdf).not.toHaveBeenCalled();
+    expect(attachPtFile).not.toHaveBeenCalled();
+    expect(mockToastError).toHaveBeenCalledWith(
+      'A emissão inicial exige uma PT aprovada e sem PDF final registrado.',
+    );
+  });
+
+  it('não abre o envio por e-mail de uma PT sem artefato final armazenado', async () => {
+    findPt.mockResolvedValue({
+      ...makePtFixture('pt-draft-mail', 'company-1', 'site-a'),
+      status: 'Pendente',
+      pdf_file_key: null,
+    });
+
+    render(<PtForm id="pt-draft-mail" />);
+    const emailButton = await screen.findByRole('button', { name: 'Enviar por e-mail' });
+
+    expect(emailButton).toBeDisabled();
+    expect(getPtPdfAccess).not.toHaveBeenCalled();
+    expect(mockGeneratePtPdf).not.toHaveBeenCalled();
+    expect(attachPtFile).not.toHaveBeenCalled();
+    expect(
+      screen.queryByText(/Enviar documento por e-mail/i),
+    ).not.toBeInTheDocument();
   });
 });

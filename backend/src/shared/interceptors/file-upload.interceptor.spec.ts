@@ -1,11 +1,14 @@
 import { mkdir, access, writeFile, utimes } from 'fs/promises';
+import { createHash } from 'node:crypto';
 import * as path from 'path';
 import {
+  assertUploadedVideoAndHash,
   assertUploadedPdf,
   assertUploadedVideo,
   cleanupStaleTempUploads,
   cleanupUploadedTempFile,
   createGovernedVideoUploadOptions,
+  GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES,
   inspectUploadedFileBuffer,
   readUploadedFileBuffer,
   resetTempUploadCleanupStateForTests,
@@ -107,6 +110,109 @@ describe('file-upload.interceptor helpers', () => {
     ).resolves.toBe(file);
 
     expect(inspection.inspect).toHaveBeenCalledWith(buffer, 'inspected.mp4');
+  });
+
+  it('does not hydrate a disk-backed video into the Multer buffer during inspection', async () => {
+    await mkdir(tempDir, { recursive: true });
+    const filePath = path.join(
+      tempDir,
+      `jest-stream-video-${Date.now()}-${Math.random().toString(16).slice(2)}.mp4`,
+    );
+    const video = Buffer.concat([
+      Buffer.from([0x00, 0x00, 0x00, 0x18]),
+      Buffer.from('ftypisom', 'ascii'),
+      Buffer.alloc(16),
+    ]);
+    await writeFile(filePath, video);
+
+    const file = {
+      path: filePath,
+      mimetype: 'video/mp4',
+      originalname: 'streamed.mp4',
+      size: video.length,
+    } as Express.Multer.File;
+    const inspection = {
+      inspect: jest.fn().mockResolvedValue({ clean: true }),
+      inspectStream: jest.fn(async (stream: NodeJS.ReadableStream) => {
+        for await (const _chunk of stream as AsyncIterable<Buffer>) {
+          // The scanner must consume the entire stream before approving it.
+        }
+        return { clean: true, provider: 'clamav' };
+      }),
+    };
+
+    try {
+      await expect(
+        assertUploadedVideo(file, undefined, inspection),
+      ).resolves.toBe(file);
+
+      expect(file.buffer === undefined).toBe(true);
+      expect(inspection.inspectStream).toHaveBeenCalledTimes(1);
+      expect(inspection.inspect).not.toHaveBeenCalled();
+    } finally {
+      await cleanupUploadedTempFile(file);
+    }
+  });
+
+  it('returns the digest of the complete disk-backed stream', async () => {
+    await mkdir(tempDir, { recursive: true });
+    const filePath = path.join(
+      tempDir,
+      `jest-stream-hash-${Date.now()}-${Math.random().toString(16).slice(2)}.mp4`,
+    );
+    const video = Buffer.concat([
+      Buffer.from([0x00, 0x00, 0x00, 0x18]),
+      Buffer.from('ftypisom', 'ascii'),
+      Buffer.alloc(16),
+    ]);
+    await writeFile(filePath, video);
+
+    const file = {
+      path: filePath,
+      mimetype: 'video/mp4',
+      originalname: 'hash.mp4',
+      size: video.length,
+    } as Express.Multer.File;
+    const inspection = {
+      inspect: jest.fn(),
+      inspectStream: jest.fn(async (stream: NodeJS.ReadableStream) => {
+        for await (const _chunk of stream as AsyncIterable<Buffer>) {
+          // The scanner consumes the same bytes used to calculate the digest.
+        }
+        return { clean: true, provider: 'clamav' };
+      }),
+    };
+
+    try {
+      await expect(
+        assertUploadedVideoAndHash(file, undefined, inspection),
+      ).resolves.toEqual({
+        file,
+        sizeBytes: video.length,
+        fileHash: createHash('sha256').update(video).digest('hex'),
+      });
+      expect(file.buffer).toBeUndefined();
+    } finally {
+      await cleanupUploadedTempFile(file);
+    }
+  });
+
+  it('rejects an oversized video before opening or inspecting it', async () => {
+    const inspection = {
+      inspect: jest.fn(),
+      inspectStream: jest.fn(),
+    };
+    const file = {
+      path: path.join(tempDir, 'file-not-opened.mp4'),
+      mimetype: 'video/mp4',
+      originalname: 'large.mp4',
+      size: GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES + 1,
+    } as Express.Multer.File;
+
+    await expect(
+      assertUploadedVideoAndHash(file, undefined, inspection),
+    ).rejects.toThrow('Vídeo excede tamanho máximo');
+    expect(inspection.inspectStream).not.toHaveBeenCalled();
   });
 
   it('propagates inspection failures for generic uploaded buffers', async () => {

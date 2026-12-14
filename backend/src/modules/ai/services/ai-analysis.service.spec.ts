@@ -29,6 +29,7 @@ describe('AiAnalysisService', () => {
   const configService = {
     get: jest.fn((key: string) => {
       if (key === 'OPENAI_API_KEY') return 'test-openai-key';
+      if (key === 'AI_IMAGE_ANALYSIS_ENABLED') return 'true';
       if (key === 'OPENAI_MODEL') return 'gpt-5-mini';
       if (key === 'OPENAI_REASONING_EFFORT') return 'medium';
       return undefined;
@@ -198,6 +199,39 @@ describe('AiAnalysisService', () => {
       'tenant-c',
       'image-analysis',
     );
+  });
+
+  it('bloqueia análise de imagem antes de qualquer envio sem opt-in explícito', async () => {
+    const configWithoutImageOptIn = {
+      get: jest.fn((key: string) => {
+        if (key === 'OPENAI_API_KEY') return 'test-openai-key';
+        if (key === 'OPENAI_MODEL') return 'gpt-5-mini';
+        return undefined;
+      }),
+    } as unknown as ConfigService;
+    const serviceWithoutImageOptIn = new AiAnalysisService(
+      configWithoutImageOptIn,
+      integration,
+      circuitBreaker,
+      aprsService as unknown as AprsService,
+      ptsService as unknown as PtsService,
+      documentStorageService as unknown as DocumentStorageService,
+      metricsService as unknown as MetricsService,
+    );
+    const requestSpy = jest.spyOn(
+      openAiRequestUtil,
+      'requestOpenAiChatCompletionResponse',
+    );
+
+    await expect(
+      serviceWithoutImageOptIn.analyzeImage(
+        Buffer.from('fake-image-buffer'),
+        'atividade em andaime',
+        'tenant-c',
+      ),
+    ).rejects.toThrow(ServiceUnavailableException);
+
+    expect(requestSpy).not.toHaveBeenCalled();
   });
 
   it('rejeita imagem vazia sem resolver chave de storage a partir do contexto', async () => {

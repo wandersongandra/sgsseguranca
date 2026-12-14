@@ -76,7 +76,7 @@ export const siteStore = {
 
   set(site: SelectedSite): Promise<void> {
     const requestGeneration = transitionGeneration;
-    transition = transition.then(async () => {
+    const applySite = async () => {
       if (requestGeneration !== transitionGeneration) return;
       const previousSite = current ?? loadFromStorage();
 
@@ -92,7 +92,9 @@ export const siteStore = {
       current = site;
       saveToStorage(site);
       for (const l of listeners) l(current);
-    });
+    };
+    // Uma troca que falhou não pode travar as seguintes na obra anterior.
+    transition = transition.then(applySite, applySite);
     return transition;
   },
 

@@ -1,5 +1,5 @@
 ﻿import { DeepPartial, IsNull, Repository } from 'typeorm';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { PhotographicReportsService } from './photographic-reports.service';
 import {
   PhotographicReport,
@@ -7,7 +7,10 @@ import {
 } from './entities/photographic-report.entity';
 import { PhotographicReportDay } from './entities/photographic-report-day.entity';
 import { PhotographicReportImage } from './entities/photographic-report-image.entity';
-import { PhotographicReportExport } from './entities/photographic-report-export.entity';
+import {
+  PhotographicReportExport,
+  PhotographicReportExportType,
+} from './entities/photographic-report-export.entity';
 import { CreatePhotographicReportDto } from './dto/create-photographic-report.dto';
 import { RequestContext } from '../../shared/middleware/request-context.middleware';
 import { DocumentStorageService } from '../../shared/services/document-storage.service';
@@ -17,13 +20,19 @@ type ReportRepoMock = Pick<
   Repository<PhotographicReport>,
   'create' | 'save' | 'delete' | 'softDelete' | 'findOne' | 'createQueryBuilder'
 >;
-type DayRepoMock = Pick<Repository<PhotographicReportDay>, 'create' | 'save'>;
+type DayRepoMock = Pick<
+  Repository<PhotographicReportDay>,
+  'create' | 'save' | 'findOne' | 'delete'
+>;
 type ImageRepoMock = Pick<
   Repository<PhotographicReportImage>,
-  'save' | 'findOne'
+  'save' | 'findOne' | 'find' | 'delete'
 >;
 type ExportRepoMock = Pick<Repository<PhotographicReportExport>, 'save'>;
 type DeleteFileMock = jest.MockedFunction<DocumentStorageService['deleteFile']>;
+type PhotographicReportResponse = Awaited<
+  ReturnType<PhotographicReportsService['findOne']>
+>;
 
 describe('PhotographicReportsService', () => {
   const reportRepository: jest.Mocked<ReportRepoMock> = {
@@ -37,10 +46,14 @@ describe('PhotographicReportsService', () => {
   const dayRepository: jest.Mocked<DayRepoMock> = {
     create: jest.fn(),
     save: jest.fn(),
+    findOne: jest.fn(),
+    delete: jest.fn(),
   };
   const imageRepository: jest.Mocked<ImageRepoMock> = {
     save: jest.fn(),
     findOne: jest.fn(),
+    find: jest.fn(),
+    delete: jest.fn(),
   };
   const exportRepository: jest.Mocked<ExportRepoMock> = {
     save: jest.fn(),
@@ -104,7 +117,12 @@ describe('PhotographicReportsService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    signaturesService.findByDocument.mockResolvedValue([]);
     (reportRepository as unknown as { manager?: unknown }).manager = undefined;
+    dayRepository.findOne.mockResolvedValue(null);
+    dayRepository.delete.mockResolvedValue({ affected: 0, raw: [] });
+    imageRepository.find.mockResolvedValue([]);
+    imageRepository.delete.mockResolvedValue({ affected: 0, raw: [] });
     reportQueryBuilder = {
       leftJoinAndSelect: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
@@ -277,6 +295,96 @@ describe('PhotographicReportsService', () => {
     expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
   });
 
+  it.each([
+    PhotographicReportStatus.FINALIZADO,
+    PhotographicReportStatus.EXPORTADO,
+  ])('não remove foto de relatório %s', async (status) => {
+    const report = {
+      id: 'report-1',
+      company_id: 'company-1',
+      status,
+      deleted_at: null,
+      days: [],
+      images: [],
+      exports: [],
+    } as unknown as PhotographicReport;
+    reportRepository.findOne.mockResolvedValue(report);
+    imageRepository.findOne.mockResolvedValue({
+      id: 'image-1',
+      report_id: 'report-1',
+      company_id: 'company-1',
+      image_url: 'companies/company-1/report-1/images/image.jpg',
+    } as unknown as PhotographicReportImage);
+
+    await expect(
+      service.removeImage('report-1', 'image-1'),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(imageRepository.delete).not.toHaveBeenCalled();
+    expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    PhotographicReportStatus.FINALIZADO,
+    PhotographicReportStatus.EXPORTADO,
+  ])('não remove dia de relatório %s', async (status) => {
+    reportRepository.findOne.mockResolvedValue({
+      id: 'report-1',
+      company_id: 'company-1',
+      status,
+      deleted_at: null,
+      days: [],
+      images: [],
+      exports: [],
+    } as unknown as PhotographicReport);
+    dayRepository.findOne.mockResolvedValue({
+      id: 'day-1',
+      report_id: 'report-1',
+      company_id: 'company-1',
+    } as unknown as PhotographicReportDay);
+
+    await expect(service.removeDay('report-1', 'day-1')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+
+    expect(dayRepository.delete).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia remoção de dias e fotos do relatório depois de uma assinatura', async () => {
+    reportRepository.findOne.mockResolvedValue({
+      id: 'report-1',
+      company_id: 'company-1',
+      status: PhotographicReportStatus.EM_EDICAO,
+      deleted_at: null,
+      days: [],
+      images: [],
+      exports: [],
+    } as unknown as PhotographicReport);
+    imageRepository.findOne.mockResolvedValue({
+      id: 'image-1',
+      report_id: 'report-1',
+      company_id: 'company-1',
+      image_url: 'companies/company-1/report-1/images/image.jpg',
+    } as unknown as PhotographicReportImage);
+    dayRepository.findOne.mockResolvedValue({
+      id: 'day-1',
+      report_id: 'report-1',
+      company_id: 'company-1',
+    } as unknown as PhotographicReportDay);
+    signaturesService.findByDocument.mockResolvedValue([{ id: 'sig-1' }]);
+
+    await expect(service.removeImage('report-1', 'image-1')).rejects.toThrow(
+      'Relatório assinado não pode ser alterado',
+    );
+    await expect(service.removeDay('report-1', 'day-1')).rejects.toThrow(
+      'Relatório assinado não pode ser alterado',
+    );
+
+    expect(imageRepository.delete).not.toHaveBeenCalled();
+    expect(dayRepository.delete).not.toHaveBeenCalled();
+    expect(documentStorageService.deleteFile).not.toHaveBeenCalled();
+  });
+
   it('bloqueia remove() quando o relatório já tem exportação final', async () => {
     const report = {
       id: 'report-1',
@@ -314,6 +422,52 @@ describe('PhotographicReportsService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
 
     expect(reportRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia atualização do relatório depois de uma assinatura registrada', async () => {
+    const report = {
+      id: 'report-1',
+      company_id: 'company-1',
+      client_name: 'Cliente sintético',
+      project_name: 'Obra sintética',
+      activity_type: 'Inspeção',
+      start_date: '2026-12-06',
+      responsible_name: 'Responsável sintético',
+      contractor_company: 'Empresa sintética',
+      status: PhotographicReportStatus.EM_EDICAO,
+      created_at: new Date('2026-12-06T12:00:00.000Z'),
+      updated_at: new Date('2026-12-06T12:00:00.000Z'),
+      deleted_at: null,
+      days: [],
+      images: [],
+      exports: [],
+    } as unknown as PhotographicReport;
+    reportRepository.findOne.mockResolvedValue(report);
+    signaturesService.findByDocument.mockResolvedValue([{ id: 'sig-1' }]);
+
+    await expect(
+      service.update('report-1', { location: 'Local alterado' }),
+    ).rejects.toThrow('Relatório assinado não pode ser alterado');
+
+    expect(reportRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia exclusão do relatório depois de uma assinatura registrada', async () => {
+    reportRepository.findOne.mockResolvedValue({
+      id: 'report-1',
+      company_id: 'company-1',
+      status: PhotographicReportStatus.RASCUNHO,
+      deleted_at: null,
+      images: [],
+      exports: [],
+    } as unknown as PhotographicReport);
+    signaturesService.findByDocument.mockResolvedValue([{ id: 'sig-1' }]);
+
+    await expect(service.remove('report-1')).rejects.toThrow(
+      'Relatório assinado não pode ser alterado',
+    );
+
+    expect(reportRepository.softDelete).not.toHaveBeenCalled();
   });
 
   it('serializa duas mutações concorrentes pelo lock pessimista do relatório', async () => {
@@ -396,7 +550,7 @@ describe('PhotographicReportsService', () => {
     await expect(firstMutation).resolves.toBe('first');
     expect(transactionReportRepository.findOne).toHaveBeenCalledWith(
       expect.objectContaining({
-        lock: { mode: 'pessimistic_write', onLocked: 'nowait' },
+        lock: { mode: 'for_no_key_update', onLocked: 'nowait' },
       }),
     );
   });
@@ -603,6 +757,19 @@ describe('PhotographicReportsService', () => {
       expect(imageRepository.save).toHaveBeenCalledWith(image);
     });
 
+    it('bloqueia edição de foto depois de uma assinatura registrada', async () => {
+      arrangeImage();
+      signaturesService.findByDocument.mockResolvedValue([{ id: 'sig-1' }]);
+
+      await expect(
+        service.updateImage('report-1', 'image-1', {
+          manual_caption: 'legenda alterada',
+        }),
+      ).rejects.toThrow('Relatório assinado não pode ser alterado');
+
+      expect(imageRepository.save).not.toHaveBeenCalled();
+    });
+
     it('não toca photo_conditions quando o campo não vem no payload', async () => {
       const image = arrangeImage({
         photo_conditions: ['Risco identificado na imagem'],
@@ -685,6 +852,122 @@ describe('PhotographicReportsService', () => {
       expect(getNormalizer()([])).toBeNull();
       expect(getNormalizer()(null)).toBeNull();
       expect(getNormalizer()(undefined)).toBeNull();
+    });
+  });
+
+  describe('exportPdf()', () => {
+    it('emite o PDF oficial após exportação Word sem reabrir o relatório', async () => {
+      const updatedAt = new Date('2026-12-04T12:00:00.000Z');
+      const image = { id: 'image-1', updated_at: updatedAt };
+      const wordExport = {
+        id: 'word-export-1',
+        export_type: PhotographicReportExportType.WORD,
+        file_url: 'documents/company-1/report-1/word.docx',
+      };
+      const report = {
+        id: 'report-1',
+        company_id: 'company-1',
+        client_name: 'Cliente sintético',
+        project_name: 'Obra sintética',
+        activity_type: 'Inspeção',
+        start_date: '2026-12-04',
+        end_date: null,
+        status: PhotographicReportStatus.EXPORTADO,
+        updated_at: updatedAt,
+        days: [],
+        images: [image],
+        exports: [wordExport],
+        final_pdf_hash_sha256: null,
+        pdf_generated_at: null,
+      };
+      const lockedReport = {
+        ...report,
+        pdf_file_key: null,
+      } as unknown as PhotographicReport;
+      const pdfBuffer = Buffer.from('synthetic official pdf');
+
+      jest
+        .spyOn(service, 'findOne')
+        .mockResolvedValue(report as unknown as PhotographicReportResponse);
+      reportRepository.findOne.mockResolvedValue(lockedReport);
+      jest
+        .spyOn(
+          service as unknown as {
+            buildPdfBuffer: (value: unknown) => Promise<Buffer>;
+          },
+          'buildPdfBuffer',
+        )
+        .mockResolvedValue(pdfBuffer);
+
+      Object.assign(documentStorageService, {
+        generateDocumentKey: jest
+          .fn()
+          .mockReturnValue(
+            'documents/company-1/photographic-report/report-1/final.pdf',
+          ),
+        createReference: jest.fn((reference: unknown) => reference),
+        uploadFileWithCapability: jest.fn().mockResolvedValue({}),
+      });
+      const registerFinalDocument = jest.fn().mockResolvedValue(undefined);
+      Object.assign(documentGovernanceService, { registerFinalDocument });
+      const updateReport = jest.fn().mockResolvedValue({ affected: 1 });
+      Object.assign(reportRepository, { update: updateReport });
+      Object.assign(exportRepository, {
+        create: jest.fn((entity: unknown) => entity),
+      });
+      exportRepository.save.mockResolvedValue({} as PhotographicReportExport);
+
+      await expect(service.exportPdf('report-1')).resolves.toMatchObject({
+        buffer: pdfBuffer,
+      });
+      expect(registerFinalDocument).toHaveBeenCalledTimes(1);
+      expect(updateReport).toHaveBeenCalledWith(
+        { id: 'report-1', company_id: 'company-1' },
+        { status: PhotographicReportStatus.EXPORTADO },
+      );
+    });
+
+    it('reusa os bytes do PDF oficial armazenado em vez de renderizá-lo novamente', async () => {
+      const report = {
+        id: 'report-1',
+        company_id: 'company-1',
+        status: PhotographicReportStatus.EXPORTADO,
+        images: [{ id: 'image-1' }],
+        exports: [
+          {
+            id: 'pdf-export-1',
+            export_type: PhotographicReportExportType.PDF,
+            file_url: 'documents/company-1/report-1/final.pdf',
+          },
+        ],
+        final_pdf_hash_sha256: 'synthetic-hash',
+        pdf_generated_at: '2026-12-04T12:00:00.000Z',
+      };
+      const storedBuffer = Buffer.from('stored official pdf');
+
+      jest
+        .spyOn(service, 'findOne')
+        .mockResolvedValue(report as unknown as PhotographicReportResponse);
+      const downloadSpy = jest
+        .spyOn(service, 'downloadExport')
+        .mockResolvedValue({
+          buffer: storedBuffer,
+          fileName: 'official.pdf',
+          mimeType: 'application/pdf',
+        });
+      const buildPdfSpy = jest.spyOn(
+        service as unknown as {
+          buildPdfBuffer: (value: unknown) => Promise<Buffer>;
+        },
+        'buildPdfBuffer',
+      );
+
+      await expect(service.exportPdf('report-1')).resolves.toEqual({
+        buffer: storedBuffer,
+        fileName: 'official.pdf',
+      });
+      expect(downloadSpy).toHaveBeenCalledWith('report-1', 'pdf-export-1');
+      expect(buildPdfSpy).not.toHaveBeenCalled();
     });
   });
 });

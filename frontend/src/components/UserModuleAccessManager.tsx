@@ -12,6 +12,10 @@ import {
   usersService,
 } from "@/services/usersService";
 import { maskCpf } from "@/lib/format/cpf";
+import {
+  createStepUpCredential,
+  type StepUpCredentialMethod,
+} from "@/lib/step-up-credential";
 
 type UserModuleAccessManagerProps = {
   enabled: boolean;
@@ -34,7 +38,9 @@ export function UserModuleAccessManager({
   const [selectedUserId, setSelectedUserId] = useState("");
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [selectedModuleKeys, setSelectedModuleKeys] = useState<string[]>([]);
-  const [currentPassword, setCurrentPassword] = useState("");
+  const [stepUpCredential, setStepUpCredential] = useState("");
+  const [stepUpMethod, setStepUpMethod] =
+    useState<StepUpCredentialMethod>("password");
   const [saving, setSaving] = useState(false);
 
   const selectedKeysSet = useMemo(
@@ -113,7 +119,8 @@ export function UserModuleAccessManager({
     setSelectedUserId("");
     setSelectedUser(null);
     setSelectedModuleKeys([]);
-    setCurrentPassword("");
+    setStepUpCredential("");
+    setStepUpMethod("password");
     setUserSearch("");
   }, [activeCompanyId]);
 
@@ -163,11 +170,13 @@ export function UserModuleAccessManager({
     if (!enabled || !selectedUserId) {
       setSelectedUser(null);
       setSelectedModuleKeys([]);
-      setCurrentPassword("");
+      setStepUpCredential("");
+      setStepUpMethod("password");
       return;
     }
 
-    setCurrentPassword("");
+    setStepUpCredential("");
+    setStepUpMethod("password");
     let active = true;
     const loadSelectedUser = async () => {
       try {
@@ -208,7 +217,8 @@ export function UserModuleAccessManager({
     }
 
     setSelectedModuleKeys(selectedUser.module_access_keys ?? []);
-    setCurrentPassword("");
+    setStepUpCredential("");
+    setStepUpMethod("password");
   };
 
   const handleSave = async () => {
@@ -217,8 +227,16 @@ export function UserModuleAccessManager({
       return;
     }
 
-    if (!currentPassword.trim()) {
-      toast.error("Confirme sua senha para alterar os módulos.");
+    const credentialPayload = createStepUpCredential(
+      stepUpMethod,
+      stepUpCredential,
+    );
+    if (!credentialPayload) {
+      toast.error(
+        stepUpMethod === "mfa"
+          ? "Informe um código MFA válido para alterar os módulos."
+          : "Informe sua senha para alterar os módulos.",
+      );
       return;
     }
 
@@ -226,7 +244,7 @@ export function UserModuleAccessManager({
       setSaving(true);
       const stepUp = await authService.verifyStepUp({
         reason: "user_module_access_change",
-        password: currentPassword,
+        ...credentialPayload,
       });
       const updated = await usersService.updateModuleAccess(
         selectedUser.id,
@@ -236,7 +254,8 @@ export function UserModuleAccessManager({
       );
       setSelectedUser(updated);
       setSelectedModuleKeys(updated.module_access_keys ?? []);
-      setCurrentPassword("");
+      setStepUpCredential("");
+      setStepUpMethod("password");
       toast.success("Módulos do usuário atualizados com sucesso.");
     } catch {
       toast.error("Não foi possível atualizar os módulos do usuário.");
@@ -257,10 +276,16 @@ export function UserModuleAccessManager({
   }
 
   return (
-    <div className="rounded-xl border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-6 shadow-sm">
+    <section
+      aria-labelledby="module-access-title"
+      className="rounded-xl border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-6 shadow-sm"
+    >
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-lg font-semibold text-[var(--ds-color-text-primary)]">
+          <h2
+            id="module-access-title"
+            className="text-lg font-semibold text-[var(--ds-color-text-primary)]"
+          >
             Módulos por usuário
           </h2>
           <p className="text-sm text-[var(--ds-color-text-secondary)]">
@@ -319,12 +344,16 @@ export function UserModuleAccessManager({
             </div>
           )}
 
-          <label className="block text-sm font-medium text-[var(--ds-color-text-secondary)]">
+          <label
+            htmlFor="module-access-user-search"
+            className="block text-sm font-medium text-[var(--ds-color-text-secondary)]"
+          >
             Buscar usuário
           </label>
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ds-color-text-secondary)]" />
             <input
+              id="module-access-user-search"
               type="search"
               value={userSearch}
               onChange={(event) => setUserSearch(event.target.value)}
@@ -334,10 +363,14 @@ export function UserModuleAccessManager({
             />
           </div>
 
-          <label className="block text-sm font-medium text-[var(--ds-color-text-secondary)]">
+          <label
+            htmlFor="module-access-user"
+            className="block text-sm font-medium text-[var(--ds-color-text-secondary)]"
+          >
             Usuário
           </label>
           <select
+            id="module-access-user"
             value={selectedUserId}
             onChange={(event) => setSelectedUserId(event.target.value)}
             className="w-full rounded-md border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-sm text-[var(--ds-color-text-primary)]"
@@ -432,19 +465,58 @@ export function UserModuleAccessManager({
           </div>
 
           <div className="grid gap-3 md:grid-cols-[1fr_auto_auto] md:items-end">
-            <div>
-              <label className="block text-sm font-medium text-[var(--ds-color-text-secondary)]">
-                Senha para confirmar
-              </label>
-              <input
-                type="password"
-                autoComplete="current-password"
-                value={currentPassword}
-                onChange={(event) => setCurrentPassword(event.target.value)}
-                placeholder="Senha atual"
-                className="mt-1 w-full rounded-md border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-sm text-[var(--ds-color-text-primary)]"
-                disabled={!selectedUser}
-              />
+            <div className="grid gap-3 sm:grid-cols-[180px_1fr]">
+              <div>
+                <label
+                  htmlFor="module-access-step-up-method"
+                  className="block text-sm font-medium text-[var(--ds-color-text-secondary)]"
+                >
+                  Método de confirmação
+                </label>
+                <select
+                  id="module-access-step-up-method"
+                  value={stepUpMethod}
+                  onChange={(event) => {
+                    const method = event.target.value;
+                    if (method !== "password" && method !== "mfa") return;
+                    setStepUpMethod(method);
+                    setStepUpCredential("");
+                  }}
+                  className="mt-1 w-full rounded-md border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-sm text-[var(--ds-color-text-primary)]"
+                  disabled={!selectedUser}
+                >
+                  <option value="password">Senha atual</option>
+                  <option value="mfa">Código MFA</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="module-access-step-up-credential"
+                  className="block text-sm font-medium text-[var(--ds-color-text-secondary)]"
+                >
+                  {stepUpMethod === "mfa" ? "Código MFA" : "Senha atual"}
+                </label>
+                <input
+                  id="module-access-step-up-credential"
+                  type={stepUpMethod === "mfa" ? "text" : "password"}
+                  autoComplete={
+                    stepUpMethod === "mfa"
+                      ? "one-time-code"
+                      : "current-password"
+                  }
+                  inputMode={stepUpMethod === "mfa" ? "numeric" : "text"}
+                  maxLength={stepUpMethod === "mfa" ? 8 : undefined}
+                  value={stepUpCredential}
+                  onChange={(event) =>
+                    setStepUpCredential(event.target.value)
+                  }
+                  placeholder={
+                    stepUpMethod === "mfa" ? "Código MFA" : "Senha atual"
+                  }
+                  className="mt-1 w-full rounded-md border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-sm text-[var(--ds-color-text-primary)]"
+                  disabled={!selectedUser}
+                />
+              </div>
             </div>
 
             <button
@@ -475,6 +547,6 @@ export function UserModuleAccessManager({
           Nenhum módulo configurável disponível.
         </div>
       )}
-    </div>
+    </section>
   );
 }

@@ -71,6 +71,10 @@ import {
 import { toInputDateTimeValue, toInputDateValue } from '@/lib/date/safeFormat';
 import { isUserVisibleForSite } from '@/lib/site-scoped-user-visibility';
 import {
+  canIssueInitialPtFinalPdf,
+  hasStoredPtFinalPdf,
+} from '@/lib/pdf/ptGovernedPdfAccess';
+import {
   getSensitiveDraftExpiresAt,
   isSensitiveDraftExpired,
   sanitizeSensitiveDraftValue,
@@ -1899,9 +1903,20 @@ export function PtForm({ id }: PtFormProps) {
     }
   };
 
-  const handleSendEmail = () => {
+  const handleSendEmail = async () => {
     if (!id) return;
-    setIsEmailModalOpen(true);
+    try {
+      const access = await ptsService.getPdfAccess(id);
+      if (!hasStoredPtFinalPdf(access)) {
+        toast.error('Emita o PDF final governado antes de enviar esta PT por e-mail.');
+        return;
+      }
+      setIsEmailModalOpen(true);
+    } catch (error) {
+      toast.error(
+        extractApiErrorMessage(error) || 'Falha ao confirmar o PDF final da PT.',
+      );
+    }
   };
 
   const handleEmitGovernedPdfFromForm = async () => {
@@ -1909,10 +1924,17 @@ export function PtForm({ id }: PtFormProps) {
     pdfEmissionInFlightRef.current = true;
     setEmittingPdf(true);
     try {
-      const [fullPt, ptSignatures] = await Promise.all([
+      const [fullPt, ptSignatures, access] = await Promise.all([
         ptsService.findOne(id),
         signaturesService.findByDocument(id, 'PT'),
+        ptsService.getPdfAccess(id),
       ]);
+      if (!canIssueInitialPtFinalPdf(fullPt.status, fullPt.pdf_file_key, access)) {
+        toast.error(
+          'A emissão inicial exige uma PT aprovada e sem PDF final registrado.',
+        );
+        return;
+      }
       const { generatePtPdf } = await import('@/lib/pdf/ptGenerator');
       const result = (await generatePtPdf(fullPt, ptSignatures, {
         save: false,

@@ -151,6 +151,7 @@ describe('ExpensesService', () => {
     );
     sitesRepository.exist.mockResolvedValue(true);
     usersRepository.exist.mockResolvedValue(true);
+    usersRepository.findOne.mockResolvedValue({ id: userId } as User);
     reportsRepository.save.mockImplementation((value) =>
       Promise.resolve({
         id: reportId,
@@ -186,6 +187,14 @@ describe('ExpensesService', () => {
         responsible_id: userId,
         status: ExpenseReportStatus.ABERTA,
       }),
+    );
+  });
+
+  it('não ordena relações filhas quando a consulta não as carrega', async () => {
+    await service.update(reportId, { notes: 'Atualização sintética' });
+
+    expect(reportsRepository.findOne.mock.calls[0]?.[0]).not.toHaveProperty(
+      'order',
     );
   });
 

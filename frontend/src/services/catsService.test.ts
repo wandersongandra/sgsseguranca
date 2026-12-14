@@ -1,5 +1,6 @@
 import api from '@/lib/api';
 import { catsService } from '@/services/catsService';
+import { generateCatPdf } from '@/lib/pdf/catGenerator';
 
 jest.mock('@/lib/api', () => ({
   __esModule: true,
@@ -332,6 +333,48 @@ describe('catsService', () => {
 
       expect(api.get).toHaveBeenCalledWith('/cats/cat-1/pdf');
       expect(result.catId).toBe('cat-1');
+    });
+  });
+
+  describe('downloadPdf', () => {
+    it('blocks a closed CAT without a stored final and never renders a local final', async () => {
+      (api.get as jest.Mock)
+        .mockResolvedValueOnce({ data: { ...mockCat, status: 'fechada' } })
+        .mockResolvedValueOnce({
+          data: {
+            catId: 'cat-1',
+            hasFinalPdf: false,
+            availability: 'not_emitted',
+            url: null,
+            message: null,
+          },
+        });
+
+      await expect(catsService.downloadPdf('cat-1')).rejects.toThrow(
+        'Esta CAT não possui um PDF final governado disponível.',
+      );
+
+      expect(generateCatPdf).not.toHaveBeenCalled();
+    });
+
+    it('blocks a recorded final when storage access is unavailable, without local fallback', async () => {
+      (api.get as jest.Mock)
+        .mockResolvedValueOnce({ data: mockCat })
+        .mockResolvedValueOnce({
+          data: {
+            catId: 'cat-1',
+            hasFinalPdf: true,
+            availability: 'registered_without_signed_url',
+            url: null,
+            message: 'A URL segura não está disponível.',
+          },
+        });
+
+      await expect(catsService.downloadPdf('cat-1')).rejects.toThrow(
+        'A URL segura não está disponível.',
+      );
+
+      expect(generateCatPdf).not.toHaveBeenCalled();
     });
   });
 

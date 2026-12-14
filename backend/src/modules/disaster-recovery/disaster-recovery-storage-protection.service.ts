@@ -11,6 +11,7 @@ import { DisasterRecoveryExecutionService } from './disaster-recovery-execution.
 import { DisasterRecoveryIntegrityService } from './disaster-recovery-integrity.service';
 import { DisasterRecoveryReplicaStorageService } from './disaster-recovery-replica-storage.service';
 import { TenantService } from '../../shared/tenant/tenant.service';
+import type { DrBackupStorageAccess } from '../../shared/services/document-storage.service';
 
 type ReplicateGovernedArtifactsOptions = {
   dryRun?: boolean;
@@ -20,6 +21,7 @@ type ReplicateGovernedArtifactsOptions = {
   companyId?: string;
   limitPerSource?: number;
   forceReplace?: boolean;
+  trailManifest?: boolean;
 };
 
 const isMissingArtifactIssueType = (issueType: string): boolean =>
@@ -97,11 +99,15 @@ export class DisasterRecoveryStorageProtectionService {
       return report;
     }
 
+    const backupRoleStorageAccess = options.trailManifest
+      ? await this.documentStorageService.createDrBackupStorageAccess()
+      : undefined;
     const integrity = await this.integrityService.scan({
       companyId: options.companyId,
       includeOrphans: false,
       limitPerSource: options.limitPerSource,
       verifyHashes: false,
+      backupRoleStorageAccess,
     });
 
     const missingSourceKeys = new Set(
@@ -116,7 +122,7 @@ export class DisasterRecoveryStorageProtectionService {
     report.summary.totalInventory = integrity.inventory.length;
 
     let executionId: string | null = null;
-    if (!dryRun) {
+    if (!dryRun && !options.trailManifest) {
       const execution = await this.executionService.startExecution({
         operationType: 'storage_replication',
         scope: 'storage',
@@ -133,7 +139,7 @@ export class DisasterRecoveryStorageProtectionService {
         },
       });
       executionId = execution.id;
-    } else {
+    } else if (dryRun) {
       report.notes.push(
         'Dry-run executado. Nenhuma cópia física para o bucket secundário foi realizada.',
       );
@@ -146,6 +152,8 @@ export class DisasterRecoveryStorageProtectionService {
           sourceMissing: missingSourceKeys.has(inventoryItem.fileKey),
           dryRun,
           forceReplace: options.forceReplace ?? false,
+          backupRoleStorageAccess,
+          trailManifest: Boolean(options.trailManifest),
         });
         report.items.push(result);
 
@@ -181,13 +189,15 @@ export class DisasterRecoveryStorageProtectionService {
         });
       }
 
-      this.logger.log({
-        event: 'dr_storage_replication_completed',
-        environment,
-        dryRun,
-        summary: report.summary,
-        replicaBucket: replica.bucketName,
-      });
+      if (!options.trailManifest) {
+        this.logger.log({
+          event: 'dr_storage_replication_completed',
+          environment,
+          dryRun,
+          summary: report.summary,
+          replicaBucket: replica.bucketName,
+        });
+      }
 
       return report;
     } catch (error) {
@@ -222,6 +232,8 @@ export class DisasterRecoveryStorageProtectionService {
     sourceMissing: boolean;
     dryRun: boolean;
     forceReplace: boolean;
+    backupRoleStorageAccess?: DrBackupStorageAccess;
+    trailManifest: boolean;
   }): Promise<DisasterRecoveryStorageProtectionItem> {
     const contentType = this.resolveContentType(input.inventoryItem);
     const base: DisasterRecoveryStorageProtectionItem = {
@@ -252,7 +264,11 @@ export class DisasterRecoveryStorageProtectionService {
       input.inventoryItem.fileKey,
     );
 
-    if (replicaExistsBefore && !input.forceReplace) {
+    if (
+      replicaExistsBefore &&
+      !input.forceReplace &&
+      !input.backupRoleStorageAccess
+    ) {
       return {
         ...base,
         replicaExistsBefore: true,
@@ -275,44 +291,78 @@ export class DisasterRecoveryStorageProtectionService {
       };
     }
 
+    return this.replicateAndVerify({
+      input,
+      base,
+      contentType,
+      replicaExistsBefore,
+    });
+  }
+
+  private async replicateAndVerify(args: {
+    input: {
+      inventoryItem: DisasterRecoveryArtifactInventoryItem;
+      forceReplace: boolean;
+      backupRoleStorageAccess?: DrBackupStorageAccess;
+      trailManifest: boolean;
+    };
+    base: DisasterRecoveryStorageProtectionItem;
+    contentType: string;
+    replicaExistsBefore: boolean;
+  }): Promise<DisasterRecoveryStorageProtectionItem> {
+    const { input, base, contentType, replicaExistsBefore } = args;
     try {
-      const buffer = await this.tenantService.run(
-        {
-          companyId: input.inventoryItem.companyId ?? undefined,
-          isSuperAdmin: true,
-          siteScope: 'all',
-        },
-        () =>
-          this.documentStorageService.downloadFileBufferPrivileged({
-            tenantId: input.inventoryItem.companyId || '',
-            key: input.inventoryItem.fileKey,
-            owner: {
-              resourceType: 'disaster-recovery',
-              resourceId: 'storage-replication',
-            },
-            purpose: 'disaster-recovery-replication',
-          }),
-      );
+      const buffer = await this.downloadSourceBuffer(input);
       const sha256 = createHash('sha256').update(buffer).digest('hex');
+      const expectedHash = input.inventoryItem.expectedHash
+        ?.trim()
+        .toLowerCase();
+      if (
+        expectedHash &&
+        (!/^[a-f0-9]{64}$/.test(expectedHash) || sha256 !== expectedHash)
+      ) {
+        return {
+          ...base,
+          replicaExistsBefore,
+          replicaExistsAfter: replicaExistsBefore,
+          action: 'failed',
+          sha256,
+          sizeBytes: buffer.byteLength,
+          message: 'Checksum do objeto de origem não corresponde ao registro.',
+        };
+      }
+
+      if (replicaExistsBefore && !input.forceReplace) {
+        return this.verifyExistingReplica(base, buffer, sha256);
+      }
 
       await this.replicaStorageService.uploadBuffer({
         key: input.inventoryItem.fileKey,
         buffer,
         contentType,
-        metadata: {
-          'dr-source-environment':
-            process.env.DR_ENVIRONMENT_NAME ||
-            process.env.NODE_ENV ||
-            'unknown',
-          'dr-source-key': input.inventoryItem.fileKey,
-          'dr-replicated-at': new Date().toISOString(),
-          'dr-sha256': sha256,
-        },
+        metadata: input.trailManifest
+          ? undefined
+          : {
+              'dr-source-environment':
+                process.env.DR_ENVIRONMENT_NAME ||
+                process.env.NODE_ENV ||
+                'unknown',
+              'dr-source-key': input.inventoryItem.fileKey,
+              'dr-replicated-at': new Date().toISOString(),
+              'dr-sha256': sha256,
+            },
       });
 
       const replicaExistsAfter = await this.replicaStorageService.fileExists(
         input.inventoryItem.fileKey,
       );
+      if (input.trailManifest) {
+        await this.verifyManifestReplica(
+          input.inventoryItem.fileKey,
+          sha256,
+          buffer.byteLength,
+        );
+      }
 
       return {
         ...base,
@@ -334,6 +384,75 @@ export class DisasterRecoveryStorageProtectionService {
             ? error.message
             : 'Falha desconhecida na replicação do artefato.',
       };
+    }
+  }
+
+  private async downloadSourceBuffer(input: {
+    inventoryItem: DisasterRecoveryArtifactInventoryItem;
+    backupRoleStorageAccess?: DrBackupStorageAccess;
+  }): Promise<Buffer> {
+    if (input.backupRoleStorageAccess) {
+      return input.backupRoleStorageAccess.downloadFileBuffer({
+        tenantId: input.inventoryItem.companyId || '',
+        key: input.inventoryItem.fileKey,
+      });
+    }
+
+    return this.tenantService.run(
+      {
+        companyId: input.inventoryItem.companyId ?? undefined,
+        isSuperAdmin: true,
+        siteScope: 'all',
+      },
+      () =>
+        this.documentStorageService.downloadFileBufferPrivileged({
+          tenantId: input.inventoryItem.companyId || '',
+          key: input.inventoryItem.fileKey,
+          owner: {
+            resourceType: 'disaster-recovery',
+            resourceId: 'storage-replication',
+          },
+          purpose: 'disaster-recovery-replication',
+        }),
+    );
+  }
+
+  private async verifyExistingReplica(
+    base: DisasterRecoveryStorageProtectionItem,
+    source: Buffer,
+    sourceSha256: string,
+  ): Promise<DisasterRecoveryStorageProtectionItem> {
+    const existing = await this.replicaStorageService.downloadFileBuffer(
+      base.fileKey,
+    );
+    const existingSha256 = createHash('sha256').update(existing).digest('hex');
+    const matches = existingSha256 === sourceSha256;
+
+    return {
+      ...base,
+      replicaExistsBefore: true,
+      replicaExistsAfter: true,
+      action: matches ? 'skipped_existing' : 'failed',
+      sha256: sourceSha256,
+      sizeBytes: source.byteLength,
+      message: matches
+        ? 'Artefato existente na réplica foi verificado e preservado.'
+        : 'Checksum do artefato existente na réplica não confere.',
+    };
+  }
+
+  private async verifyManifestReplica(
+    key: string,
+    expectedSha256: string,
+    expectedSizeBytes: number,
+  ): Promise<void> {
+    const replica = await this.replicaStorageService.downloadFileBuffer(key);
+    const replicaSha256 = createHash('sha256').update(replica).digest('hex');
+    if (
+      replicaSha256 !== expectedSha256 ||
+      replica.byteLength !== expectedSizeBytes
+    ) {
+      throw new Error('storage_checksum_mismatch');
     }
   }
 

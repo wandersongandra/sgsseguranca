@@ -267,7 +267,7 @@ export class BusinessMetricsSummaryService {
     const rows = await this.dataSource
       .getRepository(AiInteraction)
       .createQueryBuilder('ai')
-      .select('ai.tenant_id', 'company_id')
+      .select('ai.company_id', 'company_id')
       .addSelect('ai.model', 'model')
       .addSelect('ai.tools_called', 'tools_called')
       .addSelect('ai.tokens_used', 'tokens_used')

@@ -6,11 +6,11 @@ import { notificationsService, type AppNotification } from '@/services/notificat
 import { tokenStore } from '@/lib/tokenStore';
 import { getApiBaseUrl } from '@/lib/api';
 
-const ACTIVE_INTERVAL_MS   = 15_000;
+const ACTIVE_INTERVAL_MS = 15_000;
 const INACTIVE_INTERVAL_MS = 60_000;
-const DEBOUNCE_MS          = 500;
-const MAX_WS_RETRIES       = 3;
-const WS_RETRY_BACKOFF     = [1_000, 2_000, 4_000] as const;
+const DEBOUNCE_MS = 500;
+const MAX_WS_RETRIES = 3;
+const WS_RETRY_BACKOFF = [1_000, 2_000, 4_000] as const;
 
 export interface UseRealtimeNotificationsResult {
   notifications: AppNotification[];
@@ -47,20 +47,24 @@ function wsBaseUrl(): string | null {
 export function useRealtimeNotifications(): UseRealtimeNotificationsResult {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  const socketRef     = useRef<Socket | null>(null);
-  const timerRef      = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const debounceRef   = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isActiveRef   = useRef(true);
-  const inflightRef   = useRef<Promise<void> | null>(null);
-  const isPollingRef  = useRef(false);
-  const wsRetryCount  = useRef(0);
-  const wsRetryTimer  = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const destroyedRef  = useRef(false);
+  const socketRef = useRef<Socket | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isActiveRef = useRef(true);
+  const inflightRef = useRef<Promise<void> | null>(null);
+  const isPollingRef = useRef(false);
+  const wsRetryCount = useRef(0);
+  const wsRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const destroyedRef = useRef(false);
   const notificationsRef = useRef<AppNotification[]>(notifications);
-  const unreadCountRef  = useRef(unreadCount);
+  const unreadCountRef = useRef(unreadCount);
 
-  useEffect(() => { notificationsRef.current = notifications; }, [notifications]);
-  useEffect(() => { unreadCountRef.current = unreadCount; }, [unreadCount]);
+  useEffect(() => {
+    notificationsRef.current = notifications;
+  }, [notifications]);
+  useEffect(() => {
+    unreadCountRef.current = unreadCount;
+  }, [unreadCount]);
 
   const fetchAll = useCallback(async () => {
     if (inflightRef.current) return inflightRef.current;
@@ -72,7 +76,7 @@ export function useRealtimeNotifications(): UseRealtimeNotificationsResult {
           notificationsService.getUnreadCount(),
         ]);
         notificationsRef.current = listRes.items;
-        unreadCountRef.current  = countRes.count;
+        unreadCountRef.current = countRes.count;
         setNotifications(listRes.items);
         setUnreadCount(countRes.count);
       } catch {
@@ -114,11 +118,13 @@ export function useRealtimeNotifications(): UseRealtimeNotificationsResult {
     isPollingRef.current = false;
     if (timerRef.current) clearTimeout(timerRef.current);
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    if (inflightRef.current) { inflightRef.current = null; }
+    if (inflightRef.current) {
+      inflightRef.current = null;
+    }
   }, []);
 
   const wsConnectRef = useRef<() => void>(() => {});
-  const wsRetryRef   = useRef<() => void>(() => {});
+  const wsRetryRef = useRef<() => void>(() => {});
   const wsDisconnect = useCallback(() => {
     if (socketRef.current) {
       socketRef.current.removeAllListeners();
@@ -152,9 +158,15 @@ export function useRealtimeNotifications(): UseRealtimeNotificationsResult {
       connectedOnce = true;
       wsRetryCount.current = 0;
       stopPolling();
+      void fetchAll();
     });
 
     socket.on('notification', (data: AppNotification) => {
+      // The same event can arrive twice (socket reconnects, overlapping
+      // refresh): count and show each notification once.
+      if (notificationsRef.current.some((item) => item.id === data.id)) {
+        return;
+      }
       notificationsRef.current = [data, ...notificationsRef.current];
       unreadCountRef.current += 1;
       setNotifications([...notificationsRef.current]);

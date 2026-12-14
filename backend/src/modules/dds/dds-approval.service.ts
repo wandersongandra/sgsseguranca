@@ -2,6 +2,8 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  forwardRef,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -86,6 +88,7 @@ export class DdsApprovalService {
     @InjectRepository(Dds)
     private readonly ddsRepository: Repository<Dds>,
     private readonly ddsService: DdsService,
+    @Inject(forwardRef(() => SignaturesService))
     private readonly signaturesService: SignaturesService,
     private readonly tenantService: TenantService,
     private readonly notificationsService: NotificationsService,

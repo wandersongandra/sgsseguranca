@@ -52,6 +52,10 @@ const makeService = () => {
     getOne: jest.fn().mockResolvedValue(null),
   };
 
+  const usersRepository = {
+    findOne: jest.fn().mockResolvedValue({ id: USER_ID }),
+  };
+
   const repository = {
     findOne: jest.fn().mockResolvedValue(null),
     find: jest.fn().mockResolvedValue([]),
@@ -62,6 +66,9 @@ const makeService = () => {
     remove: jest.fn().mockResolvedValue(undefined),
     softDelete: jest.fn().mockResolvedValue(undefined),
     createQueryBuilder: jest.fn(() => queryBuilderMock),
+    manager: {
+      getRepository: jest.fn(() => usersRepository),
+    },
   };
 
   const tenantService: Pick<TenantService, 'getTenantId'> = {
@@ -73,7 +80,7 @@ const makeService = () => {
     tenantService as TenantService,
   );
 
-  return { service, repository, tenantService, originalEnv };
+  return { service, repository, usersRepository, tenantService, originalEnv };
 };
 
 describe('MedicalExamsService — validações de cadastro', () => {
@@ -102,6 +109,23 @@ describe('MedicalExamsService — validações de cadastro', () => {
   });
 
   describe('create — validação de datas', () => {
+    it('rejeita usuário de outro tenant pela consulta de ownership', async () => {
+      const { service, usersRepository } = makeService();
+      usersRepository.findOne.mockResolvedValueOnce(null);
+
+      await expect(
+        service.create({
+          user_id: 'foreign-user-id',
+          tipo_exame: 'periodico',
+          resultado: 'apto',
+        } as never),
+      ).rejects.toThrow(NotFoundException);
+      expect(usersRepository.findOne).toHaveBeenCalledWith({
+        where: { id: 'foreign-user-id', company_id: COMPANY_ID },
+        select: { id: true },
+      });
+    });
+
     it('lança BadRequestException quando data_vencimento <= data_realizacao (vencimento anterior)', async () => {
       const { service } = makeService();
 

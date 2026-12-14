@@ -7,7 +7,7 @@
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, IsNull, Repository } from 'typeorm';
+import { EntityManager, IsNull, Raw, Repository } from 'typeorm';
 import { Role } from '../auth/enums/roles.enum';
 import { AuditService } from '../audit-trail/audit.service';
 import { AuditAction } from '../audit-trail/enums/audit-action.enum';
@@ -19,6 +19,7 @@ import type { GovernedPdfAccessResponseDto } from '../../shared/dto/governed-pdf
 import { cleanupUploadedFile } from '../../shared/storage/storage-compensation.util';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
+import { assertTenantOwnedUserReference } from '../../shared/tenant/assert-tenant-owned-user-reference';
 import {
   normalizeOffsetPagination,
   toOffsetPage,
@@ -96,18 +97,14 @@ export class EpiAssignmentsService {
       this.episRepository.findOne({
         where: { id: dto.epi_id, company_id: companyId },
       }),
-      this.usersRepository.findOne({
-        where: { id: dto.user_id, company_id: companyId },
-      }),
+      assertTenantOwnedUserReference(this.usersRepository, dto.user_id, scope),
     ]);
 
     if (!epi) {
       throw new NotFoundException('EPI não encontrado para esta empresa.');
     }
     if (!user) {
-      throw new NotFoundException(
-        'Colaborador não encontrado para esta empresa.',
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
 
     // SGS-EPI-BR-006: block delivery of inactive or expired-CA EPIs (NR-6)
@@ -143,7 +140,7 @@ export class EpiAssignmentsService {
         try {
           lockedEpi = await epiRepo.findOne({
             where: { id: dto.epi_id, company_id: companyId },
-            lock: { mode: 'pessimistic_write', onLocked: 'nowait' },
+            lock: { mode: 'for_no_key_update', onLocked: 'nowait' },
           });
         } catch (err) {
           const e = err as { code?: string };
@@ -305,7 +302,7 @@ export class EpiAssignmentsService {
               company_id: scope.companyId,
               ...(!scope.hasCompanyWideAccess ? { site_id: scope.siteId } : {}),
             },
-            lock: { mode: 'pessimistic_write', onLocked: 'nowait' },
+            lock: { mode: 'for_no_key_update', onLocked: 'nowait' },
           });
         } catch (error) {
           if ((error as { code?: string })?.code === '55P03') {
@@ -319,17 +316,10 @@ export class EpiAssignmentsService {
         if (!assignment) {
           throw new NotFoundException(`Ficha EPI com ID ${id} não encontrada.`);
         }
+        this.assertAssignmentMutable(assignment);
         if (assignment.status === 'devolvido') {
           throw new BadRequestException(
             'Ficha já devolvida. Não é possível edição genérica.',
-          );
-        }
-        if (
-          assignment.assinatura_entrega?.signature_hash ||
-          assignment.pdf_file_key
-        ) {
-          throw new ConflictException(
-            'Ficha EPI assinada ou com PDF final não pode ser alterada.',
           );
         }
 
@@ -375,7 +365,7 @@ export class EpiAssignmentsService {
               company_id: scope.companyId,
               ...(!scope.hasCompanyWideAccess ? { site_id: scope.siteId } : {}),
             },
-            lock: { mode: 'pessimistic_write', onLocked: 'nowait' },
+            lock: { mode: 'for_no_key_update', onLocked: 'nowait' },
           });
         } catch (err) {
           const e = err as { code?: string };
@@ -389,6 +379,7 @@ export class EpiAssignmentsService {
         if (!assignment) {
           throw new NotFoundException(`Ficha EPI com ID ${id} não encontrada.`);
         }
+        this.assertAssignmentMutable(assignment);
         if (assignment.status !== 'entregue') {
           throw new BadRequestException(
             `Somente fichas entregues podem ser devolvidas. Status atual: ${assignment.status}.`,
@@ -457,7 +448,7 @@ export class EpiAssignmentsService {
               company_id: scope.companyId,
               ...(!scope.hasCompanyWideAccess ? { site_id: scope.siteId } : {}),
             },
-            lock: { mode: 'pessimistic_write', onLocked: 'nowait' },
+            lock: { mode: 'for_no_key_update', onLocked: 'nowait' },
           });
         } catch (err) {
           const e = err as { code?: string };
@@ -471,6 +462,7 @@ export class EpiAssignmentsService {
         if (!assignment) {
           throw new NotFoundException(`Ficha EPI com ID ${id} não encontrada.`);
         }
+        this.assertAssignmentMutable(assignment);
         if (assignment.status !== 'entregue') {
           throw new BadRequestException(
             'Somente fichas em uso podem ser marcadas como substituídas.',
@@ -629,8 +621,15 @@ export class EpiAssignmentsService {
                 pdf_file_key: IsNull(),
                 // The PDF is rendered outside the database transaction. Do
                 // not register a stale render if the assignment changed
-                // while Chromium/storage were busy.
-                updated_at: assignment.updated_at,
+                // while Chromium/storage were busy. PostgreSQL keeps
+                // microseconds and the loaded Date keeps milliseconds, so the
+                // comparison is made at millisecond precision; an exact
+                // equality never matches and every render was refused.
+                updated_at: Raw(
+                  (column) =>
+                    `date_trunc('milliseconds', ${column}) = :renderedFromUpdatedAt`,
+                  { renderedFromUpdatedAt: assignment.updated_at },
+                ),
               },
               {
                 pdf_file_key: key,
@@ -726,6 +725,17 @@ export class EpiAssignmentsService {
         originalName: assignment.pdf_original_name ?? null,
         url: null,
       };
+    }
+  }
+
+  private assertAssignmentMutable(assignment: EpiAssignment): void {
+    if (
+      assignment.assinatura_entrega?.signature_hash ||
+      assignment.pdf_file_key
+    ) {
+      throw new ConflictException(
+        'Ficha EPI assinada ou com PDF final não pode ser alterada.',
+      );
     }
   }
 

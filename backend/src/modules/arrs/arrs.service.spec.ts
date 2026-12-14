@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/unbound-method */
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { EntityManager, Repository } from 'typeorm';
 import { ArrsService } from './arrs.service';
 import { Arr, ArrStatus } from './entities/arr.entity';
@@ -8,6 +8,7 @@ import { DocumentStorageService } from '../../shared/services/document-storage.s
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import { stringContainingMatcher } from '../../../test/helpers/typed-matchers';
 import { markAuthorizedStorageReference } from '../../shared/storage/storage-object-reference';
+import type { SignaturesService } from '../signatures/signatures.service';
 
 type RegisterFinalDocumentInput = Parameters<
   DocumentGovernanceService['registerFinalDocument']
@@ -27,6 +28,7 @@ describe('ArrsService', () => {
     | 'getSignedUrl'
   >;
   let documentGovernanceService: Partial<DocumentGovernanceService>;
+  let signaturesService: { findByDocument: jest.Mock };
 
   beforeEach(() => {
     arrRepository = {
@@ -86,6 +88,9 @@ describe('ArrsService', () => {
       registerFinalDocument: jest.fn(),
       removeFinalDocumentReference: jest.fn(),
     };
+    signaturesService = {
+      findByDocument: jest.fn(() => Promise.resolve([])),
+    };
 
     service = new ArrsService(
       arrRepository,
@@ -95,6 +100,7 @@ describe('ArrsService', () => {
       {
         issueToken: jest.fn().mockResolvedValue('token-mock'),
       } as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
+      signaturesService as unknown as SignaturesService,
     );
   });
 
@@ -504,7 +510,65 @@ describe('ArrsService', () => {
       pdf_file_key: 'documents/arr-1.pdf',
     } as unknown as Arr);
 
-    await expect(service.remove('arr-1')).rejects.toThrow('sem PDF final');
+    await expect(service.remove('arr-1')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+  });
+
+  it('bloqueia atualização de status depois de uma assinatura registrada', async () => {
+    const arr = {
+      id: 'arr-1',
+      company_id: 'company-1',
+      status: ArrStatus.ANALISADA,
+      pdf_file_key: null,
+    } as unknown as Arr;
+    const queryBuilder = {
+      setLock: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getOne: jest.fn().mockResolvedValue(arr),
+    };
+    const repository = {
+      createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
+      save: jest.fn().mockResolvedValue(arr),
+    };
+    const transaction = jest.fn((operation: (manager: unknown) => unknown) =>
+      operation({ getRepository: jest.fn().mockReturnValue(repository) }),
+    );
+    (
+      arrRepository as unknown as { manager: { transaction: jest.Mock } }
+    ).manager = {
+      transaction,
+    };
+    signaturesService.findByDocument.mockResolvedValue([{ id: 'signature-1' }]);
+
+    await expect(
+      service.updateStatus('arr-1', ArrStatus.TRATADA),
+    ).rejects.toThrow('ARR assinada não pode ser alterada');
+
+    expect(signaturesService.findByDocument).toHaveBeenCalledWith(
+      'arr-1',
+      'ARR',
+    );
+    expect(repository.save).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia exclusão de ARR depois de uma assinatura registrada', async () => {
+    jest.spyOn(service, 'findOne').mockResolvedValue({
+      id: 'arr-1',
+      company_id: 'company-1',
+      status: ArrStatus.TRATADA,
+      pdf_file_key: null,
+    } as unknown as Arr);
+    signaturesService.findByDocument.mockResolvedValue([{ id: 'signature-1' }]);
+
+    await expect(service.remove('arr-1')).rejects.toThrow(
+      'ARR assinada não pode ser alterada',
+    );
+
+    expect(
+      documentGovernanceService.removeFinalDocumentReference,
+    ).not.toHaveBeenCalled();
   });
 
   it('gera o PDF final oficial usando o contrato visual do SGS', async () => {

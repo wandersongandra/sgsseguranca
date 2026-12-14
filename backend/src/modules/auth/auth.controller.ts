@@ -2,6 +2,8 @@ import {
   Controller,
   Get,
   Post,
+  HttpCode,
+  HttpStatus,
   Body,
   UnauthorizedException,
   UseGuards,
@@ -181,6 +183,7 @@ export class AuthController {
     default: { limit: LOGIN_THROTTLE_LIMIT, ttl: LOGIN_THROTTLE_TTL },
   })
   @Post('login')
+  @HttpCode(HttpStatus.OK)
   async login(
     @Req() req: ExpressRequest,
     @Body() body: LoginDto,

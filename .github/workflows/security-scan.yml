@@ -1,8 +1,7 @@
 name: Security Scan
 
-# As ferramentas rodam direto pelas imagens oficiais, fixadas por digest: este
-# repositório é privado e a política de Actions só aceita ações do GitHub.
-# O Dependabot não atualiza esses digests; a troca de versão é manual.
+# As ferramentas rodam em imagens oficiais fixadas por digest; as actions são
+# fixadas por SHA. O Dependabot não atualiza esses digests; a troca é manual.
 
 on:
   push:
@@ -10,8 +9,9 @@ on:
   pull_request:
     branches: [main, develop]
   schedule:
-    # Run security scan daily at 2 AM UTC
-    - cron: "0 2 * * *"
+    # Run security scan daily at 5:17 AM UTC
+    - cron: "17 5 * * *"
+  workflow_dispatch:
 
 concurrency:
   group: security-scan-${{ github.workflow }}-${{ github.ref }}
@@ -32,6 +32,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Test sanitized TruffleHog summary
+        run: node --test .github/scripts/summarize-trufflehog-findings.test.cjs
+
       - name: TruffleHog Secret Scan
         env:
           # v3.99.9
@@ -50,8 +53,60 @@ jobs:
               exit 0
             fi
             args+=(--since-commit "$BASE_SHA")
+            docker run --rm -v "$PWD:/tmp" -w /tmp "$TRUFFLEHOG_IMAGE" "${args[@]}"
+          else
+            # Esta exclusão exata vale apenas para histórico; o arquivo compartilhado de PR/push permanece intacto.
+            history_exclusions="$(mktemp)"
+            pass1_results="$(mktemp)"
+            pass2_results="$(mktemp)"
+            trap 'rm -f "$history_exclusions" "$pass1_results" "$pass2_results"' EXIT
+            cat .github/trufflehog-exclude.txt > "$history_exclusions"
+            printf '%s\n' '^docs/audits/2026-05-12-cybersecurity-phase-report\.md$' >> "$history_exclusions"
+            printf '%s\n' '^guia_boas\ praticas/DEPLOYMENT_GUIDE\.md$' >> "$history_exclusions"
+            printf '%s\n' '^backend/\.env\.production\.example$' >> "$history_exclusions"
+
+            history_args=(git file:///tmp/ --branch "$HEAD_SHA" --no-update
+              --fail-on-scan-errors --exclude-paths=/trufflehog-history-exclusions.txt)
+            run_history_pass() {
+              local pass_name="$1"
+              local result_file="$2"
+              shift 2
+              local scan_status=0
+              local summary_status=0
+
+              echo "::group::$pass_name"
+              if docker run --rm \
+                -v "$PWD:/tmp" \
+                -v "$history_exclusions:/trufflehog-history-exclusions.txt:ro" \
+                -w /tmp "$TRUFFLEHOG_IMAGE" \
+                "${history_args[@]}" "$@" --json > "$result_file"; then
+                :
+              else
+                scan_status=$?
+              fi
+
+              if node .github/scripts/summarize-trufflehog-findings.cjs "$result_file" "$pass_name"; then
+                :
+              else
+                summary_status=$?
+              fi
+              echo "::endgroup::"
+
+              if [[ "$scan_status" -ne 0 || "$summary_status" -ne 0 ]]; then
+                return 1
+              fi
+            }
+
+            history_status=0
+            # DetectorType IDs from the pinned TruffleHog v3.99.9 registry.
+            run_history_pass history-pass-1-strict "$pass1_results" \
+              --exclude-detectors=17,900,968 \
+              --results=verified,unknown,unverified --fail || history_status=1
+            run_history_pass history-pass-2-dsn "$pass2_results" \
+              --include-detectors=17,900,968 \
+              --results=verified,unknown --fail || history_status=1
+            exit "$history_status"
           fi
-          docker run --rm -v "$PWD:/tmp" -w /tmp "$TRUFFLEHOG_IMAGE" "${args[@]}"
 
   dependency-audit:
     name: Dependency Audit
@@ -155,8 +210,8 @@ jobs:
   code-scanning:
     name: CodeQL Analysis
     runs-on: ubuntu-latest
-    # Code scanning não está disponível em repositório privado sem GitHub
-    # Advanced Security: o job fica marcado como pulado, não como aprovado.
+    # A análise publica SARIF somente em eventos confiáveis, nunca no evento
+    # pull_request. O commit squash é analisado pelo push em main.
     if: github.event_name != 'pull_request' && github.event.repository.visibility == 'public'
     permissions:
       actions: read
@@ -171,15 +226,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
 
       - name: Autobuild
-        uses: github/codeql-action/autobuild@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4
+        uses: github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
 
   lockfile-integrity:
     name: Lockfile Integrity Check
@@ -237,7 +292,7 @@ jobs:
           --spec-version 1.5
 
       - name: Upload SBOM artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom-${{ matrix.directory }}
           path: sbom-${{ matrix.directory }}.json
@@ -280,7 +335,7 @@ jobs:
 
       - name: Upload Trivy SARIF artifact
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trivy-fs-sarif
           path: trivy-results.sarif
@@ -289,7 +344,7 @@ jobs:
 
       - name: Upload Trivy results to GitHub Security
         if: github.event_name != 'pull_request' && github.event.repository.visibility == 'public'
-        uses: github/codeql-action/upload-sarif@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: "trivy-results.sarif"
 

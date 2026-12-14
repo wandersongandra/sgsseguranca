@@ -297,8 +297,7 @@ export async function toProxyResponse(upstream: Response, method: string): Promi
       : "default-src 'none'; frame-ancestors 'none'; sandbox",
   );
 
-  const body =
-    method === 'HEAD' || NULL_BODY_STATUSES.has(status) ? null : await upstream.arrayBuffer();
+  const body = method === 'HEAD' || NULL_BODY_STATUSES.has(status) ? null : upstream.body;
 
   return new Response(body, { status, headers });
 }

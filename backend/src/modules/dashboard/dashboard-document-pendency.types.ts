@@ -5,6 +5,7 @@ import {
 
 export type DashboardDocumentPendenciesFilters = {
   siteId?: string;
+  siteIds?: string[];
   module?: string;
   priority?: string;
   criticality?: string;
@@ -18,6 +19,7 @@ export type DashboardDocumentPendenciesFilters = {
 export type NormalizedDashboardDocumentPendenciesFilters = {
   companyId?: string;
   siteId?: string;
+  siteIds?: string[];
   module?: string;
   criticality?: DocumentPendencyCriticality;
   status?: string;

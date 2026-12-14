@@ -22,6 +22,7 @@ import {
   HttpException,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import type { Readable } from 'node:stream';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { DdsService } from './dds.service';
 import { DdsApprovalService } from './dds-approval.service';
@@ -52,13 +53,12 @@ import { Role } from '../auth/enums/roles.enum';
 import { Authorize } from '../auth/authorize.decorator';
 import { AuditAction as ForensicAuditAction } from '../../shared/decorators/audit-action.decorator';
 import {
-  assertUploadedVideo,
+  assertUploadedVideoAndHash,
   assertUploadedPdf,
   cleanupUploadedTempFile,
+  createUploadedFileReadStream,
   createGovernedPdfUploadOptions,
   createGovernedVideoUploadOptions,
-  GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES,
-  readUploadedFileBuffer,
 } from '../../shared/interceptors/file-upload.interceptor';
 import { FileInspectionService } from '../../shared/security/file-inspection.service';
 import { getRequestIp } from '../../shared/utils/request-ip.util';
@@ -742,34 +742,28 @@ export class DdsController {
     },
     @UploadedFile() file?: Express.Multer.File,
   ) {
-    const videoFile = await assertUploadedVideo(
-      file,
-      'Arquivo de vídeo não enviado.',
-      this.fileInspectionService,
-    );
-
-    const maxVideoSizeMb = Math.round(
-      GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES / 1024 / 1024,
-    );
-    if (videoFile.size > GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES) {
-      await cleanupUploadedTempFile(videoFile);
-      throw new BadRequestException(
-        `Vídeo excede tamanho máximo de ${maxVideoSizeMb}MB. Tamanho atual: ${Math.round(videoFile.size / 1024 / 1024)}MB`,
-      );
-    }
-
+    let uploadStream: Readable | undefined;
     try {
+      const inspected = await assertUploadedVideoAndHash(
+        file,
+        'Arquivo de vídeo não enviado.',
+        this.fileInspectionService,
+      );
+      uploadStream = createUploadedFileReadStream(inspected.file);
       return await this.ddsService.uploadVideoAttachment(
         id,
         {
-          buffer: await readUploadedFileBuffer(videoFile),
-          originalName: videoFile.originalname,
-          mimeType: videoFile.mimetype,
+          stream: uploadStream,
+          sizeBytes: inspected.sizeBytes,
+          fileHash: inspected.fileHash,
+          originalName: inspected.file.originalname,
+          mimeType: inspected.file.mimetype,
         },
         this.getRequestUserId(req),
       );
     } finally {
-      await cleanupUploadedTempFile(videoFile);
+      uploadStream?.destroy();
+      await cleanupUploadedTempFile(file);
     }
   }
 

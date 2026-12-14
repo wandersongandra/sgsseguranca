@@ -4,10 +4,12 @@
   INestApplication,
 } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { Reflector } from '@nestjs/core';
 import request from 'supertest';
 import type { Observable } from 'rxjs';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/permissions.guard';
+import { PERMISSIONS_KEY } from '../auth/permissions.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { TenantGuard } from '../../shared/guards/tenant.guard';
 import { FileInspectionService } from '../../shared/security/file-inspection.service';
@@ -63,6 +65,19 @@ describe('DdsController (http)', () => {
   beforeEach(() => {
     currentUser = { userId: 'user-1', companyId: 'company-1' };
     jest.clearAllMocks();
+  });
+
+  it('exige can_view_dds para listar anexos de vídeo', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      DdsController.prototype,
+      'listVideoAttachments',
+    );
+    if (!descriptor) throw new Error('DDS video list handler is missing');
+    const handler = descriptor.value as (...args: never[]) => unknown;
+
+    expect(new Reflector().get<string[]>(PERMISSIONS_KEY, handler)).toEqual([
+      'can_view_dds',
+    ]);
   });
 
   beforeAll(async () => {

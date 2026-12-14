@@ -29,12 +29,14 @@ export default class MinhaMigration implements MigrationInterface {
 
 **Causa:** `DATABASE_MIGRATION_URL` usando role sem permissão DDL.
 
-**Solução:** Usar role administrativa/owner:
+**Solução:** Configure `DATABASE_MIGRATION_URL` no gerenciador de segredos com uma role administrativa/owner. Não publique a URL completa; o host reservado de exemplo é:
+
 ```bash
-DATABASE_MIGRATION_URL=postgresql://owner:SUA_SENHA_DDL@ep-SEU-REF.us-east-1.aws.neon.tech/neondb
+DATABASE_HOST=db.invalid
 ```
 
 **Verificar:**
+
 ```sql
 SELECT current_user, rolbypassrls FROM pg_roles WHERE rolname = current_user;
 ```
@@ -43,14 +45,14 @@ SELECT current_user, rolbypassrls FROM pg_roles WHERE rolname = current_user;
 
 **Causa:** `DATABASE_URL` apontando para endpoint `-pooler` do Neon. Pooler em transaction mode quebra `SET LOCAL`.
 
-**Solução:** Usar endpoint **sem** `-pooler` no runtime. Pooler só para migrations que não usam `SET LOCAL`.
-```bash
-# ERRADO:
-DATABASE_URL=postgresql://sgs_app:SUA_SENHA@ep-SEU-REF-pooler.us-east-1.aws.neon.tech/neondb
-# CERTO:
-DATABASE_URL=postgresql://sgs_app:SUA_SENHA@ep-SEU-REF.us-east-1.aws.neon.tech/neondb
-```
+**Solução:** Use endpoint **sem** `-pooler` no runtime; pooler em transaction mode não preserva `SET LOCAL`. Configure a URL completa no gerenciador de segredos.
 
+```bash
+# ERRADO: endpoint com pooler (host reservado de exemplo)
+DATABASE_HOST=ep-example-pooler.invalid
+# CERTO: endpoint direto (host reservado de exemplo)
+DATABASE_HOST=ep-example-direct.invalid
+```
 ### Query lenta — sequential scan em tabela grande
 
 **Diagnóstico:**

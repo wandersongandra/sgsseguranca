@@ -1,6 +1,8 @@
 import {
   BadRequestException,
   ConflictException,
+  forwardRef,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -60,6 +62,7 @@ import {
 } from '../../shared/dto/governed-pdf-access-response.dto';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { NonConformityWorkflowLockService } from './services/nonconformity-workflow-lock.service';
+import { SignaturesService } from '../signatures/signatures.service';
 import { getNonConformityClosureMissingFields } from './utils/nonconformity-closure.util';
 import {
   getNonConformityCivilCalendar,
@@ -141,8 +144,9 @@ type SupportedNcAttachmentMimeType =
   (typeof SUPPORTED_NC_ATTACHMENT_MIME_TYPES)[number];
 
 // Coordenação de concorrência para append de anexos (espelha APR/PT/Checklist).
-// FOR UPDATE NOWAIT falha com 55P03 quando a linha já está travada; reprocessamos
-// com backoff curto e, esgotadas as tentativas, devolvemos 409.
+// FOR NO KEY UPDATE NOWAIT falha com 55P03 quando outra mutação já travou a
+// linha; reprocessamos com backoff curto e, esgotadas as tentativas,
+// devolvemos 409.
 const NC_POSTGRES_LOCK_NOT_AVAILABLE_CODE = '55P03';
 const NC_ROW_LOCK_RETRY_DELAYS_MS = [50, 100, 200] as const;
 
@@ -203,6 +207,8 @@ export class NonConformitiesService {
     private readonly auditService: AuditService,
     private readonly publicValidationGrantService: PublicValidationGrantService,
     private readonly workflowLock: NonConformityWorkflowLockService,
+    @Inject(forwardRef(() => SignaturesService))
+    private readonly signaturesService: SignaturesService,
   ) {}
 
   /**
@@ -278,16 +284,47 @@ export class NonConformitiesService {
     return this.normalizeRequiredText(value).toUpperCase();
   }
 
-  private assertNcDocumentMutable(
-    nc: Pick<NonConformity, 'status' | 'pdf_file_key'>,
-  ): void {
+  private async assertNcDocumentMutable(
+    nc: Pick<
+      NonConformity,
+      | 'id'
+      | 'status'
+      | 'pdf_file_key'
+      | 'assinatura_responsavel_area'
+      | 'assinatura_tecnico_auditor'
+      | 'assinatura_gestao'
+    >,
+    options: { allowFinalizationTransition?: boolean } = {},
+  ): Promise<void> {
     // O PDF final é a versão oficial e imutável da NC. Não é suficiente
     // bloquear somente pelo status: um registro legado/reaberto poderia ficar
     // ABERTO com pdf_file_key e voltar a divergir do documento registrado.
     if (nc.pdf_file_key) {
-      throw new BadRequestException(
+      throw new ConflictException(
         'Não conformidade com PDF final emitido é imutável. Para corrigir dados, utilize o fluxo formal de retificação.',
       );
+    }
+
+    if (!options.allowFinalizationTransition) {
+      if (
+        this.hasMeaningfulText(nc.assinatura_responsavel_area) ||
+        this.hasMeaningfulText(nc.assinatura_tecnico_auditor) ||
+        this.hasMeaningfulText(nc.assinatura_gestao)
+      ) {
+        throw new ConflictException(
+          'NC assinada não pode ser alterada ou removida. Gere uma nova revisão para retificação.',
+        );
+      }
+
+      const signatures = await this.signaturesService.findByDocument(
+        nc.id,
+        'NONCONFORMITY',
+      );
+      if (signatures.length > 0) {
+        throw new ConflictException(
+          'NC assinada não pode ter conteúdo, anexos ou assinaturas alteradas. Gere uma nova revisão para retificação.',
+        );
+      }
     }
 
     // Comparação direta (não normalizeStatus, que lança para status
@@ -404,7 +441,7 @@ export class NonConformitiesService {
         return await this.nonConformitiesRepository.manager.transaction(
           async (manager) => {
             const rows = await manager.query<NonConformity[]>(
-              `SELECT * FROM "nonconformities" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL FOR UPDATE NOWAIT`,
+              `SELECT * FROM "nonconformities" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL FOR NO KEY UPDATE NOWAIT`,
               [id, companyId],
             );
             if (!rows || rows.length === 0) {
@@ -1161,9 +1198,7 @@ export class NonConformitiesService {
     });
 
     if (!site) {
-      throw new BadRequestException(
-        'O site informado não está ativo ou não pertence à empresa selecionada.',
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
   }
 
@@ -1186,15 +1221,11 @@ export class NonConformitiesService {
     });
 
     if (!checklist) {
-      throw new BadRequestException(
-        'O checklist informado não foi encontrado ou não pertence à empresa atual.',
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
 
     if (!siteId || !checklist.site_id || checklist.site_id !== siteId) {
-      throw new BadRequestException(
-        'O checklist vinculado deve pertencer à mesma obra da não conformidade.',
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
   }
 
@@ -1474,7 +1505,7 @@ export class NonConformitiesService {
     assertLeaseHealthy: () => void,
   ): Promise<NonConformityResponseDto> {
     const nonConformity = await this.findOneEntity(id);
-    this.assertNcDocumentMutable(nonConformity);
+    await this.assertNcDocumentMutable(nonConformity);
     const previousGovernedAttachments = this.getGovernedAttachmentEntries(
       nonConformity.anexos,
     );
@@ -1530,8 +1561,8 @@ export class NonConformitiesService {
       mutation = await this.mutateNcLocked(
         id,
         nonConformity.company_id,
-        (locked) => {
-          this.assertNcDocumentMutable(locked);
+        async (locked) => {
+          await this.assertNcDocumentMutable(locked);
           const before = { ...locked };
           Object.assign(locked, payload);
           if (
@@ -1590,6 +1621,7 @@ export class NonConformitiesService {
 
   private async removeLocked(id: string, assertLeaseHealthy: () => void) {
     const nonConformity = await this.findOneEntity(id);
+    await this.assertNcDocumentMutable(nonConformity);
     if (nonConformity.pdf_file_key) {
       throw new BadRequestException(
         'Somente não conformidades sem PDF final podem ser removidas. Use os fluxos formais de cancelamento/encerramento para registros já emitidos.',
@@ -1610,7 +1642,7 @@ export class NonConformitiesService {
       },
       removeEntityState: async (manager) => {
         const rows = await manager.query<NonConformity[]>(
-          `SELECT * FROM "nonconformities" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL FOR UPDATE NOWAIT`,
+          `SELECT * FROM "nonconformities" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL FOR NO KEY UPDATE NOWAIT`,
           [id, nonConformity.company_id],
         );
         if (!rows || rows.length === 0) {
@@ -1621,6 +1653,7 @@ export class NonConformitiesService {
 
         const locked = manager.getRepository(NonConformity).create(rows[0]);
         this.assertExpectedNcVersion(locked, nonConformity.updated_at);
+        await this.assertNcDocumentMutable(locked);
         if (locked.pdf_file_key) {
           throw new BadRequestException(
             'Somente não conformidades sem PDF final podem ser removidas. Use os fluxos formais de cancelamento/encerramento para registros já emitidos.',
@@ -1815,7 +1848,7 @@ export class NonConformitiesService {
     assertLeaseHealthy: () => void,
   ): Promise<NonConformityAttachmentAttachResponse> {
     const nc = await this.findOneEntity(id);
-    this.assertNcDocumentMutable(nc);
+    await this.assertNcDocumentMutable(nc);
     const mimeType = this.resolveSupportedNcAttachmentMimeType(buffer);
 
     const fileKey = this.documentStorageService.generateDocumentKey(
@@ -1869,8 +1902,8 @@ export class NonConformitiesService {
       const { saved: lockedSaved } = await this.mutateNcLocked(
         id,
         nc.company_id,
-        (locked) => {
-          this.assertNcDocumentMutable(locked);
+        async (locked) => {
+          await this.assertNcDocumentMutable(locked);
           const snap = { ...locked };
           const currentAttachments = locked.anexos ?? [];
           if (
@@ -1963,7 +1996,7 @@ export class NonConformitiesService {
     assertLeaseHealthy: () => void,
   ): Promise<NonConformityAttachmentRemoveResponse> {
     const nc = await this.findOneEntity(id);
-    this.assertNcDocumentMutable(nc);
+    await this.assertNcDocumentMutable(nc);
     const attachmentReference = nc.anexos?.[index];
     const attachment =
       this.parseGovernedAttachmentReference(attachmentReference);
@@ -1981,8 +2014,8 @@ export class NonConformitiesService {
     const { saved } = await this.mutateNcLocked(
       id,
       nc.company_id,
-      (locked) => {
-        this.assertNcDocumentMutable(locked);
+      async (locked) => {
+        await this.assertNcDocumentMutable(locked);
         const lockedReference = locked.anexos?.[index];
         if (lockedReference !== attachmentReference) {
           throw new ConflictException(
@@ -2235,8 +2268,14 @@ export class NonConformitiesService {
     const { saved } = await this.mutateNcLocked(
       id,
       nc.company_id,
-      (locked) => {
-        this.assertNcDocumentMutable(locked);
+      async (locked) => {
+        const isFinalizationTransition =
+          this.normalizeStatus(locked.status) ===
+            NcStatus.AGUARDANDO_VALIDACAO &&
+          requestedStatus === NcStatus.ENCERRADA;
+        await this.assertNcDocumentMutable(locked, {
+          allowFinalizationTransition: isFinalizationTransition,
+        });
         const beforeSnapshot = { ...locked };
         this.applyValidatedStatusTransition(locked, requestedStatus);
         return beforeSnapshot;

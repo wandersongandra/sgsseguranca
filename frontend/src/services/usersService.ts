@@ -176,6 +176,8 @@ export interface ExportMyDataResponse {
   consents?: unknown[];
   processingSummary?: unknown[];
   limitations?: unknown[];
+  records?: unknown[];
+  recordsPerAreaLimit?: number;
   [key: string]: unknown;
 }
 
@@ -313,8 +315,10 @@ export const usersService = {
     await api.patch(`/users/${id}/gdpr-erasure`, undefined, { headers });
   },
 
-  exportMyData: async (): Promise<ExportMyDataResponse> => {
-    const { data } = await api.get<ExportMyDataResponse>("/users/me/export");
+  exportMyData: async (stepUpToken: string): Promise<ExportMyDataResponse> => {
+    const { data } = await api.get<ExportMyDataResponse>("/users/me/export", {
+      headers: { "x-step-up-token": stepUpToken },
+    });
     return data;
   },
 

@@ -559,7 +559,80 @@ describe('AuthService', () => {
       );
 
       expect(result).toBeNull();
-      expect(passwordService.verify).not.toHaveBeenCalled();
+      // O valor em texto puro nunca é comparado; só o hash sem dono é gasto.
+      expect(passwordService.verify).not.toHaveBeenCalledWith(
+        expect.anything(),
+        'plaintext-antigo',
+      );
+    });
+  });
+
+  describe('tempo de resposta não revela CPFs cadastrados', () => {
+    const generatedHash = '$argon2id$v=19$m=65536$new-hash';
+    const row = (password: string | null) => ({
+      id: 'user-1',
+      nome: 'Usuário Teste',
+      cpf: '12345678900',
+      company_id: 'company-1',
+      status: true,
+      password,
+    });
+
+    it.each([
+      ['CPF inexistente', []],
+      ['usuário sem senha', [row(null)]],
+      ['hash desconhecido', [row('plaintext-antigo')]],
+    ])('confere um hash sem dono para %s', async (_label, rows) => {
+      dataSource.query.mockImplementation((sql: string) =>
+        sql.includes('find_login_user') ? rows : [],
+      );
+      passwordService.verify.mockClear();
+      // Mesmo que a conferência "passe", ninguém entra.
+      passwordService.verify.mockResolvedValue(true);
+
+      await expect(
+        service.validateUser('12345678900', 'qualquer'),
+      ).resolves.toBeNull();
+
+      expect(passwordService.verify).toHaveBeenCalledTimes(1);
+      expect(passwordService.verify).toHaveBeenCalledWith(
+        'qualquer',
+        generatedHash,
+      );
+    });
+
+    it('gera o hash sem dono uma única vez', async () => {
+      dataSource.query.mockResolvedValue([]);
+      passwordService.hash.mockClear();
+
+      await service.onModuleInit();
+      await service.validateUser('12345678900', 'a');
+      await service.validateUser('12345678900', 'b');
+
+      expect(passwordService.hash).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['usa um hash válido configurado', `$2b$10$${'a'.repeat(53)}`, false],
+      ['ignora um valor configurado que não é hash', 'f'.repeat(64), true],
+    ])('%s', async (_label, configured, generates) => {
+      const originalGet = configService.get.getMockImplementation() as (
+        key: string,
+      ) => unknown;
+      configService.get.mockImplementation((key: string) =>
+        key === 'AUTH_DUMMY_PASSWORD_HASH' ? configured : originalGet(key),
+      );
+      dataSource.query.mockResolvedValue([]);
+      passwordService.hash.mockClear();
+      passwordService.verify.mockClear();
+
+      await service.validateUser('12345678900', 'qualquer');
+
+      expect(passwordService.hash).toHaveBeenCalledTimes(generates ? 1 : 0);
+      expect(passwordService.verify).toHaveBeenCalledWith(
+        'qualquer',
+        generates ? generatedHash : configured,
+      );
     });
   });
 
@@ -1090,10 +1163,18 @@ describe('AuthService', () => {
         String(Date.now()),
       ]);
       dataSource.query.mockResolvedValueOnce([]);
+      const errorSpy = jest.spyOn((service as any).logger, 'error');
 
       await expect(
         service.resetPassword('valid-reset-token', 'Nova@Senha123'),
       ).rejects.toThrow(BadRequestException);
+      expect(
+        errorSpy.mock.calls.flatMap(([payload]) =>
+          typeof payload === 'object' && payload !== null
+            ? Object.keys(payload)
+            : [],
+        ),
+      ).not.toContain('tokenHashPrefix');
     });
 
     it('bloqueia reuso de token e registra auditoria', async () => {
@@ -1110,6 +1191,13 @@ describe('AuthService', () => {
           attempts: 2,
         }),
       );
+      expect(
+        warnSpy.mock.calls.flatMap(([payload]) =>
+          typeof payload === 'object' && payload !== null
+            ? Object.keys(payload)
+            : [],
+        ),
+      ).not.toContain('tokenHashPrefix');
       expect(passwordService.hash).not.toHaveBeenCalled();
     });
 
@@ -1128,6 +1216,13 @@ describe('AuthService', () => {
           retryAfterSeconds: 120,
         }),
       );
+      expect(
+        warnSpy.mock.calls.flatMap(([payload]) =>
+          typeof payload === 'object' && payload !== null
+            ? Object.keys(payload)
+            : [],
+        ),
+      ).not.toContain('tokenHashPrefix');
       expect(passwordService.hash).not.toHaveBeenCalled();
     });
 

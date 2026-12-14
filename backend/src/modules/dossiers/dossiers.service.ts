@@ -1,4 +1,9 @@
-﻿import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomUUID } from 'crypto';
 import { storageKeyFingerprint } from '../../shared/storage/storage-compensation.util';
@@ -1961,6 +1966,12 @@ export class DossiersService {
       input.companyId,
     );
 
+    if (existingRegistry) {
+      throw new ConflictException(
+        'Dossiê com PDF final emitido não pode ser substituído. Gere uma nova revisão sem alterar o original.',
+      );
+    }
+
     const originalName =
       input.file.originalname?.trim() ||
       (input.kind === 'employee'
@@ -1989,9 +2000,7 @@ export class DossiersService {
       );
 
     try {
-      const documentCode =
-        existingRegistry?.document_code ||
-        (await this.buildGovernedDossierCode(input.kind));
+      const documentCode = await this.buildGovernedDossierCode(input.kind);
       const { hash, registryEntry } =
         await this.documentGovernanceService.registerFinalDocument({
           companyId: input.companyId,
@@ -2017,22 +2026,6 @@ export class DossiersService {
         keyFingerprint: storageKeyFingerprint(fileKey),
         documentCode: registryEntry.document_code || documentCode,
       });
-
-      if (existingRegistry?.file_key && existingRegistry.file_key !== fileKey) {
-        await cleanupUploadedFile(
-          this.logger,
-          `dossiers.attachGovernedPdf:cleanupPrevious:${input.kind}:${input.entityId}`,
-          existingRegistry.file_key,
-          (key) =>
-            this.documentStorageService.deleteFile(
-              this.documentStorageService.referenceForExistingObject(
-                key,
-                { resourceType: 'dossier', resourceId: input.entityId },
-                'p1-document-storage-deleteFile',
-              ),
-            ),
-        );
-      }
 
       return {
         dossierId: input.entityId,

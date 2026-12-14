@@ -21,9 +21,10 @@ interface AIChatPanelProps {
   isOpen: boolean;
   onClose: () => void;
   context: AiRouteContext;
+  scopeKey: string;
 }
 
-export function AIChatPanel({ isOpen, onClose, context }: AIChatPanelProps) {
+export function AIChatPanel({ isOpen, onClose, context, scopeKey }: AIChatPanelProps) {
   const [messages, setMessages] = useState<Message[]>(() => [
     {
       role: 'assistant',
@@ -37,8 +38,15 @@ export function AIChatPanel({ isOpen, onClose, context }: AIChatPanelProps) {
   const [selectedImagePreview, setSelectedImagePreview] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const requestGenerationRef = useRef(0);
+  const activeRequestRef = useRef<AbortController | null>(null);
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
 
   useEffect(() => {
+    requestGenerationRef.current += 1;
+    activeRequestRef.current?.abort();
+    activeRequestRef.current = null;
     setMessages([
       {
         role: 'assistant',
@@ -46,7 +54,18 @@ export function AIChatPanel({ isOpen, onClose, context }: AIChatPanelProps) {
         timestamp: new Date(),
       },
     ]);
-  }, [context.assistantIntro]);
+    setInput('');
+    setSelectedImage(null);
+    setSelectedImagePreview(null);
+    setIsLoading(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  }, [scopeKey, context.assistantIntro]);
+
+  useEffect(() => () => {
+    requestGenerationRef.current += 1;
+    activeRequestRef.current?.abort();
+    activeRequestRef.current = null;
+  }, []);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -163,6 +182,11 @@ export function AIChatPanel({ isOpen, onClose, context }: AIChatPanelProps) {
     setMessages((prev) => [...prev, userMessage]);
     setInput('');
     setIsLoading(true);
+    const controller = new AbortController();
+    const generation = requestGenerationRef.current;
+    const requestScopeKey = scopeKey;
+    activeRequestRef.current = controller;
+    const imageForRequest = selectedImage;
 
     try {
       const conversationHistory = messages.slice(-10).map((msg) => ({
@@ -170,13 +194,23 @@ export function AIChatPanel({ isOpen, onClose, context }: AIChatPanelProps) {
         content: msg.content,
       }));
 
-      const assistantContent = selectedImage
-        ? formatImageAnalysis(await aiService.analyzeImageRisk(selectedImage, contextualPrompt))
+      const assistantContent = imageForRequest
+        ? formatImageAnalysis(
+            await aiService.analyzeImageRisk(imageForRequest, contextualPrompt, {
+              signal: controller.signal,
+            }),
+          )
         : (
             await aiService.chat(contextualPrompt, {
               conversationHistory,
+              signal: controller.signal,
             })
           ).answer;
+
+      if (
+        generation !== requestGenerationRef.current ||
+        requestScopeKey !== scopeKeyRef.current
+      ) return;
 
       const assistantMessage: Message = {
         role: 'assistant',
@@ -186,6 +220,11 @@ export function AIChatPanel({ isOpen, onClose, context }: AIChatPanelProps) {
 
       setMessages((prev) => [...prev, assistantMessage]);
     } catch (error) {
+      if (
+        generation !== requestGenerationRef.current ||
+        requestScopeKey !== scopeKeyRef.current ||
+        controller.signal.aborted
+      ) return;
       logger.error('Erro no chat da SOPHIE:', error);
       const errorMessage: Message = {
         role: 'assistant',
@@ -194,8 +233,11 @@ export function AIChatPanel({ isOpen, onClose, context }: AIChatPanelProps) {
       };
       setMessages((prev) => [...prev, errorMessage]);
     } finally {
-      clearSelectedImage();
-      setIsLoading(false);
+      if (generation === requestGenerationRef.current) {
+        activeRequestRef.current = null;
+        clearSelectedImage();
+        setIsLoading(false);
+      }
     }
   };
 

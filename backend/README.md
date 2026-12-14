@@ -63,7 +63,7 @@ Variáveis críticas de produção:
 - `GOOGLE_OAUTH_ENABLED` e `AZURE_OAUTH_ENABLED` como `true` apenas se OAuth estiver configurado
 - `ACCESS_TOKEN_TTL` e `REFRESH_TOKEN_TTL_DAYS`
 - `MAX_ACTIVE_SESSIONS_PER_USER`
-- `PASSWORD_MIN_LENGTH` e `BCRYPT_SALT_ROUNDS`
+- `PASSWORD_MIN_LENGTH` e parâmetros `PASSWORD_ARGON2_*`
 - `DB_POOL_MAX`, `DB_IDLE_TIMEOUT_MS`, `DB_CONNECTION_TIMEOUT_MS`
 - `CACHE_TTL_SECONDS`
 - `BACKUP_SECRET_KEY`
@@ -103,13 +103,13 @@ Variáveis críticas de produção:
 Fluxo recomendado em produção:
 
 1. Aplicar migration pelo job separado antes de subir nova versão:
-`npm run release:migrate`
+   `npm run release:migrate`
 2. Subir aplicação:
-`npm run start:web`
+   `npm run start:web`
 3. Subir worker separadamente:
-`npm run start:worker`
+   `npm run start:worker`
 4. Habilitar proteção de startup:
-`REQUIRE_NO_PENDING_MIGRATIONS=true`
+   `REQUIRE_NO_PENDING_MIGRATIONS=true`
 
 ## Deploy Vultr / Coolify + Redis Externo + Neon
 

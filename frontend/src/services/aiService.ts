@@ -14,9 +14,14 @@ export const aiService = {
     message: string,
     options?: {
       conversationHistory?: SophieConversationMessage[];
+      signal?: AbortSignal;
     },
   ) =>
-    sophieService.chat(message, options?.conversationHistory || []),
+    sophieService.chat(
+      message,
+      options?.conversationHistory || [],
+      { signal: options?.signal },
+    ),
 
   getInsights: sophieService.getInsights,
   analyzeApr: sophieService.analyzeApr,

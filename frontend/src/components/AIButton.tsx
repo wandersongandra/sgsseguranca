@@ -45,7 +45,7 @@ export function clampSophiePosition(
   };
 }
 
-export function AIButton() {
+export function AIButton({ scopeKey }: { scopeKey: string }) {
   const aiEnabled = isAiEnabled();
   const chatPanelId = 'sophie-chat-panel';
 
@@ -351,7 +351,12 @@ export function AIButton() {
         </button>
       </div>
 
-      <AIChatPanel isOpen={isOpen} onClose={() => setIsOpen(false)} context={context} />
+      <AIChatPanel
+        isOpen={isOpen}
+        onClose={() => setIsOpen(false)}
+        context={context}
+        scopeKey={scopeKey}
+      />
     </>
   );
 }

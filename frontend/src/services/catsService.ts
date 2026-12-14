@@ -1,5 +1,11 @@
 import api from '@/lib/api';
 import { fetchAllPages, PaginatedResponse } from './pagination';
+import { fetchGovernedPdfBlob } from '@/lib/pdf/fetchGovernedPdfBlob';
+import { base64ToPdfBlob } from '@/lib/pdf/pdfFile';
+import {
+  canPreviewCatPdf,
+  resolveCatPdfAccess,
+} from '@/lib/pdf/catGovernedPdfAccess';
 
 export type CatStatus = 'aberta' | 'investigacao' | 'fechada';
 export type CatTipo = 'tipico' | 'trajeto' | 'doenca_ocupacional' | 'outros';
@@ -227,9 +233,51 @@ export const catsService = {
     return response.data;
   },
 
-  downloadPdf: async (id: string) => {
+  downloadPdf: async (id: string): Promise<'stored' | 'preview'> => {
     const cat = await catsService.findOne(id);
-    const { generateCatPdf } = await import('@/lib/pdf/catGenerator');
-    await generateCatPdf(cat, { save: true, draftWatermark: false });
+    const access = await catsService.getPdfAccess(id);
+    const resolution = resolveCatPdfAccess(
+      access,
+      Boolean(cat.pdf_file_key),
+      canPreviewCatPdf(cat.status),
+    );
+
+    let blob: Blob;
+    let filename: string | null = null;
+    if (resolution.kind === 'stored') {
+      const storedPdf = await fetchGovernedPdfBlob(resolution.url);
+      blob = storedPdf.blob;
+      filename = storedPdf.filename;
+    } else if (resolution.kind === 'not_emitted') {
+      const { generateCatPdf } = await import('@/lib/pdf/catGenerator');
+      const preview = await generateCatPdf(cat, {
+        save: false,
+        output: 'base64',
+        draftWatermark: true,
+      });
+      if (!preview?.base64) {
+        throw new Error('Falha ao gerar a prévia local da CAT.');
+      }
+      blob = base64ToPdfBlob(preview.base64);
+    } else {
+      throw new Error(resolution.message);
+    }
+
+    const fallbackName = cat.numero || `cat-${cat.id}`;
+    const safeFilename = (filename || `${fallbackName}.pdf`).replace(
+      /[\\/:*?"<>|]+/g,
+      '-',
+    );
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = safeFilename;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+
+    return resolution.kind === 'stored' ? 'stored' : 'preview';
   },
 };

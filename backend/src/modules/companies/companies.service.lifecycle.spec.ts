@@ -96,9 +96,12 @@ describe('CompaniesService — lifecycle e validação', () => {
       }
       return Promise.resolve(
         cb({
-          getRepository: () => ({
-            count: jest.fn(() => Promise.resolve(usuariosVinculados)),
-          }),
+          getRepository: (entity: unknown) =>
+            entity === Company
+              ? companyRepo
+              : {
+                  count: jest.fn(() => Promise.resolve(usuariosVinculados)),
+                },
         }),
       );
     };

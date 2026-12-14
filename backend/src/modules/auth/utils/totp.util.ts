@@ -88,20 +88,30 @@ export function generateTotpCode(params: {
   return hotp(params.secret, counter, digits);
 }
 
-export function verifyTotpCode(params: {
+/**
+ * Time step (RFC 6238 counter) of the code within the accepted window, or
+ * null when it matches none. The caller records the step it accepts, so the
+ * same code is never accepted twice (RFC 6238 section 5.2).
+ */
+export function findTotpStep(params: {
   secret: string;
   code: string;
   time?: Date;
   digits?: number;
   periodSeconds?: number;
   window?: number;
-}): boolean {
+}): number | null {
   const normalizedCode = String(params.code || '').replace(/\s|-/g, '');
   if (!/^\d{6,8}$/.test(normalizedCode)) {
-    return false;
+    return null;
   }
 
   const digits = params.digits ?? DEFAULT_DIGITS;
+  // timingSafeEqual throws on buffers of different lengths: a 7 or 8 digit
+  // input for a 6 digit code is simply wrong, not a server error.
+  if (normalizedCode.length !== digits) {
+    return null;
+  }
   const periodSeconds = params.periodSeconds ?? DEFAULT_PERIOD_SECONDS;
   const window = params.window ?? DEFAULT_WINDOW;
   const unixTime = Math.floor((params.time ?? new Date()).getTime() / 1000);
@@ -115,11 +125,22 @@ export function verifyTotpCode(params: {
         Buffer.from(normalizedCode),
       )
     ) {
-      return true;
+      return counter + offset;
     }
   }
 
-  return false;
+  return null;
+}
+
+export function verifyTotpCode(params: {
+  secret: string;
+  code: string;
+  time?: Date;
+  digits?: number;
+  periodSeconds?: number;
+  window?: number;
+}): boolean {
+  return findTotpStep(params) !== null;
 }
 
 export function buildOtpauthUri(params: {

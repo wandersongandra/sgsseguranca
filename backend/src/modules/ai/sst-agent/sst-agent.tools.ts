@@ -266,9 +266,7 @@ export class SstToolsExecutor {
     toolName: string,
     input: Record<string, unknown>,
   ): Promise<SstToolResult> {
-    this.logger.debug(
-      `[SstTool] ${toolName} | input: ${JSON.stringify(sanitizeForAi(input))}`,
-    );
+    this.logger.debug(`[SstTool] ${toolName} | input received`);
 
     try {
       switch (toolName) {

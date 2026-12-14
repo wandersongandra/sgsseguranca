@@ -41,6 +41,26 @@ export function isNeonPoolerHost(hostname: string | null | undefined): boolean {
   return normalized.endsWith('.neon.tech') && normalized.includes('-pooler.');
 }
 
+/**
+ * Nome da primeira configuração de conexão que aponta para o pooler da Neon.
+ *
+ * Vale para toda conexão que depende de estado de sessão: o contexto RLS do
+ * runtime e da réplica, e as flags da conexão administrativa. Com pooler em
+ * modo transação, esse estado pode ser entregue a outro cliente. A conexão de
+ * migrations fica de fora.
+ */
+export function findNeonPoolerSetting(
+  settings: Array<{
+    name: string;
+    url?: string | null;
+    host?: string | null;
+  }>,
+): string | undefined {
+  return settings.find(({ url, host }) =>
+    isNeonPoolerHost(resolveDatabaseHostname({ url, host })),
+  )?.name;
+}
+
 export function isTlsCertificateError(error: unknown): boolean {
   const message =
     error instanceof Error

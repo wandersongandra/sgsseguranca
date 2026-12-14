@@ -1070,7 +1070,7 @@ describe('APR lock (http integration)', () => {
         signature_data: 'data:image/png;base64,AAAA',
         type: 'digital',
       })
-      .expect(400);
+      .expect(409);
 
     const body = getErrorBody(response.body);
     expect(body.message).toBe(
@@ -1095,7 +1095,7 @@ describe('APR lock (http integration)', () => {
     const response = await request(getHttpServer())
       .patch(`/aprs/${PDF_LOCKED_APR_ID}`)
       .send({ titulo: 'APR travada alterada' })
-      .expect(400);
+      .expect(409);
 
     const body = getErrorBody(response.body);
     expect(body.message).toBe(
@@ -1121,7 +1121,7 @@ describe('APR lock (http integration)', () => {
     const response = await request(getHttpServer())
       .delete(`/signatures/document/${PDF_LOCKED_APR_ID}`)
       .query({ document_type: 'APR' })
-      .expect(400);
+      .expect(409);
 
     const body = getErrorBody(response.body);
     expect(body.message).toBe(

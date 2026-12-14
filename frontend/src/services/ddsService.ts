@@ -1,4 +1,7 @@
-import api from '@/lib/api';
+import api, {
+  TIMEOUT_UPLOAD,
+  type TenantAwareAxiosRequestConfig,
+} from '@/lib/api';
 import { User } from './usersService';
 import { CursorPaginatedResponse, PaginatedResponse, fetchAllPages } from './pagination';
 import type {
@@ -9,6 +12,7 @@ import type {
 import type { Signature } from '@/services/signaturesService';
 import { omitCompanyId, tenantConfigFromPayload } from './tenantWriteScope';
 import { siteStore } from '@/lib/siteStore';
+import { buildDirectApiUrl } from '@/lib/public-api-url';
 
 export type DdsStatus = 'rascunho' | 'publicado' | 'auditado' | 'arquivado';
 
@@ -501,12 +505,24 @@ export const ddsService = {
   ): Promise<GovernedDocumentVideoMutationResponse> => {
     const formData = new FormData();
     formData.append('file', file);
+    const uploadUrl = buildDirectApiUrl(
+      `/dds/${encodeURIComponent(id)}/videos`,
+      process.env.NEXT_PUBLIC_API_URL,
+    );
+    if (!uploadUrl) {
+      throw new Error(
+        'Upload de vídeo indisponível: URL direta da API não configurada.',
+      );
+    }
     const response = await api.post<GovernedDocumentVideoMutationResponse>(
-      `/dds/${id}/videos`,
+      uploadUrl,
       formData,
       {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      },
+        adapter: 'fetch',
+        fetchOptions: { redirect: 'error' },
+        skipAutomaticRetry: true,
+        timeout: TIMEOUT_UPLOAD,
+      } as TenantAwareAxiosRequestConfig,
     );
     return response.data;
   },

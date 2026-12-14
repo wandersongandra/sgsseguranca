@@ -22,6 +22,7 @@ function apiEnvironment(): NodeJS.ProcessEnv {
     REDIS_DISABLED: 'true',
     MAIL_ENABLED: 'false',
     FEATURE_AI_ENABLED: 'false',
+    AI_IMAGE_ANALYSIS_ENABLED: 'false',
     FIELD_ENCRYPTION_ENABLED: 'true',
     FIELD_ENCRYPTION_KEY: strong('field'),
     FIELD_ENCRYPTION_HASH_KEY: strong('hash'),
@@ -45,6 +46,19 @@ describe('environment contract', () => {
     expect(() =>
       assertNoUnknownSgsEnvironmentKeys({ ...env, JWT_AUDIENCEE: undefined }),
     ).not.toThrow();
+  });
+
+  it('reconhece o opt-in de imagem no contrato e exige booleano definido', () => {
+    const env = { ...apiEnvironment(), AI_IMAGE_ANALYSIS_ENABLED: 'true' };
+
+    expect(() => assertNoUnknownSgsEnvironmentKeys(env)).not.toThrow();
+    expect(parseStrictBoolean(env, 'AI_IMAGE_ANALYSIS_ENABLED')).toBe(true);
+    expect(() =>
+      parseStrictBoolean(
+        { ...env, AI_IMAGE_ANALYSIS_ENABLED: 'enabled' },
+        'AI_IMAGE_ANALYSIS_ENABLED',
+      ),
+    ).toThrow('AI_IMAGE_ANALYSIS_ENABLED: INVALID_BOOLEAN');
   });
 
   it('aceita metadata de identidade do build no runtime', () => {

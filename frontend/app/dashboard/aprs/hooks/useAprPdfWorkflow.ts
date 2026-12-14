@@ -9,6 +9,10 @@ import type { Signature } from "@/services/signaturesService";
 import { openPdfForPrint } from "@/lib/print-utils";
 import { logger } from "@/lib/logger";
 import { fetchGovernedPdfBlob } from "@/lib/pdf/fetchGovernedPdfBlob";
+import {
+  canIssueAprFinalPdf,
+  resolveAprPdfAccess,
+} from "@/lib/pdf/aprGovernedPdfAccess";
 
 import type { AprFormData } from "../components/aprForm.schema";
 import type { AprLogEntry } from "../components/AprTimeline";
@@ -59,18 +63,27 @@ export function useAprPdfWorkflow({
   setValue,
 }: UseAprPdfWorkflowOptions) {
   const getGovernedPdfAccess = useCallback(async (aprId: string) => {
-    const access = await aprsService.getPdfAccess(aprId);
-    return access.hasFinalPdf ? access : null;
+    return aprsService.getPdfAccess(aprId);
   }, []);
 
   const ensureGovernedPdf = useCallback(
     async (apr: Apr) => {
       const existingAccess = await getGovernedPdfAccess(apr.id);
-      if (existingAccess) {
+      const resolution = resolveAprPdfAccess(
+        existingAccess,
+        Boolean(apr.has_final_pdf),
+      );
+      if (resolution.kind !== "not_emitted") {
         return existingAccess;
       }
 
-      if (apr.status !== "Aprovada") {
+      if (
+        !canIssueAprFinalPdf(
+          existingAccess,
+          Boolean(apr.has_final_pdf),
+          apr.status,
+        )
+      ) {
         return null;
       }
 
@@ -127,8 +140,11 @@ export function useAprPdfWorkflow({
 
       if (shouldUseGovernedPdf) {
         const access = await ensureGovernedPdf(current);
-        if (access?.url) {
-          const { blob } = await fetchGovernedPdfBlob(access.url);
+        const resolution = access
+          ? resolveAprPdfAccess(access, Boolean(current.has_final_pdf))
+          : null;
+        if (resolution?.kind === "stored") {
+          const { blob } = await fetchGovernedPdfBlob(resolution.url);
           const usedPopup = openPdfForPrint(URL.createObjectURL(blob), () => {
             toast.info(
               "Pop-up bloqueado. Abrimos o PDF final da APR na mesma aba para impressão.",
@@ -138,7 +154,8 @@ export function useAprPdfWorkflow({
         }
 
         toast.warning(
-          access?.message ||
+          (resolution?.kind === "unavailable" && resolution.message) ||
+            access?.message ||
             "O PDF final da APR foi emitido, mas a URL segura não está disponível agora.",
         );
         return { didNavigateToPdf: false, usedPopup: false };

@@ -3,6 +3,7 @@ import { ddsService } from "@/services/ddsService";
 
 jest.mock("@/lib/api", () => ({
   __esModule: true,
+  TIMEOUT_UPLOAD: 90_000,
   default: {
     get: jest.fn(),
     post: jest.fn(),
@@ -208,6 +209,80 @@ describe("ddsService", () => {
       ],
       team_photos: [],
     });
+  });
+
+  it("envia o vídeo diretamente à API configurada para evitar o limite do proxy", async () => {
+    const originalApiUrl = process.env.NEXT_PUBLIC_API_URL;
+    const originalDirectUploadOrigins =
+      process.env.NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS;
+    process.env.NEXT_PUBLIC_API_URL = 'https://api-loadtest.example.test';
+    process.env.NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS =
+      'https://api-loadtest.example.test';
+    (api.post as jest.Mock).mockResolvedValue({ data: { attachmentCount: 1 } });
+    const file = new File(['video'], 'dds.mp4', { type: 'video/mp4' });
+
+    try {
+      await ddsService.uploadVideoAttachment('dds-1', file);
+    } finally {
+      if (originalApiUrl === undefined) {
+        delete process.env.NEXT_PUBLIC_API_URL;
+      } else {
+        process.env.NEXT_PUBLIC_API_URL = originalApiUrl;
+      }
+      if (originalDirectUploadOrigins === undefined) {
+        delete process.env.NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS;
+      } else {
+        process.env.NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS =
+          originalDirectUploadOrigins;
+      }
+    }
+
+    const [url, formData, config] = (api.post as jest.Mock).mock.calls[0] as [
+      string,
+      FormData,
+      {
+        timeout?: number;
+        adapter?: string;
+        fetchOptions?: { redirect?: string };
+        skipAutomaticRetry?: boolean;
+      },
+    ];
+    expect(url).toBe('https://api-loadtest.example.test/dds/dds-1/videos');
+    expect(formData.get('file')).toBe(file);
+    expect(config.timeout).toBeGreaterThan(30_000);
+    expect(config.adapter).toBe('fetch');
+    expect(config.fetchOptions?.redirect).toBe('error');
+    expect(config.skipAutomaticRetry).toBe(true);
+  });
+
+  it('recusa enviar vídeo a uma origem HTTPS não autorizada', async () => {
+    const originalApiUrl = process.env.NEXT_PUBLIC_API_URL;
+    const originalDirectUploadOrigins =
+      process.env.NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS;
+    process.env.NEXT_PUBLIC_API_URL = 'https://attacker.example.test';
+    delete process.env.NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS;
+
+    try {
+      await expect(
+        ddsService.uploadVideoAttachment(
+          'dds-1',
+          new File(['video'], 'dds.mp4', { type: 'video/mp4' }),
+        ),
+      ).rejects.toThrow('URL direta da API não configurada');
+      expect(api.post).not.toHaveBeenCalled();
+    } finally {
+      if (originalApiUrl === undefined) {
+        delete process.env.NEXT_PUBLIC_API_URL;
+      } else {
+        process.env.NEXT_PUBLIC_API_URL = originalApiUrl;
+      }
+      if (originalDirectUploadOrigins === undefined) {
+        delete process.env.NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS;
+      } else {
+        process.env.NEXT_PUBLIC_DIRECT_UPLOAD_API_ORIGINS =
+          originalDirectUploadOrigins;
+      }
+    }
   });
 
   it("busca assinaturas do DDS pela rota do modulo", async () => {

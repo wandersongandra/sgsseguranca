@@ -8,22 +8,24 @@ import { selectedTenantStore } from '@/lib/selectedTenantStore';
 import { Input } from './ui/input';
 import { Button } from './ui/button';
 import { StatusPill } from './ui/status-pill';
-import {
-  ModalBody,
-  ModalFooter,
-  ModalFrame,
-  ModalHeader,
-} from './ui/modal-frame';
+import { ModalBody, ModalFooter, ModalFrame, ModalHeader } from './ui/modal-frame';
 
 interface Props {
   open: boolean;
-  onSelect: (company: Company) => void;
+  /** `changed`: a empresa escolhida é diferente da que estava ativa. */
+  onSelect: (company: Company, changed: boolean) => void;
   onLogout: () => void;
   currentCompanyId?: string | null;
   onClose?: () => void;
 }
 
-export default function CompanySelectorModal({ open, onSelect, onLogout, currentCompanyId, onClose }: Props) {
+export default function CompanySelectorModal({
+  open,
+  onSelect,
+  onLogout,
+  currentCompanyId,
+  onClose,
+}: Props) {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -121,8 +123,11 @@ export default function CompanySelectorModal({ open, onSelect, onLogout, current
                   <li key={company.id}>
                     <button
                       onClick={async () => {
-                        await selectedTenantStore.set({ companyId: company.id, companyName: company.razao_social });
-                        onSelect(company);
+                        await selectedTenantStore.set({
+                          companyId: company.id,
+                          companyName: company.razao_social,
+                        });
+                        onSelect(company, company.id !== currentCompanyId);
                       }}
                       className={`flex w-full items-center justify-between rounded-[var(--ds-radius-lg)] border px-4 py-3 text-left transition-colors ${
                         isActive
@@ -131,16 +136,24 @@ export default function CompanySelectorModal({ open, onSelect, onLogout, current
                       }`}
                     >
                       <div className="flex min-w-0 items-center gap-3">
-                        <div className={`flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-[var(--ds-radius-md)] ${
-                          isActive ? 'bg-[var(--ds-color-primary-subtle)] text-[var(--ds-color-action-primary)]' : 'bg-[var(--ds-color-surface-muted)]/35 text-[var(--ds-color-text-muted)]'
-                        }`}>
+                        <div
+                          className={`flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-[var(--ds-radius-md)] ${
+                            isActive
+                              ? 'bg-[var(--ds-color-primary-subtle)] text-[var(--ds-color-action-primary)]'
+                              : 'bg-[var(--ds-color-surface-muted)]/35 text-[var(--ds-color-text-muted)]'
+                          }`}
+                        >
                           <Building2 className="h-4 w-4" />
                         </div>
                         <div className="min-w-0">
-                          <p className={`truncate text-sm font-medium ${isActive ? 'text-[var(--ds-color-action-primary)]' : 'text-[var(--ds-color-text-primary)]'}`}>
+                          <p
+                            className={`truncate text-sm font-medium ${isActive ? 'text-[var(--ds-color-action-primary)]' : 'text-[var(--ds-color-text-primary)]'}`}
+                          >
                             {company.razao_social}
                           </p>
-                          <p className="truncate text-xs text-[var(--ds-color-text-muted)]">CNPJ: {company.cnpj}</p>
+                          <p className="truncate text-xs text-[var(--ds-color-text-muted)]">
+                            CNPJ: {company.cnpj}
+                          </p>
                         </div>
                       </div>
                       {isActive ? (
@@ -161,7 +174,8 @@ export default function CompanySelectorModal({ open, onSelect, onLogout, current
 
       <ModalFooter className="items-center justify-between">
         <span className="text-xs text-[var(--ds-color-text-muted)]">
-          {companies.length} empresa{companies.length !== 1 ? 's' : ''} cadastrada{companies.length !== 1 ? 's' : ''}
+          {companies.length} empresa{companies.length !== 1 ? 's' : ''} cadastrada
+          {companies.length !== 1 ? 's' : ''}
         </span>
         <Button
           type="button"

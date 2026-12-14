@@ -19,10 +19,10 @@ describeE2E('AppController (e2e)', () => {
     await app.init();
   });
 
-  it('/ (GET)', () => {
+  it('/health/public (GET) returns the infrastructure-independent public health contract', () => {
     return request(app.getHttpServer())
-      .get('/')
+      .get('/health/public')
       .expect(200)
-      .expect('Hello World!');
+      .expect({ status: 'ok' });
   });
 });

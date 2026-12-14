@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  forwardRef,
   Inject,
   Injectable,
   Logger,
@@ -52,7 +53,10 @@ import { DocumentStorageService } from '../../shared/services/document-storage.s
 import { storageKeyFingerprint } from '../../shared/storage/storage-compensation.util';
 import { cleanupUploadedFile } from '../../shared/storage/storage-compensation.util';
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
-import { DocumentVideosService } from '../document-videos/document-videos.service';
+import {
+  DocumentVideosService,
+  type DocumentVideoUploadSource,
+} from '../document-videos/document-videos.service';
 import {
   SignaturesService,
   type RemovedSignatureEvidence,
@@ -156,6 +160,7 @@ export class DdsService {
     private readonly documentBundleService: DocumentBundleService,
     private readonly documentGovernanceService: DocumentGovernanceService,
     private readonly documentVideosService: DocumentVideosService,
+    @Inject(forwardRef(() => SignaturesService))
     private readonly signaturesService: SignaturesService,
     private readonly publicValidationGrantService: PublicValidationGrantService,
     @Optional() private readonly metricsService?: MetricsService,
@@ -312,7 +317,12 @@ export class DdsService {
     });
 
     const dds = this.ddsRepository.create({
-      ...rest,
+      tema: rest.tema,
+      ...(rest.conteudo !== undefined ? { conteudo: rest.conteudo } : {}),
+      data: new Date(rest.data),
+      ...(rest.is_modelo !== undefined ? { is_modelo: rest.is_modelo } : {}),
+      site_id: rest.site_id,
+      facilitador_id: rest.facilitador_id,
       ...(options?.id ? { id: options.id } : {}),
       company_id: tenantId,
       participants: participantIds.map((id) => ({ id }) as User),
@@ -1119,6 +1129,7 @@ export class DdsService {
   }> {
     const dds = await this.findOne(id);
     this.assertWorkflowMutable(dds);
+    await this.assertNoDdsSignatures(dds);
     await this.assertNoPendingApprovalFlowForMutation(dds);
     if (dds.is_modelo) {
       throw new BadRequestException(
@@ -1214,6 +1225,7 @@ export class DdsService {
         throw new NotFoundException(`DDS com ID ${id} não encontrado`);
       }
       this.assertWorkflowMutable(lockedDds);
+      await this.assertNoDdsSignatures(lockedDds, manager);
       if (lockedDds.version !== dds.version) {
         throw new ConflictException(
           'O DDS foi modificado por outra operação simultânea. Atualize e tente novamente.',
@@ -1265,24 +1277,21 @@ export class DdsService {
 
   async uploadVideoAttachment(
     id: string,
-    input: {
-      buffer: Buffer;
+    input: DocumentVideoUploadSource & {
       originalName: string;
       mimeType: string;
     },
     actorId?: string,
   ) {
     const dds = await this.findOne(id);
-    this.assertDdsVideoMutable(dds);
+    await this.assertDdsVideoMutable(dds);
     await this.assertNoPendingApprovalFlowForMutation(dds);
 
     const result = await this.documentVideosService.uploadForDocument({
+      ...input,
       companyId: dds.company_id,
       module: 'dds',
       documentId: dds.id,
-      buffer: input.buffer,
-      originalName: input.originalName,
-      mimeType: input.mimeType,
       uploadedById: actorId,
     });
 
@@ -1330,7 +1339,7 @@ export class DdsService {
     actorId?: string,
   ) {
     const dds = await this.findOne(id);
-    this.assertDdsVideoMutable(dds);
+    await this.assertDdsVideoMutable(dds);
     await this.assertNoPendingApprovalFlowForMutation(dds);
 
     const result = await this.documentVideosService.removeFromDocument({
@@ -1353,32 +1362,59 @@ export class DdsService {
   }
 
   async update(id: string, updateDdsDto: UpdateDdsDto): Promise<Dds> {
+    if ('company_id' in updateDdsDto) {
+      throw new BadRequestException(
+        'company_id não é permitido no payload. O tenant autenticado define a empresa.',
+      );
+    }
+
     const dds = await this.findOne(id);
     this.assertWorkflowMutable(dds);
+    await this.assertNoDdsSignatures(dds);
     await this.assertNoPendingApprovalFlowForMutation(dds);
-    const { participants, confirm_signature_reset, ...rest } = updateDdsDto;
+    const { participants, confirm_signature_reset, ...requestedFields } =
+      updateDdsDto;
+    const mutableFields: Partial<Dds> = {};
+    if (requestedFields.tema !== undefined) {
+      mutableFields.tema = requestedFields.tema;
+    }
+    if (requestedFields.conteudo !== undefined) {
+      mutableFields.conteudo = requestedFields.conteudo;
+    }
+    if (requestedFields.data !== undefined) {
+      mutableFields.data = new Date(requestedFields.data);
+    }
+    if (requestedFields.is_modelo !== undefined) {
+      mutableFields.is_modelo = requestedFields.is_modelo;
+    }
+    if (requestedFields.site_id !== undefined) {
+      mutableFields.site_id = requestedFields.site_id;
+    }
+    if (requestedFields.facilitador_id !== undefined) {
+      mutableFields.facilitador_id = requestedFields.facilitador_id;
+    }
     const participantIds =
       participants !== undefined
         ? this.normalizeUniqueIds(participants)
         : this.getParticipantIds(dds);
-    if (rest.site_id) {
-      this.assertSiteAllowed(rest.site_id);
+    if (requestedFields.site_id) {
+      this.assertSiteAllowed(requestedFields.site_id);
     }
     const siteId = this.resolveRequiredSiteId(
-      rest.site_id ?? dds.site_id,
+      requestedFields.site_id ?? dds.site_id,
       'DDS sem obra/setor não pode ter relações validadas para edição.',
     );
     await this.assertRelationsBelongToCompany({
       companyId: dds.company_id,
       siteId,
-      facilitatorId: rest.facilitador_id ?? dds.facilitador_id,
+      facilitatorId: requestedFields.facilitador_id ?? dds.facilitador_id,
       participantIds,
       auditorId: dds.auditado_por_id ?? undefined,
     });
 
     const signatureResetReasons = this.getSignatureResetReasons(
       dds,
-      rest,
+      requestedFields,
       participantIds,
     );
 
@@ -1395,8 +1431,9 @@ export class DdsService {
       await this.ddsRepository.manager.transaction(
         async (manager: EntityManager) => {
           const lockedDds = await this.lockDdsForMutation(manager, dds);
+          await this.assertNoDdsSignatures(lockedDds, manager);
           await this.assertNoPendingApprovalFlowForMutation(lockedDds, manager);
-          Object.assign(lockedDds, rest);
+          Object.assign(lockedDds, mutableFields);
           lockedDds.participants = participantIds.map(
             (participantId) => ({ id: participantId }) as User,
           );
@@ -1517,14 +1554,13 @@ export class DdsService {
   }
 
   /**
-   * Atualiza exclusivamente os campos de auditoria do DDS.
-   * Não revalida nem invalida assinaturas — campos de auditoria são
-   * independentes do conteúdo técnico do documento.
+   * Atualiza exclusivamente campos de auditoria de um DDS ainda mutável.
    */
   async updateAudit(id: string, dto: UpdateDdsAuditDto): Promise<Dds> {
     const dds = await this.findOne(id);
+    await this.assertNoDdsSignatures(dds);
     if (dds.pdf_file_key) {
-      throw new BadRequestException(
+      throw new ConflictException(
         'DDS com PDF final emitido não pode ter auditoria alterada. Gere um novo DDS para reabrir o fluxo.',
       );
     }
@@ -1554,8 +1590,9 @@ export class DdsService {
       saved = await this.ddsRepository.manager.transaction(
         async (manager: EntityManager) => {
           const lockedDds = await this.lockDdsForMutation(manager, dds);
+          await this.assertNoDdsSignatures(lockedDds, manager);
           if (lockedDds.pdf_file_key) {
-            throw new BadRequestException(
+            throw new ConflictException(
               'DDS com PDF final emitido não pode ter auditoria alterada. Gere um novo DDS para reabrir o fluxo.',
             );
           }
@@ -1673,6 +1710,8 @@ export class DdsService {
 
   async remove(id: string): Promise<void> {
     const dds = await this.findOne(id);
+    this.assertWorkflowMutable(dds);
+    await this.assertNoDdsSignatures(dds);
     await this.documentGovernanceService.removeFinalDocumentReference({
       companyId: dds.company_id,
       module: 'dds',
@@ -1683,7 +1722,9 @@ export class DdsService {
       },
       removeEntityState: async (manager) => {
         // 409 se o DDS mudou desde a leitura (ex.: aprovado ou com PDF novo).
-        await this.lockDdsForMutation(manager, dds);
+        const lockedDds = await this.lockDdsForMutation(manager, dds);
+        this.assertWorkflowMutable(lockedDds);
+        await this.assertNoDdsSignatures(lockedDds, manager);
         await manager.getRepository(Dds).softDelete(id);
       },
       cleanupStoredFile: (fileKey) =>
@@ -1920,7 +1961,7 @@ export class DdsService {
 
   private assertFinalDocumentMutable(dds: Dds): void {
     if (dds.pdf_file_key) {
-      throw new BadRequestException(
+      throw new ConflictException(
         'DDS com PDF final anexado. Edição bloqueada. Gere um novo DDS para alterar o documento.',
       );
     }
@@ -1941,12 +1982,35 @@ export class DdsService {
     }
   }
 
-  private assertDdsVideoMutable(dds: Dds): void {
+  private async assertDdsVideoMutable(dds: Dds): Promise<void> {
     this.assertWorkflowMutable(dds);
+    await this.assertNoDdsSignatures(dds);
 
     if (dds.is_modelo) {
       throw new BadRequestException(
         'Modelos de DDS não aceitam evidências em vídeo. Gere um DDS operacional antes de anexar o vídeo.',
+      );
+    }
+  }
+
+  private async assertNoDdsSignatures(
+    dds: Pick<Dds, 'id' | 'company_id'>,
+    manager?: EntityManager,
+  ): Promise<void> {
+    const signatures = manager
+      ? await manager.getRepository(Signature).find({
+          where: {
+            document_id: dds.id,
+            document_type: 'DDS',
+            company_id: dds.company_id,
+            deleted_at: IsNull(),
+          },
+        })
+      : await this.signaturesService.findByDocument(dds.id, 'DDS');
+
+    if (signatures.length > 0) {
+      throw new ConflictException(
+        'DDS assinado não pode ter conteúdo, evidências ou assinaturas alteradas. Crie uma nova versão para modificar o documento.',
       );
     }
   }
@@ -2006,9 +2070,7 @@ export class DdsService {
       select: ['id'],
     });
     if (!site) {
-      throw new BadRequestException(
-        'O site informado não pertence à empresa atual do DDS.',
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
   }
 
@@ -2073,9 +2135,7 @@ export class DdsService {
     siteLinks.forEach((link) => foundIds.add(link.user_id));
     const missingIds = uniqueUserIds.filter((userId) => !foundIds.has(userId));
     if (missingIds.length > 0) {
-      throw new BadRequestException(
-        `${label} informado(s) não pertencem à obra/setor selecionada do DDS.`,
-      );
+      throw new NotFoundException('Referência não encontrada.');
     }
   }
 

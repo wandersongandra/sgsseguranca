@@ -1,14 +1,26 @@
 name: Disaster Recovery Backup
 
+permissions:
+  contents: read
+
+concurrency:
+  group: disaster-recovery-backup-${{ github.ref }}
+  cancel-in-progress: false
+
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 4 * * *"
+    - cron: '0 4 * * *'
 
 jobs:
   backup-database:
     name: Backup Database
-    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    # ubuntu-24.04 instala o postgresql-client 16, a mesma versão do Postgres de
+    # produção (Neon) e do contêiner de teste. No ubuntu-latest (26.04) vem o 18,
+    # cujo pg_dump grava SET transaction_timeout, que um servidor 16 recusa, e o
+    # restore do dump para logo no começo.
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: backend
@@ -30,48 +42,91 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run governed backup
+      - name: Validate required DR configuration
+        env:
+          DR_BACKUP_DATABASE_URL: ${{ secrets.DR_BACKUP_DATABASE_URL }}
+          DR_BACKUP_DATABASE_SSL: ${{ secrets.DR_BACKUP_DATABASE_SSL }}
+          DR_BACKUP_DATABASE_SSL_ALLOW_INSECURE: ${{ secrets.DR_BACKUP_DATABASE_SSL_ALLOW_INSECURE }}
+          DR_PLACEHOLDER_JWT_SECRET: ${{ secrets.DR_PLACEHOLDER_JWT_SECRET }}
+          DR_PLACEHOLDER_JWT_REFRESH_SECRET: ${{ secrets.DR_PLACEHOLDER_JWT_REFRESH_SECRET }}
+          DR_BACKUP_AWS_ACCESS_KEY_ID: ${{ secrets.DR_BACKUP_AWS_ACCESS_KEY_ID }}
+          DR_BACKUP_AWS_SECRET_ACCESS_KEY: ${{ secrets.DR_BACKUP_AWS_SECRET_ACCESS_KEY }}
+          DR_BACKUP_AWS_BUCKET_NAME: ${{ secrets.DR_BACKUP_AWS_BUCKET_NAME }}
+          DR_BACKUP_AWS_REGION: ${{ secrets.DR_BACKUP_AWS_REGION }}
+          DR_BACKUP_AWS_ENDPOINT: ${{ secrets.DR_BACKUP_AWS_ENDPOINT }}
+          DR_STORAGE_REPLICA_BUCKET: ${{ secrets.DR_STORAGE_REPLICA_BUCKET }}
+          DR_STORAGE_REPLICA_REGION: ${{ secrets.DR_STORAGE_REPLICA_REGION }}
+          DR_STORAGE_REPLICA_ENDPOINT: ${{ secrets.DR_STORAGE_REPLICA_ENDPOINT }}
+          DR_STORAGE_REPLICA_ACCESS_KEY_ID: ${{ secrets.DR_STORAGE_REPLICA_ACCESS_KEY_ID }}
+          DR_STORAGE_REPLICA_SECRET_ACCESS_KEY: ${{ secrets.DR_STORAGE_REPLICA_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in DR_BACKUP_DATABASE_URL DR_PLACEHOLDER_JWT_SECRET \
+            DR_PLACEHOLDER_JWT_REFRESH_SECRET DR_BACKUP_AWS_ACCESS_KEY_ID \
+            DR_BACKUP_AWS_SECRET_ACCESS_KEY DR_BACKUP_AWS_BUCKET_NAME DR_BACKUP_AWS_REGION \
+            DR_BACKUP_AWS_ENDPOINT \
+            DR_STORAGE_REPLICA_BUCKET DR_STORAGE_REPLICA_ENDPOINT \
+            DR_STORAGE_REPLICA_REGION \
+            DR_STORAGE_REPLICA_ACCESS_KEY_ID DR_STORAGE_REPLICA_SECRET_ACCESS_KEY; do
+            if [ -z "${!name}" ]; then missing+=("$name"); fi
+          done
+          if [ "${DR_BACKUP_DATABASE_SSL:-}" != 'true' ] || \
+             [ "${DR_BACKUP_DATABASE_SSL_ALLOW_INSECURE:-}" != 'false' ]; then
+            echo 'DR backup blocked: TLS must be enabled and insecure TLS disabled.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if [ "${#DR_PLACEHOLDER_JWT_SECRET}" -lt 64 ] || \
+             [ "${#DR_PLACEHOLDER_JWT_REFRESH_SECRET}" -lt 64 ] || \
+             [ "$DR_PLACEHOLDER_JWT_SECRET" = "$DR_PLACEHOLDER_JWT_REFRESH_SECRET" ]; then
+            echo 'DR backup blocked: independent JWT placeholders of at least 64 characters are required.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if [ "${#missing[@]}" -gt 0 ]; then
+            printf 'DR backup blocked: missing configuration names: %s\n' \
+              "$(IFS=', '; printf '%s' "${missing[*]}")" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          printf 'DR configuration preflight passed; values were not displayed.\n' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run read-only database backup
+        id: manifest-backup
         env:
           NODE_ENV: production
-          DATABASE_URL: ${{ secrets.DR_BACKUP_DATABASE_URL }}
+          DR_ENVIRONMENT_NAME: production
+          DR_BACKUP_DATABASE_URL: ${{ secrets.DR_BACKUP_DATABASE_URL }}
           DATABASE_SSL: ${{ secrets.DR_BACKUP_DATABASE_SSL }}
           DATABASE_SSL_ALLOW_INSECURE: ${{ secrets.DR_BACKUP_DATABASE_SSL_ALLOW_INSECURE }}
-          REDIS_DISABLED: "true"
-          JWT_SECRET: ${{ secrets.DR_PLACEHOLDER_JWT_SECRET }}
-          JWT_REFRESH_SECRET: ${{ secrets.DR_PLACEHOLDER_JWT_REFRESH_SECRET }}
-          CORS_ALLOWED_ORIGINS: https://example.invalid
+          DR_BACKUP_RETENTION_DAYS: ${{ vars.DR_BACKUP_RETENTION_DAYS }}
+          DR_STORAGE_BACKUP_PREFIX: ${{ vars.DR_STORAGE_BACKUP_PREFIX }}
           AWS_ACCESS_KEY_ID: ${{ secrets.DR_BACKUP_AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.DR_BACKUP_AWS_SECRET_ACCESS_KEY }}
           AWS_BUCKET_NAME: ${{ secrets.DR_BACKUP_AWS_BUCKET_NAME }}
           AWS_REGION: ${{ secrets.DR_BACKUP_AWS_REGION }}
           AWS_ENDPOINT: ${{ secrets.DR_BACKUP_AWS_ENDPOINT }}
-          DR_BACKUP_RETENTION_DAYS: ${{ vars.DR_BACKUP_RETENTION_DAYS }}
-          DR_STORAGE_BACKUP_PREFIX: ${{ vars.DR_STORAGE_BACKUP_PREFIX }}
-          DR_ENVIRONMENT_NAME: production
-        run: |
-          if [ -z "$DATABASE_URL" ]; then
-            echo "DR backup failed: DR_BACKUP_DATABASE_URL is not configured." >> $GITHUB_STEP_SUMMARY
-            exit 1
-          fi
-          if [ -z "$JWT_SECRET" ] || [ -z "$JWT_REFRESH_SECRET" ]; then
-            echo "DR backup failed: placeholder JWT secrets are not configured." >> $GITHUB_STEP_SUMMARY
-            exit 1
-          fi
-          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
-            echo "DR backup failed: backup storage credentials are not configured." >> $GITHUB_STEP_SUMMARY
-            exit 1
-          fi
-          npm run dr:backup -- --trigger-source=github-actions --upload-to-storage
+          DR_STORAGE_REPLICA_ACCESS_KEY_ID: ${{ secrets.DR_STORAGE_REPLICA_ACCESS_KEY_ID }}
+          DR_STORAGE_REPLICA_SECRET_ACCESS_KEY: ${{ secrets.DR_STORAGE_REPLICA_SECRET_ACCESS_KEY }}
+          DR_STORAGE_REPLICA_BUCKET: ${{ secrets.DR_STORAGE_REPLICA_BUCKET }}
+          DR_STORAGE_REPLICA_REGION: ${{ secrets.DR_STORAGE_REPLICA_REGION }}
+          DR_STORAGE_REPLICA_ENDPOINT: ${{ secrets.DR_STORAGE_REPLICA_ENDPOINT }}
+          DR_STORAGE_REPLICA_FORCE_PATH_STYLE: ${{ vars.DR_STORAGE_REPLICA_FORCE_PATH_STYLE }}
+        run: npm run dr:backup -- --trail=manifest --trigger-source=github-actions
 
-      - name: Replicate governed storage to secondary bucket
+      - name: Replicate governed storage with read-only database access
         env:
           NODE_ENV: production
-          DATABASE_URL: ${{ secrets.DR_BACKUP_DATABASE_URL }}
+          DR_ENVIRONMENT_NAME: production
+          DR_BACKUP_NAME: ${{ steps.manifest-backup.outputs.backup_name }}
+          DR_BACKUP_DATABASE_URL: ${{ secrets.DR_BACKUP_DATABASE_URL }}
           DATABASE_SSL: ${{ secrets.DR_BACKUP_DATABASE_SSL }}
           DATABASE_SSL_ALLOW_INSECURE: ${{ secrets.DR_BACKUP_DATABASE_SSL_ALLOW_INSECURE }}
-          REDIS_DISABLED: "true"
+          REDIS_DISABLED: 'true'
+          API_CRONS_DISABLED: 'true'
           JWT_SECRET: ${{ secrets.DR_PLACEHOLDER_JWT_SECRET }}
           JWT_REFRESH_SECRET: ${{ secrets.DR_PLACEHOLDER_JWT_REFRESH_SECRET }}
+          # O AppModule exige emissor e audiência; o script não emite nem valida tokens.
+          JWT_ISSUER: https://dr.sgs.invalid
+          JWT_AUDIENCE: sgs-dr
           CORS_ALLOWED_ORIGINS: https://example.invalid
           AWS_ACCESS_KEY_ID: ${{ secrets.DR_BACKUP_AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.DR_BACKUP_AWS_SECRET_ACCESS_KEY }}
@@ -84,92 +139,6 @@ jobs:
           DR_STORAGE_REPLICA_REGION: ${{ secrets.DR_STORAGE_REPLICA_REGION }}
           DR_STORAGE_REPLICA_ENDPOINT: ${{ secrets.DR_STORAGE_REPLICA_ENDPOINT }}
           DR_STORAGE_REPLICA_FORCE_PATH_STYLE: ${{ vars.DR_STORAGE_REPLICA_FORCE_PATH_STYLE }}
-          DR_ENVIRONMENT_NAME: production
+          DR_STORAGE_BACKUP_PREFIX: ${{ vars.DR_STORAGE_BACKUP_PREFIX }}
           DR_STORAGE_PROTECTION_LIMIT_PER_SOURCE: ${{ vars.DR_STORAGE_PROTECTION_LIMIT_PER_SOURCE }}
-        run: |
-          if [ -z "$DATABASE_URL" ]; then
-            echo "DR storage protection skipped: DR_BACKUP_DATABASE_URL not configured." >> $GITHUB_STEP_SUMMARY
-            exit 0
-          fi
-          if [ -z "$JWT_SECRET" ] || [ -z "$JWT_REFRESH_SECRET" ]; then
-            echo "DR storage protection skipped: placeholder JWT secrets not configured." >> $GITHUB_STEP_SUMMARY
-            exit 0
-          fi
-          if [ -z "$DR_STORAGE_REPLICA_BUCKET" ]; then
-            echo "DR storage protection skipped: replica bucket not configured." >> $GITHUB_STEP_SUMMARY
-            exit 0
-          fi
-          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
-            echo "DR storage protection skipped: backup storage credentials are not configured." >> $GITHUB_STEP_SUMMARY
-            exit 0
-          fi
-
-          LIMIT_ARG=""
-          if [ -n "$DR_STORAGE_PROTECTION_LIMIT_PER_SOURCE" ]; then
-            LIMIT_ARG="--limit-per-source=$DR_STORAGE_PROTECTION_LIMIT_PER_SOURCE"
-          fi
-
-          npm run dr:protect-storage -- --trigger-source=github-actions --execute $LIMIT_ARG
-
-      - name: Verify backup exists in S3
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.DR_BACKUP_AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.DR_BACKUP_AWS_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: ${{ secrets.DR_BACKUP_AWS_REGION }}
-          DR_BUCKET: ${{ secrets.DR_BACKUP_AWS_BUCKET_NAME }}
-          DR_PREFIX: ${{ vars.DR_STORAGE_BACKUP_PREFIX }}
-          DR_ENDPOINT: ${{ secrets.DR_BACKUP_AWS_ENDPOINT }}
-          DR_DATABASE_URL: ${{ secrets.DR_BACKUP_DATABASE_URL }}
-        run: |
-          if [ -z "$DR_DATABASE_URL" ]; then
-            echo "Verify failed: DR_BACKUP_DATABASE_URL is not configured." >> $GITHUB_STEP_SUMMARY
-            exit 1
-          fi
-          if [ -z "$DR_BUCKET" ]; then
-            echo "Verify failed: DR_BACKUP_AWS_BUCKET_NAME is not configured." >> $GITHUB_STEP_SUMMARY
-            exit 1
-          fi
-          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
-            echo "Verify failed: backup storage credentials are not configured." >> $GITHUB_STEP_SUMMARY
-            exit 1
-          fi
-
-          ENDPOINT_ARG=""
-          if [ -n "$DR_ENDPOINT" ]; then
-            ENDPOINT_ARG="--endpoint-url $DR_ENDPOINT"
-          fi
-
-          PREFIX="${DR_PREFIX:-backups/}"
-          TODAY=$(date -u +%Y-%m-%d)
-
-          echo "Buscando backup de hoje ($TODAY) no armazenamento remoto ..." >> $GITHUB_STEP_SUMMARY
-
-          RESULT=$(aws s3 ls "s3://$DR_BUCKET/$PREFIX" $ENDPOINT_ARG --recursive \
-            | grep "$TODAY" || true)
-
-          if [ -z "$RESULT" ]; then
-            echo "❌ FALHA: Nenhum arquivo de backup encontrado para hoje ($TODAY)." >> $GITHUB_STEP_SUMMARY
-            echo "Verifique os logs do step anterior e confirme que os secrets AWS estão configurados."  >> $GITHUB_STEP_SUMMARY
-            exit 1
-          fi
-
-          FILE_COUNT=$(echo "$RESULT" | wc -l | tr -d ' ')
-          TOTAL_BYTES=$(echo "$RESULT" | awk '{sum += $3} END {print sum}')
-
-          echo "✅ Backup verificado: $FILE_COUNT arquivo(s), $TOTAL_BYTES bytes totais." >> $GITHUB_STEP_SUMMARY
-
-          if [ "$TOTAL_BYTES" -lt 1024 ]; then
-            echo "⚠️  AVISO: Backup suspeito — tamanho total ($TOTAL_BYTES bytes) menor que 1 KB." >> $GITHUB_STEP_SUMMARY
-            exit 1
-          fi
-
-      - name: Upload DR artifacts
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: disaster-recovery-backup
-          # Database dumps remain in governed private storage. The GitHub artifact
-          # contains only non-sensitive manifests needed to audit the run.
-          path: backend/output/disaster-recovery/**/manifest.json
-          if-no-files-found: ignore
-          retention-days: 30
+        run: npm run dr:protect-storage -- --trail=manifest --execute --trigger-source=github-actions

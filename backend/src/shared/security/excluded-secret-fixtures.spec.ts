@@ -2,8 +2,23 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 const repositoryRoot = path.resolve(__dirname, '../../../../');
-const allowedHosts = new Set(['host', 'localhost', '127.0.0.1', '::1']);
+const allowedHosts = new Set([
+  'db.invalid',
+  'host',
+  'localhost',
+  '127.0.0.1',
+  '::1',
+]);
 const excludedFixtureSpecs = [
+  {
+    pattern: String.raw`^backend/src/modules/disaster-recovery/dr-backup-manifest\.contract\.spec\.ts$`,
+    relativePath:
+      'backend/src/modules/disaster-recovery/dr-backup-manifest.contract.spec.ts',
+    filePath: path.resolve(
+      repositoryRoot,
+      'backend/src/modules/disaster-recovery/dr-backup-manifest.contract.spec.ts',
+    ),
+  },
   {
     pattern: String.raw`^backend/src/modules/disaster-recovery/disaster-recovery-cli\.util\.spec\.ts$`,
     relativePath:

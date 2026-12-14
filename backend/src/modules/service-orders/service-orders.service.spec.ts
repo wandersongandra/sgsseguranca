@@ -1,12 +1,16 @@
+import { NotFoundException } from '@nestjs/common';
 import { QueryFailedError, Repository } from 'typeorm';
 import { ServiceOrdersService } from './service-orders.service';
 import { ServiceOrder } from './entities/service-order.entity';
 import { StaleEntityVersionException } from '../../shared/database/row-version.util';
 import { TenantService } from '../../shared/tenant/tenant.service';
+import { User } from '../users/entities/user.entity';
+import * as documentNumberRetry from '../../shared/utils/document-number-retry.util';
 
 describe('ServiceOrdersService', () => {
   let service: ServiceOrdersService;
   let lockRepository: { findOne: jest.Mock; save: jest.Mock };
+  let usersRepository: { findOne: jest.Mock };
   let repository: {
     count: jest.Mock;
     create: jest.Mock;
@@ -56,7 +60,13 @@ describe('ServiceOrdersService', () => {
       findOne: jest.fn().mockResolvedValue(null),
       save: jest.fn((input: unknown) => Promise.resolve(input)),
     };
+    usersRepository = {
+      findOne: jest.fn().mockResolvedValue(null),
+    };
     (repository as unknown as { manager: unknown }).manager = {
+      getRepository: jest.fn((entity: unknown) =>
+        entity === User ? usersRepository : lockRepository,
+      ),
       transaction: jest.fn((callback: (manager: unknown) => unknown) =>
         callback({ getRepository: () => lockRepository }),
       ),
@@ -86,6 +96,43 @@ describe('ServiceOrdersService', () => {
     descricao_atividades: 'Descricao',
     data_emissao: '2026-03-20',
   };
+
+  it('rejects a responsible user outside the authenticated tenant on create', async () => {
+    const foreignUserId = 'user-from-another-tenant';
+
+    await expect(
+      service.create({ ...baseDto, responsavel_id: foreignUserId }),
+    ).rejects.toThrow(NotFoundException);
+
+    expect(usersRepository.findOne).toHaveBeenCalledWith({
+      where: { id: foreignUserId, company_id: 'company-1' },
+      select: { id: true },
+    });
+  });
+
+  it('rejects a responsible user outside the authenticated tenant on update', async () => {
+    const foreignUserId = 'user-from-another-tenant';
+    repository.findOne.mockResolvedValueOnce({
+      id: 'os-1',
+      company_id: 'company-1',
+      site_id: 'site-1',
+      row_version: 1,
+    });
+    lockRepository.findOne.mockResolvedValueOnce({
+      id: 'os-1',
+      row_version: 1,
+    });
+
+    await expect(
+      service.update('os-1', { responsavel_id: foreignUserId }),
+    ).rejects.toThrow(NotFoundException);
+
+    expect(usersRepository.findOne).toHaveBeenCalledWith({
+      where: { id: foreignUserId, company_id: 'company-1' },
+      select: { id: true },
+    });
+    expect(lockRepository.save).not.toHaveBeenCalled();
+  });
 
   /**
    * Imita o filtro que o TypeORM aplica às consultas de entidades com
@@ -238,10 +285,19 @@ describe('ServiceOrdersService', () => {
         constraint: 'UQ_service_orders_company_numero_active',
       } as never);
 
+    let waitBeforeRetry: jest.SpyInstance;
+
     beforeEach(() => {
       jest
         .useFakeTimers()
         .setSystemTime(new Date('2026-03-20T12:00:00.000Z').getTime());
+      waitBeforeRetry = jest
+        .spyOn(documentNumberRetry, 'waitBeforeDocumentNumberRetry')
+        .mockResolvedValue(undefined);
+    });
+
+    afterEach(() => {
+      waitBeforeRetry.mockRestore();
     });
 
     it('recalcula o número e conclui quando outra criação ocupou o mesmo valor', async () => {
@@ -260,13 +316,20 @@ describe('ServiceOrdersService', () => {
       expect(repository.save).toHaveBeenCalledTimes(2);
     });
 
-    it('desiste depois de 3 tentativas com uma mensagem que não culpa o usuário', async () => {
+    it('desiste depois de esgotar as tentativas com uma mensagem que não culpa o usuário', async () => {
       repository.save.mockRejectedValue(duplicateError());
 
       await expect(service.create(baseDto)).rejects.toThrow(
         'Não foi possível gerar um número único para a ordem de serviço. Tente novamente.',
       );
-      expect(repository.save).toHaveBeenCalledTimes(3);
+      expect(repository.save).toHaveBeenCalledTimes(
+        documentNumberRetry.DOCUMENT_NUMBER_MAX_ATTEMPTS,
+      );
+      // A random pause between attempts keeps simultaneous creations from
+      // colliding again in lockstep (none after the last attempt).
+      expect(waitBeforeRetry).toHaveBeenCalledTimes(
+        documentNumberRetry.DOCUMENT_NUMBER_MAX_ATTEMPTS - 1,
+      );
     });
 
     it('não retenta erros que não são de número duplicado', async () => {
@@ -487,6 +550,53 @@ describe('ServiceOrdersService', () => {
       await expect(
         tenantService.run(ctx, () => svc.findOne('os-99')),
       ).rejects.toThrow('não encontrada');
+    });
+
+    it('findPaginated aplica empresa autenticada e rejeita filtro de obra alheia', async () => {
+      const { svc, tenantService, ctx } = makeScopedService([
+        'obra-a',
+        'obra-b',
+      ]);
+
+      await expect(
+        tenantService.run(ctx, () => svc.findPaginated({ site_id: 'obra-c' })),
+      ).rejects.toThrow('Obra fora do escopo do usuário atual.');
+
+      const queryBuilder = repository.createQueryBuilder.mock.results[0]
+        ?.value as {
+        where: jest.Mock;
+        getManyAndCount: jest.Mock;
+      };
+      expect(queryBuilder.where).toHaveBeenCalledWith(
+        'so.company_id = :tenantId',
+        { tenantId: 'company-1' },
+      );
+      expect(queryBuilder.getManyAndCount).not.toHaveBeenCalled();
+    });
+
+    it('findPaginated permite apenas uma obra autorizada no tenant atual', async () => {
+      const { svc, tenantService, ctx } = makeScopedService([
+        'obra-a',
+        'obra-b',
+      ]);
+
+      await tenantService.run(ctx, () =>
+        svc.findPaginated({ site_id: 'obra-b' }),
+      );
+
+      const queryBuilder = repository.createQueryBuilder.mock.results[0]
+        ?.value as {
+        where: jest.Mock;
+        andWhere: jest.Mock;
+      };
+      expect(queryBuilder.where).toHaveBeenCalledWith(
+        'so.company_id = :tenantId',
+        { tenantId: 'company-1' },
+      );
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+        'so.site_id = :site_id',
+        { site_id: 'obra-b' },
+      );
     });
   });
 

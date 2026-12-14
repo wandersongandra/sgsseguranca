@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { ConfigService } from '@nestjs/config';
 import type { DataSource, EntityManager } from 'typeorm';
 import type { PostgresConnectionOptions } from 'typeorm/driver/postgres/PostgresConnectionOptions';
@@ -10,48 +11,17 @@ import {
 
 type MutableOptions = Record<string, unknown>;
 
-/**
- * Monta URLs de teste em tempo de execução, em vez de escrevê-las como literal.
- *
- * Uma connection string de PostgreSQL no código-fonte é o padrão que os
- * scanners de segredo procuram — e o TruffleHog do CI reprova o PR por isso,
- * corretamente: ele não tem como distinguir fixture de credencial real. Montar
- * por concatenação preserva o valor do teste sem plantar o padrão no
- * repositório.
- */
-const urlDeTeste = (opcoes: {
-  usuario: string;
-  senha?: string;
-  host: string;
-  banco?: string;
-  sufixo?: string;
-}): string => {
-  const credencial = opcoes.senha
-    ? `${opcoes.usuario}:${opcoes.senha}`
-    : opcoes.usuario;
-  const banco = opcoes.banco ?? 'neondb';
-  return (
-    ['postgre', 'sql://'].join('') +
-    `${credencial}@${opcoes.host}/${banco}${opcoes.sufixo ?? ''}`
-  );
-};
+/** Reserved `.invalid` host ensures these fixture URLs cannot reach a real DB. */
+const URL_RUNTIME_TESTE = 'postgresql://runtime_test@db.invalid:5432/sgs_test';
+const URL_ADMIN_TESTE =
+  'postgresql://admin_test@db.invalid:5432/sgs_admin_test';
 
 /** URL administrativa usada nos testes de `requiredTransaction`. */
-const URL_ADMIN_TESTE = urlDeTeste({
-  usuario: 'sgs_admin',
-  host: 'host',
-  banco: 'db',
-});
 
 describe('buildProvisioningDataSourceOptions', () => {
   const base = {
     type: 'postgres',
-    url: urlDeTeste({
-      usuario: 'sgs_app',
-      senha: 'x',
-      host: 'runtime.example.test',
-      sufixo: '?sslmode=require',
-    }),
+    url: URL_RUNTIME_TESTE,
     ssl: { rejectUnauthorized: true },
     synchronize: false,
     extra: { max: 10, min: 2, application_name: 'api_web', keepAlive: true },
@@ -60,23 +30,13 @@ describe('buildProvisioningDataSourceOptions', () => {
   const build = (overrides: Partial<PostgresConnectionOptions> = {}) =>
     buildProvisioningDataSourceOptions({
       base: { ...base, ...overrides },
-      adminUrl: urlDeTeste({
-        usuario: 'sgs_admin',
-        senha: 'y',
-        host: 'admin.example.test',
-      }),
+      adminUrl: URL_ADMIN_TESTE,
       entities: [class Alfa {}, class Beta {}],
       poolMax: 3,
     }) as unknown as MutableOptions;
 
   it('usa a URL administrativa, não a de runtime', () => {
-    expect(build().url).toBe(
-      urlDeTeste({
-        usuario: 'sgs_admin',
-        senha: 'y',
-        host: 'admin.example.test',
-      }),
-    );
+    expect(build().url).toBe(URL_ADMIN_TESTE);
   });
 
   it('limpa host/port/username/password/database herdados', () => {
@@ -97,13 +57,7 @@ describe('buildProvisioningDataSourceOptions', () => {
     expect(options.username).toBeUndefined();
     expect(options.password).toBeUndefined();
     expect(options.database).toBeUndefined();
-    expect(options.url).toBe(
-      urlDeTeste({
-        usuario: 'sgs_admin',
-        senha: 'y',
-        host: 'admin.example.test',
-      }),
-    );
+    expect(options.url).toBe(URL_ADMIN_TESTE);
   });
 
   it('NÃO herda a réplica de leitura', () => {
@@ -112,15 +66,11 @@ describe('buildProvisioningDataSourceOptions', () => {
     const options = build({
       replication: {
         master: {
-          url: urlDeTeste({ usuario: 'sgs_app', senha: 'x', host: 'master' }),
+          url: URL_RUNTIME_TESTE,
         },
         slaves: [
           {
-            url: urlDeTeste({
-              usuario: 'sgs_app',
-              senha: 'x',
-              host: 'replica',
-            }),
+            url: URL_RUNTIME_TESTE,
           },
         ],
       },
@@ -436,34 +386,24 @@ describe('ProvisioningDataSourceService', () => {
   });
 
   describe('sanitizeConnectionError', () => {
-    /**
-     * Montado em tempo de execução, e não escrito como literal.
-     *
-     * Uma connection string com senha embutida no código-fonte é exatamente o
-     * padrão que os scanners de segredo procuram — e com razão. O fixture
-     * cumpre o mesmo papel sem plantar no repositório algo indistinguível de
-     * uma credencial real.
-     */
-    const senhaFicticia = ['valor', 'que', 'nao', 'pode', 'vazar'].join('-');
-    const urlComCredencial = urlDeTeste({
-      usuario: 'sgs_admin',
-      senha: senhaFicticia,
-      host: 'db.example.test',
-    });
+    // A senha existe apenas no erro sintético que o teste precisa sanitizar.
+    const senhaFicticia = randomBytes(32).toString('hex');
+    const urlComCredencial = new URL(URL_RUNTIME_TESTE);
+    urlComCredencial.password = senhaFicticia;
 
     it('remove usuário e senha de connection string no erro', () => {
       const saida = sanitizeConnectionError(
         new Error(`could not connect to ${urlComCredencial}`),
       );
       expect(saida).not.toContain(senhaFicticia);
-      expect(saida).not.toContain('sgs_admin:');
+      expect(saida).not.toContain('runtime_test:');
       expect(saida).toContain('***:***@');
     });
 
     it('remove password= de connection string em formato key=value', () => {
       const saida = sanitizeConnectionError(
         new Error(
-          `FATAL: host=db user=sgs_admin password=${senhaFicticia} sslmode=require`,
+          `FATAL: host=db.invalid user=admin_test password=${senhaFicticia} sslmode=require`,
         ),
       );
       expect(saida).not.toContain(senhaFicticia);

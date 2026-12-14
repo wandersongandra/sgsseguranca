@@ -780,6 +780,14 @@ describe('DdsSignatureInviteService', () => {
           'create-signature',
           'save-invite',
         ]);
+        // A drawn image from the public page is recorded with an accepted
+        // proof type; the legacy 'digital' label is refused by the service.
+        expect(signaturesService.createWithManager).toHaveBeenCalledWith(
+          expect.objectContaining({ type: 'drawn', document_type: 'DDS' }),
+          'user-1',
+          expect.anything(),
+          'user-1',
+        );
       });
 
       it('recusa o link e não grava nada quando a linha do DDS não existe mais', async () => {

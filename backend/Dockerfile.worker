@@ -8,6 +8,7 @@ WORKDIR /app
 ENV PUPPETEER_SKIP_DOWNLOAD=true
 
 COPY package*.json ./
+COPY vendor ./vendor
 COPY scripts ./scripts
 RUN npm ci
 

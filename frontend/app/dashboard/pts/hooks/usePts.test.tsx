@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { toast } from 'sonner';
 import { openPdfForPrint, openUrlInNewTab } from '@/lib/print-utils';
+import { fetchGovernedPdfBlob } from '@/lib/pdf/fetchGovernedPdfBlob';
 import { usePts } from './usePts';
 
 type TenantScope = { companyId: string; companyName: string } | null;
@@ -37,6 +38,7 @@ const mockGetApprovalRules = jest.fn();
 const mockReject = jest.fn();
 const mockFindOne = jest.fn();
 const mockGetPdfAccess = jest.fn();
+const mockAttachFile = jest.fn();
 const mockFindByDocument = jest.fn();
 const mockGeneratePtPdf = jest.fn();
 
@@ -47,6 +49,7 @@ jest.mock('@/services/ptsService', () => ({
     getApprovalRules: (...args: unknown[]) => mockGetApprovalRules(...args),
     findOne: (...args: unknown[]) => mockFindOne(...args),
     getPdfAccess: (...args: unknown[]) => mockGetPdfAccess(...args),
+    attachFile: (...args: unknown[]) => mockAttachFile(...args),
     reject: (...args: unknown[]) => mockReject(...args),
   },
   getPtApprovalBlockedPayload: jest.fn(() => null),
@@ -77,8 +80,12 @@ jest.mock('@/lib/print-utils', () => ({
   openUrlInNewTab: jest.fn(),
 }));
 
+jest.mock('@/lib/pdf/fetchGovernedPdfBlob', () => ({
+  fetchGovernedPdfBlob: jest.fn(),
+}));
+
 jest.mock('@/lib/pdf/pdfFile', () => ({
-  base64ToPdfBlob: jest.fn(),
+  base64ToPdfBlob: jest.fn(() => new Blob(['synthetic pdf'], { type: 'application/pdf' })),
 }));
 
 jest.mock('@/lib/pdf/ptGenerator', () => ({
@@ -129,11 +136,14 @@ describe('usePts mutation safety', () => {
     mockReject.mockReset();
     mockFindOne.mockReset();
     mockGetPdfAccess.mockReset();
+    mockAttachFile.mockReset();
     mockFindByDocument.mockReset();
     mockGeneratePtPdf.mockReset();
+    jest.mocked(fetchGovernedPdfBlob).mockReset();
     jest.mocked(openPdfForPrint).mockReset();
     jest.mocked(openUrlInNewTab).mockReset();
     jest.mocked(toast.error).mockReset();
+    jest.mocked(toast.info).mockReset();
     jest.mocked(toast.warning).mockReset();
   });
 
@@ -236,12 +246,20 @@ describe('usePts mutation safety', () => {
       numero: '1',
       status: 'Pendente',
       pdf_file_key: null,
-    } as never;
+    };
     const createObjectURL = jest.fn(() => 'blob:pt-local');
     const revokeObjectURL = jest.fn();
 
     mockFindOne.mockResolvedValue(pt);
     mockFindByDocument.mockResolvedValue([]);
+    mockGetPdfAccess.mockResolvedValue({
+      entityId: pt.id,
+      hasFinalPdf: false,
+      availability: 'not_emitted',
+      message: 'Pré-visualização de rascunho disponível.',
+      fileKey: null,
+      url: null,
+    });
     mockGeneratePtPdf.mockResolvedValue({ base64: 'encoded-pdf', filename: 'PT_1.pdf' });
     Object.defineProperty(URL, 'createObjectURL', {
       configurable: true,
@@ -360,10 +378,51 @@ describe('usePts mutation safety', () => {
       expect(openUrlInNewTab).not.toHaveBeenCalled();
       expect(openPdfForPrint).not.toHaveBeenCalled();
       expect(toast.error).toHaveBeenCalledWith(
-        expect.stringContaining('PDF final ainda não foi emitido'),
+        expect.stringContaining('A PT ainda não possui PDF final emitido.'),
       );
       expect(toast.error).toHaveBeenCalledWith(
         expect.stringContaining('pt-final-sem-arquivo'),
+      );
+    },
+  );
+
+  it.each(['download', 'print'] as const)(
+    'não gera prévia local ao %s quando o servidor informa artefato final indisponível',
+    async (action) => {
+      const pt = {
+        id: 'pt-pendente-final-indisponivel',
+        titulo: 'PT com acesso inconsistente',
+        numero: '124-A',
+        status: 'Pendente',
+        pdf_file_key: null,
+      };
+      mockFindOne.mockResolvedValue(pt);
+      mockGetPdfAccess.mockResolvedValue({
+        entityId: pt.id,
+        hasFinalPdf: true,
+        availability: 'registered_without_signed_url',
+        message: 'Artefato final sem URL temporária.',
+        fileKey: 'companies/company-a/pts/pt-pendente-final-indisponivel/final.pdf',
+        url: null,
+      });
+
+      const { result } = renderHook(() => usePts());
+      await waitFor(() => expect(mockFindPaginated).toHaveBeenCalled());
+
+      await act(async () => {
+        if (action === 'download') {
+          await result.current.handleDownloadPdf(pt.id);
+        } else {
+          await result.current.handlePrint(pt.id);
+        }
+      });
+
+      expect(mockGeneratePtPdf).not.toHaveBeenCalled();
+      expect(fetchGovernedPdfBlob).not.toHaveBeenCalled();
+      expect(openUrlInNewTab).not.toHaveBeenCalled();
+      expect(openPdfForPrint).not.toHaveBeenCalled();
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining('Artefato final sem URL temporária.'),
       );
     },
   );
@@ -425,6 +484,7 @@ describe('usePts mutation safety', () => {
       hasFinalPdf: true,
       availability: 'registered_without_signed_url',
       message: 'Storage indisponível para emitir a URL segura.',
+      fileKey: 'companies/company-a/pts/pt-final-email/final.pdf',
       url: null,
     });
 
@@ -445,11 +505,118 @@ describe('usePts mutation safety', () => {
     );
   });
 
+  it('bloqueia e-mail de rascunho sem gerar PDF local', async () => {
+    const pt = {
+      id: 'pt-draft-email',
+      titulo: 'PT em rascunho',
+      numero: '128',
+      status: 'Pendente',
+      pdf_file_key: null,
+    };
+    mockFindOne.mockResolvedValue(pt);
+    mockGetPdfAccess.mockResolvedValue({
+      entityId: pt.id,
+      hasFinalPdf: false,
+      availability: 'not_emitted',
+      message: 'A PT ainda não possui PDF final emitido.',
+      fileKey: null,
+      url: null,
+    });
+
+    const { result } = renderHook(() => usePts());
+    await waitFor(() => expect(mockFindPaginated).toHaveBeenCalled());
+
+    await act(async () => result.current.handleSendEmail(pt.id));
+
+    expect(mockGeneratePtPdf).not.toHaveBeenCalled();
+    expect(result.current.isMailModalOpen).toBe(false);
+    expect(result.current.selectedDoc).toBeNull();
+    expect(toast.warning).toHaveBeenCalledWith(
+      'Emita o PDF final governado antes de enviar esta PT por e-mail.',
+    );
+  });
+
+  it('só emite o PDF final após confirmar a primeira emissão no servidor', async () => {
+    const pt = {
+      id: 'pt-aprovada-emissao',
+      titulo: 'PT aprovada',
+      numero: '129',
+      status: 'Aprovada',
+      pdf_file_key: null,
+    };
+    mockFindOne.mockResolvedValue(pt);
+    mockGetPdfAccess.mockResolvedValue({
+      entityId: pt.id,
+      hasFinalPdf: false,
+      availability: 'not_emitted',
+      message: 'A PT ainda não possui PDF final emitido.',
+      fileKey: null,
+      url: null,
+    });
+    mockFindByDocument.mockResolvedValue([]);
+    mockGeneratePtPdf.mockResolvedValue({ base64: 'synthetic', filename: 'PT_129.pdf' });
+    mockAttachFile.mockResolvedValue(undefined);
+
+    const { result } = renderHook(() => usePts());
+    await waitFor(() => expect(mockFindPaginated).toHaveBeenCalled());
+
+    await act(async () => result.current.handleEmitGovernedPdf(pt.id));
+
+    expect(mockGetPdfAccess).toHaveBeenCalledWith(pt.id);
+    expect(mockGeneratePtPdf).toHaveBeenCalledWith(
+      pt,
+      [],
+      expect.objectContaining({ draftWatermark: false }),
+    );
+    expect(mockAttachFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('não reemite PDF final quando o servidor já registra um artefato', async () => {
+    const pt = {
+      id: 'pt-final-nao-reemitir',
+      titulo: 'PT já emitida',
+      numero: '130',
+      status: 'Aprovada',
+      pdf_file_key: null,
+    };
+    mockFindOne.mockResolvedValue(pt);
+    mockGetPdfAccess.mockResolvedValue({
+      entityId: pt.id,
+      hasFinalPdf: true,
+      availability: 'ready',
+      message: 'PDF final disponível.',
+      fileKey: 'companies/company-a/pts/pt-final-nao-reemitir/final.pdf',
+      url: 'https://storage.sgs.invalid/final.pdf?signature=synthetic',
+    });
+
+    const { result } = renderHook(() => usePts());
+    await waitFor(() => expect(mockFindPaginated).toHaveBeenCalled());
+
+    await act(async () => result.current.handleEmitGovernedPdf(pt.id));
+
+    expect(mockGeneratePtPdf).not.toHaveBeenCalled();
+    expect(mockAttachFile).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith(
+      expect.stringContaining('não existe PDF final registrado'),
+    );
+  });
+
   it.each(['download', 'print'] as const)(
-    'usa a URL do PDF final recebida do servidor sem recriá-la no fluxo de %s',
+    'consome o PDF final autenticado pelo blob no fluxo de %s',
     async (action) => {
       const signedUrl =
         'https://storage.sgs.invalid/final.pdf?X-Amz-Signature=test';
+      const createObjectURL = jest.fn(() => 'blob:pt-final-stored');
+      const revokeObjectURL = jest.fn();
+      Object.defineProperty(URL, 'createObjectURL', {
+        configurable: true,
+        value: createObjectURL,
+      });
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        configurable: true,
+        value: revokeObjectURL,
+      });
+      const storedPdf = new Blob(['stored synthetic pdf'], { type: 'application/pdf' });
       const pt = {
         id: 'pt-final-125',
         titulo: 'PT governada',
@@ -464,26 +631,42 @@ describe('usePts mutation safety', () => {
         hasFinalPdf: true,
         availability: 'ready',
         message: 'PDF final disponível.',
+        fileKey: 'companies/company-a/pts/pt-final-125/final.pdf',
         url: signedUrl,
+      });
+      jest.mocked(fetchGovernedPdfBlob).mockResolvedValue({
+        blob: storedPdf,
+        filename: 'PT_125.pdf',
       });
 
       const { result } = renderHook(() => usePts());
       await waitFor(() => expect(mockFindPaginated).toHaveBeenCalled());
 
-      await act(async () => {
-        if (action === 'download') {
-          await result.current.handleDownloadPdf(pt.id);
-        } else {
-          await result.current.handlePrint(pt.id);
-        }
-      });
+      jest.useFakeTimers();
+      try {
+        await act(async () => {
+          if (action === 'download') {
+            await result.current.handleDownloadPdf(pt.id);
+          } else {
+            await result.current.handlePrint(pt.id);
+          }
+        });
 
-      if (action === 'download') {
-        expect(openUrlInNewTab).toHaveBeenCalledWith(signedUrl);
-      } else {
-        expect(openPdfForPrint).toHaveBeenCalledWith(signedUrl, expect.any(Function));
+        if (action === 'download') {
+          expect(openUrlInNewTab).toHaveBeenCalledWith('blob:pt-final-stored');
+        } else {
+          expect(openPdfForPrint).toHaveBeenCalledWith(
+            'blob:pt-final-stored',
+            expect.any(Function),
+          );
+        }
+        expect(fetchGovernedPdfBlob).toHaveBeenCalledWith(signedUrl);
+        expect(createObjectURL).toHaveBeenCalledWith(storedPdf);
+        expect(mockGeneratePtPdf).not.toHaveBeenCalled();
+      } finally {
+        jest.clearAllTimers();
+        jest.useRealTimers();
       }
-      expect(mockGeneratePtPdf).not.toHaveBeenCalled();
     },
   );
 });
