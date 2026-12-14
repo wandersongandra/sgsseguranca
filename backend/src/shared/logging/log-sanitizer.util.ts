@@ -6,6 +6,7 @@ const SENSITIVE_QUERY_KEYS = new Set([
   'api_key',
   'apikey',
   'authorization',
+  'company_id',
   'cookie',
   'csrf',
   'password',
@@ -14,6 +15,7 @@ const SENSITIVE_QUERY_KEYS = new Set([
   'senha',
   'signature_pin',
   'token',
+  'tenant_id',
   'x-api-key',
   'x-auth-token',
   'x-csrf-token',
@@ -28,7 +30,11 @@ const SENSITIVE_PATH_TOKEN_PREFIXES: string[][] = [
 ];
 
 function normalizeKey(key: string): string {
-  return key.trim().toLowerCase().replace(/\s+/g, '_');
+  return key
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .replace(/\s+/g, '_');
 }
 
 function isVersionPathSegment(segment: string): boolean {

@@ -1716,13 +1716,11 @@ export class AuthService {
     token: string,
     newPassword: string,
   ): Promise<{ message: string }> {
-    const tokenHashPrefix = this.hashToken(token).slice(0, 16);
     const consumeResult = await this.consumeResetTokenAtomically(token);
 
     if (consumeResult.status === 'RATE_LIMITED') {
       this.logger.warn({
         event: 'reset_password_rate_limited',
-        tokenHashPrefix,
         attempts: consumeResult.attempts,
         retryAfterSeconds: consumeResult.retryAfterSeconds ?? null,
       });
@@ -1735,7 +1733,6 @@ export class AuthService {
     if (consumeResult.status === 'REUSED') {
       this.logger.warn({
         event: 'reset_password_token_reuse_detected',
-        tokenHashPrefix,
         attempts: consumeResult.attempts,
       });
     }
@@ -1777,7 +1774,6 @@ export class AuthService {
     if (!resetRows?.length) {
       this.logger.error({
         event: 'reset_password_no_row_updated',
-        tokenHashPrefix,
       });
       throw new BadRequestException(
         'Não foi possível redefinir a senha. Solicite um novo link de redefinição.',

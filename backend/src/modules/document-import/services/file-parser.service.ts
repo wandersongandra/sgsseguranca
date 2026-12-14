@@ -8,11 +8,15 @@ import * as crypto from 'crypto';
 
 interface PDFData {
   text: string;
-  numpages: number;
-  info: unknown;
-  metadata: unknown;
-  version: string;
 }
+
+/** Shape of the pdf-parse 2.x API (class based; there is no default export). */
+type PdfParseModule = {
+  PDFParse: new (options: { data: Buffer | Uint8Array }) => {
+    getText: () => Promise<{ text: string }>;
+    destroy: () => Promise<void>;
+  };
+};
 import * as mammoth from 'mammoth';
 import { excelSheetToText } from '../../../shared/utils/excel.util';
 import {
@@ -31,9 +35,19 @@ let pdfParseLoader: Promise<PdfParseFn> | null = null;
 
 async function loadPdfParse(): Promise<PdfParseFn> {
   if (!pdfParseLoader) {
+    // pdf-parse 2.x exposes the PDFParse class. The 1.x default function
+    // no longer exists, and calling it made every PDF import fail.
     pdfParseLoader = import('pdf-parse').then((module) => {
-      const candidate = module.default;
-      return candidate as unknown as PdfParseFn;
+      const { PDFParse } = module as unknown as PdfParseModule;
+      return async (data: Buffer): Promise<PDFData> => {
+        const parser = new PDFParse({ data });
+        try {
+          const result = await parser.getText();
+          return { text: typeof result.text === 'string' ? result.text : '' };
+        } finally {
+          await parser.destroy();
+        }
+      };
     });
   }
 

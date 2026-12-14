@@ -77,8 +77,11 @@ export class AprWorkflowService {
       try {
         return await this.aprsRepository.manager.transaction(
           async (manager) => {
+            // NO KEY UPDATE: serializa as transições entre si sem colidir com
+            // a checagem de FK (KEY SHARE) de quem grava filhos da APR ao
+            // mesmo tempo (log, evidência, nova versão, PT vinculada).
             const rows = await manager.query<Apr[]>(
-              `SELECT * FROM "aprs" WHERE "id" = $1 AND "company_id" = $2 FOR UPDATE NOWAIT`,
+              `SELECT * FROM "aprs" WHERE "id" = $1 AND "company_id" = $2 FOR NO KEY UPDATE NOWAIT`,
               [id, tenantId],
             );
 

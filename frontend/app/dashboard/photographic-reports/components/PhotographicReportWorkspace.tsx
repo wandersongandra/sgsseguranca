@@ -261,6 +261,14 @@ export function PhotographicReportWorkspace({
   );
 
   const [report, setReport] = useState<PhotographicReport | null>(null);
+  // Finalized and exported reports are immutable on the server; the UI
+  // reflects that instead of letting the user try and fail.
+  const isReportReadOnly = Boolean(
+    report && ["Finalizado", "Exportado"].includes(report.status),
+  );
+  const canEditReport = canManage && !isReportReadOnly;
+  const canAnalyzeReport = canUseAi && !isReportReadOnly;
+  const canFinalizeReport = canFinalize && !isReportReadOnly;
   const [form, setForm] = useState<ReportFormState>(DEFAULT_FORM_STATE);
   const [loading, setLoading] = useState(mode === "edit");
   const [saving, setSaving] = useState(false);
@@ -980,7 +988,9 @@ export function PhotographicReportWorkspace({
             <CardDescription>
               {isCreateMode
                 ? "Crie o relatório e depois organize fotos, datas, análises e exportações."
-                : "Edite os dados gerais, carregue fotos, gere textos com IA e exporte o documento final."}
+                : isReportReadOnly
+                  ? "Relatório finalizado ou exportado: somente leitura. Para corrigir o conteúdo, gere um novo relatório."
+                  : "Edite os dados gerais, carregue fotos, gere textos com IA e exporte o documento final."}
             </CardDescription>
           </div>
 
@@ -1003,7 +1013,7 @@ export function PhotographicReportWorkspace({
                   onClick={() => void handleSaveDraft()}
                   loading={saving}
                   leftIcon={!saving ? <Save className="h-4 w-4" /> : undefined}
-                  disabled={!canManage}
+                  disabled={!canEditReport}
                 >
                   Salvar rascunho
                 </Button>
@@ -1013,7 +1023,7 @@ export function PhotographicReportWorkspace({
                   onClick={() => void handleGenerateSummary()}
                   loading={analyzing}
                   leftIcon={!analyzing ? <BrainCircuit className="h-4 w-4" /> : undefined}
-                  disabled={!canUseAi}
+                  disabled={!canAnalyzeReport}
                 >
                   Gerar relatório completo
                 </Button>
@@ -1023,7 +1033,7 @@ export function PhotographicReportWorkspace({
                   onClick={() => void handleAnalyzeAllImages()}
                   loading={analyzing}
                   leftIcon={!analyzing ? <RefreshCw className="h-4 w-4" /> : undefined}
-                  disabled={!canUseAi}
+                  disabled={!canAnalyzeReport}
                 >
                   Analisar fotos
                 </Button>
@@ -1032,7 +1042,7 @@ export function PhotographicReportWorkspace({
                   onClick={() => void handleFinalize()}
                   loading={saving}
                   leftIcon={!saving ? <Save className="h-4 w-4" /> : undefined}
-                  disabled={!canFinalize}
+                  disabled={!canFinalizeReport}
                 >
                   Finalizar relatório
                 </Button>
@@ -1222,7 +1232,7 @@ export function PhotographicReportWorkspace({
                   onClick={() => void handleCreateDay()}
                   loading={saving}
                   leftIcon={<Plus className="h-4 w-4" />}
-                  disabled={!canManage}
+                  disabled={!canEditReport}
                 >
                   Adicionar data
                 </Button>
@@ -1252,6 +1262,7 @@ export function PhotographicReportWorkspace({
                           type="button"
                           className="text-[var(--color-text-secondary)] hover:text-[var(--color-danger)]"
                           onClick={() => void handleDeleteDay(day.id)}
+                          disabled={!canEditReport}
                           title="Excluir data"
                         >
                           <Trash2 className="h-4 w-4" />
@@ -1279,7 +1290,7 @@ export function PhotographicReportWorkspace({
                           onClick={() => void handleSaveDay(day.id)}
                           loading={saving}
                           leftIcon={<Save className="h-4 w-4" />}
-                          disabled={!canManage}
+                          disabled={!canEditReport}
                         >
                           Salvar data
                         </Button>
@@ -1425,7 +1436,7 @@ export function PhotographicReportWorkspace({
                 onClick={() => void handleUploadImages()}
                 loading={uploading}
                 leftIcon={<Upload className="h-4 w-4" />}
-                disabled={!canManage || selectedFiles.length === 0 || pendingPhotos.some((photo) => photo.status === "processing")}
+                disabled={!canEditReport || selectedFiles.length === 0 || pendingPhotos.some((photo) => photo.status === "processing")}
               >
                 Enviar fotos
               </Button>
@@ -1449,6 +1460,7 @@ export function PhotographicReportWorkspace({
                 variant="outline"
                 onClick={() => void handleReorderImages()}
                 loading={saving}
+                disabled={!canEditReport}
                 leftIcon={<ArrowUp className="h-4 w-4" />}
               >
                 Salvar ordem
@@ -1497,6 +1509,7 @@ export function PhotographicReportWorkspace({
                               type="button"
                               aria-label={`Excluir foto ${String(image.image_order).padStart(2, "0")}`}
                               onClick={() => void handleDeleteImage(image.id)}
+                              disabled={!canEditReport}
                               className="text-[var(--color-text-secondary)] hover:text-[var(--color-danger)]"
                             >
                               <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -1604,7 +1617,7 @@ export function PhotographicReportWorkspace({
                                 onClick={() => void handleAnalyzeImage(image.id)}
                                 loading={savingImageId === image.id}
                                 leftIcon={<BrainCircuit className="h-4 w-4" />}
-                                disabled={!canUseAi}
+                                disabled={!canAnalyzeReport}
                               >
                                 Regenerar descrição desta foto
                               </Button>
@@ -1613,7 +1626,7 @@ export function PhotographicReportWorkspace({
                                 onClick={() => void handleSaveImage(image.id)}
                                 loading={savingImageId === image.id}
                                 leftIcon={<Save className="h-4 w-4" />}
-                                disabled={!canManage}
+                                disabled={!canEditReport}
                               >
                                 Salvar foto
                               </Button>
@@ -1652,7 +1665,7 @@ export function PhotographicReportWorkspace({
                   onClick={() => void handleSaveDraft()}
                   loading={saving}
                   leftIcon={<Save className="h-4 w-4" />}
-                  disabled={!canManage}
+                  disabled={!canEditReport}
                 >
                   Salvar edição
                 </Button>

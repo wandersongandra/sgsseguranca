@@ -224,8 +224,10 @@ const CHECKLIST_SEGMENT_KEYWORDS = {
 } satisfies Record<ChecklistSegment, string[]>;
 
 // Coordenação de concorrência das mutações de checklist (espelha APR/PT).
-// FOR UPDATE NOWAIT falha com 55P03 quando a linha já está travada; então
-// reprocessamos com backoff curto e, esgotadas as tentativas, devolvemos 409.
+// FOR NO KEY UPDATE NOWAIT falha com 55P03 quando outra mutação já travou a
+// linha; então reprocessamos com backoff curto e, esgotadas as tentativas,
+// devolvemos 409. NO KEY UPDATE não colide com a checagem de FK de quem cria
+// checklist a partir deste modelo.
 const CHECKLIST_POSTGRES_LOCK_NOT_AVAILABLE_CODE = '55P03';
 const CHECKLIST_ROW_LOCK_RETRY_DELAYS_MS = [50, 100, 200] as const;
 
@@ -516,7 +518,7 @@ export class ChecklistsService {
         return await this.checklistsRepository.manager.transaction(
           async (manager) => {
             const rows = await manager.query<Checklist[]>(
-              `SELECT * FROM "checklists" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL FOR UPDATE NOWAIT`,
+              `SELECT * FROM "checklists" WHERE "id" = $1 AND "company_id" = $2 AND "deleted_at" IS NULL FOR NO KEY UPDATE NOWAIT`,
               [id, companyId],
             );
             if (!rows || rows.length === 0) {
@@ -611,6 +613,21 @@ export class ChecklistsService {
     if (checklist.pdf_file_key) {
       throw new BadRequestException(
         'Checklist com PDF final emitido. Edição bloqueada. Gere um novo checklist para alterar o documento.',
+      );
+    }
+  }
+
+  private async assertChecklistContentMutable(
+    checklist: Checklist,
+  ): Promise<void> {
+    this.assertChecklistDocumentMutable(checklist);
+    const signatures = await this.signaturesService.findByDocument(
+      checklist.id,
+      'CHECKLIST',
+    );
+    if (signatures.length > 0) {
+      throw new ConflictException(
+        'Checklist assinado não pode ser alterado ou removido. Gere uma nova revisão para retificação.',
       );
     }
   }
@@ -2593,6 +2610,7 @@ export class ChecklistsService {
           loadedVersion,
           'O checklist',
         );
+        await this.assertChecklistContentMutable(checklist);
         const persisted: Checklist = await manager
           .getRepository(Checklist)
           .save(checklist);
@@ -2651,6 +2669,7 @@ export class ChecklistsService {
 
   async remove(id: string): Promise<void> {
     const checklist = await this.findOneEntity(id);
+    await this.assertChecklistContentMutable(checklist);
     const loadedVersion = checklist.row_version;
     if (checklist.pdf_file_key) {
       throw new BadRequestException(
@@ -2676,6 +2695,7 @@ export class ChecklistsService {
         loadedVersion,
         'O checklist',
       );
+      await this.assertChecklistContentMutable(checklist);
       await this.documentGovernanceService.removeFinalDocumentReference({
         companyId: checklist.company_id,
         module: 'checklist',
@@ -2746,7 +2766,7 @@ export class ChecklistsService {
     mimeType: string,
   ): Promise<ChecklistPhotoAttachResponse> {
     const checklist = await this.findOneEntity(id);
-    this.assertChecklistDocumentMutable(checklist);
+    await this.assertChecklistContentMutable(checklist);
 
     const sanitizedOriginalName = originalName?.trim() || 'foto-equipamento';
     const fileKey = this.documentStorageService.generateDocumentKey(
@@ -2785,7 +2805,7 @@ export class ChecklistsService {
         saved,
         result: { previous: previousGovernedPhoto, signatureReset },
       } = await this.mutateChecklistLocked(id, async (locked, manager) => {
-        this.assertChecklistDocumentMutable(locked);
+        await this.assertChecklistContentMutable(locked);
         const currentEquipmentPhoto =
           typeof locked.foto_equipamento === 'string'
             ? locked.foto_equipamento
@@ -2864,7 +2884,7 @@ export class ChecklistsService {
     mimeType: string,
   ): Promise<ChecklistPhotoAttachResponse> {
     const checklist = await this.findOneEntity(id);
-    this.assertChecklistDocumentMutable(checklist);
+    await this.assertChecklistContentMutable(checklist);
 
     if (!Array.isArray(checklist.itens) || !checklist.itens[itemIndex]) {
       throw new BadRequestException('Item do checklist não encontrado.');
@@ -2907,7 +2927,7 @@ export class ChecklistsService {
         saved,
         result: { photoIndex, signatureReset },
       } = await this.mutateChecklistLocked(id, async (locked, manager) => {
-        this.assertChecklistDocumentMutable(locked);
+        await this.assertChecklistContentMutable(locked);
         if (!Array.isArray(locked.itens) || !locked.itens[itemIndex]) {
           throw new BadRequestException('Item do checklist não encontrado.');
         }

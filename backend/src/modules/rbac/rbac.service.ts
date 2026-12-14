@@ -89,6 +89,12 @@ const TECNICO_FALLBACK_PERMISSIONS = [
   'can_manage_users',
 ] as const;
 
+const TST_FALLBACK_PERMISSIONS = [
+  ...TECNICO_FALLBACK_PERMISSIONS,
+  // Migration 170 grants site management only to TST profile aliases and roles.
+  'can_manage_sites',
+] as const;
+
 const SUPERVISOR_FALLBACK_PERMISSIONS = [
   ...TECNICO_FALLBACK_PERMISSIONS,
   // can_approve_apr/reject/finalize já herdados de TECNICO (paridade com PT).
@@ -134,15 +140,15 @@ export const PROFILE_PERMISSION_FALLBACK: Record<string, string[]> = {
   'Supervisor / Encarregado': [...SUPERVISOR_FALLBACK_PERMISSIONS],
   Supervisor: [...SUPERVISOR_FALLBACK_PERMISSIONS],
   SUPERVISOR: [...SUPERVISOR_FALLBACK_PERMISSIONS],
-  'Técnico de Segurança do Trabalho (TST)': [...TECNICO_FALLBACK_PERMISSIONS],
-  Técnico: [...TECNICO_FALLBACK_PERMISSIONS],
-  Tecnico: [...TECNICO_FALLBACK_PERMISSIONS],
-  'Técnico SST': [...TECNICO_FALLBACK_PERMISSIONS],
-  'Tecnico SST': [...TECNICO_FALLBACK_PERMISSIONS],
-  'Técnico de Segurança do Trabalho': [...TECNICO_FALLBACK_PERMISSIONS],
-  'Tecnico de Seguranca do Trabalho': [...TECNICO_FALLBACK_PERMISSIONS],
-  TST: [...TECNICO_FALLBACK_PERMISSIONS],
-  TECNICO: [...TECNICO_FALLBACK_PERMISSIONS],
+  'Técnico de Segurança do Trabalho (TST)': [...TST_FALLBACK_PERMISSIONS],
+  Técnico: [...TST_FALLBACK_PERMISSIONS],
+  Tecnico: [...TST_FALLBACK_PERMISSIONS],
+  'Técnico SST': [...TST_FALLBACK_PERMISSIONS],
+  'Tecnico SST': [...TST_FALLBACK_PERMISSIONS],
+  'Técnico de Segurança do Trabalho': [...TST_FALLBACK_PERMISSIONS],
+  'Tecnico de Seguranca do Trabalho': [...TST_FALLBACK_PERMISSIONS],
+  TST: [...TST_FALLBACK_PERMISSIONS],
+  TECNICO: [...TST_FALLBACK_PERMISSIONS],
   'Operador / Colaborador': [...VISUALIZADOR_FALLBACK_PERMISSIONS],
   COLABORADOR: [...VISUALIZADOR_FALLBACK_PERMISSIONS],
   Trabalhador: [...VISUALIZADOR_FALLBACK_PERMISSIONS],
@@ -154,6 +160,11 @@ export const PROFILE_PERMISSION_FALLBACK: Record<string, string[]> = {
 type AccessBundle = {
   roles: string[];
   permissions: string[];
+};
+
+type AccessLookupResult = {
+  access: AccessBundle;
+  source: 'redis' | 'database' | 'profile_hint';
 };
 
 type RbacAccessAggregateRow = {
@@ -197,7 +208,7 @@ const ROLE_SCOPE_ALLOWED_PERMISSIONS: Record<
   ADMIN_EMPRESA: ADMIN_EMPRESA_FALLBACK_PERMISSIONS,
   GERENTE: GERENTE_FALLBACK_PERMISSIONS,
   SUPERVISOR: SUPERVISOR_FALLBACK_PERMISSIONS,
-  TECNICO: TECNICO_FALLBACK_PERMISSIONS,
+  TECNICO: TST_FALLBACK_PERMISSIONS,
   VISUALIZADOR: VISUALIZADOR_FALLBACK_PERMISSIONS,
 };
 
@@ -262,12 +273,33 @@ export class RbacService {
     }
 
     const lookupPromise = this.lookupUserAccess(userId, options)
-      .then((access) => {
+      .then(async ({ access, source }) => {
+        if (this.accessLookupsInFlight.get(userId) !== lookupPromise) {
+          return this.getUserAccess(userId, options);
+        }
+
+        await this.cacheUserAccess(userId, access, source);
+        if (this.accessLookupsInFlight.get(userId) !== lookupPromise) {
+          if (this.localAccessCache.get(userId)?.value === access) {
+            this.localAccessCache.delete(userId);
+          }
+          try {
+            await this.redisService
+              .getClient()
+              .del(this.getAccessCacheKey(userId));
+          } catch {
+            // Invalidation continua sendo melhor esforço quando Redis falha.
+          }
+          return this.getUserAccess(userId, options);
+        }
+
         this.setRequestScopedAccess(userId, access);
         return access;
       })
       .finally(() => {
-        this.accessLookupsInFlight.delete(userId);
+        if (this.accessLookupsInFlight.get(userId) === lookupPromise) {
+          this.accessLookupsInFlight.delete(userId);
+        }
       });
     this.accessLookupsInFlight.set(userId, lookupPromise);
     return lookupPromise;
@@ -675,8 +707,6 @@ export class RbacService {
       }
 
       const normalized = this.normalizeAccessBundle(parsed);
-      this.setLocalAccess(userId, normalized);
-      this.setRequestScopedAccess(userId, normalized);
       this.logAccessResolution('redis_cache_hit', userId);
       return normalized;
     } catch {
@@ -687,8 +717,13 @@ export class RbacService {
   private async cacheUserAccess(
     userId: string,
     access: AccessBundle,
+    source: AccessLookupResult['source'],
   ): Promise<void> {
     this.setLocalAccess(userId, access);
+    if (source !== 'database') {
+      return;
+    }
+
     const ttlSeconds = this.getAccessCacheTtlSeconds();
     if (ttlSeconds <= 0) {
       return;
@@ -710,10 +745,10 @@ export class RbacService {
   private async lookupUserAccess(
     userId: string,
     options?: { profileName?: string | null },
-  ): Promise<AccessBundle> {
+  ): Promise<AccessLookupResult> {
     const cached = await this.getCachedUserAccess(userId);
     if (cached) {
-      return cached;
+      return { access: cached, source: 'redis' };
     }
 
     const [normalizedAccess, modulePermissions] = await Promise.all([
@@ -728,9 +763,8 @@ export class RbacService {
           ...new Set([...normalizedAccess.permissions, ...modulePermissions]),
         ].sort(),
       });
-      await this.cacheUserAccess(userId, access);
       this.logAccessResolution('normalized_roles', userId);
-      return access;
+      return { access, source: 'database' };
     }
 
     const access = await this.getFallbackAccessFromProfile(userId);
@@ -741,9 +775,8 @@ export class RbacService {
           ...new Set([...access.permissions, ...modulePermissions]),
         ].sort(),
       });
-      await this.cacheUserAccess(userId, mergedAccess);
       this.logAccessResolution('profile_legacy_fallback', userId);
-      return mergedAccess;
+      return { access: mergedAccess, source: 'database' };
     }
 
     // Último recurso: hint de perfil vindo do token/cache de sessão.
@@ -756,11 +789,10 @@ export class RbacService {
           ...new Set([...hintedAccess.permissions, ...modulePermissions]),
         ].sort(),
       });
-      await this.cacheUserAccess(userId, mergedHintedAccess);
       this.logAccessResolution('profile_hint_cache_only', userId, {
         profileName: options?.profileName || undefined,
       });
-      return mergedHintedAccess;
+      return { access: mergedHintedAccess, source: 'profile_hint' };
     }
 
     const mergedEmptyAccess = this.normalizeAccessBundle({
@@ -769,9 +801,8 @@ export class RbacService {
         ...new Set([...access.permissions, ...modulePermissions]),
       ].sort(),
     });
-    await this.cacheUserAccess(userId, mergedEmptyAccess);
     this.logAccessResolution('empty_access_bundle', userId);
-    return mergedEmptyAccess;
+    return { access: mergedEmptyAccess, source: 'database' };
   }
 
   private getAccessFromProfileName(

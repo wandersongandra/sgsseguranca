@@ -1,5 +1,8 @@
 import {
   BadRequestException,
+  ConflictException,
+  forwardRef,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -49,6 +52,7 @@ import {
   coerceDocumentDate,
   getIsoWeekNumber,
 } from '../../shared/utils/document-calendar.util';
+import { SignaturesService } from '../signatures/signatures.service';
 
 type AuditPdfAccessAvailability = GovernedPdfAccessAvailability;
 type AuditPdfAccessResponse = GovernedPdfAccessResponseDto;
@@ -81,6 +85,8 @@ export class AuditsService {
     private readonly documentBundleService: DocumentBundleService,
     private readonly documentGovernanceService: DocumentGovernanceService,
     private readonly publicValidationGrantService: PublicValidationGrantService,
+    @Inject(forwardRef(() => SignaturesService))
+    private readonly signaturesService: SignaturesService,
     @Optional() private readonly tenantService?: TenantService,
   ) {
     this.tenantRepo = tenantRepositoryFactory.wrap(this.auditsRepository);
@@ -546,8 +552,21 @@ export class AuditsService {
     return audit;
   }
 
+  private async assertAuditUnsigned(audit: Pick<Audit, 'id'>): Promise<void> {
+    const signatures = await this.signaturesService.findByDocument(
+      audit.id,
+      'AUDIT',
+    );
+    if (signatures.length > 0) {
+      throw new ConflictException(
+        'Auditoria assinada não pode ser alterada. Gere uma nova revisão para retificação.',
+      );
+    }
+  }
+
   async update(id: string, updateAuditDto: UpdateAuditDto, companyId: string) {
     const audit = await this.findOne(id, companyId);
+    await this.assertAuditUnsigned(audit);
     // Capturada ANTES de qualquer `Object.assign`: é a versão sobre a qual esta
     // edição foi feita.
     const loadedVersion = audit.row_version;
@@ -578,6 +597,7 @@ export class AuditsService {
           loadedVersion,
           'A auditoria',
         );
+        await this.assertAuditUnsigned(audit);
         return manager.getRepository(Audit).save(audit);
       },
     );
@@ -592,6 +612,7 @@ export class AuditsService {
   async remove(id: string, companyId: string) {
     const audit = await this.findOne(id, companyId);
     const auditId = audit.id;
+    await this.assertAuditUnsigned(audit);
     if (audit.pdf_file_key) {
       throw new BadRequestException(
         'Somente auditorias sem PDF final podem ser removidas. Use os fluxos formais de cancelamento/encerramento para registros já emitidos.',
@@ -606,6 +627,7 @@ export class AuditsService {
         removalMode: 'soft_delete',
       },
       removeEntityState: async (manager) => {
+        await this.assertAuditUnsigned(audit);
         await manager.getRepository(Audit).softDelete(auditId);
       },
       cleanupStoredFile: (fileKey) =>

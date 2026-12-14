@@ -14,7 +14,6 @@ import {
   type EntityManager,
   type EntityTarget,
   DataSource,
-  In,
   IsNull,
   Repository,
 } from 'typeorm';
@@ -310,9 +309,6 @@ export class SignaturesService {
     });
     const replaceWithinTransaction = async (manager: EntityManager) => {
       const signatureRepository = manager.getRepository(Signature);
-      // Soft delete só das assinaturas ativas: o `delete` físico anterior
-      // apagava também as linhas já invalidadas (por edição do documento),
-      // desfazendo a preservação do histórico de evidências.
       const where = {
         document_id: input.document_id,
         document_type: documentType,
@@ -323,7 +319,11 @@ export class SignaturesService {
         where,
         select: ['id', 'signature_data_key'],
       });
-      await signatureRepository.softDelete(where);
+      if (replacedSignatures.length > 0) {
+        throw new ConflictException(
+          'Assinaturas registradas não podem ser substituídas. Gere uma nova versão do documento.',
+        );
+      }
 
       const created: Signature[] = [];
       for (const signatureInput of input.signatures) {
@@ -668,6 +668,29 @@ export class SignaturesService {
     );
   }
 
+  async hasActiveSignatures(
+    documentId: string,
+    documentType: string,
+  ): Promise<boolean> {
+    const normalizedDocumentType =
+      this.normalizeLegacyReadDocumentType(documentType);
+    await this.assertDocumentSiteVisibleForCurrentScope({
+      documentId,
+      documentType: normalizedDocumentType,
+    });
+    const tenantId = this.tenantService.getTenantId();
+    const signature = await this.signaturesRepository.findOne({
+      where: {
+        document_id: documentId,
+        document_type: normalizedDocumentType,
+        ...(tenantId ? { company_id: tenantId } : {}),
+        deleted_at: IsNull(),
+      },
+      select: ['id'],
+    });
+    return Boolean(signature);
+  }
+
   private async hydrateSignaturesData(
     signatures: Signature[],
   ): Promise<Signature[]> {
@@ -728,11 +751,8 @@ export class SignaturesService {
       companyId: signature.company_id || tenantId || null,
     });
 
-    // Alinhado para soft delete (a entidade suporta deleted_at). Preserva histórico de assinaturas para auditoria/forense.
-    await this.signaturesRepository.softDelete({ id: signature.id });
-    await this.cleanupSignatureEvidenceFiles(
-      [signature],
-      `signatures:remove:${signature.id}`,
+    throw new ConflictException(
+      'Assinaturas registradas não podem ser removidas. Gere uma nova versão do documento.',
     );
   }
 
@@ -784,14 +804,8 @@ export class SignaturesService {
       companyId: tenantId || signatures[0]?.company_id || null,
     });
 
-    // Uso de softDelete para alinhamento com soft-delete de documentos (checklists, etc).
-    // Evidências de arquivo são limpas, mas o registro de assinatura permanece para trilha forense.
-    await this.signaturesRepository.softDelete({
-      id: In(signatures.map((signature) => signature.id)),
-    });
-    await this.cleanupSignatureEvidenceFiles(
-      signatures,
-      `signatures:remove-document:${document_id}`,
+    throw new ConflictException(
+      'Assinaturas registradas não podem ser removidas. Gere uma nova versão do documento.',
     );
   }
 
@@ -1161,7 +1175,7 @@ export class SignaturesService {
         }
 
         if (hasGovernedFinalPdf || apr.pdf_file_key) {
-          throw new BadRequestException(
+          throw new ConflictException(
             'APR com PDF final emitido está bloqueada para alterações de assinatura. Gere uma nova versão para seguir com alterações.',
           );
         }
@@ -1179,14 +1193,14 @@ export class SignaturesService {
           approvalProgressRows[0]?.count ?? 0,
         );
         if (approvalProgressCount > 0) {
-          throw new BadRequestException(
+          throw new ConflictException(
             'APR com aprovação em andamento está bloqueada para alterações de assinatura. Gere uma nova versão para ajustar signatários.',
           );
         }
 
         const isPendingApr = String(apr.status) === String(AprStatus.PENDENTE);
         if (!isPendingApr) {
-          throw new BadRequestException(
+          throw new ConflictException(
             'Somente APRs pendentes podem ter assinaturas alteradas diretamente. Use nova versão se precisar ajustar signatários.',
           );
         }
@@ -1844,7 +1858,7 @@ export class SignaturesService {
       return;
     }
 
-    throw new BadRequestException(
+    throw new ConflictException(
       `${input.documentLabel} com PDF final emitido está bloqueado para alterações de assinatura.`,
     );
   }

@@ -8,7 +8,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import * as path from 'node:path';
@@ -19,7 +19,11 @@ import {
   extractResilienceErrorMessage,
   extractResilienceErrorStatus,
 } from '../resilience/resilience-error.util';
-import { S3Service, StorageObjectSizeLimitError } from '../storage/s3.service';
+import {
+  S3Service,
+  StorageObjectSizeLimitError,
+  type StorageUploadOptions,
+} from '../storage/s3.service';
 import { sanitizeS3Key } from '../utils/s3-key.util';
 import { TenantService } from '../tenant/tenant.service';
 import { DocumentDownloadGrantService } from './document-download-grant.service';
@@ -45,6 +49,11 @@ export type PrivilegedStorageAccessInput = {
   key: string;
   owner: StorageObjectReference['owner'];
   purpose: 'disaster-recovery-integrity' | 'disaster-recovery-replication';
+};
+
+export type DrBackupStorageAccess = {
+  fileExists(input: { tenantId: string; key: string }): Promise<boolean>;
+  downloadFileBuffer(input: { tenantId: string; key: string }): Promise<Buffer>;
 };
 
 const AUTHORIZED_REFERENCE_OPERATIONS: ReadonlySet<StorageOperation> = new Set([
@@ -145,13 +154,16 @@ export class DocumentStorageService {
     const scopedFolders = (options?.folderSegments ?? []).map((segment) =>
       this.sanitizeFolderSegment(segment),
     );
+    // Unique per upload: two emissions of the same document in the same
+    // millisecond must not share a key, or the request that loses the race
+    // deletes, in its cleanup, the file the winner has just registered.
     return [
       'documents',
       companyId,
       documentType,
       ...scopedFolders,
       documentId,
-      `${timestamp}-${sanitizedFilename}`,
+      `${timestamp}-${randomUUID()}-${sanitizedFilename}`,
     ].join('/');
   }
 
@@ -173,10 +185,11 @@ export class DocumentStorageService {
     file: Buffer | Readable,
     contentType: string,
     metadata?: Record<string, string>,
+    options?: StorageUploadOptions,
   ): Promise<void> {
     const key = this.assertReference(reference, 'upload');
     this.assertNewUploadReference(reference, key);
-    await this.writeFileToProvider(key, file, contentType, metadata);
+    await this.writeFileToProvider(key, file, contentType, metadata, options);
   }
 
   private async writeFileToProvider(
@@ -184,6 +197,7 @@ export class DocumentStorageService {
     file: Buffer | Readable,
     contentType: string,
     metadata?: Record<string, string>,
+    options?: StorageUploadOptions,
   ): Promise<void> {
     this.ensureStorageConfigured('upload');
     try {
@@ -194,11 +208,23 @@ export class DocumentStorageService {
       }
 
       if (this.shouldUseManagedStorage()) {
-        await this.s3Service.uploadFile(key, file, contentType, metadata);
+        await this.s3Service.uploadFile(
+          key,
+          file,
+          contentType,
+          metadata,
+          options,
+        );
         return;
       }
 
-      await this.s3Service.uploadFile(key, file, contentType, metadata);
+      await this.s3Service.uploadFile(
+        key,
+        file,
+        contentType,
+        metadata,
+        options,
+      );
       return;
     } catch (error) {
       this.handleStorageError('upload', key, error);
@@ -214,8 +240,9 @@ export class DocumentStorageService {
     file: Buffer | Readable,
     contentType: string,
     metadata?: Record<string, string>,
+    options?: StorageUploadOptions,
   ): Promise<AuthorizedStorageObjectReference> {
-    await this.uploadFile(reference, file, contentType, metadata);
+    await this.uploadFile(reference, file, contentType, metadata, options);
     return this.markAuthorizedReference(
       this.createReference({ ...reference, key: reference.key }),
       new Set<StorageOperation>(['delete']),
@@ -521,6 +548,181 @@ export class DocumentStorageService {
     } catch (error) {
       this.handleStorageError('download', key, error);
     }
+  }
+
+  /**
+   * Emite uma capacidade somente leitura para os scripts de DR quando a
+   * conexão atual é exatamente a role dedicada sgs_backup. Ela não altera o
+   * contexto super-admin e não autoriza operações de escrita.
+   */
+  async createDrBackupStorageAccess(): Promise<DrBackupStorageAccess> {
+    if (!this.dataSource) {
+      throw new ServiceUnavailableException(
+        'A conexão de banco não está disponível para o acesso de DR.',
+      );
+    }
+
+    const [identity] = await this.dataSource.query<
+      Array<Record<string, unknown>>
+    >(`
+      SELECT current_user AS role_name,
+             r.rolcanlogin,
+             r.rolinherit,
+             r.rolsuper,
+             r.rolcreatedb,
+             r.rolcreaterole,
+             r.rolreplication,
+             r.rolbypassrls,
+             current_setting('app.is_super_admin', true) AS super_admin_context,
+             EXISTS (
+               SELECT 1 FROM pg_catalog.pg_auth_members m
+                WHERE m.roleid = r.oid OR m.member = r.oid
+             ) AS has_role_membership,
+             has_database_privilege(current_user, current_database(), 'CREATE')
+               AS can_create_schemas,
+             EXISTS (
+               SELECT 1
+                 FROM pg_catalog.pg_class c
+                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+                  AND n.nspname <> 'information_schema'
+                  AND n.nspname !~ '^pg_'
+                  AND (
+                    has_table_privilege(current_user, c.oid, 'INSERT') OR
+                    has_table_privilege(current_user, c.oid, 'UPDATE') OR
+                    has_table_privilege(current_user, c.oid, 'DELETE') OR
+                    has_table_privilege(current_user, c.oid, 'TRUNCATE') OR
+                    has_table_privilege(current_user, c.oid, 'REFERENCES') OR
+                    has_table_privilege(current_user, c.oid, 'TRIGGER')
+                  )
+             ) AS can_write_tables,
+             EXISTS (
+               SELECT 1
+                 FROM pg_catalog.pg_class c
+                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                WHERE c.relkind = 'S'
+                  AND n.nspname <> 'information_schema'
+                  AND n.nspname !~ '^pg_'
+                  AND (
+                    has_sequence_privilege(current_user, c.oid, 'USAGE') OR
+                    has_sequence_privilege(current_user, c.oid, 'UPDATE')
+                  )
+             ) AS can_write_sequences,
+             EXISTS (
+               SELECT 1
+                 FROM pg_catalog.pg_proc p
+                 JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                WHERE p.prosecdef
+                  AND n.nspname <> 'information_schema'
+                  AND n.nspname !~ '^pg_'
+                  AND has_function_privilege(current_user, p.oid, 'EXECUTE')
+             ) AS can_execute_security_definer,
+             EXISTS (
+               SELECT 1
+                 FROM pg_catalog.pg_class c
+                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                WHERE c.relkind IN ('r', 'p')
+                  AND c.relrowsecurity
+                  AND n.nspname <> 'information_schema'
+                  AND n.nspname !~ '^pg_'
+                  AND (
+                    NOT has_table_privilege(current_user, c.oid, 'SELECT') OR
+                    NOT EXISTS (
+                      SELECT 1
+                        FROM pg_catalog.pg_policy p
+                       WHERE p.polrelid = c.oid
+                         AND p.polcmd = 'r'
+                         AND p.polpermissive
+                         AND r.oid = ANY(p.polroles)
+                         AND pg_catalog.pg_get_expr(p.polqual, p.polrelid) IN ('true', '(true)')
+                    ) OR EXISTS (
+                      SELECT 1
+                        FROM pg_catalog.pg_policy p
+                       WHERE p.polrelid = c.oid
+                         AND NOT p.polpermissive
+                         AND p.polcmd IN ('r', '*')
+                         AND (0 = ANY(p.polroles) OR r.oid = ANY(p.polroles))
+                         AND COALESCE(pg_catalog.pg_get_expr(p.polqual, p.polrelid), 'true') NOT IN ('true', '(true)')
+                         AND COALESCE(pg_catalog.pg_get_expr(p.polqual, p.polrelid), 'true') !~* 'current_user[[:space:]]*=[[:space:]]*''sgs_backup'''
+                    )
+                  )
+             ) AS has_incomplete_rls_access
+        FROM pg_catalog.pg_roles r
+       WHERE r.rolname = current_user
+    `);
+
+    if (
+      !identity ||
+      identity.role_name !== 'sgs_backup' ||
+      identity.rolcanlogin !== true ||
+      identity.rolinherit !== false ||
+      identity.rolsuper === true ||
+      identity.rolcreatedb === true ||
+      identity.rolcreaterole === true ||
+      identity.rolreplication === true ||
+      identity.rolbypassrls === true ||
+      identity.super_admin_context === 'true' ||
+      identity.has_role_membership === true ||
+      identity.can_create_schemas === true ||
+      identity.can_write_tables === true ||
+      identity.can_write_sequences === true ||
+      identity.can_execute_security_definer === true ||
+      identity.has_incomplete_rls_access === true
+    ) {
+      throw new ForbiddenException(
+        'Acesso de DR exige a role sgs_backup sem privilégios de escrita ou super-admin.',
+      );
+    }
+
+    const resolveKey = (tenantId: string, key: string): string => {
+      const normalizedTenantId = String(tenantId || '').trim();
+      const rawKey = String(key || '');
+      const cleanKey = sanitizeS3Key(rawKey);
+      if (!normalizedTenantId || !cleanKey || cleanKey !== rawKey) {
+        throw new ForbiddenException('Referência de storage para DR inválida.');
+      }
+
+      const keyTenantId = this.extractKeyTenantId(cleanKey);
+      if (
+        keyTenantId &&
+        keyTenantId.toLowerCase() !== normalizedTenantId.toLowerCase()
+      ) {
+        throw new ForbiddenException(
+          'A referência de storage não corresponde ao tenant.',
+        );
+      }
+      return cleanKey;
+    };
+
+    return {
+      fileExists: async ({ tenantId, key }) => {
+        const cleanKey = resolveKey(tenantId, key);
+        this.ensureStorageConfigured('download');
+        try {
+          return this.shouldUseLocalFsStorage()
+            ? await this.localFileExists(cleanKey)
+            : await this.s3Service.fileExists(cleanKey);
+        } catch {
+          throw new ServiceUnavailableException(
+            'A leitura do storage de DR está indisponível.',
+          );
+        }
+      },
+      downloadFileBuffer: async ({ tenantId, key }) => {
+        const cleanKey = resolveKey(tenantId, key);
+        this.ensureStorageConfigured('download');
+        try {
+          if (this.shouldUseLocalFsStorage()) {
+            return await this.readLocalFile(cleanKey);
+          }
+          return await this.s3Service.downloadFile(cleanKey);
+        } catch {
+          throw new ServiceUnavailableException(
+            'A leitura do storage de DR está indisponível.',
+          );
+        }
+      },
+    };
   }
 
   /** Existência física exclusiva de DR, separada da API documental. */
@@ -1476,6 +1678,7 @@ export class DocumentStorageService {
         'download',
         'downloadFileBuffer',
         'delete',
+        'deleteFile',
         'getSignedUrl',
         'getInlineViewUrl',
         'getPresignedDownloadUrl',

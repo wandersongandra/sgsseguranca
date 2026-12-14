@@ -5,6 +5,8 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
 import type { Repository } from 'typeorm';
 import type { DocumentStorageService } from '../../shared/services/document-storage.service';
 import type { ForensicTrailService } from '../forensic-trail/forensic-trail.service';
@@ -171,6 +173,125 @@ describe('DocumentVideosService.uploadForDocument', () => {
     expect(storage.uploadFileWithCapability).not.toHaveBeenCalled();
     expect(transaction).not.toHaveBeenCalled();
   });
+
+  it('envia o stream e persiste o hash dos mesmos bytes recebidos pelo storage', async () => {
+    const video = Buffer.from('synthetic-video-stream');
+    const received: Buffer[] = [];
+    storage.uploadFileWithCapability.mockImplementation(
+      async (reference: unknown, source: unknown) => {
+        events.push('upload');
+        if (!(source instanceof Readable)) {
+          throw new Error('expected readable upload source');
+        }
+        const chunks = source as AsyncIterable<unknown>;
+        for await (const chunk of chunks) {
+          if (!Buffer.isBuffer(chunk)) {
+            throw new TypeError('expected a Buffer chunk');
+          }
+          received.push(chunk);
+        }
+        return { ...(reference as object), key: FILE_KEY };
+      },
+    );
+
+    const result = await service.uploadForDocument({
+      companyId: COMPANY_ID,
+      module: 'inspection',
+      documentId: DOCUMENT_ID,
+      stream: Readable.from([video.subarray(0, 7), video.subarray(7)]),
+      sizeBytes: video.length,
+      fileHash: createHash('sha256').update(video).digest('hex'),
+      originalName: 'video.mp4',
+      mimeType: 'video/mp4',
+      uploadedById: 'user-1',
+    });
+
+    expect(Buffer.concat(received)).toEqual(video);
+    expect(storage.uploadFileWithCapability).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(Readable),
+      'video/mp4',
+      undefined,
+      { contentLength: video.length },
+    );
+    expect(result.attachment).toMatchObject({
+      size_bytes: video.length,
+      file_hash: createHash('sha256').update(video).digest('hex'),
+    });
+    expect(storage.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it('apaga o objeto se os bytes enviados divergirem dos bytes inspecionados', async () => {
+    const video = Buffer.from('different-synthetic-video');
+    const received: Buffer[] = [];
+    storage.uploadFileWithCapability.mockImplementation(
+      async (reference: unknown, source: unknown) => {
+        events.push('upload');
+        if (!(source instanceof Readable)) {
+          throw new Error('expected readable upload source');
+        }
+        const chunks = source as AsyncIterable<unknown>;
+        for await (const chunk of chunks) {
+          if (!Buffer.isBuffer(chunk)) {
+            throw new TypeError('expected a Buffer chunk');
+          }
+          received.push(chunk);
+        }
+        return { ...(reference as object), key: FILE_KEY };
+      },
+    );
+
+    await expect(
+      service.uploadForDocument({
+        companyId: COMPANY_ID,
+        module: 'inspection',
+        documentId: DOCUMENT_ID,
+        stream: Readable.from(video),
+        sizeBytes: video.length,
+        fileHash: createHash('sha256').update('different-bytes').digest('hex'),
+        originalName: 'video.mp4',
+        mimeType: 'video/mp4',
+        uploadedById: 'user-1',
+      }),
+    ).rejects.toThrow('Conteúdo armazenado não corresponde');
+
+    expect(Buffer.concat(received)).toEqual(video);
+    expect(storage.deleteFile).toHaveBeenCalledTimes(1);
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('se o storage recusar antes de ler os bytes, encerra o stream e não fica pendurado', async () => {
+    const video = Buffer.alloc(512 * 1024, 7);
+    const chunkSize = 16 * 1024;
+    const source = Readable.from(
+      (function* () {
+        for (let offset = 0; offset < video.length; offset += chunkSize) {
+          yield video.subarray(offset, offset + chunkSize);
+        }
+      })(),
+    );
+    storage.uploadFileWithCapability.mockRejectedValue(
+      new Error('storage indisponível'),
+    );
+
+    await expect(
+      service.uploadForDocument({
+        companyId: COMPANY_ID,
+        module: 'inspection',
+        documentId: DOCUMENT_ID,
+        stream: source,
+        sizeBytes: video.length,
+        fileHash: createHash('sha256').update(video).digest('hex'),
+        originalName: 'video.mp4',
+        mimeType: 'video/mp4',
+        uploadedById: 'user-1',
+      }),
+    ).rejects.toThrow('storage indisponível');
+
+    expect(source.destroyed).toBe(true);
+    expect(storage.deleteFile).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -235,6 +356,12 @@ function createHarness() {
   const storage = {
     getSignedUrl: jest.fn().mockResolvedValue('https://signed.example/video'),
     referenceForExistingObject: jest.fn((key: string) => ({ key })),
+    resolveExistingReference: jest.fn(
+      (_reference: unknown, _operation: string) => {
+        events.push('resolveExistingReference');
+        return Promise.resolve({ key: FILE_KEY, capability: 'delete' });
+      },
+    ),
     deleteFile: jest.fn(() => {
       events.push('deleteFile');
       return Promise.resolve();
@@ -434,6 +561,7 @@ describe('DocumentVideosService.removeFromDocument', () => {
     await h.service.removeFromDocument({ ...scoped, removedById: 'user-1' });
 
     expect(h.events).toEqual([
+      'resolveExistingReference',
       'tx:begin',
       'lock',
       'save',
@@ -441,6 +569,14 @@ describe('DocumentVideosService.removeFromDocument', () => {
       'tx:commit',
       'deleteFile',
     ]);
+    expect(h.storage.resolveExistingReference).toHaveBeenCalledWith(
+      expect.objectContaining({ key: FILE_KEY }),
+      'delete',
+    );
+    expect(h.storage.deleteFile).toHaveBeenCalledWith({
+      key: FILE_KEY,
+      capability: 'delete',
+    });
     expect(h.repository.findOne).toHaveBeenCalledWith(
       expect.objectContaining({
         lock: { mode: 'pessimistic_write' },
@@ -469,10 +605,45 @@ describe('DocumentVideosService.removeFromDocument', () => {
     expect(h.storage.deleteFile).not.toHaveBeenCalled();
   });
 
+  it('se a referência não puder ser autorizada, não remove o vínculo nem apaga o arquivo', async () => {
+    const h = createHarness();
+    quiet(h.logger);
+    arrange(h);
+    h.storage.resolveExistingReference.mockRejectedValue(
+      new NotFoundException(),
+    );
+
+    await expect(
+      h.service.removeFromDocument({ ...scoped, removedById: 'user-1' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(h.repository.save).not.toHaveBeenCalled();
+    expect(h.forensicTrail.append).not.toHaveBeenCalled();
+    expect(h.storage.resolveExistingReference).toHaveBeenCalledTimes(1);
+    expect(h.storage.deleteFile).not.toHaveBeenCalled();
+    expect(h.transaction).not.toHaveBeenCalled();
+    expect(h.events).toEqual([]);
+  });
+
   it('remoção simultânea: quem perde a corrida (já removido sob o lock) recebe 404 e não apaga nada', async () => {
     const h = createHarness();
     quiet(h.logger);
     arrange(h, null);
+
+    await expect(
+      h.service.removeFromDocument({ ...scoped, removedById: 'user-1' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(h.repository.save).not.toHaveBeenCalled();
+    expect(h.forensicTrail.append).not.toHaveBeenCalled();
+    expect(h.storage.deleteFile).not.toHaveBeenCalled();
+    expect(h.storage.resolveExistingReference).toHaveBeenCalledTimes(1);
+  });
+
+  it('não apaga uma chave diferente da que foi autorizada antes do lock', async () => {
+    const h = createHarness();
+    quiet(h.logger);
+    arrange(h, makeAttachment({ storage_key: 'documents/company/other.mp4' }));
 
     await expect(
       h.service.removeFromDocument({ ...scoped, removedById: 'user-1' }),

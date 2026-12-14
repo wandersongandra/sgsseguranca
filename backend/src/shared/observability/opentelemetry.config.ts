@@ -1,4 +1,5 @@
-import { NodeSDK, tracing } from '@opentelemetry/sdk-node';
+import { NodeSDK } from '@opentelemetry/sdk-node';
+import * as tracing from '@opentelemetry/sdk-trace';
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { PrometheusExporter } from '@opentelemetry/exporter-prometheus';
@@ -144,7 +145,12 @@ export function initializeTelemetry(opts?: {
 
   const traceExporter = new OTLPTraceExporter({ url: otlpEndpoint });
 
+  // exporter-prometheus >= 0.302 binds to `localhost` unless a host is given.
+  // Earlier versions listened on every interface, which the local Prometheus
+  // container relies on (host.docker.internal:<port>), so the previous
+  // behaviour is kept explicitly.
   const prometheusExporter = new PrometheusExporter({
+    host: '0.0.0.0',
     port: prometheusPort,
   });
 
@@ -155,7 +161,7 @@ export function initializeTelemetry(opts?: {
     }),
     sampler,
     traceExporter,
-    metricReader: prometheusExporter,
+    metricReaders: [prometheusExporter],
     instrumentations: [
       getNodeAutoInstrumentations({
         '@opentelemetry/instrumentation-fs': {

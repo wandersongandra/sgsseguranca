@@ -66,8 +66,30 @@ describe('DocumentStorageService', () => {
     );
 
     expect(key).toMatch(
-      /^documents\/company-1\/dds\/sites\/site-1\/dds-1\/\d+-DDS_Final\.pdf$/,
+      /^documents\/company-1\/dds\/sites\/site-1\/dds-1\/\d+-[0-9a-f-]{36}-DDS_Final\.pdf$/,
     );
+  });
+
+  it('gera chaves distintas para o mesmo documento no mesmo milissegundo', () => {
+    const service = new DocumentStorageService(
+      createConfigService(),
+      {} as S3Service,
+      {
+        getTenantId: jest.fn().mockReturnValue(tenantId),
+      } as unknown as TenantService,
+      {} as DocumentDownloadGrantService,
+    );
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    try {
+      const keys = [0, 1].map(() =>
+        service.generateDocumentKey('company-1', 'arr', 'arr-1', 'ARR.pdf'),
+      );
+
+      expect(keys[0]).not.toBe(keys[1]);
+      expect(keys[0]).toMatch(/\/arr-1\/1700000000000-[0-9a-f-]{36}-ARR\.pdf$/);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('falha de forma explícita quando nenhum storage documental está configurado', async () => {
@@ -87,6 +109,46 @@ describe('DocumentStorageService', () => {
         'application/pdf',
       ),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  it('resolve a capability de remoção document-video usando o propósito do deleteFile', async () => {
+    const key = 'documents/company-1/dds-videos/dds-1/video.mp4';
+    const dataSource = {
+      query: jest.fn((_sql: string, params: unknown[]) =>
+        Promise.resolve([
+          {
+            tenant_id: params[0],
+            storage_key: params[2],
+          },
+        ]),
+      ),
+    } as unknown as DataSource;
+    const service = new DocumentStorageService(
+      createConfigService(),
+      {} as S3Service,
+      {
+        getTenantId: jest.fn().mockReturnValue(tenantId),
+      } as unknown as TenantService,
+      {} as DocumentDownloadGrantService,
+      dataSource,
+    );
+    const reference = service.referenceForExistingObject(
+      key,
+      { resourceType: 'document-video', resourceId: 'attachment-1' },
+      'p1-document-storage-deleteFile',
+    );
+
+    await expect(
+      service.resolveExistingReference(reference, 'delete'),
+    ).resolves.toMatchObject({
+      tenantId,
+      key,
+      owner: {
+        resourceType: 'document-video',
+        resourceId: 'attachment-1',
+      },
+      purpose: 'document-video',
+    });
   });
 
   it('usa o S3Service quando AWS_BUCKET_NAME está configurado (managed ou legacy)', async () => {
@@ -112,6 +174,7 @@ describe('DocumentStorageService', () => {
       'documents/company-1/video/video.mp4',
       Buffer.from('video'),
       'video/mp4',
+      undefined,
       undefined,
     );
   });
@@ -139,6 +202,7 @@ describe('DocumentStorageService', () => {
       'documents/company-1/video/video.mp4',
       Buffer.from('video'),
       'video/mp4',
+      undefined,
       undefined,
     );
   });

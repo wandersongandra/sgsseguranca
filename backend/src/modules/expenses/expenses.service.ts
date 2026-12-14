@@ -10,6 +10,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, IsNull, Repository, SelectQueryBuilder } from 'typeorm';
 import { randomUUID } from 'crypto';
 import { TenantService } from '../../shared/tenant/tenant.service';
+import { assertTenantOwnedUserReference } from '../../shared/tenant/assert-tenant-owned-user-reference';
 import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
 import {
   normalizeOffsetPagination,
@@ -79,7 +80,15 @@ export class ExpensesService {
       tenant,
     );
     await this.assertSiteBelongsToCompany(dto.site_id, tenant.companyId);
-    await this.assertUserBelongsToCompany(dto.responsible_id, tenant.companyId);
+    await assertTenantOwnedUserReference(
+      this.usersRepository,
+      dto.responsible_id,
+      {
+        companyId: tenant.companyId,
+        hasCompanyWideAccess: tenant.isAdmin,
+        siteIds: tenant.siteIds,
+      },
+    );
     this.assertValidPeriod(dto.period_start, dto.period_end);
 
     const report = this.reportsRepository.create({
@@ -218,9 +227,14 @@ export class ExpensesService {
     }
 
     if (dto.responsible_id) {
-      await this.assertUserBelongsToCompany(
+      await assertTenantOwnedUserReference(
+        this.usersRepository,
         dto.responsible_id,
-        report.company_id,
+        {
+          companyId: tenant.companyId,
+          hasCompanyWideAccess: tenant.isAdmin,
+          siteIds: tenant.siteIds,
+        },
       );
       report.responsible_id = dto.responsible_id;
     }
@@ -535,10 +549,14 @@ export class ExpensesService {
         'closed_by',
         ...(options?.includeChildren ? ['advances', 'items'] : []),
       ],
-      order: {
-        advances: { advance_date: 'ASC' },
-        items: { expense_date: 'ASC' },
-      },
+      ...(options?.includeChildren
+        ? {
+            order: {
+              advances: { advance_date: 'ASC' as const },
+              items: { expense_date: 'ASC' as const },
+            },
+          }
+        : {}),
     });
 
     if (!report) {
@@ -740,20 +758,6 @@ export class ExpensesService {
     });
     if (!exists) {
       throw new BadRequestException('Obra não pertence ao tenant atual.');
-    }
-  }
-
-  private async assertUserBelongsToCompany(
-    userId: string,
-    companyId: string,
-  ): Promise<void> {
-    const exists = await this.usersRepository.exist({
-      where: { id: userId, company_id: companyId, deletedAt: IsNull() },
-    });
-    if (!exists) {
-      throw new BadRequestException(
-        'Responsável não pertence ao tenant atual.',
-      );
     }
   }
 

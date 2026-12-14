@@ -26,10 +26,7 @@ import { createRedisDisabledQueueProvider } from '../../infra/queue/redis-disabl
     DocumentRegistryModule,
     AiModule,
     ConsentsModule,
-    // Sem ciclo: SignaturesModule importa CommonModule, DocumentRegistryModule,
-    // forwardRef(UsersModule) e ForensicTrailModule — nenhum deles alcança
-    // photographic-reports.
-    SignaturesModule,
+    forwardRef(() => SignaturesModule),
     forwardRef(() => MailModule),
     TypeOrmModule.forFeature([
       PhotographicReport,

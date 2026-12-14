@@ -7,6 +7,10 @@ on:
 # Não faz checkout nem usa token: só lê o título que vem no evento.
 permissions: {}
 
+concurrency:
+  group: semantic-pr-title-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   semantic-pr:
     runs-on: ubuntu-latest

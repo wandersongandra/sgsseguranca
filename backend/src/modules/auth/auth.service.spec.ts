@@ -1163,10 +1163,18 @@ describe('AuthService', () => {
         String(Date.now()),
       ]);
       dataSource.query.mockResolvedValueOnce([]);
+      const errorSpy = jest.spyOn((service as any).logger, 'error');
 
       await expect(
         service.resetPassword('valid-reset-token', 'Nova@Senha123'),
       ).rejects.toThrow(BadRequestException);
+      expect(
+        errorSpy.mock.calls.flatMap(([payload]) =>
+          typeof payload === 'object' && payload !== null
+            ? Object.keys(payload)
+            : [],
+        ),
+      ).not.toContain('tokenHashPrefix');
     });
 
     it('bloqueia reuso de token e registra auditoria', async () => {
@@ -1183,6 +1191,13 @@ describe('AuthService', () => {
           attempts: 2,
         }),
       );
+      expect(
+        warnSpy.mock.calls.flatMap(([payload]) =>
+          typeof payload === 'object' && payload !== null
+            ? Object.keys(payload)
+            : [],
+        ),
+      ).not.toContain('tokenHashPrefix');
       expect(passwordService.hash).not.toHaveBeenCalled();
     });
 
@@ -1201,6 +1216,13 @@ describe('AuthService', () => {
           retryAfterSeconds: 120,
         }),
       );
+      expect(
+        warnSpy.mock.calls.flatMap(([payload]) =>
+          typeof payload === 'object' && payload !== null
+            ? Object.keys(payload)
+            : [],
+        ),
+      ).not.toContain('tokenHashPrefix');
       expect(passwordService.hash).not.toHaveBeenCalled();
     });
 

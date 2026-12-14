@@ -333,6 +333,7 @@ describe('Document governance integration', () => {
       dataSource.getRepository(AprLog),
       tenantService,
       documentStorageService as unknown as DocumentStorageService,
+      signaturesService,
     );
     const aprWorkflowService = new AprWorkflowService(
       dataSource.getRepository(Apr),
@@ -382,6 +383,7 @@ describe('Document governance integration', () => {
       bundleService,
       governanceService,
       buildPublicValidationGrantService(),
+      buildSignaturesService(),
       buildTenantService(companyId),
     );
     ptsService = new PtsService(

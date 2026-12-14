@@ -15,6 +15,17 @@ function checkDigit(digits: number[], firstWeight: number): number {
   return remainder < 2 ? 0 : 11 - remainder;
 }
 
+/**
+ * Random password that always meets the policy: runs of 3+ equal characters
+ * in the UUID are collapsed (4 in a row is refused, ~0.4% of raw UUIDs).
+ */
+function syntheticPassword(prefix: string): string {
+  const random = randomUUID()
+    .replace(/-/g, '')
+    .replace(/(.)\1{2,}/g, '$1$1');
+  return `${prefix}-${random}!9`;
+}
+
 function createValidCpf(): string {
   const source = (Date.now().toString() + randomUUID().replace(/\D/g, ''))
     .slice(-9)
@@ -54,7 +65,7 @@ describeE2E('Users E2E Tests', () => {
   });
 
   it('should create user with tenant profile assignment under the runtime role', async () => {
-    const createPassword = 'E2E-User-' + randomUUID() + '!9';
+    const createPassword = syntheticPassword('E2E-User');
     createdCpf = createValidCpf();
     createdName = 'E2E User ' + randomUUID();
     const email = 'e2e-' + randomUUID() + '@example.test';
@@ -178,7 +189,7 @@ describeE2E('Users E2E Tests', () => {
         cpf: createValidCpf(),
         email: 'e2e-delete-' + randomUUID() + '@example.test',
         profile_id: deletionProfileId,
-        password: 'E2E-Delete-' + randomUUID() + '!9',
+        password: syntheticPassword('E2E-Delete'),
         company_id: companyId,
       });
     expect(deletionCreateResponse.status).toBe(201);
@@ -217,9 +228,13 @@ describeE2E('Users E2E Tests', () => {
       .post('/auth/step-up/verify')
       .set(testApp.authHeaders(adminSession))
       .set(await testApp.csrfHeaders())
+      // Each TOTP code is accepted once: the step-up uses the next 30 s step.
       .send({
         reason: 'user_delete',
-        code: totpCode,
+        code: generateTotpCode({
+          secret: manualEntryKey,
+          time: new Date(Date.now() + 30_000),
+        }),
       });
     expect([200, 201]).toContain(stepUpResponse.status);
     const stepUpBody = stepUpResponse.body as { stepUpToken?: string };

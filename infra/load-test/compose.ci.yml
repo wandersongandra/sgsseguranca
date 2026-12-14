@@ -22,12 +22,15 @@ services:
       FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED: "true"
       DATABASE_ADMIN_URL: postgresql://${POSTGRES_MIGRATOR_USER:?POSTGRES_MIGRATOR_USER is required}:${POSTGRES_MIGRATOR_PASSWORD:?POSTGRES_MIGRATOR_PASSWORD is required}@postgres-loadtest:5432/sgs_loadtest
       AUTH_COOKIE_DOMAIN: ""
-      AUTH_COOKIE_SECURE: "false"
+      AUTH_COOKIE_SECURE: "true"
       AUTH_COOKIE_SAMESITE: strict
+      API_PUBLIC_URL: https://localhost:8089
+      CORS_ALLOWED_ORIGINS: https://localhost:8088
       CSRF_TOKEN_SECRET: ${CSRF_TOKEN_SECRET:?CSRF_TOKEN_SECRET is required}
       AWS_BUCKET_NAME: sgs-loadtest-cycle35
       AWS_REGION: us-east-1
       AWS_ENDPOINT: http://s3mock-loadtest:9090
+      AWS_S3_PUBLIC_ENDPOINT: http://localhost:9000
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?AWS_ACCESS_KEY_ID is required}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?AWS_SECRET_ACCESS_KEY is required}
       S3_FORCE_PATH_STYLE: "true"

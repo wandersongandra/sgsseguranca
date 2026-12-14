@@ -8,10 +8,58 @@ import { IntegrationResilienceService } from '../../src/shared/resilience/integr
 import { RetryService } from '../../src/shared/resilience/retry.service';
 import { DisasterRecoveryReplicaStorageService } from '../../src/modules/disaster-recovery/disaster-recovery-replica-storage.service';
 import { resolveDrReplicaStorageConfig } from '../../src/shared/config/dr-replica-storage.config';
-import { formatCommandFailure } from '../../src/modules/disaster-recovery/disaster-recovery-cli.util';
+import {
+  formatCommandFailure,
+  sanitizeCommandDetails,
+} from '../../src/modules/disaster-recovery/disaster-recovery-cli.util';
+import { reportSafeDrNestBootstrapFailure } from '../../src/modules/disaster-recovery/dr-bootstrap-diagnostics';
+
+export { sanitizeCommandDetails };
 
 type CliArgValue = string | boolean;
 export type CliArgs = Record<string, CliArgValue>;
+
+// CLI paths are operator-selected; manifest-supplied artifacts use a separate containment check.
+export function sanitizeOperatorPath(input: string): string {
+  if (!input.trim() || /[\u0000-\u001f\u007f]/.test(input)) {
+    throw new Error('DR local path is invalid.');
+  }
+  return input;
+}
+
+export function sanitizePathSegment(input: string): string {
+  const value = sanitizeOperatorPath(input);
+  if (
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(value) ||
+    value.includes('..')
+  ) {
+    throw new Error('DR path segment is invalid.');
+  }
+  return value;
+}
+
+export function resolveManifestArtifactPath(
+  manifestPath: string,
+  artifactPath: string,
+): string {
+  const manifestDirectory = path.dirname(
+    path.resolve(sanitizeOperatorPath(manifestPath)),
+  );
+  const resolved = path.resolve(
+    manifestDirectory,
+    sanitizeOperatorPath(artifactPath),
+  );
+  const relative = path.relative(manifestDirectory, resolved);
+  if (
+    !relative ||
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    throw new Error('DR manifest artifact path is outside its directory.');
+  }
+  return resolved;
+}
 
 type DatabaseRuntimeConfig =
   | {
@@ -86,6 +134,35 @@ export function getStringArg(args: CliArgs, key: string): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
+export function buildBackupStorageKey(input: {
+  prefix: string;
+  environment: string;
+  backupName: string;
+  fileName: string;
+}): string {
+  const prefix = input.prefix.trim().replace(/^\/+|\/+$/g, '');
+  const fileName = input.fileName.trim();
+  if (
+    !/^[A-Za-z0-9._/-]+$/.test(prefix) ||
+    prefix.includes('..') ||
+    !/^[A-Za-z0-9_-]{1,40}$/.test(input.environment) ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/.test(input.backupName) ||
+    input.backupName.includes('..') ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(fileName) ||
+    fileName.includes('..')
+  ) {
+    throw new Error('Backup storage key is invalid.');
+  }
+
+  return [
+    prefix,
+    input.environment,
+    'database',
+    input.backupName,
+    fileName,
+  ].join('/');
+}
+
 export function hasFlag(args: CliArgs, key: string): boolean {
   return args[key] === true;
 }
@@ -121,24 +198,20 @@ export async function statFile(filePath: string): Promise<number> {
 }
 
 export function checkCommandAvailable(command: string): boolean {
-  const result =
-    command === 'pg_dump'
-      ? spawnSync('pg_dump', ['--version'], { stdio: 'ignore', shell: false })
-      : command === 'pg_restore'
-        ? spawnSync('pg_restore', ['--version'], {
-            stdio: 'ignore',
-            shell: false,
-          })
-        : command === 'node'
-          ? spawnSync('node', ['--version'], {
-              stdio: 'ignore',
-              shell: false,
-            })
-          : undefined;
-  if (!result) {
-    return false;
+  const options: SpawnOptions = { stdio: 'ignore', shell: false };
+
+  switch (command) {
+    case 'pg_dump':
+      return spawnSync('pg_dump', ['--version'], options).status === 0;
+    case 'pg_restore':
+      return spawnSync('pg_restore', ['--version'], options).status === 0;
+    case 'psql':
+      return spawnSync('psql', ['--version'], options).status === 0;
+    case 'node':
+      return spawnSync('node', ['--version'], options).status === 0;
+    default:
+      return false;
   }
-  return result.status === 0;
 }
 
 export async function runCommand(input: {
@@ -154,33 +227,39 @@ export async function runCommand(input: {
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: false,
     };
-    const child =
-      input.command === 'pg_dump'
-        ? spawn('pg_dump', input.args, options)
-        : input.command === 'pg_restore'
-          ? spawn('pg_restore', input.args, options)
-          : input.command === 'node'
-            ? spawn('node', input.args, options)
-            : undefined;
+    let child: ReturnType<typeof spawn> | undefined;
+    switch (input.command) {
+      case 'pg_dump':
+        child = spawn('pg_dump', input.args, options);
+        break;
+      case 'pg_restore':
+        child = spawn('pg_restore', input.args, options);
+        break;
+      case 'psql':
+        child = spawn('psql', input.args, options);
+        break;
+      case 'node':
+        child = spawn('node', input.args, options);
+        break;
+    }
 
     if (!child) {
       reject(new Error(`Comando não permitido: ${input.command}`));
       return;
     }
 
+    const maxDiagnosticChars = 16_384;
     let stdout = '';
     let stderr = '';
+    const appendDiagnostic = (current: string, chunk: Buffer): string =>
+      (current + chunk.toString('utf8')).slice(-maxDiagnosticChars);
 
     child.stdout?.on('data', (chunk: Buffer) => {
-      const text = chunk.toString();
-      stdout += text;
-      process.stdout.write(text);
+      stdout = appendDiagnostic(stdout, chunk);
     });
 
     child.stderr?.on('data', (chunk: Buffer) => {
-      const text = chunk.toString();
-      stderr += text;
-      process.stderr.write(text);
+      stderr = appendDiagnostic(stderr, chunk);
     });
 
     child.on('error', reject);
@@ -231,28 +310,43 @@ export function buildPgEnv(baseEnv?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return nextEnv;
 }
 
-export function buildPgDumpArgs(
-  config: DatabaseRuntimeConfig,
-  outputFilePath: string,
-): { args: string[]; env: NodeJS.ProcessEnv } {
-  const schemas = (process.env.DR_BACKUP_SCHEMAS || 'public')
+export function resolveBackupSchemas(
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  return (env.DR_BACKUP_SCHEMAS || 'public')
     .split(',')
     .map((schema) => schema.trim())
     .filter((schema) => schema.length > 0);
+}
+
+export function buildPgDumpArgs(
+  config: DatabaseRuntimeConfig,
+  outputFilePath: string,
+  options: {
+    superAdminContext?: boolean;
+    rowSecuritySafeOutput?: boolean;
+    extensions?: string[];
+  } = {},
+): { args: string[]; env: NodeJS.ProcessEnv } {
+  const schemas = resolveBackupSchemas();
 
   const args = [
-    '--format=custom',
+    `--format=${options.rowSecuritySafeOutput ? 'plain' : 'custom'}`,
     '--no-owner',
     '--no-privileges',
     '--enable-row-security',
+    ...(options.rowSecuritySafeOutput ? ['--inserts'] : []),
     `--file=${outputFilePath}`,
     ...schemas.map((schema) => `--schema=${schema}`),
+    ...(options.extensions ?? []).map((name) => `--extension=${name}`),
   ];
 
   const env = buildPgEnv();
   const basePgOptions = (env.PGOPTIONS || '').trim();
   const superAdminOption = '-c app.is_super_admin=true';
-  if (!basePgOptions.includes(superAdminOption)) {
+  if (options.superAdminContext === false) {
+    delete env.PGOPTIONS;
+  } else if (!basePgOptions.includes(superAdminOption)) {
     env.PGOPTIONS = [basePgOptions, superAdminOption]
       .filter((part) => part.length > 0)
       .join(' ');
@@ -317,16 +411,25 @@ export async function withTemporaryEnv<T>(
 export async function withNestAppContext<T>(
   overrides: AppContextEnvOverrides,
   fn: (app: import('@nestjs/common').INestApplicationContext) => Promise<T>,
+  options: {
+    abortOnError?: boolean;
+  } = {},
 ): Promise<T> {
   return withTemporaryEnv(overrides, async () => {
-    const [{ NestFactory }, { AppModule }] = await Promise.all([
-      import('@nestjs/core'),
-      import('../../src/app.module'),
-    ]);
+    let app: import('@nestjs/common').INestApplicationContext;
+    try {
+      const [{ NestFactory }, { AppModule }] = await Promise.all([
+        import('@nestjs/core'),
+        import('../../src/app.module'),
+      ]);
 
-    const app = await NestFactory.createApplicationContext(AppModule, {
-      logger: ['error', 'warn', 'log'],
-    });
+      app = await NestFactory.createApplicationContext(AppModule, {
+        logger: false,
+        abortOnError: options.abortOnError ?? false,
+      });
+    } catch (error) {
+      throw reportSafeDrNestBootstrapFailure(error, overrides);
+    }
 
     try {
       return await fn(app);

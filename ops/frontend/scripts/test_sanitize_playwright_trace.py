@@ -4,7 +4,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from sanitize_playwright_trace import sanitize_trace_archives
+from sanitize_playwright_trace import safe_error_description, sanitize_trace_archives
 
 
 class SanitizePlaywrightTraceTests(unittest.TestCase):
@@ -61,7 +61,7 @@ class SanitizePlaywrightTraceTests(unittest.TestCase):
                 archive.writestr("trace.stacks", json.dumps({"frames": []}))
                 archive.writestr("resources/raw-response", "synthetic-body-and-cookie")
 
-            self.assertEqual(1, sanitize_trace_archives(Path(temporary_directory)))
+            self.assertEqual((1, 0), sanitize_trace_archives(Path(temporary_directory)))
 
             with zipfile.ZipFile(archive_path, "r") as archive:
                 names = set(archive.namelist())
@@ -81,6 +81,55 @@ class SanitizePlaywrightTraceTests(unittest.TestCase):
             self.assertIn("locator.fill", text)
             self.assertIn("https://storage.example.invalid/bucket/object", text)
             self.assertIn('"status":201', text)
+
+    def test_preserves_empty_optional_trace_streams(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            archive_path = Path(temporary_directory) / "trace.zip"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("trace.trace", json.dumps({"type": "context-options"}))
+                archive.writestr("trace.network", b"")
+                archive.writestr("trace.stacks", b"")
+
+            self.assertEqual((1, 0), sanitize_trace_archives(Path(temporary_directory)))
+
+            with zipfile.ZipFile(archive_path, "r") as archive:
+                self.assertEqual(b"", archive.read("trace.network"))
+                self.assertEqual(b"", archive.read("trace.stacks"))
+                self.assertIn(b"context-options", archive.read("trace.trace"))
+
+    def test_rejects_empty_required_trace_stream(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            archive_path = Path(temporary_directory) / "trace.zip"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("trace.trace", b"")
+
+            with self.assertRaises(ValueError):
+                sanitize_trace_archives(Path(temporary_directory))
+
+    def test_discards_archive_without_required_trace_stream(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            archive_path = root / "trace.zip"
+            synthetic_marker = "synthetic" + "-secret"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr(
+                    "trace.network",
+                    json.dumps({"headers": synthetic_marker}),
+                )
+
+            self.assertEqual((0, 1), sanitize_trace_archives(root))
+            self.assertFalse(archive_path.exists())
+
+    def test_tolerates_missing_trace_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            missing_directory = Path(temporary_directory) / "test-results"
+
+            self.assertEqual((0, 0), sanitize_trace_archives(missing_directory))
+
+    def test_safe_error_description_does_not_echo_untrusted_detail(self) -> None:
+        detail = safe_error_description(ValueError("untrusted diagnostic marker"))
+        self.assertEqual("invalid trace structure", detail)
+        self.assertNotIn("untrusted diagnostic marker", detail)
 
 
 if __name__ == "__main__":

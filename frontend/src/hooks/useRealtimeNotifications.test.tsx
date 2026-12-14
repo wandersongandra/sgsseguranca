@@ -118,4 +118,30 @@ describe('useRealtimeNotifications lifecycle', () => {
     expect(nextSocket).not.toBe(previousSocket);
     next.unmount();
   });
+  it('counts and shows a notification delivered twice only once', () => {
+    const { result } = renderHook(() => useRealtimeNotifications());
+    const socket = (io as unknown as jest.Mock).mock.results[0]?.value as {
+      on: jest.Mock;
+    };
+    const handler = socket.on.mock.calls.find(([event]) => event === 'notification')?.[1] as
+      ((data: AppNotification) => void) | undefined;
+    expect(handler).toBeDefined();
+
+    const notification: AppNotification = {
+      id: 'notification-duplicate-test',
+      type: 'test',
+      title: 'Notificação sintética',
+      message: 'Entrega duplicada',
+      read: false,
+      createdAt: '2026-12-08T12:00:00.000Z',
+    };
+
+    act(() => {
+      handler?.(notification);
+      handler?.({ ...notification });
+    });
+
+    expect(result.current.notifications).toHaveLength(1);
+    expect(result.current.unreadCount).toBe(1);
+  });
 });
