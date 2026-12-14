@@ -100,7 +100,6 @@ async function runManifestScan(): Promise<void> {
       };
       if (issueCounts.critical > 0 || issueCounts.high > 0) status = 'failed';
     },
-    { logger: false },
   );
 
   const summary = { status, issueCounts, tableCounts };

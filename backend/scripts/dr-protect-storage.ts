@@ -1,5 +1,4 @@
 import * as path from 'path';
-import type { LoggerService } from '@nestjs/common';
 import { resolveBackupRoleConfig } from './disaster-recovery/manifest-backup';
 import { runSyntheticStorageProbe } from '../src/modules/disaster-recovery/disaster-recovery-synthetic-probe';
 import { DisasterRecoveryStorageProtectionService } from '../src/modules/disaster-recovery/disaster-recovery-storage-protection.service';
@@ -96,6 +95,7 @@ type SafeStorageFailureShape = {
 };
 
 const SAFE_STORAGE_FAILURE_CLASSES = new Set([
+  'configuration_validation',
   'manifest_integrity',
   'manifest_configuration_invalid',
   'storage_checksum_mismatch',
@@ -118,35 +118,6 @@ const SAFE_STORAGE_FAILURE_CLASSES = new Set([
     (code) => `postgres_${code.toLowerCase()}`,
   ),
 ]);
-
-class SafeManifestBootstrapLogger implements LoggerService {
-  failureClass: string | undefined;
-
-  log(_message: unknown, ..._optionalParams: unknown[]): void {}
-
-  error(message: unknown, ..._optionalParams: unknown[]): void {
-    const failureClass = classifySafeStorageFailure(
-      typeof message === 'string' ? new Error(message) : message,
-    );
-    if (
-      !this.failureClass ||
-      this.failureClass === 'runtime_error' ||
-      failureClass !== 'runtime_error'
-    ) {
-      this.failureClass = failureClass;
-    }
-  }
-
-  warn(_message: unknown, ..._optionalParams: unknown[]): void {}
-
-  debug(_message: unknown, ..._optionalParams: unknown[]): void {}
-
-  verbose(_message: unknown, ..._optionalParams: unknown[]): void {}
-
-  fatal(message: unknown, ...optionalParams: unknown[]): void {
-    this.error(message, ...optionalParams);
-  }
-}
 
 type SafeStorageFailureSource =
   | 'postgres_driver'
@@ -185,7 +156,8 @@ export function classifySafeStorageFailure(error: unknown): string {
 
   const failure = error as SafeStorageFailureShape;
   if (
-    failure.name === 'SafeManifestBootstrapFailure' &&
+    (failure.name === 'SafeManifestBootstrapFailure' ||
+      failure.name === 'SafeDrNestBootstrapFailure') &&
     typeof failure.safeFailureClass === 'string' &&
     SAFE_STORAGE_FAILURE_CLASSES.has(failure.safeFailureClass)
   ) {
@@ -295,7 +267,8 @@ function classifySafeStorageFailureSource(
 
   const failure = error as SafeStorageFailureShape;
   if (
-    failure.name === 'SafeManifestBootstrapFailure' &&
+    (failure.name === 'SafeManifestBootstrapFailure' ||
+      failure.name === 'SafeDrNestBootstrapFailure') &&
     typeof failure.safeFailureSource === 'string' &&
     SAFE_STORAGE_FAILURE_SOURCES.has(
       failure.safeFailureSource as SafeStorageFailureSource,
@@ -456,7 +429,6 @@ async function runManifestStorageProtection(args: CliArgs): Promise<void> {
   };
 
   logManifestStoragePhase('nest_context_started');
-  const bootstrapLogger = new SafeManifestBootstrapLogger();
   let contextCallbackStarted = false;
   try {
     await withNestAppContext(
@@ -494,7 +466,7 @@ async function runManifestStorageProtection(args: CliArgs): Promise<void> {
           throw new Error('storage_protection_failed');
         }
       },
-      { logger: bootstrapLogger, abortOnError: false },
+      { abortOnError: false },
     );
   } catch (error) {
     if (contextCallbackStarted) throw error;
@@ -503,11 +475,7 @@ async function runManifestStorageProtection(args: CliArgs): Promise<void> {
       new Error('manifest_storage_bootstrap_failed'),
       {
         name: 'SafeManifestBootstrapFailure',
-        safeFailureClass:
-          bootstrapLogger.failureClass &&
-          bootstrapLogger.failureClass !== 'runtime_error'
-            ? bootstrapLogger.failureClass
-            : classifySafeStorageFailure(error),
+        safeFailureClass: classifySafeStorageFailure(error),
         safeFailureSource: classifySafeStorageFailureSource(error),
       },
     );

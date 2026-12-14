@@ -141,14 +141,7 @@ describe('dr-protect-storage synthetic CLI mode', () => {
     try {
       const privateMessage = 'connect ECONNREFUSED 127.0.0.1:5432';
       withNestAppContext.mockImplementationOnce(
-        (_overrides, _callback, options) => {
-          const logger = options?.logger;
-          if (!logger || Array.isArray(logger)) {
-            throw new Error('Synthetic bootstrap logger was not provided.');
-          }
-          logger.error(privateMessage);
-          return Promise.reject(new Error('private bootstrap details'));
-        },
+        () => Promise.reject(new Error(privateMessage)),
       );
 
       await expect(runCli(['--trail=manifest', '--execute'])).resolves.toBe(1);
@@ -162,8 +155,6 @@ describe('dr-protect-storage synthetic CLI mode', () => {
       expect(contextCall?.[0].DATABASE_MIGRATION_URL).toBeUndefined();
       const options = contextCall?.[2];
       expect(options?.abortOnError).toBe(false);
-      expect(options?.logger).not.toBe(false);
-      expect(Array.isArray(options?.logger)).toBe(false);
       expect(errorSpy).toHaveBeenCalledWith(
         expect.stringMatching(
           /^\[DR\]\[STORAGE\] status=failed DR_STORAGE_FAILURE_CLASS=network DR_STORAGE_FAILURE_SOURCE=(postgres_driver|typeorm|redis|object_storage_sdk|nestjs_injector|application_provider|node_runtime|unknown)$/,
@@ -172,9 +163,6 @@ describe('dr-protect-storage synthetic CLI mode', () => {
       expect(
         `${errorSpy.mock.calls.flat().join(' ')}${logSpy.mock.calls.flat().join(' ')}`,
       ).not.toContain(privateMessage);
-      expect(errorSpy).not.toHaveBeenCalledWith(
-        expect.stringContaining('private bootstrap details'),
-      );
     } finally {
       errorSpy.mockRestore();
       logSpy.mockRestore();

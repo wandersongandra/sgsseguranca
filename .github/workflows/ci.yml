@@ -1329,13 +1329,15 @@ jobs:
             sqlstate=$(printf '%s\n' "$protect_output" | sed -nE 's/.*(SQLSTATE|code)[^0-9A-Z]*([0-9A-Z]{5}).*/\2/ip' | grep -E '^(42P01|42501|42703|42883|42601|28P01|3D000|08001|08006|23503|23505|40001|40P01|0A000|55000|57014|XX000)$' | head -n 1 || true)
             safe_class=$(printf '%s\n' "$protect_output" | sed -nE 's/.*DR_STORAGE_FAILURE_CLASS=([a-z0-9_]+).*/\1/p' | tail -n 1)
             safe_source=$(printf '%s\n' "$protect_output" | sed -nE 's/.*DR_STORAGE_FAILURE_SOURCE=(postgres_driver|typeorm|redis|object_storage_sdk|nestjs_injector|application_provider|node_runtime|unknown).*/\1/p' | tail -n 1)
+            safe_nest_category=$(printf '%s\n' "$protect_output" | sed -nE 's/.*DR_NEST_FAILURE_CATEGORY=([a-z0-9_]+).*/\1/p' | tail -n 1)
+            raw_nest_env_vars=$(printf '%s\n' "$protect_output" | sed -nE 's/.*DR_NEST_ENV_VARS=([A-Z0-9_,]+).*/\1/p' | tail -n 1)
             storage_phase=$(printf '%s\n' "$protect_output" | sed -nE 's/.*\[DR\]\[STORAGE\] phase=(cli_started|nest_context_started|nest_context_ready|replication_complete|manifest_written).*/\1/p' | tail -n 1)
             case "$safe_source" in
               postgres_driver|typeorm|redis|object_storage_sdk|nestjs_injector|application_provider|node_runtime|unknown) ;;
               *) safe_source='unknown' ;;
             esac
             case "$safe_class" in
-              manifest_integrity|manifest_configuration_invalid|storage_checksum_mismatch|\
+              configuration_validation|manifest_integrity|manifest_configuration_invalid|storage_checksum_mismatch|\
               replication_summary_failed|database_url_missing|backup_name_missing|\
               manifest_mode_invalid|postgres_permission_denied|postgres_object_missing|\
               object_store_auth|object_store_missing|object_store_error|network|\
@@ -1376,7 +1378,23 @@ jobs:
                 ;;
             esac
             [ -n "$storage_phase" ] || storage_phase='not_observed'
-            printf 'DR_STORAGE_STATUS=failed\nDR_STORAGE_FAILURE_CLASS=%s\nDR_STORAGE_FAILURE_SOURCE=%s\nDR_STORAGE_PHASE=%s\nDR_STORAGE_EXIT_CODE=%s\nDR_STORAGE_OUTPUT_BYTES=%s\n' "$failure_class" "$safe_source" "$storage_phase" "$protect_status" "${#protect_output}"
+            case "$safe_nest_category" in
+              configuration_validation|nest_dependency_resolution|database_query_failed|backup_role_contract|object_store_auth|object_store_missing|network|module_load_failed|runtime_type_error|runtime_error) ;;
+              *) safe_nest_category='not_observed' ;;
+            esac
+            safe_nest_env_vars=''
+            if [ -n "$raw_nest_env_vars" ]; then
+              IFS=',' read -r -a nest_env_candidates <<< "$raw_nest_env_vars"
+              for env_name in "${nest_env_candidates[@]}"; do
+                case "$env_name" in
+                  API_CRONS_DISABLED|AWS_ACCESS_KEY_ID|AWS_BUCKET_NAME|AWS_ENDPOINT|AWS_REGION|AWS_S3_BUCKET|AWS_S3_ENDPOINT|AWS_SECRET_ACCESS_KEY|CSRF_SECRET|DATABASE_ADMIN_URL|DATABASE_DIRECT_URL|DATABASE_HOST|DATABASE_MIGRATION_URL|DATABASE_NAME|DATABASE_PASSWORD|DATABASE_PORT|DATABASE_PUBLIC_URL|DATABASE_READ_REPLICA_URL|DATABASE_SSL|DATABASE_SSL_ALLOW_INSECURE|DATABASE_URL|DATABASE_USER|DR_BACKUP_DATABASE_URL|DR_BACKUP_NAME|DR_BACKUP_ROOT|DR_ENVIRONMENT_NAME|DR_RESTORE_DATABASE_URL|DR_STORAGE_BACKUP_PREFIX|DR_STORAGE_PROTECTION_LIMIT_PER_SOURCE|DR_STORAGE_REPLICA_ACCESS_KEY_ID|DR_STORAGE_REPLICA_BUCKET|DR_STORAGE_REPLICA_ENDPOINT|DR_STORAGE_REPLICA_FORCE_PATH_STYLE|DR_STORAGE_REPLICA_REGION|DR_STORAGE_REPLICA_SECRET_ACCESS_KEY|DR_TEST_AUTO_CREATE_BUCKETS|JWT_AUDIENCE|JWT_ISSUER|JWT_REFRESH_SECRET|JWT_SECRET|MFA_JWT_SECRET|NODE_ENV|REDIS_DISABLED|REDIS_URL|S3_FORCE_PATH_STYLE)
+                    safe_nest_env_vars="${safe_nest_env_vars:+$safe_nest_env_vars,}$env_name"
+                    ;;
+                esac
+              done
+            fi
+            [ -n "$safe_nest_env_vars" ] || safe_nest_env_vars='none'
+            printf 'DR_STORAGE_STATUS=failed\nDR_STORAGE_FAILURE_CLASS=%s\nDR_STORAGE_FAILURE_SOURCE=%s\nDR_STORAGE_PHASE=%s\nDR_NEST_FAILURE_CATEGORY=%s\nDR_NEST_ENV_VARS=%s\nDR_STORAGE_EXIT_CODE=%s\nDR_STORAGE_OUTPUT_BYTES=%s\n' "$failure_class" "$safe_source" "$storage_phase" "$safe_nest_category" "$safe_nest_env_vars" "$protect_status" "${#protect_output}"
             exit "$protect_status"
           fi
           after=$(PGPASSWORD=ci-postgres-password psql -h 127.0.0.1 -p 5434 -U postgres -d sst_test_dr -tAc 'SELECT count(*) FROM disaster_recovery_executions')

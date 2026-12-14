@@ -12,6 +12,7 @@ import {
   formatCommandFailure,
   sanitizeCommandDetails,
 } from '../../src/modules/disaster-recovery/disaster-recovery-cli.util';
+import { reportSafeDrNestBootstrapFailure } from '../../src/modules/disaster-recovery/dr-bootstrap-diagnostics';
 
 export { sanitizeCommandDetails };
 
@@ -411,26 +412,24 @@ export async function withNestAppContext<T>(
   overrides: AppContextEnvOverrides,
   fn: (app: import('@nestjs/common').INestApplicationContext) => Promise<T>,
   options: {
-    logger?:
-      | false
-      | ('error' | 'warn' | 'log' | 'debug' | 'verbose')[]
-      | import('@nestjs/common').LoggerService;
     abortOnError?: boolean;
   } = {},
 ): Promise<T> {
   return withTemporaryEnv(overrides, async () => {
-    const [{ NestFactory }, { AppModule }] = await Promise.all([
-      import('@nestjs/core'),
-      import('../../src/app.module'),
-    ]);
+    let app: import('@nestjs/common').INestApplicationContext;
+    try {
+      const [{ NestFactory }, { AppModule }] = await Promise.all([
+        import('@nestjs/core'),
+        import('../../src/app.module'),
+      ]);
 
-    const app = await NestFactory.createApplicationContext(AppModule, {
-      logger:
-        options.logger === false
-          ? false
-          : options.logger || ['error', 'warn', 'log'],
-      abortOnError: options.abortOnError ?? true,
-    });
+      app = await NestFactory.createApplicationContext(AppModule, {
+        logger: false,
+        abortOnError: options.abortOnError ?? false,
+      });
+    } catch (error) {
+      throw reportSafeDrNestBootstrapFailure(error, overrides);
+    }
 
     try {
       return await fn(app);
