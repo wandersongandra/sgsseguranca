@@ -140,8 +140,8 @@ describe('dr-protect-storage synthetic CLI mode', () => {
     const logSpy = jest.spyOn(console, 'log').mockImplementation();
     try {
       const privateMessage = 'connect ECONNREFUSED 127.0.0.1:5432';
-      withNestAppContext.mockImplementationOnce(
-        () => Promise.reject(new Error(privateMessage)),
+      withNestAppContext.mockImplementationOnce(() =>
+        Promise.reject(new Error(privateMessage)),
       );
 
       await expect(runCli(['--trail=manifest', '--execute'])).resolves.toBe(1);

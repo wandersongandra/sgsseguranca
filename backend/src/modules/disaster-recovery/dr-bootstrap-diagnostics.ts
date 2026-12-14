@@ -110,6 +110,8 @@ const NETWORK_ERROR_CODES = new Set([
   'EPIPE',
   'ETIMEDOUT',
 ]);
+const RUNTIME_TYPE_ERROR_MESSAGE =
+  /Cannot read properties of (?:undefined|null)|is not defined/i;
 
 type BootstrapErrorShape = {
   name?: unknown;
@@ -181,85 +183,90 @@ export function classifySafeDrBootstrapFailure(
     return failure.safeFailureClass as SafeDrBootstrapFailureClass;
   }
 
-  if (
-    name === 'UnknownDependenciesException' ||
-    /UnknownDependenciesException|Nest can(?:not|'t) resolve dependencies/i.test(
-      message,
-    )
-  ) {
-    return 'nest_dependency_resolution';
-  }
-
-  if (
-    name === 'EnvironmentContractError' ||
-    codes.includes('ENVIRONMENT_CONTRACT_INVALID') ||
-    (knownEnvironmentNamesInMessage(message).size > 0 &&
-      /required|missing|invalid|validation|must be set/i.test(message))
-  ) {
-    return 'configuration_validation';
-  }
-
-  if (
-    name === 'QueryFailedError' ||
-    codes.some((code) => /^[0-9A-Z]{5}$/.test(code)) ||
-    /\bSQLSTATE\b/i.test(message)
-  ) {
-    return 'database_query_failed';
-  }
-
-  if (
-    name === 'ForbiddenException' ||
-    /permission denied|backup role contract/i.test(message)
-  ) {
-    return 'backup_role_contract';
-  }
-
-  if (
-    ['AccessDenied', 'InvalidAccessKeyId', 'SignatureDoesNotMatch'].includes(
-      name,
-    ) ||
-    /\b(?:AccessDenied|InvalidAccessKeyId|SignatureDoesNotMatch)\b/.test(
-      message,
-    )
-  ) {
-    return 'object_store_auth';
-  }
-
-  if (
-    ['NoSuchBucket', 'NoSuchKey', 'NotFound'].includes(name) ||
-    /\b(?:NoSuchBucket|NoSuchKey)\b/.test(message)
-  ) {
-    return 'object_store_missing';
-  }
-
-  if (
-    codes.some((code) => NETWORK_ERROR_CODES.has(code)) ||
-    [...NETWORK_ERROR_CODES].some((code) => message.includes(code))
-  ) {
-    return 'network';
-  }
-
-  if (
-    codes.includes('ERR_MODULE_NOT_FOUND') ||
-    name === 'ModuleNotFoundError' ||
-    /ERR_MODULE_NOT_FOUND|Cannot find module/i.test(message)
-  ) {
-    return 'module_load_failed';
-  }
-
-  if (
-    ['TypeError', 'RangeError', 'ReferenceError', 'SyntaxError'].includes(
-      name,
-    ) ||
-    /Cannot read properties of (?:undefined|null)|is not defined/i.test(
-      message,
-    )
-  ) {
-    return 'runtime_type_error';
-  }
-
-  return 'runtime_error';
+  const context = { name, message, codes };
+  return (
+    SAFE_FAILURE_RULES.find((rule) => rule.matches(context))?.failureClass ??
+    'runtime_error'
+  );
 }
+
+type SafeFailureContext = {
+  name: string;
+  message: string;
+  codes: string[];
+};
+
+const SAFE_FAILURE_RULES: readonly {
+  failureClass: SafeDrBootstrapFailureClass;
+  matches: (context: SafeFailureContext) => boolean;
+}[] = [
+  {
+    failureClass: 'nest_dependency_resolution',
+    matches: ({ name, message }) =>
+      name === 'UnknownDependenciesException' ||
+      /UnknownDependenciesException|Nest can(?:not|'t) resolve dependencies/i.test(
+        message,
+      ),
+  },
+  {
+    failureClass: 'configuration_validation',
+    matches: ({ name, message, codes }) =>
+      name === 'EnvironmentContractError' ||
+      codes.includes('ENVIRONMENT_CONTRACT_INVALID') ||
+      (knownEnvironmentNamesInMessage(message).size > 0 &&
+        /required|missing|invalid|validation|must be set/i.test(message)),
+  },
+  {
+    failureClass: 'database_query_failed',
+    matches: ({ name, message, codes }) =>
+      name === 'QueryFailedError' ||
+      codes.some((code) => /^[0-9A-Z]{5}$/.test(code)) ||
+      /\bSQLSTATE\b/i.test(message),
+  },
+  {
+    failureClass: 'backup_role_contract',
+    matches: ({ name, message }) =>
+      name === 'ForbiddenException' ||
+      /permission denied|backup role contract/i.test(message),
+  },
+  {
+    failureClass: 'object_store_auth',
+    matches: ({ name, message }) =>
+      ['AccessDenied', 'InvalidAccessKeyId', 'SignatureDoesNotMatch'].includes(
+        name,
+      ) ||
+      /\b(?:AccessDenied|InvalidAccessKeyId|SignatureDoesNotMatch)\b/.test(
+        message,
+      ),
+  },
+  {
+    failureClass: 'object_store_missing',
+    matches: ({ name, message }) =>
+      ['NoSuchBucket', 'NoSuchKey', 'NotFound'].includes(name) ||
+      /\b(?:NoSuchBucket|NoSuchKey)\b/.test(message),
+  },
+  {
+    failureClass: 'network',
+    matches: ({ message, codes }) =>
+      codes.some((code) => NETWORK_ERROR_CODES.has(code)) ||
+      [...NETWORK_ERROR_CODES].some((code) => message.includes(code)),
+  },
+  {
+    failureClass: 'module_load_failed',
+    matches: ({ name, message, codes }) =>
+      codes.includes('ERR_MODULE_NOT_FOUND') ||
+      name === 'ModuleNotFoundError' ||
+      /ERR_MODULE_NOT_FOUND|Cannot find module/i.test(message),
+  },
+  {
+    failureClass: 'runtime_type_error',
+    matches: ({ name, message }) =>
+      ['TypeError', 'RangeError', 'ReferenceError', 'SyntaxError'].includes(
+        name,
+      ) ||
+      RUNTIME_TYPE_ERROR_MESSAGE.test(message),
+  },
+];
 
 function classifySafeDrBootstrapSource(
   error: unknown,
@@ -289,25 +296,25 @@ function classifySafeDrBootstrapSource(
   ) {
     return 'object_storage_sdk';
   }
-  if (/node_modules[\\/]pg(?:-protocol|-pool)?[\\/]/i.test(stack)) {
-    return 'postgres_driver';
-  }
-  if (/node_modules[\\/]typeorm[\\/]/i.test(stack)) return 'typeorm';
-  if (/node_modules[\\/](?:ioredis|bullmq)[\\/]/i.test(stack)) {
-    return 'redis';
-  }
-  if (/node_modules[\\/]@aws-sdk[\\/]/i.test(stack)) {
-    return 'object_storage_sdk';
-  }
-  if (/node_modules[\\/]@nestjs[\\/]core[\\/]injector[\\/]/i.test(stack)) {
-    return 'nestjs_injector';
-  }
-  if (/[\\/]backend[\\/]src[\\/]/i.test(stack)) {
-    return 'application_provider';
-  }
-  if (/node:internal[\\/]/i.test(stack)) return 'node_runtime';
+  const source = STACK_SOURCE_RULES.find(([pattern]) =>
+    pattern.test(stack),
+  )?.[1];
+  if (source) return source;
   return 'unknown';
 }
+
+const STACK_SOURCE_RULES: readonly [RegExp, SafeDrBootstrapFailureSource][] = [
+  [/node_modules[\\/]pg(?:-protocol|-pool)?[\\/]/i, 'postgres_driver'],
+  [/node_modules[\\/]typeorm[\\/]/i, 'typeorm'],
+  [/node_modules[\\/](?:ioredis|bullmq)[\\/]/i, 'redis'],
+  [/node_modules[\\/]@aws-sdk[\\/]/i, 'object_storage_sdk'],
+  [
+    /node_modules[\\/]@nestjs[\\/]core[\\/]injector[\\/]/i,
+    'nestjs_injector',
+  ],
+  [/[\\/]backend[\\/]src[\\/]/i, 'application_provider'],
+  [/node:internal[\\/]/i, 'node_runtime'],
+];
 
 function collectSafeEnvironmentVariableNames(
   error: unknown,
