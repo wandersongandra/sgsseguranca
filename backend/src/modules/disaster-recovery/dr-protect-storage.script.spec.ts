@@ -69,6 +69,29 @@ describe('dr-protect-storage synthetic CLI mode', () => {
     ).toBe('runtime_error');
   });
 
+  it(
+    'classifica assinaturas seguras presentes em mensagens de bootstrap',
+    () => {
+      expect(
+        classifySafeStorageFailure(
+          new Error('connect ECONNREFUSED 127.0.0.1:5432'),
+        ),
+      ).toBe('network');
+      expect(
+        classifySafeStorageFailure(
+          new Error('database startup failed, SQLSTATE 42501'),
+        ),
+      ).toBe('postgres_42501');
+      expect(
+        classifySafeStorageFailure(
+          new Error(
+            'Nest cannot resolve dependencies of a synthetic provider',
+          ),
+        ),
+      ).toBe('nest_dependency_resolution');
+    },
+  );
+
   it('emite apenas uma classe segura no erro do modo manifest', async () => {
     const databaseUrl = process.env.DR_BACKUP_DATABASE_URL;
     delete process.env.DR_BACKUP_DATABASE_URL;
@@ -92,53 +115,56 @@ describe('dr-protect-storage synthetic CLI mode', () => {
     }
   });
 
-  it('deixa falhas de bootstrap retornarem ao classificador do modo manifest', async () => {
-    const syntheticEnv: Record<string, string> = {
-      NODE_ENV: 'test',
-      DR_BACKUP_DATABASE_URL:
-        'postgresql://sgs_backup@127.0.0.1:5432/sgs_test',
-      DR_BACKUP_NAME: 'synthetic-backup',
-      AWS_BUCKET_NAME: 'synthetic-primary',
-      AWS_REGION: 'us-east-1',
-      AWS_ENDPOINT: 'http://127.0.0.1:9000',
-      AWS_ACCESS_KEY_ID: 'synthetic-primary-key',
-      AWS_SECRET_ACCESS_KEY: 'synthetic-primary-secret',
-      DR_STORAGE_REPLICA_BUCKET: 'synthetic-replica',
-      DR_STORAGE_REPLICA_REGION: 'us-east-1',
-      DR_STORAGE_REPLICA_ENDPOINT: 'http://127.0.0.1:9001',
-      DR_STORAGE_REPLICA_ACCESS_KEY_ID: 'synthetic-replica-key',
-      DR_STORAGE_REPLICA_SECRET_ACCESS_KEY: 'synthetic-replica-secret',
-      DR_STORAGE_REPLICA_FORCE_PATH_STYLE: 'true',
-    };
-    const previousValues = new Map<string, string | undefined>();
+  it(
+    'deixa falhas de bootstrap retornarem ao classificador do modo manifest',
+    async () => {
+      const syntheticEnv: Record<string, string> = {
+        NODE_ENV: 'test',
+        DR_BACKUP_DATABASE_URL:
+          'postgresql://sgs_backup@127.0.0.1:5432/sgs_test',
+        DR_BACKUP_NAME: 'synthetic-backup',
+        AWS_BUCKET_NAME: 'synthetic-primary',
+        AWS_REGION: 'us-east-1',
+        AWS_ENDPOINT: 'http://127.0.0.1:9000',
+        AWS_ACCESS_KEY_ID: 'synthetic-primary-key',
+        AWS_SECRET_ACCESS_KEY: 'synthetic-primary-secret',
+        DR_STORAGE_REPLICA_BUCKET: 'synthetic-replica',
+        DR_STORAGE_REPLICA_REGION: 'us-east-1',
+        DR_STORAGE_REPLICA_ENDPOINT: 'http://127.0.0.1:9001',
+        DR_STORAGE_REPLICA_ACCESS_KEY_ID: 'synthetic-replica-key',
+        DR_STORAGE_REPLICA_SECRET_ACCESS_KEY: 'synthetic-replica-secret',
+        DR_STORAGE_REPLICA_FORCE_PATH_STYLE: 'true',
+      };
+      const previousValues = new Map<string, string | undefined>();
 
-    for (const [key, value] of Object.entries(syntheticEnv)) {
-      previousValues.set(key, process.env[key]);
-      process.env[key] = value;
-    }
+      for (const [key, value] of Object.entries(syntheticEnv)) {
+        previousValues.set(key, process.env[key]);
+        process.env[key] = value;
+      }
 
-    try {
-      await main(['--trail=manifest', '--execute']);
+      try {
+        await main(['--trail=manifest', '--execute']);
 
-      expect(withNestAppContext).toHaveBeenCalledWith(
-        expect.objectContaining({
-          DATABASE_URL: syntheticEnv.DR_BACKUP_DATABASE_URL,
-          DATABASE_ADMIN_URL: undefined,
-          DATABASE_MIGRATION_URL: undefined,
-        }),
-        expect.any(Function),
-        { logger: false, abortOnError: false },
-      );
-    } finally {
-      for (const [key, value] of previousValues.entries()) {
-        if (value === undefined) {
-          delete process.env[key];
-        } else {
-          process.env[key] = value;
+        expect(withNestAppContext).toHaveBeenCalledWith(
+          expect.objectContaining({
+            DATABASE_URL: syntheticEnv.DR_BACKUP_DATABASE_URL,
+            DATABASE_ADMIN_URL: undefined,
+            DATABASE_MIGRATION_URL: undefined,
+          }),
+          expect.any(Function),
+          { logger: false, abortOnError: false },
+        );
+      } finally {
+        for (const [key, value] of previousValues.entries()) {
+          if (value === undefined) {
+            delete process.env[key];
+          } else {
+            process.env[key] = value;
+          }
         }
       }
-    }
-  });
+    },
+  );
 
   it('não inicializa Nest/DB nem chama o fluxo de artefatos governados', async () => {
     const storage = buildStorageMock();

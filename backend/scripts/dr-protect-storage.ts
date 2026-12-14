@@ -156,6 +156,43 @@ export function classifySafeStorageFailure(error: unknown): string {
     if (code === 'ERR_MODULE_NOT_FOUND') return 'module_load_failed';
   }
 
+  if (/\b(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT)\b/.test(message)) {
+    return 'network';
+  }
+  if (
+    /\b(?:AccessDenied|InvalidAccessKeyId|SignatureDoesNotMatch)\b/.test(
+      message,
+    )
+  ) {
+    return 'object_store_auth';
+  }
+  if (/\b(?:NoSuchBucket|NoSuchKey|NotFound)\b/.test(message)) {
+    return 'object_store_missing';
+  }
+
+  const messageCode = message.match(
+    /\b(?:SQLSTATE|code)\s*[=: ]\s*([0-9A-Z]{5})\b/i,
+  )?.[1]?.toUpperCase();
+  if (messageCode && SAFE_POSTGRES_ERROR_CODES.has(messageCode)) {
+    return `postgres_${messageCode.toLowerCase()}`;
+  }
+  if (
+    /UnknownDependenciesException|Nest can(?:not|'t) resolve dependencies/i.test(
+      message,
+    )
+  ) {
+    return 'nest_dependency_resolution';
+  }
+  if (/QueryFailedError/i.test(message)) return 'database_query_failed';
+  if (/ERR_MODULE_NOT_FOUND|Cannot find module/i.test(message)) {
+    return 'module_load_failed';
+  }
+  if (
+    /Cannot read properties of (?:undefined|null)|is not defined/i.test(message)
+  ) {
+    return 'runtime_type_error';
+  }
+
   if (name === 'UnknownDependenciesException') {
     return 'nest_dependency_resolution';
   }
