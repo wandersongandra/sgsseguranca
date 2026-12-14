@@ -25,7 +25,10 @@ services:
       - -c
       - effective_cache_size=256MB
     healthcheck:
-      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d sgs_loadtest']
+      # Pela rede, não pelo socket: o servidor temporário que roda os scripts de
+      # init só escuta no socket, e um healthcheck por socket passa antes de o
+      # servidor definitivo subir, deixando as migrations conectarem no meio do init.
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -p 5432 -U "$${POSTGRES_USER}" -d sgs_loadtest']
       interval: 5s
       timeout: 5s
       retries: 30
