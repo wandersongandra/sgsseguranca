@@ -170,9 +170,9 @@ export function classifySafeStorageFailure(error: unknown): string {
     return 'object_store_missing';
   }
 
-  const messageCode = message.match(
-    /\b(?:SQLSTATE|code)\s*[=: ]\s*([0-9A-Z]{5})\b/i,
-  )?.[1]?.toUpperCase();
+  const messageCode = message
+    .match(/\b(?:SQLSTATE|code)\s*[=: ]\s*([0-9A-Z]{5})\b/i)?.[1]
+    ?.toUpperCase();
   if (messageCode && SAFE_POSTGRES_ERROR_CODES.has(messageCode)) {
     return `postgres_${messageCode.toLowerCase()}`;
   }
@@ -206,7 +206,9 @@ export function classifySafeStorageFailure(error: unknown): string {
 async function writeStorageProtectionManifest(
   backupName: string,
   report: Awaited<
-    ReturnType<DisasterRecoveryStorageProtectionService['replicateGovernedArtifacts']>
+    ReturnType<
+      DisasterRecoveryStorageProtectionService['replicateGovernedArtifacts']
+    >
   >,
 ): Promise<void> {
   const now = new Date().toISOString();
