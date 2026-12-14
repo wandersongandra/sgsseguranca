@@ -91,6 +91,17 @@ type SafeStorageFailureShape = {
   driverError?: unknown;
 };
 
+type ManifestStoragePhase =
+  | 'cli_started'
+  | 'nest_context_started'
+  | 'nest_context_ready'
+  | 'replication_complete'
+  | 'manifest_written';
+
+function logManifestStoragePhase(phase: ManifestStoragePhase): void {
+  console.log(`[DR][STORAGE] phase=${phase}`);
+}
+
 export function classifySafeStorageFailure(error: unknown): string {
   if (typeof error !== 'object' || error === null) return 'runtime_error';
 
@@ -269,9 +280,11 @@ async function runManifestStorageProtection(args: CliArgs): Promise<void> {
     API_CRONS_DISABLED: 'true',
   };
 
+  logManifestStoragePhase('nest_context_started');
   await withNestAppContext(
     envOverrides,
     async (app) => {
+      logManifestStoragePhase('nest_context_ready');
       const service = app.get(DisasterRecoveryStorageProtectionService);
       const report = await service.replicateGovernedArtifacts({
         dryRun: false,
@@ -282,7 +295,9 @@ async function runManifestStorageProtection(args: CliArgs): Promise<void> {
         artifactPath: null,
         trailManifest: true,
       });
+      logManifestStoragePhase('replication_complete');
       await writeStorageProtectionManifest(backupName, report);
+      logManifestStoragePhase('manifest_written');
       console.log(
         JSON.stringify({
           status:
@@ -517,12 +532,13 @@ export async function main(argv = process.argv.slice(2)) {
 }
 
 export async function runCli(argv = process.argv.slice(2)): Promise<number> {
+  const manifestTrail =
+    getStringArg(parseCliArgs(argv), 'trail') === 'manifest';
   try {
+    if (manifestTrail) logManifestStoragePhase('cli_started');
     await main(argv);
     return 0;
   } catch (error) {
-    const manifestTrail =
-      getStringArg(parseCliArgs(argv), 'trail') === 'manifest';
     if (manifestTrail) {
       const failureClass = classifySafeStorageFailure(error);
       console.error(

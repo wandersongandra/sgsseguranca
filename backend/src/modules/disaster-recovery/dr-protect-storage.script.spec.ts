@@ -73,9 +73,11 @@ describe('dr-protect-storage synthetic CLI mode', () => {
     const databaseUrl = process.env.DR_BACKUP_DATABASE_URL;
     delete process.env.DR_BACKUP_DATABASE_URL;
     const errorSpy = jest.spyOn(console, 'error').mockImplementation();
+    const logSpy = jest.spyOn(console, 'log').mockImplementation();
 
     try {
       await expect(runCli(['--trail=manifest', '--execute'])).resolves.toBe(1);
+      expect(logSpy).toHaveBeenCalledWith('[DR][STORAGE] phase=cli_started');
       expect(errorSpy).toHaveBeenCalledWith(
         '[DR][STORAGE] status=failed DR_STORAGE_FAILURE_CLASS=database_url_missing',
       );
@@ -86,6 +88,7 @@ describe('dr-protect-storage synthetic CLI mode', () => {
         process.env.DR_BACKUP_DATABASE_URL = databaseUrl;
       }
       errorSpy.mockRestore();
+      logSpy.mockRestore();
     }
   });
 
