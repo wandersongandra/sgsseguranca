@@ -188,7 +188,6 @@ services:
       ANTIVIRUS_PROVIDER: clamav
       CLAMAV_HOST: clamav
       CLAMAV_PORT: "3310"
-      LOCAL_DOCUMENT_STORAGE_DIR: /tmp/sgs-documents
       NODE_OPTIONS: --max-old-space-size=${API_NODE_HEAP_MB:?}
       UV_THREADPOOL_SIZE: ${API_UV_THREADPOOL_SIZE:-8}
     volumes:
@@ -260,7 +259,6 @@ services:
       ANTIVIRUS_PROVIDER: clamav
       CLAMAV_HOST: clamav
       CLAMAV_PORT: "3310"
-      LOCAL_DOCUMENT_STORAGE_DIR: /tmp/sgs-documents
       NODE_OPTIONS: --max-old-space-size=${WORKER_NODE_HEAP_MB:?}
       UV_THREADPOOL_SIZE: ${WORKER_UV_THREADPOOL_SIZE:-16}
     volumes:
