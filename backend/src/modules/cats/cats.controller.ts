@@ -69,8 +69,9 @@ export class CatsController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
     @Query('status') status?: 'aberta' | 'investigacao' | 'fechada',
-    @Query('worker_id') workerId?: string,
-    @Query('site_id') siteId?: string,
+    @Query('worker_id', new ParseUUIDPipe({ optional: true }))
+    workerId?: string,
+    @Query('site_id', new ParseUUIDPipe({ optional: true })) siteId?: string,
   ) {
     return this.catsService.findPaginated({
       page: page ? Number(page) : 1,

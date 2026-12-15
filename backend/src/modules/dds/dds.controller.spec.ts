@@ -296,13 +296,13 @@ describe('DdsController (http)', () => {
 
     await request(httpServer)
       .get(
-        '/dds/historical-photo-hashes?limit=25&exclude_id=dds-9&company_id=spoofed',
+        '/dds/historical-photo-hashes?limit=25&exclude_id=99999999-9999-4999-8999-999999999999&company_id=spoofed',
       )
       .expect(200);
 
     expect(ddsService.getHistoricalPhotoHashes).toHaveBeenCalledWith(
       25,
-      'dds-9',
+      '99999999-9999-4999-8999-999999999999',
     );
   });
 
@@ -423,13 +423,23 @@ describe('DdsController (http)', () => {
     it('encaminha exclude_id corretamente com clamp', async () => {
       const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
       await request(httpServer)
-        .get('/dds/historical-photo-hashes?limit=200&exclude_id=some-id')
+        .get(
+          '/dds/historical-photo-hashes?limit=200&exclude_id=99999999-9999-4999-8999-999999999999',
+        )
         .expect(200);
 
       expect(ddsService.getHistoricalPhotoHashes).toHaveBeenCalledWith(
         100,
-        'some-id',
+        '99999999-9999-4999-8999-999999999999',
       );
+    });
+
+    it('rejeita exclude_id que não seja UUID', async () => {
+      const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+      await request(httpServer)
+        .get('/dds/historical-photo-hashes?exclude_id=some-id')
+        .expect(400);
+      expect(ddsService.getHistoricalPhotoHashes).not.toHaveBeenCalled();
     });
   });
 });

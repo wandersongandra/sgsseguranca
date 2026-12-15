@@ -1,4 +1,8 @@
-import { ForbiddenException, BadRequestException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  BadRequestException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { DashboardDocumentPendencyOperationsService } from './dashboard-document-pendency-operations.service';
 import { DocumentImportService } from '../document-import/services/document-import.service';
@@ -37,12 +41,12 @@ describe('DashboardDocumentPendencyOperationsService', () => {
   };
 
   let service: DashboardDocumentPendencyOperationsService;
-  let moduleRef: Pick<ModuleRef, 'get'>;
+  let moduleRef: { resolve: jest.Mock };
 
   beforeEach(() => {
     jest.clearAllMocks();
     moduleRef = {
-      get: jest.fn().mockReturnValue(documentImportService),
+      resolve: jest.fn().mockResolvedValue(documentImportService),
     };
     service = new DashboardDocumentPendencyOperationsService(
       aprsService as never,
@@ -50,7 +54,7 @@ describe('DashboardDocumentPendencyOperationsService', () => {
       catsService as never,
       checklistsService as never,
       ddsService as never,
-      moduleRef as ModuleRef,
+      moduleRef as unknown as ModuleRef,
       nonConformitiesService as never,
       ptsService as never,
       rdosService as never,
@@ -128,12 +132,31 @@ describe('DashboardDocumentPendencyOperationsService', () => {
       documentId: 'import-1',
       status: 'QUEUED',
     });
-    expect(moduleRef.get).toHaveBeenCalledWith(DocumentImportService, {
-      strict: false,
-    });
+    // DocumentImportService tem escopo de requisição herdado: get() falharia.
+    expect(moduleRef.resolve).toHaveBeenCalledWith(
+      DocumentImportService,
+      expect.any(Object),
+      { strict: false },
+    );
     expect(documentImportService.retryDocumentProcessing).toHaveBeenCalledWith(
       'import-1',
       'user-1',
     );
+  });
+
+  it('answers 503 when the import service cannot be resolved', async () => {
+    moduleRef.resolve.mockRejectedValueOnce(
+      new Error('DocumentImportService is marked as a scoped provider.'),
+    );
+
+    await expect(
+      service.retryImport('import-1', {
+        actorId: 'user-1',
+        permissions: ['can_import_documents'],
+      }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(
+      documentImportService.retryDocumentProcessing,
+    ).not.toHaveBeenCalled();
   });
 });

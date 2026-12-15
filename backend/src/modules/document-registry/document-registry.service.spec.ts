@@ -122,6 +122,25 @@ describe('DocumentRegistryService', () => {
     expect(registryRepository.createQueryBuilder).not.toHaveBeenCalled();
   });
 
+  it('rejeita ano ou semana fora da faixa antes de consultar o banco', async () => {
+    const invalidFilters = [
+      { year: -99999999999 },
+      { year: 1999 },
+      { year: Number.NaN },
+      { year: 2026.5 },
+      { week: 0 },
+      { week: 54 },
+      { week: 1e20 },
+    ];
+    for (const filters of invalidFilters) {
+      await expect(
+        service.list({ companyId: 'company-1', ...filters }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    }
+
+    expect(registryRepository.createQueryBuilder).not.toHaveBeenCalled();
+  });
+
   it('executa validação pública dentro do contexto explícito do tenant', async () => {
     await expect(
       service.validatePublicCode({
