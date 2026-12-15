@@ -20,7 +20,10 @@ const {
 const {
   assertScriptEnvironment,
 } = require('./assert-environment-contract.cjs');
-const { resolveDeferredMigrationIds } = require('./migration-deferral-policy.cjs');
+const {
+  hasDeferredProductionLineage,
+  resolveDeferredMigrationIds,
+} = require('./migration-deferral-policy.cjs');
 
 function clampPositiveInt(value, fallback, min, max) {
   const parsed = Number(value);
@@ -82,9 +85,13 @@ async function releaseAdvisoryLock(queryRunner, lockId) {
   }
 }
 
-function buildDataSource(databaseConfig, sslConfig = resolveSslConfig()) {
+function buildDataSource(
+  databaseConfig,
+  sslConfig = resolveSslConfig(),
+  executionOptions = {},
+) {
   const targetConfig = databaseConfig || resolveDatabaseConfig();
-  const migrations = resolveMigrationsForExecution();
+  const migrations = resolveMigrationsForExecution(executionOptions);
 
   if (targetConfig.url) {
     console.log(
@@ -206,8 +213,11 @@ async function assertMigrationRoleIsNotRuntimeRole(dataSource, databaseConfig) {
   }
 }
 
-function resolveMigrationsForExecution() {
-  const deferredIds = resolveDeferredMigrationIds();
+function resolveMigrationsForExecution(executionOptions = {}) {
+  const deferredIds = resolveDeferredMigrationIds(
+    process.env,
+    executionOptions,
+  );
   assertMigrationManifest(undefined, { deferredIds });
 
   const distDir = path.resolve(
@@ -250,18 +260,28 @@ function resolveMigrationsForExecution() {
   return active;
 }
 
-async function initializeDataSourceWithStrictTls(databaseConfig) {
-  const dataSource = buildDataSource(databaseConfig);
+async function initializeDataSourceWithStrictTls(
+  databaseConfig,
+  executionOptions = {},
+) {
+  const dataSource = buildDataSource(
+    databaseConfig,
+    resolveSslConfig(),
+    executionOptions,
+  );
   await dataSource.initialize();
   return dataSource;
 }
 
-async function initializeMigrationDataSource() {
+async function initializeMigrationDataSource(executionOptions = {}) {
   const { primary, fallback, prefersDirectUrl } =
     resolveDatabaseConfigWithDirectFallback();
 
   try {
-    const dataSource = await initializeDataSourceWithStrictTls(primary);
+    const dataSource = await initializeDataSourceWithStrictTls(
+      primary,
+      executionOptions,
+    );
     try {
       await assertMigrationRoleIsNotRuntimeRole(dataSource, primary);
     } catch (error) {
@@ -280,7 +300,10 @@ async function initializeMigrationDataSource() {
       `[MIGRATIONS] Direct database connection unreachable (${primary.target}). Falling back to pooled DATABASE_URL (${fallback.target}).`,
     );
 
-    const dataSource = await initializeDataSourceWithTlsFallback(fallback);
+    const dataSource = await initializeDataSourceWithStrictTls(
+      fallback,
+      executionOptions,
+    );
     try {
       await assertMigrationRoleIsNotRuntimeRole(dataSource, fallback);
     } catch (fallbackError) {
@@ -396,7 +419,20 @@ async function main() {
     component: 'migration',
     validateFeatureIntegrations: false,
   });
-  const { dataSource, databaseConfig } = await initializeMigrationDataSource();
+  let { dataSource, databaseConfig } = await initializeMigrationDataSource();
+  if (process.env.NODE_ENV === 'production') {
+    const history = await loadExecutedMigrationRows(dataSource);
+    const appliedTimestamps = history.map((row) => row.timestamp);
+    if (!hasDeferredProductionLineage(appliedTimestamps)) {
+      console.log(
+        '[MIGRATIONS] Banco sem a linhagem adiada de produção: aplicando a cadeia completa de migrations, como no CI.',
+      );
+      await dataSource.destroy();
+      ({ dataSource, databaseConfig } = await initializeMigrationDataSource({
+        mandatoryDeferral: false,
+      }));
+    }
+  }
   const lockInput =
     process.env.MIGRATION_ADVISORY_LOCK_INPUT ||
     `typeorm-migrations:${databaseConfig.target || 'unknown'}`;

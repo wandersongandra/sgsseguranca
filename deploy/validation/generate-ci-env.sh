@@ -77,6 +77,9 @@ new_secret field_hash_key 32
 new_secret mfa_totp_key 32
 new_secret file_secret 32
 new_secret admin_password 24
+new_secret security_audit_hmac_key 32
+new_secret bull_board_password 32
+new_secret tenant_backup_key 32
 
 files_access_key='sgs-ci-files'
 backup_access_key='sgs-ci-backups'
@@ -162,6 +165,8 @@ put POSTGRES_ENV_FILE "$out_dir/postgres.env" "$compose_env"
 put MIGRATIONS_ENV_FILE "$out_dir/migrations.env" "$compose_env"
 put FRONTEND_ENV_FILE "$out_dir/frontend.env" "$compose_env"
 put REDIS_ENV_FILE "$out_dir/redis.env" "$compose_env"
+bash deploy/scripts/generate-postgres-tls.sh "$out_dir/postgres-tls" >/dev/null
+put POSTGRES_TLS_DIR "$out_dir/postgres-tls" "$compose_env"
 put POSTGRES_DB sgs_loadtest "$compose_env"
 put POSTGRES_USER sgs_bootstrap "$compose_env"
 put POSTGRES_BOOTSTRAP_PASSWORD "$postgres_bootstrap_password" "$compose_env"
@@ -260,7 +265,7 @@ LOG_LEVEL=warn
 SENTRY_DSN=
 OTEL_ENABLED=false
 NEW_RELIC_ENABLED=false
-WORKER_HEARTBEAT_ENABLED=false
+WORKER_HEARTBEAT_ENABLED=true
 AWS_ACCESS_KEY_ID=${files_access_key}
 AWS_SECRET_ACCESS_KEY=${file_secret}
 AWS_BUCKET_NAME=sgs-files-ci
@@ -277,6 +282,10 @@ LOADTEST_ADMIN_PASSWORD=${admin_password}
 LOADTEST_COMPANY_ID=${company_id}
 LOADTEST_SITE_ID=${site_id}
 LOADTEST_USER_ID=${user_id}
+SECURITY_AUDIT_HMAC_KEY=${security_audit_hmac_key}
+BULL_BOARD_PASS=${bull_board_password}
+TENANT_BACKUP_ENCRYPTION_KEY=${tenant_backup_key}
+ADMIN_IP_ALLOWLIST=198.51.100.10/32
 EOF
 
 cat > "$out_dir/worker.env" <<EOF
@@ -307,7 +316,7 @@ LOG_LEVEL=warn
 SENTRY_DSN=
 OTEL_ENABLED=false
 NEW_RELIC_ENABLED=false
-WORKER_HEARTBEAT_ENABLED=false
+WORKER_HEARTBEAT_ENABLED=true
 AWS_ACCESS_KEY_ID=${files_access_key}
 AWS_SECRET_ACCESS_KEY=${file_secret}
 AWS_BUCKET_NAME=sgs-files-ci
@@ -319,6 +328,8 @@ S3_FORCE_PATH_STYLE=true
 S3_MAX_ATTEMPTS=1
 S3_CONNECTION_TIMEOUT_MS=5000
 S3_SOCKET_TIMEOUT_MS=10000
+SECURITY_AUDIT_HMAC_KEY=${security_audit_hmac_key}
+TENANT_BACKUP_ENCRYPTION_KEY=${tenant_backup_key}
 EOF
 
 cat > "$out_dir/migrations.env" <<EOF
@@ -328,6 +339,7 @@ APP_LOADTEST_MARKER=sgs-loadtest
 FIELD_ENCRYPTION_ENABLED=true
 FIELD_ENCRYPTION_KEY=${field_key}
 FIELD_ENCRYPTION_HASH_KEY=${field_hash_key}
+FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED=true
 EOF
 
 : > "$out_dir/postgres.env"

@@ -27,6 +27,22 @@ Apos instalar o codigo em /opt/sgs, manter compose.env e arquivos de ambiente fo
 
 O exemplo acima copia placeholders vazios; ainda e necessario preencher os valores e apontar API_ENV_FILE, WORKER_ENV_FILE, POSTGRES_ENV_FILE, MIGRATIONS_ENV_FILE, FRONTEND_ENV_FILE e REDIS_ENV_FILE para arquivos privados separados.
 
+## TLS do PostgreSQL, roles e variaveis obrigatorias
+
+API, worker e migrations rodam com NODE_ENV=production, e o codigo exige TLS verificado no banco. Gere uma vez, por ambiente, a CA interna e o certificado do host `postgres`, num diretorio vazio:
+
+    sudo bash deploy/scripts/generate-postgres-tls.sh /etc/sgs/production/postgres-tls
+
+Aponte POSTGRES_TLS_DIR para esse diretorio no compose.env. O PostgreSQL recebe o certificado e a chave; API, worker e migrations recebem apenas o ca.crt, via NODE_EXTRA_CA_CERTS. A chave da CA e descartada: para renovar (validade de 10 anos), gere de novo em outro diretorio vazio, aponte POSTGRES_TLS_DIR para ele e reinicie postgres, api e worker.
+
+O sgs_migrator e superusuario, como no CI, unico caminho em que as migrations rodam do zero: as migrations de hardening criam e ajustam roles (0346, 0392, 0428, 0432) e movem dados em tabelas com RLS forcada. A senha dele fica so no env das migrations e no env do PostgreSQL, para o pgBackRest. Em banco novo, o runner aplica a cadeia completa de migrations; o adiamento obrigatorio de producao vale apenas para a linhagem legada que nasceu sem a 0086. Redis fica so na rede interna do Compose, com ACL, e por isso API e worker usam REDIS_ALLOW_INSECURE_INTERNAL=true.
+
+Alem dos segredos dos modelos, os arquivos privados precisam de:
+
+- API: SECURITY_AUDIT_HMAC_KEY, BULL_BOARD_PASS, TENANT_BACKUP_ENCRYPTION_KEY, ADMIN_IP_ALLOWLIST (IP de onde o owner acessa /admin) e WORKER_HEARTBEAT_ENABLED=true.
+- Worker: os mesmos SECURITY_AUDIT_HMAC_KEY e TENANT_BACKUP_ENCRYPTION_KEY da API e WORKER_HEARTBEAT_ENABLED=true; sem o heartbeat o worker nunca fica pronto.
+- Migrations: FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED=true, junto com as chaves FIELD_ENCRYPTION_*.
+
 ## Build e primeiro deploy
 
 Imagens de API, worker, frontend e PostgreSQL precisam ser construidas em CI e publicadas somente depois de o repositorio deixar de ser publico e o proprietario autorizar a publicacao. Registre o digest imutavel de cada imagem no arquivo compose.env. Este pacote nao publicou imagens.

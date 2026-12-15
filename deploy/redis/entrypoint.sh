@@ -23,8 +23,14 @@ password_hash=$(printf '%s' "$REDIS_PASSWORD" | sha256sum | awk '{print $1}')
 mkdir -p /run/redis
 chown root:redis /run/redis
 chmod 0750 /run/redis
-printf 'user sgs_app reset on #%s ~* +@all -@dangerous +@scripting -FLUSHALL -FLUSHDB -CONFIG -DEBUG\n' \
-  "$password_hash" > /run/redis/users.acl
+# Sem uma linha para o default, o Redis o recria com "on nopass ~* +@all" e
+# qualquer container da rede app entraria sem senha. INFO fica liberado: o
+# ioredis e o BullMQ o usam ao conectar, e ele está em @dangerous.
+{
+  printf 'user default off resetpass resetkeys resetchannels -@all\n'
+  printf 'user sgs_app reset on #%s ~* +@all -@dangerous +@scripting +info -FLUSHALL -FLUSHDB -CONFIG -DEBUG\n' \
+    "$password_hash"
+} > /run/redis/users.acl
 chown root:redis /run/redis/users.acl
 chmod 0440 /run/redis/users.acl
 unset REDIS_PASSWORD password_hash
