@@ -78,6 +78,13 @@ jobs:
 
           project_name="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$SGS_CI_ENV_DIR/compose.env")"
           s3_config="$(sed -n 's/^SEAWEEDFS_S3_CONFIG_FILE=//p' "$SGS_CI_ENV_DIR/compose.env")"
+          s3_tls_dir="$(sed -n 's/^SEAWEEDFS_S3_TLS_DIR=//p' "$SGS_CI_ENV_DIR/compose.env")"
+          if [[ "$s3_tls_dir" != "$SGS_CI_ENV_DIR/"* || ! -f "$s3_tls_dir/s3.crt" || ! -f "$s3_tls_dir/s3.key" ]]; then
+            echo "S3 test-double TLS files are outside the generated temporary directory"
+            exit 1
+          fi
+          # The test double runs as root and reads the key from a read-only mount.
+          chmod 0444 "$s3_tls_dir/s3.crt"
           if [[ ! "$project_name" =~ ^sgs-deploy-ci-[0-9]+-[0-9]+$ ]]; then
             echo "Invalid disposable Compose project name"
             exit 1
@@ -95,10 +102,13 @@ jobs:
           docker run -d --name "$s3mock_container" \
             --network "${project_name}-app" --network-alias s3mock \
             --mount "type=bind,src=${s3_config},dst=/etc/seaweedfs/s3.json,readonly" \
+            --mount "type=bind,src=${s3_tls_dir},dst=/etc/seaweedfs/tls,readonly" \
             --health-cmd='curl --fail --silent --show-error -I http://localhost:9333/cluster/healthz >/dev/null' \
             --health-interval=5s --health-timeout=5s --health-retries=30 \
             chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d \
             server -s3 -s3.port=9090 -s3.config=/etc/seaweedfs/s3.json \
+            -s3.port.https=9443 -s3.cert.file=/etc/seaweedfs/tls/s3.crt \
+            -s3.key.file=/etc/seaweedfs/tls/s3.key \
             -s3.autoCreateBucket=true -filer -filer.port=8888 -master.port=9333 \
             -master.dir=/data -master.telemetry=false -master.volumeSizeLimitMB=100 \
             -volume.max=0 -volume.preStopSeconds=1 -dir=/data

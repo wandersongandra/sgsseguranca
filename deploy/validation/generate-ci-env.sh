@@ -186,11 +186,19 @@ put BACKUP_ACCESS_KEY_ID "$backup_access_key" "$compose_env"
 put BACKUP_SECRET_ACCESS_KEY "$backup_secret" "$compose_env"
 put BACKUP_CIPHER_PASSPHRASE "$backup_cipher" "$compose_env"
 put BACKUP_S3_ENDPOINT s3mock "$compose_env"
-put BACKUP_S3_PORT 9090 "$compose_env"
+# O pgBackRest só fala com S3 por HTTPS; o S3 de teste serve HTTPS na 9443
+# com um certificado autoassinado (BACKUP_S3_VERIFY_TLS=n) e HTTP na 9090.
+put BACKUP_S3_PORT 9443 "$compose_env"
 put BACKUP_S3_VERIFY_TLS n "$compose_env"
 put BACKUP_S3_REGION us-east-1 "$compose_env"
 put S3MOCK_BUCKETS sgs-files-ci,sgs-backups-ci "$compose_env"
 put SEAWEEDFS_S3_CONFIG_FILE "$seaweedfs_s3_config" "$compose_env"
+s3mock_tls_dir="$out_dir/s3mock-tls"
+mkdir -p -- "$s3mock_tls_dir"
+openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 2 \
+  -subj '/CN=s3mock' -addext 'subjectAltName=DNS:s3mock' \
+  -keyout "$s3mock_tls_dir/s3.key" -out "$s3mock_tls_dir/s3.crt" 2>/dev/null
+put SEAWEEDFS_S3_TLS_DIR "$s3mock_tls_dir" "$compose_env"
 put S3_CI_BOOTSTRAP_FILES_ACCESS_KEY "$bootstrap_files_access_key" "$compose_env"
 put S3_CI_BOOTSTRAP_FILES_SECRET_KEY "$bootstrap_files_secret" "$compose_env"
 put S3_CI_BOOTSTRAP_BACKUP_ACCESS_KEY "$bootstrap_backup_access_key" "$compose_env"

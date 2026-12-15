@@ -118,6 +118,7 @@ services:
       LOADTEST_USER_ID: ${LOADTEST_USER_ID:?}
     volumes:
       - ../infra/load-test/scripts/seed-loadtest.cjs:/opt/load-test/scripts/seed-loadtest.cjs:ro
+      - ../infra/load-test/scripts/seed-loadtest.config.cjs:/opt/load-test/scripts/seed-loadtest.config.cjs:ro
     depends_on:
       postgres:
         condition: service_healthy
