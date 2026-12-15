@@ -42,8 +42,36 @@ export function sanitizeStartupDiagnostics(input) {
     : "No non-sensitive startup error excerpt available.";
 }
 
+const APPLIED_MIGRATION_LINE = /\[MIGRATIONS\] Applied [A-Za-z0-9_]+ successfully\./;
+// Num ciclo com mais de dois processos só a primeira espera vem com DETAIL:;
+// as demais e as linhas "Process N: <comando>" chegam indentadas, às vezes
+// depois do prefixo do serviço no docker compose logs.
+const LOCK_CONTEXT_LINE =
+  /deadlock detected|\bProcess \d+ waits for\b|(?:^|\s)Process \d+:|HINT:\s+See server log|CONTEXT:|STATEMENT:/;
+
+// Contexto de deadlock: as últimas migrations aplicadas (só nomes de classe) e
+// as linhas do servidor que descrevem o ciclo de locks. Números longos são
+// OIDs, xids e PIDs; viram [N] para não parecerem CPF ou telefone.
+export function sanitizeDeadlockDiagnostics(input) {
+  const lines = String(input)
+    .split(/\r?\n/)
+    .map((line) => line.replace(ANSI_COLOR_CODE, ""));
+  const applied = lines.filter((line) => APPLIED_MIGRATION_LINE.test(line)).slice(-3);
+  const lockContext = lines
+    .filter((line) => LOCK_CONTEXT_LINE.test(line))
+    .map((line) => line.replace(/\b\d{6,}\b/g, "[N]"))
+    .map((line) => (SENSITIVE_LINE.test(line) ? "Sensitive lock context line redacted." : line))
+    .map((line) => line.replace(/\b[0-9a-f]{32,}\b/gi, "[REDACTED_HEX]"))
+    .slice(-30);
+  const output = [...applied, ...lockContext];
+  return output.length > 0 ? output.join("\n") : "No migration or lock context available.";
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let input = "";
   for await (const chunk of process.stdin) input += chunk;
-  process.stdout.write(`${sanitizeStartupDiagnostics(input)}\n`);
+  const sanitize = process.argv.includes("--deadlock")
+    ? sanitizeDeadlockDiagnostics
+    : sanitizeStartupDiagnostics;
+  process.stdout.write(`${sanitize(input)}\n`);
 }
