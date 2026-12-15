@@ -182,6 +182,8 @@ async function main() {
         probabilidade: 1,
         severidade: 1,
         medidas_prevencao: 'Fixture de CI',
+        // A aprovação exige um responsável pela ação em cada item de risco.
+        responsavel: 'Responsavel sintetico de CI',
       }],
     },
   });
