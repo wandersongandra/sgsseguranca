@@ -115,7 +115,15 @@ export class TestApp {
   private resetDataSource?: DataSource;
   seed: Record<TenantKey, SeedTenant>;
 
-  static async create(): Promise<TestApp> {
+  /**
+   * @param options.pipeline `production` aplica os parsers de corpo (5 MB), a
+   *   proteção contra prototype pollution e o ValidationPipe da API real
+   *   (`src/shared/http/request-pipeline.ts`). O padrão mantém o pipeline
+   *   simplificado que as suítes E2E existentes usam.
+   */
+  static async create(
+    options: { pipeline?: 'default' | 'production' } = {},
+  ): Promise<TestApp> {
     const { AppModule } = await import('../../src/app.module');
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -123,13 +131,20 @@ export class TestApp {
     }).compile();
 
     const app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({
-        whitelist: true,
-        forbidNonWhitelisted: true,
-        transform: true,
-      }),
-    );
+    if (options.pipeline === 'production') {
+      const { applyRequestBodyParsing, createGlobalValidationPipe } =
+        await import('../../src/shared/http/request-pipeline');
+      applyRequestBodyParsing(app);
+      app.useGlobalPipes(createGlobalValidationPipe());
+    } else {
+      app.useGlobalPipes(
+        new ValidationPipe({
+          whitelist: true,
+          forbidNonWhitelisted: true,
+          transform: true,
+        }),
+      );
+    }
     app.useGlobalFilters(new AllExceptionsFilter());
     const cookieParser = resolveCookieParser();
     if (cookieParser) {
@@ -307,7 +322,15 @@ export class TestApp {
       return;
     }
 
-    for (const pattern of ['throttle*', 'rate*']) {
+    // throttle*/throttler*: IP e rotas; rate*/ratelimit*: PDF e tenant;
+    // user_rl*: limites por usuário (@UserThrottle); security:forbidden_spike*:
+    // bloqueio de IP após pico de 401/403 (ForbiddenSpikeInterceptor).
+    for (const pattern of [
+      'throttle*',
+      'rate*',
+      'user_rl*',
+      'security:forbidden_spike*',
+    ]) {
       let cursor = '0';
       do {
         const [nextCursor, keys] = await this.redisClient.scan(

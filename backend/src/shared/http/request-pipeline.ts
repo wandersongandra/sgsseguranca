@@ -1,0 +1,52 @@
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
+import type { INestApplication } from '@nestjs/common';
+import { json, urlencoded } from 'express';
+import { nulByteGuardMiddleware } from '../middleware/nul-byte-guard.middleware';
+import { protoPollutionMiddleware } from '../middleware/proto-pollution.middleware';
+
+/** Maior corpo JSON ou de formulário aceito pela API. */
+export const REQUEST_BODY_LIMIT = '5mb';
+
+/**
+ * Parsers de corpo, proteção contra prototype pollution e recusa do caractere
+ * nulo, na ordem em que a API os aplica. Os dois middlewares precisam do corpo
+ * já convertido em objeto, então rodam depois dos parsers e antes dos guards.
+ *
+ * Chamado antes de `app.init()`: o Nest só registra os parsers padrão (limite
+ * de 100 kb) quando não encontra `jsonParser`/`urlencodedParser` já aplicados.
+ */
+export function applyRequestBodyParsing(app: INestApplication): void {
+  app.use(json({ limit: REQUEST_BODY_LIMIT }));
+  app.use(urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT }));
+  app.use(protoPollutionMiddleware);
+  app.use(nulByteGuardMiddleware);
+}
+
+/**
+ * ValidationPipe global da API: descarta e rejeita campos fora do DTO,
+ * converte tipos de query/params e resume os três primeiros erros na mensagem.
+ */
+export function createGlobalValidationPipe(): ValidationPipe {
+  return new ValidationPipe({
+    whitelist: true,
+    forbidNonWhitelisted: true,
+    transform: true,
+    transformOptions: {
+      enableImplicitConversion: true,
+    },
+    exceptionFactory: (errors) => {
+      const formattedErrors = errors.map((error) => ({
+        field: error.property,
+        errors: Object.values(error.constraints || {}),
+      }));
+      const summary = formattedErrors
+        .slice(0, 3)
+        .map((e) => `${e.field}: ${e.errors[0]}`)
+        .join('; ');
+      return new BadRequestException({
+        message: `Dados inválidos — ${summary}`,
+        errors: formattedErrors,
+      });
+    },
+  });
+}
