@@ -9,7 +9,6 @@
     "dist",
     "scripts",
     "**/*.spec.ts",
-    "**/*.smoke-spec.ts",
-    "test-multi-tenant.security.ts"
+    "**/*.smoke-spec.ts"
   ]
 }

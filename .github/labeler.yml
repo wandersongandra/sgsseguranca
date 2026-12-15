@@ -9,10 +9,10 @@ frontend:
 infra:
   - changed-files:
       - any-glob-to-any-file:
-          - "Dockerfile"
-          - "Dockerfile.worker"
-          - "docker-compose*.yml"
-          - "cloudflare/**"
+          - "**/Dockerfile*"
+          - "**/docker-compose*.yml"
+          - "infra/**"
+          - "ops/**"
 
 docs:
   - changed-files:
