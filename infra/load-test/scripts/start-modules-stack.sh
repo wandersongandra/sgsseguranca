@@ -33,7 +33,7 @@ diagnose_startup_failure() {
     printf 'S3Mock readiness probe: http_status=%s curl_exit=%s\n' \
       "$s3mock_http_status" "$s3mock_curl_exit"
 
-    for service in api-loadtest mailpit-loadtest migrations-loadtest proxy-loadtest s3mock-loadtest; do
+    for service in api-loadtest mailpit-loadtest migrations-loadtest postgres-loadtest proxy-loadtest s3mock-loadtest; do
       local container_id
       container_id="$("${compose[@]}" ps -a -q "$service" 2>/dev/null | head -n 1)"
       if [[ "$container_id" =~ ^[0-9a-f]{12,64}$ ]]; then
@@ -51,6 +51,16 @@ diagnose_startup_failure() {
           printf 'Sanitized migrations error excerpts (sensitive values redacted):\n'
           docker logs --tail=120 "$container_id" 2>&1 |
             node "$GITHUB_WORKSPACE/infra/load-test/scripts/sanitize-startup-diagnostics.mjs" || true
+        fi
+        if [[ "$service" == migrations-loadtest ]]; then
+          printf 'Last applied migrations (class names only):\n'
+          docker logs --tail=400 "$container_id" 2>&1 |
+            node "$GITHUB_WORKSPACE/infra/load-test/scripts/sanitize-startup-diagnostics.mjs" --deadlock || true
+        fi
+        if [[ "$service" == postgres-loadtest ]]; then
+          printf 'Sanitized PostgreSQL lock context (deadlock cycles, numbers masked):\n'
+          docker logs --tail=400 "$container_id" 2>&1 |
+            node "$GITHUB_WORKSPACE/infra/load-test/scripts/sanitize-startup-diagnostics.mjs" --deadlock || true
         fi
         if [[ "$service" == mailpit-loadtest ]]; then
           printf 'Sanitized Mailpit startup error excerpts (sensitive values redacted):\n'
