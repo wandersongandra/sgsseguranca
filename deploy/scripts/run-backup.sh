@@ -48,7 +48,8 @@ trap notify_failure ERR
 cd "$project_root"
 docker compose "${compose_args[@]}" \
   exec -T postgres pgbackrest --stanza="$stanza" --repo="$repo" backup --type=full
-marker_dir=/var/lib/sgs-backup
+# O monitor do host lê os marcadores daqui; o CI aponta para um diretório temporário.
+marker_dir="${SGS_BACKUP_MARKER_DIR:-/var/lib/sgs-backup}"
 install -d -m 0700 "$marker_dir"
 date -u +%s > "$marker_dir/last-$mode-success"
 chmod 0600 "$marker_dir/last-$mode-success"

@@ -192,8 +192,11 @@ jobs:
           export SGS_COMPOSE_FILE="$GITHUB_WORKSPACE/deploy/compose.yml"
           export SGS_COMPOSE_OVERLAY_FILE="$GITHUB_WORKSPACE/deploy/compose.ci.yml"
           export SGS_PROJECT_ROOT="$GITHUB_WORKSPACE"
+          # The runner is not root: success markers go to the run's temporary directory.
+          export SGS_BACKUP_MARKER_DIR="$SGS_CI_ENV_DIR/backup-markers"
 
           bash deploy/scripts/run-backup.sh daily
+          test -s "$SGS_BACKUP_MARKER_DIR/last-daily-success"
           started_at=$SECONDS
           RESTORE_CONFIRMATION=RESTORE_TO_EMPTY_VALIDATION_VOLUME \
             bash deploy/scripts/restore-drill.sh

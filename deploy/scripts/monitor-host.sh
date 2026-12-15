@@ -29,8 +29,9 @@ if [[ "$disk_percent" =~ ^[0-9]+$ ]] && (( disk_percent >= disk_limit )); then
 fi
 
 now="$(date -u +%s)"
-daily_stamp=/var/lib/sgs-backup/last-daily-success
-monthly_stamp=/var/lib/sgs-backup/last-monthly-success
+marker_dir="${SGS_BACKUP_MARKER_DIR:-/var/lib/sgs-backup}"
+daily_stamp="$marker_dir/last-daily-success"
+monthly_stamp="$marker_dir/last-monthly-success"
 is_stale() {
   local stamp="$1"
   local max_age="$2"
