@@ -124,7 +124,6 @@ async function bootstrap() {
     { NestFactory },
     nestCommon,
     { AppModule },
-    expressModule,
     { createBullBoard },
     { BullMQAdapter },
     { ExpressAdapter: BullBoardExpressAdapter },
@@ -138,7 +137,6 @@ async function bootstrap() {
     import('@nestjs/core'),
     import('@nestjs/common'),
     import('./app.module'),
-    import('express'),
     import('@bull-board/api'),
     import('@bull-board/api/bullMQAdapter'),
     import('@bull-board/express'),
@@ -154,8 +152,7 @@ async function bootstrap() {
   await assertNoPendingMigrationsInProd();
   logObservabilityStatus(bootstrapLogger, 'web', telemetry, sentryStatus);
 
-  const { BadRequestException, ValidationPipe, VersioningType } = nestCommon;
-  const { json, urlencoded } = expressModule;
+  const { VersioningType } = nestCommon;
   const helmet = helmetModule.default ?? helmetModule;
   const cookieParser = hasDefaultRequestHandlerExport(cookieParserImport)
     ? cookieParserImport.default
@@ -350,39 +347,13 @@ async function bootstrap() {
     res.send('User-agent: *\nDisallow: /\n');
   });
 
-  app.use(json({ limit: '5mb' }));
-  app.use(urlencoded({ extended: true, limit: '5mb' }));
-
-  // Proteção contra prototype pollution — rejeita body com __proto__/constructor/prototype.
-  // Deve rodar APÓS body-parser (que converte JSON string → objeto) e ANTES dos guards.
-  const { protoPollutionMiddleware } =
-    await import('./shared/middleware/proto-pollution.middleware');
-  app.use(protoPollutionMiddleware);
-
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-      transformOptions: {
-        enableImplicitConversion: true,
-      },
-      exceptionFactory: (errors) => {
-        const formattedErrors = errors.map((error) => ({
-          field: error.property,
-          errors: Object.values(error.constraints || {}),
-        }));
-        const summary = formattedErrors
-          .slice(0, 3)
-          .map((e) => `${e.field}: ${e.errors[0]}`)
-          .join('; ');
-        return new BadRequestException({
-          message: `Dados inválidos — ${summary}`,
-          errors: formattedErrors,
-        });
-      },
-    }),
-  );
+  // Parsers de corpo (5 MB), proteção contra prototype pollution e o
+  // ValidationPipe global ficam em um módulo compartilhado com os testes E2E,
+  // para que a suíte de fuzz exercite exatamente o pipeline de produção.
+  const { applyRequestBodyParsing, createGlobalValidationPipe } =
+    await import('./shared/http/request-pipeline');
+  applyRequestBodyParsing(app);
+  app.useGlobalPipes(createGlobalValidationPipe());
 
   app.useGlobalFilters(new AllExceptionsFilter());
 

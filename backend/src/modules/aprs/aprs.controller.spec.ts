@@ -311,8 +311,8 @@ describe('AprsController (http)', () => {
         search: 'APR-2026',
         status: 'Pendente',
         company_id: 'tenant-forjado',
-        site_id: 'site-1',
-        responsible_id: 'user-7',
+        site_id: '11111111-1111-4111-8111-111111111111',
+        responsible_id: '77777777-7777-4777-8777-777777777777',
         due_filter: 'next-7-days',
         sort: 'deadline-asc',
       })
@@ -323,14 +323,25 @@ describe('AprsController (http)', () => {
       limit: 30,
       search: 'APR-2026',
       status: 'Pendente',
-      siteId: 'site-1',
-      responsibleId: 'user-7',
+      siteId: '11111111-1111-4111-8111-111111111111',
+      responsibleId: '77777777-7777-4777-8777-777777777777',
       dueFilter: 'next-7-days',
       sort: 'deadline-asc',
       isModeloPadrao: undefined,
       contextFilter: undefined,
       userId: 'user-1',
     });
+  });
+
+  it('rejeita site_id ou responsible_id que não sejam UUID', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    for (const query of [
+      { site_id: 'site-1' },
+      { responsible_id: "' OR '1'='1" },
+    ]) {
+      await request(httpServer).get('/aprs').query(query).expect(400);
+    }
+    expect(aprsService.findPaginated).not.toHaveBeenCalled();
   });
 
   it('rejeita search malformado na listagem da APR', () => {
