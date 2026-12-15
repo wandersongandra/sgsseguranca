@@ -409,7 +409,8 @@ flowchart TD
     F --> G[compose run migrations<br/>cadeia completa em banco novo<br/>checagem de postura das roles]
     G --> H[compose up api · worker · frontend · caddy]
     H --> I[Healthchecks e smoke]
-    I --> J[Cloudflare Tunnel aponta para o Caddy]
+    I --> J[compose --profile ingress<br/>Cloudflare Tunnel aponta para o Caddy]
+    J --> K[Backup manual conferido<br/>systemctl enable dos timers<br/>backup diário · full mensal · monitor]
 ```
 
 Passo a passo, variáveis obrigatórias e limites de memória: [`../../deploy/README.md`](../../deploy/README.md).
