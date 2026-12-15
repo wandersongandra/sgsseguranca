@@ -61,18 +61,29 @@ Executar migrations como etapa isolada, com credencial sgs_migrator. A API e o w
 
     docker compose --env-file /etc/sgs/production/compose.env --profile migration -f deploy/compose.yml run --rm migrations
 
-Depois da migration aprovada, iniciar os servicos do pacote. O secret preflight bloqueia ausencia, fraqueza ou igualdade dos secrets JWT, refresh e MFA; nao contorne uma falha de preflight.
+Depois da migration aprovada, iniciar os servicos do pacote. O secret preflight bloqueia ausencia, fraqueza ou igualdade dos secrets JWT, refresh e MFA; nao contorne uma falha de preflight. O perfil `ingress` inclui o cloudflared, a unica entrada externa da stack: sem ele os servicos sobem saudaveis, mas a aplicacao fica inacessivel de fora.
 
-    docker compose --env-file /etc/sgs/production/compose.env -f deploy/compose.yml up -d
+    docker compose --env-file /etc/sgs/production/compose.env --profile ingress -f deploy/compose.yml up -d
 
 Valide /health/public externamente pelo monitor autorizado e /health/ready antes de liberar trafego. O endpoint /ready do cloudflared usa metricas internas na porta 20241; a imagem distroless nao tem um healthcheck shell/wget confiavel configurado neste compose, entao monitore-o de fora da rede privada. Nunca publique essa porta na internet.
+
+## Ativar backups e monitoramento
+
+O bootstrap instala os timers de backup e de monitoramento, mas nao os ativa: eles dependem de /etc/sgs/production/backup-alert.env e da stack ja migrada. Com a stack saudavel e esse arquivo preenchido, rode um backup manual, confira o resultado e so entao ative os tres timers.
+
+    sudo systemctl start sgs-backup-daily.service
+    sudo journalctl -u sgs-backup-daily.service --no-pager -n 50
+    sudo systemctl enable --now sgs-backup-daily.timer sgs-backup-monthly.timer sgs-monitor.timer
+    systemctl list-timers 'sgs-*'
+
+Sem esse passo nao ha backup diario, full mensal nem o monitor que alerta backup ausente.
 
 ## Atualizacao e rollback
 
 Para atualizar, registre um novo conjunto de digests, revise notas de migracao, rode o mesmo gate de CI do candidato, aplique migration one-shot e entao troque as imagens. Rollback de aplicacao significa restaurar os digests anteriores e reiniciar os servicos; nao reverta migrations automaticamente. Se uma migration nao for compativel com a imagem anterior, siga um plano corretivo testado, nao um downgrade improvisado.
 
-    docker compose --env-file /etc/sgs/production/compose.env -f deploy/compose.yml pull
-    docker compose --env-file /etc/sgs/production/compose.env -f deploy/compose.yml up -d
+    docker compose --env-file /etc/sgs/production/compose.env --profile ingress -f deploy/compose.yml pull
+    docker compose --env-file /etc/sgs/production/compose.env --profile ingress -f deploy/compose.yml up -d
 
 Registre o SHA de origem, os digests ativos e resultado dos health checks. Esses comandos sao documentacao, nao foram executados.
 

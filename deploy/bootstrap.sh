@@ -144,3 +144,4 @@ unset DEPLOY_SSH_PUBLIC_KEY
 printf '%s\n' '[sgs-bootstrap] complete; Docker daemon configuration is written but not restarted.'
 printf '%s\n' '[sgs-bootstrap] verify a second SSH login with the configured key before closing this session.'
 printf '%s\n' '[sgs-bootstrap] sgs-deploy is in the docker group, which grants root-equivalent control.'
+printf '%s\n' '[sgs-bootstrap] backup and monitoring timers are installed but disabled; enable them after the first deploy (deploy/README.md, "Ativar backups e monitoramento").'

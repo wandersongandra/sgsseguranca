@@ -77,6 +77,8 @@ new_secret field_hash_key 32
 new_secret mfa_totp_key 32
 new_secret file_secret 32
 new_secret admin_password 24
+new_secret company_two_admin_password 24
+new_secret collaborator_password 24
 new_secret security_audit_hmac_key 32
 new_secret bull_board_password 32
 new_secret tenant_backup_key 32
@@ -91,6 +93,10 @@ company_id='00000000-0000-4000-8000-000000000001'
 site_id='00000000-0000-4000-8000-000000000002'
 user_id='00000000-0000-4000-8000-000000000003'
 admin_cpf='52998224725'
+# O seed sintetico tambem cria o administrador da empresa 2 e um colaborador
+# (CPFs validos e distintos, os mesmos do stack de load-test).
+company_two_admin_cpf='11144477735'
+collaborator_cpf='12345678909'
 database_url="postgresql://sgs_migrator:${migrator_password}@postgres:5432/sgs_loadtest"
 seaweedfs_s3_config="$out_dir/seaweedfs-s3.json"
 SEAWEEDFS_S3_CONFIG_FILE="$seaweedfs_s3_config" \
@@ -207,6 +213,10 @@ put FIELD_ENCRYPTION_KEY "$field_key" "$compose_env"
 put FIELD_ENCRYPTION_HASH_KEY "$field_hash_key" "$compose_env"
 put LOADTEST_ADMIN_CPF "$admin_cpf" "$compose_env"
 put LOADTEST_ADMIN_PASSWORD "$admin_password" "$compose_env"
+put LOADTEST_COMPANY_TWO_ADMIN_CPF "$company_two_admin_cpf" "$compose_env"
+put LOADTEST_COMPANY_TWO_ADMIN_PASSWORD "$company_two_admin_password" "$compose_env"
+put LOADTEST_COLLABORATOR_CPF "$collaborator_cpf" "$compose_env"
+put LOADTEST_COLLABORATOR_PASSWORD "$collaborator_password" "$compose_env"
 put LOADTEST_COMPANY_ID "$company_id" "$compose_env"
 put LOADTEST_SITE_ID "$site_id" "$compose_env"
 put LOADTEST_USER_ID "$user_id" "$compose_env"
