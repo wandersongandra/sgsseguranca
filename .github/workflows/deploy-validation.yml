@@ -250,7 +250,7 @@ jobs:
             echo "ClamAV container unavailable"
           fi
 
-          for service in postgres redis migrations api worker frontend caddy; do
+          for service in postgres redis migrations api worker frontend caddy restore-verify; do
             for service_container in $(docker ps -a --filter "label=com.docker.compose.project=${project_name}" --filter "label=com.docker.compose.service=${service}" --format '{{.Names}}'); do
               echo "${service} state (${service_container})"
               docker inspect --format='ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Restarts={{.RestartCount}} Error={{printf "%q" .State.Error}} Health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' "$service_container" 2>&1 | redact_ci_text
