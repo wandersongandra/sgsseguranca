@@ -10,6 +10,7 @@ function createMockContext(): {
     setFillColor: jest.Mock;
     setDrawColor: jest.Mock;
     setLineWidth: jest.Mock;
+    line: jest.Mock;
     roundedRect: jest.Mock;
     rect: jest.Mock;
     setFont: jest.Mock;
@@ -28,6 +29,7 @@ function createMockContext(): {
     setFillColor: jest.fn(),
     setDrawColor: jest.fn(),
     setLineWidth: jest.fn(),
+    line: jest.fn(),
     roundedRect: jest.fn(),
     rect: jest.fn(),
     setFont: jest.fn(),
