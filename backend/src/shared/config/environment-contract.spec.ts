@@ -359,8 +359,7 @@ describe('environment contract', () => {
   it('não exige o segredo MFA das migrations, que não emitem nem validam tokens', () => {
     const migration = {
       NODE_ENV: 'production',
-      DATABASE_MIGRATION_URL:
-        'postgresql://migrator:password@db.example.invalid/sgs',
+      DATABASE_MIGRATION_URL: 'postgresql://db.example.invalid/sgs',
       FIELD_ENCRYPTION_ENABLED: 'true',
       FIELD_ENCRYPTION_KEY: strong('field'),
       FIELD_ENCRYPTION_HASH_KEY: strong('hash'),
