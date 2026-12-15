@@ -1,5 +1,10 @@
 # Infraestrutura atual — Hostinger VPS + Coolify
 
+> **HISTÓRICO (dez/2026):** a VPS descrita aqui foi apagada e não há produção no ar. O caminho
+> de produção é o pacote [`deploy/`](../../deploy/README.md), e os fluxogramas atuais estão em
+> [`SGS-FLUXOGRAMA-COMPLETO.md`](../architecture/SGS-FLUXOGRAMA-COMPLETO.md). Este documento fica
+> só como registro do que existia antes.
+
 **Atualizado em:** 2026-07-31
 **Substitui:** [`coolify-vultr-backend-web-worker.md`](./coolify-vultr-backend-web-worker.md) (histórico — VPS Vultr/Integrator desativada)
 

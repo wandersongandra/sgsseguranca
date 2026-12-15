@@ -134,7 +134,7 @@
     <div class="c">
       <h3><span class="n">1</span>ACESSO</h3>
       <ul>
-        <li><b>Web</b> — Next.js 16 / Vercel</li>
+        <li><b>Web</b> — Next.js 16 standalone na VPS</li>
         <li><b>Mobile</b> — responsivo, campo</li>
         <li><b>PWA</b> — offline-first, service worker</li>
         <li><b>Público</b> — QR, sem login</li>
@@ -186,10 +186,10 @@
     <div class="c">
       <h3><span class="n">16</span>DADOS E STORAGE</h3>
       <ul>
-        <li><b>Neon PostgreSQL</b> — RLS, TypeORM<br>particionamento por data</li>
-        <li><b>Redis self-hosted (Hostinger)</b> — 3 conexões na rede Docker <code>coolify</code>:<br>auth · cache · queue</li>
-        <li><b>Backblaze B2</b> — PDFs, anexos, vídeos</li>
-        <li>Réplica de leitura</li>
+        <li><b>PostgreSQL 17</b> — RLS, TypeORM, TLS interno<br>pgBackRest com WAL contínuo</li>
+        <li><b>Redis 7</b> — ACL <code>sgs_app</code> na rede interna:<br>auth · cache · queue</li>
+        <li><b>Storage S3</b> — PDFs, anexos, vídeos<br>backups em bucket separado</li>
+        <li>Réplica de DR no GitHub Actions</li>
       </ul>
     </div>
 
@@ -305,7 +305,7 @@
         <div class="arw">›</div>
         <div class="step"><div class="t">Assinatura</div><div class="s">PIN · desenho<br>upload · aceite</div></div>
         <div class="arw">›</div>
-        <div class="step"><div class="t">PDF final</div><div class="s">Puppeteer<br>(worker)</div></div>
+        <div class="step"><div class="t">PDF final</div><div class="s">Puppeteer<br>(servidor)</div></div>
         <div class="arw">›</div>
         <div class="step"><div class="t">ClamAV</div><div class="s">fail-closed</div></div>
         <div class="arw">›</div>
@@ -366,7 +366,7 @@
     </div>
 
     <div class="c">
-      <h3><span class="n">12</span>PROCESSAMENTO ASSÍNCRONO — 13 filas BullMQ · worker em app Coolify separada na Hostinger</h3>
+      <h3><span class="n">12</span>PROCESSAMENTO ASSÍNCRONO — 13 filas BullMQ · worker em processo separado no mesmo Compose</h3>
       <div class="r5" style="gap:10px;">
         <ul><li><b>mail</b> + DLQ</li><li><b>pdf-generation</b> + DLQ</li></ul>
         <ul><li><b>document-import</b> + DLQ</li><li><b>document-retention</b></li></ul>

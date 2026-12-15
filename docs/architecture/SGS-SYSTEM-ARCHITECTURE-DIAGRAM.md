@@ -25,12 +25,12 @@ flowchart LR
     EXT[Consumidor externo]
 
     subgraph EDGE[Camada de acesso]
-        FE[Frontend<br/>Next.js 16<br/>Vercel]
+        FE[Frontend<br/>Next.js 16 standalone<br/>VPS · Docker Compose]
         PUBLIC[Rotas publicas de validacao<br/>/validar e links publicos]
     end
 
     subgraph APP[Aplicacao principal]
-        API[Backend Web<br/>NestJS 11<br/>Hostinger/Coolify]
+        API[Backend Web<br/>NestJS 11<br/>VPS · Docker Compose]
         WS[Gateway de notificacoes<br/>WebSocket / Socket.IO]
         AUTH[Auth + RBAC + CSRF<br/>Consentimento IA]
         TENANT[TenantMiddleware + AsyncLocalStorage<br/>TenantDbContextService]
@@ -39,14 +39,14 @@ flowchart LR
     end
 
     subgraph ASYNC[Processamento assincrono]
-        WORKER[Backend Worker<br/>NestJS worker<br/>Hostinger/Coolify]
+        WORKER[Backend Worker<br/>NestJS worker<br/>VPS · Docker Compose]
         JOBS[Jobs pesados<br/>PDF, importacao documental,<br/>mail, revalidacao, DR]
     end
 
     subgraph DATA[Dados e persistencia]
-        PG[(Neon PostgreSQL<br/>TypeORM + RLS)]
-        REDIS[(Redis self-hosted<br/>cache + rate limit + BullMQ<br/>rede Docker interna)]
-        R2[Backblaze B2 / S3-compatible<br/>PDFs, anexos, videos]
+        PG[(PostgreSQL 17<br/>TypeORM + RLS · TLS interno)]
+        REDIS[(Redis 7 com ACL<br/>cache + rate limit + BullMQ<br/>rede Docker interna)]
+        R2[Storage S3 compativel<br/>PDFs, anexos, videos]
         REG[Registry documental<br/>integridade e governanca]
     end
 
@@ -108,9 +108,9 @@ flowchart LR
 - `Frontend`: shell autenticado, dashboards, formularios densos e fluxos documentais.
 - `Backend Web`: autoridade de auth, RBAC, tenant scoping, regras de negocio e integracoes.
 - `Worker`: concentra processamento assincrono e jobs pesados desacoplados da request HTTP.
-- `Neon PostgreSQL`: persistencia principal com RLS para defesa em profundidade multi-tenant.
+- `PostgreSQL 17`: persistencia principal com RLS para defesa em profundidade multi-tenant, TLS interno e pgBackRest.
 - `Redis`: cache, coordenacao operacional, throttling e filas BullMQ.
-- `Backblaze B2`: storage S3 compativel governado dos artefatos oficiais.
+- `Storage S3`: bucket governado dos artefatos oficiais; os backups ficam em outro bucket, com outra credencial.
 - `OpenAI / Sophie`: sempre atras de consentimento e sanitizacao de PII.
 - `ClamAV`: varredura de todo upload, fail-closed (indisponivel = anexo recusado).
 

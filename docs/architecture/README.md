@@ -9,7 +9,7 @@ Pasta única com toda a documentação arquitetural do SGS: diagramas, fluxogram
 | Documento | Conteúdo |
 |---|---|
 | [SGS-SYSTEM-ARCHITECTURE-DIAGRAM.md](./SGS-SYSTEM-ARCHITECTURE-DIAGRAM.md) | Diagrama executivo Mermaid: frontend, backend web, worker, dados e integrações |
-| [SGS-FLUXOGRAMA-COMPLETO.md](./SGS-FLUXOGRAMA-COMPLETO.md) | 5 fluxogramas detalhados: topologia, ciclo documental, pipeline de middleware, filas, validação por QR |
+| [SGS-FLUXOGRAMA-COMPLETO.md](./SGS-FLUXOGRAMA-COMPLETO.md) | 9 fluxogramas: topologia de produção, ciclo documental, pipeline da requisição, login e MFA, filas, validação por QR, backup e DR, CI/CD e deploy |
 | [diagrama-banco.md](./diagrama-banco.md) | Diagrama ER completo do banco (Mermaid) — todas as tabelas, colunas e relacionamentos |
 
 ---
@@ -68,17 +68,21 @@ Todos os arquivos visuais estão em [`assets/`](./assets/).
 
 | Arquivo | Conteúdo |
 |---|---|
-| [sgs-fluxo-1-topologia.svg](./assets/sgs-fluxo-1-topologia.svg) | Topologia macro do sistema |
+| [sgs-fluxo-1-topologia.svg](./assets/sgs-fluxo-1-topologia.svg) | Topologia de produção (VPS com Docker Compose) |
 | [sgs-fluxo-2-ciclo-documento.svg](./assets/sgs-fluxo-2-ciclo-documento.svg) | Ciclo de vida de documento governado |
-| [sgs-fluxo-3-request-tenant.svg](./assets/sgs-fluxo-3-request-tenant.svg) | Pipeline de middleware e scoping de tenant |
-| [sgs-fluxo-4-filas.svg](./assets/sgs-fluxo-4-filas.svg) | Processamento assíncrono (13 filas BullMQ) |
-| [sgs-fluxo-5-validacao-qr.svg](./assets/sgs-fluxo-5-validacao-qr.svg) | Validação pública por QR |
+| [sgs-fluxo-3-request-tenant.svg](./assets/sgs-fluxo-3-request-tenant.svg) | Pipeline da requisição e escopo de tenant |
+| [sgs-fluxo-4-login-mfa.svg](./assets/sgs-fluxo-4-login-mfa.svg) | Login, MFA e sessão |
+| [sgs-fluxo-5-filas.svg](./assets/sgs-fluxo-5-filas.svg) | Processamento assíncrono (13 filas BullMQ) |
+| [sgs-fluxo-6-validacao-qr.svg](./assets/sgs-fluxo-6-validacao-qr.svg) | Validação pública por QR |
+| [sgs-fluxo-7-backup-dr.svg](./assets/sgs-fluxo-7-backup-dr.svg) | Backup e recuperação de desastre |
+| [sgs-fluxo-8-ci-cd.svg](./assets/sgs-fluxo-8-ci-cd.svg) | CI/CD e portões de qualidade |
+| [sgs-fluxo-9-deploy.svg](./assets/sgs-fluxo-9-deploy.svg) | Deploy na VPS |
 
 ### Fluxograma completo do sistema
 
 | Arquivo | Conteúdo |
 |---|---|
-| [sgs-fluxograma-sistema.png](./assets/sgs-fluxograma-sistema.png) | Painel único com os 54 módulos (4000×3218 px) |
+| [sgs-fluxograma-sistema.png](./assets/sgs-fluxograma-sistema.png) | Painel único com os 54 módulos (4000×3246 px) |
 | [sgs-fluxograma-sistema.pdf](./assets/sgs-fluxograma-sistema.pdf) | Versão vetorial para apresentação/impressão |
 | [assets/src/sgs-fluxograma-sistema.html](./assets/src/sgs-fluxograma-sistema.html) | Fonte HTML do fluxograma (editar aqui) |
 | [assets/src/render.js](./assets/src/render.js) | Script Puppeteer para regerar PNG e PDF |
@@ -119,7 +123,8 @@ Esta pasta contém **toda a documentação arquitetural**. Documentação operac
 | `docs/database-schema.md` | Schema descritivo completo (colunas, tipos, índices) |
 | `docs/api-reference.md` | Referência completa de endpoints REST com exemplos |
 | `docs/state-machines.md` | Máquinas de estado de todas as entidades (APR, DDS, PT…) |
-| `docs/deploy/` | Runbooks de deploy (Coolify, Vercel, workers) |
+| `deploy/README.md` | Deploy atual na VPS (Docker Compose) |
+| `docs/deploy/` | Runbooks históricos de deploy (Coolify, Vercel, Neon) |
 | `docs/consulta-rapida/` | Consultas rápidas operacionais (onde alterar X, disaster recovery…) |
 | `docs/troubleshooting.md` | Guia de problemas comuns e soluções |
 

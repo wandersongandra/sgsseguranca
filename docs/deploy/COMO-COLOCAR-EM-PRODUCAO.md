@@ -1,5 +1,10 @@
 # Como colocar o SGS em produção
 
+> **HISTÓRICO (dez/2026):** a VPS descrita aqui foi apagada e não há produção no ar. O caminho
+> de produção é o pacote [`deploy/`](../../deploy/README.md), e os fluxogramas atuais estão em
+> [`SGS-FLUXOGRAMA-COMPLETO.md`](../architecture/SGS-FLUXOGRAMA-COMPLETO.md). Este documento fica
+> só como registro do que existia antes.
+
 **Para quem:** dono do produto / quem opera.
 **O que é:** o passo a passo real, de ponta a ponta, com as armadilhas que já morderam.
 
