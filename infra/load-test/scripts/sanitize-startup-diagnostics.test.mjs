@@ -84,6 +84,30 @@ test("keeps the last applied migrations and the lock cycle of a deadlock", () =>
   assert.doesNotMatch(output, /unrelated line/);
 });
 
+test("keeps every wait and statement of a multi-process deadlock cycle", () => {
+  const prefix = "postgres-loadtest-1  | ";
+  const output = sanitizeDeadlockDiagnostics(
+    [
+      `${prefix}2026-12-15 01:45:09.912 UTC [1234] ERROR:  deadlock detected`,
+      `${prefix}2026-12-15 01:45:09.912 UTC [1234] DETAIL:  Process 1234 waits for ShareLock on transaction 9876543; blocked by process 5678.`,
+      `${prefix}\tProcess 5678 waits for RowExclusiveLock on relation 16781 of database 16384; blocked by process 9012.`,
+      `${prefix}\tProcess 9012 waits for AccessExclusiveLock on relation 16790 of database 16384; blocked by process 1234.`,
+      `${prefix}\tProcess 1234: ALTER TABLE "aprs" ADD COLUMN x int`,
+      `${prefix}\tProcess 5678: UPDATE "pts" SET status = 'x'`,
+      `${prefix}\tProcess 9012: CREATE INDEX "idx" ON "dds" (company_id)`,
+      `${prefix}2026-12-15 01:45:09.912 UTC [1234] HINT:  See server log for query details.`,
+    ].join("\n"),
+  );
+
+  assert.match(output, /Process 1234 waits for ShareLock on transaction \[N\]; blocked by process 5678/);
+  assert.match(output, /Process 5678 waits for RowExclusiveLock on relation 16781/);
+  assert.match(output, /Process 9012 waits for AccessExclusiveLock on relation 16790/);
+  assert.match(output, /Process 1234: ALTER TABLE/);
+  assert.match(output, /Process 5678: UPDATE "pts"/);
+  assert.match(output, /Process 9012: CREATE INDEX/);
+  assert.match(output, /HINT:\s+See server log/);
+});
+
 test("masks long numbers and drops sensitive lock context lines", () => {
   const output = sanitizeDeadlockDiagnostics(
     [

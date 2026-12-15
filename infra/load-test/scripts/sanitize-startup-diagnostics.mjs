@@ -43,8 +43,11 @@ export function sanitizeStartupDiagnostics(input) {
 }
 
 const APPLIED_MIGRATION_LINE = /\[MIGRATIONS\] Applied [A-Za-z0-9_]+ successfully\./;
+// Num ciclo com mais de dois processos só a primeira espera vem com DETAIL:;
+// as demais e as linhas "Process N: <comando>" chegam indentadas, às vezes
+// depois do prefixo do serviço no docker compose logs.
 const LOCK_CONTEXT_LINE =
-  /deadlock detected|DETAIL:\s+Process \d+ waits for|^\s*Process \d+[:]|HINT:\s+See server log|CONTEXT:|STATEMENT:/;
+  /deadlock detected|\bProcess \d+ waits for\b|(?:^|\s)Process \d+:|HINT:\s+See server log|CONTEXT:|STATEMENT:/;
 
 // Contexto de deadlock: as últimas migrations aplicadas (só nomes de classe) e
 // as linhas do servidor que descrevem o ciclo de locks. Números longos são
