@@ -59,19 +59,29 @@ psql --set=ON_ERROR_STOP=1 \
 \getenv app_password DATABASE_PASSWORD
 \getenv admin_user DATABASE_ADMIN_USER
 \getenv admin_password DATABASE_ADMIN_PASSWORD
+-- O migrator é superusuário, como no CI, que é o único caminho em que as
+-- migrations rodam do zero. As migrations de hardening criam e ajustam roles
+-- (346, 392, 428, 432) e movem dados em tabelas com FORCE ROW LEVEL SECURITY.
+-- Com um executor só CREATEROLE, o PostgreSQL 16+ dá a ele uma membership
+-- implícita em cada role que cria, e as checagens prévias de 0428 e 0432
+-- recusam essa membership; o ALTER ROLE ... NOSUPERUSER da 0432 também exige
+-- superusuário, assim como o pgBackRest. Essa credencial fica no env one-shot
+-- das migrations e no container do Postgres, para o pgBackRest, e nunca chega à
+-- API, ao worker ou ao frontend; o sgs_bootstrap é desativado no fim deste
+-- script. sgs_rls_bypass, sgs_function_owner e sgs_backup não são
+-- criadas aqui: as migrations criam e validam essas roles.
 SELECT format(
-  'CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L',
+  'CREATE ROLE %I LOGIN SUPERUSER PASSWORD %L',
   :'migrator_user', :'migrator_password'
 )
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'migrator_user');
 \gexec
 
-SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS', 'sgs_rls_bypass')
-WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sgs_rls_bypass');
-\gexec
-
-SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS', 'sgs_function_owner')
-WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sgs_function_owner');
+-- Compatibilidade: a migration 152 ajusta default privileges FOR ROLE
+-- neondb_owner, que precisa existir. Role sem login, sem privilégios e sem
+-- membros.
+SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS', 'neondb_owner')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'neondb_owner');
 \gexec
 
 SELECT format(
@@ -92,12 +102,16 @@ SELECT format('CREATE DATABASE %I OWNER %I', :'db_name', :'migrator_user')
 WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'db_name');
 \gexec
 
+-- O entrypoint da imagem já cria POSTGRES_DB com dono POSTGRES_USER
+-- (sgs_bootstrap) antes deste script, então o CREATE acima não roda. A posse
+-- vai para o sgs_migrator de qualquer forma; no PostgreSQL 15+ o schema public
+-- pertence a pg_database_owner, e com isso o migrator pode criar o schema.
+SELECT format('ALTER DATABASE %I OWNER TO %I', :'db_name', :'migrator_user');
+\gexec
+
 SELECT format('GRANT CONNECT ON DATABASE %I TO %I, %I', :'db_name', :'app_user', :'admin_user');
 \gexec
 
-GRANT sgs_rls_bypass TO sgs_admin;
-GRANT sgs_rls_bypass TO sgs_migrator WITH ADMIN OPTION;
-GRANT sgs_function_owner TO sgs_migrator WITH ADMIN OPTION;
 SQL
 
 psql --set=ON_ERROR_STOP=1 \

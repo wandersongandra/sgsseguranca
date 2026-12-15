@@ -356,6 +356,32 @@ describe('environment contract', () => {
     ).toThrow('MFA_JWT_SECRET: MUST_DIFFER_FROM_APPLICATION_JWT_SECRETS');
   });
 
+  it('não exige o segredo MFA das migrations, que não emitem nem validam tokens', () => {
+    const migration = {
+      NODE_ENV: 'production',
+      DATABASE_MIGRATION_URL:
+        'postgresql://migrator:password@db.example.invalid/sgs',
+      FIELD_ENCRYPTION_ENABLED: 'true',
+      FIELD_ENCRYPTION_KEY: strong('field'),
+      FIELD_ENCRYPTION_HASH_KEY: strong('hash'),
+    };
+
+    expect(() =>
+      validateCommonEnvironment(migration, {
+        component: 'migration',
+        validateFeatureIntegrations: false,
+      }),
+    ).not.toThrow();
+    for (const component of ['api', 'worker', 'script'] as const) {
+      expect(() =>
+        validateCommonEnvironment(
+          { ...apiEnvironment(), NODE_ENV: 'production' },
+          { component },
+        ),
+      ).toThrow('MFA_JWT_SECRET: REQUIRED_IN_PRODUCTION');
+    }
+  });
+
   it('aceita rotação com chave ativa separada e chaves históricas somente-verificação', () => {
     const env = apiEnvironment();
     delete env.SIGNATURE_TIMESTAMP_SECRET;

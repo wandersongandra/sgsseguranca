@@ -168,7 +168,8 @@ services:
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:?}
       DATABASE_URL: postgresql://sgs_app:${DATABASE_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
       DATABASE_ADMIN_URL: postgresql://sgs_admin:${DATABASE_ADMIN_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
-      DATABASE_SSL: "false"
+      DATABASE_SSL: "true"
+      NODE_EXTRA_CA_CERTS: /etc/sgs/postgres-ca.crt
       REQUIRE_NO_PENDING_MIGRATIONS: "true"
       REDIS_HOST: redis
       REDIS_PORT: "6379"
@@ -182,12 +183,16 @@ services:
       REDIS_DISABLED: "false"
       REDIS_FAIL_OPEN: "false"
       REDIS_ALLOW_IN_MEMORY_FALLBACK_IN_PROD: "false"
+      # Redis só na rede interna do Compose, com ACL; o código exige TLS para Redis remoto.
+      REDIS_ALLOW_INSECURE_INTERNAL: "true"
       ANTIVIRUS_PROVIDER: clamav
       CLAMAV_HOST: clamav
       CLAMAV_PORT: "3310"
       LOCAL_DOCUMENT_STORAGE_DIR: /tmp/sgs-documents
       NODE_OPTIONS: --max-old-space-size=${API_NODE_HEAP_MB:?}
       UV_THREADPOOL_SIZE: ${API_UV_THREADPOOL_SIZE:-8}
+    volumes:
+      - ${POSTGRES_TLS_DIR:?}/ca.crt:/etc/sgs/postgres-ca.crt:ro
     depends_on:
       api-secret-preflight:
         condition: service_completed_successfully
@@ -238,7 +243,8 @@ services:
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:?}
       DATABASE_URL: postgresql://sgs_app:${DATABASE_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
       DATABASE_ADMIN_URL: postgresql://sgs_admin:${DATABASE_ADMIN_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
-      DATABASE_SSL: "false"
+      DATABASE_SSL: "true"
+      NODE_EXTRA_CA_CERTS: /etc/sgs/postgres-ca.crt
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       REDIS_USERNAME: ${REDIS_USERNAME:-sgs_app}
@@ -248,12 +254,17 @@ services:
       REDIS_RATE_LIMIT_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
       REDIS_CACHE_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
       REDIS_QUEUE_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
+      REDIS_ALLOW_INSECURE_INTERNAL: "true"
+      # Links de assinatura de DDS nos e-mails enviados pelo worker.
+      FRONTEND_URL: ${APP_ORIGIN:?}
       ANTIVIRUS_PROVIDER: clamav
       CLAMAV_HOST: clamav
       CLAMAV_PORT: "3310"
       LOCAL_DOCUMENT_STORAGE_DIR: /tmp/sgs-documents
       NODE_OPTIONS: --max-old-space-size=${WORKER_NODE_HEAP_MB:?}
       UV_THREADPOOL_SIZE: ${WORKER_UV_THREADPOOL_SIZE:-16}
+    volumes:
+      - ${POSTGRES_TLS_DIR:?}/ca.crt:/etc/sgs/postgres-ca.crt:ro
     depends_on:
       worker-secret-preflight:
         condition: service_completed_successfully
@@ -298,11 +309,13 @@ services:
       DATABASE_NAME: ${POSTGRES_DB:?}
       DATABASE_USER: ${POSTGRES_MIGRATOR_USER:-sgs_migrator}
       DATABASE_MIGRATION_URL: ${DATABASE_MIGRATION_URL:?Set the sgs_migrator connection URL}
-      DATABASE_SSL: "false"
+      DATABASE_SSL: "true"
+      NODE_EXTRA_CA_CERTS: /etc/sgs/postgres-ca.crt
       REQUIRE_NO_PENDING_MIGRATIONS: "false"
       NODE_OPTIONS: --max-old-space-size=${MIGRATION_NODE_HEAP_MB:?}
     command: [sh, -lc, "npm run migration:run && node /opt/sgs-deploy/grant-runtime-privileges.cjs"]
     volumes:
+      - ${POSTGRES_TLS_DIR:?}/ca.crt:/etc/sgs/postgres-ca.crt:ro
       - ./scripts/grant-runtime-privileges.cjs:/opt/sgs-deploy/grant-runtime-privileges.cjs:ro
     depends_on:
       postgres:
@@ -388,8 +401,21 @@ services:
       - archive_timeout=300s
       - -c
       - archive_command=pgbackrest --stanza=${PGBACKREST_STANZA:-sgs} archive-push %p
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/var/lib/postgresql/tls/server.crt
+      - -c
+      - ssl_key_file=/var/lib/postgresql/tls/server.key
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
+    # A API, o worker e as migrations rodam em produção, onde o código exige
+    # TLS verificado no banco. O certificado vem de generate-postgres-tls.sh.
+    entrypoint: [/bin/sh, /usr/local/bin/sgs-postgres-entrypoint.sh]
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./postgres/tls-entrypoint.sh:/usr/local/bin/sgs-postgres-entrypoint.sh:ro
+      - ${POSTGRES_TLS_DIR:?Set the directory written by generate-postgres-tls.sh}:/run/sgs-postgres-tls:ro
       - pgbackrest_spool:/var/spool/pgbackrest
       - pgbackrest_log:/var/log/pgbackrest
       - ./postgres/init/10-create-roles.sh:/docker-entrypoint-initdb.d/10-create-roles.sh:ro
@@ -455,6 +481,9 @@ services:
       - /tmp:rw,noexec,nosuid,nodev,size=256m
       - /run/clamav:rw,noexec,nosuid,nodev,size=16m
       - /run/lock:rw,noexec,nosuid,nodev,size=16m
+      # A imagem grava clamd.log e freshclam.log aqui; sem isso o freshclam
+      # não inicializa no container somente leitura e o clamd nunca sobe.
+      - /var/log/clamav:rw,noexec,nosuid,nodev,size=32m
     healthcheck:
       test: [CMD-SHELL, 'clamdscan --no-summary --ping 1 >/dev/null 2>&1']
       interval: 30s
