@@ -59,6 +59,30 @@ export class CreateSgsBackupReadRole1709000000432 implements MigrationInterface 
            WHERE nspname <> 'information_schema'
              AND nspname !~ '^pg_'
         LOOP
+          -- Trava antes de qualquer GRANT as tabelas com RLS que vão receber a
+          -- policy. GRANT ... ON ALL TABLES atualiza a linha de cada tabela em
+          -- pg_class; um autovacuum ANALYZE que precisasse atualizar a mesma
+          -- linha esperava esta transação, enquanto o CREATE POLICY esperava o
+          -- lock do autovacuum: deadlock intermitente nas migrations do CI.
+          -- Com o lock tomado primeiro, o autovacuum é cancelado ou pula a
+          -- tabela. O conjunto final de locks é o mesmo de antes; só a ordem
+          -- muda.
+          FOR table_record IN
+            SELECT c.relname
+              FROM pg_catalog.pg_class c
+              JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = schema_record.nspname
+               AND c.relkind IN ('r', 'p')
+               AND c.relrowsecurity
+             ORDER BY c.relname
+          LOOP
+            EXECUTE format(
+              'LOCK TABLE %I.%I IN ACCESS EXCLUSIVE MODE',
+              schema_record.nspname,
+              table_record.relname
+            );
+          END LOOP;
+
           EXECUTE format(
             'GRANT USAGE ON SCHEMA %I TO sgs_backup', schema_record.nspname
           );
