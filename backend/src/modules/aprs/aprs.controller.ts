@@ -321,8 +321,9 @@ export class AprsController {
     @Query('limit') limit: number = 20,
     @Query('search') search?: string,
     @Query('status') status?: string,
-    @Query('site_id') siteId?: string,
-    @Query('responsible_id') responsibleId?: string,
+    @Query('site_id', new ParseUUIDPipe({ optional: true })) siteId?: string,
+    @Query('responsible_id', new ParseUUIDPipe({ optional: true }))
+    responsibleId?: string,
     @Query('due_filter') dueFilter?: string,
     @Query('sort') sort?: string,
     @Query('is_modelo_padrao') isModeloPadrao?: string,

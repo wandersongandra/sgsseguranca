@@ -6,6 +6,7 @@
   forwardRef,
   NotFoundException,
   BadRequestException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { Cron, CronExpression } from '@nestjs/schedule';
@@ -1490,8 +1491,11 @@ export class MailService {
     respectAutomationEnabled?: boolean;
   }) {
     const resolvedCompanyId = options.companyId;
+    // Falta de empresa ou de destinatário é problema do pedido/configuração do
+    // tenant, não indisponibilidade do servidor: 503 contava como falha 5xx no
+    // monitor do host.
     if (!resolvedCompanyId) {
-      throw new ServiceUnavailableException(
+      throw new BadRequestException(
         'Empresa não encontrada para o envio de alertas.',
       );
     }
@@ -1514,7 +1518,7 @@ export class MailService {
     const recipientsToUse = recipients.length ? recipients : fallbackRecipients;
 
     if (!recipientsToUse.length) {
-      throw new ServiceUnavailableException(
+      throw new UnprocessableEntityException(
         'Nenhum destinatário configurado para alertas.',
       );
     }

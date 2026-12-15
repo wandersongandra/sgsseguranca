@@ -5,7 +5,7 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { ModuleRef } from '@nestjs/core';
+import { ContextIdFactory, ModuleRef } from '@nestjs/core';
 import { AprsService } from '../aprs/aprs.service';
 import { AuditsService } from '../audits/audits.service';
 import { CatsService } from '../cats/cats.service';
@@ -123,16 +123,34 @@ export class DashboardDocumentPendencyOperationsService {
       actorId: input.actorId || null,
     });
 
-    return this.getDocumentImportService().retryDocumentProcessing(
+    const documentImportService = await this.getDocumentImportService();
+    return documentImportService.retryDocumentProcessing(
       documentId,
       input.actorId,
     );
   }
 
-  private getDocumentImportService(): DocumentImportService {
-    const documentImportService = this.moduleRef.get(DocumentImportService, {
-      strict: false,
-    });
+  /**
+   * O DocumentImportService herda escopo de requisição de dependências como o
+   * AiService, e ModuleRef.get() recusa providers com escopo: o reenfileiramento
+   * respondia 500. resolve() monta a instância num contexto próprio; o retry só
+   * usa repositório, fila e o tenant do RequestContext, que não dependem dele.
+   */
+  private async getDocumentImportService(): Promise<DocumentImportService> {
+    let documentImportService: DocumentImportService | undefined;
+    try {
+      documentImportService = await this.moduleRef.resolve(
+        DocumentImportService,
+        ContextIdFactory.create(),
+        { strict: false },
+      );
+    } catch (error) {
+      this.logger.error({
+        event: 'dashboard_document_import_service_unavailable',
+        errorName: error instanceof Error ? error.name : 'Error',
+      });
+      documentImportService = undefined;
+    }
 
     if (!documentImportService) {
       throw new ServiceUnavailableException(
