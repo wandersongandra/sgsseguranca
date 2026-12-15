@@ -86,6 +86,7 @@ import { SecurityActionInterceptor } from './shared/security/security-action.int
 import { AuditReadInterceptor } from './shared/security/audit-read.interceptor';
 import { ForbiddenSpikeInterceptor } from './shared/security/forbidden-spike.interceptor';
 import { hasValidFieldEncryptionKey } from './shared/security/field-encryption.util';
+import { resolveDrReplicaStorageConfig } from './shared/config/dr-replica-storage.config';
 import { PaginationClampMiddleware } from './shared/middleware/pagination-clamp.middleware';
 import { AdminIpAllowlistMiddleware } from './shared/middleware/admin-ip-allowlist.middleware';
 import { BullQueueShutdownService } from './infra/queue/bull-queue-shutdown.service';
@@ -1121,17 +1122,22 @@ export const validationSchema = Joi.object({
     });
   }
 
-  if (
-    isProduction &&
-    env.DR_STORAGE_REPLICA_BUCKET &&
-    (!env.DR_STORAGE_REPLICA_ENDPOINT ||
-      !env.DR_STORAGE_REPLICA_ACCESS_KEY_ID ||
-      !env.DR_STORAGE_REPLICA_SECRET_ACCESS_KEY)
-  ) {
-    return helpers.error('any.invalid', {
-      message:
-        'DR_STORAGE_REPLICA_BUCKET foi configurado, mas endpoint ou credenciais de réplica estão ausentes.',
-    });
+  // Mesmo resolvedor usado em runtime pela réplica de DR: qualquer campo
+  // material (bucket, endpoint ou credencial) exige os quatro, e bucket ou
+  // credenciais do storage primário nunca servem de réplica. As mensagens
+  // citam só nomes de variáveis, nunca valores.
+  if (isProduction) {
+    try {
+      resolveDrReplicaStorageConfig((key) => env[key as keyof typeof env]);
+    } catch (error) {
+      const detail =
+        error instanceof Error
+          ? error.message.replace(/^DR_REPLICA_STORAGE_CONFIG_INVALID:\s*/, '')
+          : 'invalid replica settings';
+      return helpers.error('any.invalid', {
+        message: `Configuração da réplica de DR inválida: ${detail}.`,
+      });
+    }
   }
 
   return env;
