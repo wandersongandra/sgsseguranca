@@ -15,7 +15,13 @@ on:
 jobs:
   backup-database:
     name: Backup Database
-    if: github.ref == 'refs/heads/main'
+    # A execução agendada só roda depois que o DR for provisionado: cadastre a
+    # Actions variable DR_BACKUP_ENABLED=true junto com os secrets (runbook,
+    # seção 1). Até lá ela aparece como "skipped" em vez de falhar todo dia; a
+    # execução manual continua bloqueando alto quando falta configuração.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || vars.DR_BACKUP_ENABLED == 'true')
     # ubuntu-24.04 instala o postgresql-client 16, a mesma versão do Postgres de
     # produção (Neon) e do contêiner de teste. No ubuntu-latest (26.04) vem o 18,
     # cujo pg_dump grava SET transaction_timeout, que um servidor 16 recusa, e o
