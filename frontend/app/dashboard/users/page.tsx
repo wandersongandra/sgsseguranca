@@ -31,6 +31,8 @@ export default function UsersPage() {
     deleteLoading,
     stepUpValue,
     setStepUpValue,
+    stepUpMethod,
+    setStepUpMethod,
     pendingDeleteAction,
   } = useUsers();
 
@@ -163,12 +165,44 @@ export default function UsersPage() {
       loading={deleteLoading}
     >
       <div className="space-y-2">
-        <label className="text-xs font-semibold text-[var(--ds-color-text-secondary)]">
-          Confirmação step-up (senha ou código MFA)
+        <label
+          htmlFor="users-step-up-method"
+          className="text-xs font-semibold text-[var(--ds-color-text-secondary)]"
+        >
+          Método de confirmação
+        </label>
+        <select
+          id="users-step-up-method"
+          value={stepUpMethod}
+          onChange={(e) => {
+            const method = e.target.value;
+            if (method !== 'password' && method !== 'mfa') return;
+            setStepUpMethod(method);
+            setStepUpValue('');
+          }}
+          disabled={deleteLoading}
+          className="w-full rounded-md border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-sm text-[var(--ds-color-text-primary)]"
+        >
+          <option value="password">Senha atual</option>
+          <option value="mfa">Código MFA ou de recuperação</option>
+        </select>
+        <label
+          htmlFor="users-step-up-credential"
+          className="text-xs font-semibold text-[var(--ds-color-text-secondary)]"
+        >
+          {stepUpMethod === 'mfa' ? 'Código MFA ou de recuperação' : 'Senha atual'}
         </label>
         <Input
-          type="password"
-          placeholder="Digite sua senha ou código MFA"
+          id="users-step-up-credential"
+          type={stepUpMethod === 'mfa' ? 'text' : 'password'}
+          autoComplete={
+            stepUpMethod === 'mfa' ? 'one-time-code' : 'current-password'
+          }
+          placeholder={
+            stepUpMethod === 'mfa'
+              ? '6 a 8 dígitos ou XXXX-XXXX-XXXX-XXXX'
+              : 'Digite sua senha'
+          }
           value={stepUpValue}
           onChange={(e) => setStepUpValue(e.target.value)}
           disabled={deleteLoading}
