@@ -554,6 +554,9 @@ services:
       # assíncrona e sem log em arquivo: esta instância não compartilha o
       # spool nem os logs da instância em produção.
       PGBACKREST_STANZA: ${PGBACKREST_STANZA:-sgs}
+      # Só o repo 1 (diário), como o serviço restore: sem isso o archive-get
+      # exige também as opções do repo 2 declarado no pgbackrest.conf.
+      PGBACKREST_REPO: "1"
       PGBACKREST_ARCHIVE_ASYNC: "n"
       PGBACKREST_LOG_LEVEL_FILE: "off"
       PGBACKREST_REPO1_TYPE: s3
