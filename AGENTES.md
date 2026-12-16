@@ -36,7 +36,7 @@ Nenhuma alteração deve ser finalizada se criar risco crítico.
 Stack principal:
 
 - Frontend: Next.js 15
-- Backend: NestJS 11
+- Backend: NestJS 12
 - Banco: PostgreSQL / Neon
 - Filas: Redis + BullMQ
 - Deploy: Vercel, Hostinger/Coolify e Neon

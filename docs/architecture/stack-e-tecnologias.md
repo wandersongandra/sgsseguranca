@@ -14,7 +14,7 @@ O sistema e uma plataforma SaaS de SST/GST com frontend web, backend API, worker
 
 ### Backend
 
-- stack: NestJS 11 + TypeORM
+- stack: NestJS 12 + TypeORM
 - pasta: `backend/`
 - papel: API, regras de negocio, RBAC, tenant scoping, storage, contratos documentais e jobs
 

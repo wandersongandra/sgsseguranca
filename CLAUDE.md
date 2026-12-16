@@ -4,9 +4,9 @@
 
 SGS é um SaaS multi-tenant de SST (Saúde e Segurança do Trabalho) para empresas brasileiras. Gerencia APRs, Permissões de Trabalho (PTs), DDS, EPIs, treinamentos, exames ocupacionais, não conformidades, auditorias, assinaturas digitais, assistente IA Sophie, e conformidade LGPD.
 
-**Stack:** NestJS 11 + TypeORM + PostgreSQL 17 + Redis 7/BullMQ (backend) | Next.js 16 App Router + React 19 + Tailwind CSS (frontend) | Puppeteer (PDFs) | Storage S3 (Backblaze B2) | VPS com Docker Compose para frontend, API, worker, banco, Redis e ClamAV (pacote `deploy/`)
+**Stack:** NestJS 12 + TypeORM + PostgreSQL 17 + Redis 7/BullMQ (backend) | Next.js 16 App Router + React 19 + Tailwind CSS (frontend) | Puppeteer (PDFs) | Storage S3 (Backblaze B2) | VPS com Docker Compose para frontend, API, worker, banco, Redis e ClamAV (pacote `deploy/`)
 
-**Node:** >=20 <25 | TypeScript strict mode
+**Node:** 22.x (npm 10.9) | TypeScript strict mode
 
 ---
 

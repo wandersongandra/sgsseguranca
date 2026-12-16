@@ -8,7 +8,7 @@
 ## Arquitetura do Sistema
 
 - **Full-stack SaaS multi-tenant** de SST (Saúde e Segurança do Trabalho)
-- Backend NestJS 11 + TypeORM + PostgreSQL (Neon) + Redis/BullMQ
+- Backend NestJS 12 + TypeORM + PostgreSQL 17 (Compose na VPS; antes Neon) + Redis/BullMQ
 - Frontend Next.js 16 App Router + React 19 + Tailwind CSS
 - Monorepo com `backend/`, `frontend/`, `ops/`, `docs/`
 
