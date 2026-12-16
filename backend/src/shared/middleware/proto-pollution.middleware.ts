@@ -8,36 +8,65 @@ const logger = new Logger('ProtoPollutionMiddleware');
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /**
- * Middleware de proteção contra prototype pollution.
+ * Maior profundidade de aninhamento aceita no body (o objeto da raiz conta
+ * como nível 1). Nenhum payload legítimo da API passa de poucos níveis; um
+ * body bem mais fundo só serve para estourar a pilha de quem o percorre
+ * recursivamente (class-transformer, ValidationPipe, JSON.stringify em logs) e
+ * transformar a requisição num erro 500.
+ */
+export const MAX_BODY_DEPTH = 32;
+
+export type PayloadShapeViolation = 'dangerous-key' | 'too-deep';
+
+/**
+ * Percorre o body inteiro com pilha explícita, sem recursão, e aponta a
+ * primeira violação: chave perigosa em qualquer nível ou aninhamento acima de
+ * `maxDepth`. Como o body mais fundo que o limite é recusado, toda chave de um
+ * body aceito foi inspecionada.
+ */
+export function findPayloadShapeViolation(
+  value: unknown,
+  maxDepth: number = MAX_BODY_DEPTH,
+): PayloadShapeViolation | null {
+  if (typeof value !== 'object' || value === null) return null;
+
+  const pending: Array<{ node: object; depth: number }> = [
+    { node: value, depth: 1 },
+  ];
+  while (pending.length > 0) {
+    const { node, depth } = pending.pop() as { node: object; depth: number };
+    if (depth > maxDepth) return 'too-deep';
+
+    for (const key of Object.keys(node)) {
+      if (DANGEROUS_KEYS.has(key)) return 'dangerous-key';
+      const child = (node as Record<string, unknown>)[key];
+      if (typeof child === 'object' && child !== null) {
+        pending.push({ node: child, depth: depth + 1 });
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Middleware de proteção contra prototype pollution e payloads aninhados
+ * demais.
  *
- * Inspeciona recursivamente o body JSON da requisição e rejeita com 400
+ * Inspeciona o body JSON (ou de formulário) da requisição e rejeita com 400
  * qualquer payload que contenha chaves perigosas (`__proto__`, `constructor`,
- * `prototype`).
+ * `prototype`) ou que passe de `MAX_BODY_DEPTH` níveis.
  *
  * Por que aqui e não apenas no ValidationPipe?
  *   O ValidationPipe com `whitelist:true` remove chaves extras, mas a
  *   contaminação do prototype pode ocorrer durante o parsing do JSON pelo
  *   body-parser ANTES do ValidationPipe ser executado — se o payload for
- *   deserializado com JSON.parse sem sanitização prévia.
+ *   deserializado com JSON.parse sem sanitização prévia. E o ValidationPipe
+ *   percorre o body recursivamente: sem o limite de profundidade, alguns
+ *   kilobytes de colchetes aninhados bastam para estourar a pilha.
  *
  * Referência: CVE-2019-10744 (lodash), CVE-2020-28282 (getobject).
  */
-function hasDangerousKey(value: unknown, depth = 0): boolean {
-  // Limitar profundidade para evitar DoS por objetos muito aninhados
-  if (depth > 10) return false;
-
-  if (typeof value !== 'object' || value === null) return false;
-
-  for (const key of Object.keys(value)) {
-    if (DANGEROUS_KEYS.has(key)) return true;
-    if (hasDangerousKey((value as Record<string, unknown>)[key], depth + 1)) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
 export function protoPollutionMiddleware(
   req: Request,
   res: Response,
@@ -47,9 +76,13 @@ export function protoPollutionMiddleware(
 
   // Só inspeciona quando há body parseado (JSON ou form)
   if (body !== null && typeof body === 'object') {
-    if (hasDangerousKey(body)) {
+    const violation = findPayloadShapeViolation(body);
+    if (violation) {
       logger.warn({
-        event: 'proto_pollution_blocked',
+        event:
+          violation === 'too-deep'
+            ? 'payload_too_deep_blocked'
+            : 'proto_pollution_blocked',
         method: req.method,
         path: req.path,
         ip: getRequestIp(req),
@@ -59,7 +92,10 @@ export function protoPollutionMiddleware(
       res.status(400).json({
         success: false,
         statusCode: 400,
-        message: 'Payload inválido.',
+        message:
+          violation === 'too-deep'
+            ? `Payload inválido: aninhamento acima de ${MAX_BODY_DEPTH} níveis.`
+            : 'Payload inválido.',
         errorCode: 'BAD_REQUEST',
       });
       return;

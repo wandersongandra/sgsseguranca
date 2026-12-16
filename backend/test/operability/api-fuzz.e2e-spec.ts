@@ -13,8 +13,9 @@
  *   strings, repeated keys, out-of-range numbers and NUL bytes;
  * - bodies (POST, PUT, PATCH), built from the properties of the body DTO:
  *   an empty object, an array, malformed JSON, objects and arrays where
- *   scalars are expected, an overflowing number, oversized strings, NUL bytes
- *   and prototype-pollution keys nested beyond the guard's depth;
+ *   scalars are expected, an overflowing number, oversized strings, NUL bytes,
+ *   prototype-pollution keys nested a dozen levels down and a few kilobytes
+ *   of brackets nested thousands of levels deep;
  * - a malformed tenant header.
  *
  * Public routes are fuzzed anonymously. Protected routes are fuzzed as a
@@ -23,7 +24,9 @@
  *
  * What it proves: no route answers 5xx or hangs on malformed input, no hostile
  * input reaches PostgreSQL as a failing statement, Object.prototype is never
- * polluted and malformed input never ends the caller's session.
+ * polluted, no route with a body DTO accepts an object where the DTO expects
+ * text, a number, a date or a boolean, and malformed input never ends the
+ * caller's session.
  *
  * Output: api-fuzz-matrix.json and api-fuzz-matrix.md in MODULE_MATRIX_DIR
  * (route paths, variant names and status codes only; all data is synthetic).
@@ -58,6 +61,8 @@ const GENERIC_BODY_FIELDS = ['id', 'name', 'status', 'companyId', 'items'];
 const GENERIC_QUERY_FIELDS = ['page', 'limit', 'search'];
 
 const INJECTION = "' OR '1'='1' --";
+/** Levels of nested arrays in the deep-nesting body: about 10 KB of brackets. */
+const DEEP_NESTING_LEVELS = 5_000;
 const NUL = 'a\u0000b';
 
 type FuzzRequest = {
@@ -218,6 +223,15 @@ function buildRequests(endpoint: DiscoveredEndpoint): FuzzRequest[] {
         url: neutralPath,
         rawBody: JSON.stringify(objectWith(fields, () => deepPollution(12))),
         checkPrototype: true,
+      },
+      {
+        // Built as text: JSON.stringify itself overflows at this depth.
+        variant: 'body-deep-nesting',
+        method,
+        url: neutralPath,
+        rawBody: `{${JSON.stringify(fields[0] ?? 'campo')}:${'['.repeat(
+          DEEP_NESTING_LEVELS,
+        )}1${']'.repeat(DEEP_NESTING_LEVELS)}}`,
       },
     ];
     requests.push(...bodies);
@@ -540,6 +554,29 @@ describeE2E('API fuzz sweep', () => {
 
   it('never pollutes Object.prototype', () => {
     expect(prototypePollution).toEqual([]);
+  });
+
+  it('refuses objects where a body DTO expects text, a number, a date or a boolean', () => {
+    // Without this, implicit conversion turns {"nome": {}} into
+    // "[object Object]" and {"consent": {}} or {"consent": "false"} into true.
+    const dtoRoutes = new Set(
+      endpoints
+        .filter((endpoint) => endpoint.bodyDto)
+        .map((endpoint) => `${endpoint.method} ${endpoint.path}`),
+    );
+    const accepted = results
+      .filter(
+        (result) =>
+          result.variant === 'body-object-values' &&
+          result.status >= 200 &&
+          result.status < 300 &&
+          dtoRoutes.has(`${result.method} ${result.path}`),
+      )
+      .map(
+        (result) =>
+          `${result.method} ${result.path} ${result.caller} -> ${result.status}`,
+      );
+    expect(accepted).toEqual([]);
   });
 
   it('requires authentication on every protected route, for every method', () => {
