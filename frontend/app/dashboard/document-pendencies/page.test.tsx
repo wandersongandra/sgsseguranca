@@ -11,6 +11,19 @@ const subscribe = jest.fn((listener?: unknown) => {
   return jest.fn();
 });
 const push = jest.fn();
+const mockToastError = jest.fn();
+const mockToastSuccess = jest.fn();
+
+const STORAGE_PREFIX = "https://storage.sgs.test/documentos";
+const ORIGINAL_STORAGE_PREFIXES =
+  process.env.NEXT_PUBLIC_STORAGE_ALLOWED_URL_PREFIXES;
+
+jest.mock("sonner", () => ({
+  toast: {
+    error: (...args: unknown[]) => mockToastError(...args),
+    success: (...args: unknown[]) => mockToastSuccess(...args),
+  },
+}));
 
 jest.mock("@/services/dashboardService", () => ({
   dashboardService: {
@@ -52,8 +65,21 @@ jest.mock("@/lib/selectedTenantStore", () => ({
   },
 }));
 
-describe.skip("DocumentPendenciesPage", () => {
+describe("DocumentPendenciesPage", () => {
+  afterEach(() => {
+    if (ORIGINAL_STORAGE_PREFIXES === undefined) {
+      delete process.env.NEXT_PUBLIC_STORAGE_ALLOWED_URL_PREFIXES;
+    } else {
+      process.env.NEXT_PUBLIC_STORAGE_ALLOWED_URL_PREFIXES =
+        ORIGINAL_STORAGE_PREFIXES;
+    }
+  });
+
   beforeEach(() => {
+    jest.clearAllMocks();
+    // Só abre artefato de origem conhecida: a própria aplicação, a API ou um
+    // prefixo de storage desta lista (src/lib/security/safe-external-url.ts).
+    process.env.NEXT_PUBLIC_STORAGE_ALLOWED_URL_PREFIXES = STORAGE_PREFIX;
     Object.defineProperty(window, "open", {
       writable: true,
       value: jest.fn(),
@@ -293,7 +319,7 @@ describe.skip("DocumentPendenciesPage", () => {
     });
     resolveDocumentPendencyAction.mockResolvedValue({
       actionKey: "open_final_pdf",
-      url: "https://bucket.r2.cloudflarestorage.com/pt.pdf",
+      url: `${STORAGE_PREFIX}/pt.pdf`,
       availability: "ready",
       message: null,
       fileName: "pt.pdf",
@@ -348,7 +374,7 @@ describe.skip("DocumentPendenciesPage", () => {
       }),
     );
     expect(window.open).toHaveBeenCalledWith(
-      "https://bucket.r2.cloudflarestorage.com/pt.pdf",
+      `${STORAGE_PREFIX}/pt.pdf`,
       "_blank",
       "noopener,noreferrer",
     );
@@ -368,5 +394,30 @@ describe.skip("DocumentPendenciesPage", () => {
         callCountBeforeRetry,
       ),
     );
+  }, 30000);
+
+  it("does not open a final PDF served from a host outside the allowlist", async () => {
+    resolveDocumentPendencyAction.mockResolvedValueOnce({
+      actionKey: "open_final_pdf",
+      url: "https://host-desconhecido.example/pt.pdf",
+      availability: "ready",
+      message: null,
+      fileName: "pt.pdf",
+      fileType: "application/pdf",
+    });
+    const { default: DocumentPendenciesPage } = await import("./page");
+
+    render(<DocumentPendenciesPage />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /tentar abrir pdf final/i }),
+    );
+
+    await waitFor(() =>
+      expect(mockToastError).toHaveBeenCalledWith(
+        "Artefato bloqueado pela política de segurança.",
+      ),
+    );
+    expect(window.open).not.toHaveBeenCalled();
   }, 30000);
 });
