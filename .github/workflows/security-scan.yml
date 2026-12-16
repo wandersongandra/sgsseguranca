@@ -64,6 +64,21 @@ jobs:
             printf '%s\n' '^docs/audits/2026-05-12-cybersecurity-phase-report\.md$' >> "$history_exclusions"
             printf '%s\n' '^guia_boas\ praticas/DEPLOYMENT_GUIDE\.md$' >> "$history_exclusions"
             printf '%s\n' '^backend/\.env\.production\.example$' >> "$history_exclusions"
+            # DSNs sintéticos que só existem no histórico (docs removidos e versões
+            # antigas de specs): hosts fictícios ou reservados e senhas de
+            # exemplo, conferidos em 2026-12-16. Os specs atuais continuam na
+            # varredura de PR/push, que usa só o arquivo compartilhado.
+            for fixture in \
+              '^ENTERPRISE_DATABASE_DEPLOYMENT_GUIDE\.md$' \
+              '^backend/MIGRATION_GUIDE_APP_MODULE\.md$' \
+              '^backend/SECURITY_REFACTOR_SUMMARY\.md$' \
+              '^backend/docs/DASHBOARD_PHASE_PRODUCTION_CUTOVER\.md$' \
+              '^backend/src/common/database/db-ssl\.util\.spec\.ts$' \
+              '^backend/src/shared/config/environment-contract\.spec\.ts$' \
+              '^backend/src/shared/database/provisioning-datasource\.service\.spec\.ts$' \
+              '^backend/src/shared/testing/clean-k6-data\.spec\.ts$'; do
+              printf '%s\n' "$fixture" >> "$history_exclusions"
+            done
 
             history_args=(git file:///tmp/ --branch "$HEAD_SHA" --no-update
               --fail-on-scan-errors --exclude-paths=/trufflehog-history-exclusions.txt)
@@ -217,10 +232,13 @@ jobs:
       actions: read
       contents: read
       security-events: write
+    # JavaScript e TypeScript são uma só linguagem para o CodeQL e não precisam
+    # de build: build-mode none, sem autobuild. O autobuild fixado numa versão
+    # diferente do init quebrava a análise desde o lote do Dependabot.
     strategy:
       fail-fast: false
       matrix:
-        language: ["javascript", "typescript"]
+        language: ["javascript-typescript"]
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -229,12 +247,12 @@ jobs:
         uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: ${{ matrix.language }}
-
-      - name: Autobuild
-        uses: github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+          build-mode: none
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:${{ matrix.language }}
 
   lockfile-integrity:
     name: Lockfile Integrity Check
