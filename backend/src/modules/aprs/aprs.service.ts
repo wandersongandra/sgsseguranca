@@ -2607,15 +2607,11 @@ export class AprsService {
       versao: nextVersion,
     });
 
-    // Regenera o PDF da APR original com marca d'água de versão supersedida.
-    // Feito em background — não bloqueia a resposta.
-    void this.aprsPdfService
-      .regeneratePdfWithSupersededWatermark(id, userId)
-      .catch((err) =>
-        this.logger.warn(
-          `Falha ao aplicar marca d'água em APR supersedida ${id}: ${err instanceof Error ? err.message : String(err)}`,
-        ),
-      );
+    // O PDF final da versão anterior fica como foi emitido: documento
+    // finalizado não é reescrito, nem para receber marca d'água. A relação
+    // entre as versões fica em parent_apr_id e no registro documental; um PDF
+    // emitido depois que já existe versão nova sai com a marca de supersedida
+    // (generateFinalPdf).
 
     void this.invalidateAprOverviewCache(original.company_id);
     return savedApr;
