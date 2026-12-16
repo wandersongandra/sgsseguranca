@@ -60,6 +60,17 @@ const toBufferChunk = (chunk: unknown): Buffer => {
   throw new Error('Chunk inválido recebido do stream S3.');
 };
 
+/**
+ * Checksums só quando a operação exige. Com o padrão do SDK (WHEN_SUPPORTED)
+ * a URL presignada de PUT carrega x-amz-checksum-crc32 calculado sobre um
+ * corpo vazio; storages que validam o checksum (SeaweedFS, MinIO, AWS)
+ * recusam o upload real com 400, e só os que ignoram o parâmetro aceitam.
+ */
+export const S3_COMPATIBLE_CHECKSUM_OPTIONS = {
+  requestChecksumCalculation: 'WHEN_REQUIRED',
+  responseChecksumValidation: 'WHEN_REQUIRED',
+} as const;
+
 export interface StorageUploadOptions {
   /** Exact byte length of the body; required for stream bodies. */
   contentLength?: number;
@@ -104,6 +115,7 @@ export class S3Service implements OnModuleDestroy {
         endpoint,
         credentials,
         forcePathStyle: forcePathStyle || Boolean(endpoint),
+        ...S3_COMPATIBLE_CHECKSUM_OPTIONS,
       });
       if (publicEndpoint && publicEndpoint !== endpoint) {
         this.publicPresigningClient = new S3Client({
@@ -111,6 +123,7 @@ export class S3Service implements OnModuleDestroy {
           endpoint: publicEndpoint,
           credentials,
           forcePathStyle: forcePathStyle || Boolean(publicEndpoint),
+          ...S3_COMPATIBLE_CHECKSUM_OPTIONS,
         });
       }
       this.logger.log(`S3 Service initialized with bucket: ${this.bucketName}`);

@@ -1,0 +1,11 @@
+[Unit]
+Description=Check SGS host, backup freshness, container restarts and 5xx rate
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=/etc/sgs/production/backup-alert.env
+ExecStart=/usr/local/sbin/sgs-monitor-host.sh
+UMask=0077
