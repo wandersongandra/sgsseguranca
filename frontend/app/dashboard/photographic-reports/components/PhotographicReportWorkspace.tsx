@@ -664,6 +664,11 @@ export function PhotographicReportWorkspace({
           report_day_id: uploadDayId || null,
           activity_date: uploadDayId ? null : toNullableString(uploadActivityDate),
           manual_caption: toNullableString(uploadManualCaption),
+          // Toda foto deste fluxo passa por `processMobileImages`, que
+          // re-encoda no navegador. A flag faz o manifesto do PDF e do Word
+          // declarar que o hash prova a integridade desde o recebimento, não
+          // a autoria da captura (ver renderEvidenceManifest no backend).
+          client_reencoded: true,
         } satisfies UploadPhotographicReportImagesDto,
       );
       setReport(updated);

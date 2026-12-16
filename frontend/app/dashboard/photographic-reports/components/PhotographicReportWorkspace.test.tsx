@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { processMobileImages } from "@/lib/images/process-mobile-image";
 import type { PhotographicReport } from "@/services/photographicReportsService";
 import { photographicReportsService } from "@/services/photographicReportsService";
 import { PhotographicReportWorkspace } from "./PhotographicReportWorkspace";
@@ -17,7 +18,13 @@ jest.mock("@/context/AuthContext", () => ({
 jest.mock("@/services/photographicReportsService", () => ({
   photographicReportsService: {
     findOne: jest.fn(),
+    uploadImages: jest.fn(),
   },
+}));
+
+jest.mock("@/lib/images/process-mobile-image", () => ({
+  ...jest.requireActual("@/lib/images/process-mobile-image"),
+  processMobileImages: jest.fn(),
 }));
 
 const report: PhotographicReport = {
@@ -132,5 +139,59 @@ describe("PhotographicReportWorkspace finalized report", () => {
     ).toBeDisabled();
     expect(screen.getByRole("button", { name: /Salvar ordem/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Salvar foto/ })).toBeDisabled();
+  });
+});
+
+describe("PhotographicReportWorkspace upload", () => {
+  it("declara ao backend que as fotos foram re-encodadas no navegador", async () => {
+    jest.mocked(photographicReportsService.findOne).mockResolvedValue(report);
+    jest
+      .mocked(photographicReportsService.uploadImages)
+      .mockResolvedValue(report);
+    const original = new File(["foto"], "foto.jpg", { type: "image/jpeg" });
+    const optimized = new File(["otimizada"], "foto.jpg", {
+      type: "image/jpeg",
+    });
+    jest.mocked(processMobileImages).mockResolvedValue({
+      processed: [
+        {
+          file: optimized,
+          sourceFile: original,
+          width: 10,
+          height: 10,
+          originalName: "foto.jpg",
+          originalBytes: original.size,
+          outputBytes: optimized.size,
+          mimeType: "image/jpeg",
+          processedAt: "2026-07-15T08:00:00.000Z",
+        },
+      ],
+      rejected: [],
+    });
+
+    const { container } = render(
+      <PhotographicReportWorkspace mode="edit" reportId="report-1" />,
+    );
+    await screen.findByRole("button", { name: "Excluir foto 07" });
+
+    const input = container.querySelector<HTMLInputElement>(
+      'input[type="file"]',
+    );
+    expect(input).not.toBeNull();
+    fireEvent.change(input as HTMLInputElement, {
+      target: { files: [original] },
+    });
+
+    const send = screen.getByRole("button", { name: /Enviar fotos/ });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+
+    await waitFor(() =>
+      expect(photographicReportsService.uploadImages).toHaveBeenCalledWith(
+        "report-1",
+        [optimized],
+        expect.objectContaining({ client_reencoded: true }),
+      ),
+    );
   });
 });
