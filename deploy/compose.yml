@@ -554,9 +554,6 @@ services:
       # assíncrona e sem log em arquivo: esta instância não compartilha o
       # spool nem os logs da instância em produção.
       PGBACKREST_STANZA: ${PGBACKREST_STANZA:-sgs}
-      # Só o repo 1 (diário), como o serviço restore: sem isso o archive-get
-      # exige também as opções do repo 2 declarado no pgbackrest.conf.
-      PGBACKREST_REPO: "1"
       PGBACKREST_ARCHIVE_ASYNC: "n"
       PGBACKREST_LOG_LEVEL_FILE: "off"
       PGBACKREST_REPO1_TYPE: s3
@@ -571,6 +568,20 @@ services:
       PGBACKREST_REPO1_S3_URI_STYLE: path
       PGBACKREST_REPO1_CIPHER_TYPE: aes-256-cbc
       PGBACKREST_REPO1_CIPHER_PASS: ${BACKUP_CIPHER_PASSPHRASE:?}
+      # O archive-get valida todos os repositórios do pgbackrest.conf (mesmo com
+      # --repo), então o repo 2 (mensal) também é declarado, só para leitura.
+      PGBACKREST_REPO2_TYPE: s3
+      PGBACKREST_REPO2_PATH: /${SGS_ENVIRONMENT:?}/monthly
+      PGBACKREST_REPO2_S3_BUCKET: ${BACKUP_BUCKET:?}
+      PGBACKREST_REPO2_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:?}
+      PGBACKREST_REPO2_STORAGE_PORT: ${BACKUP_S3_PORT:-443}
+      PGBACKREST_REPO2_STORAGE_VERIFY_TLS: ${BACKUP_S3_VERIFY_TLS:-y}
+      PGBACKREST_REPO2_S3_REGION: ${BACKUP_S3_REGION:?}
+      PGBACKREST_REPO2_S3_KEY: ${BACKUP_ACCESS_KEY_ID:?}
+      PGBACKREST_REPO2_S3_KEY_SECRET: ${BACKUP_SECRET_ACCESS_KEY:?}
+      PGBACKREST_REPO2_S3_URI_STYLE: path
+      PGBACKREST_REPO2_CIPHER_TYPE: aes-256-cbc
+      PGBACKREST_REPO2_CIPHER_PASS: ${BACKUP_CIPHER_PASSPHRASE:?}
     command: [postgres, -c, max_connections=30, -c, shared_buffers=128MB, -c, archive_mode=off]
     volumes:
       - restore_data:/var/lib/postgresql/data
