@@ -325,7 +325,8 @@ export class DdsController {
   @Authorize('can_view_dds')
   getHistoricalPhotoHashes(
     @Query('limit') limit?: string,
-    @Query('exclude_id') excludeId?: string,
+    @Query('exclude_id', new ParseUUIDPipe({ optional: true }))
+    excludeId?: string,
   ) {
     const clampedLimit = Math.min(Math.max(Number(limit) || 100, 1), 100);
     return this.ddsService.getHistoricalPhotoHashes(clampedLimit, excludeId);
@@ -399,7 +400,7 @@ export class DdsController {
   listPeople(
     @Query('page') page?: string,
     @Query('limit') limit?: string,
-    @Query('site_id') siteId?: string,
+    @Query('site_id', new ParseUUIDPipe({ optional: true })) siteId?: string,
   ) {
     return this.ddsService.listPeople({
       page: page ? Number(page) : 1,

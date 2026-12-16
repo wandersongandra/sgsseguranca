@@ -39,6 +39,8 @@ export class PushSubscription {
   @CreateDateColumn()
   createdAt: Date;
 
-  @DeleteDateColumn({ nullable: true })
+  // A migration 1709000000201 criou a coluna como "deleted_at"; sem o nome
+  // explícito o TypeORM consultava "deletedAt" e toda leitura falhava.
+  @DeleteDateColumn({ name: 'deleted_at', type: 'timestamptz', nullable: true })
   deletedAt: Date | null;
 }

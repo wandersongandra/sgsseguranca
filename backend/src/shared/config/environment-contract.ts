@@ -1136,7 +1136,11 @@ export function validateCommonEnvironment(
   if (!['development', 'test', 'staging', 'production'].includes(nodeEnv)) {
     throw new EnvironmentContractError('NODE_ENV: INVALID_VALUE');
   }
-  validateMfaJwtSecret(env);
+  // As migrations não emitem nem validam tokens de MFA. Exigir o segredo
+  // nelas obrigaria a entregar uma credencial de autenticação ao job de DDL.
+  if (options.component !== 'migration') {
+    validateMfaJwtSecret(env);
+  }
 
   createTrustedProxyPolicy(env, {
     requireInProduction:

@@ -633,7 +633,35 @@ export class DocumentRegistryService {
     };
   }
 
+  /**
+   * Ano e semana ISO vêm da query string das rotas files/list e
+   * files/weekly-bundle de cada módulo. Fora da faixa (ou não inteiros) eles
+   * chegavam ao PostgreSQL e falhavam como "integer out of range".
+   */
+  private assertValidWeekFilters(filters: WeeklyBundleFilters): void {
+    const { year, week } = filters;
+    if (
+      year !== undefined &&
+      year !== null &&
+      !(Number.isInteger(year) && year >= 2000 && year <= 2100)
+    ) {
+      throw new BadRequestException(
+        'Ano inválido no filtro de documentos: use um ano entre 2000 e 2100.',
+      );
+    }
+    if (
+      week !== undefined &&
+      week !== null &&
+      !(Number.isInteger(week) && week >= 1 && week <= 53)
+    ) {
+      throw new BadRequestException(
+        'Semana inválida no filtro de documentos: use um número entre 1 e 53.',
+      );
+    }
+  }
+
   async list(filters: WeeklyBundleFilters & { modules?: string[] }) {
+    this.assertValidWeekFilters(filters);
     const effectiveCompanyId = this.resolveCompanyId(filters.companyId);
     const siteScope = this.resolveRegistrySiteScope();
     const query = this.registryRepository

@@ -90,7 +90,7 @@ export class TrainingsController {
 
   @Get('user/:userId')
   @Authorize('can_view_trainings')
-  findByUserId(@Param('userId') userId: string) {
+  findByUserId(@Param('userId', new ParseUUIDPipe()) userId: string) {
     return this.trainingsService.findByUserId(userId);
   }
 
@@ -146,7 +146,7 @@ export class TrainingsController {
 
   @Get('compliance/user/:userId')
   @Authorize('can_view_trainings')
-  getComplianceByUser(@Param('userId') userId: string) {
+  getComplianceByUser(@Param('userId', new ParseUUIDPipe()) userId: string) {
     return this.trainingsService.getComplianceByUser(userId);
   }
 

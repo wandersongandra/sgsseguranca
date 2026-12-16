@@ -2,8 +2,11 @@ name: Module Operability
 
 # Boots the real API against PostgreSQL 16 (RLS, non-privileged runtime role) and
 # Redis, probes every parameterless GET route of every module as a platform admin,
-# a tenant admin and a worker, and publishes a route matrix. Synthetic data only.
-# Not a required check: this proof runs on relevant same-repository PRs or manually.
+# a tenant admin and a worker, checks that every entity column exists in the
+# migrated schema, fuzzes every route (all methods) with hostile input and
+# publishes the matrices. Synthetic data only.
+# Not a required check: this proof runs on relevant same-repository PRs, every
+# Monday against main, or manually.
 
 on:
   pull_request:
@@ -13,6 +16,9 @@ on:
       - 'backend/**'
       - 'frontend/**'
       - 'infra/load-test/**'
+  schedule:
+    # Mondays 06:41 UTC (03:41 in Sao Paulo), away from the other weekly runs.
+    - cron: '41 6 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -184,12 +190,20 @@ jobs:
           MODULE_MATRIX_DIR: ${{ runner.temp }}/module-matrix
         run: npm run test:e2e:operability
 
+      - name: Fuzz every route with hostile input
+        if: ${{ !cancelled() }}
+        env:
+          MODULE_MATRIX_DIR: ${{ runner.temp }}/module-matrix
+        run: npm run test:e2e:fuzz
+
       - name: Add matrix to the job summary
         if: ${{ always() }}
         run: |
-          if [ -f "$RUNNER_TEMP/module-matrix/modules-matrix.md" ]; then
-            cat "$RUNNER_TEMP/module-matrix/modules-matrix.md" >> "$GITHUB_STEP_SUMMARY"
-          fi
+          for matrix in modules-matrix.md api-fuzz-matrix.md; do
+            if [ -f "$RUNNER_TEMP/module-matrix/$matrix" ]; then
+              cat "$RUNNER_TEMP/module-matrix/$matrix" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
 
       - name: Upload matrix (route paths and status codes only)
         if: ${{ always() }}
@@ -204,6 +218,7 @@ jobs:
     name: Browser operability (shard ${{ matrix.shard }}/4)
     if: >-
       github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule' ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     strategy:
       fail-fast: false
@@ -324,6 +339,7 @@ jobs:
     if: >-
       always() &&
       (github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule' ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
     needs: [browser-operability]
     runs-on: ubuntu-latest
@@ -379,6 +395,7 @@ jobs:
     name: DDS-DOS-001 concurrent upload memory check
     if: >-
       github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule' ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 60

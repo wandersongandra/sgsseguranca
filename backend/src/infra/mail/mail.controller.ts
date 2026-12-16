@@ -11,8 +11,8 @@ import {
   Request,
   Res,
   BadRequestException,
-  ServiceUnavailableException,
   Logger,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
@@ -410,7 +410,7 @@ export class MailController {
     });
 
     if (!result.recipients.length) {
-      throw new ServiceUnavailableException('Nenhum destinatário válido.');
+      throw new UnprocessableEntityException('Nenhum destinatário válido.');
     }
 
     return {

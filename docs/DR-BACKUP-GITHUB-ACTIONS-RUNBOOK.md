@@ -28,6 +28,8 @@ Cadastre os nomes abaixo em **Settings → Secrets and variables → Actions →
 
 As variáveis `DR_BACKUP_RETENTION_DAYS`, `DR_STORAGE_BACKUP_PREFIX`, `DR_STORAGE_REPLICA_FORCE_PATH_STYLE` e `DR_STORAGE_PROTECTION_LIMIT_PER_SOURCE` ficam em **Actions variables**, não em secrets. Não use o mesmo bucket ou as mesmas credenciais no primário e na réplica.
 
+O backup agendado (diário, 04:00 UTC) só roda quando a Actions variable `DR_BACKUP_ENABLED` vale `true`. Cadastre-a depois que os secrets estiverem completos e o primeiro backup manual (seção 4) terminar verde; antes disso a execução agendada aparece como *skipped*.
+
 ## 2. Criar e habilitar `sgs_backup` no Neon
 
 A migration `1709000000432-create-sgs-backup-read-role` cria `sgs_backup` como `NOLOGIN`, sem senha, sem associação a outros papéis, sem `BYPASSRLS` e sem privilégios de escrita. Ela concede `SELECT` e cria uma policy explícita `FOR SELECT TO sgs_backup USING (true)` para cada tabela que já tenha RLS ativo. O gate do CI reprova qualquer tabela RLS sem essa policy; o preflight de cada backup repete a verificação antes de chamar `pg_dump`.

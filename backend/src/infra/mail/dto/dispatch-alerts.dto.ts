@@ -1,5 +1,6 @@
-import { IsBoolean, IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsEmailList } from '../../../shared/validators/email-list.validator';
 
 export class DispatchAlertsDto {
   @ApiPropertyOptional({
@@ -7,6 +8,8 @@ export class DispatchAlertsDto {
   })
   @IsOptional()
   @IsString()
+  @MaxLength(4000)
+  @IsEmailList()
   to?: string;
 
   @ApiPropertyOptional({ description: 'Incluir envio via WhatsApp' })

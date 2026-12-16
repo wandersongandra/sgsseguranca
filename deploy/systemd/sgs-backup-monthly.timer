@@ -1,0 +1,11 @@
+[Unit]
+Description=Run SGS monthly PostgreSQL backup
+
+[Timer]
+OnCalendar=*-*-01 03:15:00
+Persistent=true
+RandomizedDelaySec=15m
+Unit=sgs-backup-monthly.service
+
+[Install]
+WantedBy=timers.target
