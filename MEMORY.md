@@ -71,7 +71,8 @@ Processo separado (`node dist/worker.js`). 8 workers: Mail, Reports, DocumentImp
 
 - Serviços usam exceções nativas do NestJS (BadRequestException, NotFoundException, etc.)
 - Resposta de erro: `{ success: false, statusCode, message, errorCode, error: { code, message, details, timestamp, path, requestId } }`
-- ValidationPipe: whitelist=true, forbidNonWhitelisted=true, transform=true
+- ValidationPipe: whitelist=true, forbidNonWhitelisted=true, transform=true, conversão implícita estrita (`StrictCoercionValidationPipe`): objeto onde o DTO espera texto, número ou data → 400; booleano como texto (`"false"`, `"0"`) chega como `false`; outro valor em campo booleano → 400
+- Body com mais de 32 níveis de aninhamento → 400 (`proto-pollution.middleware.ts`), antes de qualquer código recursivo
 - Paginação sempre com limite máximo
 - Auditoria: ações críticas logadas em `audit_logs`
 
