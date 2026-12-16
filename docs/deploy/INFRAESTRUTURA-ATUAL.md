@@ -1,5 +1,10 @@
 # Infraestrutura atual do SGS
 
+> **HISTÓRICO (dez/2026):** a VPS descrita aqui foi apagada e não há produção no ar. O caminho
+> de produção é o pacote [`deploy/`](../../deploy/README.md), e os fluxogramas atuais estão em
+> [`SGS-FLUXOGRAMA-COMPLETO.md`](../architecture/SGS-FLUXOGRAMA-COMPLETO.md). Este documento fica
+> só como registro do que existia antes.
+
 **Fonte de verdade operacional — verificada em 2026-08-15**
 
 Este documento separa produção, load test e infraestrutura histórica. Não contém

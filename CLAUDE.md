@@ -4,7 +4,7 @@
 
 SGS é um SaaS multi-tenant de SST (Saúde e Segurança do Trabalho) para empresas brasileiras. Gerencia APRs, Permissões de Trabalho (PTs), DDS, EPIs, treinamentos, exames ocupacionais, não conformidades, auditorias, assinaturas digitais, assistente IA Sophie, e conformidade LGPD.
 
-**Stack:** NestJS 11 + TypeORM + PostgreSQL + Redis/BullMQ (backend) | Next.js 16 App Router + React 19 + Tailwind CSS (frontend) | Puppeteer (PDFs) | Neon (DB) | Backblaze B2 (storage) | Vercel (frontend) | Hostinger VPS/Coolify (backend/worker)
+**Stack:** NestJS 11 + TypeORM + PostgreSQL 17 + Redis 7/BullMQ (backend) | Next.js 16 App Router + React 19 + Tailwind CSS (frontend) | Puppeteer (PDFs) | Storage S3 (Backblaze B2) | VPS com Docker Compose para frontend, API, worker, banco, Redis e ClamAV (pacote `deploy/`)
 
 **Node:** >=20 <25 | TypeScript strict mode
 
@@ -23,7 +23,7 @@ SGS é um SaaS multi-tenant de SST (Saúde e Segurança do Trabalho) para empres
 - Nunca usar URL com `-pooler` em `DATABASE_URL` (quebra RLS). `DATABASE_MIGRATION_URL` pode usar pooler.
 - Role runtime (`sgs_app`) sem `BYPASSRLS`. Role migrations (`owner`) com permissão DDL.
 - Índices: `CONCURRENTLY IF NOT EXISTS`. Migrations com `CREATE/DROP INDEX CONCURRENTLY` usam `transaction = false`.
-- Próximo timestamp de migration: `1709000000432` (confira antes a maior em `backend/src/infra/database/migrations/`).
+- Próximo timestamp de migration: `1709000000433` (confira antes a maior em `backend/src/infra/database/migrations/`).
 - Rota de admin em `/admin/queues` (Bull Board) com Basic Auth.
 
 ## Regras Absolutas — Frontend
@@ -52,7 +52,6 @@ raiz/
 │   │   ├── infra/              # Config, DB, mail, push, queue, storage
 │   │   └── shared/             # Guards, interceptors, middleware, filters, security, cache, redis, logging, observability, throttler, idempotency, tenant, dataloader
 │   ├── test/                   # E2E, load (k6), smoke tests
-│   ├── migrations/             # SQL manuais
 │   └── scripts/                # Scripts operacionais
 ├── frontend/                   # Next.js 16 App Router
 │   ├── app/                    # Páginas
@@ -73,8 +72,7 @@ raiz/
 │   └── public/
 ├── ops/                        # Scripts de operação
 ├── docs/                       # Runbooks, deploy, security
-├── cloudflare/                 # Config Cloudflare
-├── prompts/                    # Prompts IA
+├── deploy/                     # Pacote de produção e staging (Docker Compose na VPS)
 └── .github/workflows/          # 9 pipelines CI/CD
 ```
 
@@ -177,7 +175,7 @@ raiz/
 
 ## Database
 
-- **Produção:** PostgreSQL via Neon (endpoint direto, sem pooler)
+- **Produção (alvo):** PostgreSQL 17 no Compose da VPS, com TLS interno, RLS e pgBackRest. O banco anterior era o Neon.
 - **Dev:** SQLite (better-sqlite3) para desenvolvimento local
 - **ORM:** TypeORM 0.3 com migrations
 - **Migrations:** `backend/src/infra/database/migrations/` (compilado para `dist/`)
@@ -211,7 +209,7 @@ Três conexões lógicas configuradas via variáveis separadas:
 
 ## Workers (Processo Separado)
 
-Entry: `node dist/worker.js` (Coolify service separado)
+Entry: `node dist/worker.js` (serviço `worker` do Compose, separado da API)
 
 - `MailWorkerModule` — Email queue
 - `ReportsWorkerModule` — Geração de PDF
@@ -222,7 +220,7 @@ Entry: `node dist/worker.js` (Coolify service separado)
 - `ExpiryNotificationsWorkerModule` — Expirações
 - `DocumentRetentionWorkerModule` — Retenção
 
-Heartbeat do worker em Redis (`WORKER_HEARTBEAT_KEY`) para health check.
+Heartbeat do worker em Redis (`WORKER_HEARTBEAT_KEY`) para health check. Com `WORKER_HEARTBEAT_ENABLED=false` o worker nunca fica pronto.
 
 ---
 
@@ -230,35 +228,40 @@ Heartbeat do worker em Redis (`WORKER_HEARTBEAT_KEY`) para health check.
 
 | Componente | Plataforma |
 |---|---|
-| API (NestJS) | Hostinger VPS + Coolify (Docker) |
-| Worker | Hostinger VPS + Coolify (Docker) |
-| Frontend | Vercel |
-| DB | Neon (PostgreSQL) |
-| Redis | Self-hosted na mesma VPS (container `sgs-redis`, rede Docker interna) |
-| Storage | Backblaze B2 (S3-compatible) |
-| DR Storage | Backblaze B2 secundário |
+| Frontend (Next.js standalone) | VPS · Docker Compose |
+| API (NestJS) | VPS · Docker Compose |
+| Worker | VPS · Docker Compose |
+| DB | PostgreSQL 17 no Compose, TLS interno, pgBackRest |
+| Redis | Redis 7 no Compose, ACL `sgs_app`, rede interna |
+| Antivírus | ClamAV no Compose |
+| Entrada | Cloudflare Tunnel → Caddy (nenhuma porta publicada) |
+| Storage | S3 compatível (Backblaze B2); backups em bucket separado |
+| DR Storage | Bucket réplica do backup em modo manifesto (GitHub Actions) |
 
-**Infra atual (desde 2026-07-31):** VPS única na Hostinger (Brasil) hospeda API, Worker, Redis e ClamAV — todos via Coolify na mesma máquina, comunicando-se pela rede Docker interna `coolify`. Substituiu a VPS Vultr/Integrator (Virgínia, EUA), que tinha ~118-205ms de RTT até o banco/Redis por estar fora do Brasil. Detalhes completos: `docs/deploy/hostinger-coolify-infra-atual.md`.
+**Estado atual (dez/2026):** não há produção no ar. A VPS anterior (Hostinger + Coolify, com Neon e Vercel) foi apagada. O caminho de produção é o pacote `deploy/` (Hostinger KVM 4 em produção, KVM 2 em staging), validado de ponta a ponta pelo workflow `Disposable Deployment Validation`. Passo a passo e variáveis obrigatórias: `deploy/README.md`.
 
 ### Docker
-- `Dockerfile` — Multi-stage build (web, inclui Chromium para Puppeteer)
-- `Dockerfile.worker` — Multi-stage build (worker, Chromium reduzido)
+- `backend/Dockerfile` e `backend/Dockerfile.worker` — imagens da API e do worker usadas pelo `deploy/`
+- `frontend/Dockerfile` — frontend Next.js standalone
 - `ops/test/compose/docker-compose.e2e.yml` — PG 16 + Redis 7 + ClamAV (testes)
-- `docker-compose.observability.yml` — Jaeger + Prometheus + Grafana (dev)
+- `backend/docker-compose.observability.yml` — Jaeger + Prometheus + Grafana (dev)
 
 ### CI/CD (GitHub Actions)
 - `ci.yml` — Lint, type-check, test, build, migration validation, E2E, DR E2E, frontend
 - `security-scan.yml` — Varredura de segurança
 - `secret-guard.yml` — Prevenção de vazamento de secrets
 - `release-drafter.yml` — Release notes automáticos
-- `disaster-recovery-backup.yml` — Backup DR agendado
+- `disaster-recovery-backup.yml` / `disaster-recovery-restore.yml` — Backup DR em modo manifesto e restore isolado; o backup agendado só roda com a Actions variable `DR_BACKUP_ENABLED=true`
+- `deploy-validation.yml` — Sobe o Compose de produção num runner descartável: migrations, smoke, backup e restore
+- `module-operability.yml` — Varredura de leitura de todos os módulos, colunas das entidades contra o schema, fuzz de todas as rotas com entrada hostil e operabilidade no navegador (4 shards); em PRs e toda segunda-feira
+- `business-flows.yml` — Fluxos de negócio de ponta a ponta (emissão e validação); em PRs e toda segunda-feira
 - `required-checks.yml` — Quality gates
 
 ### Runbooks
-- `docs/deploy/hostinger-coolify-infra-atual.md` — Infra atual (Hostinger VPS, IPs, Coolify, Redis self-hosted) — **fonte da verdade**
-- `docs/deploy/INFRAESTRUTURA-ATUAL.md` — mapa consolidado de produção, load test e infraestrutura histórica
-- `docs/deploy/coolify-vultr-backend-web-worker.md` — Deploy (documento histórico, infra Vultr desativada)
-- `docs/deploy/COMO-COLOCAR-EM-PRODUCAO.md` — Checklist de deploy manual
+- `deploy/README.md` — Deploy na VPS (Compose, TLS do banco, roles, variáveis obrigatórias) — **fonte da verdade**
+- `docs/architecture/SGS-FLUXOGRAMA-COMPLETO.md` — Fluxogramas do sistema (topologia, pipeline, MFA, filas, DR, CI/CD, deploy)
+- `docs/DR-BACKUP-GITHUB-ACTIONS-RUNBOOK.md` — Backup e restore do DR
+- `docs/deploy/` — runbooks históricos (Hostinger/Coolify, Vultr, Vercel, Neon); não descrevem a produção atual
 - `backend/docs/security-hardening-operations.md` — Hardening
 - `backend/docs/RUNBOOK_PRODUCTION.md` — Operações em produção
 - `backend/docs/OBSERVABILITY.md` — Observabilidade
@@ -313,6 +316,8 @@ cd backend && npm run test:watch       # TDD mode
 cd backend && npm run type-check       # TypeScript check
 cd backend && npm run lint             # ESLint
 cd backend && npm run build            # Compilar
+cd backend && npm run test:e2e:operability  # Rotas de leitura, RLS e colunas das entidades (Postgres + Redis de E2E)
+cd backend && npm run test:e2e:fuzz         # Fuzz de todas as rotas com entrada hostil (Postgres + Redis de E2E)
 
 # Frontend
 cd frontend && npm run test:ci
@@ -340,7 +345,7 @@ Testes de carga em `backend/test/load/` com k6.
 
 | Variável | Descrição |
 |---|---|
-| `DATABASE_URL` | Neon direct (sem pooler), sslmode=require |
+| `DATABASE_URL` | Conexão direta (nunca pooler), TLS verificado em produção (`DATABASE_SSL=true`; CA interna via `NODE_EXTRA_CA_CERTS`) |
 | `JWT_SECRET` | Min 32 chars |
 | `JWT_REFRESH_SECRET` | Diferente do JWT_SECRET |
 | `FIELD_ENCRYPTION_KEY` | 32 bytes (hex/base64/UTF-8) |
