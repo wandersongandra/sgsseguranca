@@ -20,6 +20,10 @@ import { toast } from 'sonner';
 import { usersService, User } from '@/services/usersService';
 import { maskCpf } from '@/lib/format/cpf';
 import { authService } from '@/services/authService';
+import {
+  createStepUpCredential,
+  type StepUpCredentialMethod,
+} from '@/lib/step-up-credential';
 import { PaginationControls } from '@/components/PaginationControls';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { EmptyState, ErrorState, InlineLoadingState } from '@/components/ui/state';
@@ -54,6 +58,8 @@ export default function EmployeesPage() {
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [stepUpCode, setStepUpCode] = useState('');
+  const [stepUpMethod, setStepUpMethod] =
+    useState<StepUpCredentialMethod>('password');
   const [stepUpLoading, setStepUpLoading] = useState(false);
   const [stepUpError, setStepUpError] = useState<string | null>(null);
 
@@ -123,6 +129,7 @@ export default function EmployeesPage() {
     }
     setDeleteTargetId(id);
     setStepUpCode('');
+    setStepUpMethod('password');
     setStepUpError(null);
     setIsDeleteModalOpen(true);
   }
@@ -138,9 +145,13 @@ export default function EmployeesPage() {
       return;
     }
 
-    const trimmed = stepUpCode.trim();
-    if (!trimmed) {
-      toast.error('Informe o código de verificação MFA.');
+    const credential = createStepUpCredential(stepUpMethod, stepUpCode);
+    if (!credential) {
+      toast.error(
+        stepUpMethod === 'mfa'
+          ? 'Informe o código MFA (6 a 8 dígitos) ou um código de recuperação.'
+          : 'Informe sua senha.',
+      );
       return;
     }
 
@@ -148,13 +159,10 @@ export default function EmployeesPage() {
       setStepUpLoading(true);
       setStepUpError(null);
 
-      const stepUp =
-        /^\d{6,8}$/.test(trimmed)
-          ? await authService.verifyStepUp({ reason: 'user_delete', code: trimmed })
-          : await authService.verifyStepUp({
-              reason: 'user_delete',
-              password: trimmed,
-            });
+      const stepUp = await authService.verifyStepUp({
+        reason: 'user_delete',
+        ...credential,
+      });
 
       await usersService.delete(
         deleteTargetId,
@@ -168,7 +176,11 @@ export default function EmployeesPage() {
       setStepUpCode('');
     } catch (error) {
       logger.error('Erro ao excluir funcionario:', error);
-      setStepUpError('Código de verificação inválido ou erro na operação. Tente novamente.');
+      setStepUpError(
+        stepUpMethod === 'mfa'
+          ? 'Código inválido ou erro na operação. Tente novamente.'
+          : 'Senha incorreta ou erro na operação. Tente novamente.',
+      );
     } finally {
       setStepUpLoading(false);
     }
@@ -441,18 +453,41 @@ export default function EmployeesPage() {
           icon={<ShieldCheck className="h-5 w-5" />}
         />
         <ModalBody>
+          <label htmlFor="stepUpMethod" className="block text-sm font-medium text-[var(--ds-color-text-secondary)]">
+            Método de confirmação
+          </label>
+          <select
+            id="stepUpMethod"
+            value={stepUpMethod}
+            onChange={(e) => {
+              const method = e.target.value;
+              if (method !== 'password' && method !== 'mfa') return;
+              setStepUpMethod(method);
+              setStepUpCode('');
+              setStepUpError(null);
+            }}
+            disabled={stepUpLoading}
+            className="mt-1.5 mb-3 w-full rounded-md border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-sm text-[var(--ds-color-text-primary)]"
+          >
+            <option value="password">Senha atual</option>
+            <option value="mfa">Código MFA ou de recuperação</option>
+          </select>
           <label htmlFor="stepUpCode" className="block text-sm font-medium text-[var(--ds-color-text-secondary)]">
-            Código de verificação MFA
+            {stepUpMethod === 'mfa' ? 'Código MFA ou de recuperação' : 'Senha atual'}
           </label>
           <Input
             id="stepUpCode"
-            type="text"
-            inputMode="numeric"
-            placeholder="Digite o código de 6 a 8 dígitos"
+            type={stepUpMethod === 'mfa' ? 'text' : 'password'}
+            inputMode={stepUpMethod === 'mfa' ? 'text' : undefined}
+            placeholder={
+              stepUpMethod === 'mfa'
+                ? '6 a 8 dígitos ou XXXX-XXXX-XXXX-XXXX'
+                : 'Digite sua senha'
+            }
             value={stepUpCode}
             onChange={(e) => setStepUpCode(e.target.value)}
             disabled={stepUpLoading}
-            autoComplete="one-time-code"
+            autoComplete={stepUpMethod === 'mfa' ? 'one-time-code' : 'current-password'}
             aria-invalid={!!stepUpError}
             className="mt-1.5"
           />
