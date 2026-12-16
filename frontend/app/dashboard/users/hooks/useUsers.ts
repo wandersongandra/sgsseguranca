@@ -3,6 +3,10 @@ import { usersService, User, UserIdentityType } from '@/services/usersService';
 import { handleApiError } from '@/lib/error-handler';
 import { toast } from 'sonner';
 import { authService } from '@/services/authService';
+import {
+  createStepUpCredential,
+  type StepUpCredentialMethod,
+} from '@/lib/step-up-credential';
 import { selectedTenantStore } from '@/lib/selectedTenantStore';
 import { sessionStore } from '@/lib/sessionStore';
 
@@ -27,6 +31,8 @@ export function useUsers() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [stepUpValue, setStepUpValue] = useState('');
+  const [stepUpMethod, setStepUpMethod] =
+    useState<StepUpCredentialMethod>('password');
   const [pendingDeleteAction, setPendingDeleteAction] =
     useState<PendingDeleteAction>('gdpr_erasure');
 
@@ -66,9 +72,13 @@ export function useUsers() {
     if (!confirmDeleteId) return;
     setDeleteLoading(true);
     try {
-      const trimmed = stepUpValue.trim();
-      if (!trimmed) {
-        toast.error('Confirme com senha ou código MFA.');
+      const credential = createStepUpCredential(stepUpMethod, stepUpValue);
+      if (!credential) {
+        toast.error(
+          stepUpMethod === 'mfa'
+            ? 'Informe o código MFA (6 a 8 dígitos) ou um código de recuperação.'
+            : 'Informe sua senha.',
+        );
         return;
       }
 
@@ -76,16 +86,7 @@ export function useUsers() {
         pendingDeleteAction === 'hard_delete'
           ? 'user_delete'
           : 'user_gdpr_erasure';
-      const stepUp =
-        /^\d{6,8}$/.test(trimmed)
-          ? await authService.verifyStepUp({
-              reason,
-              code: trimmed,
-            })
-          : await authService.verifyStepUp({
-              reason,
-              password: trimmed,
-            });
+      const stepUp = await authService.verifyStepUp({ reason, ...credential });
 
       if (pendingDeleteAction === 'hard_delete') {
         await usersService.delete(
@@ -106,12 +107,13 @@ export function useUsers() {
       }
       setConfirmDeleteId(null);
       setStepUpValue('');
+      setStepUpMethod('password');
     } catch (error) {
       handleApiError(error, 'Usuário');
     } finally {
       setDeleteLoading(false);
     }
-  }, [confirmDeleteId, pendingDeleteAction, stepUpValue]);
+  }, [confirmDeleteId, pendingDeleteAction, stepUpMethod, stepUpValue]);
 
   const filteredUsers = useMemo(() => {
     const term = searchTerm.toLowerCase();
@@ -141,6 +143,8 @@ export function useUsers() {
     deleteLoading,
     stepUpValue,
     setStepUpValue,
+    stepUpMethod,
+    setStepUpMethod,
     pendingDeleteAction,
     loadUsers,
   };

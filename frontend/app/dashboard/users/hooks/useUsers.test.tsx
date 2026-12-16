@@ -163,4 +163,72 @@ describe('useUsers', () => {
     expect(result.current.users.map((u) => u.id)).toEqual(['user-1']);
     expect(toast.success).toHaveBeenCalled();
   });
+
+  it('envia uma senha só de dígitos como senha, sem deduzir que é código MFA', async () => {
+    hardDeleteMock.mockResolvedValue(undefined);
+
+    const { result } = renderHook(() => useUsers());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    act(() => {
+      result.current.requestHardDelete('user-1');
+    });
+    act(() => {
+      result.current.setStepUpValue('12345678');
+    });
+    await act(async () => {
+      await result.current.confirmDelete();
+    });
+
+    expect(verifyStepUpMock).toHaveBeenCalledWith({
+      reason: 'user_delete',
+      password: '12345678',
+    });
+  });
+
+  it('envia o código de recuperação como código quando o método MFA é escolhido', async () => {
+    gdprErasureMock.mockResolvedValue(undefined);
+
+    const { result } = renderHook(() => useUsers());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    act(() => {
+      result.current.requestGdprErase('user-2');
+      result.current.setStepUpMethod('mfa');
+    });
+    act(() => {
+      result.current.setStepUpValue('aaaa-bbbb-cccc-dddd');
+    });
+    await act(async () => {
+      await result.current.confirmDelete();
+    });
+
+    expect(verifyStepUpMock).toHaveBeenCalledWith({
+      reason: 'user_gdpr_erasure',
+      code: 'AAAA-BBBB-CCCC-DDDD',
+    });
+    expect(result.current.stepUpMethod).toBe('password');
+  });
+
+  it('não chama a API quando o código MFA está mal formado', async () => {
+    const { result } = renderHook(() => useUsers());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    act(() => {
+      result.current.requestHardDelete('user-1');
+      result.current.setStepUpMethod('mfa');
+    });
+    act(() => {
+      result.current.setStepUpValue('senha-errada');
+    });
+    await act(async () => {
+      await result.current.confirmDelete();
+    });
+
+    expect(verifyStepUpMock).not.toHaveBeenCalled();
+    expect(hardDeleteMock).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith(
+      'Informe o código MFA (6 a 8 dígitos) ou um código de recuperação.',
+    );
+  });
 });
