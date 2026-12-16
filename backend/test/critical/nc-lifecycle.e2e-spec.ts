@@ -162,7 +162,7 @@ describeE2E('E2E Critical - Nonconformity lifecycle', () => {
     expect((reloaded.body as CorrectiveActionResponse).source_id).toBeNull();
   });
 
-  it('deve verificar comportamento ao tentar fechar NC sem evidência', async () => {
+  it('deve bloquear com 422 o encerramento de NC sem os requisitos de eficácia', async () => {
     const tenantA = testApp.getTenant('tenantA');
     const createRes = await testApp
       .request()
@@ -197,15 +197,22 @@ describeE2E('E2E Critical - Nonconformity lifecycle', () => {
       status: NcStatus.ENCERRADA,
     });
 
-    const closeAllowed = [200, 201].includes(closeWithoutEvidence.status);
-    if (closeAllowed) {
-      expect((closeWithoutEvidence.body as NonConformityResponse).status).toBe(
-        NcStatus.ENCERRADA,
+    expect(closeWithoutEvidence.status).toBe(422);
+    expect(
+      String((closeWithoutEvidence.body as { message?: string }).message ?? ''),
+    ).toContain('evidências da verificação de eficácia');
+
+    const rows: Array<{ status?: string; closed_at?: string | null }> =
+      await testApp.setupQuery(
+        `
+          SELECT status, closed_at
+          FROM nonconformities
+          WHERE id = $1
+        `,
+        [ncId],
       );
-      // TODO: Implementar validação de evidência obrigatória
-    } else {
-      expect([400, 422]).toContain(closeWithoutEvidence.status);
-    }
+    expect(rows[0]?.status).toBe(NcStatus.AGUARDANDO_VALIDACAO);
+    expect(rows[0]?.closed_at).toBeNull();
   });
 
   it('deve fechar NC com evidência anexada e preencher closed_at/resolved_by', async () => {
@@ -348,5 +355,74 @@ describeE2E('E2E Critical - Nonconformity lifecycle', () => {
     expect(crossTenant.status).toBe(404);
   });
 
-  it.todo('should require evidence before closing NC');
+  it('deve exigir a evidência da verificação de eficácia mesmo com os demais requisitos preenchidos', async () => {
+    const tenantA = testApp.getTenant('tenantA');
+    const createRes = await testApp
+      .request()
+      .post('/nonconformities')
+      .set(testApp.authHeaders(adminTenantA))
+      .set(csrfHeaders)
+      .send(buildNcPayload({ siteId: tenantA.siteId, suffix: '006' }));
+    expect(createRes.status).toBe(201);
+    const ncId = String((createRes.body as NonConformityResponse).id);
+
+    for (const status of [
+      NcStatus.EM_ANDAMENTO,
+      NcStatus.AGUARDANDO_VALIDACAO,
+    ]) {
+      const moved = await transitionStatus({
+        testApp,
+        session: adminTenantA,
+        csrfHeaders,
+        ncId,
+        status,
+      });
+      expect(moved.status).toBe(200);
+    }
+
+    const fillRes = await testApp
+      .request()
+      .patch(`/nonconformities/${ncId}`)
+      .set(testApp.authHeaders(adminTenantA))
+      .set(csrfHeaders)
+      .send({
+        acao_definitiva_descricao:
+          'Instalação de guarda de proteção na máquina',
+        acao_definitiva_responsavel: 'Técnico de Manutenção',
+        acao_definitiva_prazo: '2026-04-01',
+        verificacao_resultado: 'Sim',
+        verificacao_data: '2026-04-02',
+        verificacao_responsavel: 'Técnico SST',
+        assinatura_responsavel_area: 'Supervisor de turno',
+        assinatura_tecnico_auditor: 'Técnico SST',
+      });
+    expect(fillRes.status).toBe(200);
+
+    const withoutEvidence = await transitionStatus({
+      testApp,
+      session: adminTenantA,
+      csrfHeaders,
+      ncId,
+      status: NcStatus.ENCERRADA,
+    });
+    expect(withoutEvidence.status).toBe(422);
+    expect((withoutEvidence.body as { message?: string }).message).toBe(
+      'Não é possível encerrar a não conformidade. Preencha: evidências da verificação de eficácia.',
+    );
+
+    // A assinatura atesta o encerramento: com as duas assinaturas gravadas a
+    // NC fica imutável, então a evidência que falta não pode mais ser
+    // incluída nesta revisão. O teste 003 cobre o encerramento completo.
+    const rows: Array<{ status?: string; closed_at?: string | null }> =
+      await testApp.setupQuery(
+        `
+          SELECT status, closed_at
+          FROM nonconformities
+          WHERE id = $1
+        `,
+        [ncId],
+      );
+    expect(rows[0]?.status).toBe(NcStatus.AGUARDANDO_VALIDACAO);
+    expect(rows[0]?.closed_at).toBeNull();
+  });
 });
