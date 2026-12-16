@@ -184,7 +184,7 @@ Ordem real, de `backend/src/main.ts` (camada Express) e `AppModule.configure()` 
 ```mermaid
 flowchart TD
     REQ([Request via Caddy]) --> PROXY[Proxy confiável autenticado<br/>cabeçalho assinado pelo Caddy]
-    PROXY --> EXPRESS[Compression · Helmet com CSP por nonce<br/>cookie-parser · body até 5 MB<br/>bloqueio de prototype pollution]
+    PROXY --> EXPRESS[Compression · Helmet com CSP por nonce<br/>cookie-parser · body até 5 MB<br/>bloqueio de prototype pollution<br/>e de body com mais de 32 níveis]
     EXPRESS --> CSRF{CSRF válido?}
     CSRF -- não --> R403[403]
     CSRF -- sim --> CTX[RequestContext · SentryTrace<br/>PaginationClamp]
@@ -199,7 +199,9 @@ flowchart TD
     GUARDS --> OK{Token válido, não revogado,<br/>permissão e cota OK?}
     OK -- não --> R4XX[401 · 403 · 429]
     OK -- sim --> INTER[Interceptors<br/>métricas · log · idempotência · timeout<br/>ação de segurança · auditoria de leitura]
-    INTER --> SVC[Service]
+    INTER --> PIPE{DTO válido?<br/>ValidationPipe estrita}
+    PIPE -- não --> R400[400 · campo fora do DTO<br/>ou tipo trocado]
+    PIPE -- sim --> SVC[Service]
     SVC --> RLSSET[SET LOCAL<br/>app.current_company_id]
     RLSSET --> DB[(PostgreSQL<br/>RLS filtra por tenant)]
     DB --> RESP([Response<br/>erros passam pelo AllExceptionsFilter])

@@ -3,6 +3,7 @@ import type { INestApplication } from '@nestjs/common';
 import { json, urlencoded } from 'express';
 import { nulByteGuardMiddleware } from '../middleware/nul-byte-guard.middleware';
 import { protoPollutionMiddleware } from '../middleware/proto-pollution.middleware';
+import { StrictCoercionValidationPipe } from './strict-coercion-validation.pipe';
 
 /** Maior corpo JSON ou de formulário aceito pela API. */
 export const REQUEST_BODY_LIMIT = '5mb';
@@ -25,9 +26,13 @@ export function applyRequestBodyParsing(app: INestApplication): void {
 /**
  * ValidationPipe global da API: descarta e rejeita campos fora do DTO,
  * converte tipos de query/params e resume os três primeiros erros na mensagem.
+ *
+ * A conversão implícita não pode trocar o valor enviado: objeto onde o DTO
+ * espera texto, número ou data é recusado, e booleano escrito como texto
+ * ("false", "0") chega com o valor certo. Ver `StrictCoercionValidationPipe`.
  */
 export function createGlobalValidationPipe(): ValidationPipe {
-  return new ValidationPipe({
+  return new StrictCoercionValidationPipe({
     whitelist: true,
     forbidNonWhitelisted: true,
     transform: true,

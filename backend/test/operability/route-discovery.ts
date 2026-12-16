@@ -34,6 +34,8 @@ export type DiscoveredEndpoint = Omit<DiscoveredRoute, 'method'> & {
    * class-validator properties of its body DTO); `null` when unknown.
    */
   bodyFields: string[] | null;
+  /** The body is a class DTO validated by the global ValidationPipe. */
+  bodyDto: boolean;
   /** Query properties the handler reads or validates. */
   queryFields: string[];
 };
@@ -64,7 +66,10 @@ type RouteArgument = { index: number; data?: unknown };
 function describeInputs(
   controller: Type<unknown>,
   handlerName: string,
-): Pick<DiscoveredEndpoint, 'readsBody' | 'bodyFields' | 'queryFields'> {
+): Pick<
+  DiscoveredEndpoint,
+  'readsBody' | 'bodyFields' | 'bodyDto' | 'queryFields'
+> {
   const args = (Reflect.getMetadata(
     ROUTE_ARGS_METADATA,
     controller,
@@ -78,6 +83,7 @@ function describeInputs(
 
   let readsBody = false;
   let bodyShapeKnown = false;
+  let bodyDto = false;
   const bodyFields = new Set<string>();
   const queryFields = new Set<string>();
 
@@ -94,6 +100,7 @@ function describeInputs(
         : validatedProperties(paramTypes[argument.index]);
       if (fields.length > 0) {
         bodyShapeKnown = true;
+        bodyDto = bodyDto || name === null;
         fields.forEach((field) => bodyFields.add(field));
       }
     } else if (type === Number(RouteParamtypes.QUERY)) {
@@ -106,6 +113,7 @@ function describeInputs(
   return {
     readsBody,
     bodyFields: bodyShapeKnown ? [...bodyFields].sort() : null,
+    bodyDto,
     queryFields: [...queryFields].sort(),
   };
 }
