@@ -303,6 +303,9 @@
     "multer": "^2.3.0",
     "fast-xml-parser": ">=5.10.1",
     "@opentelemetry/propagator-jaeger": ">=2.9.0",
-    "ejs": "^5.0.2"
+    "ejs": "^5.0.2",
+    "bullmq": {
+      "semver": "7.8.6"
+    }
   }
 }
