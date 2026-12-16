@@ -243,7 +243,6 @@ Heartbeat do worker em Redis (`WORKER_HEARTBEAT_KEY`) para health check. Com `WO
 ### Docker
 - `backend/Dockerfile` e `backend/Dockerfile.worker` — imagens da API e do worker usadas pelo `deploy/`
 - `frontend/Dockerfile` — frontend Next.js standalone
-- `Dockerfile` e `Dockerfile.worker` na raiz — builds do Coolify antigo; saem quando a documentação histórica for arquivada
 - `ops/test/compose/docker-compose.e2e.yml` — PG 16 + Redis 7 + ClamAV (testes)
 - `backend/docker-compose.observability.yml` — Jaeger + Prometheus + Grafana (dev)
 
