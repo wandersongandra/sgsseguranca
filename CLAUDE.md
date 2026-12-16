@@ -251,8 +251,10 @@ Heartbeat do worker em Redis (`WORKER_HEARTBEAT_KEY`) para health check. Com `WO
 - `security-scan.yml` — Varredura de segurança
 - `secret-guard.yml` — Prevenção de vazamento de secrets
 - `release-drafter.yml` — Release notes automáticos
-- `disaster-recovery-backup.yml` / `disaster-recovery-restore.yml` — Backup DR em modo manifesto e restore isolado
+- `disaster-recovery-backup.yml` / `disaster-recovery-restore.yml` — Backup DR em modo manifesto e restore isolado; o backup agendado só roda com a Actions variable `DR_BACKUP_ENABLED=true`
 - `deploy-validation.yml` — Sobe o Compose de produção num runner descartável: migrations, smoke, backup e restore
+- `module-operability.yml` — Varredura de leitura de todos os módulos, colunas das entidades contra o schema, fuzz de todas as rotas com entrada hostil e operabilidade no navegador (4 shards); em PRs e toda segunda-feira
+- `business-flows.yml` — Fluxos de negócio de ponta a ponta (emissão e validação); em PRs e toda segunda-feira
 - `required-checks.yml` — Quality gates
 
 ### Runbooks
@@ -314,6 +316,8 @@ cd backend && npm run test:watch       # TDD mode
 cd backend && npm run type-check       # TypeScript check
 cd backend && npm run lint             # ESLint
 cd backend && npm run build            # Compilar
+cd backend && npm run test:e2e:operability  # Rotas de leitura, RLS e colunas das entidades (Postgres + Redis de E2E)
+cd backend && npm run test:e2e:fuzz         # Fuzz de todas as rotas com entrada hostil (Postgres + Redis de E2E)
 
 # Frontend
 cd frontend && npm run test:ci
