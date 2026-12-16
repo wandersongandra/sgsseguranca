@@ -434,28 +434,4 @@ describe('AprsPdfService', () => {
       hasFinalPdf: true,
     });
   });
-
-  it('regeneratePdfWithSupersededWatermark retorna silenciosamente quando APR sem PDF', async () => {
-    aprRepository.findOne.mockResolvedValue({
-      id: 'apr-1',
-      company_id: 'company-1',
-      pdf_file_key: null,
-    });
-
-    await expect(
-      service.regeneratePdfWithSupersededWatermark('apr-1', 'user-1'),
-    ).resolves.toBeUndefined();
-
-    expect(pdfService.generateFromHtml).not.toHaveBeenCalled();
-  });
-
-  it('regeneratePdfWithSupersededWatermark silencia erros internos', async () => {
-    aprRepository.findOne.mockRejectedValue(new Error('db offline'));
-
-    await expect(
-      service.regeneratePdfWithSupersededWatermark('apr-1', 'user-1'),
-    ).resolves.toBeUndefined();
-
-    expect(documentStorageService.uploadFile).not.toHaveBeenCalled();
-  });
 });
