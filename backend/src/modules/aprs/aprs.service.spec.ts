@@ -2142,16 +2142,11 @@ describe('AprsService', () => {
     (aprRepository as unknown as { create: jest.Mock }).create = jest.fn(
       (input: Partial<Apr>) => ({ ...input, id: 'apr-v2' }) as unknown as Apr,
     );
-
-    jest
-      .spyOn(
-        service['aprsPdfService'] as Pick<
-          AprsPdfService,
-          'regeneratePdfWithSupersededWatermark'
-        >,
-        'regeneratePdfWithSupersededWatermark',
-      )
-      .mockResolvedValue(undefined);
+    // A versão anterior tem PDF final emitido.
+    aprRepository.findOne.mockResolvedValue({
+      ...original,
+      pdf_file_key: 'documents/company-1/aprs/apr-root/final.pdf',
+    });
 
     const result = await service.createNewVersion('apr-root', 'user-1');
 
@@ -2167,6 +2162,12 @@ describe('AprsService', () => {
         status: AprStatus.PENDENTE,
       }),
     );
+
+    // O PDF final da versão anterior fica como foi emitido: nada é
+    // renderizado nem gravado em segundo plano.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(pdfService.generateFromHtml).not.toHaveBeenCalled();
+    expect(documentStorageService.uploadFile).not.toHaveBeenCalled();
   });
 
   it('cria nova versão usando MAX da cadeia quando já existem versões superiores', async () => {
@@ -2234,16 +2235,6 @@ describe('AprsService', () => {
     (aprRepository as unknown as { create: jest.Mock }).create = jest.fn(
       (input: Partial<Apr>) => ({ ...input, id: 'apr-v4' }) as unknown as Apr,
     );
-
-    jest
-      .spyOn(
-        service['aprsPdfService'] as Pick<
-          AprsPdfService,
-          'regeneratePdfWithSupersededWatermark'
-        >,
-        'regeneratePdfWithSupersededWatermark',
-      )
-      .mockResolvedValue(undefined);
 
     const result = await service.createNewVersion('apr-root', 'user-2');
 
