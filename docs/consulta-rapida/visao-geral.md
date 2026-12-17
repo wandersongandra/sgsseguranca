@@ -29,7 +29,7 @@ O projeto esta dividido principalmente em 3 partes:
 
 ### Backend
 
-- stack: NestJS 11 + TypeORM
+- stack: NestJS 12 + TypeORM
 - pasta principal: `backend/`
 - responsavel por API, regras de dominio, seguranca, RBAC, tenant scoping, storage e jobs
 

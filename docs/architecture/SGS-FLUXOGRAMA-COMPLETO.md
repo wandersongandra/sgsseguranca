@@ -80,7 +80,7 @@ flowchart LR
     subgraph VPS[VPS · Docker Compose]
         CADDY[Caddy<br/>proxy interno<br/>limite de upload por rota]
         FE[Frontend<br/>Next.js 16 standalone<br/>/validar · /assinar]
-        API[API<br/>NestJS 11 · :3001]
+        API[API<br/>NestJS 12 · :3001]
         WORKER[Worker<br/>node dist/worker.js · :8080]
         PG[(PostgreSQL 17<br/>RLS · TLS interno)]
         REDIS[(Redis 7<br/>ACL sgs_app<br/>auth · cache · fila)]
@@ -123,7 +123,7 @@ flowchart LR
 | Componente | Imagem / processo | Observação |
 |---|---|---|
 | Frontend | Next.js 16 standalone | Antes na Vercel; agora no mesmo Compose |
-| API | NestJS 11 (`node dist/main.js`) | `NODE_ENV=production`, TLS verificado no banco |
+| API | NestJS 12 (`node dist/main.js`) | `NODE_ENV=production`, TLS verificado no banco |
 | Worker | NestJS (`node dist/worker.js`) | Só fica pronto com heartbeat ligado |
 | PostgreSQL | 17 + pgBackRest | Migrations rodam como comando separado, nunca no boot |
 | Redis | 7, ACL com usuário `default` desligado | Rede interna, `REDIS_ALLOW_INSECURE_INTERNAL=true` |

@@ -30,7 +30,7 @@ flowchart LR
     end
 
     subgraph APP[Aplicacao principal]
-        API[Backend Web<br/>NestJS 11<br/>VPS · Docker Compose]
+        API[Backend Web<br/>NestJS 12<br/>VPS · Docker Compose]
         WS[Gateway de notificacoes<br/>WebSocket / Socket.IO]
         AUTH[Auth + RBAC + CSRF<br/>Consentimento IA]
         TENANT[TenantMiddleware + AsyncLocalStorage<br/>TenantDbContextService]

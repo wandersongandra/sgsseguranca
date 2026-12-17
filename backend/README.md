@@ -4,7 +4,7 @@ Backend em NestJS para o SGS, Sistema de Gestão de Segurança.
 
 ## Requisitos
 
-- Node.js 20+
+- Node.js 22
 - PostgreSQL
 - Redis
 

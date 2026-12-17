@@ -3,7 +3,7 @@
 <p align="left">
   <img alt="TypeScript em modo strict" src="https://img.shields.io/badge/TypeScript-strict-3178C6?style=flat-square">
   <img alt="Next.js 16" src="https://img.shields.io/badge/Next.js-16-000000?style=flat-square">
-  <img alt="NestJS 11" src="https://img.shields.io/badge/NestJS-11-E0234E?style=flat-square">
+  <img alt="NestJS 12" src="https://img.shields.io/badge/NestJS-12-E0234E?style=flat-square">
   <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-production-336791?style=flat-square">
   <img alt="Arquitetura SaaS multi-tenant" src="https://img.shields.io/badge/SaaS-multi--tenant-0F766E?style=flat-square">
   <img alt="LGPD by design" src="https://img.shields.io/badge/LGPD-by--design-1F2937?style=flat-square">
@@ -81,7 +81,7 @@ A arquitetura separa responsabilidades para reduzir acoplamento e permitir evolu
 
 ### Backend
 
-- NestJS 11
+- NestJS 12
 - TypeORM
 - PostgreSQL
 - Redis
