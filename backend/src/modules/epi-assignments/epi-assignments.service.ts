@@ -379,7 +379,10 @@ export class EpiAssignmentsService {
         if (!assignment) {
           throw new NotFoundException(`Ficha EPI com ID ${id} não encontrada.`);
         }
-        this.assertAssignmentMutable(assignment);
+        // Devolução e substituição são eventos novos, posteriores à entrega:
+        // valem também para ficha assinada ou com PDF final. Só os campos do
+        // evento mudam (status, data, motivo, assinatura da devolução); a
+        // entrega assinada e o PDF emitido ficam como estão.
         if (assignment.status !== 'entregue') {
           throw new BadRequestException(
             `Somente fichas entregues podem ser devolvidas. Status atual: ${assignment.status}.`,
@@ -401,8 +404,10 @@ export class EpiAssignmentsService {
         );
         assignment.status = 'devolvido';
         assignment.devolvido_em = new Date();
-        assignment.motivo_devolucao = dto.motivo_devolucao;
-        assignment.observacoes = dto.observacoes || assignment.observacoes;
+        assignment.motivo_devolucao = this.composeEventReason(
+          dto.motivo_devolucao,
+          dto.observacoes,
+        );
         assignment.assinatura_devolucao = assinaturaDevolucao;
         assignment.updated_by_id = actorId;
         const result = await repo.save(assignment);
@@ -462,19 +467,21 @@ export class EpiAssignmentsService {
         if (!assignment) {
           throw new NotFoundException(`Ficha EPI com ID ${id} não encontrada.`);
         }
-        this.assertAssignmentMutable(assignment);
+        // Devolução e substituição são eventos novos, posteriores à entrega:
+        // valem também para ficha assinada ou com PDF final. Só os campos do
+        // evento mudam (status, data, motivo, assinatura da devolução); a
+        // entrega assinada e o PDF emitido ficam como estão.
         if (assignment.status !== 'entregue') {
           throw new BadRequestException(
             'Somente fichas em uso podem ser marcadas como substituídas.',
           );
         }
         assignment.status = 'substituido';
-        assignment.observacoes =
-          `${assignment.observacoes || ''}\nSubstituição: ${dto.motivo_substituicao}`.trim();
-        if (dto.observacoes) {
-          assignment.observacoes =
-            `${assignment.observacoes}\n${dto.observacoes}`.trim();
-        }
+        assignment.devolvido_em = new Date();
+        assignment.motivo_devolucao = this.composeEventReason(
+          `Substituição: ${dto.motivo_substituicao}`,
+          dto.observacoes,
+        );
         assignment.updated_by_id = actorId;
         const result = await repo.save(assignment);
 
@@ -726,6 +733,17 @@ export class EpiAssignmentsService {
         url: null,
       };
     }
+  }
+
+  /** Motivo e observações do evento de devolução ou substituição. */
+  private composeEventReason(
+    reason?: string,
+    notes?: string,
+  ): string | undefined {
+    const parts = [reason?.trim(), notes?.trim()].filter(
+      (part): part is string => Boolean(part),
+    );
+    return parts.length > 0 ? parts.join('\nObservações: ') : undefined;
   }
 
   private assertAssignmentMutable(assignment: EpiAssignment): void {
