@@ -105,16 +105,22 @@ jobs:
       FLOWS_VOLUME: '2'
       FLOWS_CONCURRENCY: '1'
       FLOWS_REPEAT: '1'
-      FLOWS_PDF_GALLERY_DIR: ${{ runner.temp }}/pdf-gallery/api
-      FLOWS_SYNTHETIC_PHOTO_PATH: ${{ runner.temp }}/pdf-gallery/foto-sintetica.png
-      PDF_GALLERY_ROOT: ${{ runner.temp }}/pdf-gallery
-      PDF_GALLERY_DIR: ${{ runner.temp }}/pdf-gallery/templates
-      PDF_GALLERY_SYNTHETIC_PHOTO_PATH: ${{ runner.temp }}/pdf-gallery/foto-sintetica.png
       NEXT_PUBLIC_APP_URL: https://sgs.test.invalid
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Gallery paths
+        # The runner context is not available in job-level env.
+        run: |
+          {
+            echo "FLOWS_PDF_GALLERY_DIR=$RUNNER_TEMP/pdf-gallery/api"
+            echo "FLOWS_SYNTHETIC_PHOTO_PATH=$RUNNER_TEMP/pdf-gallery/foto-sintetica.png"
+            echo "PDF_GALLERY_ROOT=$RUNNER_TEMP/pdf-gallery"
+            echo "PDF_GALLERY_DIR=$RUNNER_TEMP/pdf-gallery/templates"
+            echo "PDF_GALLERY_SYNTHETIC_PHOTO_PATH=$RUNNER_TEMP/pdf-gallery/foto-sintetica.png"
+          } >> "$GITHUB_ENV"
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
