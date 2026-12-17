@@ -251,6 +251,7 @@ jobs:
         working-directory: frontend
         run: |
           npm ci
+          bash ../.github/scripts/disable-third-party-apt-sources.sh
           npx playwright install --with-deps chromium
 
       - name: Type-check frontend and browser suite
