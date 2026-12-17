@@ -219,6 +219,12 @@ ENTREGUE → DEVOLVIDO
 SUBSTITUIDO
 ```
 
+Toda ficha nasce com a assinatura de entrega. Devolução e substituição são
+eventos novos e valem também para ficha assinada ou com PDF final: gravam só
+status, data (`devolvido_em`), motivo (`motivo_devolucao`) e, na devolução, a
+assinatura própria (`assinatura_devolucao`). A entrega assinada e o PDF emitido
+não mudam. A edição dos dados da entrega continua bloqueada depois da assinatura.
+
 ---
 
 ## Document Import Pipeline

@@ -1,8 +1,4 @@
-import {
-  BadRequestException,
-  ConflictException,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Repository } from 'typeorm';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { EpiAssignment } from './entities/epi-assignment.entity';
@@ -471,6 +467,7 @@ describe('EpiAssignmentsService', () => {
         operation: 'return',
         label: 'PDF final',
         state: {
+          assinatura_entrega: { signature_hash: 'signed-hash' } as never,
           pdf_file_key: 'documents/company-1/epi/final.pdf',
         },
       },
@@ -486,30 +483,72 @@ describe('EpiAssignmentsService', () => {
         operation: 'replace',
         label: 'PDF final',
         state: {
+          assinatura_entrega: { signature_hash: 'signed-hash' } as never,
           pdf_file_key: 'documents/company-1/epi/final.pdf',
         },
       },
     ])(
-      '$operation rejeita mutação após $label',
+      '$operation registra evento novo após $label sem mexer na entrega',
       async ({ operation, state }) => {
-        const { service, events } = harness({ ...entregue(), ...state });
-        const mutation =
+        const delivery = {
+          ...entregue(),
+          ...state,
+          entregue_em: new Date('2026-11-10T12:00:00Z'),
+          observacoes: 'Entregue no almoxarifado',
+        } as EpiAssignment;
+        const signedStamp = delivery.assinatura_entrega;
+        const { service, events } = harness(delivery);
+
+        const result =
           operation === 'return'
-            ? service.returnAssignment(
+            ? await service.returnAssignment(
                 'assignment-1',
                 {
                   motivo_devolucao: 'fim do uso',
+                  observacoes: 'sem avarias',
                   assinatura_devolucao: signature,
                 },
                 'actor-1',
               )
-            : service.replaceAssignment(
+            : await service.replaceAssignment(
                 'assignment-1',
-                { motivo_substituicao: 'desgaste' },
+                { motivo_substituicao: 'desgaste', observacoes: 'trocado' },
                 'actor-1',
               );
 
-        await expect(mutation).rejects.toBeInstanceOf(ConflictException);
+        expect(events).toEqual(['save', 'stock', 'audit', 'commit']);
+        expect(result.status).toBe(
+          operation === 'return' ? 'devolvido' : 'substituido',
+        );
+        expect(result.devolvido_em).toBeInstanceOf(Date);
+        expect(result.motivo_devolucao).toBe(
+          operation === 'return'
+            ? 'fim do uso\nObservações: sem avarias'
+            : 'Substituição: desgaste\nObservações: trocado',
+        );
+        // A entrega assinada e o PDF emitido não mudam.
+        expect(result.assinatura_entrega).toBe(signedStamp);
+        expect(result.pdf_file_key).toBe(state.pdf_file_key);
+        expect(result.observacoes).toBe('Entregue no almoxarifado');
+        expect(result.entregue_em).toEqual(new Date('2026-11-10T12:00:00Z'));
+      },
+    );
+
+    it.each(['devolvido', 'substituido'])(
+      'não registra nova devolução sobre ficha já %s',
+      async (status) => {
+        const { service, events } = harness({
+          ...entregue(),
+          status,
+        } as EpiAssignment);
+
+        await expect(
+          service.replaceAssignment(
+            'assignment-1',
+            { motivo_substituicao: 'desgaste' },
+            'actor-1',
+          ),
+        ).rejects.toBeInstanceOf(BadRequestException);
         expect(events).toEqual(['rollback']);
       },
     );
