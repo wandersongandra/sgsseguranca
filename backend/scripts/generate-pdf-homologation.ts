@@ -9,9 +9,13 @@ import {
   buildValidationUrl,
   createPdfContext,
   drawAprBlueprint,
+  drawArrBlueprint,
   drawAuditBlueprint,
+  drawCatBlueprint,
   drawChecklistBlueprint,
   drawDdsBlueprint,
+  drawDidBlueprint,
+  drawDossierBlueprint,
   drawNcBlueprint,
   drawPageBackground,
   drawPhotographicReportBlueprint,
@@ -20,11 +24,13 @@ import {
   drawTrainingBlueprint,
   formatDateTime,
 } from '../../frontend/src/lib/pdf-system';
+import { generateDailyReportPdf } from '../../frontend/src/lib/pdf/dailyReportGenerator';
 import { generateMonthlyReportPdf } from '../../frontend/src/lib/pdf/monthlyReportGenerator';
+import { syntheticCnpj, syntheticCpf } from '../test/flows/synthetic-identifiers';
 import type { Rdo } from '../../frontend/src/services/rdosService';
 
 // Homologation is a standalone Node process, so it has no browser origin.
-process.env.NEXT_PUBLIC_APP_URL ??= 'https://app.sgsseguranca.com.br';
+process.env.NEXT_PUBLIC_APP_URL ??= 'https://sgs.test.invalid';
 
 const tinyImage =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9sotXnQAAAAASUVORK5CYII=';
@@ -50,13 +56,102 @@ const rdoEvidenceImage =
     '8v8A8TWpofxo0jw5539l+DPs/n7fM/4mbvu25x95Djqa5cPh86VRfWKt4dVfy9EehiMTkzpv2FO0ujt5+rPKqKKK+pPlT//Z',
   ].join('');
 
-const outputDir = path.join(
-  process.cwd(),
-  '..',
-  'artifacts',
-  'pdf-homologation',
-  new Date().toISOString().replace(/[:.]/g, '-'),
-);
+const syntheticPhotoPath = process.env.PDF_GALLERY_SYNTHETIC_PHOTO_PATH;
+const syntheticPhotoDataUrl = syntheticPhotoPath
+  ? `data:image/png;base64,${fs.readFileSync(syntheticPhotoPath).toString('base64')}`
+  : rdoEvidenceImage;
+
+const outputDir = process.env.PDF_GALLERY_DIR
+  ? path.resolve(process.env.PDF_GALLERY_DIR)
+  : path.join(
+      process.cwd(),
+      '..',
+      'artifacts',
+      'pdf-homologation',
+      new Date().toISOString().replace(/[:.]/g, '-'),
+    );
+
+const syntheticCpfValue = syntheticCpf(20261217);
+const syntheticCnpjValue = syntheticCnpj(20261217);
+const formatCpf = (value: string) =>
+  `${value.slice(0, 3)}.${value.slice(3, 6)}.${value.slice(6, 9)}-${value.slice(9)}`;
+const formatCnpj = (value: string) =>
+  `${value.slice(0, 2)}.${value.slice(2, 5)}.${value.slice(5, 8)}/${value.slice(8, 12)}-${value.slice(12)}`;
+const syntheticCompanyName = `Empresa Fictícia de Teste · CNPJ ${formatCnpj(syntheticCnpjValue)}`;
+
+const galleryTemplateMetadata: Record<
+  string,
+  { document: string; endpoint: string }
+> = {
+  'apr-template-rascunho.pdf': {
+    document: 'APR · rascunho',
+    endpoint: 'frontend/src/lib/pdf/aprGenerator.ts (gerador de modelo; sem HTTP)',
+  },
+  'apr-template-final-assinada.pdf': {
+    document: 'APR · final assinada (modelo)',
+    endpoint: 'frontend/src/lib/pdf/aprGenerator.ts (gerador de modelo; sem HTTP)',
+  },
+  'pt-template-final.pdf': {
+    document: 'PT · final',
+    endpoint: 'frontend/src/lib/pdf/ptGenerator.ts (gerador de modelo; sem HTTP)',
+  },
+  'checklist-template-final-assinado.pdf': {
+    document: 'Checklist · final assinado',
+    endpoint: 'frontend/src/lib/pdf/checklistGenerator.ts (gerador de modelo; sem HTTP)',
+  },
+  'relatorio-fotografico-template-com-fotos.pdf': {
+    document: 'Relatório fotográfico · modelo com fotos',
+    endpoint: 'frontend/src/lib/pdf-system/blueprints/photographicReportBlueprint.ts (modelo)',
+  },
+  'nc-template-final.pdf': {
+    document: 'NC · final',
+    endpoint: 'frontend/src/lib/pdf/nonConformityGenerator.ts (gerador de modelo; sem HTTP)',
+  },
+  'auditoria-template-final.pdf': {
+    document: 'Auditoria · final',
+    endpoint: 'frontend/src/lib/pdf/auditGenerator.ts (gerador de modelo; sem HTTP)',
+  },
+  'dds-template-final-assinado.pdf': {
+    document: 'DDS · final assinado',
+    endpoint: 'frontend/src/lib/pdf/ddsGenerator.ts (gerador de modelo; sem HTTP)',
+  },
+  'certificado-treinamento-template.pdf': {
+    document: 'Certificado de treinamento',
+    endpoint: 'frontend/src/lib/pdf/trainingGenerator.ts (gerador de modelo; sem HTTP)',
+  },
+  'relatorio-mensal-template.pdf': {
+    document: 'Relatório mensal',
+    endpoint: 'frontend/src/lib/pdf/monthlyReportGenerator.ts (gerador de modelo; sem HTTP)',
+  },
+  'rdo-template-final-assinado.pdf': {
+    document: 'RDO · final assinado',
+    endpoint: 'frontend/src/lib/pdf/rdoGenerator.ts (gerador de modelo; sem HTTP)',
+  },
+  'arr-template-final.pdf': {
+    document: 'ARR · modelo final',
+    endpoint: 'frontend/src/lib/pdf/arrGenerator.ts (gerador de modelo; sem HTTP)',
+  },
+  'cat-template-fechada-assinada.pdf': {
+    document: 'CAT · fechada assinada',
+    endpoint: 'frontend/src/lib/pdf/catGenerator.ts (gerador de modelo; sem HTTP)',
+  },
+  'did-template-executado.pdf': {
+    document: 'DID · executado',
+    endpoint: 'frontend/src/lib/pdf/didGenerator.ts (gerador de modelo; sem HTTP)',
+  },
+  'dossie-colaborador-template.pdf': {
+    document: 'Dossiê do colaborador',
+    endpoint: 'frontend/src/lib/pdf/dossierGenerator.ts (gerador de modelo; sem HTTP)',
+  },
+  'dossie-unidade-template.pdf': {
+    document: 'Dossiê da unidade',
+    endpoint: 'frontend/src/lib/pdf/dossierGenerator.ts (gerador de modelo; sem HTTP)',
+  },
+  'relatorio-diario-template.pdf': {
+    document: 'Relatório diário',
+    endpoint: 'frontend/src/lib/pdf/dailyReportGenerator.ts (gerador de modelo; sem HTTP)',
+  },
+};
 
 const autoTableWarnings: Array<{ document: string; message: string }> = [];
 
@@ -73,6 +168,24 @@ function writePdf(doc: jsPDF, filename: string) {
   fs.writeFileSync(`${outputDir}${path.sep}${safeFilename}`, buffer);
 }
 
+function recordTemplatePdf(filename: string, elapsedMs: number) {
+  const metadata = galleryTemplateMetadata[filename];
+  if (!metadata) {
+    throw new Error(`PDF sem cadastro na galeria: ${filename}`);
+  }
+  fs.appendFileSync(
+    path.join(outputDir, 'gallery-records.jsonl'),
+    `${JSON.stringify({
+      ...metadata,
+      filename,
+      contentType: 'application/pdf',
+      elapsedMs,
+      status: 'OK',
+    })}\n`,
+    'utf-8',
+  );
+}
+
 async function renderDocument(
   filename: string,
   variant: 'critical' | 'operational' | 'photographic' | 'compliance' | 'training',
@@ -83,7 +196,9 @@ async function renderDocument(
     ctx: ReturnType<typeof createPdfContext>,
     code: string,
   ) => Promise<void>,
+  draft = false,
 ) {
+  const startedAt = Date.now();
   const doc = new jsPDF({ orientation, unit: 'mm', format: 'a4' });
   const ctx = createPdfContext(doc, variant);
   const code = buildDocumentCode(prefix, reference);
@@ -92,9 +207,10 @@ async function renderDocument(
   applyFooterGovernance(ctx, {
     code,
     generatedAt: formatDateTime(new Date().toISOString()),
-    draft: false,
+    draft,
   });
   writePdf(doc, filename);
+  recordTemplatePdf(filename, Date.now() - startedAt);
 }
 
 async function main() {
@@ -148,7 +264,7 @@ async function main() {
   const signatures = [
     {
       type: 'Responsavel tecnico',
-      user: { nome: 'Imperador Gandra' },
+      user: { nome: 'Pessoa Fictícia 01' },
       created_at: new Date().toISOString(),
       signed_at: new Date().toISOString(),
       signature_data: null,
@@ -166,12 +282,12 @@ async function main() {
     status: 'Aprovada',
     versao: 3,
     company_id: 'EMP-001',
-    company: { razao_social: 'Gandra Tecnologia' },
+    company: { razao_social: syntheticCompanyName },
     site_id: 'SITE-001',
-    site: { nome: 'Obra Industrial Norte' },
+    site: { nome: 'Unidade Sintética Norte' },
     elaborador_id: 'USR-001',
-    elaborador: { nome: 'Joao Tecnico' },
-    participants: [{ nome: 'Carlos Silva' }, { nome: 'Aline Souza' }],
+    elaborador: { nome: 'Pessoa Fictícia 02' },
+    participants: [{ nome: 'Pessoa Fictícia 03' }, { nome: 'Pessoa Fictícia 04' }],
     activities: [
       { nome: 'Preparação da área', descricao: 'Isolamento e conferência de acesso' },
       { nome: 'Intervenção elétrica', descricao: 'Bloqueio e manutenção em painel' },
@@ -254,20 +370,20 @@ async function main() {
     status: 'Encerrada',
     company_id: 'EMP-001',
     site_id: 'SITE-001',
-    site: { nome: 'Obra Industrial Norte' },
+    site: { nome: 'Unidade Sintética Norte' },
     responsavel_id: 'USR-002',
-    responsavel: { nome: 'Mariana Engenheira' },
-    executantes: [{ nome: 'Carlos Silva' }, { nome: 'Aline Souza' }],
+    responsavel: { nome: 'Responsável Sintético 01' },
+    executantes: [{ nome: 'Pessoa Fictícia 03' }, { nome: 'Pessoa Fictícia 04' }],
     trabalho_altura: true,
     espaco_confinado: true,
     trabalho_quente: false,
     eletricidade: true,
     escavacao: false,
-    contato_emergencia: 'Brigada interna — (11) 99999-0000 / ramal 220',
+    contato_emergencia: 'Brigada interna — ramal sintético 000',
     ponto_encontro: 'Portaria principal — area de concentracao',
     plano_resgate:
       'Equipe de resgate propria treinada em NR-33, com tripé, guincho e conjunto autonomo de ar posicionados na entrada. Tempo de resposta estimado: 3 minutos.',
-    vigia_nome: 'Pedro Lima',
+    vigia_nome: 'Pessoa Fictícia 05',
     epis_obrigatorios: [
       'Cinto paraquedista',
       'Capacete com jugular',
@@ -275,9 +391,9 @@ async function main() {
       'Luva isolante classe 0',
     ],
     medicoes_atmosfericas: [
-      { id: 'm1', hora: '07:45', oxigenio: 20.9, inflamaveis_lel: 0, co: 2, h2s: 0, instrumento: 'Detector MX6-2210', responsavel: 'Fabio TST' },
-      { id: 'm2', hora: '09:30', oxigenio: 20.8, inflamaveis_lel: 0, co: 1, h2s: 0, instrumento: 'Detector MX6-2210', responsavel: 'Fabio TST' },
-      { id: 'm3', hora: '11:15', oxigenio: 20.9, inflamaveis_lel: 1, co: 2, h2s: 0, instrumento: 'Detector MX6-2210', responsavel: 'Pedro Lima' },
+      { id: 'm1', hora: '07:45', oxigenio: 20.9, inflamaveis_lel: 0, co: 2, h2s: 0, instrumento: 'Detector sintético 01', responsavel: 'Pessoa Fictícia 02' },
+      { id: 'm2', hora: '09:30', oxigenio: 20.8, inflamaveis_lel: 0, co: 1, h2s: 0, instrumento: 'Detector sintético 01', responsavel: 'Pessoa Fictícia 02' },
+      { id: 'm3', hora: '11:15', oxigenio: 20.9, inflamaveis_lel: 1, co: 2, h2s: 0, instrumento: 'Detector sintético 01', responsavel: 'Pessoa Fictícia 05' },
     ],
     fotos_evidencia: [
       {
@@ -293,7 +409,7 @@ async function main() {
         uploaded_at: new Date().toISOString(),
       },
     ],
-    encerrado_por: { nome: 'Mariana Engenheira' },
+    encerrado_por: { nome: 'Responsável Sintético 01' },
     data_hora_real_fim: new Date(Date.now() + 5 * 3600000).toISOString(),
     condicao_area_encerramento: 'Limpa e liberada',
     observacoes_encerramento:
@@ -382,15 +498,15 @@ async function main() {
     titulo: 'Checklist de trabalho em altura',
     descricao: 'Verificacao pre-operacional para tarefa critica.',
     equipamento: 'Plataforma articulada',
-    foto_equipamento: tinyImage,
+    foto_equipamento: syntheticPhotoDataUrl,
     data: new Date().toISOString(),
     status: 'Nao Conforme',
     company_id: 'EMP-001',
-    company: { razao_social: 'Gandra Tecnologia' },
+    company: { razao_social: syntheticCompanyName },
     site_id: 'SITE-001',
-    site: { nome: 'Obra Industrial Norte' },
+    site: { nome: 'Unidade Sintética Norte' },
     inspetor_id: 'USR-003',
-    inspetor: { nome: 'Fabio TST' },
+    inspetor: { nome: 'Pessoa Fictícia 02' },
     itens: [
       { item: 'Ancoragem definida', status: 'ok', tipo_resposta: 'sim_nao_na', observacao: 'Conforme' },
       { item: 'Isolamento de area', status: 'nok', tipo_resposta: 'sim_nao_na', observacao: 'Barreiras incompletas' },
@@ -403,8 +519,8 @@ async function main() {
     company_id: 'EMP-001',
     client_id: 'CLIENT-001',
     project_id: 'SITE-001',
-    client_name: 'Gandra Tecnologia',
-    project_name: 'Obra Industrial Norte',
+    client_name: syntheticCompanyName,
+    project_name: 'Unidade Sintética Norte',
     unit_name: 'Galpao de manutencao',
     location: 'Frente de troca de luminarias',
     activity_type: 'Manutencao de infraestrutura industrial',
@@ -415,8 +531,8 @@ async function main() {
     end_date: null,
     start_time: '08:30',
     end_time: '11:30',
-    responsible_name: 'Fabio TST',
-    contractor_company: 'Gandra Tecnologia',
+    responsible_name: 'Pessoa Fictícia 02',
+    contractor_company: syntheticCompanyName,
     general_observations:
       'Registrar condicoes de trabalho em altura e adequacao de protecoes coletivas.',
     ai_summary:
@@ -447,8 +563,8 @@ async function main() {
         id: 'ins-image-001',
         report_id: 'ins-homolog-001',
         report_day_id: 'ins-day-001',
-        image_url: tinyImage,
-        download_url: tinyImage,
+    image_url: syntheticPhotoDataUrl,
+    download_url: syntheticPhotoDataUrl,
         image_order: 1,
         manual_caption: 'Plataforma posicionada para manutencao.',
         ai_title: 'Frente de trabalho preparada',
@@ -464,8 +580,8 @@ async function main() {
         id: 'ins-image-002',
         report_id: 'ins-homolog-001',
         report_day_id: 'ins-day-001',
-        image_url: tinyImage,
-        download_url: tinyImage,
+    image_url: syntheticPhotoDataUrl,
+    download_url: syntheticPhotoDataUrl,
         image_order: 2,
         manual_caption: 'Barreira lateral incompleta junto ao corredor.',
         ai_title: 'Isolamento lateral pendente',
@@ -488,8 +604,8 @@ async function main() {
     data_identificacao: new Date().toISOString(),
     local_setor_area: 'Galpao de manutencao',
     atividade_envolvida: 'Troca de luminarias',
-    responsavel_area: 'Mariana Engenheira',
-    auditor_responsavel: 'Fabio TST',
+    responsavel_area: 'Responsável Sintético 01',
+    auditor_responsavel: 'Pessoa Fictícia 02',
     classificacao: ['Critica'],
     descricao: 'Isolamento lateral insuficiente em frente de trabalho em altura.',
     evidencia_observada: 'Fluxo de pessoas ao lado da plataforma sem segregacao completa.',
@@ -505,7 +621,7 @@ async function main() {
     acao_imediata_status: 'Pendente',
     acao_definitiva_descricao: 'Padronizar kit de isolamento para trabalhos em altura',
     acao_definitiva_prazo: new Date(Date.now() + 7 * 86400000).toISOString(),
-    acao_definitiva_responsavel: 'Mariana Engenheira',
+    acao_definitiva_responsavel: 'Responsável Sintético 01',
     verificacao_resultado: 'Aguardando tratativa e validacao de campo.',
     status: 'ABERTA',
     observacoes_gerais: 'Ocorrencia aberta a partir de inspecao de campo.',
@@ -514,7 +630,7 @@ async function main() {
     assinatura_gestao: null,
     company_id: 'EMP-001',
     site_id: 'SITE-001',
-    site: { nome: 'Obra Industrial Norte' },
+    site: { nome: 'Unidade Sintética Norte' },
   };
 
   const audit = {
@@ -524,10 +640,10 @@ async function main() {
     tipo_auditoria: 'Interna',
     company_id: 'EMP-001',
     site_id: 'SITE-001',
-    site: { nome: 'Obra Industrial Norte' },
+    site: { nome: 'Unidade Sintética Norte' },
     auditor_id: 'USR-005',
-    auditor: { nome: 'Imperador Gandra' },
-    representantes_empresa: 'Mariana Engenheira; Fabio TST',
+    auditor: { nome: 'Pessoa Fictícia 01' },
+    representantes_empresa: 'Responsável Sintético 01; Pessoa Fictícia 02',
     objetivo: 'Verificar conformidade documental e operacional das atividades criticas.',
     escopo: 'APR, PT, checklists e praticas de campo em frente ativa.',
     metodologia: 'Auditoria documental, observacao de campo e entrevistas.',
@@ -543,7 +659,7 @@ async function main() {
       {
         item: 'NC-2026-009',
         acao: 'Completar isolamento e padronizar kit de segregacao',
-        responsavel: 'Mariana Engenheira',
+        responsavel: 'Responsável Sintético 01',
         prazo: '7 dias',
         status: 'Em andamento',
       },
@@ -561,10 +677,10 @@ async function main() {
     company_id: 'EMP-001',
     site_id: 'SITE-001',
     facilitador_id: 'USR-006',
-    facilitador: { nome: 'Fabio TST' },
-    participants: [{ nome: 'Carlos Silva' }, { nome: 'Aline Souza' }, { nome: 'Pedro Lima' }],
-    company: { razao_social: 'Gandra Tecnologia' },
-    site: { nome: 'Obra Industrial Norte' },
+    facilitador: { nome: 'Pessoa Fictícia 02' },
+    participants: [{ nome: 'Pessoa Fictícia 03' }, { nome: 'Pessoa Fictícia 04' }, { nome: 'Pessoa Fictícia 05' }],
+    company: { razao_social: syntheticCompanyName },
+    site: { nome: 'Unidade Sintética Norte' },
     is_modelo: false,
     notas_auditoria: 'Conteudo aderente ao risco da frente e participantes corretamente registrados.',
   };
@@ -580,7 +696,7 @@ async function main() {
     data_vencimento: new Date(Date.now() + 20 * 86400000).toISOString(),
     certificado_url: 'https://gst-sst.app/certificados/nr35-homologacao',
     user_id: 'USR-007',
-    user: { nome: 'Carlos Silva' },
+    user: { nome: 'Pessoa Fictícia 03' },
     company_id: 'EMP-001',
     notas_auditoria: 'Treinamento dentro da validade e aderente a funcao executada.',
   };
@@ -592,11 +708,11 @@ async function main() {
     status: 'aprovado',
     version: 1,
     company_id: 'EMP-001',
-    company: { id: 'EMP-001', razao_social: 'Gandra Tecnologia' },
+    company: { id: 'EMP-001', razao_social: syntheticCompanyName },
     site_id: 'SITE-001',
-    site: { id: 'SITE-001', nome: 'Obra Industrial Norte', cidade: 'Araguaina', estado: 'TO' },
+    site: { id: 'SITE-001', nome: 'Unidade Sintética Norte', cidade: 'Araguaina', estado: 'TO' },
     responsavel_id: 'USR-008',
-    responsavel: { id: 'USR-008', nome: 'Maria Tecnica' },
+    responsavel: { id: 'USR-008', nome: 'Responsável Sintético 02' },
     clima_manha: 'ensolarado',
     clima_tarde: 'parcialmente_nublado',
     temperatura_min: 24,
@@ -675,6 +791,200 @@ async function main() {
     updated_at: '2026-03-19T18:00:00.000Z',
   } satisfies Rdo;
 
+  const arrTemplate = {
+    id: 'arr-template-sintetico-001',
+    titulo: 'Análise sintética de risco da atividade',
+    data: new Date().toISOString(),
+    status: 'tratada',
+    company_id: 'EMP-001',
+    company: { razao_social: syntheticCompanyName },
+    site_id: 'SITE-001',
+    site: { nome: 'Unidade Sintética Norte' },
+    atividade_principal: 'Inspeção de equipamento de teste',
+    frente_trabalho: 'Área de manutenção sintética',
+    condicao_observada: 'Proteção móvel precisa de conferência antes da operação.',
+    risco_identificado: 'Contato acidental com parte móvel',
+    nivel_risco: 'alto',
+    probabilidade: 'media',
+    severidade: 'moderada',
+    controles_imediatos: 'Bloqueio, sinalização e verificação por dupla.',
+    acao_recomendada: 'Validar a proteção e registrar a liberação.',
+    epi_epc_aplicaveis: 'Óculos, luvas e barreira física.',
+    responsavel_id: 'USR-002',
+    responsavel: { nome: 'Pessoa Fictícia 02' },
+    participants: [{ nome: 'Pessoa Fictícia 03', funcao: 'Operador sintético' }],
+    descricao: 'Registro de homologação com dados exclusivamente sintéticos.',
+    observacoes: 'Sem atividade ou pessoa real associada.',
+    updated_at: new Date().toISOString(),
+  };
+
+  const catTemplate = {
+    id: 'cat-template-sintetico-001',
+    numero: 'CAT-TESTE-001',
+    status: 'fechada',
+    gravidade: 'moderada',
+    tipo: 'Ocorrência sintética sem afastamento',
+    data_ocorrencia: new Date().toISOString(),
+    local_ocorrencia: 'Área de teste da unidade sintética',
+    descricao: 'Exemplo fictício para revisão visual do documento.',
+    pessoas_envolvidas: ['Pessoa Fictícia 03'],
+    acao_imediata: 'Atividade suspensa para inspeção do equipamento.',
+    investigacao_detalhes: 'Causa analisada com cenário sintético.',
+    causa_raiz: 'Condição de teste controlada.',
+    plano_acao_fechamento: 'Revisar a barreira antes da retomada.',
+    licoes_aprendidas: 'Manter inspeção pré-operacional documentada.',
+    opened_at: new Date().toISOString(),
+    opened_by: { nome: 'Pessoa Fictícia 02' },
+    investigated_at: new Date().toISOString(),
+    investigated_by: { nome: 'Pessoa Fictícia 01' },
+    closed_at: new Date().toISOString(),
+    closed_by: { nome: 'Responsável Sintético 01' },
+    worker: { nome: 'Pessoa Fictícia 03' },
+    company_id: 'EMP-001',
+    company: { razao_social: syntheticCompanyName },
+    site: { nome: 'Unidade Sintética Norte' },
+    attachments: [
+      { file_name: 'evidencia-sintetica.png', category: 'evidência', file_type: 'image/png' },
+    ],
+  };
+
+  const didTemplate = {
+    id: 'did-template-sintetico-001',
+    titulo: 'Alinhamento sintético do início do dia',
+    data: new Date().toISOString(),
+    turno: 'manha',
+    status: 'executado',
+    company_id: 'EMP-001',
+    company: { razao_social: syntheticCompanyName },
+    site_id: 'SITE-001',
+    site: { nome: 'Unidade Sintética Norte' },
+    responsavel: { nome: 'Pessoa Fictícia 02' },
+    frente_trabalho: 'Área de manutenção sintética',
+    atividade_principal: 'Inspeção pré-operacional',
+    descricao: 'Alinhamento fictício usado apenas para homologação visual.',
+    atividades_planejadas: 'Conferir proteção, ferramentas e isolamento.',
+    riscos_operacionais: 'Contato com parte móvel e circulação de terceiros.',
+    controles_planejados: 'Bloqueio, sinalização e acompanhamento de responsável.',
+    epi_epc_aplicaveis: 'Óculos, luvas e barreira física.',
+    observacoes: 'Dados sintéticos, sem referência a unidade real.',
+    participants: [
+      { nome: 'Pessoa Fictícia 03', funcao: 'Operador sintético' },
+      { nome: 'Pessoa Fictícia 04', funcao: 'Apoio sintético' },
+    ],
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+
+  const dossierBase = {
+    code: 'DOS-TESTE-001',
+    companyId: 'EMP-001',
+    companyName: syntheticCompanyName,
+    companyLogoUrl: null,
+    generatedAt: new Date().toISOString(),
+    summary: {
+      trainings: 1,
+      assignments: 1,
+      pts: 1,
+      cats: 1,
+      attachments: 1,
+      officialDocuments: 1,
+      pendingOfficialDocuments: 1,
+      supportingAttachments: 1,
+    },
+    truncation: {
+      limit: 100,
+      truncated: false,
+      datasets: { trainings: false, assignments: false, pts: false, cats: false, workers: false },
+    },
+    inclusionPolicy: {
+      officialDocuments: 'Documentos sintéticos governados.',
+      pendingOfficialDocuments: 'Pendências sintéticas de demonstração.',
+      supportingAttachments: 'Anexo de teste.',
+      zipBundle: 'Não aplicável à prévia estática.',
+      notes: ['Dados fictícios para revisão visual.'],
+    },
+    attachmentLines: [
+      { tipo: 'evidência', referencia: 'EVD-TESTE-001', arquivo: 'evidencia-sintetica.png', url: '' },
+    ],
+    governedDocumentLines: [
+      {
+        modulo: 'apr',
+        modulo_label: 'APR',
+        referencia: 'APR-TESTE-001',
+        codigo_documento: 'APR-TESTE-001',
+        arquivo: 'apr-sintetica.pdf',
+        disponibilidade: 'ready',
+        emitido_em: new Date().toISOString(),
+      },
+    ],
+    pendingGovernedDocumentLines: [
+      { modulo: 'pt', modulo_label: 'PT', referencia: 'PT-TESTE-001', status_atual: 'rascunho', pendencia: 'Assinatura sintética pendente.' },
+    ],
+    trainings: [
+      { id: 'TRN-001', nome: 'Capacitação sintética NR-35', nrCodigo: 'NR-35', dataConclusao: new Date().toISOString(), dataVencimento: new Date(Date.now() + 86_400_000).toISOString(), status: 'Válido' },
+    ],
+    assignments: [
+      { id: 'EPI-001', epiNome: 'Capacete sintético', ca: 'CA-TESTE-001', validadeCa: new Date(Date.now() + 86_400_000).toISOString(), status: 'entregue', entregueEm: new Date().toISOString(), devolvidoEm: null },
+    ],
+    pts: [
+      { id: 'PT-001', numero: 'PT-TESTE-001', titulo: 'Inspeção sintética', status: 'aprovada', responsavel: 'Pessoa Fictícia 02', dataInicio: new Date().toISOString(), dataFim: new Date(Date.now() + 3_600_000).toISOString() },
+    ],
+    cats: [
+      { id: 'CAT-001', numero: 'CAT-TESTE-001', status: 'fechada', gravidade: 'moderada', dataOcorrencia: new Date().toISOString(), descricao: 'Evento fictício de teste.' },
+    ],
+  };
+
+  const employeeDossier = {
+    ...dossierBase,
+    kind: 'employee',
+    id: 'dossie-colaborador-sintetico-001',
+    subject: {
+      id: 'USR-003',
+      nome: 'Pessoa Fictícia 03',
+      funcao: 'Operador sintético',
+      status: true,
+      profileName: 'Trabalhador sintético',
+      siteName: 'Unidade Sintética Norte',
+      cpf: formatCpf(syntheticCpfValue),
+      updatedAt: new Date().toISOString(),
+    },
+  };
+
+  const siteDossier = {
+    ...dossierBase,
+    kind: 'site',
+    id: 'dossie-unidade-sintetica-001',
+    subject: {
+      id: 'SITE-001',
+      nome: 'Unidade Sintética Norte',
+      endereco: 'Endereço fictício de homologação',
+      cidade: 'Cidade Sintética',
+      estado: 'TS',
+      status: true,
+      updatedAt: new Date().toISOString(),
+    },
+    workers: [
+      { id: 'USR-003', nome: 'Pessoa Fictícia 03', funcao: 'Operador sintético', profileName: 'Trabalhador sintético', status: true },
+    ],
+  };
+
+  const dailyReportSource = {
+    companyName: syntheticCompanyName,
+    companyLogoUrl: null,
+    siteName: 'Unidade Sintética Norte',
+    userName: 'Pessoa Fictícia 02',
+    generatedAt: new Date().toISOString(),
+    summary: { total: 4, critical: 1, high: 1, medium: 1, documents: 1, health: 0, actions: 1, slaBreached: 0, slaDueToday: 1 },
+    complianceScore: 82,
+    pendingApprovals: { aprs: 1, pts: 1, checklists: 0, nonconformities: 0 },
+    riskSummary: { alto: 1, medio: 1, baixo: 2 },
+    recentActivities: [
+      { type: 'apr', title: 'APR sintética revisada', description: 'Revisão de risco fictícia', timestamp: new Date().toISOString(), user: 'Pessoa Fictícia 02' },
+      { type: 'pt', title: 'PT sintética emitida', description: 'Emissão para teste', timestamp: new Date().toISOString(), user: 'Pessoa Fictícia 03' },
+    ],
+    siteCompliance: [{ siteId: 'SITE-001', siteName: 'Unidade Sintética Norte', score: 82, label: 'Em acompanhamento' }],
+  };
+
   const report = {
     id: 'rep-homolog-001',
     titulo: 'Fechamento mensal de conformidade',
@@ -692,26 +1002,32 @@ async function main() {
     created_at: new Date().toISOString(),
   };
 
-  currentDocument = '01-apr-homologacao.pdf';
-  await renderDocument('01-apr-homologacao.pdf', 'critical', 'APR', apr.numero, 'landscape', async (ctx, code) => {
+  currentDocument = 'apr-template-final-assinada.pdf';
+  await renderDocument('apr-template-final-assinada.pdf', 'critical', 'APR', apr.numero, 'landscape', async (ctx, code) => {
     await drawAprBlueprint(ctx, autoTable, apr as any, signatures as any, code, buildValidationUrl(code));
   });
 
-  currentDocument = '02-pt-homologacao.pdf';
-  await renderDocument('02-pt-homologacao.pdf', 'critical', 'PT', pt.numero, 'portrait', async (ctx, code) => {
+  currentDocument = 'apr-template-rascunho.pdf';
+  const aprDraft = { ...apr, status: 'Pendente' };
+  await renderDocument('apr-template-rascunho.pdf', 'critical', 'APR', apr.numero, 'landscape', async (ctx, code) => {
+    await drawAprBlueprint(ctx, autoTable, aprDraft as any, [], code, buildValidationUrl(code));
+  }, true);
+
+  currentDocument = 'pt-template-final.pdf';
+  await renderDocument('pt-template-final.pdf', 'critical', 'PT', pt.numero, 'portrait', async (ctx, code) => {
     await drawPtBlueprint(ctx, autoTable, pt as any, signatures as any, code, buildValidationUrl(code), {
-      resolveEvidencePhotoDataUrl: async () => rdoEvidenceImage,
+      resolveEvidencePhotoDataUrl: async () => syntheticPhotoDataUrl,
     });
   });
 
-  currentDocument = '03-checklist-homologacao.pdf';
-  await renderDocument('03-checklist-homologacao.pdf', 'operational', 'CHK', checklist.titulo, 'portrait', async (ctx, code) => {
+  currentDocument = 'checklist-template-final-assinado.pdf';
+  await renderDocument('checklist-template-final-assinado.pdf', 'operational', 'CHK', checklist.titulo, 'portrait', async (ctx, code) => {
     await drawChecklistBlueprint(ctx, autoTable, checklist as any, signatures as any, code, buildValidationUrl(code));
   });
 
-  currentDocument = '04-relatorio-fotografico-homologacao.pdf';
+  currentDocument = 'relatorio-fotografico-template-com-fotos.pdf';
   await renderDocument(
-    '04-relatorio-fotografico-homologacao.pdf',
+    'relatorio-fotografico-template-com-fotos.pdf',
     'photographic',
     'INS',
     inspection.id,
@@ -728,27 +1044,28 @@ async function main() {
     },
   );
 
-  currentDocument = '05-nc-homologacao.pdf';
-  await renderDocument('05-nc-homologacao.pdf', 'compliance', 'NC', nc.codigo_nc, 'portrait', async (ctx, code) => {
+  currentDocument = 'nc-template-final.pdf';
+  await renderDocument('nc-template-final.pdf', 'compliance', 'NC', nc.codigo_nc, 'portrait', async (ctx, code) => {
     await drawNcBlueprint(ctx, autoTable, nc as any, code, buildValidationUrl(code));
   });
 
-  currentDocument = '06-auditoria-homologacao.pdf';
-  await renderDocument('06-auditoria-homologacao.pdf', 'compliance', 'AUD', audit.titulo, 'portrait', async (ctx, code) => {
+  currentDocument = 'auditoria-template-final.pdf';
+  await renderDocument('auditoria-template-final.pdf', 'compliance', 'AUD', audit.titulo, 'portrait', async (ctx, code) => {
     await drawAuditBlueprint(ctx, autoTable, audit as any, code, buildValidationUrl(code));
   });
 
-  currentDocument = '07-dds-homologacao.pdf';
-  await renderDocument('07-dds-homologacao.pdf', 'operational', 'DDS', dds.tema, 'portrait', async (ctx, code) => {
+  currentDocument = 'dds-template-final-assinado.pdf';
+  await renderDocument('dds-template-final-assinado.pdf', 'operational', 'DDS', dds.tema, 'portrait', async (ctx, code) => {
     await drawDdsBlueprint(ctx, autoTable, dds as any, signatures as any, [], code, buildValidationUrl(code));
   });
 
-  currentDocument = '08-treinamento-homologacao.pdf';
-  await renderDocument('08-treinamento-homologacao.pdf', 'training', 'TRN', training.nome, 'portrait', async (ctx, code) => {
+  currentDocument = 'certificado-treinamento-template.pdf';
+  await renderDocument('certificado-treinamento-template.pdf', 'training', 'TRN', training.nome, 'portrait', async (ctx, code) => {
     await drawTrainingBlueprint(ctx, autoTable, training as any, signatures as any, code, buildValidationUrl(code));
   });
 
-  currentDocument = '09-relatorio-mensal-homologacao.pdf';
+  currentDocument = 'relatorio-mensal-template.pdf';
+  const monthlyStartedAt = Date.now();
   const monthlyResult = generateMonthlyReportPdf(report, {
     save: false,
     output: 'base64',
@@ -758,12 +1075,13 @@ async function main() {
     base64: string;
   };
   fs.writeFileSync(
-    path.join(outputDir, '09-relatorio-mensal-homologacao.pdf'),
+    path.join(outputDir, 'relatorio-mensal-template.pdf'),
     Buffer.from(monthlyResult.base64, 'base64'),
   );
+  recordTemplatePdf('relatorio-mensal-template.pdf', Date.now() - monthlyStartedAt);
 
-  currentDocument = '10-rdo-homologacao.pdf';
-  await renderDocument('10-rdo-homologacao.pdf', 'operational', 'RDO', rdo.numero, 'portrait', async (ctx, code) => {
+  currentDocument = 'rdo-template-final-assinado.pdf';
+  await renderDocument('rdo-template-final-assinado.pdf', 'operational', 'RDO', rdo.numero, 'portrait', async (ctx, code) => {
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
       title: 'RELATORIO DIARIO DE OBRA',
       subtitle:
@@ -784,15 +1102,15 @@ async function main() {
       [
         {
           label: 'Responsavel pela obra',
-          name: 'Maria Tecnica',
-          role: 'Responsavel pela obra - CPF ***.***.***-09',
+          name: 'Responsável Sintético 02',
+          role: `Responsável sintético — CPF ${formatCpf(syntheticCpfValue)}`,
           date: new Date().toISOString(),
           image: null,
         },
         {
           label: 'Engenheiro responsavel',
-          name: 'Joao Engenheiro',
-          role: 'Engenheiro responsavel - CPF ***.***.***-11',
+          name: 'Responsável Sintético 03',
+          role: `Responsável sintético — CPF ${formatCpf(syntheticCpfValue)}`,
           date: new Date().toISOString(),
           image: null,
         },
@@ -804,6 +1122,101 @@ async function main() {
     );
   });
 
+  currentDocument = 'arr-template-final.pdf';
+  await renderDocument('arr-template-final.pdf', 'operational', 'ARR', 'ARR-TESTE-001', 'portrait', async (ctx, code) => {
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'ANÁLISE DE RISCO RÁPIDA',
+      subtitle: 'Registro sintético para revisão visual do gerador de ARR.',
+      code,
+      date: arrTemplate.data,
+      status: 'Tratada',
+      version: '1',
+      company: syntheticCompanyName,
+      site: 'Unidade Sintética Norte',
+      logoUrl: null,
+    });
+    await drawArrBlueprint(ctx, autoTable, arrTemplate as any, code, buildValidationUrl(code));
+  });
+
+  currentDocument = 'cat-template-fechada-assinada.pdf';
+  await renderDocument('cat-template-fechada-assinada.pdf', 'compliance', 'CAT', 'CAT-TESTE-001', 'portrait', async (ctx, code) => {
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'COMUNICAÇÃO DE ACIDENTE DE TRABALHO',
+      subtitle: 'Registro de teste preenchido com cenário inteiramente fictício.',
+      code,
+      date: catTemplate.data_ocorrencia,
+      status: 'Fechada',
+      version: '1',
+      company: syntheticCompanyName,
+      site: 'Unidade Sintética Norte',
+      logoUrl: null,
+    });
+    await drawCatBlueprint(ctx, autoTable, catTemplate as any, code, buildValidationUrl(code));
+  });
+
+  currentDocument = 'did-template-executado.pdf';
+  await renderDocument('did-template-executado.pdf', 'operational', 'DID', 'DID-TESTE-001', 'portrait', async (ctx, code) => {
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'DIÁLOGO DO INÍCIO DO DIA',
+      subtitle: 'Alinhamento sintético de turno para revisão visual.',
+      code,
+      date: didTemplate.data,
+      status: 'Executado',
+      version: '1',
+      company: syntheticCompanyName,
+      site: 'Unidade Sintética Norte',
+      logoUrl: null,
+    });
+    await drawDidBlueprint(ctx, autoTable, didTemplate as any, code, buildValidationUrl(code));
+  });
+
+  currentDocument = 'dossie-colaborador-template.pdf';
+  await renderDocument('dossie-colaborador-template.pdf', 'compliance', 'DOS', employeeDossier.code, 'portrait', async (ctx, code) => {
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'DOSSIÊ DE SST - COLABORADOR',
+      subtitle: 'Consolidação sintética do histórico operacional.',
+      code,
+      date: employeeDossier.generatedAt,
+      status: 'Ativo',
+      version: '1',
+      company: syntheticCompanyName,
+      site: 'Unidade Sintética Norte',
+      logoUrl: null,
+    });
+    await drawDossierBlueprint(ctx, autoTable, employeeDossier as any, code, buildValidationUrl(code));
+  });
+
+  currentDocument = 'dossie-unidade-template.pdf';
+  await renderDocument('dossie-unidade-template.pdf', 'compliance', 'DOS', siteDossier.code, 'portrait', async (ctx, code) => {
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'DOSSIÊ DE SST - OBRA/SETOR',
+      subtitle: 'Consolidação sintética do efetivo e da documentação operacional.',
+      code,
+      date: siteDossier.generatedAt,
+      status: 'Ativo',
+      version: '1',
+      company: syntheticCompanyName,
+      site: 'Unidade Sintética Norte',
+      logoUrl: null,
+    });
+    await drawDossierBlueprint(ctx, autoTable, siteDossier as any, code, buildValidationUrl(code));
+  });
+
+  currentDocument = 'relatorio-diario-template.pdf';
+  const dailyStartedAt = Date.now();
+  const dailyResult = await generateDailyReportPdf(dailyReportSource, {
+    save: false,
+    output: 'base64',
+  }) as { filename: string; base64: string } | null;
+  if (!dailyResult?.base64) {
+    throw new Error('o gerador do relatório diário não retornou PDF');
+  }
+  fs.writeFileSync(
+    path.join(outputDir, 'relatorio-diario-template.pdf'),
+    Buffer.from(dailyResult.base64, 'base64'),
+  );
+  recordTemplatePdf('relatorio-diario-template.pdf', Date.now() - dailyStartedAt);
+
   fs.writeFileSync(
     path.join(outputDir, 'README.md'),
     [
@@ -812,16 +1225,7 @@ async function main() {
       `Gerado em: ${new Date().toLocaleString('pt-BR')}`,
       '',
       'Arquivos:',
-      '- 01-apr-homologacao.pdf',
-      '- 02-pt-homologacao.pdf',
-      '- 03-checklist-homologacao.pdf',
-      '- 04-relatorio-fotografico-homologacao.pdf',
-      '- 05-nc-homologacao.pdf',
-      '- 06-auditoria-homologacao.pdf',
-      '- 07-dds-homologacao.pdf',
-      '- 08-treinamento-homologacao.pdf',
-      '- 09-relatorio-mensal-homologacao.pdf',
-      '- 10-rdo-homologacao.pdf',
+      ...Object.keys(galleryTemplateMetadata).map((filename) => `- ${filename}`),
       '',
       'Objetivo: revisao visual documento por documento apos consolidacao do PDF Master System.',
       '',

@@ -13,8 +13,8 @@
  * identifiers, no tokens. Synthetic data only.
  */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { PDFParse } from 'pdf-parse';
 import { Client } from 'pg';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
@@ -23,6 +23,7 @@ import type { Redis } from 'ioredis';
 import { REDIS_CLIENT_RATE_LIMIT } from '../../src/shared/redis/redis.constants';
 import { RedisService } from '../../src/shared/redis/redis.service';
 import { TestApp, type LoginSession } from '../helpers/test-app';
+export { syntheticCnpj, syntheticCpf } from './synthetic-identifiers';
 
 // Public validation tokens need a signing secret. A synthetic one is used when
 // the environment does not provide it (read at call time by the server).
@@ -561,6 +562,17 @@ export const PNG_1X1 = Buffer.from(
   'base64',
 );
 
+export function galleryPhotoFixture(): Buffer {
+  const photoPath = process.env.FLOWS_SYNTHETIC_PHOTO_PATH;
+  if (!photoPath) {
+    if (process.env.FLOWS_PDF_GALLERY_DIR) {
+      throw new Error('a foto sintética da galeria não foi preparada');
+    }
+    return PNG_1X1;
+  }
+  return readFileSync(photoPath);
+}
+
 /** Small valid PDF for attachment steps. */
 export const PDF_MINIMAL = Buffer.from(
   '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n' +
@@ -617,6 +629,7 @@ export async function attachFinalPdfAndValidate(
     mode?: 'upload' | 'generate';
     uploadPath?: string;
     generatePath?: string;
+    gallery?: { filename: string; endpoint: string };
   },
 ): Promise<{ code: string; hash: string | null }> {
   // The public portal allows a few calls per minute; its limit is proved once
@@ -624,7 +637,9 @@ export async function attachFinalPdfAndValidate(
   // document is validated without waiting out the window.
   await kit.resetSecurityCounters();
   let hash: string | null = null;
+  let emissionMs = 0;
   if (input.mode === 'generate') {
+    const emissionStartedAt = Date.now();
     await actor.post(
       input.generatePath ?? `${input.base}/${input.id}/generate-final-pdf`,
       {
@@ -634,6 +649,7 @@ export async function attachFinalPdfAndValidate(
         body: {},
       },
     );
+    emissionMs = Date.now() - emissionStartedAt;
   } else {
     const pdf = uniquePdf(input.document);
     hash = sha256(pdf);
@@ -658,6 +674,9 @@ export async function attachFinalPdfAndValidate(
     document: input.document,
     uploadedHash: hash,
     rendered: input.mode === 'generate',
+    gallery: input.gallery
+      ? { ...input.gallery, elapsedMs: emissionMs }
+      : undefined,
   });
 }
 
@@ -678,6 +697,7 @@ export async function validateFinalDocument(
     uploadedHash?: string | null;
     /** The server rendered the PDF: check it is a real document. */
     rendered?: boolean;
+    gallery?: { filename: string; endpoint: string; elapsedMs: number };
   },
 ): Promise<{ code: string; hash: string | null }> {
   await kit.resetSecurityCounters();
@@ -706,6 +726,7 @@ export async function validateFinalDocument(
   const downloaded = await downloadFinalPdf(kit, actor, {
     accessPath: `${input.base}/${input.id}/pdf`,
     document: input.document,
+    gallery: input.gallery,
   });
   if (input.rendered) {
     await expectRenderedPdf(downloaded);
@@ -838,7 +859,11 @@ type PdfAccess = {
 export async function downloadFinalPdf(
   kit: FlowKit,
   actor: FlowActor,
-  input: { accessPath: string; document: string },
+  input: {
+    accessPath: string;
+    document: string;
+    gallery?: { filename: string; endpoint: string; elapsedMs: number };
+  },
 ): Promise<Buffer> {
   const access = await actor.get<PdfAccess>(input.accessPath, {
     expect: 200,
@@ -893,7 +918,72 @@ export async function downloadFinalPdf(
   if (buffer.subarray(0, 5).toString('latin1') !== '%PDF-') {
     throw new Error(`${input.document}: downloaded file is not a PDF`);
   }
+  if (input.gallery) {
+    capturePdfGalleryArtifact(buffer, {
+      document: input.document,
+      endpoint: input.gallery.endpoint,
+      filename: input.gallery.filename,
+      elapsedMs: input.gallery.elapsedMs,
+    });
+  }
   return buffer;
+}
+
+export function capturePdfGalleryArtifact(
+  buffer: Buffer,
+  input: {
+    document: string;
+    endpoint: string;
+    filename: string;
+    elapsedMs: number;
+  },
+): void {
+  const dir = process.env.FLOWS_PDF_GALLERY_DIR;
+  if (!dir) {
+    return;
+  }
+  if (
+    basename(input.filename) !== input.filename ||
+    !/^[a-z0-9][a-z0-9-]*\.pdf$/.test(input.filename) ||
+    buffer.subarray(0, 5).toString('latin1') !== '%PDF-'
+  ) {
+    throw new Error('artefato PDF inválido para a galeria');
+  }
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, input.filename), buffer);
+  appendFileSync(
+    join(dir, 'gallery-records.jsonl'),
+    `${JSON.stringify({ ...input, contentType: 'application/pdf', status: 'OK' })}\n`,
+  );
+}
+
+export function captureGallerySupplement(
+  buffer: Buffer,
+  input: {
+    document: string;
+    endpoint: string;
+    filename: string;
+    contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    elapsedMs: number;
+  },
+): void {
+  const dir = process.env.FLOWS_PDF_GALLERY_DIR;
+  if (!dir) {
+    return;
+  }
+  if (
+    basename(input.filename) !== input.filename ||
+    !/^[a-z0-9][a-z0-9-]*\.docx$/.test(input.filename) ||
+    buffer.subarray(0, 2).toString('ascii') !== 'PK'
+  ) {
+    throw new Error('arquivo Word inválido para a galeria');
+  }
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, input.filename), buffer);
+  appendFileSync(
+    join(dir, 'gallery-records.jsonl'),
+    `${JSON.stringify({ ...input, status: 'OK' })}\n`,
+  );
 }
 
 /**
@@ -947,50 +1037,6 @@ export function printedVerificationLink(
   const code = params.get('code') ?? '';
   const token = params.get('token') ?? '';
   return code && token ? { code, token } : null;
-}
-
-/** Valid synthetic CPF (check digits computed) derived from a seed number. */
-export function syntheticCpf(seed: number): string {
-  const base = String(100_000_000 + (seed % 899_999_999))
-    .slice(-9)
-    .split('')
-    .map(Number);
-  if (new Set(base).size === 1) {
-    base[8] = (base[8] + 1) % 10;
-  }
-  const digit = (numbers: number[]) => {
-    const factorStart = numbers.length + 1;
-    const sum = numbers.reduce(
-      (total, value, index) => total + value * (factorStart - index),
-      0,
-    );
-    const rest = (sum * 10) % 11;
-    return rest === 10 ? 0 : rest;
-  };
-  const first = digit(base);
-  const second = digit([...base, first]);
-  return [...base, first, second].join('');
-}
-
-/** Valid synthetic CNPJ (check digits computed) derived from a seed number. */
-export function syntheticCnpj(seed: number): string {
-  const root = String(10_000_000 + (seed % 89_999_999)).slice(-8);
-  const base = `${root}0001`.split('').map(Number);
-  const digit = (numbers: number[]) => {
-    const weights =
-      numbers.length === 12
-        ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
-        : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
-    const sum = numbers.reduce(
-      (total, value, index) => total + value * weights[index],
-      0,
-    );
-    const rest = sum % 11;
-    return rest < 2 ? 0 : 11 - rest;
-  };
-  const first = digit(base);
-  const second = digit([...base, first]);
-  return [...base, first, second].join('');
 }
 
 export type RawLogin = {

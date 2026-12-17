@@ -4,10 +4,12 @@ import {
   describeFlows,
   downloadFinalPdf,
   expectRenderedPdf,
+  galleryPhotoFixture,
   PNG_1X1,
   printedVerificationLink,
   publicValidationCall,
   sha256,
+  SIGNATURE_DATA_URL,
   today,
   useFlowKit,
 } from './flow-kit';
@@ -69,7 +71,7 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
         body: {
           document_id: id,
           document_type: 'APR',
-          signature_data: 'data:image/png;base64,' + PNG_1X1.toString('base64'),
+          signature_data: SIGNATURE_DATA_URL,
           type: 'drawn',
         },
       });
@@ -115,7 +117,7 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
       attach: [
         {
           field: 'file',
-          buffer: PNG_1X1,
+          buffer: galleryPhotoFixture(),
           filename: 'evidencia.png',
           contentType: 'image/png',
         },
@@ -157,6 +159,7 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
 
   it('gera o PDF final com link de verificação e o valida no portal da APR', async () => {
     await kit.resetSecurityCounters();
+    const emissionStartedAt = Date.now();
     await kit.actors.admin.post(`/aprs/${aprId}/generate-final-pdf`, {
       expect: [200, 201],
       kind: 'issue',
@@ -167,6 +170,12 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
     const pdf = await downloadFinalPdf(kit, kit.actors.admin, {
       accessPath: `/aprs/${aprId}/pdf`,
       document: 'APR',
+      gallery: {
+        filename: 'apr-final-assinada.pdf',
+        endpoint:
+          'POST /aprs/:id/generate-final-pdf → GET /aprs/:id/pdf',
+        elapsedMs: Date.now() - emissionStartedAt,
+      },
     });
     await expectRenderedPdf(pdf);
     expect(link).not.toBeNull();
@@ -213,6 +222,24 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
     await kit.actors.tst.get(`/aprs/${version.body.id}/compare/${originalId}`, {
       expect: 200,
     });
+    const emissionStartedAt = Date.now();
+    await kit.actors.tst.post(`/aprs/${originalId}/generate-final-pdf`, {
+      expect: [200, 201],
+      kind: 'issue',
+      document: 'APR supersedida (PDF final)',
+      body: {},
+    });
+    const supersededPdf = await downloadFinalPdf(kit, kit.actors.tst, {
+      accessPath: `/aprs/${originalId}/pdf`,
+      document: 'APR supersedida',
+      gallery: {
+        filename: 'apr-final-assinada-supersedida.pdf',
+        endpoint:
+          'POST /aprs/:id/new-version → POST /aprs/:id/generate-final-pdf → GET /aprs/:id/pdf',
+        elapsedMs: Date.now() - emissionStartedAt,
+      },
+    });
+    await expectRenderedPdf(supersededPdf);
   });
 
   it('reprova uma APR exigindo motivo', async () => {
