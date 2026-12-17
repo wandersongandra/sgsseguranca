@@ -178,6 +178,7 @@ jobs:
         working-directory: frontend
         run: |
           npm ci
+          bash ../.github/scripts/disable-third-party-apt-sources.sh
           npx playwright install --with-deps chromium
 
       - name: Trust the disposable Caddy CA in Node-based test clients
