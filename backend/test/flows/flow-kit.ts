@@ -13,7 +13,12 @@
  * identifiers, no tokens. Synthetic data only.
  */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, join } from 'node:path';
 import { PDFParse } from 'pdf-parse';
 import { Client } from 'pg';

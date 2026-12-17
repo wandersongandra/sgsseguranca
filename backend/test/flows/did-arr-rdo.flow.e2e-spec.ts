@@ -105,8 +105,7 @@ describeFlows('Fluxos — DID, ARR e RDO', () => {
         mode: 'generate',
         gallery: {
           filename: 'arr-final-api.pdf',
-          endpoint:
-            'POST /arrs/:id/generate-final-pdf → GET /arrs/:id/pdf',
+          endpoint: 'POST /arrs/:id/generate-final-pdf → GET /arrs/:id/pdf',
         },
       });
     });

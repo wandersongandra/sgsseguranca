@@ -172,8 +172,7 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
       document: 'APR',
       gallery: {
         filename: 'apr-final-assinada.pdf',
-        endpoint:
-          'POST /aprs/:id/generate-final-pdf → GET /aprs/:id/pdf',
+        endpoint: 'POST /aprs/:id/generate-final-pdf → GET /aprs/:id/pdf',
         elapsedMs: Date.now() - emissionStartedAt,
       },
     });
