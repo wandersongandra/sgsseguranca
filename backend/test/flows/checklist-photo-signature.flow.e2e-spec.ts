@@ -1,8 +1,10 @@
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import {
   attachFinalPdfAndValidate,
+  captureGallerySupplement,
+  capturePdfGalleryArtifact,
   describeFlows,
-  PNG_1X1,
+  galleryPhotoFixture,
   publicValidationCall,
   SIGNATURE_DATA_URL,
   today,
@@ -86,7 +88,7 @@ describeFlows('Fluxos — checklist, relatório fotográfico e assinaturas', () 
         attach: [
           {
             field: 'file',
-            buffer: PNG_1X1,
+            buffer: galleryPhotoFixture(),
             filename: 'item-0.png',
             contentType: 'image/png',
           },
@@ -171,8 +173,8 @@ describeFlows('Fluxos — checklist, relatório fotográfico e assinaturas', () 
         attach: [
           {
             field: 'files',
-            buffer: PNG_1X1,
-            filename: 'foto-1.png',
+            buffer: galleryPhotoFixture(),
+            filename: 'foto-sintetica-de-seguranca.png',
             contentType: 'image/png',
           },
         ],
@@ -191,7 +193,27 @@ describeFlows('Fluxos — checklist, relatório fotográfico e assinaturas', () 
           body: {},
         },
       );
+      const wordStartedAt = Date.now();
+      const word = await kit.actors.admin.post<Buffer>(
+        `/photographic-reports/${reportId}/export/word`,
+        {
+          expect: [200, 201],
+          kind: 'issue',
+          document: 'Relatório fotográfico (Word)',
+          body: {},
+          binary: true,
+        },
+      );
+      captureGallerySupplement(word.body, {
+        document: 'Relatório fotográfico (Word)',
+        endpoint: 'POST /photographic-reports/:id/export/word',
+        filename: 'relatorio-fotografico-sintetico.docx',
+        contentType:
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        elapsedMs: Date.now() - wordStartedAt,
+      });
       await kit.resetSecurityCounters();
+      const pdfStartedAt = Date.now();
       const exported = await kit.actors.admin.post<Buffer>(
         `/photographic-reports/${reportId}/export/pdf`,
         {
@@ -203,6 +225,12 @@ describeFlows('Fluxos — checklist, relatório fotográfico e assinaturas', () 
         },
       );
       expect(exported.body.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+      capturePdfGalleryArtifact(exported.body, {
+        document: 'Relatório fotográfico (PDF governado)',
+        endpoint: 'POST /photographic-reports/:id/export/pdf',
+        filename: 'relatorio-fotografico-sintetico-api.pdf',
+        elapsedMs: Date.now() - pdfStartedAt,
+      });
       const access = await kit.actors.admin.get<{ availability?: string }>(
         `/photographic-reports/${reportId}/pdf`,
         { expect: 200 },

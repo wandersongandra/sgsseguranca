@@ -57,6 +57,7 @@ describeFlows(
       });
 
       it('gera o PDF final da ficha e repete a chamada sem nova emissão', async () => {
+        const emissionStartedAt = Date.now();
         const generated = await kit.actors.tst.post<{ generated?: boolean }>(
           `/epi-assignments/${assignmentId}/generate-final-pdf`,
           {
@@ -70,6 +71,12 @@ describeFlows(
         const pdf = await downloadFinalPdf(kit, kit.actors.tst, {
           accessPath: `/epi-assignments/${assignmentId}/pdf`,
           document: 'Ficha de EPI',
+          gallery: {
+            filename: 'ficha-epi-final-assinada.pdf',
+            endpoint:
+              'POST /epi-assignments/:id/generate-final-pdf → GET /epi-assignments/:id/pdf',
+            elapsedMs: Date.now() - emissionStartedAt,
+          },
         });
         await expectRenderedPdf(pdf);
         const repeated = await kit.actors.tst.post<{ generated?: boolean }>(
@@ -115,6 +122,12 @@ describeFlows(
         const pdf = await downloadFinalPdf(kit, kit.actors.tst, {
           accessPath: `/epi-assignments/${assignmentId}/pdf`,
           document: 'Ficha de EPI',
+          gallery: {
+            filename: 'ficha-epi-com-devolucao.pdf',
+            endpoint:
+              'POST /epi-assignments/:id/return → GET /epi-assignments/:id/pdf (PDF original imutável)',
+            elapsedMs: 0,
+          },
         });
         await expectRenderedPdf(pdf);
 

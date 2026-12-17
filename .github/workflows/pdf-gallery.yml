@@ -1,0 +1,247 @@
+name: PDF Gallery
+
+# Manual visual review of synthetic PDFs from the disposable business-flow
+# stack. The workflow is deliberately dispatch-only and publishes no live data.
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pdf-gallery-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  flows:
+    name: Emit synthetic PDFs and prepare visual previews
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-postgres-password
+          POSTGRES_DB: sst_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sst_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      s3:
+        image: adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
+        env:
+          COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: sgs-flows
+        ports:
+          - 9000:9090
+        options: >-
+          --health-cmd "wget --spider -q http://localhost:9090/favicon.ico"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 30
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      NODE_ENV: test
+      DATABASE_HOST: 127.0.0.1
+      DATABASE_PORT: 5433
+      DATABASE_USER: postgres
+      DATABASE_PASSWORD: ci-postgres-password
+      DATABASE_NAME: sst_test
+      E2E_DATABASE_HOST: 127.0.0.1
+      E2E_DATABASE_PORT: 5433
+      E2E_DATABASE_USER: sgs_app
+      E2E_DATABASE_PASSWORD: sgs_app_e2e
+      E2E_DATABASE_NAME: sst_test
+      E2E_PRESERVE_MIGRATED_SCHEMA: true
+      DATABASE_MIGRATION_URL: postgresql://neondb_owner:neondb_owner_e2e@127.0.0.1:5433/sst_test
+      DATABASE_ADMIN_URL: postgresql://sgs_admin:sgs_admin_e2e@127.0.0.1:5433/sst_test
+      DATABASE_SSL: false
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: 6379
+      E2E_REDIS_HOST: 127.0.0.1
+      E2E_REDIS_PORT: 6379
+      JWT_SECRET: test-jwt-secret-for-e2e-testing-only-0123456789
+      JWT_REFRESH_SECRET: test-refresh-secret-for-e2e-testing-only-0123456789
+      BCRYPT_SALT_ROUNDS: 4
+      THROTTLE_LIMIT: 10000
+      THROTTLE_TTL: 60000
+      LOGIN_THROTTLE_LIMIT: 100
+      FORGOT_PASSWORD_THROTTLE_LIMIT: 100
+      CHANGE_PASSWORD_THROTTLE_LIMIT: 100
+      DISABLE_LOGIN_THROTTLE_IN_DEV: true
+      THROTTLER_API_LIMIT: 1000
+      THROTTLER_DASHBOARD_LIMIT: 500
+      THROTTLER_PUBLIC_LIMIT: 100
+      THROTTLER_AUTH_LIMIT: 100
+      FIELD_ENCRYPTION_ENABLED: true
+      FIELD_ENCRYPTION_KEY: test-field-encryption-key-xxxxxx
+      FIELD_ENCRYPTION_HASH_KEY: test-field-encryption-hash-key-0123456789abcdef
+      FIELD_ENCRYPTION_AT_REST_WRITE_ENABLED: true
+      # Governed storage on a disposable S3 endpoint: final PDFs are read back
+      # through presigned URLs, as in production. The signing secret and the
+      # S3 credentials are random per run (step "Synthetic run credentials").
+      AWS_BUCKET_NAME: sgs-flows
+      AWS_REGION: us-east-1
+      AWS_ENDPOINT: http://127.0.0.1:9000
+      AWS_S3_PUBLIC_ENDPOINT: http://127.0.0.1:9000
+      S3_FORCE_PATH_STYLE: true
+      PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
+      FLOWS_PDF_RENDERER: chromium
+      FLOWS_VOLUME: '2'
+      FLOWS_CONCURRENCY: '1'
+      FLOWS_REPEAT: '1'
+      FLOWS_PDF_GALLERY_DIR: ${{ runner.temp }}/pdf-gallery/api
+      FLOWS_SYNTHETIC_PHOTO_PATH: ${{ runner.temp }}/pdf-gallery/foto-sintetica.png
+      PDF_GALLERY_ROOT: ${{ runner.temp }}/pdf-gallery
+      PDF_GALLERY_DIR: ${{ runner.temp }}/pdf-gallery/templates
+      PDF_GALLERY_SYNTHETIC_PHOTO_PATH: ${{ runner.temp }}/pdf-gallery/foto-sintetica.png
+      NEXT_PUBLIC_APP_URL: https://sgs.test.invalid
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Install PDF preview tools and prepare synthetic photo
+        run: |
+          bash ../.github/scripts/disable-third-party-apt-sources.sh
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils imagemagick libreoffice-writer fonts-liberation2
+          mkdir -p "$RUNNER_TEMP/pdf-gallery/api" "$RUNNER_TEMP/pdf-gallery/templates"
+          convert -size 1280x720 xc:'#edf1ef' \
+            -fill '#c7d3ca' -draw 'rectangle 0,470 1279,719' \
+            -fill '#bac6c3' -draw 'rectangle 120,100 1160,470' \
+            -fill '#697a7d' -draw 'rectangle 245,205 515,465' \
+            -fill '#8fa09b' -draw 'rectangle 540,160 910,465' \
+            -fill '#d8e0dc' -draw 'rectangle 580,195 870,435' \
+            -fill '#f0c84b' -draw 'rectangle 0,510 1280,532' \
+            -fill '#ef7958' -draw 'polygon 930,508 1014,508 972,372' \
+            -fill '#fff4d6' -draw 'rectangle 930,462 1014,480' \
+            -fill '#e5b942' -draw 'line 0,608 1280,608' \
+            -strip "$FLOWS_SYNTHETIC_PHOTO_PATH"
+          identify -format '%m %wx%h\n' "$FLOWS_SYNTHETIC_PHOTO_PATH"
+
+      - name: Synthetic run credentials
+        run: |
+          for name in VALIDATION_TOKEN_SECRET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            value="$(openssl rand -hex 32)"
+            echo "::add-mask::${value}"
+            echo "${name}=${value}" >> "$GITHUB_ENV"
+          done
+
+      - name: Install dependencies
+        # Chromium comes from the runner image (PUPPETEER_EXECUTABLE_PATH).
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: true
+        run: npm ci
+
+      - name: Install frontend dependencies
+        # The template generator imports frontend/src (jspdf, jspdf-autotable,
+        # date-fns), which resolve from frontend/node_modules.
+        working-directory: frontend
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: true
+        run: npm ci --ignore-scripts
+
+      - name: Check Chromium
+        if: ${{ env.FLOWS_PDF_RENDERER == 'chromium' }}
+        run: |
+          test -x "$PUPPETEER_EXECUTABLE_PATH"
+          "$PUPPETEER_EXECUTABLE_PATH" --version
+
+      - name: Prepare RLS roles on clean PostgreSQL
+        env:
+          PGPASSWORD: ci-postgres-password
+        run: |
+          psql -h 127.0.0.1 -p 5433 -U postgres -d sst_test -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'neondb_owner') THEN
+              CREATE ROLE neondb_owner LOGIN PASSWORD 'neondb_owner_e2e' SUPERUSER;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sgs_rls_bypass') THEN
+              CREATE ROLE sgs_rls_bypass NOLOGIN;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sgs_app') THEN
+              CREATE ROLE sgs_app LOGIN PASSWORD 'sgs_app_e2e' NOSUPERUSER NOBYPASSRLS;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sgs_admin') THEN
+              CREATE ROLE sgs_admin LOGIN PASSWORD 'sgs_admin_e2e' NOSUPERUSER NOBYPASSRLS;
+            END IF;
+          END
+          $$;
+          ALTER DATABASE sst_test OWNER TO neondb_owner;
+          GRANT sgs_rls_bypass TO sgs_admin;
+          SQL
+
+      - name: Build and reconstruct schema from migrations
+        run: |
+          npm run build
+          npm run migration:run
+
+      - name: Grant privileged access after reconstruction
+        env:
+          PGPASSWORD: ci-postgres-password
+        run: |
+          psql -h 127.0.0.1 -p 5433 -U postgres -d sst_test -v ON_ERROR_STOP=1 <<'SQL'
+          GRANT USAGE ON SCHEMA public TO sgs_admin;
+          GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public TO sgs_admin;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO sgs_admin;
+          ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON TABLES TO sgs_admin;
+          ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public
+            GRANT USAGE, SELECT ON SEQUENCES TO sgs_admin;
+          SQL
+
+      - name: Emit and validate every flow
+        env:
+          FLOWS_REPORT_DIR: ${{ runner.temp }}/flows
+        run: npm run test:e2e:flows
+
+      - name: Add the round summary to the job summary
+        if: ${{ always() }}
+        # Also printed to the log: route templates and status codes only.
+        run: |
+          if [ -f "$RUNNER_TEMP/flows/flows-ledger.jsonl" ]; then
+            node scripts/flows-report.cjs "$RUNNER_TEMP/flows" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Generate frontend PDF templates
+        if: ${{ always() }}
+        run: npm run pdf:homologation
+
+      - name: Convert Word and prepare page previews and contact sheets
+        if: ${{ always() }}
+        run: node scripts/finalize-pdf-gallery.cjs
+
+      - name: Upload PDF gallery
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: galeria-pdf
+          path: ${{ runner.temp }}/pdf-gallery/
+          if-no-files-found: warn
+          retention-days: 7

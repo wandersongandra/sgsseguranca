@@ -180,6 +180,11 @@ describeFlows(
           id: ncId,
           document: 'NC',
           mode: 'generate',
+          gallery: {
+            filename: 'nc-final-api.pdf',
+            endpoint:
+              'POST /nonconformities/:id/generate-final-pdf → GET /nonconformities/:id/pdf',
+          },
         });
       });
 
