@@ -121,7 +121,9 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-          cache-dependency-path: backend/package-lock.json
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
 
       - name: Install PDF preview tools and prepare synthetic photo
         run: |
@@ -155,6 +157,14 @@ jobs:
         env:
           PUPPETEER_SKIP_DOWNLOAD: true
         run: npm ci
+
+      - name: Install frontend dependencies
+        # The template generator imports frontend/src (jspdf, jspdf-autotable,
+        # date-fns), which resolve from frontend/node_modules.
+        working-directory: frontend
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: true
+        run: npm ci --ignore-scripts
 
       - name: Check Chromium
         if: ${{ env.FLOWS_PDF_RENDERER == 'chromium' }}
