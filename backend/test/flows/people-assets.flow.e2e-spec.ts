@@ -80,15 +80,20 @@ describeFlows(
         await kit.actors.tst.get('/epi-assignments/summary', { expect: 200 });
       });
 
-      // ACHADO (decisão do responsável): a entrega exige assinatura e a ficha
-      // assinada fica imutável, então devolução e substituição respondem 409
-      // sempre, embora a máquina de estados preveja ENTREGUE → DEVOLVIDO e
-      // SUBSTITUÍDO. Este passo documenta o comportamento atual; quando a
-      // regra mudar, ele falha e deve passar a exigir 200/201.
-      it('ACHADO: ficha assinada recusa devolução e substituição (409)', async () => {
-        await kit.actors.tst.post(`/epi-assignments/${assignmentId}/return`, {
-          expect: 409,
-          kind: 'deny',
+      // Decisão do responsável: devolução e substituição são eventos novos,
+      // aceitos também na ficha assinada e com PDF final, sem mexer na entrega.
+      it('registra a devolução assinada na ficha com PDF final, sem mexer na entrega', async () => {
+        const returned = await kit.actors.tst.post<{
+          status?: string;
+          devolvido_em?: string | null;
+          motivo_devolucao?: string | null;
+          observacoes?: string | null;
+          pdf_file_key?: string | null;
+          assinatura_entrega?: { signature_hash?: string } | null;
+          assinatura_devolucao?: { signature_hash?: string } | null;
+        }>(`/epi-assignments/${assignmentId}/return`, {
+          expect: [200, 201],
+          kind: 'transition',
           body: {
             motivo_devolucao: 'Fim do contrato sintético',
             assinatura_devolucao: {
@@ -97,8 +102,25 @@ describeFlows(
             },
           },
         });
+        expect(returned.body.status).toBe('devolvido');
+        expect(returned.body.devolvido_em).toBeTruthy();
+        expect(returned.body.motivo_devolucao).toBe(
+          'Fim do contrato sintético',
+        );
+        expect(returned.body.pdf_file_key).toBeTruthy();
+        expect(returned.body.assinatura_entrega?.signature_hash).toBeTruthy();
+        expect(returned.body.assinatura_devolucao?.signature_hash).toBeTruthy();
+
+        // O PDF emitido na entrega continua o mesmo e acessível.
+        const pdf = await downloadFinalPdf(kit, kit.actors.tst, {
+          accessPath: `/epi-assignments/${assignmentId}/pdf`,
+          document: 'Ficha de EPI',
+        });
+        await expectRenderedPdf(pdf);
+
+        // Ficha já devolvida não recebe nova substituição.
         await kit.actors.tst.post(`/epi-assignments/${assignmentId}/replace`, {
-          expect: 409,
+          expect: 400,
           kind: 'deny',
           body: { motivo_substituicao: 'Desgaste por uso normal' },
         });
