@@ -20,6 +20,7 @@ const expectedPdfs = [
   'ficha-epi-final-assinada.pdf',
   'ficha-epi-com-devolucao.pdf',
   'relatorio-fotografico-sintetico-api.pdf',
+  'relatorio-mensal-api.pdf',
   'relatorio-fotografico-word-preview.pdf',
   'apr-template-rascunho.pdf',
   'apr-template-final-assinada.pdf',
