@@ -105,11 +105,6 @@ jobs:
       FLOWS_VOLUME: '2'
       FLOWS_CONCURRENCY: '1'
       FLOWS_REPEAT: '1'
-      FLOWS_PDF_GALLERY_DIR: ${{ runner.temp }}/pdf-gallery/api
-      FLOWS_SYNTHETIC_PHOTO_PATH: ${{ runner.temp }}/pdf-gallery/foto-sintetica.png
-      PDF_GALLERY_ROOT: ${{ runner.temp }}/pdf-gallery
-      PDF_GALLERY_DIR: ${{ runner.temp }}/pdf-gallery/templates
-      PDF_GALLERY_SYNTHETIC_PHOTO_PATH: ${{ runner.temp }}/pdf-gallery/foto-sintetica.png
       NEXT_PUBLIC_APP_URL: https://sgs.test.invalid
 
     steps:
@@ -126,6 +121,8 @@ jobs:
             frontend/package-lock.json
 
       - name: Install PDF preview tools and prepare synthetic photo
+        env:
+          FLOWS_SYNTHETIC_PHOTO_PATH: ${{ runner.temp }}/pdf-gallery/foto-sintetica.png
         run: |
           bash ../.github/scripts/disable-third-party-apt-sources.sh
           sudo apt-get update
@@ -219,6 +216,8 @@ jobs:
       - name: Emit and validate every flow
         env:
           FLOWS_REPORT_DIR: ${{ runner.temp }}/flows
+          FLOWS_PDF_GALLERY_DIR: ${{ runner.temp }}/pdf-gallery/api
+          FLOWS_SYNTHETIC_PHOTO_PATH: ${{ runner.temp }}/pdf-gallery/foto-sintetica.png
         run: npm run test:e2e:flows
 
       - name: Add the round summary to the job summary
@@ -231,10 +230,15 @@ jobs:
 
       - name: Generate frontend PDF templates
         if: ${{ always() }}
+        env:
+          PDF_GALLERY_DIR: ${{ runner.temp }}/pdf-gallery/templates
+          PDF_GALLERY_SYNTHETIC_PHOTO_PATH: ${{ runner.temp }}/pdf-gallery/foto-sintetica.png
         run: npm run pdf:homologation
 
       - name: Convert Word and prepare page previews and contact sheets
         if: ${{ always() }}
+        env:
+          PDF_GALLERY_ROOT: ${{ runner.temp }}/pdf-gallery
         run: node scripts/finalize-pdf-gallery.cjs
 
       - name: Upload PDF gallery
