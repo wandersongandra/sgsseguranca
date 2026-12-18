@@ -204,9 +204,9 @@ describe('buildPhotographicReportWordBuffer', () => {
       '</w:tbl>',
       manifestTableStart,
     );
-    expect(
-      documentXml.slice(manifestTableStart, manifestTableEnd),
-    ).toContain('<w:cantSplit/>');
+    expect(documentXml.slice(manifestTableStart, manifestTableEnd)).toContain(
+      '<w:cantSplit/>',
+    );
     expect(relationshipsXml).toContain('media/image1.png');
     expect(zip.file('word/media/image1.png')).not.toBeNull();
 
