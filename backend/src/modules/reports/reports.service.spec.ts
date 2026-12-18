@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { ReportsService } from './reports.service';
 
 describe('ReportsService monthly report rendering', () => {
@@ -61,9 +63,6 @@ describe('ReportsService monthly report rendering', () => {
     expect(html).toContain('Empresa Teste LTDA');
     expect(html).toContain(longAnalysis);
     expect(html).toContain('overflow-wrap: anywhere');
-    expect(html).toContain(
-      'Documento confidencial · Emissão digital institucional',
-    );
   });
 
   it('reserva a margem do rodapé nos shells mensal oficial e de fallback', () => {
@@ -75,6 +74,26 @@ describe('ReportsService monthly report rendering', () => {
     expect(internals.monthlyReportTemplate).toContain('min-height: 202mm');
     expect(internals.buildFallbackMonthlyTemplate()).toContain(
       'min-height: 202mm',
+    );
+    expect(internals.monthlyReportTemplate).not.toContain(
+      '<footer class="page-footer">',
+    );
+    expect(internals.buildFallbackMonthlyTemplate()).not.toContain(
+      '<div class="footer">',
+    );
+  });
+
+  it('empacota o template mensal oficial no caminho resolvido em dist', () => {
+    const internals = service as unknown as { monthlyReportTemplate: string };
+    const config = JSON.parse(
+      readFileSync(resolve(__dirname, '../../../nest-cli.json'), 'utf8'),
+    ) as { compilerOptions?: { assets?: string[] } };
+
+    expect(config.compilerOptions?.assets).toContain(
+      'modules/reports/templates/**/*',
+    );
+    expect(internals.monthlyReportTemplate).toContain(
+      'Indicadores consolidados do período',
     );
   });
 
@@ -117,6 +136,7 @@ describe('ReportsService monthly report rendering', () => {
     ).buildMonthlyReportFooterTemplate('Empresa <Teste>');
 
     expect(footerTemplate).toContain('Empresa &lt;Teste&gt;');
+    expect(footerTemplate).toContain('Documento confidencial');
     expect(footerTemplate).toContain('pageNumber');
     expect(footerTemplate).toContain('totalPages');
   });
