@@ -96,13 +96,14 @@ describe("drawAprBlueprint", () => {
   });
 
   it("monta a matriz pelo itens_risco e inclui a galeria de evidências", async () => {
+    const autoTable = jest.fn();
     const resolveImageDataUrl = jest
       .fn()
       .mockResolvedValue("data:image/jpeg;base64,AAA");
 
     await drawAprBlueprint(
       createPdfContextMock(),
-      jest.fn() as never,
+      autoTable as never,
       {
         id: "apr-1",
         numero: "APR-001",
@@ -203,5 +204,21 @@ describe("drawAprBlueprint", () => {
         ],
       }),
     );
+
+    const matrixTables = autoTable.mock.calls.map(([, options]) =>
+      options as {
+        head?: string[][];
+        columnStyles?: Record<number, { cellWidth?: number }>;
+      },
+    );
+    const probabilityTable = matrixTables.find(
+      (options) => options.head?.[0]?.[0] === "Probabilidade",
+    );
+    const severityTable = matrixTables.find(
+      (options) => options.head?.[0]?.[0] === "",
+    );
+
+    expect(probabilityTable?.columnStyles?.[0]?.cellWidth).toBe(26);
+    expect(severityTable?.columnStyles?.[0]?.cellWidth).toBe(36);
   });
 });

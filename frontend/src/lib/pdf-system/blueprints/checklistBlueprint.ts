@@ -36,6 +36,23 @@ type ChecklistGroupLike = {
   itens: ChecklistItemLike[];
 };
 
+export function formatChecklistResponseType(value?: string): string {
+  switch (value) {
+    case 'sim_nao':
+      return 'Sim / Não';
+    case 'sim_nao_na':
+      return 'Sim / Não / N/A';
+    case 'conforme':
+      return 'Conforme';
+    case 'texto':
+      return 'Texto';
+    case 'foto':
+      return 'Foto';
+    default:
+      return sanitize(value?.replace(/_/g, ' ') ?? 'Sim / Não');
+  }
+}
+
 function toAlphabeticalLabel(index: number): string {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
   let current = Math.max(index, 0);
@@ -219,7 +236,7 @@ export async function drawChecklistBlueprint(
 
           return [
             itemLabel,
-            sanitize(item.tipo_resposta?.replace(/_/g, " / ") ?? "Sim / Não"),
+            formatChecklistResponseType(item.tipo_resposta),
             statusLabel(item.status),
             sanitize(item.observacao),
           ];
@@ -229,10 +246,10 @@ export async function drawChecklistBlueprint(
           tableWidth: ctx.contentWidth - 8,
           styles: { fontSize: 7.7, cellPadding: 2.1 },
           columnStyles: {
-            0: { cellWidth: 80 },
-            1: { cellWidth: 20 },
+            0: { cellWidth: 75 },
+            1: { cellWidth: 30 },
             2: { cellWidth: 22 },
-            3: { cellWidth: 48 },
+            3: { cellWidth: 43 },
           },
         },
       });

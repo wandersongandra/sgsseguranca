@@ -13,6 +13,7 @@ import {
 
 type IdBody = { id: string; status?: string };
 type SignatureBody = { id: string; signature_hash?: string | null };
+type PhotographicReportImagesBody = { images?: Array<{ id: string }> };
 
 describeFlows('Fluxos — checklist, relatório fotográfico e assinaturas', () => {
   const kit = useFlowKit('checklist-fotografico-assinaturas');
@@ -167,18 +168,53 @@ describeFlows('Fluxos — checklist, relatório fotográfico e assinaturas', () 
         kind: 'transition',
         body: { activity_date: today(), day_summary: 'Montagem da cobertura' },
       });
-      await kit.actors.admin.post(`/photographic-reports/${reportId}/images`, {
-        expect: [200, 201],
-        kind: 'transition',
-        attach: [
+      const uploaded =
+        await kit.actors.admin.post<PhotographicReportImagesBody>(
+          `/photographic-reports/${reportId}/images`,
           {
-            field: 'files',
-            buffer: galleryPhotoFixture(),
-            filename: 'foto-sintetica-de-seguranca.png',
-            contentType: 'image/png',
+            expect: [200, 201],
+            kind: 'transition',
+            attach: [
+              {
+                field: 'files',
+                buffer: galleryPhotoFixture(),
+                filename: 'foto-sintetica-de-seguranca.png',
+                contentType: 'image/png',
+              },
+            ],
           },
-        ],
-      });
+        );
+      const photo = uploaded.body.images?.[0];
+      if (!photo) {
+        throw new Error('A foto sintética não foi vinculada ao relatório.');
+      }
+      await kit.actors.admin.patch(
+        `/photographic-reports/${reportId}/images/${photo.id}`,
+        {
+          expect: 200,
+          kind: 'transition',
+          body: {
+            manual_caption:
+              'Registro sintético de uma área de trabalho organizada.',
+            ai_title: 'Inspeção sintética da frente de trabalho',
+            ai_description:
+              'Área de teste com barreira de segurança e equipamentos organizados.',
+            ai_positive_points: [
+              'Equipamentos organizados na área delimitada.',
+            ],
+            ai_technical_assessment:
+              'A condição visual da área está adequada para a atividade de teste.',
+            ai_condition_classification: 'Satisfatória',
+            ai_recommendations: [
+              'Manter a barreira de isolamento durante a atividade.',
+            ],
+            photo_conditions: [
+              'Área sinalizada',
+              'Barreira de isolamento instalada',
+            ],
+          },
+        },
+      );
     });
 
     it('tenta finalizar com análise de IA e exporta o PDF governado', async () => {

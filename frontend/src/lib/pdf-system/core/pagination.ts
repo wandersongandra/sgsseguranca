@@ -5,10 +5,7 @@ interface JsPdfWithGState {
   GState?: new (opts: { opacity: number }) => { opacity: number };
 }
 
-const DRAFT_DISCLAIMER_LINES = [
-  'RASCUNHO — NÃO É DOCUMENTO OFICIAL',
-  'O PDF final oficial é gerado somente pelo backend do SGS.',
-];
+const DRAFT_DISCLAIMER = 'RASCUNHO — NÃO É DOCUMENTO OFICIAL';
 
 /**
  * Aplica marca d'água "RASCUNHO" diagonal e rodapé de aviso em todas as páginas.
@@ -40,11 +37,11 @@ export function applyDraftWatermark(ctx: PdfContext) {
       doc.setGState(new GStateClass({ opacity: 1 }));
     }
 
-    // ── Rodapé de aviso (abaixo do footer de governança) ────────────────────
+    // ── Aviso de rascunho alinhado à segunda linha do footer governado ────────
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(6);
     doc.setTextColor(120, 120, 120);
-    doc.text(DRAFT_DISCLAIMER_LINES, pageWidth / 2, pageHeight - 1.5, {
+    doc.text(DRAFT_DISCLAIMER, pageWidth / 2, pageHeight - 4.3, {
       align: 'center',
     });
   }

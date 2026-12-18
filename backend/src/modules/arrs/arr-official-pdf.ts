@@ -185,6 +185,7 @@ function drawHeader(ctx: PdfContext, arr: Arr, code: string) {
     'Registro simplificado para formalização de condição observada, risco e ação imediata em campo',
     margin,
     17,
+    { maxWidth: codeX - margin - 5 },
   );
 
   fill(doc, TONE.surface);

@@ -758,13 +758,13 @@ async function main() {
         descricao: 'Concretagem parcial da laje do bloco B',
         percentual_concluido: 82,
         observacao: 'Execucao dentro do plano do dia',
-        fotos: [rdoEvidenceImage],
+        fotos: [syntheticPhotoDataUrl],
       },
       {
         descricao: 'Infraestrutura eletrica do mezanino',
         percentual_concluido: 45,
         observacao: 'Aguardando liberacao da proxima frente',
-        fotos: [rdoEvidenceImage],
+        fotos: [syntheticPhotoDataUrl],
       },
     ],
     ocorrencias: [
@@ -990,6 +990,7 @@ async function main() {
     titulo: 'Fechamento mensal de conformidade',
     mes: 3,
     ano: 2026,
+    companyName: syntheticCompanyName,
     estatisticas: {
       aprs_count: 14,
       pts_count: 9,

@@ -261,4 +261,21 @@ describe('buildPhotographicReportWordBuffer', () => {
       expect(value).toBe(index + 2);
     });
   });
+
+  it('omite o histórico de exportações quando ainda não há exportações', async () => {
+    const report = buildSampleReport();
+    report.exports = [];
+
+    const buffer = await buildPhotographicReportWordBuffer(report, {
+      companyIdentity: { razaoSocial: 'Empresa Fictícia de Teste', cnpj: null },
+      clientName: 'Cliente Sintético',
+      documentCode: 'RFP-SINTETICO-001',
+      renderableImages: [],
+    });
+
+    const zip = await JSZip.loadAsync(buffer);
+    const documentXml = await zip.file('word/document.xml')!.async('string');
+
+    expect(documentXml).not.toContain('Histórico de exportações');
+  });
 });

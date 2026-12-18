@@ -1,4 +1,4 @@
-import { applyDocumentFooter } from './pagination';
+import { applyDocumentFooter, applyDraftWatermark } from './pagination';
 
 const PORTRAIT_CONSUMERS = [
   'APR',
@@ -90,6 +90,28 @@ function traceFooter(width: number, height: number, contextWidth = width, contex
   return trace;
 }
 
+function traceDraftWatermark() {
+  const trace: unknown[][] = [];
+  const record =
+    (name: string) =>
+    (...args: unknown[]) =>
+      trace.push([name, ...args]);
+  const doc = {
+    getNumberOfPages: () => 1,
+    setPage: record('setPage'),
+    setFont: record('setFont'),
+    setFontSize: record('setFontSize'),
+    setTextColor: record('setTextColor'),
+    text: record('text'),
+  };
+  applyDraftWatermark({
+    doc,
+    pageWidth: 210,
+    pageHeight: 297,
+  } as never);
+  return trace;
+}
+
 describe('PDF-PAG-001/013 — governança do footer do core PDF', () => {
   it('PDF-PAG-001 mantém o footer dentro de A4 landscape', () => {
     const trace = traceFooter(297, 210);
@@ -118,6 +140,23 @@ describe('PDF-PAG-001/013 — governança do footer do core PDF', () => {
       [285, 205.7],
     ]);
   });
+
+  it('mantém o aviso de rascunho em uma linha dentro da área do rodapé', () => {
+    const draftTextCalls = traceDraftWatermark().filter(
+      ([name, content]) =>
+        name === 'text' && content === 'RASCUNHO — NÃO É DOCUMENTO OFICIAL',
+    );
+
+    expect(draftTextCalls).toHaveLength(2);
+    expect(draftTextCalls[1]).toEqual([
+      'text',
+      'RASCUNHO — NÃO É DOCUMENTO OFICIAL',
+      105,
+      297 - 4.3,
+      { align: 'center' },
+    ]);
+  });
+
   it.each(PORTRAIT_CONSUMERS)('PDF-PAG-013 %s preserva exatamente o trace portrait do #446', () =>
     expect(traceFooter(210, 297)).toEqual(PDF_446_PORTRAIT_TRACE),
   );
