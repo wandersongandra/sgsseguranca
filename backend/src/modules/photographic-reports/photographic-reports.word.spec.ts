@@ -196,6 +196,17 @@ describe('buildPhotographicReportWordBuffer', () => {
     expect(
       documentXml.slice(manifestParagraphStart, manifestParagraphEnd),
     ).toContain('<w:keepNext/>');
+    const manifestTableStart = documentXml.indexOf(
+      '<w:tbl>',
+      manifestParagraphEnd,
+    );
+    const manifestTableEnd = documentXml.indexOf(
+      '</w:tbl>',
+      manifestTableStart,
+    );
+    expect(
+      documentXml.slice(manifestTableStart, manifestTableEnd),
+    ).toContain('<w:cantSplit/>');
     expect(relationshipsXml).toContain('media/image1.png');
     expect(zip.file('word/media/image1.png')).not.toBeNull();
 

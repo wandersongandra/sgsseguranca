@@ -315,7 +315,11 @@ function makePageBreak(): string {
 
 function makeTable(
   rows: Array<Array<string>>,
-  options?: { header?: boolean; widths?: number[] },
+  options?: {
+    header?: boolean;
+    widths?: number[];
+    keepRowsTogether?: boolean;
+  },
 ): string {
   const columnCount = Math.max(
     options?.widths?.length || 0,
@@ -362,7 +366,10 @@ function makeTable(
         })
         .join('');
 
-      return `<w:tr>${cells}</w:tr>`;
+      const rowProperties = options?.keepRowsTogether
+        ? '<w:trPr><w:cantSplit/></w:trPr>'
+        : '';
+      return `<w:tr>${rowProperties}${cells}</w:tr>`;
     })
     .join('');
 
@@ -950,7 +957,11 @@ function buildDocumentBody(
               : '-',
           ]),
         ],
-        { widths: [600, 1500, 2800, 1300, 2400, 2600, 1800], header: true },
+        {
+          widths: [500, 1200, 2600, 1000, 1900, 1900, 1366],
+          header: true,
+          keepRowsTogether: true,
+        },
       ),
     );
 
