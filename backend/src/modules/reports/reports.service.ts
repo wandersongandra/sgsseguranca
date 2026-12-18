@@ -275,7 +275,8 @@ export class ReportsService {
     @page { size: A4 landscape; margin: 0; }
     *, *::before, *::after { box-sizing: border-box; }
     body { font-family: Arial, sans-serif; color: #25221f; margin: 0; padding: 0; background: #fff; }
-    .page { width: 297mm; min-height: 210mm; padding: 12mm 14mm; display: flex; flex-direction: column; }
+    /* Reserva os 8 mm inferiores usados pelo footerTemplate do Chromium. */
+    .page { width: 297mm; min-height: 202mm; padding: 12mm 14mm; display: flex; flex-direction: column; }
     .header { margin: -14mm -14mm 0; padding: 14mm 14mm 10mm; background: #2c2825; color: #fff; border-bottom: 2.6mm solid #3e3935; position: relative; min-height: 38mm; display: flex; align-items: flex-start; gap: 14px; }
     .header-logo { flex-shrink: 0; width: 42mm; height: 18mm; background: rgba(255,255,255,0.05); border-radius: 4px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
     .header-logo img { max-width: 100%; max-height: 100%; object-fit: contain; }

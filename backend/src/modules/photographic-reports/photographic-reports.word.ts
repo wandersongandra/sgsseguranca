@@ -923,7 +923,6 @@ function buildDocumentBody(
         bold: true,
         size: 16,
         spacingAfter: 80,
-        pageBreakBefore: true,
       }),
     );
     body.push(
@@ -1060,13 +1059,13 @@ function buildFooterXml(): string {
     <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
       <w:p>
         <w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="0"/></w:pPr>
-        <w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:color w:val="64748B"/><w:sz w:val="16"/></w:rPr><w:t>SGS · Relatório Fotográfico · Página </w:t></w:r>
+        <w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:color w:val="64748B"/><w:sz w:val="16"/></w:rPr><w:t xml:space="preserve">SGS · Relatório Fotográfico · Página </w:t></w:r>
         <w:r><w:fldChar w:fldCharType="begin"/></w:r>
         <w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>
         <w:r><w:fldChar w:fldCharType="separate"/></w:r>
         <w:r><w:t>1</w:t></w:r>
         <w:r><w:fldChar w:fldCharType="end"/></w:r>
-        <w:r><w:t> de </w:t></w:r>
+        <w:r><w:t xml:space="preserve"> de </w:t></w:r>
         <w:r><w:fldChar w:fldCharType="begin"/></w:r>
         <w:r><w:instrText xml:space="preserve"> NUMPAGES </w:instrText></w:r>
         <w:r><w:fldChar w:fldCharType="separate"/></w:r>
