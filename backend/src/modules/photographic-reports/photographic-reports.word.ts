@@ -44,7 +44,8 @@ type ImageBinary = {
 
 const EMU_PER_PIXEL = 9525;
 const MAX_IMAGE_WIDTH = 580;
-const MAX_IMAGE_HEIGHT = 410;
+// Keeps room for closing sections and the evidence manifest.
+const MAX_IMAGE_HEIGHT = 200;
 const PAGE_CONTENT_WIDTH_TWIPS = 10_466;
 
 function escapeXml(value: string | number | null | undefined): string {
@@ -314,7 +315,11 @@ function makePageBreak(): string {
 
 function makeTable(
   rows: Array<Array<string>>,
-  options?: { header?: boolean; widths?: number[] },
+  options?: {
+    header?: boolean;
+    widths?: number[];
+    keepRowsTogether?: boolean;
+  },
 ): string {
   const columnCount = Math.max(
     options?.widths?.length || 0,
@@ -361,7 +366,10 @@ function makeTable(
         })
         .join('');
 
-      return `<w:tr>${cells}</w:tr>`;
+      const rowProperties = options?.keepRowsTogether
+        ? '<w:trPr><w:cantSplit/></w:trPr>'
+        : '';
+      return `<w:tr>${rowProperties}${cells}</w:tr>`;
     })
     .join('');
 
@@ -672,7 +680,7 @@ function buildDocumentBody(
       body.push(
         makeParagraph(
           `${String(image.image_order).padStart(2, '0')} · ${image.ai_title || image.manual_caption || 'Registro fotográfico'}`,
-          { bold: true, size: 11, spacingAfter: 40 },
+          { bold: true, size: 11, spacingAfter: 40, keepNext: true },
         ),
       );
       if (hasImage && image.data_url && media) {
@@ -681,6 +689,7 @@ function buildDocumentBody(
         body.push(
           `
             <w:p>
+              <w:pPr><w:keepNext/></w:pPr>
               <w:r>
                 <w:drawing>
                   <wp:inline distT="0" distB="0" distL="0" distR="0">
@@ -949,7 +958,11 @@ function buildDocumentBody(
               : '-',
           ]),
         ],
-        { widths: [600, 1500, 2800, 1300, 2400, 2600, 1800], header: true },
+        {
+          widths: [500, 1200, 2600, 1000, 1900, 1900, 1366],
+          header: true,
+          keepRowsTogether: true,
+        },
       ),
     );
 

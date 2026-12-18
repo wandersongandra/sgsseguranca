@@ -175,6 +175,16 @@ describe('buildPhotographicReportWordBuffer', () => {
     expect(documentXml).toContain('RELATÓRIO FOTOGRÁFICO');
     expect(documentXml).toContain('Registro Fotográfico 01');
     expect(documentXml).toContain('Organização da área de trabalho');
+    const photoDrawingIndex = documentXml.indexOf('<w:drawing>');
+    expect(photoDrawingIndex).toBeGreaterThan(0);
+    const photoParagraphStart = documentXml.lastIndexOf(
+      '<w:p>',
+      photoDrawingIndex,
+    );
+    const photoParagraphEnd = documentXml.indexOf('</w:p>', photoDrawingIndex);
+    expect(documentXml.slice(photoParagraphStart, photoParagraphEnd)).toContain(
+      '<w:keepNext/>',
+    );
     expect(stylesXml).toContain('w:ascii="Arial"');
     expect(documentXml).toContain('w:footerReference w:type="default"');
     expect(footerXml).toContain('PAGE');
@@ -196,6 +206,17 @@ describe('buildPhotographicReportWordBuffer', () => {
     expect(
       documentXml.slice(manifestParagraphStart, manifestParagraphEnd),
     ).toContain('<w:keepNext/>');
+    const manifestTableStart = documentXml.indexOf(
+      '<w:tbl>',
+      manifestParagraphEnd,
+    );
+    const manifestTableEnd = documentXml.indexOf(
+      '</w:tbl>',
+      manifestTableStart,
+    );
+    expect(documentXml.slice(manifestTableStart, manifestTableEnd)).toContain(
+      '<w:cantSplit/>',
+    );
     expect(relationshipsXml).toContain('media/image1.png');
     expect(zip.file('word/media/image1.png')).not.toBeNull();
 
