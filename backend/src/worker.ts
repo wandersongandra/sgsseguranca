@@ -22,6 +22,7 @@ import {
 import { initSentry, type SentryInitStatus } from './shared/monitoring/sentry';
 import { validateCommonEnvironment } from './shared/config/environment-contract';
 import { getRuntimeBuildMetadata } from './shared/observability/runtime-build-metadata';
+import { buildWorkerBootstrapDiagnostic } from './shared/worker/worker-bootstrap-diagnostics';
 
 import {
   getWorkerHealthPort,
@@ -158,12 +159,8 @@ async function bootstrap() {
 }
 
 bootstrap().catch((error) => {
-  const bootstrapLogger = createStructuredWinstonLogger(WORKER_SERVICE_NAME);
-  bootstrapLogger.error({
-    event: 'worker_bootstrap_failed',
-    errorName: error instanceof Error ? error.name : 'WorkerBootstrapError',
-    message: error instanceof Error ? error.message : String(error),
-    stack: error instanceof Error ? error.stack : undefined,
+  const diagnostic = buildWorkerBootstrapDiagnostic(error);
+  process.stderr.write(`${JSON.stringify(diagnostic)}\n`, () => {
+    process.exit(1);
   });
-  process.exit(1);
 });

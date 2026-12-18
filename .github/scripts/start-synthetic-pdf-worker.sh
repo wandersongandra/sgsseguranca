@@ -6,13 +6,25 @@ mkdir -p "$worker_dir"
 
 report_sanitized_diagnostics() {
   local diagnostics
+  local environment_variables
   diagnostics="$(
-    grep -Eo '"(event|errorName)"[[:space:]]*:[[:space:]]*"[^"]+"|"code"[[:space:]]*:[[:space:]]*"[A-Z0-9_]+"|EnvironmentContractError: [A-Z0-9_]+: [A-Z_]+|(errorName|error_name)["[:space:]=:]+[A-Za-z0-9_]+' "$worker_dir/worker.log" |
+    grep -Eo '"(event|errorName|category)"[[:space:]]*:[[:space:]]*"[A-Za-z0-9_]+"|"environmentVariables"[[:space:]]*:[[:space:]]*\[[A-Z0-9_",[:space:]]*\]|"code"[[:space:]]*:[[:space:]]*"[A-Z0-9_]+"|EnvironmentContractError: [A-Z0-9_]+: [A-Z_]+|(errorName|error_name)["[:space:]=:]+[A-Za-z0-9_]+' "$worker_dir/worker.log" |
       sort -u || true
   )"
   if [ -n "$diagnostics" ]; then
     printf 'Diagnóstico sanitizado do worker:\n%s\n' "$diagnostics"
   fi
+
+  for category in environment_contract nest_dependency_resolution module_load database_auth_or_permission database_connection redis_or_queue pdf_renderer dependency_connection nest_module_initialization; do
+    if grep -Eq "\"category\"[[:space:]]*:[[:space:]]*\"$category\"" "$worker_dir/worker.log"; then
+      printf 'Categoria do erro: %s.\n' "$category"
+      environment_variables="$(grep -Eo '"environmentVariables"[[:space:]]*:[[:space:]]*\[[A-Z0-9_",[:space:]]*\]' "$worker_dir/worker.log" | tr -cd 'A-Z0-9_,' | sort -u || true)"
+      if [ -n "$environment_variables" ]; then
+        printf 'Variáveis envolvidas: %s\n' "$environment_variables"
+      fi
+      return
+    fi
+  done
 
   if grep -Eqi 'UnknownDependenciesException|Nest.*cannot resolve dependencies' "$worker_dir/worker.log"; then
     echo 'Categoria do erro: dependência Nest não resolvida.'
