@@ -222,6 +222,39 @@ function inspectPdf(entry) {
   }
 }
 
+function stageArtifact(entries) {
+  const artifactRoot = path.join(root, 'artifact');
+  const pdfOutput = path.join(artifactRoot, 'pdfs');
+  const previewOutput = path.join(artifactRoot, 'pages');
+  const contactOutput = path.join(artifactRoot, 'contact-sheets');
+  fs.mkdirSync(pdfOutput, { recursive: true });
+  fs.mkdirSync(previewOutput, { recursive: true });
+  fs.mkdirSync(contactOutput, { recursive: true });
+  fs.copyFileSync(path.join(root, 'manifest.json'), path.join(artifactRoot, 'manifest.json'));
+
+  for (const entry of entries) {
+    if (entry.file && fs.existsSync(entry.file)) {
+      fs.copyFileSync(entry.file, path.join(pdfOutput, entry.filename));
+    }
+
+    if (entry.previewDirectory) {
+      const source = path.resolve(root, entry.previewDirectory);
+      const destination = path.join(previewOutput, path.basename(entry.previewDirectory));
+      fs.mkdirSync(destination, { recursive: true });
+      for (const page of pageFiles(source)) {
+        fs.copyFileSync(page, path.join(destination, path.basename(page)));
+      }
+    }
+
+    if (entry.contactSheet) {
+      const source = path.resolve(root, entry.contactSheet);
+      if (fs.existsSync(source)) {
+        fs.copyFileSync(source, path.join(contactOutput, path.basename(source)));
+      }
+    }
+  }
+}
+
 function writeSummary(entries, invalid) {
   const summary = process.env.GITHUB_STEP_SUMMARY;
   if (!summary) return;
@@ -288,6 +321,7 @@ function main() {
     )}\n`,
     'utf8',
   );
+  stageArtifact(inspected);
   writeSummary(inspected, invalid);
   if (invalid.length > 0) {
     process.stderr.write(`${invalid.length} documento(s) sem emissão ou prévia válida.\n`);
