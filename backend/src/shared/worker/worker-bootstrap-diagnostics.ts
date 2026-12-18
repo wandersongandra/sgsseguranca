@@ -108,12 +108,7 @@ function collectErrorDetails(error: unknown): ErrorDetails {
     visited.add(current.value);
 
     appendErrorCandidateDetails(current.value, details);
-    enqueueNestedErrors(
-      current.value,
-      current.depth,
-      visited.size,
-      pending,
-    );
+    enqueueNestedErrors(current.value, current.depth, visited.size, pending);
   }
 
   return details;
