@@ -222,6 +222,56 @@ function inspectPdf(entry) {
   }
 }
 
+function stageArtifact(entries) {
+  const artifactRoot = path.join(root, 'artifact');
+  const pdfOutput = path.join(artifactRoot, 'pdfs');
+  const previewOutput = path.join(artifactRoot, 'pages');
+  const contactOutput = path.join(artifactRoot, 'contact-sheets');
+  fs.mkdirSync(pdfOutput, { recursive: true });
+  fs.mkdirSync(previewOutput, { recursive: true });
+  fs.mkdirSync(contactOutput, { recursive: true });
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+  for (const document of manifest.documents) {
+    document.pdfPath = path.posix.join('pdfs', document.filename);
+    if (document.previewDirectory) {
+      const directory = document.previewDirectory.replace(/\\/g, '/');
+      document.previewDirectory = path.posix.join('pages', path.posix.basename(directory));
+    }
+    if (document.contactSheet) {
+      const contactSheet = document.contactSheet.replace(/\\/g, '/');
+      document.contactSheet = path.posix.join('contact-sheets', path.posix.basename(contactSheet));
+    }
+  }
+  fs.writeFileSync(
+    path.join(artifactRoot, 'manifest.json'),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+    'utf8',
+  );
+
+  for (const entry of entries) {
+    if (entry.file && fs.existsSync(entry.file)) {
+      fs.copyFileSync(entry.file, path.join(pdfOutput, entry.filename));
+    }
+
+    if (entry.previewDirectory) {
+      const source = path.resolve(root, entry.previewDirectory);
+      const destination = path.join(previewOutput, path.basename(entry.previewDirectory));
+      fs.mkdirSync(destination, { recursive: true });
+      for (const page of pageFiles(source)) {
+        fs.copyFileSync(page, path.join(destination, path.basename(page)));
+      }
+    }
+
+    if (entry.contactSheet) {
+      const source = path.resolve(root, entry.contactSheet);
+      if (fs.existsSync(source)) {
+        fs.copyFileSync(source, path.join(contactOutput, path.basename(source)));
+      }
+    }
+  }
+}
+
 function writeSummary(entries, invalid) {
   const summary = process.env.GITHUB_STEP_SUMMARY;
   if (!summary) return;
@@ -288,6 +338,7 @@ function main() {
     )}\n`,
     'utf8',
   );
+  stageArtifact(inspected);
   writeSummary(inspected, invalid);
   if (invalid.length > 0) {
     process.stderr.write(`${invalid.length} documento(s) sem emissão ou prévia válida.\n`);
