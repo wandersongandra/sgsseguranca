@@ -56,8 +56,7 @@ function buildReport(): PhotographicReportResponse {
 
 describe('buildPhotographicReportHtml layout', () => {
   it('reserva a margem do rodapé do Chromium e mantém a URL legível sob o QR', () => {
-    const validationUrl =
-      'https://sgs.test.invalid/validar/RFP-SINTETICO-001';
+    const validationUrl = 'https://sgs.test.invalid/validar/RFP-SINTETICO-001';
     const html = buildPhotographicReportHtml(buildReport(), {
       companyIdentity: {
         razaoSocial: 'Empresa Fictícia de Teste',

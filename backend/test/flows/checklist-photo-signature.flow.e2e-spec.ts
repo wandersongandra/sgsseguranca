@@ -168,21 +168,22 @@ describeFlows('Fluxos — checklist, relatório fotográfico e assinaturas', () 
         kind: 'transition',
         body: { activity_date: today(), day_summary: 'Montagem da cobertura' },
       });
-      const uploaded = await kit.actors.admin.post<PhotographicReportImagesBody>(
-        `/photographic-reports/${reportId}/images`,
-        {
-          expect: [200, 201],
-          kind: 'transition',
-          attach: [
-            {
-              field: 'files',
-              buffer: galleryPhotoFixture(),
-              filename: 'foto-sintetica-de-seguranca.png',
-              contentType: 'image/png',
-            },
-          ],
-        },
-      );
+      const uploaded =
+        await kit.actors.admin.post<PhotographicReportImagesBody>(
+          `/photographic-reports/${reportId}/images`,
+          {
+            expect: [200, 201],
+            kind: 'transition',
+            attach: [
+              {
+                field: 'files',
+                buffer: galleryPhotoFixture(),
+                filename: 'foto-sintetica-de-seguranca.png',
+                contentType: 'image/png',
+              },
+            ],
+          },
+        );
       const photo = uploaded.body.images?.[0];
       if (!photo) {
         throw new Error('A foto sintética não foi vinculada ao relatório.');
@@ -207,7 +208,10 @@ describeFlows('Fluxos — checklist, relatório fotográfico e assinaturas', () 
             ai_recommendations: [
               'Manter a barreira de isolamento durante a atividade.',
             ],
-            photo_conditions: ['Área sinalizada', 'Barreira de isolamento instalada'],
+            photo_conditions: [
+              'Área sinalizada',
+              'Barreira de isolamento instalada',
+            ],
           },
         },
       );
