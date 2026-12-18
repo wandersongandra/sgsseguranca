@@ -25,6 +25,16 @@ type ErrorDetails = {
   messages: string[];
 };
 
+type PendingError = { value: unknown; depth: number };
+
+type ErrorCandidate = {
+  name?: unknown;
+  code?: unknown;
+  message?: unknown;
+  cause?: unknown;
+  errors?: unknown;
+};
+
 const SAFE_IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const SAFE_ERROR_CODE = /^(?:[A-Z][A-Z0-9_]{0,31}|[0-9A-Z]{5})$/;
 const CONNECTION_CODES = new Set([
@@ -37,58 +47,73 @@ const CONNECTION_CODES = new Set([
   'EAI_AGAIN',
 ]);
 
+function isErrorCandidate(value: unknown): value is ErrorCandidate {
+  return typeof value === 'object' && value !== null;
+}
+
+function appendErrorCandidateDetails(
+  candidate: ErrorCandidate,
+  details: ErrorDetails,
+): void {
+  if (
+    typeof candidate.name === 'string' &&
+    SAFE_IDENTIFIER.test(candidate.name)
+  ) {
+    details.names.push(candidate.name);
+  }
+  if (
+    typeof candidate.code === 'string' &&
+    SAFE_ERROR_CODE.test(candidate.code)
+  ) {
+    details.codes.push(candidate.code);
+  }
+  if (typeof candidate.message === 'string') {
+    details.messages.push(candidate.message);
+  }
+}
+
+function enqueueNestedErrors(
+  candidate: ErrorCandidate,
+  depth: number,
+  visitedCount: number,
+  pending: PendingError[],
+): void {
+  if (depth >= 5) return;
+
+  if (candidate.cause) {
+    pending.push({ value: candidate.cause, depth: depth + 1 });
+  }
+  if (Array.isArray(candidate.errors)) {
+    for (const nested of candidate.errors.slice(0, 8 - visitedCount)) {
+      pending.push({ value: nested, depth: depth + 1 });
+    }
+  }
+}
+
 function collectErrorDetails(error: unknown): ErrorDetails {
   const details: ErrorDetails = { names: [], codes: [], messages: [] };
   const visited = new Set<object>();
-  const pending: Array<{ value: unknown; depth: number }> = [
-    { value: error, depth: 0 },
-  ];
+  const pending: PendingError[] = [{ value: error, depth: 0 }];
 
   while (pending.length > 0 && visited.size < 8) {
     const current = pending.shift();
     if (!current) break;
-    if (!current.value || typeof current.value !== 'object') {
-      if (typeof current.value === 'string') {
-        details.messages.push(current.value);
-      }
+    if (typeof current.value === 'string') {
+      details.messages.push(current.value);
       continue;
     }
-
-    if (visited.has(current.value)) continue;
+    if (!isErrorCandidate(current.value) || visited.has(current.value)) {
+      continue;
+    }
     visited.add(current.value);
 
-    const candidate = current.value as {
-      name?: unknown;
-      code?: unknown;
-      message?: unknown;
-      cause?: unknown;
-      errors?: unknown;
-    };
-
-    if (
-      typeof candidate.name === 'string' &&
-      SAFE_IDENTIFIER.test(candidate.name)
-    ) {
-      details.names.push(candidate.name);
-    }
-    if (
-      typeof candidate.code === 'string' &&
-      SAFE_ERROR_CODE.test(candidate.code)
-    ) {
-      details.codes.push(candidate.code);
-    }
-    if (typeof candidate.message === 'string') {
-      details.messages.push(candidate.message);
-    }
-
-    if (current.depth < 5 && candidate.cause) {
-      pending.push({ value: candidate.cause, depth: current.depth + 1 });
-    }
-    if (current.depth < 5 && Array.isArray(candidate.errors)) {
-      for (const nested of candidate.errors.slice(0, 8 - visited.size)) {
-        pending.push({ value: nested, depth: current.depth + 1 });
-      }
-    }
+    appendErrorCandidateDetails(current.value, details);
+    enqueueNestedErrors(
+      current.value,
+      current.depth,
+      visited.size,
+      pending,
+    );
   }
 
   return details;
