@@ -86,8 +86,7 @@ describeFlows('Fluxos — relatório mensal oficial', () => {
       document: 'Relatório mensal oficial',
       gallery: {
         filename: 'relatorio-mensal-api.pdf',
-        endpoint:
-          'POST /reports/generate → worker PDF → GET /reports/:id/pdf',
+        endpoint: 'POST /reports/generate → worker PDF → GET /reports/:id/pdf',
         elapsedMs: Date.now() - startedAt,
       },
     });

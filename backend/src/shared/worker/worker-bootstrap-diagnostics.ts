@@ -94,7 +94,9 @@ function collectErrorDetails(error: unknown): ErrorDetails {
   return details;
 }
 
-function classifyFailure(details: ErrorDetails): WorkerBootstrapFailureCategory {
+function classifyFailure(
+  details: ErrorDetails,
+): WorkerBootstrapFailureCategory {
   const names = details.names.join(' ');
   const codes = details.codes.join(' ');
   const messages = details.messages.join(' ').toLowerCase();
