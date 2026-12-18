@@ -41,6 +41,7 @@ on:
       - 'backend/scripts/run-flows.cjs'
       - 'backend/scripts/flows-report.cjs'
       - 'backend/package-lock.json'
+      - '.github/scripts/*.sh'
       - '.github/workflows/business-flows.yml'
 
 permissions:

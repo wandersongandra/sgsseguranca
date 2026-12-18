@@ -7,7 +7,7 @@ mkdir -p "$worker_dir"
 report_sanitized_diagnostics() {
   local diagnostics
   diagnostics="$(
-    grep -Eo '"(event|errorName)":"[^"]+"|"code":"[A-Z0-9_]+' "$worker_dir/worker.log" |
+    grep -Eo '"(event|errorName)"[[:space:]]*:[[:space:]]*"[^"]+"|"code"[[:space:]]*:[[:space:]]*"[A-Z0-9_]+' "$worker_dir/worker.log" |
       sort -u || true
   )"
   if [ -n "$diagnostics" ]; then
