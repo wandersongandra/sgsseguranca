@@ -282,6 +282,7 @@ function makeParagraph(
     color?: string;
     center?: boolean;
     pageBreakBefore?: boolean;
+    keepNext?: boolean;
     spacingAfter?: number;
   },
 ): string {
@@ -291,6 +292,9 @@ function makeParagraph(
   }
   if (options?.pageBreakBefore) {
     pPr.push('<w:pageBreakBefore/>');
+  }
+  if (options?.keepNext) {
+    pPr.push('<w:keepNext/>');
   }
   if (options?.spacingAfter !== undefined) {
     pPr.push(`<w:spacing w:after="${options.spacingAfter}"/>`);
@@ -922,6 +926,7 @@ function buildDocumentBody(
       makeParagraph(nextSection('Manifesto de evidências'), {
         bold: true,
         size: 16,
+        keepNext: true,
         spacingAfter: 80,
       }),
     );

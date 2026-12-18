@@ -322,7 +322,6 @@ export class ReportsService {
     .validation-qr { width: 16mm; height: 16mm; flex: 0 0 auto; }
     .validation-copy { display: flex; flex-direction: column; gap: 3px; font-size: 7.2pt; line-height: 1.35; color: #374151; overflow-wrap: anywhere; }
     .validation-copy strong { color: #0F2036; }
-    .footer { margin-top: auto; display: flex; justify-content: space-between; border-top: 1px solid #d5cec7; padding-top: 10mm; font-size: 8pt; color: #8f8882; break-inside: avoid; page-break-inside: avoid; }
   </style>
 </head>
 <body>
@@ -384,10 +383,6 @@ export class ReportsService {
       </div>
     </div>
 
-    <div class="footer">
-      <span>SGS — Sistema de Gestão de Segurança</span>
-      <span>Documento confidencial · Emissão digital institucional</span>
-    </div>
   </div>
 </body>
 </html>`;
@@ -887,9 +882,9 @@ export class ReportsService {
     const escapedCompanyName = this.escapeHtml(companyName);
 
     return `
-      <div style="width: 100%; font-size: 8px; color: #6B7280; padding: 0 16mm; box-sizing: border-box; font-family: Arial, sans-serif;">
+      <div style="width: 100%; font-size: 7px; color: #9CA3AF; padding: 0 16mm; box-sizing: border-box; font-family: Arial, sans-serif;">
         <div style="border-top: 1px solid #D3DCE6; padding-top: 4px; display: flex; justify-content: space-between; align-items: center; width: 100%;">
-          <span>SGS · ${escapedCompanyName}</span>
+          <span>SGS · Sistema de Gestão de Segurança · ${escapedCompanyName} · Documento confidencial · Emissão digital institucional</span>
           <span>Pág. <span class="pageNumber"></span> de <span class="totalPages"></span></span>
         </div>
       </div>

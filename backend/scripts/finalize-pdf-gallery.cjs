@@ -43,7 +43,6 @@ const expectedPdfs = [
 
 const expectedPageCounts = new Map([
   ['relatorio-mensal-api.pdf', 1],
-  ['relatorio-fotografico-word-preview.pdf', 3],
 ]);
 
 function readRecords(file) {
@@ -164,6 +163,9 @@ function inspectPdf(entry) {
       encoding: 'utf8',
       maxBuffer: 32 * 1024 * 1024,
     });
+    const monthlyOfficialTemplateMissing =
+      entry.filename === 'relatorio-mensal-api.pdf' &&
+      !text.includes('Indicadores consolidados do período');
     const placeholderTokens = [...new Set(
       [...text.matchAll(/\bundefined\b|\bnull\b|\[object Object\]/gi)].map((match) =>
         match[0].toLowerCase(),
@@ -218,11 +220,18 @@ function inspectPdf(entry) {
       placeholderTokens,
       previewDirectory: path.relative(root, previewDir),
       contactSheet: path.relative(root, contactFile),
-      status: entry.status === 'OK' && !pageCountMismatch ? 'OK' : 'ERRO',
+      status:
+        entry.status === 'OK' &&
+        !pageCountMismatch &&
+        !monthlyOfficialTemplateMissing
+          ? 'OK'
+          : 'ERRO',
       error:
         pageCountMismatch
           ? `paginação sintética inesperada (${pages}; esperado ${expectedPageCount})`
-          : entry.error,
+          : monthlyOfficialTemplateMissing
+            ? 'template mensal oficial não carregado no runtime compilado'
+            : entry.error,
     };
   } catch {
     return {

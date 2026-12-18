@@ -193,6 +193,9 @@ describe('buildPhotographicReportWordBuffer', () => {
     expect(
       documentXml.slice(manifestParagraphStart, manifestParagraphEnd),
     ).not.toContain('<w:pageBreakBefore/>');
+    expect(
+      documentXml.slice(manifestParagraphStart, manifestParagraphEnd),
+    ).toContain('<w:keepNext/>');
     expect(relationshipsXml).toContain('media/image1.png');
     expect(zip.file('word/media/image1.png')).not.toBeNull();
 

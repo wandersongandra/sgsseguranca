@@ -6,7 +6,8 @@
     "deleteOutDir": true,
     "assets": [
       "modules/sophie/kb/**/*",
-      "reports/templates/**/*"
+      "reports/templates/**/*",
+      "modules/reports/templates/**/*"
     ]
   }
 }

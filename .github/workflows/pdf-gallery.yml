@@ -197,6 +197,7 @@ jobs:
       - name: Build and reconstruct schema from migrations
         run: |
           npm run build
+          test -f dist/modules/reports/templates/monthly-report.template.html
           npm run migration:run
 
       - name: Grant privileged access after reconstruction

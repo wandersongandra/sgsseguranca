@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { ReportsService } from './reports.service';
 
 describe('ReportsService monthly report rendering', () => {
@@ -76,6 +78,25 @@ describe('ReportsService monthly report rendering', () => {
     expect(internals.buildFallbackMonthlyTemplate()).toContain(
       'min-height: 202mm',
     );
+    expect(internals.monthlyReportTemplate).not.toContain(
+      '<footer class="page-footer">',
+    );
+    expect(internals.buildFallbackMonthlyTemplate()).not.toContain(
+      '<div class="footer">',
+    );
+  });
+
+  it('empacota o template mensal oficial no caminho resolvido em dist', () => {
+    const config = JSON.parse(
+      readFileSync(resolve(__dirname, '../../../nest-cli.json'), 'utf8'),
+    ) as { compilerOptions?: { assets?: string[] } };
+
+    expect(config.compilerOptions?.assets).toContain(
+      'modules/reports/templates/**/*',
+    );
+    expect(internalsTemplate()).toContain(
+      'Indicadores consolidados do período',
+    );
   });
 
   it('escapes dynamic monthly report content before injecting html', () => {
@@ -117,9 +138,16 @@ describe('ReportsService monthly report rendering', () => {
     ).buildMonthlyReportFooterTemplate('Empresa <Teste>');
 
     expect(footerTemplate).toContain('Empresa &lt;Teste&gt;');
+    expect(footerTemplate).toContain('Documento confidencial');
     expect(footerTemplate).toContain('pageNumber');
     expect(footerTemplate).toContain('totalPages');
   });
+
+  function internalsTemplate(): string {
+    return (
+      service as unknown as { monthlyReportTemplate: string }
+    ).monthlyReportTemplate;
+  }
 
   it('embeds a public validation QR without printing its token', async () => {
     const previousOrigin = process.env.FRONTEND_URL;
