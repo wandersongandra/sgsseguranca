@@ -48,7 +48,9 @@ function collectErrorDetails(error: unknown): ErrorDetails {
     const current = pending.shift();
     if (!current) break;
     if (!current.value || typeof current.value !== 'object') {
-      if (typeof current.value === 'string') details.messages.push(current.value);
+      if (typeof current.value === 'string') {
+        details.messages.push(current.value);
+      }
       continue;
     }
 
@@ -63,10 +65,16 @@ function collectErrorDetails(error: unknown): ErrorDetails {
       errors?: unknown;
     };
 
-    if (typeof candidate.name === 'string' && SAFE_IDENTIFIER.test(candidate.name)) {
+    if (
+      typeof candidate.name === 'string' &&
+      SAFE_IDENTIFIER.test(candidate.name)
+    ) {
       details.names.push(candidate.name);
     }
-    if (typeof candidate.code === 'string' && SAFE_ERROR_CODE.test(candidate.code)) {
+    if (
+      typeof candidate.code === 'string' &&
+      SAFE_ERROR_CODE.test(candidate.code)
+    ) {
       details.codes.push(candidate.code);
     }
     if (typeof candidate.message === 'string') {
@@ -86,9 +94,7 @@ function collectErrorDetails(error: unknown): ErrorDetails {
   return details;
 }
 
-function classifyFailure(
-  details: ErrorDetails,
-): WorkerBootstrapFailureCategory {
+function classifyFailure(details: ErrorDetails): WorkerBootstrapFailureCategory {
   const names = details.names.join(' ');
   const codes = details.codes.join(' ');
   const messages = details.messages.join(' ').toLowerCase();
@@ -106,7 +112,10 @@ function classifyFailure(
   ) {
     return 'nest_dependency_resolution';
   }
-  if (codes.includes('MODULE_NOT_FOUND') || codes.includes('ERR_MODULE_NOT_FOUND')) {
+  if (
+    codes.includes('MODULE_NOT_FOUND') ||
+    codes.includes('ERR_MODULE_NOT_FOUND')
+  ) {
     return 'module_load';
   }
   if (

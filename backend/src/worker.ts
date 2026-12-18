@@ -1,3 +1,4 @@
+import { writeSync } from 'node:fs';
 import * as path from 'path';
 import * as dotenv from 'dotenv';
 
@@ -158,9 +159,21 @@ async function bootstrap() {
   });
 }
 
-bootstrap().catch((error) => {
+let fatalWorkerErrorReported = false;
+
+function reportFatalWorkerError(error: unknown): void {
+  if (fatalWorkerErrorReported) return;
+  fatalWorkerErrorReported = true;
+
   const diagnostic = buildWorkerBootstrapDiagnostic(error);
-  process.stderr.write(`${JSON.stringify(diagnostic)}\n`, () => {
+  try {
+    writeSync(2, `${JSON.stringify(diagnostic)}\n`);
+  } finally {
     process.exit(1);
-  });
-});
+  }
+}
+
+process.on('uncaughtException', reportFatalWorkerError);
+process.on('unhandledRejection', reportFatalWorkerError);
+
+bootstrap().catch(reportFatalWorkerError);
