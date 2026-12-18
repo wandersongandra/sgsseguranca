@@ -163,11 +163,13 @@ function inspectPdf(entry) {
       encoding: 'utf8',
       maxBuffer: 32 * 1024 * 1024,
     });
+    const normalizedText = text.normalize('NFC').toLocaleLowerCase('pt-BR');
     const monthlyOfficialTemplateMissing =
       entry.filename === 'relatorio-mensal-api.pdf' &&
-      !text.normalize('NFC').toLocaleLowerCase('pt-BR').includes(
-        'indicadores consolidados do período',
-      );
+      !normalizedText.includes('indicadores consolidados do período');
+    const aprDraftBadgeMismatch =
+      entry.filename === 'apr-template-rascunho.pdf' &&
+      (!normalizedText.includes('rascunho') || normalizedText.includes('documento válido'));
     const placeholderTokens = [...new Set(
       [...text.matchAll(/\bundefined\b|\bnull\b|\[object Object\]/gi)].map((match) =>
         match[0].toLowerCase(),
@@ -225,7 +227,8 @@ function inspectPdf(entry) {
       status:
         entry.status === 'OK' &&
         !pageCountMismatch &&
-        !monthlyOfficialTemplateMissing
+        !monthlyOfficialTemplateMissing &&
+        !aprDraftBadgeMismatch
           ? 'OK'
           : 'ERRO',
       error:
@@ -233,7 +236,9 @@ function inspectPdf(entry) {
           ? `paginação sintética inesperada (${pages}; esperado ${expectedPageCount})`
           : monthlyOfficialTemplateMissing
             ? 'template mensal oficial não carregado no runtime compilado'
-            : entry.error,
+            : aprDraftBadgeMismatch
+              ? 'prévia APR em rascunho com selo de validade incorreto'
+              : entry.error,
     };
   } catch {
     return {

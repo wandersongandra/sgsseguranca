@@ -202,6 +202,7 @@ async function renderDocument(
   const startedAt = Date.now();
   const doc = new jsPDF({ orientation, unit: 'mm', format: 'a4' });
   const ctx = createPdfContext(doc, variant);
+  ctx.isDraft = draft;
   const code = buildDocumentCode(prefix, reference);
   drawPageBackground(ctx);
   await draw(ctx, code);
