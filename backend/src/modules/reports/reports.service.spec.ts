@@ -66,6 +66,18 @@ describe('ReportsService monthly report rendering', () => {
     );
   });
 
+  it('reserva a margem do rodapé nos shells mensal oficial e de fallback', () => {
+    const internals = service as unknown as {
+      monthlyReportTemplate: string;
+      buildFallbackMonthlyTemplate: () => string;
+    };
+
+    expect(internals.monthlyReportTemplate).toContain('min-height: 202mm');
+    expect(internals.buildFallbackMonthlyTemplate()).toContain(
+      'min-height: 202mm',
+    );
+  });
+
   it('escapes dynamic monthly report content before injecting html', () => {
     const html = (
       service as unknown as {

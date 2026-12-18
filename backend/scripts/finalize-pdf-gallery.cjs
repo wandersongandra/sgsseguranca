@@ -41,6 +41,11 @@ const expectedPdfs = [
   'relatorio-diario-template.pdf',
 ];
 
+const expectedPageCounts = new Map([
+  ['relatorio-mensal-api.pdf', 1],
+  ['relatorio-fotografico-word-preview.pdf', 3],
+]);
+
 function readRecords(file) {
   if (!fs.existsSync(file)) {
     return [];
@@ -202,6 +207,10 @@ function inspectPdf(entry) {
       ],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     );
+    const expectedPageCount = expectedPageCounts.get(entry.filename);
+    const pageCountMismatch =
+      expectedPageCount !== undefined && expectedPageCount !== pages;
+
     return {
       ...entry,
       pages,
@@ -209,7 +218,11 @@ function inspectPdf(entry) {
       placeholderTokens,
       previewDirectory: path.relative(root, previewDir),
       contactSheet: path.relative(root, contactFile),
-      status: entry.status === 'OK' ? 'OK' : 'ERRO',
+      status: entry.status === 'OK' && !pageCountMismatch ? 'OK' : 'ERRO',
+      error:
+        pageCountMismatch
+          ? `paginação sintética inesperada (${pages}; esperado ${expectedPageCount})`
+          : entry.error,
     };
   } catch {
     return {
