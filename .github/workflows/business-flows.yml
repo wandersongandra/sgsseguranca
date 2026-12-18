@@ -221,6 +221,8 @@ jobs:
 
       - name: Start synthetic PDF worker
         env:
+          JWT_ISSUER: https://jwt.test.sgs.local
+          JWT_AUDIENCE: sgs-test
           DATABASE_USER: sgs_app
           DATABASE_PASSWORD: sgs_app_e2e
           REDIS_FAIL_OPEN: 'false'

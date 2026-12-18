@@ -57,4 +57,16 @@ describe('buildWorkerBootstrapDiagnostic', () => {
     expect(diagnostic.errorName).toBe('WorkerBootstrapError');
     expect(JSON.stringify(diagnostic)).not.toContain('private detail');
   });
+
+  it('classifies missing JWT issuer and audience as environment configuration', () => {
+    const diagnostic = buildWorkerBootstrapDiagnostic(
+      new Error('JWT_ISSUER and JWT_AUDIENCE are required'),
+    );
+
+    expect(diagnostic.category).toBe('environment_contract');
+    expect(diagnostic.environmentVariables).toEqual([
+      'JWT_AUDIENCE',
+      'JWT_ISSUER',
+    ]);
+  });
 });

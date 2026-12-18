@@ -18,7 +18,12 @@ report_sanitized_diagnostics() {
   for category in environment_contract nest_dependency_resolution module_load database_auth_or_permission database_connection redis_or_queue pdf_renderer dependency_connection nest_module_initialization; do
     if grep -Eq "\"category\"[[:space:]]*:[[:space:]]*\"$category\"" "$worker_dir/worker.log"; then
       printf 'Categoria do erro: %s.\n' "$category"
-      environment_variables="$(grep -Eo '"environmentVariables"[[:space:]]*:[[:space:]]*\[[A-Z0-9_",[:space:]]*\]' "$worker_dir/worker.log" | tr -cd 'A-Z0-9_,' | sort -u || true)"
+      environment_variables="$(
+        grep -Eo '"environmentVariables"[[:space:]]*:[[:space:]]*\[[A-Z0-9_",[:space:]]*\]' "$worker_dir/worker.log" |
+          sed -E 's/^"environmentVariables"[[:space:]]*:[[:space:]]*\[//; s/\][[:space:]]*$//' |
+          tr -cd 'A-Z0-9_,' |
+          sort -u || true
+      )"
       if [ -n "$environment_variables" ]; then
         printf 'Variáveis envolvidas: %s\n' "$environment_variables"
       fi

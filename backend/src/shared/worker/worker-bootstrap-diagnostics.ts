@@ -102,7 +102,10 @@ function classifyFailure(details: ErrorDetails): WorkerBootstrapFailureCategory 
   if (
     names.includes('EnvironmentContractError') ||
     codes.includes('ENVIRONMENT_CONTRACT_INVALID') ||
-    messages.includes('environment contract')
+    messages.includes('environment contract') ||
+    (messages.includes('jwt_issuer') &&
+      messages.includes('jwt_audience') &&
+      /required|obrigat/.test(messages))
   ) {
     return 'environment_contract';
   }
