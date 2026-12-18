@@ -45,7 +45,7 @@ type ImageBinary = {
 const EMU_PER_PIXEL = 9525;
 const MAX_IMAGE_WIDTH = 580;
 // Keeps room for closing sections and the evidence manifest.
-const MAX_IMAGE_HEIGHT = 220;
+const MAX_IMAGE_HEIGHT = 200;
 const PAGE_CONTENT_WIDTH_TWIPS = 10_466;
 
 function escapeXml(value: string | number | null | undefined): string {
@@ -680,7 +680,7 @@ function buildDocumentBody(
       body.push(
         makeParagraph(
           `${String(image.image_order).padStart(2, '0')} · ${image.ai_title || image.manual_caption || 'Registro fotográfico'}`,
-          { bold: true, size: 11, spacingAfter: 40 },
+          { bold: true, size: 11, spacingAfter: 40, keepNext: true },
         ),
       );
       if (hasImage && image.data_url && media) {
@@ -689,6 +689,7 @@ function buildDocumentBody(
         body.push(
           `
             <w:p>
+              <w:pPr><w:keepNext/></w:pPr>
               <w:r>
                 <w:drawing>
                   <wp:inline distT="0" distB="0" distL="0" distR="0">

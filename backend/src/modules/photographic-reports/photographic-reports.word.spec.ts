@@ -175,6 +175,16 @@ describe('buildPhotographicReportWordBuffer', () => {
     expect(documentXml).toContain('RELATÓRIO FOTOGRÁFICO');
     expect(documentXml).toContain('Registro Fotográfico 01');
     expect(documentXml).toContain('Organização da área de trabalho');
+    const photoDrawingIndex = documentXml.indexOf('<w:drawing>');
+    expect(photoDrawingIndex).toBeGreaterThan(0);
+    const photoParagraphStart = documentXml.lastIndexOf(
+      '<w:p>',
+      photoDrawingIndex,
+    );
+    const photoParagraphEnd = documentXml.indexOf('</w:p>', photoDrawingIndex);
+    expect(documentXml.slice(photoParagraphStart, photoParagraphEnd)).toContain(
+      '<w:keepNext/>',
+    );
     expect(stylesXml).toContain('w:ascii="Arial"');
     expect(documentXml).toContain('w:footerReference w:type="default"');
     expect(footerXml).toContain('PAGE');
