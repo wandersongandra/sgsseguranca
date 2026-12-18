@@ -27,6 +27,7 @@ import {
 import { generateDailyReportPdf } from '../../frontend/src/lib/pdf/dailyReportGenerator';
 import { generateMonthlyReportPdf } from '../../frontend/src/lib/pdf/monthlyReportGenerator';
 import { syntheticCnpj, syntheticCpf } from '../test/flows/synthetic-identifiers';
+import { SYNTHETIC_SIGNATURE_DATA_URL } from '../test/flows/synthetic-signature';
 import type { Rdo } from '../../frontend/src/services/rdosService';
 
 // Homologation is a standalone Node process, so it has no browser origin.
@@ -267,7 +268,7 @@ async function main() {
       user: { nome: 'Pessoa Fictícia 01' },
       created_at: new Date().toISOString(),
       signed_at: new Date().toISOString(),
-      signature_data: null,
+      signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
     },
   ];
 
@@ -492,6 +493,17 @@ async function main() {
     ],
     analise_risco_rapida_observacoes: 'Nenhuma condicao incomum identificada no momento da liberacao.',
   };
+
+  const ptSignatures = [
+    {
+      type: 'Responsavel tecnico',
+      user_id: pt.responsavel_id,
+      user: { nome: pt.responsavel.nome },
+      created_at: new Date().toISOString(),
+      signed_at: new Date().toISOString(),
+      signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
+    },
+  ];
 
   const checklist = {
     id: 'chk-homolog-001',
@@ -1016,7 +1028,7 @@ async function main() {
 
   currentDocument = 'pt-template-final.pdf';
   await renderDocument('pt-template-final.pdf', 'critical', 'PT', pt.numero, 'portrait', async (ctx, code) => {
-    await drawPtBlueprint(ctx, autoTable, pt as any, signatures as any, code, buildValidationUrl(code), {
+    await drawPtBlueprint(ctx, autoTable, pt as any, ptSignatures as any, code, buildValidationUrl(code), {
       resolveEvidencePhotoDataUrl: async () => syntheticPhotoDataUrl,
     });
   });
@@ -1106,14 +1118,14 @@ async function main() {
           name: 'Responsável Sintético 02',
           role: `Responsável sintético — CPF ${formatCpf(syntheticCpfValue)}`,
           date: new Date().toISOString(),
-          image: null,
+          image: SYNTHETIC_SIGNATURE_DATA_URL,
         },
         {
           label: 'Engenheiro responsavel',
           name: 'Responsável Sintético 03',
           role: `Responsável sintético — CPF ${formatCpf(syntheticCpfValue)}`,
           date: new Date().toISOString(),
-          image: null,
+          image: SYNTHETIC_SIGNATURE_DATA_URL,
         },
       ],
       code,

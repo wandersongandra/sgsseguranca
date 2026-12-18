@@ -45,6 +45,7 @@ type ImageBinary = {
 const EMU_PER_PIXEL = 9525;
 const MAX_IMAGE_WIDTH = 580;
 const MAX_IMAGE_HEIGHT = 410;
+const PAGE_CONTENT_WIDTH_TWIPS = 10_466;
 
 function escapeXml(value: string | number | null | undefined): string {
   return String(value ?? '')
@@ -261,8 +262,8 @@ function makeTextRun(
   if (options?.size) {
     rPr.push(`<w:sz w:val="${Math.round(options.size * 2)}"/>`);
   }
-  if (options?.color) {
-    rPr.push(`<w:color w:val="${options.color}"/>`);
+  if (options?.color || options?.bold) {
+    rPr.push(`<w:color w:val="${options.color || '0F2036'}"/>`);
   }
 
   return `
@@ -311,17 +312,40 @@ function makeTable(
   rows: Array<Array<string>>,
   options?: { header?: boolean; widths?: number[] },
 ): string {
-  const widths = options?.widths || [];
+  const columnCount = Math.max(
+    options?.widths?.length || 0,
+    ...rows.map((row) => row.length),
+  );
+  const requestedWidths = options?.widths?.length
+    ? Array.from(
+        { length: columnCount },
+        (_, index) => options.widths?.[index] || 4000,
+      )
+    : columnCount === 2
+      ? [4000, 9000]
+      : Array.from(
+          { length: columnCount },
+          () => PAGE_CONTENT_WIDTH_TWIPS / columnCount,
+        );
+  const requestedTotal = requestedWidths.reduce((sum, width) => sum + width, 0);
+  const widthScale = Math.min(1, PAGE_CONTENT_WIDTH_TWIPS / requestedTotal);
+  const widths = requestedWidths.map((width) => Math.floor(width * widthScale));
   const rowXml = rows
     .map((row, rowIndex) => {
       const cells = row
         .map((cell, cellIndex) => {
-          const width = widths[cellIndex] || 4000;
+          const width = widths[cellIndex] || PAGE_CONTENT_WIDTH_TWIPS;
           const isHeader = options?.header && rowIndex === 0;
           return `
             <w:tc>
               <w:tcPr>
                 <w:tcW w:w="${width}" w:type="dxa"/>
+                <w:tcMar>
+                  <w:top w:w="70" w:type="dxa"/>
+                  <w:left w:w="90" w:type="dxa"/>
+                  <w:bottom w:w="70" w:type="dxa"/>
+                  <w:right w:w="90" w:type="dxa"/>
+                </w:tcMar>
               </w:tcPr>
               ${makeParagraph(cell, {
                 bold: isHeader,
@@ -340,7 +364,7 @@ function makeTable(
   return `
     <w:tbl>
       <w:tblPr>
-        <w:tblW w:w="0" w:type="auto"/>
+        <w:tblW w:w="${PAGE_CONTENT_WIDTH_TWIPS}" w:type="dxa"/>
         <w:tblLook w:firstRow="1" w:lastRow="0" w:firstColumn="1" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/>
         <w:tblBorders>
           <w:top w:val="single" w:sz="8" w:space="0" w:color="D9E2EC"/>
@@ -352,13 +376,7 @@ function makeTable(
         </w:tblBorders>
       </w:tblPr>
       <w:tblGrid>
-        ${
-          rowXml
-            ? (options?.widths || [4000, 9000])
-                .map((width) => `<w:gridCol w:w="${width}"/>`)
-                .join('')
-            : ''
-        }
+        ${widths.map((width) => `<w:gridCol w:w="${width}"/>`).join('')}
       </w:tblGrid>
       ${rowXml}
     </w:tbl>
@@ -422,7 +440,7 @@ function buildDocumentBody(
     makeParagraph(buildCoverHighlight(report), {
       bold: true,
       size: 11,
-      color: 'FFFFFF',
+      color: '17324C',
       center: true,
       spacingAfter: 120,
     }),
@@ -1012,7 +1030,50 @@ function buildRelationshipsXml(
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
       ${relationships}
+      <Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+      <Relationship Id="rIdFooter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>
     </Relationships>`;
+}
+
+function buildStylesXml(): string {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:docDefaults>
+        <w:pPrDefault><w:pPr><w:spacing w:after="100" w:line="252" w:lineRule="auto"/></w:pPr></w:pPrDefault>
+        <w:rPrDefault><w:rPr>
+          <w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/>
+          <w:lang w:val="pt-BR"/>
+          <w:color w:val="334155"/>
+          <w:sz w:val="20"/>
+          <w:szCs w:val="20"/>
+        </w:rPr></w:rPrDefault>
+      </w:docDefaults>
+      <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+        <w:name w:val="Normal"/>
+        <w:qFormat/>
+      </w:style>
+    </w:styles>`;
+}
+
+function buildFooterXml(): string {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:p>
+        <w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="0"/></w:pPr>
+        <w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:color w:val="64748B"/><w:sz w:val="16"/></w:rPr><w:t>SGS · Relatório Fotográfico · Página </w:t></w:r>
+        <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+        <w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>
+        <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+        <w:r><w:t>1</w:t></w:r>
+        <w:r><w:fldChar w:fldCharType="end"/></w:r>
+        <w:r><w:t> de </w:t></w:r>
+        <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+        <w:r><w:instrText xml:space="preserve"> NUMPAGES </w:instrText></w:r>
+        <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+        <w:r><w:t>1</w:t></w:r>
+        <w:r><w:fldChar w:fldCharType="end"/></w:r>
+      </w:p>
+    </w:ftr>`;
 }
 
 function buildRootRelsXml(): string {
@@ -1048,6 +1109,8 @@ function buildContentTypesXml(
     <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
       ${defaultXml}
       <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+      <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+      <Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
     </Types>`;
 }
 
@@ -1100,8 +1163,9 @@ export async function buildPhotographicReportWordBuffer(
       <w:body>
         ${buildDocumentBody(report, options, mediaEntries)}
         <w:sectPr>
+          <w:footerReference w:type="default" r:id="rIdFooter"/>
           <w:pgSz w:w="11906" w:h="16838"/>
-          <w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="708" w:footer="708" w:gutter="0"/>
+          <w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="708" w:footer="360" w:gutter="0"/>
         </w:sectPr>
       </w:body>
     </w:document>`;
@@ -1109,6 +1173,8 @@ export async function buildPhotographicReportWordBuffer(
   zip.file('[Content_Types].xml', buildContentTypesXml(mediaEntries));
   zip.folder('_rels')?.file('.rels', buildRootRelsXml());
   zip.folder('word')?.file('document.xml', documentXml);
+  zip.folder('word')?.file('styles.xml', buildStylesXml());
+  zip.folder('word')?.file('footer1.xml', buildFooterXml());
   zip
     .folder('word')
     ?.folder('_rels')

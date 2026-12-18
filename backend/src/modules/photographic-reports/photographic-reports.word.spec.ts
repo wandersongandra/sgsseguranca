@@ -166,6 +166,8 @@ describe('buildPhotographicReportWordBuffer', () => {
     const relationshipsXml = await zip
       .file('word/_rels/document.xml.rels')!
       .async('string');
+    const stylesXml = await zip.file('word/styles.xml')!.async('string');
+    const footerXml = await zip.file('word/footer1.xml')!.async('string');
 
     expect(contentTypes).toContain(
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml',
@@ -173,8 +175,36 @@ describe('buildPhotographicReportWordBuffer', () => {
     expect(documentXml).toContain('RELATÓRIO FOTOGRÁFICO');
     expect(documentXml).toContain('Registro Fotográfico 01');
     expect(documentXml).toContain('Organização da área de trabalho');
+    expect(stylesXml).toContain('w:ascii="Arial"');
+    expect(documentXml).toContain('w:footerReference w:type="default"');
+    expect(footerXml).toContain('PAGE');
+    expect(footerXml).toContain('NUMPAGES');
     expect(relationshipsXml).toContain('media/image1.png');
     expect(zip.file('word/media/image1.png')).not.toBeNull();
+
+    const tableGrids = Array.from(
+      documentXml.matchAll(/<w:tblGrid>([\s\S]*?)<\/w:tblGrid>/g),
+    );
+    expect(tableGrids.length).toBeGreaterThan(0);
+    for (const [, grid] of tableGrids) {
+      const columnWidths = Array.from(
+        grid.matchAll(/<w:gridCol w:w="(\d+)"\/>/g),
+        (match) => Number(match[1]),
+      );
+      expect(
+        columnWidths.reduce((sum, width) => sum + width, 0),
+      ).toBeLessThanOrEqual(10_466);
+    }
+
+    const highlightIndex = documentXml.indexOf('ATIVIDADE REGISTRADA COM');
+    const highlightParagraphStart = documentXml.lastIndexOf(
+      '<w:p>',
+      highlightIndex,
+    );
+    const highlightParagraphEnd = documentXml.indexOf('</w:p>', highlightIndex);
+    expect(
+      documentXml.slice(highlightParagraphStart, highlightParagraphEnd),
+    ).toContain('w:color w:val="17324C"');
   });
 
   it('emite as seções de SST, o manifesto e a identidade correta da empresa', async () => {

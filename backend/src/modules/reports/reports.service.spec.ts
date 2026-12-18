@@ -109,6 +109,84 @@ describe('ReportsService monthly report rendering', () => {
     expect(footerTemplate).toContain('totalPages');
   });
 
+  it('embeds a public validation QR without printing its token', async () => {
+    const previousOrigin = process.env.FRONTEND_URL;
+    process.env.FRONTEND_URL = 'https://sgs.test.invalid/base';
+
+    try {
+      const internals = service as unknown as {
+        buildMonthlyReportValidationMarkup: (report: {
+          id: string;
+          company_id: string;
+          ano: number;
+          mes: number;
+        }) => Promise<string>;
+        publicValidationGrantService: {
+          issueToken: jest.Mock;
+        };
+      };
+      const markup = await internals.buildMonthlyReportValidationMarkup({
+        id: '12345678-1234-4234-8234-123456789012',
+        company_id: 'company-synthetic',
+        ano: 2026,
+        mes: 12,
+      });
+
+      expect(markup).toContain('data:image/png;base64,');
+      expect(markup).toContain('RPT-2026-12-12345678');
+      expect(markup).not.toContain('token-mock');
+      expect(
+        internals.publicValidationGrantService.issueToken,
+      ).toHaveBeenCalledWith({
+        code: 'RPT-2026-12-12345678',
+        companyId: 'company-synthetic',
+        documentId: '12345678-1234-4234-8234-123456789012',
+        portal: 'report_public_validation',
+        expiresInSeconds: 2_592_000,
+      });
+    } finally {
+      if (previousOrigin === undefined) {
+        delete process.env.FRONTEND_URL;
+      } else {
+        process.env.FRONTEND_URL = previousOrigin;
+      }
+    }
+  });
+
+  it('renders the validation block in the official monthly template', () => {
+    const validationMarkup =
+      '<div class="validation-inline">Código sintético</div>';
+    const html = (
+      service as unknown as {
+        buildMonthlyReportHtml: (data: {
+          companyName: string;
+          month: number;
+          year: number;
+          estatisticas: Record<string, number>;
+          analise_gandra: string;
+          validationMarkup: string;
+        }) => string;
+      }
+    ).buildMonthlyReportHtml({
+      companyName: 'Empresa Teste LTDA',
+      month: 3,
+      year: 2026,
+      estatisticas: {
+        aprs_count: 1,
+        pts_count: 0,
+        dds_count: 0,
+        checklists_count: 0,
+        trainings_count: 0,
+        epis_expired_count: 0,
+      },
+      analise_gandra: 'Resumo sintético.',
+      validationMarkup,
+    });
+
+    expect(html).toContain(validationMarkup);
+    expect(html).not.toContain('{{validation_block}}');
+  });
+
   it('builds a monthly range with inclusive start and exclusive next month', async () => {
     const queryBuilder = {
       where: jest.fn().mockReturnThis(),
