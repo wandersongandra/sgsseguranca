@@ -191,13 +191,16 @@ describe('buildPhotographicReportWordBuffer', () => {
         grid.matchAll(/<w:gridCol w:w="(\d+)"\/>/g),
         (match) => Number(match[1]),
       );
-      expect(columnWidths.reduce((sum, width) => sum + width, 0)).toBeLessThanOrEqual(
-        10_466,
-      );
+      expect(
+        columnWidths.reduce((sum, width) => sum + width, 0),
+      ).toBeLessThanOrEqual(10_466);
     }
 
     const highlightIndex = documentXml.indexOf('ATIVIDADE REGISTRADA COM');
-    const highlightParagraphStart = documentXml.lastIndexOf('<w:p>', highlightIndex);
+    const highlightParagraphStart = documentXml.lastIndexOf(
+      '<w:p>',
+      highlightIndex,
+    );
     const highlightParagraphEnd = documentXml.indexOf('</w:p>', highlightIndex);
     expect(
       documentXml.slice(highlightParagraphStart, highlightParagraphEnd),

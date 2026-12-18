@@ -47,12 +47,7 @@ function drawSegment(
 
         const pixelX = x + offsetX;
         const pixelY = y + offsetY;
-        if (
-          pixelX < 0 ||
-          pixelX >= WIDTH ||
-          pixelY < 0 ||
-          pixelY >= HEIGHT
-        ) {
+        if (pixelX < 0 || pixelX >= WIDTH || pixelY < 0 || pixelY >= HEIGHT) {
           continue;
         }
 
@@ -106,7 +101,12 @@ function createSignaturePng(): Buffer {
   const scanlines = Buffer.alloc((WIDTH * 4 + 1) * HEIGHT);
   for (let row = 0; row < HEIGHT; row += 1) {
     const targetOffset = row * (WIDTH * 4 + 1);
-    pixels.copy(scanlines, targetOffset + 1, row * WIDTH * 4, (row + 1) * WIDTH * 4);
+    pixels.copy(
+      scanlines,
+      targetOffset + 1,
+      row * WIDTH * 4,
+      (row + 1) * WIDTH * 4,
+    );
   }
 
   const header = Buffer.alloc(13);

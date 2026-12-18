@@ -317,10 +317,16 @@ function makeTable(
     ...rows.map((row) => row.length),
   );
   const requestedWidths = options?.widths?.length
-    ? Array.from({ length: columnCount }, (_, index) => options.widths?.[index] || 4000)
+    ? Array.from(
+        { length: columnCount },
+        (_, index) => options.widths?.[index] || 4000,
+      )
     : columnCount === 2
       ? [4000, 9000]
-      : Array.from({ length: columnCount }, () => PAGE_CONTENT_WIDTH_TWIPS / columnCount);
+      : Array.from(
+          { length: columnCount },
+          () => PAGE_CONTENT_WIDTH_TWIPS / columnCount,
+        );
   const requestedTotal = requestedWidths.reduce((sum, width) => sum + width, 0);
   const widthScale = Math.min(1, PAGE_CONTENT_WIDTH_TWIPS / requestedTotal);
   const widths = requestedWidths.map((width) => Math.floor(width * widthScale));
@@ -370,9 +376,7 @@ function makeTable(
         </w:tblBorders>
       </w:tblPr>
       <w:tblGrid>
-        ${
-          widths.map((width) => `<w:gridCol w:w="${width}"/>`).join('')
-        }
+        ${widths.map((width) => `<w:gridCol w:w="${width}"/>`).join('')}
       </w:tblGrid>
       ${rowXml}
     </w:tbl>

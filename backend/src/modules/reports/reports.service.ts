@@ -566,9 +566,8 @@ export class ReportsService {
         this.buildMonthlyReportRecord(companyId, year, month, generatedBy),
     );
     throwIfAborted(signal);
-    const validationMarkup = await this.buildMonthlyReportValidationMarkup(
-      reportData,
-    );
+    const validationMarkup =
+      await this.buildMonthlyReportValidationMarkup(reportData);
     throwIfAborted(signal);
 
     const html = this.buildMonthlyReportHtml({
