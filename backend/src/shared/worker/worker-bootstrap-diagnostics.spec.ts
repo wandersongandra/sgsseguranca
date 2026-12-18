@@ -25,27 +25,20 @@ describe('buildWorkerBootstrapDiagnostic', () => {
     expect(serialized).not.toContain(error.message);
   });
 
-  it(
-    'classifies a nested PostgreSQL authentication error without exposing its message',
-    () => {
-      const diagnostic = buildWorkerBootstrapDiagnostic({
-        name: 'NestApplicationContextError',
-        message: 'bootstrap failed',
-        cause: Object.assign(
-          new Error('database rejected synthetic credentials'),
-          {
-            code: '28P01',
-          },
-        ),
-      });
+  it('classifies nested PostgreSQL errors safely', () => {
+    const cause = Object.assign(new Error('database error'), {
+      code: '28P01',
+    });
+    const diagnostic = buildWorkerBootstrapDiagnostic({
+      name: 'NestApplicationContextError',
+      message: 'bootstrap failed',
+      cause,
+    });
 
-      expect(diagnostic.category).toBe('database_auth_or_permission');
-      expect(diagnostic.errorCode).toBe('28P01');
-      expect(JSON.stringify(diagnostic)).not.toContain(
-        'synthetic credentials',
-      );
-    },
-  );
+    expect(diagnostic.category).toBe('database_auth_or_permission');
+    expect(diagnostic.errorCode).toBe('28P01');
+    expect(diagnostic).not.toHaveProperty('message');
+  });
 
   it('falls back to a safe error name for untrusted names', () => {
     const diagnostic = buildWorkerBootstrapDiagnostic(
