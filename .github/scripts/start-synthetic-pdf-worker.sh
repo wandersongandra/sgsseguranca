@@ -7,11 +7,29 @@ mkdir -p "$worker_dir"
 report_sanitized_diagnostics() {
   local diagnostics
   diagnostics="$(
-    grep -Eo '"(event|errorName)"[[:space:]]*:[[:space:]]*"[^"]+"|"code"[[:space:]]*:[[:space:]]*"[A-Z0-9_]+"|EnvironmentContractError: [A-Z0-9_]+: [A-Z_]+' "$worker_dir/worker.log" |
+    grep -Eo '"(event|errorName)"[[:space:]]*:[[:space:]]*"[^"]+"|"code"[[:space:]]*:[[:space:]]*"[A-Z0-9_]+"|EnvironmentContractError: [A-Z0-9_]+: [A-Z_]+|(errorName|error_name)["[:space:]=:]+[A-Za-z0-9_]+' "$worker_dir/worker.log" |
       sort -u || true
   )"
   if [ -n "$diagnostics" ]; then
     printf 'Diagnóstico sanitizado do worker:\n%s\n' "$diagnostics"
+  fi
+
+  if grep -Eqi 'UnknownDependenciesException|Nest.*cannot resolve dependencies' "$worker_dir/worker.log"; then
+    echo 'Categoria do erro: dependência Nest não resolvida.'
+  elif grep -Eqi 'ENVIRONMENT_CONTRACT_INVALID|EnvironmentContractError' "$worker_dir/worker.log"; then
+    echo 'Categoria do erro: contrato de ambiente.'
+  elif grep -Eqi 'ECONNREFUSED|ETIMEDOUT|ENOTFOUND|ECONNRESET' "$worker_dir/worker.log"; then
+    echo 'Categoria do erro: conexão de dependência.'
+  elif grep -Eqi '28P01|password authentication failed|permission denied for schema' "$worker_dir/worker.log"; then
+    echo 'Categoria do erro: autenticação ou autorização do PostgreSQL.'
+  elif grep -Eqi 'MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND' "$worker_dir/worker.log"; then
+    echo 'Categoria do erro: módulo ausente.'
+  elif grep -Eqi 'EADDRINUSE|address already in use' "$worker_dir/worker.log"; then
+    echo 'Categoria do erro: porta de saúde ocupada.'
+  elif grep -Eqi 'SIGKILL|out of memory|oom' "$worker_dir/worker.log"; then
+    echo 'Categoria do erro: encerramento por limite de memória.'
+  else
+    echo 'Categoria do erro: não classificada; nenhum valor de log foi exibido.'
   fi
 }
 
