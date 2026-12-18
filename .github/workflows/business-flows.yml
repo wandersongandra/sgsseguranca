@@ -222,27 +222,11 @@ jobs:
         env:
           DATABASE_USER: sgs_app
           DATABASE_PASSWORD: sgs_app_e2e
+          REDIS_FAIL_OPEN: 'false'
           API_CRONS_DISABLED: 'true'
           PDF_GENERATION_CONCURRENCY: '1'
           PORT: '18081'
-        run: |
-          mkdir -p "$RUNNER_TEMP/sgs-flow-worker"
-          npm run start:worker > "$RUNNER_TEMP/sgs-flow-worker/worker.log" 2>&1 &
-          echo "$!" > "$RUNNER_TEMP/sgs-flow-worker/worker.pid"
-          for attempt in $(seq 1 60); do
-            if curl --silent --fail http://127.0.0.1:18081/health/ready >/dev/null; then
-              echo 'Worker sintético pronto.'
-              exit 0
-            fi
-            worker_pid="$(cat "$RUNNER_TEMP/sgs-flow-worker/worker.pid")"
-            if ! kill -0 "$worker_pid" 2>/dev/null; then
-              echo 'Worker sintético encerrou antes de ficar pronto.'
-              exit 1
-            fi
-            sleep 2
-          done
-          echo 'Worker sintético não ficou pronto no prazo.'
-          exit 1
+        run: bash ../.github/scripts/start-synthetic-pdf-worker.sh
 
       - name: Emit and validate every flow
         env:
@@ -251,14 +235,7 @@ jobs:
 
       - name: Stop synthetic PDF worker
         if: ${{ always() }}
-        run: |
-          pid_file="$RUNNER_TEMP/sgs-flow-worker/worker.pid"
-          if [ -f "$pid_file" ]; then
-            worker_pid="$(cat "$pid_file")"
-            if kill -0 "$worker_pid" 2>/dev/null; then
-              kill -TERM "$worker_pid" 2>/dev/null || true
-            fi
-          fi
+        run: bash ../.github/scripts/stop-synthetic-pdf-worker.sh
 
       - name: Add the round summary to the job summary
         if: ${{ always() }}
