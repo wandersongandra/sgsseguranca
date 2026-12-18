@@ -165,7 +165,9 @@ function inspectPdf(entry) {
     });
     const monthlyOfficialTemplateMissing =
       entry.filename === 'relatorio-mensal-api.pdf' &&
-      !text.includes('Indicadores consolidados do período');
+      !text.normalize('NFC').toLocaleLowerCase('pt-BR').includes(
+        'indicadores consolidados do período',
+      );
     const placeholderTokens = [...new Set(
       [...text.matchAll(/\bundefined\b|\bnull\b|\[object Object\]/gi)].map((match) =>
         match[0].toLowerCase(),
