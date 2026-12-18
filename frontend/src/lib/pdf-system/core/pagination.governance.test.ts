@@ -142,12 +142,13 @@ describe('PDF-PAG-001/013 — governança do footer do core PDF', () => {
   });
 
   it('mantém o aviso de rascunho em uma linha dentro da área do rodapé', () => {
-    const disclaimer = traceDraftWatermark().find(
+    const draftTextCalls = traceDraftWatermark().filter(
       ([name, content]) =>
         name === 'text' && content === 'RASCUNHO — NÃO É DOCUMENTO OFICIAL',
     );
 
-    expect(disclaimer).toEqual([
+    expect(draftTextCalls).toHaveLength(2);
+    expect(draftTextCalls[1]).toEqual([
       'text',
       'RASCUNHO — NÃO É DOCUMENTO OFICIAL',
       105,
