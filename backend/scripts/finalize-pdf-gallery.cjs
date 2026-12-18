@@ -230,7 +230,24 @@ function stageArtifact(entries) {
   fs.mkdirSync(pdfOutput, { recursive: true });
   fs.mkdirSync(previewOutput, { recursive: true });
   fs.mkdirSync(contactOutput, { recursive: true });
-  fs.copyFileSync(path.join(root, 'manifest.json'), path.join(artifactRoot, 'manifest.json'));
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+  for (const document of manifest.documents) {
+    document.pdfPath = path.posix.join('pdfs', document.filename);
+    if (document.previewDirectory) {
+      const directory = document.previewDirectory.replace(/\\/g, '/');
+      document.previewDirectory = path.posix.join('pages', path.posix.basename(directory));
+    }
+    if (document.contactSheet) {
+      const contactSheet = document.contactSheet.replace(/\\/g, '/');
+      document.contactSheet = path.posix.join('contact-sheets', path.posix.basename(contactSheet));
+    }
+  }
+  fs.writeFileSync(
+    path.join(artifactRoot, 'manifest.json'),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+    'utf8',
+  );
 
   for (const entry of entries) {
     if (entry.file && fs.existsSync(entry.file)) {
