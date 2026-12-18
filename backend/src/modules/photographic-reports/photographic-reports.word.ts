@@ -44,7 +44,8 @@ type ImageBinary = {
 
 const EMU_PER_PIXEL = 9525;
 const MAX_IMAGE_WIDTH = 580;
-const MAX_IMAGE_HEIGHT = 410;
+// Keeps photos legible while leaving room for the report's closing sections.
+const MAX_IMAGE_HEIGHT = 270;
 const PAGE_CONTENT_WIDTH_TWIPS = 10_466;
 
 function escapeXml(value: string | number | null | undefined): string {

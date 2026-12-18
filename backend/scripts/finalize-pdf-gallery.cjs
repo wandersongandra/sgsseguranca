@@ -43,6 +43,7 @@ const expectedPdfs = [
 
 const expectedPageCounts = new Map([
   ['relatorio-mensal-api.pdf', 1],
+  ['relatorio-fotografico-word-preview.pdf', 3],
 ]);
 
 function readRecords(file) {
