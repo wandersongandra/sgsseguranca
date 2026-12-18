@@ -105,6 +105,7 @@ async function bootstrap() {
   );
   await healthServer.listening;
   const app = await NestFactory.createApplicationContext(WorkerModule, {
+    abortOnError: false,
     logger: WinstonModule.createLogger(
       buildStructuredLoggerOptions(WORKER_SERVICE_NAME),
     ),
