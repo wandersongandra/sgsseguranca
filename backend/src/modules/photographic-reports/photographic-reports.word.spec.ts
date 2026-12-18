@@ -179,6 +179,20 @@ describe('buildPhotographicReportWordBuffer', () => {
     expect(documentXml).toContain('w:footerReference w:type="default"');
     expect(footerXml).toContain('PAGE');
     expect(footerXml).toContain('NUMPAGES');
+    expect(footerXml).toContain(
+      '<w:t xml:space="preserve">SGS · Relatório Fotográfico · Página </w:t>',
+    );
+    expect(footerXml).toContain('<w:t xml:space="preserve"> de </w:t>');
+    expect(documentXml).toContain('Manifesto de evidências');
+    const manifestIndex = documentXml.indexOf('Manifesto de evidências');
+    const manifestParagraphStart = documentXml.lastIndexOf(
+      '<w:p>',
+      manifestIndex,
+    );
+    const manifestParagraphEnd = documentXml.indexOf('</w:p>', manifestIndex);
+    expect(
+      documentXml.slice(manifestParagraphStart, manifestParagraphEnd),
+    ).not.toContain('<w:pageBreakBefore/>');
     expect(relationshipsXml).toContain('media/image1.png');
     expect(zip.file('word/media/image1.png')).not.toBeNull();
 
