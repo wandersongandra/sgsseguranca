@@ -5,7 +5,6 @@ import {
   downloadFinalPdf,
   expectRenderedPdf,
   galleryPhotoFixture,
-  PNG_1X1,
   printedVerificationLink,
   publicValidationCall,
   sha256,
@@ -106,6 +105,7 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
     });
     const riskItemId = apr.body.risk_items?.[0]?.id;
     expect(riskItemId).toBeTruthy();
+    const evidencePhoto = galleryPhotoFixture();
     const uploaded = await kit.actors.tst.post<{
       hash_sha256?: string;
       hash?: string;
@@ -117,14 +117,14 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
       attach: [
         {
           field: 'file',
-          buffer: galleryPhotoFixture(),
+          buffer: evidencePhoto,
           filename: 'evidencia.png',
           contentType: 'image/png',
         },
       ],
     });
     const hash =
-      uploaded.body.hash_sha256 ?? uploaded.body.hash ?? sha256(PNG_1X1);
+      uploaded.body.hash_sha256 ?? uploaded.body.hash ?? sha256(evidencePhoto);
     const verified = await publicValidationCall<{
       verified?: boolean;
       valid?: boolean;
