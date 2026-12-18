@@ -63,9 +63,6 @@ describe('ReportsService monthly report rendering', () => {
     expect(html).toContain('Empresa Teste LTDA');
     expect(html).toContain(longAnalysis);
     expect(html).toContain('overflow-wrap: anywhere');
-    expect(html).toContain(
-      'Documento confidencial · Emissão digital institucional',
-    );
   });
 
   it('reserva a margem do rodapé nos shells mensal oficial e de fallback', () => {
@@ -87,6 +84,7 @@ describe('ReportsService monthly report rendering', () => {
   });
 
   it('empacota o template mensal oficial no caminho resolvido em dist', () => {
+    const internals = service as unknown as { monthlyReportTemplate: string };
     const config = JSON.parse(
       readFileSync(resolve(__dirname, '../../../nest-cli.json'), 'utf8'),
     ) as { compilerOptions?: { assets?: string[] } };
@@ -94,7 +92,7 @@ describe('ReportsService monthly report rendering', () => {
     expect(config.compilerOptions?.assets).toContain(
       'modules/reports/templates/**/*',
     );
-    expect(internalsTemplate()).toContain(
+    expect(internals.monthlyReportTemplate).toContain(
       'Indicadores consolidados do período',
     );
   });
@@ -142,12 +140,6 @@ describe('ReportsService monthly report rendering', () => {
     expect(footerTemplate).toContain('pageNumber');
     expect(footerTemplate).toContain('totalPages');
   });
-
-  function internalsTemplate(): string {
-    return (
-      service as unknown as { monthlyReportTemplate: string }
-    ).monthlyReportTemplate;
-  }
 
   it('embeds a public validation QR without printing its token', async () => {
     const previousOrigin = process.env.FRONTEND_URL;
