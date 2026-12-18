@@ -988,9 +988,8 @@ export function buildPhotographicReportHtml(
 
   const style = `
     <style>
-      /* Margem 0: a faixa de marca é full-bleed, como o rect(0,0,pageWidth) do
-         DocumentHeader. As margens vêm de .sheet (pageMargin = 16mm). */
-      @page { size: A4 portrait; margin: 0; }
+      /* Cabeçalho full-bleed; a margem inferior de 18mm reserva o rodapé do PDF. */
+      @page { size: A4 portrait; margin: 0 0 18mm; }
 
       :root {
         color-scheme: light;
@@ -1536,6 +1535,7 @@ export function buildPhotographicReportHtml(
         margin-top: 0.8mm;
         word-break: break-all;
         line-height: 1.2;
+        text-align: center;
       }
       .gov-hash {
         margin-top: 3mm;
@@ -1809,15 +1809,15 @@ export function buildPhotographicReportHtml(
               ? `<div class="gov-qr">
                    <img src="${escapeHtml(qrDataUri)}" alt="QR Code de validação pública" />
                    <div class="gov-qr-caption">Aponte a câmera para validar</div>
-                   ${
-                     validationUrl
-                       ? `<div class="gov-qr-url">${escapeHtml(validationUrl)}</div>`
-                       : ''
-                   }
                  </div>`
               : ''
           }
         </div>
+        ${
+          qrDataUri && validationUrl
+            ? `<div class="gov-qr-url">${escapeHtml(validationUrl)}</div>`
+            : ''
+        }
       </section>
 
       <div class="doc-footer">

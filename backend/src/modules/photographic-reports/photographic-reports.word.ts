@@ -975,23 +975,25 @@ function buildDocumentBody(
     );
   }
 
-  body.push(
-    makeParagraph('Histórico de exportações', {
-      bold: true,
-      size: 16,
-      spacingAfter: 80,
-      pageBreakBefore: true,
-    }),
-  );
-  body.push(
-    makeTable(
-      [
-        ['Tipo', 'Gerado em', 'Arquivo / URL'],
-        ...exportsList.map((entry) => [entry[0], entry[1], entry[2]]),
-      ],
-      { header: true, widths: [2400, 4200, 6400] },
-    ),
-  );
+  if (exportsList.length > 0) {
+    body.push(
+      makeParagraph('Histórico de exportações', {
+        bold: true,
+        size: 16,
+        spacingAfter: 80,
+        pageBreakBefore: true,
+      }),
+    );
+    body.push(
+      makeTable(
+        [
+          ['Tipo', 'Gerado em', 'Arquivo / URL'],
+          ...exportsList.map((entry) => [entry[0], entry[1], entry[2]]),
+        ],
+        { header: true, widths: [2400, 4200, 6400] },
+      ),
+    );
+  }
 
   return body.join('');
 }

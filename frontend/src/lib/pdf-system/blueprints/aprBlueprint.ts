@@ -510,10 +510,10 @@ function drawAprRiskMatrixReference(ctx: PdfContext, autoTable: AutoTableFn) {
   ensureSpace(ctx, 86);
 
   // Larguras calculadas para preencher o contentWidth em paisagem (A4: ~265mm)
-  const sevHdrLabelW = 30;
+  const sevHdrLabelW = 36;
   const sevHdrColW = Number(((contentWidth - sevHdrLabelW) / 5).toFixed(2));
-  const matProbLabelW = 14;
-  const matDescW = 45;
+  const matProbLabelW = 26;
+  const matDescW = 42;
   const matCellW = Number(((contentWidth - matProbLabelW - matDescW) / 5).toFixed(2));
 
   doc.setDrawColor(120, 120, 120);

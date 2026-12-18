@@ -1510,7 +1510,7 @@ export class AprsPdfService {
           <style>
             @page {
               size: A4 landscape;
-              margin: 9mm 10mm 10mm 10mm;
+              margin: ${isSuperseded ? '18mm' : '9mm'} 10mm 10mm 10mm;
             }
             :root {
               color-scheme: light;
@@ -1921,7 +1921,7 @@ export class AprsPdfService {
             }
             .watermark-banner {
               position: fixed;
-              top: 0;
+              top: ${isSuperseded ? '-12mm' : '0'};
               left: 0;
               right: 0;
               background: rgba(179, 38, 30, 0.85);
@@ -1959,7 +1959,7 @@ export class AprsPdfService {
           </div>`
               : ''
           }
-          <div class="page stack" style="${isSuperseded ? 'margin-top:28px' : ''}">
+          <div class="page stack">
             <section class="tech-header">
               <div class="doc-title-row">
                 <table class="doc-title-table">
