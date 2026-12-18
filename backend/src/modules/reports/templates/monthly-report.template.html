@@ -393,6 +393,34 @@
       line-height: 1.55;
     }
 
+    .validation-inline {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 6px;
+      min-height: 16mm;
+    }
+
+    .validation-qr {
+      width: 16mm;
+      height: 16mm;
+      flex: 0 0 auto;
+    }
+
+    .validation-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      font-size: 7.2pt;
+      line-height: 1.35;
+      color: #374151;
+      overflow-wrap: anywhere;
+    }
+
+    .validation-copy strong {
+      color: #0F2036;
+    }
+
     /* ─────────────────────────────────────────────
        STATS PANEL (RIGHT COLUMN)
     ───────────────────────────────────────────── */
@@ -586,6 +614,7 @@
         <div class="governance-block">
           <div class="governance-label">Governança documental</div>
           <div class="governance-text">{{governance_note}}</div>
+          {{validation_block}}
         </div>
 
       </div>

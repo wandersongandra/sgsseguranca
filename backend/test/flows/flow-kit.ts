@@ -29,6 +29,7 @@ import { REDIS_CLIENT_RATE_LIMIT } from '../../src/shared/redis/redis.constants'
 import { RedisService } from '../../src/shared/redis/redis.service';
 import { TestApp, type LoginSession } from '../helpers/test-app';
 export { syntheticCnpj, syntheticCpf } from './synthetic-identifiers';
+import { SYNTHETIC_SIGNATURE_DATA_URL } from './synthetic-signature';
 
 // Public validation tokens need a signing secret. A synthetic one is used when
 // the environment does not provide it (read at call time by the server).
@@ -587,9 +588,8 @@ export const PDF_MINIMAL = Buffer.from(
   'latin1',
 );
 
-/** Simple signature payload accepted by the signature endpoints. */
-export const SIGNATURE_DATA_URL =
-  'data:image/png;base64,' + PNG_1X1.toString('base64');
+/** Drawn, fictional signature used by integration flows and PDF previews. */
+export const SIGNATURE_DATA_URL = SYNTHETIC_SIGNATURE_DATA_URL;
 
 /** A small valid PDF with a unique marker, so each issued file has its own hash. */
 export function uniquePdf(label: string): Buffer {

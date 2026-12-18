@@ -13,6 +13,7 @@ import { Company } from '../companies/entities/company.entity';
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import { DocumentRegistryService } from '../document-registry/document-registry.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
+import QRCode from 'qrcode';
 import { Dds } from '../dds/entities/dds.entity';
 import { Epi } from '../epis/entities/epi.entity';
 import { Pt } from '../pts/entities/pt.entity';
@@ -87,6 +88,7 @@ const MONTHLY_REPORT_DATE_COLUMNS = new Set<MonthlyReportDateColumn>([
   'data_conclusao',
   'validade_ca',
 ]);
+const MONTHLY_REPORT_VALIDATION_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 @Injectable()
 export class ReportsService {
@@ -149,6 +151,74 @@ export class ReportsService {
     }
 
     return { documentCode, token };
+  }
+
+  private resolveMonthlyReportPortalOrigin(): string | null {
+    for (const candidate of [
+      process.env.FRONTEND_URL,
+      process.env.NEXT_PUBLIC_APP_URL,
+      process.env.APP_URL,
+    ]) {
+      const value = String(candidate || '').trim();
+      if (!value) continue;
+
+      try {
+        const parsed = new URL(value);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          return parsed.origin;
+        }
+      } catch {
+        // Tenta a próxima origem configurada sem interpolar seu valor no PDF.
+      }
+    }
+
+    return null;
+  }
+
+  private async buildMonthlyReportValidationMarkup(
+    report: Pick<Report, 'id' | 'company_id' | 'ano' | 'mes'>,
+  ): Promise<string> {
+    const documentCode = this.buildMonthlyReportDocumentCode(report);
+    const portalOrigin = this.resolveMonthlyReportPortalOrigin();
+    let qrMarkup = '';
+
+    if (portalOrigin) {
+      try {
+        const token = await this.publicValidationGrantService.issueToken({
+          code: documentCode,
+          companyId: report.company_id,
+          documentId: report.id,
+          portal: 'report_public_validation',
+          expiresInSeconds: MONTHLY_REPORT_VALIDATION_TTL_SECONDS,
+        });
+        const validationUrl = new URL(
+          `/validar/${encodeURIComponent(documentCode)}`,
+          portalOrigin,
+        );
+        validationUrl.searchParams.set('token', token);
+        const qrDataUri = await QRCode.toDataURL(validationUrl.toString(), {
+          errorCorrectionLevel: 'M',
+          margin: 1,
+          width: 256,
+          color: { dark: '#0F2036', light: '#FFFFFF' },
+        });
+        qrMarkup = `<img class="validation-qr" src="${this.escapeHtml(qrDataUri)}" alt="QR Code de validação pública" />`;
+      } catch (error) {
+        this.logger.warn({
+          event: 'report_pdf_public_validation_unavailable',
+          reportId: report.id,
+          errorName: error instanceof Error ? error.name : 'unknown_error',
+        });
+      }
+    } else {
+      this.logger.warn({
+        event: 'report_pdf_public_validation_unavailable',
+        reportId: report.id,
+        reason: 'public_portal_origin_not_configured',
+      });
+    }
+
+    return `<div class="validation-inline">${qrMarkup}<div class="validation-copy"><strong>Código de validação: ${this.escapeHtml(documentCode)}</strong><span>Confira a autenticidade no portal público do SGS.</span></div></div>`;
   }
 
   private getTenantContextOrThrow(): {
@@ -247,6 +317,10 @@ export class ReportsService {
     .governance { margin-top: 12px; background: #f0ede9; border: 1px solid #d5cec7; border-radius: 6px; padding: 10px 12px; break-inside: avoid; page-break-inside: avoid; }
     .governance .k { font-size: 7.2pt; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; color: #8f8882; margin-bottom: 4px; }
     .governance .v { font-size: 8.5pt; color: #57534e; line-height: 1.45; }
+    .validation-inline { display: flex; align-items: center; gap: 8px; margin-top: 6px; min-height: 16mm; }
+    .validation-qr { width: 16mm; height: 16mm; flex: 0 0 auto; }
+    .validation-copy { display: flex; flex-direction: column; gap: 3px; font-size: 7.2pt; line-height: 1.35; color: #374151; overflow-wrap: anywhere; }
+    .validation-copy strong { color: #0F2036; }
     .footer { margin-top: auto; display: flex; justify-content: space-between; border-top: 1px solid #d5cec7; padding-top: 10mm; font-size: 8pt; color: #8f8882; break-inside: avoid; page-break-inside: avoid; }
   </style>
 </head>
@@ -305,6 +379,7 @@ export class ReportsService {
       <div class="governance">
         <div class="k">Governança documental</div>
         <div class="v">{{governance_note}}</div>
+        {{validation_block}}
       </div>
     </div>
 
@@ -491,6 +566,10 @@ export class ReportsService {
         this.buildMonthlyReportRecord(companyId, year, month, generatedBy),
     );
     throwIfAborted(signal);
+    const validationMarkup = await this.buildMonthlyReportValidationMarkup(
+      reportData,
+    );
+    throwIfAborted(signal);
 
     const html = this.buildMonthlyReportHtml({
       companyName: company.razao_social,
@@ -499,6 +578,7 @@ export class ReportsService {
       estatisticas: reportData.estatisticas,
       analise_gandra: reportData.analise_gandra,
       logoHtml,
+      validationMarkup,
     });
 
     throwIfAborted(signal);
@@ -727,7 +807,9 @@ export class ReportsService {
     return `No período ${String(month).padStart(2, '0')}/${year}, foram registrados ${highlights.join(', ')}. Priorize revisão das frentes com menor emissão preventiva e trate imediatamente qualquer vencimento de EPI para evitar bloqueios operacionais.`;
   }
 
-  private buildMonthlyReportDocumentCode(report: Report): string {
+  private buildMonthlyReportDocumentCode(
+    report: Pick<Report, 'id' | 'ano' | 'mes'>,
+  ): string {
     return `RPT-${report.ano}-${String(report.mes).padStart(2, '0')}-${report.id.slice(0, 8).toUpperCase()}`;
   }
 
@@ -895,6 +977,7 @@ export class ReportsService {
     estatisticas: MonthlyReportStats;
     analise_gandra: string;
     logoHtml?: string | null;
+    validationMarkup?: string;
   }): string {
     const { companyName, month, year, estatisticas, analise_gandra } = data;
     const expiredEpis = Number(estatisticas.epis_expired_count ?? 0);
@@ -983,6 +1066,7 @@ export class ReportsService {
     html = replaceToken(html, 'governance_note', escapedGovernanceNote);
     html = replaceToken(html, 'stats_cards', statsCardsHtml);
     html = replaceToken(html, 'analise_executiva', escapedAnalysis);
+    html = replaceToken(html, 'validation_block', data.validationMarkup || '');
 
     return html;
   }

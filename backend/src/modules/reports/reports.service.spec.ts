@@ -109,6 +109,62 @@ describe('ReportsService monthly report rendering', () => {
     expect(footerTemplate).toContain('totalPages');
   });
 
+  it('embeds a public validation QR without printing its token', async () => {
+    const previousOrigin = process.env.FRONTEND_URL;
+    process.env.FRONTEND_URL = 'https://sgs.test.invalid/base';
+
+    try {
+      const markup = await (service as any).buildMonthlyReportValidationMarkup({
+        id: '12345678-1234-4234-8234-123456789012',
+        company_id: 'company-synthetic',
+        ano: 2026,
+        mes: 12,
+      });
+
+      expect(markup).toContain('data:image/png;base64,');
+      expect(markup).toContain('RPT-2026-12-12345678');
+      expect(markup).not.toContain('token-mock');
+      expect(
+        (service as any).publicValidationGrantService.issueToken,
+      ).toHaveBeenCalledWith({
+        code: 'RPT-2026-12-12345678',
+        companyId: 'company-synthetic',
+        documentId: '12345678-1234-4234-8234-123456789012',
+        portal: 'report_public_validation',
+        expiresInSeconds: 2_592_000,
+      });
+    } finally {
+      if (previousOrigin === undefined) {
+        delete process.env.FRONTEND_URL;
+      } else {
+        process.env.FRONTEND_URL = previousOrigin;
+      }
+    }
+  });
+
+  it('renders the validation block in the official monthly template', () => {
+    const validationMarkup =
+      '<div class="validation-inline">Código sintético</div>';
+    const html = (service as any).buildMonthlyReportHtml({
+      companyName: 'Empresa Teste LTDA',
+      month: 3,
+      year: 2026,
+      estatisticas: {
+        aprs_count: 1,
+        pts_count: 0,
+        dds_count: 0,
+        checklists_count: 0,
+        trainings_count: 0,
+        epis_expired_count: 0,
+      },
+      analise_gandra: 'Resumo sintético.',
+      validationMarkup,
+    });
+
+    expect(html).toContain(validationMarkup);
+    expect(html).not.toContain('{{validation_block}}');
+  });
+
   it('builds a monthly range with inclusive start and exclusive next month', async () => {
     const queryBuilder = {
       where: jest.fn().mockReturnThis(),
