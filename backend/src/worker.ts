@@ -1,3 +1,4 @@
+import { writeSync } from 'node:fs';
 import * as path from 'path';
 import * as dotenv from 'dotenv';
 
@@ -22,6 +23,7 @@ import {
 import { initSentry, type SentryInitStatus } from './shared/monitoring/sentry';
 import { validateCommonEnvironment } from './shared/config/environment-contract';
 import { getRuntimeBuildMetadata } from './shared/observability/runtime-build-metadata';
+import { buildWorkerBootstrapDiagnostic } from './shared/worker/worker-bootstrap-diagnostics';
 
 import {
   getWorkerHealthPort,
@@ -103,6 +105,7 @@ async function bootstrap() {
   );
   await healthServer.listening;
   const app = await NestFactory.createApplicationContext(WorkerModule, {
+    abortOnError: false,
     logger: WinstonModule.createLogger(
       buildStructuredLoggerOptions(WORKER_SERVICE_NAME),
     ),
@@ -157,13 +160,21 @@ async function bootstrap() {
   });
 }
 
-bootstrap().catch((error) => {
-  const bootstrapLogger = createStructuredWinstonLogger(WORKER_SERVICE_NAME);
-  bootstrapLogger.error({
-    event: 'worker_bootstrap_failed',
-    errorName: error instanceof Error ? error.name : 'WorkerBootstrapError',
-    message: error instanceof Error ? error.message : String(error),
-    stack: error instanceof Error ? error.stack : undefined,
-  });
-  process.exit(1);
-});
+let fatalWorkerErrorReported = false;
+
+function reportFatalWorkerError(error: unknown): void {
+  if (fatalWorkerErrorReported) return;
+  fatalWorkerErrorReported = true;
+
+  const diagnostic = buildWorkerBootstrapDiagnostic(error);
+  try {
+    writeSync(2, `${JSON.stringify(diagnostic)}\n`);
+  } finally {
+    process.exit(1);
+  }
+}
+
+process.on('uncaughtException', reportFatalWorkerError);
+process.on('unhandledRejection', reportFatalWorkerError);
+
+bootstrap().catch(reportFatalWorkerError);

@@ -41,6 +41,7 @@ on:
       - 'backend/scripts/run-flows.cjs'
       - 'backend/scripts/flows-report.cjs'
       - 'backend/package-lock.json'
+      - '.github/scripts/*.sh'
       - '.github/workflows/business-flows.yml'
 
 permissions:
@@ -218,10 +219,26 @@ jobs:
             GRANT USAGE, SELECT ON SEQUENCES TO sgs_admin;
           SQL
 
+      - name: Start synthetic PDF worker
+        env:
+          JWT_ISSUER: https://jwt.test.sgs.local
+          JWT_AUDIENCE: sgs-test
+          DATABASE_USER: sgs_app
+          DATABASE_PASSWORD: sgs_app_e2e
+          REDIS_FAIL_OPEN: 'false'
+          API_CRONS_DISABLED: 'true'
+          PDF_GENERATION_CONCURRENCY: '1'
+          PORT: '18081'
+        run: bash ../.github/scripts/start-synthetic-pdf-worker.sh
+
       - name: Emit and validate every flow
         env:
           FLOWS_REPORT_DIR: ${{ runner.temp }}/flows
         run: npm run test:e2e:flows
+
+      - name: Stop synthetic PDF worker
+        if: ${{ always() }}
+        run: bash ../.github/scripts/stop-synthetic-pdf-worker.sh
 
       - name: Add the round summary to the job summary
         if: ${{ always() }}

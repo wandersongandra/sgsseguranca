@@ -51,7 +51,10 @@ for (let round = 1; round <= rounds; round += 1) {
       ],
       {
         stdio: 'inherit',
-        env: process.env,
+        env: {
+          ...process.env,
+          FLOWS_REPEAT_INDEX: String(round - 1),
+        },
         cwd: path.resolve(__dirname, '..'),
       },
     );
