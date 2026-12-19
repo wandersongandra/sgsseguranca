@@ -1,6 +1,7 @@
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import {
   dateIn,
+  capturePdfGalleryArtifact,
   describeFlows,
   downloadFinalPdf,
   expectRenderedPdf,
@@ -196,6 +197,36 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
     if (forged.status === 200) {
       expect(forged.body.valid).toBe(false);
     }
+
+    const now = new Date();
+    const utcDate = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+    );
+    const dayNum = utcDate.getUTCDay() || 7;
+    utcDate.setUTCDate(utcDate.getUTCDate() + 4 - dayNum);
+    const isoYear = utcDate.getUTCFullYear();
+    const yearStart = new Date(Date.UTC(isoYear, 0, 1));
+    const isoWeek = Math.ceil(
+      ((utcDate.getTime() - yearStart.getTime()) / 86400000 + 1) / 7,
+    );
+    const bundleStartedAt = Date.now();
+    const bundle = await kit.actors.admin.get<Buffer>(
+      '/aprs/files/weekly-bundle',
+      {
+        query: { year: String(isoYear), week: String(isoWeek) },
+        expect: 200,
+        kind: 'read',
+        document: 'Pacote semanal APR (pdf-lib)',
+        binary: true,
+      },
+    );
+    expect(bundle.body.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    capturePdfGalleryArtifact(bundle.body, {
+      document: 'Pacote semanal · capa e mesclagem (pdf-lib)',
+      endpoint: 'GET /aprs/files/weekly-bundle',
+      filename: 'pacote-semanal-bundle-api.pdf',
+      elapsedMs: Date.now() - bundleStartedAt,
+    });
   });
 
   it('encerra a APR', async () => {

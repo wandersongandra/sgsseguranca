@@ -26,7 +26,9 @@ import { Role } from '../../src/modules/auth/enums/roles.enum';
 import { computeConsentBodyHash } from '../../src/modules/consents/consents.service';
 import type { Redis } from 'ioredis';
 import { REDIS_CLIENT_RATE_LIMIT } from '../../src/shared/redis/redis.constants';
+import type { Type } from '@nestjs/common';
 import { RedisService } from '../../src/shared/redis/redis.service';
+import { TenantService } from '../../src/shared/tenant/tenant.service';
 import { TestApp, type LoginSession } from '../helpers/test-app';
 export { syntheticCnpj, syntheticCpf } from './synthetic-identifiers';
 import { SYNTHETIC_SIGNATURE_DATA_URL } from './synthetic-signature';
@@ -507,6 +509,28 @@ export class FlowKit {
         } while (cursor !== '0');
       }
     }
+  }
+
+  getService<T>(token: Type<T> | string | symbol): T {
+    return this.testApp.app.get(token);
+  }
+
+  runInTenant<T>(
+    companyId: string,
+    callback: () => Promise<T>,
+    userId?: string,
+    siteScope?: {
+      siteId?: string;
+      siteIds?: string[];
+      siteScope?: 'single' | 'all';
+    },
+  ): Promise<T> {
+    return this.testApp.app
+      .get(TenantService)
+      .run(
+        { companyId, isSuperAdmin: false, userId, ...(siteScope ?? {}) },
+        callback,
+      );
   }
 
   async setUp(): Promise<void> {

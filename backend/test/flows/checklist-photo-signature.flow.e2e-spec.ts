@@ -1,4 +1,5 @@
 import { Role } from '../../src/modules/auth/enums/roles.enum';
+import { ChecklistsService } from '../../src/modules/checklists/checklists.service';
 import {
   attachFinalPdfAndValidate,
   captureGallerySupplement,
@@ -109,6 +110,35 @@ describeFlows('Fluxos — checklist, relatório fotográfico e assinaturas', () 
           type: 'drawn',
         },
       });
+      const backendPdfStartedAt = Date.now();
+      const backendChecklistPdf = await kit.runInTenant(
+        kit.actors.admin.companyId,
+        async () => {
+          const checklistsService = kit.getService(ChecklistsService);
+          const checklistEntity =
+            await checklistsService.findOneEntity(checklistId);
+          return checklistsService.generatePdf(checklistEntity);
+        },
+        kit.user(Role.ADMIN_EMPRESA).id,
+        // Chamada direta ao serviço não tem profileName no RequestContext,
+        // então o escopo cai em 'single': sem a obra o serviço recusa com
+        // "Contexto de obra nao definido para checklists".
+        {
+          siteId: kit.tenant().siteId,
+          siteIds: [kit.tenant().siteId],
+          siteScope: 'single',
+        },
+      );
+      expect(backendChecklistPdf.subarray(0, 5).toString('latin1')).toBe(
+        '%PDF-',
+      );
+      capturePdfGalleryArtifact(backendChecklistPdf, {
+        document: 'Checklist · backend jsPDF',
+        endpoint: 'ChecklistsService.generatePdf (serviço backend jsPDF)',
+        filename: 'checklist-backend-api.pdf',
+        elapsedMs: Date.now() - backendPdfStartedAt,
+      });
+
       await attachFinalPdfAndValidate(kit, kit.actors.admin, {
         base: '/checklists',
         id: checklistId,
