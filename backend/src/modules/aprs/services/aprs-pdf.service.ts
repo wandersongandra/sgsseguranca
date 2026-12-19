@@ -787,11 +787,16 @@ export class AprsPdfService {
       });
     };
     const renderValueLines = (
-      values: Array<{ label: string; value: unknown }>,
+      values: Array<{ label: string; value: unknown; verbatim?: boolean }>,
     ) =>
       values
-        .map(({ label, value }) => {
-          const normalized = normalizeNarrative(value);
+        .map(({ label, value, verbatim }) => {
+          // Datas já formatadas não passam pelo filtro de texto de enchimento.
+          const normalized = verbatim
+            ? typeof value === 'string'
+              ? value.trim()
+              : ''
+            : normalizeNarrative(value);
           return normalized
             ? `<p><strong>${this.escapeHtml(label)}:</strong> ${this.escapeHtml(normalized)}</p>`
             : '';
@@ -917,6 +922,7 @@ export class AprsPdfService {
               {
                 label: 'Prazo',
                 value: this.formatAprDisplayDate(item.prazo, ''),
+                verbatim: true,
               },
               { label: 'Acompanhamento', value: item.status_acao },
               {

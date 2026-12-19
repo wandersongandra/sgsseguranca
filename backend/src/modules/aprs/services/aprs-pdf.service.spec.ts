@@ -312,6 +312,7 @@ describe('AprsPdfService', () => {
             categoria_risco: 'Crítico',
             medidas_prevencao:
               'Isolar a área, inspecionar ancoragem e exigir linha de vida certificada.',
+            prazo: '2026-12-19',
           },
         ],
       })
@@ -361,6 +362,11 @@ describe('AprsPdfService', () => {
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
       expect.stringContaining('APR - Análise Preliminar de Riscos'),
+      expect.any(Object),
+    );
+    // Prazo formatado (dd/mm/aaaa) não pode ser descartado como texto de enchimento.
+    expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
+      expect.stringContaining('<strong>Prazo:</strong> 19/12/2026'),
       expect.any(Object),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
