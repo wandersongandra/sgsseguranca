@@ -23,6 +23,7 @@ import {
   drawRdoBlueprint,
   drawTrainingBlueprint,
   formatDateTime,
+  sanitize,
 } from '../../frontend/src/lib/pdf-system';
 import { generateDailyReportPdf } from '../../frontend/src/lib/pdf/dailyReportGenerator';
 import { generateMonthlyReportPdf } from '../../frontend/src/lib/pdf/monthlyReportGenerator';
@@ -686,17 +687,89 @@ async function main() {
     conteudo:
       'Reforco sobre uso correto de cinto, segregacao de area, inspecao da plataforma e proibicao de improvisos durante a atividade.',
     data: new Date().toISOString(),
-    status: 'publicado',
+    status: 'auditado',
     company_id: 'EMP-001',
     site_id: 'SITE-001',
-    facilitador_id: 'USR-006',
+    facilitador_id: 'USR-002',
     facilitador: { nome: 'Pessoa Fictícia 02' },
-    participants: [{ nome: 'Pessoa Fictícia 03' }, { nome: 'Pessoa Fictícia 04' }, { nome: 'Pessoa Fictícia 05' }],
+    participants: [
+      { id: 'USR-006', nome: 'Pessoa Fictícia 03', funcao: 'Operador' },
+      { id: 'USR-007', nome: 'Pessoa Fictícia 04', funcao: 'Supervisora' },
+      { id: 'USR-008', nome: 'Pessoa Fictícia 05', funcao: 'Técnico de segurança' },
+    ],
+    participant_count: 3,
     company: { razao_social: syntheticCompanyName },
     site: { nome: 'Unidade Sintética Norte' },
     is_modelo: false,
+    resultado_auditoria: 'Conforme',
+    data_auditoria: new Date().toISOString(),
+    auditado_por: { nome: 'Pessoa Fictícia 01' },
     notas_auditoria: 'Conteudo aderente ao risco da frente e participantes corretamente registrados.',
+    emitted_by: { nome: 'Pessoa Fictícia 01' },
+    emitted_ip: '192.0.2.10',
+    approval_flow: {
+      activeCycle: 1,
+      status: 'approved',
+      steps: [
+        {
+          level_order: 1,
+          title: 'Conferência técnica SST',
+          approver_role: 'Técnico de Segurança do Trabalho',
+          status: 'approved',
+          decided_by_user_id: 'USR-008',
+          decided_at: new Date().toISOString(),
+          decision_reason: 'Conteúdo revisado para a atividade descrita.',
+          event_hash: 'b'.repeat(64),
+          actor_signature_id: 'SIG-DDS-001',
+          actor_signature_hash: 'c'.repeat(64),
+          actor_signature_signed_at: new Date().toISOString(),
+        },
+      ],
+      events: [
+        {
+          cycle: 1,
+          level_order: 1,
+          action: 'approved',
+          actor_user_id: 'USR-008',
+          actor: { nome: 'Pessoa Fictícia 05' },
+          decision_reason: 'Conteúdo revisado para a atividade descrita.',
+          event_at: new Date().toISOString(),
+          event_hash: 'b'.repeat(64),
+          actor_signature_hash: 'c'.repeat(64),
+          actor_signature_signed_at: new Date().toISOString(),
+        },
+      ],
+    },
   };
+  const ddsSignatures = [
+    {
+      type: 'digital',
+      user_id: 'USR-006',
+      user: { nome: 'Pessoa Fictícia 03', funcao: 'Operador' },
+      created_at: new Date().toISOString(),
+      signed_at: new Date().toISOString(),
+      signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
+    },
+    {
+      type: 'team_photo_1',
+      created_at: new Date().toISOString(),
+      signature_data: JSON.stringify({
+        imageData: syntheticPhotoDataUrl,
+        capturedAt: new Date().toISOString(),
+        hash: 'd'.repeat(64),
+      }),
+    },
+  ];
+  const ddsVideos = [
+    {
+      availability: 'registered_without_signed_url',
+      original_name: 'registro-operacional-sintetico.mp4',
+      mime_type: 'video/mp4',
+      size_bytes: 5242880,
+      uploaded_at: new Date().toISOString(),
+      file_hash: 'e'.repeat(64),
+    },
+  ];
 
   const training = {
     id: 'trn-homolog-001',
@@ -1069,9 +1142,38 @@ async function main() {
   });
 
   currentDocument = 'dds-template-final-assinado.pdf';
-  await renderDocument('dds-template-final-assinado.pdf', 'operational', 'DDS', dds.tema, 'portrait', async (ctx, code) => {
-    await drawDdsBlueprint(ctx, autoTable, dds as any, signatures as any, [], code, buildValidationUrl(code));
-  });
+  await renderDocument(
+    'dds-template-final-assinado.pdf',
+    'operational',
+    'DDS',
+    dds.tema,
+    'portrait',
+    async (ctx, code) => {
+      ctx.y = applyInstitutionalDocumentHeader(ctx, {
+        title: 'DIÁLOGO DIÁRIO DE SEGURANÇA',
+        subtitle: dds.facilitador?.nome
+          ? `Facilitador: ${sanitize(dds.facilitador.nome)}`
+          : 'Documento de alinhamento preventivo e participação operacional',
+        code,
+        date: formatDateTime(dds.data),
+        status: sanitize(dds.status),
+        version: dds.version != null ? String(dds.version) : '1',
+        company: sanitize(dds.company?.razao_social || dds.company_id),
+        site: sanitize(dds.site?.nome || dds.site_id),
+        logoUrl: null,
+        appearance: 'editorial',
+      });
+      await drawDdsBlueprint(
+        ctx,
+        autoTable,
+        dds as any,
+        ddsSignatures as any,
+        ddsVideos as any,
+        code,
+        buildValidationUrl(code),
+      );
+    },
+  );
 
   currentDocument = 'certificado-treinamento-template.pdf';
   await renderDocument('certificado-treinamento-template.pdf', 'training', 'TRN', training.nome, 'portrait', async (ctx, code) => {

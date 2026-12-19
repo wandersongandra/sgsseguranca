@@ -130,6 +130,39 @@ describe("drawEvidenceGallery", () => {
     );
   });
 
+  it("desenha evidencias no modo editorial sem caixas preenchidas", async () => {
+    const { ctx, doc } = createMockContext();
+
+    await drawEvidenceGallery(ctx, {
+      title: "Registro fotográfico da equipe",
+      appearance: "editorial",
+      items: [
+        {
+          title: "Foto da equipe 1",
+          meta: "Capturada em: 16/03/2026",
+          source: "data:image/png;base64,AAA",
+        },
+      ],
+    });
+
+    expect(doc.addImage).toHaveBeenCalled();
+    expect(doc.setFillColor).not.toHaveBeenCalled();
+    expect(doc.rect).toHaveBeenCalledWith(
+      expect.any(Number),
+      expect.any(Number),
+      expect.any(Number),
+      expect.any(Number),
+      "S",
+    );
+    expect(doc.rect).not.toHaveBeenCalledWith(
+      expect.any(Number),
+      expect.any(Number),
+      expect.any(Number),
+      expect.any(Number),
+      "FD",
+    );
+  });
+
   it("recalcula a posicao da descricao quando o titulo da evidencia quebra em varias linhas", async () => {
     const { ctx, doc } = createMockContext();
     doc.splitTextToSize.mockImplementation((value: string) => {

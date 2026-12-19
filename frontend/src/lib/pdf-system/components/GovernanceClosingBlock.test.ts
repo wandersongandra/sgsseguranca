@@ -133,6 +133,32 @@ describe("drawGovernanceClosingBlock", () => {
     );
   });
 
+  it("uses neutral outlines for the editorial validation block", async () => {
+    const { ctx, doc } = createMockContext();
+
+    await drawGovernanceClosingBlock(ctx, {
+      code: "DDS-2026-001",
+      url: "https://gst.example/validar/DDS-2026-001",
+      appearance: "editorial",
+      signatures: [
+        {
+          label: "Participante",
+          name: "Pessoa Sintética",
+          role: "Operador",
+          date: "2026-03-14T10:00:00.000Z",
+        },
+      ],
+    });
+
+    expect(doc.setFillColor).not.toHaveBeenCalled();
+    expect(doc.text).toHaveBeenCalledWith(
+      "DOCUMENTO VÁLIDO",
+      expect.any(Number),
+      expect.any(Number),
+      { align: "center" },
+    );
+  });
+
   it("paginates signatures when the block exceeds a single page", async () => {
     const { ctx, doc } = createMockContext();
     ctx.y = 180;

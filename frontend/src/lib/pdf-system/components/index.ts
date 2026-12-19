@@ -1,6 +1,7 @@
 export * from "./AuthoritySignatureBlock";
 export * from "./DocumentHeader";
 export * from "./DocumentIdentityRail";
+export * from "./EditorialSection";
 export * from "./EvidenceGallery";
 export * from "./ExecutiveSummaryStrip";
 export * from "./FooterGovernance";

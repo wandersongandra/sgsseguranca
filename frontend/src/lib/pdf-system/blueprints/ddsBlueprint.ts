@@ -1,5 +1,4 @@
 import type { Dds } from "@/services/ddsService";
-import { DDS_STATUS_LABEL } from "@/services/ddsService";
 import { formatVideoBytes } from "@/lib/videos/documentVideos";
 import type {
   DdsApprovalAction,
@@ -10,12 +9,9 @@ import type { GovernedDocumentVideoAttachment } from "@/lib/videos/documentVideo
 import type { AutoTableFn, PdfContext } from "../core/types";
 import { formatDate, formatDateTime, sanitize } from "../core/format";
 import {
-  drawDocumentIdentityRail,
+  drawEditorialSection,
   drawEvidenceGallery,
-  drawExecutiveSummaryStrip,
   drawGovernanceClosingBlock,
-  drawMetadataGrid,
-  drawNarrativeSection,
   drawSemanticTable,
 } from "../components";
 import { drawParticipantTable } from "../tables";
@@ -213,13 +209,6 @@ export async function drawDdsBlueprint(
 ) {
   const participantCount =
     dds.participant_count ?? dds.participants?.length ?? 0;
-  const hasFinalPdfMetadata = Boolean(
-    dds.document_code ||
-    dds.final_pdf_hash_sha256 ||
-    dds.pdf_generated_at ||
-    dds.emitted_by ||
-    dds.emitted_ip,
-  );
   const teamPhotos = signatures
     .filter((signature) => isTeamPhotoSignature(signature.type))
     .map((signature) => parseTeamPhoto(signature))
@@ -230,109 +219,96 @@ export async function drawDdsBlueprint(
       signature.type !== TEAM_PHOTO_REUSE_JUSTIFICATION_TYPE,
   );
 
-  // Criticidade dinâmica: reflete o estado real de governança do DDS.
-  const criticalityLabel =
-    dds.status === "auditado" && dds.resultado_auditoria === "NAO_CONFORME"
-      ? "Não Conforme"
-      : dds.status === "auditado"
-        ? "Conforme"
-        : dds.status === "rascunho"
-          ? "Em elaboração"
-          : dds.status === "arquivado"
-            ? "Arquivado"
-            : "Moderada";
-
-  drawDocumentIdentityRail(ctx, {
-    documentType: "DDS",
-    criticality: criticalityLabel,
-    documentClass: dds.is_modelo ? "Modelo" : "Operacional",
-  });
-
-  // Síntese executiva dinâmica com dados reais do DDS
-  const signatureCountForSummary = participantSignatures.length;
-  const photosCountForSummary = teamPhotos.length;
-  const dynamicSummaryParts: string[] = [
-    `Registro de DDS realizado${dds.data ? ` em ${formatDate(dds.data)}` : ""} sobre o tema "${sanitize(dds.tema)}".`,
-    `Facilitado por ${sanitize(dds.facilitador?.nome || "não informado")}${dds.site?.nome ? ` no ${sanitize(dds.site.nome)}` : ""}.`,
-    `${participantCount} participante${participantCount !== 1 ? "s" : ""} registrado${participantCount !== 1 ? "s" : ""}.`,
-  ];
-  if (signatureCountForSummary > 0)
-    dynamicSummaryParts.push(`${signatureCountForSummary} assinatura${signatureCountForSummary !== 1 ? "s" : ""} capturada${signatureCountForSummary !== 1 ? "s" : ""}.`);
-  if (photosCountForSummary > 0)
-    dynamicSummaryParts.push(`${photosCountForSummary} evidência${photosCountForSummary !== 1 ? "s" : ""} fotográfica${photosCountForSummary !== 1 ? "s" : ""} registrada${photosCountForSummary !== 1 ? "s" : ""}.`);
-  dynamicSummaryParts.push(`Status atual: ${DDS_STATUS_LABEL[dds.status] ?? sanitize(dds.status)}.`);
-  const dynamicSummary = dynamicSummaryParts.join(" ");
-
-  drawExecutiveSummaryStrip(ctx, {
-    title: "Síntese executiva",
-    summary: dynamicSummary,
-    metrics: [
-      { label: "Tema", value: sanitize(dds.tema), tone: "info" },
-      {
-        label: "Status",
-        value: DDS_STATUS_LABEL[dds.status] ?? sanitize(dds.status),
-        tone: dds.status === "rascunho" ? "warning" : "success",
-      },
-      {
-        label: "Participantes",
-        value: participantCount,
-        tone: participantCount > 0 ? "success" : "warning",
-      },
-      {
-        label: "Facilitador",
-        value: sanitize(dds.facilitador?.nome),
-        tone: "default",
-      },
-      { label: "Site", value: sanitize(dds.site?.nome), tone: "default" },
-      {
-        label: "Fotos",
-        value: teamPhotos.length,
-        tone: teamPhotos.length > 0 ? "success" : "warning",
-      },
-    ],
-  });
-
-  drawNarrativeSection(ctx, {
-    title: "Tema completo do DDS",
-    content: dds.tema,
-  });
-
-  drawNarrativeSection(ctx, {
-    title: "Conteúdo do DDS",
+  drawEditorialSection(ctx, { title: "Tema", content: dds.tema });
+  drawEditorialSection(ctx, {
+    title: "Orientação de segurança",
     content: dds.conteudo,
   });
 
-  drawMetadataGrid(ctx, {
-    title: "Contexto documental",
-    columns: 2,
-    fields: [
-      { label: "Empresa", value: dds.company?.razao_social || dds.company_id },
-      { label: "Data do DDS", value: formatDate(dds.data) },
-      { label: "Site / Obra", value: dds.site?.nome || dds.site_id },
-      { label: "Facilitador", value: dds.facilitador?.nome },
-      { label: "Modelo reutilizável", value: dds.is_modelo ? "Sim" : "Não" },
-      { label: "Revisão", value: `v${dds.version ?? 1}` },
-      { label: "Criado em", value: formatDateTime(dds.created_at) },
-      { label: "Última atualização", value: formatDateTime(dds.updated_at) },
-    ],
+  const signedUserIds = new Set<string>(
+    participantSignatures
+      .filter((signature) => Boolean(signature.user_id))
+      .map((signature) => signature.user_id as string),
+  );
+
+  drawParticipantTable(
+    ctx,
+    autoTable,
+    `Participantes (${participantCount})`,
+    (dds.participants || []).map((participant: DdsParticipantLike) => ({
+      name: participant.nome,
+      role: participant.funcao,
+      userId: participant.id,
+    })),
+    signedUserIds.size > 0 ? signedUserIds : undefined,
+    "editorial",
+  );
+
+  await drawEvidenceGallery(ctx, {
+    title: "Registro fotográfico da equipe",
+    appearance: "editorial",
+    items: teamPhotos.map((photo, index) => {
+      const metaParts = [
+        photo.capturedAt
+          ? `Capturada em: ${formatDateTime(photo.capturedAt)}`
+          : undefined,
+        photo.hash ? `Hash: ${String(photo.hash).slice(0, 32)}...` : undefined,
+        photo.metadata?.latitude != null && photo.metadata?.longitude != null
+          ? `GPS: ${photo.metadata.latitude.toFixed(4)}° / ${photo.metadata.longitude.toFixed(4)}°${photo.metadata.accuracy ? ` (±${photo.metadata.accuracy}m)` : ""}`
+          : undefined,
+      ];
+
+      return {
+        title: `Foto da equipe ${index + 1}`,
+        meta: metaParts.filter(Boolean).join(" | "),
+        source: photo.imageData,
+      };
+    }),
   });
 
-  if (hasFinalPdfMetadata) {
-    drawMetadataGrid(ctx, {
-      title: "Rastreabilidade do PDF final",
-      columns: 2,
-      fields: [
-        { label: "Código documental", value: code },
-        {
-          label: "Hash SHA-256 do PDF",
-          value: dds.final_pdf_hash_sha256
-            ? `${dds.final_pdf_hash_sha256.slice(0, 32)}...`
-            : "Gerado no registro governado após emissão",
+  const availableVideos = (videoAttachments || []).filter(
+    (video) =>
+      video.availability === "stored" ||
+      video.availability === "registered_without_signed_url",
+  );
+  if (availableVideos.length > 0) {
+    drawSemanticTable(ctx, {
+      title: `Vídeos governados (${availableVideos.length})`,
+      tone: "default",
+      appearance: "editorial",
+      semanticRules: false,
+      autoTable,
+      head: [["Arquivo", "Tipo", "Tamanho", "Enviado em", "Hash"]],
+      body: availableVideos.map((video) => [
+        compactPdfFileName(video.original_name),
+        sanitize(video.mime_type || "-"),
+        formatVideoBytes(video.size_bytes),
+        formatDateTime(video.uploaded_at || video.created_at),
+        video.file_hash ? `${video.file_hash.slice(0, 16)}...` : "-",
+      ]),
+      overrides: {
+        tableWidth: ctx.contentWidth - 4,
+        headStyles: {
+          fillColor: ctx.theme.tone.surfaceMuted,
+          textColor: ctx.theme.tone.textPrimary,
+          lineColor: ctx.theme.tone.border,
+          lineWidth: 0.16,
         },
-        { label: "PDF gerado em", value: formatDateTime(dds.pdf_generated_at) },
-        { label: "Emitido por", value: dds.emitted_by?.nome },
-        { label: "IP de emissão", value: dds.emitted_ip },
-      ],
+        columnStyles: {
+          0: { cellWidth: 50 },
+          1: { cellWidth: 24 },
+          2: { cellWidth: 20 },
+          3: { cellWidth: 38 },
+          4: { cellWidth: 42 },
+        },
+      },
+    });
+  }
+
+  if (dds.photo_reuse_justification) {
+    drawEditorialSection(ctx, {
+      title: "Justificativa de reutilização de fotos",
+      content: dds.photo_reuse_justification,
     });
   }
 
@@ -341,25 +317,42 @@ export async function drawDdsBlueprint(
     dds.status === "auditado" &&
     (dds.resultado_auditoria || dds.data_auditoria || dds.auditado_por)
   ) {
-    drawMetadataGrid(ctx, {
-      title: "Resultado da auditoria",
-      columns: 2,
-      fields: [
-        { label: "Auditado por", value: dds.auditado_por?.nome },
-        { label: "Data da auditoria", value: formatDate(dds.data_auditoria) },
-        {
-          label: "Resultado",
-          value: AUDIT_RESULT_LABEL[dds.resultado_auditoria as string] ?? sanitize(dds.resultado_auditoria as string | undefined),
-        },
-      ],
+    const auditSummary = [
+      dds.resultado_auditoria
+        ? `Resultado: ${AUDIT_RESULT_LABEL[dds.resultado_auditoria as string] ?? sanitize(dds.resultado_auditoria as string | undefined)}`
+        : undefined,
+      dds.auditado_por?.nome
+        ? `Auditado por: ${sanitize(dds.auditado_por.nome)}`
+        : undefined,
+      dds.data_auditoria
+        ? `Data: ${formatDate(dds.data_auditoria)}`
+        : undefined,
+    ].filter(Boolean).join(" · ");
+
+    drawEditorialSection(ctx, {
+      title: "Auditoria",
+      content: auditSummary,
     });
 
     if (dds.notas_auditoria) {
-      drawNarrativeSection(ctx, {
-        title: "Notas da auditoria",
+      drawEditorialSection(ctx, {
+        title: "Observações da auditoria",
         content: dds.notas_auditoria,
       });
     }
+  }
+
+  const issuanceDetails = [
+    dds.emitted_by?.nome
+      ? `Emitido por: ${sanitize(dds.emitted_by.nome)}`
+      : undefined,
+    dds.emitted_ip ? `IP de emissão: ${sanitize(dds.emitted_ip)}` : undefined,
+  ].filter(Boolean).join(" · ");
+  if (issuanceDetails) {
+    drawEditorialSection(ctx, {
+      title: "Registro de emissão",
+      content: issuanceDetails,
+    });
   }
 
   if (dds.approval_flow && dds.approval_flow.activeCycle != null) {
@@ -372,45 +365,32 @@ export async function drawDdsBlueprint(
       .find((event) => event.action === "approved");
     const latestEvent = approvalFlow.events[approvalFlow.events.length - 1];
 
-    drawMetadataGrid(ctx, {
-      title: "Fluxo de aprovação rastreável",
-      columns: 2,
-      fields: [
-        {
-          label: "Status do fluxo",
-          value: approvalStatusLabel(approvalFlow.status),
-        },
-        {
-          label: "Ciclo ativo",
-          value: approvalFlow.activeCycle
-            ? `Ciclo ${approvalFlow.activeCycle}`
-            : "Não iniciado",
-        },
-        {
-          label: "Níveis configurados",
-          value: approvalFlow.steps.length,
-        },
-        {
-          label: "Último evento",
-          value: latestEvent
-            ? `${approvalStatusLabel(latestEvent.action)} em ${formatDateTime(latestEvent.event_at)}`
-            : "Sem eventos",
-        },
-        {
-          label: "Aprovador final",
-          value: approvalActorLabel(finalApprovalEvent),
-        },
-        {
-          label: "Hash final da trilha",
-          value: eventHashPreview(latestEvent?.event_hash),
-        },
-      ],
+    const approvalSummary = [
+      `Status: ${approvalStatusLabel(approvalFlow.status)}`,
+      `Ciclo: ${approvalFlow.activeCycle}`,
+      `Etapas: ${approvalFlow.steps.length}`,
+      finalApprovalEvent
+        ? `Aprovador final: ${approvalActorLabel(finalApprovalEvent)}`
+        : undefined,
+      latestEvent
+        ? `Último evento: ${approvalStatusLabel(latestEvent.action)} em ${formatDateTime(latestEvent.event_at)}`
+        : "Sem eventos registrados",
+      latestEvent
+        ? `Hash da trilha: ${eventHashPreview(latestEvent.event_hash)}`
+        : undefined,
+    ].filter(Boolean).join(" · ");
+
+    drawEditorialSection(ctx, {
+      title: "Fluxo de aprovação",
+      content: approvalSummary,
     });
 
     if (approvalFlow.steps.length > 0) {
       drawSemanticTable(ctx, {
         title: "Etapas de aprovação",
-        tone: "action",
+        tone: "default",
+        appearance: "editorial",
+        semanticRules: false,
         autoTable,
         head: [
           [
@@ -423,8 +403,6 @@ export async function drawDdsBlueprint(
             "Hash",
           ],
         ],
-        // Semantic coloring on the Status column (index 3): Aprovado=verde, Pendente=amarelo, Reprovado=vermelho
-        semanticRules: { columns: [3], keywordOverrides: { danger: ["cancelado", "cancelad"] } },
         body: approvalFlow.steps.map((step) => {
           const decisionEvent = findDecisionEvent(
             approvalFlow.events,
@@ -447,6 +425,12 @@ export async function drawDdsBlueprint(
         }),
         overrides: {
           tableWidth: ctx.contentWidth - 8,
+          headStyles: {
+            fillColor: ctx.theme.tone.surfaceMuted,
+            textColor: ctx.theme.tone.textPrimary,
+            lineColor: ctx.theme.tone.border,
+            lineWidth: 0.16,
+          },
           columnStyles: {
             0: { cellWidth: 10 },
             1: { cellWidth: 31 },
@@ -464,6 +448,8 @@ export async function drawDdsBlueprint(
       drawSemanticTable(ctx, {
         title: "Histórico técnico de aprovação",
         tone: "default",
+        appearance: "editorial",
+        semanticRules: false,
         autoTable,
         head: [
           [
@@ -473,7 +459,6 @@ export async function drawDdsBlueprint(
             "Rastro técnico",
           ],
         ],
-        semanticRules: { columns: [1] },
         body: approvalFlow.events.map((event) => [
           formatDateTime(event.event_at),
           approvalStatusLabel(event.action),
@@ -482,6 +467,12 @@ export async function drawDdsBlueprint(
         ]),
         overrides: {
           tableWidth: ctx.contentWidth - 8,
+          headStyles: {
+            fillColor: ctx.theme.tone.surfaceMuted,
+            textColor: ctx.theme.tone.textPrimary,
+            lineColor: ctx.theme.tone.border,
+            lineWidth: 0.16,
+          },
           columnStyles: {
             0: { cellWidth: 24 },
             1: { cellWidth: 18 },
@@ -491,87 +482,6 @@ export async function drawDdsBlueprint(
         },
       });
     }
-  }
-
-  // Justificativa de reutilização de fotos — exibida apenas quando presente.
-  if (dds.photo_reuse_justification) {
-    drawNarrativeSection(ctx, {
-      title: "Justificativa de reutilização de fotos",
-      content: dds.photo_reuse_justification,
-    });
-  }
-
-  // Construir conjunto de user_ids que efetivamente assinaram o DDS
-  const signedUserIds = new Set<string>(
-    participantSignatures
-      .filter((s) => Boolean(s.user_id))
-      .map((s) => s.user_id as string),
-  );
-
-  drawParticipantTable(
-    ctx,
-    autoTable,
-    `Participantes (${participantCount})`,
-    (dds.participants || []).map((participant: DdsParticipantLike) => ({
-      name: participant.nome,
-      role: participant.funcao,
-      userId: participant.id,
-    })),
-    signedUserIds.size > 0 ? signedUserIds : undefined,
-  );
-
-  await drawEvidenceGallery(ctx, {
-    title: "Registro fotográfico da equipe",
-    items: teamPhotos.map((photo, index) => {
-      const metaParts = [
-        photo.capturedAt
-          ? `Capturada em: ${formatDateTime(photo.capturedAt)}`
-          : undefined,
-        photo.hash ? `Hash: ${String(photo.hash).slice(0, 32)}...` : undefined,
-        photo.metadata?.latitude != null && photo.metadata?.longitude != null
-          ? `GPS: ${photo.metadata.latitude.toFixed(4)}° / ${photo.metadata.longitude.toFixed(4)}°${photo.metadata.accuracy ? ` (±${photo.metadata.accuracy}m)` : ""}`
-          : undefined,
-      ];
-
-      return {
-        title: `Foto da equipe ${index + 1}`,
-        description:
-          "Evidência fotográfica registrada no DDS para comprovar participação da equipe e contexto de campo.",
-        meta: metaParts.filter(Boolean).join(" | "),
-        source: photo.imageData,
-      };
-    }),
-  });
-
-  const availableVideos = (videoAttachments || []).filter(
-    (video) =>
-      video.availability === "stored" ||
-      video.availability === "registered_without_signed_url",
-  );
-  if (availableVideos.length > 0) {
-    drawSemanticTable(ctx, {
-      title: `Vídeos governados (${availableVideos.length})`,
-      tone: "default",
-      autoTable,
-      head: [["Arquivo", "Tipo", "Tamanho", "Enviado em", "Hash"]],
-      body: availableVideos.map((video) => [
-        compactPdfFileName(video.original_name),
-        sanitize(video.mime_type || "-"),
-        formatVideoBytes(video.size_bytes),
-        formatDateTime(video.uploaded_at || video.created_at),
-        video.file_hash ? `${video.file_hash.slice(0, 16)}...` : "-",
-      ]),
-      overrides: {
-        tableWidth: ctx.contentWidth - 4,
-        columnStyles: {
-          0: { cellWidth: 50 },
-          1: { cellWidth: 24 },
-          2: { cellWidth: 20 },
-          3: { cellWidth: 38 },
-          4: { cellWidth: 42 },
-        },
-      },
-    });
   }
 
   await drawGovernanceClosingBlock(ctx, {
@@ -587,7 +497,8 @@ export async function drawDdsBlueprint(
     hash: dds.final_pdf_hash_sha256 || undefined,
     title: "Governança e autenticidade",
     subtitle:
-      "Valide o DDS, o fluxo de aprovação e a assinatura final no portal público.",
+      "Consulte o código no portal SGS para validar a emissão e a assinatura.",
+    appearance: "editorial",
   });
 }
 

@@ -38,6 +38,7 @@ type SemanticTableOptions = {
   autoTable: AutoTableFn;
   tone?: SemanticTableTone;
   semanticRules?: boolean | SemanticRulesConfig;
+  appearance?: "standard" | "editorial";
   repeatTitleOnPageBreak?: boolean;
   overrides?: Record<string, unknown>;
 };
@@ -380,14 +381,17 @@ function semanticCellStyle(
 export function drawSemanticTable(ctx: PdfContext, options: SemanticTableOptions): number {
   const { doc, margin, contentWidth, theme } = ctx;
   const tone = paletteForTone(ctx, options.tone || "default");
+  const editorial = options.appearance === "editorial";
   const drawTitleBar = (title: string, y: number) => {
     doc.setFont("helvetica", "bold");
     doc.setFontSize(theme.typography.headingSm);
     doc.setTextColor(...theme.tone.textPrimary);
     doc.text(title, margin, y + 5.8);
 
-    doc.setDrawColor(...tone.accent);
-    doc.setLineWidth(0.45);
+    doc.setDrawColor(
+      ...(editorial ? theme.tone.borderStrong : tone.accent),
+    );
+    doc.setLineWidth(editorial ? 0.2 : 0.45);
     doc.line(margin, y + 8.4, margin + 30, y + 8.4);
     doc.setDrawColor(...theme.tone.border);
     doc.setLineWidth(0.18);

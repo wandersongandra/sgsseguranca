@@ -16,6 +16,7 @@ type GovernanceClosingBlockOptions = {
   accentColor?: PdfRgb;
   accentSoftColor?: PdfRgb;
   draft?: boolean;
+  appearance?: "standard" | "editorial";
 };
 
 type ClosingPalette = {
@@ -93,13 +94,20 @@ function drawSignaturePanel(
   height: number,
   signatures: AuthoritySignature[],
   palette: ClosingPalette,
+  appearance: "standard" | "editorial",
   heading = "RESPONSABILIDADES E ASSINATURAS",
 ) {
   const { doc, theme } = ctx;
 
-  doc.setDrawColor(...theme.tone.border);
-  doc.setLineWidth(0.2);
-  doc.rect(x, y, width, height, "S");
+  if (appearance === "standard") {
+    doc.setDrawColor(...theme.tone.border);
+    doc.setLineWidth(0.2);
+    doc.rect(x, y, width, height, "S");
+  } else {
+    doc.setDrawColor(...theme.tone.border);
+    doc.setLineWidth(0.16);
+    doc.line(x, y, x + width, y);
+  }
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(theme.typography.caption);
@@ -211,15 +219,18 @@ function drawValidationPanel(
   qrDataUrl: string,
   draft: boolean,
   palette: ClosingPalette,
+  appearance: "standard" | "editorial",
 ) {
   const { doc, theme } = ctx;
 
-  doc.setDrawColor(...theme.tone.border);
-  doc.setLineWidth(0.2);
-  doc.rect(x, y, width, height, "S");
+  if (appearance === "standard") {
+    doc.setDrawColor(...theme.tone.border);
+    doc.setLineWidth(0.2);
+    doc.rect(x, y, width, height, "S");
 
-  doc.setFillColor(...palette.accent);
-  doc.rect(x, y, 1.8, height, "F");
+    doc.setFillColor(...palette.accent);
+    doc.rect(x, y, 1.8, height, "F");
+  }
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(theme.typography.caption);
@@ -270,12 +281,24 @@ function drawValidationPanel(
   const badgeLabel = draft ? "RASCUNHO" : "DOCUMENTO VÁLIDO";
   const badgeColor: PdfRgb = draft ? [180, 83, 9] : [22, 101, 52];
   const badgeW = draft ? 21 : 31;
+  const badgeX = x + width - badgeW - 4;
+  const badgeY = y + height - 8.2;
 
-  doc.setFillColor(...badgeColor);
-  doc.rect(x + width - badgeW - 4, y + height - 8.2, badgeW, 5.2, "F");
+  if (appearance === "editorial") {
+    doc.setDrawColor(...theme.tone.borderStrong);
+    doc.setLineWidth(0.16);
+    doc.rect(badgeX, badgeY, badgeW, 5.2, "S");
+  } else {
+    doc.setFillColor(...badgeColor);
+    doc.rect(badgeX, badgeY, badgeW, 5.2, "F");
+  }
   doc.setFont("helvetica", "bold");
   doc.setFontSize(theme.typography.caption);
-  doc.setTextColor(255, 255, 255);
+  if (appearance === "editorial") {
+    doc.setTextColor(...theme.tone.textSecondary);
+  } else {
+    doc.setTextColor(255, 255, 255);
+  }
   doc.text(badgeLabel, x + width - badgeW / 2 - 4, y + height - 4.6, {
     align: "center",
   });
@@ -286,9 +309,16 @@ export async function drawGovernanceClosingBlock(
   options: GovernanceClosingBlockOptions,
 ) {
   const { doc, margin, contentWidth, theme } = ctx;
+  const appearance = options.appearance ?? "standard";
   const palette: ClosingPalette = {
-    accent: options.accentColor ?? theme.tone.brand,
-    accentSoft: options.accentSoftColor ?? theme.tone.surfaceMuted,
+    accent:
+      appearance === "editorial"
+        ? theme.tone.textSecondary
+        : options.accentColor ?? theme.tone.brand,
+    accentSoft:
+      appearance === "editorial"
+        ? theme.tone.surfaceMuted
+        : options.accentSoftColor ?? theme.tone.surfaceMuted,
   };
   const title = options.title || "Validação do documento";
   const subtitle =
@@ -375,6 +405,7 @@ export async function drawGovernanceClosingBlock(
       bodyHeight,
       firstSignatures,
       palette,
+      appearance,
     );
   }
 
@@ -393,6 +424,7 @@ export async function drawGovernanceClosingBlock(
     qrDataUrl,
     options.draft ?? Boolean(ctx.isDraft),
     palette,
+    appearance,
   );
 
   moveY(ctx, totalHeight + theme.spacing.sectionGap);
@@ -434,6 +466,7 @@ export async function drawGovernanceClosingBlock(
       continuationBodyHeight,
       chunk,
       palette,
+      appearance,
       "RESPONSABILIDADES E ASSINATURAS (CONT.)",
     );
 
