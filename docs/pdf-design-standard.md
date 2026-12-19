@@ -1,0 +1,162 @@
+# Padrão Normativo de Design de PDF — SGS Segurança do Trabalho
+
+Este documento estabelece a especificação normativa para geração, tipografia, cor, layout, sanitização de glifos e verificação automatizada de todos os documentos PDF emitidos pelo SGS.
+
+## 1. Escopo, Motores e Imutabilidade
+
+### 1.1 Motores cobertos
+- **Backend HTML → Chromium/Puppeteer** (`backend/Dockerfile`: Debian GNU/Linux 12 Bookworm, Chromium + `fonts-liberation`): Ficha de Entrega de EPI, APR (API), Não Conformidade (API), Relatório Fotográfico (API) e Relatório Mensal (API — template ativo `backend/src/modules/reports/templates/monthly-report.template.html`, carregado dinamicamente por `reports.service.ts`).
+- **Frontend jsPDF** (`frontend/src/lib/pdf-system/` e `frontend/src/lib/pdf/`): PT, NC, APR, ARR, Auditoria, CAT, Certificado de Treinamento, Checklist, DDS, DID, Dossiês, RDO, Relatório Fotográfico e Relatório Mensal.
+- **Backend jsPDF**: ARR (`arr-official-pdf.ts`), Checklist (`checklists.service.ts`) e Dossiês (`dossiers.service.ts`). Todos os renderizadores jsPDF do backend seguem exatamente as mesmas regras de variante visual, tokens e fallback de glifos do frontend.
+- **Backend `pdf-lib`**: capa e consolidação do pacote semanal (`document-bundle.service.ts`).
+- **Backend DOCX → LibreOffice**: prévia Word do Relatório Fotográfico (`photographic-reports.word.ts`).
+
+### 1.2 Imutabilidade (T3)
+Documentos finalizados e/ou assinados são **imutáveis**. Nenhum PR, script ou migração pode re-renderizar, regenerar ou sobrescrever PDFs finais já armazenados.
+
+### 1.3 Fora de escopo
+As 15 rotas `POST` que ainda recebem upload de PDFs gerados no navegador permanecem **fora de escopo** desta iniciativa de padronização visual e serão tratadas em iniciativa dedicada, começando pelo módulo PT.
+
+---
+
+## 2. Linha de Base e Paridade de Renderização
+
+- **Baseline oficial (BEFORE):** execução `50546209280` do workflow `pdf-gallery.yml` na `main` (`e183382c`), com **38 PDFs** (`invalidCount: 0`), retenção de **30 dias** e paridade de produção (`backendProductionEquivalent: true`, executado dentro da imagem construída a partir de `backend/Dockerfile`).
+- **Regra de comparação:** o BEFORE de cada PR é sempre a execução da galeria no base SHA do próprio PR. **Nunca** comparar contra a execução legada em Ubuntu `50404665011` (fontes distintas distorcem a comparação visual).
+- **Nota de jsPDF no CI:** a galeria executa jsPDF em Node; o embutimento de logo no navegador permanece validado por teste dedicado no frontend.
+
+---
+
+## 3. Variantes Visuais do Piloto (PR 4)
+
+O piloto (PT no frontend jsPDF e NC na API backend, com logo sintética) será renderizado em duas variantes idênticas em conteúdo e estrutura, variando **exclusivamente** nos elementos abaixo para decisão visual do proprietário:
+
+| Elemento | Variante A — "Sóbrio" (linguagem Ficha de EPI) | Variante B — "SGS forte" (linguagem APR sem visual de app) |
+|---|---|---|
+| Cabeçalho | Fundo branco (`#FFFFFF`), logo à esquerda, filete inferior `industrialBlue` (`#1F4E79`) de `0,5 pt` a `0,75 pt` | Faixa sólida `industrialBlue` (`#1F4E79`), título em branco (`#FFFFFF`), logo sobre placa branca (`#FFFFFF`) dentro da faixa |
+| Cabeçalho de tabelas (`thead`) | Preenchimento cinza claro (`#EEF2F7`), texto `documentInk` (`#0F172A`) | Preenchimento sólido `industrialBlue` (`#1F4E79`), texto branco (`#FFFFFF`) |
+| Grade / bordas | Grade cinza `0,5 pt` (`#CBD5E1`) | Grade cinza `0,5 pt` (`#CBD5E1`) |
+| Outros preenchimentos | Nenhum | Nenhum além da faixa de cabeçalho e do cabeçalho de tabela |
+| Elementos proibidos | Zero gradientes, zero sombras, zero cards arredondados, zero KPI cards, zero badges | Zero gradientes, zero sombras, zero cards arredondados, zero KPI cards, zero badges |
+
+- **Relaxamento restrito da R4:** a regra R4 é relaxada **unicamente** para a faixa sólida de cabeçalho e o preenchimento de cabeçalho de tabela da Variante B.
+- **APR:** permanece intocada até a escolha de A ou B no piloto; eventual limpeza cosmética (C5) só ocorre mediante aprovação explícita após o piloto.
+
+---
+
+## 4. Cor de Destaque Única (R3) e Tokens Canônicos
+
+- **Cor de destaque única:** `industrialBlue` = `#1F4E79` (`RGB(31, 78, 121)`).
+  - Contraste verificado sobre branco (`#FFFFFF`): **8,66:1** (WCAG AAA) e leitura preservada em impressão P&B.
+- **Fonte única de verdade:** `frontend/src/lib/pdf-system/tokens/` (`pdfColors.ts`, `pdfTypography.ts`, `pdfSpacing.ts`, `pdfSemantics.ts`, `visualTokens.ts`, consolidadas em `canonicalTokens.ts`).
+- **Espelho obrigatório no backend:** `INSTITUTIONAL_PDF_TOKENS` em `backend/src/shared/services/pdf-institutional-template.ts`.
+- **Paridade automatizada:** testes unitários no backend (`pdf-canonical-tokens.parity.spec.ts`) e no frontend (`canonicalTokens.test.ts`) falham o CI se qualquer valor divergir entre os dois lados.
+
+### 4.1 Paleta canônica (`pdfColors`)
+
+| Token | RGB | HEX | Uso normativo |
+|---|---|---|---|
+| `documentInk` | `15, 23, 42` | `#0F172A` | Texto principal |
+| `documentNavy` | `16, 32, 51` | `#102033` | Ênfase estrutural escura |
+| `industrialBlue` | `31, 78, 121` | `#1F4E79` | **Cor de destaque única (R3)** |
+| `safetyTeal` | `15, 118, 110` | `#0F766E` | Legado — não usar como destaque primário |
+| `success` | `22, 101, 52` | `#166534` | Estado conforme / aprovado / risco baixo |
+| `warning` | `180, 83, 9` | `#B45309` | Atenção / pendente / risco moderado |
+| `danger` | `185, 28, 28` | `#B91C1C` | Não conforme / bloqueado / risco crítico |
+| `surface` | `248, 250, 252` | `#F8FAFC` | Superfície neutra clara |
+| `surfaceStrong` | `238, 242, 247` | `#EEF2F7` | Cabeçalho de tabela (Variante A) |
+| `border` | `203, 213, 225` | `#CBD5E1` | Grade e divisórias `0,5 pt` |
+| `muted` | `100, 116, 139` | `#64748B` | Rótulos secundários e rodapé |
+| `white` | `255, 255, 255` | `#FFFFFF` | Fundo de página e texto invertido |
+
+### 4.2 Escala tipográfica (`pdfTypography`) e espaçamentos (`pdfSpacing`)
+
+- **Tipografia (pt):** `title: 15.5`, `subtitle: 8.9`, `section: 10.6`, `label: 7.6`, `body: 9.5`, `technicalCaption: 7.8`, `footer: 7`.
+  - Mínimo normativo: `7 pt` para corpo/rótulos/rodapé e `6.5 pt` exclusivamente para URL completa de verificação.
+  - Máximo de **5 tamanhos distintos** por documento, sempre escolhidos desta escala.
+- **Famílias de fonte:**
+  - HTML/Chromium: `"Liberation Sans", "DejaVu Sans", sans-serif` (e `"Liberation Mono", "DejaVu Sans Mono", monospace` para códigos/hashes).
+  - jsPDF (frontend e backend): `helvetica` (WinAnsi, sem embutimento de fonte).
+- **Espaçamento e geometria:**
+  - `pageMargin: 15 mm` (mínimo absoluto `12 mm`), `sectionGap: 7 mm`, `blockGap: 4.5 mm`, `inset: 4.5 mm`, `baseline: 4 mm`.
+  - `border-radius`: máximo `2 px` em HTML/CSS (e `<= 1.4 mm` em jsPDF).
+  - Filetes/bordas: `0,5 pt` a `0,75 pt`.
+  - Logo da empresa: caixa máxima `14 mm` (altura) × `45 mm` (largura), preservando proporção original; na ausência de logo, exibir o nome da empresa em texto.
+
+---
+
+## 5. Rubrica Normativa R1–R14
+
+| Regra | Requisito objetivo |
+|---|---|
+| **R1 — Formato e margens** | A4 retrato (`210 × 297 mm`), exceto APR em A4 paisagem (`297 × 210 mm`) ou tabelas largas justificadas; margens `>= 12 mm` (padrão `15 mm`); sem páginas finais quase vazias. |
+| **R2 — Tipografia** | `Liberation Sans` (HTML) / `Helvetica` WinAnsi (jsPDF); `<= 5` tamanhos de `pdfTypography`; mínimo `7 pt` (`6.5 pt` para URL de verificação); sem fontes de sistema/web (`Arial`, `Inter`, `Roboto`, `Segoe UI`, etc.). |
+| **R3 — Cor única** | Destaque único `industrialBlue` (`#1F4E79`), contraste `>= 4.5:1` (8,66:1 verificado); cores semânticas restritas a risco/conformidade/autorização. |
+| **R4 — Sem visual de app/IA** | Zero gradientes, zero sombras (`box-shadow`/`text-shadow`), zero `border-radius > 2 px`, zero KPI cards, zero badges/pílulas. (Relaxamento exclusivo da Variante B conforme Seção 3.) |
+| **R5 — Impressão P&B** | Hierarquia, tabelas, status e assinaturas permanecem legíveis em escala de cinza sem depender de cor isolada. |
+| **R6 — Cabeçalho e logo** | Cabeçalho consistente em todas as páginas; logo da empresa à esquerda (`<= 14 × 45 mm`, proporção preservada, fallback textual) isolada por `company_id`. |
+| **R7 — Identificação** | Bloco de identificação com razão social, CNPJ, obra/site, responsável técnico, código do documento e data/hora no formato `DD/MM/AAAA HH:mm` (fuso `America/Sao_Paulo`, sem ISO cru). |
+| **R8 — Tabelas** | Cabeçalho `thead` repetido em quebras de página, linhas com `break-inside: avoid`, alinhamento numérico consistente e zero texto truncado/sobreposto. |
+| **R9 — Assinaturas** | Bloco de assinaturas não órfão com nome completo, CPF mascarado, papel/função e data/hora da assinatura. |
+| **R10 — Verificação** | Bloco de verificação contendo código do documento, QR Code legível e URL completa com quebra de linha (`overflow-wrap: anywhere`). |
+| **R11 — Rodapé** | Rodapé em todas as páginas com identificação institucional curta e paginação `Página X de Y`. |
+| **R12 — Copy limpa** | Proibida copy de marketing/IA ("executivo/executiva", "governança", "consolidação institucional", "rastreabilidade visual", "painel/leitura/síntese executiva", "excelência operacional"). |
+| **R13 — Conteúdo assistido por IA** | Quando o documento contiver texto gerado/assistido por IA, exibir aviso conciso, objetivo e factual (sem jargão promocional). |
+| **R14 — Consistência entre motores** | Documentos com geração em mais de um motor (ex.: HTML e jsPDF) seguem a mesma hierarquia, tokens, campos obrigatórios e formato de data/código. |
+
+---
+
+## 6. Mapa Normativo de Fallback de Glifos WinAnsi (jsPDF)
+
+Os renderizadores jsPDF (frontend `pdf-system` e backend `arr-official-pdf.ts`, `checklists.service.ts`, `dossiers.service.ts`) mantêm a fonte padrão **Helvetica (WinAnsi / Windows-1252)** com custo de **0 KB** de embutimento.
+
+### 6.1 Regras obrigatórias
+1. A conversão ocorre **exclusivamente no momento do desenho (render-time)**; **nunca** altera dados persistidos no banco ou em estado de formulário.
+2. Caracteres nativos WinAnsi (Windows-1252) são preservados sem alteração:
+   - ASCII imprimível: `U+0020`–`U+007E` (e quebras/tabs `\t`, `\n`, `\r`).
+   - Latin-1 Supplement: `U+00A0`–`U+00FF` (incluindo toda a acentuação do português: `á à â ã é ê í ó ô õ ú ç Á À Â Ã É Ê Í Ó Ô Õ Ú Ç º ª § ° ± × ÷`, com `U+00A0` normalizado para espaço comum `" "`).
+   - Faixa estendida Windows-1252 (`0x80`–`0x9F`): `€` (`U+20AC`), `‰` (`U+2030`), `™` (`U+2122`), `Š/š`, `Ž/ž`, `Œ/œ`, `Ÿ`, `ƒ`, `†`, `‡`, `ˆ`, `˜`, `‹/›` (exceto pontuação tipográfica normalizada na tabela abaixo).
+3. Caracteres de controle não imprimíveis (`U+0000–U+0008`, `U+000B`, `U+000C`, `U+000E–U+001F`, `U+007F`) e caracteres invisíveis zero-width (`U+200B–U+200D`, `U+FEFF`) são removidos.
+4. **Nenhum caractere visível pode desaparecer silenciosamente:** qualquer caractere fora do conjunto WinAnsi que não conste no mapa explícito abaixo (incluindo emojis, pictogramas e símbolos não suportados) **deve ser substituído por `"?"`**.
+
+### 6.2 Mapa explícito de substituição (render-time)
+
+| Origem | Unicode | Substituição WinAnsi | Categoria |
+|---|---|---|---|
+| `≥` | `U+2265` | `">="` | Operador relacional |
+| `≤` | `U+2264` | `"<="` | Operador relacional |
+| `→` | `U+2192` | `"->"` | Seta direcional |
+| `←` | `U+2190` | `"<-"` | Seta direcional |
+| `✓` / `✔` | `U+2713` / `U+2714` | `"OK"` | Marcador de conformidade |
+| `✗` / `✘` | `U+2717` / `U+2718` | `"X"` | Marcador de não conformidade |
+| `₀`–`₉` | `U+2080`–`U+2089` | `"0"`–`"9"` | Subscritos químicos/técnicos (ex.: CO₂ → CO2) |
+| `‘ ’ ‚ ‛` | `U+2018`–`U+201B` | `"'"` | Aspas simples tipográficas |
+| `“ ” „ ‟` | `U+201C`–`U+201F` | `'"'` | Aspas duplas tipográficas |
+| `– — −` | `U+2013`, `U+2014`, `U+2212` | `"-"` | Travessões e sinal de menos |
+| `…` | `U+2026` | `"..."` | Reticências |
+| `•` | `U+2022` | `"-"` | Marcador de lista |
+| `\u00A0` | `U+00A0` | `" "` | Espaço não quebrável |
+| Qualquer outro caractere fora de WinAnsi (incl. emojis) | — | `"?"` | Fallback universal obrigatório |
+
+### 6.3 Critério de teste T5
+Os testes T5 (frontend e backend jsPDF) devem comprovar:
+1. Todos os símbolos do mapa explícito são convertidos exatamente conforme a tabela acima.
+2. Caracteres pt-BR nativos WinAnsi (`á é í ó ú ã õ ç º ª § °`) permanecem intactos.
+3. Emojis (ex.: `⚠️`, `✅`, `🔥`) e caracteres fora de WinAnsi não mapeados (ex.: `Ω`, `≠`, `∞`) tornam-se `"?"` e **nunca** desaparecem silenciosamente.
+4. O objeto/string de entrada original não é mutado.
+
+---
+
+## 7. Lint de Design T6 como Catraca (Ratchet)
+
+O lint T6 roda nos pipelines de CI de backend e frontend usando allowlists versionadas por arquivo:
+- **Backend:** `backend/src/shared/services/pdf-design-lint.spec.ts` + `backend/src/shared/services/__fixtures__/pdf-design-lint-allowlist.json`
+  - Verifica: gradientes (`linear/radial/conic-gradient`), sombras (`box-shadow`/`text-shadow`), `border-radius > 2px`, emojis e fontes fora do padrão (`Arial`, `Courier New`, `Inter`, `Roboto`, etc.) em todos os 14 arquivos de renderização/template do inventário.
+- **Frontend:** `frontend/src/lib/pdf-system/pdfDesignLint.test.ts` + `frontend/src/lib/pdf-system/__fixtures__/pdf-design-lint-allowlist.json`
+  - Verifica: UTF-8 BOM (`0` tolerado), emojis em strings literais, caracteres fora de WinAnsi em strings literais estáticas e copy banida pela R12 em `frontend/src/lib/pdf-system/` e `frontend/src/lib/pdf/`.
+
+### Contrato de catraca
+1. **Nova violação (`actual > allowed`):** o teste **falha** — corrija a violação em vez de aumentar a allowlist.
+2. **Entrada obsoleta (`actual < allowed`):** o teste **falha** — reduza ou remova a entrada da allowlist no mesmo PR que corrigiu o arquivo.
+3. **Zero entradas nulas:** nenhuma métrica com valor `0` pode permanecer na allowlist.
+4. **Objetivo:** a `main` nunca fica vermelha; cada PR de rollout (C1–C4) reduz a allowlist até que termine vazia.

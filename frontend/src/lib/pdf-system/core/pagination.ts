@@ -1,4 +1,4 @@
-﻿import type { PdfContext } from './types';
+import type { PdfContext } from './types';
 import { formatDateTime, sanitize } from './format';
 
 interface JsPdfWithGState {

@@ -101,3 +101,75 @@ export function buildInstitutionalHeaderHtml(
 
 export const INSTITUTIONAL_PDF_FOOTER_TEMPLATE =
   '<div style="font-size:7px;width:100%;border-top:0.3mm solid #d6dce4;padding:2mm 14mm 0;color:#64748b;display:flex;justify-content:space-between"><span style="font-weight:700;color:#334155">SGS · Segurança do Trabalho</span><span>Documento eletrônico · Página <span class="pageNumber"></span> de <span class="totalPages"></span></span></div>';
+
+export type InstitutionalPdfRgb = [number, number, number];
+
+export type InstitutionalPdfColorToken = {
+  rgb: InstitutionalPdfRgb;
+  hex: string;
+};
+
+/**
+ * Espelho canônico de `frontend/src/lib/pdf-system/tokens/canonicalTokens.ts`.
+ * A paridade entre frontend e backend é imposta por `pdf-canonical-tokens.parity.spec.ts`.
+ */
+export const INSTITUTIONAL_PDF_TOKENS = {
+  accentKey: 'industrialBlue' as const,
+  accentHex: '#1F4E79',
+  accentRgb: [31, 78, 121] as InstitutionalPdfRgb,
+  colors: {
+    documentInk: { rgb: [15, 23, 42] as InstitutionalPdfRgb, hex: '#0F172A' },
+    documentNavy: { rgb: [16, 32, 51] as InstitutionalPdfRgb, hex: '#102033' },
+    industrialBlue: {
+      rgb: [31, 78, 121] as InstitutionalPdfRgb,
+      hex: '#1F4E79',
+    },
+    safetyTeal: { rgb: [15, 118, 110] as InstitutionalPdfRgb, hex: '#0F766E' },
+    success: { rgb: [22, 101, 52] as InstitutionalPdfRgb, hex: '#166534' },
+    warning: { rgb: [180, 83, 9] as InstitutionalPdfRgb, hex: '#B45309' },
+    danger: { rgb: [185, 28, 28] as InstitutionalPdfRgb, hex: '#B91C1C' },
+    surface: { rgb: [248, 250, 252] as InstitutionalPdfRgb, hex: '#F8FAFC' },
+    surfaceStrong: {
+      rgb: [238, 242, 247] as InstitutionalPdfRgb,
+      hex: '#EEF2F7',
+    },
+    border: { rgb: [203, 213, 225] as InstitutionalPdfRgb, hex: '#CBD5E1' },
+    muted: { rgb: [100, 116, 139] as InstitutionalPdfRgb, hex: '#64748B' },
+    white: { rgb: [255, 255, 255] as InstitutionalPdfRgb, hex: '#FFFFFF' },
+  },
+  typography: {
+    title: 15.5,
+    subtitle: 8.9,
+    section: 10.6,
+    label: 7.6,
+    body: 9.5,
+    technicalCaption: 7.8,
+    footer: 7,
+    htmlFontFamily: '"Liberation Sans", "DejaVu Sans", sans-serif',
+    htmlMonoFontFamily: '"Liberation Mono", "DejaVu Sans Mono", monospace',
+    jsPdfFontFamily: 'helvetica' as const,
+    minBodyPt: 7,
+    minVerificationUrlPt: 6.5,
+    maxSizesPerDocument: 5,
+  },
+  spacing: {
+    pageMargin: 15,
+    sectionGap: 7,
+    blockGap: 4.5,
+    inset: 4.5,
+    radius: 1.4,
+    baseline: 4,
+    minPageMarginMm: 12,
+    maxBorderRadiusPx: 2,
+    ruleWidthMinPt: 0.5,
+    ruleWidthMaxPt: 0.75,
+  },
+  logo: {
+    maxHeightMm: 14,
+    maxWidthMm: 45,
+  },
+  variants: {
+    A: 'sobrio' as const,
+    B: 'sgs-forte' as const,
+  },
+} as const;

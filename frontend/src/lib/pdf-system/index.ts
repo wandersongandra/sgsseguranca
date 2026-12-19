@@ -6,5 +6,6 @@ export * from "./tokens/pdfColors";
 export * from "./tokens/pdfSemantics";
 export * from "./tokens/pdfSpacing";
 export * from "./tokens/pdfTypography";
+export * from "./tokens/canonicalTokens";
 export * from "./tokens/visualTokens";
 export * from "./variants";
