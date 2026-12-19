@@ -8,6 +8,7 @@ export function drawParticipantTable(
   title: string,
   participants: Array<{ name?: string | null; role?: string | null; userId?: string | null }>,
   signedUserIds?: Set<string>,
+  appearance: "standard" | "editorial" = "standard",
 ) {
   if (!participants.length) return;
 
@@ -46,18 +47,35 @@ export function drawParticipantTable(
 
   drawSemanticTable(ctx, {
     title,
-    tone: "attendance",
+    tone: appearance === "editorial" ? "default" : "attendance",
+    appearance,
     autoTable,
     head,
     body,
     // Apply semantic colouring to the "Assinou" column:
     // "Sim" → success (green), "Não" → danger (red).
-    semanticRules: showSigned
-      ? { columns: [3], keywordOverrides: { danger: ["nao", "não"] } }
-      : undefined,
+    semanticRules:
+      appearance === "editorial"
+        ? false
+        : showSigned
+          ? { columns: [3], keywordOverrides: { danger: ["nao", "não"] } }
+          : undefined,
     overrides: {
       tableWidth,
       columnStyles,
+      ...(appearance === "editorial"
+        ? {
+            headStyles: {
+              fillColor: ctx.theme.tone.surfaceMuted,
+              textColor: ctx.theme.tone.textPrimary,
+              lineColor: ctx.theme.tone.border,
+              lineWidth: 0.16,
+            },
+            alternateRowStyles: {
+              fillColor: [250, 251, 252],
+            },
+          }
+        : {}),
     },
   });
 }

@@ -44,8 +44,9 @@ export async function generateDdsPdf(
 
   ctx.y = applyInstitutionalDocumentHeader(ctx, {
     title: "DIÁLOGO DIÁRIO DE SEGURANÇA",
-    subtitle:
-      "Documento oficial de alinhamento preventivo e participação operacional",
+    subtitle: dds.facilitador?.nome
+      ? `Facilitador: ${sanitize(dds.facilitador.nome)}`
+      : "Documento de alinhamento preventivo e participação operacional",
     code,
     date: formatDateTime(dds.data),
     status: sanitize(dds.status),
@@ -53,6 +54,7 @@ export async function generateDdsPdf(
     company: sanitize(dds.company?.razao_social || dds.company_id),
     site: sanitize(dds.site?.nome || dds.site_id),
     logoUrl,
+    appearance: "editorial",
   });
 
   await drawDdsBlueprint(

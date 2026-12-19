@@ -1,24 +1,16 @@
 import { drawDdsBlueprint } from "./ddsBlueprint";
 
-const drawDocumentIdentityRail = jest.fn();
 const drawEvidenceGallery = jest.fn().mockResolvedValue(undefined);
-const drawExecutiveSummaryStrip = jest.fn();
+const drawEditorialSection = jest.fn();
 const drawGovernanceClosingBlock = jest.fn().mockResolvedValue(undefined);
-const drawMetadataGrid = jest.fn();
-const drawNarrativeSection = jest.fn();
 const drawSemanticTable = jest.fn();
 const drawParticipantTable = jest.fn();
 
 jest.mock("../components", () => ({
-  drawDocumentIdentityRail: (...args: unknown[]) =>
-    drawDocumentIdentityRail(...args),
+  drawEditorialSection: (...args: unknown[]) => drawEditorialSection(...args),
   drawEvidenceGallery: (...args: unknown[]) => drawEvidenceGallery(...args),
-  drawExecutiveSummaryStrip: (...args: unknown[]) =>
-    drawExecutiveSummaryStrip(...args),
   drawGovernanceClosingBlock: (...args: unknown[]) =>
     drawGovernanceClosingBlock(...args),
-  drawMetadataGrid: (...args: unknown[]) => drawMetadataGrid(...args),
-  drawNarrativeSection: (...args: unknown[]) => drawNarrativeSection(...args),
   drawSemanticTable: (...args: unknown[]) => drawSemanticTable(...args),
 }));
 
@@ -82,15 +74,27 @@ describe("drawDdsBlueprint", () => {
       "https://example.com/validar/DDS-2026-TESTE",
     );
 
-    expect(drawDocumentIdentityRail).toHaveBeenCalledWith(
+    expect(drawEditorialSection).toHaveBeenCalledWith(
       expect.anything(),
-      expect.not.objectContaining({ validity: expect.anything() }),
+      expect.objectContaining({ title: "Tema", content: "DDS em altura" }),
+    );
+    expect(drawEditorialSection).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        title: "Orientação de segurança",
+        content: "Conteudo do DDS",
+      }),
+    );
+    expect(drawEditorialSection).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ title: "Síntese executiva" }),
     );
 
     expect(drawEvidenceGallery).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
         title: "Registro fotográfico da equipe",
+        appearance: "editorial",
         items: [
           expect.objectContaining({
             source: "data:image/jpeg;base64,AAA",
@@ -126,6 +130,14 @@ describe("drawDdsBlueprint", () => {
       ],
       // signedUserIds — Set construído a partir das assinaturas existentes
       expect.any(Set),
+      "editorial",
+    );
+    expect(drawGovernanceClosingBlock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        appearance: "editorial",
+        signatures: [expect.objectContaining({ name: "Joao" })],
+      }),
     );
   });
 
@@ -155,10 +167,11 @@ describe("drawDdsBlueprint", () => {
       "https://example.com/validar/DDS-2026-DDS1?token=token",
     );
 
-    expect(drawMetadataGrid).toHaveBeenCalledWith(
+    expect(drawEditorialSection).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        title: "Rastreabilidade do PDF final",
+        title: "Registro de emissão",
+        content: expect.stringContaining("Tecnico SST"),
       }),
     );
     expect(drawGovernanceClosingBlock).toHaveBeenCalledWith(
@@ -240,16 +253,18 @@ describe("drawDdsBlueprint", () => {
       "https://example.com/validar/DDS-2026-DDS1?token=token",
     );
 
-    expect(drawMetadataGrid).toHaveBeenCalledWith(
+    expect(drawEditorialSection).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        title: "Fluxo de aprovação rastreável",
+        title: "Fluxo de aprovação",
       }),
     );
     expect(drawSemanticTable).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
         title: "Etapas de aprovação",
+        tone: "default",
+        semanticRules: false,
         body: [
           expect.arrayContaining([
             1,
