@@ -360,8 +360,6 @@ function main() {
         continue;
       }
 
-      const firstExistingPng = perRun.flatMap((r) => r.pages)[0];
-      const { width, height } = readImageDimensions(firstExistingPng);
       const slugOutDir = childPath(resolvedOutputDir, slug);
       fs.mkdirSync(slugOutDir, { recursive: true });
 
@@ -372,6 +370,12 @@ function main() {
           missingForDoc += 1;
           sheetsWithMissingPages += 1;
         }
+        const pageDims = perRun
+          .map((r) => r.pages[pageIndex])
+          .filter(Boolean)
+          .map((pngPath) => readImageDimensions(pngPath));
+        const width = Math.max(...pageDims.map((d) => d.width));
+        const height = Math.max(...pageDims.map((d) => d.height));
         const sheetName = `page-${String(pageIndex + 1).padStart(2, '0')}.png`;
         const sheetOut = childPath(slugOutDir, sheetName);
         buildComparisonSheet({
