@@ -420,13 +420,13 @@ export async function drawDdsBlueprint(
         overrides: {
           tableWidth: ctx.contentWidth - 8,
           columnStyles: {
-            0: { cellWidth: 10 },
-            1: { cellWidth: 31 },
-            2: { cellWidth: 22 },
-            3: { cellWidth: 16 },
+            0: { cellWidth: 15 },
+            1: { cellWidth: 27 },
+            2: { cellWidth: 24 },
+            3: { cellWidth: 22 },
             4: { cellWidth: 31 },
-            5: { cellWidth: 34 },
-            6: { cellWidth: 20 },
+            5: { cellWidth: 32 },
+            6: { cellWidth: 19 },
           },
         },
       });
