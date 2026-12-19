@@ -431,11 +431,17 @@ export function drawSemanticTable(ctx: PdfContext, options: SemanticTableOptions
       valign: "top",
     },
     headStyles: {
-      fillColor: theme.tone.brandStrong,
-      textColor: theme.tone.brandOn,
+      fillColor: editorial ? theme.tone.surfaceMuted : theme.tone.brandStrong,
+      textColor: editorial ? theme.tone.textPrimary : theme.tone.brandOn,
       fontStyle: "bold",
       fontSize: 7.5,
       cellPadding: 2.15,
+      ...(editorial
+        ? {
+            lineColor: theme.tone.border,
+            lineWidth: 0.16,
+          }
+        : {}),
     },
     alternateRowStyles: {
       fillColor: [248, 250, 252],

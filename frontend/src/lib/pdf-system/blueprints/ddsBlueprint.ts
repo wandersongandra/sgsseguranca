@@ -288,12 +288,6 @@ export async function drawDdsBlueprint(
       ]),
       overrides: {
         tableWidth: ctx.contentWidth - 4,
-        headStyles: {
-          fillColor: ctx.theme.tone.surfaceMuted,
-          textColor: ctx.theme.tone.textPrimary,
-          lineColor: ctx.theme.tone.border,
-          lineWidth: 0.16,
-        },
         columnStyles: {
           0: { cellWidth: 50 },
           1: { cellWidth: 24 },
@@ -425,12 +419,6 @@ export async function drawDdsBlueprint(
         }),
         overrides: {
           tableWidth: ctx.contentWidth - 8,
-          headStyles: {
-            fillColor: ctx.theme.tone.surfaceMuted,
-            textColor: ctx.theme.tone.textPrimary,
-            lineColor: ctx.theme.tone.border,
-            lineWidth: 0.16,
-          },
           columnStyles: {
             0: { cellWidth: 10 },
             1: { cellWidth: 31 },
@@ -467,12 +455,6 @@ export async function drawDdsBlueprint(
         ]),
         overrides: {
           tableWidth: ctx.contentWidth - 8,
-          headStyles: {
-            fillColor: ctx.theme.tone.surfaceMuted,
-            textColor: ctx.theme.tone.textPrimary,
-            lineColor: ctx.theme.tone.border,
-            lineWidth: 0.16,
-          },
           columnStyles: {
             0: { cellWidth: 24 },
             1: { cellWidth: 18 },
