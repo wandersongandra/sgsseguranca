@@ -688,6 +688,7 @@ async function main() {
       'Reforco sobre uso correto de cinto, segregacao de area, inspecao da plataforma e proibicao de improvisos durante a atividade.',
     data: new Date().toISOString(),
     status: 'auditado',
+    version: 1,
     company_id: 'EMP-001',
     site_id: 'SITE-001',
     facilitador_id: 'USR-002',
