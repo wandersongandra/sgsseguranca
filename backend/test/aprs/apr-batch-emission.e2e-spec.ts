@@ -36,7 +36,7 @@ const SAMPLE_PDF_PATH = resolve(
   'apr-final-e2e-sample.pdf',
 );
 const EXPECTED_SAMPLE_PDF_TEXTS = [
-  'APR - Análise Preliminar de Riscos',
+  'APR - ANÁLISE PRELIMINAR DE RISCOS',
   'APR-BATCH-001',
   'APR lote governado 1',
   'Tenant A SST LTDA',
