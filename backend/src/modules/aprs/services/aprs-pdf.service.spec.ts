@@ -328,7 +328,7 @@ describe('AprsPdfService', () => {
     const result = await service.generateFinalPdf('apr-1', 'user-1');
 
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
-      expect.stringContaining('APR - ANÁLISE PRELIMINAR DE RISCOS'),
+      expect.stringContaining('APR - Análise Preliminar de Riscos'),
       expect.objectContaining({
         format: 'A4',
         landscape: true,
@@ -360,27 +360,31 @@ describe('AprsPdfService', () => {
       expect.any(Object),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
-      expect.stringContaining('APR - ANÁLISE PRELIMINAR DE RISCOS'),
+      expect.stringContaining('APR - Análise Preliminar de Riscos'),
       expect.any(Object),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
-      expect.stringContaining('Reconhecimento de Riscos'),
+      expect.stringContaining('ETAPAS DA ATIVIDADE'),
       expect.any(Object),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
-      expect.stringContaining('Medidas de Prevenção'),
+      expect.stringContaining('PERIGOS / RISCOS ASSOCIADOS À ATIVIDADE'),
       expect.any(Object),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
-      expect.stringContaining('critério de ação'),
+      expect.stringContaining('CONSEQUÊNCIAS DOS PERIGOS / RISCOS'),
       expect.any(Object),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
-      expect.stringContaining('Assinaturas registradas'),
+      expect.stringContaining('MEDIDAS PREVENTIVAS PARA AS CONSEQUÊNCIAS'),
       expect.any(Object),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
-      expect.stringContaining('Cargo / função'),
+      expect.stringContaining('Equipe multidisciplinar e assinaturas'),
+      expect.any(Object),
+    );
+    expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
+      expect.stringContaining('Função'),
       expect.any(Object),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
@@ -400,15 +404,31 @@ describe('AprsPdfService', () => {
       expect.any(Object),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
-      expect.stringContaining('.risk-badge--critical'),
+      expect.stringContaining('.apr-risk-pill--critical'),
       expect.any(Object),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
-      expect.stringContaining('--teal: #1d5b8d;'),
+      expect.stringContaining('--brand:#1f4e79'),
       expect.any(Object),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
-      expect.stringContaining('Informação operacional não qualificada'),
+      expect.stringContaining('EPIs aplicados'),
+      expect.any(Object),
+    );
+    expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
+      expect.stringContaining('EPCs aplicados'),
+      expect.any(Object),
+    );
+    expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
+      expect.stringContaining('Procedimentos aplicados'),
+      expect.any(Object),
+    );
+    expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
+      expect.stringContaining('Avaliação inicial'),
+      expect.any(Object),
+    );
+    expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
+      expect.stringContaining('Avaliação inicial: P 4 · S 5'),
       expect.any(Object),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
@@ -417,6 +437,14 @@ describe('AprsPdfService', () => {
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
       expect.not.stringContaining('jghuhuihui'),
+      expect.any(Object),
+    );
+    expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
+      expect.not.stringContaining('company-1'),
+      expect.any(Object),
+    );
+    expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
+      expect.not.stringContaining('site-1'),
       expect.any(Object),
     );
     expect(
