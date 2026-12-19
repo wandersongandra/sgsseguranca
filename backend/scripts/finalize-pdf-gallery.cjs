@@ -22,6 +22,9 @@ const expectedPdfs = [
   'relatorio-fotografico-sintetico-api.pdf',
   'relatorio-mensal-api.pdf',
   'relatorio-fotografico-word-preview.pdf',
+  'checklist-backend-api.pdf',
+  'dossie-colaborador-backend-api.pdf',
+  'pacote-semanal-bundle-api.pdf',
   'apr-template-rascunho.pdf',
   'apr-template-final-assinada.pdf',
   'pt-template-final.pdf',
@@ -39,6 +42,15 @@ const expectedPdfs = [
   'dossie-colaborador-template.pdf',
   'dossie-unidade-template.pdf',
   'relatorio-diario-template.pdf',
+  'pt-template-rascunho.pdf',
+  'nc-template-rascunho.pdf',
+  'checklist-template-rascunho.pdf',
+  'dds-template-rascunho.pdf',
+  'rdo-template-rascunho.pdf',
+  'arr-template-rascunho.pdf',
+  'auditoria-template-rascunho.pdf',
+  'cat-template-rascunho.pdf',
+  'did-template-rascunho.pdf',
 ];
 
 const expectedPageCounts = new Map([
@@ -318,7 +330,8 @@ function writeSummary(entries, invalid) {
     '',
     `PDFs sem página válida: ${invalid.length}.`,
     `Pré-validação de campos sentinela: ${entries.filter((entry) => entry.placeholderTokens?.length).length} documento(s) com possível texto placeholder; revisar nas prévias.`,
-    'Os dados são sintéticos. Modelos do frontend são prévias estáticas, não prova da rota HTTP. A foto usada foi gerada dentro do runner.',
+    `Paridade de renderização backend: ${process.env.PDF_GALLERY_BACKEND_PARITY === 'production-dockerfile' ? 'PRODUCTION-EQUIVALENT (backend/Dockerfile · ' + (process.env.PDF_GALLERY_CHROMIUM_VERSION || 'Chromium Debian') + ' · fonts-liberation)' : 'NOT PRODUCTION-EQUIVALENT'}.`,
+    'Os dados são sintéticos. Modelos do frontend são prévias estáticas em Node (embutimento de logo no navegador: UNVERIFIED). A foto usada foi gerada dentro do runner.',
     '',
   ].join('\n');
   fs.appendFileSync(summary, content, 'utf8');
@@ -356,7 +369,18 @@ function main() {
     `${JSON.stringify(
       {
         generatedAt: new Date().toISOString(),
-        renderer: 'Chromium real para PDFs emitidos pelo backend; geradores jsPDF do frontend para prévias de modelo',
+        renderer: 'Imagem backend/Dockerfile (Chromium Debian + fonts-liberation) para PDFs do backend; geradores jsPDF do frontend em Node para prévias de modelo',
+        renderParity: {
+          backendImage: process.env.PDF_GALLERY_BACKEND_IMAGE || 'unverified-host',
+          chromiumVersion: process.env.PDF_GALLERY_CHROMIUM_VERSION || 'unknown',
+          fontFamilies: (process.env.PDF_GALLERY_FONT_FAMILIES || '')
+            .split(',')
+            .map((value) => value.trim())
+            .filter(Boolean),
+          backendProductionEquivalent:
+            process.env.PDF_GALLERY_BACKEND_PARITY === 'production-dockerfile',
+          frontendBrowserLogoEmbedding: 'UNVERIFIED (jsPDF executado em Node)',
+        },
         pdfCount: inspected.length,
         invalidCount: invalid.length,
         documents: inspected.map(({ file, ...entry }) => ({

@@ -152,6 +152,42 @@ const galleryTemplateMetadata: Record<
     document: 'Relatório diário',
     endpoint: 'frontend/src/lib/pdf/dailyReportGenerator.ts (gerador de modelo; sem HTTP)',
   },
+  'pt-template-rascunho.pdf': {
+    document: 'PT · rascunho',
+    endpoint: 'frontend/src/lib/pdf/ptGenerator.ts (gerador de modelo; rascunho sem HTTP)',
+  },
+  'nc-template-rascunho.pdf': {
+    document: 'NC · rascunho',
+    endpoint: 'frontend/src/lib/pdf/nonConformityGenerator.ts (gerador de modelo; rascunho sem HTTP)',
+  },
+  'checklist-template-rascunho.pdf': {
+    document: 'Checklist · rascunho',
+    endpoint: 'frontend/src/lib/pdf/checklistGenerator.ts (gerador de modelo; rascunho sem HTTP)',
+  },
+  'dds-template-rascunho.pdf': {
+    document: 'DDS · rascunho',
+    endpoint: 'frontend/src/lib/pdf/ddsGenerator.ts (gerador de modelo; rascunho sem HTTP)',
+  },
+  'rdo-template-rascunho.pdf': {
+    document: 'RDO · rascunho',
+    endpoint: 'frontend/src/lib/pdf/rdoGenerator.ts (gerador de modelo; rascunho sem HTTP)',
+  },
+  'arr-template-rascunho.pdf': {
+    document: 'ARR · rascunho',
+    endpoint: 'frontend/src/lib/pdf/arrGenerator.ts (gerador de modelo; rascunho sem HTTP)',
+  },
+  'auditoria-template-rascunho.pdf': {
+    document: 'Auditoria · rascunho',
+    endpoint: 'frontend/src/lib/pdf/auditGenerator.ts (gerador de modelo; rascunho sem HTTP)',
+  },
+  'cat-template-rascunho.pdf': {
+    document: 'CAT · rascunho',
+    endpoint: 'frontend/src/lib/pdf/catGenerator.ts (gerador de modelo; rascunho sem HTTP)',
+  },
+  'did-template-rascunho.pdf': {
+    document: 'DID · rascunho',
+    endpoint: 'frontend/src/lib/pdf/didGenerator.ts (gerador de modelo; rascunho sem HTTP)',
+  },
 };
 
 const autoTableWarnings: Array<{ document: string; message: string }> = [];
@@ -1230,6 +1266,106 @@ async function main() {
     Buffer.from(dailyResult.base64, 'base64'),
   );
   recordTemplatePdf('relatorio-diario-template.pdf', Date.now() - dailyStartedAt);
+
+  currentDocument = 'pt-template-rascunho.pdf';
+  const ptDraft = { ...pt, status: 'Pendente' };
+  await renderDocument('pt-template-rascunho.pdf', 'critical', 'PT', pt.numero, 'portrait', async (ctx, code) => {
+    await drawPtBlueprint(ctx, autoTable, ptDraft as any, [], code, buildValidationUrl(code), {
+      resolveEvidencePhotoDataUrl: async () => syntheticPhotoDataUrl,
+    });
+  }, true);
+
+  currentDocument = 'nc-template-rascunho.pdf';
+  const ncDraft = { ...nc, status: 'Aberta' };
+  await renderDocument('nc-template-rascunho.pdf', 'compliance', 'NC', nc.codigo_nc, 'portrait', async (ctx, code) => {
+    await drawNcBlueprint(ctx, autoTable, ncDraft as any, code, buildValidationUrl(code));
+  }, true);
+
+  currentDocument = 'checklist-template-rascunho.pdf';
+  const checklistDraft = { ...checklist, status: 'Pendente' };
+  await renderDocument('checklist-template-rascunho.pdf', 'operational', 'CHK', checklist.titulo, 'portrait', async (ctx, code) => {
+    await drawChecklistBlueprint(ctx, autoTable, checklistDraft as any, [], code, buildValidationUrl(code));
+  }, true);
+
+  currentDocument = 'dds-template-rascunho.pdf';
+  const ddsDraft = { ...dds, status: 'rascunho' };
+  await renderDocument('dds-template-rascunho.pdf', 'operational', 'DDS', dds.tema, 'portrait', async (ctx, code) => {
+    await drawDdsBlueprint(ctx, autoTable, ddsDraft as any, [], [], code, buildValidationUrl(code));
+  }, true);
+
+  currentDocument = 'rdo-template-rascunho.pdf';
+  const rdoDraft = { ...rdo, status: 'rascunho' };
+  await renderDocument('rdo-template-rascunho.pdf', 'operational', 'RDO', rdo.numero, 'portrait', async (ctx, code) => {
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'RELATORIO DIARIO DE OBRA',
+      subtitle:
+        'Prévia de rascunho para revisão visual antes da emissão oficial.',
+      code,
+      date: rdoDraft.data,
+      status: 'Rascunho',
+      version: String(rdoDraft.version),
+      company: rdoDraft.company.razao_social,
+      site: `${rdoDraft.site.nome} - ${rdoDraft.site.cidade}/${rdoDraft.site.estado}`,
+      logoUrl: null,
+    });
+    await drawRdoBlueprint(ctx, autoTable, rdoDraft as any, [], code, buildValidationUrl(code), undefined, false);
+  }, true);
+
+  currentDocument = 'arr-template-rascunho.pdf';
+  const arrDraft = { ...arrTemplate, status: 'rascunho' };
+  await renderDocument('arr-template-rascunho.pdf', 'operational', 'ARR', 'ARR-TESTE-001', 'portrait', async (ctx, code) => {
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'ANÁLISE DE RISCO RÁPIDA',
+      subtitle: 'Prévia de rascunho sintético para revisão visual do gerador de ARR.',
+      code,
+      date: arrDraft.data,
+      status: 'Rascunho',
+      version: '1',
+      company: syntheticCompanyName,
+      site: 'Unidade Sintética Norte',
+      logoUrl: null,
+    });
+    await drawArrBlueprint(ctx, autoTable, arrDraft as any, code, buildValidationUrl(code));
+  }, true);
+
+  currentDocument = 'auditoria-template-rascunho.pdf';
+  await renderDocument('auditoria-template-rascunho.pdf', 'compliance', 'AUD', audit.titulo, 'portrait', async (ctx, code) => {
+    await drawAuditBlueprint(ctx, autoTable, audit as any, code, buildValidationUrl(code));
+  }, true);
+
+  currentDocument = 'cat-template-rascunho.pdf';
+  const catDraft = { ...catTemplate, status: 'aberta' };
+  await renderDocument('cat-template-rascunho.pdf', 'compliance', 'CAT', 'CAT-TESTE-001', 'portrait', async (ctx, code) => {
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'COMUNICAÇÃO DE ACIDENTE DE TRABALHO',
+      subtitle: 'Prévia de rascunho preenchida com cenário inteiramente fictício.',
+      code,
+      date: catDraft.data_ocorrencia,
+      status: 'Rascunho',
+      version: '1',
+      company: syntheticCompanyName,
+      site: 'Unidade Sintética Norte',
+      logoUrl: null,
+    });
+    await drawCatBlueprint(ctx, autoTable, catDraft as any, code, buildValidationUrl(code));
+  }, true);
+
+  currentDocument = 'did-template-rascunho.pdf';
+  const didDraft = { ...didTemplate, status: 'rascunho' };
+  await renderDocument('did-template-rascunho.pdf', 'operational', 'DID', 'DID-TESTE-001', 'portrait', async (ctx, code) => {
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'DIÁLOGO DO INÍCIO DO DIA',
+      subtitle: 'Prévia de rascunho sintético de turno para revisão visual.',
+      code,
+      date: didDraft.data,
+      status: 'Rascunho',
+      version: '1',
+      company: syntheticCompanyName,
+      site: 'Unidade Sintética Norte',
+      logoUrl: null,
+    });
+    await drawDidBlueprint(ctx, autoTable, didDraft as any, code, buildValidationUrl(code));
+  }, true);
 
   fs.writeFileSync(
     path.join(outputDir, 'README.md'),
