@@ -4,57 +4,76 @@ import * as vm from 'vm';
 import * as ts from 'typescript';
 import { INSTITUTIONAL_PDF_TOKENS } from './pdf-institutional-template';
 
-function loadFrontendModule(
-  filePath: string,
-  cache: Map<string, Record<string, unknown>>,
+const FRONTEND_TOKEN_FILES = {
+  canonicalTokens: path.resolve(
+    __dirname,
+    '../../../../frontend/src/lib/pdf-system/tokens/canonicalTokens.ts',
+  ),
+  './pdfColors': path.resolve(
+    __dirname,
+    '../../../../frontend/src/lib/pdf-system/tokens/pdfColors.ts',
+  ),
+  './pdfSpacing': path.resolve(
+    __dirname,
+    '../../../../frontend/src/lib/pdf-system/tokens/pdfSpacing.ts',
+  ),
+  './pdfTypography': path.resolve(
+    __dirname,
+    '../../../../frontend/src/lib/pdf-system/tokens/pdfTypography.ts',
+  ),
+} as const;
+
+type FrontendTokenKey = keyof typeof FRONTEND_TOKEN_FILES;
+
+function isFrontendTokenKey(value: string): value is FrontendTokenKey {
+  return value in FRONTEND_TOKEN_FILES;
+}
+
+function loadFrontendTokenModule(
+  key: FrontendTokenKey,
+  cache: Map<FrontendTokenKey, Record<string, unknown>>,
 ): Record<string, unknown> {
-  const resolved = path.resolve(filePath);
-  const cached = cache.get(resolved);
+  const cached = cache.get(key);
   if (cached) return cached;
 
-  const source = fs.readFileSync(resolved, 'utf8');
+  const filePath = FRONTEND_TOKEN_FILES[key];
+  const source = fs.readFileSync(filePath, 'utf8');
   const transpiled = ts.transpileModule(source, {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
       target: ts.ScriptTarget.ES2020,
       esModuleInterop: true,
     },
-    fileName: resolved,
+    fileName: filePath,
   });
 
   const exportsObj: Record<string, unknown> = {};
   const moduleObj = { exports: exportsObj };
-  cache.set(resolved, exportsObj);
+  cache.set(key, exportsObj);
 
   const localRequire = (specifier: string): Record<string, unknown> => {
-    if (!specifier.startsWith('.')) {
-      throw new Error(`Unexpected external import in token file: ${specifier}`);
+    if (!isFrontendTokenKey(specifier)) {
+      throw new Error(
+        `Unexpected import in canonical token file: ${specifier}`,
+      );
     }
-    const base = path.resolve(path.dirname(resolved), specifier);
-    const candidate = fs.existsSync(`${base}.ts`) ? `${base}.ts` : base;
-    return loadFrontendModule(candidate, cache);
+    return loadFrontendTokenModule(specifier, cache);
   };
 
   vm.runInNewContext(
     transpiled.outputText,
     { require: localRequire, module: moduleObj, exports: exportsObj },
-    { filename: resolved },
+    { filename: filePath },
   );
 
-  cache.set(resolved, moduleObj.exports);
+  cache.set(key, moduleObj.exports);
   return moduleObj.exports;
 }
 
 describe('PDF canonical tokens parity (frontend source <-> backend mirror)', () => {
-  const repoRoot = path.resolve(__dirname, '../../../..');
-  const frontendTokensPath = path.join(
-    repoRoot,
-    'frontend/src/lib/pdf-system/tokens/canonicalTokens.ts',
-  );
-
   it('keeps INSTITUTIONAL_PDF_TOKENS in exact parity with frontend CANONICAL_PDF_TOKENS', () => {
-    expect(fs.existsSync(frontendTokensPath)).toBe(true);
-    const mod = loadFrontendModule(frontendTokensPath, new Map());
+    expect(fs.existsSync(FRONTEND_TOKEN_FILES.canonicalTokens)).toBe(true);
+    const mod = loadFrontendTokenModule('canonicalTokens', new Map());
     const frontendCanonical = mod.CANONICAL_PDF_TOKENS;
 
     expect(frontendCanonical).toBeDefined();

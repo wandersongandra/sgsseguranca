@@ -1,5 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
+import * as ts from "typescript";
 
 type FrontendViolationMetric =
   | "bom"
@@ -32,6 +33,22 @@ const BANNED_COPY_RE =
 // Files that define the glyph-normalization map itself are exempt from nonWinAnsiInStrings only
 const GLYPH_MAP_FILES = new Set(["frontend/src/lib/pdf-system/core/format.ts"]);
 
+const REPO_ROOT = path.resolve(__dirname, "../../../..");
+const SCAN_ROOTS: readonly { prefix: string; dir: string }[] = [
+  {
+    prefix: "frontend/src/lib/pdf-system",
+    dir: path.resolve(__dirname, "."),
+  },
+  {
+    prefix: "frontend/src/lib/pdf",
+    dir: path.resolve(__dirname, "../pdf"),
+  },
+];
+const ALLOWLIST_PATH = path.resolve(
+  __dirname,
+  "__fixtures__/pdf-design-lint-allowlist.json",
+);
+
 function isWinAnsi(cp: number): boolean {
   if (cp === 0x09 || cp === 0x0a || cp === 0x0d) return true;
   if (cp >= 0x20 && cp <= 0x7e) return true;
@@ -39,90 +56,75 @@ function isWinAnsi(cp: number): boolean {
   return WINANSI_EXTRA.has(cp);
 }
 
-function extractStringLiterals(source: string): string[] {
+function extractStringLiterals(filePath: string, source: string): string[] {
+  const scriptKind = filePath.endsWith(".tsx")
+    ? ts.ScriptKind.TSX
+    : ts.ScriptKind.TS;
+  const sourceFile = ts.createSourceFile(
+    filePath,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKind,
+  );
   const strings: string[] = [];
-  let i = 0;
-  const n = source.length;
-  while (i < n) {
-    const ch = source[i];
-    const next = source[i + 1];
-    if (ch === "/" && next === "/") {
-      i += 2;
-      while (i < n && source[i] !== "\n") i += 1;
-      continue;
+
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isImportDeclaration(node) ||
+      ts.isExportDeclaration(node) ||
+      ts.isTypeNode(node)
+    ) {
+      return;
     }
-    if (ch === "/" && next === "*") {
-      i += 2;
-      while (i < n && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
-      i += 2;
-      continue;
+
+    if (
+      ts.isStringLiteral(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node) ||
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddle(node) ||
+      ts.isTemplateTail(node)
+    ) {
+      strings.push(node.text);
+      return;
     }
-    if (ch === "'" || ch === '"') {
-      const quote = ch;
-      let buf = "";
-      i += 1;
-      while (i < n && source[i] !== quote) {
-        if (source[i] === "\\" && i + 1 < n) {
-          buf += source.slice(i, i + 2);
-          i += 2;
-        } else {
-          buf += source[i];
-          i += 1;
-        }
-      }
-      i += 1;
-      strings.push(buf);
-      continue;
-    }
-    if (ch === "`") {
-      let buf = "";
-      i += 1;
-      while (i < n && source[i] !== "`") {
-        if (source[i] === "\\" && i + 1 < n) {
-          buf += source.slice(i, i + 2);
-          i += 2;
-        } else if (source[i] === "$" && source[i + 1] === "{") {
-          strings.push(buf);
-          buf = "";
-          i += 2;
-          let depth = 1;
-          while (i < n && depth > 0) {
-            if (source[i] === "{") depth += 1;
-            else if (source[i] === "}") depth -= 1;
-            i += 1;
-          }
-        } else {
-          buf += source[i];
-          i += 1;
-        }
-      }
-      i += 1;
-      if (buf) strings.push(buf);
-      continue;
-    }
-    i += 1;
-  }
+
+    ts.forEachChild(node, visit);
+  };
+
+  visit(sourceFile);
   return strings;
 }
 
-function walkTsFiles(dir: string): string[] {
-  const results: string[] = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (entry.name === "__fixtures__") continue;
-      results.push(...walkTsFiles(full));
-    } else if (
-      (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) &&
-      !entry.name.endsWith(".test.ts") &&
-      !entry.name.endsWith(".spec.ts") &&
-      !entry.name.endsWith(".test.tsx") &&
-      !entry.name.endsWith(".spec.tsx")
-    ) {
-      results.push(full);
+function listScannedFiles(): { rel: string; abs: string }[] {
+  const results: { rel: string; abs: string }[] = [];
+
+  for (const root of SCAN_ROOTS) {
+    const entries = fs.readdirSync(root.dir, {
+      recursive: true,
+      encoding: "utf8",
+    });
+
+    for (const entry of entries) {
+      const normalized = entry.split(path.sep).join("/");
+      if (normalized.includes("__fixtures__/")) continue;
+      if (
+        !(normalized.endsWith(".ts") || normalized.endsWith(".tsx")) ||
+        normalized.endsWith(".test.ts") ||
+        normalized.endsWith(".spec.ts") ||
+        normalized.endsWith(".test.tsx") ||
+        normalized.endsWith(".spec.tsx")
+      ) {
+        continue;
+      }
+      results.push({
+        rel: `${root.prefix}/${normalized}`,
+        abs: `${root.dir}/${entry}`,
+      });
     }
   }
-  return results.sort();
+
+  return results.sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
 function scanFrontendFile(
@@ -135,7 +137,7 @@ function scanFrontendFile(
     rawBuffer[1] === 0xbb &&
     rawBuffer[2] === 0xbf;
   const text = rawBuffer.toString("utf8").replace(/^\uFEFF/, "");
-  const joinedStrings = extractStringLiterals(text).join("\n");
+  const joinedStrings = extractStringLiterals(relPath, text).join("\n");
 
   const emoji = (joinedStrings.match(EMOJI_RE) ?? []).length;
   let nonWinAnsiInStrings = 0;
@@ -158,30 +160,31 @@ function scanFrontendFile(
 }
 
 describe("T6 PDF Design Lint Ratchet (Frontend)", () => {
-  const repoRoot = path.resolve(__dirname, "../../../..");
-  const scanRoots = [
-    path.join(repoRoot, "frontend/src/lib/pdf-system"),
-    path.join(repoRoot, "frontend/src/lib/pdf"),
-  ];
-  const allowlistPath = path.join(
-    __dirname,
-    "__fixtures__/pdf-design-lint-allowlist.json",
-  );
   const allowlist = JSON.parse(
-    fs.readFileSync(allowlistPath, "utf8"),
+    fs.readFileSync(ALLOWLIST_PATH, "utf8"),
   ) as AllowlistFile;
 
-  const sourceFiles = scanRoots
-    .flatMap((root) => walkTsFiles(root))
-    .map((abs) => path.relative(repoRoot, abs).split(path.sep).join("/"))
-    .sort();
+  const sourceFiles = listScannedFiles();
 
   it("scans all frontend pdf-system and pdf source files with no orphaned allowlist entries", () => {
+    expect(REPO_ROOT.length).toBeGreaterThan(0);
     expect(sourceFiles.length).toBeGreaterThan(0);
-    const scannedSet = new Set(sourceFiles);
+    const scannedSet = new Set(sourceFiles.map((file) => file.rel));
     for (const rel of Object.keys(allowlist.files)) {
       expect(scannedSet.has(rel)).toBe(true);
     }
+  });
+
+  it("inspects string literals nested inside template interpolations", () => {
+    const sample =
+      'const msg = `Status: ${ok ? "🔥" : "Ω"} — ${flag ? "executivo" : "ok"}`;';
+    const result = scanFrontendFile(
+      "frontend/src/lib/pdf-system/__synthetic__.ts",
+      Buffer.from(sample, "utf8"),
+    );
+    expect(result.emoji).toBe(1);
+    expect(result.nonWinAnsiInStrings).toBe(2);
+    expect(result.bannedCopy).toBe(1);
   });
 
   it("fails on any new violation and on any stale or zero-value allowlist entry", () => {
@@ -197,10 +200,10 @@ describe("T6 PDF Design Lint Ratchet (Frontend)", () => {
       }
     }
 
-    for (const rel of sourceFiles) {
-      const rawBuffer = fs.readFileSync(path.join(repoRoot, rel));
-      const actual = scanFrontendFile(rel, rawBuffer);
-      const allowedEntry = allowlist.files[rel] ?? {};
+    for (const file of sourceFiles) {
+      const rawBuffer = fs.readFileSync(file.abs);
+      const actual = scanFrontendFile(file.rel, rawBuffer);
+      const allowedEntry = allowlist.files[file.rel] ?? {};
 
       for (const metric of METRICS) {
         const actualCount = actual[metric];
@@ -208,11 +211,11 @@ describe("T6 PDF Design Lint Ratchet (Frontend)", () => {
 
         if (actualCount > allowedCount) {
           errors.push(
-            `[NEW VIOLATION] ${rel} -> ${metric}: actual ${actualCount} > allowed ${allowedCount}`,
+            `[NEW VIOLATION] ${file.rel} -> ${metric}: actual ${actualCount} > allowed ${allowedCount}`,
           );
         } else if (actualCount < allowedCount) {
           errors.push(
-            `[STALE ALLOWLIST] ${rel} -> ${metric}: actual ${actualCount} < allowed ${allowedCount} (shrink allowlist)`,
+            `[STALE ALLOWLIST] ${file.rel} -> ${metric}: actual ${actualCount} < allowed ${allowedCount} (shrink allowlist)`,
           );
         }
       }
