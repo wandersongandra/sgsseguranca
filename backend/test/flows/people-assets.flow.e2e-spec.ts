@@ -1,6 +1,8 @@
 import { Role } from '../../src/modules/auth/enums/roles.enum';
+import { DossiersService } from '../../src/modules/dossiers/dossiers.service';
 import {
   attachFinalPdfAndValidate,
+  capturePdfGalleryArtifact,
   dateIn,
   describeFlows,
   downloadFinalPdf,
@@ -209,6 +211,35 @@ describeFlows(
         });
         await kit.actors.tst.get('/medical-exams/expiry/summary', {
           expect: 200,
+        });
+      });
+    });
+
+    describe('Dossiê do colaborador — PDF backend jsPDF', () => {
+      it('emite o PDF sintético do dossiê do colaborador pelo serviço backend', async () => {
+        const startedAt = Date.now();
+        const dossier = await kit.runInTenant(
+          kit.actors.tst.companyId,
+          () =>
+            kit
+              .getService(DossiersService)
+              .generateEmployeeDossier(kit.user(Role.TRABALHADOR).id),
+          kit.user(Role.TST).id,
+          // O TST é restrito à obra: sem o escopo de obra o serviço recusa
+          // com "Contexto de obra nao definido para dossies".
+          {
+            siteId: kit.tenant().siteId,
+            siteIds: [kit.tenant().siteId],
+            siteScope: 'single',
+          },
+        );
+        expect(dossier.buffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+        capturePdfGalleryArtifact(dossier.buffer, {
+          document: 'Dossiê do colaborador · backend jsPDF',
+          endpoint:
+            'DossiersService.generateEmployeeDossier (serviço backend jsPDF)',
+          filename: 'dossie-colaborador-backend-api.pdf',
+          elapsedMs: Date.now() - startedAt,
         });
       });
     });
