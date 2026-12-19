@@ -62,6 +62,14 @@ const syntheticPhotoDataUrl = syntheticPhotoPath
   ? `data:image/png;base64,${fs.readFileSync(syntheticPhotoPath).toString('base64')}`
   : rdoEvidenceImage;
 
+const syntheticLogoPath = process.env.PDF_GALLERY_SYNTHETIC_LOGO_PATH;
+if (!syntheticLogoPath && process.env.PDF_GALLERY_DIR) {
+  throw new Error('a logo sintética da galeria não foi preparada');
+}
+const syntheticLogoDataUrl = syntheticLogoPath
+  ? `data:image/png;base64,${fs.readFileSync(syntheticLogoPath).toString('base64')}`
+  : null;
+
 const outputDir = process.env.PDF_GALLERY_DIR
   ? path.resolve(process.env.PDF_GALLERY_DIR)
   : path.join(
@@ -183,6 +191,10 @@ const galleryTemplateMetadata: Record<
   'cat-template-rascunho.pdf': {
     document: 'CAT · rascunho',
     endpoint: 'frontend/src/lib/pdf/catGenerator.ts (gerador de modelo; rascunho sem HTTP)',
+  },
+  'rdo-template-sem-logo.pdf': {
+    document: 'RDO · final assinado (sem logo)',
+    endpoint: 'frontend/src/lib/pdf/rdoGenerator.ts (gerador de modelo sem logo; fallback)',
   },
   'did-template-rascunho.pdf': {
     document: 'DID · rascunho',
@@ -928,7 +940,7 @@ async function main() {
     code: 'DOS-TESTE-001',
     companyId: 'EMP-001',
     companyName: syntheticCompanyName,
-    companyLogoUrl: null,
+    companyLogoUrl: syntheticLogoDataUrl,
     generatedAt: new Date().toISOString(),
     summary: {
       trainings: 1,
@@ -1019,7 +1031,7 @@ async function main() {
 
   const dailyReportSource = {
     companyName: syntheticCompanyName,
-    companyLogoUrl: null,
+    companyLogoUrl: syntheticLogoDataUrl,
     siteName: 'Unidade Sintética Norte',
     userName: 'Pessoa Fictícia 02',
     generatedAt: new Date().toISOString(),
@@ -1142,7 +1154,7 @@ async function main() {
       version: String(rdo.version),
       company: rdo.company.razao_social,
       site: `${rdo.site.nome} - ${rdo.site.cidade}/${rdo.site.estado}`,
-      logoUrl: null,
+      logoUrl: syntheticLogoDataUrl,
     });
 
     await drawRdoBlueprint(
@@ -1183,7 +1195,7 @@ async function main() {
       version: '1',
       company: syntheticCompanyName,
       site: 'Unidade Sintética Norte',
-      logoUrl: null,
+      logoUrl: syntheticLogoDataUrl,
     });
     await drawArrBlueprint(ctx, autoTable, arrTemplate as any, code, buildValidationUrl(code));
   });
@@ -1199,7 +1211,7 @@ async function main() {
       version: '1',
       company: syntheticCompanyName,
       site: 'Unidade Sintética Norte',
-      logoUrl: null,
+      logoUrl: syntheticLogoDataUrl,
     });
     await drawCatBlueprint(ctx, autoTable, catTemplate as any, code, buildValidationUrl(code));
   });
@@ -1215,7 +1227,7 @@ async function main() {
       version: '1',
       company: syntheticCompanyName,
       site: 'Unidade Sintética Norte',
-      logoUrl: null,
+      logoUrl: syntheticLogoDataUrl,
     });
     await drawDidBlueprint(ctx, autoTable, didTemplate as any, code, buildValidationUrl(code));
   });
@@ -1231,7 +1243,7 @@ async function main() {
       version: '1',
       company: syntheticCompanyName,
       site: 'Unidade Sintética Norte',
-      logoUrl: null,
+      logoUrl: syntheticLogoDataUrl,
     });
     await drawDossierBlueprint(ctx, autoTable, employeeDossier as any, code, buildValidationUrl(code));
   });
@@ -1247,7 +1259,7 @@ async function main() {
       version: '1',
       company: syntheticCompanyName,
       site: 'Unidade Sintética Norte',
-      logoUrl: null,
+      logoUrl: syntheticLogoDataUrl,
     });
     await drawDossierBlueprint(ctx, autoTable, siteDossier as any, code, buildValidationUrl(code));
   });
@@ -1306,7 +1318,7 @@ async function main() {
       version: String(rdoDraft.version),
       company: rdoDraft.company.razao_social,
       site: `${rdoDraft.site.nome} - ${rdoDraft.site.cidade}/${rdoDraft.site.estado}`,
-      logoUrl: null,
+      logoUrl: syntheticLogoDataUrl,
     });
     await drawRdoBlueprint(ctx, autoTable, rdoDraft as any, [], code, buildValidationUrl(code), undefined, false);
   }, true);
@@ -1323,7 +1335,7 @@ async function main() {
       version: '1',
       company: syntheticCompanyName,
       site: 'Unidade Sintética Norte',
-      logoUrl: null,
+      logoUrl: syntheticLogoDataUrl,
     });
     await drawArrBlueprint(ctx, autoTable, arrDraft as any, code, buildValidationUrl(code));
   }, true);
@@ -1345,7 +1357,7 @@ async function main() {
       version: '1',
       company: syntheticCompanyName,
       site: 'Unidade Sintética Norte',
-      logoUrl: null,
+      logoUrl: syntheticLogoDataUrl,
     });
     await drawCatBlueprint(ctx, autoTable, catDraft as any, code, buildValidationUrl(code));
   }, true);
@@ -1362,12 +1374,54 @@ async function main() {
       version: '1',
       company: syntheticCompanyName,
       site: 'Unidade Sintética Norte',
-      logoUrl: null,
+      logoUrl: syntheticLogoDataUrl,
     });
     await drawDidBlueprint(ctx, autoTable, didDraft as any, code, buildValidationUrl(code));
   }, true);
 
-  fs.writeFileSync(
+  currentDocument = 'rdo-template-sem-logo.pdf';
+  await renderDocument('rdo-template-sem-logo.pdf', 'operational', 'RDO', rdo.numero, 'portrait', async (ctx, code) => {
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'RELATORIO DIARIO DE OBRA',
+      subtitle:
+        'Documento oficial de acompanhamento diario de producao, recursos, ocorrencias e condicoes operacionais de campo.',
+      code,
+      date: rdo.data,
+      status: rdo.status,
+      version: String(rdo.version),
+      company: rdo.company.razao_social,
+      site: `${rdo.site.nome} - ${rdo.site.cidade}/${rdo.site.estado}`,
+      logoUrl: null,
+    });
+
+    await drawRdoBlueprint(
+      ctx,
+      autoTable,
+      rdo,
+      [
+        {
+          label: 'Responsavel pela obra',
+          name: 'Responsável Sintético 02',
+          role: `Responsável sintético — CPF ${formatCpf(syntheticCpfValue)}`,
+          date: new Date().toISOString(),
+          image: SYNTHETIC_SIGNATURE_DATA_URL,
+        },
+        {
+          label: 'Engenheiro responsavel',
+          name: 'Responsável Sintético 03',
+          role: `Responsável sintético — CPF ${formatCpf(syntheticCpfValue)}`,
+          date: new Date().toISOString(),
+          image: SYNTHETIC_SIGNATURE_DATA_URL,
+        },
+      ],
+      code,
+      buildValidationUrl(code),
+      undefined,
+      false,
+    );
+  });
+
+    fs.writeFileSync(
     path.join(outputDir, 'README.md'),
     [
       '# Rodada de Homologacao de PDFs',

@@ -555,6 +555,25 @@ export class FlowKit {
       this.testApp.dataSource.logger,
       'logQueryError',
     );
+    await this.configureGalleryCompanyLogo();
+  }
+
+  private async configureGalleryCompanyLogo(): Promise<void> {
+    const logoPath = process.env.FLOWS_SYNTHETIC_LOGO_PATH;
+    if (!logoPath) {
+      if (process.env.FLOWS_PDF_GALLERY_DIR) {
+        throw new Error('a logo sintética da galeria não foi preparada');
+      }
+      return;
+    }
+    const logoDataUrl = `data:image/png;base64,${readFileSync(logoPath).toString('base64')}`;
+    await this.actors.superAdmin.patch(
+      `/companies/${this.tenant('tenantA').companyId}`,
+      {
+        expect: 200,
+        body: { logo_url: logoDataUrl },
+      },
+    );
   }
 
   async tearDown(): Promise<void> {
