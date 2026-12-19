@@ -779,16 +779,16 @@ export class AprsPdfService {
       this.normalizeAprPdfNarrativeValue(value, '');
     const uniqueValues = (values: unknown[]) => {
       const seen = new Set<string>();
-      return values
-        .map(normalizeNarrative)
-        .filter((value) => {
-          const key = value.toLocaleLowerCase('pt-BR');
-          if (!value || seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        });
+      return values.map(normalizeNarrative).filter((value) => {
+        const key = value.toLocaleLowerCase('pt-BR');
+        if (!value || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
     };
-    const renderValueLines = (values: Array<{ label: string; value: unknown }>) =>
+    const renderValueLines = (
+      values: Array<{ label: string; value: unknown }>,
+    ) =>
       values
         .map(({ label, value }) => {
           const normalized = normalizeNarrative(value);
@@ -846,7 +846,9 @@ export class AprsPdfService {
         `;
       })
       .join('');
-    const participantIds = new Set(participants.map((participant) => participant.id));
+    const participantIds = new Set(
+      participants.map((participant) => participant.id),
+    );
     const additionalSignatureRows = signaturesWithData
       .filter(
         ({ signature }) =>
@@ -902,11 +904,20 @@ export class AprsPdfService {
               { label: 'Medida', value: item.medidas_prevencao },
               { label: 'EPC', value: item.epc },
               { label: 'EPI', value: item.epi },
-              { label: 'Permissão de trabalho', value: item.permissao_trabalho },
+              {
+                label: 'Permissão de trabalho',
+                value: item.permissao_trabalho,
+              },
               { label: 'Normas', value: item.normas_relacionadas },
-              { label: 'Hierarquia de controle', value: item.hierarquia_controle },
+              {
+                label: 'Hierarquia de controle',
+                value: item.hierarquia_controle,
+              },
               { label: 'Responsável', value: item.responsavel },
-              { label: 'Prazo', value: this.formatAprDisplayDate(item.prazo, '') },
+              {
+                label: 'Prazo',
+                value: this.formatAprDisplayDate(item.prazo, ''),
+              },
               { label: 'Acompanhamento', value: item.status_acao },
               {
                 label: 'Risco residual',
@@ -916,9 +927,15 @@ export class AprsPdfService {
                   item.residual_score != null ||
                   item.residual_categoria
                     ? [
-                        item.residual_probabilidade != null ? `P ${item.residual_probabilidade}` : null,
-                        item.residual_severidade != null ? `S ${item.residual_severidade}` : null,
-                        item.residual_score != null ? `Score ${item.residual_score}` : null,
+                        item.residual_probabilidade != null
+                          ? `P ${item.residual_probabilidade}`
+                          : null,
+                        item.residual_severidade != null
+                          ? `S ${item.residual_severidade}`
+                          : null,
+                        item.residual_score != null
+                          ? `Score ${item.residual_score}`
+                          : null,
                         item.residual_categoria,
                       ]
                         .filter(Boolean)
@@ -979,21 +996,21 @@ export class AprsPdfService {
         .filter((step) => step.status === AprApprovalStepStatus.APPROVED)
         .map((step) => step.approver_user?.nome),
     ]);
-    const dependency = uniqueValues([
-      apr.frente_trabalho,
-      apr.area_risco,
-    ]).join(' · ');
+    const dependency = uniqueValues([apr.frente_trabalho, apr.area_risco]).join(
+      ' · ',
+    );
     const workLocation = uniqueValues([
       apr.site?.nome,
       apr.local_execucao_detalhado,
     ]).join(' · ');
-    const activityDescription = uniqueValues([
-      apr.titulo,
-      apr.descricao,
-    ]).join(' — ');
+    const activityDescription = uniqueValues([apr.titulo, apr.descricao]).join(
+      ' — ',
+    );
     const complianceWarnings = Array.isArray(apr.rulesSnapshot)
       ? apr.rulesSnapshot.filter(
-          (rule): rule is {
+          (
+            rule,
+          ): rule is {
             code?: string;
             title?: string;
             severity?: string;
@@ -1001,8 +1018,7 @@ export class AprsPdfService {
           } =>
             typeof rule === 'object' &&
             rule !== null &&
-            'severity' in rule &&
-            rule.severity === 'ADVERTENCIA',
+            (rule as { severity?: unknown }).severity === 'ADVERTENCIA',
         )
       : [];
     const complianceWarningHtml = complianceWarnings.length
@@ -1101,6 +1117,7 @@ export class AprsPdfService {
             .apr-integrity-copy { flex: 1 1 auto; min-width: 0; }
             .apr-integrity-copy p { margin: 0 0 1mm; overflow-wrap: anywhere; }
             .apr-integrity-copy strong { color: var(--text); }
+            .apr-verify-url { font-family: 'Liberation Mono', 'DejaVu Sans Mono', monospace; font-size: 6px; overflow-wrap: anywhere; word-break: break-all; }
             .apr-qr { flex: 0 0 auto; width: 22mm; height: 22mm; border: .2mm solid var(--border); }
             .apr-watermark { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; pointer-events: none; }
             .apr-watermark span { color: rgba(185, 28, 28, .12); font-size: 58px; font-weight: 700; letter-spacing: .08em; transform: rotate(-35deg); white-space: nowrap; }
@@ -1185,6 +1202,7 @@ export class AprsPdfService {
                 <p><strong>Integridade SHA-256:</strong> ${this.escapeHtml(hashDisplay)}</p>
                 <p><strong>Documento:</strong> ${this.escapeHtml(documentCode)} · <strong>Gerado em:</strong> ${this.escapeHtml(this.formatAprDisplayDateTime(generatedAt, '-'))}</p>
                 ${verificationQrDataUri ? '<p>Leia o QR code para validar a autenticidade do documento.</p>' : ''}
+                ${verificationUrl ? `<p class="apr-verify-url">${this.escapeHtml(verificationUrl)}</p>` : ''}
               </div>
             </section>
           </main>

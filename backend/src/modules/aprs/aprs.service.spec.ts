@@ -972,7 +972,7 @@ describe('AprsService', () => {
     );
 
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
-      expect.stringContaining('ANÁLISE PRELIMINAR DE RISCOS'),
+      expect.stringContaining('APR - Análise Preliminar de Riscos'),
       expect.any(Object),
     );
     expect(
