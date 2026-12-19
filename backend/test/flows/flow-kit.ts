@@ -519,10 +519,18 @@ export class FlowKit {
     companyId: string,
     callback: () => Promise<T>,
     userId?: string,
+    siteScope?: {
+      siteId?: string;
+      siteIds?: string[];
+      siteScope?: 'single' | 'all';
+    },
   ): Promise<T> {
     return this.testApp.app
       .get(TenantService)
-      .run({ companyId, isSuperAdmin: false, userId }, callback);
+      .run(
+        { companyId, isSuperAdmin: false, userId, ...(siteScope ?? {}) },
+        callback,
+      );
   }
 
   async setUp(): Promise<void> {

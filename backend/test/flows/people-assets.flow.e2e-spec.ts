@@ -225,6 +225,13 @@ describeFlows(
               .getService(DossiersService)
               .generateEmployeeDossier(kit.user(Role.TRABALHADOR).id),
           kit.user(Role.TST).id,
+          // O TST é restrito à obra: sem o escopo de obra o serviço recusa
+          // com "Contexto de obra nao definido para dossies".
+          {
+            siteId: kit.tenant().siteId,
+            siteIds: [kit.tenant().siteId],
+            siteScope: 'single',
+          },
         );
         expect(dossier.buffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
         capturePdfGalleryArtifact(dossier.buffer, {
