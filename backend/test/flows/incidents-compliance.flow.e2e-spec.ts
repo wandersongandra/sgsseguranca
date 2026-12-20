@@ -1,5 +1,6 @@
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import {
+  FlowActor,
   attachFinalPdfAndValidate,
   dateIn,
   describeFlows,
@@ -184,6 +185,81 @@ describeFlows(
             filename: 'nc-final-api.pdf',
             endpoint:
               'POST /nonconformities/:id/generate-final-pdf → GET /nonconformities/:id/pdf',
+          },
+        });
+      });
+
+      it('gera o PDF final da NC para empresa sem logo (fallback de cabeçalho)', async () => {
+        const tstB = new FlowActor(
+          kit,
+          'tst-b',
+          await kit.login(Role.TST, 'tenantB'),
+        );
+        const created = await tstB.post<StatusBody>('/nonconformities', {
+          expect: 201,
+          kind: 'issue',
+          document: 'NC (sem logo)',
+          body: {
+            codigo_nc: 'NC-FLOW-SEMLOGO-001',
+            tipo: 'Operacional',
+            data_identificacao: today(),
+            local_setor_area: 'Galpão auxiliar B',
+            atividade_envolvida: 'Inspeção de rotina',
+            responsavel_area: 'Supervisor de turno B',
+            auditor_responsavel: 'Técnico SST B',
+            descricao: 'Sinalização de piso desgastada no corredor de acesso',
+            evidencia_observada: 'Faixa de pedestres sem contraste suficiente',
+            condicao_insegura: 'Risco de trânsito compartilhado sem demarcação',
+            requisito_nr: 'NR-26',
+            requisito_item: '26.1',
+            risco_perigo: 'Atropelamento',
+            risco_associado: 'Lesão em membros',
+            risco_nivel: 'Médio',
+            status: 'ABERTA',
+            site_id: kit.tenant('tenantB').siteId,
+          },
+        });
+        const ncNoLogoId = created.body.id;
+
+        for (const status of ['EM_ANDAMENTO', 'AGUARDANDO_VALIDACAO']) {
+          await tstB.patch(`/nonconformities/${ncNoLogoId}/status`, {
+            expect: 200,
+            kind: 'transition',
+            body: { status },
+          });
+        }
+        await tstB.patch(`/nonconformities/${ncNoLogoId}`, {
+          expect: 200,
+          kind: 'transition',
+          body: {
+            acao_definitiva_descricao:
+              'Repintura da faixa de pedestres com tinta epóxi amarela',
+            acao_definitiva_responsavel: 'Manutenção predial',
+            acao_definitiva_prazo: dateIn(5),
+            verificacao_resultado: 'Sim',
+            verificacao_evidencias:
+              'Demarcação conferida em campo após secagem',
+            verificacao_data: today(),
+            verificacao_responsavel: 'Técnico SST B',
+            assinatura_responsavel_area: 'Supervisor de turno B',
+            assinatura_tecnico_auditor: 'Técnico SST B',
+          },
+        });
+        await tstB.patch(`/nonconformities/${ncNoLogoId}/status`, {
+          expect: 200,
+          kind: 'transition',
+          body: { status: 'ENCERRADA' },
+        });
+
+        await attachFinalPdfAndValidate(kit, tstB, {
+          base: '/nonconformities',
+          id: ncNoLogoId,
+          document: 'NC (sem logo)',
+          mode: 'generate',
+          gallery: {
+            filename: 'nc-final-api-sem-logo.pdf',
+            endpoint:
+              'POST /nonconformities/:id/generate-final-pdf → GET /nonconformities/:id/pdf (sem logo)',
           },
         });
       });

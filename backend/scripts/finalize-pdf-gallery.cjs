@@ -17,6 +17,7 @@ const expectedPdfs = [
   'apr-final-assinada-supersedida.pdf',
   'arr-final-api.pdf',
   'nc-final-api.pdf',
+  'nc-final-api-sem-logo.pdf',
   'ficha-epi-final-assinada.pdf',
   'ficha-epi-com-devolucao.pdf',
   'relatorio-fotografico-sintetico-api.pdf',
@@ -51,6 +52,7 @@ const expectedPdfs = [
   'auditoria-template-rascunho.pdf',
   'cat-template-rascunho.pdf',
   'did-template-rascunho.pdf',
+  'rdo-template-sem-logo.pdf',
 ];
 
 const expectedPageCounts = new Map([
@@ -369,6 +371,10 @@ function main() {
     `${JSON.stringify(
       {
         generatedAt: new Date().toISOString(),
+        runId: process.env.GITHUB_RUN_ID || null,
+        commitSha: process.env.GITHUB_SHA || null,
+        shortSha: process.env.GITHUB_SHA ? process.env.GITHUB_SHA.slice(0, 8) : null,
+        syntheticLogoConfigured: Boolean(process.env.PDF_GALLERY_SYNTHETIC_LOGO_PATH),
         renderer: 'Imagem backend/Dockerfile (Chromium Debian + fonts-liberation) para PDFs do backend; geradores jsPDF do frontend em Node para prévias de modelo',
         renderParity: {
           backendImage: process.env.PDF_GALLERY_BACKEND_IMAGE || 'unverified-host',

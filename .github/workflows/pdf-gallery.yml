@@ -6,7 +6,13 @@ name: PDF Gallery
 # (Debian Bookworm + /usr/bin/chromium + fonts-liberation) for production parity.
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      compare_run_ids:
+        description: 'IDs de runs anteriores separados por vírgula (máx. 2) para comparação lado a lado'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -20,6 +26,8 @@ jobs:
     name: Emit synthetic PDFs and prepare visual previews
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: read
     services:
       postgres:
         image: postgres:16-alpine
@@ -122,9 +130,10 @@ jobs:
             backend/package-lock.json
             frontend/package-lock.json
 
-      - name: Install PDF preview tools and prepare synthetic photo
+      - name: Install PDF preview tools and prepare synthetic photo and logo
         env:
           FLOWS_SYNTHETIC_PHOTO_PATH: ${{ runner.temp }}/pdf-gallery/foto-sintetica.png
+          FLOWS_SYNTHETIC_LOGO_PATH: ${{ runner.temp }}/pdf-gallery/logo-sintetica.png
         run: |
           bash ../.github/scripts/disable-third-party-apt-sources.sh
           sudo apt-get update
@@ -142,6 +151,18 @@ jobs:
             -fill '#e5b942' -draw 'line 0,608 1280,608' \
             -strip "$FLOWS_SYNTHETIC_PHOTO_PATH"
           identify -format '%m %wx%h\n' "$FLOWS_SYNTHETIC_PHOTO_PATH"
+
+          FONT_BOLD="$(fc-match -f '%{file}' 'Liberation Sans:bold')"
+          FONT_REGULAR="$(fc-match -f '%{file}' 'Liberation Sans')"
+          convert -size 420x100 xc:'#ffffff' \
+            -fill '#1F4E79' -draw 'rectangle 0,0 14,99' \
+            -stroke '#cbd5e1' -strokewidth 2 -fill none -draw 'rectangle 1,1 418,98' \
+            -stroke none -fill '#0f172a' -font "$FONT_BOLD" -pointsize 24 \
+            -gravity West -annotate +28-10 'EMPRESA SINTÉTICA LTDA' \
+            -fill '#475569' -font "$FONT_REGULAR" -pointsize 13 \
+            -gravity West -annotate +28+18 'AMBIENTE DE HOMOLOGAÇÃO · DADOS FICTÍCIOS' \
+            -strip "$FLOWS_SYNTHETIC_LOGO_PATH"
+          identify -format '%m %wx%h\n' "$FLOWS_SYNTHETIC_LOGO_PATH"
           chmod -R a+rwx "$RUNNER_TEMP/pdf-gallery" "$RUNNER_TEMP/flows"
 
       - name: Synthetic run credentials
@@ -285,6 +306,7 @@ jobs:
             -e FLOWS_REPORT_DIR=/flows \
             -e FLOWS_PDF_GALLERY_DIR=/gallery/api \
             -e FLOWS_SYNTHETIC_PHOTO_PATH=/gallery/foto-sintetica.png \
+            -e FLOWS_SYNTHETIC_LOGO_PATH=/gallery/logo-sintetica.png \
             -v "$RUNNER_TEMP/flows:/flows" \
             -v "$RUNNER_TEMP/pdf-gallery:/gallery" \
             sgs-backend-gallery-runner:gallery \
@@ -324,19 +346,156 @@ jobs:
         env:
           PDF_GALLERY_DIR: ${{ runner.temp }}/pdf-gallery/templates
           PDF_GALLERY_SYNTHETIC_PHOTO_PATH: ${{ runner.temp }}/pdf-gallery/foto-sintetica.png
+          PDF_GALLERY_SYNTHETIC_LOGO_PATH: ${{ runner.temp }}/pdf-gallery/logo-sintetica.png
         run: npm run pdf:homologation
 
       - name: Convert Word and prepare page previews and contact sheets
         if: ${{ always() }}
         env:
           PDF_GALLERY_ROOT: ${{ runner.temp }}/pdf-gallery
+          PDF_GALLERY_SYNTHETIC_LOGO_PATH: ${{ runner.temp }}/pdf-gallery/logo-sintetica.png
         run: node scripts/finalize-pdf-gallery.cjs
 
-      - name: Upload PDF gallery
+      - name: Upload intermediate gallery bundle
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: galeria-pdf
+          name: galeria-pdf-base
           path: ${{ runner.temp }}/pdf-gallery/artifact/
           if-no-files-found: error
+          retention-days: 1
+
+  package-gallery:
+    name: Assemble PDF gallery and optional side-by-side comparisons
+    runs-on: ubuntu-latest
+    needs: [flows]
+    if: ${{ always() && !cancelled() && needs.flows.result != 'skipped' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Download current run gallery bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: galeria-pdf-base
+          path: ${{ runner.temp }}/pdf-gallery-final
+
+      - name: Validate compare_run_ids and resolve run SHAs
+        id: parse-compare
+        env:
+          RAW_COMPARE_IDS: ${{ inputs.compare_run_ids }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          trimmed="$(printf '%s' "$RAW_COMPARE_IDS" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if [ -z "$trimmed" ]; then
+            echo "has_compare=false" >> "$GITHUB_OUTPUT"
+            echo "run_id_1=" >> "$GITHUB_OUTPUT"
+            echo "run_id_2=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          IFS=',' read -r -a raw_parts <<< "$trimmed"
+          ids=()
+          for part in "${raw_parts[@]}"; do
+            cleaned="$(printf '%s' "$part" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+            if ! [[ "$cleaned" =~ ^[0-9]+$ ]]; then
+              echo "::error::compare_run_ids contém ID inválido: '${part}'. Use apenas IDs numéricos separados por vírgula (máx. 2)."
+              exit 1
+            fi
+            for prev in "${ids[@]}"; do
+              if [ "$prev" = "$cleaned" ]; then
+                echo "::error::compare_run_ids contém ID duplicado: ${cleaned}."
+                exit 1
+              fi
+            done
+            ids+=("$cleaned")
+          done
+
+          if [ "${#ids[@]}" -gt 2 ]; then
+            echo "::error::compare_run_ids aceita no máximo 2 IDs (recebido: ${#ids[@]})."
+            exit 1
+          fi
+
+          echo "has_compare=true" >> "$GITHUB_OUTPUT"
+          echo "run_id_1=${ids[0]}" >> "$GITHUB_OUTPUT"
+          sha_1="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ids[0]}" --jq '.head_sha')"
+          echo "run_sha_1=${sha_1}" >> "$GITHUB_OUTPUT"
+
+          if [ "${#ids[@]}" -eq 2 ]; then
+            echo "run_id_2=${ids[1]}" >> "$GITHUB_OUTPUT"
+            sha_2="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ids[1]}" --jq '.head_sha')"
+            echo "run_sha_2=${sha_2}" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_id_2=" >> "$GITHUB_OUTPUT"
+            echo "run_sha_2=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download comparison run 1 artifact
+        if: ${{ steps.parse-compare.outputs.run_id_1 != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: galeria-pdf
+          run-id: ${{ steps.parse-compare.outputs.run_id_1 }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/compare-runs/${{ steps.parse-compare.outputs.run_id_1 }}
+
+      - name: Download comparison run 2 artifact
+        if: ${{ steps.parse-compare.outputs.run_id_2 != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: galeria-pdf
+          run-id: ${{ steps.parse-compare.outputs.run_id_2 }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/compare-runs/${{ steps.parse-compare.outputs.run_id_2 }}
+
+      - name: Build side-by-side comparison PNG sheets
+        if: ${{ steps.parse-compare.outputs.has_compare == 'true' }}
+        env:
+          RUN_ID_1: ${{ steps.parse-compare.outputs.run_id_1 }}
+          RUN_SHA_1: ${{ steps.parse-compare.outputs.run_sha_1 }}
+          RUN_ID_2: ${{ steps.parse-compare.outputs.run_id_2 }}
+          RUN_SHA_2: ${{ steps.parse-compare.outputs.run_sha_2 }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+          CURRENT_SHA: ${{ github.sha }}
+          COMPARE_OUTPUT_DIR: ${{ runner.temp }}/pdf-gallery-final/comparisons
+        run: |
+          set -euo pipefail
+          bash .github/scripts/disable-third-party-apt-sources.sh
+          sudo apt-get update
+          sudo apt-get install -y imagemagick fonts-liberation2
+          COMPARE_RUNS_JSON="$(node -e '
+            const runs = [
+              { runId: process.env.RUN_ID_1, sha: process.env.RUN_SHA_1, dir: process.env.RUNNER_TEMP + "/compare-runs/" + process.env.RUN_ID_1 },
+            ];
+            if (process.env.RUN_ID_2) {
+              runs.push({ runId: process.env.RUN_ID_2, sha: process.env.RUN_SHA_2, dir: process.env.RUNNER_TEMP + "/compare-runs/" + process.env.RUN_ID_2 });
+            }
+            runs.push({ runId: process.env.CURRENT_RUN_ID, sha: process.env.CURRENT_SHA, dir: process.env.RUNNER_TEMP + "/pdf-gallery-final" });
+            console.log(JSON.stringify(runs));
+          ')"
+          export COMPARE_RUNS_JSON
+          node backend/scripts/compare-pdf-gallery.cjs
+
+      - name: Upload PDF gallery
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: galeria-pdf
+          path: ${{ runner.temp }}/pdf-gallery-final/
+          if-no-files-found: error
           retention-days: 30
+
+      - name: Fail job if upstream flows job failed
+        if: ${{ needs.flows.result != 'success' }}
+        run: |
+          echo "::error::O job 'flows' terminou com status '${{ needs.flows.result }}'."
+          exit 1
