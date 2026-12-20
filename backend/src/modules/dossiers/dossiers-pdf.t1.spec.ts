@@ -125,6 +125,27 @@ describe('DossiersService PDF — Variant B & R14 parity (T1)', () => {
     );
     expect(buffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
     expect(buffer.length).toBeGreaterThan(2000);
+
+    // Validade derivada continua impressa como texto e o fechamento/rodapé
+    // seguem o mesmo desenho do dossiê do frontend (R14).
+    // jsPDF grava os fluxos de conteúdo sem compressão: lê os literais (… ) Tj.
+    const raw = buffer.toString('latin1');
+    const text = Array.from(raw.matchAll(/\((?:\\.|[^\\)])*\)\s*Tj/g))
+      .map((match) =>
+        match[0]
+          .slice(1, match[0].lastIndexOf(')'))
+          .replace(/\\([()\\])/g, '$1'),
+      )
+      .join('\n');
+    expect(text).toContain('CRITICIDADE');
+    expect(text).toContain('VALIDADE');
+    expect(text).toContain('VALIDAÇÃO E AUTENTICIDADE');
+    expect(text).toContain('RESPONSABILIDADES E ASSINATURAS');
+    expect(text).toContain('VERIFICAÇÃO DO DOCUMENTO');
+    expect(text).toContain('Status: Documento final válido');
+    expect(text).toContain('Emitido pelo SGS');
+    expect(text).toContain('Documento eletrônico SGS');
+    expect(text).not.toContain('AUTENTICIDADE E VERIFICAÇÃO');
   });
 
   it('drawStandardMetadataGrid never leaves a single widow row on a continuation page', () => {

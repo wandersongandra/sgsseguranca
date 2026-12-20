@@ -30,12 +30,12 @@ import { Site } from '../sites/entities/site.entity';
 import { Training } from '../trainings/entities/training.entity';
 import { User } from '../users/entities/user.entity';
 import {
-  applyStandardHeadersAndFooters,
+  applyStandardFrontendParityFooter,
   cleanWinAnsi,
   STANDARD_PDF,
   type StandardPdfContext,
   drawStandardAutoTable,
-  drawStandardClosingBlock,
+  drawStandardGovernanceClosingBlock,
   drawStandardMetadataGrid,
   drawStandardNarrativeSection,
   extractCompanyCnpj,
@@ -910,6 +910,7 @@ export class DossiersService {
         tone: user.status ? 'success' : 'danger',
       },
       { label: 'Criticidade', value: 'Controlado' },
+      { label: 'Validade', value: formatBrDateTime(generatedAt) },
       { label: 'Emitido em', value: formatBrDateTime(generatedAt) },
       { label: 'Resumo consolidado', value: summaryLine },
     ]);
@@ -932,7 +933,8 @@ export class DossiersService {
       `Dossiê consolidado do colaborador ${user.nome}, distinguindo documentos oficiais governados, pendências documentais e anexos complementares sob trilha institucional.`,
     );
 
-    await drawStandardClosingBlock(ctx, {
+    await drawStandardGovernanceClosingBlock(ctx, {
+      title: 'Validação e autenticidade',
       subtitle:
         'Valide o código público do dossiê para confirmar o escopo institucional desta emissão sob demanda.',
       code: documentCode,
@@ -942,13 +944,17 @@ export class DossiersService {
           label: 'Titular do dossiê',
           name: cleanWinAnsi(user.nome),
           role: cleanWinAnsi(user.funcao || 'Colaborador'),
-          date: formatBrDateTime(generatedAt),
+          date: formatBrDate(generatedAt),
         },
       ],
     });
 
-    applyStandardHeadersAndFooters(
+    applyStandardFrontendParityFooter(
       doc,
+      {
+        code: documentCode,
+        generatedAt: formatBrDateTime(generatedAt),
+      },
       {
         title: 'DOSSIÊ DE SST - COLABORADOR',
         code: documentCode,
@@ -959,10 +965,6 @@ export class DossiersService {
         companyName: companyName || user.company_id,
         logoBase64,
         logoFormat,
-      },
-      {
-        code: documentCode,
-        generatedAt: formatBrDateTime(generatedAt),
       },
     );
   }

@@ -112,6 +112,8 @@ function buildCatIdentificationFields(cat: CatRecord) {
     { label: "Tipo", value: cat.tipo },
     { label: "Gravidade", value: gravidadeLabel, tone: criticality.tone },
     { label: "Criticidade", value: criticality.label, tone: criticality.tone },
+    // Validade derivada da faixa de identificação legada (data/hora da ocorrência).
+    { label: "Validade", value: formatDateTime(cat.data_ocorrencia) },
     { label: "Aberta em", value: cat.opened_at ? formatDateTime(cat.opened_at) : "-" },
     {
       label: "Em investigação em",

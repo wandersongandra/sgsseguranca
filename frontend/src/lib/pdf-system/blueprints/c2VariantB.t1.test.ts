@@ -209,6 +209,9 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
     expect(printed).toContain("AÇÃO IMEDIATA");
     expect(printed).toContain("INVESTIGAÇÃO E CAUSA RAIZ");
     expect(printed).toContain("FECHAMENTO E LIÇÕES APRENDIDAS");
+    // Validade derivada da faixa de identificação legada continua impressa como texto.
+    expect(printed).toContain("VALIDADE");
+    expect(printed).toContain(formatDateTime("2026-05-10T14:30:00.000Z"));
   });
 
   it("Audit and Dossiers (Employee + Site) render CNPJ, status, accents and no banned copy", async () => {
@@ -263,6 +266,9 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
     expect(auditText).toContain("12.345.678/0001-99");
     expect(auditText).toContain("Emitido");
     expect(auditText).toContain("Falta de bloqueio");
+    expect(auditText).toContain("CRITICIDADE");
+    expect(auditText).toContain("VALIDADE");
+    expect(auditText).toContain(formatDate("2026-05-10"));
 
     const { doc: empDoc, calls: empCalls } = createRecordingDoc();
     const empCtx = createPdfContext(empDoc, "compliance");
@@ -353,6 +359,9 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
     expect(empText).toContain("12.345.678/0001-99");
     expect(empText).toContain("Controlado");
     expect(empText).toContain("Válido");
+    expect(empText).toContain("CRITICIDADE");
+    expect(empText).toContain("VALIDADE");
+    expect(empText).toContain(formatDateTime("2026-05-10T13:00:00.000Z"));
   });
 
   it("drawMetadataGrid never leaves a single widow row on a continuation page", () => {

@@ -189,27 +189,23 @@
       "achados",
       "compliance",
       "criterio",
-      "criticidade",
       "decisao",
       "gerencial",
       "para",
       "resumo",
       "site",
-      "suporte",
-      "validade"
+      "suporte"
     ],
     "auditoria-template-rascunho": [
       "achados",
       "compliance",
       "criterio",
-      "criticidade",
       "decisao",
       "gerencial",
       "para",
       "resumo",
       "site",
-      "suporte",
-      "validade"
+      "suporte"
     ],
     "cat-template-fechada-assinada": [
       "adotadas",
@@ -224,8 +220,7 @@
       "preenchido",
       "rastreabilidade",
       "referencia",
-      "trabalhador",
-      "validade"
+      "trabalhador"
     ],
     "cat-template-rascunho": [
       "adotadas",
@@ -240,8 +235,7 @@
       "preenchida",
       "rastreabilidade",
       "referencia",
-      "trabalhador",
-      "validade"
+      "trabalhador"
     ],
     "certificado-treinamento-template": [
       "associado",
@@ -280,7 +274,6 @@
       "leitura",
       "permissoes",
       "responsavel/colaborador",
-      "validade",
       "vinculados"
     ]
   }

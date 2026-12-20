@@ -170,6 +170,9 @@ function buildAuditContextFields(audit: Audit, statusLabel: string) {
       tone: (nonConformitiesCount > 0 ? "warning" : "success") as "warning" | "success",
     },
     { label: "Plano de ação", value: String(actionPlanCount) },
+    // Valores derivados da faixa de identificação legada, mantidos como texto.
+    { label: "Criticidade", value: sanitize(audit.tipo_auditoria) },
+    { label: "Validade", value: formatDate(audit.data_auditoria) },
   ];
 }
 
