@@ -23,6 +23,7 @@ import { DocumentStorageService } from './document-storage.service';
 import {
   cleanWinAnsi,
   extractCompanyCnpj,
+  formatBrDate,
   formatBrDateTime,
   resolveCompanyNameWithoutCnpj,
 } from './pdf-standard-jspdf';
@@ -170,12 +171,14 @@ export class DocumentBundleService {
   private async resolveCompanyFilters(
     filters: WeeklyBundleFilters,
   ): Promise<WeeklyBundleFilters> {
-    // Os controllers do pacote semanal não repassam companyId; o tenant ativo
-    // vem do contexto da requisição (TenantMiddleware -> AsyncLocalStorage).
+    // A capa precisa nomear a empresa dona dos arquivos do pacote. Todo
+    // listStoredFiles() filtra pelo tenant da requisição (TenantMiddleware ->
+    // AsyncLocalStorage), então o contexto vence. O company_id que alguns
+    // controllers recebem na URL só vale fora de uma requisição (jobs, scripts).
     const contextCompanyId = requestContextStorage.getStore()?.get('companyId');
     const companyId =
-      filters.companyId ||
-      (typeof contextCompanyId === 'string' ? contextCompanyId : undefined);
+      (typeof contextCompanyId === 'string' && contextCompanyId) ||
+      filters.companyId;
     if (filters.companyName || !companyId || !this.dataSource) {
       return filters;
     }
@@ -682,13 +685,13 @@ export class DocumentBundleService {
 
   private formatDate(date?: string | Date | null): string {
     if (!date) return '';
-    const parsed = new Date(date);
+    const parsed = date instanceof Date ? date : new Date(date);
     if (Number.isNaN(parsed.getTime())) {
       return '';
     }
-    return parsed.toLocaleDateString('pt-BR', {
-      timeZone: 'America/Sao_Paulo',
-    });
+    // Datas de calendário (YYYY-MM-DD ou meia-noite UTC) saem como estão;
+    // só instantes reais são convertidos para o horário de Brasília.
+    return formatBrDate(date instanceof Date ? date.toISOString() : date);
   }
 
   private buildFileName(

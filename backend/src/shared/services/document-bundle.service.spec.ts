@@ -1,5 +1,6 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import { DocumentBundleService } from './document-bundle.service';
+import { requestContextStorage } from '../middleware/request-context.middleware';
 import type { DocumentStorageService } from './document-storage.service';
 import type { StorageObjectOwner } from '../storage/storage-object-reference';
 
@@ -105,5 +106,57 @@ describe('DocumentBundleService', () => {
     expect(loaded.getPageCount()).toBe(2);
     const raw = buffer.toString('latin1');
     expect(raw).not.toContain('550e8400-e29b-41d4-a716-446655440000');
+  });
+
+  it('usa na capa a empresa do tenant da requisição, não o company_id da URL', async () => {
+    const findOneMock = jest.fn().mockResolvedValue({
+      id: 'tenant-company',
+      razao_social: 'EMPRESA DO TENANT LTDA',
+      cnpj: '12345678000199',
+    });
+    const service = new DocumentBundleService(
+      {} as unknown as DocumentStorageService,
+      {
+        getRepository: jest.fn().mockReturnValue({ findOne: findOneMock }),
+      } as unknown as ConstructorParameters<typeof DocumentBundleService>[1],
+    );
+    const internals = service as unknown as {
+      resolveCompanyFilters(filters: {
+        companyId?: string;
+        year: number;
+        week: number;
+      }): Promise<{ companyName?: string }>;
+    };
+    const resolved = await requestContextStorage.run(
+      new Map<string, unknown>([['companyId', 'tenant-company']]),
+      () =>
+        internals.resolveCompanyFilters({
+          companyId: 'other-company',
+          year: 2026,
+          week: 51,
+        }),
+    );
+
+    expect(findOneMock).toHaveBeenCalledWith({
+      where: { id: 'tenant-company' },
+      select: { id: true, razao_social: true, cnpj: true },
+    });
+    expect(resolved.companyName).toBe('EMPRESA DO TENANT LTDA');
+  });
+
+  it('mantém datas de calendário no índice da capa', () => {
+    const service = new DocumentBundleService(
+      {} as unknown as DocumentStorageService,
+    );
+    const internals = service as unknown as {
+      formatDate(d?: string | Date | null): string;
+    };
+    const formatDate = (d?: string | Date | null) => internals.formatDate(d);
+
+    expect(formatDate('2026-12-18')).toBe('18/12/2026');
+    expect(formatDate(new Date('2026-12-18T00:00:00.000Z'))).toBe('18/12/2026');
+    expect(formatDate('2026-12-18T15:00:00.000Z')).toBe('18/12/2026');
+    expect(formatDate('2026-12-19T01:30:00.000Z')).toBe('18/12/2026');
+    expect(formatDate(null)).toBe('');
   });
 });
