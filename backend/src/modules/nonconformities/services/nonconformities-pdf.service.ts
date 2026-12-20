@@ -1738,12 +1738,12 @@ export class NonConformitiesPdfService {
                             <div class="sign-entry">
                               <div class="sign-role">Responsável da área</div>
                               <div class="sign-name">${esc(this.textOr(nc.assinatura_responsavel_area || nc.responsavel_area))}</div>
-                              <div class="sign-meta">Registro em ${esc(this.formatCivilDate(nc.verificacao_data))} · Confirmação documental</div>
+                              <div class="sign-meta">Confirmação documental</div>
                             </div>
                             <div class="sign-entry">
                               <div class="sign-role">Técnico/Auditor</div>
                               <div class="sign-name">${esc(this.textOr(nc.assinatura_tecnico_auditor || nc.auditor_responsavel))}</div>
-                              <div class="sign-meta">Registro em ${esc(this.formatCivilDate(nc.verificacao_data))} · Confirmação documental</div>
+                              <div class="sign-meta">Confirmação documental</div>
                             </div>
                             <div class="sign-entry">
                               <div class="sign-role">Gestão</div>

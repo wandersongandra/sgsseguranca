@@ -121,12 +121,17 @@ export function applyWinAnsiFallbackToDoc(doc: PdfDoc): PdfDoc {
 
   const originalSplit = doc.splitTextToSize.bind(doc);
   doc.splitTextToSize = ((
-    text: string,
+    text: string | string[],
     maxLen: number,
     options?: unknown,
   ) => {
+    // O jsPDF-AutoTable pode passar um array de linhas; normaliza cada linha e
+    // preserva o tipo de entrada aceito pelo método original.
+    const normalized = Array.isArray(text)
+      ? text.map((line) => normalizeWinAnsiText(String(line)))
+      : normalizeWinAnsiText(String(text));
     return (originalSplit as (...args: unknown[]) => string[])(
-      normalizeWinAnsiText(String(text)),
+      normalized,
       maxLen,
       options,
     );
