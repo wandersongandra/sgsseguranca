@@ -108,18 +108,18 @@ function estimateValidationPanelHeight(
 ) {
   const textWidth = Math.max(35, width - 32);
   const subtitleLines = ctx.doc.splitTextToSize(subtitle, textWidth) as string[];
-  if (ctx.pilotStandardLayout) {
+  if (ctx.standardLayout) {
     ctx.doc.setFont("helvetica", "bold");
     ctx.doc.setFontSize(ctx.theme.typography.bodySm);
   }
-  const codeLines = ctx.pilotStandardLayout
+  const codeLines = ctx.standardLayout
     ? wrapTextToWidth(ctx.doc, `Código: ${sanitize(code)}`, textWidth)
     : (ctx.doc.splitTextToSize(
         `Código: ${wrapLongToken(sanitize(code), 24)}`,
         textWidth,
       ) as string[]);
   const urlLines =
-    ctx.pilotStandardLayout && url
+    ctx.standardLayout && url
       ? (() => {
           ctx.doc.setFont("helvetica", "normal");
           ctx.doc.setFontSize(6.5);
@@ -134,13 +134,13 @@ function estimateValidationPanelHeight(
     : [];
 
   return Math.max(
-    ctx.pilotStandardLayout ? 40 : 36,
+    ctx.standardLayout ? 40 : 36,
     13 +
       subtitleLines.length * 3.4 +
       codeLines.length * 3.4 +
       urlLines.length * 3.1 +
       hashLines.length * 3 +
-      (ctx.pilotStandardLayout ? 11 : 9),
+      (ctx.standardLayout ? 11 : 9),
   );
 }
 
@@ -301,11 +301,11 @@ function drawValidationPanel(
   const subtitleLines = doc.splitTextToSize(subtitle, textWidth) as string[];
   // Piloto: quebra o código pela largura real disponível (getTextWidth), sem
   // ultrapassar a borda da caixa de verificação. Mede com a mesma fonte/corpo do desenho.
-  if (ctx.pilotStandardLayout) {
+  if (ctx.standardLayout) {
     doc.setFont("helvetica", "bold");
     doc.setFontSize(theme.typography.bodySm);
   }
-  const codeLines = ctx.pilotStandardLayout
+  const codeLines = ctx.standardLayout
     ? wrapTextToWidth(doc, `Código: ${sanitize(code)}`, textWidth)
     : (doc.splitTextToSize(
         `Código: ${wrapLongToken(sanitize(code), 24)}`,
@@ -341,15 +341,15 @@ function drawValidationFrame(
 ) {
   const { doc, theme } = ctx;
 
-  if (ctx.pilotStandardLayout) {
+  if (ctx.standardLayout) {
     doc.setDrawColor(203, 213, 225);
   } else {
     doc.setDrawColor(...theme.tone.border);
   }
-  doc.setLineWidth(ctx.pilotStandardLayout ? 0.18 : 0.2);
+  doc.setLineWidth(ctx.standardLayout ? 0.18 : 0.2);
   doc.rect(x, y, width, height, "S");
 
-  if (!ctx.pilotStandardLayout) {
+  if (!ctx.standardLayout) {
     doc.setFillColor(...palette.accent);
     doc.rect(x, y, 1.8, height, "F");
   }
@@ -383,8 +383,8 @@ function drawValidationTextLines(
   doc.text(codeLines, textX, codeY);
 
   // Fora do piloto mantém o deslocamento original de main (+2).
-  let nextY = codeY + codeLines.length * 3.5 + (ctx.pilotStandardLayout ? 1.5 : 2);
-  if (ctx.pilotStandardLayout && url) {
+  let nextY = codeY + codeLines.length * 3.5 + (ctx.standardLayout ? 1.5 : 2);
+  if (ctx.standardLayout && url) {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(6.5);
     // URL em tinta escura (#0F172A), 6.5 pt, quebrada dentro da caixa (legível em P&B).
@@ -412,7 +412,7 @@ function drawValidationStatus(
 ) {
   const { doc, theme } = ctx;
 
-  if (ctx.pilotStandardLayout) {
+  if (ctx.standardLayout) {
     doc.setFont("helvetica", "bold");
     doc.setFontSize(7);
     doc.setTextColor(15, 23, 42);
@@ -444,7 +444,7 @@ function drawClosingSectionHeader(
 ) {
   const { doc, margin, contentWidth, theme } = ctx;
 
-  if (ctx.pilotStandardLayout) {
+  if (ctx.standardLayout) {
     // Variante B ("SGS forte"): barra industrialBlue (#1F4E79) com texto branco (#FFFFFF)
     doc.setFillColor(31, 78, 121);
     doc.setDrawColor(31, 78, 121);

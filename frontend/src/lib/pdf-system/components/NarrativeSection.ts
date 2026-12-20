@@ -37,7 +37,7 @@ export function drawNarrativeSection(
       ? `${options.title} (continuação)`
       : options.title;
 
-    if (ctx.pilotStandardLayout) {
+    if (ctx.standardLayout) {
       doc.setFillColor(255, 255, 255);
       doc.setDrawColor(203, 213, 225);
       doc.setLineWidth(0.18);

@@ -5,12 +5,14 @@ import { resolveValidationContext } from './validationContext';
 import {
   applyFooterGovernance,
   applyInstitutionalDocumentHeader,
+  applyWinAnsiFallbackToDoc,
   buildDocumentCode,
   buildPdfFilename,
   buildValidationUrl,
   createPdfContext,
   drawArrBlueprint,
   formatDateTime,
+  resolveCompanyNameWithoutCnpj,
   sanitize,
 } from '@/lib/pdf-system';
 
@@ -28,7 +30,11 @@ export async function generateArrPdf(
   const { default: autoTable } = await import('jspdf-autotable');
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, 'operational');
+  ctx.standardLayout = true;
+  ctx.isDraft = Boolean(options?.draftWatermark);
+
   const validationContext = await resolveValidationContext('arrs', arr.id);
   const code =
     validationContext.documentCode ||
@@ -36,18 +42,26 @@ export async function generateArrPdf(
     buildDocumentCode('ARR', arr.id || arr.titulo, arr.data);
 
   const logoUrl = await resolveCompanyLogoDataUrl(arr.company);
+  const companyWithCnpj = arr.company as
+    | (Arr['company'] & { cnpj?: string })
+    | undefined;
+  const companyName = resolveCompanyNameWithoutCnpj(
+    arr.company?.razao_social || arr.company_id,
+    companyWithCnpj?.cnpj,
+  );
 
   ctx.y = applyInstitutionalDocumentHeader(ctx, {
     title: 'ANÁLISE DE RISCO RÁPIDA',
-    subtitle:
-      'Registro simplificado para formalização de condição observada, risco e ação imediata em campo',
+    subtitle: '',
     code,
-    date: arr.data,
+    codeLabel: 'Código',
+    date: formatDateTime(arr.data),
     status: sanitize(arr.status),
     version: '1',
-    company: sanitize(arr.company?.razao_social || arr.company_id),
+    company: sanitize(companyName),
     site: sanitize(arr.site?.nome || arr.site_id),
     logoUrl,
+    compactOnRepeat: false,
   });
 
   await drawArrBlueprint(

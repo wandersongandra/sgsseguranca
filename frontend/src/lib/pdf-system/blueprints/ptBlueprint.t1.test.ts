@@ -161,7 +161,7 @@ async function renderPtAndCollectText(
   applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "compliance");
   ctx.isDraft = draft;
-  ctx.pilotStandardLayout = true;
+  ctx.standardLayout = true;
 
   const company = (pt as Pt & { company?: { razao_social?: string } }).company;
   ctx.y = applyInstitutionalDocumentHeader(ctx, {

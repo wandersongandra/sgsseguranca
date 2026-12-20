@@ -328,3 +328,18 @@ export function buildPdfFilename(prefix: string, title: string, date?: string | 
   const safeDate = formatDate(date).replace(/\//g, "-");
   return `${prefix}_${safeTitle}_${safeDate}.pdf`;
 }
+
+export function resolveCompanyNameWithoutCnpj(
+  razaoSocial?: string | null,
+  cnpj?: string | null,
+): string {
+  const name = String(razaoSocial || "").trim();
+  if (!name) return "";
+  const digits = String(cnpj || "").replace(/\D/g, "");
+  const suffix = /\s*[·\-–|,]?\s*CNPJ\s*:?\s*([\d.\-/\s]+)\s*$/i.exec(name);
+  if (!suffix) return name;
+  const suffixDigits = (suffix[1] ?? "").replace(/\D/g, "");
+  if (digits && suffixDigits && suffixDigits !== digits) return name;
+  const stripped = name.slice(0, suffix.index).trim();
+  return stripped || name;
+}

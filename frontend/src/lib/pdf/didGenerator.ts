@@ -5,12 +5,14 @@ import { resolveValidationContext } from "./validationContext";
 import {
   applyFooterGovernance,
   applyInstitutionalDocumentHeader,
+  applyWinAnsiFallbackToDoc,
   buildDocumentCode,
   buildPdfFilename,
   buildValidationUrl,
   createPdfContext,
   drawDidBlueprint,
   formatDateTime,
+  resolveCompanyNameWithoutCnpj,
   sanitize,
 } from '@/lib/pdf-system';
 
@@ -28,7 +30,11 @@ export async function generateDidPdf(
   const { default: autoTable } = await import('jspdf-autotable');
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, 'operational');
+  ctx.standardLayout = true;
+  ctx.isDraft = Boolean(options?.draftWatermark);
+
   const validationContext = await resolveValidationContext('dids', did.id);
   const code =
     validationContext.documentCode ||
@@ -36,17 +42,26 @@ export async function generateDidPdf(
 
   // Fetch company logo if available
   const logoUrl = await resolveCompanyLogoDataUrl(did.company);
+  const companyWithCnpj = did.company as
+    | (Did['company'] & { cnpj?: string })
+    | undefined;
+  const companyName = resolveCompanyNameWithoutCnpj(
+    did.company?.razao_social || did.company_id,
+    companyWithCnpj?.cnpj,
+  );
 
   ctx.y = applyInstitutionalDocumentHeader(ctx, {
     title: 'DIÁLOGO DO INÍCIO DO DIA',
-    subtitle: 'Documento operacional de alinhamento da atividade programada para o início do turno',
+    subtitle: '',
     code,
+    codeLabel: 'Código',
     date: formatDateTime(did.data),
     status: sanitize(did.status),
     version: '1',
-    company: sanitize(did.company?.razao_social || did.company_id),
+    company: sanitize(companyName),
     site: sanitize(did.site?.nome || did.site_id),
     logoUrl,
+    compactOnRepeat: false,
   });
 
   await drawDidBlueprint(

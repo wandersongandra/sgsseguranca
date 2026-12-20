@@ -1,0 +1,143 @@
+import { jsPDF } from 'jspdf';
+import { ChecklistsService } from './checklists.service';
+import type { Checklist } from './entities/checklist.entity';
+import {
+  STANDARD_PDF,
+  wrapTextToWidth,
+} from '../../shared/services/pdf-standard-jspdf';
+
+function captureJsPdfTextCalls(): {
+  captured: string[];
+  restore: () => void;
+} {
+  const captured: string[] = [];
+  const api = jsPDF.API;
+  const listener = function (this: jsPDF) {
+    const origText = this.text.bind(this) as (
+      text: string | string[],
+      ...rest: unknown[]
+    ) => jsPDF;
+    this.text = ((text: string | string[], ...rest: unknown[]) => {
+      if (Array.isArray(text)) {
+        for (const item of text) captured.push(String(item));
+      } else {
+        captured.push(String(text));
+      }
+      return origText(text, ...rest);
+    }) as jsPDF['text'];
+  };
+  const entry: [string, (this: jsPDF) => void] = ['initialized', listener];
+  api.events.push(entry);
+  return {
+    captured,
+    restore: () => {
+      const idx = api.events.indexOf(entry);
+      if (idx >= 0) api.events.splice(idx, 1);
+    },
+  };
+}
+
+describe('ChecklistsService.generatePdf (Onda C1 Variante B — T1 e critérios de aceite)', () => {
+  it('renderiza 100% da fixture Checklist na Variante B, título Assinaturas único, URL completa e sem estouro', async () => {
+    const service = Object.create(
+      ChecklistsService.prototype,
+    ) as ChecklistsService;
+
+    Object.assign(service, {
+      documentStorageService: {
+        downloadFileBuffer: jest.fn(),
+        referenceForExistingObject: jest.fn(),
+      },
+      publicValidationGrantService: {
+        issueToken: jest.fn().mockResolvedValue('AAAA-BBBB-CCCC-DDDD'),
+      },
+      signaturesService: {
+        findByDocument: jest.fn().mockResolvedValue([
+          {
+            id: 'sig-1',
+            type: 'digital',
+            user: { nome: 'Eng. Paula Ribeiro' },
+            signed_at: new Date('2026-06-16T09:30:00.000Z'),
+            created_at: new Date('2026-06-16T09:30:00.000Z'),
+            signature_data: null,
+          },
+        ]),
+      },
+      logger: { error: jest.fn(), warn: jest.fn() },
+    });
+
+    const checklist = {
+      id: 'chk-be-t1-001',
+      titulo: 'Checklist de Inspeção de Guindaste',
+      descricao: 'Verificação pré-operacional >= 10t -> aprovação ✓.',
+      categoria: 'Içamento',
+      periodicidade: 'Diário',
+      equipamento: 'Guindaste Móvel 50t',
+      data: new Date('2026-06-16T08:00:00.000Z'),
+      status: 'Conforme',
+      company_id: 'comp-1',
+      site_id: 'site-1',
+      company: {
+        razao_social: 'EMPRESA SINTETICA CHK LTDA · CNPJ 12.345.678/0001-90',
+        cnpj: '12.345.678/0001-90',
+      },
+      site: { nome: 'Pátio de Cargas Sul' },
+      inspetor: { nome: 'Eng. Paula Ribeiro' },
+      itens: [
+        {
+          topico_id: 'top-1',
+          topico_titulo: 'Freios e cabos',
+          ordem_item: 1,
+          item: 'Cabo de aço sem fios rompidos?',
+          tipo_resposta: 'sim_nao',
+          status: 'sim',
+          observacao: 'Inspeção visual aprovada.',
+        },
+      ],
+    } as unknown as Checklist;
+
+    const { captured, restore } = captureJsPdfTextCalls();
+    try {
+      const pdfBuffer = await service.generatePdf(checklist);
+      expect(pdfBuffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+
+      const allText = captured.join(' ');
+      const compact = allText.replace(/\s+/g, '');
+
+      const assinaturasHeadings = captured.filter(
+        (s) => s.trim().toUpperCase() === 'ASSINATURAS',
+      );
+      expect(assinaturasHeadings).toHaveLength(1);
+
+      expect(allText).toContain('EMPRESA SINTETICA CHK LTDA');
+      expect(allText).not.toContain('EMPRESA SINTETICA CHK LTDA · CNPJ');
+      expect(allText).toContain('Cabo de aço sem fios rompidos?');
+      expect(allText).toContain('>= 10t -> aprovação OK.');
+      expect(allText).toContain('Eng. Paula Ribeiro');
+      expect(compact).toContain('/validar/CHK-');
+      expect(compact).toContain('token=AAAA-BBBB-CCCC-DDDD');
+      expect(allText).not.toContain('...');
+      expect(allText).not.toContain('…');
+
+      const probe = new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4',
+      });
+      const textMaxW =
+        STANDARD_PDF.margin +
+        STANDARD_PDF.contentWidth -
+        (STANDARD_PDF.margin + 4 + 24 + 5) -
+        4;
+      probe.setFont('helvetica', 'normal');
+      probe.setFontSize(6.8);
+      const sampleUrl =
+        'https://app.sgsseguranca.com.br/validar/CHK-2026-0001?token=AAAA-BBBB-CCCC-DDDD';
+      for (const line of wrapTextToWidth(probe, sampleUrl, textMaxW)) {
+        expect(probe.getTextWidth(line)).toBeLessThanOrEqual(textMaxW + 0.5);
+      }
+    } finally {
+      restore();
+    }
+  });
+});

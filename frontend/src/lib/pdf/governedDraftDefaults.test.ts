@@ -40,6 +40,7 @@ jest.mock('./validationContext', () => ({
 jest.mock('@/lib/pdf-system', () => ({
   applyFooterGovernance: jest.fn(),
   applyInstitutionalDocumentHeader: jest.fn(() => 20),
+  applyWinAnsiFallbackToDoc: jest.fn(),
   buildDocumentCode: jest.fn(() => 'DOC-2026-ABC12345'),
   buildPdfFilename: jest.fn(() => 'DOCUMENTO_TESTE.pdf'),
   buildValidationUrl: jest.fn(() => 'https://example.com/validate'),
@@ -52,6 +53,7 @@ jest.mock('@/lib/pdf-system', () => ({
   drawNcBlueprint: jest.fn(async () => undefined),
   formatDate: jest.fn(() => '05/05/2026'),
   formatDateTime: jest.fn(() => '05/05/2026 10:00'),
+  resolveCompanyNameWithoutCnpj: jest.fn((value: unknown) => String(value ?? '')),
   sanitize: jest.fn((value: unknown) => String(value ?? '')),
 }));
 

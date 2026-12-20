@@ -1,15 +1,11 @@
 import { drawArrBlueprint } from './arrBlueprint';
 
-const drawDocumentIdentityRail = jest.fn();
-const drawExecutiveSummaryStrip = jest.fn();
 const drawGovernanceClosingBlock = jest.fn().mockResolvedValue(undefined);
 const drawMetadataGrid = jest.fn();
 const drawNarrativeSection = jest.fn();
 const drawParticipantTable = jest.fn();
 
 jest.mock('../components', () => ({
-  drawDocumentIdentityRail: (...args: unknown[]) => drawDocumentIdentityRail(...args),
-  drawExecutiveSummaryStrip: (...args: unknown[]) => drawExecutiveSummaryStrip(...args),
   drawGovernanceClosingBlock: (...args: unknown[]) => drawGovernanceClosingBlock(...args),
   drawMetadataGrid: (...args: unknown[]) => drawMetadataGrid(...args),
   drawNarrativeSection: (...args: unknown[]) => drawNarrativeSection(...args),
@@ -56,18 +52,28 @@ describe('drawArrBlueprint', () => {
       expect.anything(),
       expect.objectContaining({
         title: 'Rastreabilidade do PDF final',
+        fields: expect.arrayContaining([
+          {
+            label: 'Hash SHA-256 do PDF',
+            value: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          },
+        ]),
       }),
     );
     expect(drawMetadataGrid).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        title: 'Contexto documental',
-        fields: expect.arrayContaining([{ label: 'Data do documento', value: '19/04/2026' }]),
+        title: 'Identificação e avaliação de risco',
+        fields: expect.arrayContaining([
+          { label: 'Código', value: 'ARR-2026-ARR1' },
+          { label: 'Data do documento', value: '19/04/2026' },
+        ]),
       }),
     );
     expect(drawGovernanceClosingBlock).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
+        title: 'Autenticidade e verificação',
         hash: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
       }),
     );
@@ -81,6 +87,8 @@ describe('drawArrBlueprint', () => {
           role: 'Rigger',
         }),
       ],
+      undefined,
+      { fullWidth: true },
     );
   });
 });

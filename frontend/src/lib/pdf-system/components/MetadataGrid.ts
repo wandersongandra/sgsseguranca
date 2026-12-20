@@ -114,7 +114,7 @@ export function drawMetadataGrid(ctx: PdfContext, options: MetadataGridOptions) 
       totalHeight += row.rowHeight;
     });
 
-    if (ctx.pilotStandardLayout) {
+    if (ctx.standardLayout) {
       doc.setFillColor(255, 255, 255);
       doc.setDrawColor(203, 213, 225);
       doc.setLineWidth(0.18);
@@ -197,7 +197,7 @@ export function drawMetadataGrid(ctx: PdfContext, options: MetadataGridOptions) 
     const nextRow = rowGroups[cursor];
     // Piloto (PT): considera o topo real da página após o cabeçalho repetido.
     // Demais documentos mantêm o comportamento de main.
-    const topBound = ctx.pilotStandardLayout
+    const topBound = ctx.standardLayout
       ? Math.max(PDF_SAFE_TOP, ctx.pageTop ?? ctx.margin)
       : Math.max(PDF_SAFE_TOP, ctx.margin);
     const freshPageAvailableHeight =

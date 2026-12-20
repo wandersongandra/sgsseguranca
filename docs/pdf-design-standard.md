@@ -47,6 +47,10 @@ A Variante B ("SGS forte") é o **padrão visual oficial do SGS** para todos os 
 
 ---
 
+### 3.1 Ativação por documento durante o rollout (`ctx.standardLayout`)
+- Nos renderizadores jsPDF do frontend (`frontend/src/lib/pdf-system/`), a Variante B é ativada por documento via `ctx.standardLayout = true` (opt-in por documento durante o rollout, preservando os documentos fora da onda atual).
+- **O último PR de rollout remove a flag `ctx.standardLayout` e todos os caminhos de layout legados**, tornando a Variante B o único caminho de renderização do sistema.
+
 ## 4. Cor de Destaque Única (R3) e Tokens Canônicos
 
 - **Cor de destaque única:** `industrialBlue` = `#1F4E79` (`RGB(31, 78, 121)`).

@@ -1,17 +1,11 @@
 import { drawDidBlueprint } from './didBlueprint';
 
-const drawDocumentIdentityRail = jest.fn();
-const drawExecutiveSummaryStrip = jest.fn();
 const drawGovernanceClosingBlock = jest.fn().mockResolvedValue(undefined);
 const drawMetadataGrid = jest.fn();
 const drawNarrativeSection = jest.fn();
 const drawParticipantTable = jest.fn();
 
 jest.mock('../components', () => ({
-  drawDocumentIdentityRail: (...args: unknown[]) =>
-    drawDocumentIdentityRail(...args),
-  drawExecutiveSummaryStrip: (...args: unknown[]) =>
-    drawExecutiveSummaryStrip(...args),
   drawGovernanceClosingBlock: (...args: unknown[]) =>
     drawGovernanceClosingBlock(...args),
   drawMetadataGrid: (...args: unknown[]) => drawMetadataGrid(...args),
@@ -27,7 +21,7 @@ describe('drawDidBlueprint', () => {
     jest.clearAllMocks();
   });
 
-  it('organiza o PDF do DID com leitura rapida, contexto do turno e participantes', async () => {
+  it('organiza o PDF do DID na Variante B com identificação, contexto do turno e participantes', async () => {
     await drawDidBlueprint(
       {} as never,
       jest.fn() as never,
@@ -62,35 +56,16 @@ describe('drawDidBlueprint', () => {
       'https://example.com/validar/DID-2026-DID1?module=did',
     );
 
-    expect(drawDocumentIdentityRail).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        documentType: 'DID',
-        criticality: 'Controlado',
-      }),
-    );
-
-    expect(drawExecutiveSummaryStrip).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        title: 'Leitura rápida do turno',
-        metrics: expect.arrayContaining([
-          expect.objectContaining({
-            label: 'Frente de trabalho',
-            value: 'Galpão 02',
-          }),
-          expect.objectContaining({
-            label: 'Responsável',
-            value: 'Maria Técnica',
-          }),
-        ]),
-      }),
-    );
-
     expect(drawMetadataGrid).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        title: 'Contexto do turno',
+        title: 'Identificação e contexto do turno',
+        fields: expect.arrayContaining([
+          expect.objectContaining({ label: 'Código', value: 'DID-2026-DID1' }),
+          expect.objectContaining({ label: 'Criticidade', value: 'Controlado' }),
+          expect.objectContaining({ label: 'Frente de trabalho', value: 'Galpão 02' }),
+          expect.objectContaining({ label: 'Responsável pelo alinhamento', value: 'Maria Técnica' }),
+        ]),
       }),
     );
 
@@ -116,12 +91,14 @@ describe('drawDidBlueprint', () => {
           role: 'Sinaleira',
         }),
       ],
+      undefined,
+      { fullWidth: true },
     );
 
     expect(drawGovernanceClosingBlock).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        title: 'Governança e autenticidade',
+        title: 'Autenticidade e verificação',
       }),
     );
   });

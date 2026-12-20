@@ -13,6 +13,7 @@ jest.mock("./validationContext", () => ({
 jest.mock("@/lib/pdf-system", () => ({
   applyFooterGovernance: jest.fn(),
   applyInstitutionalDocumentHeader: jest.fn(() => 24),
+  applyWinAnsiFallbackToDoc: jest.fn(),
   buildDocumentCode: jest.fn(() => "CHK-2026-TESTE0001"),
   buildPdfFilename: jest.fn(() => "CHECKLIST_TESTE.pdf"),
   buildValidationUrl: jest.fn(
@@ -21,6 +22,7 @@ jest.mock("@/lib/pdf-system", () => ({
   createPdfContext: jest.fn((doc: unknown) => ({ doc, y: 0 })),
   drawChecklistBlueprint: jest.fn(async () => undefined),
   formatDateTime: jest.fn(() => "15/05/2026 11:30"),
+  resolveCompanyNameWithoutCnpj: jest.fn((value: unknown) => String(value ?? "")),
   sanitize: jest.fn((value: unknown) => String(value ?? "")),
 }));
 

@@ -1,9 +1,12 @@
 import type { Arr } from '@/services/arrsService';
 import type { AutoTableFn, PdfContext } from '../core/types';
-import { formatDate, formatDateTime, sanitize } from '../core/format';
 import {
-  drawDocumentIdentityRail,
-  drawExecutiveSummaryStrip,
+  formatDate,
+  formatDateTime,
+  resolveCompanyNameWithoutCnpj,
+  sanitize,
+} from '../core/format';
+import {
   drawGovernanceClosingBlock,
   drawMetadataGrid,
   drawNarrativeSection,
@@ -39,18 +42,6 @@ const ARR_SEVERITY_LABEL: Record<string, string> = {
   critica: 'Crítica',
 };
 
-function buildStatusTone(status: string) {
-  if (status === 'tratada') return 'success' as const;
-  if (status === 'analisada') return 'info' as const;
-  if (status === 'rascunho') return 'warning' as const;
-  return 'default' as const;
-}
-
-function buildCriticality(arr: Arr) {
-  if (arr.status === 'arquivada') return 'Arquivado';
-  return ARR_RISCO_LABEL[arr.nivel_risco] ?? 'Baixo';
-}
-
 export async function drawArrBlueprint(
   ctx: PdfContext,
   autoTable: AutoTableFn,
@@ -62,66 +53,43 @@ export async function drawArrBlueprint(
   const hasFinalPdfMetadata = Boolean(
     arr.document_code || arr.final_pdf_hash_sha256 || arr.pdf_generated_at || arr.emitted_by,
   );
+  const companyWithCnpj = arr.company as
+    | (Arr['company'] & { cnpj?: string })
+    | undefined;
+  const companyName = resolveCompanyNameWithoutCnpj(
+    arr.company?.razao_social || arr.company_id,
+    companyWithCnpj?.cnpj,
+  );
 
-  drawDocumentIdentityRail(ctx, {
-    documentType: 'ARR',
-    criticality: buildCriticality(arr),
-    documentClass: 'Operacional',
-  });
-
-  drawExecutiveSummaryStrip(ctx, {
-    title: 'Síntese executiva',
-    summary:
-      'Registro enxuto para formalizar uma análise rápida de risco, a condição observada em campo e o tratamento imediato definido pela equipe.',
-    metrics: [
-      {
-        label: 'Atividade principal',
-        value: sanitize(arr.atividade_principal),
-        tone: 'info',
-      },
+  drawMetadataGrid(ctx, {
+    title: 'Identificação e avaliação de risco',
+    columns: 2,
+    fields: [
+      { label: 'Código', value: code },
+      { label: 'Título', value: arr.titulo },
+      { label: 'Empresa', value: companyName || arr.company_id },
+      ...(companyWithCnpj?.cnpj
+        ? [{ label: 'CNPJ', value: sanitize(companyWithCnpj.cnpj) }]
+        : []),
+      { label: 'Data', value: formatDate(arr.data) },
+      { label: 'Status', value: ARR_STATUS_LABEL[arr.status] ?? sanitize(arr.status) },
+      { label: 'Site / Obra', value: arr.site?.nome || arr.site_id },
+      { label: 'Frente de trabalho', value: arr.frente_trabalho },
+      { label: 'Atividade principal', value: sanitize(arr.atividade_principal) },
+      { label: 'Responsável', value: arr.responsavel?.nome || arr.responsavel_id },
       {
         label: 'Nível de risco',
         value: ARR_RISCO_LABEL[arr.nivel_risco] ?? sanitize(arr.nivel_risco),
-        tone: arr.nivel_risco === 'critico' || arr.nivel_risco === 'alto' ? 'warning' : 'default',
       },
       {
         label: 'Probabilidade',
         value: ARR_PROBABILITY_LABEL[arr.probabilidade] ?? sanitize(arr.probabilidade),
-        tone: 'default',
       },
       {
         label: 'Severidade',
         value: ARR_SEVERITY_LABEL[arr.severidade] ?? sanitize(arr.severidade),
-        tone: 'default',
       },
-      {
-        label: 'Status',
-        value: ARR_STATUS_LABEL[arr.status] ?? sanitize(arr.status),
-        tone: buildStatusTone(arr.status),
-      },
-      {
-        label: 'Participantes',
-        value: participantCount,
-        tone: participantCount > 0 ? 'success' : 'warning',
-      },
-    ],
-  });
-
-  drawMetadataGrid(ctx, {
-    title: 'Contexto documental',
-    columns: 2,
-    fields: [
-      { label: 'Título', value: arr.titulo },
-      { label: 'Empresa', value: arr.company?.razao_social || arr.company_id },
-      { label: 'Data', value: formatDate(arr.data) },
-      { label: 'Site / Obra', value: arr.site?.nome || arr.site_id },
-      { label: 'Frente de trabalho', value: arr.frente_trabalho },
-      {
-        label: 'Responsável',
-        value: arr.responsavel?.nome || arr.responsavel_id,
-      },
-      // The database creation timestamp is an audit fact and must not be
-      // presented as the historical date of the field activity.
+      { label: 'Participantes', value: participantCount },
       { label: 'Data do documento', value: formatDate(arr.data) },
       { label: 'Última atualização', value: formatDateTime(arr.updated_at) },
     ],
@@ -135,9 +103,9 @@ export async function drawArrBlueprint(
         { label: 'Código documental', value: code },
         {
           label: 'Hash SHA-256 do PDF',
-          value: arr.final_pdf_hash_sha256
-            ? `${arr.final_pdf_hash_sha256.slice(0, 32)}...`
-            : 'Gerado no registro governado após emissão',
+          value:
+            arr.final_pdf_hash_sha256 ||
+            'Gerado no registro governado após emissão',
         },
         { label: 'PDF gerado em', value: formatDateTime(arr.pdf_generated_at) },
         { label: 'Emitido por', value: arr.emitted_by?.nome },
@@ -188,6 +156,8 @@ export async function drawArrBlueprint(
       name: participant.nome,
       role: participant.funcao,
     })),
+    undefined,
+    { fullWidth: true },
   );
 
   await drawGovernanceClosingBlock(ctx, {
@@ -195,7 +165,7 @@ export async function drawArrBlueprint(
     code,
     url: validationUrl,
     hash: arr.final_pdf_hash_sha256 || undefined,
-    title: 'Governança e autenticidade',
-    subtitle: 'Valide o documento pelo QR Code ou pelo código público.',
+    title: 'Autenticidade e verificação',
+    subtitle: 'Valide o documento pelo QR Code, pelo código público ou pela URL abaixo.',
   });
 }

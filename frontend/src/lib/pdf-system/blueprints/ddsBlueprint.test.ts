@@ -1,8 +1,6 @@
 import { drawDdsBlueprint } from "./ddsBlueprint";
 
-const drawDocumentIdentityRail = jest.fn();
 const drawEvidenceGallery = jest.fn().mockResolvedValue(undefined);
-const drawExecutiveSummaryStrip = jest.fn();
 const drawGovernanceClosingBlock = jest.fn().mockResolvedValue(undefined);
 const drawMetadataGrid = jest.fn();
 const drawNarrativeSection = jest.fn();
@@ -10,11 +8,7 @@ const drawSemanticTable = jest.fn();
 const drawParticipantTable = jest.fn();
 
 jest.mock("../components", () => ({
-  drawDocumentIdentityRail: (...args: unknown[]) =>
-    drawDocumentIdentityRail(...args),
   drawEvidenceGallery: (...args: unknown[]) => drawEvidenceGallery(...args),
-  drawExecutiveSummaryStrip: (...args: unknown[]) =>
-    drawExecutiveSummaryStrip(...args),
   drawGovernanceClosingBlock: (...args: unknown[]) =>
     drawGovernanceClosingBlock(...args),
   drawMetadataGrid: (...args: unknown[]) => drawMetadataGrid(...args),
@@ -31,7 +25,7 @@ describe("drawDdsBlueprint", () => {
     jest.clearAllMocks();
   });
 
-  it("nao informa validade e inclui fotos da equipe na galeria", async () => {
+  it("inclui contexto documental, participantes full-width e fotos da equipe na galeria", async () => {
     await drawDdsBlueprint(
       {} as never,
       jest.fn() as never,
@@ -82,9 +76,14 @@ describe("drawDdsBlueprint", () => {
       "https://example.com/validar/DDS-2026-TESTE",
     );
 
-    expect(drawDocumentIdentityRail).toHaveBeenCalledWith(
+    expect(drawMetadataGrid).toHaveBeenCalledWith(
       expect.anything(),
-      expect.not.objectContaining({ validity: expect.anything() }),
+      expect.objectContaining({
+        title: "Identificação e contexto documental",
+        fields: expect.arrayContaining([
+          expect.objectContaining({ label: "Código", value: "DDS-2026-TESTE" }),
+        ]),
+      }),
     );
 
     expect(drawEvidenceGallery).toHaveBeenCalledWith(
@@ -105,6 +104,7 @@ describe("drawDdsBlueprint", () => {
     expect(drawGovernanceClosingBlock).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
+        title: "Autenticidade e verificação",
         signatures: [
           expect.objectContaining({
             name: "Joao",
@@ -124,12 +124,12 @@ describe("drawDdsBlueprint", () => {
           role: "Operador",
         }),
       ],
-      // signedUserIds — Set construído a partir das assinaturas existentes
       expect.any(Set),
+      { fullWidth: true },
     );
   });
 
-  it("inclui rastreabilidade e hash do PDF final no bloco de governanca", async () => {
+  it("inclui rastreabilidade e hash do PDF final no bloco de autenticidade", async () => {
     await drawDdsBlueprint(
       {} as never,
       jest.fn() as never,
@@ -271,4 +271,3 @@ describe("drawDdsBlueprint", () => {
     );
   });
 });
-
