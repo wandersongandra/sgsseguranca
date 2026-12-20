@@ -261,6 +261,163 @@ function buildComparisonSheet({
   );
 }
 
+
+const TEXT_ALLOWLIST_PATH = path.resolve(
+  __dirname,
+  'pdf-gallery-text-allowlist.json',
+);
+
+function normalizeAllowlistToken(token) {
+  return String(token || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function loadTextAllowlist() {
+  if (!fs.existsSync(TEXT_ALLOWLIST_PATH)) {
+    return { global: new Set(), documents: {} };
+  }
+  const parsed = JSON.parse(fs.readFileSync(TEXT_ALLOWLIST_PATH, 'utf8'));
+  const globalSet = new Set(
+    Array.isArray(parsed.global)
+      ? parsed.global.map(normalizeAllowlistToken).filter(Boolean)
+      : [],
+  );
+  const documents = {};
+  const rawDocs = parsed.documents && typeof parsed.documents === 'object'
+    ? parsed.documents
+    : {};
+  for (const [slug, list] of Object.entries(rawDocs)) {
+    documents[slug] = new Set(
+      Array.isArray(list)
+        ? list.map(normalizeAllowlistToken).filter(Boolean)
+        : [],
+    );
+  }
+  return { global: globalSet, documents };
+}
+
+function extractPdfText(pdfPath) {
+  return execFileSync('pdftotext', [pdfPath, '-'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+function tokenizePdfText(rawText) {
+  let text = String(rawText || '');
+  // Strip multi-line wrapped verification/QR URLs (absolute or relative)
+  text = text.replace(
+    /(?:https?:\/\/|\/(?:public|validar)\/)[^\s)]+(?:\r?\n[ \t]*[A-Za-z0-9_~%&=+.\/?-]{3,})*/gi,
+    ' ',
+  );
+  // Normalize ISO timestamps and ISO dates to dd/mm/yyyy (drops per-run time)
+  text = text.replace(
+    /\b(20\d{2})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b/gi,
+    '$3/$2/$1',
+  );
+  text = text.replace(/\b(20\d{2})-(\d{2})-(\d{2})\b/g, '$3/$2/$1');
+  // Strip page counters ("Página X de Y")
+  text = text.replace(/p[aá]gina\s+\d+\s+de\s+\d+/gi, ' ');
+  // Strip per-run datetime-with-seconds (e.g. Date.now() - 5h crossing midnight) and bare times
+  text = text.replace(/\b\d{2}\/\d{2}\/20\d{2},?\s+\d{1,2}:\d{2}:\d{2}\b/g, ' ');
+  text = text.replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ');
+  // Strip UUIDs and hex hashes
+  text = text.replace(
+    /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+    ' ',
+  );
+  text = text.replace(/\b[0-9a-f]{16,64}\b/gi, ' ');
+  // Strip run-specific synthetic generated codes (random hex/alnum suffix)
+  text = text.replace(
+    /\b(?:nonconformity|nformity|arr|dds|did|rdo|chk|pt|nc|apr|cat|epi|aud|dos|rel|rfp|rpt)-?20\d{2}-?(?:[a-z0-9]{2,4}-?)?[0-9a-f]{6,10}\b/gi,
+    ' ',
+  );
+  text = text.replace(/\b(?:apr|nc)-?[0-9a-f]{8,12}\b/gi, ' ');
+  text = text
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const matches = text.match(/[a-z0-9]+(?:[\/.-][a-z0-9]+)*/g) || [];
+  return new Set(matches);
+}
+
+function findPdfPathForSlug(runDir, slug) {
+  const pdfsDir = childPath(runDir, 'pdfs');
+  if (!fs.existsSync(pdfsDir)) return null;
+  const pdfPath = childPath(pdfsDir, `${slug}.pdf`);
+  return fs.existsSync(pdfPath) ? pdfPath : null;
+}
+
+function diffDocumentTokens(beforeTokens, afterTokens, globalAllow, docAllow) {
+  const allowlistedMissing = [];
+  const unexpectedMissing = [];
+  for (const token of [...beforeTokens].sort()) {
+    if (afterTokens.has(token)) continue;
+    const isAllowed = globalAllow.has(token) || docAllow.has(token);
+    (isAllowed ? allowlistedMissing : unexpectedMissing).push(token);
+  }
+  return { allowlistedMissing, unexpectedMissing };
+}
+
+function runDataLossCheck(beforeRun, afterRun) {
+  const allowlist = loadTextAllowlist();
+  const beforeSet = new Set(beforeRun.slugs);
+  const sharedSlugs = afterRun.slugs.filter((slug) => beforeSet.has(slug));
+  const documents = [];
+  let totalUnexpectedTokens = 0;
+
+  for (const slug of sharedSlugs) {
+    const beforePdf = findPdfPathForSlug(beforeRun.dir, slug);
+    const afterPdf = findPdfPathForSlug(afterRun.dir, slug);
+    if (!beforePdf || !afterPdf) continue;
+
+    const diff = diffDocumentTokens(
+      tokenizePdfText(extractPdfText(beforePdf)),
+      tokenizePdfText(extractPdfText(afterPdf)),
+      allowlist.global,
+      allowlist.documents[slug] || new Set(),
+    );
+    totalUnexpectedTokens += diff.unexpectedMissing.length;
+    documents.push({ slug, ...diff });
+  }
+
+  return {
+    beforeRunId: beforeRun.runId,
+    afterRunId: afterRun.runId,
+    checkedDocuments: documents.length,
+    failedDocuments: documents.filter((d) => d.unexpectedMissing.length > 0)
+      .length,
+    totalUnexpectedTokens,
+    documents,
+  };
+}
+
+function appendDataLossSummaryLines(lines, report) {
+  if (!report) return;
+  const status =
+    report.totalUnexpectedTokens === 0 ? 'PASS (0 tokens inesperados)' : 'FAIL';
+  lines.push(
+    '### Verificação de perda de dados (pdftotext BEFORE vs AFTER)',
+    '',
+    `- Status: **${status}** (${report.beforeRunId} → ${report.afterRunId})`,
+    `- Documentos auditados: **${report.checkedDocuments}**`,
+    `- Documentos com perda inesperada: **${report.failedDocuments}** (${report.totalUnexpectedTokens} token(s))`,
+    '',
+  );
+
+  const failed = report.documents.filter((d) => d.unexpectedMissing.length > 0);
+  if (failed.length > 0) {
+    lines.push('| Documento | Tokens ausentes fora da allowlist |', '|---|---|');
+    for (const doc of failed) {
+      lines.push(`| ${doc.slug} | ${doc.unexpectedMissing.join(', ')} |`);
+    }
+    lines.push('');
+  }
+}
+
 function writeStepSummary(summary) {
   const stepSummaryPath = process.env.GITHUB_STEP_SUMMARY;
   if (!stepSummaryPath) return;
@@ -290,6 +447,7 @@ function writeStepSummary(summary) {
     }),
     '',
   ];
+  appendDataLossSummaryLines(lines, summary.dataLossReport);
   fs.appendFileSync(stepSummaryPath, lines.join('\n'), 'utf8');
 }
 
@@ -405,6 +563,8 @@ function main() {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
+  const dataLossReport = runDataLossCheck(runs[0], currentRun);
+
   const summary = {
     generatedAt: new Date().toISOString(),
     runs: runs.map(({ runId, sha, shortSha, slugs }) => ({
@@ -417,6 +577,7 @@ function main() {
     onlyInSomeRuns,
     totalSheets,
     sheetsWithMissingPages,
+    dataLossReport,
   };
 
   fs.writeFileSync(
@@ -428,6 +589,27 @@ function main() {
   console.log(
     `Comparação concluída: ${comparedDocuments.length} documentos, ${totalSheets} pranchas (${sheetsWithMissingPages} com "sem página").`,
   );
+  console.log(
+    `Verificação de perda de dados: ${dataLossReport.checkedDocuments} documentos auditados, ${dataLossReport.totalUnexpectedTokens} token(s) ausente(s) fora da allowlist.`,
+  );
+  if (dataLossReport.totalUnexpectedTokens > 0) {
+    for (const doc of dataLossReport.documents) {
+      if (doc.unexpectedMissing.length > 0) {
+        console.error(
+          `::error::Perda de conteúdo detectada em ${doc.slug}: ${doc.unexpectedMissing.join(', ')}`,
+        );
+      }
+    }
+    process.exitCode = 1;
+  }
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  loadTextAllowlist,
+  runDataLossCheck,
+  tokenizePdfText,
+};

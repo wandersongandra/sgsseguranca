@@ -21,6 +21,10 @@ export function drawNarrativeSection(
   const titleGap = 11.2;
   const bottomPadding = 4.2;
   const minHeight = titleGap + lineHeight + bottomPadding;
+  if (ctx.standardLayout && lines.length <= 6) {
+    const fullHeight = titleGap + lines.length * lineHeight + bottomPadding;
+    ensureSpace(ctx, fullHeight + 4);
+  }
   let cursor = 0;
   let isContinuation = false;
 
@@ -37,7 +41,7 @@ export function drawNarrativeSection(
       ? `${options.title} (continuação)`
       : options.title;
 
-    if (ctx.pilotStandardLayout) {
+    if (ctx.standardLayout) {
       doc.setFillColor(255, 255, 255);
       doc.setDrawColor(203, 213, 225);
       doc.setLineWidth(0.18);

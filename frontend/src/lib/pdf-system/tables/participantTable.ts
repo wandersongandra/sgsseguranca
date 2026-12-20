@@ -8,6 +8,7 @@ export function drawParticipantTable(
   title: string,
   participants: Array<{ name?: string | null; role?: string | null; userId?: string | null }>,
   signedUserIds?: Set<string>,
+  options?: { fullWidth?: boolean },
 ) {
   if (!participants.length) return;
 
@@ -15,7 +16,7 @@ export function drawParticipantTable(
   const numberColumnWidth = 12;
   const roleColumnWidth = showSigned ? 40 : 52;
   const signedColumnWidth = showSigned ? 20 : 0;
-  const tableWidth = ctx.contentWidth - 4;
+  const tableWidth = options?.fullWidth ? ctx.contentWidth : ctx.contentWidth - 4;
   const nameColumnWidth = tableWidth - numberColumnWidth - roleColumnWidth - signedColumnWidth;
 
   const head: string[][] = showSigned

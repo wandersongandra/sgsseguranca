@@ -219,7 +219,7 @@ export async function drawEvidenceGallery(ctx: PdfContext, options: EvidenceGall
   // Keep the gallery heading together with the first evidence row and away from the footer.
   ensureSpace(ctx, useDoubleColumn ? 102 : 82);
 
-  if (ctx.pilotStandardLayout) {
+  if (ctx.standardLayout) {
     // Piloto (Variante B): mesma faixa industrialBlue das demais seções.
     drawPilotSectionBand(ctx, options.title, ctx.y);
     moveY(ctx, 11.5);

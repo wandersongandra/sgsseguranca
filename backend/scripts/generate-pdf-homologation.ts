@@ -23,7 +23,11 @@ import {
   drawPtBlueprint,
   drawRdoBlueprint,
   drawTrainingBlueprint,
+  formatChecklistDocumentStatus,
+  formatDate,
   formatDateTime,
+  RDO_STATUS_LABEL,
+  resolveCompanyNameWithoutCnpj,
 } from '../../frontend/src/lib/pdf-system';
 import { generateDailyReportPdf } from '../../frontend/src/lib/pdf/dailyReportGenerator';
 import { generateMonthlyReportPdf } from '../../frontend/src/lib/pdf/monthlyReportGenerator';
@@ -1087,7 +1091,7 @@ async function main() {
   currentDocument = 'pt-template-final.pdf';
   await renderDocument('pt-template-final.pdf', 'critical', 'PT', pt.numero, 'portrait', async (ctx, code) => {
     applyWinAnsiFallbackToDoc(ctx.doc);
-    ctx.pilotStandardLayout = true;
+    ctx.standardLayout = true;
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
       title: 'PERMISSÃO DE TRABALHO',
       subtitle: '',
@@ -1109,6 +1113,22 @@ async function main() {
 
   currentDocument = 'checklist-template-final-assinado.pdf';
   await renderDocument('checklist-template-final-assinado.pdf', 'operational', 'CHK', checklist.titulo, 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.standardLayout = true;
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'CHECKLIST DE INSPEÇÃO',
+      subtitle: '',
+      code,
+      codeLabel: 'Código',
+      date: formatDate(checklist.data),
+      dateLabel: 'Data',
+      status: formatChecklistDocumentStatus(checklist.status),
+      version: '1',
+      company: syntheticCompanyName,
+      site: checklist.site?.nome,
+      logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
+    });
     await drawChecklistBlueprint(ctx, autoTable, checklist as any, signatures as any, code, buildValidationUrl(code));
   });
 
@@ -1143,6 +1163,22 @@ async function main() {
 
   currentDocument = 'dds-template-final-assinado.pdf';
   await renderDocument('dds-template-final-assinado.pdf', 'operational', 'DDS', dds.tema, 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.standardLayout = true;
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'DIÁLOGO DIÁRIO DE SEGURANÇA',
+      subtitle: '',
+      code,
+      codeLabel: 'Código',
+      date: formatDate(dds.data),
+      dateLabel: 'Data',
+      status: dds.status === 'publicado' ? 'Publicado' : dds.status,
+      version: '1',
+      company: syntheticCompanyName,
+      site: dds.site?.nome,
+      logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
+    });
     await drawDdsBlueprint(ctx, autoTable, dds as any, signatures as any, [], code, buildValidationUrl(code));
   });
 
@@ -1169,17 +1205,21 @@ async function main() {
 
   currentDocument = 'rdo-template-final-assinado.pdf';
   await renderDocument('rdo-template-final-assinado.pdf', 'operational', 'RDO', rdo.numero, 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.standardLayout = true;
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
-      title: 'RELATORIO DIARIO DE OBRA',
-      subtitle:
-        'Documento oficial de acompanhamento diario de producao, recursos, ocorrencias e condicoes operacionais de campo.',
-      code,
-      date: rdo.data,
-      status: rdo.status,
+      title: 'RELATÓRIO DIÁRIO DE OBRA',
+      subtitle: '',
+      code: rdo.numero,
+      codeLabel: 'Número do RDO',
+      date: formatDate(rdo.data),
+      dateLabel: 'Data',
+      status: RDO_STATUS_LABEL[rdo.status] ?? rdo.status,
       version: String(rdo.version),
-      company: rdo.company.razao_social,
+      company: resolveCompanyNameWithoutCnpj(rdo.company.razao_social),
       site: `${rdo.site.nome} - ${rdo.site.cidade}/${rdo.site.estado}`,
       logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
     });
 
     await drawRdoBlueprint(
@@ -1211,16 +1251,21 @@ async function main() {
 
   currentDocument = 'arr-template-final.pdf';
   await renderDocument('arr-template-final.pdf', 'operational', 'ARR', 'ARR-TESTE-001', 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.standardLayout = true;
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
       title: 'ANÁLISE DE RISCO RÁPIDA',
-      subtitle: 'Registro sintético para revisão visual do gerador de ARR.',
+      subtitle: '',
       code,
-      date: arrTemplate.data,
+      codeLabel: 'Código',
+      date: formatDate(arrTemplate.data),
+      dateLabel: 'Data',
       status: 'Tratada',
       version: '1',
       company: syntheticCompanyName,
       site: 'Unidade Sintética Norte',
       logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
     });
     await drawArrBlueprint(ctx, autoTable, arrTemplate as any, code, buildValidationUrl(code));
   });
@@ -1243,16 +1288,21 @@ async function main() {
 
   currentDocument = 'did-template-executado.pdf';
   await renderDocument('did-template-executado.pdf', 'operational', 'DID', 'DID-TESTE-001', 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.standardLayout = true;
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
       title: 'DIÁLOGO DO INÍCIO DO DIA',
-      subtitle: 'Alinhamento sintético de turno para revisão visual.',
+      subtitle: '',
       code,
-      date: didTemplate.data,
+      codeLabel: 'Código',
+      date: formatDate(didTemplate.data),
+      dateLabel: 'Data',
       status: 'Executado',
       version: '1',
       company: syntheticCompanyName,
       site: 'Unidade Sintética Norte',
       logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
     });
     await drawDidBlueprint(ctx, autoTable, didTemplate as any, code, buildValidationUrl(code));
   });
@@ -1308,7 +1358,7 @@ async function main() {
   const ptDraft = { ...pt, status: 'Pendente' };
   await renderDocument('pt-template-rascunho.pdf', 'critical', 'PT', pt.numero, 'portrait', async (ctx, code) => {
     applyWinAnsiFallbackToDoc(ctx.doc);
-    ctx.pilotStandardLayout = true;
+    ctx.standardLayout = true;
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
       title: 'PERMISSÃO DE TRABALHO',
       subtitle: '',
@@ -1331,7 +1381,7 @@ async function main() {
   currentDocument = 'pt-template-sem-logo.pdf';
   await renderDocument('pt-template-sem-logo.pdf', 'critical', 'PT', pt.numero, 'portrait', async (ctx, code) => {
     applyWinAnsiFallbackToDoc(ctx.doc);
-    ctx.pilotStandardLayout = true;
+    ctx.standardLayout = true;
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
       title: 'PERMISSÃO DE TRABALHO',
       subtitle: '',
@@ -1360,29 +1410,65 @@ async function main() {
   currentDocument = 'checklist-template-rascunho.pdf';
   const checklistDraft = { ...checklist, status: 'Pendente' };
   await renderDocument('checklist-template-rascunho.pdf', 'operational', 'CHK', checklist.titulo, 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.standardLayout = true;
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'CHECKLIST DE INSPEÇÃO',
+      subtitle: '',
+      code,
+      codeLabel: 'Código',
+      date: formatDate(checklistDraft.data),
+      dateLabel: 'Data',
+      status: 'Rascunho',
+      version: '1',
+      company: syntheticCompanyName,
+      site: checklistDraft.site?.nome,
+      logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
+    });
     await drawChecklistBlueprint(ctx, autoTable, checklistDraft as any, [], code, buildValidationUrl(code));
   }, true);
 
   currentDocument = 'dds-template-rascunho.pdf';
   const ddsDraft = { ...dds, status: 'rascunho' };
   await renderDocument('dds-template-rascunho.pdf', 'operational', 'DDS', dds.tema, 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.standardLayout = true;
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'DIÁLOGO DIÁRIO DE SEGURANÇA',
+      subtitle: '',
+      code,
+      codeLabel: 'Código',
+      date: formatDate(ddsDraft.data),
+      dateLabel: 'Data',
+      status: 'Rascunho',
+      version: '1',
+      company: syntheticCompanyName,
+      site: ddsDraft.site?.nome,
+      logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
+    });
     await drawDdsBlueprint(ctx, autoTable, ddsDraft as any, [], [], code, buildValidationUrl(code));
   }, true);
 
   currentDocument = 'rdo-template-rascunho.pdf';
   const rdoDraft = { ...rdo, status: 'rascunho' };
   await renderDocument('rdo-template-rascunho.pdf', 'operational', 'RDO', rdo.numero, 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.standardLayout = true;
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
-      title: 'RELATORIO DIARIO DE OBRA',
-      subtitle:
-        'Prévia de rascunho para revisão visual antes da emissão oficial.',
-      code,
-      date: rdoDraft.data,
+      title: 'RELATÓRIO DIÁRIO DE OBRA',
+      subtitle: '',
+      code: rdoDraft.numero,
+      codeLabel: 'Número do RDO',
+      date: formatDate(rdoDraft.data),
+      dateLabel: 'Data',
       status: 'Rascunho',
       version: String(rdoDraft.version),
-      company: rdoDraft.company.razao_social,
+      company: resolveCompanyNameWithoutCnpj(rdoDraft.company.razao_social),
       site: `${rdoDraft.site.nome} - ${rdoDraft.site.cidade}/${rdoDraft.site.estado}`,
       logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
     });
     await drawRdoBlueprint(ctx, autoTable, rdoDraft as any, [], code, buildValidationUrl(code), undefined, false);
   }, true);
@@ -1390,16 +1476,21 @@ async function main() {
   currentDocument = 'arr-template-rascunho.pdf';
   const arrDraft = { ...arrTemplate, status: 'rascunho' };
   await renderDocument('arr-template-rascunho.pdf', 'operational', 'ARR', 'ARR-TESTE-001', 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.standardLayout = true;
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
       title: 'ANÁLISE DE RISCO RÁPIDA',
-      subtitle: 'Prévia de rascunho sintético para revisão visual do gerador de ARR.',
+      subtitle: '',
       code,
-      date: arrDraft.data,
+      codeLabel: 'Código',
+      date: formatDate(arrDraft.data),
+      dateLabel: 'Data',
       status: 'Rascunho',
       version: '1',
       company: syntheticCompanyName,
       site: 'Unidade Sintética Norte',
       logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
     });
     await drawArrBlueprint(ctx, autoTable, arrDraft as any, code, buildValidationUrl(code));
   }, true);
@@ -1429,33 +1520,42 @@ async function main() {
   currentDocument = 'did-template-rascunho.pdf';
   const didDraft = { ...didTemplate, status: 'rascunho' };
   await renderDocument('did-template-rascunho.pdf', 'operational', 'DID', 'DID-TESTE-001', 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.standardLayout = true;
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
       title: 'DIÁLOGO DO INÍCIO DO DIA',
-      subtitle: 'Prévia de rascunho sintético de turno para revisão visual.',
+      subtitle: '',
       code,
-      date: didDraft.data,
+      codeLabel: 'Código',
+      date: formatDate(didDraft.data),
+      dateLabel: 'Data',
       status: 'Rascunho',
       version: '1',
       company: syntheticCompanyName,
       site: 'Unidade Sintética Norte',
       logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
     });
     await drawDidBlueprint(ctx, autoTable, didDraft as any, code, buildValidationUrl(code));
   }, true);
 
   currentDocument = 'rdo-template-sem-logo.pdf';
   await renderDocument('rdo-template-sem-logo.pdf', 'operational', 'RDO', rdo.numero, 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.standardLayout = true;
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
-      title: 'RELATORIO DIARIO DE OBRA',
-      subtitle:
-        'Documento oficial de acompanhamento diario de producao, recursos, ocorrencias e condicoes operacionais de campo.',
-      code,
-      date: rdo.data,
-      status: rdo.status,
+      title: 'RELATÓRIO DIÁRIO DE OBRA',
+      subtitle: '',
+      code: rdo.numero,
+      codeLabel: 'Número do RDO',
+      date: formatDate(rdo.data),
+      dateLabel: 'Data',
+      status: RDO_STATUS_LABEL[rdo.status] ?? rdo.status,
       version: String(rdo.version),
-      company: rdo.company.razao_social,
+      company: resolveCompanyNameWithoutCnpj(rdo.company.razao_social),
       site: `${rdo.site.nome} - ${rdo.site.cidade}/${rdo.site.estado}`,
       logoUrl: null,
+      compactOnRepeat: false,
     });
 
     await drawRdoBlueprint(

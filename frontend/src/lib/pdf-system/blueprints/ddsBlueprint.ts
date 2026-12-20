@@ -8,11 +8,9 @@ import type {
 import type { Signature } from "@/services/signaturesService";
 import type { GovernedDocumentVideoAttachment } from "@/lib/videos/documentVideos";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { formatDate, formatDateTime, sanitize } from "../core/format";
+import { extractCompanyCnpj, formatDate, formatDateTime, resolveCompanyNameWithoutCnpj, sanitize } from "../core/format";
 import {
-  drawDocumentIdentityRail,
   drawEvidenceGallery,
-  drawExecutiveSummaryStrip,
   drawGovernanceClosingBlock,
   drawMetadataGrid,
   drawNarrativeSection,
@@ -92,11 +90,11 @@ function approvalActorLabel(event?: DdsApprovalRecord): string {
 }
 
 function eventHashPreview(hash?: string | null): string {
-  return hash ? `${hash.slice(0, 12)}...` : "Não registrado";
+  return hash ? sanitize(hash) : "Não registrado";
 }
 
 function signatureHashPreview(hash?: string | null): string {
-  return hash ? `${hash.slice(0, 12)}...` : "Não registrada";
+  return hash ? sanitize(hash) : "Não registrada";
 }
 
 function approvalTrailPreview(event: DdsApprovalRecord): string {
@@ -114,15 +112,7 @@ function approvalTrailPreview(event: DdsApprovalRecord): string {
 }
 
 function compactPdfFileName(value?: string | null): string {
-  const fileName = sanitize(value || "video");
-  if (fileName.length <= 24) {
-    return fileName;
-  }
-  const extensionIndex = fileName.lastIndexOf(".");
-  const extension =
-    extensionIndex > 0 ? fileName.slice(extensionIndex).slice(0, 8) : "";
-  const base = extension ? fileName.slice(0, extensionIndex) : fileName;
-  return `${base.slice(0, Math.max(12, 21 - extension.length))}...${extension}`;
+  return sanitize(value || "video");
 }
 
 function findDecisionEvent(
@@ -242,55 +232,25 @@ export async function drawDdsBlueprint(
             ? "Arquivado"
             : "Moderada";
 
-  drawDocumentIdentityRail(ctx, {
-    documentType: "DDS",
-    criticality: criticalityLabel,
-    documentClass: dds.is_modelo ? "Modelo" : "Operacional",
-  });
-
-  // Síntese executiva dinâmica com dados reais do DDS
-  const signatureCountForSummary = participantSignatures.length;
-  const photosCountForSummary = teamPhotos.length;
-  const dynamicSummaryParts: string[] = [
-    `Registro de DDS realizado${dds.data ? ` em ${formatDate(dds.data)}` : ""} sobre o tema "${sanitize(dds.tema)}".`,
-    `Facilitado por ${sanitize(dds.facilitador?.nome || "não informado")}${dds.site?.nome ? ` no ${sanitize(dds.site.nome)}` : ""}.`,
-    `${participantCount} participante${participantCount !== 1 ? "s" : ""} registrado${participantCount !== 1 ? "s" : ""}.`,
-  ];
-  if (signatureCountForSummary > 0)
-    dynamicSummaryParts.push(`${signatureCountForSummary} assinatura${signatureCountForSummary !== 1 ? "s" : ""} capturada${signatureCountForSummary !== 1 ? "s" : ""}.`);
-  if (photosCountForSummary > 0)
-    dynamicSummaryParts.push(`${photosCountForSummary} evidência${photosCountForSummary !== 1 ? "s" : ""} fotográfica${photosCountForSummary !== 1 ? "s" : ""} registrada${photosCountForSummary !== 1 ? "s" : ""}.`);
-  dynamicSummaryParts.push(`Status atual: ${DDS_STATUS_LABEL[dds.status] ?? sanitize(dds.status)}.`);
-  const dynamicSummary = dynamicSummaryParts.join(" ");
-
-  drawExecutiveSummaryStrip(ctx, {
-    title: "Síntese executiva",
-    summary: dynamicSummary,
-    metrics: [
-      { label: "Tema", value: sanitize(dds.tema), tone: "info" },
-      {
-        label: "Status",
-        value: DDS_STATUS_LABEL[dds.status] ?? sanitize(dds.status),
-        tone: dds.status === "rascunho" ? "warning" : "success",
-      },
-      {
-        label: "Participantes",
-        value: participantCount,
-        tone: participantCount > 0 ? "success" : "warning",
-      },
-      {
-        label: "Facilitador",
-        value: sanitize(dds.facilitador?.nome),
-        tone: "default",
-      },
-      { label: "Site", value: sanitize(dds.site?.nome), tone: "default" },
-      {
-        label: "Fotos",
-        value: teamPhotos.length,
-        tone: teamPhotos.length > 0 ? "success" : "warning",
-      },
-    ],
-  });
+  const companyWithCnpj = dds.company as
+    | (Dds["company"] & { cnpj?: string })
+    | undefined;
+  const companyCnpj = extractCompanyCnpj(
+    dds.company?.razao_social,
+    companyWithCnpj?.cnpj,
+  );
+  const companyName = resolveCompanyNameWithoutCnpj(
+    dds.company?.razao_social || dds.company_id,
+    companyCnpj,
+  );
+  const criticalityTone =
+    criticalityLabel === "Não Conforme"
+      ? ("danger" as const)
+      : criticalityLabel === "Moderada" || criticalityLabel === "Em elaboração"
+        ? ("warning" as const)
+        : criticalityLabel === "Conforme"
+          ? ("success" as const)
+          : ("default" as const);
 
   drawNarrativeSection(ctx, {
     title: "Tema completo do DDS",
@@ -303,13 +263,19 @@ export async function drawDdsBlueprint(
   });
 
   drawMetadataGrid(ctx, {
-    title: "Contexto documental",
+    title: "Identificação e contexto documental",
     columns: 2,
     fields: [
-      { label: "Empresa", value: dds.company?.razao_social || dds.company_id },
+      { label: "Código", value: code },
+      { label: "Status", value: DDS_STATUS_LABEL[dds.status] ?? sanitize(dds.status) },
+      { label: "Empresa", value: companyName || dds.company_id },
+      { label: "CNPJ", value: companyCnpj || "-" },
       { label: "Data do DDS", value: formatDate(dds.data) },
+      { label: "Criticidade", value: criticalityLabel, tone: criticalityTone },
       { label: "Site / Obra", value: dds.site?.nome || dds.site_id },
       { label: "Facilitador", value: dds.facilitador?.nome },
+      { label: "Participantes", value: participantCount },
+      { label: "Fotos registradas", value: teamPhotos.length },
       { label: "Modelo reutilizável", value: dds.is_modelo ? "Sim" : "Não" },
       { label: "Revisão", value: `v${dds.version ?? 1}` },
       { label: "Criado em", value: formatDateTime(dds.created_at) },
@@ -325,9 +291,9 @@ export async function drawDdsBlueprint(
         { label: "Código documental", value: code },
         {
           label: "Hash SHA-256 do PDF",
-          value: dds.final_pdf_hash_sha256
-            ? `${dds.final_pdf_hash_sha256.slice(0, 32)}...`
-            : "Gerado no registro governado após emissão",
+          value:
+            dds.final_pdf_hash_sha256 ||
+            "Gerado no registro governado após emissão",
         },
         { label: "PDF gerado em", value: formatDateTime(dds.pdf_generated_at) },
         { label: "Emitido por", value: dds.emitted_by?.nome },
@@ -446,15 +412,15 @@ export async function drawDdsBlueprint(
           ];
         }),
         overrides: {
-          tableWidth: ctx.contentWidth - 8,
+          tableWidth: ctx.contentWidth,
           columnStyles: {
-            0: { cellWidth: 10 },
-            1: { cellWidth: 31 },
-            2: { cellWidth: 22 },
-            3: { cellWidth: 16 },
-            4: { cellWidth: 31 },
-            5: { cellWidth: 34 },
-            6: { cellWidth: 20 },
+            0: { cellWidth: 14 },
+            1: { cellWidth: 30 },
+            2: { cellWidth: 24 },
+            3: { cellWidth: 18 },
+            4: { cellWidth: 32 },
+            5: { cellWidth: 36 },
+            6: { cellWidth: ctx.contentWidth - 152 },
           },
         },
       });
@@ -481,12 +447,12 @@ export async function drawDdsBlueprint(
           approvalTrailPreview(event),
         ]),
         overrides: {
-          tableWidth: ctx.contentWidth - 8,
+          tableWidth: ctx.contentWidth,
           columnStyles: {
-            0: { cellWidth: 24 },
-            1: { cellWidth: 18 },
-            2: { cellWidth: 24 },
-            3: { cellWidth: 94 },
+            0: { cellWidth: 26 },
+            1: { cellWidth: 20 },
+            2: { cellWidth: 26 },
+            3: { cellWidth: ctx.contentWidth - 72 },
           },
         },
       });
@@ -518,6 +484,7 @@ export async function drawDdsBlueprint(
       userId: participant.id,
     })),
     signedUserIds.size > 0 ? signedUserIds : undefined,
+    { fullWidth: true },
   );
 
   await drawEvidenceGallery(ctx, {
@@ -527,7 +494,7 @@ export async function drawDdsBlueprint(
         photo.capturedAt
           ? `Capturada em: ${formatDateTime(photo.capturedAt)}`
           : undefined,
-        photo.hash ? `Hash: ${String(photo.hash).slice(0, 32)}...` : undefined,
+        photo.hash ? `Hash: ${sanitize(String(photo.hash))}` : undefined,
         photo.metadata?.latitude != null && photo.metadata?.longitude != null
           ? `GPS: ${photo.metadata.latitude.toFixed(4)}° / ${photo.metadata.longitude.toFixed(4)}°${photo.metadata.accuracy ? ` (±${photo.metadata.accuracy}m)` : ""}`
           : undefined,
@@ -559,16 +526,16 @@ export async function drawDdsBlueprint(
         sanitize(video.mime_type || "-"),
         formatVideoBytes(video.size_bytes),
         formatDateTime(video.uploaded_at || video.created_at),
-        video.file_hash ? `${video.file_hash.slice(0, 16)}...` : "-",
+        video.file_hash ? sanitize(video.file_hash) : "-",
       ]),
       overrides: {
-        tableWidth: ctx.contentWidth - 4,
+        tableWidth: ctx.contentWidth,
         columnStyles: {
           0: { cellWidth: 50 },
           1: { cellWidth: 24 },
-          2: { cellWidth: 20 },
+          2: { cellWidth: 22 },
           3: { cellWidth: 38 },
-          4: { cellWidth: 42 },
+          4: { cellWidth: ctx.contentWidth - 134 },
         },
       },
     });
@@ -585,7 +552,7 @@ export async function drawDdsBlueprint(
     code,
     url: validationUrl,
     hash: dds.final_pdf_hash_sha256 || undefined,
-    title: "Governança e autenticidade",
+    title: "Autenticidade e verificação",
     subtitle:
       "Valide o DDS, o fluxo de aprovação e a assinatura final no portal público.",
   });

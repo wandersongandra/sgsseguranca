@@ -7,11 +7,15 @@ import { RDO_ACTIVITY_GOVERNED_PHOTO_REF_PREFIX, rdosService } from "@/services/
 import {
   applyFooterGovernance,
   applyInstitutionalDocumentHeader,
+  applyWinAnsiFallbackToDoc,
   buildPdfFilename,
   buildValidationUrl,
   createPdfContext,
   drawRdoBlueprint,
+  formatDate,
   formatDateTime,
+  RDO_STATUS_LABEL,
+  resolveCompanyNameWithoutCnpj,
   sanitize,
 } from "@/lib/pdf-system";
 
@@ -182,7 +186,10 @@ export async function generateRdoPdf(
   const { default: autoTable } = await import("jspdf-autotable");
 
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "operational");
+  ctx.standardLayout = true;
+  ctx.isDraft = Boolean(options?.draftWatermark);
 
   const validationContext = await resolveValidationContext('rdos', rdo.id);
   const code =
@@ -199,24 +206,36 @@ export async function generateRdoPdf(
   const engineerSignature = parseSignature(
     rdo.assinatura_engenheiro ?? undefined,
   );
+  const rdoNumber = sanitize(rdo.numero);
+  const hasRdoNumber = rdoNumber !== "-";
+  const companyWithCnpj = rdo.company as
+    | (Rdo["company"] & { cnpj?: string })
+    | undefined;
+  const companyName = resolveCompanyNameWithoutCnpj(
+    rdo.company?.razao_social || rdo.company_id,
+    companyWithCnpj?.cnpj,
+  );
   ctx.y = applyInstitutionalDocumentHeader(ctx, {
     title: "RELATÓRIO DIÁRIO DE OBRA",
-    subtitle:
-      "Documento oficial de acompanhamento diário de produção, recursos, ocorrências e condições operacionais de campo.",
-    code,
-    date:
+    subtitle: "",
+    code: hasRdoNumber ? rdoNumber : code,
+    codeLabel: hasRdoNumber ? "Número do RDO" : "Código",
+    date: formatDate(
       typeof rdo.data === "string"
         ? rdo.data
         : parseRdoDocumentDate(rdo.data).toISOString(),
-    status: sanitize(rdo.status),
+    ),
+    dateLabel: "Data",
+    status: RDO_STATUS_LABEL[rdo.status] ?? sanitize(rdo.status),
     version: rdo.version != null ? String(rdo.version) : "1",
-    company: sanitize(rdo.company?.razao_social || rdo.company_id),
+    company: sanitize(companyName),
     site: sanitize(
       [rdo.site?.nome, rdo.site?.cidade, rdo.site?.estado]
         .filter(Boolean)
         .join(" - "),
     ),
     logoUrl,
+    compactOnRepeat: false,
   });
 
   await drawRdoBlueprint(

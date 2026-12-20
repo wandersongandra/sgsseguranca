@@ -1,10 +1,13 @@
 import type { Checklist } from "@/services/checklistsService";
 import type { Signature } from "@/services/signaturesService";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { formatDate, sanitize } from "../core/format";
 import {
-  drawDocumentIdentityRail,
-  drawExecutiveSummaryStrip,
+  extractCompanyCnpj,
+  formatDate,
+  resolveCompanyNameWithoutCnpj,
+  sanitize,
+} from "../core/format";
+import {
   drawGovernanceClosingBlock,
   drawMetadataGrid,
   drawNarrativeSection,
@@ -38,18 +41,18 @@ type ChecklistGroupLike = {
 
 export function formatChecklistResponseType(value?: string): string {
   switch (value) {
-    case 'sim_nao':
-      return 'Sim / Não';
-    case 'sim_nao_na':
-      return 'Sim / Não / N/A';
-    case 'conforme':
-      return 'Conforme';
-    case 'texto':
-      return 'Texto';
-    case 'foto':
-      return 'Foto';
+    case "sim_nao":
+      return "Sim / Não";
+    case "sim_nao_na":
+      return "Sim / Não / N/A";
+    case "conforme":
+      return "Conforme";
+    case "texto":
+      return "Texto";
+    case "foto":
+      return "Foto";
     default:
-      return sanitize(value?.replace(/_/g, ' ') ?? 'Sim / Não');
+      return sanitize(value?.replace(/_/g, " ") ?? "Sim / Não");
   }
 }
 
@@ -106,6 +109,29 @@ function isNaoConforme(status: unknown): boolean {
   return status === false || status === "nok" || status === "nao";
 }
 
+const CHECKLIST_DOCUMENT_STATUS_MAP: Record<string, string> = {
+  "nao conforme": "Não Conforme",
+  nao_conforme: "Não Conforme",
+  conforme: "Conforme",
+  pendente: "Pendente",
+  rascunho: "Rascunho",
+  "em andamento": "Em andamento",
+  em_andamento: "Em andamento",
+  concluido: "Concluído",
+  concluida: "Concluído",
+};
+
+export function formatChecklistDocumentStatus(status?: string | null): string {
+  const raw = sanitize(status);
+  if (raw === "-") return "Pendente";
+  const key = raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+  return CHECKLIST_DOCUMENT_STATUS_MAP[key] ?? raw;
+}
+
 function statusLabel(status: boolean | string | undefined): string {
   if (
     status === true ||
@@ -141,60 +167,47 @@ export async function drawChecklistBlueprint(
       isNaoConforme(item.status),
     ).length ?? 0;
   const score = totalItems > 0 ? Math.round((conformes / totalItems) * 100) : 0;
-
-  drawDocumentIdentityRail(ctx, {
-    documentType: "Checklist",
-    criticality: naoConformes > 0 ? "Alta" : "Baixa",
-    validity: formatDate(checklist.data),
-    documentClass: "Operacional",
-  });
-
-  drawExecutiveSummaryStrip(ctx, {
-    title: "Resumo executivo de conformidade",
-    summary:
-      "Leitura rápida para operação e gestão, com destaque para score, pendências e não conformidades.",
-    metrics: [
-      {
-        label: "Status",
-        value: sanitize(checklist.status),
-        tone: naoConformes > 0 ? "warning" : "success",
-      },
-      {
-        label: "Score",
-        value: `${score}%`,
-        tone: score >= 90 ? "success" : score >= 70 ? "warning" : "danger",
-      },
-      { label: "Itens", value: totalItems, tone: "info" },
-      { label: "Conformes", value: conformes, tone: "success" },
-      {
-        label: "Não conformes",
-        value: naoConformes,
-        tone: naoConformes > 0 ? "danger" : "success",
-      },
-      {
-        label: "Inspetor",
-        value: sanitize(checklist.inspetor?.nome),
-        tone: "default",
-      },
-    ],
-  });
+  const companyWithCnpj = checklist.company as
+    | (Checklist["company"] & { cnpj?: string })
+    | undefined;
+  const companyCnpj = extractCompanyCnpj(
+    checklist.company?.razao_social,
+    companyWithCnpj?.cnpj,
+  );
+  const companyName = resolveCompanyNameWithoutCnpj(
+    checklist.company?.razao_social || checklist.company_id,
+    companyCnpj,
+  );
 
   drawMetadataGrid(ctx, {
-    title: "Contexto do checklist",
+    title: "Identificação e resumo do checklist",
     columns: 2,
     fields: [
+      { label: "Código", value: code },
       { label: "Título", value: checklist.titulo },
+      { label: "Empresa", value: companyName || checklist.company_id },
+      { label: "CNPJ", value: companyCnpj || "-" },
       { label: "Categoria", value: checklist.categoria },
+      { label: "Status", value: formatChecklistDocumentStatus(checklist.status) },
+      {
+        label: "Criticidade",
+        value: naoConformes > 0 ? "Alta" : "Baixa",
+        tone: naoConformes > 0 ? "danger" : "success",
+      },
+      { label: "Validade", value: formatDate(checklist.data) },
       { label: "Data", value: formatDate(checklist.data) },
       { label: "Inspetor", value: checklist.inspetor?.nome },
-      { label: "Site/Obra", value: checklist.site?.nome },
+      { label: "Site / Obra", value: checklist.site?.nome },
       {
         label: "Equipamento",
         value: checklist.equipamento || checklist.maquina,
       },
       { label: "Periodicidade", value: checklist.periodicidade },
       { label: "Tópicos", value: groupedItems.length || 1 },
-      { label: "Indicadores", value: `${conformes}/${totalItems} conformes` },
+      {
+        label: "Conformidade",
+        value: `${score}% (${conformes}/${totalItems} conformes, ${naoConformes} não conformes)`,
+      },
     ],
   });
 
@@ -204,6 +217,11 @@ export async function drawChecklistBlueprint(
   });
 
   if (flattenedItems.length) {
+    const col0 = 78;
+    const col1 = 30;
+    const col2 = 24;
+    const col3 = Math.max(30, ctx.contentWidth - col0 - col1 - col2);
+
     groupedItems.forEach((group: ChecklistGroupLike, groupIndex: number) => {
       const groupItems = Array.isArray(group.itens) ? group.itens : [];
       if (!groupItems.length) {
@@ -243,13 +261,13 @@ export async function drawChecklistBlueprint(
         }),
         semanticRules: { profile: "checklist", columns: [2] },
         overrides: {
-          tableWidth: ctx.contentWidth - 8,
+          tableWidth: ctx.contentWidth,
           styles: { fontSize: 7.7, cellPadding: 2.1 },
           columnStyles: {
-            0: { cellWidth: 75 },
-            1: { cellWidth: 30 },
-            2: { cellWidth: 22 },
-            3: { cellWidth: 43 },
+            0: { cellWidth: col0 },
+            1: { cellWidth: col1 },
+            2: { cellWidth: col2 },
+            3: { cellWidth: col3 },
           },
         },
       });
@@ -268,7 +286,7 @@ export async function drawChecklistBlueprint(
     })),
     code,
     url: validationUrl,
-    title: "Governança e autenticidade",
-    subtitle: "Valide por QR Code ou código no portal público.",
+    title: "Autenticidade e verificação",
+    subtitle: "Valide por QR Code, código público ou URL abaixo.",
   });
 }

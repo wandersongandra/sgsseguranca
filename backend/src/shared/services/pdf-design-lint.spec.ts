@@ -29,6 +29,7 @@ const BACKEND_PDF_INVENTORY: readonly string[] = [
   'backend/src/modules/epi-assignments/epi-assignments.service.ts',
   'backend/src/shared/services/pdf-institutional-template.ts',
   'backend/src/shared/services/pdf-branding.ts',
+  'backend/src/shared/services/pdf-standard-jspdf.ts',
   'backend/src/modules/arrs/arr-official-pdf.ts',
   'backend/src/modules/checklists/checklists.service.ts',
   'backend/src/modules/dossiers/dossiers.service.ts',

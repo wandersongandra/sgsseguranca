@@ -4,10 +4,14 @@ import {
   getDidTurnoLabel,
 } from '../../../../app/dashboard/dids/didMeta';
 import type { AutoTableFn, PdfContext } from '../core/types';
-import { formatDate, formatDateTime, sanitize } from '../core/format';
 import {
-  drawDocumentIdentityRail,
-  drawExecutiveSummaryStrip,
+  extractCompanyCnpj,
+  formatDate,
+  formatDateTime,
+  resolveCompanyNameWithoutCnpj,
+  sanitize,
+} from '../core/format';
+import {
   drawGovernanceClosingBlock,
   drawMetadataGrid,
   drawNarrativeSection,
@@ -22,13 +26,6 @@ function resolveDidText(
 ) {
   const normalized = sanitize(value);
   return normalized === '-' ? fallback : normalized;
-}
-
-function buildStatusTone(status: string) {
-  if (status === 'executado') return 'success' as const;
-  if (status === 'alinhado') return 'info' as const;
-  if (status === 'rascunho') return 'warning' as const;
-  return 'default' as const;
 }
 
 function buildCriticality(did: Did) {
@@ -46,65 +43,39 @@ export async function drawDidBlueprint(
   validationUrl: string,
 ) {
   const participantCount = did.participants?.length ?? 0;
-  const mainActivity = resolveDidText(did.atividade_principal);
   const shiftLabel = resolveDidText(getDidTurnoLabel(did.turno), 'A definir');
   const responsibleName = resolveDidText(did.responsavel?.nome);
   const siteName = resolveDidText(did.site?.nome || did.site_id);
   const frontName = resolveDidText(did.frente_trabalho);
-
-  drawDocumentIdentityRail(ctx, {
-    documentType: 'DID',
-    criticality: buildCriticality(did),
-    documentClass: 'Operacional',
-  });
-
-  drawExecutiveSummaryStrip(ctx, {
-    title: 'Leitura rápida do turno',
-    summary:
-      'Documento operacional para leitura rápida do alinhamento diário, com foco em atividade, responsável, equipe e barreiras críticas antes do início do turno.',
-    metrics: [
-      {
-        label: 'Atividade principal',
-        value: mainActivity,
-        tone: 'info',
-      },
-      {
-        label: 'Turno',
-        value: shiftLabel,
-        tone: 'default',
-      },
-      {
-        label: 'Status',
-        value: sanitize(getDidStatusLabel(did.status)),
-        tone: buildStatusTone(did.status),
-      },
-      {
-        label: 'Participantes',
-        value: participantCount,
-        tone: participantCount > 0 ? 'success' : 'warning',
-      },
-      {
-        label: 'Responsável',
-        value: responsibleName,
-        tone: 'success',
-      },
-      {
-        label: 'Frente de trabalho',
-        value: frontName,
-        tone: did.frente_trabalho ? 'default' : 'warning',
-      },
-    ],
-  });
+  const companyWithCnpj = did.company as
+    | (Did['company'] & { cnpj?: string })
+    | undefined;
+  const companyCnpj = extractCompanyCnpj(
+    did.company?.razao_social,
+    companyWithCnpj?.cnpj,
+  );
+  const companyName = resolveCompanyNameWithoutCnpj(
+    did.company?.razao_social || did.company_id,
+    companyCnpj,
+  );
+  const criticality = buildCriticality(did);
+  const criticalityTone =
+    did.status === 'executado'
+      ? ('success' as const)
+      : did.status === 'alinhado' || did.status === 'rascunho'
+        ? ('warning' as const)
+        : ('default' as const);
 
   drawMetadataGrid(ctx, {
-    title: 'Contexto do turno',
+    title: 'Identificação e contexto do turno',
     columns: 2,
     fields: [
+      { label: 'Código', value: code },
       { label: 'Título do DID', value: did.titulo },
-      {
-        label: 'Empresa',
-        value: resolveDidText(did.company?.razao_social || did.company_id),
-      },
+      { label: 'Empresa', value: resolveDidText(companyName) },
+      { label: 'CNPJ', value: resolveDidText(companyCnpj) },
+      { label: 'Status', value: sanitize(getDidStatusLabel(did.status)) },
+      { label: 'Criticidade', value: criticality, tone: criticalityTone },
       { label: 'Data do alinhamento', value: formatDate(did.data) },
       { label: 'Turno previsto', value: shiftLabel },
       { label: 'Site / Obra', value: siteName },
@@ -159,13 +130,15 @@ export async function drawDidBlueprint(
       name: participant.nome,
       role: participant.funcao,
     })),
+    undefined,
+    { fullWidth: true },
   );
 
   await drawGovernanceClosingBlock(ctx, {
     signatures: [],
     code,
     url: validationUrl,
-    title: 'Governança e autenticidade',
-    subtitle: 'Valide o documento pelo QR Code ou pelo código público.',
+    title: 'Autenticidade e verificação',
+    subtitle: 'Valide o documento pelo QR Code, pelo código público ou pela URL abaixo.',
   });
 }

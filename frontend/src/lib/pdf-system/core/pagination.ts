@@ -66,7 +66,7 @@ export function applyDocumentFooter(
     const footerRuleY = pageHeight - 13.5;
     const footerPrimaryTextY = pageHeight - 8.3;
     const footerSecondaryTextY = pageHeight - 4.3;
-    if (ctx.pilotStandardLayout) {
+    if (ctx.standardLayout) {
       ctx.doc.setDrawColor(203, 213, 225);
       ctx.doc.setLineWidth(0.18);
       ctx.doc.line(ctx.margin, footerRuleY, pageWidth - ctx.margin, footerRuleY);

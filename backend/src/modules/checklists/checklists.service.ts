@@ -48,13 +48,23 @@ import { UsersService } from '../users/users.service';
 import { SitesService } from '../sites/sites.service';
 import { FORENSIC_EVENT_TYPES } from '../forensic-trail/forensic-trail.constants';
 import {
-  applyBackendPdfFooter,
-  backendPdfTheme,
-  createBackendPdfTableTheme,
-  drawBackendPdfHeader,
-  drawBackendSectionTitle,
-  getBackendLastTableY,
-} from '../../shared/services/pdf-branding';
+  applyStandardHeadersAndFooters,
+  cleanWinAnsi,
+  drawStandardAutoTable,
+  drawStandardClosingBlock,
+  drawStandardMetadataGrid,
+  drawStandardNarrativeSection,
+  drawStandardSectionBand,
+  ensureStandardSpace,
+  extractCompanyCnpj,
+  extractInlineLogoDataUrl,
+  formatBrDate,
+  formatBrDateTime,
+  resolveCompanyNameWithoutCnpj,
+  STANDARD_PDF,
+  type StandardPdfContext,
+  type StandardSignatureEntry,
+} from '../../shared/services/pdf-standard-jspdf';
 
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import {
@@ -230,6 +240,45 @@ const CHECKLIST_SEGMENT_KEYWORDS = {
 // checklist a partir deste modelo.
 const CHECKLIST_POSTGRES_LOCK_NOT_AVAILABLE_CODE = '55P03';
 const CHECKLIST_ROW_LOCK_RETRY_DELAYS_MS = [50, 100, 200] as const;
+
+const CHECKLIST_SIGNATURE_TYPE_LABELS: Record<string, string> = {
+  drawn: 'Assinatura desenhada',
+  draw: 'Assinatura desenhada',
+  digital: 'Assinatura digital',
+  simple: 'Assinatura simples',
+  hmac: 'Assinatura eletrônica por PIN',
+  upload: 'Assinatura anexada',
+  facial: 'Validação facial',
+};
+
+const CHECKLIST_DOCUMENT_STATUS_MAP: Record<string, string> = {
+  'nao conforme': 'Não Conforme',
+  nao_conforme: 'Não Conforme',
+  conforme: 'Conforme',
+  pendente: 'Pendente',
+  rascunho: 'Rascunho',
+  'em andamento': 'Em andamento',
+  em_andamento: 'Em andamento',
+  concluido: 'Concluído',
+  concluida: 'Concluído',
+};
+
+function formatChecklistDocumentStatus(status?: string | null): string {
+  const raw = String(status ?? '').trim();
+  if (!raw) return 'Pendente';
+  const key = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  return CHECKLIST_DOCUMENT_STATUS_MAP[key] ?? raw;
+}
+
+function checklistSignatureTypeLabel(type?: string | null): string {
+  const normalized = String(type || '')
+    .trim()
+    .toLowerCase();
+  return CHECKLIST_SIGNATURE_TYPE_LABELS[normalized] || 'Assinatura';
+}
 
 @Injectable()
 export class ChecklistsService {
@@ -3091,14 +3140,55 @@ export class ChecklistsService {
     }
   }
 
-  async generatePdf(checklist: Checklist): Promise<Buffer> {
-    // ALERTA DE PERFORMANCE: A geração de PDFs é uma tarefa síncrona e intensiva em CPU.
-    // Em um ambiente com alta concorrência, isso pode bloquear o event loop do Node.js
-    // e degradar a performance da aplicação.
-    // RECOMENDA�!ÒO: Mover esta lógica para um job em background (ex: usando BullMQ)
-    // para não impactar a responsividade da API.
-    let logoBase64: string | null = null;
-    let logoFormat: 'PNG' | 'JPEG' = 'PNG';
+  private buildChecklistPublicValidationUrl(
+    code: string,
+    token: string | null,
+  ): string {
+    const baseUrl =
+      process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+      process.env.PUBLIC_APP_URL?.trim() ||
+      'https://app.sgsseguranca.com.br';
+    const url = new URL(`/validar/${encodeURIComponent(code)}`, baseUrl);
+    if (token?.trim()) url.searchParams.set('token', token.trim());
+    return url.toString();
+  }
+
+  private normalizeChecklistPdfStatus(status: unknown): string {
+    if (
+      status === true ||
+      status === 'ok' ||
+      status === 'sim' ||
+      status === 'conforme'
+    ) {
+      return 'Conforme';
+    }
+    if (status === false || status === 'nok' || status === 'nao') {
+      return 'Não Conforme';
+    }
+    if (status === 'na') return 'N/A';
+    return typeof status === 'string' && status.trim() ? status : 'N/A';
+  }
+
+  private formatChecklistPdfResponseType(value?: string): string {
+    switch (value) {
+      case 'sim_nao':
+        return 'Sim / Não';
+      case 'sim_nao_na':
+        return 'Sim / Não / N/A';
+      case 'conforme':
+        return 'Conforme';
+      case 'texto':
+        return 'Texto';
+      case 'foto':
+        return 'Foto';
+      default:
+        return cleanWinAnsi(value?.replace(/_/g, ' ') ?? 'Sim / Não');
+    }
+  }
+
+  private async resolveChecklistCompanyLogo(
+    checklist: Checklist,
+  ): Promise<{ logoBase64: string | null; logoFormat: 'PNG' | 'JPEG' }> {
     const logoKey = checklist.company?.logo_storage_key;
     if (logoKey) {
       try {
@@ -3109,77 +3199,174 @@ export class ChecklistsService {
             'p1-document-storage-downloadFileBuffer',
           ),
         );
-        logoBase64 = buf.toString('base64');
-        logoFormat = checklist.company?.logo_content_type?.includes('png')
-          ? 'PNG'
-          : 'JPEG';
+        return {
+          logoBase64: buf.toString('base64'),
+          logoFormat: checklist.company?.logo_content_type?.includes('png')
+            ? 'PNG'
+            : 'JPEG',
+        };
       } catch {
-        // logo inacessível — PDF gerado sem logo
+        // logo inacessível — tenta fallback inline ou texto
       }
     }
-    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-    const tableTheme = createBackendPdfTableTheme();
-    drawBackendPdfHeader(doc, {
-      title: 'CHECKLIST SST',
-      subtitle: checklist.titulo,
-      metaRight: [
-        `Data: ${new Date(checklist.data).toLocaleDateString('pt-BR')}`,
-        `Status: ${checklist.status || 'Pendente'}`,
-      ],
-      logoBase64,
-      logoFormat,
-    });
+    const inline = extractInlineLogoDataUrl(checklist.company?.logo_url);
+    return {
+      logoBase64: inline?.base64 ?? null,
+      logoFormat: inline?.format ?? 'PNG',
+    };
+  }
 
-    doc.setFontSize(10);
-    doc.setTextColor(...backendPdfTheme.text);
-    doc.text(
-      `Data: ${new Date(checklist.data).toLocaleDateString('pt-BR')}`,
-      16,
-      41,
+  async generatePdf(checklist: Checklist): Promise<Buffer> {
+    const { logoBase64, logoFormat } =
+      await this.resolveChecklistCompanyLogo(checklist);
+
+    const code = this.buildChecklistDocumentCode(checklist);
+    let validationToken: string | null = null;
+    try {
+      validationToken = await this.publicValidationGrantService.issueToken({
+        code,
+        companyId: checklist.company_id,
+        portal: 'checklist_public_validation',
+        documentId: checklist.id,
+      });
+    } catch {
+      // geração resiliente mesmo sem token
+    }
+    const validationUrl = this.buildChecklistPublicValidationUrl(
+      code,
+      validationToken,
     );
-    doc.text(`Inspetor: ${checklist.inspetor?.nome || 'N/A'}`, 16, 47);
-    doc.text(`Obra/Setor: ${checklist.site?.nome || 'N/A'}`, 16, 53);
-    if (checklist.equipamento)
-      doc.text(`Equipamento: ${checklist.equipamento}`, 16, 59);
-    if (checklist.maquina) doc.text(`Máquina: ${checklist.maquina}`, 16, 65);
 
-    let currentY = 74;
+    const doc = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: 'a4',
+    });
+    const ctx: StandardPdfContext = { doc, y: STANDARD_PDF.contentTopY };
+
+    const topicsForPdf = this.buildChecklistTopicsFromItems(
+      Array.isArray(checklist.itens) ? checklist.itens : [],
+    );
+    const allItems = topicsForPdf.flatMap((t) =>
+      Array.isArray(t.itens) ? t.itens : [],
+    );
+    const conformes = allItems.filter(
+      (item) => this.normalizeChecklistPdfStatus(item.status) === 'Conforme',
+    ).length;
+    const naoConformes = allItems.filter(
+      (item) =>
+        this.normalizeChecklistPdfStatus(item.status) === 'Não Conforme',
+    ).length;
+    const score =
+      allItems.length > 0 ? Math.round((conformes / allItems.length) * 100) : 0;
+
+    const company = checklist.company as
+      (Checklist['company'] & { cnpj?: string | null }) | undefined;
+    const companyCnpj = extractCompanyCnpj(
+      company?.razao_social,
+      company?.cnpj,
+    );
+    const companyName = resolveCompanyNameWithoutCnpj(
+      company?.razao_social || checklist.company_id,
+      companyCnpj,
+    );
+    const checklistStatusLabel = formatChecklistDocumentStatus(
+      checklist.status,
+    );
+
+    drawStandardMetadataGrid(ctx, 'Identificação e resumo do checklist', [
+      { label: 'Código', value: code },
+      { label: 'Título', value: checklist.titulo },
+      { label: 'Empresa', value: companyName || checklist.company_id },
+      { label: 'CNPJ', value: companyCnpj || '-' },
+      { label: 'Categoria', value: checklist.categoria },
+      { label: 'Status', value: checklistStatusLabel },
+      {
+        label: 'Criticidade',
+        value: naoConformes > 0 ? 'Alta' : 'Baixa',
+        tone: naoConformes > 0 ? 'danger' : 'success',
+      },
+      { label: 'Validade', value: formatBrDate(checklist.data) },
+      { label: 'Data', value: formatBrDate(checklist.data) },
+      { label: 'Inspetor', value: checklist.inspetor?.nome },
+      { label: 'Site / Obra', value: checklist.site?.nome },
+      {
+        label: 'Equipamento',
+        value: checklist.equipamento || checklist.maquina,
+      },
+      { label: 'Periodicidade', value: checklist.periodicidade },
+      { label: 'Tópicos', value: topicsForPdf.length || 1 },
+      {
+        label: 'Conformidade',
+        value: `${score}% (${conformes}/${allItems.length} conformes, ${naoConformes} não conformes)`,
+      },
+    ]);
+
+    if (checklist.descricao) {
+      drawStandardNarrativeSection(
+        ctx,
+        'Escopo e observações gerais',
+        checklist.descricao,
+      );
+    }
+
     if (checklist.foto_equipamento) {
       try {
         const { data: imgData, format } = await this.resolveChecklistPdfImage(
           checklist.foto_equipamento,
           checklist.id,
         );
-        drawBackendSectionTitle(doc, currentY - 10, 'Evidência do equipamento');
-        doc.setFillColor(...backendPdfTheme.surface);
-        doc.setDrawColor(...backendPdfTheme.border);
-        doc.roundedRect(16, currentY - 4, 64, 64, 2, 2, 'FD');
-        doc.addImage(imgData, format, 18, currentY - 2, 60, 60);
-        currentY += 70;
+        ensureStandardSpace(ctx, STANDARD_PDF.sectionBandHeight + 66);
+        const imgTop = drawStandardSectionBand(
+          doc,
+          ctx.y,
+          'Evidência do equipamento',
+        );
+        doc.setFillColor(...STANDARD_PDF.white);
+        doc.setDrawColor(...STANDARD_PDF.gridBorder);
+        doc.setLineWidth(STANDARD_PDF.gridLineWidth);
+        doc.rect(
+          STANDARD_PDF.margin,
+          imgTop,
+          STANDARD_PDF.contentWidth,
+          64,
+          'FD',
+        );
+        doc.addImage(
+          imgData,
+          format,
+          STANDARD_PDF.margin + 3,
+          imgTop + 2,
+          60,
+          60,
+        );
+        ctx.y = imgTop + 68.5;
       } catch (e) {
         this.logger.error('Erro ao adicionar imagem do equipamento:', e);
       }
     }
 
-    const topicsForPdf = this.buildChecklistTopicsFromItems(
-      Array.isArray(checklist.itens) ? checklist.itens : [],
-    );
+    const col0 = 78;
+    const col1 = 30;
+    const col2 = 24;
+    const col3 = STANDARD_PDF.contentWidth - col0 - col1 - col2;
 
-    const normalizePdfStatus = (status: unknown): string => {
-      if (status === true || status === 'ok' || status === 'sim') {
-        return 'Conforme';
-      }
-      if (status === false || status === 'nok' || status === 'nao') {
-        return 'Não Conforme';
-      }
-      if (status === 'na') {
-        return 'N/A';
-      }
-      return typeof status === 'string' && status.trim() ? status : 'N/A';
-    };
+    for (const topic of topicsForPdf) {
+      const topicItems = Array.isArray(topic.itens) ? topic.itens : [];
+      const topicConformes = topicItems.filter(
+        (item) => this.normalizeChecklistPdfStatus(item.status) === 'Conforme',
+      ).length;
+      const barrierLabel =
+        topic.status_barreira === 'rompida'
+          ? ' - Barreira rompida'
+          : topic.status_barreira === 'degradada'
+            ? ' - Barreira degradada'
+            : topic.status_barreira === 'integra'
+              ? ' - Barreira íntegra'
+              : '';
+      const topicTitle = `${topic.titulo}${barrierLabel} (${topicConformes}/${topicItems.length} conformes)`;
 
-    const renderTopicTable = (topic: ChecklistTopicValue) => {
-      const rows = (topic.itens || []).map((item, index) => {
+      const rows = topicItems.map((item, index) => {
         const itemNumber =
           typeof item.ordem_item === 'number' &&
           Number.isFinite(item.ordem_item)
@@ -3194,93 +3381,41 @@ export class ChecklistsService {
                     Number.isFinite(subitem.ordem)
                       ? this.buildChecklistAlphabeticLabel(subitem.ordem - 1)
                       : this.buildChecklistAlphabeticLabel(subIndex);
-                  const subitemStatus = normalizePdfStatus(subitem.status);
                   const suffix =
                     subitem.status === undefined || subitem.status === null
                       ? ''
-                      : ` � ${subitemStatus}`;
-                  return `${label}) ${subitem.texto}${suffix}`;
+                      : ` - ${this.normalizeChecklistPdfStatus(subitem.status)}`;
+                  return `${label}) ${cleanWinAnsi(subitem.texto)}${suffix}`;
                 })
                 .join('\n')
             : '';
-        const itemText = `${itemNumber}. ${item.item}`;
+        const itemText = `${itemNumber}. ${cleanWinAnsi(item.item)}`;
         return [
           subitemsText ? `${itemText}\n${subitemsText}` : itemText,
-          normalizePdfStatus(item.status),
-          item.observacao || '',
+          this.formatChecklistPdfResponseType(item.tipo_resposta),
+          this.normalizeChecklistPdfStatus(item.status),
+          cleanWinAnsi(item.observacao),
         ];
       });
 
-      return rows;
-    };
-
-    const renderTopicSection = (topic: ChecklistTopicValue) => {
-      if (currentY > 250) {
-        doc.addPage();
-        currentY = 20;
-      }
-
-      const barrierLabel =
-        topic.status_barreira === 'rompida'
-          ? 'Barreira rompida'
-          : topic.status_barreira === 'degradada'
-            ? 'Barreira degradada'
-            : topic.status_barreira === 'integra'
-              ? 'Barreira íntegra'
-              : null;
-      drawBackendSectionTitle(
-        doc,
-        currentY - 6,
-        barrierLabel ? `${topic.titulo} - ${barrierLabel}` : topic.titulo,
-      );
-      currentY += 2;
-
-      if (topic.descricao) {
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(9);
-        doc.setTextColor(90, 99, 118);
-        const wrappedDescriptionRaw = doc.splitTextToSize(
+      if (topic.descricao?.trim()) {
+        drawStandardNarrativeSection(
+          ctx,
+          `${topic.titulo} - Descrição`,
           topic.descricao,
-          180,
-        ) as string | string[];
-        const wrappedDescription = Array.isArray(wrappedDescriptionRaw)
-          ? wrappedDescriptionRaw.filter(
-              (line): line is string => typeof line === 'string',
-            )
-          : [String(wrappedDescriptionRaw)];
-        doc.text(wrappedDescription, 14, currentY);
-        currentY += wrappedDescription.length * 4 + 2;
+        );
       }
 
-      autoTable(doc, {
-        startY: currentY,
-        head: [['Item', 'Status', 'Observação']],
-        body: renderTopicTable(topic),
-        ...tableTheme,
-        styles: {
-          ...tableTheme.styles,
-          fontSize: 8.5,
-          cellPadding: 2.2,
-          valign: 'top',
+      drawStandardAutoTable(ctx, autoTable, {
+        title: topicTitle,
+        head: [['Item avaliado', 'Tipo', 'Status', 'Observação']],
+        body: rows,
+        columnStyles: {
+          0: { cellWidth: col0 },
+          1: { cellWidth: col1 },
+          2: { cellWidth: col2 },
+          3: { cellWidth: col3 },
         },
-        didParseCell: (hookData) => {
-          if (hookData.section === 'body' && hookData.column.index === 0) {
-            hookData.cell.styles.fontStyle = 'normal';
-          }
-        },
-      });
-
-      currentY = getBackendLastTableY(doc, currentY) + 6;
-    };
-
-    if (topicsForPdf.length) {
-      topicsForPdf.forEach((topic) => renderTopicSection(topic));
-    } else {
-      autoTable(doc, {
-        startY: currentY,
-        head: [['Item', 'Status', 'Observação']],
-        body: [],
-        ...tableTheme,
       });
     }
 
@@ -3288,50 +3423,55 @@ export class ChecklistsService {
       checklist.id,
       'CHECKLIST',
     );
-    if (signatures.length > 0) {
-      const finalY = getBackendLastTableY(doc, 150);
-      let currentSigY = finalY + 20;
-
-      if (currentSigY > 250) {
-        doc.addPage();
-        currentSigY = 20;
-      }
-      drawBackendSectionTitle(doc, currentSigY - 4, 'Assinaturas');
-      doc.setFontSize(12);
-      doc.setTextColor(...backendPdfTheme.text);
-      doc.text('Assinaturas', 16, currentSigY + 2);
-      currentSigY += 10;
-
-      for (const sig of signatures) {
-        if (currentSigY + 40 > 280) {
-          doc.addPage();
-          currentSigY = 20;
-        }
-        doc.setFontSize(10);
-        doc.text(
-          `Assinado por: ${sig.user?.nome || 'Usuário'} em ${new Date(sig.created_at).toLocaleString('pt-BR')}`,
-          16,
-          currentSigY,
-        );
-        currentSigY += 5;
-        if (sig.signature_data) {
-          try {
-            const { data: imgData, format } = this.resolvePdfImage(
-              sig.signature_data,
-            );
-            doc.addImage(imgData, format, 16, currentSigY, 50, 20);
-            currentSigY += 25;
-          } catch (e) {
-            this.logger.error('Erro ao adicionar imagem de assinatura:', e);
-            currentSigY += 10;
-          }
-        } else {
-          currentSigY += 10;
+    const sigEntries: StandardSignatureEntry[] = signatures.map((sig) => {
+      let imageData: string | null = null;
+      let imageFormat: 'PNG' | 'JPEG' = 'PNG';
+      if (sig.signature_data) {
+        try {
+          const resolved = this.resolvePdfImage(sig.signature_data);
+          imageData = resolved.data;
+          imageFormat = resolved.format;
+        } catch (e) {
+          this.logger.error('Erro ao adicionar imagem de assinatura:', e);
         }
       }
-    }
+      return {
+        label: checklistSignatureTypeLabel(sig.type),
+        name: sig.user?.nome || 'Usuário',
+        date: formatBrDateTime(sig.signed_at || sig.created_at),
+        imageData,
+        imageFormat,
+      };
+    });
 
-    applyBackendPdfFooter(doc);
+    await drawStandardClosingBlock(ctx, {
+      code,
+      validationUrl,
+      signatures: sigEntries,
+      subtitle: 'Valide por QR Code, código público ou URL abaixo.',
+    });
+
+    applyStandardHeadersAndFooters(
+      doc,
+      {
+        title: 'CHECKLIST DE INSPEÇÃO',
+        code,
+        isDocumentNumber: false,
+        version: '1',
+        date: formatBrDate(checklist.data),
+        dateLabel: 'Data',
+        status: checklistStatusLabel,
+        companyName: companyName || checklist.company_id,
+        logoBase64,
+        logoFormat,
+        isDraft: false,
+      },
+      {
+        code,
+        generatedAt: formatBrDateTime(new Date()),
+        isDraft: false,
+      },
+    );
 
     return Buffer.from(doc.output('arraybuffer'));
   }

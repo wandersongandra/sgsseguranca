@@ -8,6 +8,7 @@ export type DocumentHeaderOptions = {
   code: string;
   codeLabel?: string;
   date?: string;
+  dateLabel?: string;
   version?: string;
   status?: string;
   company?: string;
@@ -110,7 +111,7 @@ function drawCompactDocumentHeader(
 }
 
 
-function drawPilotHeader(
+function drawStandardHeader(
   ctx: PdfContext,
   options: DocumentHeaderOptions,
 ) {
@@ -187,10 +188,15 @@ function drawPilotHeader(
   const titleLines = (doc.splitTextToSize(sanitize(options.title), titleW) as string[]).slice(0, 2);
   doc.text(titleLines, titleX, logoY + 5.5);
 
+  const normalizedLabel = String(options.codeLabel || "").trim();
+  const isDocNumber = /^(n[úu]mero|n[º°])/i.test(normalizedLabel);
+  const identifierText = isDocNumber
+    ? `Nº ${sanitize(options.code)}`
+    : `Código: ${sanitize(options.code)}`;
   const metaLine = [
-    `Nº ${sanitize(options.code)}`,
+    identifierText,
     `Rev. ${sanitize(options.version || "1")}`,
-    options.date ? `Emissão: ${sanitize(options.date)}` : null,
+    options.date ? `${sanitize(options.dateLabel || "Emissão")}: ${sanitize(options.date)}` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -225,8 +231,8 @@ export function drawDocumentHeader(
   ctx: PdfContext,
   options: DocumentHeaderOptions,
 ) {
-  if (ctx.pilotStandardLayout) {
-    drawPilotHeader(ctx, options);
+  if (ctx.standardLayout) {
+    drawStandardHeader(ctx, options);
     return;
   }
   if (options.compactOnRepeat && resolveCurrentPage(ctx.doc) > 1) {

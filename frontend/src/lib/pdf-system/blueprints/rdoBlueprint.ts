@@ -1,10 +1,8 @@
 import type { Rdo } from "@/services/rdosService";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { formatDate, sanitize } from "../core/format";
+import { extractCompanyCnpj, formatDate, resolveCompanyNameWithoutCnpj, sanitize } from "../core/format";
 import {
-  drawDocumentIdentityRail,
   drawEvidenceGallery,
-  drawExecutiveSummaryStrip,
   drawGovernanceClosingBlock,
   drawMetadataGrid,
   drawNarrativeSection,
@@ -92,7 +90,7 @@ function buildSiteLine(rdo: Rdo) {
   return site || location;
 }
 
-const RDO_STATUS_LABEL: Record<string, string> = {
+export const RDO_STATUS_LABEL: Record<string, string> = {
   rascunho: "Rascunho",
   enviado: "Enviado",
   aprovado: "Aprovado",
@@ -107,11 +105,19 @@ function buildStatusTone(status?: string) {
   return "default" as const;
 }
 
-function buildCriticality(rdo: Rdo) {
+
+function buildRdoCriticality(rdo: Rdo): string {
   if (rdo.houve_acidente) return "Alta";
   if (rdo.houve_paralisacao) return "Moderada";
   if (String(rdo.status || "").toLowerCase() === "aprovado") return "Controlada";
   return "Monitorado";
+}
+
+function buildRdoCriticalityTone(rdo: Rdo) {
+  if (rdo.houve_acidente) return "danger" as const;
+  if (rdo.houve_paralisacao) return "warning" as const;
+  if (String(rdo.status || "").toLowerCase() === "aprovado") return "success" as const;
+  return "default" as const;
 }
 
 function buildTemperatureRange(rdo: Rdo) {
@@ -127,7 +133,7 @@ function buildTemperatureRange(rdo: Rdo) {
 function buildOperationalSummary(rdo: Rdo) {
   const segments = [
     `Registro operacional do dia ${formatDate(rdo.data)} para ${sanitize(buildSiteLine(rdo))}.`,
-    `Status atual: ${sanitize(rdo.status)}.`,
+    `Status atual: ${RDO_STATUS_LABEL[rdo.status] ?? sanitize(rdo.status)}.`,
     `Responsável principal: ${sanitize(rdo.responsavel?.nome)}.`,
     `Mobilização registrada com ${(rdo.mao_de_obra || []).reduce((sum: number, item: RdoLaborLike) => sum + (item.quantidade || 0), 0)} trabalhador(es), ${(rdo.equipamentos || []).length} equipamento(s), ${(rdo.servicos_executados || []).length} serviço(s) executado(s) e ${(rdo.servicos_executados || []).reduce((sum: number, item: RdoServiceLike) => sum + (item.fotos?.length || 0), 0)} evidência(s) fotográfica(s).`,
   ];
@@ -167,41 +173,18 @@ export async function drawRdoBlueprint(
     0,
   );
   const totalOccurrences = (rdo.ocorrencias || []).length;
-  const statusTone = buildStatusTone(rdo.status);
 
-  drawDocumentIdentityRail(ctx, {
-    documentType: "RDO",
-    criticality: buildCriticality(rdo),
-    validity: formatDate(rdo.data),
-    documentClass: "Operacional",
-  });
-
-  drawExecutiveSummaryStrip(ctx, {
-    title: "Leitura executiva do dia",
-    summary:
-      "Painel sintético para acompanhamento rápido da obra, com status, liderança responsável e volume operacional registrado no período.",
-    metrics: [
-      { label: "Status", value: RDO_STATUS_LABEL[rdo.status] ?? sanitize(rdo.status), tone: statusTone },
-      {
-        label: "Responsável",
-        value: sanitize(rdo.responsavel?.nome),
-        tone: "default",
-      },
-      { label: "Trabalhadores", value: totalWorkers, tone: totalWorkers > 0 ? "success" : "warning" },
-      { label: "Equipamentos", value: totalEquipment, tone: totalEquipment > 0 ? "info" : "default" },
-      { label: "Serviços", value: totalServices, tone: totalServices > 0 ? "success" : "default" },
-      {
-        label: "Fotos",
-        value: totalActivityPhotos,
-        tone: totalActivityPhotos > 0 ? "info" : "default",
-      },
-      {
-        label: "Ocorrências",
-        value: totalOccurrences,
-        tone: totalOccurrences > 0 || rdo.houve_acidente ? "warning" : "default",
-      },
-    ],
-  });
+  const companyWithCnpj = rdo.company as
+    | (Rdo["company"] & { cnpj?: string })
+    | undefined;
+  const companyCnpj = extractCompanyCnpj(
+    rdo.company?.razao_social,
+    companyWithCnpj?.cnpj,
+  );
+  const companyName = resolveCompanyNameWithoutCnpj(
+    rdo.company?.razao_social || rdo.company_id,
+    companyCnpj,
+  );
 
   drawMetadataGrid(ctx, {
     title: "Identificação do documento",
@@ -211,7 +194,12 @@ export async function drawRdoBlueprint(
       { label: "Data do registro", value: formatDate(rdo.data) },
       { label: "Obra / Unidade", value: rdo.site?.nome || rdo.site_id },
       { label: "Cidade / UF", value: buildLocationLabel(rdo) },
-      { label: "Empresa", value: rdo.company?.razao_social || rdo.company_id },
+      { label: "Empresa", value: companyName || rdo.company_id },
+      { label: "CNPJ", value: companyCnpj || "-" },
+      { label: "Criticidade", value: buildRdoCriticality(rdo), tone: buildRdoCriticalityTone(rdo) },
+      { label: "Validade", value: formatDate(rdo.data) },
+      { label: "Trabalhadores", value: totalWorkers },
+      { label: "Equipamentos", value: totalEquipment },
       { label: "Responsável", value: rdo.responsavel?.nome || rdo.responsavel_id },
       { label: "Status operacional", value: RDO_STATUS_LABEL[rdo.status] ?? sanitize(rdo.status) },
       { label: "Condição do terreno", value: rdo.condicao_terreno || "-" },
@@ -253,13 +241,13 @@ export async function drawRdoBlueprint(
         `${sanitize(item.horas ?? 0)} h`,
       ]),
       overrides: {
-        tableWidth: ctx.contentWidth - 8,
+        tableWidth: ctx.contentWidth,
         styles: { fontSize: 7.6, cellPadding: 2 },
         columnStyles: {
           0: { cellWidth: 56 },
-          1: { cellWidth: 18 },
+          1: { cellWidth: 26 },
           2: { cellWidth: 28 },
-          3: { cellWidth: ctx.contentWidth - 8 - 56 - 18 - 28 },
+          3: { cellWidth: ctx.contentWidth - 56 - 26 - 28 },
         },
       },
     });
@@ -279,14 +267,14 @@ export async function drawRdoBlueprint(
         sanitize(item.observacao || "-"),
       ]),
       overrides: {
-        tableWidth: ctx.contentWidth - 8,
+        tableWidth: ctx.contentWidth,
         styles: { fontSize: 7.6, cellPadding: 2 },
         columnStyles: {
-          0: { cellWidth: 48 },
-          1: { cellWidth: 14 },
-          2: { cellWidth: 18 },
-          3: { cellWidth: 18 },
-          4: { cellWidth: ctx.contentWidth - 8 - 48 - 14 - 18 - 18 },
+          0: { cellWidth: 46 },
+          1: { cellWidth: 16 },
+          2: { cellWidth: 20 },
+          3: { cellWidth: 22 },
+          4: { cellWidth: ctx.contentWidth - 46 - 16 - 20 - 22 },
         },
       },
     });
@@ -305,13 +293,13 @@ export async function drawRdoBlueprint(
         sanitize(item.fornecedor || "-"),
       ]),
       overrides: {
-        tableWidth: ctx.contentWidth - 8,
+        tableWidth: ctx.contentWidth,
         styles: { fontSize: 7.6, cellPadding: 2 },
         columnStyles: {
-          0: { cellWidth: 64 },
-          1: { cellWidth: 18 },
-          2: { cellWidth: 20 },
-          3: { cellWidth: ctx.contentWidth - 8 - 64 - 18 - 20 },
+          0: { cellWidth: 60 },
+          1: { cellWidth: 20 },
+          2: { cellWidth: 26 },
+          3: { cellWidth: ctx.contentWidth - 60 - 20 - 26 },
         },
       },
     });
@@ -330,13 +318,13 @@ export async function drawRdoBlueprint(
         String(item.fotos?.length ?? 0),
       ]),
       overrides: {
-        tableWidth: ctx.contentWidth - 8,
+        tableWidth: ctx.contentWidth,
         styles: { fontSize: 7.6, cellPadding: 2 },
         columnStyles: {
-          0: { cellWidth: 62 },
-          1: { cellWidth: 18 },
+          0: { cellWidth: 60 },
+          1: { cellWidth: 20 },
           2: { cellWidth: 44 },
-          3: { cellWidth: ctx.contentWidth - 8 - 62 - 18 - 44 },
+          3: { cellWidth: ctx.contentWidth - 60 - 20 - 44 },
         },
       },
     });
@@ -355,12 +343,12 @@ export async function drawRdoBlueprint(
       ]),
       semanticRules: { columns: [0] },
       overrides: {
-        tableWidth: ctx.contentWidth - 8,
+        tableWidth: ctx.contentWidth,
         styles: { fontSize: 7.6, cellPadding: 2 },
         columnStyles: {
           0: { cellWidth: 30 },
           1: { cellWidth: 110 },
-          2: { cellWidth: ctx.contentWidth - 8 - 30 - 110 },
+          2: { cellWidth: ctx.contentWidth - 30 - 110 },
         },
       },
     });
@@ -423,7 +411,7 @@ export async function drawRdoBlueprint(
     signatures,
     code,
     url: validationUrl,
-    title: "Fechamento oficial, assinaturas e autenticidade",
+    title: "Assinaturas e verificação",
     subtitle:
       "Documento oficial de obra com validação pública por QR Code e identificador documental.",
   });

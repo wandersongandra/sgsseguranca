@@ -396,7 +396,7 @@ export function drawSemanticTable(ctx: PdfContext, options: SemanticTableOptions
   const { doc, margin, contentWidth, theme } = ctx;
   const tone = paletteForTone(ctx, options.tone || "default");
   const drawTitleBar = (title: string, y: number) => {
-    if (ctx.pilotStandardLayout) {
+    if (ctx.standardLayout) {
       // Piloto (Variante B): mesma faixa industrialBlue das demais seções.
       drawPilotSectionBand(ctx, title, y);
       return;
@@ -434,9 +434,9 @@ export function drawSemanticTable(ctx: PdfContext, options: SemanticTableOptions
       left: margin,
       right: margin,
       top: (ctx.pageTop ?? margin) + 10.5,
-      bottom: ctx.pilotStandardLayout ? 20 : undefined,
+      bottom: ctx.standardLayout ? 20 : undefined,
     },
-    ...(ctx.pilotStandardLayout ? { showHead: "everyPage" } : {}),
+    ...(ctx.standardLayout ? { showHead: "everyPage" } : {}),
     head: normalizedHead,
     body: normalizedBody,
     theme: "grid",
@@ -444,13 +444,13 @@ export function drawSemanticTable(ctx: PdfContext, options: SemanticTableOptions
       font: "helvetica",
       fontSize: 8.2,
       textColor: theme.tone.textPrimary,
-      lineColor: ctx.pilotStandardLayout ? [203, 213, 225] : theme.tone.border,
-      lineWidth: ctx.pilotStandardLayout ? 0.18 : 0.16,
+      lineColor: ctx.standardLayout ? [203, 213, 225] : theme.tone.border,
+      lineWidth: ctx.standardLayout ? 0.18 : 0.16,
       cellPadding: 2.25,
       overflow: "linebreak",
       valign: "top",
     },
-    headStyles: ctx.pilotStandardLayout
+    headStyles: ctx.standardLayout
       ? {
           // Variante B ("SGS forte"): cabeçalho industrialBlue (#1F4E79) e texto branco (#FFFFFF)
           fillColor: [31, 78, 121],
@@ -469,7 +469,7 @@ export function drawSemanticTable(ctx: PdfContext, options: SemanticTableOptions
           cellPadding: 2.15,
         },
     alternateRowStyles: {
-      fillColor: ctx.pilotStandardLayout ? [255, 255, 255] : [248, 250, 252],
+      fillColor: ctx.standardLayout ? [255, 255, 255] : [248, 250, 252],
     },
     willDrawPage: (data: { pageNumber?: number }) => {
       if ((data.pageNumber || 1) <= 1) return;
@@ -486,7 +486,7 @@ export function drawSemanticTable(ctx: PdfContext, options: SemanticTableOptions
       const style = semanticCellStyle(ctx, raw, headerValue, options.semanticRules);
       if (!style) return;
       data.cell.styles.textColor = style.textColor;
-      if (!ctx.pilotStandardLayout) {
+      if (!ctx.standardLayout) {
         data.cell.styles.fillColor = style.fillColor;
       }
       data.cell.styles.fontStyle = style.fontStyle;

@@ -539,11 +539,32 @@ export class ArrsService {
     const generatedAt = arr.data
       ? `${documentDate}T12:00:00.000Z`
       : new Date().toISOString();
+    let logoBase64: string | null = null;
+    let logoFormat: 'PNG' | 'JPEG' = 'PNG';
+    const logoKey = arr.company?.logo_storage_key;
+    if (logoKey) {
+      try {
+        const logoBuf = await this.documentStorageService.downloadFileBuffer(
+          this.documentStorageService.referenceForExistingObject(
+            logoKey,
+            { resourceType: 'company', resourceId: arr.company_id },
+            'p1-document-storage-downloadFileBuffer',
+          ),
+        );
+        logoBase64 = logoBuf.toString('base64');
+        logoFormat = arr.company?.logo_content_type?.includes('png')
+          ? 'PNG'
+          : 'JPEG';
+      } catch {
+        // logo inacessível — segue com fallback textual
+      }
+    }
     const buffer = await generateOfficialArrPdf(
       arr,
       validation.documentCode,
       this.buildPublicValidationUrl(validation.documentCode, validation.token),
       generatedAt,
+      { logoBase64, logoFormat },
     );
 
     const originalName = `${this.safePdfName(arr.titulo || arr.id)}.pdf`;

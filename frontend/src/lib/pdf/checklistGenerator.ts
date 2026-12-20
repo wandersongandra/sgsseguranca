@@ -6,12 +6,16 @@ import { resolveValidationContext } from "./validationContext";
 import {
   applyFooterGovernance,
   applyInstitutionalDocumentHeader,
+  applyWinAnsiFallbackToDoc,
   buildDocumentCode,
   buildPdfFilename,
   buildValidationUrl,
   createPdfContext,
   drawChecklistBlueprint,
+  formatChecklistDocumentStatus,
+  formatDate,
   formatDateTime,
+  resolveCompanyNameWithoutCnpj,
   sanitize,
 } from "@/lib/pdf-system";
 
@@ -30,7 +34,10 @@ export async function generateChecklistPdf(
   const { default: autoTable } = await import("jspdf-autotable");
 
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "operational");
+  ctx.standardLayout = true;
+  ctx.isDraft = Boolean(options?.draftWatermark);
 
   const validationContext = await resolveValidationContext(
     "checklists",
@@ -41,18 +48,27 @@ export async function generateChecklistPdf(
     buildDocumentCode("CHK", checklist.id || checklist.titulo, checklist.data);
 
   const logoUrl = await resolveCompanyLogoDataUrl(checklist.company);
+  const companyWithCnpj = checklist.company as
+    | (Checklist["company"] & { cnpj?: string })
+    | undefined;
+  const companyName = resolveCompanyNameWithoutCnpj(
+    checklist.company?.razao_social || checklist.company_id,
+    companyWithCnpj?.cnpj,
+  );
 
   ctx.y = applyInstitutionalDocumentHeader(ctx, {
     title: "CHECKLIST DE INSPEÇÃO",
-    subtitle:
-      "Documento oficial de conformidade operacional e rastreabilidade de campo",
+    subtitle: "",
     code,
-    date: checklist.data,
-    status: sanitize(checklist.status),
+    codeLabel: "Código",
+    date: formatDate(checklist.data),
+    dateLabel: "Data",
+    status: formatChecklistDocumentStatus(checklist.status),
     version: "1",
-    company: sanitize(checklist.company?.razao_social),
+    company: sanitize(companyName),
     site: sanitize(checklist.site?.nome),
     logoUrl,
+    compactOnRepeat: false,
   });
   await drawChecklistBlueprint(
     ctx,
