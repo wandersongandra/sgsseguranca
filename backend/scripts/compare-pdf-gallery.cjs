@@ -332,7 +332,7 @@ function tokenizePdfText(rawText) {
   text = text.replace(/\b[0-9a-f]{16,64}\b/gi, ' ');
   // Strip run-specific synthetic generated codes (random hex/alnum suffix)
   text = text.replace(
-    /\b(?:nonconformity|nformity|arr|dds|did|rdo|chk|pt|nc|apr|cat|epi|aud|dos|rel|rfp|rpt)-?20\d{2}-?(?:[a-z0-9]{2,4}-?)?[0-9a-f]{6,10}\b/gi,
+    /\b(?:nonconformity|nformity|arr|dds|did|rdo|chk|pt|nc|apr|cat|epi|aud|dos|rel|rfp|rpt|rdd)-?20\d{2}-?(?:[a-z0-9]{2,4}-?)?[0-9a-f]{6,10}\b/gi,
     ' ',
   );
   text = text.replace(/\b(?:apr|nc|dos-emp)-?[0-9a-f]{8,12}\b/gi, ' ');
