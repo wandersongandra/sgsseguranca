@@ -358,7 +358,7 @@ export async function drawDossierBlueprint(
     title: "Índice de anexos de apoio e referências complementares",
     tone: "default",
     autoTable,
-    head: [["Tipo", "Referência", "Arquivo", "URL / Chave"]],
+    head: [["Tipo", "Referência", "Arquivo", "URL/Chave"]],
     body:
       context.attachmentLines.length > 0
         ? context.attachmentLines.map((item) => [

@@ -184,6 +184,104 @@
       "assinado",
       "obra/setor",
       "trabalho"
+    ],
+    "auditoria-template-final": [
+      "achados",
+      "compliance",
+      "criterio",
+      "criticidade",
+      "decisao",
+      "gerencial",
+      "para",
+      "resumo",
+      "site",
+      "suporte",
+      "validade"
+    ],
+    "auditoria-template-rascunho": [
+      "achados",
+      "compliance",
+      "criterio",
+      "criticidade",
+      "decisao",
+      "gerencial",
+      "para",
+      "resumo",
+      "site",
+      "suporte",
+      "validade"
+    ],
+    "cat-template-fechada-assinada": [
+      "adotadas",
+      "apuracao",
+      "compliance",
+      "continuacao",
+      "evolucao",
+      "inteiramente",
+      "leitura",
+      "medidas",
+      "moderate",
+      "preenchido",
+      "rastreabilidade",
+      "referencia",
+      "trabalhador",
+      "validade"
+    ],
+    "cat-template-rascunho": [
+      "adotadas",
+      "apuracao",
+      "compliance",
+      "continuacao",
+      "evolucao",
+      "inteiramente",
+      "leitura",
+      "medidas",
+      "moderate",
+      "preenchida",
+      "rastreabilidade",
+      "referencia",
+      "trabalhador",
+      "validade"
+    ],
+    "certificado-treinamento-template": [
+      "associado",
+      "comprovacao",
+      "conformidade",
+      "impactado",
+      "leitura",
+      "moderate",
+      "objetiva",
+      "potencial",
+      "resumo",
+      "training"
+    ],
+    "dossie-colaborador-backend-api": [
+      "campo",
+      "dados",
+      "id",
+      "nr",
+      "valor"
+    ],
+    "dossie-colaborador-template": [
+      "capacitacoes",
+      "consolidacao",
+      "criticas",
+      "entregas",
+      "historico",
+      "leitura",
+      "liberacoes",
+      "rastreabilidade"
+    ],
+    "dossie-unidade-template": [
+      "ao",
+      "consolidacao",
+      "documentacao",
+      "efetivo",
+      "leitura",
+      "permissoes",
+      "responsavel/colaborador",
+      "validade",
+      "vinculados"
     ]
   }
 }

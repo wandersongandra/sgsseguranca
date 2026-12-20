@@ -229,14 +229,32 @@ export function splitStandardText(
 
 export function formatBrDate(value?: string | Date | null): string {
   if (!value) return '-';
-  const dateOnly =
-    typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim());
-  if (dateOnly) {
-    const [year, month, day] = value.trim().split('-');
-    return `${day}/${month}/${year}`;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      const [year, month, day] = trimmed.split('-');
+      return `${day}/${month}/${year}`;
+    }
+    const midnightIso = /^(\d{4})-(\d{2})-(\d{2})T00:00:00(?:\.000)?Z$/i.exec(
+      trimmed,
+    );
+    if (midnightIso) {
+      return `${midnightIso[3]}/${midnightIso[2]}/${midnightIso[1]}`;
+    }
   }
   const parsed = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(parsed.getTime())) return cleanWinAnsi(value);
+  if (
+    parsed.getUTCHours() === 0 &&
+    parsed.getUTCMinutes() === 0 &&
+    parsed.getUTCSeconds() === 0 &&
+    parsed.getUTCMilliseconds() === 0
+  ) {
+    const day = String(parsed.getUTCDate()).padStart(2, '0');
+    const month = String(parsed.getUTCMonth() + 1).padStart(2, '0');
+    const year = parsed.getUTCFullYear();
+    return `${day}/${month}/${year}`;
+  }
   return parsed.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 }
 

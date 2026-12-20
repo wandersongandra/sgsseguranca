@@ -1107,7 +1107,7 @@ export class DossiersService {
 
     drawStandardAutoTable(ctx, autoTable, {
       title: 'Índice de anexos de apoio e referências complementares',
-      head: [['Tipo', 'Referência', 'Arquivo', 'URL / Chave']],
+      head: [['Tipo', 'Referência', 'Arquivo', 'URL/Chave']],
       body:
         attachmentLines.length > 0
           ? attachmentLines.map((item) => [
