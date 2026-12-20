@@ -3345,6 +3345,14 @@ export class ChecklistsService {
         ];
       });
 
+      if (topic.descricao?.trim()) {
+        drawStandardNarrativeSection(
+          ctx,
+          `${topic.titulo} - Descrição`,
+          topic.descricao,
+        );
+      }
+
       drawStandardAutoTable(ctx, autoTable, {
         title: topicTitle,
         head: [['Item avaliado', 'Tipo', 'Status', 'Observação']],

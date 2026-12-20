@@ -87,6 +87,8 @@ describe('ChecklistsService.generatePdf (Onda C1 Variante B — T1 e critérios 
         {
           topico_id: 'top-1',
           topico_titulo: 'Freios e cabos',
+          topico_descricao:
+            'Conferir desgaste de lona e integridade dos cabos de aço.',
           ordem_item: 1,
           item: 'Cabo de aço sem fios rompidos?',
           tipo_resposta: 'sim_nao',
@@ -111,6 +113,9 @@ describe('ChecklistsService.generatePdf (Onda C1 Variante B — T1 e critérios 
 
       expect(allText).toContain('EMPRESA SINTETICA CHK LTDA');
       expect(allText).not.toContain('EMPRESA SINTETICA CHK LTDA · CNPJ');
+      expect(allText).toContain(
+        'Conferir desgaste de lona e integridade dos cabos de aço.',
+      );
       expect(allText).toContain('Cabo de aço sem fios rompidos?');
       expect(allText).toContain('>= 10t -> aprovação OK.');
       expect(allText).toContain('Eng. Paula Ribeiro');

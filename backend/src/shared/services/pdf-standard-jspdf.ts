@@ -330,14 +330,32 @@ export function drawStandardMetadataGrid(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
 
+  const maxRowBodyHeight =
+    STANDARD_PDF.safeBottomY -
+    STANDARD_PDF.contentTopY -
+    STANDARD_PDF.sectionBandHeight -
+    2;
+  const maxLinesPerRowChunk = Math.max(
+    1,
+    Math.floor((maxRowBodyHeight - 8) / 3.8),
+  );
+
   for (let i = 0; i < fields.length; i += columns) {
     const slice = fields.slice(i, i + columns);
-    const cells = slice.map((field) => ({
+    const fullCells = slice.map((field) => ({
       label: cleanWinAnsi(field.label).toUpperCase(),
       lines: splitStandardText(doc, field.value, colW - 6),
     }));
-    const maxLines = Math.max(1, ...cells.map((c) => c.lines.length));
-    rows.push({ cells, height: Math.max(11, 5.8 + maxLines * 3.8 + 2.2) });
+    const totalLines = Math.max(1, ...fullCells.map((c) => c.lines.length));
+
+    for (let offset = 0; offset < totalLines; offset += maxLinesPerRowChunk) {
+      const cells = fullCells.map((cell) => ({
+        label: offset === 0 ? cell.label : `${cell.label} (CONT.)`,
+        lines: cell.lines.slice(offset, offset + maxLinesPerRowChunk),
+      }));
+      const chunkLines = Math.max(1, ...cells.map((c) => c.lines.length));
+      rows.push({ cells, height: Math.max(11, 5.8 + chunkLines * 3.8 + 2.2) });
+    }
   }
 
   let rowIndex = 0;

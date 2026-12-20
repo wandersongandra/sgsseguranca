@@ -127,4 +127,37 @@ describe('generateOfficialArrPdf (Onda C1 Variante B — T1 e critérios de acei
       restore();
     }
   });
+
+  it('divide linhas de metadados muito longas em múltiplas páginas sem travar o loop (P1)', async () => {
+    const longTitle = Array.from(
+      { length: 70 },
+      (_, idx) => `L${idx + 1}`,
+    ).join('\n');
+    const arr = {
+      id: 'arr-be-long-001',
+      titulo: longTitle,
+      descricao: 'Teste de paginação de metadado longo.',
+      data: '2026-06-15',
+      status: ArrStatus.TRATADA,
+      company_id: 'comp-1',
+      site_id: 'site-1',
+      responsavel_id: 'user-1',
+      atividade_principal: 'Inspeção',
+      condicao_observada: 'Normal',
+      risco_identificado: 'Baixo',
+      nivel_risco: 'baixo',
+      probabilidade: 'baixa',
+      severidade: 'leve',
+      controles_imediatos: 'Padrão',
+      participants: [],
+    } as unknown as Arr;
+
+    const pdfBuffer = await generateOfficialArrPdf(
+      arr,
+      'ARR-2026-LONG-001',
+      'https://app.sgsseguranca.com.br/validar/ARR-2026-LONG-001?module=arr',
+      '2026-06-15T14:00:00.000Z',
+    );
+    expect(pdfBuffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+  });
 });
