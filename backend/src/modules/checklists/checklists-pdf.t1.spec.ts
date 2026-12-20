@@ -3,7 +3,7 @@ import { ChecklistsService } from './checklists.service';
 import type { Checklist } from './entities/checklist.entity';
 import {
   STANDARD_PDF,
-  wrapTextToWidth,
+  wrapUrlToWidth,
 } from '../../shared/services/pdf-standard-jspdf';
 
 function captureJsPdfTextCalls(): {
@@ -143,10 +143,20 @@ describe('ChecklistsService.generatePdf (Onda C1 Variante B — T1 e critérios 
         4;
       probe.setFont('helvetica', 'normal');
       probe.setFontSize(6.8);
+      expect(allText).toContain('CNPJ');
+      expect(allText).toContain('CRITICIDADE');
+      expect(allText).toContain('VALIDADE');
+      expect(allText).not.toContain('Nao Conforme');
       const sampleUrl =
-        'https://app.sgsseguranca.com.br/validar/CHK-2026-0001?token=AAAA-BBBB-CCCC-DDDD';
-      for (const line of wrapTextToWidth(probe, sampleUrl, textMaxW)) {
-        expect(probe.getTextWidth(line)).toBeLessThanOrEqual(textMaxW + 0.5);
+        'https://app.sgsseguranca.com.br/validar/CHK-2026-0001?token=AAAA-BBBB-CCCC-DDDD&module=checklist';
+      const urlMaxW = Math.min(textMaxW, 52);
+      const urlLines = wrapUrlToWidth(probe, sampleUrl, urlMaxW);
+      expect(urlLines.join('')).toBe(sampleUrl);
+      expect(urlLines.some((line) => line.includes('CHK-2026-0001'))).toBe(
+        true,
+      );
+      for (const line of urlLines) {
+        expect(probe.getTextWidth(line)).toBeLessThanOrEqual(52.5);
       }
     } finally {
       restore();

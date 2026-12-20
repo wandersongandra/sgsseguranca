@@ -343,3 +343,16 @@ export function resolveCompanyNameWithoutCnpj(
   const stripped = name.slice(0, suffix.index).trim();
   return stripped || name;
 }
+
+export function extractCompanyCnpj(
+  razaoSocial?: string | null,
+  cnpj?: string | null,
+): string | undefined {
+  const direct = String(cnpj || "").trim();
+  if (direct) return direct;
+  const name = String(razaoSocial || "").trim();
+  if (!name) return undefined;
+  const suffix = /\s*[·\-–|,]?\s*CNPJ\s*:?\s*([\d.\-/\s]+)\s*$/i.exec(name);
+  const extracted = suffix?.[1]?.trim();
+  return extracted || undefined;
+}

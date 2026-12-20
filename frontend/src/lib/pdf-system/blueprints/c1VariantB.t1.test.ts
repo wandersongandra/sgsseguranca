@@ -16,8 +16,12 @@ import {
   drawDdsBlueprint,
   drawDidBlueprint,
   drawRdoBlueprint,
+  extractCompanyCnpj,
+  formatChecklistDocumentStatus,
+  formatDate,
   formatDateTime,
   resolveCompanyNameWithoutCnpj,
+  wrapUrlToWidth,
 } from "../index";
 
 type RecordedDraw = {
@@ -419,5 +423,102 @@ describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DDS, DID
     expect(text).not.toContain("...");
     expect(text).not.toContain("…");
     assertVerificationFitsAndHasUrl(doc, draws, code, url, ctx.margin + ctx.contentWidth);
+  });
+
+  it("wrapUrlToWidth quebra URLs exclusivamente em '/', '?' ou '&' mantendo o código intacto", () => {
+    const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.5);
+    const code = "DDS-2026-12-ABCD1234";
+    const url = `https://app.sgsseguranca.com.br/validar/${code}?token=AAAA-BBBB-CCCC-DDDD&module=dds&mode=code`;
+    const maxWidth = 52;
+    const lines = wrapUrlToWidth(doc, url, maxWidth);
+
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.join("")).toBe(url);
+    expect(lines.some((line) => line.includes(code))).toBe(true);
+    for (let i = 0; i < lines.length; i += 1) {
+      const currentLine = lines[i] ?? "";
+      expect(doc.getTextWidth(currentLine)).toBeLessThanOrEqual(maxWidth + 0.5);
+      if (i < lines.length - 1) {
+        const nextLine = lines[i + 1] ?? "";
+        const endsAtSlash = currentLine.endsWith("/");
+        const nextStartsAtQuery =
+          nextLine.startsWith("?") || nextLine.startsWith("&");
+        expect(endsAtSlash || nextStartsAtQuery).toBe(true);
+      }
+    }
+  });
+
+  it("preserva CNPJ dedicado, Criticidade, Validade, rótulos acentuados e Data sem 00:00:00 nos documentos C1", async () => {
+    expect(
+      extractCompanyCnpj("Empresa Teste Ltda · CNPJ 30.261.217/0001-16", undefined),
+    ).toBe("30.261.217/0001-16");
+    expect(formatChecklistDocumentStatus("Nao Conforme")).toBe("Não Conforme");
+
+    const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+    applyWinAnsiFallbackToDoc(doc);
+    const draws = attachDrawRecorder(doc);
+    const ctx = createPdfContext(doc, "operational");
+    ctx.standardLayout = true;
+    const code = "CHK-2026-NC-001";
+    const url = `https://app.sgsseguranca.com.br/validar/${code}?token=AAAA-BBBB-CCCC-DDDD`;
+    const checklist = {
+      id: "chk-nc-1",
+      titulo: "Checklist de Conformidade",
+      descricao: "Verificação com pendência.",
+      categoria: "Segurança",
+      periodicidade: "Diário",
+      data: "2026-12-20",
+      status: "Nao Conforme",
+      company_id: "comp-1",
+      site_id: "site-1",
+      inspetor_id: "user-1",
+      company: { razao_social: "EMPRESA TESTE LTDA · CNPJ 30.261.217/0001-16" },
+      site: { nome: "Unidade Sul" },
+      inspetor: { nome: "Carlos Souza" },
+      topicos: [
+        {
+          titulo: "Bloqueio",
+          itens: [
+            {
+              ordem_item: 1,
+              item: "Cadeado aplicado?",
+              tipo_resposta: "sim_nao",
+              status: "nao",
+              observacao: "Ausente.",
+            },
+          ],
+        },
+      ],
+    } as unknown as Checklist;
+
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: "CHECKLIST DE INSPEÇÃO",
+      subtitle: "",
+      code,
+      codeLabel: "Código",
+      date: formatDate(checklist.data),
+      dateLabel: "Data",
+      status: formatChecklistDocumentStatus(checklist.status),
+      version: "1",
+      company: "EMPRESA TESTE LTDA",
+      site: checklist.site?.nome,
+      logoUrl: null,
+      compactOnRepeat: false,
+    });
+    await drawChecklistBlueprint(ctx, autoTable, checklist, [], code, url);
+
+    const text = joinedText(draws);
+    expect(text).toContain("CNPJ");
+    expect(text).toContain("30.261.217/0001-16");
+    expect(text).toContain("CRITICIDADE");
+    expect(text).toContain("Alta");
+    expect(text).toContain("VALIDADE");
+    expect(text).toContain("20/12/2026");
+    expect(text).toContain("Data: 20/12/2026");
+    expect(text).not.toContain("00:00:00");
+    expect(text).toContain("Não Conforme");
+    expect(text).not.toContain("Nao Conforme");
   });
 });

@@ -1,4 +1,5 @@
 import type { Did } from '@/services/didsService';
+import { getDidStatusLabel } from '../../../app/dashboard/dids/didMeta';
 import { pdfDocToBase64, type PdfOutputDoc } from './pdfBase64';
 import { resolveCompanyLogoDataUrl } from "./companyLogo";
 import { resolveValidationContext } from "./validationContext";
@@ -11,6 +12,7 @@ import {
   buildValidationUrl,
   createPdfContext,
   drawDidBlueprint,
+  formatDate,
   formatDateTime,
   resolveCompanyNameWithoutCnpj,
   sanitize,
@@ -55,8 +57,9 @@ export async function generateDidPdf(
     subtitle: '',
     code,
     codeLabel: 'Código',
-    date: formatDateTime(did.data),
-    status: sanitize(did.status),
+    date: formatDate(did.data),
+    dateLabel: 'Data',
+    status: sanitize(getDidStatusLabel(did.status)),
     version: '1',
     company: sanitize(companyName),
     site: sanitize(did.site?.nome || did.site_id),

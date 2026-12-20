@@ -21,6 +21,10 @@ export function drawNarrativeSection(
   const titleGap = 11.2;
   const bottomPadding = 4.2;
   const minHeight = titleGap + lineHeight + bottomPadding;
+  if (ctx.standardLayout && lines.length <= 6) {
+    const fullHeight = titleGap + lines.length * lineHeight + bottomPadding;
+    ensureSpace(ctx, fullHeight + 4);
+  }
   let cursor = 0;
   let isContinuation = false;
 

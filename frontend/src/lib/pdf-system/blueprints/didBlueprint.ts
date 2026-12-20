@@ -5,6 +5,7 @@ import {
 } from '../../../../app/dashboard/dids/didMeta';
 import type { AutoTableFn, PdfContext } from '../core/types';
 import {
+  extractCompanyCnpj,
   formatDate,
   formatDateTime,
   resolveCompanyNameWithoutCnpj,
@@ -49,10 +50,21 @@ export async function drawDidBlueprint(
   const companyWithCnpj = did.company as
     | (Did['company'] & { cnpj?: string })
     | undefined;
-  const companyName = resolveCompanyNameWithoutCnpj(
-    did.company?.razao_social || did.company_id,
+  const companyCnpj = extractCompanyCnpj(
+    did.company?.razao_social,
     companyWithCnpj?.cnpj,
   );
+  const companyName = resolveCompanyNameWithoutCnpj(
+    did.company?.razao_social || did.company_id,
+    companyCnpj,
+  );
+  const criticality = buildCriticality(did);
+  const criticalityTone =
+    did.status === 'executado'
+      ? ('success' as const)
+      : did.status === 'alinhado' || did.status === 'rascunho'
+        ? ('warning' as const)
+        : ('default' as const);
 
   drawMetadataGrid(ctx, {
     title: 'Identificação e contexto do turno',
@@ -61,11 +73,9 @@ export async function drawDidBlueprint(
       { label: 'Código', value: code },
       { label: 'Título do DID', value: did.titulo },
       { label: 'Empresa', value: resolveDidText(companyName) },
-      ...(companyWithCnpj?.cnpj
-        ? [{ label: 'CNPJ', value: sanitize(companyWithCnpj.cnpj) }]
-        : []),
+      { label: 'CNPJ', value: resolveDidText(companyCnpj) },
       { label: 'Status', value: sanitize(getDidStatusLabel(did.status)) },
-      { label: 'Criticidade', value: buildCriticality(did) },
+      { label: 'Criticidade', value: criticality, tone: criticalityTone },
       { label: 'Data do alinhamento', value: formatDate(did.data) },
       { label: 'Turno previsto', value: shiftLabel },
       { label: 'Site / Obra', value: siteName },

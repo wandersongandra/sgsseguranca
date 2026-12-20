@@ -56,6 +56,7 @@ import {
   drawStandardNarrativeSection,
   drawStandardSectionBand,
   ensureStandardSpace,
+  extractCompanyCnpj,
   extractInlineLogoDataUrl,
   formatBrDate,
   formatBrDateTime,
@@ -249,6 +250,28 @@ const CHECKLIST_SIGNATURE_TYPE_LABELS: Record<string, string> = {
   upload: 'Assinatura anexada',
   facial: 'Validação facial',
 };
+
+const CHECKLIST_DOCUMENT_STATUS_MAP: Record<string, string> = {
+  'nao conforme': 'Não Conforme',
+  nao_conforme: 'Não Conforme',
+  conforme: 'Conforme',
+  pendente: 'Pendente',
+  rascunho: 'Rascunho',
+  'em andamento': 'Em andamento',
+  em_andamento: 'Em andamento',
+  concluido: 'Concluído',
+  concluida: 'Concluído',
+};
+
+function formatChecklistDocumentStatus(status?: string | null): string {
+  const raw = String(status ?? '').trim();
+  if (!raw) return 'Pendente';
+  const key = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  return CHECKLIST_DOCUMENT_STATUS_MAP[key] ?? raw;
+}
 
 function checklistSignatureTypeLabel(type?: string | null): string {
   const normalized = String(type || '')
@@ -3239,18 +3262,31 @@ export class ChecklistsService {
 
     const company = checklist.company as
       (Checklist['company'] & { cnpj?: string | null }) | undefined;
+    const companyCnpj = extractCompanyCnpj(
+      company?.razao_social,
+      company?.cnpj,
+    );
     const companyName = resolveCompanyNameWithoutCnpj(
       company?.razao_social || checklist.company_id,
-      company?.cnpj,
+      companyCnpj,
+    );
+    const checklistStatusLabel = formatChecklistDocumentStatus(
+      checklist.status,
     );
 
     drawStandardMetadataGrid(ctx, 'Identificação e resumo do checklist', [
       { label: 'Código', value: code },
       { label: 'Título', value: checklist.titulo },
       { label: 'Empresa', value: companyName || checklist.company_id },
-      ...(company?.cnpj ? [{ label: 'CNPJ', value: company.cnpj }] : []),
+      { label: 'CNPJ', value: companyCnpj || '-' },
       { label: 'Categoria', value: checklist.categoria },
-      { label: 'Status', value: checklist.status || 'Pendente' },
+      { label: 'Status', value: checklistStatusLabel },
+      {
+        label: 'Criticidade',
+        value: naoConformes > 0 ? 'Alta' : 'Baixa',
+        tone: naoConformes > 0 ? 'danger' : 'success',
+      },
+      { label: 'Validade', value: formatBrDate(checklist.data) },
       { label: 'Data', value: formatBrDate(checklist.data) },
       { label: 'Inspetor', value: checklist.inspetor?.nome },
       { label: 'Site / Obra', value: checklist.site?.nome },
@@ -3423,7 +3459,8 @@ export class ChecklistsService {
         isDocumentNumber: false,
         version: '1',
         date: formatBrDate(checklist.data),
-        status: checklist.status || 'Pendente',
+        dateLabel: 'Data',
+        status: checklistStatusLabel,
         companyName: companyName || checklist.company_id,
         logoBase64,
         logoFormat,

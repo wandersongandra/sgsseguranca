@@ -21,6 +21,8 @@ jest.mock("@/lib/pdf-system", () => ({
   ),
   createPdfContext: jest.fn((doc: unknown) => ({ doc, y: 0 })),
   drawChecklistBlueprint: jest.fn(async () => undefined),
+  formatChecklistDocumentStatus: jest.fn((value: unknown) => String(value ?? "")),
+  formatDate: jest.fn(() => "15/05/2026"),
   formatDateTime: jest.fn(() => "15/05/2026 11:30"),
   resolveCompanyNameWithoutCnpj: jest.fn((value: unknown) => String(value ?? "")),
   sanitize: jest.fn((value: unknown) => String(value ?? "")),

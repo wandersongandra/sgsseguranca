@@ -1,4 +1,4 @@
-import type { Dds } from "@/services/ddsService";
+import { DDS_STATUS_LABEL, type Dds } from "@/services/ddsService";
 import type { Signature } from "@/services/signaturesService";
 import type { GovernedDocumentVideoAttachment } from "@/lib/videos/documentVideos";
 import { pdfDocToBase64, type PdfOutputDoc } from "./pdfBase64";
@@ -12,6 +12,7 @@ import {
   buildValidationUrl,
   createPdfContext,
   drawDdsBlueprint,
+  formatDate,
   formatDateTime,
   resolveCompanyNameWithoutCnpj,
   sanitize,
@@ -60,8 +61,9 @@ export async function generateDdsPdf(
     subtitle: "",
     code,
     codeLabel: "Código",
-    date: formatDateTime(dds.data),
-    status: sanitize(dds.status),
+    date: formatDate(dds.data),
+    dateLabel: "Data",
+    status: DDS_STATUS_LABEL[dds.status] ?? sanitize(dds.status),
     version: dds.version != null ? String(dds.version) : "1",
     company: sanitize(companyName),
     site: sanitize(dds.site?.nome || dds.site_id),

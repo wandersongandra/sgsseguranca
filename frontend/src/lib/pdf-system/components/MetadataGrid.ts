@@ -9,10 +9,24 @@ import {
 } from "../core/grid";
 import { sanitize } from "../core/format";
 
+export type MetadataFieldTone = "danger" | "warning" | "success" | "info" | "default";
+
 export type MetadataField = {
   label: string;
   value?: string | number | null;
+  tone?: MetadataFieldTone;
 };
+
+function resolveFieldToneColor(
+  ctx: PdfContext,
+  tone?: MetadataFieldTone,
+): [number, number, number] {
+  if (tone === "danger") return ctx.theme.tone.danger;
+  if (tone === "warning") return ctx.theme.tone.warning;
+  if (tone === "success") return ctx.theme.tone.success;
+  if (tone === "info") return ctx.theme.tone.info;
+  return ctx.theme.tone.textPrimary;
+}
 
 type MetadataGridOptions = {
   title: string;
@@ -150,7 +164,7 @@ export function drawMetadataGrid(ctx: PdfContext, options: MetadataGridOptions) 
 
     let cursorY = ctx.y + titleBarHeight;
     chunk.forEach((row, rowIndex) => {
-      row.rowFields.forEach((_, colIndex) => {
+      row.rowFields.forEach((field, colIndex) => {
         const x = margin + colIndex * colWidth;
         const data = row.rowData[colIndex];
         if (!data) return;
@@ -168,9 +182,10 @@ export function drawMetadataGrid(ctx: PdfContext, options: MetadataGridOptions) 
         doc.setTextColor(...theme.tone.textMuted);
         doc.text(data.labelLines, baseX, baseY);
 
-        doc.setFont("helvetica", "normal");
+        const hasSemanticTone = Boolean(field.tone && field.tone !== "default");
+        doc.setFont("helvetica", hasSemanticTone ? "bold" : "normal");
         doc.setFontSize(theme.typography.body);
-        doc.setTextColor(...theme.tone.textPrimary);
+        doc.setTextColor(...resolveFieldToneColor(ctx, field.tone));
         const valueStart =
           baseY +
           data.labelLines.length * LABEL_LINE_HEIGHT +

@@ -472,7 +472,7 @@ jobs:
           set -euo pipefail
           bash .github/scripts/disable-third-party-apt-sources.sh
           sudo apt-get update
-          sudo apt-get install -y imagemagick fonts-liberation2
+          sudo apt-get install -y poppler-utils imagemagick fonts-liberation2
           COMPARE_RUNS_JSON="$(node -e '
             const runs = [
               { runId: process.env.RUN_ID_1, sha: process.env.RUN_SHA_1, dir: process.env.RUNNER_TEMP + "/compare-runs/" + process.env.RUN_ID_1 },

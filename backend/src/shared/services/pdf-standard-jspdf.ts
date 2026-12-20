@@ -34,6 +34,7 @@ export type StandardHeaderOptions = {
   isDocumentNumber?: boolean;
   version?: string;
   date?: string;
+  dateLabel?: string;
   status?: string;
   companyName?: string;
   logoBase64?: string | null;
@@ -48,10 +49,21 @@ export type StandardFooterOptions = {
   isDraft?: boolean;
 };
 
+export type StandardMetadataFieldTone =
+  'danger' | 'warning' | 'success' | 'default';
+
 export type StandardMetadataField = {
   label: string;
   value?: string | number | null;
+  tone?: StandardMetadataFieldTone;
 };
+
+function resolveStandardFieldToneColor(tone?: StandardMetadataFieldTone): Rgb {
+  if (tone === 'danger') return [185, 28, 28];
+  if (tone === 'warning') return [180, 83, 9];
+  if (tone === 'success') return [21, 128, 61];
+  return STANDARD_PDF.inkDark;
+}
 
 export type StandardSignatureEntry = {
   label: string;
@@ -104,6 +116,19 @@ export function resolveCompanyNameWithoutCnpj(
   return name.slice(0, suffix.index).trim() || name;
 }
 
+export function extractCompanyCnpj(
+  razaoSocial?: string | null,
+  cnpj?: string | null,
+): string | undefined {
+  const direct = String(cnpj || '').trim();
+  if (direct) return direct;
+  const name = String(razaoSocial || '').trim();
+  if (!name) return undefined;
+  const suffix = /\s*[·\-–|,]?\s*CNPJ\s*:?\s*([\d.\-/\s]+)\s*$/i.exec(name);
+  const extracted = suffix?.[1]?.trim();
+  return extracted || undefined;
+}
+
 export function extractInlineLogoDataUrl(
   logoUrl?: string | null,
 ): { base64: string; format: 'PNG' | 'JPEG' } | null {
@@ -139,6 +164,58 @@ export function wrapTextToWidth(
     if (current) result.push(current);
   }
   return result.length ? result : ['-'];
+}
+
+export function wrapUrlToWidth(
+  doc: jsPDF,
+  value: unknown,
+  maxWidth: number,
+): string[] {
+  const source = cleanWinAnsi(value).trim();
+  if (!source || source === '-') return ['-'];
+  const fits = (text: string) => doc.getTextWidth(text) <= maxWidth;
+  if (fits(source)) return [source];
+
+  const segments: string[] = [];
+  let token = '';
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === '?' || ch === '&') {
+      if (token) segments.push(token);
+      token = ch;
+    } else if (ch === '/') {
+      token += ch;
+      if (source[i + 1] !== '/') {
+        segments.push(token);
+        token = '';
+      }
+    } else {
+      token += ch;
+    }
+  }
+  if (token) segments.push(token);
+
+  const lines: string[] = [];
+  let current = '';
+  for (const segment of segments) {
+    const candidate = current ? `${current}${segment}` : segment;
+    if (fits(candidate)) {
+      current = candidate;
+      continue;
+    }
+    if (current) {
+      lines.push(current);
+    }
+    if (fits(segment)) {
+      current = segment;
+    } else {
+      const fallback = wrapTextToWidth(doc, segment, maxWidth);
+      lines.push(...fallback.slice(0, -1));
+      current = fallback[fallback.length - 1] ?? '';
+    }
+  }
+  if (current) lines.push(current);
+  return lines.length ? lines : ['-'];
 }
 
 export function splitStandardText(
@@ -286,7 +363,9 @@ export function drawStandardHeader(
   const metaLine = [
     `${idPrefix} ${cleanWinAnsi(options.code)}`,
     `Rev. ${cleanWinAnsi(options.version || '1')}`,
-    options.date ? `Emissão: ${cleanWinAnsi(options.date)}` : null,
+    options.date
+      ? `${cleanWinAnsi(options.dateLabel || 'Emissão')}: ${cleanWinAnsi(options.date)}`
+      : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -324,7 +403,11 @@ export function drawStandardMetadataGrid(
   const colW = contentWidth / columns;
 
   const rows: Array<{
-    cells: Array<{ label: string; lines: string[] }>;
+    cells: Array<{
+      label: string;
+      lines: string[];
+      tone?: StandardMetadataFieldTone;
+    }>;
     height: number;
   }> = [];
   doc.setFont('helvetica', 'normal');
@@ -345,6 +428,7 @@ export function drawStandardMetadataGrid(
     const fullCells = slice.map((field) => ({
       label: cleanWinAnsi(field.label).toUpperCase(),
       lines: splitStandardText(doc, field.value, colW - 6),
+      tone: field.tone,
     }));
     const totalLines = Math.max(1, ...fullCells.map((c) => c.lines.length));
 
@@ -352,6 +436,7 @@ export function drawStandardMetadataGrid(
       const cells = fullCells.map((cell) => ({
         label: offset === 0 ? cell.label : `${cell.label} (CONT.)`,
         lines: cell.lines.slice(offset, offset + maxLinesPerRowChunk),
+        tone: cell.tone,
       }));
       const chunkLines = Math.max(1, ...cells.map((c) => c.lines.length));
       rows.push({ cells, height: Math.max(11, 5.8 + chunkLines * 3.8 + 2.2) });
@@ -389,9 +474,14 @@ export function drawStandardMetadataGrid(
         doc.setTextColor(...inkMuted);
         doc.text(cell.label, x + 3, cursorY + 4.2);
 
-        doc.setFont('helvetica', 'normal');
+        const hasSemanticTone = Boolean(cell.tone && cell.tone !== 'default');
+        doc.setFont('helvetica', hasSemanticTone ? 'bold' : 'normal');
         doc.setFontSize(8.5);
-        doc.setTextColor(...inkDark);
+        doc.setTextColor(
+          ...(hasSemanticTone
+            ? resolveStandardFieldToneColor(cell.tone)
+            : inkDark),
+        );
         doc.text(cell.lines, x + 3, cursorY + 8.3);
       });
 
@@ -419,6 +509,12 @@ export function drawStandardNarrativeSection(
   const lineH = 4.1;
   const padY = 3.5;
 
+  if (allLines.length <= 6) {
+    ensureStandardSpace(
+      ctx,
+      STANDARD_PDF.sectionBandHeight + allLines.length * lineH + padY * 2 + 2,
+    );
+  }
   let offset = 0;
   let isContinuation = false;
   while (offset < allLines.length) {
@@ -617,7 +713,7 @@ export async function drawStandardClosingBlock(
   const codeLines = wrapTextToWidth(doc, codeText, textMaxW);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(6.8);
-  const urlLines = wrapTextToWidth(doc, urlText, textMaxW);
+  const urlLines = wrapUrlToWidth(doc, urlText, textMaxW);
   const hashLines = hashText ? wrapTextToWidth(doc, hashText, textMaxW) : [];
 
   const textHeight =

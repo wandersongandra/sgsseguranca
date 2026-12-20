@@ -8,7 +8,7 @@ import type {
 import type { Signature } from "@/services/signaturesService";
 import type { GovernedDocumentVideoAttachment } from "@/lib/videos/documentVideos";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { formatDate, formatDateTime, resolveCompanyNameWithoutCnpj, sanitize } from "../core/format";
+import { extractCompanyCnpj, formatDate, formatDateTime, resolveCompanyNameWithoutCnpj, sanitize } from "../core/format";
 import {
   drawEvidenceGallery,
   drawGovernanceClosingBlock,
@@ -235,10 +235,22 @@ export async function drawDdsBlueprint(
   const companyWithCnpj = dds.company as
     | (Dds["company"] & { cnpj?: string })
     | undefined;
-  const companyName = resolveCompanyNameWithoutCnpj(
-    dds.company?.razao_social || dds.company_id,
+  const companyCnpj = extractCompanyCnpj(
+    dds.company?.razao_social,
     companyWithCnpj?.cnpj,
   );
+  const companyName = resolveCompanyNameWithoutCnpj(
+    dds.company?.razao_social || dds.company_id,
+    companyCnpj,
+  );
+  const criticalityTone =
+    criticalityLabel === "Não Conforme"
+      ? ("danger" as const)
+      : criticalityLabel === "Moderada" || criticalityLabel === "Em elaboração"
+        ? ("warning" as const)
+        : criticalityLabel === "Conforme"
+          ? ("success" as const)
+          : ("default" as const);
 
   drawNarrativeSection(ctx, {
     title: "Tema completo do DDS",
@@ -257,11 +269,9 @@ export async function drawDdsBlueprint(
       { label: "Código", value: code },
       { label: "Status", value: DDS_STATUS_LABEL[dds.status] ?? sanitize(dds.status) },
       { label: "Empresa", value: companyName || dds.company_id },
-      ...(companyWithCnpj?.cnpj
-        ? [{ label: "CNPJ", value: sanitize(companyWithCnpj.cnpj) }]
-        : []),
+      { label: "CNPJ", value: companyCnpj || "-" },
       { label: "Data do DDS", value: formatDate(dds.data) },
-      { label: "Criticidade", value: criticalityLabel },
+      { label: "Criticidade", value: criticalityLabel, tone: criticalityTone },
       { label: "Site / Obra", value: dds.site?.nome || dds.site_id },
       { label: "Facilitador", value: dds.facilitador?.nome },
       { label: "Participantes", value: participantCount },
@@ -404,8 +414,8 @@ export async function drawDdsBlueprint(
         overrides: {
           tableWidth: ctx.contentWidth,
           columnStyles: {
-            0: { cellWidth: 10 },
-            1: { cellWidth: 32 },
+            0: { cellWidth: 14 },
+            1: { cellWidth: 30 },
             2: { cellWidth: 24 },
             3: { cellWidth: 18 },
             4: { cellWidth: 32 },
@@ -521,9 +531,9 @@ export async function drawDdsBlueprint(
       overrides: {
         tableWidth: ctx.contentWidth,
         columnStyles: {
-          0: { cellWidth: 52 },
+          0: { cellWidth: 50 },
           1: { cellWidth: 24 },
-          2: { cellWidth: 20 },
+          2: { cellWidth: 22 },
           3: { cellWidth: 38 },
           4: { cellWidth: ctx.contentWidth - 134 },
         },

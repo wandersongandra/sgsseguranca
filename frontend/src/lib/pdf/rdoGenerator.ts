@@ -12,7 +12,9 @@ import {
   buildValidationUrl,
   createPdfContext,
   drawRdoBlueprint,
+  formatDate,
   formatDateTime,
+  RDO_STATUS_LABEL,
   resolveCompanyNameWithoutCnpj,
   sanitize,
 } from "@/lib/pdf-system";
@@ -218,12 +220,13 @@ export async function generateRdoPdf(
     subtitle: "",
     code: hasRdoNumber ? rdoNumber : code,
     codeLabel: hasRdoNumber ? "Número do RDO" : "Código",
-    date: formatDateTime(
+    date: formatDate(
       typeof rdo.data === "string"
         ? rdo.data
         : parseRdoDocumentDate(rdo.data).toISOString(),
     ),
-    status: sanitize(rdo.status),
+    dateLabel: "Data",
+    status: RDO_STATUS_LABEL[rdo.status] ?? sanitize(rdo.status),
     version: rdo.version != null ? String(rdo.version) : "1",
     company: sanitize(companyName),
     site: sanitize(

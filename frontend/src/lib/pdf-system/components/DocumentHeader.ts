@@ -8,6 +8,7 @@ export type DocumentHeaderOptions = {
   code: string;
   codeLabel?: string;
   date?: string;
+  dateLabel?: string;
   version?: string;
   status?: string;
   company?: string;
@@ -195,7 +196,7 @@ function drawStandardHeader(
   const metaLine = [
     identifierText,
     `Rev. ${sanitize(options.version || "1")}`,
-    options.date ? `Emissão: ${sanitize(options.date)}` : null,
+    options.date ? `${sanitize(options.dateLabel || "Emissão")}: ${sanitize(options.date)}` : null,
   ]
     .filter(Boolean)
     .join(" · ");

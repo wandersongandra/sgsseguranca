@@ -1,6 +1,6 @@
 import type { Rdo } from "@/services/rdosService";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { formatDate, resolveCompanyNameWithoutCnpj, sanitize } from "../core/format";
+import { extractCompanyCnpj, formatDate, resolveCompanyNameWithoutCnpj, sanitize } from "../core/format";
 import {
   drawEvidenceGallery,
   drawGovernanceClosingBlock,
@@ -90,7 +90,7 @@ function buildSiteLine(rdo: Rdo) {
   return site || location;
 }
 
-const RDO_STATUS_LABEL: Record<string, string> = {
+export const RDO_STATUS_LABEL: Record<string, string> = {
   rascunho: "Rascunho",
   enviado: "Enviado",
   aprovado: "Aprovado",
@@ -106,6 +106,20 @@ function buildStatusTone(status?: string) {
 }
 
 
+function buildRdoCriticality(rdo: Rdo): string {
+  if (rdo.houve_acidente) return "Alta";
+  if (rdo.houve_paralisacao) return "Moderada";
+  if (String(rdo.status || "").toLowerCase() === "aprovado") return "Controlada";
+  return "Monitorado";
+}
+
+function buildRdoCriticalityTone(rdo: Rdo) {
+  if (rdo.houve_acidente) return "danger" as const;
+  if (rdo.houve_paralisacao) return "warning" as const;
+  if (String(rdo.status || "").toLowerCase() === "aprovado") return "success" as const;
+  return "default" as const;
+}
+
 function buildTemperatureRange(rdo: Rdo) {
   if (rdo.temperatura_min == null && rdo.temperatura_max == null) {
     return "-";
@@ -119,7 +133,7 @@ function buildTemperatureRange(rdo: Rdo) {
 function buildOperationalSummary(rdo: Rdo) {
   const segments = [
     `Registro operacional do dia ${formatDate(rdo.data)} para ${sanitize(buildSiteLine(rdo))}.`,
-    `Status atual: ${sanitize(rdo.status)}.`,
+    `Status atual: ${RDO_STATUS_LABEL[rdo.status] ?? sanitize(rdo.status)}.`,
     `Responsável principal: ${sanitize(rdo.responsavel?.nome)}.`,
     `Mobilização registrada com ${(rdo.mao_de_obra || []).reduce((sum: number, item: RdoLaborLike) => sum + (item.quantidade || 0), 0)} trabalhador(es), ${(rdo.equipamentos || []).length} equipamento(s), ${(rdo.servicos_executados || []).length} serviço(s) executado(s) e ${(rdo.servicos_executados || []).reduce((sum: number, item: RdoServiceLike) => sum + (item.fotos?.length || 0), 0)} evidência(s) fotográfica(s).`,
   ];
@@ -163,9 +177,13 @@ export async function drawRdoBlueprint(
   const companyWithCnpj = rdo.company as
     | (Rdo["company"] & { cnpj?: string })
     | undefined;
+  const companyCnpj = extractCompanyCnpj(
+    rdo.company?.razao_social,
+    companyWithCnpj?.cnpj,
+  );
   const companyName = resolveCompanyNameWithoutCnpj(
     rdo.company?.razao_social || rdo.company_id,
-    companyWithCnpj?.cnpj,
+    companyCnpj,
   );
 
   drawMetadataGrid(ctx, {
@@ -177,9 +195,9 @@ export async function drawRdoBlueprint(
       { label: "Obra / Unidade", value: rdo.site?.nome || rdo.site_id },
       { label: "Cidade / UF", value: buildLocationLabel(rdo) },
       { label: "Empresa", value: companyName || rdo.company_id },
-      ...(companyWithCnpj?.cnpj
-        ? [{ label: "CNPJ", value: sanitize(companyWithCnpj.cnpj) }]
-        : []),
+      { label: "CNPJ", value: companyCnpj || "-" },
+      { label: "Criticidade", value: buildRdoCriticality(rdo), tone: buildRdoCriticalityTone(rdo) },
+      { label: "Validade", value: formatDate(rdo.data) },
       { label: "Trabalhadores", value: totalWorkers },
       { label: "Equipamentos", value: totalEquipment },
       { label: "Responsável", value: rdo.responsavel?.nome || rdo.responsavel_id },
@@ -227,9 +245,9 @@ export async function drawRdoBlueprint(
         styles: { fontSize: 7.6, cellPadding: 2 },
         columnStyles: {
           0: { cellWidth: 56 },
-          1: { cellWidth: 18 },
+          1: { cellWidth: 26 },
           2: { cellWidth: 28 },
-          3: { cellWidth: ctx.contentWidth - 56 - 18 - 28 },
+          3: { cellWidth: ctx.contentWidth - 56 - 26 - 28 },
         },
       },
     });
@@ -252,11 +270,11 @@ export async function drawRdoBlueprint(
         tableWidth: ctx.contentWidth,
         styles: { fontSize: 7.6, cellPadding: 2 },
         columnStyles: {
-          0: { cellWidth: 48 },
-          1: { cellWidth: 14 },
-          2: { cellWidth: 18 },
-          3: { cellWidth: 18 },
-          4: { cellWidth: ctx.contentWidth - 48 - 14 - 18 - 18 },
+          0: { cellWidth: 46 },
+          1: { cellWidth: 16 },
+          2: { cellWidth: 20 },
+          3: { cellWidth: 22 },
+          4: { cellWidth: ctx.contentWidth - 46 - 16 - 20 - 22 },
         },
       },
     });
@@ -278,10 +296,10 @@ export async function drawRdoBlueprint(
         tableWidth: ctx.contentWidth,
         styles: { fontSize: 7.6, cellPadding: 2 },
         columnStyles: {
-          0: { cellWidth: 64 },
-          1: { cellWidth: 18 },
-          2: { cellWidth: 20 },
-          3: { cellWidth: ctx.contentWidth - 64 - 18 - 20 },
+          0: { cellWidth: 60 },
+          1: { cellWidth: 20 },
+          2: { cellWidth: 26 },
+          3: { cellWidth: ctx.contentWidth - 60 - 20 - 26 },
         },
       },
     });
@@ -303,10 +321,10 @@ export async function drawRdoBlueprint(
         tableWidth: ctx.contentWidth,
         styles: { fontSize: 7.6, cellPadding: 2 },
         columnStyles: {
-          0: { cellWidth: 62 },
-          1: { cellWidth: 18 },
+          0: { cellWidth: 60 },
+          1: { cellWidth: 20 },
           2: { cellWidth: 44 },
-          3: { cellWidth: ctx.contentWidth - 62 - 18 - 44 },
+          3: { cellWidth: ctx.contentWidth - 60 - 20 - 44 },
         },
       },
     });

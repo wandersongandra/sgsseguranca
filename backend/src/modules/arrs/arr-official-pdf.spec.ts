@@ -3,6 +3,7 @@ import { generateOfficialArrPdf } from './arr-official-pdf';
 import {
   STANDARD_PDF,
   wrapTextToWidth,
+  wrapUrlToWidth,
 } from '../../shared/services/pdf-standard-jspdf';
 import { ArrStatus, type Arr } from './entities/arr.entity';
 
@@ -120,8 +121,23 @@ describe('generateOfficialArrPdf (Onda C1 Variante B — T1 e critérios de acei
       }
       probe.setFont('helvetica', 'normal');
       probe.setFontSize(6.8);
-      for (const line of wrapTextToWidth(probe, validationUrl, textMaxW)) {
-        expect(probe.getTextWidth(line)).toBeLessThanOrEqual(textMaxW + 0.5);
+      expect(allText).toContain('CNPJ');
+      expect(allText).toContain('CRITICIDADE');
+      expect(allText).toContain('Alto');
+      expect(allText).toContain('Data: 15/06/2026');
+      expect(allText).not.toContain('00:00:00');
+      const wrappedUrl = wrapUrlToWidth(probe, validationUrl, 52);
+      expect(wrappedUrl.join('')).toBe(validationUrl);
+      expect(wrappedUrl.some((line) => line.includes(code))).toBe(true);
+      for (let i = 0; i < wrappedUrl.length; i += 1) {
+        expect(probe.getTextWidth(wrappedUrl[i])).toBeLessThanOrEqual(52.5);
+        if (i < wrappedUrl.length - 1) {
+          const endsAtSlash = wrappedUrl[i].endsWith('/');
+          const nextStartsAtQuery =
+            wrappedUrl[i + 1].startsWith('?') ||
+            wrappedUrl[i + 1].startsWith('&');
+          expect(endsAtSlash || nextStartsAtQuery).toBe(true);
+        }
       }
     } finally {
       restore();

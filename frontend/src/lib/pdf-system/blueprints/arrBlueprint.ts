@@ -1,6 +1,7 @@
 import type { Arr } from '@/services/arrsService';
 import type { AutoTableFn, PdfContext } from '../core/types';
 import {
+  extractCompanyCnpj,
   formatDate,
   formatDateTime,
   resolveCompanyNameWithoutCnpj,
@@ -15,7 +16,7 @@ import { drawParticipantTable } from '../tables';
 
 type ArrParticipantLike = { nome?: string; funcao?: string | null };
 
-const ARR_STATUS_LABEL: Record<string, string> = {
+export const ARR_STATUS_LABEL: Record<string, string> = {
   tratada: 'Tratada',
   analisada: 'Analisada',
   rascunho: 'Rascunho',
@@ -42,6 +43,18 @@ const ARR_SEVERITY_LABEL: Record<string, string> = {
   critica: 'Crítica',
 };
 
+function buildArrCriticality(arr: Arr): string {
+  if (arr.status === 'arquivada') return 'Arquivado';
+  return ARR_RISCO_LABEL[arr.nivel_risco] ?? 'Baixo';
+}
+
+function buildArrCriticalityTone(arr: Arr) {
+  if (arr.status === 'arquivada') return 'default' as const;
+  if (arr.nivel_risco === 'critico' || arr.nivel_risco === 'alto') return 'danger' as const;
+  if (arr.nivel_risco === 'medio') return 'warning' as const;
+  return 'success' as const;
+}
+
 export async function drawArrBlueprint(
   ctx: PdfContext,
   autoTable: AutoTableFn,
@@ -56,9 +69,13 @@ export async function drawArrBlueprint(
   const companyWithCnpj = arr.company as
     | (Arr['company'] & { cnpj?: string })
     | undefined;
+  const companyCnpj = extractCompanyCnpj(
+    arr.company?.razao_social,
+    companyWithCnpj?.cnpj,
+  );
   const companyName = resolveCompanyNameWithoutCnpj(
     arr.company?.razao_social || arr.company_id,
-    companyWithCnpj?.cnpj,
+    companyCnpj,
   );
 
   drawMetadataGrid(ctx, {
@@ -68,11 +85,14 @@ export async function drawArrBlueprint(
       { label: 'Código', value: code },
       { label: 'Título', value: arr.titulo },
       { label: 'Empresa', value: companyName || arr.company_id },
-      ...(companyWithCnpj?.cnpj
-        ? [{ label: 'CNPJ', value: sanitize(companyWithCnpj.cnpj) }]
-        : []),
+      { label: 'CNPJ', value: companyCnpj || '-' },
       { label: 'Data', value: formatDate(arr.data) },
       { label: 'Status', value: ARR_STATUS_LABEL[arr.status] ?? sanitize(arr.status) },
+      {
+        label: 'Criticidade',
+        value: buildArrCriticality(arr),
+        tone: buildArrCriticalityTone(arr),
+      },
       { label: 'Site / Obra', value: arr.site?.nome || arr.site_id },
       { label: 'Frente de trabalho', value: arr.frente_trabalho },
       { label: 'Atividade principal', value: sanitize(arr.atividade_principal) },

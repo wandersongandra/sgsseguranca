@@ -93,6 +93,66 @@ export function wrapTextToWidth(
   return lines.length ? lines : [""];
 }
 
+
+/**
+ * Quebra uma URL em linhas cuja largura (doc.getTextWidth) nunca excede maxWidth,
+ * quebrando exclusivamente nos separadores "/", "?" ou "&" para manter o código
+ * de validação intacto em uma única linha.
+ */
+export function wrapUrlToWidth(
+  doc: PdfContext["doc"],
+  url: string,
+  maxWidth: number,
+): string[] {
+  const source = String(url ?? "").trim();
+  if (!source) return [""];
+  const fits = (value: string) => doc.getTextWidth(value) <= maxWidth;
+  if (fits(source)) return [source];
+
+  const segments: string[] = [];
+  let token = "";
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === "?" || ch === "&") {
+      if (token) segments.push(token);
+      token = ch;
+    } else if (ch === "/") {
+      token += ch;
+      // Mantém "://" junto ao protocolo (ex.: "https://")
+      if (source[i + 1] !== "/") {
+        segments.push(token);
+        token = "";
+      }
+    } else {
+      token += ch;
+    }
+  }
+  if (token) segments.push(token);
+
+  const lines: string[] = [];
+  let current = "";
+  for (const segment of segments) {
+    const candidate = current ? `${current}${segment}` : segment;
+    if (fits(candidate)) {
+      current = candidate;
+      continue;
+    }
+    if (current) {
+      lines.push(current);
+      current = "";
+    }
+    if (fits(segment)) {
+      current = segment;
+    } else {
+      const fallback = wrapTextToWidth(doc, segment, maxWidth);
+      lines.push(...fallback.slice(0, -1));
+      current = fallback[fallback.length - 1] ?? "";
+    }
+  }
+  if (current) lines.push(current);
+  return lines.length ? lines : [""];
+}
+
 function estimateSignaturePanelHeight(signatures: AuthoritySignature[]) {
   if (!signatures.length) return 0;
   return 8 + signatures.length * SIGNATURE_ROW_HEIGHT + 2;
@@ -123,7 +183,7 @@ function estimateValidationPanelHeight(
       ? (() => {
           ctx.doc.setFont("helvetica", "normal");
           ctx.doc.setFontSize(6.5);
-          return wrapTextToWidth(ctx.doc, url, textWidth);
+          return wrapUrlToWidth(ctx.doc, url, textWidth);
         })()
       : [];
   const hashLines = hash
@@ -389,7 +449,7 @@ function drawValidationTextLines(
     doc.setFontSize(6.5);
     // URL em tinta escura (#0F172A), 6.5 pt, quebrada dentro da caixa (legível em P&B).
     doc.setTextColor(15, 23, 42);
-    const urlLines = wrapTextToWidth(doc, url, textWidth);
+    const urlLines = wrapUrlToWidth(doc, url, textWidth);
     doc.text(urlLines, textX, nextY);
     nextY += urlLines.length * 3.1 + 1.2;
   }

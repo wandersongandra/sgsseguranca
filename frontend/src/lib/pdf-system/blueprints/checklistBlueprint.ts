@@ -2,6 +2,7 @@ import type { Checklist } from "@/services/checklistsService";
 import type { Signature } from "@/services/signaturesService";
 import type { AutoTableFn, PdfContext } from "../core/types";
 import {
+  extractCompanyCnpj,
   formatDate,
   resolveCompanyNameWithoutCnpj,
   sanitize,
@@ -108,6 +109,29 @@ function isNaoConforme(status: unknown): boolean {
   return status === false || status === "nok" || status === "nao";
 }
 
+const CHECKLIST_DOCUMENT_STATUS_MAP: Record<string, string> = {
+  "nao conforme": "Não Conforme",
+  nao_conforme: "Não Conforme",
+  conforme: "Conforme",
+  pendente: "Pendente",
+  rascunho: "Rascunho",
+  "em andamento": "Em andamento",
+  em_andamento: "Em andamento",
+  concluido: "Concluído",
+  concluida: "Concluído",
+};
+
+export function formatChecklistDocumentStatus(status?: string | null): string {
+  const raw = sanitize(status);
+  if (raw === "-") return "Pendente";
+  const key = raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+  return CHECKLIST_DOCUMENT_STATUS_MAP[key] ?? raw;
+}
+
 function statusLabel(status: boolean | string | undefined): string {
   if (
     status === true ||
@@ -146,9 +170,13 @@ export async function drawChecklistBlueprint(
   const companyWithCnpj = checklist.company as
     | (Checklist["company"] & { cnpj?: string })
     | undefined;
+  const companyCnpj = extractCompanyCnpj(
+    checklist.company?.razao_social,
+    companyWithCnpj?.cnpj,
+  );
   const companyName = resolveCompanyNameWithoutCnpj(
     checklist.company?.razao_social || checklist.company_id,
-    companyWithCnpj?.cnpj,
+    companyCnpj,
   );
 
   drawMetadataGrid(ctx, {
@@ -158,11 +186,15 @@ export async function drawChecklistBlueprint(
       { label: "Código", value: code },
       { label: "Título", value: checklist.titulo },
       { label: "Empresa", value: companyName || checklist.company_id },
-      ...(companyWithCnpj?.cnpj
-        ? [{ label: "CNPJ", value: sanitize(companyWithCnpj.cnpj) }]
-        : []),
+      { label: "CNPJ", value: companyCnpj || "-" },
       { label: "Categoria", value: checklist.categoria },
-      { label: "Status", value: sanitize(checklist.status) },
+      { label: "Status", value: formatChecklistDocumentStatus(checklist.status) },
+      {
+        label: "Criticidade",
+        value: naoConformes > 0 ? "Alta" : "Baixa",
+        tone: naoConformes > 0 ? "danger" : "success",
+      },
+      { label: "Validade", value: formatDate(checklist.data) },
       { label: "Data", value: formatDate(checklist.data) },
       { label: "Inspetor", value: checklist.inspetor?.nome },
       { label: "Site / Obra", value: checklist.site?.nome },
