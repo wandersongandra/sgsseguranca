@@ -894,6 +894,29 @@ export function applyStandardHeadersAndFooters(
  * painel de assinaturas à esquerda e painel de verificação à direita.
  * Usado apenas pelo dossiê; ARR e checklist mantêm drawStandardClosingBlock.
  */
+/**
+ * Código de verificação em uma única linha: reduz o corpo de 8.4 pt até o
+ * mínimo de 6.5 pt; só se ainda não couber, quebra pela largura.
+ */
+function fitVerificationCodeLines(
+  doc: jsPDF,
+  codeText: string,
+  maxWidth: number,
+): { fontSize: number; lines: string[] } {
+  let fontSize = 8.4;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(fontSize);
+  while (fontSize > 6.5 && doc.getTextWidth(codeText) > maxWidth) {
+    fontSize = Math.max(6.5, Math.round((fontSize - 0.2) * 10) / 10);
+    doc.setFontSize(fontSize);
+  }
+  const lines =
+    doc.getTextWidth(codeText) <= maxWidth
+      ? [codeText]
+      : wrapTextToWidth(doc, codeText, maxWidth);
+  return { fontSize, lines };
+}
+
 export async function drawStandardGovernanceClosingBlock(
   ctx: StandardPdfContext,
   options: StandardClosingOptions & { title?: string; isDraft?: boolean },
@@ -923,13 +946,15 @@ export async function drawStandardGovernanceClosingBlock(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.4);
   const subtitleLines = doc.splitTextToSize(subtitle, textWidth) as string[];
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.4);
-  const codeLines = wrapTextToWidth(
+  // O código de verificação nunca quebra no meio: reduz o corpo (mín. 6.5 pt)
+  // até caber em uma linha; só então cai na quebra por largura.
+  const codeLayout = fitVerificationCodeLines(
     doc,
     `Código: ${cleanWinAnsi(options.code)}`,
     textWidth,
   );
+  const codeFontSize = codeLayout.fontSize;
+  const codeLines = codeLayout.lines;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(6.5);
   const urlLines = wrapUrlToWidth(
@@ -1053,7 +1078,7 @@ export async function drawStandardGovernanceClosingBlock(
   doc.text(subtitleLines, textX, qrY + 2.6);
   const codeY = qrY + 3 + subtitleLines.length * 3.5 + 3;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.4);
+  doc.setFontSize(codeFontSize);
   doc.setTextColor(...inkDark);
   doc.text(codeLines, textX, codeY);
   const urlY = codeY + codeLines.length * 3.5 + 1.5;
