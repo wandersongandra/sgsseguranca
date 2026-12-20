@@ -276,7 +276,7 @@ export function generateMonthlyReportPdf(
   });
 
   drawNarrativeSection(ctx, {
-    title: "Registro documental",
+    title: "Validação e autenticidade",
     content: `Documento ${code} emitido pelo sistema SGS para ${companyName}, consolidando o período ${period}.`,
   });
 

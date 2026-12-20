@@ -31,6 +31,53 @@ import {
 import * as fs from 'fs';
 import * as path from 'path';
 
+/** CNPJ no formato 00.000.000/0000-00 (mesmo formato do template frontend). */
+function formatCnpjDisplay(value?: string | null): string {
+  const digits = String(value ?? '').replace(/\D/g, '');
+  if (digits.length !== 14) return String(value ?? '').trim();
+  return digits.replace(
+    /^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,
+    '$1.$2.$3/$4-$5',
+  );
+}
+
+function resolveMonthlyStatusSignal(
+  expiredEpis: number,
+  operationalTotal: number,
+): string {
+  if (expiredEpis > 0) return 'Atenção';
+  return operationalTotal >= 25 ? 'Ativa' : 'Estável';
+}
+
+function resolveMonthlyStatusTone(
+  expiredEpis: number,
+  operationalTotal: number,
+): string {
+  if (expiredEpis > 0) return 'danger';
+  return operationalTotal >= 25 ? 'success' : 'info';
+}
+
+function resolveMonthlySummaryText(
+  expiredEpis: number,
+  operationalTotal: number,
+): string {
+  if (expiredEpis > 0) {
+    return 'Há itens vencidos que exigem tratamento prioritário e acompanhamento técnico.';
+  }
+  if (operationalTotal >= 25) {
+    return 'O período registrou boa tração operacional e volume consistente de evidências.';
+  }
+  return 'O período manteve operação regular, com volume controlado e sem alertas críticos.';
+}
+
+function describeMonthlyIndicator(
+  count: number,
+  whenPresent: string,
+  whenAbsent: string,
+): string {
+  return count > 0 ? whenPresent : whenAbsent;
+}
+
 type MonthlyReportStats = {
   aprs_count: number;
   pts_count: number;
@@ -284,7 +331,7 @@ export class ReportsService {
   <meta charset="UTF-8" />
   <title>Relatório Mensal de SST — SGS</title>
   <style>
-    @page { size: A4 portrait; margin: 12mm 15mm 18mm 15mm; }
+    @page { size: A4 portrait; margin: 12mm 15mm 18mm; }
     *, *::before, *::after { box-sizing: border-box; }
     body { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; color: #0F172A; margin: 0; padding: 0; background: #FFFFFF; font-size: 9pt; line-height: 1.38; }
     .doc-header { background: #1F4E79; color: #FFFFFF; padding: 3mm 4mm; display: flex; align-items: center; justify-content: space-between; gap: 4mm; margin-bottom: 4.5mm; }
@@ -942,6 +989,75 @@ export class ReportsService {
     };
   }
 
+  private buildMonthlyIndicatorRows(
+    estatisticas: MonthlyReportStats,
+    trainingsCount: number,
+    expiredEpis: number,
+  ): Array<{ indicador: string; quantidade: number; situacao: string }> {
+    const indicatorRows: Array<{
+      indicador: string;
+      quantidade: number;
+      situacao: string;
+    }> = [
+      {
+        indicador: 'APRs emitidas',
+        quantidade: Number(estatisticas.aprs_count ?? 0),
+        situacao: describeMonthlyIndicator(
+          Number(estatisticas.aprs_count ?? 0),
+          'Operação com análise preventiva registrada',
+          'Sem emissão no período',
+        ),
+      },
+      {
+        indicador: 'PTs emitidas',
+        quantidade: Number(estatisticas.pts_count ?? 0),
+        situacao: describeMonthlyIndicator(
+          Number(estatisticas.pts_count ?? 0),
+          'Liberações críticas registradas',
+          'Sem liberações críticas no período',
+        ),
+      },
+      {
+        indicador: 'DDS realizados',
+        quantidade: Number(estatisticas.dds_count ?? 0),
+        situacao: describeMonthlyIndicator(
+          Number(estatisticas.dds_count ?? 0),
+          'Alinhamentos preventivos executados',
+          'Sem DDS no período',
+        ),
+      },
+      {
+        indicador: 'Checklists executados',
+        quantidade: Number(estatisticas.checklists_count ?? 0),
+        situacao: describeMonthlyIndicator(
+          Number(estatisticas.checklists_count ?? 0),
+          'Inspeções e verificações registradas',
+          'Sem checklists no período',
+        ),
+      },
+      {
+        indicador: 'Treinamentos',
+        quantidade: trainingsCount,
+        situacao: describeMonthlyIndicator(
+          trainingsCount,
+          'Capacitação com evidências ativas',
+          'Sem novos treinamentos no período',
+        ),
+      },
+      {
+        indicador: 'EPIs vencidos',
+        quantidade: expiredEpis,
+        situacao: describeMonthlyIndicator(
+          expiredEpis,
+          'Há bloqueio potencial por vencimento',
+          'Sem alertas de vencimento',
+        ),
+      },
+    ];
+
+    return indicatorRows;
+  }
+
   private buildMonthlyReportHtml(data: {
     companyName: string;
     companyCnpj?: string | null;
@@ -965,15 +1081,12 @@ export class ReportsService {
       Number(estatisticas.pts_count ?? 0) +
       Number(estatisticas.dds_count ?? 0) +
       Number(estatisticas.checklists_count ?? 0);
-    const statusSignal =
-      expiredEpis > 0
-        ? 'Atenção'
-        : operationalTotal >= 25
-          ? 'Ativa'
-          : 'Estável';
+    const statusSignal = resolveMonthlyStatusSignal(
+      expiredEpis,
+      operationalTotal,
+    );
     const operationalTone = this.resolveOperationalTone(operationalTotal);
-    const statusTone =
-      expiredEpis > 0 ? 'danger' : operationalTotal >= 25 ? 'success' : 'info';
+    const statusTone = resolveMonthlyStatusTone(expiredEpis, operationalTotal);
     const trainingTone = trainingsCount > 0 ? 'success' : 'warning';
     const reportPeriod = `${String(month).padStart(2, '0')}/${year}`;
     const documentCode =
@@ -982,60 +1095,11 @@ export class ReportsService {
     const replaceToken = (source: string, token: string, value: string) =>
       source.split(`{{${token}}}`).join(value);
 
-    const indicatorRows: Array<{
-      indicador: string;
-      quantidade: number;
-      situacao: string;
-    }> = [
-      {
-        indicador: 'APRs emitidas',
-        quantidade: Number(estatisticas.aprs_count ?? 0),
-        situacao:
-          Number(estatisticas.aprs_count ?? 0) > 0
-            ? 'Operação com análise preventiva registrada'
-            : 'Sem emissão no período',
-      },
-      {
-        indicador: 'PTs emitidas',
-        quantidade: Number(estatisticas.pts_count ?? 0),
-        situacao:
-          Number(estatisticas.pts_count ?? 0) > 0
-            ? 'Liberações críticas registradas'
-            : 'Sem liberações críticas no período',
-      },
-      {
-        indicador: 'DDS realizados',
-        quantidade: Number(estatisticas.dds_count ?? 0),
-        situacao:
-          Number(estatisticas.dds_count ?? 0) > 0
-            ? 'Alinhamentos preventivos executados'
-            : 'Sem DDS no período',
-      },
-      {
-        indicador: 'Checklists executados',
-        quantidade: Number(estatisticas.checklists_count ?? 0),
-        situacao:
-          Number(estatisticas.checklists_count ?? 0) > 0
-            ? 'Inspeções e verificações registradas'
-            : 'Sem checklists no período',
-      },
-      {
-        indicador: 'Treinamentos',
-        quantidade: trainingsCount,
-        situacao:
-          trainingsCount > 0
-            ? 'Capacitação com evidências ativas'
-            : 'Sem novos treinamentos no período',
-      },
-      {
-        indicador: 'EPIs vencidos',
-        quantidade: expiredEpis,
-        situacao:
-          expiredEpis > 0
-            ? 'Há bloqueio potencial por vencimento'
-            : 'Sem alertas de vencimento',
-      },
-    ];
+    const indicatorRows = this.buildMonthlyIndicatorRows(
+      estatisticas,
+      trainingsCount,
+      expiredEpis,
+    );
 
     const statsRowsHtml = indicatorRows
       .map(
@@ -1047,19 +1111,17 @@ export class ReportsService {
     const generatedAt = new Date().toLocaleString('pt-BR', {
       timeZone: 'America/Sao_Paulo',
     });
-    const summaryText =
-      expiredEpis > 0
-        ? 'Há itens vencidos que exigem tratamento prioritário e acompanhamento técnico.'
-        : operationalTotal >= 25
-          ? 'O período registrou boa tração operacional e volume consistente de evidências.'
-          : 'O período manteve operação regular, com volume controlado e sem alertas críticos.';
+    const summaryText = resolveMonthlySummaryText(
+      expiredEpis,
+      operationalTotal,
+    );
 
     let html = this.monthlyReportTemplate;
     html = replaceToken(html, 'companyName', this.escapeHtml(safeCompanyName));
     html = replaceToken(
       html,
       'companyCnpj',
-      this.escapeHtml(resolvedCnpj || '-'),
+      this.escapeHtml(formatCnpjDisplay(resolvedCnpj) || '-'),
     );
     html = replaceToken(html, 'documentCode', this.escapeHtml(documentCode));
     html = replaceToken(html, 'periodo', this.escapeHtml(reportPeriod));

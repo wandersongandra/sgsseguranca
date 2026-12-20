@@ -8,6 +8,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { requestContextStorage } from '../middleware/request-context.middleware';
 import { Company } from '../../modules/companies/entities/company.entity';
 import { COMPANY_SUMMARY_SELECT } from '../../modules/companies/company-summary.select';
 import { createHash } from 'node:crypto';
@@ -169,13 +170,19 @@ export class DocumentBundleService {
   private async resolveCompanyFilters(
     filters: WeeklyBundleFilters,
   ): Promise<WeeklyBundleFilters> {
-    if (filters.companyName || !filters.companyId || !this.dataSource) {
+    // Os controllers do pacote semanal não repassam companyId; o tenant ativo
+    // vem do contexto da requisição (TenantMiddleware -> AsyncLocalStorage).
+    const contextCompanyId = requestContextStorage.getStore()?.get('companyId');
+    const companyId =
+      filters.companyId ||
+      (typeof contextCompanyId === 'string' ? contextCompanyId : undefined);
+    if (filters.companyName || !companyId || !this.dataSource) {
       return filters;
     }
 
     try {
       const company = await this.dataSource.getRepository(Company).findOne({
-        where: { id: filters.companyId },
+        where: { id: companyId },
         select: COMPANY_SUMMARY_SELECT,
       });
       if (!company) {

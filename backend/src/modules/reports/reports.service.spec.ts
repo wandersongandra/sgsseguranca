@@ -71,11 +71,9 @@ describe('ReportsService monthly report rendering', () => {
       buildFallbackMonthlyTemplate: () => string;
     };
 
-    expect(internals.monthlyReportTemplate).toContain(
-      'margin: 12mm 15mm 18mm 15mm',
-    );
+    expect(internals.monthlyReportTemplate).toContain('margin: 12mm 15mm 18mm');
     expect(internals.buildFallbackMonthlyTemplate()).toContain(
-      'margin: 12mm 15mm 18mm 15mm',
+      'margin: 12mm 15mm 18mm',
     );
     expect(internals.monthlyReportTemplate).not.toContain(
       '<footer class="page-footer">',

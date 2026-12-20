@@ -937,6 +937,82 @@ export function buildPhotographicReportHtml(
       /* Cabeçalho full-bleed; a margem inferior de 18mm reserva o rodapé do PDF. */
       @page { size: A4 portrait; margin: 0 0 18mm; }
 
+      /* Variante B (SGS forte): faixa sólida #1F4E79, logo em placa branca, repetida em todas as páginas (thead) */
+      .doc-shell {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      .doc-shell > thead { display: table-header-group; }
+      .doc-shell > thead > tr > td,
+      .doc-shell > tbody > tr > td { padding: 0; }
+      .doc-header {
+        background: var(--brand);
+        border-bottom: 0;
+        padding: 3mm 15mm;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 4mm;
+      }
+      .header-left {
+        display: flex;
+        align-items: center;
+        gap: 3.5mm;
+        min-width: 0;
+        flex: 1 1 auto;
+      }
+      .header-logo-slot {
+        flex: 0 0 auto;
+        max-width: 45mm;
+        max-height: 15mm;
+        display: flex;
+        align-items: center;
+      }
+      .header-logo-plate {
+        background: #FFFFFF;
+        padding: 1.2mm 2mm;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .header-logo-plate img {
+        max-width: 42mm;
+        max-height: 13mm;
+        object-fit: contain;
+        display: block;
+      }
+      .header-company-fallback {
+        font-size: 9pt;
+        font-weight: 700;
+        color: #FFFFFF;
+        max-width: 45mm;
+        line-height: 1.2;
+        overflow-wrap: anywhere;
+      }
+      .header-title-block { min-width: 0; flex: 1 1 auto; }
+      .header-title-block .doc-title {
+        font-size: 13.5pt;
+        color: #FFFFFF;
+      }
+      .header-meta {
+        margin-top: 1mm;
+        font-size: 7.5pt;
+        color: #E2E8F0;
+        line-height: 1.3;
+      }
+      .header-status-box {
+        flex: 0 0 auto;
+        text-align: right;
+        font-size: 7.5pt;
+        color: #E2E8F0;
+        line-height: 1.35;
+      }
+      .header-status-box strong {
+        display: block;
+        color: #FFFFFF;
+        font-size: 8.5pt;
+      }
+
       :root {
         color-scheme: light;
 
@@ -1219,6 +1295,11 @@ export function buildPhotographicReportHtml(
         background: var(--brand);
       }
       .ds-card-head .ds-card-title { color: #FFFFFF !important; }
+      .ds-card-head .ds-card-title {
+        font-size: 8.5pt;
+        text-transform: uppercase;
+        letter-spacing: .04em;
+      }
       .ds-card-head .ds-card-accent { display: none; }
       .data-table thead th { background: var(--brand) !important; color: #FFFFFF !important; border-color: var(--brand) !important; }
       .ai-notice {
@@ -1672,6 +1753,11 @@ export function buildPhotographicReportHtml(
   const metaHtml = renderMetadataGrid({
     title: 'Dados da obra e atividade',
     fields: [
+      { label: 'Empresa emitente', value: safeCompanyName },
+      {
+        label: 'CNPJ',
+        value: safeCompanyCnpj ? formatCnpj(safeCompanyCnpj) : '-',
+      },
       { label: 'Cliente', value: safeClientName },
       { label: 'Obra', value: safeProjectName },
       { label: 'Unidade', value: report.unit_name || '-' },
@@ -1693,8 +1779,11 @@ export function buildPhotographicReportHtml(
   });
 
   const logoHtml = options.logoDataUrl
-    ? `<div class="doc-logo"><div class="doc-logo-plate"><img src="${escapeHtml(options.logoDataUrl)}" alt="Logo" /></div></div>`
-    : `<div class="doc-logo"><div class="doc-logo-fallback">${escapeHtml(safeCompanyName)}</div></div>`;
+    ? `<div class="header-logo-slot"><div class="header-logo-plate"><img src="${escapeHtml(options.logoDataUrl)}" alt="Logo" /></div></div>`
+    : `<div class="header-logo-slot"><div class="header-company-fallback">${escapeHtml(safeCompanyName)}</div></div>`;
+  const headerDateLabel = formatDate(
+    options.generatedAt || new Date().toISOString(),
+  );
 
   return `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -1705,47 +1794,29 @@ export function buildPhotographicReportHtml(
   </head>
   <body>
 
-    <header class="doc-header">
-      <div class="doc-header-row">
-        ${logoHtml}
-        <div class="doc-headings">
-          <h1 class="doc-title">RELATÓRIO FOTOGRÁFICO</h1>
-          <p class="doc-subtitle">
-            Registro fotográfico técnico de atividade em campo — SGS, Sistema de Gestão de Segurança
-          </p>
-        </div>
-        <div class="doc-code">
-          <div class="doc-code-pill">CÓDIGO</div>
-          <div class="doc-code-value">${escapeHtml(documentCode || '-')}</div>
-          <div class="doc-code-status">Status: ${escapeHtml(sanitize(report.status))}</div>
-        </div>
-      </div>
-
-      <div class="doc-meta doc-meta--4">
-        <div class="doc-meta-card">
-          <div class="ds-label">Empresa emitente</div>
-          <div class="doc-meta-value">${escapeHtml(safeCompanyName)}</div>
-          ${
-            safeCompanyCnpj
-              ? `<div class="doc-meta-sub">CNPJ ${escapeHtml(formatCnpj(safeCompanyCnpj))}</div>`
-              : ''
-          }
-        </div>
-        <div class="doc-meta-card">
-          <div class="ds-label">Cliente</div>
-          <div class="doc-meta-value">${escapeHtml(safeClientName)}</div>
-        </div>
-        <div class="doc-meta-card">
-          <div class="ds-label">Obra / Site</div>
-          <div class="doc-meta-value">${escapeHtml(safeProjectName)}</div>
-        </div>
-        <div class="doc-meta-card">
-          <div class="ds-label">Data de referência</div>
-          <div class="doc-meta-value">${escapeHtml(formatDate(report.start_date) || '-')}</div>
-        </div>
-      </div>
-    </header>
-
+  <table class="doc-shell">
+    <thead>
+      <tr>
+        <td>
+          <header class="doc-header">
+            <div class="header-left">
+              ${logoHtml}
+              <div class="header-title-block">
+                <h1 class="doc-title">RELATÓRIO FOTOGRÁFICO</h1>
+                <div class="header-meta">Código: ${escapeHtml(documentCode || '-')} · Rev. 1 · Data: ${escapeHtml(headerDateLabel || '-')}</div>
+              </div>
+            </div>
+            <div class="header-status-box">
+              <strong>${escapeHtml(sanitize(report.status))}</strong>
+              <span>Documento oficial</span>
+            </div>
+          </header>
+        </td>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>
     <main class="sheet">
       ${summaryTableHtml}
       ${renderAiTransparencyNotice(report, renderableImages)}
@@ -1813,6 +1884,10 @@ export function buildPhotographicReportHtml(
         <span style="text-align:right"><strong>ID: ${escapeHtml(documentCode || '-')}</strong><br />${escapeHtml(safeCompanyName)}</span>
       </div>
     </main>
+        </td>
+      </tr>
+    </tbody>
+  </table>
 
   </body>
 </html>`;
