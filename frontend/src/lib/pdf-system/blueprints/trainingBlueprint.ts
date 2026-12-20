@@ -66,7 +66,7 @@ function buildTrainingIdentificationFields(
   metrics: ReturnType<typeof resolveTrainingValidityMetrics>,
 ) {
   const companyName = resolveCompanyNameWithoutCnpj(
-    training.company?.razao_social || training.company_id,
+    training.company?.razao_social,
     training.company?.cnpj,
   );
   const companyCnpj =
@@ -77,7 +77,7 @@ function buildTrainingIdentificationFields(
     { label: "Treinamento", value: training.nome },
     { label: "Colaborador", value: training.user?.nome },
     { label: "NR/Código", value: training.nr_codigo },
-    { label: "Empresa", value: companyName || training.company_id },
+    { label: "Empresa", value: companyName || "-" },
     { label: "CNPJ", value: companyCnpj },
     { label: "Status", value: metrics.statusLabel, tone: metrics.statusTone },
     {
@@ -85,7 +85,6 @@ function buildTrainingIdentificationFields(
       value: metrics.criticalityLabel,
       tone: metrics.criticalityTone,
     },
-    { label: "Validade", value: formatDate(training.data_vencimento) },
     { label: "Conclusão", value: formatDate(training.data_conclusao) },
     { label: "Vencimento", value: formatDate(training.data_vencimento) },
     {

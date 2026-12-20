@@ -456,7 +456,7 @@ export class AuditsService {
         deleted_at: IsNull(),
         ...(!scope.hasCompanyWideAccess ? { site_id: In(scope.siteIds) } : {}),
       },
-      relations: ['site', 'auditor'],
+      relations: ['site', 'auditor', 'company'],
       order: { created_at: 'DESC' },
       take: 100,
     });
@@ -477,6 +477,7 @@ export class AuditsService {
       .createQueryBuilder('a')
       .leftJoinAndSelect('a.site', 'site')
       .leftJoinAndSelect('a.auditor', 'auditor')
+      .leftJoinAndSelect('a.company', 'company')
       .where('a.company_id = :companyId', { companyId })
       .andWhere('a.deleted_at IS NULL')
       .orderBy('a.created_at', 'DESC')

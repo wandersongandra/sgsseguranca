@@ -4,6 +4,7 @@ import {
   extractCompanyCnpj,
   formatDateTime,
   resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
   sanitize,
 } from "../core/format";
 import {
@@ -95,7 +96,7 @@ function buildCatIdentificationFields(cat: CatRecord) {
   const gravidadeLabel =
     CAT_GRAVIDADE_LABEL[cat.gravidade] ?? sanitize(cat.gravidade);
   const companyName = resolveCompanyNameWithoutCnpj(
-    cat.company?.razao_social || cat.company_id,
+    cat.company?.razao_social,
     cat.company?.cnpj,
   );
   const companyCnpj =
@@ -104,16 +105,14 @@ function buildCatIdentificationFields(cat: CatRecord) {
   return [
     { label: "Número", value: cat.numero },
     { label: "Data da ocorrência", value: formatDateTime(cat.data_ocorrencia) },
-    { label: "Empresa", value: companyName || cat.company_id },
+    { label: "Empresa", value: companyName || "-" },
     { label: "CNPJ", value: companyCnpj },
-    { label: "Obra/Setor", value: cat.site?.nome || "-" },
+    { label: "Obra/Setor", value: resolveSafeDisplayName(cat.site?.nome) },
     { label: "Colaborador", value: cat.worker?.nome || "-" },
     { label: "Local", value: cat.local_ocorrencia || "-" },
     { label: "Tipo", value: cat.tipo },
     { label: "Gravidade", value: gravidadeLabel, tone: criticality.tone },
     { label: "Criticidade", value: criticality.label, tone: criticality.tone },
-    // Validade derivada da faixa de identificação legada (data/hora da ocorrência).
-    { label: "Validade", value: formatDateTime(cat.data_ocorrencia) },
     { label: "Aberta em", value: cat.opened_at ? formatDateTime(cat.opened_at) : "-" },
     {
       label: "Em investigação em",

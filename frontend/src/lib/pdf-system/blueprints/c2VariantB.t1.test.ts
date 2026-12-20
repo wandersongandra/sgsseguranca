@@ -209,8 +209,8 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
     expect(printed).toContain("AÇÃO IMEDIATA");
     expect(printed).toContain("INVESTIGAÇÃO E CAUSA RAIZ");
     expect(printed).toContain("FECHAMENTO E LIÇÕES APRENDIDAS");
-    // Validade derivada da faixa de identificação legada continua impressa como texto.
-    expect(printed).toContain("VALIDADE");
+    // Validade falsa/duplicada removida; Data da ocorrência preservada uma única vez.
+    expect(printed).not.toContain("VALIDADE");
     expect(printed).toContain(formatDateTime("2026-05-10T14:30:00.000Z"));
   });
 
@@ -266,8 +266,9 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
     expect(auditText).toContain("12.345.678/0001-99");
     expect(auditText).toContain("Emitido");
     expect(auditText).toContain("Falta de bloqueio");
-    expect(auditText).toContain("CRITICIDADE");
-    expect(auditText).toContain("VALIDADE");
+    expect(auditText).not.toContain("CRITICIDADE");
+    expect(auditText).not.toContain("VALIDADE");
+    expect(auditText).toContain("Interna");
     expect(auditText).toContain(formatDate("2026-05-10"));
 
     const { doc: empDoc, calls: empCalls } = createRecordingDoc();
@@ -357,10 +358,9 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
     );
     const empText = allPrintedText(empCalls);
     expect(empText).toContain("12.345.678/0001-99");
-    expect(empText).toContain("Controlado");
     expect(empText).toContain("Válido");
-    expect(empText).toContain("CRITICIDADE");
-    expect(empText).toContain("VALIDADE");
+    expect(empCalls.some((c) => c.text.trim() === "CRITICIDADE")).toBe(false);
+    expect(empCalls.some((c) => c.text.trim() === "VALIDADE")).toBe(false);
     expect(empText).toContain(formatDateTime("2026-05-10T13:00:00.000Z"));
   });
 
@@ -424,5 +424,161 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
     );
     expect(page1Curto.length).toBe(0);
     expect(page2Curto.length).toBe(6);
+  });
+
+  it("never renders raw internal IDs or UUIDs in Company or Site cells across C2 blueprints", async () => {
+    const rawUuid = "550e8400-e29b-41d4-a716-446655440000";
+    const rawSiteUuid = "660e8400-e29b-41d4-a716-446655440111";
+
+    // Audit with missing company object and ID-shaped site name
+    const { doc: audDoc, calls: audCalls } = createRecordingDoc();
+    const audCtx = createPdfContext(audDoc, "compliance");
+    audCtx.standardLayout = true;
+    await drawAuditBlueprint(
+      audCtx,
+      autoTable as never,
+      {
+        id: "aud-raw-id",
+        titulo: "Auditoria sem razão social",
+        data_auditoria: "2026-05-10",
+        tipo_auditoria: "Interna",
+        company_id: "EMP-001",
+        company: { razao_social: rawUuid },
+        site_id: "SITE-001",
+        site: { nome: rawSiteUuid },
+        auditor_id: "USR-001",
+        auditor: { nome: "Auditor Teste" },
+        resultados_nao_conformidades: [],
+        plano_acao: [],
+      } as never,
+      "AUD-2026-RAW",
+      "https://app.sgsseguranca.com.br/validar/AUD-2026-RAW",
+    );
+    const audPrinted = allPrintedText(audCalls);
+    expect(audPrinted).not.toContain("EMP-001");
+    expect(audPrinted).not.toContain("SITE-001");
+    expect(audPrinted).not.toContain(rawUuid);
+    expect(audPrinted).not.toContain(rawSiteUuid);
+
+    // Training with missing company relation (only company_id)
+    const { doc: trnDoc, calls: trnCalls } = createRecordingDoc();
+    const trnCtx = createPdfContext(trnDoc, "training");
+    trnCtx.standardLayout = true;
+    await drawTrainingBlueprint(
+      trnCtx,
+      autoTable as never,
+      {
+        id: "trn-raw-id",
+        nome: "NR-35 Trabalho em Altura",
+        nr_codigo: "NR-35",
+        carga_horaria: 8,
+        data_conclusao: "2026-01-10",
+        data_vencimento: "2027-01-10",
+        user_id: "USR-001",
+        user: { nome: "Colaborador Teste" },
+        company_id: "EMP-001",
+      } as never,
+      [],
+      "TRN-2026-RAW",
+      "https://app.sgsseguranca.com.br/validar/TRN-2026-RAW",
+    );
+    const trnPrinted = allPrintedText(trnCalls);
+    expect(trnPrinted).not.toContain("EMP-001");
+    expect(trnCalls.some((c) => c.text.trim() === "VALIDADE")).toBe(false);
+
+    // CAT with ID-shaped company_id and site
+    const { doc: catDoc, calls: catCalls } = createRecordingDoc();
+    const catCtx = createPdfContext(catDoc, "compliance");
+    catCtx.standardLayout = true;
+    await drawCatBlueprint(
+      catCtx,
+      autoTable as never,
+      {
+        id: "cat-raw-id",
+        numero: "CAT-RAW-001",
+        data_ocorrencia: "2026-05-10T10:00:00.000Z",
+        tipo: "tipico",
+        gravidade: "leve",
+        descricao: "Descrição sintética.",
+        status: "aberta",
+        company_id: rawUuid,
+        site_id: "SITE-001",
+        site: { nome: "SITE-001" },
+      } as never,
+      "CAT-RAW-001",
+      "https://app.sgsseguranca.com.br/validar/CAT-RAW-001",
+    );
+    const catPrinted = allPrintedText(catCalls);
+    expect(catPrinted).not.toContain(rawUuid);
+    expect(catPrinted).not.toContain("SITE-001");
+  });
+
+  it("Audit fits cleanly in 2 pages with verification block on page 2", async () => {
+    const { doc, calls } = createRecordingDoc();
+    const ctx = createPdfContext(doc, "compliance");
+    ctx.standardLayout = true;
+    ctx.decoratePage = (c) =>
+      applyInstitutionalDocumentHeader(c, {
+        title: "RELATÓRIO DE AUDITORIA DE SST",
+        subtitle: "",
+        code: "AUD-2026-001",
+        codeLabel: "Código",
+        date: "20/12/2026",
+        dateLabel: "Data",
+        status: "Emitido",
+        version: "1",
+        company: "Empresa Fictícia de Teste",
+        compactOnRepeat: false,
+      });
+    ctx.y = ctx.decoratePage(ctx) ?? ctx.y;
+    await drawAuditBlueprint(
+      ctx,
+      autoTable as never,
+      {
+        id: "aud-homolog-001",
+        titulo: "Auditoria interna de SST",
+        data_auditoria: "2026-12-20T00:00:00.000Z",
+        tipo_auditoria: "Interna",
+        company_id: "EMP-001",
+        company: {
+          razao_social: "Empresa Fictícia de Teste",
+          cnpj: "12.345.678/0001-99",
+        },
+        site_id: "SITE-001",
+        site: { nome: "Unidade Sintética Norte" },
+        auditor_id: "USR-005",
+        auditor: { nome: "Pessoa Fictícia 01" },
+        representantes_empresa: "Responsável Sintético 01; Pessoa Fictícia 02",
+        objetivo: "Verificar conformidade documental e operacional das atividades criticas.",
+        escopo: "APR, PT, checklists e praticas de campo em frente ativa.",
+        metodologia: "Auditoria documental, observacao de campo e entrevistas.",
+        resultados_nao_conformidades: [
+          {
+            descricao: "Barreiras de isolamento incompletas",
+            requisito: "NR-35 / procedimento interno",
+            evidencia: "Frente em altura com circulacao adjacente",
+            classificacao: "Grave",
+          },
+        ],
+        plano_acao: [
+          {
+            item: "NC-2026-009",
+            acao: "Completar isolamento e padronizar kit de segregacao",
+            responsavel: "Responsável Sintético 01",
+            prazo: "7 dias",
+            status: "Em andamento",
+          },
+        ],
+        conclusao:
+          "A operacao demonstra maturidade parcial, com necessidade de reforco em controles coletivos e disciplina operacional.",
+      } as never,
+      "AUD-2026-001",
+      "https://app.sgsseguranca.com.br/validar/AUD-2026-001",
+    );
+    expect(doc.getNumberOfPages()).toBe(2);
+    const verificationOnPage2 = calls.some(
+      (c) => c.page === 2 && c.text.includes("VERIFICAÇÃO DO DOCUMENTO"),
+    );
+    expect(verificationOnPage2).toBe(true);
   });
 });

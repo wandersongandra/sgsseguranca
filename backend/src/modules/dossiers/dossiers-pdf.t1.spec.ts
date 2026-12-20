@@ -137,8 +137,9 @@ describe('DossiersService PDF — Variant B & R14 parity (T1)', () => {
           .replace(/\\([()\\])/g, '$1'),
       )
       .join('\n');
-    expect(text).toContain('CRITICIDADE');
-    expect(text).toContain('VALIDADE');
+    const lines = text.split('\n').map((line) => line.trim());
+    expect(lines).not.toContain('CRITICIDADE');
+    expect(lines).not.toContain('VALIDADE');
     expect(text).toContain('VALIDAÇÃO E AUTENTICIDADE');
     expect(text).toContain('RESPONSABILIDADES E ASSINATURAS');
     expect(text).toContain('VERIFICAÇÃO DO DOCUMENTO');
@@ -146,6 +147,79 @@ describe('DossiersService PDF — Variant B & R14 parity (T1)', () => {
     expect(text).toContain('Emitido pelo SGS');
     expect(text).toContain('Documento eletrônico SGS');
     expect(text).not.toContain('AUTENTICIDADE E VERIFICAÇÃO');
+    expect(text).not.toContain('company-1');
+    expect(text).not.toContain('site-1');
+  });
+
+  it('never prints raw company_id or UUID when company name is absent or ID-shaped', async () => {
+    const rawUuid = '550e8400-e29b-41d4-a716-446655440000';
+    const service = new DossiersService(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {
+        findByDocument: jest.fn().mockResolvedValue({
+          document_code: 'DOS-EMP-2026-RAW',
+        }),
+      } as never,
+    );
+    jest
+      .spyOn(
+        service as unknown as {
+          loadEmployeeDossierBundle: (id: string) => Promise<unknown>;
+        },
+        'loadEmployeeDossierBundle',
+      )
+      .mockResolvedValue({
+        user: {
+          id: 'user-raw',
+          nome: 'Colaborador Sem Empresa',
+          cpf: '111.222.333-44',
+          funcao: 'Operador',
+          status: true,
+          company_id: rawUuid,
+          company: { id: rawUuid, razao_social: 'EMP-001', cnpj: null },
+          site: { id: 'site-1', nome: 'SITE-001' },
+          profile: { nome: 'Operacional' },
+        },
+        trainings: [],
+        assignments: [],
+        pts: [],
+        cats: [],
+        attachmentLines: [],
+        governedDocumentLines: [],
+        pendingGovernedDocumentLines: [],
+        governedArtifacts: [],
+        truncation: {
+          limit: 100,
+          truncated: false,
+          datasets: {
+            trainings: false,
+            assignments: false,
+            pts: false,
+            cats: false,
+            workers: false,
+          },
+        },
+      });
+
+    const { buffer } = await service.generateEmployeeDossier('user-raw');
+    const raw = buffer.toString('latin1');
+    expect(raw).not.toContain(rawUuid);
+    expect(raw).not.toContain('EMP-001');
+    expect(raw).not.toContain('SITE-001');
   });
 
   it('drawStandardMetadataGrid never leaves a single widow row on a continuation page', () => {

@@ -66,7 +66,7 @@ export async function generateCatPdf(
     status: CAT_HEADER_STATUS_LABEL[cat.status] ?? sanitize(cat.status),
     version: "1",
     company: resolveCompanyNameWithoutCnpj(
-      cat.company?.razao_social || cat.company_id,
+      cat.company?.razao_social,
       cat.company?.cnpj,
     ),
     site: sanitize(cat.site?.nome || cat.local_ocorrencia),

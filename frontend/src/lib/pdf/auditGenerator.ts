@@ -53,7 +53,7 @@ export async function generateAuditPdf(
     status: statusLabel,
     version: "1",
     company: resolveCompanyNameWithoutCnpj(
-      audit.company?.razao_social || audit.company_id,
+      audit.company?.razao_social,
       audit.company?.cnpj,
     ),
     site: sanitize(audit.site?.nome),

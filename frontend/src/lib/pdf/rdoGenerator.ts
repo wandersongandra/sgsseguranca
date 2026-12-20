@@ -212,7 +212,7 @@ export async function generateRdoPdf(
     | (Rdo["company"] & { cnpj?: string })
     | undefined;
   const companyName = resolveCompanyNameWithoutCnpj(
-    rdo.company?.razao_social || rdo.company_id,
+    rdo.company?.razao_social,
     companyWithCnpj?.cnpj,
   );
   ctx.y = applyInstitutionalDocumentHeader(ctx, {

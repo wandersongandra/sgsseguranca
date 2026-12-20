@@ -286,6 +286,7 @@ export class CatsService {
 
     const query = this.catsRepository
       .createQueryBuilder('cat')
+      .leftJoinAndSelect('cat.company', 'company')
       .leftJoinAndSelect('cat.site', 'site')
       .leftJoinAndSelect('cat.worker', 'worker')
       .leftJoinAndSelect('cat.opened_by', 'opened_by')

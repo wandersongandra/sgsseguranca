@@ -1,4 +1,4 @@
-﻿import {
+import {
   BadRequestException,
   ConflictException,
   forwardRef,
@@ -341,7 +341,7 @@ export class TrainingsService {
     if (scope.hasCompanyWideAccess) {
       const [data, total] = await this.trainingsRepository.findAndCount({
         where: { company_id: tenantId },
-        relations: ['user'],
+        relations: ['user', 'company'],
         select: TRAINING_LIST_SELECT,
         order: { data_vencimento: 'ASC' },
         skip,
@@ -354,6 +354,7 @@ export class TrainingsService {
     const query = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
+      .leftJoinAndSelect('training.company', 'company')
       .where('training.company_id = :tenantId', { tenantId })
       .andWhere('training.deleted_at IS NULL')
       .orderBy('training.data_vencimento', 'ASC')
@@ -423,7 +424,7 @@ export class TrainingsService {
     if (scope.hasCompanyWideAccess) {
       const [data, total] = await this.trainingsRepository.findAndCount({
         where: { company_id: tenantId },
-        relations: ['user'],
+        relations: ['user', 'company'],
         select: TRAINING_LIST_SELECT,
         order: { data_vencimento: 'ASC' },
         skip,
@@ -436,6 +437,7 @@ export class TrainingsService {
     const query = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
+      .leftJoinAndSelect('training.company', 'company')
       .where('training.company_id = :tenantId', { tenantId })
       .andWhere('training.deleted_at IS NULL')
       .orderBy('training.data_vencimento', 'ASC')
@@ -472,6 +474,7 @@ export class TrainingsService {
     const qb = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
+      .leftJoinAndSelect('training.company', 'company')
       .where('training.deleted_at IS NULL')
       .select([
         'training.id',
@@ -524,7 +527,7 @@ export class TrainingsService {
     if (scope.hasCompanyWideAccess) {
       const training = await this.trainingsRepository.findOne({
         where: { id, company_id: scope.companyId },
-        relations: ['user'],
+        relations: ['user', 'company'],
       });
       if (!training) {
         throw new NotFoundException(`Treinamento com ID ${id} não encontrado`);
@@ -535,6 +538,7 @@ export class TrainingsService {
     const qb = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
+      .leftJoinAndSelect('training.company', 'company')
       .where('training.id = :id', { id })
       .andWhere('training.company_id = :tenantId', {
         tenantId: scope.companyId,
@@ -911,6 +915,7 @@ export class TrainingsService {
     const qb = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
+      .leftJoinAndSelect('training.company', 'company')
       .where('training.data_vencimento BETWEEN :now AND :future', {
         now,
         future,
@@ -956,6 +961,7 @@ export class TrainingsService {
     const qb = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
+      .leftJoinAndSelect('training.company', 'company')
       .where('training.data_vencimento < :now', { now })
       .andWhere('training.bloqueia_operacao_quando_vencido = :blocking', {
         blocking: true,
@@ -1042,6 +1048,7 @@ export class TrainingsService {
     const qb = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
+      .leftJoinAndSelect('training.company', 'company')
       .select([
         'training.nr_codigo',
         'training.nome',

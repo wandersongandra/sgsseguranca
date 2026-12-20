@@ -76,7 +76,7 @@ export async function generateDossierPdf(
     status: context.subject.status ? "Ativo" : "Inativo",
     version: "1",
     company: resolveCompanyNameWithoutCnpj(
-      context.companyName || context.companyId,
+      context.companyName,
       context.companyCnpj,
     ),
     site: buildDossierSiteLabel(context),

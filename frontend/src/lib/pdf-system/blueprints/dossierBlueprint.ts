@@ -9,6 +9,7 @@ import {
   formatDate,
   formatDateTime,
   resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
   sanitize,
 } from "../core/format";
 import {
@@ -49,7 +50,7 @@ function drawEmployeeSections(
   context: EmployeeDossierContext,
 ) {
   const companyName = resolveCompanyNameWithoutCnpj(
-    context.companyName || context.companyId,
+    context.companyName,
     context.companyCnpj,
   );
   const companyCnpj =
@@ -71,16 +72,14 @@ function drawEmployeeSections(
       { label: "CPF", value: context.subject.cpf || "-" },
       { label: "Função", value: context.subject.funcao || "-" },
       { label: "Perfil", value: context.subject.profileName || "-" },
-      { label: "Empresa", value: companyName || context.companyId },
+      { label: "Empresa", value: companyName || "-" },
       { label: "CNPJ", value: companyCnpj },
-      { label: "Obra/Setor", value: context.subject.siteName || "-" },
+      { label: "Obra/Setor", value: resolveSafeDisplayName(context.subject.siteName) },
       {
         label: "Status",
         value: context.subject.status ? "Ativo" : "Inativo",
         tone: context.subject.status ? "success" : "danger",
       },
-      { label: "Criticidade", value: "Controlado" },
-      { label: "Validade", value: formatDateTime(context.generatedAt) },
       { label: "Emitido em", value: formatDateTime(context.generatedAt) },
       { label: "Resumo consolidado", value: summaryLine },
     ],
@@ -172,7 +171,7 @@ function drawSiteSections(
   context: SiteDossierContext,
 ) {
   const companyName = resolveCompanyNameWithoutCnpj(
-    context.companyName || context.companyId,
+    context.companyName,
     context.companyCnpj,
   );
   const companyCnpj =
@@ -190,7 +189,7 @@ function drawSiteSections(
     columns: 2,
     fields: [
       { label: "Nome", value: context.subject.nome },
-      { label: "Empresa", value: companyName || context.companyId },
+      { label: "Empresa", value: companyName || "-" },
       { label: "CNPJ", value: companyCnpj },
       { label: "Endereço", value: context.subject.endereco || "-" },
       {
@@ -205,8 +204,6 @@ function drawSiteSections(
         value: context.subject.status ? "Ativo" : "Inativo",
         tone: context.subject.status ? "success" : "danger",
       },
-      { label: "Criticidade", value: "Controlado" },
-      { label: "Validade", value: formatDateTime(context.generatedAt) },
       { label: "Emitido em", value: formatDateTime(context.generatedAt) },
       { label: "Resumo consolidado", value: summaryLine },
     ],

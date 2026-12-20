@@ -43,6 +43,7 @@ import {
   formatBrDate,
   formatBrDateTime,
   resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
 } from '../../shared/services/pdf-standard-jspdf';
 
 interface DossierAttachmentLine {
@@ -881,7 +882,7 @@ export class DossiersService {
 
     const ctx: StandardPdfContext = { doc, y: STANDARD_PDF.contentTopY };
     const companyName = resolveCompanyNameWithoutCnpj(
-      user.company?.razao_social || user.company_id,
+      user.company?.razao_social,
       user.company?.cnpj,
     );
     const companyCnpj =
@@ -901,16 +902,14 @@ export class DossiersService {
       { label: 'CPF', value: user.cpf || '-' },
       { label: 'Função', value: user.funcao || '-' },
       { label: 'Perfil', value: user.profile?.nome || '-' },
-      { label: 'Empresa', value: companyName || user.company_id },
+      { label: 'Empresa', value: companyName || '-' },
       { label: 'CNPJ', value: companyCnpj },
-      { label: 'Obra/Setor', value: user.site?.nome || '-' },
+      { label: 'Obra/Setor', value: resolveSafeDisplayName(user.site?.nome) },
       {
         label: 'Status',
         value: statusLabel,
         tone: user.status ? 'success' : 'danger',
       },
-      { label: 'Criticidade', value: 'Controlado' },
-      { label: 'Validade', value: formatBrDateTime(generatedAt) },
       { label: 'Emitido em', value: formatBrDateTime(generatedAt) },
       { label: 'Resumo consolidado', value: summaryLine },
     ]);
@@ -962,7 +961,7 @@ export class DossiersService {
         dateLabel: 'Emissão',
         status: statusLabel,
         version: '1',
-        companyName: companyName || user.company_id,
+        companyName: companyName || '-',
         logoBase64,
         logoFormat,
       },

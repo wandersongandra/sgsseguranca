@@ -20,7 +20,9 @@
     "dds-template-final-assinado": [
       "atual",
       "capturada",
+      "criticidade",
       "facilitado",
+      "moderada",
       "por",
       "realizado",
       "registrados",
@@ -28,6 +30,8 @@
     ],
     "dds-template-rascunho": [
       "atual",
+      "criticidade",
+      "elaboracao",
       "facilitado",
       "por",
       "realizado",
@@ -36,7 +40,9 @@
     ],
     "did-template-executado": [
       "antes",
+      "controlado",
       "criticas",
+      "criticidade",
       "diario",
       "equipe",
       "foco",
@@ -46,10 +52,12 @@
     "did-template-rascunho": [
       "antes",
       "criticas",
+      "criticidade",
       "diario",
       "equipe",
       "foco",
       "leitura",
+      "preparacao",
       "rapida"
     ],
     "arr-template-final": [
@@ -117,6 +125,7 @@
       "rapido",
       "recursos",
       "referencia",
+      "validade",
       "volume"
     ],
     "rdo-template-rascunho": [
@@ -132,6 +141,7 @@
       "quantidad",
       "rapido",
       "referencia",
+      "validade",
       "volume"
     ],
     "rdo-template-sem-logo": [
@@ -148,6 +158,7 @@
       "rapido",
       "recursos",
       "referencia",
+      "validade",
       "volume"
     ],
     "checklist-template-final-assinado": [
@@ -163,7 +174,8 @@
       "pendencias",
       "portal",
       "rapida",
-      "score"
+      "score",
+      "validade"
     ],
     "checklist-template-rascunho": [
       "com",
@@ -178,34 +190,42 @@
       "pendencias",
       "portal",
       "rapida",
-      "score"
+      "score",
+      "validade"
     ],
     "checklist-backend-api": [
       "assinado",
       "obra/setor",
-      "trabalho"
+      "trabalho",
+      "validade"
     ],
     "auditoria-template-final": [
       "achados",
       "compliance",
       "criterio",
+      "criticidade",
       "decisao",
+      "emp-001",
       "gerencial",
       "para",
       "resumo",
       "site",
-      "suporte"
+      "suporte",
+      "validade"
     ],
     "auditoria-template-rascunho": [
       "achados",
       "compliance",
       "criterio",
+      "criticidade",
       "decisao",
+      "emp-001",
       "gerencial",
       "para",
       "resumo",
       "site",
-      "suporte"
+      "suporte",
+      "validade"
     ],
     "cat-template-fechada-assinada": [
       "adotadas",
@@ -220,7 +240,8 @@
       "preenchido",
       "rastreabilidade",
       "referencia",
-      "trabalhador"
+      "trabalhador",
+      "validade"
     ],
     "cat-template-rascunho": [
       "adotadas",
@@ -235,12 +256,14 @@
       "preenchida",
       "rastreabilidade",
       "referencia",
-      "trabalhador"
+      "trabalhador",
+      "validade"
     ],
     "certificado-treinamento-template": [
       "associado",
       "comprovacao",
       "conformidade",
+      "emp-001",
       "impactado",
       "leitura",
       "moderate",
@@ -251,6 +274,8 @@
     ],
     "dossie-colaborador-backend-api": [
       "campo",
+      "controlado",
+      "criticidade",
       "dados",
       "id",
       "nr",
@@ -259,7 +284,9 @@
     "dossie-colaborador-template": [
       "capacitacoes",
       "consolidacao",
+      "controlado",
       "criticas",
+      "criticidade",
       "entregas",
       "historico",
       "leitura",
@@ -269,11 +296,14 @@
     "dossie-unidade-template": [
       "ao",
       "consolidacao",
+      "controlado",
+      "criticidade",
       "documentacao",
       "efetivo",
       "leitura",
       "permissoes",
       "responsavel/colaborador",
+      "validade",
       "vinculados"
     ]
   }

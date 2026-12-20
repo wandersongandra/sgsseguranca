@@ -4,6 +4,7 @@ import {
   extractCompanyCnpj,
   formatDate,
   resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
   sanitize,
 } from "../core/format";
 import {
@@ -146,7 +147,7 @@ function buildChecklistEvidenceItems(values?: AuditChecklistAnswerLike[]) {
 
 function buildAuditContextFields(audit: Audit, statusLabel: string) {
   const companyName = resolveCompanyNameWithoutCnpj(
-    audit.company?.razao_social || audit.company_id,
+    audit.company?.razao_social,
     audit.company?.cnpj,
   );
   const companyCnpj =
@@ -159,10 +160,10 @@ function buildAuditContextFields(audit: Audit, statusLabel: string) {
     { label: "Tipo", value: audit.tipo_auditoria },
     { label: "Data", value: formatDate(audit.data_auditoria) },
     { label: "Status", value: statusLabel },
-    { label: "Empresa", value: companyName || audit.company_id },
+    { label: "Empresa", value: companyName || "-" },
     { label: "CNPJ", value: companyCnpj },
     { label: "Auditor", value: audit.auditor?.nome },
-    { label: "Obra/Unidade", value: audit.site?.nome },
+    { label: "Obra/Unidade", value: resolveSafeDisplayName(audit.site?.nome) },
     { label: "Representantes", value: audit.representantes_empresa },
     {
       label: "Não conformidades",
@@ -170,9 +171,6 @@ function buildAuditContextFields(audit: Audit, statusLabel: string) {
       tone: (nonConformitiesCount > 0 ? "warning" : "success") as "warning" | "success",
     },
     { label: "Plano de ação", value: String(actionPlanCount) },
-    // Valores derivados da faixa de identificação legada, mantidos como texto.
-    { label: "Criticidade", value: sanitize(audit.tipo_auditoria) },
-    { label: "Validade", value: formatDate(audit.data_auditoria) },
   ];
 }
 

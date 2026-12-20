@@ -9,6 +9,7 @@ import {
   formatDate,
   formatDateTime,
   resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
   sanitize,
 } from '../core/format';
 import {
@@ -28,13 +29,6 @@ function resolveDidText(
   return normalized === '-' ? fallback : normalized;
 }
 
-function buildCriticality(did: Did) {
-  if (did.status === 'arquivado') return 'Encerrado';
-  if (did.status === 'executado') return 'Controlado';
-  if (did.status === 'alinhado') return 'Atenção ativa';
-  return 'Em preparação';
-}
-
 export async function drawDidBlueprint(
   ctx: PdfContext,
   autoTable: AutoTableFn,
@@ -45,7 +39,7 @@ export async function drawDidBlueprint(
   const participantCount = did.participants?.length ?? 0;
   const shiftLabel = resolveDidText(getDidTurnoLabel(did.turno), 'A definir');
   const responsibleName = resolveDidText(did.responsavel?.nome);
-  const siteName = resolveDidText(did.site?.nome || did.site_id);
+  const siteName = resolveSafeDisplayName(did.site?.nome, 'Não informado');
   const frontName = resolveDidText(did.frente_trabalho);
   const companyWithCnpj = did.company as
     | (Did['company'] & { cnpj?: string })
@@ -55,16 +49,9 @@ export async function drawDidBlueprint(
     companyWithCnpj?.cnpj,
   );
   const companyName = resolveCompanyNameWithoutCnpj(
-    did.company?.razao_social || did.company_id,
+    did.company?.razao_social,
     companyCnpj,
   );
-  const criticality = buildCriticality(did);
-  const criticalityTone =
-    did.status === 'executado'
-      ? ('success' as const)
-      : did.status === 'alinhado' || did.status === 'rascunho'
-        ? ('warning' as const)
-        : ('default' as const);
 
   drawMetadataGrid(ctx, {
     title: 'Identificação e contexto do turno',
@@ -75,7 +62,6 @@ export async function drawDidBlueprint(
       { label: 'Empresa', value: resolveDidText(companyName) },
       { label: 'CNPJ', value: resolveDidText(companyCnpj) },
       { label: 'Status', value: sanitize(getDidStatusLabel(did.status)) },
-      { label: 'Criticidade', value: criticality, tone: criticalityTone },
       { label: 'Data do alinhamento', value: formatDate(did.data) },
       { label: 'Turno previsto', value: shiftLabel },
       { label: 'Site / Obra', value: siteName },

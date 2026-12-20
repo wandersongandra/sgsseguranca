@@ -17,6 +17,51 @@ export type MetadataField = {
   tone?: MetadataFieldTone;
 };
 
+type MetadataGridOptions = {
+  title: string;
+  fields: MetadataField[];
+  columns?: 2 | 3;
+};
+
+type RowPadding = {
+  top: number;
+  bottom: number;
+  gap: number;
+  baseOffset: number;
+};
+
+type RowMetric = {
+  labelLines: string[];
+  valueLines: string[];
+  rowHeight: number;
+};
+
+type RowGroup = {
+  rowFields: MetadataField[];
+  rowData: RowMetric[];
+  rowHeight: number;
+};
+
+const LABEL_LINE_HEIGHT = 3.6;
+const VALUE_LINE_HEIGHT = 4.8;
+const MAX_LABEL_LINES = 4;
+const MAX_VALUE_LINES = 16;
+const TITLE_BAR_HEIGHT = 10.5;
+
+const STANDARD_PADDING: RowPadding = {
+  top: 4.8,
+  bottom: 4.8,
+  gap: 1.8,
+  baseOffset: 4.2,
+};
+
+const COMPACT_PADDING: RowPadding = {
+  top: 3.1,
+  bottom: 3.1,
+  gap: 1.2,
+  baseOffset: 3.1,
+};
+
 function resolveFieldToneColor(
   ctx: PdfContext,
   tone?: MetadataFieldTone,
@@ -27,20 +72,6 @@ function resolveFieldToneColor(
   if (tone === "info") return ctx.theme.tone.info;
   return ctx.theme.tone.textPrimary;
 }
-
-type MetadataGridOptions = {
-  title: string;
-  fields: MetadataField[];
-  columns?: 2 | 3;
-};
-
-const LABEL_LINE_HEIGHT = 3.6;
-const VALUE_LINE_HEIGHT = 4.8;
-const LABEL_TO_VALUE_GAP = 1.8;
-const ROW_TOP_PADDING = 4.8;
-const ROW_BOTTOM_PADDING = 4.8;
-const MAX_LABEL_LINES = 4;
-const MAX_VALUE_LINES = 16;
 
 function softWrapLongTokens(value: string, maxTokenLength = 26): string {
   const splitIntoChunks = (segment: string): string[] => {
@@ -77,15 +108,17 @@ function clampLines(lines: string[], maxLines: number): string[] {
   return limited;
 }
 
-export function drawMetadataGrid(ctx: PdfContext, options: MetadataGridOptions) {
-  const { doc, margin, contentWidth, theme } = ctx;
-  const columns = options.columns || 2;
-  const colWidth = contentWidth / columns;
-  const rowMetrics = options.fields.map((field) => {
+function measureRowGroups(
+  ctx: PdfContext,
+  fields: MetadataField[],
+  columns: number,
+  colWidth: number,
+  padding: RowPadding,
+): RowGroup[] {
+  const { doc, theme } = ctx;
+  const rowMetrics: RowMetric[] = fields.map((field) => {
     const safeLabel = softWrapLongTokens(field.label.toUpperCase());
     const safeValue = softWrapLongTokens(sanitize(field.value));
-    // Mede cada texto com a mesma fonte/corpo usados no desenho; caso contrário a
-    // quebra depende da fonte deixada pelo bloco anterior e o valor pode vazar da célula.
     if (ctx.standardLayout) {
       doc.setFont("helvetica", "bold");
       doc.setFontSize(theme.typography.caption);
@@ -104,190 +137,362 @@ export function drawMetadataGrid(ctx: PdfContext, options: MetadataGridOptions) 
       MAX_VALUE_LINES,
     );
     const rowHeight =
-      ROW_TOP_PADDING +
+      padding.top +
       labelLines.length * LABEL_LINE_HEIGHT +
-      LABEL_TO_VALUE_GAP +
+      padding.gap +
       valueLines.length * VALUE_LINE_HEIGHT +
-      ROW_BOTTOM_PADDING;
+      padding.bottom;
     return { labelLines, valueLines, rowHeight };
   });
 
-  type RowGroup = {
-    rowFields: MetadataField[];
-    rowData: Array<(typeof rowMetrics)[number]>;
-    rowHeight: number;
-  };
-
-  const rowGroups: RowGroup[] = [];
-  for (let i = 0; i < options.fields.length; i += columns) {
-    const rowFields = options.fields.slice(i, i + columns);
+  const groups: RowGroup[] = [];
+  for (let i = 0; i < fields.length; i += columns) {
+    const rowFields = fields.slice(i, i + columns);
     const rowData = rowMetrics.slice(i, i + columns);
-    rowGroups.push({
+    groups.push({
       rowFields,
       rowData,
-      rowHeight: Math.max(...rowData.map((x) => x.rowHeight), 12),
+      rowHeight: Math.max(...rowData.map((x) => x.rowHeight), 11),
     });
   }
+  return groups;
+}
 
-  const renderChunk = (
-    chunk: RowGroup[],
-    title: string,
-  ) => {
-    const titleBarHeight = 10.5;
-    let totalHeight = titleBarHeight;
-    chunk.forEach((row) => {
-      totalHeight += row.rowHeight;
-    });
+function renderMetadataChunk(
+  ctx: PdfContext,
+  chunk: RowGroup[],
+  title: string,
+  colWidth: number,
+  padding: RowPadding,
+) {
+  const { doc, margin, contentWidth, theme } = ctx;
+  const totalHeight =
+    TITLE_BAR_HEIGHT + chunk.reduce((sum, row) => sum + row.rowHeight, 0);
 
-    if (ctx.standardLayout) {
-      doc.setFillColor(255, 255, 255);
-      doc.setDrawColor(203, 213, 225);
-      doc.setLineWidth(0.18);
-      doc.rect(margin, ctx.y, contentWidth, totalHeight, "FD");
-      // Variante B ("SGS forte"): cabeçalho industrialBlue (#1F4E79) com texto branco (#FFFFFF)
-      doc.setFillColor(31, 78, 121);
-      doc.rect(margin, ctx.y, contentWidth, titleBarHeight, "FD");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(255, 255, 255);
-      doc.text(title.toUpperCase(), margin + 3.5, ctx.y + 6.8);
-    } else {
-      doc.setFillColor(...theme.tone.surface);
-      doc.setDrawColor(...theme.tone.borderStrong);
-      doc.setLineWidth(0.24);
-      doc.rect(margin, ctx.y, contentWidth, totalHeight, "FD");
-      doc.setFillColor(...theme.tone.brandStrong);
-      doc.rect(margin, ctx.y, contentWidth, 2.1, "F");
-      doc.setDrawColor(...theme.tone.border);
-      doc.setLineWidth(0.18);
-      doc.line(
-        margin,
-        ctx.y + titleBarHeight,
-        margin + contentWidth,
-        ctx.y + titleBarHeight,
-      );
+  if (ctx.standardLayout) {
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.18);
+    doc.rect(margin, ctx.y, contentWidth, totalHeight, "FD");
+    doc.setFillColor(31, 78, 121);
+    doc.rect(margin, ctx.y, contentWidth, TITLE_BAR_HEIGHT, "FD");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.5);
+    doc.setTextColor(255, 255, 255);
+    doc.text(title.toUpperCase(), margin + 3.5, ctx.y + 6.8);
+  } else {
+    doc.setFillColor(...theme.tone.surface);
+    doc.setDrawColor(...theme.tone.borderStrong);
+    doc.setLineWidth(0.24);
+    doc.rect(margin, ctx.y, contentWidth, totalHeight, "FD");
+    doc.setFillColor(...theme.tone.brandStrong);
+    doc.rect(margin, ctx.y, contentWidth, 2.1, "F");
+    doc.setDrawColor(...theme.tone.border);
+    doc.setLineWidth(0.18);
+    doc.line(
+      margin,
+      ctx.y + TITLE_BAR_HEIGHT,
+      margin + contentWidth,
+      ctx.y + TITLE_BAR_HEIGHT,
+    );
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(theme.typography.headingSm);
+    doc.setTextColor(...theme.tone.textPrimary);
+    doc.text(title, margin + 4, ctx.y + 7);
+  }
 
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(theme.typography.headingSm);
-      doc.setTextColor(...theme.tone.textPrimary);
-      doc.text(title, margin + 4, ctx.y + 7);
-    }
+  let cursorY = ctx.y + TITLE_BAR_HEIGHT;
+  chunk.forEach((row, rowIndex) => {
+    row.rowFields.forEach((field, colIndex) => {
+      const x = margin + colIndex * colWidth;
+      const data = row.rowData[colIndex];
+      if (!data) return;
+      const baseX = x + 3.5;
+      const baseY = cursorY + padding.baseOffset;
 
-    let cursorY = ctx.y + titleBarHeight;
-    chunk.forEach((row, rowIndex) => {
-      row.rowFields.forEach((field, colIndex) => {
-        const x = margin + colIndex * colWidth;
-        const data = row.rowData[colIndex];
-        if (!data) return;
-        const baseX = x + 3.5;
-        const baseY = cursorY + 4.2;
-
-        if (colIndex > 0) {
-          doc.setDrawColor(...theme.tone.border);
-          doc.setLineWidth(0.2);
-          doc.line(x, cursorY, x, cursorY + row.rowHeight);
-        }
-
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(theme.typography.caption);
-        doc.setTextColor(...theme.tone.textMuted);
-        doc.text(data.labelLines, baseX, baseY);
-
-        const hasSemanticTone = Boolean(field.tone && field.tone !== "default");
-        doc.setFont("helvetica", hasSemanticTone ? "bold" : "normal");
-        doc.setFontSize(theme.typography.body);
-        doc.setTextColor(...resolveFieldToneColor(ctx, field.tone));
-        const valueStart =
-          baseY +
-          data.labelLines.length * LABEL_LINE_HEIGHT +
-          LABEL_TO_VALUE_GAP;
-        doc.text(data.valueLines, baseX, valueStart);
-      });
-
-      cursorY += row.rowHeight;
-      if (rowIndex + 1 < chunk.length) {
+      if (colIndex > 0) {
         doc.setDrawColor(...theme.tone.border);
         doc.setLineWidth(0.2);
-        doc.line(margin, cursorY, margin + contentWidth, cursorY);
+        doc.line(x, cursorY, x, cursorY + row.rowHeight);
       }
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(theme.typography.caption);
+      doc.setTextColor(...theme.tone.textMuted);
+      doc.text(data.labelLines, baseX, baseY);
+
+      const hasSemanticTone = Boolean(field.tone && field.tone !== "default");
+      doc.setFont("helvetica", hasSemanticTone ? "bold" : "normal");
+      doc.setFontSize(theme.typography.body);
+      doc.setTextColor(...resolveFieldToneColor(ctx, field.tone));
+      const valueStart =
+        baseY + data.labelLines.length * LABEL_LINE_HEIGHT + padding.gap;
+      doc.text(data.valueLines, baseX, valueStart);
     });
 
-    moveY(ctx, totalHeight + theme.spacing.sectionGap);
-  };
-
-  let cursor = 0;
-  let isContinuation = false;
-  const titleBarHeight = 10.5;
-  while (cursor < rowGroups.length) {
-    ensureSpace(ctx, 24);
-    let availableHeight = getRemainingHeight(ctx);
-    const nextRow = rowGroups[cursor];
-    // Piloto (PT) e ondas padronizadas: considera o topo real da página após o cabeçalho repetido.
-    const topBound = ctx.standardLayout
-      ? Math.max(PDF_SAFE_TOP, ctx.pageTop ?? ctx.margin)
-      : Math.max(PDF_SAFE_TOP, ctx.margin);
-    const freshPageAvailableHeight =
-      ctx.pageHeight - PDF_SAFE_BOTTOM - topBound;
-
-    if (ctx.standardLayout && !isContinuation && rowGroups.length <= 3 && ctx.y > topBound) {
-      const wholeGridHeight =
-        titleBarHeight + rowGroups.reduce((acc, row) => acc + row.rowHeight, 0);
-      if (wholeGridHeight > availableHeight && wholeGridHeight <= freshPageAvailableHeight) {
-        startNewPage(ctx);
-        availableHeight = getRemainingHeight(ctx);
-      }
+    cursorY += row.rowHeight;
+    if (rowIndex + 1 < chunk.length) {
+      doc.setDrawColor(...theme.tone.border);
+      doc.setLineWidth(0.2);
+      doc.line(margin, cursorY, margin + contentWidth, cursorY);
     }
+  });
 
-    if (
-      nextRow &&
-      12 + nextRow.rowHeight > availableHeight &&
-      12 + nextRow.rowHeight <= freshPageAvailableHeight &&
-      ctx.y > topBound
-    ) {
+  moveY(ctx, totalHeight + theme.spacing.sectionGap);
+}
+
+function tryCompactGridToAvoidWidow(
+  ctx: PdfContext,
+  options: MetadataGridOptions,
+  columns: number,
+  colWidth: number,
+  startIndex: number,
+  availableHeight: number,
+): RowGroup[] | null {
+  const remainingFields = options.fields.slice(startIndex * columns);
+  const compactGroups = measureRowGroups(
+    ctx,
+    remainingFields,
+    columns,
+    colWidth,
+    COMPACT_PADDING,
+  );
+  const compactHeight =
+    TITLE_BAR_HEIGHT + compactGroups.reduce((sum, row) => sum + row.rowHeight, 0);
+  return compactHeight <= availableHeight ? compactGroups : null;
+}
+
+function getTopBound(ctx: PdfContext): number {
+  return ctx.standardLayout
+    ? Math.max(PDF_SAFE_TOP, ctx.pageTop ?? ctx.margin)
+    : Math.max(PDF_SAFE_TOP, ctx.margin);
+}
+
+function shouldKeepShortGridTogether(
+  ctx: PdfContext,
+  rowGroups: RowGroup[],
+  isContinuation: boolean,
+  topBound: number,
+): boolean {
+  return (
+    Boolean(ctx.standardLayout) &&
+    !isContinuation &&
+    rowGroups.length <= 3 &&
+    ctx.y > topBound
+  );
+}
+
+function collectFittingChunk(
+  rowGroups: RowGroup[],
+  startIndex: number,
+  availableHeight: number,
+): { chunk: RowGroup[]; nextCursor: number } {
+  const chunk: RowGroup[] = [];
+  let cursor = startIndex;
+  let consumedHeight = 12;
+
+  while (cursor < rowGroups.length) {
+    const next = rowGroups[cursor];
+    if (!next) break;
+    if (chunk.length > 0 && consumedHeight + next.rowHeight > availableHeight) {
+      break;
+    }
+    chunk.push(next);
+    consumedHeight += next.rowHeight;
+    cursor += 1;
+  }
+
+  if (chunk.length === 0) {
+    chunk.push(rowGroups[cursor]!);
+    cursor += 1;
+  }
+  return { chunk, nextCursor: cursor };
+}
+
+function resolveWidowRowAdjustment(
+  ctx: PdfContext,
+  params: {
+    options: MetadataGridOptions;
+    columns: number;
+    colWidth: number;
+    rowGroups: RowGroup[];
+    chunk: RowGroup[];
+    chunkStart: number;
+    nextCursor: number;
+    availableHeight: number;
+    freshPageAvailableHeight: number;
+    topBound: number;
+    isContinuation: boolean;
+  },
+): { action: "compacted" | "retry_new_page" | "render"; nextCursor: number } {
+  const {
+    options,
+    columns,
+    colWidth,
+    rowGroups,
+    chunk,
+    chunkStart,
+    nextCursor,
+    availableHeight,
+    freshPageAvailableHeight,
+    topBound,
+    isContinuation,
+  } = params;
+
+  if (!ctx.standardLayout || rowGroups.length - nextCursor !== 1) {
+    return { action: "render", nextCursor };
+  }
+
+  const compacted = tryCompactGridToAvoidWidow(
+    ctx,
+    options,
+    columns,
+    colWidth,
+    chunkStart,
+    availableHeight,
+  );
+  if (compacted) {
+    const title = isContinuation
+      ? `${options.title} (continuação)`
+      : options.title;
+    renderMetadataChunk(ctx, compacted, title, colWidth, COMPACT_PADDING);
+    return { action: "compacted", nextCursor: rowGroups.length };
+  }
+
+  if (chunk.length >= 2) {
+    chunk.pop();
+    return { action: "render", nextCursor: nextCursor - 1 };
+  }
+
+  const lastRow = rowGroups[nextCursor];
+  const twoRowsHeight =
+    TITLE_BAR_HEIGHT + chunk[0]!.rowHeight + (lastRow?.rowHeight ?? 0);
+  if (chunk.length === 1 && ctx.y > topBound && twoRowsHeight <= freshPageAvailableHeight) {
+    startNewPage(ctx);
+    return { action: "retry_new_page", nextCursor: nextCursor - 1 };
+  }
+
+  return { action: "render", nextCursor };
+}
+
+function ensureRowOrShortGridFits(
+  ctx: PdfContext,
+  params: {
+    options: MetadataGridOptions;
+    columns: number;
+    colWidth: number;
+    rowGroups: RowGroup[];
+    cursor: number;
+    isContinuation: boolean;
+    availableHeight: number;
+    freshPageAvailableHeight: number;
+    topBound: number;
+  },
+): { rendered: boolean; availableHeight: number } {
+  const {
+    options,
+    columns,
+    colWidth,
+    rowGroups,
+    cursor,
+    isContinuation,
+    freshPageAvailableHeight,
+    topBound,
+  } = params;
+  let { availableHeight } = params;
+
+  if (shouldKeepShortGridTogether(ctx, rowGroups, isContinuation, topBound)) {
+    const wholeGridHeight =
+      TITLE_BAR_HEIGHT + rowGroups.reduce((acc, row) => acc + row.rowHeight, 0);
+    if (wholeGridHeight > availableHeight && wholeGridHeight <= freshPageAvailableHeight) {
+      const compactedWhole = tryCompactGridToAvoidWidow(
+        ctx,
+        options,
+        columns,
+        colWidth,
+        0,
+        availableHeight,
+      );
+      if (compactedWhole) {
+        renderMetadataChunk(ctx, compactedWhole, options.title, colWidth, COMPACT_PADDING);
+        return { rendered: true, availableHeight };
+      }
       startNewPage(ctx);
       availableHeight = getRemainingHeight(ctx);
     }
+  }
 
-    const chunk: RowGroup[] = [];
-    let consumedHeight = 12;
+  const nextRow = rowGroups[cursor];
+  if (
+    nextRow &&
+    12 + nextRow.rowHeight > availableHeight &&
+    12 + nextRow.rowHeight <= freshPageAvailableHeight &&
+    ctx.y > topBound
+  ) {
+    startNewPage(ctx);
+    availableHeight = getRemainingHeight(ctx);
+  }
+  return { rendered: false, availableHeight };
+}
 
-    while (cursor < rowGroups.length) {
-      const next = rowGroups[cursor];
-      if (!next) break;
-      if (chunk.length > 0 && consumedHeight + next.rowHeight > availableHeight) {
-        break;
-      }
-      chunk.push(next);
-      consumedHeight += next.rowHeight;
-      cursor += 1;
-    }
+export function drawMetadataGrid(ctx: PdfContext, options: MetadataGridOptions) {
+  const columns = options.columns || 2;
+  const colWidth = ctx.contentWidth / columns;
+  const rowGroups = measureRowGroups(
+    ctx,
+    options.fields,
+    columns,
+    colWidth,
+    STANDARD_PADDING,
+  );
 
-    if (chunk.length === 0) {
-      chunk.push(rowGroups[cursor]!);
-      cursor += 1;
-    }
+  let cursor = 0;
+  let isContinuation = false;
+  while (cursor < rowGroups.length) {
+    ensureSpace(ctx, 24);
+    let availableHeight = getRemainingHeight(ctx);
+    const topBound = getTopBound(ctx);
+    const freshPageAvailableHeight = ctx.pageHeight - PDF_SAFE_BOTTOM - topBound;
 
-    // Regra anti-linha-órfã: nunca deixar 1 única linha sobrando na página seguinte
-    // sob faixa "(continuação)". Move as 2 últimas linhas juntas ou o bloco curto inteiro.
-    if (ctx.standardLayout && rowGroups.length - cursor === 1) {
-      if (chunk.length >= 2) {
-        chunk.pop();
-        cursor -= 1;
-      } else if (chunk.length === 1 && ctx.y > topBound) {
-        const lastRow = rowGroups[cursor];
-        const twoRowsHeight =
-          titleBarHeight + chunk[0]!.rowHeight + (lastRow?.rowHeight ?? 0);
-        if (twoRowsHeight <= freshPageAvailableHeight) {
-          cursor -= 1;
-          startNewPage(ctx);
-          continue;
-        }
-      }
-    }
+    const fit = ensureRowOrShortGridFits(ctx, {
+      options,
+      columns,
+      colWidth,
+      rowGroups,
+      cursor,
+      isContinuation,
+      availableHeight,
+      freshPageAvailableHeight,
+      topBound,
+    });
+    if (fit.rendered) return;
+    availableHeight = fit.availableHeight;
 
-    renderChunk(
+    const chunkStart = cursor;
+    const { chunk, nextCursor } = collectFittingChunk(rowGroups, cursor, availableHeight);
+    const adjustment = resolveWidowRowAdjustment(ctx, {
+      options,
+      columns,
+      colWidth,
+      rowGroups,
+      chunk,
+      chunkStart,
+      nextCursor,
+      availableHeight,
+      freshPageAvailableHeight,
+      topBound,
+      isContinuation,
+    });
+    cursor = adjustment.nextCursor;
+    if (adjustment.action === "compacted") return;
+    if (adjustment.action === "retry_new_page") continue;
+
+    renderMetadataChunk(
+      ctx,
       chunk,
       isContinuation ? `${options.title} (continuação)` : options.title,
+      colWidth,
+      STANDARD_PADDING,
     );
     isContinuation = true;
   }

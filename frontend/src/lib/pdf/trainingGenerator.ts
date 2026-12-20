@@ -72,7 +72,7 @@ export async function generateTrainingPdf(
     status: resolveTrainingStatusLabel(training),
     version: "1",
     company: resolveCompanyNameWithoutCnpj(
-      training.company?.razao_social || training.company_id,
+      training.company?.razao_social,
       training.company?.cnpj,
     ),
     site: "-",

@@ -102,18 +102,44 @@ export function cleanWinAnsi(value: unknown): string {
   return normalized || '-';
 }
 
+const UUID_VALUE_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const COMPACT_HEX_ID_PATTERN = /^[0-9a-f]{24,32}$/i;
+const PREFIX_ID_PATTERN =
+  /^(?:emp|company|comp|org|tenant|site|obra|unit|usr|user|resp|id)[-_]?\d+$/i;
+
+export function isIdShapedValue(value?: string | null): boolean {
+  const normalized = String(value ?? '').trim();
+  if (!normalized) return false;
+  return (
+    UUID_VALUE_PATTERN.test(normalized) ||
+    COMPACT_HEX_ID_PATTERN.test(normalized) ||
+    PREFIX_ID_PATTERN.test(normalized)
+  );
+}
+
+export function resolveSafeDisplayName(
+  value?: string | null,
+  fallback = '-',
+): string {
+  const normalized = String(value ?? '').trim();
+  if (!normalized || isIdShapedValue(normalized)) return fallback;
+  return normalized;
+}
+
 export function resolveCompanyNameWithoutCnpj(
   razaoSocial?: string | null,
   cnpj?: string | null,
 ): string {
   const name = String(razaoSocial || '').trim();
-  if (!name) return '';
+  if (!name || isIdShapedValue(name)) return '';
   const digits = String(cnpj || '').replace(/\D/g, '');
   const suffix = /\s*[·\-–|,]?\s*CNPJ\s*:?\s*([\d.\-/\s]+)\s*$/i.exec(name);
   if (!suffix) return name;
   const suffixDigits = (suffix[1] ?? '').replace(/\D/g, '');
   if (digits && suffixDigits && suffixDigits !== digits) return name;
-  return name.slice(0, suffix.index).trim() || name;
+  const resolved = name.slice(0, suffix.index).trim() || name;
+  return isIdShapedValue(resolved) ? '' : resolved;
 }
 
 export function extractCompanyCnpj(
