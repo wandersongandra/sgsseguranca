@@ -43,6 +43,56 @@ function wrapLongToken(value: string, chunk = 34): string {
     .trim();
 }
 
+/**
+ * Quebra texto em linhas cuja largura medida (doc.getTextWidth) nunca excede
+ * maxWidth. Palavras longas (códigos, URLs) são quebradas caractere a caractere.
+ */
+export function wrapTextToWidth(
+  doc: PdfContext["doc"],
+  text: string,
+  maxWidth: number,
+): string[] {
+  const source = String(text ?? "");
+  const fits = (value: string) => doc.getTextWidth(value) <= maxWidth;
+  const lines: string[] = [];
+  for (const paragraph of source.split("\n")) {
+    let current = "";
+    const pushCurrent = () => {
+      if (current) lines.push(current);
+      current = "";
+    };
+    for (const word of paragraph.split(/(\s+)/)) {
+      if (!word) continue;
+      if (/^\s+$/.test(word)) {
+        if (current) current += " ";
+        continue;
+      }
+      const candidate = current ? `${current}${word}` : word;
+      if (fits(candidate)) {
+        current = candidate;
+        continue;
+      }
+      pushCurrent();
+      if (fits(word)) {
+        current = word;
+        continue;
+      }
+      let chunk = "";
+      for (const ch of word) {
+        if (chunk && !fits(chunk + ch)) {
+          lines.push(chunk);
+          chunk = ch;
+        } else {
+          chunk += ch;
+        }
+      }
+      current = chunk;
+    }
+    pushCurrent();
+  }
+  return lines.length ? lines : [""];
+}
+
 function estimateSignaturePanelHeight(signatures: AuthoritySignature[]) {
   if (!signatures.length) return 0;
   return 8 + signatures.length * SIGNATURE_ROW_HEIGHT + 2;
@@ -58,13 +108,23 @@ function estimateValidationPanelHeight(
 ) {
   const textWidth = Math.max(35, width - 32);
   const subtitleLines = ctx.doc.splitTextToSize(subtitle, textWidth) as string[];
-  const codeLines = ctx.doc.splitTextToSize(
-    `Código: ${wrapLongToken(sanitize(code), 24)}`,
-    textWidth,
-  ) as string[];
+  if (ctx.pilotStandardLayout) {
+    ctx.doc.setFont("helvetica", "bold");
+    ctx.doc.setFontSize(ctx.theme.typography.bodySm);
+  }
+  const codeLines = ctx.pilotStandardLayout
+    ? wrapTextToWidth(ctx.doc, `Código: ${sanitize(code)}`, textWidth)
+    : (ctx.doc.splitTextToSize(
+        `Código: ${wrapLongToken(sanitize(code), 24)}`,
+        textWidth,
+      ) as string[]);
   const urlLines =
     ctx.pilotStandardLayout && url
-      ? (ctx.doc.splitTextToSize(url, textWidth) as string[])
+      ? (() => {
+          ctx.doc.setFont("helvetica", "normal");
+          ctx.doc.setFontSize(6.5);
+          return wrapTextToWidth(ctx.doc, url, textWidth);
+        })()
       : [];
   const hashLines = hash
     ? (ctx.doc.splitTextToSize(
@@ -74,13 +134,13 @@ function estimateValidationPanelHeight(
     : [];
 
   return Math.max(
-    40,
+    ctx.pilotStandardLayout ? 40 : 36,
     13 +
       subtitleLines.length * 3.4 +
       codeLines.length * 3.4 +
       urlLines.length * 3.1 +
       hashLines.length * 3 +
-      11,
+      (ctx.pilotStandardLayout ? 11 : 9),
   );
 }
 
@@ -250,10 +310,18 @@ function drawValidationPanel(
   const textX = qrX + qrSize + 4;
   const textWidth = width - (textX - x) - 4;
   const subtitleLines = doc.splitTextToSize(subtitle, textWidth) as string[];
-  const codeLines = doc.splitTextToSize(
-    `Código: ${wrapLongToken(sanitize(code), 24)}`,
-    textWidth,
-  ) as string[];
+  // Piloto: quebra o código pela largura real disponível (getTextWidth), sem
+  // ultrapassar a borda da caixa de verificação. Mede com a mesma fonte/corpo do desenho.
+  if (ctx.pilotStandardLayout) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(theme.typography.bodySm);
+  }
+  const codeLines = ctx.pilotStandardLayout
+    ? wrapTextToWidth(doc, `Código: ${sanitize(code)}`, textWidth)
+    : (doc.splitTextToSize(
+        `Código: ${wrapLongToken(sanitize(code), 24)}`,
+        textWidth,
+      ) as string[]);
   const hashLines = hash
     ? (doc.splitTextToSize(
         `Hash: ${wrapLongToken(hash, 28)}`,
@@ -272,12 +340,14 @@ function drawValidationPanel(
   doc.setTextColor(...theme.tone.textPrimary);
   doc.text(codeLines, textX, codeY);
 
-  let nextY = codeY + codeLines.length * 3.5 + 1.5;
+  // Fora do piloto mantém o deslocamento original de main (+2).
+  let nextY = codeY + codeLines.length * 3.5 + (ctx.pilotStandardLayout ? 1.5 : 2);
   if (ctx.pilotStandardLayout && url) {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(6.5);
-    doc.setTextColor(31, 78, 121);
-    const urlLines = doc.splitTextToSize(url, textWidth) as string[];
+    // URL em tinta escura (#0F172A), 6.5 pt, quebrada dentro da caixa (legível em P&B).
+    doc.setTextColor(15, 23, 42);
+    const urlLines = wrapTextToWidth(doc, url, textWidth);
     doc.text(urlLines, textX, nextY);
     nextY += urlLines.length * 3.1 + 1.2;
   }

@@ -1091,7 +1091,8 @@ async function main() {
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
       title: 'PERMISSÃO DE TRABALHO',
       subtitle: '',
-      code,
+      // Número do documento igual ao bloco de identificação (pt.numero).
+      code: pt.numero,
       codeLabel: 'Número da PT',
       date: formatDateTime(pt.data_hora_inicio),
       status: pt.status,
@@ -1311,7 +1312,8 @@ async function main() {
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
       title: 'PERMISSÃO DE TRABALHO',
       subtitle: '',
-      code,
+      // Número do documento igual ao bloco de identificação (pt.numero).
+      code: pt.numero,
       codeLabel: 'Número da PT',
       date: formatDateTime(ptDraft.data_hora_inicio),
       status: ptDraft.status,
@@ -1333,7 +1335,8 @@ async function main() {
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
       title: 'PERMISSÃO DE TRABALHO',
       subtitle: '',
-      code,
+      // Número do documento igual ao bloco de identificação (pt.numero).
+      code: pt.numero,
       codeLabel: 'Número da PT',
       date: formatDateTime(pt.data_hora_inicio),
       status: pt.status,

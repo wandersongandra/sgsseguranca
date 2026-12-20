@@ -195,7 +195,11 @@ export function drawMetadataGrid(ctx: PdfContext, options: MetadataGridOptions) 
     ensureSpace(ctx, 24);
     let availableHeight = getRemainingHeight(ctx);
     const nextRow = rowGroups[cursor];
-    const topBound = Math.max(PDF_SAFE_TOP, ctx.pageTop ?? ctx.margin);
+    // Piloto (PT): considera o topo real da página após o cabeçalho repetido.
+    // Demais documentos mantêm o comportamento de main.
+    const topBound = ctx.pilotStandardLayout
+      ? Math.max(PDF_SAFE_TOP, ctx.pageTop ?? ctx.margin)
+      : Math.max(PDF_SAFE_TOP, ctx.margin);
     const freshPageAvailableHeight =
       ctx.pageHeight - PDF_SAFE_BOTTOM - topBound;
 

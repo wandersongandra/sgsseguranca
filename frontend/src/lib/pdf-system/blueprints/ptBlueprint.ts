@@ -61,6 +61,24 @@ const PT_EVIDENCE_FASE_LABELS: Record<string, string> = {
   depois: "Depois da atividade",
 };
 
+
+function resolveCompanyNameWithoutCnpj(
+  razaoSocial?: string | null,
+  cnpj?: string | null,
+): string {
+  const name = String(razaoSocial || "").trim();
+  if (!name) return "";
+  const digits = String(cnpj || "").replace(/\D/g, "");
+  // Remove um sufixo "· CNPJ 00.000.000/0000-00" quando ele repete o CNPJ da
+  // própria empresa (dado de apresentação já exibido na célula CNPJ).
+  const suffix = /\s*[·\-–|,]?\s*CNPJ\s*:?\s*([\d.\-/\s]+)\s*$/i.exec(name);
+  if (!suffix) return name;
+  const suffixDigits = (suffix[1] ?? "").replace(/\D/g, "");
+  if (digits && suffixDigits && suffixDigits !== digits) return name;
+  const stripped = name.slice(0, suffix.index).trim();
+  return stripped || name;
+}
+
 export type PtBlueprintOptions = {
   /**
    * Resolve a foto de evidência no índice dado para um data URL inline.
@@ -400,7 +418,12 @@ export async function drawPtBlueprint(
     fields: [
       {
         label: "Empresa",
-        value: companyRecord?.razao_social || pt.company_id,
+        // Somente a razão social: o CNPJ tem célula própria e não é repetido aqui.
+        value:
+          resolveCompanyNameWithoutCnpj(
+            companyRecord?.razao_social,
+            companyRecord?.cnpj,
+          ) || pt.company_id,
       },
       { label: "CNPJ", value: companyRecord?.cnpj || "-" },
       { label: "Número", value: pt.numero },
@@ -469,8 +492,12 @@ export async function drawPtBlueprint(
       ]),
       semanticRules: false,
       overrides: {
+        tableWidth: ctx.contentWidth,
         styles: { fontSize: 7.6, cellPadding: 2.1 },
-        columnStyles: { 0: { cellWidth: 58 }, 1: { cellWidth: 108 } },
+        columnStyles: {
+          0: { cellWidth: ctx.contentWidth * 0.36 },
+          1: { cellWidth: ctx.contentWidth * 0.64 },
+        },
       },
     });
   }

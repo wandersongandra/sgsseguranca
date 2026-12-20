@@ -183,7 +183,31 @@ export function wrapLongTokens(value: string, maxTokenLength = 32): string {
 export function sanitize(value?: string | number | boolean | null): string {
   if (value === undefined || value === null || value === "") return "-";
 
-  const normalized = normalizeWinAnsiText(String(value));
+  const subscriptDigits: Record<string, string> = {
+    "₀": "0",
+    "₁": "1",
+    "₂": "2",
+    "₃": "3",
+    "₄": "4",
+    "₅": "5",
+    "₆": "6",
+    "₇": "7",
+    "₈": "8",
+    "₉": "9",
+  };
+
+  const normalized = String(value)
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/\u00A0/g, " ")
+    .replace(/[₀₁₂₃₄₅₆₇₈₉]/g, (char) => subscriptDigits[char] || char)
+    .replace(/[‘’‚‛]/g, "'")
+    .replace(/[“”„‟]/g, '"')
+    .replace(/[–—−]/g, "-")
+    .replace(/…/g, "...")
+    .replace(/•/g, "-");
 
   const collapsed = normalized
     .split("\n")
@@ -221,16 +245,13 @@ export function slugify(value: string): string {
 export function buildDocumentCode(
   prefix: string,
   reference?: string | number | null,
-  date?: string | null,
+  dateValue?: string | Date | null,
 ): string {
-  const parsedDate = date ? parseDocumentDate(date) : null;
-  const year = parsedDate
-    ? parsedDate.getFullYear()
-    : new Date().getFullYear();
-  const ref = String(reference || "")
-    .replace(/[^a-zA-Z0-9]/g, "")
-    .slice(-8)
-    .toUpperCase();
+  const candidateDate = dateValue ? new Date(dateValue) : new Date();
+  const year = Number.isNaN(candidateDate.getTime())
+    ? new Date().getFullYear()
+    : candidateDate.getFullYear();
+  const ref = sanitize(reference).replace(/[^a-zA-Z0-9]/g, "").slice(-8).toUpperCase();
   return `${prefix}-${year}-${ref || `${Date.now()}`.slice(-6)}`;
 }
 

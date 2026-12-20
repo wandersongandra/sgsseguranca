@@ -377,20 +377,36 @@ function semanticCellStyle(
   return null;
 }
 
+const PILOT_SECTION_BAND_HEIGHT = 8.8;
+
+/** Faixa de título de seção do piloto (Variante B): industrialBlue com texto branco. */
+export function drawPilotSectionBand(ctx: PdfContext, title: string, y: number) {
+  const { doc, margin, contentWidth } = ctx;
+  doc.setFillColor(31, 78, 121);
+  doc.setDrawColor(31, 78, 121);
+  doc.setLineWidth(0.18);
+  doc.rect(margin, y, contentWidth, PILOT_SECTION_BAND_HEIGHT, "FD");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8.5);
+  doc.setTextColor(255, 255, 255);
+  doc.text(title.toUpperCase(), margin + 3.5, y + 6);
+}
+
 export function drawSemanticTable(ctx: PdfContext, options: SemanticTableOptions): number {
   const { doc, margin, contentWidth, theme } = ctx;
   const tone = paletteForTone(ctx, options.tone || "default");
   const drawTitleBar = (title: string, y: number) => {
+    if (ctx.pilotStandardLayout) {
+      // Piloto (Variante B): mesma faixa industrialBlue das demais seções.
+      drawPilotSectionBand(ctx, title, y);
+      return;
+    }
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(ctx.pilotStandardLayout ? 9.5 : theme.typography.headingSm);
+    doc.setFontSize(theme.typography.headingSm);
     doc.setTextColor(...theme.tone.textPrimary);
     doc.text(title, margin, y + 5.8);
 
-    if (ctx.pilotStandardLayout) {
-      doc.setDrawColor(203, 213, 225);
-      doc.setLineWidth(0.18);
-      doc.line(margin, y + 8.2, margin + contentWidth, y + 8.2);
-    } else {
+    {
       doc.setDrawColor(...tone.accent);
       doc.setLineWidth(0.45);
       doc.line(margin, y + 8.4, margin + 30, y + 8.4);
@@ -420,7 +436,7 @@ export function drawSemanticTable(ctx: PdfContext, options: SemanticTableOptions
       top: (ctx.pageTop ?? margin) + 10.5,
       bottom: ctx.pilotStandardLayout ? 20 : undefined,
     },
-    showHead: "everyPage",
+    ...(ctx.pilotStandardLayout ? { showHead: "everyPage" } : {}),
     head: normalizedHead,
     body: normalizedBody,
     theme: "grid",

@@ -991,6 +991,24 @@ export class NonConformitiesPdfService {
     return trimmed ? trimmed : fallback;
   }
 
+  /**
+   * Remove um sufixo "· CNPJ 00.000.000/0000-00" da razão social quando ele
+   * repete o CNPJ da própria empresa (já exibido na célula CNPJ).
+   */
+  private stripTrailingCnpj(
+    razaoSocial?: string | null,
+    cnpj?: string | null,
+  ): string | null | undefined {
+    const name = String(razaoSocial ?? '').trim();
+    if (!name) return razaoSocial;
+    const suffix = /\s*[·\-–|,]?\s*CNPJ\s*:?\s*([\d.\-/\s]+)\s*$/i.exec(name);
+    if (!suffix) return name;
+    const digits = String(cnpj ?? '').replace(/\D/g, '');
+    const suffixDigits = suffix[1].replace(/\D/g, '');
+    if (digits && suffixDigits && suffixDigits !== digits) return name;
+    return name.slice(0, suffix.index).trim() || name;
+  }
+
   private buildFooterTemplate(input: {
     documentCode: string;
     generatedAt: Date;
@@ -1004,7 +1022,7 @@ export class NonConformitiesPdfService {
             <div>Gerado em ${this.escapeHtml(this.formatDisplayDateTime(input.generatedAt))}${input.isDraft ? ' · Rascunho' : ''}</div>
           </div>
           <div style="text-align: right;">
-            <div style="font-weight: 700; color: #0F172A;">ID: ${this.escapeHtml(input.documentCode)}</div>
+            <div style="font-weight: 700; color: #0F172A;">Código: ${this.escapeHtml(input.documentCode)}</div>
             <div>Página <span class="pageNumber"></span> de <span class="totalPages"></span></div>
           </div>
         </div>
@@ -1127,7 +1145,13 @@ export class NonConformitiesPdfService {
       images.length > 0
         ? `
           <section class="pdf-section photo-section">
-            <h2 class="section-heading">Evidências fotográficas</h2>
+            <table class="data-table section-band">
+              <thead>
+                <tr>
+                  <th>Evidências fotográficas</th>
+                </tr>
+              </thead>
+            </table>
             <div class="photo-grid">
               ${images
                 .map(
@@ -1168,8 +1192,11 @@ export class NonConformitiesPdfService {
         `
         : '';
 
-    const companyName = this.textOr(nc.company?.razao_social);
     const companyCnpj = this.textOr(nc.company?.cnpj);
+    // Somente a razão social: o CNPJ tem célula própria e não é repetido em EMPRESA.
+    const companyName = this.textOr(
+      this.stripTrailingCnpj(nc.company?.razao_social, nc.company?.cnpj),
+    );
     const emissionDateTime = this.formatDisplayDateTime(
       authenticity.generatedAt,
     );
@@ -1351,6 +1378,7 @@ export class NonConformitiesPdfService {
               font-size: 8pt;
             }
 
+            .section-band { margin-bottom: 2mm; }
             .section-heading {
               font-size: 10pt;
               font-weight: 700;
@@ -1535,7 +1563,7 @@ export class NonConformitiesPdfService {
               display: block;
               font-family: "Liberation Mono", "DejaVu Sans Mono", monospace;
               font-size: 6.6pt;
-              color: var(--brand);
+              color: var(--ink);
               margin-top: 0.5mm;
               text-decoration: underline;
               overflow-wrap: anywhere;
@@ -1573,7 +1601,7 @@ export class NonConformitiesPdfService {
                       </div>
                       <div class="header-title-block">
                         <h1>Relatório de Não Conformidade</h1>
-                        <div class="header-meta">Nº ${esc(documentCode)} · Rev. 1 · Emissão: ${esc(emissionDateTime)}</div>
+                        <div class="header-meta">Nº ${esc(this.textOr(nc.codigo_nc))} · Rev. 1 · Emissão: ${esc(emissionDateTime)}</div>
                       </div>
                     </div>
                     <div class="header-status-box">

@@ -164,11 +164,16 @@ function drawPilotHeader(
     doc.setFont("helvetica", "bold");
     doc.setFontSize(9.5);
     doc.setTextColor(255, 255, 255);
-    const nameLines = clampLines(
-      doc.splitTextToSize(fallbackName, logoMaxW) as string[],
-      2,
-    );
-    doc.text(nameLines, logoX, logoY + 6);
+    // Razão social sem reticências: reduz o corpo até caber em 3 linhas.
+    let nameLines: string[] = [];
+    for (const size of [9.5, 8.5, 7.5, 7]) {
+      doc.setFontSize(size);
+      nameLines = doc.splitTextToSize(fallbackName, logoMaxW) as string[];
+      if (nameLines.length <= 3) break;
+    }
+    const lineH = 3.6;
+    const startY = logoY + 5 - ((nameLines.length - 1) * lineH) / 2 + 1;
+    doc.text(nameLines, logoX, startY);
     leftBlockEndX = logoX + logoMaxW + 5;
   }
 
@@ -179,10 +184,7 @@ function drawPilotHeader(
   doc.setFont("helvetica", "bold");
   doc.setFontSize(13.5);
   doc.setTextColor(255, 255, 255);
-  const titleLines = clampLines(
-    doc.splitTextToSize(sanitize(options.title), titleW) as string[],
-    1,
-  );
+  const titleLines = (doc.splitTextToSize(sanitize(options.title), titleW) as string[]).slice(0, 2);
   doc.text(titleLines, titleX, logoY + 5.5);
 
   const metaLine = [
@@ -196,25 +198,13 @@ function drawPilotHeader(
   doc.setFont("helvetica", "normal");
   doc.setFontSize(7.5);
   doc.setTextColor(226, 232, 240);
-  doc.text(
-    clampLines(doc.splitTextToSize(metaLine, titleW) as string[], 1),
-    titleX,
-    logoY + 10.5,
-  );
+  // Quebra de linha em vez de reticências (R8): nenhum dado do cabeçalho é truncado.
+  const metaLines = (doc.splitTextToSize(metaLine, titleW) as string[]).slice(0, 2);
+  doc.text(metaLines, titleX, logoY + 10.5);
 
-  const contextLine = [
-    logoRendered ? sanitize(options.company) : null,
-    sanitize(options.site),
-  ]
-    .filter((v) => v && v !== "-")
-    .join(" · ");
-  if (contextLine) {
-    doc.text(
-      clampLines(doc.splitTextToSize(contextLine, titleW) as string[], 1),
-      titleX,
-      logoY + 14.2,
-    );
-  }
+  // Sem linha de contexto (empresa/site) no cabeçalho do piloto: o site era
+  // truncado com reticências (proibido pela R8) e ambos já constam no bloco de
+  // identificação. A razão social aparece como fallback textual quando não há logo.
 
   const rightX = margin + contentWidth;
   doc.setFont("helvetica", "bold");

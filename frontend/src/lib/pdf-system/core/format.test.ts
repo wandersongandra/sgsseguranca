@@ -116,8 +116,13 @@ describe('T5 WinAnsi glyph fallback (normalizeWinAnsiText)', () => {
       nota: 'Checklist ✓ → aprovado',
     };
     const snapshot = { ...storedRecord };
-    const rendered = sanitize(storedRecord.titulo);
+    // O fallback WinAnsi é aplicado apenas no momento do desenho (doc.text),
+    // para não alterar o comportamento de sanitize nos documentos fora do piloto.
+    const rendered = normalizeWinAnsiText(sanitize(storedRecord.titulo));
     expect(rendered).toBe('Inspeção >= 10m ?');
+    expect(normalizeWinAnsiText(storedRecord.nota)).toBe(
+      'Checklist OK -> aprovado',
+    );
     expect(storedRecord).toEqual(snapshot);
   });
 });

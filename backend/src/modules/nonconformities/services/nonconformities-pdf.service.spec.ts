@@ -864,4 +864,99 @@ describe('NonConformitiesPdfService', () => {
     );
     expect(html).toContain(longCompany);
   });
+
+  describe('auditoria de revisão da Variante B (NC API)', () => {
+    const renderHtml = async (overrides: Record<string, unknown> = {}) => {
+      ncRepository.findOne.mockResolvedValue({
+        ...baseNc,
+        codigo_nc: 'NC-FLOW-001',
+        company: {
+          id: 'company-1',
+          razao_social: 'Empresa Fictícia de Teste · CNPJ 30.261.217/0001-16',
+          cnpj: '30.261.217/0001-16',
+          logo_storage_key: null,
+        },
+        site: { id: 'site-1', nome: 'Unidade Sintética Norte' },
+        ...overrides,
+      });
+      await service.generateFinalPdf('nc-1', 'user-1');
+      const call = (pdfService.generateFromHtml as jest.Mock).mock.calls.at(
+        -1,
+      ) as [string, { footerTemplate?: string }];
+      return { html: call[0], footer: call[1]?.footerTemplate ?? '' };
+    };
+
+    const plain = (html: string) =>
+      html
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&amp;/g, '&')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    it('usa no cabeçalho o mesmo número do bloco de identificação e rotula o código de validação como "Código"', async () => {
+      const { html, footer } = await renderHtml();
+      const header = /<div class="header-meta">([\s\S]*?)<\/div>/.exec(html);
+      expect(header).not.toBeNull();
+      const headerNumber = /Nº\s*([^\s·]+)/.exec(header?.[1] ?? '')?.[1];
+      const body = plain(html);
+      const bodyNumber = /Código\s+(NC-FLOW-001)/.exec(body)?.[1];
+      expect(headerNumber).toBe('NC-FLOW-001');
+      expect(bodyNumber).toBe(headerNumber);
+      expect(html).not.toMatch(/Nº\s*NONCONFORMITY-/);
+      expect(footer).not.toMatch(/Nº\s*NONCONFORMITY-/);
+      expect(footer).toMatch(/Código:\s*NONCONFORMITY-/);
+      expect(body).toMatch(/Código:\s*NONCONFORMITY-/);
+    });
+
+    it('não trunca dados com reticências e não usa text-overflow', async () => {
+      const { html, footer } = await renderHtml();
+      expect(html).not.toMatch(/text-overflow\s*:/);
+      expect(plain(html)).not.toMatch(/…|\.\.\./);
+      expect(footer).not.toMatch(/…|\.\.\./);
+      expect(html).toContain('Unidade Sintética Norte');
+    });
+
+    it('não repete o CNPJ na célula EMPRESA', async () => {
+      const { html } = await renderHtml();
+      const empresa =
+        /<div class="kv-label">Empresa<\/div>\s*<div class="kv-value">([\s\S]*?)<\/div>/.exec(
+          html,
+        );
+      expect(empresa?.[1].trim()).toBe('Empresa Fictícia de Teste');
+      expect(plain(html)).toContain('30.261.217/0001-16');
+    });
+
+    it('usa a faixa de seção em todos os títulos, inclusive evidências fotográficas', async () => {
+      const png = Buffer.alloc(24);
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png);
+      png.writeUInt32BE(640, 16);
+      png.writeUInt32BE(480, 20);
+      const { html } = await renderHtml({
+        anexos: ['data:image/png;base64,' + png.toString('base64')],
+      });
+      expect(html).toContain('photo-item');
+      const bodyHtml = html.replace(/<style[\s\S]*?<\/style>/gi, ' ');
+      expect(bodyHtml).not.toMatch(/class="section-heading"/);
+      expect(bodyHtml).toMatch(
+        /<table class="data-table section-band">[\s\S]*?<th>Evidências fotográficas<\/th>/,
+      );
+      expect(html).toMatch(
+        /\.data-table th \{[\s\S]*?background: var\(--thead-bg\);/,
+      );
+    });
+
+    it('mostra a URL de verificação em tinta escura, com pelo menos 6,5 pt e quebra dentro da caixa', async () => {
+      const { html } = await renderHtml();
+      const rule = /\.validation-url \{([\s\S]*?)\}/.exec(html)?.[1] ?? '';
+      expect(rule).toMatch(/color: var\(--ink\);/);
+      expect(html).toMatch(/--ink: #0F172A;/);
+      const size = Number(/font-size: ([\d.]+)pt;/.exec(rule)?.[1]);
+      expect(size).toBeGreaterThanOrEqual(6.5);
+      expect(rule).toMatch(/overflow-wrap: anywhere;/);
+      const codeRule = /\.auth-code \{([\s\S]*?)\}/.exec(html)?.[1] ?? '';
+      expect(codeRule).toMatch(/overflow-wrap: anywhere;/);
+      expect(html).toMatch(/class="validation-url"/);
+    });
+  });
 });
