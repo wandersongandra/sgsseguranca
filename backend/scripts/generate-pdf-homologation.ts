@@ -5,6 +5,7 @@ import autoTable from 'jspdf-autotable';
 import {
   applyFooterGovernance,
   applyInstitutionalDocumentHeader,
+  applyWinAnsiFallbackToDoc,
   buildDocumentCode,
   buildValidationUrl,
   createPdfContext,
@@ -191,6 +192,10 @@ const galleryTemplateMetadata: Record<
   'cat-template-rascunho.pdf': {
     document: 'CAT · rascunho',
     endpoint: 'frontend/src/lib/pdf/catGenerator.ts (gerador de modelo; rascunho sem HTTP)',
+  },
+  'pt-template-sem-logo.pdf': {
+    document: 'Permissão de Trabalho · modelo (fallback sem logo)',
+    endpoint: 'frontend/src/lib/pdf/ptGenerator.ts (gerador de modelo sem logo; fallback textual)',
   },
   'rdo-template-sem-logo.pdf': {
     document: 'RDO · final assinado (sem logo)',
@@ -419,6 +424,10 @@ async function main() {
     data_hora_fim: new Date(Date.now() + 6 * 3600000).toISOString(),
     status: 'Encerrada',
     company_id: 'EMP-001',
+    company: {
+      razao_social: syntheticCompanyName,
+      cnpj: formatCnpj(syntheticCnpjValue),
+    },
     site_id: 'SITE-001',
     site: { nome: 'Unidade Sintética Norte' },
     responsavel_id: 'USR-002',
@@ -1077,6 +1086,22 @@ async function main() {
 
   currentDocument = 'pt-template-final.pdf';
   await renderDocument('pt-template-final.pdf', 'critical', 'PT', pt.numero, 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.pilotStandardLayout = true;
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'PERMISSÃO DE TRABALHO',
+      subtitle: '',
+      // Número do documento igual ao bloco de identificação (pt.numero).
+      code: pt.numero,
+      codeLabel: 'Número da PT',
+      date: formatDateTime(pt.data_hora_inicio),
+      status: pt.status,
+      version: '1',
+      company: syntheticCompanyName,
+      site: pt.site.nome,
+      logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
+    });
     await drawPtBlueprint(ctx, autoTable, pt as any, ptSignatures as any, code, buildValidationUrl(code), {
       resolveEvidencePhotoDataUrl: async () => syntheticPhotoDataUrl,
     });
@@ -1282,10 +1307,49 @@ async function main() {
   currentDocument = 'pt-template-rascunho.pdf';
   const ptDraft = { ...pt, status: 'Pendente' };
   await renderDocument('pt-template-rascunho.pdf', 'critical', 'PT', pt.numero, 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.pilotStandardLayout = true;
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'PERMISSÃO DE TRABALHO',
+      subtitle: '',
+      // Número do documento igual ao bloco de identificação (pt.numero).
+      code: pt.numero,
+      codeLabel: 'Número da PT',
+      date: formatDateTime(ptDraft.data_hora_inicio),
+      status: ptDraft.status,
+      version: '1',
+      company: syntheticCompanyName,
+      site: ptDraft.site.nome,
+      logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
+    });
     await drawPtBlueprint(ctx, autoTable, ptDraft as any, [], code, buildValidationUrl(code), {
       resolveEvidencePhotoDataUrl: async () => syntheticPhotoDataUrl,
     });
   }, true);
+
+  currentDocument = 'pt-template-sem-logo.pdf';
+  await renderDocument('pt-template-sem-logo.pdf', 'critical', 'PT', pt.numero, 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.pilotStandardLayout = true;
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'PERMISSÃO DE TRABALHO',
+      subtitle: '',
+      // Número do documento igual ao bloco de identificação (pt.numero).
+      code: pt.numero,
+      codeLabel: 'Número da PT',
+      date: formatDateTime(pt.data_hora_inicio),
+      status: pt.status,
+      version: '1',
+      company: syntheticCompanyName,
+      site: pt.site.nome,
+      logoUrl: null,
+      compactOnRepeat: false,
+    });
+    await drawPtBlueprint(ctx, autoTable, pt as any, ptSignatures as any, code, buildValidationUrl(code), {
+      resolveEvidencePhotoDataUrl: async () => syntheticPhotoDataUrl,
+    });
+  });
 
   currentDocument = 'nc-template-rascunho.pdf';
   const ncDraft = { ...nc, status: 'Aberta' };

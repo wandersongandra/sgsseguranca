@@ -1,3 +1,145 @@
+import type { PdfDoc } from "./types";
+
+// Windows-1252 (WinAnsi) codepoints in the 0x80..0x9F range
+const WINANSI_EXTRA_CODEPOINTS = new Set([
+  0x20ac, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030,
+  0x0160, 0x2039, 0x0152, 0x017d, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022,
+  0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x017e, 0x0178,
+]);
+
+const EXPLICIT_GLYPH_MAP: Record<string, string> = Object.fromEntries(
+  (
+    [
+      [0x2265, ">="],
+      [0x2264, "<="],
+      [0x2192, "->"],
+      [0x2190, "<-"],
+      [0x2713, "OK"],
+      [0x2714, "OK"],
+      [0x2717, "X"],
+      [0x2718, "X"],
+      [0x2080, "0"],
+      [0x2081, "1"],
+      [0x2082, "2"],
+      [0x2083, "3"],
+      [0x2084, "4"],
+      [0x2085, "5"],
+      [0x2086, "6"],
+      [0x2087, "7"],
+      [0x2088, "8"],
+      [0x2089, "9"],
+      [0x2018, "'"],
+      [0x2019, "'"],
+      [0x201a, "'"],
+      [0x201b, "'"],
+      [0x201c, '"'],
+      [0x201d, '"'],
+      [0x201e, '"'],
+      [0x201f, '"'],
+      [0x2013, "-"],
+      [0x2014, "-"],
+      [0x2212, "-"],
+      [0x2026, "..."],
+      [0x2022, "-"],
+      [0x00a0, " "],
+    ] as const
+  ).map(([cp, replacement]) => [String.fromCodePoint(cp), replacement]),
+);
+
+function isNativeWinAnsiCodePoint(cp: number): boolean {
+  if (cp === 0x09 || cp === 0x0a || cp === 0x0d) return true;
+  if (cp >= 0x20 && cp <= 0x7e) return true;
+  if (cp >= 0xa0 && cp <= 0xff) return true;
+  return WINANSI_EXTRA_CODEPOINTS.has(cp);
+}
+
+/**
+ * Converte texto para o conjunto WinAnsi (Helvetica/jsPDF) exclusivamente em
+ * tempo de renderização, conforme Seção 6 de docs/pdf-design-standard.md:
+ * - Aplica o mapa explícito de símbolos técnicos/operacionais;
+ * - Preserva caracteres nativos WinAnsi (incluindo acentuação pt-BR);
+ * - Substitui qualquer caractere visível fora de WinAnsi (incl. emojis) por "?",
+ *   sem jamais descartar caracteres silenciosamente;
+ * - Nunca muta o valor de origem.
+ */
+export function normalizeWinAnsiText(input: string): string {
+  const cleaned = input
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+    .replace(/[\u200B-\u200D\uFEFF\uFE0E\uFE0F]/g, "");
+
+  let out = "";
+  for (const ch of cleaned) {
+    const mapped = EXPLICIT_GLYPH_MAP[ch];
+    if (mapped !== undefined) {
+      out += mapped;
+      continue;
+    }
+    const cp = ch.codePointAt(0);
+    if (cp !== undefined && isNativeWinAnsiCodePoint(cp)) {
+      out += ch;
+    } else {
+      out += "?";
+    }
+  }
+  return out;
+}
+
+const WINANSI_WRAPPED = Symbol("winAnsiFallbackWrapped");
+
+/**
+ * Envolve doc.text e doc.splitTextToSize em tempo de desenho para garantir que
+ * nenhuma string fora de WinAnsi seja corrompida ou descartada pelo jsPDF.
+ */
+export function applyWinAnsiFallbackToDoc(doc: PdfDoc): PdfDoc {
+  const target = doc as PdfDoc & { [WINANSI_WRAPPED]?: boolean };
+  if (target[WINANSI_WRAPPED]) {
+    return doc;
+  }
+  target[WINANSI_WRAPPED] = true;
+
+  const originalText = doc.text.bind(doc);
+  doc.text = ((
+    text: string | string[],
+    x: number,
+    y: number,
+    options?: unknown,
+    transform?: unknown,
+  ) => {
+    const normalized = Array.isArray(text)
+      ? text.map((line) => normalizeWinAnsiText(String(line)))
+      : normalizeWinAnsiText(String(text));
+    return (originalText as (...args: unknown[]) => PdfDoc)(
+      normalized,
+      x,
+      y,
+      options,
+      transform,
+    );
+  }) as PdfDoc["text"];
+
+  const originalSplit = doc.splitTextToSize.bind(doc);
+  doc.splitTextToSize = ((
+    text: string | string[],
+    maxLen: number,
+    options?: unknown,
+  ) => {
+    // O jsPDF-AutoTable pode passar um array de linhas; normaliza cada linha e
+    // preserva o tipo de entrada aceito pelo método original.
+    const normalized = Array.isArray(text)
+      ? text.map((line) => normalizeWinAnsiText(String(line)))
+      : normalizeWinAnsiText(String(text));
+    return (originalSplit as (...args: unknown[]) => string[])(
+      normalized,
+      maxLen,
+      options,
+    );
+  }) as PdfDoc["splitTextToSize"];
+
+  return doc;
+}
+
 function parseDocumentDate(value: string): Date | null {
   const dateOnlyMatch = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (dateOnlyMatch) {

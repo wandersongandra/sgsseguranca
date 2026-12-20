@@ -109,10 +109,126 @@ function drawCompactDocumentHeader(
   ctx.y = Math.max(ctx.y, top + 17.5);
 }
 
+
+function drawPilotHeader(
+  ctx: PdfContext,
+  options: DocumentHeaderOptions,
+) {
+  const { doc, margin, contentWidth } = ctx;
+  const headerBottomY = 26;
+  const logoMaxW = 45;
+  const logoMaxH = 14;
+  const logoX = margin;
+  const logoY = 8;
+
+  // Variante B ("SGS forte"): faixa sólida industrialBlue (#1F4E79), texto branco, logo em placa branca
+  doc.setFillColor(31, 78, 121);
+  doc.rect(0, 0, ctx.pageWidth, headerBottomY, "F");
+
+  let leftBlockEndX = margin;
+  let logoRendered = false;
+
+  if (options.logoUrl) {
+    try {
+      const imgProps = doc.getImageProperties(options.logoUrl);
+      const ratio = Math.min(
+        logoMaxW / Math.max(1, imgProps.width),
+        logoMaxH / Math.max(1, imgProps.height),
+      );
+      const w = imgProps.width * ratio;
+      const h = imgProps.height * ratio;
+      const platePadX = 2;
+      const platePadY = 1.4;
+      const plateW = w + platePadX * 2;
+      const plateH = h + platePadY * 2;
+      const plateY = logoY + (logoMaxH - plateH) / 2;
+      doc.setFillColor(255, 255, 255);
+      doc.rect(logoX, plateY, plateW, plateH, "F");
+      doc.addImage(
+        options.logoUrl,
+        imgProps.fileType,
+        logoX + platePadX,
+        plateY + platePadY,
+        w,
+        h,
+      );
+      leftBlockEndX = logoX + Math.max(plateW, 26) + 5;
+      logoRendered = true;
+    } catch {
+      logger.warn("[PDF] Failed to add logo to header.");
+    }
+  }
+
+  if (!logoRendered) {
+    const fallbackName = sanitize(options.company || "Empresa");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9.5);
+    doc.setTextColor(255, 255, 255);
+    // Razão social sem reticências: reduz o corpo até caber em 3 linhas.
+    let nameLines: string[] = [];
+    for (const size of [9.5, 8.5, 7.5, 7]) {
+      doc.setFontSize(size);
+      nameLines = doc.splitTextToSize(fallbackName, logoMaxW) as string[];
+      if (nameLines.length <= 3) break;
+    }
+    const lineH = 3.6;
+    const startY = logoY + 5 - ((nameLines.length - 1) * lineH) / 2 + 1;
+    doc.text(nameLines, logoX, startY);
+    leftBlockEndX = logoX + logoMaxW + 5;
+  }
+
+  const statusBlockW = 36;
+  const titleX = leftBlockEndX;
+  const titleW = Math.max(50, margin + contentWidth - statusBlockW - titleX - 4);
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(13.5);
+  doc.setTextColor(255, 255, 255);
+  const titleLines = (doc.splitTextToSize(sanitize(options.title), titleW) as string[]).slice(0, 2);
+  doc.text(titleLines, titleX, logoY + 5.5);
+
+  const metaLine = [
+    `Nº ${sanitize(options.code)}`,
+    `Rev. ${sanitize(options.version || "1")}`,
+    options.date ? `Emissão: ${sanitize(options.date)}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7.5);
+  doc.setTextColor(226, 232, 240);
+  // Quebra de linha em vez de reticências (R8): nenhum dado do cabeçalho é truncado.
+  const metaLines = (doc.splitTextToSize(metaLine, titleW) as string[]).slice(0, 2);
+  doc.text(metaLines, titleX, logoY + 10.5);
+
+  // Sem linha de contexto (empresa/site) no cabeçalho do piloto: o site era
+  // truncado com reticências (proibido pela R8) e ambos já constam no bloco de
+  // identificação. A razão social aparece como fallback textual quando não há logo.
+
+  const rightX = margin + contentWidth;
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8);
+  doc.setTextColor(255, 255, 255);
+  doc.text(sanitize(options.status), rightX, logoY + 6, { align: "right" });
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7);
+  doc.setTextColor(226, 232, 240);
+  doc.text(ctx.isDraft ? "Rascunho" : "Documento oficial", rightX, logoY + 10.5, {
+    align: "right",
+  });
+
+  ctx.y = Math.max(ctx.y, headerBottomY + 4);
+}
+
 export function drawDocumentHeader(
   ctx: PdfContext,
   options: DocumentHeaderOptions,
 ) {
+  if (ctx.pilotStandardLayout) {
+    drawPilotHeader(ctx, options);
+    return;
+  }
   if (options.compactOnRepeat && resolveCurrentPage(ctx.doc) > 1) {
     drawCompactDocumentHeader(ctx, options);
     return;

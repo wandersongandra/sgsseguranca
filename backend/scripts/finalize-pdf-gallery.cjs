@@ -52,6 +52,7 @@ const expectedPdfs = [
   'auditoria-template-rascunho.pdf',
   'cat-template-rascunho.pdf',
   'did-template-rascunho.pdf',
+  'pt-template-sem-logo.pdf',
   'rdo-template-sem-logo.pdf',
 ];
 

@@ -27,20 +27,23 @@ As 15 rotas `POST` que ainda recebem upload de PDFs gerados no navegador permane
 
 ---
 
-## 3. Variantes Visuais do Piloto (PR 4)
+## 3. Padrão Visual Oficial — Variante B ("SGS forte")
 
-O piloto (PT no frontend jsPDF e NC na API backend, com logo sintética) será renderizado em duas variantes idênticas em conteúdo e estrutura, variando **exclusivamente** nos elementos abaixo para decisão visual do proprietário:
+A Variante B ("SGS forte") é o **padrão visual oficial do SGS** para todos os documentos. Histórico: a Variante B foi escolhida em vez da Variante A em 2026-12-19, durante o piloto de PT e NC.
 
-| Elemento | Variante A — "Sóbrio" (linguagem Ficha de EPI) | Variante B — "SGS forte" (linguagem APR sem visual de app) |
-|---|---|---|
-| Cabeçalho | Fundo branco (`#FFFFFF`), logo à esquerda, filete inferior `industrialBlue` (`#1F4E79`) de `0,5 pt` a `0,75 pt` | Faixa sólida `industrialBlue` (`#1F4E79`), título em branco (`#FFFFFF`), logo sobre placa branca (`#FFFFFF`) dentro da faixa |
-| Cabeçalho de tabelas (`thead`) | Preenchimento cinza claro (`#EEF2F7`), texto `documentInk` (`#0F172A`) | Preenchimento sólido `industrialBlue` (`#1F4E79`), texto branco (`#FFFFFF`) |
-| Grade / bordas | Grade cinza `0,5 pt` (`#CBD5E1`) | Grade cinza `0,5 pt` (`#CBD5E1`) |
-| Outros preenchimentos | Nenhum | Nenhum além da faixa de cabeçalho e do cabeçalho de tabela |
-| Elementos proibidos | Zero gradientes, zero sombras, zero cards arredondados, zero KPI cards, zero badges | Zero gradientes, zero sombras, zero cards arredondados, zero KPI cards, zero badges |
+| Elemento | Padrão oficial (Variante B — "SGS forte") |
+|---|---|
+| Cabeçalho | Faixa sólida `industrialBlue` (`#1F4E79`) de ponta a ponta em **todas as páginas**, título e metadados em branco (`#FFFFFF`), logo da empresa sobre placa branca (`#FFFFFF`) à esquerda da faixa (razão social em texto branco quando não houver logo) |
+| Número no cabeçalho | `Nº` seguido do **mesmo número do documento** exibido no bloco de identificação; identificador de validação distinto é rotulado `Código`, nunca `Nº` |
+| Cabeçalho de tabelas e faixas de seção | Preenchimento sólido `industrialBlue` (`#1F4E79`), texto branco (`#FFFFFF`), mesmo estilo em todas as seções |
+| Grade / bordas | Grade cinza `0,5 pt` (`#CBD5E1`) |
+| Outros preenchimentos | Nenhum além da faixa de cabeçalho e dos cabeçalhos de tabela/seção |
+| Dados | Sem reticências (`…`/`...`) e sem corte; textos longos quebram linha dentro da caixa |
+| URL de verificação | Impressa por completo, com quebra de linha, em tinta escura `documentInk` (`#0F172A`), mínimo `6,5 pt` |
+| Elementos proibidos | Zero gradientes, zero sombras, zero cards arredondados, zero KPI cards, zero badges |
 
-- **Relaxamento restrito da R4:** a regra R4 é relaxada **unicamente** para a faixa sólida de cabeçalho e o preenchimento de cabeçalho de tabela da Variante B.
-- **APR:** permanece intocada até a escolha de A ou B no piloto; eventual limpeza cosmética (C5) só ocorre mediante aprovação explícita após o piloto.
+- **Relaxamento restrito da R4:** a regra R4 é relaxada **unicamente** para a faixa sólida de cabeçalho e o preenchimento de cabeçalho de tabela/seção da Variante B.
+- **APR:** permanece intocada; eventual limpeza cosmética (C5) só ocorre mediante aprovação explícita.
 
 ---
 
@@ -64,7 +67,7 @@ O piloto (PT no frontend jsPDF e NC na API backend, com logo sintética) será r
 | `warning` | `180, 83, 9` | `#B45309` | Atenção / pendente / risco moderado |
 | `danger` | `185, 28, 28` | `#B91C1C` | Não conforme / bloqueado / risco crítico |
 | `surface` | `248, 250, 252` | `#F8FAFC` | Superfície neutra clara |
-| `surfaceStrong` | `238, 242, 247` | `#EEF2F7` | Cabeçalho de tabela (Variante A) |
+| `surfaceStrong` | `238, 242, 247` | `#EEF2F7` | Superfície neutra (legado) |
 | `border` | `203, 213, 225` | `#CBD5E1` | Grade e divisórias `0,5 pt` |
 | `muted` | `100, 116, 139` | `#64748B` | Rótulos secundários e rodapé |
 | `white` | `255, 255, 255` | `#FFFFFF` | Fundo de página e texto invertido |

@@ -325,11 +325,10 @@ function main() {
     return { runId, sha: sha || null, shortSha, dir, slugs };
   });
 
-  // Intersection of document slugs present in ALL runs
-  const slugSets = runs.map((r) => new Set(r.slugs));
-  const commonSlugs = runs[0].slugs.filter((slug) =>
-    slugSets.every((set) => set.has(slug)),
-  );
+  // Compare every document slug present in the current run (last column).
+  // Documents absent from an earlier baseline run render with a "sem página" column.
+  const currentRun = runs[runs.length - 1];
+  const commonSlugs = [...currentRun.slugs];
 
   const onlyInSomeRuns = {};
   const commonSet = new Set(commonSlugs);

@@ -23,4 +23,5 @@ export type PdfContext = {
   pageTop?: number;
   decoratePage?: (ctx: PdfContext) => number | void;
   isDraft?: boolean;
+  pilotStandardLayout?: boolean;
 };

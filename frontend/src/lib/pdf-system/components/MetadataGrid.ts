@@ -114,25 +114,39 @@ export function drawMetadataGrid(ctx: PdfContext, options: MetadataGridOptions) 
       totalHeight += row.rowHeight;
     });
 
-    doc.setFillColor(...theme.tone.surface);
-    doc.setDrawColor(...theme.tone.borderStrong);
-    doc.setLineWidth(0.24);
-    doc.rect(margin, ctx.y, contentWidth, totalHeight, "FD");
-    doc.setFillColor(...theme.tone.brandStrong);
-    doc.rect(margin, ctx.y, contentWidth, 2.1, "F");
-    doc.setDrawColor(...theme.tone.border);
-    doc.setLineWidth(0.18);
-    doc.line(
-      margin,
-      ctx.y + titleBarHeight,
-      margin + contentWidth,
-      ctx.y + titleBarHeight,
-    );
+    if (ctx.pilotStandardLayout) {
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.18);
+      doc.rect(margin, ctx.y, contentWidth, totalHeight, "FD");
+      // Variante B ("SGS forte"): cabeçalho industrialBlue (#1F4E79) com texto branco (#FFFFFF)
+      doc.setFillColor(31, 78, 121);
+      doc.rect(margin, ctx.y, contentWidth, titleBarHeight, "FD");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(255, 255, 255);
+      doc.text(title.toUpperCase(), margin + 3.5, ctx.y + 6.8);
+    } else {
+      doc.setFillColor(...theme.tone.surface);
+      doc.setDrawColor(...theme.tone.borderStrong);
+      doc.setLineWidth(0.24);
+      doc.rect(margin, ctx.y, contentWidth, totalHeight, "FD");
+      doc.setFillColor(...theme.tone.brandStrong);
+      doc.rect(margin, ctx.y, contentWidth, 2.1, "F");
+      doc.setDrawColor(...theme.tone.border);
+      doc.setLineWidth(0.18);
+      doc.line(
+        margin,
+        ctx.y + titleBarHeight,
+        margin + contentWidth,
+        ctx.y + titleBarHeight,
+      );
 
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(theme.typography.headingSm);
-    doc.setTextColor(...theme.tone.textPrimary);
-    doc.text(title, margin + 4, ctx.y + 7);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(theme.typography.headingSm);
+      doc.setTextColor(...theme.tone.textPrimary);
+      doc.text(title, margin + 4, ctx.y + 7);
+    }
 
     let cursorY = ctx.y + titleBarHeight;
     chunk.forEach((row, rowIndex) => {
@@ -181,14 +195,19 @@ export function drawMetadataGrid(ctx: PdfContext, options: MetadataGridOptions) 
     ensureSpace(ctx, 24);
     let availableHeight = getRemainingHeight(ctx);
     const nextRow = rowGroups[cursor];
+    // Piloto (PT): considera o topo real da página após o cabeçalho repetido.
+    // Demais documentos mantêm o comportamento de main.
+    const topBound = ctx.pilotStandardLayout
+      ? Math.max(PDF_SAFE_TOP, ctx.pageTop ?? ctx.margin)
+      : Math.max(PDF_SAFE_TOP, ctx.margin);
     const freshPageAvailableHeight =
-      ctx.pageHeight - PDF_SAFE_BOTTOM - Math.max(PDF_SAFE_TOP, ctx.margin);
+      ctx.pageHeight - PDF_SAFE_BOTTOM - topBound;
 
     if (
       nextRow &&
       12 + nextRow.rowHeight > availableHeight &&
       12 + nextRow.rowHeight <= freshPageAvailableHeight &&
-      ctx.y > Math.max(PDF_SAFE_TOP, ctx.margin)
+      ctx.y > topBound
     ) {
       startNewPage(ctx);
       availableHeight = getRemainingHeight(ctx);

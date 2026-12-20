@@ -35,9 +35,6 @@
     "frontend/src/lib/pdf-system/blueprints/photographicReportBlueprint.ts": {
       "bannedCopy": 3
     },
-    "frontend/src/lib/pdf-system/blueprints/ptBlueprint.ts": {
-      "bannedCopy": 2
-    },
     "frontend/src/lib/pdf-system/blueprints/rdoBlueprint.ts": {
       "bannedCopy": 1
     },

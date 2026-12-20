@@ -1,6 +1,7 @@
 import type { PdfContext } from "../core/types";
 import { ensureSpace, moveY } from "../core/grid";
 import { sanitize } from "../core/format";
+import { drawPilotSectionBand } from "./SemanticTable";
 
 export type EvidenceGalleryItem = {
   title?: string;
@@ -218,17 +219,23 @@ export async function drawEvidenceGallery(ctx: PdfContext, options: EvidenceGall
   // Keep the gallery heading together with the first evidence row and away from the footer.
   ensureSpace(ctx, useDoubleColumn ? 102 : 82);
 
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(theme.typography.headingSm);
-  doc.setTextColor(...theme.tone.textPrimary);
-  doc.text(options.title, margin, ctx.y + 5.8);
-  doc.setDrawColor(...theme.tone.info);
-  doc.setLineWidth(0.45);
-  doc.line(margin, ctx.y + 8.4, margin + 30, ctx.y + 8.4);
-  doc.setDrawColor(...theme.tone.border);
-  doc.setLineWidth(0.16);
-  doc.line(margin + 32, ctx.y + 8.4, margin + contentWidth, ctx.y + 8.4);
-  moveY(ctx, 11);
+  if (ctx.pilotStandardLayout) {
+    // Piloto (Variante B): mesma faixa industrialBlue das demais seções.
+    drawPilotSectionBand(ctx, options.title, ctx.y);
+    moveY(ctx, 11.5);
+  } else {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(theme.typography.headingSm);
+    doc.setTextColor(...theme.tone.textPrimary);
+    doc.text(options.title, margin, ctx.y + 5.8);
+    doc.setDrawColor(...theme.tone.info);
+    doc.setLineWidth(0.45);
+    doc.line(margin, ctx.y + 8.4, margin + 30, ctx.y + 8.4);
+    doc.setDrawColor(...theme.tone.border);
+    doc.setLineWidth(0.16);
+    doc.line(margin + 32, ctx.y + 8.4, margin + contentWidth, ctx.y + 8.4);
+    moveY(ctx, 11);
+  }
 
   // Use 2-per-row layout when 2+ items to maximise page space and produce a
   // polished grid view consistent with the document design system.
