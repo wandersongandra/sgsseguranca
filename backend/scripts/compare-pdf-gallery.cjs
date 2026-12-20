@@ -321,7 +321,8 @@ function tokenizePdfText(rawText) {
   text = text.replace(/\b(20\d{2})-(\d{2})-(\d{2})\b/g, '$3/$2/$1');
   // Strip page counters ("Página X de Y")
   text = text.replace(/p[aá]gina\s+\d+\s+de\s+\d+/gi, ' ');
-  // Strip per-run times (HH:MM:SS or HH:MM)
+  // Strip per-run datetime-with-seconds (e.g. Date.now() - 5h crossing midnight) and bare times
+  text = text.replace(/\b\d{2}\/\d{2}\/20\d{2},?\s+\d{1,2}:\d{2}:\d{2}\b/g, ' ');
   text = text.replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ');
   // Strip UUIDs and hex hashes
   text = text.replace(
@@ -350,6 +351,17 @@ function findPdfPathForSlug(runDir, slug) {
   return fs.existsSync(pdfPath) ? pdfPath : null;
 }
 
+function diffDocumentTokens(beforeTokens, afterTokens, globalAllow, docAllow) {
+  const allowlistedMissing = [];
+  const unexpectedMissing = [];
+  for (const token of [...beforeTokens].sort()) {
+    if (afterTokens.has(token)) continue;
+    const isAllowed = globalAllow.has(token) || docAllow.has(token);
+    (isAllowed ? allowlistedMissing : unexpectedMissing).push(token);
+  }
+  return { allowlistedMissing, unexpectedMissing };
+}
+
 function runDataLossCheck(beforeRun, afterRun) {
   const allowlist = loadTextAllowlist();
   const beforeSet = new Set(beforeRun.slugs);
@@ -362,27 +374,14 @@ function runDataLossCheck(beforeRun, afterRun) {
     const afterPdf = findPdfPathForSlug(afterRun.dir, slug);
     if (!beforePdf || !afterPdf) continue;
 
-    const beforeTokens = tokenizePdfText(extractPdfText(beforePdf));
-    const afterTokens = tokenizePdfText(extractPdfText(afterPdf));
-    const docAllow = allowlist.documents[slug] || new Set();
-
-    const allowlistedMissing = [];
-    const unexpectedMissing = [];
-    for (const token of [...beforeTokens].sort()) {
-      if (afterTokens.has(token)) continue;
-      if (allowlist.global.has(token) || docAllow.has(token)) {
-        allowlistedMissing.push(token);
-      } else {
-        unexpectedMissing.push(token);
-      }
-    }
-
-    totalUnexpectedTokens += unexpectedMissing.length;
-    documents.push({
-      slug,
-      allowlistedMissing,
-      unexpectedMissing,
-    });
+    const diff = diffDocumentTokens(
+      tokenizePdfText(extractPdfText(beforePdf)),
+      tokenizePdfText(extractPdfText(afterPdf)),
+      allowlist.global,
+      allowlist.documents[slug] || new Set(),
+    );
+    totalUnexpectedTokens += diff.unexpectedMissing.length;
+    documents.push({ slug, ...diff });
   }
 
   return {

@@ -166,6 +166,26 @@ export function wrapTextToWidth(
   return result.length ? result : ['-'];
 }
 
+function splitUrlIntoSegments(source: string): string[] {
+  const segments: string[] = [];
+  let token = '';
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i] ?? '';
+    if (ch === '?' || ch === '&') {
+      if (token) segments.push(token);
+      token = ch;
+      continue;
+    }
+    token += ch;
+    if (ch === '/' && source[i + 1] !== '/') {
+      segments.push(token);
+      token = '';
+    }
+  }
+  if (token) segments.push(token);
+  return segments;
+}
+
 export function wrapUrlToWidth(
   doc: jsPDF,
   value: unknown,
@@ -176,36 +196,15 @@ export function wrapUrlToWidth(
   const fits = (text: string) => doc.getTextWidth(text) <= maxWidth;
   if (fits(source)) return [source];
 
-  const segments: string[] = [];
-  let token = '';
-  for (let i = 0; i < source.length; i += 1) {
-    const ch = source[i];
-    if (ch === '?' || ch === '&') {
-      if (token) segments.push(token);
-      token = ch;
-    } else if (ch === '/') {
-      token += ch;
-      if (source[i + 1] !== '/') {
-        segments.push(token);
-        token = '';
-      }
-    } else {
-      token += ch;
-    }
-  }
-  if (token) segments.push(token);
-
   const lines: string[] = [];
   let current = '';
-  for (const segment of segments) {
+  for (const segment of splitUrlIntoSegments(source)) {
     const candidate = current ? `${current}${segment}` : segment;
     if (fits(candidate)) {
       current = candidate;
       continue;
     }
-    if (current) {
-      lines.push(current);
-    }
+    if (current) lines.push(current);
     if (fits(segment)) {
       current = segment;
     } else {

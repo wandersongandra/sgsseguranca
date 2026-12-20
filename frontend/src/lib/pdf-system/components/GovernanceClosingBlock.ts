@@ -99,6 +99,26 @@ export function wrapTextToWidth(
  * quebrando exclusivamente nos separadores "/", "?" ou "&" para manter o código
  * de validação intacto em uma única linha.
  */
+function splitUrlIntoSegments(source: string): string[] {
+  const segments: string[] = [];
+  let token = "";
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i] ?? "";
+    if (ch === "?" || ch === "&") {
+      if (token) segments.push(token);
+      token = ch;
+      continue;
+    }
+    token += ch;
+    if (ch === "/" && source[i + 1] !== "/") {
+      segments.push(token);
+      token = "";
+    }
+  }
+  if (token) segments.push(token);
+  return segments;
+}
+
 export function wrapUrlToWidth(
   doc: PdfContext["doc"],
   url: string,
@@ -109,38 +129,15 @@ export function wrapUrlToWidth(
   const fits = (value: string) => doc.getTextWidth(value) <= maxWidth;
   if (fits(source)) return [source];
 
-  const segments: string[] = [];
-  let token = "";
-  for (let i = 0; i < source.length; i += 1) {
-    const ch = source[i];
-    if (ch === "?" || ch === "&") {
-      if (token) segments.push(token);
-      token = ch;
-    } else if (ch === "/") {
-      token += ch;
-      // Mantém "://" junto ao protocolo (ex.: "https://")
-      if (source[i + 1] !== "/") {
-        segments.push(token);
-        token = "";
-      }
-    } else {
-      token += ch;
-    }
-  }
-  if (token) segments.push(token);
-
   const lines: string[] = [];
   let current = "";
-  for (const segment of segments) {
+  for (const segment of splitUrlIntoSegments(source)) {
     const candidate = current ? `${current}${segment}` : segment;
     if (fits(candidate)) {
       current = candidate;
       continue;
     }
-    if (current) {
-      lines.push(current);
-      current = "";
-    }
+    if (current) lines.push(current);
     if (fits(segment)) {
       current = segment;
     } else {

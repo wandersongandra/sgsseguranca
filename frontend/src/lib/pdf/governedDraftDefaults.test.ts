@@ -51,6 +51,7 @@ jest.mock('@/lib/pdf-system', () => ({
   drawChecklistBlueprint: jest.fn(async () => undefined),
   drawDossierBlueprint: jest.fn(async () => undefined),
   drawNcBlueprint: jest.fn(async () => undefined),
+  formatChecklistDocumentStatus: jest.fn((value: unknown) => String(value ?? '')),
   formatDate: jest.fn(() => '05/05/2026'),
   formatDateTime: jest.fn(() => '05/05/2026 10:00'),
   resolveCompanyNameWithoutCnpj: jest.fn((value: unknown) => String(value ?? '')),
