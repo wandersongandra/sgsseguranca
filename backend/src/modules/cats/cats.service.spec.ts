@@ -60,6 +60,7 @@ describe('CatsService', () => {
     withDeleted: jest.Mock;
     setQueryRunner: jest.Mock;
     leftJoinAndSelect: jest.Mock;
+    leftJoin: jest.Mock;
     where: jest.Mock;
     andWhere: jest.Mock;
     orderBy: jest.Mock;
@@ -135,6 +136,7 @@ describe('CatsService', () => {
       withDeleted: jest.fn().mockReturnThis(),
       setQueryRunner: jest.fn().mockReturnThis(),
       leftJoinAndSelect: jest.fn().mockReturnThis(),
+      leftJoin: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
       orderBy: jest.fn().mockReturnThis(),
@@ -512,6 +514,26 @@ describe('CatsService', () => {
     );
     expect(countOptions.where.company_id).toBe(COMPANY_ID);
     expect(countOptions.where.site_id).toBeDefined();
+  });
+
+  it('junta da empresa apenas id, razão social e CNPJ na listagem', async () => {
+    useSiteScopedTenant(['site-1']);
+
+    await service.findPaginated({ page: 1, limit: 20 });
+
+    expect(queryBuilder.leftJoinAndSelect).not.toHaveBeenCalledWith(
+      'cat.company',
+      'company',
+    );
+    expect(queryBuilder.leftJoin).toHaveBeenCalledWith(
+      'cat.company',
+      'company',
+    );
+    expect(queryBuilder.addSelect).toHaveBeenCalledWith([
+      'company.id',
+      'company.razao_social',
+      'company.cnpj',
+    ]);
   });
 
   it('intersecta o filtro de obra informado com empresa e escopo autorizados', async () => {

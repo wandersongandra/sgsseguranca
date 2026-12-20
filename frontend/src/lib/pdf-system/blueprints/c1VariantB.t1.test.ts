@@ -514,7 +514,7 @@ describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DDS, DID
     expect(text).toContain("30.261.217/0001-16");
     expect(text).toContain("CRITICIDADE");
     expect(text).toContain("Alta");
-    expect(text).toContain("VALIDADE");
+    expect(text).not.toContain("VALIDADE");
     expect(text).toContain("20/12/2026");
     expect(text).toContain("Data: 20/12/2026");
     expect(text).not.toContain("00:00:00");

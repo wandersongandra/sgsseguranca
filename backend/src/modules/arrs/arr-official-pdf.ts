@@ -13,6 +13,7 @@ import {
   formatBrDate,
   formatBrDateTime,
   resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
   STANDARD_PDF,
   type StandardPdfContext,
 } from '../../shared/services/pdf-standard-jspdf';
@@ -64,7 +65,7 @@ export async function generateOfficialArrPdf(
     | undefined;
   const companyCnpj = extractCompanyCnpj(company?.razao_social, company?.cnpj);
   const companyName = resolveCompanyNameWithoutCnpj(
-    company?.razao_social || arr.company_id,
+    company?.razao_social,
     companyCnpj,
   );
   const inlineLogo = !options?.logoBase64
@@ -91,7 +92,7 @@ export async function generateOfficialArrPdf(
   drawStandardMetadataGrid(ctx, 'Identificação e avaliação de risco', [
     { label: 'Código', value: code },
     { label: 'Título', value: arr.titulo },
-    { label: 'Empresa', value: companyName || arr.company_id },
+    { label: 'Empresa', value: companyName || '-' },
     { label: 'CNPJ', value: companyCnpj || '-' },
     { label: 'Data', value: formatBrDate(arr.data) },
     { label: 'Status', value: statusLabel },
@@ -100,12 +101,12 @@ export async function generateOfficialArrPdf(
       value: criticalityLabel,
       tone: criticalityTone,
     },
-    { label: 'Site / Obra', value: arr.site?.nome || arr.site_id },
+    { label: 'Site / Obra', value: resolveSafeDisplayName(arr.site?.nome) },
     { label: 'Frente de trabalho', value: arr.frente_trabalho },
     { label: 'Atividade principal', value: arr.atividade_principal },
     {
       label: 'Responsável',
-      value: arr.responsavel?.nome || arr.responsavel_id,
+      value: resolveSafeDisplayName(arr.responsavel?.nome),
     },
     {
       label: 'Nível de risco',
@@ -122,7 +123,6 @@ export async function generateOfficialArrPdf(
       value: ARR_SEVERITY_LABEL[arr.severidade] ?? cleanWinAnsi(arr.severidade),
     },
     { label: 'Participantes', value: participants.length },
-    { label: 'Data do documento', value: formatBrDate(arr.data) },
     { label: 'Última atualização', value: formatBrDateTime(arr.updated_at) },
   ]);
 
@@ -207,7 +207,7 @@ export async function generateOfficialArrPdf(
       date: formatBrDate(arr.data),
       dateLabel: 'Data',
       status: statusLabel,
-      companyName: companyName || arr.company_id,
+      companyName: companyName || '-',
       logoBase64,
       logoFormat,
       isDraft: arr.status === ArrStatus.RASCUNHO,

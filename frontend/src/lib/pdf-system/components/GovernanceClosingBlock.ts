@@ -664,15 +664,17 @@ function computeClosingLayout(
     : 0;
   let firstSignatures = signatures.slice(0, firstSignatureCount);
   let remainingSignatures = signatures.slice(firstSignatureCount);
+  const headerAllowance = ctx.standardLayout ? 11.5 : 15;
+  const spaceBuffer = ctx.standardLayout ? 1 : 4;
   let bodyHeight = Math.max(
     estimateSignaturePanelHeight(firstSignatures),
     validationH,
     36,
   );
-  let totalHeight = bodyHeight + 15;
+  let totalHeight = bodyHeight + headerAllowance;
 
   const yBeforeSpace = ctx.y;
-  ensureSpace(ctx, totalHeight + 4);
+  ensureSpace(ctx, totalHeight + spaceBuffer);
 
   if (ctx.y < yBeforeSpace && hasSignatures) {
     availableFirstBodyHeight = Math.max(32, getRemainingHeight(ctx) - 18);
@@ -687,7 +689,7 @@ function computeClosingLayout(
       validationH,
       36,
     );
-    totalHeight = bodyHeight + 15;
+    totalHeight = bodyHeight + headerAllowance;
   }
 
   return {

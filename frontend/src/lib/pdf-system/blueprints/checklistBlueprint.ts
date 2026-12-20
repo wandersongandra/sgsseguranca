@@ -5,6 +5,7 @@ import {
   extractCompanyCnpj,
   formatDate,
   resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
   sanitize,
 } from "../core/format";
 import {
@@ -175,7 +176,7 @@ export async function drawChecklistBlueprint(
     companyWithCnpj?.cnpj,
   );
   const companyName = resolveCompanyNameWithoutCnpj(
-    checklist.company?.razao_social || checklist.company_id,
+    checklist.company?.razao_social,
     companyCnpj,
   );
 
@@ -185,7 +186,7 @@ export async function drawChecklistBlueprint(
     fields: [
       { label: "Código", value: code },
       { label: "Título", value: checklist.titulo },
-      { label: "Empresa", value: companyName || checklist.company_id },
+      { label: "Empresa", value: companyName || "-" },
       { label: "CNPJ", value: companyCnpj || "-" },
       { label: "Categoria", value: checklist.categoria },
       { label: "Status", value: formatChecklistDocumentStatus(checklist.status) },
@@ -194,10 +195,9 @@ export async function drawChecklistBlueprint(
         value: naoConformes > 0 ? "Alta" : "Baixa",
         tone: naoConformes > 0 ? "danger" : "success",
       },
-      { label: "Validade", value: formatDate(checklist.data) },
       { label: "Data", value: formatDate(checklist.data) },
       { label: "Inspetor", value: checklist.inspetor?.nome },
-      { label: "Site / Obra", value: checklist.site?.nome },
+      { label: "Site / Obra", value: resolveSafeDisplayName(checklist.site?.nome) },
       {
         label: "Equipamento",
         value: checklist.equipamento || checklist.maquina,

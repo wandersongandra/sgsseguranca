@@ -5,6 +5,7 @@ import {
   formatDate,
   formatDateTime,
   resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
   sanitize,
 } from '../core/format';
 import {
@@ -74,7 +75,7 @@ export async function drawArrBlueprint(
     companyWithCnpj?.cnpj,
   );
   const companyName = resolveCompanyNameWithoutCnpj(
-    arr.company?.razao_social || arr.company_id,
+    arr.company?.razao_social,
     companyCnpj,
   );
 
@@ -84,7 +85,7 @@ export async function drawArrBlueprint(
     fields: [
       { label: 'Código', value: code },
       { label: 'Título', value: arr.titulo },
-      { label: 'Empresa', value: companyName || arr.company_id },
+      { label: 'Empresa', value: companyName || '-' },
       { label: 'CNPJ', value: companyCnpj || '-' },
       { label: 'Data', value: formatDate(arr.data) },
       { label: 'Status', value: ARR_STATUS_LABEL[arr.status] ?? sanitize(arr.status) },
@@ -93,10 +94,10 @@ export async function drawArrBlueprint(
         value: buildArrCriticality(arr),
         tone: buildArrCriticalityTone(arr),
       },
-      { label: 'Site / Obra', value: arr.site?.nome || arr.site_id },
+      { label: 'Site / Obra', value: resolveSafeDisplayName(arr.site?.nome) },
       { label: 'Frente de trabalho', value: arr.frente_trabalho },
       { label: 'Atividade principal', value: sanitize(arr.atividade_principal) },
-      { label: 'Responsável', value: arr.responsavel?.nome || arr.responsavel_id },
+      { label: 'Responsável', value: resolveSafeDisplayName(arr.responsavel?.nome) },
       {
         label: 'Nível de risco',
         value: ARR_RISCO_LABEL[arr.nivel_risco] ?? sanitize(arr.nivel_risco),
@@ -110,7 +111,6 @@ export async function drawArrBlueprint(
         value: ARR_SEVERITY_LABEL[arr.severidade] ?? sanitize(arr.severidade),
       },
       { label: 'Participantes', value: participantCount },
-      { label: 'Data do documento', value: formatDate(arr.data) },
       { label: 'Última atualização', value: formatDateTime(arr.updated_at) },
     ],
   });

@@ -66,7 +66,7 @@ describe('drawArrBlueprint', () => {
         title: 'Identificação e avaliação de risco',
         fields: expect.arrayContaining([
           { label: 'Código', value: 'ARR-2026-ARR1' },
-          { label: 'Data do documento', value: '19/04/2026' },
+          { label: 'Data', value: '19/04/2026' },
         ]),
       }),
     );

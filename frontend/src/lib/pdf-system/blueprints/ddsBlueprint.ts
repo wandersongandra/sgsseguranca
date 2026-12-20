@@ -8,7 +8,7 @@ import type {
 import type { Signature } from "@/services/signaturesService";
 import type { GovernedDocumentVideoAttachment } from "@/lib/videos/documentVideos";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { extractCompanyCnpj, formatDate, formatDateTime, resolveCompanyNameWithoutCnpj, sanitize } from "../core/format";
+import { extractCompanyCnpj, formatDate, formatDateTime, resolveCompanyNameWithoutCnpj, resolveSafeDisplayName, sanitize } from "../core/format";
 import {
   drawEvidenceGallery,
   drawGovernanceClosingBlock,
@@ -220,18 +220,6 @@ export async function drawDdsBlueprint(
       signature.type !== TEAM_PHOTO_REUSE_JUSTIFICATION_TYPE,
   );
 
-  // Criticidade dinâmica: reflete o estado real de governança do DDS.
-  const criticalityLabel =
-    dds.status === "auditado" && dds.resultado_auditoria === "NAO_CONFORME"
-      ? "Não Conforme"
-      : dds.status === "auditado"
-        ? "Conforme"
-        : dds.status === "rascunho"
-          ? "Em elaboração"
-          : dds.status === "arquivado"
-            ? "Arquivado"
-            : "Moderada";
-
   const companyWithCnpj = dds.company as
     | (Dds["company"] & { cnpj?: string })
     | undefined;
@@ -240,17 +228,9 @@ export async function drawDdsBlueprint(
     companyWithCnpj?.cnpj,
   );
   const companyName = resolveCompanyNameWithoutCnpj(
-    dds.company?.razao_social || dds.company_id,
+    dds.company?.razao_social,
     companyCnpj,
   );
-  const criticalityTone =
-    criticalityLabel === "Não Conforme"
-      ? ("danger" as const)
-      : criticalityLabel === "Moderada" || criticalityLabel === "Em elaboração"
-        ? ("warning" as const)
-        : criticalityLabel === "Conforme"
-          ? ("success" as const)
-          : ("default" as const);
 
   drawNarrativeSection(ctx, {
     title: "Tema completo do DDS",
@@ -268,11 +248,10 @@ export async function drawDdsBlueprint(
     fields: [
       { label: "Código", value: code },
       { label: "Status", value: DDS_STATUS_LABEL[dds.status] ?? sanitize(dds.status) },
-      { label: "Empresa", value: companyName || dds.company_id },
+      { label: "Empresa", value: companyName || "-" },
       { label: "CNPJ", value: companyCnpj || "-" },
       { label: "Data do DDS", value: formatDate(dds.data) },
-      { label: "Criticidade", value: criticalityLabel, tone: criticalityTone },
-      { label: "Site / Obra", value: dds.site?.nome || dds.site_id },
+      { label: "Site / Obra", value: resolveSafeDisplayName(dds.site?.nome) },
       { label: "Facilitador", value: dds.facilitador?.nome },
       { label: "Participantes", value: participantCount },
       { label: "Fotos registradas", value: teamPhotos.length },

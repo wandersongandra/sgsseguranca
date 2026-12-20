@@ -48,7 +48,7 @@ export async function generateArrPdf(
     | (Arr['company'] & { cnpj?: string })
     | undefined;
   const companyName = resolveCompanyNameWithoutCnpj(
-    arr.company?.razao_social || arr.company_id,
+    arr.company?.razao_social,
     companyWithCnpj?.cnpj,
   );
 

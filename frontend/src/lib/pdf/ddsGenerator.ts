@@ -52,7 +52,7 @@ export async function generateDdsPdf(
     | (Dds["company"] & { cnpj?: string })
     | undefined;
   const companyName = resolveCompanyNameWithoutCnpj(
-    dds.company?.razao_social || dds.company_id,
+    dds.company?.razao_social,
     companyWithCnpj?.cnpj,
   );
 

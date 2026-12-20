@@ -102,18 +102,44 @@ export function cleanWinAnsi(value: unknown): string {
   return normalized || '-';
 }
 
+const UUID_VALUE_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const COMPACT_HEX_ID_PATTERN = /^[0-9a-f]{24,32}$/i;
+const PREFIX_ID_PATTERN =
+  /^(?:emp|company|comp|org|tenant|site|obra|unit|usr|user|resp|id)[-_]?\d+$/i;
+
+export function isIdShapedValue(value?: string | null): boolean {
+  const normalized = String(value ?? '').trim();
+  if (!normalized) return false;
+  return (
+    UUID_VALUE_PATTERN.test(normalized) ||
+    COMPACT_HEX_ID_PATTERN.test(normalized) ||
+    PREFIX_ID_PATTERN.test(normalized)
+  );
+}
+
+export function resolveSafeDisplayName(
+  value?: string | null,
+  fallback = '-',
+): string {
+  const normalized = String(value ?? '').trim();
+  if (!normalized || isIdShapedValue(normalized)) return fallback;
+  return normalized;
+}
+
 export function resolveCompanyNameWithoutCnpj(
   razaoSocial?: string | null,
   cnpj?: string | null,
 ): string {
   const name = String(razaoSocial || '').trim();
-  if (!name) return '';
+  if (!name || isIdShapedValue(name)) return '';
   const digits = String(cnpj || '').replace(/\D/g, '');
   const suffix = /\s*[·\-–|,]?\s*CNPJ\s*:?\s*([\d.\-/\s]+)\s*$/i.exec(name);
   if (!suffix) return name;
   const suffixDigits = (suffix[1] ?? '').replace(/\D/g, '');
   if (digits && suffixDigits && suffixDigits !== digits) return name;
-  return name.slice(0, suffix.index).trim() || name;
+  const resolved = name.slice(0, suffix.index).trim() || name;
+  return isIdShapedValue(resolved) ? '' : resolved;
 }
 
 export function extractCompanyCnpj(
@@ -229,14 +255,32 @@ export function splitStandardText(
 
 export function formatBrDate(value?: string | Date | null): string {
   if (!value) return '-';
-  const dateOnly =
-    typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim());
-  if (dateOnly) {
-    const [year, month, day] = value.trim().split('-');
-    return `${day}/${month}/${year}`;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      const [year, month, day] = trimmed.split('-');
+      return `${day}/${month}/${year}`;
+    }
+    const midnightIso = /^(\d{4})-(\d{2})-(\d{2})T00:00:00(?:\.000)?Z$/i.exec(
+      trimmed,
+    );
+    if (midnightIso) {
+      return `${midnightIso[3]}/${midnightIso[2]}/${midnightIso[1]}`;
+    }
   }
   const parsed = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(parsed.getTime())) return cleanWinAnsi(value);
+  if (
+    parsed.getUTCHours() === 0 &&
+    parsed.getUTCMinutes() === 0 &&
+    parsed.getUTCSeconds() === 0 &&
+    parsed.getUTCMilliseconds() === 0
+  ) {
+    const day = String(parsed.getUTCDate()).padStart(2, '0');
+    const month = String(parsed.getUTCMonth() + 1).padStart(2, '0');
+    const year = parsed.getUTCFullYear();
+    return `${day}/${month}/${year}`;
+  }
   return parsed.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 }
 
@@ -442,21 +486,68 @@ export function drawStandardMetadataGrid(
     }
   }
 
+  const freshPageAvail = STANDARD_PDF.safeBottomY - STANDARD_PDF.contentTopY;
   let rowIndex = 0;
   let isContinuation = false;
   while (rowIndex < rows.length) {
+    if (
+      !isContinuation &&
+      rows.length <= 3 &&
+      ctx.y > STANDARD_PDF.contentTopY
+    ) {
+      const wholeHeight =
+        STANDARD_PDF.sectionBandHeight +
+        rows.reduce((acc, row) => acc + row.height, 0);
+      if (
+        ctx.y + wholeHeight > STANDARD_PDF.safeBottomY &&
+        wholeHeight <= freshPageAvail
+      ) {
+        doc.addPage();
+        ctx.y = STANDARD_PDF.contentTopY;
+      }
+    }
+
     ensureStandardSpace(
       ctx,
       STANDARD_PDF.sectionBandHeight + rows[rowIndex].height + 2,
     );
+
+    const bodyStartY = ctx.y + STANDARD_PDF.sectionBandHeight;
+    let take = 0;
+    let accHeight = 0;
+    while (
+      rowIndex + take < rows.length &&
+      (take === 0 ||
+        bodyStartY + accHeight + rows[rowIndex + take].height <=
+          STANDARD_PDF.safeBottomY)
+    ) {
+      accHeight += rows[rowIndex + take].height;
+      take += 1;
+    }
+
+    // Regra anti-linha-órfã: se restaria apenas 1 linha para a página seguinte,
+    // move as 2 últimas linhas juntas (ou o bloco inteiro se houver apenas 2 linhas).
+    if (rows.length - (rowIndex + take) === 1) {
+      if (take >= 2) {
+        take -= 1;
+      } else if (take === 1 && ctx.y > STANDARD_PDF.contentTopY) {
+        const twoRowsHeight =
+          STANDARD_PDF.sectionBandHeight +
+          rows[rowIndex].height +
+          rows[rowIndex + 1].height;
+        if (twoRowsHeight <= freshPageAvail) {
+          doc.addPage();
+          ctx.y = STANDARD_PDF.contentTopY;
+          continue;
+        }
+      }
+    }
+
     const bandTitle = isContinuation ? `${title} (continuação)` : title;
     const blockStartY = drawStandardSectionBand(doc, ctx.y, bandTitle);
     let cursorY = blockStartY;
 
-    while (
-      rowIndex < rows.length &&
-      cursorY + rows[rowIndex].height <= STANDARD_PDF.safeBottomY
-    ) {
+    for (let i = 0; i < take; i += 1) {
       const row = rows[rowIndex];
       doc.setFillColor(...STANDARD_PDF.white);
       doc.setDrawColor(...gridBorder);
@@ -820,5 +911,282 @@ export function applyStandardHeadersAndFooters(
     doc.text(`Página ${page} de ${totalPages}`, pageWidth - margin, 292.2, {
       align: 'right',
     });
+  }
+}
+
+/**
+ * R14: fechamento do dossiê do colaborador no backend idêntico ao do frontend
+ * (Governança/Validação e autenticidade): faixa "Validação e autenticidade",
+ * painel de assinaturas à esquerda e painel de verificação à direita.
+ * Usado apenas pelo dossiê; ARR e checklist mantêm drawStandardClosingBlock.
+ */
+/**
+ * Código de verificação em uma única linha: reduz o corpo de 8.4 pt até o
+ * mínimo de 6.5 pt; só se ainda não couber, quebra pela largura.
+ */
+function fitVerificationCodeLines(
+  doc: jsPDF,
+  codeText: string,
+  maxWidth: number,
+): { fontSize: number; lines: string[] } {
+  let fontSize = 8.4;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(fontSize);
+  while (fontSize > 6.5 && doc.getTextWidth(codeText) > maxWidth) {
+    fontSize = Math.max(6.5, Math.round((fontSize - 0.2) * 10) / 10);
+    doc.setFontSize(fontSize);
+  }
+  const lines =
+    doc.getTextWidth(codeText) <= maxWidth
+      ? [codeText]
+      : wrapTextToWidth(doc, codeText, maxWidth);
+  return { fontSize, lines };
+}
+
+export async function drawStandardGovernanceClosingBlock(
+  ctx: StandardPdfContext,
+  options: StandardClosingOptions & { title?: string; isDraft?: boolean },
+): Promise<void> {
+  const { doc } = ctx;
+  const { margin, contentWidth, gridBorder, inkDark, inkMuted } = STANDARD_PDF;
+  const borderStrong: Rgb = [148, 163, 184];
+  const textSecondary: Rgb = [51, 65, 85];
+  const title = options.title || 'Validação e autenticidade';
+  const subtitle = cleanWinAnsi(
+    options.subtitle ||
+      'Valide a autenticidade pelo QR Code, pelo código público ou pela URL abaixo.',
+  );
+  const signatures = (options.signatures ?? []).filter(
+    (signature) => signature.name || signature.role,
+  );
+  const hasSignatures = signatures.length > 0;
+  const gap = 5;
+  const validationW = hasSignatures
+    ? Math.max(62, Math.round(contentWidth * 0.37))
+    : contentWidth - 6;
+  const signatureW = hasSignatures ? contentWidth - validationW - gap - 6 : 0;
+
+  const qrSize = 23;
+  const textInset = 4.5 + qrSize + 4;
+  const textWidth = Math.max(35, validationW - textInset - 4);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.4);
+  const subtitleLines = doc.splitTextToSize(subtitle, textWidth) as string[];
+  // O código de verificação nunca quebra no meio: reduz o corpo (mín. 6.5 pt)
+  // até caber em uma linha; só então cai na quebra por largura.
+  const codeLayout = fitVerificationCodeLines(
+    doc,
+    `Código: ${cleanWinAnsi(options.code)}`,
+    textWidth,
+  );
+  const codeFontSize = codeLayout.fontSize;
+  const codeLines = codeLayout.lines;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  const urlLines = wrapUrlToWidth(
+    doc,
+    cleanWinAnsi(options.validationUrl),
+    textWidth,
+  );
+  const validationH = Math.max(
+    40,
+    13 +
+      subtitleLines.length * 3.4 +
+      codeLines.length * 3.4 +
+      urlLines.length * 3.1 +
+      11,
+  );
+  const rowH = 14.5;
+  const signatureH = hasSignatures ? 8 + signatures.length * rowH + 2 : 0;
+  const bodyHeight = Math.max(signatureH, validationH, 36);
+  const totalHeight = bodyHeight + 15;
+
+  ensureStandardSpace(ctx, totalHeight + 4);
+
+  // Faixa de seção (Variante B)
+  doc.setFillColor(...STANDARD_PDF.industrialBlue);
+  doc.setDrawColor(...STANDARD_PDF.industrialBlue);
+  doc.setLineWidth(0.18);
+  doc.rect(margin, ctx.y, contentWidth, 8.8, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(255, 255, 255);
+  doc.text(title.toUpperCase(), margin + 3.5, ctx.y + 6);
+
+  const innerY = ctx.y + 11.5;
+  if (hasSignatures) {
+    doc.setDrawColor(...gridBorder);
+    doc.setLineWidth(0.2);
+    doc.rect(margin, innerY, signatureW, bodyHeight, 'S');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.1);
+    doc.setTextColor(...inkMuted);
+    doc.text('RESPONSABILIDADES E ASSINATURAS', margin + 3, innerY + 4.8);
+
+    signatures.forEach((signature, index) => {
+      const rowY = innerY + 7 + index * rowH;
+      const separatorY = rowY + rowH - 1.2;
+      if (index > 0) {
+        doc.setDrawColor(...gridBorder);
+        doc.setLineWidth(0.16);
+        doc.line(margin + 3, rowY - 1.5, margin + signatureW - 3, rowY - 1.5);
+      }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.1);
+      doc.setTextColor(...inkMuted);
+      doc.text(
+        cleanWinAnsi(signature.label).toUpperCase(),
+        margin + 3,
+        rowY + 2.8,
+      );
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.4);
+      doc.setTextColor(...inkDark);
+      doc.text(cleanWinAnsi(signature.name), margin + 3, rowY + 6.8, {
+        maxWidth: signatureW - 28,
+      });
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.1);
+      doc.setTextColor(...textSecondary);
+      const details = [signature.role, signature.date]
+        .map((value) => cleanWinAnsi(value ?? ''))
+        .filter((value) => value && value !== '-')
+        .join(' · ');
+      if (details) {
+        doc.text(details, margin + 3, rowY + 10.3, {
+          maxWidth: signatureW - 28,
+        });
+      }
+      const proofX = margin + signatureW - 22;
+      const proofW = 18;
+      doc.setDrawColor(...borderStrong);
+      doc.setLineWidth(0.2);
+      doc.line(proofX, rowY + 9.6, proofX + proofW, rowY + 9.6);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(4.8);
+      doc.setTextColor(...inkMuted);
+      doc.text('assinatura', proofX + proofW / 2, rowY + 12, {
+        align: 'center',
+      });
+      if (index === signatures.length - 1) {
+        doc.setDrawColor(...gridBorder);
+        doc.setLineWidth(0.14);
+        doc.line(margin + 3, separatorY, margin + signatureW - 3, separatorY);
+      }
+    });
+  }
+
+  const validationX = hasSignatures ? margin + signatureW + gap : margin;
+  doc.setDrawColor(...gridBorder);
+  doc.setLineWidth(0.18);
+  doc.rect(validationX, innerY, validationW, bodyHeight, 'S');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.1);
+  doc.setTextColor(...inkMuted);
+  doc.text('VERIFICAÇÃO DO DOCUMENTO', validationX + 4.5, innerY + 4.8);
+
+  const qrDataUrl = await QRCode.toDataURL(options.validationUrl, {
+    margin: 0,
+    width: 256,
+    color: { dark: '#0f172a', light: '#ffffff' },
+  });
+  const qrX = validationX + 4.5;
+  const qrY = innerY + 8;
+  doc.addImage(qrDataUrl, 'PNG', qrX, qrY, qrSize, qrSize);
+  doc.setDrawColor(...gridBorder);
+  doc.setLineWidth(0.16);
+  doc.rect(qrX - 0.8, qrY - 0.8, qrSize + 1.6, qrSize + 1.6, 'S');
+
+  const textX = qrX + qrSize + 4;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.4);
+  doc.setTextColor(...textSecondary);
+  doc.text(subtitleLines, textX, qrY + 2.6);
+  const codeY = qrY + 3 + subtitleLines.length * 3.5 + 3;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(codeFontSize);
+  doc.setTextColor(...inkDark);
+  doc.text(codeLines, textX, codeY);
+  const urlY = codeY + codeLines.length * 3.5 + 1.5;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  doc.setTextColor(...inkDark);
+  doc.text(urlLines, textX, urlY);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7);
+  doc.setTextColor(...inkDark);
+  doc.text(
+    options.isDraft
+      ? 'Status: Rascunho — prévia não oficial'
+      : 'Status: Documento final válido',
+    validationX + 4.5,
+    innerY + bodyHeight - 3.2,
+  );
+
+  ctx.y += totalHeight + 7;
+}
+
+/**
+ * R14: rodapé do dossiê do colaborador no backend idêntico ao rodapé padrão do
+ * frontend ("Emitido pelo SGS" · ID central · Página; "Gerado em" · "Documento
+ * eletrônico SGS"). Usado apenas pelo dossiê.
+ */
+export function applyStandardFrontendParityFooter(
+  doc: jsPDF,
+  footerOptions: StandardFooterOptions,
+  headerOptions?: StandardHeaderOptions,
+): void {
+  const totalPages = doc.getNumberOfPages();
+  for (let page = 1; page <= totalPages; page += 1) {
+    doc.setPage(page);
+    if (headerOptions) drawStandardHeader(doc, headerOptions);
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const margin = STANDARD_PDF.margin;
+    const footerRuleY = pageHeight - 13.5;
+    const primaryY = pageHeight - 8.3;
+    const secondaryY = pageHeight - 4.3;
+
+    doc.setDrawColor(...STANDARD_PDF.gridBorder);
+    doc.setLineWidth(0.18);
+    doc.line(margin, footerRuleY, pageWidth - margin, footerRuleY);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.setTextColor(...STANDARD_PDF.inkDark);
+    doc.text('Emitido pelo SGS', margin, primaryY);
+
+    doc.setFont('courier', 'normal');
+    doc.setFontSize(Math.max(5.8, 7.1 - 0.4));
+    doc.setTextColor(...STANDARD_PDF.inkMuted);
+    doc.text(
+      `ID ${cleanWinAnsi(footerOptions.code)}`,
+      pageWidth / 2,
+      primaryY,
+      {
+        align: 'center',
+      },
+    );
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.1);
+    doc.setTextColor(...STANDARD_PDF.inkMuted);
+    doc.text(`Página ${page} de ${totalPages}`, pageWidth - margin, primaryY, {
+      align: 'right',
+    });
+    doc.text(
+      `Gerado em ${cleanWinAnsi(footerOptions.generatedAt)}`,
+      margin,
+      secondaryY,
+    );
+    doc.text(
+      footerOptions.isDraft
+        ? 'Prévia — documento não oficial'
+        : 'Documento eletrônico SGS',
+      pageWidth - margin,
+      secondaryY,
+      { align: 'right' },
+    );
   }
 }

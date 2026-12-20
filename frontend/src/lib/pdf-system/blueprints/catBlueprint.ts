@@ -1,10 +1,15 @@
 import type { CatRecord } from "@/services/catsService";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { formatDateTime, sanitize } from "../core/format";
+import {
+  extractCompanyCnpj,
+  formatDateTime,
+  resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
+  sanitize,
+} from "../core/format";
 import {
   type AuthoritySignature,
-  drawDocumentIdentityRail,
-  drawExecutiveSummaryStrip,
+  type MetadataFieldTone,
   drawGovernanceClosingBlock,
   drawMetadataGrid,
   drawNarrativeSection,
@@ -31,19 +36,22 @@ const CAT_GRAVIDADE_LABEL: Record<string, string> = {
   fatal: "Fatal",
 };
 
-function catStatusTone(status?: string): "danger" | "warning" | "success" | "default" {
+function catStatusTone(status?: string): MetadataFieldTone {
   if (status === "aberta") return "danger";
   if (status === "investigacao") return "warning";
   if (status === "fechada") return "success";
   return "default";
 }
 
-function resolveCriticality(gravidade?: string) {
+function resolveCatCriticality(gravidade?: string): {
+  label: string;
+  tone: MetadataFieldTone;
+} {
   const value = sanitize(gravidade).toLowerCase();
-  if (value.includes("fatal")) return "critical";
-  if (value.includes("grave")) return "high";
-  if (value.includes("moderada")) return "moderate";
-  return "low";
+  if (value.includes("fatal")) return { label: "Crítica", tone: "danger" };
+  if (value.includes("grave")) return { label: "Alta", tone: "danger" };
+  if (value.includes("moderada")) return { label: "Moderada", tone: "warning" };
+  return { label: "Baixa", tone: "success" };
 }
 
 function buildResponsibilitySignatures(cat: CatRecord): AuthoritySignature[] {
@@ -82,77 +90,41 @@ function buildResponsibilitySignatures(cat: CatRecord): AuthoritySignature[] {
   );
 }
 
-export async function drawCatBlueprint(
-  ctx: PdfContext,
-  autoTable: AutoTableFn,
-  cat: CatRecord,
-  code: string,
-  validationUrl: string,
-) {
-  drawDocumentIdentityRail(ctx, {
-    documentType: "CAT",
-    criticality: resolveCriticality(cat.gravidade),
-    validity: formatDateTime(cat.data_ocorrencia),
-    documentClass: "compliance",
-  });
+function buildCatIdentificationFields(cat: CatRecord) {
+  const criticality = resolveCatCriticality(cat.gravidade);
+  const statusLabel = CAT_STATUS_LABEL[cat.status] ?? sanitize(cat.status);
+  const gravidadeLabel =
+    CAT_GRAVIDADE_LABEL[cat.gravidade] ?? sanitize(cat.gravidade);
+  const companyName = resolveCompanyNameWithoutCnpj(
+    cat.company?.razao_social,
+    cat.company?.cnpj,
+  );
+  const companyCnpj =
+    extractCompanyCnpj(cat.company?.razao_social, cat.company?.cnpj) || "-";
 
-  drawExecutiveSummaryStrip(ctx, {
-    title: "Leitura executiva da CAT",
-    summary:
-      "Documento institucional de registro de acidente, evolução da apuração, medidas adotadas e rastreabilidade operacional.",
-    metrics: [
-      { label: "Status", value: CAT_STATUS_LABEL[cat.status] ?? sanitize(cat.status), tone: catStatusTone(cat.status) },
-      { label: "Tipo", value: sanitize(cat.tipo), tone: "info" },
-      { label: "Gravidade", value: CAT_GRAVIDADE_LABEL[cat.gravidade] ?? sanitize(cat.gravidade), tone: "danger" },
-      {
-        label: "Trabalhador",
-        value: sanitize(cat.worker?.nome),
-        tone: "default",
-      },
-      {
-        label: "Local",
-        value: sanitize(cat.site?.nome || cat.local_ocorrencia),
-        tone: "info",
-      },
-      {
-        label: "Anexos",
-        value: cat.attachments?.length || 0,
-        tone: (cat.attachments?.length || 0) > 0 ? "success" : "default",
-      },
-    ],
-  });
+  return [
+    { label: "Número", value: cat.numero },
+    { label: "Data da ocorrência", value: formatDateTime(cat.data_ocorrencia) },
+    { label: "Empresa", value: companyName || "-" },
+    { label: "CNPJ", value: companyCnpj },
+    { label: "Obra/Setor", value: resolveSafeDisplayName(cat.site?.nome) },
+    { label: "Colaborador", value: cat.worker?.nome || "-" },
+    { label: "Local", value: cat.local_ocorrencia || "-" },
+    { label: "Tipo", value: cat.tipo },
+    { label: "Gravidade", value: gravidadeLabel, tone: criticality.tone },
+    { label: "Criticidade", value: criticality.label, tone: criticality.tone },
+    { label: "Aberta em", value: cat.opened_at ? formatDateTime(cat.opened_at) : "-" },
+    {
+      label: "Em investigação em",
+      value: cat.investigated_at ? formatDateTime(cat.investigated_at) : "-",
+    },
+    { label: "Fechada em", value: cat.closed_at ? formatDateTime(cat.closed_at) : "-" },
+    { label: "Status atual", value: statusLabel, tone: catStatusTone(cat.status) },
+    { label: "Anexos", value: String(cat.attachments?.length || 0) },
+  ];
+}
 
-  drawMetadataGrid(ctx, {
-    title: "Identificação da CAT",
-    columns: 2,
-    fields: [
-      { label: "Número", value: cat.numero },
-      {
-        label: "Data da ocorrência",
-        value: formatDateTime(cat.data_ocorrencia),
-      },
-      { label: "Empresa", value: cat.company?.razao_social || cat.company_id },
-      { label: "Obra/Setor", value: cat.site?.nome || "-" },
-      { label: "Colaborador", value: cat.worker?.nome || "-" },
-      { label: "Local", value: cat.local_ocorrencia || "-" },
-      { label: "Tipo", value: cat.tipo },
-      { label: "Gravidade", value: CAT_GRAVIDADE_LABEL[cat.gravidade] ?? sanitize(cat.gravidade) },
-      {
-        label: "Aberta em",
-        value: cat.opened_at ? formatDateTime(cat.opened_at) : "-",
-      },
-      {
-        label: "Em investigação em",
-        value: cat.investigated_at ? formatDateTime(cat.investigated_at) : "-",
-      },
-      {
-        label: "Fechada em",
-        value: cat.closed_at ? formatDateTime(cat.closed_at) : "-",
-      },
-      { label: "Status atual", value: CAT_STATUS_LABEL[cat.status] ?? sanitize(cat.status) },
-    ],
-  });
-
+function drawCatNarratives(ctx: PdfContext, cat: CatRecord) {
   drawNarrativeSection(ctx, {
     title: "Descrição da ocorrência",
     content: cat.descricao,
@@ -187,6 +159,22 @@ export async function drawCatBlueprint(
         .join("\n\n"),
     });
   }
+}
+
+export async function drawCatBlueprint(
+  ctx: PdfContext,
+  autoTable: AutoTableFn,
+  cat: CatRecord,
+  code: string,
+  validationUrl: string,
+) {
+  drawMetadataGrid(ctx, {
+    title: "Identificação da CAT",
+    columns: 2,
+    fields: buildCatIdentificationFields(cat),
+  });
+
+  drawCatNarratives(ctx, cat);
 
   if ((cat.attachments || []).length) {
     drawSemanticTable(ctx, {
@@ -211,7 +199,7 @@ export async function drawCatBlueprint(
     code,
     url: validationUrl,
     signatures: buildResponsibilitySignatures(cat),
-    title: "Governança e autenticidade",
+    title: "Validação e autenticidade",
     subtitle:
       "Valide a CAT por QR Code ou código público no portal institucional.",
   });

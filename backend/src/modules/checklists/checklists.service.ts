@@ -61,6 +61,7 @@ import {
   formatBrDate,
   formatBrDateTime,
   resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
   STANDARD_PDF,
   type StandardPdfContext,
   type StandardSignatureEntry,
@@ -3267,7 +3268,7 @@ export class ChecklistsService {
       company?.cnpj,
     );
     const companyName = resolveCompanyNameWithoutCnpj(
-      company?.razao_social || checklist.company_id,
+      company?.razao_social,
       companyCnpj,
     );
     const checklistStatusLabel = formatChecklistDocumentStatus(
@@ -3277,7 +3278,7 @@ export class ChecklistsService {
     drawStandardMetadataGrid(ctx, 'Identificação e resumo do checklist', [
       { label: 'Código', value: code },
       { label: 'Título', value: checklist.titulo },
-      { label: 'Empresa', value: companyName || checklist.company_id },
+      { label: 'Empresa', value: companyName || '-' },
       { label: 'CNPJ', value: companyCnpj || '-' },
       { label: 'Categoria', value: checklist.categoria },
       { label: 'Status', value: checklistStatusLabel },
@@ -3286,10 +3287,12 @@ export class ChecklistsService {
         value: naoConformes > 0 ? 'Alta' : 'Baixa',
         tone: naoConformes > 0 ? 'danger' : 'success',
       },
-      { label: 'Validade', value: formatBrDate(checklist.data) },
       { label: 'Data', value: formatBrDate(checklist.data) },
       { label: 'Inspetor', value: checklist.inspetor?.nome },
-      { label: 'Site / Obra', value: checklist.site?.nome },
+      {
+        label: 'Site / Obra',
+        value: resolveSafeDisplayName(checklist.site?.nome),
+      },
       {
         label: 'Equipamento',
         value: checklist.equipamento || checklist.maquina,
@@ -3461,7 +3464,7 @@ export class ChecklistsService {
         date: formatBrDate(checklist.data),
         dateLabel: 'Data',
         status: checklistStatusLabel,
-        companyName: companyName || checklist.company_id,
+        companyName: companyName || '-',
         logoBase64,
         logoFormat,
         isDraft: false,

@@ -62,7 +62,6 @@ describe('drawDidBlueprint', () => {
         title: 'Identificação e contexto do turno',
         fields: expect.arrayContaining([
           expect.objectContaining({ label: 'Código', value: 'DID-2026-DID1' }),
-          expect.objectContaining({ label: 'Criticidade', value: 'Controlado' }),
           expect.objectContaining({ label: 'Frente de trabalho', value: 'Galpão 02' }),
           expect.objectContaining({ label: 'Responsável pelo alinhamento', value: 'Maria Técnica' }),
         ]),

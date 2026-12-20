@@ -30,13 +30,21 @@ import { Site } from '../sites/entities/site.entity';
 import { Training } from '../trainings/entities/training.entity';
 import { User } from '../users/entities/user.entity';
 import {
-  applyBackendPdfFooter,
-  backendPdfTheme,
-  createBackendPdfTableTheme,
-  drawBackendPdfHeader,
-  drawBackendSectionTitle,
-  getBackendLastTableY,
-} from '../../shared/services/pdf-branding';
+  applyStandardFrontendParityFooter,
+  cleanWinAnsi,
+  STANDARD_PDF,
+  type StandardPdfContext,
+  drawStandardAutoTable,
+  drawStandardGovernanceClosingBlock,
+  drawStandardMetadataGrid,
+  drawStandardNarrativeSection,
+  extractCompanyCnpj,
+  extractInlineLogoDataUrl,
+  formatBrDate,
+  formatBrDateTime,
+  resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
+} from '../../shared/services/pdf-standard-jspdf';
 
 interface DossierAttachmentLine {
   tipo: string;
@@ -98,9 +106,14 @@ interface EmployeeDossierPdfData {
   user: User;
   trainings: Training[];
   assignments: EpiAssignment[];
+  pts: Pt[];
+  cats: Cat[];
   attachmentLines: DossierAttachmentLine[];
   governedDocumentLines: DossierGovernedDocumentLine[];
   pendingGovernedDocumentLines: DossierPendingGovernedDocumentLine[];
+  documentCode: string;
+  validationUrl: string;
+  generatedAt: string;
   logoBase64?: string | null;
   logoFormat?: 'PNG' | 'JPEG';
 }
@@ -174,6 +187,7 @@ type DossierDocumentInfo = {
   kind: 'employee' | 'site';
   companyId: string;
   companyName: string | null;
+  companyCnpj?: string | null;
   generatedAt: string;
   summary: DossierDocumentSummary;
   truncation: DossierTruncationInfo;
@@ -468,15 +482,59 @@ export class DossiersService {
       user,
       trainings,
       assignments,
+      pts,
+      cats,
       attachmentLines,
       governedDocumentLines,
       pendingGovernedDocumentLines,
     } = await this.loadEmployeeDossierBundle(userId);
 
-    // ALERTA DE PERFORMANCE: Geração de PDF é síncrona e bloqueia o event loop.
-    // RECOMENDAÇÃO: Mover para um job em background (BullMQ) para não afetar a API.
-    let logoBase64: string | null = null;
-    let logoFormat: 'PNG' | 'JPEG' = 'PNG';
+    const generatedAt = new Date().toISOString();
+    const registryEntry = await this.documentRegistryService.findByDocument(
+      'dossier',
+      user.id,
+      DOSSIER_EMPLOYEE_DOCUMENT_TYPE,
+      user.company_id,
+    );
+    const documentCode =
+      registryEntry?.document_code || this.buildEmployeeDossierCode(user.id);
+    const validationUrl = this.buildDossierPublicValidationUrl(documentCode);
+    const { logoBase64, logoFormat } =
+      await this.resolveEmployeeCompanyLogo(user);
+
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    await this.buildPdf(doc, {
+      user,
+      trainings,
+      assignments,
+      pts,
+      cats,
+      attachmentLines,
+      governedDocumentLines,
+      pendingGovernedDocumentLines,
+      documentCode,
+      validationUrl,
+      generatedAt,
+      logoBase64,
+      logoFormat,
+    });
+
+    const filename = `dossie_colaborador_${user.id}_${generatedAt.slice(0, 10)}.pdf`;
+    const buffer = Buffer.from(doc.output('arraybuffer'));
+    return { filename, buffer };
+  }
+
+  private buildDossierPublicValidationUrl(code: string): string {
+    const baseUrl =
+      process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+      process.env.PUBLIC_APP_URL?.trim() ||
+      'https://app.sgsseguranca.com.br';
+    return new URL(`/validar/${encodeURIComponent(code)}`, baseUrl).toString();
+  }
+
+  private async resolveEmployeeCompanyLogo(
+    user: User,
+  ): Promise<{ logoBase64: string | null; logoFormat: 'PNG' | 'JPEG' }> {
     if (user.company?.logo_storage_key) {
       try {
         const buf = await this.documentStorageService.downloadFileBuffer(
@@ -489,29 +547,21 @@ export class DossiersService {
             'company-logo',
           ),
         );
-        logoBase64 = buf.toString('base64');
-        logoFormat = user.company.logo_content_type?.includes('png')
-          ? 'PNG'
-          : 'JPEG';
+        return {
+          logoBase64: buf.toString('base64'),
+          logoFormat: user.company.logo_content_type?.includes('png')
+            ? 'PNG'
+            : 'JPEG',
+        };
       } catch {
-        // logo inacessível — PDF gerado sem logo
+        // logo inacessível — tenta logo inline
       }
     }
-    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-    this.buildPdf(doc, {
-      user,
-      trainings,
-      assignments,
-      attachmentLines,
-      governedDocumentLines,
-      pendingGovernedDocumentLines,
-      logoBase64,
-      logoFormat,
-    });
-
-    const filename = `dossie_colaborador_${user.id}_${new Date().toISOString().slice(0, 10)}.pdf`;
-    const buffer = Buffer.from(doc.output('arraybuffer'));
-    return { filename, buffer };
+    const inline = extractInlineLogoDataUrl(user.company?.logo_url);
+    return {
+      logoBase64: inline?.base64 ?? null,
+      logoFormat: inline?.format ?? 'PNG',
+    };
   }
 
   async generateEmployeeBundleArchive(userId: string): Promise<{
@@ -577,6 +627,7 @@ export class DossiersService {
       code: documentCode,
       companyId: user.company_id,
       companyName,
+      companyCnpj: user.company?.cnpj || null,
       generatedAt,
       summary: {
         trainings: trainings.length,
@@ -672,6 +723,7 @@ export class DossiersService {
       code: documentCode,
       companyId: site.company_id,
       companyName: site.company?.razao_social || null,
+      companyCnpj: site.company?.cnpj || null,
       generatedAt,
       summary: {
         trainings: trainings.length,
@@ -789,88 +841,285 @@ export class DossiersService {
     });
   }
 
-  private buildPdf(doc: jsPDF, data: EmployeeDossierPdfData): void {
+  private formatCatStatusLabel(status?: string | null): string {
+    const map: Record<string, string> = {
+      aberta: 'Aberta',
+      investigacao: 'Em Investigação',
+      fechada: 'Fechada',
+    };
+    return status ? (map[status] ?? cleanWinAnsi(status)) : '-';
+  }
+
+  private formatCatGravidadeLabel(gravidade?: string | null): string {
+    const map: Record<string, string> = {
+      leve: 'Leve',
+      moderada: 'Moderada',
+      grave: 'Grave',
+      fatal: 'Fatal',
+    };
+    return gravidade ? (map[gravidade] ?? cleanWinAnsi(gravidade)) : '-';
+  }
+
+  private async buildPdf(
+    doc: jsPDF,
+    data: EmployeeDossierPdfData,
+  ): Promise<void> {
     const {
       user,
       trainings,
       assignments,
+      pts,
+      cats,
       attachmentLines,
       governedDocumentLines,
       pendingGovernedDocumentLines,
+      documentCode,
+      validationUrl,
+      generatedAt,
       logoBase64,
       logoFormat,
     } = data;
-    const marginX = 14;
-    const tableTheme = createBackendPdfTableTheme();
 
-    drawBackendPdfHeader(doc, {
-      title: 'Dossie de SST - Colaborador',
-      subtitle: `Gerado em: ${new Date().toLocaleString('pt-BR')}`,
-      metaRight: [`ID do colaborador: ${user.id}`],
-      marginX,
-      logoBase64,
-      logoFormat,
+    const ctx: StandardPdfContext = { doc, y: STANDARD_PDF.contentTopY };
+    const companyName = resolveCompanyNameWithoutCnpj(
+      user.company?.razao_social,
+      user.company?.cnpj,
+    );
+    const companyCnpj =
+      extractCompanyCnpj(user.company?.razao_social, user.company?.cnpj) || '-';
+    const statusLabel = user.status ? 'Ativo' : 'Inativo';
+    const summaryLine = [
+      `Treinamentos: ${trainings.length}`,
+      `EPIs: ${assignments.length}`,
+      `PTs: ${pts.length}`,
+      `CATs: ${cats.length}`,
+      `Oficiais: ${governedDocumentLines.length}`,
+      `Pendências: ${pendingGovernedDocumentLines.length}`,
+    ].join(' | ');
+
+    drawStandardMetadataGrid(ctx, 'Identificação do colaborador', [
+      { label: 'Nome', value: user.nome },
+      { label: 'CPF', value: user.cpf || '-' },
+      { label: 'Função', value: user.funcao || '-' },
+      { label: 'Perfil', value: user.profile?.nome || '-' },
+      { label: 'Empresa', value: companyName || '-' },
+      { label: 'CNPJ', value: companyCnpj },
+      { label: 'Obra/Setor', value: resolveSafeDisplayName(user.site?.nome) },
+      {
+        label: 'Status',
+        value: statusLabel,
+        tone: user.status ? 'success' : 'danger',
+      },
+      { label: 'Emitido em', value: formatBrDateTime(generatedAt) },
+      { label: 'Resumo consolidado', value: summaryLine },
+    ]);
+
+    this.drawDossierOperationalTables(ctx, {
+      trainings,
+      assignments,
+      pts,
+      cats,
+    });
+    this.drawDossierGovernanceTables(ctx, {
+      governedDocumentLines,
+      pendingGovernedDocumentLines,
+      attachmentLines,
     });
 
-    doc.setFontSize(12);
-    doc.setTextColor(...backendPdfTheme.text);
-    doc.text('Dados do colaborador', marginX, 35);
-    autoTable(doc, {
-      startY: 40,
-      head: [['Campo', 'Valor']],
-      body: [
-        ['Nome', user.nome],
-        ['Funcao', user.funcao || '-'],
-        ['Perfil', user.profile?.nome || '-'],
-        ['Obra/Setor', user.site?.nome || '-'],
-        ['Status', user.status ? 'Ativo' : 'Inativo'],
+    drawStandardNarrativeSection(
+      ctx,
+      'Síntese institucional',
+      `Dossiê consolidado do colaborador ${user.nome}, distinguindo documentos oficiais governados, pendências documentais e anexos complementares sob trilha institucional.`,
+    );
+
+    await drawStandardGovernanceClosingBlock(ctx, {
+      title: 'Validação e autenticidade',
+      subtitle:
+        'Valide o código público do dossiê para confirmar o escopo institucional desta emissão sob demanda.',
+      code: documentCode,
+      validationUrl,
+      signatures: [
+        {
+          label: 'Titular do dossiê',
+          name: cleanWinAnsi(user.nome),
+          role: cleanWinAnsi(user.funcao || 'Colaborador'),
+          date: formatBrDate(generatedAt),
+        },
       ],
-      ...tableTheme,
     });
 
-    autoTable(doc, {
-      startY: getBackendLastTableY(doc) + 6,
-      head: [['Treinamento', 'NR', 'Conclusao', 'Vencimento', 'Status']],
+    applyStandardFrontendParityFooter(
+      doc,
+      {
+        code: documentCode,
+        generatedAt: formatBrDateTime(generatedAt),
+      },
+      {
+        title: 'DOSSIÊ DE SST - COLABORADOR',
+        code: documentCode,
+        date: formatBrDateTime(generatedAt),
+        dateLabel: 'Emissão',
+        status: statusLabel,
+        version: '1',
+        companyName: companyName || '-',
+        logoBase64,
+        logoFormat,
+      },
+    );
+  }
+
+  private drawDossierOperationalTables(
+    ctx: StandardPdfContext,
+    input: {
+      trainings: Training[];
+      assignments: EpiAssignment[];
+      pts: Pt[];
+      cats: Cat[];
+    },
+  ): void {
+    const { trainings, assignments, pts, cats } = input;
+
+    drawStandardAutoTable(ctx, autoTable, {
+      title: 'Treinamentos e validade',
+      head: [['Treinamento', 'NR/Código', 'Conclusão', 'Vencimento', 'Status']],
       body:
         trainings.length > 0
           ? trainings.map((item: Training) => [
-              item.nome,
-              item.nr_codigo || '-',
-              new Date(item.data_conclusao).toLocaleDateString('pt-BR'),
-              new Date(item.data_vencimento).toLocaleDateString('pt-BR'),
+              cleanWinAnsi(item.nome),
+              cleanWinAnsi(item.nr_codigo || '-'),
+              formatBrDate(item.data_conclusao),
+              formatBrDate(item.data_vencimento),
               new Date(item.data_vencimento) < new Date()
                 ? 'Vencido'
-                : 'Valido',
+                : 'Válido',
             ])
           : [['-', '-', '-', '-', 'Nenhum treinamento encontrado']],
-      ...tableTheme,
     });
 
-    autoTable(doc, {
-      startY: getBackendLastTableY(doc) + 6,
-      head: [['EPI', 'CA', 'Validade CA', 'Status', 'Entrega', 'Devolucao']],
+    drawStandardAutoTable(ctx, autoTable, {
+      title: 'Controle de EPIs',
+      head: [['EPI', 'CA', 'Validade CA', 'Status', 'Entrega', 'Devolução']],
       body:
         assignments.length > 0
           ? assignments.map((item: EpiAssignment) => [
-              item.epi?.nome || item.epi_id,
-              item.ca || '-',
-              item.validade_ca
-                ? new Date(item.validade_ca).toLocaleDateString('pt-BR')
-                : '-',
-              item.status,
-              new Date(item.entregue_em).toLocaleDateString('pt-BR'),
-              item.devolvido_em
-                ? new Date(item.devolvido_em).toLocaleDateString('pt-BR')
-                : '-',
+              cleanWinAnsi(item.epi?.nome || item.epi_id),
+              cleanWinAnsi(item.ca || '-'),
+              item.validade_ca ? formatBrDate(item.validade_ca) : '-',
+              cleanWinAnsi(item.status),
+              formatBrDate(item.entregue_em),
+              item.devolvido_em ? formatBrDate(item.devolvido_em) : '-',
             ])
-          : [['-', '-', '-', '-', '-', 'Nenhuma ficha EPI encontrada']],
-      ...tableTheme,
+          : [['-', '-', '-', '-', '-', 'Nenhuma ficha de EPI encontrada']],
     });
 
-    this.appendGovernedDocumentIndex(doc, governedDocumentLines);
-    this.appendPendingGovernedDocumentIndex(doc, pendingGovernedDocumentLines);
-    this.appendAttachmentIndex(doc, attachmentLines);
-    applyBackendPdfFooter(doc, { marginX });
+    drawStandardAutoTable(ctx, autoTable, {
+      title: 'Permissões de trabalho relacionadas',
+      head: [['Número', 'Título', 'Status', 'Responsável', 'Período']],
+      body:
+        pts.length > 0
+          ? pts.map((item: Pt) => [
+              cleanWinAnsi(item.numero),
+              cleanWinAnsi(item.titulo),
+              cleanWinAnsi(item.status),
+              cleanWinAnsi(item.responsavel?.nome || '-'),
+              `${formatBrDateTime(item.data_hora_inicio)} até ${formatBrDateTime(item.data_hora_fim)}`,
+            ])
+          : [['-', '-', '-', '-', 'Nenhuma PT relacionada']],
+    });
+
+    drawStandardAutoTable(ctx, autoTable, {
+      title: 'CATs relacionadas',
+      head: [['Número', 'Status', 'Gravidade', 'Data', 'Descrição']],
+      body:
+        cats.length > 0
+          ? cats.map((item: Cat) => [
+              cleanWinAnsi(item.numero),
+              this.formatCatStatusLabel(item.status),
+              this.formatCatGravidadeLabel(item.gravidade),
+              formatBrDateTime(item.data_ocorrencia),
+              cleanWinAnsi(item.descricao),
+            ])
+          : [['-', '-', '-', '-', 'Nenhuma CAT relacionada']],
+      columnStyles: { 4: { cellWidth: 58 } },
+    });
+  }
+
+  private drawDossierGovernanceTables(
+    ctx: StandardPdfContext,
+    input: {
+      governedDocumentLines: DossierGovernedDocumentLine[];
+      pendingGovernedDocumentLines: DossierPendingGovernedDocumentLine[];
+      attachmentLines: DossierAttachmentLine[];
+    },
+  ): void {
+    const {
+      governedDocumentLines,
+      pendingGovernedDocumentLines,
+      attachmentLines,
+    } = input;
+
+    drawStandardAutoTable(ctx, autoTable, {
+      title: 'Índice de documentos oficiais governados',
+      head: [['Módulo', 'Referência', 'Código', 'Arquivo', 'Disponibilidade']],
+      body:
+        governedDocumentLines.length > 0
+          ? governedDocumentLines.map((item) => [
+              cleanWinAnsi(item.modulo_label),
+              cleanWinAnsi(item.referencia),
+              cleanWinAnsi(item.codigo_documento || '-'),
+              cleanWinAnsi(item.arquivo),
+              item.disponibilidade === 'ready'
+                ? 'Pronto'
+                : 'Registrado sem URL assinada',
+            ])
+          : [
+              [
+                '-',
+                '-',
+                '-',
+                '-',
+                'Nenhum documento oficial governado relacionado',
+              ],
+            ],
+      columnStyles: { 2: { cellWidth: 38 }, 3: { cellWidth: 48 } },
+    });
+
+    drawStandardAutoTable(ctx, autoTable, {
+      title: 'Pendências documentais oficiais',
+      head: [['Módulo', 'Referência', 'Status atual', 'Pendência']],
+      body:
+        pendingGovernedDocumentLines.length > 0
+          ? pendingGovernedDocumentLines.map((item) => [
+              cleanWinAnsi(item.modulo_label),
+              cleanWinAnsi(item.referencia),
+              cleanWinAnsi(item.status_atual || '-'),
+              cleanWinAnsi(item.pendencia),
+            ])
+          : [
+              [
+                '-',
+                '-',
+                '-',
+                'Nenhuma pendência documental oficial identificada',
+              ],
+            ],
+      columnStyles: { 3: { cellWidth: 62 } },
+    });
+
+    drawStandardAutoTable(ctx, autoTable, {
+      title: 'Índice de anexos de apoio e referências complementares',
+      head: [['Tipo', 'Referência', 'Arquivo', 'URL/Chave']],
+      body:
+        attachmentLines.length > 0
+          ? attachmentLines.map((item) => [
+              cleanWinAnsi(item.tipo),
+              cleanWinAnsi(item.referencia),
+              cleanWinAnsi(item.arquivo),
+              cleanWinAnsi(item.url),
+            ])
+          : [['-', '-', '-', 'Nenhum anexo complementar relacionado']],
+      columnStyles: { 2: { cellWidth: 40 }, 3: { cellWidth: 78 } },
+    });
   }
 
   private async collectEmployeeAttachments(
@@ -1093,111 +1342,6 @@ export class DossiersService {
       pendingGovernedDocumentLines,
       governedArtifacts,
     };
-  }
-
-  private appendAttachmentIndex(
-    doc: jsPDF,
-    attachmentLines: DossierAttachmentLine[],
-  ) {
-    drawBackendSectionTitle(
-      doc,
-      getBackendLastTableY(doc) + 4,
-      'Indice de anexos de apoio',
-    );
-    autoTable(doc, {
-      startY: getBackendLastTableY(doc) + 6,
-      head: [['Tipo', 'Referencia', 'Arquivo', 'URL/Chave']],
-      body:
-        attachmentLines.length > 0
-          ? attachmentLines.map((item) => [
-              item.tipo,
-              item.referencia,
-              item.arquivo,
-              item.url,
-            ])
-          : [['-', '-', '-', 'Nenhum anexo complementar relacionado']],
-      ...createBackendPdfTableTheme(),
-      styles: {
-        ...createBackendPdfTableTheme().styles,
-        fontSize: 8,
-      },
-    });
-  }
-
-  private appendGovernedDocumentIndex(
-    doc: jsPDF,
-    governedDocumentLines: DossierGovernedDocumentLine[],
-  ) {
-    drawBackendSectionTitle(
-      doc,
-      getBackendLastTableY(doc) + 4,
-      'Documentos oficiais governados',
-    );
-    autoTable(doc, {
-      startY: getBackendLastTableY(doc) + 6,
-      head: [['Modulo', 'Referencia', 'Codigo', 'Arquivo', 'Disponibilidade']],
-      body:
-        governedDocumentLines.length > 0
-          ? governedDocumentLines.map((item) => [
-              item.modulo_label,
-              item.referencia,
-              item.codigo_documento || '-',
-              item.arquivo,
-              item.disponibilidade === 'ready'
-                ? 'Pronto'
-                : 'Registrado sem URL assinada',
-            ])
-          : [
-              [
-                '-',
-                '-',
-                '-',
-                '-',
-                'Nenhum documento oficial governado relacionado',
-              ],
-            ],
-      ...createBackendPdfTableTheme(),
-      styles: {
-        ...createBackendPdfTableTheme().styles,
-        fontSize: 8,
-      },
-    });
-  }
-
-  private appendPendingGovernedDocumentIndex(
-    doc: jsPDF,
-    pendingGovernedDocumentLines: DossierPendingGovernedDocumentLine[],
-  ) {
-    drawBackendSectionTitle(
-      doc,
-      getBackendLastTableY(doc) + 4,
-      'Pendencias documentais oficiais',
-    );
-    autoTable(doc, {
-      startY: getBackendLastTableY(doc) + 6,
-      head: [['Modulo', 'Referencia', 'Status atual', 'Pendencia']],
-      body:
-        pendingGovernedDocumentLines.length > 0
-          ? pendingGovernedDocumentLines.map((item) => [
-              item.modulo_label,
-              item.referencia,
-              item.status_atual || '-',
-              item.pendencia,
-            ])
-          : [
-              [
-                '-',
-                '-',
-                '-',
-                'Nenhuma pendencia documental oficial identificada',
-              ],
-            ],
-      ...createBackendPdfTableTheme(),
-      styles: {
-        ...createBackendPdfTableTheme().styles,
-        fontSize: 8,
-      },
-    });
   }
 
   private getGovernedModuleLabel(module: GovernedDossierModule): string {

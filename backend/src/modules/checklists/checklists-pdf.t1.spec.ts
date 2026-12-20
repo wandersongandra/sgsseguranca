@@ -145,7 +145,7 @@ describe('ChecklistsService.generatePdf (Onda C1 Variante B — T1 e critérios 
       probe.setFontSize(6.8);
       expect(allText).toContain('CNPJ');
       expect(allText).toContain('CRITICIDADE');
-      expect(allText).toContain('VALIDADE');
+      expect(allText).not.toContain('VALIDADE');
       expect(allText).not.toContain('Nao Conforme');
       const sampleUrl =
         'https://app.sgsseguranca.com.br/validar/CHK-2026-0001?token=AAAA-BBBB-CCCC-DDDD&module=checklist';

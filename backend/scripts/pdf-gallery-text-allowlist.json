@@ -14,14 +14,15 @@
     "sintese",
     "sistema",
     "site/obra",
-    "tipo",
-    "v1"
+    "tipo"
   ],
   "documents": {
     "dds-template-final-assinado": [
       "atual",
       "capturada",
+      "criticidade",
       "facilitado",
+      "moderada",
       "por",
       "realizado",
       "registrados",
@@ -29,6 +30,8 @@
     ],
     "dds-template-rascunho": [
       "atual",
+      "criticidade",
+      "elaboracao",
       "facilitado",
       "por",
       "realizado",
@@ -37,7 +40,9 @@
     ],
     "did-template-executado": [
       "antes",
+      "controlado",
       "criticas",
+      "criticidade",
       "diario",
       "equipe",
       "foco",
@@ -47,10 +52,12 @@
     "did-template-rascunho": [
       "antes",
       "criticas",
+      "criticidade",
       "diario",
       "equipe",
       "foco",
       "leitura",
+      "preparacao",
       "rapida"
     ],
     "arr-template-final": [
@@ -86,6 +93,7 @@
     "arr-final-api": [
       "campo",
       "definido",
+      "do",
       "emissao",
       "enxuto",
       "equipe",
@@ -108,6 +116,7 @@
       "acompanhamento",
       "autenticidade",
       "campo",
+      "continuacao",
       "fechamento",
       "leitura",
       "lideranca",
@@ -118,12 +127,14 @@
       "rapido",
       "recursos",
       "referencia",
+      "validade",
       "volume"
     ],
     "rdo-template-rascunho": [
       "acompanhamento",
       "antes",
       "autenticidade",
+      "continuacao",
       "emissao",
       "fechamento",
       "leitura",
@@ -133,12 +144,14 @@
       "quantidad",
       "rapido",
       "referencia",
+      "validade",
       "volume"
     ],
     "rdo-template-sem-logo": [
       "acompanhamento",
       "autenticidade",
       "campo",
+      "continuacao",
       "fechamento",
       "leitura",
       "lideranca",
@@ -149,6 +162,7 @@
       "rapido",
       "recursos",
       "referencia",
+      "validade",
       "volume"
     ],
     "checklist-template-final-assinado": [
@@ -164,7 +178,8 @@
       "pendencias",
       "portal",
       "rapida",
-      "score"
+      "score",
+      "validade"
     ],
     "checklist-template-rascunho": [
       "com",
@@ -179,12 +194,121 @@
       "pendencias",
       "portal",
       "rapida",
-      "score"
+      "score",
+      "validade"
     ],
     "checklist-backend-api": [
       "assinado",
       "obra/setor",
-      "trabalho"
+      "trabalho",
+      "validade"
+    ],
+    "auditoria-template-final": [
+      "achados",
+      "compliance",
+      "criterio",
+      "criticidade",
+      "decisao",
+      "emp-001",
+      "gerencial",
+      "para",
+      "resumo",
+      "site",
+      "suporte",
+      "validade"
+    ],
+    "auditoria-template-rascunho": [
+      "achados",
+      "compliance",
+      "criterio",
+      "criticidade",
+      "decisao",
+      "emp-001",
+      "gerencial",
+      "para",
+      "resumo",
+      "site",
+      "suporte",
+      "validade"
+    ],
+    "cat-template-fechada-assinada": [
+      "adotadas",
+      "apuracao",
+      "compliance",
+      "continuacao",
+      "evolucao",
+      "inteiramente",
+      "leitura",
+      "medidas",
+      "moderate",
+      "preenchido",
+      "rastreabilidade",
+      "referencia",
+      "trabalhador",
+      "validade"
+    ],
+    "cat-template-rascunho": [
+      "adotadas",
+      "apuracao",
+      "compliance",
+      "continuacao",
+      "evolucao",
+      "inteiramente",
+      "leitura",
+      "medidas",
+      "moderate",
+      "preenchida",
+      "rastreabilidade",
+      "referencia",
+      "trabalhador",
+      "validade"
+    ],
+    "certificado-treinamento-template": [
+      "associado",
+      "comprovacao",
+      "conformidade",
+      "emp-001",
+      "impactado",
+      "leitura",
+      "moderate",
+      "objetiva",
+      "potencial",
+      "resumo",
+      "training"
+    ],
+    "dossie-colaborador-backend-api": [
+      "campo",
+      "controlado",
+      "criticidade",
+      "dados",
+      "id",
+      "nr",
+      "valor"
+    ],
+    "dossie-colaborador-template": [
+      "capacitacoes",
+      "consolidacao",
+      "controlado",
+      "criticas",
+      "criticidade",
+      "entregas",
+      "historico",
+      "leitura",
+      "liberacoes",
+      "rastreabilidade"
+    ],
+    "dossie-unidade-template": [
+      "ao",
+      "consolidacao",
+      "controlado",
+      "criticidade",
+      "documentacao",
+      "efetivo",
+      "leitura",
+      "permissoes",
+      "responsavel/colaborador",
+      "validade",
+      "vinculados"
     ]
   }
 }

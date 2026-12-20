@@ -52,7 +52,7 @@ export async function generateChecklistPdf(
     | (Checklist["company"] & { cnpj?: string })
     | undefined;
   const companyName = resolveCompanyNameWithoutCnpj(
-    checklist.company?.razao_social || checklist.company_id,
+    checklist.company?.razao_social,
     companyWithCnpj?.cnpj,
   );
 

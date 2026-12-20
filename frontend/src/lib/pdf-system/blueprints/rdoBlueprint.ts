@@ -1,6 +1,6 @@
 import type { Rdo } from "@/services/rdosService";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { extractCompanyCnpj, formatDate, resolveCompanyNameWithoutCnpj, sanitize } from "../core/format";
+import { extractCompanyCnpj, formatDate, resolveCompanyNameWithoutCnpj, resolveSafeDisplayName, sanitize } from "../core/format";
 import {
   drawEvidenceGallery,
   drawGovernanceClosingBlock,
@@ -182,7 +182,7 @@ export async function drawRdoBlueprint(
     companyWithCnpj?.cnpj,
   );
   const companyName = resolveCompanyNameWithoutCnpj(
-    rdo.company?.razao_social || rdo.company_id,
+    rdo.company?.razao_social,
     companyCnpj,
   );
 
@@ -192,15 +192,14 @@ export async function drawRdoBlueprint(
     fields: [
       { label: "Número do RDO", value: rdo.numero },
       { label: "Data do registro", value: formatDate(rdo.data) },
-      { label: "Obra / Unidade", value: rdo.site?.nome || rdo.site_id },
+      { label: "Obra / Unidade", value: resolveSafeDisplayName(rdo.site?.nome) },
       { label: "Cidade / UF", value: buildLocationLabel(rdo) },
-      { label: "Empresa", value: companyName || rdo.company_id },
+      { label: "Empresa", value: companyName || "-" },
       { label: "CNPJ", value: companyCnpj || "-" },
       { label: "Criticidade", value: buildRdoCriticality(rdo), tone: buildRdoCriticalityTone(rdo) },
-      { label: "Validade", value: formatDate(rdo.data) },
       { label: "Trabalhadores", value: totalWorkers },
       { label: "Equipamentos", value: totalEquipment },
-      { label: "Responsável", value: rdo.responsavel?.nome || rdo.responsavel_id },
+      { label: "Responsável", value: resolveSafeDisplayName(rdo.responsavel?.nome) },
       { label: "Status operacional", value: RDO_STATUS_LABEL[rdo.status] ?? sanitize(rdo.status) },
       { label: "Condição do terreno", value: rdo.condicao_terreno || "-" },
     ],

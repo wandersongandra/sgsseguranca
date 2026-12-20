@@ -4,11 +4,13 @@ import { resolveCompanyLogoDataUrl } from "./companyLogo";
 import {
   applyFooterGovernance,
   applyInstitutionalDocumentHeader,
+  applyWinAnsiFallbackToDoc,
   buildPdfFilename,
   buildValidationUrl,
   createPdfContext,
   drawDossierBlueprint,
   formatDateTime,
+  resolveCompanyNameWithoutCnpj,
   sanitize,
 } from "@/lib/pdf-system";
 
@@ -34,12 +36,6 @@ function buildDossierTitle(context: DossierContext) {
     : "DOSSIÊ DE SST - OBRA/SETOR";
 }
 
-function buildDossierSubtitle(context: DossierContext) {
-  return context.kind === "employee"
-    ? "Documento institucional consolidado de capacitação, EPI, permissões críticas e rastreabilidade laboral."
-    : "Documento institucional consolidado de efetivo, capacitação, EPI, permissões críticas e rastreabilidade operacional.";
-}
-
 function buildDossierSiteLabel(context: DossierContext) {
   if (context.kind === "employee") {
     return sanitize(context.subject.siteName || "-");
@@ -60,7 +56,9 @@ export async function generateDossierPdf(
   const { default: autoTable } = await import("jspdf-autotable");
 
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "compliance");
+  ctx.standardLayout = true;
 
   const code = buildDossierDocumentCode(context);
 
@@ -70,21 +68,20 @@ export async function generateDossierPdf(
 
   ctx.y = applyInstitutionalDocumentHeader(ctx, {
     title: buildDossierTitle(context),
-    subtitle: buildDossierSubtitle(context),
+    subtitle: "",
     code,
-    date: context.generatedAt,
-    status:
-      context.kind === "employee"
-        ? context.subject.status
-          ? "Ativo"
-          : "Inativo"
-        : context.subject.status
-          ? "Ativo"
-          : "Inativo",
+    codeLabel: "Código",
+    date: formatDateTime(context.generatedAt),
+    dateLabel: "Emissão",
+    status: context.subject.status ? "Ativo" : "Inativo",
     version: "1",
-    company: sanitize(context.companyName || context.companyId),
+    company: resolveCompanyNameWithoutCnpj(
+      context.companyName,
+      context.companyCnpj,
+    ),
     site: buildDossierSiteLabel(context),
     logoUrl,
+    compactOnRepeat: false,
   });
 
   await drawDossierBlueprint(

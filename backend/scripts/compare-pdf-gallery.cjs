@@ -340,6 +340,8 @@ function tokenizePdfText(rawText) {
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
+  // Normalize version notation ("Rev. N" / "Rev N" <-> "vN") so version numbers remain real data tokens
+  text = text.replace(/\brev\.?\s*(\d+)\b/g, 'v$1');
   const matches = text.match(/[a-z0-9]+(?:[\/.-][a-z0-9]+)*/g) || [];
   return new Set(matches);
 }
@@ -609,6 +611,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  diffDocumentTokens,
   loadTextAllowlist,
   runDataLossCheck,
   tokenizePdfText,

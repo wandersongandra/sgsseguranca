@@ -48,7 +48,7 @@ export async function generateDidPdf(
     | (Did['company'] & { cnpj?: string })
     | undefined;
   const companyName = resolveCompanyNameWithoutCnpj(
-    did.company?.razao_social || did.company_id,
+    did.company?.razao_social,
     companyWithCnpj?.cnpj,
   );
 

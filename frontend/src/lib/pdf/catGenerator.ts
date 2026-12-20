@@ -5,12 +5,14 @@ import { resolveValidationContext } from "./validationContext";
 import {
   applyFooterGovernance,
   applyInstitutionalDocumentHeader,
+  applyWinAnsiFallbackToDoc,
   buildPdfFilename,
   buildValidationUrl,
   createPdfContext,
   drawCatBlueprint,
   formatDate,
   formatDateTime,
+  resolveCompanyNameWithoutCnpj,
   sanitize,
 } from "@/lib/pdf-system";
 
@@ -18,6 +20,12 @@ type PdfOptions = {
   save?: boolean;
   output?: "base64";
   draftWatermark?: boolean;
+};
+
+const CAT_HEADER_STATUS_LABEL: Record<string, string> = {
+  aberta: "Aberta",
+  investigacao: "Em Investigação",
+  fechada: "Fechada",
 };
 
 export function buildCatDocumentCode(
@@ -38,24 +46,32 @@ export async function generateCatPdf(
   const { default: autoTable } = await import("jspdf-autotable");
 
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "compliance");
+  ctx.standardLayout = true;
 
   const validationContext = await resolveValidationContext("cats", cat.id);
   const code = validationContext.documentCode || buildCatDocumentCode(cat);
+  const headerNumber = cat.numero?.trim() ? sanitize(cat.numero) : code;
 
   const logoUrl = await resolveCompanyLogoDataUrl(cat.company);
 
   ctx.y = applyInstitutionalDocumentHeader(ctx, {
     title: "COMUNICAÇÃO DE ACIDENTE DE TRABALHO",
-    subtitle:
-      "Documento institucional de registro, apuração, fechamento e rastreabilidade de acidente ocupacional.",
-    code,
+    subtitle: "",
+    code: headerNumber,
+    codeLabel: cat.numero?.trim() ? "Nº" : "Código",
     date: formatDate(cat.data_ocorrencia),
-    status: sanitize(cat.status),
+    dateLabel: "Data",
+    status: CAT_HEADER_STATUS_LABEL[cat.status] ?? sanitize(cat.status),
     version: "1",
-    company: sanitize(cat.company?.razao_social || cat.company_id),
+    company: resolveCompanyNameWithoutCnpj(
+      cat.company?.razao_social,
+      cat.company?.cnpj,
+    ),
     site: sanitize(cat.site?.nome || cat.local_ocorrencia),
     logoUrl,
+    compactOnRepeat: false,
   });
 
   await drawCatBlueprint(
