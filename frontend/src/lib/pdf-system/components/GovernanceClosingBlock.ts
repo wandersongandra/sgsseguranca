@@ -281,18 +281,7 @@ function drawValidationPanel(
 ) {
   const { doc, theme } = ctx;
 
-  if (ctx.pilotStandardLayout) {
-    doc.setDrawColor(203, 213, 225);
-  } else {
-    doc.setDrawColor(...theme.tone.border);
-  }
-  doc.setLineWidth(ctx.pilotStandardLayout ? 0.18 : 0.2);
-  doc.rect(x, y, width, height, "S");
-
-  if (!ctx.pilotStandardLayout) {
-    doc.setFillColor(...palette.accent);
-    doc.rect(x, y, 1.8, height, "F");
-  }
+  drawValidationFrame(ctx, x, y, width, height, palette);
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(theme.typography.caption);
@@ -329,6 +318,59 @@ function drawValidationPanel(
       ) as string[])
     : [];
 
+  drawValidationTextLines(ctx, {
+    textX,
+    textWidth,
+    qrY,
+    subtitleLines,
+    codeLines,
+    hashLines,
+    url,
+  });
+
+  drawValidationStatus(ctx, x, y, width, height, draft);
+}
+
+function drawValidationFrame(
+  ctx: PdfContext,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  palette: ClosingPalette,
+) {
+  const { doc, theme } = ctx;
+
+  if (ctx.pilotStandardLayout) {
+    doc.setDrawColor(203, 213, 225);
+  } else {
+    doc.setDrawColor(...theme.tone.border);
+  }
+  doc.setLineWidth(ctx.pilotStandardLayout ? 0.18 : 0.2);
+  doc.rect(x, y, width, height, "S");
+
+  if (!ctx.pilotStandardLayout) {
+    doc.setFillColor(...palette.accent);
+    doc.rect(x, y, 1.8, height, "F");
+  }
+}
+
+function drawValidationTextLines(
+  ctx: PdfContext,
+  params: {
+    textX: number;
+    textWidth: number;
+    qrY: number;
+    subtitleLines: string[];
+    codeLines: string[];
+    hashLines: string[];
+    url?: string;
+  },
+) {
+  const { doc, theme } = ctx;
+  const { textX, textWidth, qrY, subtitleLines, codeLines, hashLines, url } =
+    params;
+
   doc.setFont("helvetica", "normal");
   doc.setFontSize(theme.typography.bodySm);
   doc.setTextColor(...theme.tone.textSecondary);
@@ -358,6 +400,17 @@ function drawValidationPanel(
     doc.setTextColor(...theme.tone.textMuted);
     doc.text(hashLines, textX, nextY);
   }
+}
+
+function drawValidationStatus(
+  ctx: PdfContext,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  draft: boolean,
+) {
+  const { doc, theme } = ctx;
 
   if (ctx.pilotStandardLayout) {
     doc.setFont("helvetica", "bold");
@@ -384,6 +437,61 @@ function drawValidationPanel(
   }
 }
 
+function drawClosingSectionHeader(
+  ctx: PdfContext,
+  title: string,
+  palette: ClosingPalette,
+) {
+  const { doc, margin, contentWidth, theme } = ctx;
+
+  if (ctx.pilotStandardLayout) {
+    // Variante B ("SGS forte"): barra industrialBlue (#1F4E79) com texto branco (#FFFFFF)
+    doc.setFillColor(31, 78, 121);
+    doc.setDrawColor(31, 78, 121);
+    doc.setLineWidth(0.18);
+    doc.rect(margin, ctx.y, contentWidth, 8.8, "FD");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.5);
+    doc.setTextColor(255, 255, 255);
+    doc.text(title.toUpperCase(), margin + 3.5, ctx.y + 6);
+  } else {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(theme.typography.headingSm);
+    doc.setTextColor(...theme.tone.textPrimary);
+    doc.text(title, margin, ctx.y + 5.8);
+
+    doc.setDrawColor(...palette.accent);
+    doc.setLineWidth(0.45);
+    doc.line(margin, ctx.y + 8.5, margin + 30, ctx.y + 8.5);
+    doc.setDrawColor(...theme.tone.border);
+    doc.setLineWidth(0.18);
+    doc.line(margin + 32, ctx.y + 8.5, margin + contentWidth, ctx.y + 8.5);
+  }
+}
+
+function drawSignatureContinuationHeader(
+  ctx: PdfContext,
+  title: string,
+  palette: ClosingPalette,
+) {
+  const { doc, margin, contentWidth, theme } = ctx;
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(theme.typography.headingSm);
+  doc.setTextColor(...theme.tone.textPrimary);
+  doc.text(
+    `${title} - assinaturas complementares`,
+    margin,
+    ctx.y + 5.8,
+  );
+  doc.setDrawColor(...palette.accent);
+  doc.setLineWidth(0.45);
+  doc.line(margin, ctx.y + 8.5, margin + 30, ctx.y + 8.5);
+  doc.setDrawColor(...theme.tone.border);
+  doc.setLineWidth(0.18);
+  doc.line(margin + 32, ctx.y + 8.5, margin + contentWidth, ctx.y + 8.5);
+}
+
 export async function drawGovernanceClosingBlock(
   ctx: PdfContext,
   options: GovernanceClosingBlockOptions,
@@ -407,6 +515,74 @@ export async function drawGovernanceClosingBlock(
     color: { dark: "#0f172a", light: "#ffffff" },
   });
 
+  const layout = computeClosingLayout(ctx, signatures, subtitle, options);
+  const {
+    hasSignatures,
+    gap,
+    validationW,
+    signatureW,
+    firstSignatures,
+    bodyHeight,
+    totalHeight,
+  } = layout;
+  const { remainingSignatures } = layout;
+
+  drawClosingSectionHeader(ctx, title, palette);
+
+  const innerY = ctx.y + 11.5;
+  if (hasSignatures) {
+    drawSignaturePanel(
+      ctx,
+      margin,
+      innerY,
+      signatureW,
+      bodyHeight,
+      firstSignatures,
+      palette,
+    );
+  }
+
+  const validationX = hasSignatures
+    ? margin + signatureW + gap
+    : margin;
+  drawValidationPanel(
+    ctx,
+    validationX,
+    innerY,
+    hasSignatures ? validationW : contentWidth,
+    bodyHeight,
+    subtitle,
+    options.code,
+    options.hash,
+    qrDataUrl,
+    options.draft ?? Boolean(ctx.isDraft),
+    palette,
+    options.url,
+  );
+
+  moveY(ctx, totalHeight + theme.spacing.sectionGap);
+
+  drawRemainingSignaturePages(ctx, remainingSignatures, title, palette);
+}
+
+type ClosingLayout = {
+  hasSignatures: boolean;
+  gap: number;
+  validationW: number;
+  signatureW: number;
+  firstSignatures: AuthoritySignature[];
+  remainingSignatures: AuthoritySignature[];
+  bodyHeight: number;
+  totalHeight: number;
+};
+
+function computeClosingLayout(
+  ctx: PdfContext,
+  signatures: AuthoritySignature[],
+  subtitle: string,
+  options: GovernanceClosingBlockOptions,
+): ClosingLayout {
+  const { contentWidth } = ctx;
   const hasSignatures = signatures.length > 0;
   const gap = 5;
   const validationW = hasSignatures
@@ -457,62 +633,25 @@ export async function drawGovernanceClosingBlock(
     totalHeight = bodyHeight + 15;
   }
 
-  if (ctx.pilotStandardLayout) {
-    // Variante B ("SGS forte"): barra industrialBlue (#1F4E79) com texto branco (#FFFFFF)
-    doc.setFillColor(31, 78, 121);
-    doc.setDrawColor(31, 78, 121);
-    doc.setLineWidth(0.18);
-    doc.rect(margin, ctx.y, contentWidth, 8.8, "FD");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8.5);
-    doc.setTextColor(255, 255, 255);
-    doc.text(title.toUpperCase(), margin + 3.5, ctx.y + 6);
-  } else {
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(theme.typography.headingSm);
-    doc.setTextColor(...theme.tone.textPrimary);
-    doc.text(title, margin, ctx.y + 5.8);
-
-    doc.setDrawColor(...palette.accent);
-    doc.setLineWidth(0.45);
-    doc.line(margin, ctx.y + 8.5, margin + 30, ctx.y + 8.5);
-    doc.setDrawColor(...theme.tone.border);
-    doc.setLineWidth(0.18);
-    doc.line(margin + 32, ctx.y + 8.5, margin + contentWidth, ctx.y + 8.5);
-  }
-
-  const innerY = ctx.y + 11.5;
-  if (hasSignatures) {
-    drawSignaturePanel(
-      ctx,
-      margin,
-      innerY,
-      signatureW,
-      bodyHeight,
-      firstSignatures,
-      palette,
-    );
-  }
-
-  const validationX = hasSignatures
-    ? margin + signatureW + gap
-    : margin;
-  drawValidationPanel(
-    ctx,
-    validationX,
-    innerY,
-    hasSignatures ? validationW : contentWidth,
+  return {
+    hasSignatures,
+    gap,
+    validationW,
+    signatureW,
+    firstSignatures,
+    remainingSignatures,
     bodyHeight,
-    subtitle,
-    options.code,
-    options.hash,
-    qrDataUrl,
-    options.draft ?? Boolean(ctx.isDraft),
-    palette,
-    options.url,
-  );
+    totalHeight,
+  };
+}
 
-  moveY(ctx, totalHeight + theme.spacing.sectionGap);
+function drawRemainingSignaturePages(
+  ctx: PdfContext,
+  remainingSignatures: AuthoritySignature[],
+  title: string,
+  palette: ClosingPalette,
+) {
+  const { margin, contentWidth, theme } = ctx;
 
   let cursor = 0;
   while (cursor < remainingSignatures.length) {
@@ -528,20 +667,7 @@ export async function drawGovernanceClosingBlock(
 
     ensureSpace(ctx, continuationTotalHeight + 4);
 
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(theme.typography.headingSm);
-    doc.setTextColor(...theme.tone.textPrimary);
-    doc.text(
-      `${title} - assinaturas complementares`,
-      margin,
-      ctx.y + 5.8,
-    );
-    doc.setDrawColor(...palette.accent);
-    doc.setLineWidth(0.45);
-    doc.line(margin, ctx.y + 8.5, margin + 30, ctx.y + 8.5);
-    doc.setDrawColor(...theme.tone.border);
-    doc.setLineWidth(0.18);
-    doc.line(margin + 32, ctx.y + 8.5, margin + contentWidth, ctx.y + 8.5);
+    drawSignatureContinuationHeader(ctx, title, palette);
 
     drawSignaturePanel(
       ctx,
