@@ -119,6 +119,13 @@ describe('ChecklistsService.generatePdf (Onda C1 Variante B — T1 e critérios 
       expect(allText).toContain('Cabo de aço sem fios rompidos?');
       expect(allText).toContain('>= 10t -> aprovação OK.');
       expect(allText).toContain('Eng. Paula Ribeiro');
+      expect(allText).toContain('ASSINATURA DIGITAL');
+      expect(captured.map((s) => s.trim().toUpperCase())).not.toContain(
+        'DIGITAL',
+      );
+      expect(captured.map((s) => s.trim().toUpperCase())).not.toContain(
+        'DRAWN',
+      );
       expect(compact).toContain('/validar/CHK-');
       expect(compact).toContain('token=AAAA-BBBB-CCCC-DDDD');
       expect(allText).not.toContain('...');
