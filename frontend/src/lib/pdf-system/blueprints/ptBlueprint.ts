@@ -3,9 +3,7 @@ import type { Signature } from "@/services/signaturesService";
 import type { AutoTableFn, PdfContext } from "../core/types";
 import { formatDate, formatDateTime, sanitize } from "../core/format";
 import {
-  drawDocumentIdentityRail,
   drawEvidenceGallery,
-  drawExecutiveSummaryStrip,
   drawGovernanceClosingBlock,
   drawMetadataGrid,
   drawNarrativeSection,
@@ -348,14 +346,7 @@ export async function drawPtBlueprint(
   validationUrl: string,
   options?: PtBlueprintOptions,
 ) {
-  const status = (pt.status || "").toLowerCase();
-  const tone = status.includes("cancel")
-    ? "danger"
-    : status.includes("pend")
-      ? "warning"
-      : status.includes("aprov")
-        ? "success"
-        : "info";
+
   const visibleChecklistGroups = resolveVisibleChecklistGroups([
     {
       title: "Checklist trabalho em altura",
@@ -399,56 +390,37 @@ export async function drawPtBlueprint(
     ? "Previsto pelo checklist de trabalho a quente"
     : undefined;
 
-  drawDocumentIdentityRail(ctx, {
-    documentType: "PT",
-    criticality: buildCriticality(pt),
-    validity: validityWindow,
-    documentClass: "Permissão de Trabalho",
-  });
+  const companyRecord = (
+    pt as Pt & { company?: { razao_social?: string; cnpj?: string } }
+  ).company;
 
-  drawExecutiveSummaryStrip(ctx, {
-    title: "Liberação executiva",
-    summary:
-      "Documento de autorização para atividade crítica com requisitos mandatórios, checklist técnico e responsabilização formal.",
-    metrics: [
-      { label: "Número", value: sanitize(pt.numero), tone: "info" },
-      { label: "Status", value: sanitize(pt.status), tone },
+  drawMetadataGrid(ctx, {
+    title: "Identificação e liberação",
+    columns: 2,
+    fields: [
+      {
+        label: "Empresa",
+        value: companyRecord?.razao_social || pt.company_id,
+      },
+      { label: "CNPJ", value: companyRecord?.cnpj || "-" },
+      { label: "Número", value: pt.numero },
+      { label: "Título", value: pt.titulo },
+      { label: "Site/Obra", value: pt.site?.nome },
+      { label: "Responsável", value: pt.responsavel?.nome },
+      { label: "APR vinculada", value: aprReference },
+      { label: "Criticidade", value: buildCriticality(pt) },
+      { label: "Vigência", value: validityWindow },
+      { label: "Início", value: formatDateTime(pt.data_hora_inicio) },
+      { label: "Fim", value: formatDateTime(pt.data_hora_fim) },
+      { label: "Status", value: pt.status },
       {
         label: "Prontidão",
         value: readiness.ready ? "Pronta" : "Bloqueada",
-        tone: readiness.ready ? "success" : "warning",
-      },
-      {
-        label: "Responsável",
-        value: sanitize(pt.responsavel?.nome),
-        tone: "default",
       },
       {
         label: "Assinaturas",
         value: `${readiness.signedCount}/${readiness.requiredSignatureCount || 0}`,
-        tone: "default",
       },
-      {
-        label: "Risco residual",
-        value: riskResidual,
-        tone: riskResidual === "HIGH" || riskResidual === "CRITICAL" ? "warning" : "info",
-      },
-      { label: "Site", value: sanitize(pt.site?.nome), tone: "info" },
-    ],
-  });
-
-  drawMetadataGrid(ctx, {
-    title: "Dados de liberação",
-    columns: 2,
-    fields: [
-      { label: "Número", value: pt.numero },
-      { label: "Título", value: pt.titulo },
-      { label: "Responsável", value: pt.responsavel?.nome },
-      { label: "Site/Obra", value: pt.site?.nome },
-      { label: "APR vinculada", value: aprReference },
-      { label: "Início", value: formatDateTime(pt.data_hora_inicio) },
-      { label: "Fim", value: formatDateTime(pt.data_hora_fim) },
-      { label: "Status", value: pt.status },
     ],
   });
 
@@ -898,7 +870,7 @@ export async function drawPtBlueprint(
     code,
     hash: options?.finalPdfHash ?? undefined,
     url: validationUrl,
-    title: "Governança, autenticidade e autorização",
+    title: "Autenticidade e assinaturas",
     subtitle: ctx.isDraft
       ? "Prévia local para revisão interna. A emissão oficial exige fluxo governado no SGS."
       : "Documento válido para auditoria por QR code e identificador público.",

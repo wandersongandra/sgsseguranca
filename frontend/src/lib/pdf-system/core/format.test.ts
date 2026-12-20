@@ -2,6 +2,7 @@ import {
   buildDocumentCode,
   buildValidationUrl,
   formatDate,
+  normalizeWinAnsiText,
   sanitize,
   wrapLongTokens,
 } from './format';
@@ -76,5 +77,47 @@ describe('sanitize', () => {
     const sanitized = sanitize(longToken);
 
     expect(sanitized).toContain(' ');
+  });
+});
+
+describe('T5 WinAnsi glyph fallback (normalizeWinAnsiText)', () => {
+  it('aplica o mapa explícito de símbolos sem descartar caracteres', () => {
+    expect(normalizeWinAnsiText('O2 ≥ 19.5% e ≤ 23.5%')).toBe(
+      'O2 >= 19.5% e <= 23.5%',
+    );
+    expect(normalizeWinAnsiText('Entrada → Isolamento ← Saída')).toBe(
+      'Entrada -> Isolamento <- Saída',
+    );
+    expect(normalizeWinAnsiText('Item ✓ ✔ ✗ ✘')).toBe('Item OK OK X X');
+    expect(normalizeWinAnsiText('CO₂ H₂S • item — fim…')).toBe(
+      'CO2 H2S - item - fim...',
+    );
+  });
+
+  it('preserva integralmente a acentuação pt-BR e símbolos WinAnsi nativos', () => {
+    const ptBr = 'Atenção: inspeção técnica nº 12 — 3ª revisão § 4º (25°C, R$ 100,00)';
+    expect(normalizeWinAnsiText(ptBr)).toBe(
+      'Atenção: inspeção técnica nº 12 - 3ª revisão § 4º (25°C, R$ 100,00)',
+    );
+  });
+
+  it('substitui emojis e caracteres fora de WinAnsi por "?" sem desaparecer silenciosamente', () => {
+    expect(normalizeWinAnsiText('Alerta ⚠️ fogo 🔥 ok ✅ foguete 🚀')).toBe(
+      'Alerta ? fogo ? ok ? foguete ?',
+    );
+    expect(normalizeWinAnsiText('Resistência Ω ≠ ∞')).toBe(
+      'Resistência ? ? ?',
+    );
+  });
+
+  it('nunca muta o objeto de entrada original', () => {
+    const storedRecord = {
+      titulo: 'Inspeção ≥ 10m ⚠️',
+      nota: 'Checklist ✓ → aprovado',
+    };
+    const snapshot = { ...storedRecord };
+    const rendered = sanitize(storedRecord.titulo);
+    expect(rendered).toBe('Inspeção >= 10m ?');
+    expect(storedRecord).toEqual(snapshot);
   });
 });

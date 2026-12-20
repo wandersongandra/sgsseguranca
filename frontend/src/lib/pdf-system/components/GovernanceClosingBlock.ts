@@ -54,6 +54,7 @@ function estimateValidationPanelHeight(
   subtitle: string,
   code: string,
   hash?: string,
+  url?: string,
 ) {
   const textWidth = Math.max(35, width - 32);
   const subtitleLines = ctx.doc.splitTextToSize(subtitle, textWidth) as string[];
@@ -61,6 +62,10 @@ function estimateValidationPanelHeight(
     `Código: ${wrapLongToken(sanitize(code), 24)}`,
     textWidth,
   ) as string[];
+  const urlLines =
+    ctx.pilotStandardLayout && url
+      ? (ctx.doc.splitTextToSize(url, textWidth) as string[])
+      : [];
   const hashLines = hash
     ? (ctx.doc.splitTextToSize(
         `Hash: ${wrapLongToken(hash, 28)}`,
@@ -69,12 +74,13 @@ function estimateValidationPanelHeight(
     : [];
 
   return Math.max(
-    36,
+    40,
     13 +
       subtitleLines.length * 3.4 +
       codeLines.length * 3.4 +
+      urlLines.length * 3.1 +
       hashLines.length * 3 +
-      9,
+      11,
   );
 }
 
@@ -211,15 +217,22 @@ function drawValidationPanel(
   qrDataUrl: string,
   draft: boolean,
   palette: ClosingPalette,
+  url?: string,
 ) {
   const { doc, theme } = ctx;
 
-  doc.setDrawColor(...theme.tone.border);
-  doc.setLineWidth(0.2);
+  if (ctx.pilotStandardLayout) {
+    doc.setDrawColor(203, 213, 225);
+  } else {
+    doc.setDrawColor(...theme.tone.border);
+  }
+  doc.setLineWidth(ctx.pilotStandardLayout ? 0.18 : 0.2);
   doc.rect(x, y, width, height, "S");
 
-  doc.setFillColor(...palette.accent);
-  doc.rect(x, y, 1.8, height, "F");
+  if (!ctx.pilotStandardLayout) {
+    doc.setFillColor(...palette.accent);
+    doc.rect(x, y, 1.8, height, "F");
+  }
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(theme.typography.caption);
@@ -259,26 +272,46 @@ function drawValidationPanel(
   doc.setTextColor(...theme.tone.textPrimary);
   doc.text(codeLines, textX, codeY);
 
+  let nextY = codeY + codeLines.length * 3.5 + 1.5;
+  if (ctx.pilotStandardLayout && url) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.5);
+    doc.setTextColor(31, 78, 121);
+    const urlLines = doc.splitTextToSize(url, textWidth) as string[];
+    doc.text(urlLines, textX, nextY);
+    nextY += urlLines.length * 3.1 + 1.2;
+  }
+
   if (hashLines.length) {
-    const hashY = codeY + codeLines.length * 3.5 + 2;
     doc.setFont("courier", "normal");
     doc.setFontSize(5.8);
     doc.setTextColor(...theme.tone.textMuted);
-    doc.text(hashLines, textX, hashY);
+    doc.text(hashLines, textX, nextY);
   }
 
-  const badgeLabel = draft ? "RASCUNHO" : "DOCUMENTO VÁLIDO";
-  const badgeColor: PdfRgb = draft ? [180, 83, 9] : [22, 101, 52];
-  const badgeW = draft ? 21 : 31;
+  if (ctx.pilotStandardLayout) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7);
+    doc.setTextColor(15, 23, 42);
+    doc.text(
+      draft ? "Status: Rascunho — prévia não oficial" : "Status: Documento final válido",
+      x + 4.5,
+      y + height - 3.2,
+    );
+  } else {
+    const badgeLabel = draft ? "RASCUNHO" : "DOCUMENTO VÁLIDO";
+    const badgeColor: PdfRgb = draft ? [180, 83, 9] : [22, 101, 52];
+    const badgeW = draft ? 21 : 31;
 
-  doc.setFillColor(...badgeColor);
-  doc.rect(x + width - badgeW - 4, y + height - 8.2, badgeW, 5.2, "F");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(theme.typography.caption);
-  doc.setTextColor(255, 255, 255);
-  doc.text(badgeLabel, x + width - badgeW / 2 - 4, y + height - 4.6, {
-    align: "center",
-  });
+    doc.setFillColor(...badgeColor);
+    doc.rect(x + width - badgeW - 4, y + height - 8.2, badgeW, 5.2, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(theme.typography.caption);
+    doc.setTextColor(255, 255, 255);
+    doc.text(badgeLabel, x + width - badgeW / 2 - 4, y + height - 4.6, {
+      align: "center",
+    });
+  }
 }
 
 export async function drawGovernanceClosingBlock(
@@ -319,6 +352,7 @@ export async function drawGovernanceClosingBlock(
     subtitle,
     options.code,
     options.hash,
+    options.url,
   );
 
   let availableFirstBodyHeight = Math.max(32, getRemainingHeight(ctx) - 18);
@@ -353,17 +387,29 @@ export async function drawGovernanceClosingBlock(
     totalHeight = bodyHeight + 15;
   }
 
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(theme.typography.headingSm);
-  doc.setTextColor(...theme.tone.textPrimary);
-  doc.text(title, margin, ctx.y + 5.8);
+  if (ctx.pilotStandardLayout) {
+    // Variante B ("SGS forte"): barra industrialBlue (#1F4E79) com texto branco (#FFFFFF)
+    doc.setFillColor(31, 78, 121);
+    doc.setDrawColor(31, 78, 121);
+    doc.setLineWidth(0.18);
+    doc.rect(margin, ctx.y, contentWidth, 8.8, "FD");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.5);
+    doc.setTextColor(255, 255, 255);
+    doc.text(title.toUpperCase(), margin + 3.5, ctx.y + 6);
+  } else {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(theme.typography.headingSm);
+    doc.setTextColor(...theme.tone.textPrimary);
+    doc.text(title, margin, ctx.y + 5.8);
 
-  doc.setDrawColor(...palette.accent);
-  doc.setLineWidth(0.45);
-  doc.line(margin, ctx.y + 8.5, margin + 30, ctx.y + 8.5);
-  doc.setDrawColor(...theme.tone.border);
-  doc.setLineWidth(0.18);
-  doc.line(margin + 32, ctx.y + 8.5, margin + contentWidth, ctx.y + 8.5);
+    doc.setDrawColor(...palette.accent);
+    doc.setLineWidth(0.45);
+    doc.line(margin, ctx.y + 8.5, margin + 30, ctx.y + 8.5);
+    doc.setDrawColor(...theme.tone.border);
+    doc.setLineWidth(0.18);
+    doc.line(margin + 32, ctx.y + 8.5, margin + contentWidth, ctx.y + 8.5);
+  }
 
   const innerY = ctx.y + 11.5;
   if (hasSignatures) {
@@ -393,6 +439,7 @@ export async function drawGovernanceClosingBlock(
     qrDataUrl,
     options.draft ?? Boolean(ctx.isDraft),
     palette,
+    options.url,
   );
 
   moveY(ctx, totalHeight + theme.spacing.sectionGap);

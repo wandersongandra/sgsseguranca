@@ -382,16 +382,22 @@ export function drawSemanticTable(ctx: PdfContext, options: SemanticTableOptions
   const tone = paletteForTone(ctx, options.tone || "default");
   const drawTitleBar = (title: string, y: number) => {
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(theme.typography.headingSm);
+    doc.setFontSize(ctx.pilotStandardLayout ? 9.5 : theme.typography.headingSm);
     doc.setTextColor(...theme.tone.textPrimary);
     doc.text(title, margin, y + 5.8);
 
-    doc.setDrawColor(...tone.accent);
-    doc.setLineWidth(0.45);
-    doc.line(margin, y + 8.4, margin + 30, y + 8.4);
-    doc.setDrawColor(...theme.tone.border);
-    doc.setLineWidth(0.18);
-    doc.line(margin + 32, y + 8.4, margin + contentWidth, y + 8.4);
+    if (ctx.pilotStandardLayout) {
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.18);
+      doc.line(margin, y + 8.2, margin + contentWidth, y + 8.2);
+    } else {
+      doc.setDrawColor(...tone.accent);
+      doc.setLineWidth(0.45);
+      doc.line(margin, y + 8.4, margin + 30, y + 8.4);
+      doc.setDrawColor(...theme.tone.border);
+      doc.setLineWidth(0.18);
+      doc.line(margin + 32, y + 8.4, margin + contentWidth, y + 8.4);
+    }
   };
   const normalizedHead = options.head.map((row) =>
     row.map((cell) => softWrapLongTokens(String(cell))),
@@ -412,7 +418,9 @@ export function drawSemanticTable(ctx: PdfContext, options: SemanticTableOptions
       left: margin,
       right: margin,
       top: (ctx.pageTop ?? margin) + 10.5,
+      bottom: ctx.pilotStandardLayout ? 20 : undefined,
     },
+    showHead: "everyPage",
     head: normalizedHead,
     body: normalizedBody,
     theme: "grid",
@@ -420,21 +428,32 @@ export function drawSemanticTable(ctx: PdfContext, options: SemanticTableOptions
       font: "helvetica",
       fontSize: 8.2,
       textColor: theme.tone.textPrimary,
-      lineColor: theme.tone.border,
-      lineWidth: 0.16,
+      lineColor: ctx.pilotStandardLayout ? [203, 213, 225] : theme.tone.border,
+      lineWidth: ctx.pilotStandardLayout ? 0.18 : 0.16,
       cellPadding: 2.25,
       overflow: "linebreak",
       valign: "top",
     },
-    headStyles: {
-      fillColor: theme.tone.brandStrong,
-      textColor: theme.tone.brandOn,
-      fontStyle: "bold",
-      fontSize: 7.5,
-      cellPadding: 2.15,
-    },
+    headStyles: ctx.pilotStandardLayout
+      ? {
+          // Variante B ("SGS forte"): cabeçalho industrialBlue (#1F4E79) e texto branco (#FFFFFF)
+          fillColor: [31, 78, 121],
+          textColor: [255, 255, 255],
+          lineColor: [31, 78, 121],
+          lineWidth: 0.18,
+          fontStyle: "bold",
+          fontSize: 7.6,
+          cellPadding: 2.15,
+        }
+      : {
+          fillColor: theme.tone.brandStrong,
+          textColor: theme.tone.brandOn,
+          fontStyle: "bold",
+          fontSize: 7.5,
+          cellPadding: 2.15,
+        },
     alternateRowStyles: {
-      fillColor: [248, 250, 252],
+      fillColor: ctx.pilotStandardLayout ? [255, 255, 255] : [248, 250, 252],
     },
     willDrawPage: (data: { pageNumber?: number }) => {
       if ((data.pageNumber || 1) <= 1) return;
@@ -451,7 +470,9 @@ export function drawSemanticTable(ctx: PdfContext, options: SemanticTableOptions
       const style = semanticCellStyle(ctx, raw, headerValue, options.semanticRules);
       if (!style) return;
       data.cell.styles.textColor = style.textColor;
-      data.cell.styles.fillColor = style.fillColor;
+      if (!ctx.pilotStandardLayout) {
+        data.cell.styles.fillColor = style.fillColor;
+      }
       data.cell.styles.fontStyle = style.fontStyle;
     },
     ...options.overrides,

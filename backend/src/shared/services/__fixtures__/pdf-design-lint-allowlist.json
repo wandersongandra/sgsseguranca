@@ -11,10 +11,6 @@
       "borderRadiusGt2px": 8,
       "nonStandardFonts": 2
     },
-    "backend/src/modules/nonconformities/services/nonconformities-pdf.service.ts": {
-      "borderRadiusGt2px": 13,
-      "nonStandardFonts": 2
-    },
     "backend/src/modules/photographic-reports/photographic-reports.renderer.ts": {
       "borderRadiusGt2px": 10,
       "nonStandardFonts": 2

@@ -66,17 +66,28 @@ export function applyDocumentFooter(
     const footerRuleY = pageHeight - 13.5;
     const footerPrimaryTextY = pageHeight - 8.3;
     const footerSecondaryTextY = pageHeight - 4.3;
-    ctx.doc.setDrawColor(...ctx.theme.tone.brand);
-    ctx.doc.setLineWidth(0.4);
-    ctx.doc.line(ctx.margin, footerRuleY, ctx.margin + 24, footerRuleY);
-    ctx.doc.setDrawColor(...ctx.theme.tone.border);
-    ctx.doc.setLineWidth(0.16);
-    ctx.doc.line(ctx.margin + 26, footerRuleY, pageWidth - ctx.margin, footerRuleY);
+    if (ctx.pilotStandardLayout) {
+      ctx.doc.setDrawColor(203, 213, 225);
+      ctx.doc.setLineWidth(0.18);
+      ctx.doc.line(ctx.margin, footerRuleY, pageWidth - ctx.margin, footerRuleY);
 
-    ctx.doc.setFont('helvetica', 'bold');
-    ctx.doc.setFontSize(ctx.theme.typography.caption);
-    ctx.doc.setTextColor(...ctx.theme.tone.textSecondary);
-    ctx.doc.text(issuer, ctx.margin, footerPrimaryTextY);
+      ctx.doc.setFont('helvetica', 'bold');
+      ctx.doc.setFontSize(7);
+      ctx.doc.setTextColor(15, 23, 42);
+      ctx.doc.text('Emitido pelo SGS', ctx.margin, footerPrimaryTextY);
+    } else {
+      ctx.doc.setDrawColor(...ctx.theme.tone.brand);
+      ctx.doc.setLineWidth(0.4);
+      ctx.doc.line(ctx.margin, footerRuleY, ctx.margin + 24, footerRuleY);
+      ctx.doc.setDrawColor(...ctx.theme.tone.border);
+      ctx.doc.setLineWidth(0.16);
+      ctx.doc.line(ctx.margin + 26, footerRuleY, pageWidth - ctx.margin, footerRuleY);
+
+      ctx.doc.setFont('helvetica', 'bold');
+      ctx.doc.setFontSize(ctx.theme.typography.caption);
+      ctx.doc.setTextColor(...ctx.theme.tone.textSecondary);
+      ctx.doc.text(issuer, ctx.margin, footerPrimaryTextY);
+    }
 
     ctx.doc.setFont('courier', 'normal');
     ctx.doc.setFontSize(Math.max(5.8, ctx.theme.typography.caption - 0.4));

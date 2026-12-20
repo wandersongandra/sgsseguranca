@@ -267,7 +267,7 @@ export class NonConformitiesPdfService {
       displayHeaderFooter: true,
       headerTemplate: '<div></div>',
       footerTemplate: this.buildFooterTemplate({ documentCode, generatedAt }),
-      margin: { top: '0mm', right: '0mm', bottom: '22mm', left: '0mm' },
+      margin: { top: '12mm', right: '15mm', bottom: '22mm', left: '15mm' },
     });
 
     const originalName = this.buildFinalPdfOriginalName(nc);
@@ -994,16 +994,17 @@ export class NonConformitiesPdfService {
   private buildFooterTemplate(input: {
     documentCode: string;
     generatedAt: Date;
+    isDraft?: boolean;
   }): string {
     return `
-      <div style="width: 100%; font-size: 7.1pt; color: #374151; padding: 0 16mm 2mm; box-sizing: border-box; font-family: Arial, Helvetica, sans-serif;">
-        <div style="border-top: 0.25mm solid #D3DCE6; padding-top: 1.3mm; display: flex; justify-content: space-between; align-items: flex-start; width: 100%;">
+      <div style="width: 100%; font-size: 7pt; color: #64748B; padding: 0 15mm 2mm; box-sizing: border-box; font-family: 'Liberation Sans', 'DejaVu Sans', sans-serif;">
+        <div style="border-top: 0.5pt solid #CBD5E1; padding-top: 1.5mm; display: flex; justify-content: space-between; align-items: flex-start; width: 100%;">
           <div>
-            <div style="font-weight: 700;">SGS &mdash; Sistema de Gestão de Segurança</div>
-            <div>Gerado em ${this.escapeHtml(this.formatDisplayDateTime(input.generatedAt))}</div>
+            <div style="font-weight: 700; color: #0F172A;">Emitido pelo SGS</div>
+            <div>Gerado em ${this.escapeHtml(this.formatDisplayDateTime(input.generatedAt))}${input.isDraft ? ' · Rascunho' : ''}</div>
           </div>
           <div style="text-align: right;">
-            <div style="font-weight: 700;">ID: ${this.escapeHtml(input.documentCode)}</div>
+            <div style="font-weight: 700; color: #0F172A;">ID: ${this.escapeHtml(input.documentCode)}</div>
             <div>Página <span class="pageNumber"></span> de <span class="totalPages"></span></div>
           </div>
         </div>
@@ -1012,10 +1013,10 @@ export class NonConformitiesPdfService {
   }
 
   /**
-   * Paleta e tipografia espelham os tokens do design system de PDF do SGS
-   * (frontend/src/lib/pdf-system/tokens — pdfColors/visualTokens/pdfTypography)
-   * usado por APR/PT/DDS/Checklist, para o PDF da NC ficar visualmente
-   * consistente com os demais documentos oficiais do sistema.
+   * Renderizador institucional da NC (Variante B — SGS forte, conforme Seção 3
+   * de docs/pdf-design-standard.md): faixa sólida industrialBlue (#1F4E79) no
+   * cabeçalho em todas as páginas, logo em placa branca, cabeçalho de tabela
+   * industrialBlue com texto branco, grade 0,5 pt (#CBD5E1), zero gradientes/sombras/badges/cards.
    */
   private renderNcFinalPdfHtml(input: {
     nc: NonConformity;
@@ -1023,6 +1024,7 @@ export class NonConformitiesPdfService {
     logoDataUri: string | null;
     images: PdfImagePresentation[];
     unembeddedAttachments: string[];
+    isDraft?: boolean;
     authenticity: {
       verificationCode: string;
       generatedAt: Date;
@@ -1037,33 +1039,64 @@ export class NonConformitiesPdfService {
       logoDataUri,
       images,
       unembeddedAttachments,
+      isDraft = false,
       authenticity,
     } = input;
     const esc = (v: unknown) => this.escapeHtml(v);
     const statusLabel = (value?: string | null) =>
       NC_STATUS_LABEL_PT[value || ''] || this.textOr(value);
 
-    const gridField = (label: string, value: string) => `
-      <div class="grid-field">
-        <div class="label">${esc(label)}</div>
-        <div class="value">${esc(value)}</div>
-      </div>
-    `;
+    const renderKeyValueTable = (
+      title: string,
+      fields: Array<[string, string]>,
+    ): string => {
+      const rows: string[] = [];
+      for (let i = 0; i < fields.length; i += 2) {
+        const left = fields[i];
+        const right = fields[i + 1];
+        rows.push(`
+          <tr>
+            <td class="kv-cell">
+              <div class="kv-label">${esc(left[0])}</div>
+              <div class="kv-value">${esc(left[1])}</div>
+            </td>
+            <td class="kv-cell">
+              ${
+                right
+                  ? `<div class="kv-label">${esc(right[0])}</div><div class="kv-value">${esc(right[1])}</div>`
+                  : ''
+              }
+            </td>
+          </tr>
+        `);
+      }
+      return `
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th colspan="2">${esc(title)}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.join('')}
+          </tbody>
+        </table>
+      `;
+    };
 
-    const narrativeCard = (title: string, content?: string | null) => `
-      <div class="card">
-        <div class="card-title-strip">${esc(title)}</div>
-        <div class="card-body"><p>${esc(this.textOr(content))}</p></div>
-      </div>
-    `;
-
-    const actionCard = (title: string, fields: Array<[string, string]>) => `
-      <div class="card">
-        <div class="card-title-strip">${esc(title)}</div>
-        <div class="grid-2">
-          ${fields.map(([label, value]) => gridField(label, value)).join('')}
-        </div>
-      </div>
+    const narrativeBlock = (title: string, content?: string | null) => `
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>${esc(title)}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="narrative-cell">${esc(this.textOr(content))}</td>
+          </tr>
+        </tbody>
+      </table>
     `;
 
     const listOrDash = (values?: string[] | null) =>
@@ -1094,20 +1127,18 @@ export class NonConformitiesPdfService {
       images.length > 0
         ? `
           <section class="pdf-section photo-section">
-            <div class="section-title"><span class="bar"></span><h2>Fotos e evidências anexadas</h2></div>
-            <div class="card photo-card">
-              <div class="photo-grid">
-                ${images
-                  .map(
-                    (img) => `
-                  <figure class="photo-item photo-item--${esc(img.orientation)}">
-                    <img src="${esc(img.dataUri)}" alt="${esc(img.label)}" />
-                    <figcaption>${esc(img.label)}</figcaption>
-                  </figure>
-                `,
-                  )
-                  .join('')}
-              </div>
+            <h2 class="section-heading">Evidências fotográficas</h2>
+            <div class="photo-grid">
+              ${images
+                .map(
+                  (img) => `
+                <figure class="photo-item photo-item--${esc(img.orientation)}">
+                  <img src="${esc(img.dataUri)}" alt="${esc(img.label)}" />
+                  <figcaption>${esc(img.label)}</figcaption>
+                </figure>
+              `,
+                )
+                .join('')}
             </div>
           </section>
         `
@@ -1117,25 +1148,75 @@ export class NonConformitiesPdfService {
       unembeddedAttachments.length > 0
         ? `
           <section class="pdf-section attachment-section">
-            ${images.length === 0 ? '<div class="section-title"><span class="bar"></span><h2>Anexos referenciados</h2></div>' : ''}
-            <div class="card attachment-card">
-              <div class="card-title-strip">${images.length > 0 ? 'Outros anexos (não incorporados a este PDF)' : 'Anexos referenciados (não incorporados a este PDF)'}</div>
-              <div class="card-body">
-                <ul class="attachment-list">
-                  ${unembeddedAttachments.map((item) => `<li>${esc(item)}</li>`).join('')}
-                </ul>
-              </div>
-            </div>
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>${images.length > 0 ? 'Outros anexos (não incorporados)' : 'Anexos referenciados (não incorporados)'}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="narrative-cell">
+                    <ul class="attachment-list">
+                      ${unembeddedAttachments.map((item) => `<li>${esc(item)}</li>`).join('')}
+                    </ul>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </section>
         `
         : '';
 
-    const signRow = (role: string, name?: string | null) => `
-      <div class="sign-row">
-        <div class="role">${esc(role)}</div>
-        <div class="name">${esc(this.textOr(name))}</div>
-      </div>
-    `;
+    const companyName = this.textOr(nc.company?.razao_social);
+    const companyCnpj = this.textOr(nc.company?.cnpj);
+    const emissionDateTime = this.formatDisplayDateTime(
+      authenticity.generatedAt,
+    );
+
+    const identificationFields: Array<[string, string]> = [
+      ['Empresa', companyName],
+      ['CNPJ', companyCnpj],
+      ['Unidade/Site', this.textOr(nc.site?.nome)],
+      ['Local/Setor', this.textOr(nc.local_setor_area)],
+      ['Código', this.textOr(nc.codigo_nc)],
+      ['Tipo', this.textOr(nc.tipo)],
+      ['Data de identificação', this.formatCivilDate(nc.data_identificacao)],
+      ['Status', statusLabel(nc.status)],
+      ['Atividade envolvida', this.textOr(nc.atividade_envolvida)],
+      ['Responsável pela área', this.textOr(nc.responsavel_area)],
+      ['Auditor/Técnico responsável', this.textOr(nc.auditor_responsavel)],
+      ['Classificação', listOrDash(nc.classificacao)],
+    ];
+    if (nc.checklist) {
+      identificationFields.push([
+        'Checklist de origem',
+        this.textOr(nc.checklist.titulo),
+      ]);
+    }
+
+    const verificationFields: Array<[string, string]> = [
+      ['Resultado da verificação', this.textOr(nc.verificacao_resultado)],
+      ['Responsável pela verificação', this.textOr(nc.verificacao_responsavel)],
+      ['Data da verificação', this.formatCivilDate(nc.verificacao_data)],
+      ['Status atual', statusLabel(nc.status)],
+    ];
+    if (nc.closed_at) {
+      verificationFields.push([
+        'Data de encerramento',
+        this.formatOperationDate(nc.closed_at),
+      ]);
+    }
+    if (nc.resolved_by) {
+      verificationFields.push([
+        'Usuário que encerrou',
+        this.textOr(nc.resolved_by_user?.nome || nc.resolved_by),
+      ]);
+    }
+
+    const draftWatermarkHtml = isDraft
+      ? '<div class="draft-watermark">RASCUNHO</div>'
+      : '';
 
     return `
       <!DOCTYPE html>
@@ -1143,285 +1224,534 @@ export class NonConformitiesPdfService {
         <head>
           <meta charset="utf-8" />
           <style>
-            /* Reserva a área do rodapé também no layout CSS. Sem isso, páginas
-               com cards longos invadem o footer do Chromium. */
-            @page { size: A4; margin: 0 0 22mm; }
+            @page { size: A4; margin: 12mm 15mm 22mm 15mm; }
             * { box-sizing: border-box; }
             :root {
-              --brand: #18517C;
-              --brand-strong: #0F2036;
-              --brand-on: #FFFFFF;
-              --info: #1865B0;
-              --ink: #111827;
-              --text-secondary: #374151;
-              --text-muted: #6B7280;
-              --border: #D3DCE6;
-              --border-strong: #8694A6;
+              --brand: #1F4E79;
+              --ink: #0F172A;
+              --text-secondary: #334155;
+              --text-muted: #64748B;
+              --border: #CBD5E1;
               --surface: #FFFFFF;
-              --surface-muted: #EEF3F8;
-              --page-bg: #F6F8FB;
-              --success: #1B5E3E;
+              --thead-bg: #1F4E79;
+              --thead-ink: #FFFFFF;
             }
-            body { margin: 0; background: var(--page-bg); color: var(--ink); font-family: Arial, Helvetica, sans-serif; font-size: 9.2pt; line-height: 1.45; }
+            html, body {
+              margin: 0;
+              padding: 0;
+              background: var(--surface);
+              color: var(--ink);
+              font-family: "Liberation Sans", "DejaVu Sans", sans-serif;
+              font-size: 9pt;
+              line-height: 1.4;
+              -webkit-print-color-adjust: exact;
+              print-color-adjust: exact;
+            }
             h1, h2, h3, p { margin: 0; }
-            .page-content { padding: 0 16mm 5mm; }
 
-            .header-band { background: var(--brand); padding: 6mm 16mm 5mm; display: flex; align-items: flex-start; justify-content: space-between; border-bottom: 1.4mm solid var(--brand-strong); }
-            .header-left { display: flex; align-items: flex-start; gap: 5mm; }
-            .header-logo { max-width: 30mm; max-height: 16mm; object-fit: contain; background: #fff; border-radius: 1.5mm; padding: 1.5mm; }
-            .header-title h1 { font-size: 15.2pt; color: var(--brand-on); font-weight: 700; letter-spacing: .01em; text-transform: uppercase; }
-            .header-title p { font-size: 9pt; color: #DFE7EF; margin-top: 1.6mm; }
-            .header-code-box { background: var(--surface); border: 0.35mm solid var(--border-strong); border-radius: 2.8mm; min-width: 46mm; overflow: hidden; }
-            .header-code-label { background: var(--info); color: #fff; font-size: 7pt; font-weight: 700; text-align: center; padding: 1.3mm 2mm; letter-spacing: .04em; text-transform: uppercase; }
-            .header-code-value { text-align: center; font-weight: 700; font-size: 9.5pt; color: var(--ink); padding: 2.2mm 3mm 1mm; }
-            .header-code-status { text-align: center; font-size: 7pt; color: var(--text-secondary); padding: 0 3mm 2.2mm; }
+            .draft-watermark {
+              position: fixed;
+              top: 42%;
+              left: 0;
+              width: 100%;
+              text-align: center;
+              font-size: 64pt;
+              font-weight: 700;
+              color: #94A3B8;
+              opacity: 0.14;
+              transform: rotate(-35deg);
+              pointer-events: none;
+              z-index: 0;
+            }
 
-            .meta-cards { display: flex; gap: 2.4mm; padding: 4mm 16mm 0; }
-            .meta-card { flex: 1; background: var(--surface); border: 0.3mm solid var(--border); border-radius: 2.8mm; padding: 2.6mm 3.2mm 2.6mm 4.2mm; position: relative; overflow: hidden; }
-            .meta-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2.2mm; background: var(--brand); }
-            .meta-card .label { font-size: 7pt; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: .03em; }
-            .meta-card .value { font-size: 9.2pt; font-weight: 700; color: var(--ink); margin-top: 1mm; }
+            /* Shell com thead repetido garante cabeçalho institucional em todas as páginas (R6) */
+            .doc-shell {
+              width: 100%;
+              border-collapse: collapse;
+              position: relative;
+              z-index: 1;
+            }
+            .doc-shell > thead { display: table-header-group; }
+            .doc-shell > thead > tr > td { padding: 0 0 4.5mm 0; }
+            .doc-shell > tbody > tr > td { padding: 0; }
 
-            .section-title { display: flex; align-items: center; gap: 2mm; margin: 7mm 0 3mm; break-inside: avoid-page; page-break-inside: avoid; break-after: avoid-page; page-break-after: avoid; }
-            .section-title .bar { width: 2.4mm; height: 5.5mm; background: var(--brand); border-radius: 1mm; display: inline-block; }
-            .section-title h2 { font-size: 9.5pt; font-weight: 700; color: var(--ink); text-transform: uppercase; letter-spacing: .02em; }
+            /* Variante B (SGS forte): faixa sólida industrialBlue (#1F4E79), texto branco, logo em placa branca */
+            .doc-header {
+              background: var(--brand);
+              padding: 3mm 4mm;
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              gap: 5mm;
+            }
+            .header-left {
+              display: flex;
+              align-items: center;
+              gap: 4mm;
+              min-width: 0;
+              flex: 1 1 auto;
+            }
+            .header-logo-slot {
+              flex: 0 0 auto;
+              max-width: 48mm;
+              max-height: 17mm;
+              display: flex;
+              align-items: center;
+            }
+            .header-logo-plate {
+              background: #FFFFFF;
+              padding: 1.4mm 2.2mm;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+            }
+            .header-logo {
+              max-width: 45mm;
+              max-height: 14mm;
+              width: auto;
+              height: auto;
+              object-fit: contain;
+              display: block;
+            }
+            .header-company-fallback {
+              font-size: 9.5pt;
+              font-weight: 700;
+              color: #FFFFFF;
+              max-width: 45mm;
+              line-height: 1.2;
+              overflow-wrap: anywhere;
+            }
+            .header-title-block {
+              min-width: 0;
+              flex: 1 1 auto;
+            }
+            .header-title-block h1 {
+              font-size: 13.5pt;
+              font-weight: 700;
+              color: #FFFFFF;
+              line-height: 1.18;
+              letter-spacing: -0.01em;
+            }
+            .header-meta {
+              margin-top: 1mm;
+              font-size: 7.5pt;
+              color: #E2E8F0;
+              line-height: 1.3;
+            }
+            .header-status-box {
+              flex: 0 0 auto;
+              text-align: right;
+              font-size: 7.5pt;
+              color: #E2E8F0;
+              line-height: 1.35;
+            }
+            .header-status-box strong {
+              display: block;
+              color: #FFFFFF;
+              font-size: 8pt;
+            }
 
-            .card { background: var(--surface); border: 0.3mm solid var(--border); border-radius: 2.8mm; position: relative; overflow: hidden; margin-bottom: 4mm; break-inside: avoid-page; page-break-inside: avoid; }
-            .card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2.4mm; background: var(--brand); }
-            .card-title-strip { background: var(--surface-muted); margin: 1.2mm 1.2mm 0; border-radius: 1.6mm 1.6mm 0 0; padding: 2mm 4mm 2mm 5.5mm; font-size: 9.5pt; font-weight: 700; color: var(--ink); }
-            .card-body { padding: 3mm 4mm 3.5mm 5.5mm; }
-            .card-body p { white-space: pre-wrap; font-size: 9.2pt; color: var(--ink); }
+            .section-heading {
+              font-size: 10pt;
+              font-weight: 700;
+              color: var(--ink);
+              margin: 5mm 0 2mm;
+              padding-bottom: 1mm;
+              border-bottom: 0.5pt solid var(--border);
+              break-after: avoid;
+              page-break-after: avoid;
+            }
 
-            .grid-2 { display: grid; grid-template-columns: 1fr 1fr; margin-left: 1.2mm; }
-            .grid-field { padding: 2.6mm 3mm 2.6mm 4.3mm; border-top: 0.25mm solid var(--border); }
-            .grid-field:nth-child(-n+2) { border-top: 0; }
-            .grid-field:nth-child(odd) { border-right: 0.25mm solid var(--border); }
-            .grid-field .label { font-size: 7pt; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: .02em; }
-            .grid-field .value { font-size: 9.2pt; color: var(--ink); margin-top: 0.8mm; }
+            .data-table {
+              width: 100%;
+              border-collapse: collapse;
+              margin-bottom: 4mm;
+              table-layout: fixed;
+            }
+            .data-table thead { display: table-header-group; }
+            .data-table tr { break-inside: avoid; page-break-inside: avoid; }
+            .data-table th {
+              background: var(--thead-bg);
+              color: var(--thead-ink);
+              border: 0.5pt solid var(--border);
+              padding: 1.8mm 2.8mm;
+              font-size: 8pt;
+              font-weight: 700;
+              text-transform: uppercase;
+              letter-spacing: 0.02em;
+              text-align: left;
+            }
+            .data-table td {
+              background: var(--surface);
+              border: 0.5pt solid var(--border);
+              padding: 2mm 2.8mm;
+              vertical-align: top;
+              overflow-wrap: anywhere;
+            }
+            .kv-cell { width: 50%; }
+            .kv-label {
+              font-size: 7pt;
+              font-weight: 700;
+              color: var(--text-muted);
+              text-transform: uppercase;
+              letter-spacing: 0.02em;
+            }
+            .kv-value {
+              margin-top: 0.7mm;
+              font-size: 8.8pt;
+              color: var(--ink);
+              white-space: pre-wrap;
+              overflow-wrap: anywhere;
+            }
+            .narrative-cell {
+              font-size: 8.8pt;
+              color: var(--ink);
+              white-space: pre-wrap;
+              overflow-wrap: anywhere;
+            }
 
             .pdf-section { break-inside: auto; page-break-inside: auto; }
-            .photo-section, .attachment-section { break-before: auto; page-break-before: auto; }
-            /* A grade de evidências pode continuar na página seguinte. Só cada
-               foto individual é mantida inteira, evitando uma página em branco
-               quando o conjunto completo não cabe no espaço restante. */
             .photo-card, .attachment-card { break-inside: auto; page-break-inside: auto; }
-            .photo-card::before { display: none; }
-            .photo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3mm; padding: 3mm 4mm 3.5mm; }
-            .photo-item { margin: 0; min-width: 0; border: 0.3mm solid var(--border); border-radius: 2mm; padding: 1.5mm; background: #fff; break-inside: avoid-page; page-break-inside: avoid; }
-            .photo-item img { width: 100%; height: 48mm; object-fit: contain; display: block; background: var(--surface-muted); border-radius: 1mm; }
+            .photo-grid {
+              display: grid;
+              grid-template-columns: repeat(2, minmax(0, 1fr));
+              gap: 3mm;
+              margin-bottom: 4mm;
+            }
+            .photo-item {
+              margin: 0;
+              min-width: 0;
+              border: 0.5pt solid var(--border);
+              padding: 1.5mm;
+              background: #FFFFFF;
+              break-inside: avoid;
+              page-break-inside: avoid;
+            }
+            .photo-item img {
+              width: 100%;
+              height: 48mm;
+              object-fit: contain;
+              display: block;
+              background: #FFFFFF;
+            }
             .photo-item--portrait { grid-column: span 2; }
             .photo-item--portrait img { height: 94mm; }
-            .photo-item figcaption { font-size: 6.8pt; color: var(--text-muted); text-align: center; margin-top: 1mm; }
+            .photo-item figcaption {
+              font-size: 7pt;
+              color: var(--text-muted);
+              text-align: center;
+              margin-top: 1mm;
+            }
 
-            .attachment-list { margin: 0; padding-left: 4mm; font-size: 8.8pt; color: var(--ink); }
-            .attachment-list li { margin-bottom: 1.2mm; }
+            .attachment-list { margin: 0; padding-left: 4mm; font-size: 8.5pt; color: var(--ink); }
+            .attachment-list li { margin-bottom: 1mm; }
 
-            .gov-card { background: var(--surface); border: 0.35mm solid var(--border-strong); border-radius: 2.8mm; position: relative; overflow: hidden; margin-top: 2mm; break-inside: avoid-page; page-break-inside: avoid; }
-            .gov-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2.5mm; background: var(--brand); }
-            .gov-body { display: flex; gap: 3mm; padding: 3mm 4mm 4mm 5.5mm; }
-            .sign-panel { flex: 1; }
-            .sign-panel-heading { font-size: 7pt; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: .02em; margin-bottom: 1.7mm; }
-            .sign-row { background: #fff; border: 0.25mm solid var(--border); border-radius: 1.6mm; padding: 2mm 3mm; margin-bottom: 2mm; }
-            .sign-row .role { font-size: 7pt; font-weight: 700; color: var(--text-muted); text-transform: uppercase; }
-            .sign-row .name { font-size: 8.8pt; font-weight: 700; color: var(--ink); margin-top: 0.6mm; }
-            .auth-panel { width: 72mm; background: var(--surface-muted); border: 0.25mm solid var(--border); border-radius: 1.8mm; padding: 2.6mm 3mm; position: relative; }
-            .auth-panel .heading { font-size: 7pt; font-weight: 700; color: var(--text-muted); text-transform: uppercase; margin-bottom: 1.8mm; }
-            .auth-content { display: flex; gap: 2.2mm; align-items: flex-start; }
-            .auth-qr { flex: 0 0 23mm; width: 23mm; height: 23mm; background: #fff; border: 0.25mm solid var(--border); border-radius: 1.2mm; padding: 1mm; }
+            .closing-block {
+              margin-top: 4mm;
+              break-inside: avoid;
+              page-break-inside: avoid;
+            }
+            .closing-table {
+              width: 100%;
+              border-collapse: collapse;
+              table-layout: fixed;
+            }
+            .closing-table th {
+              background: var(--thead-bg);
+              color: var(--thead-ink);
+              border: 0.5pt solid var(--border);
+              padding: 1.8mm 2.8mm;
+              font-size: 8pt;
+              font-weight: 700;
+              text-transform: uppercase;
+              text-align: left;
+            }
+            .closing-table td {
+              background: #FFFFFF;
+              border: 0.5pt solid var(--border);
+              padding: 2.5mm 3mm;
+              vertical-align: top;
+            }
+            .sign-col { width: 52%; }
+            .auth-col { width: 48%; }
+            .sign-entry {
+              padding: 1.8mm 0;
+              border-bottom: 0.5pt solid var(--border);
+            }
+            .sign-entry:first-child { padding-top: 0; }
+            .sign-entry:last-child { border-bottom: 0; padding-bottom: 0; }
+            .sign-role {
+              font-size: 7pt;
+              font-weight: 700;
+              color: var(--text-muted);
+              text-transform: uppercase;
+            }
+            .sign-name {
+              font-size: 8.8pt;
+              font-weight: 700;
+              color: var(--ink);
+              margin-top: 0.5mm;
+            }
+            .sign-meta {
+              font-size: 7pt;
+              color: var(--text-secondary);
+              margin-top: 0.4mm;
+            }
+            .auth-content {
+              display: flex;
+              gap: 2.8mm;
+              align-items: flex-start;
+            }
+            .auth-qr {
+              flex: 0 0 23mm;
+              width: 23mm;
+              height: 23mm;
+              background: #FFFFFF;
+              border: 0.5pt solid var(--border);
+              padding: 0.8mm;
+            }
             .auth-qr img { display: block; width: 100%; height: 100%; }
             .auth-copy { flex: 1; min-width: 0; }
-            .auth-panel .code { font-size: 8.8pt; font-weight: 700; color: var(--ink); margin-top: 1mm; }
-            .auth-panel .integrity, .auth-panel .validation-note { font-size: 6.8pt; color: var(--text-muted); margin-top: 1.5mm; overflow-wrap: anywhere; }
-            .auth-panel .validation-link { display: block; font-size: 6.8pt; color: var(--info); font-weight: 700; margin-top: 1.5mm; text-decoration: none; }
-            .auth-panel .validation-unavailable { font-size: 6.8pt; color: var(--text-secondary); margin-top: 1.8mm; }
-            .badge-valid { display: inline-block; margin-top: 2.2mm; background: var(--success); color: #fff; font-size: 7pt; font-weight: 700; border-radius: 1.5mm; padding: 1mm 2.6mm; }
+            .auth-code {
+              font-family: "Liberation Mono", "DejaVu Sans Mono", monospace;
+              font-size: 8pt;
+              font-weight: 700;
+              color: var(--ink);
+              overflow-wrap: anywhere;
+            }
+            .auth-meta {
+              font-size: 7pt;
+              color: var(--text-secondary);
+              margin-top: 1mm;
+              overflow-wrap: anywhere;
+            }
+            .validation-label {
+              font-size: 7pt;
+              font-weight: 700;
+              color: var(--ink);
+              margin-top: 1.4mm;
+            }
+            .validation-url {
+              display: block;
+              font-family: "Liberation Mono", "DejaVu Sans Mono", monospace;
+              font-size: 6.6pt;
+              color: var(--brand);
+              margin-top: 0.5mm;
+              text-decoration: underline;
+              overflow-wrap: anywhere;
+              word-break: break-all;
+            }
+            .validation-unavailable {
+              font-size: 7pt;
+              color: var(--text-secondary);
+              margin-top: 1.4mm;
+            }
+            .doc-validity-note {
+              font-size: 7.2pt;
+              font-weight: 700;
+              color: var(--ink);
+              margin-top: 1.6mm;
+              padding-top: 1.2mm;
+              border-top: 0.5pt solid var(--border);
+            }
           </style>
         </head>
         <body>
-          <div class="header-band">
-            <div class="header-left">
-              ${logoDataUri ? `<img class="header-logo" src="${esc(logoDataUri)}" alt="Logo da empresa" />` : ''}
-              <div class="header-title">
-                <h1>Relatório de Não Conformidade</h1>
-                <p>Documento oficial de registro, tratativa e encerramento do desvio</p>
-              </div>
-            </div>
-            <div class="header-code-box">
-              <div class="header-code-label">Identificador</div>
-              <div class="header-code-value">${esc(documentCode)}</div>
-              <div class="header-code-status">Status: ${esc(statusLabel(nc.status))}</div>
-            </div>
-          </div>
-
-            <div class="meta-cards">
-            <div class="meta-card"><div class="label">Empresa</div><div class="value">${esc(this.textOr(nc.company?.razao_social))}</div></div>
-            <div class="meta-card"><div class="label">Unidade</div><div class="value">${esc(this.textOr(nc.site?.nome))}</div></div>
-            <div class="meta-card"><div class="label">Local/Setor</div><div class="value">${esc(this.textOr(nc.local_setor_area))}</div></div>
-            <div class="meta-card"><div class="label">Data de identificação</div><div class="value">${esc(this.formatCivilDate(nc.data_identificacao))}</div></div>
-          </div>
-
-          <div class="page-content">
-            <div class="section-title"><span class="bar"></span><h2>Identificação</h2></div>
-            <div class="card">
-              <div class="grid-2">
-                ${gridField('Código', this.textOr(nc.codigo_nc))}
-                ${gridField('Tipo', this.textOr(nc.tipo))}
-                ${gridField('Atividade envolvida', this.textOr(nc.atividade_envolvida))}
-                ${gridField('Responsável pela área', this.textOr(nc.responsavel_area))}
-                ${gridField('Auditor/Técnico responsável', this.textOr(nc.auditor_responsavel))}
-                ${gridField('Unidade/Site', this.textOr(nc.site?.nome))}
-                ${nc.checklist ? gridField('Checklist de origem', this.textOr(nc.checklist.titulo)) : ''}
-                ${gridField('Classificação', listOrDash(nc.classificacao))}
-              </div>
-            </div>
-
-            <div class="section-title"><span class="bar"></span><h2>Descrição do desvio</h2></div>
-            ${narrativeCard('Descrição', nc.descricao)}
-            ${narrativeCard('Evidência observada', nc.evidencia_observada)}
-            ${narrativeCard('Condição insegura', nc.condicao_insegura)}
-            ${nc.ato_inseguro ? narrativeCard('Ato inseguro', nc.ato_inseguro) : ''}
-
-            <div class="section-title"><span class="bar"></span><h2>Requisito e classificação de risco</h2></div>
-            <div class="card">
-              <div class="grid-2">
-                ${gridField('Norma regulamentadora (NR)', this.textOr(nc.requisito_nr))}
-                ${gridField('Item do requisito', this.textOr(nc.requisito_item))}
-                ${gridField('Procedimento', this.textOr(nc.requisito_procedimento))}
-                ${gridField('Política', this.textOr(nc.requisito_politica))}
-                ${gridField('Perigo', this.textOr(nc.risco_perigo))}
-                ${gridField('Risco associado', this.textOr(nc.risco_associado))}
-                ${gridField('Consequências', listOrDash(nc.risco_consequencias))}
-                ${gridField('Nível de risco', this.textOr(nc.risco_nivel))}
-                ${gridField('Causa', listOrDash(nc.causa))}
-                ${gridField('Causa (outro)', this.textOr(nc.causa_outro))}
-              </div>
-            </div>
-
-            ${
-              hasImediata || hasDefinitiva || hasPreventiva
-                ? '<div class="section-title"><span class="bar"></span><h2>Plano de ação</h2></div>'
-                : ''
-            }
-            ${
-              hasImediata
-                ? actionCard('Ação corretiva imediata', [
-                    ['Medida adotada', this.textOr(nc.acao_imediata_descricao)],
-                    ['Responsável', this.textOr(nc.acao_imediata_responsavel)],
-                    [
-                      'Data da ação',
-                      this.formatCivilDate(nc.acao_imediata_data),
-                    ],
-                    [
-                      'Status',
-                      this.textOr(nc.acao_imediata_status, 'Pendente'),
-                    ],
-                  ])
-                : ''
-            }
-            ${
-              hasDefinitiva
-                ? actionCard('Ação corretiva definitiva', [
-                    [
-                      'Descrição detalhada',
-                      this.textOr(nc.acao_definitiva_descricao),
-                    ],
-                    [
-                      'Responsável pela execução',
-                      this.textOr(nc.acao_definitiva_responsavel),
-                    ],
-                    [
-                      'Prazo para implementação',
-                      this.formatCivilDate(nc.acao_definitiva_prazo),
-                    ],
-                    [
-                      'Data prevista de conclusão',
-                      this.formatCivilDate(nc.acao_definitiva_data_prevista),
-                    ],
-                    [
-                      'Recursos necessários',
-                      this.textOr(nc.acao_definitiva_recursos),
-                    ],
-                  ])
-                : ''
-            }
-            ${
-              hasPreventiva
-                ? actionCard('Ação preventiva', [
-                    [
-                      'Medidas para evitar reincidência',
-                      this.textOr(nc.acao_preventiva_medidas),
-                    ],
-                    [
-                      'Treinamento necessário',
-                      this.textOr(nc.acao_preventiva_treinamento),
-                    ],
-                    [
-                      'Revisão de procedimento',
-                      this.textOr(nc.acao_preventiva_revisao_procedimento),
-                    ],
-                    [
-                      'Melhoria de processo',
-                      this.textOr(nc.acao_preventiva_melhoria_processo),
-                    ],
-                    [
-                      'Implementação de EPC/EPI',
-                      this.textOr(nc.acao_preventiva_epc_epi),
-                    ],
-                  ])
-                : ''
-            }
-
-            <div class="section-title"><span class="bar"></span><h2>Verificação e encerramento</h2></div>
-            <div class="card">
-              <div class="grid-2">
-                ${gridField('Resultado da verificação', this.textOr(nc.verificacao_resultado))}
-                ${gridField('Responsável pela verificação', this.textOr(nc.verificacao_responsavel))}
-                ${gridField('Data da verificação', this.formatCivilDate(nc.verificacao_data))}
-                ${gridField('Status atual', statusLabel(nc.status))}
-                ${nc.closed_at ? gridField('Data de encerramento', this.formatOperationDate(nc.closed_at)) : ''}
-                ${nc.resolved_by ? gridField('Usuário que encerrou', this.textOr(nc.resolved_by_user?.nome || nc.resolved_by)) : ''}
-              </div>
-            </div>
-            ${nc.verificacao_evidencias ? narrativeCard('Evidências da verificação', nc.verificacao_evidencias) : ''}
-            ${nc.observacoes_gerais ? narrativeCard('Observações gerais', nc.observacoes_gerais) : ''}
-
-            ${photosHtml}
-            ${unembeddedAttachmentsHtml}
-
-            <div class="section-title"><span class="bar"></span><h2>Governança, autenticidade e rastreabilidade</h2></div>
-            <div class="gov-card">
-              <div class="gov-body">
-                <div class="sign-panel">
-                  <div class="sign-panel-heading">Responsáveis e confirmações registradas</div>
-                  ${signRow('Responsável da área', nc.assinatura_responsavel_area || nc.responsavel_area)}
-                  ${signRow('Técnico/Auditor', nc.assinatura_tecnico_auditor || nc.auditor_responsavel)}
-                  ${signRow('Gestão', nc.assinatura_gestao)}
-                </div>
-                <div class="auth-panel">
-                  <div class="heading">Autenticidade</div>
-                  <div class="auth-content">
-                    ${
-                      authenticity.qrDataUri
-                        ? `<div class="auth-qr"><img src="${esc(authenticity.qrDataUri)}" alt="QR Code para validação pública" /></div>`
-                        : ''
-                    }
-                    <div class="auth-copy">
-                      <div class="code">Código: ${esc(documentCode)}</div>
-                      <div class="code">Verificação: ${esc(authenticity.verificationCode)}</div>
-                      <div class="integrity">${esc(authenticity.integrityMessage)}</div>
-                      <div class="validation-note">Emitido em ${esc(this.formatDisplayDateTime(authenticity.generatedAt))}</div>
-                      ${
-                        authenticity.url
-                          ? `<a class="validation-link" href="${esc(authenticity.url)}">Validar no portal público</a>`
-                          : '<div class="validation-unavailable">A validação pública não foi incorporada porque a origem segura do portal não está configurada.</div>'
-                      }
+          ${draftWatermarkHtml}
+          <table class="doc-shell">
+            <thead>
+              <tr>
+                <td>
+                  <header class="doc-header">
+                    <div class="header-left">
+                      <div class="header-logo-slot">
+                        ${
+                          logoDataUri
+                            ? `<div class="header-logo-plate"><img class="header-logo" src="${esc(logoDataUri)}" alt="Logo da empresa" /></div>`
+                            : `<div class="header-company-fallback">${esc(companyName)}</div>`
+                        }
+                      </div>
+                      <div class="header-title-block">
+                        <h1>Relatório de Não Conformidade</h1>
+                        <div class="header-meta">Nº ${esc(documentCode)} · Rev. 1 · Emissão: ${esc(emissionDateTime)}</div>
+                      </div>
                     </div>
-                  </div>
-                  <div class="badge-valid">Documento final</div>
-                </div>
-              </div>
-            </div>
-          </div>
+                    <div class="header-status-box">
+                      <strong>${esc(statusLabel(nc.status))}</strong>
+                      <span>${isDraft ? 'Rascunho' : 'Documento final'}</span>
+                    </div>
+                  </header>
+                </td>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  ${renderKeyValueTable('Identificação', identificationFields)}
+
+                  ${narrativeBlock('Descrição do desvio', nc.descricao)}
+                  ${narrativeBlock('Evidência observada', nc.evidencia_observada)}
+                  ${narrativeBlock('Condição insegura', nc.condicao_insegura)}
+                  ${nc.ato_inseguro ? narrativeBlock('Ato inseguro', nc.ato_inseguro) : ''}
+
+                  ${renderKeyValueTable('Requisito e risco', [
+                    [
+                      'Norma regulamentadora (NR)',
+                      this.textOr(nc.requisito_nr),
+                    ],
+                    ['Item do requisito', this.textOr(nc.requisito_item)],
+                    ['Procedimento', this.textOr(nc.requisito_procedimento)],
+                    ['Política', this.textOr(nc.requisito_politica)],
+                    ['Perigo', this.textOr(nc.risco_perigo)],
+                    ['Risco associado', this.textOr(nc.risco_associado)],
+                    ['Consequências', listOrDash(nc.risco_consequencias)],
+                    ['Nível de risco', this.textOr(nc.risco_nivel)],
+                    ['Causa', listOrDash(nc.causa)],
+                    ['Causa (outro)', this.textOr(nc.causa_outro)],
+                  ])}
+
+                  ${
+                    hasImediata
+                      ? renderKeyValueTable('Ação corretiva imediata', [
+                          [
+                            'Medida adotada',
+                            this.textOr(nc.acao_imediata_descricao),
+                          ],
+                          [
+                            'Responsável',
+                            this.textOr(nc.acao_imediata_responsavel),
+                          ],
+                          [
+                            'Data da ação',
+                            this.formatCivilDate(nc.acao_imediata_data),
+                          ],
+                          [
+                            'Status',
+                            this.textOr(nc.acao_imediata_status, 'Pendente'),
+                          ],
+                        ])
+                      : ''
+                  }
+                  ${
+                    hasDefinitiva
+                      ? renderKeyValueTable('Ação corretiva definitiva', [
+                          [
+                            'Descrição detalhada',
+                            this.textOr(nc.acao_definitiva_descricao),
+                          ],
+                          [
+                            'Responsável pela execução',
+                            this.textOr(nc.acao_definitiva_responsavel),
+                          ],
+                          [
+                            'Prazo para implementação',
+                            this.formatCivilDate(nc.acao_definitiva_prazo),
+                          ],
+                          [
+                            'Data prevista de conclusão',
+                            this.formatCivilDate(
+                              nc.acao_definitiva_data_prevista,
+                            ),
+                          ],
+                          [
+                            'Recursos necessários',
+                            this.textOr(nc.acao_definitiva_recursos),
+                          ],
+                        ])
+                      : ''
+                  }
+                  ${
+                    hasPreventiva
+                      ? renderKeyValueTable('Ação preventiva', [
+                          [
+                            'Medidas para evitar reincidência',
+                            this.textOr(nc.acao_preventiva_medidas),
+                          ],
+                          [
+                            'Treinamento necessário',
+                            this.textOr(nc.acao_preventiva_treinamento),
+                          ],
+                          [
+                            'Revisão de procedimento',
+                            this.textOr(
+                              nc.acao_preventiva_revisao_procedimento,
+                            ),
+                          ],
+                          [
+                            'Melhoria de processo',
+                            this.textOr(nc.acao_preventiva_melhoria_processo),
+                          ],
+                          [
+                            'Implementação de EPC/EPI',
+                            this.textOr(nc.acao_preventiva_epc_epi),
+                          ],
+                        ])
+                      : ''
+                  }
+
+                  ${renderKeyValueTable('Verificação e encerramento', verificationFields)}
+                  ${nc.verificacao_evidencias ? narrativeBlock('Evidências da verificação', nc.verificacao_evidencias) : ''}
+                  ${nc.observacoes_gerais ? narrativeBlock('Observações gerais', nc.observacoes_gerais) : ''}
+
+                  ${photosHtml}
+                  ${unembeddedAttachmentsHtml}
+
+                  <section class="closing-block">
+                    <table class="closing-table">
+                      <thead>
+                        <tr>
+                          <th class="sign-col">Assinaturas e responsáveis</th>
+                          <th class="auth-col">Verificação do documento</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td class="sign-col">
+                            <div class="sign-entry">
+                              <div class="sign-role">Responsável da área</div>
+                              <div class="sign-name">${esc(this.textOr(nc.assinatura_responsavel_area || nc.responsavel_area))}</div>
+                              <div class="sign-meta">Registro em ${esc(this.formatCivilDate(nc.verificacao_data))} · Confirmação documental</div>
+                            </div>
+                            <div class="sign-entry">
+                              <div class="sign-role">Técnico/Auditor</div>
+                              <div class="sign-name">${esc(this.textOr(nc.assinatura_tecnico_auditor || nc.auditor_responsavel))}</div>
+                              <div class="sign-meta">Registro em ${esc(this.formatCivilDate(nc.verificacao_data))} · Confirmação documental</div>
+                            </div>
+                            <div class="sign-entry">
+                              <div class="sign-role">Gestão</div>
+                              <div class="sign-name">${esc(this.textOr(nc.assinatura_gestao))}</div>
+                              <div class="sign-meta">Confirmação documental</div>
+                            </div>
+                          </td>
+                          <td class="auth-col">
+                            <div class="auth-content">
+                              ${
+                                authenticity.qrDataUri
+                                  ? `<div class="auth-qr"><img src="${esc(authenticity.qrDataUri)}" alt="QR Code para validação pública" /></div>`
+                                  : ''
+                              }
+                              <div class="auth-copy">
+                                <div class="auth-code">Código: ${esc(documentCode)}</div>
+                                <div class="auth-code">Verificação: ${esc(authenticity.verificationCode)}</div>
+                                <div class="auth-meta">${esc(authenticity.integrityMessage)}</div>
+                                <div class="auth-meta">Emitido em ${esc(emissionDateTime)}</div>
+                                ${
+                                  authenticity.url
+                                    ? `<div class="validation-label">Validar no portal público:</div><a class="validation-url" href="${esc(authenticity.url)}">${esc(authenticity.url)}</a>`
+                                    : '<div class="validation-unavailable">A validação pública não foi incorporada porque a origem segura do portal não está configurada.</div>'
+                                }
+                              </div>
+                            </div>
+                            <div class="doc-validity-note">${isDraft ? 'Rascunho — prévia não oficial' : 'Documento final emitido pelo SGS'}</div>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </section>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </body>
       </html>
     `;

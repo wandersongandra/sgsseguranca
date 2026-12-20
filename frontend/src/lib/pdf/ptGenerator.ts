@@ -6,12 +6,12 @@ import { resolveCompanyLogoDataUrl } from "./companyLogo";
 import {
   applyFooterGovernance,
   applyInstitutionalDocumentHeader,
+  applyWinAnsiFallbackToDoc,
   buildDocumentCode,
   buildPdfFilename,
   buildValidationUrl,
   createPdfContext,
   drawPtBlueprint,
-  formatDate,
   formatDateTime,
   sanitize,
 } from "@/lib/pdf-system";
@@ -31,8 +31,10 @@ export async function generatePtPdf(
   const { default: autoTable } = await import("jspdf-autotable");
 
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "compliance");
   ctx.isDraft = options?.draftWatermark ?? false;
+  ctx.pilotStandardLayout = true;
 
   const code =
     String(pt.numero || "").trim() ||
@@ -64,10 +66,10 @@ export async function generatePtPdf(
 
   ctx.y = applyInstitutionalDocumentHeader(ctx, {
     title: "PERMISSÃO DE TRABALHO",
-    subtitle: "Documento oficial de liberação operacional em SST",
+    subtitle: "",
     code,
     codeLabel: "Número da PT",
-    date: formatDate(pt.data_hora_inicio),
+    date: formatDateTime(pt.data_hora_inicio),
     status: sanitize(pt.status),
     version: "1",
     company: sanitize(
@@ -76,7 +78,7 @@ export async function generatePtPdf(
     ),
     site: sanitize(pt.site?.nome),
     logoUrl,
-    compactOnRepeat: true,
+    compactOnRepeat: false,
   });
   // Resolve fotos de evidência via URL assinada → data URL inline no PDF.
   // Falhas individuais degradam para placeholder (modo não-strict da galeria).
