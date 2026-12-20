@@ -185,7 +185,7 @@ describe('buildPhotographicReportWordBuffer', () => {
     expect(documentXml.slice(photoParagraphStart, photoParagraphEnd)).toContain(
       '<w:keepNext/>',
     );
-    expect(stylesXml).toContain('w:ascii="Arial"');
+    expect(stylesXml).toContain('w:ascii="Liberation Sans"');
     expect(documentXml).toContain('w:footerReference w:type="default"');
     expect(footerXml).toContain('PAGE');
     expect(footerXml).toContain('NUMPAGES');
@@ -242,7 +242,7 @@ describe('buildPhotographicReportWordBuffer', () => {
     const highlightParagraphEnd = documentXml.indexOf('</w:p>', highlightIndex);
     expect(
       documentXml.slice(highlightParagraphStart, highlightParagraphEnd),
-    ).toContain('w:color w:val="17324C"');
+    ).toContain('w:color w:val="1F4E79"');
   });
 
   it('emite as seções de SST, o manifesto e a identidade correta da empresa', async () => {

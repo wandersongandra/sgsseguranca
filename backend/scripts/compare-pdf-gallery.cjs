@@ -320,7 +320,7 @@ function tokenizePdfText(rawText) {
   );
   text = text.replace(/\b(20\d{2})-(\d{2})-(\d{2})\b/g, '$3/$2/$1');
   // Strip page counters ("Página X de Y")
-  text = text.replace(/p[aá]gina\s+\d+\s+de\s+\d+/gi, ' ');
+  text = text.replace(/p[aá](?:gina|g\.?)\s+\d+\s+de\s+\d+/gi, ' ');
   // Strip per-run datetime-with-seconds (e.g. Date.now() - 5h crossing midnight) and bare times
   text = text.replace(/\b\d{2}\/\d{2}\/20\d{2},?\s+\d{1,2}:\d{2}:\d{2}\b/g, ' ');
   text = text.replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ');
@@ -332,10 +332,10 @@ function tokenizePdfText(rawText) {
   text = text.replace(/\b[0-9a-f]{16,64}\b/gi, ' ');
   // Strip run-specific synthetic generated codes (random hex/alnum suffix)
   text = text.replace(
-    /\b(?:nonconformity|nformity|arr|dds|did|rdo|chk|pt|nc|apr|cat|epi|aud|dos|rel|rfp|rpt)-?20\d{2}-?(?:[a-z0-9]{2,4}-?)?[0-9a-f]{6,10}\b/gi,
+    /\b(?:nonconformity|nformity|arr|dds|did|rdo|chk|pt|nc|apr|cat|epi|aud|dos|rel|rfp|rpt|rdd)-?20\d{2}-?(?:[a-z0-9]{2,4}-?)?[0-9a-f]{6,10}\b/gi,
     ' ',
   );
-  text = text.replace(/\b(?:apr|nc)-?[0-9a-f]{8,12}\b/gi, ' ');
+  text = text.replace(/\b(?:apr|nc|dos-emp)-?[0-9a-f]{8,12}\b/gi, ' ');
   text = text
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')

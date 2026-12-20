@@ -203,8 +203,9 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
     expect(printed).toContain("CAT-2026-0099");
     expect(printed).toContain("Em Investigação");
     expect(printed).toContain("12.345.678/0001-99");
-    expect(printed).toContain("CRITICIDADE");
-    expect(printed).toContain("Alta");
+    expect(printed).toContain("GRAVIDADE");
+    expect(printed).toContain("Grave");
+    expect(printed).not.toContain("CRITICIDADE");
     expect(printed).toContain("DESCRIÇÃO DA OCORRÊNCIA");
     expect(printed).toContain("AÇÃO IMEDIATA");
     expect(printed).toContain("INVESTIGAÇÃO E CAUSA RAIZ");

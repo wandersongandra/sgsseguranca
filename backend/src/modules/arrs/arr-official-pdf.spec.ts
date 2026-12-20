@@ -122,7 +122,8 @@ describe('generateOfficialArrPdf (Onda C1 Variante B — T1 e critérios de acei
       probe.setFont('helvetica', 'normal');
       probe.setFontSize(6.8);
       expect(allText).toContain('CNPJ');
-      expect(allText).toContain('CRITICIDADE');
+      expect(allText).toContain('NÍVEL DE RISCO');
+      expect(allText).not.toContain('CRITICIDADE');
       expect(allText).toContain('Alto');
       expect(allText).toContain('Data: 15/06/2026');
       expect(allText).not.toContain('00:00:00');
@@ -175,5 +176,36 @@ describe('generateOfficialArrPdf (Onda C1 Variante B — T1 e critérios de acei
       '2026-06-15T14:00:00.000Z',
     );
     expect(pdfBuffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+  });
+
+  it('ARR arquivada exibe Nível de risco calculado apenas de nivel_risco e nunca Criticidade: Arquivado', async () => {
+    const buffer = await generateOfficialArrPdf(
+      {
+        id: 'arr-archived-1',
+        titulo: 'ARR Arquivada Teste',
+        status: ArrStatus.ARQUIVADA,
+        nivel_risco: 'alto',
+        probabilidade: 'alta',
+        severidade: 'grave',
+        data: '2026-12-18',
+        frente_trabalho: 'Frente A',
+        atividade_principal: 'Soldagem',
+        updated_at: '2026-12-18T12:00:00.000Z',
+        company: {
+          razao_social: 'EMPRESA SINTETICA LTDA',
+          cnpj: '12345678000199',
+        },
+        site: { nome: 'Obra Norte' },
+        responsavel: { nome: 'Tecnico' },
+        participants: [],
+      } as unknown as Parameters<typeof generateOfficialArrPdf>[0],
+      'ARR-2026-ARCH',
+      'https://app.sgsseguranca.com.br/validar/ARR-2026-ARCH',
+      '2026-12-18T12:00:00.000Z',
+    );
+    const raw = buffer.toString('latin1');
+    expect(raw).toContain('Arquivada');
+    expect(raw).not.toContain('Arquivado');
+    expect(raw).not.toContain('CRITICIDADE');
   });
 });

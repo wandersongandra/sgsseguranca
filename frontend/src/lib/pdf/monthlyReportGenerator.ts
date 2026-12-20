@@ -4,14 +4,16 @@ import { ptBR } from "date-fns/locale";
 import {
   applyFooterGovernance,
   applyInstitutionalDocumentHeader,
+  applyWinAnsiFallbackToDoc,
   buildDocumentCode,
   createPdfContext,
-  drawDocumentIdentityRail,
-  drawExecutiveSummaryStrip,
   drawMetadataGrid,
   drawNarrativeSection,
   drawSemanticTable,
+  extractCompanyCnpj,
+  resolveCompanyNameWithoutCnpj,
 } from "@/lib/pdf-system";
+import type { MetadataFieldTone } from "@/lib/pdf-system";
 import { pdfDocToBase64, type PdfOutputDoc } from "./pdfBase64";
 import { safeFormatDate } from "@/lib/date/safeFormat";
 
@@ -21,6 +23,8 @@ export interface MonthlyReportPdfSource {
   mes: number;
   ano: number;
   companyName?: string | null;
+  companyCnpj?: string | null;
+  companyLogoUrl?: string | null;
   estatisticas: {
     aprs_count: number;
     pts_count: number;
@@ -32,8 +36,6 @@ export interface MonthlyReportPdfSource {
   analise_gandra: string;
   created_at: string;
 }
-
-type MetricTone = "info" | "success" | "warning" | "danger";
 
 export interface MonthlyReportMetadataItem {
   label: string;
@@ -52,7 +54,11 @@ function buildMonthlyReportFilename(report: MonthlyReportPdfSource) {
   return `Relatorio_SGS_Gestao_Seguranca_Trabalho_${report.mes}_${report.ano}.pdf`;
 }
 
-function resolveStatusSignal(report: MonthlyReportPdfSource) {
+function resolveStatusSignal(report: MonthlyReportPdfSource): {
+  label: string;
+  tone: MetadataFieldTone;
+  message: string;
+} {
   const expiredEpis = report.estatisticas.epis_expired_count ?? 0;
   const totalRecords =
     report.estatisticas.aprs_count +
@@ -63,18 +69,16 @@ function resolveStatusSignal(report: MonthlyReportPdfSource) {
   if (expiredEpis > 0) {
     return {
       label: "Atenção",
-      tone: "danger" as MetricTone,
-      criticality: "moderate",
+      tone: "danger",
       message:
-        "Há itens vencidos que exigem tratamento prioritário e acompanhamento executivo.",
+        "Há itens vencidos que exigem tratamento prioritário e acompanhamento técnico.",
     };
   }
 
   if (totalRecords >= 25) {
     return {
       label: "Ativa",
-      tone: "success" as MetricTone,
-      criticality: "controlled",
+      tone: "success",
       message:
         "O período registrou boa tração operacional e volume consistente de evidências.",
     };
@@ -82,27 +86,10 @@ function resolveStatusSignal(report: MonthlyReportPdfSource) {
 
   return {
     label: "Estável",
-    tone: "info" as MetricTone,
-    criticality: "monitorado",
+    tone: "default",
     message:
       "O período manteve operação regular, com volume controlado e sem alertas críticos.",
   };
-}
-
-function resolveOperationalTone(totalRecords: number): MetricTone {
-  if (totalRecords <= 0) {
-    return "danger";
-  }
-
-  if (totalRecords < 10) {
-    return "warning";
-  }
-
-  if (totalRecords >= 25) {
-    return "success";
-  }
-
-  return "info";
 }
 
 function buildIndicatorRows(report: MonthlyReportPdfSource) {
@@ -163,11 +150,13 @@ export function buildMonthlyReportMetadata(
   report: MonthlyReportPdfSource,
   generatedAt: string,
 ): MonthlyReportMetadataItem[] {
+  const companyCnpj = extractCompanyCnpj(report.companyName, report.companyCnpj);
+  const companyName =
+    resolveCompanyNameWithoutCnpj(report.companyName, companyCnpj) ||
+    "Empresa não informada";
   return [
-    {
-      label: "Empresa",
-      value: report.companyName?.trim() || "Empresa não informada",
-    },
+    { label: "Empresa", value: companyName },
+    { label: "CNPJ", value: companyCnpj || "-" },
     {
       label: "Documento",
       value: report.titulo || "Fechamento mensal de conformidade",
@@ -210,14 +199,21 @@ export function generateMonthlyReportPdf(
   } = { save: true },
 ) {
   const doc = new jsPDF({ unit: "mm", format: "a4" });
+  applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "compliance");
+  ctx.standardLayout = true;
+
+  const period = buildReportPeriod(report);
   const code = buildDocumentCode(
     "REL",
     report.id || report.titulo,
     `${report.ano}-${String(report.mes).padStart(2, "0")}-01`,
   );
   const generatedAt = buildGeneratedAt(report.created_at);
-  const companyName = report.companyName?.trim() || "Empresa não informada";
+  const companyCnpj = extractCompanyCnpj(report.companyName, report.companyCnpj);
+  const companyName =
+    resolveCompanyNameWithoutCnpj(report.companyName, companyCnpj) ||
+    "Empresa não informada";
   const statusSignal = resolveStatusSignal(report);
   const totalRecords =
     report.estatisticas.aprs_count +
@@ -226,67 +222,39 @@ export function generateMonthlyReportPdf(
     report.estatisticas.checklists_count;
 
   ctx.y = applyInstitutionalDocumentHeader(ctx, {
-    title: "RELATÓRIO EXECUTIVO MENSAL",
-    subtitle:
-      "Documento institucional de desempenho documental, conformidade e leitura gerencial do período.",
+    title: "RELATÓRIO MENSAL DE SST",
+    subtitle: "",
     code,
-    date: buildReportPeriod(report),
+    codeLabel: "Código",
+    date: period,
+    dateLabel: "Período",
     status: statusSignal.label,
     version: "1",
     company: companyName,
-    site: "Consolidado gerencial",
-  });
-
-  drawDocumentIdentityRail(ctx, {
-    documentType: "Relatório Executivo",
-    criticality: statusSignal.criticality,
-    validity: buildReportPeriod(report),
-    documentClass: "executive",
-  });
-
-  drawExecutiveSummaryStrip(ctx, {
-    title: "Leitura executiva do período",
-    summary: statusSignal.message,
-    metrics: [
-      { label: "Período", value: buildReportPeriod(report), tone: "info" },
-      { label: "Status", value: statusSignal.label, tone: statusSignal.tone },
-      {
-        label: "Registros",
-        value: totalRecords,
-        tone: resolveOperationalTone(totalRecords),
-      },
-      {
-        label: "Treinamentos",
-        value: report.estatisticas.trainings_count,
-        tone:
-          report.estatisticas.trainings_count > 0 ? "success" : "warning",
-      },
-      {
-        label: "EPIs vencidos",
-        value: report.estatisticas.epis_expired_count ?? 0,
-        tone:
-          (report.estatisticas.epis_expired_count ?? 0) > 0
-            ? "danger"
-            : "success",
-      },
-      { label: "Empresa", value: companyName, tone: "default" },
-    ],
+    site: "Consolidado da empresa",
+    logoUrl: report.companyLogoUrl || null,
+    compactOnRepeat: false,
   });
 
   drawMetadataGrid(ctx, {
-    title: "Contexto do relatório",
+    title: "Identificação do relatório",
     columns: 2,
-    fields: buildMonthlyReportMetadata(report, generatedAt).map((item) => ({
-      label: item.label,
-      value: item.value,
-    })),
+    fields: [
+      ...buildMonthlyReportMetadata(report, generatedAt).map((item) => ({
+        label: item.label,
+        value: item.value,
+      })),
+      { label: "Status", value: statusSignal.label, tone: statusSignal.tone },
+      { label: "Registros operacionais", value: String(totalRecords) },
+      { label: "Resumo do período", value: statusSignal.message },
+    ],
   });
 
   drawSemanticTable(ctx, {
     title: "Indicadores consolidados do período",
     tone: "action",
     autoTable,
-    head: [["Indicador", "Quantidade", "Leitura executiva"]],
+    head: [["Indicador", "Quantidade", "Situação"]],
     body: buildIndicatorRows(report).map((row) => [
       row.indicador,
       String(row.quantidade),
@@ -303,13 +271,13 @@ export function generateMonthlyReportPdf(
   });
 
   drawNarrativeSection(ctx, {
-    title: "Análise executiva",
+    title: "Análise do período",
     content: report.analise_gandra,
   });
 
   drawNarrativeSection(ctx, {
-    title: "Governança documental",
-    content: `Documento ${code} emitido pelo sistema SGS para ${companyName}, consolidando o período ${buildReportPeriod(report)} com leitura executiva e rastreabilidade institucional.`,
+    title: "Validação e autenticidade",
+    content: `Documento ${code} emitido pelo sistema SGS para ${companyName}, consolidando o período ${period}.`,
   });
 
   applyFooterGovernance(ctx, {

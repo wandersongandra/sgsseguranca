@@ -4,14 +4,19 @@ import type {
   PhotographicReportImage,
 } from "@/services/photographicReportsService";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { formatDate, sanitize } from "../core/format";
 import {
-  drawDocumentIdentityRail,
+  extractCompanyCnpj,
+  formatDate,
+  resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
+  sanitize,
+} from "../core/format";
+import {
   drawEvidenceGallery,
-  drawExecutiveSummaryStrip,
   drawGovernanceClosingBlock,
   drawMetadataGrid,
   drawNarrativeSection,
+  drawSemanticTable,
 } from "../components";
 
 export type ResolveEvidenceImage = (
@@ -24,13 +29,24 @@ type PhotographicReportGroup = {
   images: PhotographicReportImage[];
 };
 
-function formatRange(startDate?: string | null, endDate?: string | null) {
-  const start = formatDate(startDate);
-  const end = formatDate(endDate);
+export const PHOTOGRAPHIC_REPORT_AI_NOTICE =
+  "Nota de transparência (IA): textos descritivos e recomendações deste relatório foram assistidos por inteligência artificial e revisados sob responsabilidade técnica do emitente.";
 
-  if (!start && !end) return "-";
-  if (start && end && start !== end) return `${start} a ${end}`;
-  return start || end || "-";
+function hasAiAssistedContent(report: PhotographicReport): boolean {
+  if (report.ai_summary?.trim()) {
+    return true;
+  }
+  return report.images.some(
+    (image) =>
+      Boolean(
+        image.ai_title?.trim() ||
+          image.ai_description?.trim() ||
+          image.ai_technical_assessment?.trim() ||
+          image.ai_condition_classification?.trim() ||
+          (image.ai_positive_points && image.ai_positive_points.length > 0) ||
+          (image.ai_recommendations && image.ai_recommendations.length > 0),
+      ),
+  );
 }
 
 function formatClockRange(startTime?: string | null, endTime?: string | null) {
@@ -44,21 +60,6 @@ function formatClockRange(startTime?: string | null, endTime?: string | null) {
   return start || end || "-";
 }
 
-function buildPeriodLabel(report: PhotographicReport) {
-  const range = formatRange(report.start_date, report.end_date);
-  const timeRange = formatClockRange(report.start_time, report.end_time);
-
-  if (range === "-" && timeRange === "-") {
-    return "-";
-  }
-
-  if (range !== "-" && timeRange !== "-") {
-    return `${range} • ${timeRange}`;
-  }
-
-  return range !== "-" ? range : timeRange;
-}
-
 function buildActivityTone(report: PhotographicReport) {
   const tone = String(report.report_tone || "").toLowerCase();
   const area = String(report.area_status || "").toLowerCase();
@@ -69,7 +70,7 @@ function buildActivityTone(report: PhotographicReport) {
   return "Operacional";
 }
 
-function buildExecutiveSummary(report: PhotographicReport, totalPhotos: number, totalDays: number) {
+function buildReportSummary(report: PhotographicReport, totalPhotos: number, totalDays: number) {
   const areaStatus = sanitize(report.area_status);
   const shift = sanitize(report.shift);
   const activity = sanitize(report.activity_type);
@@ -113,14 +114,18 @@ function buildGeneralConditions(report: PhotographicReport) {
   return conditions.join(" ");
 }
 
-function buildReportObjective(report: PhotographicReport) {
+function buildReportObjective(
+  report: PhotographicReport,
+  clientName: string,
+  contractorName: string,
+) {
   return [
-    `Registrar de forma fotográfica a atividade de ${sanitize(report.activity_type)} executada para ${sanitize(report.client_name)}.`,
-    `Obra: ${sanitize(report.project_name)}.`,
+    `Registrar de forma fotográfica a atividade de ${sanitize(report.activity_type)} executada para ${clientName}.`,
+    `Obra: ${resolveSafeDisplayName(report.project_name)}.`,
     report.unit_name ? `Unidade: ${sanitize(report.unit_name)}.` : "",
     report.location ? `Local específico: ${sanitize(report.location)}.` : "",
-    `Responsável: ${sanitize(report.responsible_name)}.`,
-    `Empresa executora: ${sanitize(report.contractor_company)}.`,
+    `Responsável: ${resolveSafeDisplayName(report.responsible_name)}.`,
+    `Empresa executora: ${contractorName}.`,
   ]
     .filter(Boolean)
     .join(" ");
@@ -154,7 +159,7 @@ function buildFinalConclusion(report: PhotographicReport) {
 
   return [
     `Conclui-se que o relatório fotográfico da atividade de ${sanitize(report.activity_type)} foi estruturado com organização, rastreabilidade e leitura técnica adequada.`,
-    `O material reúne dados da obra, período, responsáveis e evidências visuais para apoiar o acompanhamento operacional e documental.`,
+    "O material reúne dados da obra, período, responsáveis e evidências visuais para apoiar o acompanhamento operacional e documental.",
   ].join(" ");
 }
 
@@ -165,7 +170,9 @@ function buildPhotoDescription(image: PhotographicReportImage) {
   const parts = [
     image.manual_caption ? `Legenda manual: ${sanitize(image.manual_caption)}` : "",
     image.ai_description ? `Descrição: ${sanitize(image.ai_description)}` : "",
-    positivePoints.length ? `Pontos positivos: ${positivePoints.map((point) => sanitize(point)).join("; ")}` : "",
+    positivePoints.length
+      ? `Pontos positivos: ${positivePoints.map((point) => sanitize(point)).join("; ")}`
+      : "",
     image.ai_technical_assessment
       ? `Avaliação técnica: ${sanitize(image.ai_technical_assessment)}`
       : "",
@@ -184,7 +191,11 @@ function buildPhotoDescription(image: PhotographicReportImage) {
   return parts.join(" ");
 }
 
-function buildDaySummary(day: PhotographicReportDay | null, images: PhotographicReportImage[], report: PhotographicReport) {
+function buildDaySummary(
+  day: PhotographicReportDay | null,
+  images: PhotographicReportImage[],
+  report: PhotographicReport,
+) {
   if (day?.day_summary) {
     return sanitize(day.day_summary);
   }
@@ -224,42 +235,34 @@ function groupImagesByDay(report: PhotographicReport): PhotographicReportGroup[]
 
 export async function drawPhotographicReportBlueprint(
   ctx: PdfContext,
-  _autoTable: AutoTableFn,
+  autoTable: AutoTableFn,
   report: PhotographicReport,
   code: string,
   validationUrl: string,
   resolveEvidenceImage: ResolveEvidenceImage,
 ) {
+  ctx.standardLayout = true;
+
   const totalPhotos = report.images.length;
   const totalDays = report.days.length || (totalPhotos > 0 ? 1 : 0);
   const groups = groupImagesByDay(report);
-
-  drawDocumentIdentityRail(ctx, {
-    documentType: "Relatório Fotográfico",
-    criticality: buildActivityTone(report),
-    validity: buildPeriodLabel(report),
-    documentClass: "Fotográfico",
-  });
-
-  drawExecutiveSummaryStrip(ctx, {
-    title: "Leitura executiva",
-    summary: buildExecutiveSummary(report, totalPhotos, totalDays || 1),
-    metrics: [
-      { label: "Cliente", value: sanitize(report.client_name), tone: "info" },
-      { label: "Obra", value: sanitize(report.project_name), tone: "default" },
-      { label: "Fotos", value: totalPhotos, tone: totalPhotos > 0 ? "success" : "warning" },
-      { label: "Datas", value: totalDays, tone: totalDays > 0 ? "info" : "warning" },
-      { label: "Turno", value: sanitize(report.shift), tone: "default" },
-      { label: "Condição", value: sanitize(report.area_status), tone: "default" },
-    ],
-  });
+  const clientCnpj = extractCompanyCnpj(report.client_name);
+  const clientName =
+    resolveCompanyNameWithoutCnpj(report.client_name, clientCnpj) ||
+    resolveSafeDisplayName(report.client_name);
+  const contractorCnpj = extractCompanyCnpj(report.contractor_company);
+  const contractorName =
+    resolveCompanyNameWithoutCnpj(report.contractor_company, contractorCnpj) ||
+    resolveSafeDisplayName(report.contractor_company);
+  const projectName = resolveSafeDisplayName(report.project_name);
 
   drawMetadataGrid(ctx, {
     title: "Dados da obra e atividade",
     columns: 2,
     fields: [
-      { label: "Cliente", value: report.client_name },
-      { label: "Obra", value: report.project_name },
+      { label: "Cliente", value: clientName },
+      { label: "CNPJ", value: clientCnpj || contractorCnpj || "-" },
+      { label: "Obra", value: projectName },
       { label: "Unidade", value: report.unit_name || "-" },
       { label: "Local específico", value: report.location || "-" },
       { label: "Data inicial", value: formatDate(report.start_date) },
@@ -268,15 +271,40 @@ export async function drawPhotographicReportBlueprint(
       { label: "Turno", value: report.shift },
       { label: "Condição da área", value: report.area_status },
       { label: "Tipo de atividade", value: report.activity_type },
-      { label: "Responsável", value: report.responsible_name },
-      { label: "Empresa executora", value: report.contractor_company },
+      { label: "Tom editorial", value: buildActivityTone(report) },
+      { label: "Responsável", value: resolveSafeDisplayName(report.responsible_name) },
+      { label: "Empresa executora", value: contractorName },
       { label: "Status", value: report.status },
+      { label: "Fotos / Datas", value: `${totalPhotos} foto(s) em ${totalDays} data(s)` },
     ],
   });
 
+  drawSemanticTable(ctx, {
+    title: "Resumo do registro",
+    tone: "default",
+    autoTable,
+    head: [["Indicador", "Valor"]],
+    body: [
+      ["Fotos registradas", String(totalPhotos)],
+      ["Datas de execução", String(totalDays)],
+      ["Síntese", buildReportSummary(report, totalPhotos, totalDays || 1)],
+    ],
+    overrides: {
+      styles: { fontSize: 8, cellPadding: 2.2 },
+      columnStyles: { 0: { cellWidth: 46 } },
+    },
+  });
+
+  if (hasAiAssistedContent(report)) {
+    drawNarrativeSection(ctx, {
+      title: "Transparência de conteúdo",
+      content: PHOTOGRAPHIC_REPORT_AI_NOTICE,
+    });
+  }
+
   drawNarrativeSection(ctx, {
     title: "Objetivo do relatório",
-    content: buildReportObjective(report),
+    content: buildReportObjective(report, clientName, contractorName),
   });
 
   drawNarrativeSection(ctx, {
@@ -323,7 +351,7 @@ export async function drawPhotographicReportBlueprint(
         meta: [
           `Ordem ${image.image_order}`,
           group.day?.activity_date ? formatDate(group.day.activity_date) : "Data não vinculada",
-        ].join(" • "),
+        ].join(" - "),
       })),
       resolveImageDataUrl: resolveEvidenceImage,
     });
@@ -332,7 +360,7 @@ export async function drawPhotographicReportBlueprint(
       drawNarrativeSection(ctx, {
         title: "Separação de data",
         content:
-          "O relatório organiza o conjunto fotográfico por data de execução para manter rastreabilidade visual e leitura cronológica do serviço.",
+          "O relatório organiza o conjunto fotográfico por data de execução para manter sequência cronológica do serviço.",
       });
     }
   }
@@ -345,7 +373,7 @@ export async function drawPhotographicReportBlueprint(
   await drawGovernanceClosingBlock(ctx, {
     code,
     url: validationUrl,
-    title: "Governança e autenticidade",
+    title: "Validação e autenticidade",
     subtitle:
       "Documento fotográfico validado por código e QR Code para conferência pública e rastreabilidade.",
   });

@@ -44,15 +44,9 @@ const ARR_SEVERITY_LABEL: Record<string, string> = {
   critica: 'Crítica',
 };
 
-function buildArrCriticality(arr: Arr): string {
-  if (arr.status === 'arquivada') return 'Arquivado';
-  return ARR_RISCO_LABEL[arr.nivel_risco] ?? 'Baixo';
-}
-
-function buildArrCriticalityTone(arr: Arr) {
-  if (arr.status === 'arquivada') return 'default' as const;
-  if (arr.nivel_risco === 'critico' || arr.nivel_risco === 'alto') return 'danger' as const;
-  if (arr.nivel_risco === 'medio') return 'warning' as const;
+function buildArrRiskTone(nivelRisco?: string) {
+  if (nivelRisco === 'critico' || nivelRisco === 'alto') return 'danger' as const;
+  if (nivelRisco === 'medio') return 'warning' as const;
   return 'success' as const;
 }
 
@@ -89,11 +83,6 @@ export async function drawArrBlueprint(
       { label: 'CNPJ', value: companyCnpj || '-' },
       { label: 'Data', value: formatDate(arr.data) },
       { label: 'Status', value: ARR_STATUS_LABEL[arr.status] ?? sanitize(arr.status) },
-      {
-        label: 'Criticidade',
-        value: buildArrCriticality(arr),
-        tone: buildArrCriticalityTone(arr),
-      },
       { label: 'Site / Obra', value: resolveSafeDisplayName(arr.site?.nome) },
       { label: 'Frente de trabalho', value: arr.frente_trabalho },
       { label: 'Atividade principal', value: sanitize(arr.atividade_principal) },
@@ -101,6 +90,7 @@ export async function drawArrBlueprint(
       {
         label: 'Nível de risco',
         value: ARR_RISCO_LABEL[arr.nivel_risco] ?? sanitize(arr.nivel_risco),
+        tone: buildArrRiskTone(arr.nivel_risco),
       },
       {
         label: 'Probabilidade',

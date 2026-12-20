@@ -63,6 +63,7 @@
     "arr-template-final": [
       "arr",
       "campo",
+      "criticidade",
       "definido",
       "enxuto",
       "equipe",
@@ -78,6 +79,7 @@
     "arr-template-rascunho": [
       "arr",
       "campo",
+      "criticidade",
       "definido",
       "enxuto",
       "equipe",
@@ -92,6 +94,7 @@
     ],
     "arr-final-api": [
       "campo",
+      "criticidade",
       "definido",
       "do",
       "emissao",
@@ -236,6 +239,7 @@
       "apuracao",
       "compliance",
       "continuacao",
+      "criticidade",
       "evolucao",
       "inteiramente",
       "leitura",
@@ -252,6 +256,7 @@
       "apuracao",
       "compliance",
       "continuacao",
+      "criticidade",
       "evolucao",
       "inteiramente",
       "leitura",
@@ -309,6 +314,81 @@
       "responsavel/colaborador",
       "validade",
       "vinculados"
+    ],
+    "pacote-semanal-bundle-api": [
+      "atual"
+    ],
+    "relatorio-diario-template": [
+      "atividade",
+      "com",
+      "consolidado",
+      "critical",
+      "dia",
+      "leitura",
+      "operational",
+      "registrada",
+      "validade"
+    ],
+    "relatorio-fotografico-sintetico-api": [
+      "campo",
+      "criticidade",
+      "foto-sintetica-de",
+      "referencia",
+      "seguranca.png",
+      "site",
+      "validade"
+    ],
+    "relatorio-fotografico-template-com-fotos": [
+      "continuacao",
+      "criticidade",
+      "leitura",
+      "validade"
+    ],
+    "relatorio-fotografico-word-preview": [
+      "analise",
+      "historico"
+    ],
+    "relatorio-mensal-api": [
+      "aplicados",
+      "c",
+      "ca",
+      "concluidos",
+      "d",
+      "desempenho",
+      "digital",
+      "dos",
+      "gerencial",
+      "i",
+      "institucional",
+      "l",
+      "leitura",
+      "p",
+      "preservando",
+      "r",
+      "rapida",
+      "rastreabilidade",
+      "recomendacao",
+      "t",
+      "u",
+      "va",
+      "vencido",
+      "visao",
+      "x"
+    ],
+    "relatorio-mensal-template": [
+      "consolidado",
+      "contexto",
+      "controlled",
+      "criticidade",
+      "data",
+      "desempenho",
+      "executive",
+      "gerencial",
+      "institucional",
+      "leitura",
+      "rastreabilidade",
+      "referencia",
+      "validade"
     ]
   }
 }

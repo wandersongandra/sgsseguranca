@@ -112,7 +112,6 @@ function buildCatIdentificationFields(cat: CatRecord) {
     { label: "Local", value: cat.local_ocorrencia || "-" },
     { label: "Tipo", value: cat.tipo },
     { label: "Gravidade", value: gravidadeLabel, tone: criticality.tone },
-    { label: "Criticidade", value: criticality.label, tone: criticality.tone },
     { label: "Aberta em", value: cat.opened_at ? formatDateTime(cat.opened_at) : "-" },
     {
       label: "Em investigação em",

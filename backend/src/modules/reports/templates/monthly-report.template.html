@@ -2,600 +2,374 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <title>Relatório Executivo Mensal — SGS</title>
+  <title>Relatório Mensal de SST — SGS</title>
   <style>
     @page {
-      size: A4 landscape;
-      margin: 0;
+      size: A4 portrait;
+      margin: 12mm 15mm 18mm;
     }
 
     *, *::before, *::after { box-sizing: border-box; }
 
-    body {
+    :root {
+      --brand: #1F4E79;
+      --ink: #0F172A;
+      --text-secondary: #334155;
+      --text-muted: #64748B;
+      --border: #CBD5E1;
+      --surface: #FFFFFF;
+      --success: #166534;
+      --warning: #B45309;
+      --danger: #B91C1C;
+    }
+
+    html, body {
       margin: 0;
       padding: 0;
-      background: #EBF0F7;
-      color: #111827;
-      font-family: Arial, Helvetica, sans-serif;
-      font-size: 10pt;
+      background: var(--surface);
+      color: var(--ink);
+      font-family: "Liberation Sans", "DejaVu Sans", sans-serif;
+      font-size: 9pt;
+      line-height: 1.38;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
 
-    /* ─────────────────────────────────────────────
-       PAGE SHELL
-    ───────────────────────────────────────────── */
-    /* Reserva os 8 mm inferiores usados pelo footerTemplate do Chromium. */
-    .page {
-      width: 297mm;
-      min-height: 202mm;
-      display: flex;
-      flex-direction: column;
-      background: #EBF0F7;
-    }
+    h1, h2, h3, p { margin: 0; }
 
-    /* ─────────────────────────────────────────────
-       HEADER
-    ───────────────────────────────────────────── */
-    .page-header {
-      background: linear-gradient(110deg, #091929 0%, #0F2036 45%, #163450 100%);
-      color: #FFFFFF;
-      padding: 10mm 16mm 10mm 16mm;
-      position: relative;
-      overflow: hidden;
+    /* Shell com thead repetido garante cabeçalho institucional em todas as páginas (R6) */
+    .doc-shell {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .doc-shell > thead { display: table-header-group; }
+    .doc-shell > thead > tr > td { padding: 0 0 4.5mm; }
+    .doc-shell > tbody > tr > td { padding: 0; }
+
+    /* Variante B (SGS forte): faixa sólida industrialBlue (#1F4E79), texto branco, logo em placa branca */
+    .doc-header {
+      background: var(--brand);
+      padding: 3mm 4mm;
       display: flex;
       align-items: center;
-      gap: 18px;
-      min-height: 38mm;
+      justify-content: space-between;
+      gap: 4mm;
     }
-
-    /* Decorative circle */
-    .page-header::before {
-      content: "";
-      position: absolute;
-      top: -18mm;
-      right: 68mm;
-      width: 72mm;
-      height: 72mm;
-      border-radius: 50%;
-      background: radial-gradient(circle, rgba(24,81,124,0.45) 0%, transparent 70%);
-      pointer-events: none;
-    }
-
-    /* Bottom accent bar */
-    .page-header::after {
-      content: "";
-      position: absolute;
-      left: 0; right: 0; bottom: 0;
-      height: 3px;
-      background: linear-gradient(90deg, #1865B0 0%, #18517C 50%, #0F2036 100%);
-    }
-
-    .header-logo {
-      position: relative;
-      z-index: 2;
-      flex-shrink: 0;
-    }
-
-    .header-logo img {
-      max-width: 44mm;
-      max-height: 16mm;
-      object-fit: contain;
-    }
-
-    .header-main {
-      flex: 1;
-      position: relative;
-      z-index: 2;
-    }
-
-    .header-badge {
-      display: inline-flex;
+    .header-left {
+      display: flex;
       align-items: center;
-      gap: 5px;
-      background: rgba(24, 101, 176, 0.28);
-      border: 1px solid rgba(255,255,255,0.18);
-      color: #A8CDE8;
-      font-size: 6.2pt;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.13em;
-      padding: 3px 9px;
-      border-radius: 999px;
-      margin-bottom: 7px;
+      gap: 3.5mm;
+      min-width: 0;
+      flex: 1 1 auto;
     }
-
-    .header-badge-dot {
-      width: 5px;
-      height: 5px;
-      border-radius: 50%;
-      background: #4DB8E8;
-      flex-shrink: 0;
-    }
-
-    .header-title {
-      margin: 0;
-      font-size: 18pt;
-      font-weight: 800;
-      letter-spacing: -0.01em;
-      line-height: 1.1;
-      color: #FFFFFF;
-    }
-
-    .header-subtitle {
-      margin: 5px 0 0;
-      font-size: 8.5pt;
-      color: #8BBDD8;
-      line-height: 1.5;
-      max-width: 170mm;
-    }
-
-    .header-id-card {
-      position: relative;
-      z-index: 2;
-      flex-shrink: 0;
-      width: 62mm;
-      background: rgba(255,255,255,0.06);
-      border: 1px solid rgba(255,255,255,0.16);
-      border-radius: 10px;
-      overflow: hidden;
-    }
-
-    .header-id-card-top {
-      background: #1865B0;
-      padding: 5px 11px;
-      font-size: 6pt;
-      font-weight: 800;
-      color: #FFFFFF;
-      text-transform: uppercase;
-      letter-spacing: 0.13em;
-    }
-
-    .header-id-card-body {
-      padding: 9px 11px 10px;
-    }
-
-    .header-id-period {
-      font-size: 13pt;
-      font-weight: 800;
-      color: #FFFFFF;
-      line-height: 1.1;
-      margin-bottom: 5px;
-    }
-
-    .header-id-meta {
-      font-size: 7pt;
-      color: #8BBDD8;
-      line-height: 1.5;
-    }
-
-    /* ─────────────────────────────────────────────
-       BODY — TWO-COLUMN GRID
-    ───────────────────────────────────────────── */
-    .page-body {
-      flex: 1;
-      padding: 9mm 16mm 7mm;
-      display: grid;
-      grid-template-columns: 1fr 92mm;
-      gap: 10px;
-      align-items: start;
-    }
-
-    .col-left {
+    .header-logo-slot {
+      flex: 0 0 auto;
+      max-width: 45mm;
+      max-height: 15mm;
       display: flex;
-      flex-direction: column;
-      gap: 9px;
+      align-items: center;
     }
-
-    .col-right {
-      display: flex;
-      flex-direction: column;
-      gap: 9px;
-    }
-
-    /* ─────────────────────────────────────────────
-       META STRIP
-    ───────────────────────────────────────────── */
-    .meta-strip {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-    }
-
-    .meta-card {
+    .header-logo-plate {
       background: #FFFFFF;
-      border: 1px solid #D3DCE6;
-      border-radius: 8px;
-      padding: 8px 12px 8px 15px;
-      position: relative;
-      overflow: hidden;
-      box-shadow: 0 1px 3px rgba(9,30,66,0.05);
+      padding: 1.2mm 2mm;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
-
-    .meta-card::before {
-      content: "";
-      position: absolute;
-      top: 0; left: 0;
-      width: 3px; height: 100%;
-      background: linear-gradient(180deg, #1865B0, #18517C);
-    }
-
-    .meta-label {
+    .header-logo-plate img {
+      max-width: 42mm;
+      max-height: 13mm;
+      width: auto;
+      height: auto;
+      object-fit: contain;
       display: block;
-      font-size: 6.3pt;
-      color: #6B7280;
-      text-transform: uppercase;
-      letter-spacing: 0.09em;
-      font-weight: 700;
-      margin-bottom: 3px;
     }
-
-    .meta-value {
-      display: block;
-      font-size: 9.4pt;
+    .header-company-fallback {
+      font-size: 9pt;
       font-weight: 700;
-      color: #111827;
+      color: #FFFFFF;
+      max-width: 45mm;
+      line-height: 1.2;
+      overflow-wrap: anywhere;
+    }
+    .header-title-block {
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .header-title-block h1 {
+      font-size: 13.5pt;
+      font-weight: 700;
+      color: #FFFFFF;
+      line-height: 1.15;
+    }
+    .header-meta {
+      margin-top: 1mm;
+      font-size: 7.5pt;
+      color: #E2E8F0;
       line-height: 1.3;
     }
-
-    /* ─────────────────────────────────────────────
-       EXECUTIVE PULSE STRIP
-    ───────────────────────────────────────────── */
-    .pulse-strip {
-      background: #FFFFFF;
-      border: 1px solid #D3DCE6;
-      border-radius: 10px;
-      overflow: hidden;
-      box-shadow: 0 1px 3px rgba(9,30,66,0.05);
+    .header-status-box {
+      flex: 0 0 auto;
+      text-align: right;
+      font-size: 7.5pt;
+      color: #E2E8F0;
+      line-height: 1.35;
     }
-
-    .pulse-strip-header {
-      background: linear-gradient(90deg, #0F2036 0%, #18517C 100%);
-      padding: 6px 14px;
-      display: flex;
-      align-items: center;
-      gap: 7px;
-    }
-
-    .pulse-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: #4DB8E8;
-      flex-shrink: 0;
-    }
-
-    .pulse-header-text {
-      font-size: 6.3pt;
-      font-weight: 800;
+    .header-status-box strong {
+      display: block;
       color: #FFFFFF;
-      text-transform: uppercase;
-      letter-spacing: 0.12em;
+      font-size: 8pt;
     }
 
-    .pulse-body {
-      padding: 10px 14px;
-      display: grid;
-      grid-template-columns: 1fr repeat(3, auto);
-      gap: 10px;
-      align-items: center;
+    .section {
+      margin-bottom: 4.5mm;
+      break-inside: avoid;
+      page-break-inside: avoid;
     }
-
-    .pulse-summary {
-      font-size: 8.2pt;
-      line-height: 1.58;
-      color: #374151;
+    .section:last-child {
+      margin-bottom: 0;
     }
-
-    .pulse-kpi {
-      text-align: center;
-      padding: 7px 11px;
-      border-radius: 8px;
-      background: #EFF6FF;
-      border: 1px solid #BFDBFE;
-      min-width: 50px;
-    }
-
-    .pulse-kpi.success { background: #F0FDF4; border-color: #86EFAC; }
-    .pulse-kpi.warning { background: #FFFBEB; border-color: #FDE68A; }
-    .pulse-kpi.danger  { background: #FEF2F2; border-color: #FCA5A5; }
-
-    .pulse-kpi-label {
-      display: block;
-      font-size: 6pt;
-      text-transform: uppercase;
-      letter-spacing: 0.09em;
-      color: #6B7280;
+    .section-bar {
+      background: var(--brand);
+      color: #FFFFFF;
+      font-size: 8.5pt;
       font-weight: 700;
-      margin-bottom: 3px;
-    }
-
-    .pulse-kpi-value {
-      display: block;
-      font-size: 12.5pt;
-      font-weight: 800;
-      color: #111827;
-      line-height: 1;
-    }
-
-    /* ─────────────────────────────────────────────
-       ANALYSIS BLOCK
-    ───────────────────────────────────────────── */
-    .analysis-block {
-      flex: 1;
-      background: #FFFFFF;
-      border: 1px solid #D3DCE6;
-      border-radius: 10px;
-      overflow: hidden;
-      box-shadow: 0 1px 3px rgba(9,30,66,0.05);
-    }
-
-    .block-header {
-      padding: 7px 14px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      background: #F8FAFD;
-      border-bottom: 1px solid #E9EFF6;
-    }
-
-    .block-header-bar {
-      width: 3px;
-      height: 14px;
-      border-radius: 999px;
-      background: #18517C;
-      flex-shrink: 0;
-    }
-
-    .block-header-title {
-      font-size: 7.3pt;
-      font-weight: 800;
-      color: #18517C;
       text-transform: uppercase;
-      letter-spacing: 0.09em;
+      letter-spacing: 0.04em;
+      padding: 1.8mm 3mm;
     }
 
-    .block-content {
-      padding: 11px 14px;
+    /* Grade de identificação 2 colunas (0,5 pt #CBD5E1) */
+    .meta-table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 0.5pt solid var(--border);
+      border-top: 0;
+      table-layout: fixed;
+    }
+    .meta-table td {
+      width: 50%;
+      vertical-align: top;
+      border: 0.5pt solid var(--border);
+      padding: 1.8mm 2.8mm;
+    }
+    .meta-label {
+      display: block;
+      font-size: 7pt;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      margin-bottom: 0.6mm;
+    }
+    .meta-value {
+      display: block;
+      font-size: 8.8pt;
+      font-weight: 600;
+      color: var(--ink);
+      overflow-wrap: anywhere;
+    }
+    .tone-success { color: var(--success); }
+    .tone-warning { color: var(--warning); }
+    .tone-danger { color: var(--danger); }
+    .tone-info { color: var(--ink); }
+
+    /* Tabela de indicadores */
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 0.5pt solid var(--border);
+    }
+    .data-table thead { display: table-header-group; }
+    .data-table th {
+      background: var(--brand);
+      color: #FFFFFF;
+      font-size: 7.6pt;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      text-align: left;
+      padding: 2mm 2.8mm;
+      border: 0.5pt solid var(--brand);
+    }
+    .data-table th.num,
+    .data-table td.num {
+      text-align: right;
+      width: 24mm;
+    }
+    .data-table td {
+      font-size: 8.5pt;
+      color: var(--ink);
+      padding: 1.8mm 2.8mm;
+      border: 0.5pt solid var(--border);
+      vertical-align: top;
+      overflow-wrap: anywhere;
+    }
+    .data-table tr {
+      break-inside: avoid;
+      page-break-inside: avoid;
     }
 
-    .analysis-text {
-      margin: 0;
-      font-size: 8.6pt;
-      line-height: 1.7;
-      color: #374151;
+    /* Bloco narrativo */
+    .narrative-box {
+      border: 0.5pt solid var(--border);
+      border-top: 0;
+      padding: 2.5mm 3mm;
+      font-size: 8.8pt;
+      line-height: 1.45;
+      color: var(--text-secondary);
+      white-space: pre-wrap;
       overflow-wrap: anywhere;
       word-break: break-word;
-      white-space: pre-wrap;
     }
 
-    /* ─────────────────────────────────────────────
-       GOVERNANCE
-    ───────────────────────────────────────────── */
-    .governance-block {
-      background: #EFF6FF;
-      border: 1px solid #BFDBFE;
-      border-radius: 8px;
-      padding: 9px 14px;
+    /* Bloco de validação e autenticidade */
+    .validation-box {
+      border: 0.5pt solid var(--border);
+      border-top: 0;
+      padding: 2.5mm 3mm;
     }
-
-    .governance-label {
-      font-size: 6.3pt;
-      font-weight: 800;
-      color: #1865B0;
-      text-transform: uppercase;
-      letter-spacing: 0.09em;
-      margin-bottom: 4px;
+    .validation-note {
+      font-size: 8pt;
+      color: var(--text-secondary);
+      margin-bottom: 2mm;
+      line-height: 1.4;
     }
-
-    .governance-text {
-      font-size: 7.8pt;
-      color: #374151;
-      line-height: 1.55;
-    }
-
     .validation-inline {
       display: flex;
       align-items: center;
-      gap: 8px;
-      margin-top: 6px;
-      min-height: 16mm;
+      gap: 3.5mm;
     }
-
     .validation-qr {
-      width: 16mm;
-      height: 16mm;
+      width: 17mm;
+      height: 17mm;
       flex: 0 0 auto;
+      display: block;
     }
-
     .validation-copy {
       display: flex;
       flex-direction: column;
-      gap: 3px;
-      font-size: 7.2pt;
+      gap: 1mm;
+      font-size: 7.6pt;
       line-height: 1.35;
-      color: #374151;
+      color: var(--text-secondary);
+      min-width: 0;
       overflow-wrap: anywhere;
     }
-
     .validation-copy strong {
-      color: #0F2036;
+      color: var(--ink);
+      font-size: 8.2pt;
     }
-
-    /* ─────────────────────────────────────────────
-       STATS PANEL (RIGHT COLUMN)
-    ───────────────────────────────────────────── */
-    .stats-panel-header {
-      background: linear-gradient(90deg, #18517C 0%, #1865B0 100%);
-      padding: 7px 12px;
-      border-radius: 8px;
-      display: flex;
-      align-items: center;
-      gap: 7px;
+    .validation-url {
+      font-family: "Liberation Mono", "DejaVu Sans Mono", monospace;
+      font-size: 6.8pt;
+      color: var(--ink);
+      overflow-wrap: anywhere;
+      word-break: break-all;
     }
-
-    .stats-panel-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: rgba(255,255,255,0.7);
-      flex-shrink: 0;
-    }
-
-    .stats-panel-title {
-      font-size: 6.3pt;
-      font-weight: 800;
-      color: #FFFFFF;
-      text-transform: uppercase;
-      letter-spacing: 0.1em;
-    }
-
-    .stats-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 7px;
-    }
-
-    .stat-card {
-      background: #FFFFFF;
-      border: 1px solid #D3DCE6;
-      border-radius: 8px;
-      padding: 10px 12px;
-      position: relative;
-      overflow: hidden;
-      box-shadow: 0 1px 3px rgba(9,30,66,0.04);
-    }
-
-    .stat-card::after {
-      content: "";
-      position: absolute;
-      top: 0; left: 0; right: 0;
-      height: 3px;
-      background: linear-gradient(90deg, #18517C, #1865B0);
-    }
-
-    .stat-card.primary::after { background: linear-gradient(90deg, #18517C, #1865B0); }
-    .stat-card.success::after { background: linear-gradient(90deg, #166534, #16A34A); }
-    .stat-card.warning::after { background: linear-gradient(90deg, #92400E, #D97706); }
-    .stat-card.danger::after  { background: linear-gradient(90deg, #991B1B, #DC2626); }
-
-    .stat-value {
-      display: block;
-      font-size: 19pt;
-      font-weight: 800;
-      color: #111827;
-      line-height: 1;
-      margin-top: 5px;
-      margin-bottom: 4px;
-    }
-
-    .stat-label {
-      display: block;
-      font-size: 7pt;
-      color: #6B7280;
-      font-weight: 600;
-      line-height: 1.4;
-    }
-
   </style>
 </head>
 <body>
-  <div class="page">
-
-    <!-- ── HEADER ───────────────────────────────── -->
-    <header class="page-header">
-      {{logo_block}}
-      <div class="header-main">
-        <div class="header-badge">
-          <span class="header-badge-dot"></span>
-          Sistema de Gestão de Segurança · Conformidade SST
-        </div>
-        <h1 class="header-title">RELATÓRIO EXECUTIVO MENSAL</h1>
-        <p class="header-subtitle">Documento institucional de desempenho documental, conformidade e leitura gerencial do período.</p>
-      </div>
-      <div class="header-id-card">
-        <div class="header-id-card-top">Identificação do documento</div>
-        <div class="header-id-card-body">
-          <div class="header-id-period">{{periodo}}</div>
-          <div class="header-id-meta">Emitido em {{dataEmissao}}</div>
-        </div>
-      </div>
-    </header>
-
-    <!-- ── BODY ─────────────────────────────────── -->
-    <div class="page-body">
-
-      <!-- LEFT COLUMN -->
-      <div class="col-left">
-
-        <!-- Metadata strip -->
-        <div class="meta-strip">
-        <div class="meta-card">
-          <span class="meta-label">Empresa</span>
-          <span class="meta-value">{{companyName}}</span>
-        </div>
-        <div class="meta-card">
-          <span class="meta-label">Período</span>
-          <span class="meta-value">{{periodo}}</span>
-        </div>
-      </div>
-
-        <!-- Executive pulse -->
-        <div class="pulse-strip">
-          <div class="pulse-strip-header">
-            <span class="pulse-dot"></span>
-            <span class="pulse-header-text">Leitura executiva do período</span>
-          </div>
-          <div class="pulse-body">
-            <p class="pulse-summary">{{executive_summary_text}}</p>
-            <div class="pulse-kpi {{operational_tone}}">
-              <span class="pulse-kpi-label">Registros</span>
-              <span class="pulse-kpi-value">{{operational_total}}</span>
+  <table class="doc-shell">
+    <thead>
+      <tr>
+        <td>
+          <header class="doc-header">
+            <div class="header-left">
+              {{logo_block}}
+              <div class="header-title-block">
+                <h1>RELATÓRIO MENSAL DE SST</h1>
+                <div class="header-meta">Código: {{documentCode}} · Período: {{periodo}} · Emitido em {{dataEmissao}}</div>
+              </div>
             </div>
-            <div class="pulse-kpi {{training_tone}}">
-              <span class="pulse-kpi-label">Treinamentos</span>
-              <span class="pulse-kpi-value">{{trainings_count}}</span>
+            <div class="header-status-box">
+              <strong>{{status_signal}}</strong>
+              <span>Documento oficial</span>
             </div>
-            <div class="pulse-kpi {{status_tone}}">
-              <span class="pulse-kpi-label">Status</span>
-              <span class="pulse-kpi-value">{{status_signal}}</span>
+          </header>
+        </td>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>
+          <section class="section">
+            <div class="section-bar">Identificação do relatório</div>
+            <table class="meta-table">
+              <tr>
+                <td>
+                  <span class="meta-label">Empresa</span>
+                  <span class="meta-value">{{companyName}}</span>
+                </td>
+                <td>
+                  <span class="meta-label">CNPJ</span>
+                  <span class="meta-value">{{companyCnpj}}</span>
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <span class="meta-label">Documento</span>
+                  <span class="meta-value">{{documentTitle}}</span>
+                </td>
+                <td>
+                  <span class="meta-label">Período</span>
+                  <span class="meta-value">{{periodo}}</span>
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <span class="meta-label">Emissão</span>
+                  <span class="meta-value">{{dataEmissao}}</span>
+                </td>
+                <td>
+                  <span class="meta-label">Status</span>
+                  <span class="meta-value tone-{{status_tone}}">{{status_signal}}</span>
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <span class="meta-label">Registros operacionais</span>
+                  <span class="meta-value tone-{{operational_tone}}">{{operational_total}}</span>
+                </td>
+                <td>
+                  <span class="meta-label">Resumo do período</span>
+                  <span class="meta-value">{{executive_summary_text}}</span>
+                </td>
+              </tr>
+            </table>
+          </section>
+
+          <section class="section">
+            <div class="section-bar">Indicadores consolidados do período</div>
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th style="width: 34%;">Indicador</th>
+                  <th class="num">Quantidade</th>
+                  <th>Situação</th>
+                </tr>
+              </thead>
+              <tbody>
+                {{stats_cards}}
+              </tbody>
+            </table>
+          </section>
+
+          <section class="section">
+            <div class="section-bar">Análise do período</div>
+            <div class="narrative-box">{{analise_executiva}}</div>
+          </section>
+
+          <section class="section">
+            <div class="section-bar">Validação e autenticidade</div>
+            <div class="validation-box">
+              <div class="validation-note">{{governance_note}}</div>
+              {{validation_block}}
             </div>
-          </div>
-        </div>
-
-        <!-- Analysis -->
-        <div class="analysis-block">
-          <div class="block-header">
-            <div class="block-header-bar"></div>
-            <span class="block-header-title">Análise executiva · Leitura e recomendação gerencial</span>
-          </div>
-          <div class="block-content">
-            <p class="analysis-text">{{analise_executiva}}</p>
-          </div>
-        </div>
-
-        <!-- Governance -->
-        <div class="governance-block">
-          <div class="governance-label">Governança documental</div>
-          <div class="governance-text">{{governance_note}}</div>
-          {{validation_block}}
-        </div>
-
-      </div>
-
-      <!-- RIGHT COLUMN -->
-      <div class="col-right">
-        <div class="stats-panel-header">
-          <span class="stats-panel-dot"></span>
-          <span class="stats-panel-title">Indicadores consolidados do período</span>
-        </div>
-        <div class="stats-grid">
-          {{stats_cards}}
-        </div>
-      </div>
-
-    </div>
-
-  </div>
+          </section>
+        </td>
+      </tr>
+    </tbody>
+  </table>
 </body>
 </html>
