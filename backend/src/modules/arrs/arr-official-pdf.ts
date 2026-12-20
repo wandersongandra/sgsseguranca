@@ -76,18 +76,12 @@ export async function generateOfficialArrPdf(
 
   const participants = Array.isArray(arr.participants) ? arr.participants : [];
   const statusLabel = ARR_STATUS_LABEL[arr.status] ?? cleanWinAnsi(arr.status);
-  const criticalityLabel =
-    arr.status === ArrStatus.ARQUIVADA
-      ? 'Arquivado'
-      : (ARR_RISK_LABEL[arr.nivel_risco] ?? 'Baixo');
-  const criticalityTone =
-    arr.status === ArrStatus.ARQUIVADA
-      ? ('default' as const)
-      : arr.nivel_risco === 'critico' || arr.nivel_risco === 'alto'
-        ? ('danger' as const)
-        : arr.nivel_risco === 'medio'
-          ? ('warning' as const)
-          : ('success' as const);
+  const riskTone =
+    arr.nivel_risco === 'critico' || arr.nivel_risco === 'alto'
+      ? ('danger' as const)
+      : arr.nivel_risco === 'medio'
+        ? ('warning' as const)
+        : ('success' as const);
 
   drawStandardMetadataGrid(ctx, 'Identificação e avaliação de risco', [
     { label: 'Código', value: code },
@@ -96,11 +90,6 @@ export async function generateOfficialArrPdf(
     { label: 'CNPJ', value: companyCnpj || '-' },
     { label: 'Data', value: formatBrDate(arr.data) },
     { label: 'Status', value: statusLabel },
-    {
-      label: 'Criticidade',
-      value: criticalityLabel,
-      tone: criticalityTone,
-    },
     { label: 'Site / Obra', value: resolveSafeDisplayName(arr.site?.nome) },
     { label: 'Frente de trabalho', value: arr.frente_trabalho },
     { label: 'Atividade principal', value: arr.atividade_principal },
@@ -111,6 +100,7 @@ export async function generateOfficialArrPdf(
     {
       label: 'Nível de risco',
       value: ARR_RISK_LABEL[arr.nivel_risco] ?? cleanWinAnsi(arr.nivel_risco),
+      tone: riskTone,
     },
     {
       label: 'Probabilidade',

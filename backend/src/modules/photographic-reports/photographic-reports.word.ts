@@ -8,6 +8,12 @@ import {
   PhotographicReportAreaStatus,
   PhotographicReportShift,
 } from './entities/photographic-report.entity';
+import {
+  extractCompanyCnpj,
+  resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
+} from '../../shared/services/pdf-standard-jspdf';
+import { PHOTOGRAPHIC_REPORT_AI_NOTICE } from './photographic-reports.renderer';
 
 export type PhotographicReportWordImage = PhotographicReportImageResponse & {
   data_url: string | null;
@@ -264,7 +270,7 @@ function makeTextRun(
     rPr.push(`<w:sz w:val="${Math.round(options.size * 2)}"/>`);
   }
   if (options?.color || options?.bold) {
-    rPr.push(`<w:color w:val="${options.color || '0F2036'}"/>`);
+    rPr.push(`<w:color w:val="${options.color || '0F172A'}"/>`);
   }
 
   return `
@@ -345,21 +351,25 @@ function makeTable(
         .map((cell, cellIndex) => {
           const width = widths[cellIndex] || PAGE_CONTENT_WIDTH_TWIPS;
           const isHeader = options?.header && rowIndex === 0;
+          const headerShading = isHeader
+            ? '<w:shd w:val="clear" w:color="auto" w:fill="1F4E79"/>'
+            : '';
           return `
             <w:tc>
               <w:tcPr>
                 <w:tcW w:w="${width}" w:type="dxa"/>
+                ${headerShading}
                 <w:tcMar>
-                  <w:top w:w="70" w:type="dxa"/>
+                  <w:top w:w="60" w:type="dxa"/>
                   <w:left w:w="90" w:type="dxa"/>
-                  <w:bottom w:w="70" w:type="dxa"/>
+                  <w:bottom w:w="60" w:type="dxa"/>
                   <w:right w:w="90" w:type="dxa"/>
                 </w:tcMar>
               </w:tcPr>
               ${makeParagraph(cell, {
                 bold: isHeader,
                 size: 9,
-                color: isHeader ? '17324c' : '31465a',
+                color: isHeader ? 'FFFFFF' : '0F172A',
               })}
             </w:tc>
           `;
@@ -379,12 +389,12 @@ function makeTable(
         <w:tblW w:w="${PAGE_CONTENT_WIDTH_TWIPS}" w:type="dxa"/>
         <w:tblLook w:firstRow="1" w:lastRow="0" w:firstColumn="1" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/>
         <w:tblBorders>
-          <w:top w:val="single" w:sz="8" w:space="0" w:color="D9E2EC"/>
-          <w:left w:val="single" w:sz="8" w:space="0" w:color="D9E2EC"/>
-          <w:bottom w:val="single" w:sz="8" w:space="0" w:color="D9E2EC"/>
-          <w:right w:val="single" w:sz="8" w:space="0" w:color="D9E2EC"/>
-          <w:insideH w:val="single" w:sz="8" w:space="0" w:color="D9E2EC"/>
-          <w:insideV w:val="single" w:sz="8" w:space="0" w:color="D9E2EC"/>
+          <w:top w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
+          <w:left w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
+          <w:bottom w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
+          <w:right w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
+          <w:insideH w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
+          <w:insideV w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
         </w:tblBorders>
       </w:tblPr>
       <w:tblGrid>
@@ -434,37 +444,67 @@ function buildDocumentBody(
   let mediaIndex = 0;
   const body: string[] = [];
 
-  body.push(
-    makeParagraph('RELATÓRIO FOTOGRÁFICO', {
-      bold: true,
-      size: 22,
-      center: true,
-      spacingAfter: 180,
-    }),
+  const safeCompanyCnpj = extractCompanyCnpj(
+    options.companyIdentity.razaoSocial,
+    options.companyIdentity.cnpj,
   );
+  const safeCompanyName =
+    resolveCompanyNameWithoutCnpj(
+      options.companyIdentity.razaoSocial,
+      safeCompanyCnpj,
+    ) || 'Empresa não informada';
+  const safeClientName = resolveSafeDisplayName(report.client_name);
+  const safeProjectName = resolveSafeDisplayName(report.project_name);
+  const safeResponsibleName = resolveSafeDisplayName(report.responsible_name);
+  const safeContractorName = resolveSafeDisplayName(report.contractor_company);
+  const hasAiContent =
+    Boolean(report.ai_summary?.trim()) ||
+    flattenedImages.some((img) =>
+      Boolean(
+        img.ai_title?.trim() ||
+        img.ai_description?.trim() ||
+        img.ai_technical_assessment?.trim() ||
+        img.ai_condition_classification?.trim() ||
+        img.positivePoints.length > 0 ||
+        img.recommendations.length > 0,
+      ),
+    );
+
   body.push(
-    makeParagraph(
-      `${options.companyIdentity.razaoSocial || '-'} · documento profissional de registro visual, análise técnica e histórico operacional.`,
-      { center: true, size: 11, spacingAfter: 150 },
+    makeTable(
+      [
+        [
+          `SGS · SEGURANÇA DO TRABALHO — RELATÓRIO FOTOGRÁFICO (${options.documentCode})`,
+        ],
+      ],
+      { header: true, widths: [PAGE_CONTENT_WIDTH_TWIPS] },
     ),
   );
   body.push(
-    makeParagraph(buildCoverHighlight(report), {
+    makeParagraph(`${safeCompanyName} · ${buildCoverHighlight(report)}`, {
       bold: true,
-      size: 11,
-      color: '17324C',
-      center: true,
-      spacingAfter: 120,
+      size: 9.5,
+      color: '1F4E79',
+      spacingAfter: 80,
     }),
   );
+  if (hasAiContent) {
+    body.push(
+      makeParagraph(PHOTOGRAPHIC_REPORT_AI_NOTICE, {
+        size: 8.5,
+        color: '334155',
+        spacingAfter: 80,
+      }),
+    );
+  }
   body.push(
     makeTable(
       [
         ['Código do documento', options.documentCode],
-        ['Empresa emitente', options.companyIdentity.razaoSocial || '-'],
-        ['CNPJ', options.companyIdentity.cnpj || '-'],
-        ['Cliente', report.client_name],
-        ['Obra', report.project_name],
+        ['Empresa emitente', safeCompanyName],
+        ['CNPJ', safeCompanyCnpj || '-'],
+        ['Cliente', safeClientName],
+        ['Obra', safeProjectName],
         ['Unidade', report.unit_name || '-'],
         ['Local', report.location || '-'],
         ['Data', buildPeriodLabel(report)],
@@ -473,8 +513,8 @@ function buildDocumentBody(
           `${formatTime(report.start_time)} às ${formatTime(report.end_time)}`,
         ],
         ['Tipo de atividade', report.activity_type],
-        ['Responsável', report.responsible_name],
-        ['Empresa executora', report.contractor_company],
+        ['Responsável', safeResponsibleName],
+        ['Empresa executora', safeContractorName],
         ['Turno', report.shift],
         ['Condição da área', report.area_status],
         ['Tom do relatório', report.report_tone],
@@ -487,15 +527,15 @@ function buildDocumentBody(
     makeParagraph(
       `Resumo: ${report.ai_summary || 'Consolidação técnica em andamento'}`,
       {
-        size: 10.5,
-        spacingAfter: 60,
+        size: 9.5,
+        spacingAfter: 50,
       },
     ),
   );
   body.push(
     makeParagraph(`Conclusão: ${report.final_conclusion || 'Em edição'}`, {
-      size: 10.5,
-      spacingAfter: 120,
+      size: 9.5,
+      spacingAfter: 80,
     }),
   );
   body.push(makePageBreak());
@@ -1058,7 +1098,7 @@ function buildStylesXml(): string {
       <w:docDefaults>
         <w:pPrDefault><w:pPr><w:spacing w:after="100" w:line="252" w:lineRule="auto"/></w:pPr></w:pPrDefault>
         <w:rPrDefault><w:rPr>
-          <w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/>
+          <w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans" w:eastAsia="Liberation Sans" w:cs="Liberation Sans"/>
           <w:lang w:val="pt-BR"/>
           <w:color w:val="334155"/>
           <w:sz w:val="20"/>
@@ -1077,7 +1117,7 @@ function buildFooterXml(): string {
     <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
       <w:p>
         <w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="0"/></w:pPr>
-        <w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:color w:val="64748B"/><w:sz w:val="16"/></w:rPr><w:t xml:space="preserve">SGS · Relatório Fotográfico · Página </w:t></w:r>
+        <w:r><w:rPr><w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans"/><w:color w:val="64748B"/><w:sz w:val="16"/></w:rPr><w:t xml:space="preserve">SGS · Relatório Fotográfico · Página </w:t></w:r>
         <w:r><w:fldChar w:fldCharType="begin"/></w:r>
         <w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>
         <w:r><w:fldChar w:fldCharType="separate"/></w:r>

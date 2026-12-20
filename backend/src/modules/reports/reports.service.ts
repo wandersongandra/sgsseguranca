@@ -1,4 +1,4 @@
-﻿import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { BadRequestException } from '@nestjs/common';
 import { Repository } from 'typeorm';
@@ -13,6 +13,10 @@ import { Company } from '../companies/entities/company.entity';
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import { DocumentRegistryService } from '../document-registry/document-registry.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
+import {
+  extractCompanyCnpj,
+  resolveCompanyNameWithoutCnpj,
+} from '../../shared/services/pdf-standard-jspdf';
 import QRCode from 'qrcode';
 import { Dds } from '../dds/entities/dds.entity';
 import { Epi } from '../epis/entities/epi.entity';
@@ -181,6 +185,7 @@ export class ReportsService {
     const documentCode = this.buildMonthlyReportDocumentCode(report);
     const portalOrigin = this.resolveMonthlyReportPortalOrigin();
     let qrMarkup = '';
+    let validationUrlText = '';
 
     if (portalOrigin) {
       try {
@@ -195,12 +200,16 @@ export class ReportsService {
           `/validar/${encodeURIComponent(documentCode)}`,
           portalOrigin,
         );
+        validationUrlText = new URL(
+          `/validar/${encodeURIComponent(documentCode)}`,
+          portalOrigin,
+        ).toString();
         validationUrl.searchParams.set('token', token);
         const qrDataUri = await QRCode.toDataURL(validationUrl.toString(), {
           errorCorrectionLevel: 'M',
           margin: 1,
           width: 256,
-          color: { dark: '#0F2036', light: '#FFFFFF' },
+          color: { dark: '#0F172A', light: '#FFFFFF' },
         });
         qrMarkup = `<img class="validation-qr" src="${this.escapeHtml(qrDataUri)}" alt="QR Code de validação pública" />`;
       } catch (error) {
@@ -218,7 +227,10 @@ export class ReportsService {
       });
     }
 
-    return `<div class="validation-inline">${qrMarkup}<div class="validation-copy"><strong>Código de validação: ${this.escapeHtml(documentCode)}</strong><span>Confira a autenticidade no portal público do SGS.</span></div></div>`;
+    const urlMarkup = validationUrlText
+      ? `<span class="validation-url">${this.escapeHtml(validationUrlText)}</span>`
+      : '';
+    return `<div class="validation-inline">${qrMarkup}<div class="validation-copy"><strong>Código de validação: ${this.escapeHtml(documentCode)}</strong><span>Confira a autenticidade no portal público do SGS.</span>${urlMarkup}</div></div>`;
   }
 
   private getTenantContextOrThrow(): {
@@ -270,119 +282,66 @@ export class ReportsService {
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <title>Relatório Mensal SST</title>
+  <title>Relatório Mensal de SST — SGS</title>
   <style>
-    @page { size: A4 landscape; margin: 0; }
+    @page { size: A4 portrait; margin: 12mm 15mm 18mm 15mm; }
     *, *::before, *::after { box-sizing: border-box; }
-    body { font-family: Arial, sans-serif; color: #25221f; margin: 0; padding: 0; background: #fff; }
-    /* Reserva os 8 mm inferiores usados pelo footerTemplate do Chromium. */
-    .page { width: 297mm; min-height: 202mm; padding: 12mm 14mm; display: flex; flex-direction: column; }
-    .header { margin: -14mm -14mm 0; padding: 14mm 14mm 10mm; background: #2c2825; color: #fff; border-bottom: 2.6mm solid #3e3935; position: relative; min-height: 38mm; display: flex; align-items: flex-start; gap: 14px; }
-    .header-logo { flex-shrink: 0; width: 42mm; height: 18mm; background: rgba(255,255,255,0.05); border-radius: 4px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-    .header-logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
-    .header-content { flex-grow: 1; }
-    .title { font-size: 16pt; font-weight: 700; margin: 0; }
-    .subtitle { color: #c4bcb6; font-size: 9.5pt; margin: 4px 0 0; }
-    .document-chip { position: absolute; top: 10mm; right: 14mm; width: 52mm; background: #fff; color: #25221f; border-radius: 6px; padding: 8px 10px; }
-    .document-chip .k { font-size: 7pt; text-transform: uppercase; letter-spacing: .08em; color: #8f8882; font-weight: 700; }
-    .document-chip .v { margin-top: 6px; font-size: 11pt; font-weight: 700; }
-    .document-chip .m { margin-top: 4px; font-size: 7.5pt; color: #67615b; }
-    .body { flex-grow: 1; padding-top: 8mm; }
-    .meta-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; break-inside: avoid; page-break-inside: avoid; }
-    .meta { background: #f6f5f3; border: 1px solid #d5cec7; border-radius: 6px; padding: 10px 12px; }
-    .meta .k { color: #8f8882; font-size: 7.3pt; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; margin-bottom: 5px; display: block; }
-    .meta .v { font-weight: 700; font-size: 10pt; color: #25221f; display: block; line-height: 1.35; }
-    .strip { display: grid; grid-template-columns: 1.3fr repeat(3, minmax(0, 1fr)); gap: 10px; background: #f6f5f3; border: 1px solid #d5cec7; border-radius: 8px; margin-bottom: 12px; overflow: hidden; break-inside: avoid; page-break-inside: avoid; }
-    .strip-summary { border-left: 4px solid #1d6b43; padding: 12px 14px; }
-    .strip-summary .t { font-size: 10.5pt; font-weight: 700; color: #25221f; margin-bottom: 4px; }
-    .strip-summary .b { font-size: 8.6pt; line-height: 1.45; color: #57534e; }
-    .pill { background: #fff; border-left: 4px solid #3e3935; padding: 10px 12px; display: flex; flex-direction: column; justify-content: center; }
-    .pill.success { border-left-color: #1d6b43; }
-    .pill.warning { border-left-color: #9a5a00; }
-    .pill.danger { border-left-color: #b3261e; }
-    .pill .k { font-size: 7pt; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; color: #8f8882; margin-bottom: 5px; }
-    .pill .v { font-size: 13pt; font-weight: 700; color: #25221f; }
-    h2 { margin: 14px 0 8px; font-size: 11pt; color: #25221f; }
-    .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; break-inside: avoid; page-break-inside: avoid; }
-    .stat-card { background: #fff; border: 1px solid #d5cec7; border-radius: 6px; padding: 12px 14px; min-height: 72px; position: relative; overflow: hidden; }
-    .stat-card::after { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: #18517C; }
-    .stat-card.primary::after { background: #18517C; }
-    .stat-card.success::after { background: #166534; }
-    .stat-card.warning::after { background: #92400e; }
-    .stat-card.danger::after { background: #991b1b; }
-    .stat-value { display: block; font-size: 19pt; font-weight: 800; color: #111827; margin-top: 5px; margin-bottom: 4px; line-height: 1; }
-    .stat-label { display: block; font-size: 8pt; color: #6B7280; font-weight: 600; line-height: 1.35; }
-    .analysis { margin-top: 0; border: 1px solid #d5cec7; border-radius: 6px; background: #f6f5f3; padding: 14px; overflow-wrap: anywhere; word-break: break-word; }
-    .analysis .t { font-size: 10.5pt; font-weight: 700; margin-bottom: 8px; color: #25221f; }
-    .analysis pre { white-space: pre-wrap; font-family: inherit; margin: 0; line-height: 1.65; font-size: 9.6pt; overflow-wrap: anywhere; word-break: break-word; }
-    .governance { margin-top: 12px; background: #f0ede9; border: 1px solid #d5cec7; border-radius: 6px; padding: 10px 12px; break-inside: avoid; page-break-inside: avoid; }
-    .governance .k { font-size: 7.2pt; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; color: #8f8882; margin-bottom: 4px; }
-    .governance .v { font-size: 8.5pt; color: #57534e; line-height: 1.45; }
-    .validation-inline { display: flex; align-items: center; gap: 8px; margin-top: 6px; min-height: 16mm; }
-    .validation-qr { width: 16mm; height: 16mm; flex: 0 0 auto; }
-    .validation-copy { display: flex; flex-direction: column; gap: 3px; font-size: 7.2pt; line-height: 1.35; color: #374151; overflow-wrap: anywhere; }
-    .validation-copy strong { color: #0F2036; }
+    body { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; color: #0F172A; margin: 0; padding: 0; background: #FFFFFF; font-size: 9pt; line-height: 1.38; }
+    .doc-header { background: #1F4E79; color: #FFFFFF; padding: 3mm 4mm; display: flex; align-items: center; justify-content: space-between; gap: 4mm; margin-bottom: 4.5mm; }
+    .header-logo-plate { background: #FFFFFF; padding: 1.2mm 2mm; }
+    .header-logo-plate img { max-width: 42mm; max-height: 13mm; object-fit: contain; display: block; }
+    .header-company-fallback { font-size: 9pt; font-weight: 700; color: #FFFFFF; }
+    .header-title-block h1 { font-size: 13.5pt; font-weight: 700; margin: 0; color: #FFFFFF; }
+    .header-meta { font-size: 7.5pt; color: #E2E8F0; margin-top: 1mm; }
+    .section { margin-bottom: 4.5mm; break-inside: avoid; }
+    .section-bar { background: #1F4E79; color: #FFFFFF; font-size: 8.5pt; font-weight: 700; text-transform: uppercase; padding: 1.8mm 3mm; }
+    .meta-table, .data-table { width: 100%; border-collapse: collapse; border: 0.5pt solid #CBD5E1; }
+    .meta-table td, .data-table td { border: 0.5pt solid #CBD5E1; padding: 1.8mm 2.8mm; vertical-align: top; overflow-wrap: anywhere; }
+    .data-table th { background: #1F4E79; color: #FFFFFF; font-size: 7.6pt; text-transform: uppercase; text-align: left; padding: 2mm 2.8mm; border: 0.5pt solid #1F4E79; }
+    .meta-label { display: block; font-size: 7pt; font-weight: 700; text-transform: uppercase; color: #64748B; }
+    .meta-value { display: block; font-size: 8.8pt; font-weight: 600; color: #0F172A; }
+    .tone-success { color: #166534; }
+    .tone-warning { color: #B45309; }
+    .tone-danger { color: #B91C1C; }
+    .narrative-box, .validation-box { border: 0.5pt solid #CBD5E1; border-top: 0; padding: 2.5mm 3mm; overflow-wrap: anywhere; word-break: break-word; }
+    .narrative-box { white-space: pre-wrap; color: #334155; }
+    .validation-inline { display: flex; align-items: center; gap: 3.5mm; margin-top: 2mm; }
+    .validation-qr { width: 17mm; height: 17mm; }
+    .validation-url { font-family: "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 6.8pt; color: #0F172A; overflow-wrap: anywhere; }
   </style>
 </head>
 <body>
-  <div class="page">
-    <div class="header">
-      {{logo_block}}
-      <div class="header-content">
-        <h1 class="title">Relatório SGS - {{periodo}}</h1>
-        <div class="subtitle">Relatório executivo de desempenho documental e conformidade</div>
-      </div>
-      <div class="document-chip">
-        <div class="k">Emissão documental</div>
-        <div class="v">{{periodo}}</div>
-        <div class="m">{{dataEmissao}}</div>
-      </div>
+  <div class="doc-header">
+    {{logo_block}}
+    <div class="header-title-block">
+      <h1>RELATÓRIO MENSAL DE SST</h1>
+      <div class="header-meta">Código: {{documentCode}} · Período: {{periodo}} · Emitido em {{dataEmissao}}</div>
     </div>
-
-    <div class="body">
-      <div class="meta-grid">
-        <div class="meta"><span class="k">Empresa</span><span class="v">{{companyName}}</span></div>
-        <div class="meta"><span class="k">Período</span><span class="v">{{periodo}}</span></div>
-        <div class="meta"><span class="k">Emissão</span><span class="v">{{dataEmissao}}</span></div>
-        <div class="meta"><span class="k">Status</span><span class="v">{{status_signal}}</span></div>
-      </div>
-
-      <div class="strip">
-        <div class="strip-summary">
-          <div class="t">Leitura executiva do período</div>
-          <div class="b">{{executive_summary_text}}</div>
-        </div>
-        <div class="pill {{operational_tone}}">
-          <div class="k">Registros</div>
-          <div class="v">{{operational_total}}</div>
-        </div>
-        <div class="pill {{training_tone}}">
-          <div class="k">Treinamentos</div>
-          <div class="v">{{trainings_count}}</div>
-        </div>
-        <div class="pill {{status_tone}}">
-          <div class="k">Status</div>
-          <div class="v">{{status_signal}}</div>
-        </div>
-      </div>
-
-      <h2>Indicadores mensais</h2>
-      <div class="stats">
-        {{stats_cards}}
-      </div>
-
-      <div class="analysis">
-        <div class="t">Análise e recomendações</div>
-        <pre>{{analise_executiva}}</pre>
-      </div>
-
-      <div class="governance">
-        <div class="k">Governança documental</div>
-        <div class="v">{{governance_note}}</div>
-        {{validation_block}}
-      </div>
-    </div>
-
+    <div class="header-status-box"><strong>{{status_signal}}</strong></div>
+  </div>
+  <div class="section">
+    <div class="section-bar">Identificação do relatório</div>
+    <table class="meta-table">
+      <tr><td><span class="meta-label">Empresa</span><span class="meta-value">{{companyName}}</span></td><td><span class="meta-label">CNPJ</span><span class="meta-value">{{companyCnpj}}</span></td></tr>
+      <tr><td><span class="meta-label">Documento</span><span class="meta-value">{{documentTitle}}</span></td><td><span class="meta-label">Período</span><span class="meta-value">{{periodo}}</span></td></tr>
+      <tr><td><span class="meta-label">Emissão</span><span class="meta-value">{{dataEmissao}}</span></td><td><span class="meta-label">Status</span><span class="meta-value tone-{{status_tone}}">{{status_signal}}</span></td></tr>
+      <tr><td><span class="meta-label">Registros operacionais</span><span class="meta-value tone-{{operational_tone}}">{{operational_total}}</span></td><td><span class="meta-label">Resumo do período</span><span class="meta-value">{{executive_summary_text}}</span></td></tr>
+    </table>
+  </div>
+  <div class="section">
+    <div class="section-bar">Indicadores consolidados do período</div>
+    <table class="data-table">
+      <thead><tr><th>Indicador</th><th>Quantidade</th><th>Situação</th></tr></thead>
+      <tbody>{{stats_cards}}</tbody>
+    </table>
+  </div>
+  <div class="section">
+    <div class="section-bar">Análise do período</div>
+    <div class="narrative-box">{{analise_executiva}}</div>
+  </div>
+  <div class="section">
+    <div class="section-bar">Validação e autenticidade</div>
+    <div class="validation-box"><div>{{governance_note}}</div>{{validation_block}}</div>
   </div>
 </body>
 </html>`;
@@ -538,7 +497,13 @@ export class ReportsService {
 
     const company = await this.companyRepository.findOne({
       where: { id: companyId },
-      select: ['id', 'razao_social', 'logo_storage_key', 'logo_content_type'],
+      select: [
+        'id',
+        'razao_social',
+        'cnpj',
+        'logo_storage_key',
+        'logo_content_type',
+      ],
     });
     if (!company) {
       throw new NotFoundException('Empresa nao encontrada.');
@@ -566,8 +531,16 @@ export class ReportsService {
       await this.buildMonthlyReportValidationMarkup(reportData);
     throwIfAborted(signal);
 
+    const documentCode = this.buildMonthlyReportDocumentCode(reportData);
+    const resolvedCnpj = extractCompanyCnpj(company.razao_social, company.cnpj);
+    const resolvedCompanyName =
+      resolveCompanyNameWithoutCnpj(company.razao_social, resolvedCnpj) ||
+      'Empresa não informada';
+
     const html = this.buildMonthlyReportHtml({
-      companyName: company.razao_social,
+      companyName: resolvedCompanyName,
+      companyCnpj: resolvedCnpj,
+      documentCode,
       month,
       year,
       estatisticas: reportData.estatisticas,
@@ -580,18 +553,18 @@ export class ReportsService {
     const buffer = await this.pdfService.generateFromHtml(
       html,
       {
-        landscape: true,
+        format: 'A4',
+        landscape: false,
         preferCssPageSize: true,
         displayHeaderFooter: true,
         headerTemplate: '<div></div>',
-        footerTemplate: this.buildMonthlyReportFooterTemplate(
-          company.razao_social,
-        ),
+        footerTemplate:
+          this.buildMonthlyReportFooterTemplate(resolvedCompanyName),
         margin: {
-          top: '0mm',
-          right: '0mm',
-          bottom: '8mm',
-          left: '0mm',
+          top: '12mm',
+          right: '15mm',
+          bottom: '18mm',
+          left: '15mm',
         },
       },
       signal,
@@ -869,23 +842,27 @@ export class ReportsService {
     return 'info';
   }
 
-  private buildMonthlyReportLogoBlock(logoHtml?: string | null): string {
+  private buildMonthlyReportLogoBlock(
+    logoHtml?: string | null,
+    companyName?: string,
+  ): string {
     const trimmed = String(logoHtml || '').trim();
-    if (!trimmed) {
-      return '';
+    if (trimmed) {
+      return `<div class="header-logo-slot"><div class="header-logo-plate">${trimmed}</div></div>`;
     }
 
-    return `<div class="header-logo">${trimmed}</div>`;
+    const fallbackName = this.escapeHtml(companyName || 'SGS');
+    return `<div class="header-logo-slot"><div class="header-company-fallback">${fallbackName}</div></div>`;
   }
 
   private buildMonthlyReportFooterTemplate(companyName: string): string {
     const escapedCompanyName = this.escapeHtml(companyName);
 
     return `
-      <div style="width: 100%; font-size: 7px; color: #9CA3AF; padding: 0 16mm; box-sizing: border-box; font-family: Arial, sans-serif;">
-        <div style="border-top: 1px solid #D3DCE6; padding-top: 4px; display: flex; justify-content: space-between; align-items: center; width: 100%;">
-          <span>SGS · Sistema de Gestão de Segurança · ${escapedCompanyName} · Documento confidencial · Emissão digital institucional</span>
-          <span>Pág. <span class="pageNumber"></span> de <span class="totalPages"></span></span>
+      <div style="width: 100%; font-size: 7pt; color: #64748B; padding: 0 15mm; box-sizing: border-box; font-family: 'Liberation Sans', 'DejaVu Sans', sans-serif;">
+        <div style="border-top: 0.5pt solid #CBD5E1; padding-top: 3px; display: flex; justify-content: space-between; align-items: center; width: 100%;">
+          <span>SGS · Segurança do Trabalho · ${escapedCompanyName} · Documento confidencial</span>
+          <span>Página <span class="pageNumber"></span> de <span class="totalPages"></span></span>
         </div>
       </div>
     `;
@@ -967,6 +944,8 @@ export class ReportsService {
 
   private buildMonthlyReportHtml(data: {
     companyName: string;
+    companyCnpj?: string | null;
+    documentCode?: string;
     month: number;
     year: number;
     estatisticas: MonthlyReportStats;
@@ -974,7 +953,11 @@ export class ReportsService {
     logoHtml?: string | null;
     validationMarkup?: string;
   }): string {
-    const { companyName, month, year, estatisticas, analise_gandra } = data;
+    const { month, year, estatisticas, analise_gandra } = data;
+    const resolvedCnpj = extractCompanyCnpj(data.companyName, data.companyCnpj);
+    const safeCompanyName =
+      resolveCompanyNameWithoutCnpj(data.companyName, resolvedCnpj) ||
+      'Empresa não informada';
     const expiredEpis = Number(estatisticas.epis_expired_count ?? 0);
     const trainingsCount = Number(estatisticas.trainings_count ?? 0);
     const operationalTotal =
@@ -992,51 +975,95 @@ export class ReportsService {
     const statusTone =
       expiredEpis > 0 ? 'danger' : operationalTotal >= 25 ? 'success' : 'info';
     const trainingTone = trainingsCount > 0 ? 'success' : 'warning';
-    const governanceNote = `Documento emitido para ${companyName} com fechamento mensal de ${String(month).padStart(2, '0')}/${year}, preservando rastreabilidade executiva dos indicadores de SST.`;
+    const reportPeriod = `${String(month).padStart(2, '0')}/${year}`;
+    const documentCode =
+      data.documentCode || `RPT-${year}-${String(month).padStart(2, '0')}`;
+    const governanceNote = `Documento ${documentCode} emitido pelo sistema SGS para ${safeCompanyName}, consolidando o período ${reportPeriod}.`;
     const replaceToken = (source: string, token: string, value: string) =>
       source.split(`{{${token}}}`).join(value);
 
-    const metricLabels: Record<string, { label: string; style: string }> = {
-      aprs_count: { label: 'APRs Emitidas', style: 'primary' },
-      pts_count: { label: 'PTs Emitidas', style: 'primary' },
-      dds_count: { label: 'DDS Realizados', style: 'success' },
-      checklists_count: { label: 'Checklists Aplicados', style: 'primary' },
-      trainings_count: { label: 'Treinamentos Concluídos', style: 'success' },
-      epis_expired_count: { label: 'EPIs com CA Vencido', style: 'danger' },
-    };
+    const indicatorRows: Array<{
+      indicador: string;
+      quantidade: number;
+      situacao: string;
+    }> = [
+      {
+        indicador: 'APRs emitidas',
+        quantidade: Number(estatisticas.aprs_count ?? 0),
+        situacao:
+          Number(estatisticas.aprs_count ?? 0) > 0
+            ? 'Operação com análise preventiva registrada'
+            : 'Sem emissão no período',
+      },
+      {
+        indicador: 'PTs emitidas',
+        quantidade: Number(estatisticas.pts_count ?? 0),
+        situacao:
+          Number(estatisticas.pts_count ?? 0) > 0
+            ? 'Liberações críticas registradas'
+            : 'Sem liberações críticas no período',
+      },
+      {
+        indicador: 'DDS realizados',
+        quantidade: Number(estatisticas.dds_count ?? 0),
+        situacao:
+          Number(estatisticas.dds_count ?? 0) > 0
+            ? 'Alinhamentos preventivos executados'
+            : 'Sem DDS no período',
+      },
+      {
+        indicador: 'Checklists executados',
+        quantidade: Number(estatisticas.checklists_count ?? 0),
+        situacao:
+          Number(estatisticas.checklists_count ?? 0) > 0
+            ? 'Inspeções e verificações registradas'
+            : 'Sem checklists no período',
+      },
+      {
+        indicador: 'Treinamentos',
+        quantidade: trainingsCount,
+        situacao:
+          trainingsCount > 0
+            ? 'Capacitação com evidências ativas'
+            : 'Sem novos treinamentos no período',
+      },
+      {
+        indicador: 'EPIs vencidos',
+        quantidade: expiredEpis,
+        situacao:
+          expiredEpis > 0
+            ? 'Há bloqueio potencial por vencimento'
+            : 'Sem alertas de vencimento',
+      },
+    ];
 
-    const statsCardsHtml = Object.entries(estatisticas)
-      .map(([key, value]) => {
-        const metric = metricLabels[key];
-        if (!metric) return '';
-        const cardStyle =
-          metric.style === 'danger' && value === 0 ? 'success' : metric.style;
-        const finalValue = value ?? 0;
-
-        return `
-          <div class="stat-card ${cardStyle}">
-            <span class="stat-value">${String(finalValue)}</span>
-            <span class="stat-label">${this.escapeHtml(metric.label)}</span>
-          </div>
-        `;
-      })
+    const statsRowsHtml = indicatorRows
+      .map(
+        (row) =>
+          `<tr><td>${this.escapeHtml(row.indicador)}</td><td class="num">${String(row.quantidade)}</td><td>${this.escapeHtml(row.situacao)}</td></tr>`,
+      )
       .join('');
 
-    const reportPeriod = `${String(month).padStart(2, '0')}/${year}`;
-    const generatedAt = new Date().toLocaleString('pt-BR');
-    const executiveSummaryText = `Visão rápida do fechamento de ${reportPeriod}: ${operationalTotal} registros operacionais, ${trainingsCount} treinamento(s)${expiredEpis > 0 ? ` e ${expiredEpis} EPI(s) com CA vencido` : ''}.`;
-    const escapedCompanyName = this.escapeHtml(companyName);
-    const escapedPeriod = this.escapeHtml(reportPeriod);
-    const escapedGeneratedAt = this.escapeHtml(generatedAt);
-    const escapedStatusSignal = this.escapeHtml(statusSignal);
-    const escapedExecutiveSummaryText = this.escapeHtml(executiveSummaryText);
-    const escapedGovernanceNote = this.escapeHtml(governanceNote);
-    const escapedAnalysis = this.escapeHtml(analise_gandra);
+    const generatedAt = new Date().toLocaleString('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
+    });
+    const summaryText =
+      expiredEpis > 0
+        ? 'Há itens vencidos que exigem tratamento prioritário e acompanhamento técnico.'
+        : operationalTotal >= 25
+          ? 'O período registrou boa tração operacional e volume consistente de evidências.'
+          : 'O período manteve operação regular, com volume controlado e sem alertas críticos.';
 
     let html = this.monthlyReportTemplate;
-    html = replaceToken(html, 'companyName', escapedCompanyName);
-    html = replaceToken(html, 'periodo', escapedPeriod);
-    html = replaceToken(html, 'dataEmissao', escapedGeneratedAt);
+    html = replaceToken(html, 'companyName', this.escapeHtml(safeCompanyName));
+    html = replaceToken(
+      html,
+      'companyCnpj',
+      this.escapeHtml(resolvedCnpj || '-'),
+    );
+    html = replaceToken(html, 'documentCode', this.escapeHtml(documentCode));
+    html = replaceToken(html, 'periodo', this.escapeHtml(reportPeriod));
+    html = replaceToken(html, 'dataEmissao', this.escapeHtml(generatedAt));
     html = replaceToken(
       html,
       'documentTitle',
@@ -1045,22 +1072,30 @@ export class ReportsService {
     html = replaceToken(
       html,
       'logo_block',
-      this.buildMonthlyReportLogoBlock(data.logoHtml),
+      this.buildMonthlyReportLogoBlock(data.logoHtml, safeCompanyName),
     );
     html = replaceToken(html, 'operational_total', String(operationalTotal));
     html = replaceToken(html, 'operational_tone', operationalTone);
     html = replaceToken(html, 'trainings_count', String(trainingsCount));
-    html = replaceToken(html, 'status_signal', escapedStatusSignal);
+    html = replaceToken(html, 'status_signal', this.escapeHtml(statusSignal));
     html = replaceToken(html, 'status_tone', statusTone);
     html = replaceToken(html, 'training_tone', trainingTone);
     html = replaceToken(
       html,
       'executive_summary_text',
-      escapedExecutiveSummaryText,
+      this.escapeHtml(summaryText),
     );
-    html = replaceToken(html, 'governance_note', escapedGovernanceNote);
-    html = replaceToken(html, 'stats_cards', statsCardsHtml);
-    html = replaceToken(html, 'analise_executiva', escapedAnalysis);
+    html = replaceToken(
+      html,
+      'governance_note',
+      this.escapeHtml(governanceNote),
+    );
+    html = replaceToken(html, 'stats_cards', statsRowsHtml);
+    html = replaceToken(
+      html,
+      'analise_executiva',
+      this.escapeHtml(analise_gandra),
+    );
     html = replaceToken(html, 'validation_block', data.validationMarkup || '');
 
     return html;

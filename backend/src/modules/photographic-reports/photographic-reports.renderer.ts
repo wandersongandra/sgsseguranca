@@ -1,4 +1,9 @@
 import {
+  extractCompanyCnpj,
+  resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
+} from '../../shared/services/pdf-standard-jspdf';
+import {
   PhotographicReportAreaStatus,
   PhotographicReportShift,
   PhotographicReportTone,
@@ -81,17 +86,6 @@ function formatDateTime(value?: string | null): string {
   return parsed.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 }
 
-function formatRange(
-  startDate?: string | null,
-  endDate?: string | null,
-): string {
-  const start = formatDate(startDate);
-  const end = formatDate(endDate);
-  if (!start && !end) return '-';
-  if (start && end && start !== end) return `${start} a ${end}`;
-  return start || end || '-';
-}
-
 /**
  * Formata CNPJ como 00.000.000/0000-00.
  *
@@ -123,14 +117,6 @@ function formatClockRange(
 }
 
 // ── blueprints/photographicReportBlueprint.ts ─────────────────────────────────
-
-function buildPeriodLabel(report: PhotographicReportListItemResponse): string {
-  const range = formatRange(report.start_date, report.end_date);
-  const timeRange = formatClockRange(report.start_time, report.end_time);
-  if (range === '-' && timeRange === '-') return '-';
-  if (range !== '-' && timeRange !== '-') return `${range} • ${timeRange}`;
-  return range !== '-' ? range : timeRange;
-}
 
 function buildActivityTone(report: PhotographicReportListItemResponse): string {
   const tone = String(report.report_tone || '').toLowerCase();
@@ -179,6 +165,38 @@ function isControlledEnvironment(
     hasReducedInterference(report) ||
     report.area_status === PhotographicReportAreaStatus.AREA_ISOLADA
   );
+}
+
+export const PHOTOGRAPHIC_REPORT_AI_NOTICE =
+  'Nota de transparência (IA): textos descritivos e recomendações deste relatório foram assistidos por inteligência artificial e revisados sob responsabilidade técnica do emitente.';
+
+function hasAiAssistedContent(
+  report: PhotographicReportResponse,
+  images: PhotographicReportRenderableImage[],
+): boolean {
+  if (report.ai_summary?.trim()) {
+    return true;
+  }
+  return images.some((image) =>
+    Boolean(
+      image.ai_title?.trim() ||
+      image.ai_description?.trim() ||
+      image.ai_technical_assessment?.trim() ||
+      image.ai_condition_classification?.trim() ||
+      (image.ai_positive_points && image.ai_positive_points.length > 0) ||
+      (image.ai_recommendations && image.ai_recommendations.length > 0),
+    ),
+  );
+}
+
+function renderAiTransparencyNotice(
+  report: PhotographicReportResponse,
+  images: PhotographicReportRenderableImage[],
+): string {
+  if (!hasAiAssistedContent(report, images)) {
+    return '';
+  }
+  return `<p class="ai-notice">${escapeHtml(PHOTOGRAPHIC_REPORT_AI_NOTICE)}</p>`;
 }
 
 function buildExecutiveSummary(
@@ -384,85 +402,13 @@ function summarizeClassifications(
 // ── componentes (HTML) ────────────────────────────────────────────────────────
 
 /** components/DocumentIdentityRail.ts — cartões com pílula de acento no topo. */
-function renderIdentityRail(
-  fields: { label: string; value: string }[],
-): string {
-  const accents = ['brand', 'info', 'warning', 'success'];
-  const cards = fields
-    .filter((f) => f.value && f.value.trim() !== '' && f.value !== '-')
-    .map(
-      (field, index) => `
-        <div class="rail-card">
-          <div class="pill pill--${accents[index % accents.length]}"></div>
-          <div class="ds-label">${escapeHtml(field.label.toUpperCase())}</div>
-          <div class="rail-value">${escapeHtml(field.value)}</div>
-        </div>
-      `,
-    )
-    .join('');
-  return cards ? `<section class="rail">${cards}</section>` : '';
-}
 
 /**
  * Escolhe entre 2, 3 e 4 colunas a que produz a última linha mais cheia.
  * Empate resolve pelo menor número de colunas, que dá cards mais largos.
  */
-function pickMetricColumns(total: number): 2 | 3 | 4 {
-  if (total <= 4) return 2;
-
-  const candidates: Array<2 | 3 | 4> = [4, 3];
-  let best: 2 | 3 | 4 = 3;
-  let bestRemainder = -1;
-
-  for (const columns of candidates) {
-    const remainder = total % columns;
-    // Resto 0 significa última linha cheia — o melhor caso possível.
-    const score = remainder === 0 ? columns : remainder;
-    if (score > bestRemainder) {
-      bestRemainder = score;
-      best = columns;
-    }
-  }
-
-  return best;
-}
 
 /** components/ExecutiveSummaryStrip.ts */
-function renderExecutiveSummary(options: {
-  title: string;
-  summary: string;
-  metrics: { label: string; value: string | number; tone: string }[];
-}): string {
-  /**
-   * Número de colunas escolhido para não deixar card órfão na última linha.
-   *
-   * O ExecutiveSummaryStrip do pdf-system usa 2 ou 3 colunas, mas ele nunca
-   * recebeu 7 métricas: com 3 colunas o resultado é 3+3+1, e o card sozinho na
-   * última linha lê como erro de layout. Entre 4 e 3 colunas, escolhe a que
-   * deixa a última linha mais cheia.
-   */
-  const columns = pickMetricColumns(options.metrics.length);
-  const metrics = options.metrics
-    .map(
-      (metric) => `
-        <div class="metric-card">
-          <div class="pill pill--${escapeHtml(metric.tone)}"></div>
-          <div class="ds-label">${escapeHtml(metric.label.toUpperCase())}</div>
-          <div class="metric-value">${escapeHtml(metric.value)}</div>
-        </div>
-      `,
-    )
-    .join('');
-
-  return `
-    <section class="exec-strip">
-      <div class="exec-tab"></div>
-      <div class="exec-title">${escapeHtml(options.title)}</div>
-      <p class="exec-summary">${escapeHtml(options.summary)}</p>
-      <div class="metric-grid metric-grid--${columns}">${metrics}</div>
-    </section>
-  `;
-}
 
 /** components/MetadataGrid.ts — grade de 2 colunas com divisores finos. */
 function renderMetadataGrid(options: {
@@ -995,27 +941,27 @@ export function buildPhotographicReportHtml(
         color-scheme: light;
 
         /* tokens/visualTokens.ts → baseTone + variants/photographicTheme.ts */
-        --page-bg:       #f6f8fb;
-        --surface:       #ffffff;
-        --surface-muted: #eef3f8;
-        --border:        #c4d0e0;
-        --border-strong: #8694a6;
-        --text-primary:  #111827;
-        --text-secondary:#374151;
-        --text-muted:    #6b7280;
-        --brand:         #18517c;
-        --brand-strong:  #0f2036;
+        --page-bg:       #FFFFFF;
+        --surface:       #FFFFFF;
+        --surface-muted: #FFFFFF;
+        --border:        #CBD5E1;
+        --border-strong: #CBD5E1;
+        --text-primary:  #0F172A;
+        --text-secondary:#334155;
+        --text-muted:    #64748B;
+        --brand:         #1F4E79;
+        --brand-strong:  #1F4E79;
         --brand-on:      #ffffff;
-        --success:       #1b5e3e;
-        --warning:       #b45f14;
-        --danger:        #b02a2a;
-        --info:          #1865b0;
+        --success:       #166534;
+        --warning:       #B45309;
+        --danger:        #B91C1C;
+        --info:          #1F4E79;
 
         /* tokens/visualTokens.ts → spacing */
         --page-margin: 16mm;
         --block-gap:   5mm;
         --section-gap: 9mm;
-        --radius:      2.8mm;
+        --radius:      0;
       }
 
       * { box-sizing: border-box; }
@@ -1025,7 +971,7 @@ export function buildPhotographicReportHtml(
         padding: 0;
         background: var(--page-bg);
         color: var(--text-primary);
-        font-family: Helvetica, Arial, sans-serif;
+        font-family: "Liberation Sans", "DejaVu Sans", sans-serif;
         /* typography.body = 9.2 */
         font-size: 9.2pt;
         line-height: 1.42;
@@ -1050,6 +996,21 @@ export function buildPhotographicReportHtml(
         width: 32mm;
         max-height: 20mm;
         flex: 0 0 32mm;
+      }
+      .doc-logo-plate {
+        background: #FFFFFF;
+        padding: 1.4mm 2.2mm;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .doc-logo-fallback {
+        font-size: 9pt;
+        font-weight: 700;
+        color: #FFFFFF;
+        line-height: 1.2;
+        max-width: 45mm;
+        overflow-wrap: anywhere;
       }
       .doc-logo img {
         max-width: 32mm;
@@ -1079,13 +1040,13 @@ export function buildPhotographicReportHtml(
         width: 58mm;
         background: var(--surface);
         border: 0.35mm solid var(--border-strong);
-        border-radius: var(--radius);
+        border-radius: 0;
         padding: 1.8mm;
         text-align: center;
       }
       .doc-code-pill {
         background: var(--info);
-        border-radius: calc(var(--radius) / 2);
+        border-radius: 0;
         padding: 0.7mm 0;
         /* typography.caption = 7 */
         font-size: 7pt;
@@ -1119,7 +1080,7 @@ export function buildPhotographicReportHtml(
         background: var(--surface);
         border: 0.24mm solid var(--border);
         border-left: 2.2mm solid var(--brand);
-        border-radius: var(--radius);
+        border-radius: 0;
         padding: 2mm 3mm 2.4mm;
       }
       .doc-meta-value {
@@ -1157,7 +1118,7 @@ export function buildPhotographicReportHtml(
       .rail-card {
         background: var(--surface);
         border: 0.24mm solid var(--border);
-        border-radius: var(--radius);
+        border-radius: 0;
         padding: 1.6mm 1.6mm 2.6mm;
       }
       .rail-value {
@@ -1172,7 +1133,7 @@ export function buildPhotographicReportHtml(
       /* Pílula de acento (largura total do cartão) */
       .pill {
         height: 3.2mm;
-        border-radius: calc(var(--radius) / 2);
+        border-radius: 0;
         background: var(--brand);
       }
       .pill--brand   { background: var(--brand); }
@@ -1186,7 +1147,7 @@ export function buildPhotographicReportHtml(
       .exec-strip {
         background: var(--surface-muted);
         border: 0.3mm solid var(--border);
-        border-radius: var(--radius);
+        border-radius: 0;
         padding: 1.6mm 4mm 4mm;
         break-inside: avoid;
       }
@@ -1194,7 +1155,7 @@ export function buildPhotographicReportHtml(
         width: 30mm;
         height: 3.1mm;
         background: var(--brand);
-        border-radius: calc(var(--radius) / 2);
+        border-radius: 0;
       }
       .exec-title {
         font-size: 11.6pt;
@@ -1219,7 +1180,7 @@ export function buildPhotographicReportHtml(
       .metric-card {
         background: var(--surface);
         border: 0.22mm solid var(--border);
-        border-radius: 1.8mm;
+        border-radius: 0;
         padding: 1.3mm 1.4mm 2.6mm;
       }
       .metric-card .ds-label { padding: 0 1.2mm; margin-top: 1.6mm; }
@@ -1235,15 +1196,17 @@ export function buildPhotographicReportHtml(
       .ds-card {
         background: var(--surface);
         border: 0.3mm solid var(--border);
-        border-radius: var(--radius);
+        border-radius: 0;
         overflow: hidden;
         break-inside: avoid;
       }
       .ds-card-head {
+        background: var(--brand) !important;
+        color: #FFFFFF !important;
         position: relative;
         background: var(--surface-muted);
         margin: 1.2mm;
-        border-radius: calc(var(--radius) / 1.5);
+        border-radius: 0;
         padding: 2.2mm 3mm 2.2mm 5mm;
       }
       /* Acento lateral de 2.4mm colado à borda do cartão */
@@ -1254,6 +1217,18 @@ export function buildPhotographicReportHtml(
         width: 2.4mm;
         height: 10.5mm;
         background: var(--brand);
+      }
+      .ds-card-head .ds-card-title { color: #FFFFFF !important; }
+      .ds-card-head .ds-card-accent { display: none; }
+      .data-table thead th { background: var(--brand) !important; color: #FFFFFF !important; border-color: var(--brand) !important; }
+      .ai-notice {
+        font-size: 7.8pt;
+        color: var(--text-secondary);
+        border: 0.5pt solid var(--border);
+        border-left: 2.2pt solid var(--brand);
+        padding: 2mm 3mm;
+        background: #FFFFFF;
+        line-height: 1.35;
       }
       .ds-card-title {
         font-size: 11.6pt;
@@ -1294,7 +1269,7 @@ export function buildPhotographicReportHtml(
         position: relative;
         background: var(--surface);
         border: 0.3mm solid var(--border);
-        border-radius: 2mm;
+        border-radius: 0;
         padding: 2.6mm 3mm 2.6mm 6mm;
         overflow: hidden;
       }
@@ -1312,7 +1287,7 @@ export function buildPhotographicReportHtml(
         gap: 5mm;
         background: var(--surface);
         border: 0.28mm solid var(--border);
-        border-radius: 2mm;
+        border-radius: 0;
         padding: 5mm;
         break-inside: avoid;
         page-break-inside: avoid;
@@ -1324,7 +1299,7 @@ export function buildPhotographicReportHtml(
         min-height: 66mm;
         background: var(--surface-muted);
         border: 0.18mm solid var(--border-strong);
-        border-radius: 1.5mm;
+        border-radius: 0;
         padding: 2mm;
         display: flex;
         align-items: center;
@@ -1380,7 +1355,7 @@ export function buildPhotographicReportHtml(
         top: 1.5mm;
         width: 1mm;
         height: 1mm;
-        border-radius: 50%;
+        border-radius: 0;
         background: var(--border-strong);
       }
       .ev-meta {
@@ -1395,7 +1370,7 @@ export function buildPhotographicReportHtml(
       .badge {
         display: inline-block;
         padding: 0.6mm 2mm;
-        border-radius: 999px;
+        border-radius: 0;
         border: 0.22mm solid var(--border);
         font-size: 7pt;
         font-weight: 700;
@@ -1417,7 +1392,7 @@ export function buildPhotographicReportHtml(
       .chip {
         display: inline-block;
         padding: 0.6mm 2mm;
-        border-radius: 999px;
+        border-radius: 0;
         background: var(--surface-muted);
         border: 0.22mm solid var(--border);
         color: var(--text-secondary);
@@ -1489,7 +1464,7 @@ export function buildPhotographicReportHtml(
         padding: 2.4mm 3mm;
         border-left: 0.8mm solid var(--danger);
         background: #fbf4f4;
-        border-radius: 1.2mm;
+        border-radius: 0;
       }
       .ev-nc .ev-detail:first-child { margin-top: 0; }
 
@@ -1497,7 +1472,7 @@ export function buildPhotographicReportHtml(
       .gov {
         background: var(--surface);
         border: 0.3mm solid var(--border);
-        border-radius: var(--radius);
+        border-radius: 0;
         padding: 4mm;
         break-inside: avoid;
       }
@@ -1519,7 +1494,7 @@ export function buildPhotographicReportHtml(
         height: 28mm;
         display: block;
         border: 0.2mm solid var(--border);
-        border-radius: 1.5mm;
+        border-radius: 0;
         background: #fff;
       }
       .gov-qr-caption {
@@ -1548,7 +1523,7 @@ export function buildPhotographicReportHtml(
         color: var(--text-secondary);
         word-break: break-all;
       }
-      .mono { font-family: 'Courier New', Courier, monospace; }
+      .mono { font-family: "Liberation Mono", "DejaVu Sans Mono", monospace; }
 
       /* ── ASSINATURAS ────────────────────────────────────────────────
          Formato convencional de documento técnico: área de assinatura no
@@ -1562,7 +1537,7 @@ export function buildPhotographicReportHtml(
       }
       .sig-card {
         border: 0.24mm solid var(--border);
-        border-radius: 1.8mm;
+        border-radius: 0;
         padding: 3mm 4mm 3.4mm;
         background: var(--surface);
         break-inside: avoid;
@@ -1625,7 +1600,7 @@ export function buildPhotographicReportHtml(
         margin-top: 3mm;
         background: var(--surface-muted);
         border: 0.24mm solid var(--border-strong);
-        border-radius: calc(var(--radius) / 1.5);
+        border-radius: 0;
         padding: 2mm 4mm;
         font-size: 9.5pt;
         font-weight: 700;
@@ -1645,48 +1620,60 @@ export function buildPhotographicReportHtml(
     </style>
   `;
 
-  const railHtml = renderIdentityRail([
-    { label: 'Tipo documental', value: 'Relatório Fotográfico' },
-    { label: 'Criticidade', value: buildActivityTone(report) },
-    { label: 'Validade', value: buildPeriodLabel(report) },
-    { label: 'Classe', value: 'Fotográfico' },
-  ]);
+  const safeCompanyCnpj = extractCompanyCnpj(
+    options.companyIdentity.razaoSocial,
+    options.companyIdentity.cnpj,
+  );
+  const safeCompanyName =
+    resolveCompanyNameWithoutCnpj(
+      options.companyIdentity.razaoSocial,
+      safeCompanyCnpj,
+    ) || 'Empresa não informada';
+  const safeClientName = resolveSafeDisplayName(options.clientName);
+  const safeContractorName = resolveSafeDisplayName(report.contractor_company);
+  const safeProjectName = resolveSafeDisplayName(report.project_name);
+  const safeResponsibleName = resolveSafeDisplayName(report.responsible_name);
 
-  const execHtml = renderExecutiveSummary({
-    title: 'Leitura executiva',
-    summary: buildExecutiveSummary(report, totalPhotos, totalDays || 1),
-    metrics: [
-      {
-        label: 'Fotos',
-        value: totalPhotos,
-        tone: totalPhotos > 0 ? 'success' : 'warning',
-      },
-      {
-        label: 'Datas',
-        value: totalDays,
-        tone: totalDays > 0 ? 'info' : 'warning',
-      },
-      {
-        label: 'Muito satisfatória',
-        value: summary.muitoSatisfatoria,
-        tone: 'success',
-      },
-      { label: 'Satisfatória', value: summary.satisfatoria, tone: 'info' },
-      { label: 'Preventiva', value: summary.preventiva, tone: 'warning' },
-      { label: 'Atenção necessária', value: summary.atencao, tone: 'danger' },
-      {
-        label: 'Não conformidades',
-        value: summary.naoConformidades,
-        tone: 'danger',
-      },
-    ],
-  });
+  const summaryTableHtml = `
+    <section class="ds-card">
+      <div class="ds-card-head">
+        <div class="ds-card-title">Resumo do registro</div>
+      </div>
+      <div class="ds-card-body">
+        <p style="margin-bottom:2.4mm;color:var(--text-secondary)">${escapeHtml(buildExecutiveSummary(report, totalPhotos, totalDays || 1))}</p>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Fotos</th>
+              <th>Datas</th>
+              <th>Muito satisfatória</th>
+              <th>Satisfatória</th>
+              <th>Preventiva</th>
+              <th>Atenção necessária</th>
+              <th>Não conformidades</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>${String(totalPhotos)}</td>
+              <td>${String(totalDays)}</td>
+              <td>${String(summary.muitoSatisfatoria)}</td>
+              <td>${String(summary.satisfatoria)}</td>
+              <td>${String(summary.preventiva)}</td>
+              <td>${String(summary.atencao)}</td>
+              <td>${String(summary.naoConformidades)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
 
   const metaHtml = renderMetadataGrid({
     title: 'Dados da obra e atividade',
     fields: [
-      { label: 'Cliente', value: report.client_name },
-      { label: 'Obra', value: report.project_name },
+      { label: 'Cliente', value: safeClientName },
+      { label: 'Obra', value: safeProjectName },
       { label: 'Unidade', value: report.unit_name || '-' },
       { label: 'Local específico', value: report.location || '-' },
       { label: 'Data inicial', value: formatDate(report.start_date) || '-' },
@@ -1698,21 +1685,22 @@ export function buildPhotographicReportHtml(
       { label: 'Turno', value: report.shift },
       { label: 'Condição da área', value: report.area_status },
       { label: 'Tipo de atividade', value: report.activity_type },
-      { label: 'Responsável', value: report.responsible_name },
-      { label: 'Empresa executora', value: report.contractor_company },
+      { label: 'Tom editorial', value: buildActivityTone(report) },
+      { label: 'Responsável', value: safeResponsibleName },
+      { label: 'Empresa executora', value: safeContractorName },
       { label: 'Status', value: report.status },
     ],
   });
 
   const logoHtml = options.logoDataUrl
-    ? `<div class="doc-logo"><img src="${escapeHtml(options.logoDataUrl)}" alt="Logo" /></div>`
-    : '';
+    ? `<div class="doc-logo"><div class="doc-logo-plate"><img src="${escapeHtml(options.logoDataUrl)}" alt="Logo" /></div></div>`
+    : `<div class="doc-logo"><div class="doc-logo-fallback">${escapeHtml(safeCompanyName)}</div></div>`;
 
   return `<!DOCTYPE html>
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
-    <title>Relatório Fotográfico — ${escapeHtml(report.project_name)}</title>
+    <title>Relatório Fotográfico — ${escapeHtml(safeProjectName)}</title>
     ${style}
   </head>
   <body>
@@ -1721,13 +1709,13 @@ export function buildPhotographicReportHtml(
       <div class="doc-header-row">
         ${logoHtml}
         <div class="doc-headings">
-          <h1 class="doc-title">Relatório Fotográfico</h1>
+          <h1 class="doc-title">RELATÓRIO FOTOGRÁFICO</h1>
           <p class="doc-subtitle">
             Registro fotográfico técnico de atividade em campo — SGS, Sistema de Gestão de Segurança
           </p>
         </div>
         <div class="doc-code">
-          <div class="doc-code-pill">IDENTIFICADOR</div>
+          <div class="doc-code-pill">CÓDIGO</div>
           <div class="doc-code-value">${escapeHtml(documentCode || '-')}</div>
           <div class="doc-code-status">Status: ${escapeHtml(sanitize(report.status))}</div>
         </div>
@@ -1736,20 +1724,20 @@ export function buildPhotographicReportHtml(
       <div class="doc-meta doc-meta--4">
         <div class="doc-meta-card">
           <div class="ds-label">Empresa emitente</div>
-          <div class="doc-meta-value">${escapeHtml(sanitize(options.companyIdentity.razaoSocial))}</div>
+          <div class="doc-meta-value">${escapeHtml(safeCompanyName)}</div>
           ${
-            options.companyIdentity.cnpj
-              ? `<div class="doc-meta-sub">CNPJ ${escapeHtml(formatCnpj(options.companyIdentity.cnpj))}</div>`
+            safeCompanyCnpj
+              ? `<div class="doc-meta-sub">CNPJ ${escapeHtml(formatCnpj(safeCompanyCnpj))}</div>`
               : ''
           }
         </div>
         <div class="doc-meta-card">
           <div class="ds-label">Cliente</div>
-          <div class="doc-meta-value">${escapeHtml(sanitize(options.clientName))}</div>
+          <div class="doc-meta-value">${escapeHtml(safeClientName)}</div>
         </div>
         <div class="doc-meta-card">
           <div class="ds-label">Obra / Site</div>
-          <div class="doc-meta-value">${escapeHtml(sanitize(report.project_name))}</div>
+          <div class="doc-meta-value">${escapeHtml(safeProjectName)}</div>
         </div>
         <div class="doc-meta-card">
           <div class="ds-label">Data de referência</div>
@@ -1759,8 +1747,8 @@ export function buildPhotographicReportHtml(
     </header>
 
     <main class="sheet">
-      ${railHtml}
-      ${execHtml}
+      ${summaryTableHtml}
+      ${renderAiTransparencyNotice(report, renderableImages)}
       ${metaHtml}
       ${renderTechnicalResponsible(report)}
       ${renderApplicableNrs(report.applicable_nrs)}
@@ -1793,7 +1781,7 @@ export function buildPhotographicReportHtml(
       <section class="gov">
         <div class="gov-main">
           <div class="gov-text">
-            <div class="gov-title">Governança e autenticidade</div>
+            <div class="gov-title">Validação e autenticidade</div>
             <p class="gov-subtitle">
               ${
                 validationUrl
@@ -1822,7 +1810,7 @@ export function buildPhotographicReportHtml(
 
       <div class="doc-footer">
         <span><strong>SGS — Sistema de Gestão de Segurança</strong><br />Gerado em ${escapeHtml(generatedAtLabel)}</span>
-        <span style="text-align:right"><strong>ID: ${escapeHtml(documentCode || '-')}</strong><br />${escapeHtml(sanitize(options.companyIdentity.razaoSocial))}</span>
+        <span style="text-align:right"><strong>ID: ${escapeHtml(documentCode || '-')}</strong><br />${escapeHtml(safeCompanyName)}</span>
       </div>
     </main>
 

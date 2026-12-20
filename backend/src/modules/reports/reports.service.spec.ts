@@ -71,9 +71,11 @@ describe('ReportsService monthly report rendering', () => {
       buildFallbackMonthlyTemplate: () => string;
     };
 
-    expect(internals.monthlyReportTemplate).toContain('min-height: 202mm');
+    expect(internals.monthlyReportTemplate).toContain(
+      'margin: 12mm 15mm 18mm 15mm',
+    );
     expect(internals.buildFallbackMonthlyTemplate()).toContain(
-      'min-height: 202mm',
+      'margin: 12mm 15mm 18mm 15mm',
     );
     expect(internals.monthlyReportTemplate).not.toContain(
       '<footer class="page-footer">',
@@ -125,7 +127,7 @@ describe('ReportsService monthly report rendering', () => {
 
     expect(html).toContain('Empresa &lt;Teste&gt;');
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
-    expect(html).toContain('pulse-kpi danger');
+    expect(html).toContain('tone-danger');
   });
 
   it('builds a puppeteer footer template with server-side page counters', () => {

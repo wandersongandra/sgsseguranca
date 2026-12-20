@@ -5,19 +5,23 @@ import { ptBR } from "date-fns/locale";
 import {
   applyFooterGovernance,
   applyInstitutionalDocumentHeader,
+  applyWinAnsiFallbackToDoc,
   buildDocumentCode,
   createPdfContext,
-  drawDocumentIdentityRail,
-  drawExecutiveSummaryStrip,
   drawMetadataGrid,
   drawNarrativeSection,
   drawSemanticTable,
+  extractCompanyCnpj,
+  resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
 } from "@/lib/pdf-system";
+import type { MetadataFieldTone } from "@/lib/pdf-system";
 import { pdfDocToBase64, type PdfOutputDoc } from "./pdfBase64";
 import { resolveCompanyLogoDataUrl } from "./companyLogo";
 
 export interface DailyReportPdfSource {
   companyName?: string | null;
+  companyCnpj?: string | null;
   companyLogoUrl?: string | null;
   siteName?: string | null;
   userName?: string | null;
@@ -77,12 +81,66 @@ function resolveActivityType(type?: string): string {
   return MODULE_LABEL[type] ?? type;
 }
 
-function resolveStatusSignal(score: number | null) {
-  if (score == null) return { label: "Calculando", tone: "info" as const, message: "Dados sendo consolidados." };
-  if (score >= 85) return { label: "Excelente", tone: "success" as const, message: "Operação com excelente aderência operacional." };
-  if (score >= 70) return { label: "Controlado", tone: "info" as const, message: "Pequenos ajustes elevarão o desempenho." };
-  if (score >= 50) return { label: "Atenção", tone: "warning" as const, message: "Priorize regularizações para reduzir exposição." };
-  return { label: "Crítico", tone: "danger" as const, message: "Plano de ação imediato recomendado." };
+function resolveStatusSignal(score: number | null): {
+  label: string;
+  tone: MetadataFieldTone;
+  message: string;
+} {
+  if (score == null) {
+    return { label: "Calculando", tone: "default", message: "Dados sendo consolidados." };
+  }
+  if (score >= 85) {
+    return {
+      label: "Excelente",
+      tone: "success",
+      message: "Operação com excelente aderência operacional.",
+    };
+  }
+  if (score >= 70) {
+    return {
+      label: "Controlado",
+      tone: "default",
+      message: "Pequenos ajustes elevarão o desempenho.",
+    };
+  }
+  if (score >= 50) {
+    return {
+      label: "Atenção",
+      tone: "warning",
+      message: "Priorize regularizações para reduzir exposição.",
+    };
+  }
+  return {
+    label: "Crítico",
+    tone: "danger",
+    message: "Plano de ação imediato recomendado.",
+  };
+}
+
+function resolveDailyCriticality(summary: DailyReportPdfSource["summary"]): {
+  label: string;
+  tone: MetadataFieldTone;
+} {
+  if (summary.critical > 0) {
+    return { label: "Crítica", tone: "danger" };
+  }
+  if (summary.high > 0) {
+    return { label: "Alta", tone: "warning" };
+  }
+  return { label: "Controlada", tone: "success" };
+}
+
+function buildCategoryRows(summary: DailyReportPdfSource["summary"]): string[][] {
+  return [
+    ["Críticos", String(summary.critical), summary.critical > 0 ? "Requer ação imediata" : "Sem ocorrências"],
+    ["Altos", String(summary.high), summary.high > 0 ? "Prioridade alta" : "Sem ocorrências"],
+    ["Médios", String(summary.medium), summary.medium > 0 ? "Monitoramento ativo" : "Sem ocorrências"],
+    ["Documentação", String(summary.documents), summary.documents > 0 ? "Pendências documentais" : "Regularizado"],
+    ["Saúde", String(summary.health), summary.health > 0 ? "Exames/EPIs pendentes" : "Regularizado"],
+    ["Ações corretivas", String(summary.actions), summary.actions > 0 ? "Em andamento" : "Sem pendências"],
+    ["SLA vencidos", String(summary.slaBreached), summary.slaBreached > 0 ? "Crítico - SLA extrapolado" : "Dentro do prazo"],
+    ["Vencem hoje", String(summary.slaDueToday), summary.slaDueToday > 0 ? "Atenção imediata" : "Nenhum"],
+  ];
 }
 
 export async function generateDailyReportPdf(
@@ -90,14 +148,22 @@ export async function generateDailyReportPdf(
   options: { save?: boolean; output?: "base64" } = { save: true },
 ) {
   const doc = new jsPDF({ unit: "mm", format: "a4" });
+  applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "compliance");
+  ctx.standardLayout = true;
 
-  const today = format(new Date(source.generatedAt), "dd/MM/yyyy", { locale: ptBR });
-  const dayLabel = format(new Date(source.generatedAt), "EEEE, d 'de' MMMM 'de' yyyy", { locale: ptBR });
-  const code = buildDocumentCode("RDD", source.companyName ?? "SGS", source.generatedAt.slice(0, 10));
+  const generatedDate = new Date(source.generatedAt);
+  const today = format(generatedDate, "dd/MM/yyyy", { locale: ptBR });
+  const generatedAtLabel = format(generatedDate, "dd/MM/yyyy 'às' HH:mm", { locale: ptBR });
+  const dayLabel = format(generatedDate, "EEEE, d 'de' MMMM 'de' yyyy", { locale: ptBR });
+
+  const companyCnpj = extractCompanyCnpj(source.companyName, source.companyCnpj);
+  const company = resolveCompanyNameWithoutCnpj(source.companyName, companyCnpj) || "Empresa não informada";
+  const site = resolveSafeDisplayName(source.siteName, "Todas as obras");
+  const userName = resolveSafeDisplayName(source.userName, "Sistema");
+  const code = buildDocumentCode("RDD", company, source.generatedAt.slice(0, 10));
   const statusSignal = resolveStatusSignal(source.complianceScore);
-  const company = source.companyName?.trim() || "Empresa não informada";
-  const site = source.siteName?.trim() || "Todas as obras";
+  const criticality = resolveDailyCriticality(source.summary);
 
   const logoUrl = await resolveCompanyLogoDataUrl({
     logo_url: source.companyLogoUrl,
@@ -105,65 +171,44 @@ export async function generateDailyReportPdf(
 
   ctx.y = applyInstitutionalDocumentHeader(ctx, {
     title: "RELATÓRIO DIÁRIO DE OPERAÇÃO",
-    subtitle: "Consolidado operacional do dia com pendências, conformidade e atividade registrada.",
+    subtitle: "",
     code,
+    codeLabel: "Código",
     date: today,
+    dateLabel: "Data",
     status: statusSignal.label,
     version: "1",
     company,
     site,
     logoUrl,
-  });
-
-  drawDocumentIdentityRail(ctx, {
-    documentType: "Relatório Diário",
-    criticality: source.summary.critical > 0 ? "critical" : source.summary.high > 0 ? "high" : "controlled",
-    validity: today,
-    documentClass: "operational",
-  });
-
-  drawExecutiveSummaryStrip(ctx, {
-    title: `Leitura operacional — ${dayLabel}`,
-    summary: statusSignal.message,
-    metrics: [
-      { label: "Conformidade", value: source.complianceScore ?? "—", tone: statusSignal.tone },
-      { label: "Pendências", value: source.summary.total, tone: source.summary.total > 0 ? "warning" : "success" },
-      { label: "Críticos", value: source.summary.critical, tone: source.summary.critical > 0 ? "danger" : "success" },
-      { label: "Altos", value: source.summary.high, tone: source.summary.high > 0 ? "warning" : "success" },
-      { label: "SLA vencidos", value: source.summary.slaBreached, tone: source.summary.slaBreached > 0 ? "danger" : "success" },
-      { label: "Obra", value: site, tone: "default" },
-    ],
+    compactOnRepeat: false,
   });
 
   drawMetadataGrid(ctx, {
     title: "Contexto do relatório",
-    columns: 3,
+    columns: 2,
     fields: [
       { label: "Empresa", value: company },
+      { label: "CNPJ", value: companyCnpj || "-" },
       { label: "Obra / Setor", value: site },
-      { label: "Emissão", value: source.generatedAt ? format(new Date(source.generatedAt), "dd/MM/yyyy 'às' HH:mm", { locale: ptBR }) : today },
-      { label: "Emitido por", value: source.userName?.trim() || "Sistema" },
-      { label: "Documento", value: code },
-      { label: "Score do dia", value: source.complianceScore != null ? `${source.complianceScore} pts` : "—" },
+      { label: "Referência", value: dayLabel },
+      { label: "Emissão", value: generatedAtLabel },
+      { label: "Emitido por", value: userName },
+      { label: "Código", value: code },
+      { label: "Conformidade", value: source.complianceScore != null ? `${source.complianceScore} pts` : "-" },
+      { label: "Status", value: statusSignal.label, tone: statusSignal.tone },
+      { label: "Criticidade", value: criticality.label, tone: criticality.tone },
+      { label: "Pendências", value: String(source.summary.total) },
+      { label: "Síntese operacional", value: statusSignal.message },
     ],
   });
 
-  // Tabela de pendências por categoria
   drawSemanticTable(ctx, {
     title: "Pendências por categoria",
     tone: "action",
     autoTable,
     head: [["Categoria", "Quantidade", "Status"]],
-    body: [
-      ["Críticos", String(source.summary.critical), source.summary.critical > 0 ? "Requer ação imediata" : "Sem ocorrências"],
-      ["Altos", String(source.summary.high), source.summary.high > 0 ? "Prioridade alta" : "Sem ocorrências"],
-      ["Médios", String(source.summary.medium), source.summary.medium > 0 ? "Monitoramento ativo" : "Sem ocorrências"],
-      ["Documentação", String(source.summary.documents), source.summary.documents > 0 ? "Pendências documentais" : "Regularizado"],
-      ["Saúde", String(source.summary.health), source.summary.health > 0 ? "Exames/EPIs pendentes" : "Regularizado"],
-      ["Ações corretivas", String(source.summary.actions), source.summary.actions > 0 ? "Em andamento" : "Sem pendências"],
-      ["SLA vencidos", String(source.summary.slaBreached), source.summary.slaBreached > 0 ? "Crítico — SLA extrapolado" : "Dentro do prazo"],
-      ["Vencem hoje", String(source.summary.slaDueToday), source.summary.slaDueToday > 0 ? "Atenção imediata" : "Nenhum"],
-    ],
+    body: buildCategoryRows(source.summary),
     semanticRules: { profile: "audit", columns: [2] },
     overrides: {
       styles: { fontSize: 8, cellPadding: 2.3 },
@@ -171,7 +216,6 @@ export async function generateDailyReportPdf(
     },
   });
 
-  // Tabela de aprovações pendentes
   drawSemanticTable(ctx, {
     title: "Aprovações pendentes por módulo",
     tone: "default",
@@ -190,7 +234,6 @@ export async function generateDailyReportPdf(
     },
   });
 
-  // Conformidade por obra
   if (source.siteCompliance.length > 0) {
     drawSemanticTable(ctx, {
       title: "Conformidade por obra",
@@ -198,9 +241,9 @@ export async function generateDailyReportPdf(
       autoTable,
       head: [["Obra / Setor", "Score", "Status"]],
       body: source.siteCompliance.map((s) => [
-        s.siteName ?? "—",
-        s.score != null ? `${s.score} pts` : "—",
-        s.label ?? "—",
+        resolveSafeDisplayName(s.siteName),
+        s.score != null ? `${s.score} pts` : "-",
+        s.label ?? "-",
       ]),
       semanticRules: { profile: "audit", columns: [2] },
       overrides: {
@@ -210,7 +253,6 @@ export async function generateDailyReportPdf(
     });
   }
 
-  // Atividades recentes
   if (source.recentActivities.length > 0) {
     drawSemanticTable(ctx, {
       title: "Atividades registradas no período",
@@ -219,9 +261,9 @@ export async function generateDailyReportPdf(
       head: [["Tipo", "Título", "Responsável", "Horário"]],
       body: source.recentActivities.slice(0, 15).map((a) => [
         resolveActivityType(a.type),
-        a.title ?? a.description ?? "—",
-        a.user ?? "—",
-        a.timestamp ? format(new Date(a.timestamp), "HH:mm", { locale: ptBR }) : "—",
+        a.title ?? a.description ?? "-",
+        resolveSafeDisplayName(a.user),
+        a.timestamp ? format(new Date(a.timestamp), "HH:mm", { locale: ptBR }) : "-",
       ]),
       semanticRules: { profile: "audit", columns: [1] },
       overrides: {
@@ -231,7 +273,6 @@ export async function generateDailyReportPdf(
     });
   }
 
-  // Resumo de riscos
   const riskTotal = source.riskSummary.alto + source.riskSummary.medio + source.riskSummary.baixo;
   drawNarrativeSection(ctx, {
     title: "Resumo de riscos ativos",
@@ -242,7 +283,7 @@ export async function generateDailyReportPdf(
 
   applyFooterGovernance(ctx, {
     code,
-    generatedAt: format(new Date(source.generatedAt), "dd/MM/yyyy 'às' HH:mm", { locale: ptBR }),
+    generatedAt: generatedAtLabel,
     draft: false,
   });
 

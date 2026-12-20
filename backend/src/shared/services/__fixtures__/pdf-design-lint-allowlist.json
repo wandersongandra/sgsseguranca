@@ -11,23 +11,6 @@
       "borderRadiusGt2px": 8,
       "nonStandardFonts": 2
     },
-    "backend/src/modules/photographic-reports/photographic-reports.renderer.ts": {
-      "borderRadiusGt2px": 10,
-      "nonStandardFonts": 2
-    },
-    "backend/src/modules/photographic-reports/photographic-reports.word.ts": {
-      "nonStandardFonts": 6
-    },
-    "backend/src/modules/reports/reports.service.ts": {
-      "borderRadiusGt2px": 7,
-      "nonStandardFonts": 2
-    },
-    "backend/src/modules/reports/templates/monthly-report.template.html": {
-      "gradients": 11,
-      "shadows": 4,
-      "borderRadiusGt2px": 14,
-      "nonStandardFonts": 1
-    },
     "backend/src/shared/services/pdf-institutional-template.ts": {
       "nonStandardFonts": 1
     }

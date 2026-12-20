@@ -1666,6 +1666,7 @@ async function main() {
     mes: 3,
     ano: 2026,
     companyName: syntheticCompanyName,
+    companyLogoUrl: syntheticLogoDataUrl,
     estatisticas: {
       aprs_count: 14,
       pts_count: 9,
@@ -1799,6 +1800,22 @@ async function main() {
     inspection.id,
     'portrait',
     async (ctx, code) => {
+      applyWinAnsiFallbackToDoc(ctx.doc);
+      ctx.standardLayout = true;
+      ctx.y = applyInstitutionalDocumentHeader(ctx, {
+        title: 'RELATÓRIO FOTOGRÁFICO',
+        subtitle: '',
+        code,
+        codeLabel: 'Código',
+        date: formatDate(inspection.start_date),
+        dateLabel: 'Data',
+        status: inspection.status,
+        version: '1',
+        company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
+        site: inspection.project_name,
+        logoUrl: syntheticLogoDataUrl,
+        compactOnRepeat: false,
+      });
       await drawPhotographicReportBlueprint(
         ctx,
         autoTable,

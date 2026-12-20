@@ -1,17 +1,35 @@
-﻿import {
+import {
   BadRequestException,
   HttpException,
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import { Company } from '../../modules/companies/entities/company.entity';
+import { COMPANY_SUMMARY_SELECT } from '../../modules/companies/company-summary.select';
 import { createHash } from 'node:crypto';
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import {
+  PDFDocument,
+  type PDFFont,
+  type PDFPage,
+  StandardFonts,
+  rgb,
+} from 'pdf-lib';
 import { DocumentStorageService } from './document-storage.service';
+import {
+  cleanWinAnsi,
+  extractCompanyCnpj,
+  formatBrDateTime,
+  resolveCompanyNameWithoutCnpj,
+} from './pdf-standard-jspdf';
 
 export interface WeeklyBundleFilters {
   companyId?: string;
+  companyName?: string | null;
+  companyCnpj?: string | null;
   year?: number;
   week?: number;
 }
@@ -25,12 +43,25 @@ export interface WeeklyBundleDocument {
   date?: string | Date | null;
 }
 
+const BUNDLE_COLORS = {
+  brand: rgb(31 / 255, 78 / 255, 121 / 255),
+  ink: rgb(15 / 255, 23 / 255, 42 / 255),
+  secondary: rgb(51 / 255, 65 / 255, 85 / 255),
+  muted: rgb(100 / 255, 116 / 255, 139 / 255),
+  border: rgb(203 / 255, 213 / 255, 225 / 255),
+  warning: rgb(180 / 255, 83 / 255, 9 / 255),
+  white: rgb(1, 1, 1),
+};
+
+const COVER_MARGIN = 42.5; // ~15mm
+
 @Injectable()
 export class DocumentBundleService {
   private readonly logger = new Logger(DocumentBundleService.name);
 
   constructor(
     private readonly documentStorageService: DocumentStorageService,
+    @Optional() private readonly dataSource?: DataSource,
   ) {}
 
   async buildWeeklyPdfBundle(
@@ -113,96 +144,18 @@ export class DocumentBundleService {
       );
     }
 
+    const resolvedFilters = await this.resolveCompanyFilters(filters);
     const coverPage = mergedPdf.insertPage(0);
-    const { width, height } = coverPage.getSize();
-
-    coverPage.drawRectangle({
-      x: 0,
-      y: 0,
-      width,
-      height,
-      color: rgb(0.96, 0.95, 0.94),
+    this.drawCoverPage({
+      coverPage,
+      titleFont,
+      textFont,
+      moduleName,
+      filters: resolvedFilters,
+      sortedDocuments,
+      importedDocuments,
+      skippedCount: skipped.length,
     });
-
-    coverPage.drawText('SGS', {
-      x: 48,
-      y: height - 72,
-      size: 24,
-      font: titleFont,
-      color: rgb(0.12, 0.16, 0.22),
-    });
-
-    coverPage.drawText(`Pacote semanal - ${moduleName}`, {
-      x: 48,
-      y: height - 112,
-      size: 18,
-      font: titleFont,
-      color: rgb(0.29, 0.27, 0.25),
-    });
-
-    const metadataLines = [
-      `Semana ISO: ${String(filters.week).padStart(2, '0')}/${filters.year}`,
-      `Empresa: ${filters.companyId || 'tenant atual'}`,
-      `Documentos incluídos: ${importedDocuments}`,
-      `Documentos ignorados: ${skipped.length}`,
-      `Gerado em: ${new Date().toLocaleString('pt-BR')}`,
-    ];
-
-    metadataLines.forEach((line, index) => {
-      coverPage.drawText(line, {
-        x: 48,
-        y: height - 160 - index * 22,
-        size: 11,
-        font: textFont,
-        color: rgb(0.29, 0.33, 0.39),
-      });
-    });
-
-    coverPage.drawText('Índice de documentos', {
-      x: 48,
-      y: height - 298,
-      size: 14,
-      font: titleFont,
-      color: rgb(0.12, 0.16, 0.22),
-    });
-
-    sortedDocuments.slice(0, 18).forEach((document, index) => {
-      const label = `${index + 1}. ${document.title || document.originalName || document.fileKey}`;
-      const dateLabel = this.formatDate(document.date);
-      coverPage.drawText(`${label}${dateLabel ? ` - ${dateLabel}` : ''}`, {
-        x: 48,
-        y: height - 326 - index * 16,
-        size: 10,
-        font: textFont,
-        color: rgb(0.29, 0.33, 0.39),
-      });
-    });
-
-    if (sortedDocuments.length > 18) {
-      coverPage.drawText(
-        `... e mais ${sortedDocuments.length - 18} documento(s) no pacote.`,
-        {
-          x: 48,
-          y: 78,
-          size: 10,
-          font: textFont,
-          color: rgb(0.29, 0.33, 0.39),
-        },
-      );
-    }
-
-    if (skipped.length > 0) {
-      coverPage.drawText(
-        'Observação: alguns PDFs inválidos ou indisponíveis foram ignorados durante a montagem.',
-        {
-          x: 48,
-          y: 56,
-          size: 9,
-          font: textFont,
-          color: rgb(0.78, 0.33, 0.11),
-        },
-      );
-    }
 
     const pdfBytes = await mergedPdf.save();
     const fileName = this.buildFileName(moduleName, filters);
@@ -211,6 +164,501 @@ export class DocumentBundleService {
       buffer: Buffer.from(pdfBytes),
       fileName,
     };
+  }
+
+  private async resolveCompanyFilters(
+    filters: WeeklyBundleFilters,
+  ): Promise<WeeklyBundleFilters> {
+    if (filters.companyName || !filters.companyId || !this.dataSource) {
+      return filters;
+    }
+
+    try {
+      const company = await this.dataSource.getRepository(Company).findOne({
+        where: { id: filters.companyId },
+        select: COMPANY_SUMMARY_SELECT,
+      });
+      if (!company) {
+        return filters;
+      }
+      return {
+        ...filters,
+        companyName: company.razao_social,
+        companyCnpj: filters.companyCnpj ?? company.cnpj,
+      };
+    } catch {
+      return filters;
+    }
+  }
+
+  private drawCoverPage(params: {
+    coverPage: PDFPage;
+    titleFont: PDFFont;
+    textFont: PDFFont;
+    moduleName: string;
+    filters: WeeklyBundleFilters;
+    sortedDocuments: WeeklyBundleDocument[];
+    importedDocuments: number;
+    skippedCount: number;
+  }): void {
+    const {
+      coverPage,
+      titleFont,
+      textFont,
+      moduleName,
+      filters,
+      sortedDocuments,
+      importedDocuments,
+      skippedCount,
+    } = params;
+    const { width, height } = coverPage.getSize();
+    const contentWidth = width - COVER_MARGIN * 2;
+    const weekLabel = `${String(filters.week).padStart(2, '0')}/${filters.year}`;
+    const generatedAt = formatBrDateTime(new Date().toISOString());
+
+    coverPage.drawRectangle({
+      x: 0,
+      y: 0,
+      width,
+      height,
+      color: BUNDLE_COLORS.white,
+    });
+
+    const afterHeaderY = this.drawCoverHeader({
+      coverPage,
+      titleFont,
+      textFont,
+      width,
+      height,
+      moduleName,
+      weekLabel,
+      generatedAt,
+    });
+
+    const afterMetaY = this.drawCoverMetadata({
+      coverPage,
+      titleFont,
+      textFont,
+      startY: afterHeaderY - 18,
+      contentWidth,
+      moduleName,
+      filters,
+      weekLabel,
+      generatedAt,
+      importedDocuments,
+      skippedCount,
+    });
+
+    this.drawCoverIndex({
+      coverPage,
+      titleFont,
+      textFont,
+      startY: afterMetaY - 18,
+      contentWidth,
+      sortedDocuments,
+      skippedCount,
+    });
+
+    this.drawCoverFooter({
+      coverPage,
+      textFont,
+      contentWidth,
+      importedDocuments,
+    });
+  }
+
+  private drawCoverHeader(params: {
+    coverPage: PDFPage;
+    titleFont: PDFFont;
+    textFont: PDFFont;
+    width: number;
+    height: number;
+    moduleName: string;
+    weekLabel: string;
+    generatedAt: string;
+  }): number {
+    const {
+      coverPage,
+      titleFont,
+      textFont,
+      width,
+      height,
+      moduleName,
+      weekLabel,
+      generatedAt,
+    } = params;
+    const headerH = 68;
+    const headerY = height - headerH;
+
+    coverPage.drawRectangle({
+      x: 0,
+      y: headerY,
+      width,
+      height: headerH,
+      color: BUNDLE_COLORS.brand,
+    });
+
+    coverPage.drawText(cleanWinAnsi('SGS · SEGURANÇA DO TRABALHO'), {
+      x: COVER_MARGIN,
+      y: height - 24,
+      size: 8.5,
+      font: titleFont,
+      color: BUNDLE_COLORS.white,
+    });
+
+    coverPage.drawText(
+      cleanWinAnsi(`PACOTE SEMANAL - ${moduleName.toUpperCase()}`),
+      {
+        x: COVER_MARGIN,
+        y: height - 46,
+        size: 14.5,
+        font: titleFont,
+        color: BUNDLE_COLORS.white,
+      },
+    );
+
+    const rightX = width - COVER_MARGIN - 130;
+    coverPage.drawText(cleanWinAnsi(`Semana ISO: ${weekLabel}`), {
+      x: rightX,
+      y: height - 28,
+      size: 8.5,
+      font: titleFont,
+      color: BUNDLE_COLORS.white,
+    });
+    coverPage.drawText(cleanWinAnsi(`Emitido: ${generatedAt}`), {
+      x: rightX,
+      y: height - 44,
+      size: 7.5,
+      font: textFont,
+      color: BUNDLE_COLORS.white,
+    });
+
+    return headerY;
+  }
+
+  private drawCoverMetadata(params: {
+    coverPage: PDFPage;
+    titleFont: PDFFont;
+    textFont: PDFFont;
+    startY: number;
+    contentWidth: number;
+    moduleName: string;
+    filters: WeeklyBundleFilters;
+    weekLabel: string;
+    generatedAt: string;
+    importedDocuments: number;
+    skippedCount: number;
+  }): number {
+    const {
+      coverPage,
+      titleFont,
+      textFont,
+      startY,
+      contentWidth,
+      moduleName,
+      filters,
+      weekLabel,
+      generatedAt,
+      importedDocuments,
+      skippedCount,
+    } = params;
+
+    const companyCnpj = extractCompanyCnpj(
+      filters.companyName,
+      filters.companyCnpj,
+    );
+    const companyName =
+      resolveCompanyNameWithoutCnpj(filters.companyName, companyCnpj) ||
+      'Empresa não informada';
+
+    const barH = 19;
+    coverPage.drawRectangle({
+      x: COVER_MARGIN,
+      y: startY - barH,
+      width: contentWidth,
+      height: barH,
+      color: BUNDLE_COLORS.brand,
+    });
+    coverPage.drawText(cleanWinAnsi('IDENTIFICAÇÃO DO PACOTE'), {
+      x: COVER_MARGIN + 8,
+      y: startY - 13,
+      size: 8.5,
+      font: titleFont,
+      color: BUNDLE_COLORS.white,
+    });
+
+    const rows: Array<[string, string, string, string]> = [
+      ['EMPRESA', companyName, 'CNPJ', companyCnpj || '-'],
+      ['MÓDULO', moduleName, 'SEMANA ISO', weekLabel],
+      [
+        'DOCUMENTOS INCLUÍDOS',
+        String(importedDocuments),
+        'DOCUMENTOS IGNORADOS',
+        String(skippedCount),
+      ],
+      ['GERADO EM', generatedAt, 'TIPO', 'Pacote semanal consolidado'],
+    ];
+
+    const colW = contentWidth / 2;
+    const rowH = 30;
+    let cursorY = startY - barH;
+
+    for (const [labelL, valueL, labelR, valueR] of rows) {
+      cursorY -= rowH;
+      coverPage.drawRectangle({
+        x: COVER_MARGIN,
+        y: cursorY,
+        width: colW,
+        height: rowH,
+        borderColor: BUNDLE_COLORS.border,
+        borderWidth: 0.5,
+      });
+      coverPage.drawRectangle({
+        x: COVER_MARGIN + colW,
+        y: cursorY,
+        width: colW,
+        height: rowH,
+        borderColor: BUNDLE_COLORS.border,
+        borderWidth: 0.5,
+      });
+
+      coverPage.drawText(cleanWinAnsi(labelL), {
+        x: COVER_MARGIN + 7,
+        y: cursorY + rowH - 10,
+        size: 7,
+        font: titleFont,
+        color: BUNDLE_COLORS.muted,
+      });
+      coverPage.drawText(this.fitSingleLine(valueL, 42), {
+        x: COVER_MARGIN + 7,
+        y: cursorY + 7,
+        size: 8.8,
+        font: textFont,
+        color: BUNDLE_COLORS.ink,
+      });
+
+      coverPage.drawText(cleanWinAnsi(labelR), {
+        x: COVER_MARGIN + colW + 7,
+        y: cursorY + rowH - 10,
+        size: 7,
+        font: titleFont,
+        color: BUNDLE_COLORS.muted,
+      });
+      coverPage.drawText(this.fitSingleLine(valueR, 42), {
+        x: COVER_MARGIN + colW + 7,
+        y: cursorY + 7,
+        size: 8.8,
+        font: textFont,
+        color: BUNDLE_COLORS.ink,
+      });
+    }
+
+    return cursorY;
+  }
+
+  private drawCoverIndex(params: {
+    coverPage: PDFPage;
+    titleFont: PDFFont;
+    textFont: PDFFont;
+    startY: number;
+    contentWidth: number;
+    sortedDocuments: WeeklyBundleDocument[];
+    skippedCount: number;
+  }): void {
+    const {
+      coverPage,
+      titleFont,
+      textFont,
+      startY,
+      contentWidth,
+      sortedDocuments,
+      skippedCount,
+    } = params;
+
+    const headerH = 20;
+    const colNumW = 28;
+    const colDateW = 76;
+    const colDocW = contentWidth - colNumW - colDateW;
+
+    coverPage.drawRectangle({
+      x: COVER_MARGIN,
+      y: startY - headerH,
+      width: contentWidth,
+      height: headerH,
+      color: BUNDLE_COLORS.brand,
+    });
+    coverPage.drawText(cleanWinAnsi('ÍNDICE DE DOCUMENTOS'), {
+      x: COVER_MARGIN + 8,
+      y: startY - 13.5,
+      size: 8.5,
+      font: titleFont,
+      color: BUNDLE_COLORS.white,
+    });
+
+    const theadY = startY - headerH - 18;
+    coverPage.drawRectangle({
+      x: COVER_MARGIN,
+      y: theadY,
+      width: contentWidth,
+      height: 18,
+      color: BUNDLE_COLORS.brand,
+      borderColor: BUNDLE_COLORS.brand,
+      borderWidth: 0.5,
+    });
+    coverPage.drawText('#', {
+      x: COVER_MARGIN + 7,
+      y: theadY + 5.5,
+      size: 7.5,
+      font: titleFont,
+      color: BUNDLE_COLORS.white,
+    });
+    coverPage.drawText('DOCUMENTO', {
+      x: COVER_MARGIN + colNumW + 6,
+      y: theadY + 5.5,
+      size: 7.5,
+      font: titleFont,
+      color: BUNDLE_COLORS.white,
+    });
+    coverPage.drawText('DATA', {
+      x: COVER_MARGIN + colNumW + colDocW + 6,
+      y: theadY + 5.5,
+      size: 7.5,
+      font: titleFont,
+      color: BUNDLE_COLORS.white,
+    });
+
+    const rowH = 18;
+    let cursorY = theadY;
+    sortedDocuments.slice(0, 18).forEach((document, index) => {
+      cursorY -= rowH;
+      coverPage.drawRectangle({
+        x: COVER_MARGIN,
+        y: cursorY,
+        width: colNumW,
+        height: rowH,
+        borderColor: BUNDLE_COLORS.border,
+        borderWidth: 0.5,
+      });
+      coverPage.drawRectangle({
+        x: COVER_MARGIN + colNumW,
+        y: cursorY,
+        width: colDocW,
+        height: rowH,
+        borderColor: BUNDLE_COLORS.border,
+        borderWidth: 0.5,
+      });
+      coverPage.drawRectangle({
+        x: COVER_MARGIN + colNumW + colDocW,
+        y: cursorY,
+        width: colDateW,
+        height: rowH,
+        borderColor: BUNDLE_COLORS.border,
+        borderWidth: 0.5,
+      });
+
+      const docTitle =
+        document.title || document.originalName || document.fileKey;
+      const dateLabel = this.formatDate(document.date) || '-';
+
+      coverPage.drawText(String(index + 1), {
+        x: COVER_MARGIN + 7,
+        y: cursorY + 5.5,
+        size: 8,
+        font: textFont,
+        color: BUNDLE_COLORS.secondary,
+      });
+      coverPage.drawText(this.fitSingleLine(docTitle, 74), {
+        x: COVER_MARGIN + colNumW + 6,
+        y: cursorY + 5.5,
+        size: 8,
+        font: textFont,
+        color: BUNDLE_COLORS.ink,
+      });
+      coverPage.drawText(cleanWinAnsi(dateLabel), {
+        x: COVER_MARGIN + colNumW + colDocW + 6,
+        y: cursorY + 5.5,
+        size: 8,
+        font: textFont,
+        color: BUNDLE_COLORS.secondary,
+      });
+    });
+
+    if (sortedDocuments.length > 18) {
+      cursorY -= 16;
+      coverPage.drawText(
+        cleanWinAnsi(
+          `E mais ${sortedDocuments.length - 18} documento(s) anexado(s) nas páginas seguintes.`,
+        ),
+        {
+          x: COVER_MARGIN,
+          y: cursorY,
+          size: 8.5,
+          font: textFont,
+          color: BUNDLE_COLORS.secondary,
+        },
+      );
+    }
+
+    if (skippedCount > 0) {
+      cursorY -= 16;
+      coverPage.drawText(
+        cleanWinAnsi(
+          'Observação: alguns PDFs inválidos ou indisponíveis foram ignorados durante a montagem.',
+        ),
+        {
+          x: COVER_MARGIN,
+          y: cursorY,
+          size: 8,
+          font: textFont,
+          color: BUNDLE_COLORS.warning,
+        },
+      );
+    }
+  }
+
+  private drawCoverFooter(params: {
+    coverPage: PDFPage;
+    textFont: PDFFont;
+    contentWidth: number;
+    importedDocuments: number;
+  }): void {
+    const { coverPage, textFont, contentWidth, importedDocuments } = params;
+    const footerY = 34;
+
+    coverPage.drawLine({
+      start: { x: COVER_MARGIN, y: footerY + 11 },
+      end: { x: COVER_MARGIN + contentWidth, y: footerY + 11 },
+      thickness: 0.5,
+      color: BUNDLE_COLORS.border,
+    });
+
+    coverPage.drawText(
+      cleanWinAnsi('SGS · Segurança do Trabalho · Pacote semanal consolidado'),
+      {
+        x: COVER_MARGIN,
+        y: footerY,
+        size: 7.5,
+        font: textFont,
+        color: BUNDLE_COLORS.muted,
+      },
+    );
+
+    coverPage.drawText(
+      cleanWinAnsi(`Capa · ${importedDocuments} documento(s)`),
+      {
+        x: COVER_MARGIN + contentWidth - 110,
+        y: footerY,
+        size: 7.5,
+        font: textFont,
+        color: BUNDLE_COLORS.muted,
+      },
+    );
+  }
+
+  private fitSingleLine(value: string, maxChars: number): string {
+    const clean = cleanWinAnsi(value).replace(/\s+/g, ' ').trim();
+    if (!clean) return '-';
+    return clean.length > maxChars ? clean.slice(0, maxChars) : clean;
   }
 
   private diagnosticFingerprint(value: string): string {
@@ -231,7 +679,9 @@ export class DocumentBundleService {
     if (Number.isNaN(parsed.getTime())) {
       return '';
     }
-    return parsed.toLocaleDateString('pt-BR');
+    return parsed.toLocaleDateString('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
+    });
   }
 
   private buildFileName(
