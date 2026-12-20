@@ -84,10 +84,21 @@ export function drawMetadataGrid(ctx: PdfContext, options: MetadataGridOptions) 
   const rowMetrics = options.fields.map((field) => {
     const safeLabel = softWrapLongTokens(field.label.toUpperCase());
     const safeValue = softWrapLongTokens(sanitize(field.value));
+    // Mede cada texto com a mesma fonte/corpo usados no desenho; caso contrário a
+    // quebra depende da fonte deixada pelo bloco anterior e o valor pode vazar da célula.
+    if (ctx.standardLayout) {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(theme.typography.caption);
+    }
     const labelLines = clampLines(
       doc.splitTextToSize(safeLabel, colWidth - 10) as string[],
       MAX_LABEL_LINES,
     );
+    const measureTone = Boolean(field.tone && field.tone !== "default");
+    if (ctx.standardLayout) {
+      doc.setFont("helvetica", measureTone ? "bold" : "normal");
+      doc.setFontSize(theme.typography.body);
+    }
     const valueLines = clampLines(
       doc.splitTextToSize(safeValue, colWidth - 10) as string[],
       MAX_VALUE_LINES,

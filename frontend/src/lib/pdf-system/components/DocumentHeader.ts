@@ -206,7 +206,11 @@ function drawStandardHeader(
   doc.setTextColor(226, 232, 240);
   // Quebra de linha em vez de reticências (R8): nenhum dado do cabeçalho é truncado.
   const metaLines = (doc.splitTextToSize(metaLine, titleW) as string[]).slice(0, 2);
-  doc.text(metaLines, titleX, logoY + 10.5);
+  // Título em 2 linhas (ex.: CAT "COMUNICAÇÃO DE ACIDENTE DE TRABALHO"): a linha
+  // de número/revisão/data desce para não sobrepor a 2ª linha do título.
+  const titleLineStep = 5.5;
+  const metaY = logoY + 10.5 + Math.max(0, titleLines.length - 1) * titleLineStep;
+  doc.text(metaLines, titleX, metaY);
 
   // Sem linha de contexto (empresa/site) no cabeçalho do piloto: o site era
   // truncado com reticências (proibido pela R8) e ambos já constam no bloco de
