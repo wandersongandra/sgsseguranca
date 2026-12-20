@@ -15,16 +15,6 @@ import {
 } from '../../shared/services/pdf-standard-jspdf';
 import { PHOTOGRAPHIC_REPORT_AI_NOTICE } from './photographic-reports.renderer';
 
-/** CNPJ no formato 00.000.000/0000-00 (paridade com os PDFs da Variante B). */
-function formatCnpjDisplay(value?: string | null): string {
-  const digits = String(value ?? '').replace(/\D/g, '');
-  if (digits.length !== 14) return String(value ?? '').trim();
-  return digits.replace(
-    /^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,
-    '$1.$2.$3/$4-$5',
-  );
-}
-
 export type PhotographicReportWordImage = PhotographicReportImageResponse & {
   data_url: string | null;
   activity_date_label: string;
@@ -512,7 +502,7 @@ function buildDocumentBody(
       [
         ['Código do documento', options.documentCode],
         ['Empresa emitente', safeCompanyName],
-        ['CNPJ', safeCompanyCnpj ? formatCnpjDisplay(safeCompanyCnpj) : '-'],
+        ['CNPJ', safeCompanyCnpj || '-'],
         ['Cliente', safeClientName],
         ['Obra', safeProjectName],
         ['Unidade', report.unit_name || '-'],

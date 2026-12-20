@@ -330,7 +330,12 @@
       "validade"
     ],
     "relatorio-fotografico-sintetico-api": [
+      "campo",
       "criticidade",
+      "foto-sintetica-de",
+      "referencia",
+      "seguranca.png",
+      "site",
       "validade"
     ],
     "relatorio-fotografico-template-com-fotos": [
