@@ -62,6 +62,7 @@ import { lockAndAssertRowVersion } from '../../shared/database/row-version.util'
 import { MetricsService } from '../../shared/observability/metrics.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { SignaturesService } from '../signatures/signatures.service';
+import { companySummaryColumns } from '../companies/company-summary.select';
 
 type CatPdfAvailability =
   'ready' | 'registered_without_signed_url' | 'not_emitted';
@@ -286,7 +287,8 @@ export class CatsService {
 
     const query = this.catsRepository
       .createQueryBuilder('cat')
-      .leftJoinAndSelect('cat.company', 'company')
+      .leftJoin('cat.company', 'company')
+      .addSelect(companySummaryColumns('company'))
       .leftJoinAndSelect('cat.site', 'site')
       .leftJoinAndSelect('cat.worker', 'worker')
       .leftJoinAndSelect('cat.opened_by', 'opened_by')

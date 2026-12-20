@@ -49,6 +49,10 @@ import {
 import { MetricsService } from '../../shared/observability/metrics.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { SignaturesService } from '../signatures/signatures.service';
+import {
+  COMPANY_SUMMARY_SELECT,
+  companySummaryColumns,
+} from '../companies/company-summary.select';
 
 export interface BlockingTrainingUser {
   user: Training['user'];
@@ -342,7 +346,7 @@ export class TrainingsService {
       const [data, total] = await this.trainingsRepository.findAndCount({
         where: { company_id: tenantId },
         relations: ['user', 'company'],
-        select: TRAINING_LIST_SELECT,
+        select: { ...TRAINING_LIST_SELECT, company: COMPANY_SUMMARY_SELECT },
         order: { data_vencimento: 'ASC' },
         skip,
         take: limit,
@@ -354,7 +358,8 @@ export class TrainingsService {
     const query = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
-      .leftJoinAndSelect('training.company', 'company')
+      .leftJoin('training.company', 'company')
+      .addSelect(companySummaryColumns('company'))
       .where('training.company_id = :tenantId', { tenantId })
       .andWhere('training.deleted_at IS NULL')
       .orderBy('training.data_vencimento', 'ASC')
@@ -425,7 +430,7 @@ export class TrainingsService {
       const [data, total] = await this.trainingsRepository.findAndCount({
         where: { company_id: tenantId },
         relations: ['user', 'company'],
-        select: TRAINING_LIST_SELECT,
+        select: { ...TRAINING_LIST_SELECT, company: COMPANY_SUMMARY_SELECT },
         order: { data_vencimento: 'ASC' },
         skip,
         take: limit,
@@ -437,7 +442,8 @@ export class TrainingsService {
     const query = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
-      .leftJoinAndSelect('training.company', 'company')
+      .leftJoin('training.company', 'company')
+      .addSelect(companySummaryColumns('company'))
       .where('training.company_id = :tenantId', { tenantId })
       .andWhere('training.deleted_at IS NULL')
       .orderBy('training.data_vencimento', 'ASC')
@@ -474,7 +480,8 @@ export class TrainingsService {
     const qb = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
-      .leftJoinAndSelect('training.company', 'company')
+      .leftJoin('training.company', 'company')
+      .addSelect(companySummaryColumns('company'))
       .where('training.deleted_at IS NULL')
       .select([
         'training.id',
@@ -528,6 +535,7 @@ export class TrainingsService {
       const training = await this.trainingsRepository.findOne({
         where: { id, company_id: scope.companyId },
         relations: ['user', 'company'],
+        select: { company: COMPANY_SUMMARY_SELECT },
       });
       if (!training) {
         throw new NotFoundException(`Treinamento com ID ${id} não encontrado`);
@@ -538,7 +546,8 @@ export class TrainingsService {
     const qb = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
-      .leftJoinAndSelect('training.company', 'company')
+      .leftJoin('training.company', 'company')
+      .addSelect(companySummaryColumns('company'))
       .where('training.id = :id', { id })
       .andWhere('training.company_id = :tenantId', {
         tenantId: scope.companyId,
@@ -915,7 +924,8 @@ export class TrainingsService {
     const qb = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
-      .leftJoinAndSelect('training.company', 'company')
+      .leftJoin('training.company', 'company')
+      .addSelect(companySummaryColumns('company'))
       .where('training.data_vencimento BETWEEN :now AND :future', {
         now,
         future,
@@ -961,7 +971,8 @@ export class TrainingsService {
     const qb = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
-      .leftJoinAndSelect('training.company', 'company')
+      .leftJoin('training.company', 'company')
+      .addSelect(companySummaryColumns('company'))
       .where('training.data_vencimento < :now', { now })
       .andWhere('training.bloqueia_operacao_quando_vencido = :blocking', {
         blocking: true,
@@ -1048,7 +1059,8 @@ export class TrainingsService {
     const qb = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
-      .leftJoinAndSelect('training.company', 'company')
+      .leftJoin('training.company', 'company')
+      .addSelect(companySummaryColumns('company'))
       .select([
         'training.nr_codigo',
         'training.nome',

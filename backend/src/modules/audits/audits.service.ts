@@ -53,6 +53,10 @@ import {
   getIsoWeekNumber,
 } from '../../shared/utils/document-calendar.util';
 import { SignaturesService } from '../signatures/signatures.service';
+import {
+  COMPANY_SUMMARY_SELECT,
+  companySummaryColumns,
+} from '../companies/company-summary.select';
 
 type AuditPdfAccessAvailability = GovernedPdfAccessAvailability;
 type AuditPdfAccessResponse = GovernedPdfAccessResponseDto;
@@ -457,6 +461,7 @@ export class AuditsService {
         ...(!scope.hasCompanyWideAccess ? { site_id: In(scope.siteIds) } : {}),
       },
       relations: ['site', 'auditor', 'company'],
+      select: { company: COMPANY_SUMMARY_SELECT },
       order: { created_at: 'DESC' },
       take: 100,
     });
@@ -477,7 +482,8 @@ export class AuditsService {
       .createQueryBuilder('a')
       .leftJoinAndSelect('a.site', 'site')
       .leftJoinAndSelect('a.auditor', 'auditor')
-      .leftJoinAndSelect('a.company', 'company')
+      .leftJoin('a.company', 'company')
+      .addSelect(companySummaryColumns('company'))
       .where('a.company_id = :companyId', { companyId })
       .andWhere('a.deleted_at IS NULL')
       .orderBy('a.created_at', 'DESC')
@@ -541,6 +547,7 @@ export class AuditsService {
     this.assertCompanyScope(companyId, scope);
     const audit = await this.tenantRepo.findOne(id, scope.companyId, {
       relations: ['site', 'auditor', 'company'],
+      select: { company: COMPANY_SUMMARY_SELECT },
     });
 
     if (
