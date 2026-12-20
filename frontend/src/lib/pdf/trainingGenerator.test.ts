@@ -36,6 +36,8 @@ jest.mock('./validationContext', () => ({
 jest.mock('@/lib/pdf-system', () => ({
   applyFooterGovernance: jest.fn(),
   applyInstitutionalDocumentHeader: jest.fn(() => 20),
+  applyWinAnsiFallbackToDoc: jest.fn(),
+  resolveCompanyNameWithoutCnpj: jest.fn((value: unknown) => String(value ?? '')),
   buildDocumentCode: jest.fn(() => 'TRN-2026-ABC12345'),
   buildPdfFilename: jest.fn(() => 'TREINAMENTO_TESTE.pdf'),
   buildValidationUrl: jest.fn(() => 'https://example.com/validate'),

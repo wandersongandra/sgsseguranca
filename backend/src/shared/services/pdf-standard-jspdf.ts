@@ -442,21 +442,68 @@ export function drawStandardMetadataGrid(
     }
   }
 
+  const freshPageAvail = STANDARD_PDF.safeBottomY - STANDARD_PDF.contentTopY;
   let rowIndex = 0;
   let isContinuation = false;
   while (rowIndex < rows.length) {
+    if (
+      !isContinuation &&
+      rows.length <= 3 &&
+      ctx.y > STANDARD_PDF.contentTopY
+    ) {
+      const wholeHeight =
+        STANDARD_PDF.sectionBandHeight +
+        rows.reduce((acc, row) => acc + row.height, 0);
+      if (
+        ctx.y + wholeHeight > STANDARD_PDF.safeBottomY &&
+        wholeHeight <= freshPageAvail
+      ) {
+        doc.addPage();
+        ctx.y = STANDARD_PDF.contentTopY;
+      }
+    }
+
     ensureStandardSpace(
       ctx,
       STANDARD_PDF.sectionBandHeight + rows[rowIndex].height + 2,
     );
+
+    const bodyStartY = ctx.y + STANDARD_PDF.sectionBandHeight;
+    let take = 0;
+    let accHeight = 0;
+    while (
+      rowIndex + take < rows.length &&
+      (take === 0 ||
+        bodyStartY + accHeight + rows[rowIndex + take].height <=
+          STANDARD_PDF.safeBottomY)
+    ) {
+      accHeight += rows[rowIndex + take].height;
+      take += 1;
+    }
+
+    // Regra anti-linha-órfã: se restaria apenas 1 linha para a página seguinte,
+    // move as 2 últimas linhas juntas (ou o bloco inteiro se houver apenas 2 linhas).
+    if (rows.length - (rowIndex + take) === 1) {
+      if (take >= 2) {
+        take -= 1;
+      } else if (take === 1 && ctx.y > STANDARD_PDF.contentTopY) {
+        const twoRowsHeight =
+          STANDARD_PDF.sectionBandHeight +
+          rows[rowIndex].height +
+          rows[rowIndex + 1].height;
+        if (twoRowsHeight <= freshPageAvail) {
+          doc.addPage();
+          ctx.y = STANDARD_PDF.contentTopY;
+          continue;
+        }
+      }
+    }
+
     const bandTitle = isContinuation ? `${title} (continuação)` : title;
     const blockStartY = drawStandardSectionBand(doc, ctx.y, bandTitle);
     let cursorY = blockStartY;
 
-    while (
-      rowIndex < rows.length &&
-      cursorY + rows[rowIndex].height <= STANDARD_PDF.safeBottomY
-    ) {
+    for (let i = 0; i < take; i += 1) {
       const row = rows[rowIndex];
       doc.setFillColor(...STANDARD_PDF.white);
       doc.setDrawColor(...gridBorder);

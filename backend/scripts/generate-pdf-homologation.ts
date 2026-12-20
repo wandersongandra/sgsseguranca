@@ -1158,7 +1158,23 @@ async function main() {
 
   currentDocument = 'auditoria-template-final.pdf';
   await renderDocument('auditoria-template-final.pdf', 'compliance', 'AUD', audit.titulo, 'portrait', async (ctx, code) => {
-    await drawAuditBlueprint(ctx, autoTable, audit as any, code, buildValidationUrl(code));
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.standardLayout = true;
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'RELATÓRIO DE AUDITORIA',
+      subtitle: '',
+      code,
+      codeLabel: 'Código',
+      date: formatDate(audit.data_auditoria),
+      dateLabel: 'Data',
+      status: 'Emitido',
+      version: '1',
+      company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
+      site: audit.site?.nome,
+      logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
+    });
+    await drawAuditBlueprint(ctx, autoTable, audit as any, code, buildValidationUrl(code), { statusLabel: 'Emitido' });
   });
 
   currentDocument = 'dds-template-final-assinado.pdf';
@@ -1184,6 +1200,31 @@ async function main() {
 
   currentDocument = 'certificado-treinamento-template.pdf';
   await renderDocument('certificado-treinamento-template.pdf', 'training', 'TRN', training.nome, 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.standardLayout = true;
+    const trainingRemainingDays = Math.ceil(
+      (new Date(training.data_vencimento).getTime() - Date.now()) / 86400000,
+    );
+    const trainingStatusLabel =
+      trainingRemainingDays < 0
+        ? 'Vencido'
+        : trainingRemainingDays <= 30
+          ? `Vence em ${trainingRemainingDays} dias`
+          : 'Válido';
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'COMPROVANTE DE TREINAMENTO',
+      subtitle: '',
+      code,
+      codeLabel: 'Código',
+      date: formatDate(training.data_conclusao),
+      dateLabel: 'Data',
+      status: trainingStatusLabel,
+      version: '1',
+      company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
+      site: '-',
+      logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
+    });
     await drawTrainingBlueprint(ctx, autoTable, training as any, signatures as any, code, buildValidationUrl(code));
   });
 
@@ -1272,16 +1313,21 @@ async function main() {
 
   currentDocument = 'cat-template-fechada-assinada.pdf';
   await renderDocument('cat-template-fechada-assinada.pdf', 'compliance', 'CAT', 'CAT-TESTE-001', 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.standardLayout = true;
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
       title: 'COMUNICAÇÃO DE ACIDENTE DE TRABALHO',
-      subtitle: 'Registro de teste preenchido com cenário inteiramente fictício.',
-      code,
-      date: catTemplate.data_ocorrencia,
+      subtitle: '',
+      code: catTemplate.numero,
+      codeLabel: 'Nº',
+      date: formatDate(catTemplate.data_ocorrencia),
+      dateLabel: 'Data',
       status: 'Fechada',
       version: '1',
-      company: syntheticCompanyName,
+      company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
       site: 'Unidade Sintética Norte',
       logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
     });
     await drawCatBlueprint(ctx, autoTable, catTemplate as any, code, buildValidationUrl(code));
   });
@@ -1309,32 +1355,42 @@ async function main() {
 
   currentDocument = 'dossie-colaborador-template.pdf';
   await renderDocument('dossie-colaborador-template.pdf', 'compliance', 'DOS', employeeDossier.code, 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.standardLayout = true;
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
       title: 'DOSSIÊ DE SST - COLABORADOR',
-      subtitle: 'Consolidação sintética do histórico operacional.',
+      subtitle: '',
       code,
-      date: employeeDossier.generatedAt,
+      codeLabel: 'Código',
+      date: formatDateTime(employeeDossier.generatedAt),
+      dateLabel: 'Emissão',
       status: 'Ativo',
       version: '1',
-      company: syntheticCompanyName,
+      company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
       site: 'Unidade Sintética Norte',
       logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
     });
     await drawDossierBlueprint(ctx, autoTable, employeeDossier as any, code, buildValidationUrl(code));
   });
 
   currentDocument = 'dossie-unidade-template.pdf';
   await renderDocument('dossie-unidade-template.pdf', 'compliance', 'DOS', siteDossier.code, 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.standardLayout = true;
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
       title: 'DOSSIÊ DE SST - OBRA/SETOR',
-      subtitle: 'Consolidação sintética do efetivo e da documentação operacional.',
+      subtitle: '',
       code,
-      date: siteDossier.generatedAt,
+      codeLabel: 'Código',
+      date: formatDateTime(siteDossier.generatedAt),
+      dateLabel: 'Emissão',
       status: 'Ativo',
       version: '1',
-      company: syntheticCompanyName,
+      company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
       site: 'Unidade Sintética Norte',
       logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
     });
     await drawDossierBlueprint(ctx, autoTable, siteDossier as any, code, buildValidationUrl(code));
   });
@@ -1497,22 +1553,43 @@ async function main() {
 
   currentDocument = 'auditoria-template-rascunho.pdf';
   await renderDocument('auditoria-template-rascunho.pdf', 'compliance', 'AUD', audit.titulo, 'portrait', async (ctx, code) => {
-    await drawAuditBlueprint(ctx, autoTable, audit as any, code, buildValidationUrl(code));
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.standardLayout = true;
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: 'RELATÓRIO DE AUDITORIA',
+      subtitle: '',
+      code,
+      codeLabel: 'Código',
+      date: formatDate(audit.data_auditoria),
+      dateLabel: 'Data',
+      status: 'Rascunho',
+      version: '1',
+      company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
+      site: audit.site?.nome,
+      logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
+    });
+    await drawAuditBlueprint(ctx, autoTable, audit as any, code, buildValidationUrl(code), { statusLabel: 'Rascunho' });
   }, true);
 
   currentDocument = 'cat-template-rascunho.pdf';
   const catDraft = { ...catTemplate, status: 'aberta' };
   await renderDocument('cat-template-rascunho.pdf', 'compliance', 'CAT', 'CAT-TESTE-001', 'portrait', async (ctx, code) => {
+    applyWinAnsiFallbackToDoc(ctx.doc);
+    ctx.standardLayout = true;
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
       title: 'COMUNICAÇÃO DE ACIDENTE DE TRABALHO',
-      subtitle: 'Prévia de rascunho preenchida com cenário inteiramente fictício.',
-      code,
-      date: catDraft.data_ocorrencia,
-      status: 'Rascunho',
+      subtitle: '',
+      code: catDraft.numero,
+      codeLabel: 'Nº',
+      date: formatDate(catDraft.data_ocorrencia),
+      dateLabel: 'Data',
+      status: 'Aberta',
       version: '1',
-      company: syntheticCompanyName,
+      company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
       site: 'Unidade Sintética Norte',
       logoUrl: syntheticLogoDataUrl,
+      compactOnRepeat: false,
     });
     await drawCatBlueprint(ctx, autoTable, catDraft as any, code, buildValidationUrl(code));
   }, true);

@@ -4,7 +4,19 @@ import type {
   SiteDossierContext,
 } from "@/services/dossiersService";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { formatDate, formatDateTime, sanitize } from "../core/format";
+import {
+  extractCompanyCnpj,
+  formatDate,
+  formatDateTime,
+  resolveCompanyNameWithoutCnpj,
+  sanitize,
+} from "../core/format";
+import {
+  drawGovernanceClosingBlock,
+  drawMetadataGrid,
+  drawNarrativeSection,
+  drawSemanticTable,
+} from "../components";
 
 const DOSSIER_CAT_STATUS_LABEL: Record<string, string> = {
   aberta: "Aberta",
@@ -18,14 +30,12 @@ const DOSSIER_CAT_GRAVIDADE_LABEL: Record<string, string> = {
   grave: "Grave",
   fatal: "Fatal",
 };
-import {
-  drawDocumentIdentityRail,
-  drawExecutiveSummaryStrip,
-  drawGovernanceClosingBlock,
-  drawMetadataGrid,
-  drawNarrativeSection,
-  drawSemanticTable,
-} from "../components";
+
+function formatTrainingStatusLabel(status?: string | null): string {
+  const normalized = sanitize(status);
+  if (normalized.toLowerCase() === "valido") return "Válido";
+  return normalized;
+}
 
 function isEmployeeContext(
   context: DossierContext,
@@ -33,88 +43,26 @@ function isEmployeeContext(
   return context.kind === "employee";
 }
 
-function buildExecutiveSummary(context: DossierContext) {
-  if (isEmployeeContext(context)) {
-    return {
-      title: "Leitura executiva do dossiê do colaborador",
-      summary:
-        "Consolidação institucional de capacitações, entregas de EPI, liberações críticas, CATs e rastreabilidade documental do trabalhador.",
-      metrics: [
-        {
-          label: "Colaborador",
-          value: sanitize(context.subject.nome),
-          tone: "default" as const,
-        },
-        {
-          label: "Treinamentos",
-          value: context.summary.trainings,
-          tone: "info" as const,
-        },
-        {
-          label: "EPIs",
-          value: context.summary.assignments,
-          tone: "success" as const,
-        },
-        { label: "PTs", value: context.summary.pts, tone: "warning" as const },
-        { label: "CATs", value: context.summary.cats, tone: "danger" as const },
-        {
-          label: "Oficiais",
-          value: context.summary.officialDocuments,
-          tone: "info" as const,
-        },
-        {
-          label: "Pendências",
-          value: context.summary.pendingOfficialDocuments,
-          tone: "warning" as const,
-        },
-      ],
-    };
-  }
-
-  return {
-    title: "Leitura executiva do dossiê da obra/setor",
-    summary:
-      "Consolidação institucional de efetivo, treinamentos, EPIs, permissões e CATs vinculados ao escopo operacional da unidade.",
-    metrics: [
-      {
-        label: "Obra/Setor",
-        value: sanitize(context.subject.nome),
-        tone: "default" as const,
-      },
-      {
-        label: "Colaboradores",
-        value: context.workers.length,
-        tone: "info" as const,
-      },
-      {
-        label: "Treinamentos",
-        value: context.summary.trainings,
-        tone: "info" as const,
-      },
-      {
-        label: "EPIs",
-        value: context.summary.assignments,
-        tone: "success" as const,
-      },
-      {
-        label: "Oficiais",
-        value: context.summary.officialDocuments,
-        tone: "info" as const,
-      },
-      {
-        label: "Pendências",
-        value: context.summary.pendingOfficialDocuments,
-        tone: "warning" as const,
-      },
-    ],
-  };
-}
-
 function drawEmployeeSections(
   ctx: PdfContext,
   autoTable: AutoTableFn,
   context: EmployeeDossierContext,
 ) {
+  const companyName = resolveCompanyNameWithoutCnpj(
+    context.companyName || context.companyId,
+    context.companyCnpj,
+  );
+  const companyCnpj =
+    extractCompanyCnpj(context.companyName, context.companyCnpj) || "-";
+  const summaryLine = [
+    `Treinamentos: ${context.summary.trainings}`,
+    `EPIs: ${context.summary.assignments}`,
+    `PTs: ${context.summary.pts}`,
+    `CATs: ${context.summary.cats}`,
+    `Oficiais: ${context.summary.officialDocuments}`,
+    `Pendências: ${context.summary.pendingOfficialDocuments}`,
+  ].join(" | ");
+
   drawMetadataGrid(ctx, {
     title: "Identificação do colaborador",
     columns: 2,
@@ -123,10 +71,17 @@ function drawEmployeeSections(
       { label: "CPF", value: context.subject.cpf || "-" },
       { label: "Função", value: context.subject.funcao || "-" },
       { label: "Perfil", value: context.subject.profileName || "-" },
+      { label: "Empresa", value: companyName || context.companyId },
+      { label: "CNPJ", value: companyCnpj },
       { label: "Obra/Setor", value: context.subject.siteName || "-" },
-      { label: "Empresa", value: context.companyName || context.companyId },
-      { label: "Status", value: context.subject.status ? "Ativo" : "Inativo" },
+      {
+        label: "Status",
+        value: context.subject.status ? "Ativo" : "Inativo",
+        tone: context.subject.status ? "success" : "danger",
+      },
+      { label: "Criticidade", value: "Controlado" },
       { label: "Emitido em", value: formatDateTime(context.generatedAt) },
+      { label: "Resumo consolidado", value: summaryLine },
     ],
   });
 
@@ -142,7 +97,7 @@ function drawEmployeeSections(
             sanitize(item.nrCodigo),
             formatDate(item.dataConclusao),
             formatDate(item.dataVencimento),
-            sanitize(item.status),
+            formatTrainingStatusLabel(item.status),
           ])
         : [["-", "-", "-", "-", "Nenhum treinamento encontrado"]],
     semanticRules: { profile: "audit", columns: [4] },
@@ -215,12 +170,27 @@ function drawSiteSections(
   autoTable: AutoTableFn,
   context: SiteDossierContext,
 ) {
+  const companyName = resolveCompanyNameWithoutCnpj(
+    context.companyName || context.companyId,
+    context.companyCnpj,
+  );
+  const companyCnpj =
+    extractCompanyCnpj(context.companyName, context.companyCnpj) || "-";
+  const summaryLine = [
+    `Colaboradores: ${context.workers.length}`,
+    `Treinamentos: ${context.summary.trainings}`,
+    `EPIs: ${context.summary.assignments}`,
+    `Oficiais: ${context.summary.officialDocuments}`,
+    `Pendências: ${context.summary.pendingOfficialDocuments}`,
+  ].join(" | ");
+
   drawMetadataGrid(ctx, {
     title: "Identificação da obra/setor",
     columns: 2,
     fields: [
       { label: "Nome", value: context.subject.nome },
-      { label: "Empresa", value: context.companyName || context.companyId },
+      { label: "Empresa", value: companyName || context.companyId },
+      { label: "CNPJ", value: companyCnpj },
       { label: "Endereço", value: context.subject.endereco || "-" },
       {
         label: "Cidade/UF",
@@ -229,8 +199,14 @@ function drawSiteSections(
             .filter(Boolean)
             .join(" - ") || "-",
       },
-      { label: "Status", value: context.subject.status ? "Ativo" : "Inativo" },
+      {
+        label: "Status",
+        value: context.subject.status ? "Ativo" : "Inativo",
+        tone: context.subject.status ? "success" : "danger",
+      },
+      { label: "Criticidade", value: "Controlado" },
       { label: "Emitido em", value: formatDateTime(context.generatedAt) },
+      { label: "Resumo consolidado", value: summaryLine },
     ],
   });
 
@@ -263,7 +239,7 @@ function drawSiteSections(
             sanitize(item.workerName),
             formatDate(item.dataConclusao),
             formatDate(item.dataVencimento),
-            sanitize(item.status),
+            formatTrainingStatusLabel(item.status),
           ])
         : [["-", "-", "-", "-", "Nenhum treinamento encontrado"]],
     semanticRules: { profile: "audit", columns: [4] },
@@ -291,7 +267,7 @@ function drawSiteSections(
     title: "PTs e CATs vinculadas",
     tone: "default",
     autoTable,
-    head: [["Tipo", "Número", "Status", "Responsável/Colaborador", "Data"]],
+    head: [["Tipo", "Número", "Status", "Responsável / Colaborador", "Data"]],
     body:
       context.pts.length > 0 || context.cats.length > 0
         ? [
@@ -322,18 +298,6 @@ export async function drawDossierBlueprint(
   code: string,
   validationUrl: string,
 ) {
-  drawDocumentIdentityRail(ctx, {
-    documentType:
-      context.kind === "employee"
-        ? "Dossiê do colaborador"
-        : "Dossiê da obra/setor",
-    criticality: "Controlado",
-    validity: formatDateTime(context.generatedAt),
-    documentClass: "Executivo",
-  });
-
-  drawExecutiveSummaryStrip(ctx, buildExecutiveSummary(context));
-
   if (isEmployeeContext(context)) {
     drawEmployeeSections(ctx, autoTable, context);
   } else {
@@ -347,8 +311,7 @@ export async function drawDossierBlueprint(
     head: [["Módulo", "Referência", "Código", "Arquivo", "Disponibilidade"]],
     body:
       context.governedDocumentLines.length > 0
-        ? context.governedDocumentLines.map(
-            (item) => [
+        ? context.governedDocumentLines.map((item) => [
             sanitize(item.modulo_label),
             sanitize(item.referencia),
             sanitize(item.codigo_documento),
@@ -356,8 +319,7 @@ export async function drawDossierBlueprint(
             item.disponibilidade === "ready"
               ? "Pronto"
               : "Registrado sem URL assinada",
-            ],
-          )
+          ])
         : [["-", "-", "-", "-", "Nenhum documento oficial governado relacionado"]],
     semanticRules: { profile: "audit", columns: [0, 4] },
     overrides: {
@@ -376,14 +338,12 @@ export async function drawDossierBlueprint(
     head: [["Módulo", "Referência", "Status atual", "Pendência"]],
     body:
       context.pendingGovernedDocumentLines.length > 0
-        ? context.pendingGovernedDocumentLines.map(
-            (item) => [
+        ? context.pendingGovernedDocumentLines.map((item) => [
             sanitize(item.modulo_label),
             sanitize(item.referencia),
             sanitize(item.status_atual),
             sanitize(item.pendencia),
-            ],
-          )
+          ])
         : [["-", "-", "-", "Nenhuma pendência documental oficial identificada"]],
     semanticRules: { profile: "audit", columns: [0, 2] },
     overrides: {
@@ -398,7 +358,7 @@ export async function drawDossierBlueprint(
     title: "Índice de anexos de apoio e referências complementares",
     tone: "default",
     autoTable,
-    head: [["Tipo", "Referência", "Arquivo", "URL/Chave"]],
+    head: [["Tipo", "Referência", "Arquivo", "URL / Chave"]],
     body:
       context.attachmentLines.length > 0
         ? context.attachmentLines.map((item) => [
@@ -448,7 +408,7 @@ export async function drawDossierBlueprint(
             image: null,
           },
         ],
-    title: "Governança e autenticidade",
+    title: "Validação e autenticidade",
     subtitle:
       "Valide o código público do dossiê para confirmar o escopo institucional desta emissão sob demanda.",
   });

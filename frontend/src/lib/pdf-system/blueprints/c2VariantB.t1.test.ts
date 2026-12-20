@@ -1,0 +1,419 @@
+import { jsPDF } from "jspdf";
+import autoTable from "jspdf-autotable";
+import {
+  applyFooterGovernance,
+  applyInstitutionalDocumentHeader,
+  createPdfContext,
+} from "../index";
+import {
+  applyWinAnsiFallbackToDoc,
+  formatDate,
+  formatDateTime,
+  resolveCompanyNameWithoutCnpj,
+} from "../core/format";
+import { drawMetadataGrid } from "../components";
+import { drawTrainingBlueprint } from "./trainingBlueprint";
+import { drawCatBlueprint } from "./catBlueprint";
+import { drawAuditBlueprint } from "./auditBlueprint";
+import { drawDossierBlueprint } from "./dossierBlueprint";
+
+function createRecordingDoc() {
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  applyWinAnsiFallbackToDoc(doc);
+  const calls: Array<{ page: number; text: string; y: number }> = [];
+  const origText = doc.text.bind(doc);
+  doc.text = ((
+    text: string | string[],
+    x: number,
+    y: number,
+    options?: unknown,
+    transform?: unknown,
+  ) => {
+    const joined = Array.isArray(text) ? text.join(" ") : String(text);
+    const pageInfo = doc.getCurrentPageInfo();
+    calls.push({ page: pageInfo.pageNumber, text: joined, y });
+    return (origText as (...args: unknown[]) => jsPDF)(
+      text,
+      x,
+      y,
+      options,
+      transform,
+    );
+  }) as jsPDF["text"];
+  return { doc, calls };
+}
+
+function allPrintedText(calls: Array<{ text: string }>): string {
+  return calls.map((c) => c.text).join("\n");
+}
+
+describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-rows", () => {
+  it("Training Certificate preserves NR-1 fields verbatim, CNPJ cell, criticidade, validade & matching header/body status", async () => {
+    const { doc, calls } = createRecordingDoc();
+    const ctx = createPdfContext(doc, "training");
+    ctx.standardLayout = true;
+
+    const expiry = new Date(Date.now() + 20 * 86400000).toISOString();
+    const completion = new Date(Date.now() - 10 * 86400000).toISOString();
+    const training = {
+      id: "trn-c2-001",
+      nome: "NR-35 Trabalho em Altura",
+      nr_codigo: "NR-35",
+      carga_horaria: 8,
+      obrigatorio_para_funcao: true,
+      bloqueia_operacao_quando_vencido: true,
+      data_conclusao: completion,
+      data_vencimento: expiry,
+      certificado_url: "https://gst-sst.app/certificados/nr35-c2",
+      user_id: "usr-1",
+      user: { nome: "Trabalhador Sintético 01" },
+      company_id: "emp-1",
+      company: {
+        razao_social: "EMPRESA SINTÉTICA LTDA - CNPJ 12.345.678/0001-99",
+        cnpj: "12.345.678/0001-99",
+      },
+      auditado_por: { nome: "Eng. Responsável Técnico" },
+      data_auditoria: completion,
+      notas_auditoria: "Conteúdo programático conforme NR-35 e NR-1.",
+    };
+
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: "COMPROVANTE DE TREINAMENTO",
+      subtitle: "",
+      code: "TRN-2026-0001",
+      codeLabel: "Código",
+      date: formatDate(completion),
+      dateLabel: "Data",
+      status: "Vence em 20 dias",
+      version: "1",
+      company: resolveCompanyNameWithoutCnpj(
+        training.company.razao_social,
+        training.company.cnpj,
+      ),
+      site: "-",
+      compactOnRepeat: false,
+    });
+
+    await drawTrainingBlueprint(
+      ctx,
+      autoTable as never,
+      training as never,
+      [
+        {
+          id: "sig-1",
+          type: "digital",
+          signed_at: completion,
+          user: { nome: "Trabalhador Sintético 01", funcao: "Montador" },
+        } as never,
+        {
+          id: "sig-2",
+          type: "responsavel",
+          signed_at: completion,
+          user: { nome: "Eng. Responsável Técnico", funcao: "Engenheiro SST" },
+        } as never,
+      ],
+      "TRN-2026-0001",
+      "https://app.sgsseguranca.com.br/validar/TRN-2026-0001",
+    );
+    applyFooterGovernance(ctx, {
+      code: "TRN-2026-0001",
+      generatedAt: formatDateTime(new Date().toISOString()),
+      draft: false,
+    });
+
+    const printed = allPrintedText(calls);
+    expect(printed).toContain("NR-35 Trabalho em Altura");
+    expect(printed).toContain("Trabalhador Sintético 01");
+    expect(printed).toContain("8h");
+    expect(printed).toContain("CNPJ");
+    expect(printed).toContain("12.345.678/0001-99");
+    expect(printed).toContain("CRITICIDADE");
+    expect(printed).toContain("Moderada");
+    expect(printed).toContain("VALIDADE");
+    expect(printed).toContain("Eng. Responsável Técnico");
+    expect(printed).not.toContain("00:00:00");
+  });
+
+  it("CAT keeps every field and label verbatim, matching Nº and accented status in header and body", async () => {
+    const { doc, calls } = createRecordingDoc();
+    const ctx = createPdfContext(doc, "compliance");
+    ctx.standardLayout = true;
+
+    const cat = {
+      id: "cat-c2-001",
+      numero: "CAT-2026-0099",
+      company_id: "emp-1",
+      company: {
+        id: "emp-1",
+        razao_social: "EMPRESA SINTÉTICA LTDA",
+        cnpj: "12.345.678/0001-99",
+      },
+      site: { nome: "Unidade Sintética Norte" },
+      worker: { nome: "Colaborador Sintético" },
+      data_ocorrencia: "2026-05-10T14:30:00.000Z",
+      tipo: "tipico",
+      gravidade: "grave",
+      descricao: "Queda em mesmo nível durante movimentação.",
+      local_ocorrencia: "Galpão B",
+      pessoas_envolvidas: ["Colaborador Sintético"],
+      acao_imediata: "Isolamento da área e atendimento.",
+      investigacao_detalhes: "Piso úmido sem sinalização.",
+      causa_raiz: "Ausência de barreira preventiva.",
+      plano_acao_fechamento: "Instalar sinalização fixa.",
+      licoes_aprendidas: "Inspeção pré-turno obrigatória.",
+      status: "investigacao",
+      opened_at: "2026-05-10T15:00:00.000Z",
+      opened_by: { nome: "Técnico SST" },
+      attachments: [
+        {
+          file_name: "foto-local.png",
+          category: "abertura",
+          file_type: "image/png",
+          uploaded_at: "2026-05-10T15:10:00.000Z",
+        },
+      ],
+    };
+
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: "COMUNICAÇÃO DE ACIDENTE DE TRABALHO",
+      subtitle: "",
+      code: cat.numero,
+      codeLabel: "Nº",
+      date: formatDate(cat.data_ocorrencia),
+      dateLabel: "Data",
+      status: "Em Investigação",
+      version: "1",
+      company: resolveCompanyNameWithoutCnpj(
+        cat.company.razao_social,
+        cat.company.cnpj,
+      ),
+      site: cat.site.nome,
+      compactOnRepeat: false,
+    });
+
+    await drawCatBlueprint(
+      ctx,
+      autoTable as never,
+      cat as never,
+      "CAT-2026-0099",
+      "https://app.sgsseguranca.com.br/validar/CAT-2026-0099",
+    );
+
+    const printed = allPrintedText(calls);
+    expect(printed).toContain("CAT-2026-0099");
+    expect(printed).toContain("Em Investigação");
+    expect(printed).toContain("12.345.678/0001-99");
+    expect(printed).toContain("CRITICIDADE");
+    expect(printed).toContain("Alta");
+    expect(printed).toContain("DESCRIÇÃO DA OCORRÊNCIA");
+    expect(printed).toContain("AÇÃO IMEDIATA");
+    expect(printed).toContain("INVESTIGAÇÃO E CAUSA RAIZ");
+    expect(printed).toContain("FECHAMENTO E LIÇÕES APRENDIDAS");
+  });
+
+  it("Audit and Dossiers (Employee + Site) render CNPJ, status, accents and no banned copy", async () => {
+    const { doc: auditDoc, calls: auditCalls } = createRecordingDoc();
+    const auditCtx = createPdfContext(auditDoc, "compliance");
+    auditCtx.standardLayout = true;
+    auditCtx.y = applyInstitutionalDocumentHeader(auditCtx, {
+      title: "RELATÓRIO DE AUDITORIA",
+      subtitle: "",
+      code: "AUD-2026-001",
+      codeLabel: "Código",
+      date: "10/05/2026",
+      dateLabel: "Data",
+      status: "Emitido",
+      version: "1",
+      company: "EMPRESA SINTÉTICA LTDA",
+      site: "Obra Norte",
+      compactOnRepeat: false,
+    });
+    await drawAuditBlueprint(
+      auditCtx,
+      autoTable as never,
+      {
+        id: "aud-1",
+        titulo: "Auditoria Interna NR-1",
+        data_auditoria: "2026-05-10",
+        tipo_auditoria: "Interna",
+        company_id: "emp-1",
+        company: {
+          razao_social: "EMPRESA SINTÉTICA LTDA",
+          cnpj: "12.345.678/0001-99",
+        },
+        site_id: "site-1",
+        site: { nome: "Obra Norte" },
+        auditor_id: "usr-1",
+        auditor: { nome: "Auditor Sintético" },
+        resultados_nao_conformidades: [
+          {
+            descricao: "Falta de bloqueio",
+            requisito: "NR-12",
+            evidencia: "Inspeção local",
+            classificacao: "Alta",
+          },
+        ],
+        plano_acao: [],
+      } as never,
+      "AUD-2026-001",
+      "https://app.sgsseguranca.com.br/validar/AUD-2026-001",
+      { statusLabel: "Emitido" },
+    );
+    const auditText = allPrintedText(auditCalls);
+    expect(auditText).toContain("12.345.678/0001-99");
+    expect(auditText).toContain("Emitido");
+    expect(auditText).toContain("Falta de bloqueio");
+
+    const { doc: empDoc, calls: empCalls } = createRecordingDoc();
+    const empCtx = createPdfContext(empDoc, "compliance");
+    empCtx.standardLayout = true;
+    empCtx.y = applyInstitutionalDocumentHeader(empCtx, {
+      title: "DOSSIÊ DE SST - COLABORADOR",
+      subtitle: "",
+      code: "DOS-EMP-001",
+      codeLabel: "Código",
+      date: "10/05/2026 10:00:00",
+      dateLabel: "Emissão",
+      status: "Ativo",
+      version: "1",
+      company: "EMPRESA SINTÉTICA LTDA",
+      site: "Obra Norte",
+      compactOnRepeat: false,
+    });
+    await drawDossierBlueprint(
+      empCtx,
+      autoTable as never,
+      {
+        id: "emp-dos-1",
+        code: "DOS-EMP-001",
+        kind: "employee",
+        companyId: "emp-1",
+        companyName: "EMPRESA SINTÉTICA LTDA",
+        companyCnpj: "12.345.678/0001-99",
+        generatedAt: "2026-05-10T13:00:00.000Z",
+        summary: {
+          trainings: 1,
+          assignments: 0,
+          pts: 0,
+          cats: 0,
+          attachments: 0,
+          officialDocuments: 0,
+          pendingOfficialDocuments: 0,
+          supportingAttachments: 0,
+        },
+        truncation: {
+          limit: 100,
+          truncated: false,
+          datasets: {
+            trainings: false,
+            assignments: false,
+            pts: false,
+            cats: false,
+            workers: false,
+          },
+        },
+        inclusionPolicy: {
+          officialDocuments: "",
+          pendingOfficialDocuments: "",
+          supportingAttachments: "",
+          zipBundle: "",
+          notes: [],
+        },
+        subject: {
+          id: "usr-1",
+          nome: "Colaborador Sintético",
+          funcao: "Eletricista",
+          status: true,
+          profileName: "Operacional",
+          siteName: "Obra Norte",
+          cpf: "111.222.333-44",
+          updatedAt: null,
+        },
+        trainings: [
+          {
+            id: "t-1",
+            nome: "NR-10",
+            nrCodigo: "NR-10",
+            dataConclusao: "2026-01-10",
+            dataVencimento: "2027-01-10",
+            status: "Valido",
+          },
+        ],
+        assignments: [],
+        pts: [],
+        cats: [],
+        attachmentLines: [],
+        governedDocumentLines: [],
+        pendingGovernedDocumentLines: [],
+      } as never,
+      "DOS-EMP-001",
+      "https://app.sgsseguranca.com.br/validar/DOS-EMP-001",
+    );
+    const empText = allPrintedText(empCalls);
+    expect(empText).toContain("12.345.678/0001-99");
+    expect(empText).toContain("Controlado");
+    expect(empText).toContain("Válido");
+  });
+
+  it("drawMetadataGrid never leaves a single widow row on a continuation page", () => {
+    const { doc, calls } = createRecordingDoc();
+    const ctx = createPdfContext(doc, "operational");
+    ctx.standardLayout = true;
+    ctx.pageTop = 36;
+    // Position near bottom so 3 rows fit and 1 would otherwise spill as a widow row
+    ctx.y = 205;
+
+    drawMetadataGrid(ctx, {
+      title: "Grade operacional",
+      columns: 2,
+      fields: [
+        { label: "Campo 1", value: "Valor 1" },
+        { label: "Campo 2", value: "Valor 2" },
+        { label: "Campo 3", value: "Valor 3" },
+        { label: "Campo 4", value: "Valor 4" },
+        { label: "Campo 5", value: "Valor 5" },
+        { label: "Campo 6", value: "Valor 6" },
+        { label: "Campo 7", value: "Valor 7" },
+        { label: "Campo 8", value: "Valor 8" },
+      ],
+    });
+
+    const page2Fields = calls.filter(
+      (c) => c.page === 2 && /^CAMPO \d+$/.test(c.text),
+    );
+    // If it split onto page 2, at least 2 rows (= 4 fields in 2-col grid) must be on page 2, never just 1 row (2 fields)
+    if (page2Fields.length > 0) {
+      expect(page2Fields.length).toBeGreaterThanOrEqual(4);
+    }
+  });
+
+  it("drawMetadataGrid keeps short grids (<= 3 rows) together on the next page instead of splitting", () => {
+    const { doc, calls } = createRecordingDoc();
+    const ctx = createPdfContext(doc, "operational");
+    ctx.standardLayout = true;
+    ctx.pageTop = 36;
+    ctx.y = 235;
+
+    drawMetadataGrid(ctx, {
+      title: "Grade curta",
+      columns: 2,
+      fields: [
+        { label: "Curto 1", value: "A" },
+        { label: "Curto 2", value: "B" },
+        { label: "Curto 3", value: "C" },
+        { label: "Curto 4", value: "D" },
+        { label: "Curto 5", value: "E" },
+        { label: "Curto 6", value: "F" },
+      ],
+    });
+
+    const page1Curto = calls.filter(
+      (c) => c.page === 1 && /^CURTO \d+$/.test(c.text),
+    );
+    const page2Curto = calls.filter(
+      (c) => c.page === 2 && /^CURTO \d+$/.test(c.text),
+    );
+    expect(page1Curto.length).toBe(0);
+    expect(page2Curto.length).toBe(6);
+  });
+});

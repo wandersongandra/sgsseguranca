@@ -5,12 +5,15 @@ import { resolveValidationContext } from "./validationContext";
 import {
   applyFooterGovernance,
   applyInstitutionalDocumentHeader,
+  applyWinAnsiFallbackToDoc,
   buildDocumentCode,
   buildPdfFilename,
   buildValidationUrl,
   createPdfContext,
   drawAuditBlueprint,
+  formatDate,
   formatDateTime,
+  resolveCompanyNameWithoutCnpj,
   sanitize,
 } from "@/lib/pdf-system";
 
@@ -28,27 +31,34 @@ export async function generateAuditPdf(
   const { default: autoTable } = await import("jspdf-autotable");
 
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "compliance");
+  ctx.standardLayout = true;
 
   const validationContext = await resolveValidationContext("audits", audit.id);
   const code =
     validationContext.documentCode ||
     buildDocumentCode("AUD", audit.id || audit.titulo);
+  const statusLabel = options?.draftWatermark ? "Rascunho" : "Emitido";
 
   const logoUrl = await resolveCompanyLogoDataUrl(audit.company);
 
   ctx.y = applyInstitutionalDocumentHeader(ctx, {
     title: "RELATÓRIO DE AUDITORIA",
-    subtitle: "Documento oficial de conformidade, achados e parecer técnico",
+    subtitle: "",
     code,
-    date: audit.data_auditoria,
-    status: "Emitido",
+    codeLabel: "Código",
+    date: formatDate(audit.data_auditoria),
+    dateLabel: "Data",
+    status: statusLabel,
     version: "1",
-    company: sanitize(
+    company: resolveCompanyNameWithoutCnpj(
       audit.company?.razao_social || audit.company_id,
+      audit.company?.cnpj,
     ),
     site: sanitize(audit.site?.nome),
     logoUrl,
+    compactOnRepeat: false,
   });
   await drawAuditBlueprint(
     ctx,
@@ -56,6 +66,7 @@ export async function generateAuditPdf(
     audit,
     code,
     buildValidationUrl(code, validationContext.token),
+    { statusLabel },
   );
 
   applyFooterGovernance(ctx, {

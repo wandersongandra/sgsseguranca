@@ -8,23 +8,11 @@
     "frontend/src/lib/pdf-system/blueprints/aprBlueprint.ts": {
       "bannedCopy": 1
     },
-    "frontend/src/lib/pdf-system/blueprints/auditBlueprint.ts": {
-      "bannedCopy": 2
-    },
-    "frontend/src/lib/pdf-system/blueprints/catBlueprint.ts": {
-      "bannedCopy": 2
-    },
-    "frontend/src/lib/pdf-system/blueprints/dossierBlueprint.ts": {
-      "bannedCopy": 6
-    },
     "frontend/src/lib/pdf-system/blueprints/ncBlueprint.ts": {
       "bannedCopy": 2
     },
     "frontend/src/lib/pdf-system/blueprints/photographicReportBlueprint.ts": {
       "bannedCopy": 3
-    },
-    "frontend/src/lib/pdf-system/blueprints/trainingBlueprint.ts": {
-      "bannedCopy": 1
     },
     "frontend/src/lib/pdf/monthlyReportGenerator.ts": {
       "bannedCopy": 8

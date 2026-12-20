@@ -6,6 +6,7 @@ import { resolveValidationContext } from "./validationContext";
 import {
   applyFooterGovernance,
   applyInstitutionalDocumentHeader,
+  applyWinAnsiFallbackToDoc,
   buildDocumentCode,
   buildPdfFilename,
   buildValidationUrl,
@@ -13,7 +14,7 @@ import {
   drawTrainingBlueprint,
   formatDate,
   formatDateTime,
-  sanitize,
+  resolveCompanyNameWithoutCnpj,
 } from '@/lib/pdf-system';
 
 type PdfOptions = {
@@ -22,7 +23,7 @@ type PdfOptions = {
   draftWatermark?: boolean;
 };
 
-function resolveTrainingHeaderStatus(training: Training) {
+export function resolveTrainingStatusLabel(training: Training): string {
   if (!training.data_vencimento) return "Válido";
 
   const expiryDate = new Date(training.data_vencimento);
@@ -46,7 +47,10 @@ export async function generateTrainingPdf(
   const { default: autoTable } = await import('jspdf-autotable');
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, 'training');
+  ctx.standardLayout = true;
+
   const validationContext = await resolveValidationContext(
     'trainings',
     training.id,
@@ -60,14 +64,20 @@ export async function generateTrainingPdf(
 
   ctx.y = applyInstitutionalDocumentHeader(ctx, {
     title: "COMPROVANTE DE TREINAMENTO",
-    subtitle: "Documento oficial de qualificação, validade e bloqueios operacionais",
+    subtitle: "",
     code,
+    codeLabel: "Código",
     date: formatDate(training.data_conclusao),
-    status: resolveTrainingHeaderStatus(training),
+    dateLabel: "Data",
+    status: resolveTrainingStatusLabel(training),
     version: "1",
-    company: sanitize(training.company?.razao_social || training.company_id),
+    company: resolveCompanyNameWithoutCnpj(
+      training.company?.razao_social || training.company_id,
+      training.company?.cnpj,
+    ),
     site: "-",
     logoUrl,
+    compactOnRepeat: false,
   });
   await drawTrainingBlueprint(
     ctx,

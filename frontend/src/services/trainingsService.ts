@@ -16,6 +16,7 @@ export interface Training {
   company_id: string;
   company?: {
     razao_social?: string;
+    cnpj?: string | null;
     logo_url?: string | null;
   };
   auditado_por_id?: string;

@@ -206,17 +206,26 @@ export function drawMetadataGrid(ctx: PdfContext, options: MetadataGridOptions) 
 
   let cursor = 0;
   let isContinuation = false;
+  const titleBarHeight = 10.5;
   while (cursor < rowGroups.length) {
     ensureSpace(ctx, 24);
     let availableHeight = getRemainingHeight(ctx);
     const nextRow = rowGroups[cursor];
-    // Piloto (PT): considera o topo real da página após o cabeçalho repetido.
-    // Demais documentos mantêm o comportamento de main.
+    // Piloto (PT) e ondas padronizadas: considera o topo real da página após o cabeçalho repetido.
     const topBound = ctx.standardLayout
       ? Math.max(PDF_SAFE_TOP, ctx.pageTop ?? ctx.margin)
       : Math.max(PDF_SAFE_TOP, ctx.margin);
     const freshPageAvailableHeight =
       ctx.pageHeight - PDF_SAFE_BOTTOM - topBound;
+
+    if (ctx.standardLayout && !isContinuation && rowGroups.length <= 3 && ctx.y > topBound) {
+      const wholeGridHeight =
+        titleBarHeight + rowGroups.reduce((acc, row) => acc + row.rowHeight, 0);
+      if (wholeGridHeight > availableHeight && wholeGridHeight <= freshPageAvailableHeight) {
+        startNewPage(ctx);
+        availableHeight = getRemainingHeight(ctx);
+      }
+    }
 
     if (
       nextRow &&
@@ -245,6 +254,24 @@ export function drawMetadataGrid(ctx: PdfContext, options: MetadataGridOptions) 
     if (chunk.length === 0) {
       chunk.push(rowGroups[cursor]!);
       cursor += 1;
+    }
+
+    // Regra anti-linha-órfã: nunca deixar 1 única linha sobrando na página seguinte
+    // sob faixa "(continuação)". Move as 2 últimas linhas juntas ou o bloco curto inteiro.
+    if (ctx.standardLayout && rowGroups.length - cursor === 1) {
+      if (chunk.length >= 2) {
+        chunk.pop();
+        cursor -= 1;
+      } else if (chunk.length === 1 && ctx.y > topBound) {
+        const lastRow = rowGroups[cursor];
+        const twoRowsHeight =
+          titleBarHeight + chunk[0]!.rowHeight + (lastRow?.rowHeight ?? 0);
+        if (twoRowsHeight <= freshPageAvailableHeight) {
+          cursor -= 1;
+          startNewPage(ctx);
+          continue;
+        }
+      }
     }
 
     renderChunk(

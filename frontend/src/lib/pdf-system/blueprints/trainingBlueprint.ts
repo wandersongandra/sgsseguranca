@@ -1,10 +1,13 @@
 import type { Training } from "@/services/trainingsService";
 import type { Signature } from "@/services/signaturesService";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { formatDate, sanitize } from "../core/format";
 import {
-  drawDocumentIdentityRail,
-  drawExecutiveSummaryStrip,
+  extractCompanyCnpj,
+  formatDate,
+  resolveCompanyNameWithoutCnpj,
+} from "../core/format";
+import {
+  type MetadataFieldTone,
   drawGovernanceClosingBlock,
   drawMetadataGrid,
   drawNarrativeSection,
@@ -16,6 +19,93 @@ import {
   resolveSignatureTypeLabel,
 } from "../signaturePresentation";
 
+function resolveTrainingValidityMetrics(training: Training): {
+  remainingDays: number | null;
+  statusLabel: string;
+  statusTone: MetadataFieldTone;
+  criticalityLabel: string;
+  criticalityTone: MetadataFieldTone;
+} {
+  const expiryDate = training.data_vencimento
+    ? new Date(training.data_vencimento)
+    : null;
+  const remainingDays =
+    expiryDate && !Number.isNaN(expiryDate.getTime())
+      ? Math.ceil((expiryDate.getTime() - Date.now()) / 86400000)
+      : null;
+
+  if (remainingDays !== null && remainingDays < 0) {
+    return {
+      remainingDays,
+      statusLabel: "Vencido",
+      statusTone: "danger",
+      criticalityLabel: "Alta",
+      criticalityTone: "danger",
+    };
+  }
+  if (remainingDays !== null && remainingDays <= 30) {
+    return {
+      remainingDays,
+      statusLabel: `Vence em ${remainingDays} dias`,
+      statusTone: "warning",
+      criticalityLabel: "Moderada",
+      criticalityTone: "warning",
+    };
+  }
+  return {
+    remainingDays,
+    statusLabel: "Válido",
+    statusTone: "success",
+    criticalityLabel: "Baixa",
+    criticalityTone: "success",
+  };
+}
+
+function buildTrainingIdentificationFields(
+  training: Training,
+  metrics: ReturnType<typeof resolveTrainingValidityMetrics>,
+) {
+  const companyName = resolveCompanyNameWithoutCnpj(
+    training.company?.razao_social || training.company_id,
+    training.company?.cnpj,
+  );
+  const companyCnpj =
+    extractCompanyCnpj(training.company?.razao_social, training.company?.cnpj) ||
+    "-";
+
+  return [
+    { label: "Treinamento", value: training.nome },
+    { label: "Colaborador", value: training.user?.nome },
+    { label: "NR/Código", value: training.nr_codigo },
+    { label: "Empresa", value: companyName || training.company_id },
+    { label: "CNPJ", value: companyCnpj },
+    { label: "Status", value: metrics.statusLabel, tone: metrics.statusTone },
+    {
+      label: "Criticidade",
+      value: metrics.criticalityLabel,
+      tone: metrics.criticalityTone,
+    },
+    { label: "Validade", value: formatDate(training.data_vencimento) },
+    { label: "Conclusão", value: formatDate(training.data_conclusao) },
+    { label: "Vencimento", value: formatDate(training.data_vencimento) },
+    {
+      label: "Carga horária",
+      value: training.carga_horaria ? `${training.carga_horaria}h` : "-",
+    },
+    {
+      label: "Obrigatório para função",
+      value: training.obrigatorio_para_funcao ? "Sim" : "Não",
+    },
+    {
+      label: "Bloqueia operação",
+      value: training.bloqueia_operacao_quando_vencido ? "Sim" : "Não",
+      tone: (training.bloqueia_operacao_quando_vencido ? "danger" : "default") as MetadataFieldTone,
+    },
+    { label: "Auditor", value: training.auditado_por?.nome || "-" },
+    { label: "Data auditoria", value: formatDate(training.data_auditoria) },
+  ];
+}
+
 export async function drawTrainingBlueprint(
   ctx: PdfContext,
   autoTable: AutoTableFn,
@@ -24,84 +114,13 @@ export async function drawTrainingBlueprint(
   code: string,
   validationUrl: string,
 ) {
-  const expiryDate = training.data_vencimento
-    ? new Date(training.data_vencimento)
-    : null;
-  const now = new Date();
-  const remainingDays = expiryDate
-    ? Math.ceil((expiryDate.getTime() - now.getTime()) / 86400000)
-    : null;
-  const isExpired = remainingDays !== null && remainingDays < 0;
-  const isExpiringSoon =
-    remainingDays !== null && remainingDays >= 0 && remainingDays <= 30;
-  const statusLabel = isExpired
-    ? "Vencido"
-    : isExpiringSoon
-      ? `Vence em ${remainingDays} dias`
-      : "Válido";
-
-  drawDocumentIdentityRail(ctx, {
-    documentType: "Treinamento",
-    criticality: isExpired ? "high" : isExpiringSoon ? "moderate" : "low",
-    validity: formatDate(training.data_vencimento),
-    documentClass: "training",
-  });
-
-  drawExecutiveSummaryStrip(ctx, {
-    title: "Resumo de conformidade",
-    summary:
-      "Leitura objetiva da validade do treinamento, colaborador impactado e potencial bloqueio operacional associado.",
-    metrics: [
-      {
-        label: "Status",
-        value: statusLabel,
-        tone: isExpired ? "danger" : isExpiringSoon ? "warning" : "success",
-      },
-      {
-        label: "Colaborador",
-        value: sanitize(training.user?.nome),
-        tone: "default",
-      },
-      { label: "NR/Código", value: sanitize(training.nr_codigo), tone: "info" },
-      {
-        label: "Carga horária",
-        value: training.carga_horaria ? `${training.carga_horaria}h` : "-",
-        tone: "default",
-      },
-      {
-        label: "Obrigatório",
-        value: training.obrigatorio_para_funcao ? "Sim" : "Não",
-        tone: training.obrigatorio_para_funcao ? "warning" : "default",
-      },
-      {
-        label: "Bloqueia operação",
-        value: training.bloqueia_operacao_quando_vencido ? "Sim" : "Não",
-        tone: training.bloqueia_operacao_quando_vencido ? "danger" : "default",
-      },
-    ],
-  });
+  const metrics = resolveTrainingValidityMetrics(training);
+  const { remainingDays, statusLabel } = metrics;
 
   drawMetadataGrid(ctx, {
     title: "Identificação do treinamento",
     columns: 2,
-    fields: [
-      { label: "Treinamento", value: training.nome },
-      { label: "Colaborador", value: training.user?.nome },
-      { label: "NR/Código", value: training.nr_codigo },
-      { label: "Empresa", value: training.company?.razao_social || training.company_id },
-      { label: "Conclusão", value: formatDate(training.data_conclusao) },
-      { label: "Vencimento", value: formatDate(training.data_vencimento) },
-      {
-        label: "Carga horária",
-        value: training.carga_horaria ? `${training.carga_horaria}h` : "-",
-      },
-      { label: "Auditor", value: training.auditado_por?.nome || "-" },
-      { label: "Data auditoria", value: formatDate(training.data_auditoria) },
-      {
-        label: "Obrigatório para função",
-        value: training.obrigatorio_para_funcao ? "Sim" : "Não",
-      },
-    ],
+    fields: buildTrainingIdentificationFields(training, metrics),
   });
 
   drawSemanticTable(ctx, {
@@ -145,7 +164,7 @@ export async function drawTrainingBlueprint(
     })),
     code,
     url: validationUrl,
-    title: "Governança e comprovação documental",
+    title: "Validação e autenticidade",
     subtitle: "Valide a autenticidade por QR Code ou código no portal público.",
   });
 }

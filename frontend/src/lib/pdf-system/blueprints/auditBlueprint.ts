@@ -1,9 +1,12 @@
 import type { Audit } from "@/services/auditsService";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { formatDate, sanitize } from "../core/format";
 import {
-  drawDocumentIdentityRail,
-  drawExecutiveSummaryStrip,
+  extractCompanyCnpj,
+  formatDate,
+  resolveCompanyNameWithoutCnpj,
+  sanitize,
+} from "../core/format";
+import {
   drawEvidenceGallery,
   drawGovernanceClosingBlock,
   drawMetadataGrid,
@@ -141,44 +144,49 @@ function buildChecklistEvidenceItems(values?: AuditChecklistAnswerLike[]) {
   );
 }
 
+function buildAuditContextFields(audit: Audit, statusLabel: string) {
+  const companyName = resolveCompanyNameWithoutCnpj(
+    audit.company?.razao_social || audit.company_id,
+    audit.company?.cnpj,
+  );
+  const companyCnpj =
+    extractCompanyCnpj(audit.company?.razao_social, audit.company?.cnpj) || "-";
+  const nonConformitiesCount = audit.resultados_nao_conformidades?.length || 0;
+  const actionPlanCount = audit.plano_acao?.length || 0;
+
+  return [
+    { label: "Título", value: audit.titulo },
+    { label: "Tipo", value: audit.tipo_auditoria },
+    { label: "Data", value: formatDate(audit.data_auditoria) },
+    { label: "Status", value: statusLabel },
+    { label: "Empresa", value: companyName || audit.company_id },
+    { label: "CNPJ", value: companyCnpj },
+    { label: "Auditor", value: audit.auditor?.nome },
+    { label: "Obra/Unidade", value: audit.site?.nome },
+    { label: "Representantes", value: audit.representantes_empresa },
+    {
+      label: "Não conformidades",
+      value: String(nonConformitiesCount),
+      tone: (nonConformitiesCount > 0 ? "warning" : "success") as "warning" | "success",
+    },
+    { label: "Plano de ação", value: String(actionPlanCount) },
+  ];
+}
+
 export async function drawAuditBlueprint(
   ctx: PdfContext,
   autoTable: AutoTableFn,
   audit: Audit,
   code: string,
   validationUrl: string,
+  options?: { statusLabel?: string },
 ) {
-  drawDocumentIdentityRail(ctx, {
-    documentType: "Auditoria",
-    criticality: sanitize(audit.tipo_auditoria),
-    validity: formatDate(audit.data_auditoria),
-    documentClass: "compliance",
-  });
-
-  drawExecutiveSummaryStrip(ctx, {
-    title: "Resumo executivo de auditoria",
-    summary: "Síntese de escopo, critério, achados e plano de ação para suporte à decisão gerencial.",
-    metrics: [
-      { label: "Tipo", value: sanitize(audit.tipo_auditoria), tone: "info" },
-      { label: "Auditor", value: sanitize(audit.auditor?.nome), tone: "default" },
-      { label: "Não conformidades", value: audit.resultados_nao_conformidades?.length || 0, tone: (audit.resultados_nao_conformidades?.length || 0) > 0 ? "warning" : "success" },
-      { label: "Plano de ação", value: audit.plano_acao?.length || 0, tone: "info" },
-      { label: "Site", value: sanitize(audit.site?.nome), tone: "info" },
-      { label: "Data", value: formatDate(audit.data_auditoria), tone: "default" },
-    ],
-  });
+  const statusLabel = options?.statusLabel ?? "Emitido";
 
   drawMetadataGrid(ctx, {
     title: "Contexto da auditoria",
     columns: 2,
-    fields: [
-      { label: "Título", value: audit.titulo },
-      { label: "Tipo", value: audit.tipo_auditoria },
-      { label: "Data", value: formatDate(audit.data_auditoria) },
-      { label: "Auditor", value: audit.auditor?.nome },
-      { label: "Site/Obra", value: audit.site?.nome },
-      { label: "Representantes", value: audit.representantes_empresa },
-    ],
+    fields: buildAuditContextFields(audit, statusLabel),
   });
 
   drawMetadataGrid(ctx, {
@@ -243,10 +251,10 @@ export async function drawAuditBlueprint(
     "Não conformidades identificadas",
     (audit.resultados_nao_conformidades || []).map(
       (item: AuditNonComplianceLike, index: number) => ({
-      item: `NC ${index + 1}: ${item.descricao}`,
-      requirement: item.requisito,
-      evidence: item.evidencia,
-      classification: item.classificacao,
+        item: `NC ${index + 1}: ${item.descricao}`,
+        requirement: item.requisito,
+        evidence: item.evidencia,
+        classification: item.classificacao,
       }),
     ),
     { semanticRules: { profile: "audit", columns: [3] } },
@@ -282,7 +290,7 @@ export async function drawAuditBlueprint(
   await drawGovernanceClosingBlock(ctx, {
     code,
     url: validationUrl,
-    title: "Governança e autenticidade",
+    title: "Validação e autenticidade",
     subtitle: "Valide por QR Code ou código no portal público.",
   });
 }
