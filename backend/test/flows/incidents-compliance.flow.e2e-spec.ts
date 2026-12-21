@@ -5,6 +5,7 @@ import {
   dateIn,
   downloadFinalPdf,
   expectAllWordsInPdf,
+  recordLongTextCompleteness,
   describeFlows,
   today,
   useFlowKit,
@@ -368,11 +369,15 @@ describeFlows(
           accessPath: `/nonconformities/${longNcId}/pdf`,
           document: 'NC (texto longo)',
         });
-        await expectAllWordsInPdf(
+        const longNcCheckedWords = await expectAllWordsInPdf(
           longPdf,
           `${acaoImediataLonga} ${acaoDefinitivaLonga} ${acaoPreventivaLonga}`,
           'nc-final-api-texto-longo.pdf',
         );
+        recordLongTextCompleteness({
+          filename: 'nc-final-api-texto-longo.pdf',
+          checkedWords: longNcCheckedWords,
+        });
       });
 
       it('cria ação corretiva avulsa com prazo e consulta o SLA', async () => {

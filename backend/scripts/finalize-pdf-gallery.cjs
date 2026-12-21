@@ -54,7 +54,40 @@ const expectedPdfs = [
   'did-template-rascunho.pdf',
   'pt-template-sem-logo.pdf',
   'rdo-template-sem-logo.pdf',
+  // Variantes de texto longo (revisão C4): provam ausência de truncamento.
+  'nc-final-api-texto-longo.pdf',
+  'nc-template-texto-longo.pdf',
+  'pt-template-texto-longo.pdf',
+  'rdo-template-texto-longo.pdf',
+  'checklist-template-texto-longo.pdf',
 ];
+
+const longTextPdfs = [
+  'nc-final-api-texto-longo.pdf',
+  'nc-template-texto-longo.pdf',
+  'pt-template-texto-longo.pdf',
+  'rdo-template-texto-longo.pdf',
+  'checklist-template-texto-longo.pdf',
+];
+
+function readLongTextCompleteness() {
+  const records = [
+    ...readRecords(path.join(apiDir, 'long-text-completeness.jsonl')),
+    ...readRecords(path.join(templatesDir, 'long-text-completeness.jsonl')),
+  ];
+  const byFilename = new Map(
+    records.map((record) => [record.filename, record]),
+  );
+  return longTextPdfs.map((filename) => {
+    const record = byFilename.get(filename);
+    return {
+      filename,
+      checkedWords: record ? Number(record.checkedWords || 0) : 0,
+      missingWords: record ? Number(record.missingWords || 0) : null,
+      status: record && record.status === 'PASS' ? 'PASS' : 'SEM REGISTRO',
+    };
+  });
+}
 
 const expectedPageCounts = new Map([
   ['relatorio-mensal-api.pdf', 1],
@@ -332,6 +365,15 @@ function writeSummary(entries, invalid) {
     ...rows,
     '',
     `PDFs sem página válida: ${invalid.length}.`,
+    '',
+    '### Variantes de texto longo: todas as palavras presentes',
+    '',
+    '| Arquivo | Palavras distintas conferidas | Status |',
+    '|---|---:|---|',
+    ...readLongTextCompleteness().map(
+      (entry) =>
+        `| ${entry.filename} | ${entry.checkedWords} | ${entry.status} |`,
+    ),
     `Pré-validação de campos sentinela: ${entries.filter((entry) => entry.placeholderTokens?.length).length} documento(s) com possível texto placeholder; revisar nas prévias.`,
     `Paridade de renderização backend: ${process.env.PDF_GALLERY_BACKEND_PARITY === 'production-dockerfile' ? 'PRODUCTION-EQUIVALENT (backend/Dockerfile · ' + (process.env.PDF_GALLERY_CHROMIUM_VERSION || 'Chromium Debian') + ' · fonts-liberation)' : 'NOT PRODUCTION-EQUIVALENT'}.`,
     'Os dados são sintéticos. Modelos do frontend são prévias estáticas em Node (embutimento de logo no navegador: UNVERIFIED). A foto usada foi gerada dentro do runner.',
@@ -367,6 +409,9 @@ function main() {
   });
   const inspected = entries.map(inspectPdf);
   const invalid = inspected.filter((entry) => entry.status !== 'OK' || entry.pages < 1);
+  const longTextIncomplete = readLongTextCompleteness().filter(
+    (entry) => entry.status !== 'PASS',
+  );
   fs.writeFileSync(
     path.join(root, 'manifest.json'),
     `${JSON.stringify(
@@ -388,6 +433,7 @@ function main() {
             process.env.PDF_GALLERY_BACKEND_PARITY === 'production-dockerfile',
           frontendBrowserLogoEmbedding: 'UNVERIFIED (jsPDF executado em Node)',
         },
+        longTextCompleteness: readLongTextCompleteness(),
         pdfCount: inspected.length,
         invalidCount: invalid.length,
         documents: inspected.map(({ file, ...entry }) => ({
@@ -402,6 +448,14 @@ function main() {
   );
   stageArtifact(inspected);
   writeSummary(inspected, invalid);
+  if (longTextIncomplete.length > 0) {
+    process.stderr.write(
+      'Variante(s) de texto longo sem prova de completude: ' +
+        longTextIncomplete.map((entry) => entry.filename).join(', ') +
+        '\n',
+    );
+    process.exitCode = 1;
+  }
   if (invalid.length > 0) {
     process.stderr.write(`${invalid.length} documento(s) sem emissão ou prévia válida.\n`);
     process.exitCode = 1;

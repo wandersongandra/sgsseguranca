@@ -2704,7 +2704,7 @@ async function main() {
     pdfBuffer: Buffer,
     filename: string,
     expectedText: string,
-  ): Promise<void> => {
+  ): Promise<number> => {
     const parser = new PDFParse({ data: pdfBuffer });
     let rawText = '';
     try {
@@ -2734,6 +2734,17 @@ async function main() {
         `Long-text completeness failed for ${filename}: ${missing.length} words missing (sample: ${missing.slice(0, 10).join(', ')})`,
       );
     }
+    fs.appendFileSync(
+      path.join(outputDir, 'long-text-completeness.jsonl'),
+      `${JSON.stringify({
+        filename,
+        checkedWords: words.size,
+        missingWords: 0,
+        status: 'PASS',
+      })}\n`,
+      'utf-8',
+    );
+    return words.size;
   };
 
   // Variante de texto longo: NC com acoes de 10.000 caracteres

@@ -1099,12 +1099,76 @@ function extractUrlContinuationFragment(
   return allowedPattern.test(fragment) ? fragment : null;
 }
 
+function parsePrintedValidationCandidate(
+  candidate: string,
+  allowMissingToken: boolean,
+): { path: string; code: string; token: string } | null {
+  const parseable = /^https?:\/\//i.test(candidate)
+    ? candidate
+    : `https://sgs.test.invalid${candidate}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(parseable);
+  } catch {
+    // Ignore malformed candidate and keep scanning
+    return null;
+  }
+  const token = parsed.searchParams.get('token')?.trim() ?? '';
+  const queryCode = parsed.searchParams.get('code')?.trim() ?? '';
+  const isComplete = (code: string) =>
+    Boolean(code) && Boolean(token || allowMissingToken);
+
+  if (parsed.pathname === '/public/aprs/verify') {
+    return isComplete(queryCode)
+      ? { path: '/public/aprs/verify', code: queryCode, token }
+      : null;
+  }
+  const validarMatch = /^\/validar\/([^/]+)/i.exec(parsed.pathname);
+  if (validarMatch) {
+    const code = decodeURIComponent(validarMatch[1]).trim();
+    return isComplete(code)
+      ? { path: resolvePublicEndpointForCode(code), code, token }
+      : null;
+  }
+  if (parsed.pathname === '/verify' && isComplete(queryCode)) {
+    return {
+      path: resolvePublicEndpointForCode(queryCode),
+      code: queryCode,
+      token,
+    };
+  }
+  return null;
+}
+
+function rejoinWrappedUrl(
+  lines: string[],
+  startIndex: number,
+  start: string,
+): string {
+  let candidate = start;
+  // Rejoin wrapped URL continuation lines (up to 20 lines for narrow columns)
+  for (
+    let j = startIndex + 1;
+    j < Math.min(lines.length, startIndex + 20);
+    j += 1
+  ) {
+    const fragment = extractUrlContinuationFragment(
+      lines[j],
+      candidate.includes('?'),
+    );
+    if (!fragment) break;
+    candidate += fragment;
+  }
+  return candidate;
+}
+
 function extractPrintedValidationTarget(
   rawText: string,
   options?: { allowMissingToken?: boolean },
 ): { path: string; code: string; token: string } | null {
   const normalized = rawText.replace(/\r\n/g, '\n').replace(/&amp;/g, '&');
   const lines = normalized.split('\n');
+  const allowMissingToken = Boolean(options?.allowMissingToken);
 
   for (let i = 0; i < lines.length; i += 1) {
     const startMatch =
@@ -1112,47 +1176,14 @@ function extractPrintedValidationTarget(
         lines[i],
       );
     if (!startMatch) continue;
-    let candidate = startMatch[0];
-    // Rejoin wrapped URL continuation lines (up to 20 lines for narrow columns)
-    for (let j = i + 1; j < Math.min(lines.length, i + 20); j += 1) {
-      const fragment = extractUrlContinuationFragment(
-        lines[j],
-        candidate.includes('?'),
-      );
-      if (!fragment) break;
-      candidate += fragment;
-    }
-    candidate = candidate.replace(/[.,;)]+$/, '');
-    const parseable = /^https?:\/\//i.test(candidate)
-      ? candidate
-      : `https://sgs.test.invalid${candidate}`;
-    try {
-      const parsed = new URL(parseable);
-      if (parsed.pathname === '/public/aprs/verify') {
-        const code = parsed.searchParams.get('code')?.trim() ?? '';
-        const token = parsed.searchParams.get('token')?.trim() ?? '';
-        if (code && (token || options?.allowMissingToken)) {
-          return { path: '/public/aprs/verify', code, token };
-        }
-      }
-      const validarMatch = /^\/validar\/([^/]+)/i.exec(parsed.pathname);
-      if (validarMatch) {
-        const code = decodeURIComponent(validarMatch[1]).trim();
-        const token = parsed.searchParams.get('token')?.trim() ?? '';
-        if (code && (token || options?.allowMissingToken)) {
-          return { path: resolvePublicEndpointForCode(code), code, token };
-        }
-      }
-      if (parsed.pathname === '/verify') {
-        const code = parsed.searchParams.get('code')?.trim() ?? '';
-        const token = parsed.searchParams.get('token')?.trim() ?? '';
-        if (code && (token || options?.allowMissingToken)) {
-          return { path: resolvePublicEndpointForCode(code), code, token };
-        }
-      }
-    } catch {
-      // Ignore malformed candidate and keep scanning
-    }
+    const candidate = (
+      startMatch[0] + rejoinWrappedUrl(lines, i, startMatch[0])
+    ).replace(/[.,;)]+$/, '');
+    const target = parsePrintedValidationCandidate(
+      candidate,
+      allowMissingToken,
+    );
+    if (target) return target;
   }
   return null;
 }
@@ -1219,8 +1250,8 @@ export async function expectAllWordsInPdf(
   pdf: Buffer,
   expectedText: string,
   label: string,
-): Promise<void> {
-  if (process.env.FLOWS_PDF_RENDERER !== 'chromium') return;
+): Promise<number | null> {
+  if (process.env.FLOWS_PDF_RENDERER !== 'chromium') return null;
   const parser = new PDFParse({ data: pdf });
   let rawText: string;
   try {
@@ -1250,6 +1281,30 @@ export async function expectAllWordsInPdf(
       `${label}: ${missing.length} words missing from extracted PDF text (sample: ${missing.slice(0, 10).join(', ')})`,
     );
   }
+  return words.size;
+}
+
+/**
+ * Records the outcome of a long-text completeness check next to the gallery
+ * PDFs, so the gallery artifact and the comparison summary can show that every
+ * word of the long fields survived in the emitted PDF.
+ */
+export function recordLongTextCompleteness(input: {
+  filename: string;
+  checkedWords: number | null;
+}): void {
+  const dir = process.env.FLOWS_PDF_GALLERY_DIR;
+  if (!dir || input.checkedWords === null) return;
+  mkdirSync(dir, { recursive: true });
+  appendFileSync(
+    join(dir, 'long-text-completeness.jsonl'),
+    `${JSON.stringify({
+      filename: input.filename,
+      checkedWords: input.checkedWords,
+      missingWords: 0,
+      status: 'PASS',
+    })}\n`,
+  );
 }
 
 /** HTML the PDF renderer received last (mock or real Chromium). */

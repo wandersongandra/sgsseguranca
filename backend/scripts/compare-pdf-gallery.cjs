@@ -566,6 +566,43 @@ function appendDataLossSummaryLines(lines, report) {
   }
 }
 
+function readLongTextCompleteness(runDir) {
+  try {
+    const manifest = readManifestMeta(runDir);
+    return Array.isArray(manifest.longTextCompleteness)
+      ? manifest.longTextCompleteness
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function appendLongTextCompletenessLines(lines, entries) {
+  lines.push('### Variantes de texto longo: todas as palavras presentes', '');
+  if (!entries.length) {
+    lines.push('- Nenhuma variante de texto longo registrada.', '');
+    return;
+  }
+  const failed = entries.filter((entry) => entry.status !== 'PASS');
+  lines.push(
+    '- Status: **' + (failed.length === 0 ? 'PASS' : 'FAIL') + '**',
+    '',
+    '| Arquivo | Palavras distintas conferidas | Status |',
+    '|---|---:|---|',
+    ...entries.map(
+      (entry) =>
+        '| ' +
+        entry.filename +
+        ' | ' +
+        entry.checkedWords +
+        ' | ' +
+        entry.status +
+        ' |',
+    ),
+    '',
+  );
+}
+
 function writeStepSummary(summary) {
   const stepSummaryPath = process.env.GITHUB_STEP_SUMMARY;
   if (!stepSummaryPath) return;
@@ -596,6 +633,7 @@ function writeStepSummary(summary) {
     '',
   ];
   appendDataLossSummaryLines(lines, summary.dataLossReport);
+  appendLongTextCompletenessLines(lines, summary.longTextCompleteness || []);
   fs.appendFileSync(stepSummaryPath, lines.join('\n'), 'utf8');
 }
 
@@ -713,6 +751,7 @@ function main() {
   }
 
   const dataLossReport = runDataLossCheck(runs[0], currentRun);
+  const longTextCompleteness = readLongTextCompleteness(currentRun.dir);
 
   const summary = {
     generatedAt: new Date().toISOString(),
@@ -727,6 +766,7 @@ function main() {
     totalSheets,
     sheetsWithMissingPages,
     dataLossReport,
+    longTextCompleteness,
   };
 
   fs.writeFileSync(
@@ -741,6 +781,29 @@ function main() {
   console.log(
     `Verificação de perda de dados: ${dataLossReport.checkedDocuments} documentos auditados, ${dataLossReport.totalUnexpectedTokens} token(s) ausente(s) fora da allowlist.`,
   );
+  const longTextFailed =
+    longTextCompleteness.length === 0 ||
+    longTextCompleteness.some((entry) => entry.status !== 'PASS');
+  console.log(
+    'Variantes de texto longo: ' +
+      longTextCompleteness
+        .map(
+          (entry) =>
+            entry.filename +
+            '=' +
+            entry.status +
+            ' (' +
+            entry.checkedWords +
+            ' palavras)',
+        )
+        .join('; '),
+  );
+  if (longTextFailed) {
+    console.error(
+      '::error::Variante de texto longo sem prova de que todas as palavras estão presentes.',
+    );
+    process.exitCode = 1;
+  }
   if (dataLossReport.totalUnexpectedTokens > 0) {
     for (const doc of dataLossReport.documents) {
       if (doc.unexpectedMissing.length > 0) {
