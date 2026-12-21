@@ -224,6 +224,42 @@ export function sanitize(value?: string | number | boolean | null): string {
   return wrapped || "-";
 }
 
+const RISK_LEVEL_LABELS: Record<string, string> = {
+  LOW: "Baixo",
+  MEDIUM: "Médio",
+  HIGH: "Alto",
+  CRITICAL: "Crítico",
+  BAIXO: "Baixo",
+  MEDIO: "Médio",
+  MÉDIO: "Médio",
+  ALTO: "Alto",
+  CRITICO: "Crítico",
+  CRÍTICO: "Crítico",
+};
+
+export function formatRiskLevel(value?: string | number | null): string {
+  if (value === undefined || value === null || value === "") return "-";
+  const normalized = String(value).trim();
+  const key = normalized.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+  return RISK_LEVEL_LABELS[key] ?? normalized;
+}
+
+const RDO_VALUE_LABELS: Record<string, string> = {
+  MANHA: "Manhã",
+  TARDE: "Tarde",
+  NOITE: "Noite",
+  DIURNO: "Diurno",
+  NOTURNO: "Noturno",
+  PARALISACAO: "Paralisação",
+};
+
+export function formatRdoValue(value?: string | number | null): string {
+  if (value === undefined || value === null || value === "") return "-";
+  const normalized = String(value).trim();
+  const key = normalized.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+  return RDO_VALUE_LABELS[key] ?? normalized;
+}
+
 export function formatDate(value?: string | null): string {
   if (!value) return "-";
   const date = parseDocumentDate(value);

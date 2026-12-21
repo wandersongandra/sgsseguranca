@@ -1,6 +1,13 @@
 import type { Rdo } from "@/services/rdosService";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { extractCompanyCnpj, formatDate, resolveCompanyNameWithoutCnpj, resolveSafeDisplayName, sanitize } from "../core/format";
+import {
+  extractCompanyCnpj,
+  formatDate,
+  formatRdoValue,
+  resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
+  sanitize,
+} from "../core/format";
 import {
   drawEvidenceGallery,
   drawGovernanceClosingBlock,
@@ -236,7 +243,7 @@ export async function drawRdoBlueprint(
       body: (rdo.mao_de_obra || []).map((item: RdoLaborLike) => [
         sanitize(item.funcao),
         String(item.quantidade ?? 0),
-        sanitize(item.turno),
+        formatRdoValue(item.turno),
         `${sanitize(item.horas ?? 0)} h`,
       ]),
       overrides: {
@@ -336,7 +343,7 @@ export async function drawRdoBlueprint(
       tone: "risk",
       head: [["Tipo", "Descrição", "Hora"]],
       body: (rdo.ocorrencias || []).map((item: RdoOccurrenceLike) => [
-        sanitize(item.tipo),
+        formatRdoValue(item.tipo),
         sanitize(item.descricao),
         sanitize(item.hora || "-"),
       ]),

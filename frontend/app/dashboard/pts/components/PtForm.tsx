@@ -71,6 +71,11 @@ import {
 import { toInputDateTimeValue, toInputDateValue } from '@/lib/date/safeFormat';
 import { isUserVisibleForSite } from '@/lib/site-scoped-user-visibility';
 import {
+  getPtReadinessDisplay,
+  isPtAnswerAdverse,
+  summarizePtReadinessAnswers,
+} from '@/lib/pt-readiness-rules';
+import {
   canIssueInitialPtFinalPdf,
   hasStoredPtFinalPdf,
 } from '@/lib/pdf/ptGovernedPdfAccess';
@@ -415,25 +420,13 @@ function mergeTenantScopedEntities<T extends { id: string; company_id: string }>
   ]);
 }
 
-function summarizeChecklistAnswers<T extends { id?: string; resposta?: string }>(
+function summarizeChecklistAnswers<
+  T extends { id?: string; resposta?: string; justificativa?: string },
+>(
   items: T[],
   optionalIds: ReadonlySet<string> = new Set<string>(),
 ) {
-  return items.reduce(
-    (acc, item) => {
-      const isOptional = item.id ? optionalIds.has(item.id) : false;
-      if (!item.resposta) {
-        if (isOptional) {
-          return acc;
-        }
-        acc.unanswered += 1;
-      } else if (item.resposta === 'Não' || item.resposta === 'Não aplicável') {
-        acc.adverse += 1;
-      }
-      return acc;
-    },
-    { unanswered: 0, adverse: 0 },
-  );
+  return summarizePtReadinessAnswers(items, optionalIds);
 }
 
 function hasPtSignatureChanges(
@@ -714,6 +707,10 @@ export function PtForm({ id }: PtFormProps) {
     () => summarizeChecklistAnswers(generalChecklist),
     [generalChecklist],
   );
+  const rapidRiskSummary = useMemo(
+    () => summarizeChecklistAnswers(rapidRiskChecklist),
+    [rapidRiskChecklist],
+  );
   const workAtHeightSummary = useMemo(
     () => summarizeChecklistAnswers(workAtHeightChecklist),
     [workAtHeightChecklist],
@@ -736,6 +733,7 @@ export function PtForm({ id }: PtFormProps) {
   );
   const unansweredChecklistItems =
     generalChecklistSummary.unanswered +
+    rapidRiskSummary.unanswered +
     (workAtHeight ? workAtHeightSummary.unanswered : 0) +
     (workElectric ? workElectricSummary.unanswered : 0) +
     (workHot ? workHotSummary.unanswered : 0) +
@@ -743,13 +741,14 @@ export function PtForm({ id }: PtFormProps) {
     (workExcavation ? workExcavationSummary.unanswered : 0);
   const adverseChecklistItems =
     generalChecklistSummary.adverse +
+    rapidRiskSummary.adverse +
     (workAtHeight ? workAtHeightSummary.adverse : 0) +
     (workElectric ? workElectricSummary.adverse : 0) +
     (workHot ? workHotSummary.adverse : 0) +
     (workConfined ? workConfinedSummary.adverse : 0) +
     (workExcavation ? workExcavationSummary.adverse : 0);
-  const hasRapidRiskBasicNo = rapidRiskChecklist.some(
-    (item) => item.secao === 'basica' && item.resposta === 'Não',
+  const hasRapidRiskBlocker = rapidRiskChecklist.some(
+    (item) => item.secao === 'basica' && isPtAnswerAdverse(item),
   );
   const readinessBlockers = useMemo(() => {
     const blockers: string[] = [];
@@ -759,11 +758,14 @@ export function PtForm({ id }: PtFormProps) {
     if (!selectedResponsavelId) blockers.push('Definir o responsável pela liberação.');
     if (!String(selectedTitle || '').trim()) blockers.push('Informar um título claro da atividade.');
     if (selectedRiskTypes.length === 0) blockers.push('Marcar pelo menos um tipo de trabalho crítico ou confirmar que a PT é geral.');
-    if (hasRapidRiskBasicNo && !String(rapidRiskObservacoes || '').trim()) {
+    if (hasRapidRiskBlocker && !String(rapidRiskObservacoes || '').trim()) {
       blockers.push('Registrar ações corretivas na análise de risco rápida.');
     }
     if (unansweredChecklistItems > 0) {
       blockers.push(`${unansweredChecklistItems} item(ns) de checklist ainda sem resposta.`);
+    }
+    if (adverseChecklistItems > 0) {
+      blockers.push(`${adverseChecklistItems} resposta(s) adversa(s) exigem justificativa ou bloqueio.`);
     }
     if (selectedExecutanteIds.length === 0) {
       blockers.push('Selecionar ao menos um executante.');
@@ -774,7 +776,7 @@ export function PtForm({ id }: PtFormProps) {
 
     return blockers;
   }, [
-    hasRapidRiskBasicNo,
+    hasRapidRiskBlocker,
     pendingSignatures,
     rapidRiskObservacoes,
     selectedCompanyId,
@@ -784,8 +786,10 @@ export function PtForm({ id }: PtFormProps) {
     selectedSiteId,
     selectedTitle,
     unansweredChecklistItems,
+    adverseChecklistItems,
   ]);
   const readyForRelease = readinessBlockers.length === 0;
+  const readinessDisplay = getPtReadinessDisplay(currentPt?.status, readyForRelease);
   const currentStepConfig = PT_STEPS.find((step) => step.id === currentStep) ?? PT_STEPS[0];
   const currentStepHighlights =
     currentStep === 1
@@ -835,7 +839,7 @@ export function PtForm({ id }: PtFormProps) {
             { label: 'Responsável', value: selectedResponsavel?.nome || 'Não definido' },
             { label: 'Executantes', value: `${selectedExecutanteIds.length} vinculados` },
             { label: 'Assinaturas', value: `${completedSignatures} registradas` },
-            { label: 'Situação', value: readyForRelease ? 'Liberável' : 'Com bloqueios' },
+            { label: 'Situação', value: readinessDisplay.releaseLabel },
           ];
   const sidebarMetrics =
     currentStep === 1
@@ -2224,11 +2228,12 @@ export function PtForm({ id }: PtFormProps) {
             {currentStep === 3 ? (
               <PtReadinessPanel
                 readyForRelease={readyForRelease}
+                status={currentPt?.status}
                 blockers={readinessBlockers}
                 unansweredChecklistItems={unansweredChecklistItems}
                 adverseChecklistItems={adverseChecklistItems}
                 pendingSignatures={pendingSignatures}
-                hasRapidRiskBlocker={hasRapidRiskBasicNo}
+                hasRapidRiskBlocker={hasRapidRiskBlocker}
               />
             ) : null}
           </aside>
@@ -2255,8 +2260,8 @@ export function PtForm({ id }: PtFormProps) {
                     </p>
                   ) : null}
                 </div>
-                <StatusPill tone={currentStep === 3 ? (readyForRelease ? 'success' : 'warning') : 'neutral'} size="md">
-                  {currentStep === 3 ? (readyForRelease ? 'Pronta para liberar' : 'Há bloqueios de fechamento') : 'Fluxo em andamento'}
+                <StatusPill tone={currentStep === 3 ? (readinessDisplay.ready ? 'success' : 'warning') : 'neutral'} size="md">
+                  {currentStep === 3 ? readinessDisplay.statusLabel : 'Fluxo em andamento'}
                 </StatusPill>
               </div>
 

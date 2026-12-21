@@ -28,6 +28,10 @@ import {
 } from '@/lib/pdf/ptGovernedPdfAccess';
 import { selectedTenantStore } from '@/lib/selectedTenantStore';
 import { siteStore } from '@/lib/siteStore';
+import {
+  isPtAnswerAdverse,
+  summarizePtReadinessAnswers,
+} from '@/lib/pt-readiness-rules';
 import type {
   PtApprovalChecklistState,
   PtApprovalReview,
@@ -41,18 +45,10 @@ interface Insight {
   action: string;
 }
 
-function summarizeChecklistAnswers<T extends { resposta?: string }>(items: T[]) {
-  return items.reduce(
-    (acc, item) => {
-      if (!item.resposta) {
-        acc.unanswered += 1;
-      } else if (item.resposta === 'Não' || item.resposta === 'Não aplicável') {
-        acc.adverse += 1;
-      }
-      return acc;
-    },
-    { unanswered: 0, adverse: 0 },
-  );
+function summarizeChecklistAnswers<
+  T extends { id?: string; resposta?: string; justificativa?: string },
+>(items: T[]) {
+  return summarizePtReadinessAnswers(items);
 }
 
 function createEmptyApprovalChecklist(): PtApprovalChecklistState {
@@ -530,9 +526,11 @@ export function usePts() {
       const workHotSummary = summarizeChecklistAnswers(workHotChecklist);
       const workConfinedSummary = summarizeChecklistAnswers(workConfinedChecklist);
       const workExcavationSummary = summarizeChecklistAnswers(workExcavationChecklist);
+      const rapidRiskSummary = summarizeChecklistAnswers(rapidRiskChecklist);
 
       const unansweredChecklistItems =
         generalChecklistSummary.unanswered +
+        rapidRiskSummary.unanswered +
         (pt.trabalho_altura ? workAtHeightSummary.unanswered : 0) +
         (pt.eletricidade ? workElectricSummary.unanswered : 0) +
         (pt.trabalho_quente ? workHotSummary.unanswered : 0) +
@@ -541,6 +539,7 @@ export function usePts() {
 
       const adverseChecklistItems =
         generalChecklistSummary.adverse +
+        rapidRiskSummary.adverse +
         (pt.trabalho_altura ? workAtHeightSummary.adverse : 0) +
         (pt.eletricidade ? workElectricSummary.adverse : 0) +
         (pt.trabalho_quente ? workHotSummary.adverse : 0) +
@@ -548,7 +547,7 @@ export function usePts() {
         (pt.escavacao ? workExcavationSummary.adverse : 0);
 
       const hasRapidRiskBlocker = rapidRiskChecklist.some(
-        (item) => item.secao === 'basica' && item.resposta === 'Não',
+        (item) => item.secao === 'basica' && isPtAnswerAdverse(item),
       );
 
       const blockers: string[] = [];
@@ -567,6 +566,9 @@ export function usePts() {
       }
       if (unansweredChecklistItems > 0) {
         blockers.push(`${unansweredChecklistItems} item(ns) de checklist ainda sem resposta.`);
+      }
+      if (adverseChecklistItems > 0) {
+        blockers.push(`${adverseChecklistItems} resposta(s) adversa(s) exigem justificativa ou bloqueio.`);
       }
       if (selectedExecutanteIds.length === 0) {
         blockers.push('Selecionar ao menos um executante.');

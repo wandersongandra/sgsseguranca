@@ -4,9 +4,11 @@ import type { ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, ClipboardCheck, PenLine, ShieldAlert } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { StatusPill } from '@/components/ui/status-pill';
+import { getPtReadinessDisplay } from '@/lib/pt-readiness-rules';
 
 type PtReadinessPanelProps = {
   readyForRelease: boolean;
+  status?: string | null;
   blockers: string[];
   unansweredChecklistItems: number;
   adverseChecklistItems: number;
@@ -17,6 +19,7 @@ type PtReadinessPanelProps = {
 
 export function PtReadinessPanel({
   readyForRelease,
+  status,
   blockers,
   unansweredChecklistItems,
   adverseChecklistItems,
@@ -24,11 +27,14 @@ export function PtReadinessPanel({
   hasRapidRiskBlocker,
   className,
 }: PtReadinessPanelProps) {
+  const readinessDisplay = getPtReadinessDisplay(status, readyForRelease);
+  const displayBlockers = readinessDisplay.suppressBlockers ? [] : blockers;
+
   return (
     <div
       className={cn(
         'rounded-[var(--ds-radius-xl)] border px-5 py-4',
-        readyForRelease
+        readinessDisplay.ready
           ? 'border-[color:var(--ds-color-success)]/18 bg-[color:var(--ds-color-success-subtle)]/78'
           : 'border-[color:var(--ds-color-warning)]/18 bg-[color:var(--ds-color-warning-subtle)]/72',
         className,
@@ -40,10 +46,10 @@ export function PtReadinessPanel({
             Prontidão operacional
           </p>
           <h3 className="mt-2 flex items-center gap-2 text-lg font-semibold text-[var(--ds-color-text-primary)]">
-            {readyForRelease ? (
+            {readinessDisplay.ready ? (
               <>
                 <CheckCircle2 className="h-5 w-5 text-[var(--ds-color-success)]" />
-                PT pronta para revisão final
+                {readinessDisplay.headline}
               </>
             ) : (
               <>
@@ -53,9 +59,7 @@ export function PtReadinessPanel({
             )}
           </h3>
           <p className="mt-2 text-sm text-[var(--ds-color-text-primary)]">
-            {readyForRelease
-              ? 'Os dados principais, os checklists críticos e as assinaturas mínimas já estão consistentes.'
-              : 'Use este painel para identificar rapidamente o que ainda impede uma liberação segura da atividade.'}
+            {readinessDisplay.description}
           </p>
         </div>
 
@@ -83,9 +87,9 @@ export function PtReadinessPanel({
         </div>
       </div>
 
-      {blockers.length > 0 ? (
+      {displayBlockers.length > 0 ? (
         <ul className="mt-4 grid gap-2 md:grid-cols-2">
-          {blockers.map((blocker) => (
+          {displayBlockers.map((blocker) => (
             <li
               key={blocker}
               className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)]/78 px-3 py-2 text-sm text-[var(--ds-color-text-primary)]"
