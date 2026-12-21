@@ -3,7 +3,6 @@ import {
   resolveCompanyNameWithoutCnpj,
   resolveSafeDisplayName,
 } from '../../shared/services/pdf-standard-jspdf';
-import { PhotographicReportTone } from './entities/photographic-report.entity';
 import type {
   PhotographicReportDayResponse,
   PhotographicReportImageResponse,
@@ -125,17 +124,6 @@ function buildActivityTone(report: PhotographicReportListItemResponse): string {
   return 'Operacional';
 }
 
-function toneLabel(tone: PhotographicReportTone): string {
-  switch (tone) {
-    case PhotographicReportTone.TECNICO:
-      return 'Técnico';
-    case PhotographicReportTone.PREVENTIVO:
-      return 'Preventivo';
-    default:
-      return 'Positivo';
-  }
-}
-
 export const PHOTOGRAPHIC_REPORT_AI_NOTICE =
   'Nota de transparência (IA): textos descritivos e recomendações deste relatório foram assistidos por inteligência artificial e revisados sob responsabilidade técnica do emitente.';
 
@@ -203,34 +191,18 @@ function buildGeneralConditions(
   return conditions.join(' ');
 }
 
+// Sem texto armazenado, a seção não é impressa (renderNarrative omite vazio):
+// nenhum texto pronto de template substitui o dado real.
 function buildConsolidatedAssessment(
   report: PhotographicReportListItemResponse,
-  totalPhotos: number,
 ): string {
-  if (report.ai_summary) return sanitize(report.ai_summary);
-  const plural =
-    totalPhotos > 1 ? 'registros fotográficos' : 'registro fotográfico';
-  return `O conjunto apresenta ${plural} organizado(s), com rastreabilidade documental preservada e aderência ao tipo de atividade informado (${sanitize(report.activity_type)}).`;
-}
-
-function buildTechnicalOpinion(
-  report: PhotographicReportListItemResponse,
-): string {
-  return [
-    `O parecer técnico considera a atividade de ${sanitize(report.activity_type)} com abordagem compatível ao contexto informado pelo usuário.`,
-    `A condição da área foi registrada como ${sanitize(report.area_status)}, com avaliação geral ${sanitize(toneLabel(report.report_tone))}.`,
-    'Os textos gerados e a seleção fotográfica podem ser ajustados manualmente antes da emissão final, mantendo linguagem objetiva e profissional.',
-  ].join(' ');
+  return report.ai_summary ? sanitize(report.ai_summary) : '';
 }
 
 function buildFinalConclusion(
   report: PhotographicReportListItemResponse,
 ): string {
-  if (report.final_conclusion) return sanitize(report.final_conclusion);
-  return [
-    `Conclui-se que o relatório fotográfico da atividade de ${sanitize(report.activity_type)} foi estruturado com organização, rastreabilidade e leitura técnica adequada.`,
-    'O material reúne dados da obra, período, responsáveis e evidências visuais para apoiar o acompanhamento operacional e documental.',
-  ].join(' ');
+  return report.final_conclusion ? sanitize(report.final_conclusion) : '';
 }
 
 function buildDaySummary(
@@ -1780,8 +1752,7 @@ export function buildPhotographicReportHtml(
       ${renderNarrative('Objetivo do relatório', buildReportObjective(report))}
       ${renderNarrative('Descrição geral da atividade', buildGeneralConditions(report))}
       ${renderNarrative('Observações gerais', report.general_observations)}
-      ${renderNarrative('Avaliação consolidada', buildConsolidatedAssessment(report, totalPhotos))}
-      ${renderNarrative('Parecer técnico', buildTechnicalOpinion(report))}
+      ${renderNarrative('Avaliação consolidada', buildConsolidatedAssessment(report))}
 
       ${
         photoSections ||

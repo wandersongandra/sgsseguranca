@@ -99,36 +99,14 @@ function buildReportObjective(
     .join(" ");
 }
 
-function buildConsolidatedAssessment(report: PhotographicReport, totalPhotos: number) {
-  if (report.ai_summary) {
-    return sanitize(report.ai_summary);
-  }
-
-  const plural = totalPhotos > 1 ? "registros fotográficos" : "registro fotográfico";
-  return `O conjunto apresenta ${plural} organizado(s), com rastreabilidade documental preservada e aderência ao tipo de atividade informado (${sanitize(report.activity_type)}).`;
-}
-
-function buildTechnicalOpinion(report: PhotographicReport) {
-  const activity = sanitize(report.activity_type);
-  const area = sanitize(report.area_status);
-  const tone = sanitize(report.report_tone);
-
-  return [
-    `O parecer técnico considera a atividade de ${activity} com abordagem compatível ao contexto informado pelo usuário.`,
-    `A condição da área foi registrada como ${area}, com avaliação geral ${tone}.`,
-    "Os textos gerados e a seleção fotográfica podem ser ajustados manualmente antes da emissão final, mantendo linguagem objetiva e profissional.",
-  ].join(" ");
+// Sem texto armazenado, a seção não é impressa (drawNarrativeSection omite vazio):
+// nenhum texto pronto de template substitui o dado real.
+function buildConsolidatedAssessment(report: PhotographicReport) {
+  return report.ai_summary ? sanitize(report.ai_summary) : "";
 }
 
 function buildFinalConclusion(report: PhotographicReport) {
-  if (report.final_conclusion) {
-    return sanitize(report.final_conclusion);
-  }
-
-  return [
-    `Conclui-se que o relatório fotográfico da atividade de ${sanitize(report.activity_type)} foi estruturado com organização, rastreabilidade e leitura técnica adequada.`,
-    "O material reúne dados da obra, período, responsáveis e evidências visuais para apoiar o acompanhamento operacional e documental.",
-  ].join(" ");
+  return report.final_conclusion ? sanitize(report.final_conclusion) : "";
 }
 
 function buildPhotoDescription(image: PhotographicReportImage) {
@@ -288,12 +266,7 @@ export async function drawPhotographicReportBlueprint(
 
   drawNarrativeSection(ctx, {
     title: "Avaliação consolidada",
-    content: buildConsolidatedAssessment(report, totalPhotos),
-  });
-
-  drawNarrativeSection(ctx, {
-    title: "Parecer técnico",
-    content: buildTechnicalOpinion(report),
+    content: buildConsolidatedAssessment(report),
   });
 
   for (const [index, group] of groups.entries()) {
