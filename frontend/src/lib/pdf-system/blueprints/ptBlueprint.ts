@@ -1,7 +1,11 @@
 import type { Pt } from "@/services/ptsService";
 import type { Signature } from "@/services/signaturesService";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { formatDate, formatDateTime, sanitize } from "../core/format";
+import { formatDate, formatDateTime, formatRiskLevel, sanitize } from "../core/format";
+import {
+  getPtReadinessDisplay,
+  summarizePtReadinessAnswers,
+} from "@/lib/pt-readiness-rules";
 import {
   drawEvidenceGallery,
   drawGovernanceClosingBlock,
@@ -31,9 +35,11 @@ type PtChecklistGroup = {
 };
 
 type RapidRiskChecklistItem = {
+  id?: string;
   pergunta?: string;
   secao?: "basica" | "adicional";
   resposta?: string;
+  justificativa?: string;
 };
 
 type PtExecutorLike = { nome?: string; funcao?: string | null };
@@ -138,46 +144,12 @@ function normalizeAnswer(value?: string) {
     .trim();
 }
 
-function isAdverseAnswer(value?: string) {
-  const answer = normalizeAnswer(value);
-  return answer === "nao" || answer === "nao aplicavel";
-}
-
 function summarizeChecklistAnswers(items?: ChecklistItem[]) {
-  return (items || []).reduce(
-    (summary, item) => {
-      if (!item.resposta) {
-        summary.unanswered += 1;
-        return summary;
-      }
-
-      if (isAdverseAnswer(item.resposta)) {
-        summary.adverse += 1;
-      }
-
-      return summary;
-    },
-    { unanswered: 0, adverse: 0 },
-  );
+  return summarizePtReadinessAnswers(items || []);
 }
 
 function summarizeRapidRiskAnswers(items?: RapidRiskChecklistItem[]) {
-  return (items || []).reduce(
-    (summary, item) => {
-      const answer = normalizeAnswer(item.resposta);
-      if (!answer) {
-        summary.unanswered += 1;
-        return summary;
-      }
-
-      if (answer === "nao") {
-        summary.adverse += 1;
-      }
-
-      return summary;
-    },
-    { unanswered: 0, adverse: 0 },
-  );
+  return summarizePtReadinessAnswers(items || []);
 }
 
 function resolveAtmosphericMonitoringLabel(items?: ChecklistItem[]) {
@@ -399,10 +371,11 @@ export async function drawPtBlueprint(
     0,
   );
   const readiness = buildReadinessSummary(pt, visibleChecklistGroups, signatures);
+  const readinessDisplay = getPtReadinessDisplay(pt.status, readiness.ready);
   const aprReference = sanitize(pt.apr?.numero || pt.apr_id);
   const validityWindow = `${formatDateTime(pt.data_hora_inicio)} até ${formatDateTime(pt.data_hora_fim)}`;
   const riskInitial = pt.initial_risk ?? "-";
-  const riskResidual = sanitize(pt.residual_risk);
+  const riskResidual = formatRiskLevel(pt.residual_risk);
   const vigiaLabel = pt.vigia?.nome || pt.vigia_nome;
   const fireWatchLabel = pt.trabalho_quente
     ? "Previsto pelo checklist de trabalho a quente"
@@ -438,7 +411,7 @@ export async function drawPtBlueprint(
       { label: "Status", value: pt.status },
       {
         label: "Prontidão",
-        value: readiness.ready ? "Pronta" : "Bloqueada",
+        value: readinessDisplay.statusLabel,
       },
       {
         label: "Assinaturas",
@@ -480,7 +453,7 @@ export async function drawPtBlueprint(
     ],
   });
 
-  if (readiness.blockers.length) {
+  if (!readinessDisplay.suppressBlockers && readiness.blockers.length) {
     drawSemanticTable(ctx, {
       title: "Bloqueios antes da liberação",
       tone: "action",
@@ -519,7 +492,7 @@ export async function drawPtBlueprint(
       },
       {
         label: "Status de liberação",
-        value: readiness.ready ? "Sem bloqueios críticos" : "Com pendências",
+        value: readinessDisplay.releaseLabel,
       },
     ],
   });

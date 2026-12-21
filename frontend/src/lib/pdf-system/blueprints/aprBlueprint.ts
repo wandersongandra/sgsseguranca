@@ -2,7 +2,7 @@ import type { Apr } from "@/services/aprsService";
 import type { Signature } from "@/services/signaturesService";
 import type { CellHookData, HookData } from "jspdf-autotable";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { formatDate, sanitize } from "../core/format";
+import { formatDate, formatRiskLevel, sanitize } from "../core/format";
 import { ensureSpace, moveY } from "../core/grid";
 import { drawEvidenceGallery, drawGovernanceClosingBlock } from "../components";
 import { drawRiskTable } from "../tables";
@@ -249,7 +249,7 @@ function drawAprComplementaryInfo(
     apr.control_description
       ? `Controles globais: ${apr.control_description}`
       : "",
-    apr.residual_risk ? `Risco residual: ${apr.residual_risk}` : "",
+    apr.residual_risk ? `Risco residual: ${formatRiskLevel(apr.residual_risk)}` : "",
     apr.evidence_document
       ? `Evidência documental: ${apr.evidence_document}`
       : "",
