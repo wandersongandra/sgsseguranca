@@ -323,6 +323,7 @@ async function renderDocument(
   });
   writePdf(doc, filename);
   recordTemplatePdf(filename, Date.now() - startedAt);
+  return Buffer.from(doc.output('arraybuffer'));
 }
 
 async function main() {
@@ -2700,10 +2701,10 @@ async function main() {
   };
 
   const assertAllWordsPresentInPdf = async (
+    pdfBuffer: Buffer,
     filename: string,
     expectedText: string,
   ): Promise<void> => {
-    const pdfBuffer = fs.readFileSync(path.join(outputDir, filename));
     const parser = new PDFParse({ data: pdfBuffer });
     let rawText = '';
     try {
@@ -2747,7 +2748,7 @@ async function main() {
     acao_preventiva_medidas: ncLongPreventiva,
   };
   currentDocument = 'nc-template-texto-longo.pdf';
-  await renderDocument(
+  const ncLongPdf = await renderDocument(
     'nc-template-texto-longo.pdf',
     'compliance',
     'NC',
@@ -2780,6 +2781,7 @@ async function main() {
     },
   );
   await assertAllWordsPresentInPdf(
+    ncLongPdf,
     'nc-template-texto-longo.pdf',
     `${ncLongImediata} ${ncLongDefinitiva} ${ncLongPreventiva}`,
   );
@@ -2788,7 +2790,7 @@ async function main() {
   const ptLongDesc = buildLongNarrative('PTLONGO', 3_500);
   const ptLong = { ...pt, numero: 'PT-2026-LONG-001', descricao: ptLongDesc };
   currentDocument = 'pt-template-texto-longo.pdf';
-  await renderDocument(
+  const ptLongPdf = await renderDocument(
     'pt-template-texto-longo.pdf',
     'critical',
     'PT',
@@ -2823,7 +2825,11 @@ async function main() {
       );
     },
   );
-  await assertAllWordsPresentInPdf('pt-template-texto-longo.pdf', ptLongDesc);
+  await assertAllWordsPresentInPdf(
+    ptLongPdf,
+    'pt-template-texto-longo.pdf',
+    ptLongDesc,
+  );
 
   // Variante de texto longo: RDO
   const rdoLongObs = buildLongNarrative('RDOLONGO', 3_500);
@@ -2833,7 +2839,7 @@ async function main() {
     observacoes: rdoLongObs,
   };
   currentDocument = 'rdo-template-texto-longo.pdf';
-  await renderDocument(
+  const rdoLongPdf = await renderDocument(
     'rdo-template-texto-longo.pdf',
     'operational',
     'RDO',
@@ -2876,7 +2882,11 @@ async function main() {
       );
     },
   );
-  await assertAllWordsPresentInPdf('rdo-template-texto-longo.pdf', rdoLongObs);
+  await assertAllWordsPresentInPdf(
+    rdoLongPdf,
+    'rdo-template-texto-longo.pdf',
+    rdoLongObs,
+  );
 
   // Variante de texto longo: Checklist
   const chkLongDesc = buildLongNarrative('CHKLONGO', 3_500);
@@ -2889,7 +2899,7 @@ async function main() {
     ),
   };
   currentDocument = 'checklist-template-texto-longo.pdf';
-  await renderDocument(
+  const chkLongPdf = await renderDocument(
     'checklist-template-texto-longo.pdf',
     'operational',
     'CHK',
@@ -2923,6 +2933,7 @@ async function main() {
     },
   );
   await assertAllWordsPresentInPdf(
+    chkLongPdf,
     'checklist-template-texto-longo.pdf',
     chkLongDesc,
   );

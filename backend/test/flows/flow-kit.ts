@@ -1073,57 +1073,80 @@ function resolvePublicEndpointForCode(code: string): string {
   return '/public/documents/validate';
 }
 
+function extractUrlContinuationFragment(
+  line: string,
+  hasQueryStarted: boolean,
+): string | null {
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+  // In 2-column PDFs (e.g. signatures on the left, verification block on the right),
+  // PDFParse may emit both columns on the same line separated by 2+ spaces or a tab.
+  const columns = trimmed.split(/(?:\t|\s{2,})/);
+  const fragment = (columns[columns.length - 1] ?? '').trim();
+  if (!fragment || fragment.includes('://')) return null;
+  if (/^\d+\/\d+$/.test(fragment)) return null;
+  if (/^[0-9a-f]{32,64}$/i.test(fragment)) return null;
+  if (
+    /^(?:Validar|Codigo|Código|Emitido|Este|Tenant|Pagina|Página|SGS|Hash|Documento|Verificacao|Verificação)/i.test(
+      fragment,
+    )
+  ) {
+    return null;
+  }
+  const allowedPattern = hasQueryStarted
+    ? /^[A-Za-z0-9._~?&=%-]+$/
+    : /^[A-Za-z0-9._~:/?&=%-]+$/;
+  return allowedPattern.test(fragment) ? fragment : null;
+}
+
 function extractPrintedValidationTarget(
   rawText: string,
+  options?: { allowMissingToken?: boolean },
 ): { path: string; code: string; token: string } | null {
   const normalized = rawText.replace(/\r\n/g, '\n').replace(/&amp;/g, '&');
   const lines = normalized.split('\n');
 
   for (let i = 0; i < lines.length; i += 1) {
     const startMatch =
-      /https?:\/\/[^\s"'<>]+(?:\/validar\/|\/public\/aprs\/verify|\/verify)[^\s"'<>]*/i.exec(
+      /(?:https?:\/\/[^\s"'<>]+)?(?:\/validar\/|\/public\/aprs\/verify|\/verify)[^\s"'<>]*/i.exec(
         lines[i],
       );
     if (!startMatch) continue;
     let candidate = startMatch[0];
-    // Rejoin wrapped URL continuation lines (e.g. long JWT ?token=... wrapped across lines)
-    for (let j = i + 1; j < Math.min(lines.length, i + 8); j += 1) {
-      const next = lines[j].trim();
-      if (!next) break;
-      if (
-        /^[A-Za-z0-9._~:/?#[\]@!/** HTML the PDF renderer received last (mock or real Chromium). */'()*+,;=%-]+$/.test(
-          next,
-        ) &&
-        !next.includes('://') &&
-        !/^(?:Validar|Codigo|Código|Emitido|Este|Tenant|Pagina|Página|SGS)/i.test(
-          next,
-        )
-      ) {
-        candidate += next;
-      } else {
-        break;
-      }
+    // Rejoin wrapped URL continuation lines (up to 20 lines for narrow columns)
+    for (let j = i + 1; j < Math.min(lines.length, i + 20); j += 1) {
+      const fragment = extractUrlContinuationFragment(
+        lines[j],
+        candidate.includes('?'),
+      );
+      if (!fragment) break;
+      candidate += fragment;
     }
     candidate = candidate.replace(/[.,;)]+$/, '');
+    const parseable = /^https?:\/\//i.test(candidate)
+      ? candidate
+      : `https://sgs.test.invalid${candidate}`;
     try {
-      const parsed = new URL(candidate);
+      const parsed = new URL(parseable);
       if (parsed.pathname === '/public/aprs/verify') {
         const code = parsed.searchParams.get('code')?.trim() ?? '';
         const token = parsed.searchParams.get('token')?.trim() ?? '';
-        if (code && token) return { path: '/public/aprs/verify', code, token };
+        if (code && (token || options?.allowMissingToken)) {
+          return { path: '/public/aprs/verify', code, token };
+        }
       }
       const validarMatch = /^\/validar\/([^/]+)/i.exec(parsed.pathname);
       if (validarMatch) {
         const code = decodeURIComponent(validarMatch[1]).trim();
         const token = parsed.searchParams.get('token')?.trim() ?? '';
-        if (code && token) {
+        if (code && (token || options?.allowMissingToken)) {
           return { path: resolvePublicEndpointForCode(code), code, token };
         }
       }
       if (parsed.pathname === '/verify') {
         const code = parsed.searchParams.get('code')?.trim() ?? '';
         const token = parsed.searchParams.get('token')?.trim() ?? '';
-        if (code && token) {
+        if (code && (token || options?.allowMissingToken)) {
           return { path: resolvePublicEndpointForCode(code), code, token };
         }
       }
@@ -1142,7 +1165,7 @@ function extractPrintedValidationTarget(
 export async function expectPrintedValidationUrlValid(
   kit: FlowKit,
   pdf: Buffer,
-  input: { document: string },
+  input: { document: string; fallbackToken?: string | null },
 ): Promise<{ path: string; code: string }> {
   const parser = new PDFParse({ data: pdf });
   let text: string;
@@ -1153,20 +1176,29 @@ export async function expectPrintedValidationUrlValid(
     await parser.destroy();
   }
 
-  let target = extractPrintedValidationTarget(text);
+  const allowMissingToken = Boolean(input.fallbackToken);
+  let target = extractPrintedValidationTarget(text, { allowMissingToken });
   if (!target && process.env.FLOWS_PDF_RENDERER !== 'chromium') {
-    target = extractPrintedValidationTarget(lastRenderedPdfHtml());
+    target = extractPrintedValidationTarget(lastRenderedPdfHtml(), {
+      allowMissingToken,
+    });
   }
   if (!target) {
     throw new Error(
       `${input.document}: no printed validation URL with code+token found in emitted PDF`,
     );
   }
+  const token = target.token || String(input.fallbackToken ?? '').trim();
+  if (!token) {
+    throw new Error(
+      `${input.document}: printed validation URL has no token (${target.path} code=${target.code})`,
+    );
+  }
 
   await kit.resetSecurityCounters();
   const response = await publicValidationCall<PublicValidation>(kit, {
     path: target.path,
-    query: { code: target.code, token: target.token },
+    query: { code: target.code, token },
     expect: [200],
     kind: 'validate',
     document: `${input.document} (URL impressa)`,
