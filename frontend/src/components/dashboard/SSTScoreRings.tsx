@@ -8,7 +8,6 @@ import { DashboardSectionBoundary } from "@/components/dashboard/DashboardSectio
 import {
   calcComplianceScore,
   resolveComplianceLabel,
-  resolveComplianceMessage,
 } from "@/lib/dashboard/compliance";
 import { parseValidDate } from "@/lib/dashboard/utils";
 
@@ -224,9 +223,6 @@ function SSTScoreRingsComponent({
               >
                 {resolveComplianceLabel(complianceScore)}
               </span>
-              <p className="max-w-[200px] text-xs leading-relaxed text-[var(--ds-color-text-secondary)]">
-                {resolveComplianceMessage(complianceScore)}
-              </p>
             </div>
           </div>
         </section>

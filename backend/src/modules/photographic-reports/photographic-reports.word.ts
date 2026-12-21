@@ -63,6 +63,15 @@ function escapeXml(value: string | number | null | undefined): string {
     .replace(/'/g, '&apos;');
 }
 
+function formatCnpj(value: string): string {
+  const digits = value.replace(/\D/g, '');
+  if (digits.length !== 14) return value;
+  return digits.replace(
+    /^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,
+    '$1.$2.$3/$4-$5',
+  );
+}
+
 function toText(value: string | number | null | undefined): string {
   const normalized = String(value ?? '').trim();
   return normalized.length > 0 ? normalized : '-';
@@ -502,7 +511,7 @@ function buildDocumentBody(
       [
         ['Código do documento', options.documentCode],
         ['Empresa emitente', safeCompanyName],
-        ['CNPJ', safeCompanyCnpj || '-'],
+        ['CNPJ', safeCompanyCnpj ? formatCnpj(safeCompanyCnpj) : '-'],
         ['Cliente', safeClientName],
         ['Obra', safeProjectName],
         ['Unidade', report.unit_name || '-'],
@@ -517,7 +526,7 @@ function buildDocumentBody(
         ['Empresa executora', safeContractorName],
         ['Turno', report.shift],
         ['Condição da área', report.area_status],
-        ['Tom do relatório', report.report_tone],
+        ['Avaliação geral', report.report_tone],
       ],
       { widths: [3500, 9500] },
     ),
@@ -649,7 +658,16 @@ function buildDocumentBody(
   );
   body.push(
     makeParagraph(
-      'O presente relatório fotográfico tem por objetivo documentar visualmente a atividade executada, organizar as evidências por data e apresentar leitura técnica objetiva, com linguagem profissional e compatível com o contexto operacional registrado.',
+      [
+        `Registrar de forma fotográfica a atividade de ${report.activity_type} executada para ${safeClientName}.`,
+        `Obra: ${safeProjectName}.`,
+        report.unit_name ? `Unidade: ${report.unit_name}.` : '',
+        report.location ? `Local específico: ${report.location}.` : '',
+        `Responsável: ${safeResponsibleName}.`,
+        `Empresa executora: ${safeContractorName}.`,
+      ]
+        .filter(Boolean)
+        .join(' '),
       { size: 10.5, spacingAfter: 120 },
     ),
   );

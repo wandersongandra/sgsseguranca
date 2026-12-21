@@ -1,16 +1,21 @@
 import type { NonConformity } from "@/services/nonConformitiesService";
+import { NC_STATUS_LABEL, NcStatus } from "@/services/nonConformitiesService";
 import { pdfDocToBase64, type PdfOutputDoc } from "./pdfBase64";
 import { resolveCompanyLogoDataUrl } from "./companyLogo";
 import { resolveValidationContext } from "./validationContext";
 import {
   applyFooterGovernance,
   applyInstitutionalDocumentHeader,
+  applyWinAnsiFallbackToDoc,
   buildDocumentCode,
   buildPdfFilename,
   buildValidationUrl,
   createPdfContext,
   drawNcBlueprint,
+  extractCompanyCnpj,
+  formatDate,
   formatDateTime,
+  resolveCompanyNameWithoutCnpj,
   sanitize,
 } from "@/lib/pdf-system";
 
@@ -28,7 +33,9 @@ export async function generateNonConformityPdf(
   const { default: autoTable } = await import("jspdf-autotable");
 
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "compliance");
+  ctx.standardLayout = true;
 
   const validationContext = await resolveValidationContext(
     "nonconformities",
@@ -38,24 +45,31 @@ export async function generateNonConformityPdf(
     validationContext.documentCode ||
     buildDocumentCode("NC", nc.id || nc.codigo_nc);
 
-  // Fetch company logo if available
-  const company = (nc as NonConformity & { company?: { logo_url?: string } }).company;
+  const company = (
+    nc as NonConformity & {
+      company?: { razao_social?: string; cnpj?: string; logo_url?: string };
+    }
+  ).company;
   const logoUrl = await resolveCompanyLogoDataUrl(company);
+  const companyCnpj = extractCompanyCnpj(company?.razao_social, company?.cnpj);
+  const companyName =
+    resolveCompanyNameWithoutCnpj(company?.razao_social, companyCnpj) ||
+    sanitize(nc.company_id);
+  const statusLabel = NC_STATUS_LABEL[nc.status as NcStatus] ?? sanitize(nc.status);
 
   ctx.y = applyInstitutionalDocumentHeader(ctx, {
     title: "RELATÓRIO DE NÃO CONFORMIDADE",
-    subtitle:
-      "Documento oficial de registro, tratativa e encerramento de desvio",
+    subtitle: "",
     code,
-    date: nc.data_identificacao,
-    status: sanitize(nc.status),
+    codeLabel: "Código",
+    date: formatDate(nc.data_identificacao),
+    dateLabel: "Data",
+    status: statusLabel,
     version: "1",
-    company: sanitize(
-      (nc as NonConformity & { company?: { razao_social?: string } }).company
-        ?.razao_social || nc.company_id,
-    ),
+    company: companyName,
     site: sanitize(nc.site?.nome || nc.local_setor_area),
     logoUrl,
+    compactOnRepeat: false,
   });
   await drawNcBlueprint(
     ctx,
@@ -71,7 +85,11 @@ export async function generateNonConformityPdf(
     draft: options?.draftWatermark ?? false,
   });
 
-  const filename = buildPdfFilename("NC", sanitize(nc.codigo_nc || code), nc.data_identificacao);
+  const filename = buildPdfFilename(
+    "NC",
+    sanitize(nc.codigo_nc || code),
+    nc.data_identificacao,
+  );
   if (options?.save === false && options?.output === "base64") {
     return { base64: pdfDocToBase64(doc as PdfOutputDoc), filename };
   }

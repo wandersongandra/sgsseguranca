@@ -306,7 +306,39 @@ function extractPdfText(pdfPath) {
   });
 }
 
-function tokenizePdfText(rawText) {
+function normalizeDigitIdentifiers(text) {
+  // Normalize formatted CNPJ (00.000.000/0000-00), CPF (000.000.000-00) and
+  // Brazilian phone numbers ((00) 90000-0000 / 00 9000-0000) to digits only so
+  // visual formatting never forces a raw value into a document.
+  return text
+    .replace(/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g, (m) =>
+      m.replace(/\D/g, ''),
+    )
+    .replace(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, (m) =>
+      m.replace(/\D/g, ''),
+    )
+    .replace(/(?:\+?55\s*)?\(?\d{2}\)?\s*9?\d{4}-\d{4}\b/g, (m) =>
+      m.replace(/\D/g, ''),
+    )
+    .replace(/\b9?\d{4}-\d{4}\b/g, (m) => m.replace(/\D/g, ''));
+}
+
+function normalizeToken(token) {
+  // Also normalize any standalone CNPJ/CPF/phone-like numeric token (8-14 digits
+  // with punctuation, excluding dd/mm/yyyy dates) to digits only.
+  if (
+    /^[0-9][0-9./-]*[0-9]$/.test(token) &&
+    !/^\d{2}\/\d{2}\/\d{4}$/.test(token)
+  ) {
+    const digits = token.replace(/\D/g, '');
+    if (digits.length >= 8 && digits.length <= 14) {
+      return digits;
+    }
+  }
+  return token;
+}
+
+function normalizePdfTextForDiff(rawText) {
   let text = String(rawText || '');
   // Strip multi-line wrapped verification/QR URLs (absolute or relative)
   text = text.replace(
@@ -336,14 +368,24 @@ function tokenizePdfText(rawText) {
     ' ',
   );
   text = text.replace(/\b(?:apr|nc|dos-emp)-?[0-9a-f]{8,12}\b/gi, ' ');
+  text = normalizeDigitIdentifiers(text);
   text = text
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
   // Normalize version notation ("Rev. N" / "Rev N" <-> "vN") so version numbers remain real data tokens
   text = text.replace(/\brev\.?\s*(\d+)\b/g, 'v$1');
+  return text;
+}
+
+function tokenizePdfText(rawText) {
+  const text = normalizePdfTextForDiff(rawText);
   const matches = text.match(/[a-z0-9]+(?:[\/.-][a-z0-9]+)*/g) || [];
-  return new Set(matches);
+  return new Set(matches.map(normalizeToken));
+}
+
+function buildCompactPdfText(rawText) {
+  return normalizePdfTextForDiff(rawText).replace(/\s+/g, '');
 }
 
 function findPdfPathForSlug(runDir, slug) {
@@ -353,11 +395,20 @@ function findPdfPathForSlug(runDir, slug) {
   return fs.existsSync(pdfPath) ? pdfPath : null;
 }
 
-function diffDocumentTokens(beforeTokens, afterTokens, globalAllow, docAllow) {
+function diffDocumentTokens(
+  beforeTokens,
+  afterTokens,
+  afterCompactText,
+  globalAllow,
+  docAllow,
+) {
   const allowlistedMissing = [];
   const unexpectedMissing = [];
   for (const token of [...beforeTokens].sort()) {
     if (afterTokens.has(token)) continue;
+    // Treat a token as present if it survives when whitespace is removed
+    // (handles line-wrap splits such as long filenames wrapped across lines).
+    if (afterCompactText && afterCompactText.includes(token)) continue;
     const isAllowed = globalAllow.has(token) || docAllow.has(token);
     (isAllowed ? allowlistedMissing : unexpectedMissing).push(token);
   }
@@ -376,9 +427,11 @@ function runDataLossCheck(beforeRun, afterRun) {
     const afterPdf = findPdfPathForSlug(afterRun.dir, slug);
     if (!beforePdf || !afterPdf) continue;
 
+    const afterRawText = extractPdfText(afterPdf);
     const diff = diffDocumentTokens(
       tokenizePdfText(extractPdfText(beforePdf)),
-      tokenizePdfText(extractPdfText(afterPdf)),
+      tokenizePdfText(afterRawText),
+      buildCompactPdfText(afterRawText),
       allowlist.global,
       allowlist.documents[slug] || new Set(),
     );

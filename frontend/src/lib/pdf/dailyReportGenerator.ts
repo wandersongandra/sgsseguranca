@@ -84,50 +84,20 @@ function resolveActivityType(type?: string): string {
 function resolveStatusSignal(score: number | null): {
   label: string;
   tone: MetadataFieldTone;
-  message: string;
 } {
   if (score == null) {
-    return { label: "Calculando", tone: "default", message: "Dados sendo consolidados." };
+    return { label: "Calculando", tone: "default" };
   }
   if (score >= 85) {
-    return {
-      label: "Excelente",
-      tone: "success",
-      message: "Operação com excelente aderência operacional.",
-    };
+    return { label: "Excelente", tone: "success" };
   }
   if (score >= 70) {
-    return {
-      label: "Controlado",
-      tone: "default",
-      message: "Pequenos ajustes elevarão o desempenho.",
-    };
+    return { label: "Controlado", tone: "default" };
   }
   if (score >= 50) {
-    return {
-      label: "Atenção",
-      tone: "warning",
-      message: "Priorize regularizações para reduzir exposição.",
-    };
+    return { label: "Atenção", tone: "warning" };
   }
-  return {
-    label: "Crítico",
-    tone: "danger",
-    message: "Plano de ação imediato recomendado.",
-  };
-}
-
-function resolveDailyCriticality(summary: DailyReportPdfSource["summary"]): {
-  label: string;
-  tone: MetadataFieldTone;
-} {
-  if (summary.critical > 0) {
-    return { label: "Crítica", tone: "danger" };
-  }
-  if (summary.high > 0) {
-    return { label: "Alta", tone: "warning" };
-  }
-  return { label: "Controlada", tone: "success" };
+  return { label: "Crítico", tone: "danger" };
 }
 
 function buildCategoryRows(summary: DailyReportPdfSource["summary"]): string[][] {
@@ -163,7 +133,13 @@ export async function generateDailyReportPdf(
   const userName = resolveSafeDisplayName(source.userName, "Sistema");
   const code = buildDocumentCode("RDD", company, source.generatedAt.slice(0, 10));
   const statusSignal = resolveStatusSignal(source.complianceScore);
-  const criticality = resolveDailyCriticality(source.summary);
+  const criticalAndHighCount = source.summary.critical + source.summary.high;
+  const criticalAndHighTone: MetadataFieldTone =
+    source.summary.critical > 0
+      ? "danger"
+      : source.summary.high > 0
+        ? "warning"
+        : "success";
 
   const logoUrl = await resolveCompanyLogoDataUrl({
     logo_url: source.companyLogoUrl,
@@ -195,11 +171,20 @@ export async function generateDailyReportPdf(
       { label: "Emissão", value: generatedAtLabel },
       { label: "Emitido por", value: userName },
       { label: "Código", value: code },
-      { label: "Conformidade", value: source.complianceScore != null ? `${source.complianceScore} pts` : "-" },
-      { label: "Status", value: statusSignal.label, tone: statusSignal.tone },
-      { label: "Criticidade", value: criticality.label, tone: criticality.tone },
+      {
+        label: "Conformidade",
+        value:
+          source.complianceScore != null
+            ? `${source.complianceScore} pts (${statusSignal.label})`
+            : statusSignal.label,
+        tone: statusSignal.tone,
+      },
+      {
+        label: "Pendências críticas/altas",
+        value: String(criticalAndHighCount),
+        tone: criticalAndHighTone,
+      },
       { label: "Pendências", value: String(source.summary.total) },
-      { label: "Síntese operacional", value: statusSignal.message },
     ],
   });
 

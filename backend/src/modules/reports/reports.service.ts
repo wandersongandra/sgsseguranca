@@ -57,25 +57,14 @@ function resolveMonthlyStatusTone(
   return operationalTotal >= 25 ? 'success' : 'info';
 }
 
-function resolveMonthlySummaryText(
-  expiredEpis: number,
-  operationalTotal: number,
-): string {
-  if (expiredEpis > 0) {
-    return 'Há itens vencidos que exigem tratamento prioritário e acompanhamento técnico.';
-  }
-  if (operationalTotal >= 25) {
-    return 'O período registrou boa tração operacional e volume consistente de evidências.';
-  }
-  return 'O período manteve operação regular, com volume controlado e sem alertas críticos.';
-}
-
-function describeMonthlyIndicator(
+function formatMonthlyCountStatus(
   count: number,
-  whenPresent: string,
-  whenAbsent: string,
+  singular: string,
+  plural: string,
+  emptyLabel: string,
 ): string {
-  return count > 0 ? whenPresent : whenAbsent;
+  if (count <= 0) return emptyLabel;
+  return `${count} ${count === 1 ? singular : plural}`;
 }
 
 type MonthlyReportStats = {
@@ -372,7 +361,7 @@ export class ReportsService {
       <tr><td><span class="meta-label">Empresa</span><span class="meta-value">{{companyName}}</span></td><td><span class="meta-label">CNPJ</span><span class="meta-value">{{companyCnpj}}</span></td></tr>
       <tr><td><span class="meta-label">Documento</span><span class="meta-value">{{documentTitle}}</span></td><td><span class="meta-label">Período</span><span class="meta-value">{{periodo}}</span></td></tr>
       <tr><td><span class="meta-label">Emissão</span><span class="meta-value">{{dataEmissao}}</span></td><td><span class="meta-label">Status</span><span class="meta-value tone-{{status_tone}}">{{status_signal}}</span></td></tr>
-      <tr><td><span class="meta-label">Registros operacionais</span><span class="meta-value tone-{{operational_tone}}">{{operational_total}}</span></td><td><span class="meta-label">Resumo do período</span><span class="meta-value">{{executive_summary_text}}</span></td></tr>
+      <tr><td><span class="meta-label">Registros operacionais</span><span class="meta-value tone-{{operational_tone}}">{{operational_total}}</span></td><td><span class="meta-label">EPIs vencidos</span><span class="meta-value tone-{{expired_epis_tone}}">{{expired_epis_total}}</span></td></tr>
     </table>
   </div>
   <div class="section">
@@ -1002,55 +991,61 @@ export class ReportsService {
       {
         indicador: 'APRs emitidas',
         quantidade: Number(estatisticas.aprs_count ?? 0),
-        situacao: describeMonthlyIndicator(
+        situacao: formatMonthlyCountStatus(
           Number(estatisticas.aprs_count ?? 0),
-          'Operação com análise preventiva registrada',
-          'Sem emissão no período',
+          'registrada',
+          'registradas',
+          'Sem registros',
         ),
       },
       {
         indicador: 'PTs emitidas',
         quantidade: Number(estatisticas.pts_count ?? 0),
-        situacao: describeMonthlyIndicator(
+        situacao: formatMonthlyCountStatus(
           Number(estatisticas.pts_count ?? 0),
-          'Liberações críticas registradas',
-          'Sem liberações críticas no período',
+          'emitida',
+          'emitidas',
+          'Sem registros',
         ),
       },
       {
         indicador: 'DDS realizados',
         quantidade: Number(estatisticas.dds_count ?? 0),
-        situacao: describeMonthlyIndicator(
+        situacao: formatMonthlyCountStatus(
           Number(estatisticas.dds_count ?? 0),
-          'Alinhamentos preventivos executados',
-          'Sem DDS no período',
+          'realizado',
+          'realizados',
+          'Sem registros',
         ),
       },
       {
         indicador: 'Checklists executados',
         quantidade: Number(estatisticas.checklists_count ?? 0),
-        situacao: describeMonthlyIndicator(
+        situacao: formatMonthlyCountStatus(
           Number(estatisticas.checklists_count ?? 0),
-          'Inspeções e verificações registradas',
-          'Sem checklists no período',
+          'executado',
+          'executados',
+          'Sem registros',
         ),
       },
       {
         indicador: 'Treinamentos',
         quantidade: trainingsCount,
-        situacao: describeMonthlyIndicator(
+        situacao: formatMonthlyCountStatus(
           trainingsCount,
-          'Capacitação com evidências ativas',
-          'Sem novos treinamentos no período',
+          'realizado',
+          'realizados',
+          'Sem registros',
         ),
       },
       {
         indicador: 'EPIs vencidos',
         quantidade: expiredEpis,
-        situacao: describeMonthlyIndicator(
+        situacao: formatMonthlyCountStatus(
           expiredEpis,
-          'Há bloqueio potencial por vencimento',
-          'Sem alertas de vencimento',
+          'vencido',
+          'vencidos',
+          'Sem pendências',
         ),
       },
     ];
@@ -1111,10 +1106,6 @@ export class ReportsService {
     const generatedAt = new Date().toLocaleString('pt-BR', {
       timeZone: 'America/Sao_Paulo',
     });
-    const summaryText = resolveMonthlySummaryText(
-      expiredEpis,
-      operationalTotal,
-    );
 
     let html = this.monthlyReportTemplate;
     html = replaceToken(html, 'companyName', this.escapeHtml(safeCompanyName));
@@ -1142,10 +1133,11 @@ export class ReportsService {
     html = replaceToken(html, 'status_signal', this.escapeHtml(statusSignal));
     html = replaceToken(html, 'status_tone', statusTone);
     html = replaceToken(html, 'training_tone', trainingTone);
+    html = replaceToken(html, 'expired_epis_total', String(expiredEpis));
     html = replaceToken(
       html,
-      'executive_summary_text',
-      this.escapeHtml(summaryText),
+      'expired_epis_tone',
+      expiredEpis > 0 ? 'danger' : 'success',
     );
     html = replaceToken(
       html,

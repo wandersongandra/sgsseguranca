@@ -57,7 +57,6 @@ function buildMonthlyReportFilename(report: MonthlyReportPdfSource) {
 function resolveStatusSignal(report: MonthlyReportPdfSource): {
   label: string;
   tone: MetadataFieldTone;
-  message: string;
 } {
   const expiredEpis = report.estatisticas.epis_expired_count ?? 0;
   const totalRecords =
@@ -67,29 +66,24 @@ function resolveStatusSignal(report: MonthlyReportPdfSource): {
     report.estatisticas.checklists_count;
 
   if (expiredEpis > 0) {
-    return {
-      label: "Atenção",
-      tone: "danger",
-      message:
-        "Há itens vencidos que exigem tratamento prioritário e acompanhamento técnico.",
-    };
+    return { label: "Atenção", tone: "danger" };
   }
 
   if (totalRecords >= 25) {
-    return {
-      label: "Ativa",
-      tone: "success",
-      message:
-        "O período registrou boa tração operacional e volume consistente de evidências.",
-    };
+    return { label: "Ativa", tone: "success" };
   }
 
-  return {
-    label: "Estável",
-    tone: "default",
-    message:
-      "O período manteve operação regular, com volume controlado e sem alertas críticos.",
-  };
+  return { label: "Estável", tone: "default" };
+}
+
+function formatMonthlyCountStatus(
+  count: number,
+  singular: string,
+  plural: string,
+  emptyLabel: string,
+): string {
+  if (count <= 0) return emptyLabel;
+  return `${count} ${count === 1 ? singular : plural}`;
 }
 
 function buildIndicatorRows(report: MonthlyReportPdfSource) {
@@ -98,50 +92,62 @@ function buildIndicatorRows(report: MonthlyReportPdfSource) {
     {
       indicador: "APRs emitidas",
       quantidade: report.estatisticas.aprs_count,
-      leitura:
-        report.estatisticas.aprs_count > 0
-          ? "Operação com análise preventiva registrada"
-          : "Sem emissão no período",
+      leitura: formatMonthlyCountStatus(
+        report.estatisticas.aprs_count,
+        "registrada",
+        "registradas",
+        "Sem registros",
+      ),
     },
     {
       indicador: "PTs emitidas",
       quantidade: report.estatisticas.pts_count,
-      leitura:
-        report.estatisticas.pts_count > 0
-          ? "Liberações críticas registradas"
-          : "Sem liberações críticas no período",
+      leitura: formatMonthlyCountStatus(
+        report.estatisticas.pts_count,
+        "emitida",
+        "emitidas",
+        "Sem registros",
+      ),
     },
     {
       indicador: "DDS realizados",
       quantidade: report.estatisticas.dds_count,
-      leitura:
-        report.estatisticas.dds_count > 0
-          ? "Alinhamentos preventivos executados"
-          : "Sem DDS no período",
+      leitura: formatMonthlyCountStatus(
+        report.estatisticas.dds_count,
+        "realizado",
+        "realizados",
+        "Sem registros",
+      ),
     },
     {
       indicador: "Checklists executados",
       quantidade: report.estatisticas.checklists_count,
-      leitura:
-        report.estatisticas.checklists_count > 0
-          ? "Inspeções e verificações registradas"
-          : "Sem checklists no período",
+      leitura: formatMonthlyCountStatus(
+        report.estatisticas.checklists_count,
+        "executado",
+        "executados",
+        "Sem registros",
+      ),
     },
     {
       indicador: "Treinamentos",
       quantidade: report.estatisticas.trainings_count,
-      leitura:
-        report.estatisticas.trainings_count > 0
-          ? "Capacitação com evidências ativas"
-          : "Sem novos treinamentos no período",
+      leitura: formatMonthlyCountStatus(
+        report.estatisticas.trainings_count,
+        "realizado",
+        "realizados",
+        "Sem registros",
+      ),
     },
     {
       indicador: "EPIs vencidos",
       quantidade: expiredEpis,
-      leitura:
-        expiredEpis > 0
-          ? "Há bloqueio potencial por vencimento"
-          : "Sem alertas de vencimento",
+      leitura: formatMonthlyCountStatus(
+        expiredEpis,
+        "vencido",
+        "vencidos",
+        "Sem pendências",
+      ),
     },
   ];
 }
@@ -246,7 +252,11 @@ export function generateMonthlyReportPdf(
       })),
       { label: "Status", value: statusSignal.label, tone: statusSignal.tone },
       { label: "Registros operacionais", value: String(totalRecords) },
-      { label: "Resumo do período", value: statusSignal.message },
+      {
+        label: "EPIs vencidos",
+        value: String(report.estatisticas.epis_expired_count ?? 0),
+        tone: (report.estatisticas.epis_expired_count ?? 0) > 0 ? "danger" : "success",
+      },
     ],
   });
 

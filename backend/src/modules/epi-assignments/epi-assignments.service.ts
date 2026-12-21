@@ -1,12 +1,14 @@
-﻿import {
+import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import QRCode from 'qrcode';
 import { EntityManager, IsNull, Raw, Repository } from 'typeorm';
 import { Role } from '../auth/enums/roles.enum';
 import { AuditService } from '../audit-trail/audit.service';
@@ -14,6 +16,7 @@ import { AuditAction } from '../audit-trail/enums/audit-action.enum';
 import { SignatureTimestampService } from '../../shared/services/signature-timestamp.service';
 import { DocumentStorageService } from '../../shared/services/document-storage.service';
 import { PdfService } from '../../shared/services/pdf.service';
+import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import type { GovernedPdfAccessResponseDto } from '../../shared/dto/governed-pdf-access-response.dto';
 import { cleanupUploadedFile } from '../../shared/storage/storage-compensation.util';
@@ -44,6 +47,8 @@ import { buildEpiAssignmentPdfHtml } from './epi-assignment-pdf.template';
 import { INSTITUTIONAL_PDF_FOOTER_TEMPLATE } from '../../shared/services/pdf-institutional-template';
 
 const EPI_PDF_SIGNED_URL_EXPIRY_SECONDS = 900;
+const MAX_COMPANY_LOGO_BYTES = 2 * 1024 * 1024;
+const PUBLIC_VALIDATION_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30;
 
 @Injectable()
 export class EpiAssignmentsService {
@@ -64,6 +69,8 @@ export class EpiAssignmentsService {
     private readonly documentStorageService: DocumentStorageService,
     private readonly pdfService: PdfService,
     private readonly documentGovernanceService: DocumentGovernanceService,
+    @Optional()
+    private readonly publicValidationGrantService?: PublicValidationGrantService,
   ) {}
 
   async create(
@@ -570,18 +577,29 @@ export class EpiAssignmentsService {
 
     this.assertReadyForFinalDocument(assignment);
 
+    const documentCode = this.buildDocumentCode(assignment);
+    const generatedAt = new Date();
+    const logoDataUri = await this.resolveCompanyLogoDataUri(assignment);
+    const publicValidation = await this.buildPublicValidationPresentation(
+      assignment,
+      documentCode,
+    );
+
     const buffer = await this.pdfService.generateFromHtml(
-      buildEpiAssignmentPdfHtml(assignment, this.buildDocumentCode(assignment)),
+      buildEpiAssignmentPdfHtml(assignment, documentCode, {
+        logoDataUri,
+        generatedAt,
+        validationUrl: publicValidation.url,
+        qrDataUri: publicValidation.qrDataUri,
+      }),
       {
         format: 'A4',
         displayHeaderFooter: true,
         headerTemplate: '<span></span>',
         footerTemplate: INSTITUTIONAL_PDF_FOOTER_TEMPLATE,
-        margin: { top: '14mm', right: '14mm', bottom: '16mm', left: '14mm' },
+        margin: { top: '12mm', right: '14mm', bottom: '16mm', left: '14mm' },
       },
     );
-
-    const documentCode = this.buildDocumentCode(assignment);
     const originalName = `${this.safePdfName(assignment.id)}.pdf`;
     const key = this.documentStorageService.generateDocumentKey(
       assignment.company_id,
@@ -768,6 +786,134 @@ export class EpiAssignmentsService {
         'A ficha de EPI precisa ter assinatura de entrega com hash antes da emissão.',
       );
     }
+  }
+
+  private async resolveCompanyLogoDataUri(
+    assignment: EpiAssignment,
+  ): Promise<string | null> {
+    const storageKey = assignment.company?.logo_storage_key;
+    if (storageKey) {
+      try {
+        const buffer = await this.documentStorageService.downloadFileBuffer(
+          this.documentStorageService.referenceForExistingObject(
+            storageKey,
+            { resourceType: 'company', resourceId: assignment.company_id },
+            'p1-document-storage-downloadFileBuffer',
+          ),
+        );
+        if (buffer.length > 0 && buffer.length <= MAX_COMPANY_LOGO_BYTES) {
+          const mimeType = this.resolveSupportedImageMimeType(buffer);
+          if (mimeType) {
+            return `data:${mimeType};base64,${buffer.toString('base64')}`;
+          }
+        }
+      } catch {
+        this.logger.warn(
+          `Falha ao resolver logo da empresa para PDF da ficha EPI ${assignment.id}`,
+        );
+      }
+    }
+
+    const inlineLogo = assignment.company?.logo_url?.trim();
+    if (
+      inlineLogo &&
+      /^data:image\/(?:png|jpeg|jpg|webp);base64,/i.test(inlineLogo)
+    ) {
+      return inlineLogo;
+    }
+
+    return null;
+  }
+
+  private resolveSupportedImageMimeType(
+    buffer: Buffer,
+  ): 'image/png' | 'image/jpeg' | 'image/webp' | null {
+    if (
+      buffer.length >= 8 &&
+      buffer
+        .subarray(0, 8)
+        .equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+    ) {
+      return 'image/png';
+    }
+    if (
+      buffer.length >= 3 &&
+      buffer[0] === 0xff &&
+      buffer[1] === 0xd8 &&
+      buffer[2] === 0xff
+    ) {
+      return 'image/jpeg';
+    }
+    if (
+      buffer.length >= 12 &&
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    ) {
+      return 'image/webp';
+    }
+    return null;
+  }
+
+  private async buildPublicValidationPresentation(
+    assignment: Pick<EpiAssignment, 'id' | 'company_id'>,
+    documentCode: string,
+  ): Promise<{ url: string | null; qrDataUri: string | null }> {
+    const portalOrigin = this.resolvePublicValidationPortalOrigin();
+    if (!portalOrigin || !this.publicValidationGrantService) {
+      return { url: null, qrDataUri: null };
+    }
+
+    try {
+      const token = await this.publicValidationGrantService.issueToken({
+        code: documentCode,
+        companyId: assignment.company_id,
+        documentId: assignment.id,
+        portal: 'epi_public_validation',
+        expiresInSeconds: PUBLIC_VALIDATION_TOKEN_TTL_SECONDS,
+      });
+      const validationUrl = new URL(
+        `/validar/${encodeURIComponent(documentCode)}`,
+        portalOrigin,
+      );
+      validationUrl.searchParams.set('token', token);
+      const url = validationUrl.toString();
+      const qrDataUri = await QRCode.toDataURL(url, {
+        errorCorrectionLevel: 'M',
+        margin: 1,
+        width: 256,
+        color: { dark: '#0F2036', light: '#FFFFFF' },
+      });
+      return { url, qrDataUri };
+    } catch (error) {
+      this.logger.warn({
+        event: 'epi_pdf_public_validation_unavailable',
+        assignmentId: assignment.id,
+        companyId: assignment.company_id,
+        errorMessage: error instanceof Error ? error.message : String(error),
+      });
+      return { url: null, qrDataUri: null };
+    }
+  }
+
+  private resolvePublicValidationPortalOrigin(): string | null {
+    const candidates = [
+      process.env.FRONTEND_URL,
+      process.env.NEXT_PUBLIC_APP_URL,
+      process.env.APP_URL,
+    ];
+    for (const candidate of candidates) {
+      const value = String(candidate || '').trim();
+      if (!value) continue;
+      try {
+        const parsed = new URL(value);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          return parsed.origin;
+        }
+      } catch {
+        // Ignore invalid origin and try next candidate
+      }
+    }
+    return null;
   }
 
   private buildDocumentCode(assignment: EpiAssignment): string {

@@ -1193,6 +1193,10 @@ async function main() {
     assinatura_tecnico_auditor: null,
     assinatura_gestao: null,
     company_id: 'EMP-001',
+    company: {
+      razao_social: syntheticCompanyName,
+      cnpj: formatCnpj(syntheticCnpjValue),
+    },
     site_id: 'SITE-001',
     site: { nome: 'Unidade Sintética Norte' },
   };
@@ -1835,6 +1839,22 @@ async function main() {
     nc.codigo_nc,
     'portrait',
     async (ctx, code) => {
+      applyWinAnsiFallbackToDoc(ctx.doc);
+      ctx.standardLayout = true;
+      ctx.y = applyInstitutionalDocumentHeader(ctx, {
+        title: 'RELATÓRIO DE NÃO CONFORMIDADE',
+        subtitle: '',
+        code,
+        codeLabel: 'Código',
+        date: formatDate(nc.data_identificacao),
+        dateLabel: 'Data',
+        status: 'Aberta',
+        version: '1',
+        company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
+        site: nc.site?.nome || nc.local_setor_area,
+        logoUrl: syntheticLogoDataUrl,
+        compactOnRepeat: false,
+      });
       await drawNcBlueprint(
         ctx,
         autoTable,
@@ -2307,6 +2327,22 @@ async function main() {
     nc.codigo_nc,
     'portrait',
     async (ctx, code) => {
+      applyWinAnsiFallbackToDoc(ctx.doc);
+      ctx.standardLayout = true;
+      ctx.y = applyInstitutionalDocumentHeader(ctx, {
+        title: 'RELATÓRIO DE NÃO CONFORMIDADE',
+        subtitle: '',
+        code,
+        codeLabel: 'Código',
+        date: formatDate(ncDraft.data_identificacao),
+        dateLabel: 'Data',
+        status: 'Aberta',
+        version: '1',
+        company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
+        site: ncDraft.site?.nome || ncDraft.local_setor_area,
+        logoUrl: syntheticLogoDataUrl,
+        compactOnRepeat: false,
+      });
       await drawNcBlueprint(
         ctx,
         autoTable,
