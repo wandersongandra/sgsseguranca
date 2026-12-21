@@ -176,16 +176,12 @@ function measureRowGroups(
   const rowMetrics: RowMetric[] = fields.map((field) => {
     const safeLabel = softWrapLongTokens(field.label.toUpperCase());
     const safeValue = softWrapLongTokens(sanitize(field.value));
-    if (ctx.standardLayout) {
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(theme.typography.caption);
-    }
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(theme.typography.caption);
     const labelLines = doc.splitTextToSize(safeLabel, colWidth - 10) as string[];
     const measureTone = Boolean(field.tone && field.tone !== "default");
-    if (ctx.standardLayout) {
-      doc.setFont("helvetica", measureTone ? "bold" : "normal");
-      doc.setFontSize(theme.typography.body);
-    }
+    doc.setFont("helvetica", measureTone ? "bold" : "normal");
+    doc.setFontSize(theme.typography.body);
     const valueLines = doc.splitTextToSize(safeValue, colWidth - 10) as string[];
     const rowHeight =
       padding.top +
