@@ -1146,6 +1146,7 @@ function rejoinWrappedUrl(
   start: string,
 ): string {
   let candidate = start;
+  let continuation = '';
   // Rejoin wrapped URL continuation lines (up to 20 lines for narrow columns)
   for (
     let j = startIndex + 1;
@@ -1158,8 +1159,10 @@ function rejoinWrappedUrl(
     );
     if (!fragment) break;
     candidate += fragment;
+    continuation += fragment;
   }
-  return candidate;
+  // Only the continuation: the caller already has the start of the URL.
+  return continuation;
 }
 
 function extractPrintedValidationTarget(
