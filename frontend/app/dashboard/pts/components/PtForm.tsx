@@ -863,7 +863,7 @@ export function PtForm({ id }: PtFormProps) {
         ? adverseChecklistItems > 0 || unansweredChecklistItems > 0
           ? 'Respostas críticas ou pendentes precisam ser resolvidas antes do fechamento.'
           : 'Os checklists estão consistentes para seguir ao fechamento.'
-        : readyForRelease
+        : readinessDisplay.ready
           ? 'A PT está consistente para salvamento final e emissão do documento.'
           : 'Revise o painel de prontidão para remover os bloqueios antes de salvar.';
   const currentStepSupportingNoteToneClass =
@@ -872,7 +872,7 @@ export function PtForm({ id }: PtFormProps) {
         ? 'border-[color:var(--ds-color-warning)]/20 bg-[color:var(--ds-color-warning-subtle)] text-[color:var(--ds-color-warning)]'
         : 'border-[color:var(--ds-color-success)]/20 bg-[color:var(--ds-color-success-subtle)] text-[color:var(--ds-color-success)]'
       : currentStep === 3
-        ? readyForRelease
+        ? readinessDisplay.ready
           ? 'border-[color:var(--ds-color-success)]/20 bg-[color:var(--ds-color-success-subtle)] text-[color:var(--ds-color-success)]'
           : 'border-[color:var(--ds-color-warning)]/20 bg-[color:var(--ds-color-warning-subtle)] text-[color:var(--ds-color-warning)]'
         : 'border-[color:var(--ds-color-info)]/18 bg-[color:var(--ds-color-info-subtle)] text-[color:var(--ds-color-info)]';
@@ -2523,8 +2523,8 @@ export function PtForm({ id }: PtFormProps) {
                         Use o painel lateral para revisar bloqueios, assinaturas pendentes e confirmar se a PT já pode seguir para o salvamento final.
                       </p>
                     </div>
-                    <StatusPill tone={readyForRelease ? 'success' : 'warning'}>
-                      {readyForRelease ? 'Liberável' : `${readinessBlockers.length} bloqueio(s)`}
+                    <StatusPill tone={readinessDisplay.ready ? 'success' : 'warning'}>
+                      {readinessDisplay.statusLabel}
                     </StatusPill>
                   </div>
                 </div>
