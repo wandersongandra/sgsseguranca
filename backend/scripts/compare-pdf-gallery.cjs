@@ -306,7 +306,39 @@ function extractPdfText(pdfPath) {
   });
 }
 
-function tokenizePdfText(rawText) {
+function normalizeDigitIdentifiers(text) {
+  // Normalize formatted CNPJ (00.000.000/0000-00), CPF (000.000.000-00) and
+  // Brazilian phone numbers ((00) 90000-0000 / 00 9000-0000) to digits only so
+  // visual formatting never forces a raw value into a document.
+  return text
+    .replace(/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g, (m) =>
+      m.replace(/\D/g, ''),
+    )
+    .replace(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, (m) =>
+      m.replace(/\D/g, ''),
+    )
+    .replace(/(?:\+?55\s*)?\(?\d{2}\)?\s*9?\d{4}-\d{4}\b/g, (m) =>
+      m.replace(/\D/g, ''),
+    )
+    .replace(/\b9?\d{4}-\d{4}\b/g, (m) => m.replace(/\D/g, ''));
+}
+
+function normalizeToken(token) {
+  // Also normalize any standalone CNPJ/CPF/phone-like numeric token (8-14 digits
+  // with punctuation, excluding dd/mm/yyyy dates) to digits only.
+  if (
+    /^[0-9][0-9./-]*[0-9]$/.test(token) &&
+    !/^\d{2}\/\d{2}\/\d{4}$/.test(token)
+  ) {
+    const digits = token.replace(/\D/g, '');
+    if (digits.length >= 8 && digits.length <= 14) {
+      return digits;
+    }
+  }
+  return token;
+}
+
+function normalizePdfTextForDiff(rawText) {
   let text = String(rawText || '');
   // Strip multi-line wrapped verification/QR URLs (absolute or relative)
   text = text.replace(
@@ -324,10 +356,22 @@ function tokenizePdfText(rawText) {
   // Strip per-run datetime-with-seconds (e.g. Date.now() - 5h crossing midnight) and bare times
   text = text.replace(/\b\d{2}\/\d{2}\/20\d{2},?\s+\d{1,2}:\d{2}:\d{2}\b/g, ' ');
   text = text.replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ');
-  // Strip UUIDs and hex hashes
+  // Strip UUIDs and hex hashes (including line-wrapped SHA-256 prefixes)
   text = text.replace(
     /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
     ' ',
+  );
+  text = text.replace(
+    /\b[0-9a-f]{2,64}(?:\r?\n[ \t]*[0-9a-f]{2,64})+\b/gi,
+    (m) => {
+      const joined = m.replace(/\s+/g, '');
+      return joined.length >= 16 &&
+        joined.length <= 64 &&
+        /[0-9]/.test(joined) &&
+        /[a-f]/i.test(joined)
+        ? ' '
+        : m;
+    },
   );
   text = text.replace(/\b[0-9a-f]{16,64}\b/gi, ' ');
   // Strip run-specific synthetic generated codes (random hex/alnum suffix)
@@ -336,14 +380,24 @@ function tokenizePdfText(rawText) {
     ' ',
   );
   text = text.replace(/\b(?:apr|nc|dos-emp)-?[0-9a-f]{8,12}\b/gi, ' ');
+  text = normalizeDigitIdentifiers(text);
   text = text
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
   // Normalize version notation ("Rev. N" / "Rev N" <-> "vN") so version numbers remain real data tokens
   text = text.replace(/\brev\.?\s*(\d+)\b/g, 'v$1');
+  return text;
+}
+
+function tokenizePdfText(rawText) {
+  const text = normalizePdfTextForDiff(rawText);
   const matches = text.match(/[a-z0-9]+(?:[\/.-][a-z0-9]+)*/g) || [];
-  return new Set(matches);
+  return new Set(matches.map(normalizeToken));
+}
+
+function buildCompactPdfText(rawText) {
+  return normalizePdfTextForDiff(rawText).replace(/\s+/g, '');
 }
 
 function findPdfPathForSlug(runDir, slug) {
@@ -353,11 +407,90 @@ function findPdfPathForSlug(runDir, slug) {
   return fs.existsSync(pdfPath) ? pdfPath : null;
 }
 
-function diffDocumentTokens(beforeTokens, afterTokens, globalAllow, docAllow) {
+const PT_WEEKDAYS = [
+  'domingo',
+  'segunda-feira',
+  'terca-feira',
+  'quarta-feira',
+  'quinta-feira',
+  'sexta-feira',
+  'sabado',
+];
+
+function computeUtcDayDelta(beforeIso, afterIso) {
+  if (!beforeIso || !afterIso) return 0;
+  const b = new Date(beforeIso);
+  const a = new Date(afterIso);
+  if (Number.isNaN(b.getTime()) || Number.isNaN(a.getTime())) return 0;
+  const bDay = Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate());
+  const aDay = Date.UTC(a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate());
+  return Math.round((aDay - bDay) / 86400000);
+}
+
+function shiftBrDate(token, deltaDays) {
+  const m = /^(\d{2})\/(\d{2})\/(20\d{2})$/.exec(token);
+  if (!m) return null;
+  const dt = new Date(Date.UTC(Number(m[3]), Number(m[2]) - 1, Number(m[1])));
+  if (Number.isNaN(dt.getTime())) return null;
+  dt.setUTCDate(dt.getUTCDate() + deltaDays);
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  return `${dd}/${mm}/${dt.getUTCFullYear()}`;
+}
+
+function getIsoWeekLabel(isoStr) {
+  if (!isoStr) return null;
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return null;
+  const utc = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const dayNum = utc.getUTCDay() || 7;
+  utc.setUTCDate(utc.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((utc - yearStart) / 86400000 + 1) / 7);
+  return `${String(weekNo).padStart(2, '0')}/${utc.getUTCFullYear()}`;
+}
+
+function matchesShiftedSyntheticDate(token, afterTokens, options) {
+  const deltaDays = options?.deltaDays || 0;
+  if (!deltaDays) return false;
+  const shiftedDate = shiftBrDate(token, deltaDays);
+  if (shiftedDate && afterTokens.has(shiftedDate)) return true;
+  const weekdayIdx = PT_WEEKDAYS.indexOf(token);
+  if (weekdayIdx >= 0) {
+    const shiftedWeekday =
+      PT_WEEKDAYS[((weekdayIdx + deltaDays) % 7 + 7) % 7];
+    if (afterTokens.has(shiftedWeekday)) return true;
+  }
+  if (
+    options?.beforeIsoWeek &&
+    options?.afterIsoWeek &&
+    token === options.beforeIsoWeek &&
+    afterTokens.has(options.afterIsoWeek)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function diffDocumentTokens(
+  beforeTokens,
+  afterTokens,
+  globalAllow,
+  docAllow,
+  options = {},
+) {
+  const afterCompactText =
+    typeof options === 'string' ? options : options?.afterCompactText || '';
   const allowlistedMissing = [];
   const unexpectedMissing = [];
   for (const token of [...beforeTokens].sort()) {
     if (afterTokens.has(token)) continue;
+    // Treat a token as present if it survives when whitespace is removed
+    // (handles line-wrap splits such as long filenames wrapped across lines).
+    if (afterCompactText && afterCompactText.includes(token)) continue;
+    // When BEFORE and AFTER runs span different UTC calendar days, accept
+    // synthetic fixture dates that shifted by the exact inter-run day delta.
+    if (matchesShiftedSyntheticDate(token, afterTokens, options)) continue;
     const isAllowed = globalAllow.has(token) || docAllow.has(token);
     (isAllowed ? allowlistedMissing : unexpectedMissing).push(token);
   }
@@ -370,17 +503,30 @@ function runDataLossCheck(beforeRun, afterRun) {
   const sharedSlugs = afterRun.slugs.filter((slug) => beforeSet.has(slug));
   const documents = [];
   let totalUnexpectedTokens = 0;
+  const deltaDays = computeUtcDayDelta(
+    beforeRun.generatedAt,
+    afterRun.generatedAt,
+  );
+  const beforeIsoWeek = getIsoWeekLabel(beforeRun.generatedAt);
+  const afterIsoWeek = getIsoWeekLabel(afterRun.generatedAt);
 
   for (const slug of sharedSlugs) {
     const beforePdf = findPdfPathForSlug(beforeRun.dir, slug);
     const afterPdf = findPdfPathForSlug(afterRun.dir, slug);
     if (!beforePdf || !afterPdf) continue;
 
+    const afterRawText = extractPdfText(afterPdf);
     const diff = diffDocumentTokens(
       tokenizePdfText(extractPdfText(beforePdf)),
-      tokenizePdfText(extractPdfText(afterPdf)),
+      tokenizePdfText(afterRawText),
       allowlist.global,
       allowlist.documents[slug] || new Set(),
+      {
+        afterCompactText: buildCompactPdfText(afterRawText),
+        deltaDays,
+        beforeIsoWeek,
+        afterIsoWeek,
+      },
     );
     totalUnexpectedTokens += diff.unexpectedMissing.length;
     documents.push({ slug, ...diff });
@@ -420,6 +566,43 @@ function appendDataLossSummaryLines(lines, report) {
   }
 }
 
+function readLongTextCompleteness(runDir) {
+  try {
+    const manifest = readManifestMeta(runDir);
+    return Array.isArray(manifest.longTextCompleteness)
+      ? manifest.longTextCompleteness
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function appendLongTextCompletenessLines(lines, entries) {
+  lines.push('### Variantes de texto longo: todas as palavras presentes', '');
+  if (!entries.length) {
+    lines.push('- Nenhuma variante de texto longo registrada.', '');
+    return;
+  }
+  const failed = entries.filter((entry) => entry.status !== 'PASS');
+  lines.push(
+    '- Status: **' + (failed.length === 0 ? 'PASS' : 'FAIL') + '**',
+    '',
+    '| Arquivo | Palavras distintas conferidas | Status |',
+    '|---|---:|---|',
+    ...entries.map(
+      (entry) =>
+        '| ' +
+        entry.filename +
+        ' | ' +
+        entry.checkedWords +
+        ' | ' +
+        entry.status +
+        ' |',
+    ),
+    '',
+  );
+}
+
 function writeStepSummary(summary) {
   const stepSummaryPath = process.env.GITHUB_STEP_SUMMARY;
   if (!stepSummaryPath) return;
@@ -450,6 +633,7 @@ function writeStepSummary(summary) {
     '',
   ];
   appendDataLossSummaryLines(lines, summary.dataLossReport);
+  appendLongTextCompletenessLines(lines, summary.longTextCompleteness || []);
   fs.appendFileSync(stepSummaryPath, lines.join('\n'), 'utf8');
 }
 
@@ -482,7 +666,8 @@ function main() {
       ? sha.slice(0, 8)
       : String(manifest.shortSha || 'unknown');
     const slugs = listDocSlugs(dir);
-    return { runId, sha: sha || null, shortSha, dir, slugs };
+    const generatedAt = manifest.generatedAt || null;
+    return { runId, sha: sha || null, shortSha, dir, slugs, generatedAt };
   });
 
   // Compare every document slug present in the current run (last column).
@@ -566,6 +751,7 @@ function main() {
   }
 
   const dataLossReport = runDataLossCheck(runs[0], currentRun);
+  const longTextCompleteness = readLongTextCompleteness(currentRun.dir);
 
   const summary = {
     generatedAt: new Date().toISOString(),
@@ -580,6 +766,7 @@ function main() {
     totalSheets,
     sheetsWithMissingPages,
     dataLossReport,
+    longTextCompleteness,
   };
 
   fs.writeFileSync(
@@ -594,6 +781,29 @@ function main() {
   console.log(
     `Verificação de perda de dados: ${dataLossReport.checkedDocuments} documentos auditados, ${dataLossReport.totalUnexpectedTokens} token(s) ausente(s) fora da allowlist.`,
   );
+  const longTextFailed =
+    longTextCompleteness.length === 0 ||
+    longTextCompleteness.some((entry) => entry.status !== 'PASS');
+  console.log(
+    'Variantes de texto longo: ' +
+      longTextCompleteness
+        .map(
+          (entry) =>
+            entry.filename +
+            '=' +
+            entry.status +
+            ' (' +
+            entry.checkedWords +
+            ' palavras)',
+        )
+        .join('; '),
+  );
+  if (longTextFailed) {
+    console.error(
+      '::error::Variante de texto longo sem prova de que todas as palavras estão presentes.',
+    );
+    process.exitCode = 1;
+  }
   if (dataLossReport.totalUnexpectedTokens > 0) {
     for (const doc of dataLossReport.documents) {
       if (doc.unexpectedMissing.length > 0) {
@@ -614,5 +824,6 @@ module.exports = {
   diffDocumentTokens,
   loadTextAllowlist,
   runDataLossCheck,
+  buildCompactPdfText,
   tokenizePdfText,
 };

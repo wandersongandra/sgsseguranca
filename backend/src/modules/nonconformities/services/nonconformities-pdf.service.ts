@@ -755,7 +755,7 @@ export class NonConformitiesPdfService {
           `Anexo legado ${index + 1} não incorporado (formato não suportado)`,
         );
       } else {
-        unembeddedAttachments.push(`Referência manual: ${entry.slice(0, 320)}`);
+        unembeddedAttachments.push(`Referência manual: ${entry}`);
       }
     }
 
@@ -1192,7 +1192,15 @@ export class NonConformitiesPdfService {
         `
         : '';
 
-    const companyCnpj = this.textOr(nc.company?.cnpj);
+    const rawCompanyCnpj = this.textOr(nc.company?.cnpj);
+    const companyCnpjDigits = rawCompanyCnpj.replace(/\D/g, '');
+    const companyCnpj =
+      companyCnpjDigits.length === 14
+        ? companyCnpjDigits.replace(
+            /^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,
+            '$1.$2.$3/$4-$5',
+          )
+        : rawCompanyCnpj;
     // Somente a razão social: o CNPJ tem célula própria e não é repetido em EMPRESA.
     const companyName = this.textOr(
       this.stripTrailingCnpj(nc.company?.razao_social, nc.company?.cnpj),

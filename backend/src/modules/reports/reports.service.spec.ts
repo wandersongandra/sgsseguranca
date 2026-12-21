@@ -141,7 +141,7 @@ describe('ReportsService monthly report rendering', () => {
     expect(footerTemplate).toContain('totalPages');
   });
 
-  it('embeds a public validation QR without printing its token', async () => {
+  it('prints the same validation URL that the QR encodes, token included', async () => {
     const previousOrigin = process.env.FRONTEND_URL;
     process.env.FRONTEND_URL = 'https://sgs.test.invalid/base';
 
@@ -166,7 +166,11 @@ describe('ReportsService monthly report rendering', () => {
 
       expect(markup).toContain('data:image/png;base64,');
       expect(markup).toContain('RPT-2026-12-12345678');
-      expect(markup).not.toContain('token-mock');
+      // The public endpoint rejects a code without its token, so the printed
+      // URL must carry it, exactly like the URL inside the QR.
+      expect(markup).toContain(
+        'https://sgs.test.invalid/validar/RPT-2026-12-12345678?token=token-mock',
+      );
       expect(
         internals.publicValidationGrantService.issueToken,
       ).toHaveBeenCalledWith({

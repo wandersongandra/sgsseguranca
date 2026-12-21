@@ -62,10 +62,10 @@ export function drawDocumentIdentityRail(
   const lineHeight = 4.1;
   const wrapped = fields.map((field) => ({
     ...field,
-    lines: (doc.splitTextToSize(
+    lines: doc.splitTextToSize(
       sanitize(field.value),
       colWidth - 8,
-    ) as string[]).slice(0, 2),
+    ) as string[],
   }));
   const maxLines = Math.max(...wrapped.map((field) => field.lines.length), 1);
   const height = 12.8 + maxLines * lineHeight;

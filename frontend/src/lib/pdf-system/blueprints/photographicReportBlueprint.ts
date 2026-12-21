@@ -70,42 +70,10 @@ function buildActivityTone(report: PhotographicReport) {
   return "Operacional";
 }
 
-function buildReportSummary(report: PhotographicReport, totalPhotos: number, totalDays: number) {
-  const areaStatus = sanitize(report.area_status);
-  const shift = sanitize(report.shift);
-  const activity = sanitize(report.activity_type);
-
-  const base =
-    `Relatório fotográfico de ${activity}, com ${totalPhotos} foto(s) distribuída(s) em ${totalDays} data(s) de registro.`;
-  const controlNote =
-    areaStatus === "Loja fechada" || areaStatus === "Área controlada" || shift === "Noturno"
-      ? "O contexto operacional indica ambiente mais controlado, com menor interferência externa e melhores condições para execução segura das atividades."
-      : "O registro foi conduzido em contexto operacional ativo, com observação visual da frente de serviço e rastreabilidade por imagem.";
-
-  return `${base} ${controlNote}`;
-}
-
 function buildGeneralConditions(report: PhotographicReport) {
-  const conditions: string[] = [];
-
-  conditions.push(
+  const conditions: string[] = [
     `Condição da área: ${sanitize(report.area_status)}. Turno: ${sanitize(report.shift)}.`,
-  );
-
-  if (
-    report.area_status === "Loja fechada" ||
-    report.area_status === "Área controlada" ||
-    report.area_status === "Área isolada" ||
-    report.shift === "Noturno"
-  ) {
-    conditions.push(
-      "Considerando o ambiente com controle operacional ampliado, a atividade apresentou menor interferência externa e favoreceu a execução organizada do trabalho.",
-    );
-  } else {
-    conditions.push(
-      "A atividade ocorreu em cenário operacional regular, com acompanhamento visual suficiente para registrar o andamento das frentes de serviço.",
-    );
-  }
+  ];
 
   if (report.general_observations) {
     conditions.push(`Observações do cadastro: ${sanitize(report.general_observations)}.`);
@@ -131,36 +99,14 @@ function buildReportObjective(
     .join(" ");
 }
 
-function buildConsolidatedAssessment(report: PhotographicReport, totalPhotos: number) {
-  if (report.ai_summary) {
-    return sanitize(report.ai_summary);
-  }
-
-  const plural = totalPhotos > 1 ? "registros fotográficos" : "registro fotográfico";
-  return `O conjunto apresenta ${plural} organizado(s), com rastreabilidade documental preservada e aderência ao tipo de atividade informado (${sanitize(report.activity_type)}).`;
-}
-
-function buildTechnicalOpinion(report: PhotographicReport) {
-  const activity = sanitize(report.activity_type);
-  const area = sanitize(report.area_status);
-  const tone = sanitize(report.report_tone);
-
-  return [
-    `O parecer técnico considera a atividade de ${activity} com abordagem compatível ao contexto informado pelo usuário.`,
-    `A condição da área foi registrada como ${area}, com tom editorial ${tone}.`,
-    "Os textos gerados e a seleção fotográfica podem ser ajustados manualmente antes da emissão final, mantendo linguagem objetiva e profissional.",
-  ].join(" ");
+// Sem texto armazenado, a seção não é impressa (drawNarrativeSection omite vazio):
+// nenhum texto pronto de template substitui o dado real.
+function buildConsolidatedAssessment(report: PhotographicReport) {
+  return report.ai_summary ? sanitize(report.ai_summary) : "";
 }
 
 function buildFinalConclusion(report: PhotographicReport) {
-  if (report.final_conclusion) {
-    return sanitize(report.final_conclusion);
-  }
-
-  return [
-    `Conclui-se que o relatório fotográfico da atividade de ${sanitize(report.activity_type)} foi estruturado com organização, rastreabilidade e leitura técnica adequada.`,
-    "O material reúne dados da obra, período, responsáveis e evidências visuais para apoiar o acompanhamento operacional e documental.",
-  ].join(" ");
+  return report.final_conclusion ? sanitize(report.final_conclusion) : "";
 }
 
 function buildPhotoDescription(image: PhotographicReportImage) {
@@ -271,7 +217,7 @@ export async function drawPhotographicReportBlueprint(
       { label: "Turno", value: report.shift },
       { label: "Condição da área", value: report.area_status },
       { label: "Tipo de atividade", value: report.activity_type },
-      { label: "Tom editorial", value: buildActivityTone(report) },
+      { label: "Avaliação geral", value: buildActivityTone(report) },
       { label: "Responsável", value: resolveSafeDisplayName(report.responsible_name) },
       { label: "Empresa executora", value: contractorName },
       { label: "Status", value: report.status },
@@ -287,7 +233,6 @@ export async function drawPhotographicReportBlueprint(
     body: [
       ["Fotos registradas", String(totalPhotos)],
       ["Datas de execução", String(totalDays)],
-      ["Síntese", buildReportSummary(report, totalPhotos, totalDays || 1)],
     ],
     overrides: {
       styles: { fontSize: 8, cellPadding: 2.2 },
@@ -321,12 +266,7 @@ export async function drawPhotographicReportBlueprint(
 
   drawNarrativeSection(ctx, {
     title: "Avaliação consolidada",
-    content: buildConsolidatedAssessment(report, totalPhotos),
-  });
-
-  drawNarrativeSection(ctx, {
-    title: "Parecer técnico",
-    content: buildTechnicalOpinion(report),
+    content: buildConsolidatedAssessment(report),
   });
 
   for (const [index, group] of groups.entries()) {

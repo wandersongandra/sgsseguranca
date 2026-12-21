@@ -96,4 +96,36 @@ describe("drawMetadataGrid", () => {
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.some((value) => value.includes(" "))).toBe(true);
   });
+
+  it("nunca trunca valores longos (10.000+ caracteres) e pagina integralmente sem reticencias", () => {
+    const { ctx, doc } = createMockContext();
+    ctx.y = 30;
+    const lines = Array.from(
+      { length: 120 },
+      (_, idx) =>
+        `Linha ${idx + 1} de acao corretiva detalhada com identificacao unica TOKEN_${String(idx + 1).padStart(3, "0")} para comprovacao integral sem truncamento.`,
+    );
+    const longText = lines.join("\n");
+    expect(longText.length).toBeGreaterThan(10_000);
+
+    drawMetadataGrid(ctx, {
+      title: "Acao definitiva",
+      columns: 2,
+      fields: [
+        { label: "Descricao", value: longText },
+        { label: "Responsavel", value: "Eng. Responsavel" },
+      ],
+    });
+
+    const renderedText = doc.text.mock.calls
+      .flatMap((call) => (Array.isArray(call[0]) ? call[0] : [call[0]]))
+      .map(String)
+      .join("\n");
+
+    expect(doc.addPage).toHaveBeenCalled();
+    expect(renderedText).toContain("TOKEN_001");
+    expect(renderedText).toContain("TOKEN_060");
+    expect(renderedText).toContain("TOKEN_120");
+    expect(renderedText).not.toContain("...");
+  });
 });

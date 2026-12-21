@@ -12,14 +12,6 @@ export function resolveComplianceLabel(score: number | null): string {
   return 'Crítico';
 }
 
-export function resolveComplianceMessage(score: number | null): string {
-  if (score == null) return 'Consolidando dados de conformidade.';
-  if (score >= 85) return 'Excelente aderência operacional. Mantenha o ritmo.';
-  if (score >= 70) return 'Pequenos ajustes elevarão o desempenho.';
-  if (score >= 50) return 'Priorize regularizações para reduzir exposição.';
-  return 'Plano de ação imediato recomendado.';
-}
-
 export interface CalcComplianceScoreInput {
   loading: boolean;
   pendingSummary: DashboardPendingQueueResponse['summary'];

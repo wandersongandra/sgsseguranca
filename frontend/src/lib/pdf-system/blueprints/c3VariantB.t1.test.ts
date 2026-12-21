@@ -205,7 +205,7 @@ describe("Wave C3 Variant B — T1, anti-ID, R13 AI notice & CAT/ARR carry-over"
     expect(printed).not.toContain("EMP-001");
     expect(printed).not.toContain("CRITICIDADE");
     expect(printed).not.toContain("VALIDADE");
-    expect(printed).toContain("TOM EDITORIAL");
+    expect(printed).toContain("AVALIAÇÃO GERAL");
   });
 
   it("Carry-over fixes: archived ARR prints Nível de risco from nivel_risco (never Arquivado) and CAT omits duplicate Criticidade", async () => {

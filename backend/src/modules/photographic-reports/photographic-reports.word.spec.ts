@@ -234,7 +234,10 @@ describe('buildPhotographicReportWordBuffer', () => {
       ).toBeLessThanOrEqual(10_466);
     }
 
-    const highlightIndex = documentXml.indexOf('ATIVIDADE REGISTRADA COM');
+    // C4: o slogan pronto do subtítulo foi removido; a linha azul agora traz só a empresa emitente.
+    expect(documentXml).not.toContain('ATIVIDADE REGISTRADA COM');
+    const highlightIndex = documentXml.indexOf('SGS Segurança LTDA');
+    expect(highlightIndex).toBeGreaterThan(-1);
     const highlightParagraphStart = documentXml.lastIndexOf(
       '<w:p>',
       highlightIndex,

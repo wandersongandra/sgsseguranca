@@ -5,10 +5,6 @@ import type {
   PhotographicReportResponse,
 } from './photographic-reports.types';
 import {
-  PhotographicReportAreaStatus,
-  PhotographicReportShift,
-} from './entities/photographic-report.entity';
-import {
   extractCompanyCnpj,
   resolveCompanyNameWithoutCnpj,
   resolveSafeDisplayName,
@@ -63,6 +59,15 @@ function escapeXml(value: string | number | null | undefined): string {
     .replace(/'/g, '&apos;');
 }
 
+function formatCnpj(value: string): string {
+  const digits = value.replace(/\D/g, '');
+  if (digits.length !== 14) return value;
+  return digits.replace(
+    /^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,
+    '$1.$2.$3/$4-$5',
+  );
+}
+
 function toText(value: string | number | null | undefined): string {
   const normalized = String(value ?? '').trim();
   return normalized.length > 0 ? normalized : '-';
@@ -106,18 +111,6 @@ function buildPeriodLabel(report: PhotographicReportResponse): string {
   const start = formatDate(report.start_date);
   const end = report.end_date ? formatDate(report.end_date) : start;
   return start === end ? start : `${start} a ${end}`;
-}
-
-function buildCoverHighlight(report: PhotographicReportResponse): string {
-  if (
-    report.area_status === PhotographicReportAreaStatus.LOJA_FECHADA ||
-    report.area_status === PhotographicReportAreaStatus.AREA_CONTROLADA ||
-    report.shift === PhotographicReportShift.NOTURNO
-  ) {
-    return 'ATIVIDADE REGISTRADA COM CONTROLE OPERACIONAL, MENOR INTERFERÊNCIA EXTERNA E CONDIÇÕES FAVORÁVEIS PARA EXECUÇÃO SEGURA.';
-  }
-
-  return 'ATIVIDADE REGISTRADA COM ORGANIZAÇÃO OPERACIONAL, CONTROLE DA FRENTE DE SERVIÇO E BOAS CONDIÇÕES DE EXECUÇÃO.';
 }
 
 function groupImagesByDay(
@@ -437,8 +430,8 @@ function buildDocumentBody(
 
   const flattenedImages = options.renderableImages.map((image) => ({
     ...image,
-    positivePoints: (image.ai_positive_points || []).slice(0, 5),
-    recommendations: (image.ai_recommendations || []).slice(0, 5),
+    positivePoints: [...(image.ai_positive_points || [])],
+    recommendations: [...(image.ai_recommendations || [])],
   }));
 
   let mediaIndex = 0;
@@ -481,7 +474,7 @@ function buildDocumentBody(
     ),
   );
   body.push(
-    makeParagraph(`${safeCompanyName} · ${buildCoverHighlight(report)}`, {
+    makeParagraph(`${safeCompanyName}`, {
       bold: true,
       size: 9.5,
       color: '1F4E79',
@@ -502,7 +495,7 @@ function buildDocumentBody(
       [
         ['Código do documento', options.documentCode],
         ['Empresa emitente', safeCompanyName],
-        ['CNPJ', safeCompanyCnpj || '-'],
+        ['CNPJ', safeCompanyCnpj ? formatCnpj(safeCompanyCnpj) : '-'],
         ['Cliente', safeClientName],
         ['Obra', safeProjectName],
         ['Unidade', report.unit_name || '-'],
@@ -517,23 +510,20 @@ function buildDocumentBody(
         ['Empresa executora', safeContractorName],
         ['Turno', report.shift],
         ['Condição da área', report.area_status],
-        ['Tom do relatório', report.report_tone],
+        ['Avaliação geral', report.report_tone],
       ],
       { widths: [3500, 9500] },
     ),
   );
 
   body.push(
-    makeParagraph(
-      `Resumo: ${report.ai_summary || 'Consolidação técnica em andamento'}`,
-      {
-        size: 9.5,
-        spacingAfter: 50,
-      },
-    ),
+    makeParagraph(`Resumo: ${toText(report.ai_summary)}`, {
+      size: 9.5,
+      spacingAfter: 50,
+    }),
   );
   body.push(
-    makeParagraph(`Conclusão: ${report.final_conclusion || 'Em edição'}`, {
+    makeParagraph(`Conclusão: ${toText(report.final_conclusion)}`, {
       size: 9.5,
       spacingAfter: 80,
     }),
@@ -649,7 +639,16 @@ function buildDocumentBody(
   );
   body.push(
     makeParagraph(
-      'O presente relatório fotográfico tem por objetivo documentar visualmente a atividade executada, organizar as evidências por data e apresentar leitura técnica objetiva, com linguagem profissional e compatível com o contexto operacional registrado.',
+      [
+        `Registrar de forma fotográfica a atividade de ${report.activity_type} executada para ${safeClientName}.`,
+        `Obra: ${safeProjectName}.`,
+        report.unit_name ? `Unidade: ${report.unit_name}.` : '',
+        report.location ? `Local específico: ${report.location}.` : '',
+        `Responsável: ${safeResponsibleName}.`,
+        `Empresa executora: ${safeContractorName}.`,
+      ]
+        .filter(Boolean)
+        .join(' '),
       { size: 10.5, spacingAfter: 120 },
     ),
   );
@@ -662,11 +661,10 @@ function buildDocumentBody(
     }),
   );
   body.push(
-    makeParagraph(
-      report.general_observations ||
-        `Atividade de ${report.activity_type.toLowerCase()} executada com registro fotográfico da frente de serviço, evidenciando organização operacional, rastreabilidade e acompanhamento do cenário de campo.`,
-      { size: 10.5, spacingAfter: 120 },
-    ),
+    makeParagraph(toText(report.general_observations), {
+      size: 10.5,
+      spacingAfter: 120,
+    }),
   );
 
   body.push(
@@ -677,7 +675,7 @@ function buildDocumentBody(
     }),
   );
   body.push(
-    makeParagraph(report.ai_summary || buildCoverHighlight(report), {
+    makeParagraph(toText(report.ai_summary), {
       size: 10.5,
       spacingAfter: 120,
     }),
@@ -690,13 +688,6 @@ function buildDocumentBody(
       spacingAfter: 80,
     }),
   );
-  body.push(
-    makeParagraph(
-      'As imagens estão agrupadas por data de atividade para facilitar a leitura operacional e a rastreabilidade do documento.',
-      { size: 10.5, spacingAfter: 120 },
-    ),
-  );
-
   groupedImages.forEach((group) => {
     body.push(
       makeParagraph(
@@ -832,13 +823,6 @@ function buildDocumentBody(
       spacingAfter: 80,
     }),
   );
-  body.push(
-    makeParagraph(
-      'O detalhamento abaixo registra os elementos de cada foto sem repetir as imagens, mantendo a leitura técnica em formato de síntese por registro.',
-      { size: 10.5, spacingAfter: 100 },
-    ),
-  );
-
   flattenedImages.forEach((image) => {
     body.push(
       makeParagraph(
@@ -891,14 +875,10 @@ function buildDocumentBody(
     }),
   );
   body.push(
-    makeParagraph(
-      report.ai_summary ||
-        'Avaliação consolidada pendente de geração automática ou edição manual.',
-      {
-        size: 10.5,
-        spacingAfter: 120,
-      },
-    ),
+    makeParagraph(toText(report.ai_summary), {
+      size: 10.5,
+      spacingAfter: 120,
+    }),
   );
 
   body.push(
@@ -909,11 +889,10 @@ function buildDocumentBody(
     }),
   );
   body.push(
-    makeParagraph(
-      report.final_conclusion ||
-        'Parecer técnico em edição. Utilize a tela de edição para concluir a redação final.',
-      { size: 10.5, spacingAfter: 120 },
-    ),
+    makeParagraph(toText(report.final_conclusion), {
+      size: 10.5,
+      spacingAfter: 120,
+    }),
   );
 
   body.push(
@@ -924,11 +903,10 @@ function buildDocumentBody(
     }),
   );
   body.push(
-    makeParagraph(
-      report.final_conclusion ||
-        'Conclusão final em aberto. Registre ou regenere a síntese antes da finalização.',
-      { size: 10.5, spacingAfter: 120 },
-    ),
+    makeParagraph(toText(report.final_conclusion), {
+      size: 10.5,
+      spacingAfter: 120,
+    }),
   );
 
   // ── Resumo de não conformidades ────────────────────────────────────────

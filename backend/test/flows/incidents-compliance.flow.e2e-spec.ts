@@ -3,6 +3,9 @@ import {
   FlowActor,
   attachFinalPdfAndValidate,
   dateIn,
+  downloadFinalPdf,
+  expectAllWordsInPdf,
+  recordLongTextCompleteness,
   describeFlows,
   today,
   useFlowKit,
@@ -261,6 +264,119 @@ describeFlows(
             endpoint:
               'POST /nonconformities/:id/generate-final-pdf → GET /nonconformities/:id/pdf (sem logo)',
           },
+        });
+      });
+
+      it('gera o PDF final da NC com ações de 10.000 caracteres sem truncamento', async () => {
+        const buildLongAction = (prefix: string): string => {
+          const chunks: string[] = [];
+          let index = 1;
+          while (chunks.join(' ').length < 9_850) {
+            const tag = `${prefix}_${String(index).padStart(3, '0')}`;
+            chunks.push(
+              `Etapa ${tag}: inspeção estrutural da proteção física, validação de intertravamento, registro fotográfico e liberação supervisionada pela equipe de segurança.`,
+            );
+            index += 1;
+          }
+          return chunks.join(' ').slice(0, 10_000).trim();
+        };
+
+        const acaoImediataLonga = buildLongAction('IMEDIATA');
+        const acaoDefinitivaLonga = buildLongAction('DEFINITIVA');
+        const acaoPreventivaLonga = buildLongAction('PREVENTIVA');
+        expect(acaoImediataLonga.length).toBeGreaterThanOrEqual(9_800);
+        expect(acaoDefinitivaLonga.length).toBeGreaterThanOrEqual(9_800);
+        expect(acaoPreventivaLonga.length).toBeGreaterThanOrEqual(9_800);
+
+        const created = await kit.actors.tst.post<StatusBody>(
+          '/nonconformities',
+          {
+            expect: 201,
+            kind: 'issue',
+            document: 'NC (texto longo)',
+            body: {
+              codigo_nc: 'NC-FLOW-LONG-001',
+              tipo: 'Operacional',
+              data_identificacao: today(),
+              local_setor_area: 'Linha de prensas pesadas — Galpão 4',
+              atividade_envolvida: 'Operação e manutenção de prensa hidráulica',
+              responsavel_area: 'Supervisor de turno',
+              auditor_responsavel: 'Técnico SST',
+              descricao:
+                'Desvio de proteção em zona de prensagem exigindo plano de ação detalhado de longa extensão.',
+              evidencia_observada:
+                'Registro técnico com ações imediata, definitiva e preventiva extensas.',
+              condicao_insegura: 'Proteção parcial sem bloqueio completo',
+              requisito_nr: 'NR-12',
+              requisito_item: '12.38',
+              risco_perigo: 'Esmagamento',
+              risco_associado: 'Lesão grave',
+              risco_nivel: 'Alto',
+              acao_imediata_descricao: acaoImediataLonga,
+              acao_imediata_responsavel: 'Manutenção mecânica',
+              acao_imediata_data: today(),
+              acao_imediata_status: 'Concluída',
+              acao_preventiva_medidas: acaoPreventivaLonga,
+              status: 'ABERTA',
+              site_id: kit.tenant().siteId,
+            },
+          },
+        );
+        const longNcId = created.body.id;
+
+        for (const status of ['EM_ANDAMENTO', 'AGUARDANDO_VALIDACAO']) {
+          await kit.actors.tst.patch(`/nonconformities/${longNcId}/status`, {
+            expect: 200,
+            kind: 'transition',
+            body: { status },
+          });
+        }
+        await kit.actors.tst.patch(`/nonconformities/${longNcId}`, {
+          expect: 200,
+          kind: 'transition',
+          body: {
+            acao_definitiva_descricao: acaoDefinitivaLonga,
+            acao_definitiva_responsavel: 'Engenharia de Segurança',
+            acao_definitiva_prazo: dateIn(5),
+            verificacao_resultado: 'Sim',
+            verificacao_evidencias:
+              'Verificação integral em campo concluída sem desvios remanescentes.',
+            verificacao_data: today(),
+            verificacao_responsavel: 'Técnico SST',
+            assinatura_responsavel_area: 'Supervisor de turno',
+            assinatura_tecnico_auditor: 'Técnico SST',
+          },
+        });
+        await kit.actors.tst.patch(`/nonconformities/${longNcId}/status`, {
+          expect: 200,
+          kind: 'transition',
+          body: { status: 'ENCERRADA' },
+        });
+
+        await attachFinalPdfAndValidate(kit, kit.actors.tst, {
+          base: '/nonconformities',
+          id: longNcId,
+          document: 'NC (texto longo)',
+          mode: 'generate',
+          gallery: {
+            filename: 'nc-final-api-texto-longo.pdf',
+            endpoint:
+              'POST /nonconformities/:id/generate-final-pdf → GET /nonconformities/:id/pdf (texto longo 10.000 chars)',
+          },
+        });
+
+        const longPdf = await downloadFinalPdf(kit, kit.actors.tst, {
+          accessPath: `/nonconformities/${longNcId}/pdf`,
+          document: 'NC (texto longo)',
+        });
+        const longNcCheckedWords = await expectAllWordsInPdf(
+          longPdf,
+          `${acaoImediataLonga} ${acaoDefinitivaLonga} ${acaoPreventivaLonga}`,
+          'nc-final-api-texto-longo.pdf',
+        );
+        recordLongTextCompleteness({
+          filename: 'nc-final-api-texto-longo.pdf',
+          checkedWords: longNcCheckedWords,
         });
       });
 

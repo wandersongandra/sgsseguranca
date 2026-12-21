@@ -715,15 +715,30 @@ function drawSignaturesGrid(
   ctx.y = drawStandardSectionBand(doc, ctx.y, 'Assinaturas') + 3;
 
   for (let i = 0; i < signatures.length; i += cols) {
-    ensureStandardSpace(ctx, cardH + 4);
     const pair = signatures.slice(i, i + cols);
+    const measured = pair.map((sig) => {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.2);
+      const nameLines = splitStandardText(doc, sig.name, cardW - 6);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7);
+      const meta = [sig.role, sig.date].filter(Boolean).join(' · ');
+      const metaLines = meta ? splitStandardText(doc, meta, cardW - 6) : [];
+      const rowHeight = Math.max(
+        cardH,
+        24 + nameLines.length * 3.8 + metaLines.length * 3.2 + 3,
+      );
+      return { sig, nameLines, metaLines, rowHeight };
+    });
+    const rowCardH = Math.max(...measured.map((item) => item.rowHeight), cardH);
+    ensureStandardSpace(ctx, rowCardH + 4);
 
-    pair.forEach((sig, idx) => {
+    measured.forEach(({ sig, nameLines, metaLines }, idx) => {
       const x = margin + idx * (cardW + gap);
       doc.setFillColor(...STANDARD_PDF.white);
       doc.setDrawColor(...gridBorder);
       doc.setLineWidth(gridLineWidth);
-      doc.rect(x, ctx.y, cardW, cardH, 'FD');
+      doc.rect(x, ctx.y, cardW, rowCardH, 'FD');
 
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.2);
@@ -751,20 +766,17 @@ function drawSignaturesGrid(
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8.2);
       doc.setTextColor(...inkDark);
-      const nameLines = splitStandardText(doc, sig.name, cardW - 6).slice(0, 1);
       doc.text(nameLines, x + 3, ctx.y + 25.2);
 
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7);
-      doc.setTextColor(...inkMuted);
-      const meta = [sig.role, sig.date].filter(Boolean).join(' · ');
-      if (meta) {
-        const metaLines = splitStandardText(doc, meta, cardW - 6).slice(0, 2);
-        doc.text(metaLines, x + 3, ctx.y + 29.2);
+      if (metaLines.length) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7);
+        doc.setTextColor(...inkMuted);
+        doc.text(metaLines, x + 3, ctx.y + 25.2 + nameLines.length * 3.8 + 0.6);
       }
     });
 
-    ctx.y += cardH + 3.5;
+    ctx.y += rowCardH + 3.5;
   }
 
   ctx.y += 2;

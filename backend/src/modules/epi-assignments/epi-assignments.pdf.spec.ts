@@ -51,6 +51,9 @@ describe('EpiAssignmentsService governed PDF', () => {
           assignment.assinatura_entrega.signature_data,
         );
         expect(html).not.toContain('<script>alert(1)</script>');
+        expect(html).toContain('Assinatura digital');
+        expect(html).toContain('16/08/2026 09:00');
+        expect(html).not.toContain('2026-08-16T12:00:00.000Z');
         return Buffer.from('%PDF-1.7 synthetic');
       });
     const pdfService = {

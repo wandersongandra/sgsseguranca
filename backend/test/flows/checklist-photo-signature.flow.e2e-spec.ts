@@ -5,6 +5,7 @@ import {
   captureGallerySupplement,
   capturePdfGalleryArtifact,
   describeFlows,
+  expectPrintedValidationUrlValid,
   galleryPhotoFixture,
   publicValidationCall,
   SIGNATURE_DATA_URL,
@@ -138,11 +139,13 @@ describeFlows('Fluxos — checklist, relatório fotográfico e assinaturas', () 
         filename: 'checklist-backend-api.pdf',
         elapsedMs: Date.now() - backendPdfStartedAt,
       });
-
       await attachFinalPdfAndValidate(kit, kit.actors.admin, {
         base: '/checklists',
         id: checklistId,
         document: 'Checklist',
+      });
+      await expectPrintedValidationUrlValid(kit, backendChecklistPdf, {
+        document: 'Checklist (backend jsPDF)',
       });
     });
 
@@ -296,6 +299,9 @@ describeFlows('Fluxos — checklist, relatório fotográfico e assinaturas', () 
         endpoint: 'POST /photographic-reports/:id/export/pdf',
         filename: 'relatorio-fotografico-sintetico-api.pdf',
         elapsedMs: Date.now() - pdfStartedAt,
+      });
+      await expectPrintedValidationUrlValid(kit, exported.body, {
+        document: 'Relatório fotográfico',
       });
       const access = await kit.actors.admin.get<{ availability?: string }>(
         `/photographic-reports/${reportId}/pdf`,

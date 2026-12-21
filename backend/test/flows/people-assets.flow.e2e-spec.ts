@@ -6,6 +6,7 @@ import {
   dateIn,
   describeFlows,
   downloadFinalPdf,
+  expectPrintedValidationUrlValid,
   expectRenderedPdf,
   PDF_MINIMAL,
   SIGNATURE_DATA_URL,
@@ -81,6 +82,9 @@ describeFlows(
           },
         });
         await expectRenderedPdf(pdf);
+        await expectPrintedValidationUrlValid(kit, pdf, {
+          document: 'Ficha de EPI',
+        });
         const repeated = await kit.actors.tst.post<{ generated?: boolean }>(
           `/epi-assignments/${assignmentId}/generate-final-pdf`,
           { expect: [200, 201], kind: 'read', body: {} },
@@ -132,6 +136,9 @@ describeFlows(
           },
         });
         await expectRenderedPdf(pdf);
+        await expectPrintedValidationUrlValid(kit, pdf, {
+          document: 'Ficha de EPI (com devolução)',
+        });
 
         // Ficha já devolvida não recebe nova substituição.
         await kit.actors.tst.post(`/epi-assignments/${assignmentId}/replace`, {

@@ -4,6 +4,7 @@ import {
   capturePdfGalleryArtifact,
   describeFlows,
   downloadFinalPdf,
+  expectPrintedValidationUrlValid,
   expectRenderedPdf,
   galleryPhotoFixture,
   printedVerificationLink,
@@ -178,6 +179,7 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
       },
     });
     await expectRenderedPdf(pdf);
+    await expectPrintedValidationUrlValid(kit, pdf, { document: 'APR' });
     expect(link).not.toBeNull();
     const verified = await publicValidationCall<VerifyBody>(kit, {
       path: '/public/aprs/verify',
@@ -270,6 +272,9 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
       },
     });
     await expectRenderedPdf(supersededPdf);
+    await expectPrintedValidationUrlValid(kit, supersededPdf, {
+      document: 'APR (superseded)',
+    });
   });
 
   it('reprova uma APR exigindo motivo', async () => {

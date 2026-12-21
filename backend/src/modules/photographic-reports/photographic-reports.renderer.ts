@@ -3,11 +3,6 @@ import {
   resolveCompanyNameWithoutCnpj,
   resolveSafeDisplayName,
 } from '../../shared/services/pdf-standard-jspdf';
-import {
-  PhotographicReportAreaStatus,
-  PhotographicReportShift,
-  PhotographicReportTone,
-} from './entities/photographic-report.entity';
 import type {
   PhotographicReportDayResponse,
   PhotographicReportImageResponse,
@@ -129,44 +124,6 @@ function buildActivityTone(report: PhotographicReportListItemResponse): string {
   return 'Operacional';
 }
 
-function toneLabel(tone: PhotographicReportTone): string {
-  switch (tone) {
-    case PhotographicReportTone.TECNICO:
-      return 'Técnico';
-    case PhotographicReportTone.PREVENTIVO:
-      return 'Preventivo';
-    default:
-      return 'Positivo';
-  }
-}
-
-/**
- * Contexto de menor interferência externa, na leitura executiva.
- *
- * O blueprint do frontend usa dois conjuntos ligeiramente diferentes: a leitura
- * executiva não considera "Área isolada", a descrição geral considera. A
- * diferença é preservada de propósito — ver `isControlledEnvironment`.
- */
-function hasReducedInterference(
-  report: PhotographicReportListItemResponse,
-): boolean {
-  return (
-    report.area_status === PhotographicReportAreaStatus.LOJA_FECHADA ||
-    report.area_status === PhotographicReportAreaStatus.AREA_CONTROLADA ||
-    report.shift === PhotographicReportShift.NOTURNO
-  );
-}
-
-/** Idem, acrescido de "Área isolada", como na descrição geral do blueprint. */
-function isControlledEnvironment(
-  report: PhotographicReportListItemResponse,
-): boolean {
-  return (
-    hasReducedInterference(report) ||
-    report.area_status === PhotographicReportAreaStatus.AREA_ISOLADA
-  );
-}
-
 export const PHOTOGRAPHIC_REPORT_AI_NOTICE =
   'Nota de transparência (IA): textos descritivos e recomendações deste relatório foram assistidos por inteligência artificial e revisados sob responsabilidade técnica do emitente.';
 
@@ -199,20 +156,6 @@ function renderAiTransparencyNotice(
   return `<p class="ai-notice">${escapeHtml(PHOTOGRAPHIC_REPORT_AI_NOTICE)}</p>`;
 }
 
-function buildExecutiveSummary(
-  report: PhotographicReportListItemResponse,
-  totalPhotos: number,
-  totalDays: number,
-): string {
-  const base =
-    `Relatório fotográfico de ${sanitize(report.activity_type)}, com ` +
-    `${totalPhotos} foto(s) distribuída(s) em ${totalDays} data(s) de registro.`;
-  const controlNote = hasReducedInterference(report)
-    ? 'O contexto operacional indica ambiente mais controlado, com menor interferência externa e melhores condições para execução segura das atividades.'
-    : 'O registro foi conduzido em contexto operacional ativo, com observação visual da frente de serviço e rastreabilidade por imagem.';
-  return `${base} ${controlNote}`;
-}
-
 function buildReportObjective(
   report: PhotographicReportListItemResponse,
 ): string {
@@ -235,16 +178,6 @@ function buildGeneralConditions(
     `Condição da área: ${sanitize(report.area_status)}. Turno: ${sanitize(report.shift)}.`,
   ];
 
-  if (isControlledEnvironment(report)) {
-    conditions.push(
-      'Considerando o ambiente com controle operacional ampliado, a atividade apresentou menor interferência externa e favoreceu a execução organizada do trabalho.',
-    );
-  } else {
-    conditions.push(
-      'A atividade ocorreu em cenário operacional regular, com acompanhamento visual suficiente para registrar o andamento das frentes de serviço.',
-    );
-  }
-
   if (report.general_observations) {
     // O blueprint do frontend concatena "." fixo e produz ".." quando a
     // observação já termina em pontuação; aqui a pontuação final é preservada.
@@ -258,34 +191,18 @@ function buildGeneralConditions(
   return conditions.join(' ');
 }
 
+// Sem texto armazenado, a seção não é impressa (renderNarrative omite vazio):
+// nenhum texto pronto de template substitui o dado real.
 function buildConsolidatedAssessment(
   report: PhotographicReportListItemResponse,
-  totalPhotos: number,
 ): string {
-  if (report.ai_summary) return sanitize(report.ai_summary);
-  const plural =
-    totalPhotos > 1 ? 'registros fotográficos' : 'registro fotográfico';
-  return `O conjunto apresenta ${plural} organizado(s), com rastreabilidade documental preservada e aderência ao tipo de atividade informado (${sanitize(report.activity_type)}).`;
-}
-
-function buildTechnicalOpinion(
-  report: PhotographicReportListItemResponse,
-): string {
-  return [
-    `O parecer técnico considera a atividade de ${sanitize(report.activity_type)} com abordagem compatível ao contexto informado pelo usuário.`,
-    `A condição da área foi registrada como ${sanitize(report.area_status)}, com tom editorial ${sanitize(toneLabel(report.report_tone))}.`,
-    'Os textos gerados e a seleção fotográfica podem ser ajustados manualmente antes da emissão final, mantendo linguagem objetiva e profissional.',
-  ].join(' ');
+  return report.ai_summary ? sanitize(report.ai_summary) : '';
 }
 
 function buildFinalConclusion(
   report: PhotographicReportListItemResponse,
 ): string {
-  if (report.final_conclusion) return sanitize(report.final_conclusion);
-  return [
-    `Conclui-se que o relatório fotográfico da atividade de ${sanitize(report.activity_type)} foi estruturado com organização, rastreabilidade e leitura técnica adequada.`,
-    'O material reúne dados da obra, período, responsáveis e evidências visuais para apoiar o acompanhamento operacional e documental.',
-  ].join(' ');
+  return report.final_conclusion ? sanitize(report.final_conclusion) : '';
 }
 
 function buildDaySummary(
@@ -659,14 +576,14 @@ function renderEvidenceManifest(
       <table class="data-table manifest-table">
         <thead>
           <tr>
-            <th style="width:5%">#</th>
-            <th style="width:11%">Data</th>
-            <th style="width:20%">Arquivo</th>
-            <th style="width:11%">Tipo</th>
+            <th style="width:4%">#</th>
+            <th style="width:10%">Data</th>
+            <th style="width:19%">Arquivo</th>
+            <th style="width:10%">Tipo</th>
             <th style="width:9%">Tamanho</th>
-            <th style="width:16%">Captura</th>
-            <th style="width:14%">Hash SHA-256</th>
-            <th>Geolocalização</th>
+            <th style="width:15%">Captura</th>
+            <th style="width:17%">Hash SHA-256</th>
+            <th style="width:16%">Geolocalização</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
@@ -1273,8 +1190,7 @@ export function buildPhotographicReportHtml(
         background: var(--surface);
         border: 0.3mm solid var(--border);
         border-radius: 0;
-        overflow: hidden;
-        break-inside: avoid;
+        overflow: visible;
       }
       .ds-card-head {
         background: var(--brand) !important;
@@ -1508,8 +1424,14 @@ export function buildPhotographicReportHtml(
       }
       .data-table tbody tr:last-child td { border-bottom: 0; }
 
-      /* O manifesto tem 8 colunas: reduzir o corpo evita quebra feia do hash. */
+      /* O manifesto tem 8 colunas: reduzir o corpo e o cabeçalho evita corte de colunas. */
       .manifest-table { font-size: 7pt; }
+      .manifest-table thead th {
+        font-size: 6.2pt;
+        letter-spacing: 0.02em;
+        padding: 1.8mm 1.5mm;
+        overflow-wrap: break-word;
+      }
       .manifest-table .mono { word-break: break-all; }
       .manifest-notes {
         padding: 2.4mm 3mm 3mm;
@@ -1721,7 +1643,6 @@ export function buildPhotographicReportHtml(
         <div class="ds-card-title">Resumo do registro</div>
       </div>
       <div class="ds-card-body">
-        <p style="margin-bottom:2.4mm;color:var(--text-secondary)">${escapeHtml(buildExecutiveSummary(report, totalPhotos, totalDays || 1))}</p>
         <table class="data-table">
           <thead>
             <tr>
@@ -1771,7 +1692,7 @@ export function buildPhotographicReportHtml(
       { label: 'Turno', value: report.shift },
       { label: 'Condição da área', value: report.area_status },
       { label: 'Tipo de atividade', value: report.activity_type },
-      { label: 'Tom editorial', value: buildActivityTone(report) },
+      { label: 'Avaliação geral', value: buildActivityTone(report) },
       { label: 'Responsável', value: safeResponsibleName },
       { label: 'Empresa executora', value: safeContractorName },
       { label: 'Status', value: report.status },
@@ -1830,8 +1751,7 @@ export function buildPhotographicReportHtml(
       ${renderNarrative('Objetivo do relatório', buildReportObjective(report))}
       ${renderNarrative('Descrição geral da atividade', buildGeneralConditions(report))}
       ${renderNarrative('Observações gerais', report.general_observations)}
-      ${renderNarrative('Avaliação consolidada', buildConsolidatedAssessment(report, totalPhotos))}
-      ${renderNarrative('Parecer técnico', buildTechnicalOpinion(report))}
+      ${renderNarrative('Avaliação consolidada', buildConsolidatedAssessment(report))}
 
       ${
         photoSections ||

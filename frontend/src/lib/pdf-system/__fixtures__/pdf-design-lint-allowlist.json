@@ -7,9 +7,6 @@
   "files": {
     "frontend/src/lib/pdf-system/blueprints/aprBlueprint.ts": {
       "bannedCopy": 1
-    },
-    "frontend/src/lib/pdf-system/blueprints/ncBlueprint.ts": {
-      "bannedCopy": 2
     }
   }
 }

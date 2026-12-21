@@ -14,6 +14,8 @@ export function drawNarrativeSection(
   if (!options.content) return;
   const { doc, margin, contentWidth, theme } = ctx;
 
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(theme.typography.body);
   const lines = (
     doc.splitTextToSize(sanitize(options.content), contentWidth - 10) as unknown[]
   ).map((line) => String(line));

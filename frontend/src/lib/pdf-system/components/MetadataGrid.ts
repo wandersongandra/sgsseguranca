@@ -44,8 +44,6 @@ type RowGroup = {
 
 const LABEL_LINE_HEIGHT = 3.6;
 const VALUE_LINE_HEIGHT = 4.8;
-const MAX_LABEL_LINES = 4;
-const MAX_VALUE_LINES = 16;
 const TITLE_BAR_HEIGHT = 10.5;
 
 const STANDARD_PADDING: RowPadding = {
@@ -98,14 +96,73 @@ function softWrapLongTokens(value: string, maxTokenLength = 26): string {
     .join("\n");
 }
 
-function clampLines(lines: string[], maxLines: number): string[] {
-  if (lines.length <= maxLines) {
-    return lines;
+function computeRowHeight(
+  labelLines: string[],
+  valueLines: string[],
+  padding: RowPadding,
+): number {
+  return (
+    padding.top +
+    labelLines.length * LABEL_LINE_HEIGHT +
+    padding.gap +
+    valueLines.length * VALUE_LINE_HEIGHT +
+    padding.bottom
+  );
+}
+
+function splitTallRowGroup(
+  group: RowGroup,
+  maxRowHeight: number,
+  padding: RowPadding,
+): RowGroup[] {
+  if (group.rowHeight <= maxRowHeight) {
+    return [group];
   }
-  const limited = lines.slice(0, Math.max(1, maxLines));
-  const lastIndex = limited.length - 1;
-  limited[lastIndex] = `${limited[lastIndex]}...`;
-  return limited;
+
+  const maxLabelLines = Math.max(
+    1,
+    ...group.rowData.map((cell) => cell.labelLines.length),
+  );
+  const overhead =
+    padding.top +
+    maxLabelLines * LABEL_LINE_HEIGHT +
+    padding.gap +
+    padding.bottom;
+  const maxLinesPerChunk = Math.max(
+    1,
+    Math.floor((maxRowHeight - overhead) / VALUE_LINE_HEIGHT),
+  );
+  const totalLines = Math.max(
+    1,
+    ...group.rowData.map((cell) => cell.valueLines.length),
+  );
+
+  const chunks: RowGroup[] = [];
+  for (let offset = 0; offset < totalLines; offset += maxLinesPerChunk) {
+    const chunkData: RowMetric[] = group.rowData.map((cell) => {
+      const valueSlice = cell.valueLines.slice(
+        offset,
+        offset + maxLinesPerChunk,
+      );
+      const labelLines =
+        offset === 0
+          ? cell.labelLines
+          : valueSlice.length > 0
+            ? [`${cell.labelLines[0] ?? ""} (CONT.)`.trim()]
+            : [];
+      return {
+        labelLines,
+        valueLines: valueSlice,
+        rowHeight: computeRowHeight(labelLines, valueSlice, padding),
+      };
+    });
+    chunks.push({
+      rowFields: group.rowFields,
+      rowData: chunkData,
+      rowHeight: Math.max(...chunkData.map((x) => x.rowHeight), 11),
+    });
+  }
+  return chunks;
 }
 
 function measureRowGroups(
@@ -119,23 +176,13 @@ function measureRowGroups(
   const rowMetrics: RowMetric[] = fields.map((field) => {
     const safeLabel = softWrapLongTokens(field.label.toUpperCase());
     const safeValue = softWrapLongTokens(sanitize(field.value));
-    if (ctx.standardLayout) {
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(theme.typography.caption);
-    }
-    const labelLines = clampLines(
-      doc.splitTextToSize(safeLabel, colWidth - 10) as string[],
-      MAX_LABEL_LINES,
-    );
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(theme.typography.caption);
+    const labelLines = doc.splitTextToSize(safeLabel, colWidth - 10) as string[];
     const measureTone = Boolean(field.tone && field.tone !== "default");
-    if (ctx.standardLayout) {
-      doc.setFont("helvetica", measureTone ? "bold" : "normal");
-      doc.setFontSize(theme.typography.body);
-    }
-    const valueLines = clampLines(
-      doc.splitTextToSize(safeValue, colWidth - 10) as string[],
-      MAX_VALUE_LINES,
-    );
+    doc.setFont("helvetica", measureTone ? "bold" : "normal");
+    doc.setFontSize(theme.typography.body);
+    const valueLines = doc.splitTextToSize(safeValue, colWidth - 10) as string[];
     const rowHeight =
       padding.top +
       labelLines.length * LABEL_LINE_HEIGHT +
@@ -145,15 +192,21 @@ function measureRowGroups(
     return { labelLines, valueLines, rowHeight };
   });
 
+  const topBound = getTopBound(ctx);
+  const maxRowHeight = Math.max(
+    28,
+    ctx.pageHeight - PDF_SAFE_BOTTOM - topBound - TITLE_BAR_HEIGHT - 4,
+  );
   const groups: RowGroup[] = [];
   for (let i = 0; i < fields.length; i += columns) {
     const rowFields = fields.slice(i, i + columns);
     const rowData = rowMetrics.slice(i, i + columns);
-    groups.push({
+    const group: RowGroup = {
       rowFields,
       rowData,
       rowHeight: Math.max(...rowData.map((x) => x.rowHeight), 11),
-    });
+    };
+    groups.push(...splitTallRowGroup(group, maxRowHeight, padding));
   }
   return groups;
 }
@@ -216,18 +269,22 @@ function renderMetadataChunk(
         doc.line(x, cursorY, x, cursorY + row.rowHeight);
       }
 
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(theme.typography.caption);
-      doc.setTextColor(...theme.tone.textMuted);
-      doc.text(data.labelLines, baseX, baseY);
+      if (data.labelLines.length > 0) {
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(theme.typography.caption);
+        doc.setTextColor(...theme.tone.textMuted);
+        doc.text(data.labelLines, baseX, baseY);
+      }
 
-      const hasSemanticTone = Boolean(field.tone && field.tone !== "default");
-      doc.setFont("helvetica", hasSemanticTone ? "bold" : "normal");
-      doc.setFontSize(theme.typography.body);
-      doc.setTextColor(...resolveFieldToneColor(ctx, field.tone));
-      const valueStart =
-        baseY + data.labelLines.length * LABEL_LINE_HEIGHT + padding.gap;
-      doc.text(data.valueLines, baseX, valueStart);
+      if (data.valueLines.length > 0) {
+        const hasSemanticTone = Boolean(field.tone && field.tone !== "default");
+        doc.setFont("helvetica", hasSemanticTone ? "bold" : "normal");
+        doc.setFontSize(theme.typography.body);
+        doc.setTextColor(...resolveFieldToneColor(ctx, field.tone));
+        const valueStart =
+          baseY + data.labelLines.length * LABEL_LINE_HEIGHT + padding.gap;
+        doc.text(data.valueLines, baseX, valueStart);
+      }
     });
 
     cursorY += row.rowHeight;
@@ -343,14 +400,18 @@ function resolveWidowRowAdjustment(
     return { action: "render", nextCursor };
   }
 
-  const compacted = tryCompactGridToAvoidWidow(
-    ctx,
-    options,
-    columns,
-    colWidth,
-    chunkStart,
-    availableHeight,
-  );
+  const hasSplitRows =
+    rowGroups.length !== Math.ceil(options.fields.length / columns);
+  const compacted = hasSplitRows
+    ? null
+    : tryCompactGridToAvoidWidow(
+        ctx,
+        options,
+        columns,
+        colWidth,
+        chunkStart,
+        availableHeight,
+      );
   if (compacted) {
     const title = isContinuation
       ? `${options.title} (continuação)`
