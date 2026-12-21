@@ -236,11 +236,10 @@ export class ReportsService {
           `/validar/${encodeURIComponent(documentCode)}`,
           portalOrigin,
         );
-        validationUrlText = new URL(
-          `/validar/${encodeURIComponent(documentCode)}`,
-          portalOrigin,
-        ).toString();
         validationUrl.searchParams.set('token', token);
+        // The printed URL is the same one the QR encodes: the public endpoint
+        // rejects a code without its token, so a URL without it never validates.
+        validationUrlText = validationUrl.toString();
         const qrDataUri = await QRCode.toDataURL(validationUrl.toString(), {
           errorCorrectionLevel: 'M',
           margin: 1,

@@ -92,15 +92,9 @@ describeFlows('Fluxos — relatório mensal oficial', () => {
       },
     });
     await expectRenderedPdf(pdf);
-    const validationContext = await kit.actors.admin.get<{
-      token?: string | null;
-    }>(`/reports/${report!.id}/validation-context`, {
-      expect: 200,
-      kind: 'read',
-    });
+    // The printed URL must validate on its own, exactly as a reader types it.
     await expectPrintedValidationUrlValid(kit, pdf, {
       document: 'Relatório mensal oficial',
-      fallbackToken: validationContext.body.token,
     });
   });
 });

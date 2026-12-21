@@ -1101,7 +1101,6 @@ function extractUrlContinuationFragment(
 
 function parsePrintedValidationCandidate(
   candidate: string,
-  allowMissingToken: boolean,
 ): { path: string; code: string; token: string } | null {
   const parseable = /^https?:\/\//i.test(candidate)
     ? candidate
@@ -1115,8 +1114,9 @@ function parsePrintedValidationCandidate(
   }
   const token = parsed.searchParams.get('token')?.trim() ?? '';
   const queryCode = parsed.searchParams.get('code')?.trim() ?? '';
-  const isComplete = (code: string) =>
-    Boolean(code) && Boolean(token || allowMissingToken);
+  // A printed URL only counts when it carries the token: the public
+  // validation endpoint rejects a code without one.
+  const isComplete = (code: string) => Boolean(code) && Boolean(token);
 
   if (parsed.pathname === '/public/aprs/verify') {
     return isComplete(queryCode)
@@ -1167,11 +1167,9 @@ function rejoinWrappedUrl(
 
 function extractPrintedValidationTarget(
   rawText: string,
-  options?: { allowMissingToken?: boolean },
 ): { path: string; code: string; token: string } | null {
   const normalized = rawText.replace(/\r\n/g, '\n').replace(/&amp;/g, '&');
   const lines = normalized.split('\n');
-  const allowMissingToken = Boolean(options?.allowMissingToken);
 
   for (let i = 0; i < lines.length; i += 1) {
     const startMatch =
@@ -1182,10 +1180,7 @@ function extractPrintedValidationTarget(
     const candidate = (
       startMatch[0] + rejoinWrappedUrl(lines, i, startMatch[0])
     ).replace(/[.,;)]+$/, '');
-    const target = parsePrintedValidationCandidate(
-      candidate,
-      allowMissingToken,
-    );
+    const target = parsePrintedValidationCandidate(candidate);
     if (target) return target;
   }
   return null;
@@ -1199,7 +1194,7 @@ function extractPrintedValidationTarget(
 export async function expectPrintedValidationUrlValid(
   kit: FlowKit,
   pdf: Buffer,
-  input: { document: string; fallbackToken?: string | null },
+  input: { document: string },
 ): Promise<{ path: string; code: string }> {
   const parser = new PDFParse({ data: pdf });
   let text: string;
@@ -1210,19 +1205,16 @@ export async function expectPrintedValidationUrlValid(
     await parser.destroy();
   }
 
-  const allowMissingToken = Boolean(input.fallbackToken);
-  let target = extractPrintedValidationTarget(text, { allowMissingToken });
+  let target = extractPrintedValidationTarget(text);
   if (!target && process.env.FLOWS_PDF_RENDERER !== 'chromium') {
-    target = extractPrintedValidationTarget(lastRenderedPdfHtml(), {
-      allowMissingToken,
-    });
+    target = extractPrintedValidationTarget(lastRenderedPdfHtml());
   }
   if (!target) {
     throw new Error(
       `${input.document}: no printed validation URL with code+token found in emitted PDF`,
     );
   }
-  const token = target.token || String(input.fallbackToken ?? '').trim();
+  const token = target.token;
   if (!token) {
     throw new Error(
       `${input.document}: printed validation URL has no token (${target.path} code=${target.code})`,
