@@ -237,7 +237,7 @@ export async function drawAuditBlueprint(
     title: "Evidências fotográficas do checklist",
     items: buildChecklistEvidenceItems(
       audit.checklist_respostas as AuditChecklistAnswerLike[] | undefined,
-    ).slice(0, 24),
+    ),
     strict: false,
   });
 

@@ -25,6 +25,7 @@ const DOCUMENT_REGISTRY_VALIDATION_PORTALS = [
   // próprio portal — reusar aquele faria o token de um valer no outro.
   'report_public_validation',
   'photographic_report_public_validation',
+  'epi_public_validation',
 ];
 
 @Controller('public/documents')

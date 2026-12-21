@@ -244,7 +244,7 @@ export async function generateDailyReportPdf(
       tone: "default",
       autoTable,
       head: [["Tipo", "Título", "Responsável", "Horário"]],
-      body: source.recentActivities.slice(0, 15).map((a) => [
+      body: source.recentActivities.map((a) => [
         resolveActivityType(a.type),
         a.title ?? a.description ?? "-",
         resolveSafeDisplayName(a.user),

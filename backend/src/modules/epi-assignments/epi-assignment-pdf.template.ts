@@ -68,17 +68,41 @@ function formatCalendarDate(value: Date | string | null | undefined): string {
   return `${day}/${month}/${year}`;
 }
 
+const EPI_SIGNATURE_TYPE_LABELS: Record<string, string> = {
+  drawn: 'Assinatura desenhada',
+  draw: 'Assinatura desenhada',
+  digital: 'Assinatura digital',
+  simple: 'Assinatura simples',
+  hmac: 'Assinatura eletrônica por PIN',
+  upload: 'Assinatura anexada',
+  facial: 'Validação facial',
+};
+
+function formatEpiSignatureType(type?: string | null): string {
+  const normalized = String(type || '')
+    .trim()
+    .toLowerCase();
+  if (!normalized) return '-';
+  return EPI_SIGNATURE_TYPE_LABELS[normalized] || String(type).trim();
+}
+
 function formatInstantDateTime(
   value: Date | string | null | undefined,
 ): string {
   if (!value) return '-';
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return '-';
-  return new Intl.DateTimeFormat('pt-BR', {
-    dateStyle: 'short',
-    timeStyle: 'short',
+  const parts = new Intl.DateTimeFormat('pt-BR', {
     timeZone: 'America/Sao_Paulo',
-  }).format(date);
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+  const byType = new Map(parts.map((part) => [part.type, part.value]));
+  return `${byType.get('day')}/${byType.get('month')}/${byType.get('year')} ${byType.get('hour')}:${byType.get('minute')}`;
 }
 
 function renderKeyValueRows(
@@ -388,13 +412,16 @@ export function buildEpiAssignmentPdfHtml(
       label: 'Signatário',
       value: signature?.signer_name || assignment.user?.nome,
     },
-    { label: 'Tipo', value: signature?.signature_type },
+    { label: 'Tipo', value: formatEpiSignatureType(signature?.signature_type) },
     {
       label: 'Hash da assinatura',
       value: signature?.signature_hash,
       mono: true,
     },
-    { label: 'Carimbo emitido em', value: signature?.timestamp_issued_at },
+    {
+      label: 'Carimbo emitido em',
+      value: formatInstantDateTime(signature?.timestamp_issued_at),
+    },
     { label: 'Autoridade do carimbo', value: signature?.timestamp_authority },
     { label: 'Versão do carimbo', value: signature?.timestamp_token_version },
   ]);

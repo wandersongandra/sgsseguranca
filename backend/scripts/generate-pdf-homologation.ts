@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { PDFParse } from 'pdf-parse';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
@@ -234,6 +235,26 @@ const galleryTemplateMetadata: Record<
     document: 'RDO · final assinado (sem logo)',
     endpoint:
       'frontend/src/lib/pdf/rdoGenerator.ts (gerador de modelo sem logo; fallback)',
+  },
+  'nc-template-texto-longo.pdf': {
+    document: 'NC · final (texto longo 10.000 chars)',
+    endpoint:
+      'frontend/src/lib/pdf/nonConformityGenerator.ts (gerador de modelo; texto longo sem truncamento)',
+  },
+  'pt-template-texto-longo.pdf': {
+    document: 'PT · final (texto longo)',
+    endpoint:
+      'frontend/src/lib/pdf/ptGenerator.ts (gerador de modelo; texto longo sem truncamento)',
+  },
+  'rdo-template-texto-longo.pdf': {
+    document: 'RDO · final (texto longo)',
+    endpoint:
+      'frontend/src/lib/pdf/rdoGenerator.ts (gerador de modelo; texto longo sem truncamento)',
+  },
+  'checklist-template-texto-longo.pdf': {
+    document: 'Checklist · final (texto longo)',
+    endpoint:
+      'frontend/src/lib/pdf/checklistGenerator.ts (gerador de modelo; texto longo sem truncamento)',
   },
   'did-template-rascunho.pdf': {
     document: 'DID · rascunho',
@@ -2663,6 +2684,247 @@ async function main() {
         false,
       );
     },
+  );
+
+  const buildLongNarrative = (prefix: string, targetChars: number): string => {
+    const chunks: string[] = [];
+    let index = 1;
+    while (chunks.join(' ').length < targetChars - 160) {
+      const tag = `${prefix}_${String(index).padStart(3, '0')}`;
+      chunks.push(
+        `Registro ${tag}: verificacao detalhada de seguranca operacional, protecoes coletivas, sinalizacao de area, controle documental e acompanhamento integral em campo.`,
+      );
+      index += 1;
+    }
+    return chunks.join(' ').slice(0, targetChars).trim();
+  };
+
+  const assertAllWordsPresentInPdf = async (
+    filename: string,
+    expectedText: string,
+  ): Promise<void> => {
+    const pdfBuffer = fs.readFileSync(path.join(outputDir, filename));
+    const parser = new PDFParse({ data: pdfBuffer });
+    let rawText = '';
+    try {
+      const result = await parser.getText();
+      rawText = result.text || '';
+    } finally {
+      await parser.destroy();
+    }
+    const normalize = (value: string) =>
+      value
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+    const normalizedPdf = normalize(rawText);
+    const compactPdf = normalizedPdf.replace(/\s+/g, '');
+    const words = new Set(
+      normalize(expectedText).match(/[a-z0-9]+(?:[_-][a-z0-9]+)*/g) || [],
+    );
+    const missing: string[] = [];
+    for (const word of words) {
+      if (!normalizedPdf.includes(word) && !compactPdf.includes(word)) {
+        missing.push(word);
+      }
+    }
+    if (missing.length > 0) {
+      throw new Error(
+        `Long-text completeness failed for ${filename}: ${missing.length} words missing (sample: ${missing.slice(0, 10).join(', ')})`,
+      );
+    }
+  };
+
+  // Variante de texto longo: NC com acoes de 10.000 caracteres
+  const ncLongImediata = buildLongNarrative('NCIMEDIATA', 10_000);
+  const ncLongDefinitiva = buildLongNarrative('NCDEFINITIVA', 10_000);
+  const ncLongPreventiva = buildLongNarrative('NCPREVENTIVA', 10_000);
+  const ncLong = {
+    ...nc,
+    codigo_nc: 'NC-2026-LONG-001',
+    acao_imediata_descricao: ncLongImediata,
+    acao_definitiva_descricao: ncLongDefinitiva,
+    acao_preventiva_medidas: ncLongPreventiva,
+  };
+  currentDocument = 'nc-template-texto-longo.pdf';
+  await renderDocument(
+    'nc-template-texto-longo.pdf',
+    'compliance',
+    'NC',
+    ncLong.codigo_nc,
+    'portrait',
+    async (ctx, code) => {
+      applyWinAnsiFallbackToDoc(ctx.doc);
+      ctx.standardLayout = true;
+      ctx.y = applyInstitutionalDocumentHeader(ctx, {
+        title: 'RELATÓRIO DE NÃO CONFORMIDADE',
+        subtitle: '',
+        code,
+        codeLabel: 'Código',
+        date: formatDate(ncLong.data_identificacao),
+        dateLabel: 'Data',
+        status: 'Aberta',
+        version: '1',
+        company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
+        site: ncLong.site?.nome || ncLong.local_setor_area,
+        logoUrl: syntheticLogoDataUrl,
+        compactOnRepeat: false,
+      });
+      await drawNcBlueprint(
+        ctx,
+        autoTable,
+        ncLong as any,
+        code,
+        buildValidationUrl(code),
+      );
+    },
+  );
+  await assertAllWordsPresentInPdf(
+    'nc-template-texto-longo.pdf',
+    `${ncLongImediata} ${ncLongDefinitiva} ${ncLongPreventiva}`,
+  );
+
+  // Variante de texto longo: PT
+  const ptLongDesc = buildLongNarrative('PTLONGO', 3_500);
+  const ptLong = { ...pt, numero: 'PT-2026-LONG-001', descricao: ptLongDesc };
+  currentDocument = 'pt-template-texto-longo.pdf';
+  await renderDocument(
+    'pt-template-texto-longo.pdf',
+    'critical',
+    'PT',
+    ptLong.numero,
+    'portrait',
+    async (ctx, code) => {
+      applyWinAnsiFallbackToDoc(ctx.doc);
+      ctx.standardLayout = true;
+      ctx.y = applyInstitutionalDocumentHeader(ctx, {
+        title: 'PERMISSÃO DE TRABALHO',
+        subtitle: '',
+        code: ptLong.numero,
+        codeLabel: 'Número da PT',
+        date: formatDateTime(ptLong.data_hora_inicio),
+        status: ptLong.status,
+        version: '1',
+        company: syntheticCompanyName,
+        site: ptLong.site.nome,
+        logoUrl: syntheticLogoDataUrl,
+        compactOnRepeat: false,
+      });
+      await drawPtBlueprint(
+        ctx,
+        autoTable,
+        ptLong as any,
+        ptSignatures as any,
+        code,
+        buildValidationUrl(code),
+        {
+          resolveEvidencePhotoDataUrl: async () => syntheticPhotoDataUrl,
+        },
+      );
+    },
+  );
+  await assertAllWordsPresentInPdf('pt-template-texto-longo.pdf', ptLongDesc);
+
+  // Variante de texto longo: RDO
+  const rdoLongObs = buildLongNarrative('RDOLONGO', 3_500);
+  const rdoLong = {
+    ...rdo,
+    numero: 'RDO-2026-LONG-001',
+    observacoes: rdoLongObs,
+  };
+  currentDocument = 'rdo-template-texto-longo.pdf';
+  await renderDocument(
+    'rdo-template-texto-longo.pdf',
+    'operational',
+    'RDO',
+    rdoLong.numero,
+    'portrait',
+    async (ctx, code) => {
+      applyWinAnsiFallbackToDoc(ctx.doc);
+      ctx.standardLayout = true;
+      ctx.y = applyInstitutionalDocumentHeader(ctx, {
+        title: 'RELATÓRIO DIÁRIO DE OBRA',
+        subtitle: '',
+        code: rdoLong.numero,
+        codeLabel: 'Nº',
+        date: formatDate(rdoLong.data),
+        dateLabel: 'Data',
+        status: RDO_STATUS_LABEL[rdoLong.status] ?? rdoLong.status,
+        version: String(rdoLong.version),
+        company: resolveCompanyNameWithoutCnpj(rdoLong.company.razao_social),
+        site: `${rdoLong.site.nome} - ${rdoLong.site.cidade}/${rdoLong.site.estado}`,
+        logoUrl: syntheticLogoDataUrl,
+        compactOnRepeat: false,
+      });
+      await drawRdoBlueprint(
+        ctx,
+        autoTable,
+        rdoLong,
+        [
+          {
+            label: 'Responsavel pela obra',
+            name: 'Responsável Sintético 02',
+            role: `Responsável sintético — CPF ${formatCpf(syntheticCpfValue)}`,
+            date: new Date().toISOString(),
+            image: SYNTHETIC_SIGNATURE_DATA_URL,
+          },
+        ],
+        code,
+        buildValidationUrl(code),
+        undefined,
+        false,
+      );
+    },
+  );
+  await assertAllWordsPresentInPdf('rdo-template-texto-longo.pdf', rdoLongObs);
+
+  // Variante de texto longo: Checklist
+  const chkLongDesc = buildLongNarrative('CHKLONGO', 3_500);
+  const checklistLong = {
+    ...checklist,
+    titulo: 'Checklist de Inspeção — Texto Longo',
+    descricao: chkLongDesc,
+    itens: (checklist.itens || []).map((item: any, idx: number) =>
+      idx === 0 ? { ...item, observacao: chkLongDesc } : item,
+    ),
+  };
+  currentDocument = 'checklist-template-texto-longo.pdf';
+  await renderDocument(
+    'checklist-template-texto-longo.pdf',
+    'operational',
+    'CHK',
+    checklistLong.titulo,
+    'portrait',
+    async (ctx, code) => {
+      applyWinAnsiFallbackToDoc(ctx.doc);
+      ctx.standardLayout = true;
+      ctx.y = applyInstitutionalDocumentHeader(ctx, {
+        title: 'CHECKLIST DE INSPEÇÃO',
+        subtitle: '',
+        code,
+        codeLabel: 'Código',
+        date: formatDate(checklistLong.data),
+        dateLabel: 'Data',
+        status: formatChecklistDocumentStatus(checklistLong.status),
+        version: '1',
+        company: syntheticCompanyName,
+        site: checklistLong.site?.nome,
+        logoUrl: syntheticLogoDataUrl,
+        compactOnRepeat: false,
+      });
+      await drawChecklistBlueprint(
+        ctx,
+        autoTable,
+        checklistLong as any,
+        signatures as any,
+        code,
+        buildValidationUrl(code),
+      );
+    },
+  );
+  await assertAllWordsPresentInPdf(
+    'checklist-template-texto-longo.pdf',
+    chkLongDesc,
   );
 
   fs.writeFileSync(

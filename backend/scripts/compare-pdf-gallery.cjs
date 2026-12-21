@@ -452,13 +452,9 @@ function getIsoWeekLabel(isoStr) {
 
 function matchesShiftedSyntheticDate(token, afterTokens, options) {
   const deltaDays = options?.deltaDays || 0;
-  const shiftedDate = shiftBrDate(token, deltaDays);
-  if (deltaDays && shiftedDate && afterTokens.has(shiftedDate)) return true;
-  // Also accept +1 day on top of deltaDays when a BEFORE date-only column was
-  // shifted -1 day by midnight-UTC->UTC-3 conversion and fixed to calendar date.
-  const tzFixedDate = shiftBrDate(token, deltaDays + 1);
-  if (tzFixedDate && afterTokens.has(tzFixedDate)) return true;
   if (!deltaDays) return false;
+  const shiftedDate = shiftBrDate(token, deltaDays);
+  if (shiftedDate && afterTokens.has(shiftedDate)) return true;
   const weekdayIdx = PT_WEEKDAYS.indexOf(token);
   if (weekdayIdx >= 0) {
     const shiftedWeekday =

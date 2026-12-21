@@ -430,8 +430,8 @@ function buildDocumentBody(
 
   const flattenedImages = options.renderableImages.map((image) => ({
     ...image,
-    positivePoints: (image.ai_positive_points || []).slice(0, 5),
-    recommendations: (image.ai_recommendations || []).slice(0, 5),
+    positivePoints: [...(image.ai_positive_points || [])],
+    recommendations: [...(image.ai_recommendations || [])],
   }));
 
   let mediaIndex = 0;

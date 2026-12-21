@@ -1190,8 +1190,7 @@ export function buildPhotographicReportHtml(
         background: var(--surface);
         border: 0.3mm solid var(--border);
         border-radius: 0;
-        overflow: hidden;
-        break-inside: avoid;
+        overflow: visible;
       }
       .ds-card-head {
         background: var(--brand) !important;

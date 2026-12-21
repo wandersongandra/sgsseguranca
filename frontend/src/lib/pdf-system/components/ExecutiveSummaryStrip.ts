@@ -22,13 +22,6 @@ function toneColor(ctx: PdfContext, tone: ExecutiveMetric["tone"]) {
   return ctx.theme.tone.brand;
 }
 
-function clampLines(lines: string[], maxLines: number) {
-  if (lines.length <= maxLines) return lines;
-  const next = lines.slice(0, maxLines);
-  next[next.length - 1] = `${next[next.length - 1]}...`;
-  return next;
-}
-
 export function drawExecutiveSummaryStrip(
   ctx: PdfContext,
   options: ExecutiveSummaryOptions,
@@ -39,24 +32,21 @@ export function drawExecutiveSummaryStrip(
   const labelLineHeight = 3.1;
   const valueLineHeight = 4.8;
   const summaryLines = options.summary
-    ? clampLines(
-        doc.splitTextToSize(
-          sanitize(options.summary),
-          contentWidth - 10,
-        ) as string[],
-        4,
-      )
+    ? (doc.splitTextToSize(
+        sanitize(options.summary),
+        contentWidth - 10,
+      ) as string[])
     : [];
 
   const metricBlocks = options.metrics.map((metric) => {
-    const labelLines = clampLines(
-      doc.splitTextToSize(metric.label.toUpperCase(), colWidth - 9) as string[],
-      2,
-    );
-    const valueLines = clampLines(
-      doc.splitTextToSize(sanitize(metric.value), colWidth - 9) as string[],
-      3,
-    );
+    const labelLines = doc.splitTextToSize(
+      metric.label.toUpperCase(),
+      colWidth - 9,
+    ) as string[];
+    const valueLines = doc.splitTextToSize(
+      sanitize(metric.value),
+      colWidth - 9,
+    ) as string[];
     const height =
       8.3 +
       labelLines.length * labelLineHeight +

@@ -36,6 +36,7 @@ import { SYNTHETIC_SIGNATURE_DATA_URL } from './synthetic-signature';
 // Public validation tokens need a signing secret. A synthetic one is used when
 // the environment does not provide it (read at call time by the server).
 process.env.VALIDATION_TOKEN_SECRET ||= randomBytes(32).toString('hex');
+process.env.NEXT_PUBLIC_APP_URL ||= 'https://sgs.test.invalid';
 
 export type StepKind =
   'issue' | 'transition' | 'validate' | 'read' | 'deny' | 'setup';
@@ -778,6 +779,9 @@ export async function validateFinalDocument(
   });
   if (input.rendered) {
     await expectRenderedPdf(downloaded);
+    await expectPrintedValidationUrlValid(kit, downloaded, {
+      document: input.document,
+    });
   }
   expectSameHash(
     sha256(downloaded),
@@ -1057,6 +1061,162 @@ export async function expectRenderedPdf(pdf: Buffer): Promise<void> {
     }
   } finally {
     await parser.destroy();
+  }
+}
+
+function resolvePublicEndpointForCode(code: string): string {
+  const normalized = code.trim().toUpperCase();
+  if (normalized.startsWith('CHK-')) return '/public/checklists/validate';
+  if (normalized.startsWith('CAT-')) return '/public/cats/validate';
+  if (normalized.startsWith('DOS-')) return '/public/dossiers/validate';
+  if (normalized.startsWith('APR-')) return '/public/aprs/verify';
+  return '/public/documents/validate';
+}
+
+function extractPrintedValidationTarget(
+  rawText: string,
+): { path: string; code: string; token: string } | null {
+  const normalized = rawText.replace(/\r\n/g, '\n').replace(/&amp;/g, '&');
+  const lines = normalized.split('\n');
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const startMatch =
+      /https?:\/\/[^\s"'<>]+(?:\/validar\/|\/public\/aprs\/verify|\/verify)[^\s"'<>]*/i.exec(
+        lines[i],
+      );
+    if (!startMatch) continue;
+    let candidate = startMatch[0];
+    // Rejoin wrapped URL continuation lines (e.g. long JWT ?token=... wrapped across lines)
+    for (let j = i + 1; j < Math.min(lines.length, i + 8); j += 1) {
+      const next = lines[j].trim();
+      if (!next) break;
+      if (
+        /^[A-Za-z0-9._~:/?#[\]@!/** HTML the PDF renderer received last (mock or real Chromium). */'()*+,;=%-]+$/.test(
+          next,
+        ) &&
+        !next.includes('://') &&
+        !/^(?:Validar|Codigo|Código|Emitido|Este|Tenant|Pagina|Página|SGS)/i.test(
+          next,
+        )
+      ) {
+        candidate += next;
+      } else {
+        break;
+      }
+    }
+    candidate = candidate.replace(/[.,;)]+$/, '');
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.pathname === '/public/aprs/verify') {
+        const code = parsed.searchParams.get('code')?.trim() ?? '';
+        const token = parsed.searchParams.get('token')?.trim() ?? '';
+        if (code && token) return { path: '/public/aprs/verify', code, token };
+      }
+      const validarMatch = /^\/validar\/([^/]+)/i.exec(parsed.pathname);
+      if (validarMatch) {
+        const code = decodeURIComponent(validarMatch[1]).trim();
+        const token = parsed.searchParams.get('token')?.trim() ?? '';
+        if (code && token) {
+          return { path: resolvePublicEndpointForCode(code), code, token };
+        }
+      }
+      if (parsed.pathname === '/verify') {
+        const code = parsed.searchParams.get('code')?.trim() ?? '';
+        const token = parsed.searchParams.get('token')?.trim() ?? '';
+        if (code && token) {
+          return { path: resolvePublicEndpointForCode(code), code, token };
+        }
+      }
+    } catch {
+      // Ignore malformed candidate and keep scanning
+    }
+  }
+  return null;
+}
+
+/**
+ * Extracts the validation URL printed inside an emitted PDF, routes it the
+ * exact way /validar does, calls the public validation endpoint, and asserts
+ * valid === true.
+ */
+export async function expectPrintedValidationUrlValid(
+  kit: FlowKit,
+  pdf: Buffer,
+  input: { document: string },
+): Promise<{ path: string; code: string }> {
+  const parser = new PDFParse({ data: pdf });
+  let text: string;
+  try {
+    const result = await parser.getText();
+    text = result.text || '';
+  } finally {
+    await parser.destroy();
+  }
+
+  let target = extractPrintedValidationTarget(text);
+  if (!target && process.env.FLOWS_PDF_RENDERER !== 'chromium') {
+    target = extractPrintedValidationTarget(lastRenderedPdfHtml());
+  }
+  if (!target) {
+    throw new Error(
+      `${input.document}: no printed validation URL with code+token found in emitted PDF`,
+    );
+  }
+
+  await kit.resetSecurityCounters();
+  const response = await publicValidationCall<PublicValidation>(kit, {
+    path: target.path,
+    query: { code: target.code, token: target.token },
+    expect: [200],
+    kind: 'validate',
+    document: `${input.document} (URL impressa)`,
+  });
+  if (response.body.valid !== true) {
+    throw new Error(
+      `${input.document}: printed validation URL (${target.path} code=${target.code}) answered valid=${String(response.body.valid)}`,
+    );
+  }
+  return { path: target.path, code: target.code };
+}
+
+/**
+ * Asserts that every distinct word of expectedText survives in the extracted
+ * PDF text (with whitespace-stripped fallback for wrapped tokens).
+ */
+export async function expectAllWordsInPdf(
+  pdf: Buffer,
+  expectedText: string,
+  label: string,
+): Promise<void> {
+  if (process.env.FLOWS_PDF_RENDERER !== 'chromium') return;
+  const parser = new PDFParse({ data: pdf });
+  let rawText: string;
+  try {
+    const result = await parser.getText();
+    rawText = result.text || '';
+  } finally {
+    await parser.destroy();
+  }
+  const normalize = (value: string) =>
+    value
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+  const normalizedPdf = normalize(rawText);
+  const compactPdf = normalizedPdf.replace(/\s+/g, '');
+  const words = new Set(
+    normalize(expectedText).match(/[a-z0-9]+(?:[_-][a-z0-9]+)*/g) || [],
+  );
+  const missing: string[] = [];
+  for (const word of words) {
+    if (!normalizedPdf.includes(word) && !compactPdf.includes(word)) {
+      missing.push(word);
+    }
+  }
+  if (missing.length > 0) {
+    throw new Error(
+      `${label}: ${missing.length} words missing from extracted PDF text (sample: ${missing.slice(0, 10).join(', ')})`,
+    );
   }
 }
 

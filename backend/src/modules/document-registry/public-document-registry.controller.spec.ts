@@ -54,6 +54,38 @@ describe('PublicDocumentRegistryController', () => {
     });
   });
 
+  it('aceita o portal epi_public_validation na validação pública', async () => {
+    (documentRegistryService.validatePublicCode as jest.Mock).mockResolvedValue(
+      {
+        valid: true,
+        code: 'EPI-1111111111111111',
+      },
+    );
+    (
+      publicValidationGrantService.assertActiveToken as jest.Mock
+    ).mockResolvedValue({
+      jti: 'grant-epi-1',
+      code: 'EPI-1111111111111111',
+      companyId: 'tenant-1',
+    });
+
+    await expect(
+      controller.validateByCode({
+        code: 'EPI-1111111111111111',
+        token: 'aaa.bbb.ccc',
+      }),
+    ).resolves.toEqual({
+      valid: true,
+      code: 'EPI-1111111111111111',
+    });
+
+    expect(publicValidationGrantService.assertActiveToken).toHaveBeenCalledWith(
+      'aaa.bbb.ccc',
+      'EPI-1111111111111111',
+      expect.arrayContaining(['epi_public_validation']),
+    );
+  });
+
   it('rejeita chamada sem código', async () => {
     await expect(
       controller.validateByCode({ code: '   ', token: 'token' }),

@@ -126,4 +126,23 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
       ).unexpectedMissing,
     ).toContain('27/12/2026');
   });
+
+  it('does not forgive a missing date just because the next calendar day exists', () => {
+    const before = comparator.tokenizePdfText(
+      'Emissão 20/12/2026 Validade 19/12/2027',
+    );
+    const afterNextDay = comparator.tokenizePdfText(
+      'Emissão 20/12/2026 Validade 20/12/2027',
+    );
+
+    expect(
+      comparator.diffDocumentTokens(
+        before,
+        afterNextDay,
+        new Set(),
+        new Set(),
+        { deltaDays: 0 },
+      ).unexpectedMissing,
+    ).toContain('19/12/2027');
+  });
 });

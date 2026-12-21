@@ -1,6 +1,7 @@
 import {
   describeFlows,
   downloadFinalPdf,
+  expectPrintedValidationUrlValid,
   expectRenderedPdf,
   useFlowKit,
 } from './flow-kit';
@@ -91,5 +92,8 @@ describeFlows('Fluxos — relatório mensal oficial', () => {
       },
     });
     await expectRenderedPdf(pdf);
+    await expectPrintedValidationUrlValid(kit, pdf, {
+      document: 'Relatório mensal oficial',
+    });
   });
 });
