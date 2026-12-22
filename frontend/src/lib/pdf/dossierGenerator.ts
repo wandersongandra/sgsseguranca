@@ -1,6 +1,7 @@
 import type { DossierContext } from "@/services/dossiersService";
 import { pdfDocToBase64, type PdfOutputDoc } from "./pdfBase64";
 import { resolveCompanyLogoDataUrl } from "./companyLogo";
+import { resolveValidationContext } from "./validationContext";
 import {
   applyFooterGovernance,
   applyInstitutionalDocumentHeader,
@@ -61,7 +62,12 @@ export async function generateDossierPdf(
   ctx.isDraft = Boolean(options?.draftWatermark);
   ctx.standardLayout = true;
 
-  const code = buildDossierDocumentCode(context);
+  const validationContext = await resolveValidationContext(
+    `dossiers/${context.kind}`,
+    context.id,
+  );
+  const code =
+    validationContext.documentCode || buildDossierDocumentCode(context);
 
   const logoUrl = await resolveCompanyLogoDataUrl({
     logo_url: context.companyLogoUrl,
@@ -90,7 +96,7 @@ export async function generateDossierPdf(
     autoTable,
     context,
     code,
-    buildValidationUrl(code),
+    buildValidationUrl(code, validationContext.token),
   );
 
   applyFooterGovernance(ctx, {

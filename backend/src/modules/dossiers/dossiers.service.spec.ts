@@ -44,6 +44,7 @@ describe('DossiersService bundle resilience', () => {
       storageService as never,
       {} as never,
       {} as never,
+      {} as never,
     );
 
     type BuildDossierBundleArchive = (input: {
@@ -291,6 +292,126 @@ describe('DossiersService bundle resilience', () => {
   });
 });
 
+describe('DossiersService código e token de validação pública', () => {
+  const employeeId = '3f2a9c1e-1111-4111-8111-111111111111';
+  const siteId = '7b4d0e52-2222-4222-8222-222222222222';
+  const pdfFile = {
+    buffer: Buffer.from('synthetic-pdf'),
+    originalname: 'dossie.pdf',
+    mimetype: 'application/pdf',
+  } as Express.Multer.File;
+
+  function createService(registryEntry: { document_code: string } | null) {
+    const issueToken = jest.fn().mockResolvedValue('token-sintetico');
+    const registerFinalDocument = jest.fn(
+      ({ documentCode }: { documentCode: string }) =>
+        Promise.resolve({
+          hash: 'synthetic-hash',
+          registryEntry: { document_code: documentCode },
+        }),
+    );
+    const warn = jest.fn();
+    const service = Object.create(DossiersService.prototype) as DossiersService;
+    Object.assign(service, {
+      usersRepository: {},
+      documentRegistryService: {
+        findByDocument: jest.fn().mockResolvedValue(registryEntry),
+      },
+      documentStorageService: {
+        generateDocumentKey: jest.fn().mockReturnValue('documents/dossie.pdf'),
+        referenceForExistingObject: jest.fn((key: string) => ({ key })),
+        uploadFileWithCapability: jest
+          .fn()
+          .mockResolvedValue({ key: 'documents/dossie.pdf' }),
+      },
+      documentGovernanceService: { registerFinalDocument },
+      publicValidationGrantService: { issueToken },
+      logger: { log: jest.fn(), warn },
+      requireAccessibleEmployee: jest.fn().mockResolvedValue({
+        user: { id: employeeId, nome: 'Colaborador Sintético' },
+        companyId: 'company-1',
+      }),
+      requireAccessibleSite: jest.fn().mockResolvedValue({
+        id: siteId,
+        nome: 'Unidade Sintética',
+        company_id: 'company-1',
+      }),
+    });
+    return { service, issueToken, registerFinalDocument, warn };
+  }
+
+  it('registra na emissão o mesmo código que o PDF do colaborador imprime', async () => {
+    const { service, issueToken, registerFinalDocument } = createService(null);
+
+    const printed = await service.getEmployeeValidationContext(employeeId);
+    const emitted = await service.attachEmployeePdf(employeeId, pdfFile);
+
+    expect(printed.documentCode).toMatch(/^DOS-EMP-3F2A9C1E[0-9A-F]{4}$/);
+    expect(printed.token).toBe('token-sintetico');
+    expect(emitted.documentCode).toBe(printed.documentCode);
+    expect(registerFinalDocument).toHaveBeenCalledWith(
+      expect.objectContaining({ documentCode: printed.documentCode }),
+    );
+    expect(issueToken).toHaveBeenCalledWith({
+      code: printed.documentCode,
+      companyId: 'company-1',
+      portal: 'dossier_public_validation',
+      documentId: employeeId,
+    });
+  });
+
+  it('registra na emissão o mesmo código que o PDF da obra imprime', async () => {
+    const { service, issueToken, registerFinalDocument } = createService(null);
+
+    const printed = await service.getSiteValidationContext(siteId);
+    await service.attachSitePdf(siteId, pdfFile);
+
+    expect(printed.documentCode).toMatch(/^DOS-SIT-7B4D0E52[0-9A-F]{4}$/);
+    expect(registerFinalDocument).toHaveBeenCalledWith(
+      expect.objectContaining({ documentCode: printed.documentCode }),
+    );
+    expect(issueToken).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: printed.documentCode,
+        portal: 'dossier_public_validation',
+        documentId: siteId,
+      }),
+    );
+  });
+
+  it('mantém o código de um dossiê já emitido', async () => {
+    const { service, issueToken } = createService({
+      document_code: 'DOS-EMP-2026-ABCDEFGHIJKL',
+    });
+
+    await expect(
+      service.getEmployeeValidationContext(employeeId),
+    ).resolves.toEqual({
+      documentCode: 'DOS-EMP-2026-ABCDEFGHIJKL',
+      token: 'token-sintetico',
+    });
+    expect(issueToken).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'DOS-EMP-2026-ABCDEFGHIJKL' }),
+    );
+  });
+
+  it('devolve o código sem token quando o grant não pode ser emitido', async () => {
+    const { service, issueToken, warn } = createService(null);
+    issueToken.mockRejectedValue(new Error('indisponível'));
+
+    const context = await service.getEmployeeValidationContext(employeeId);
+
+    expect(context.token).toBeNull();
+    expect(context.documentCode).toMatch(/^DOS-EMP-/);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'dossier_validation_token_unavailable',
+        dossierId: employeeId,
+      }),
+    );
+  });
+});
+
 describe('DossiersService site access scope', () => {
   const tenantService = {
     getContext: jest.fn(() => ({
@@ -321,6 +442,7 @@ describe('DossiersService site access scope', () => {
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
     );
 
   const siteOperations = (service: DossiersService) => [
@@ -328,9 +450,10 @@ describe('DossiersService site access scope', () => {
     () => service.getSitePdfAccess('site-2'),
     () => service.generateSiteBundleArchive('site-2'),
     () => service.getSiteDossierContext('site-2'),
+    () => service.getSiteValidationContext('site-2'),
   ];
 
-  it('não localiza site de outra empresa nos quatro fluxos por site', async () => {
+  it('não localiza site de outra empresa nos fluxos por site', async () => {
     const sitesRepository = { findOne: jest.fn().mockResolvedValue(null) };
     const service = createService(sitesRepository);
 
@@ -342,10 +465,10 @@ describe('DossiersService site access scope', () => {
       where: { id: 'site-2', company_id: 'company-1' },
       relations: ['company'],
     });
-    expect(sitesRepository.findOne).toHaveBeenCalledTimes(4);
+    expect(sitesRepository.findOne).toHaveBeenCalledTimes(5);
   });
 
-  it('não permite site da mesma empresa fora do escopo nos quatro fluxos por site', async () => {
+  it('não permite site da mesma empresa fora do escopo nos fluxos por site', async () => {
     const sitesRepository = {
       findOne: jest.fn().mockResolvedValue({
         id: 'site-2',
@@ -358,6 +481,6 @@ describe('DossiersService site access scope', () => {
       await expect(operation()).rejects.toThrow('Obra/setor nao encontrado.');
     }
 
-    expect(sitesRepository.findOne).toHaveBeenCalledTimes(4);
+    expect(sitesRepository.findOne).toHaveBeenCalledTimes(5);
   });
 });

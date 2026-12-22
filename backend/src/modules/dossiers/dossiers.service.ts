@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { createHash, randomUUID } from 'crypto';
+import { createHash } from 'crypto';
 import { storageKeyFingerprint } from '../../shared/storage/storage-compensation.util';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -17,6 +17,7 @@ import { Cat } from '../cats/entities/cat.entity';
 import { Checklist } from '../checklists/entities/checklist.entity';
 import { cleanupUploadedFile } from '../../shared/storage/storage-compensation.util';
 import { DocumentStorageService } from '../../shared/services/document-storage.service';
+import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
 import { Dds } from '../dds/entities/dds.entity';
@@ -301,6 +302,11 @@ export type SiteDossierContext = DossierDocumentInfo & {
   pendingGovernedDocumentLines: DossierPendingGovernedDocumentLine[];
 };
 
+export type DossierValidationContext = {
+  documentCode: string;
+  token: string | null;
+};
+
 const DOSSIER_RECORD_LIMIT = 500; // Safety limit to prevent memory exhaustion
 const DOSSIER_DEGRADED_ATTACHMENT_URL = 'ANEXO_INDISPONIVEL_STORAGE';
 const DOSSIER_EMPLOYEE_DOCUMENT_TYPE = 'employee_pdf';
@@ -344,7 +350,63 @@ export class DossiersService {
     private readonly documentStorageService: DocumentStorageService,
     private readonly documentGovernanceService: DocumentGovernanceService,
     private readonly documentRegistryService: DocumentRegistryService,
+    private readonly publicValidationGrantService: PublicValidationGrantService,
   ) {}
+
+  /**
+   * Código documental + token de validação pública (grant) do dossiê.
+   * Mesmo padrão do DID e do DDS: o PDF é desenhado antes do envio, então o
+   * código impresso precisa ser o mesmo que a emissão grava no
+   * document_registry. Só assim o QR valida no portal público.
+   */
+  async getEmployeeValidationContext(
+    userId: string,
+  ): Promise<DossierValidationContext> {
+    const { user, companyId } = await this.requireAccessibleEmployee(userId);
+    return this.issueValidationContext('employee', user.id, companyId);
+  }
+
+  async getSiteValidationContext(
+    siteId: string,
+  ): Promise<DossierValidationContext> {
+    const site = await this.requireAccessibleSite(siteId);
+    return this.issueValidationContext('site', site.id, site.company_id);
+  }
+
+  private async issueValidationContext(
+    kind: DossierKind,
+    entityId: string,
+    companyId: string,
+  ): Promise<DossierValidationContext> {
+    const registryEntry = await this.documentRegistryService.findByDocument(
+      'dossier',
+      entityId,
+      this.getDocumentTypeByKind(kind),
+      companyId,
+    );
+    const documentCode =
+      registryEntry?.document_code || this.buildDossierCode(kind, entityId);
+    let token: string | null = null;
+
+    try {
+      token = await this.publicValidationGrantService.issueToken({
+        code: documentCode,
+        companyId,
+        portal: 'dossier_public_validation',
+        documentId: entityId,
+      });
+    } catch (error) {
+      this.logger.warn({
+        event: 'dossier_validation_token_unavailable',
+        kind,
+        dossierId: entityId,
+        companyId,
+        errorMessage: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    return { documentCode, token };
+  }
 
   async attachEmployeePdf(
     userId: string,
@@ -490,15 +552,15 @@ export class DossiersService {
     } = await this.loadEmployeeDossierBundle(userId);
 
     const generatedAt = new Date().toISOString();
-    const registryEntry = await this.documentRegistryService.findByDocument(
-      'dossier',
+    const { documentCode, token } = await this.issueValidationContext(
+      'employee',
       user.id,
-      DOSSIER_EMPLOYEE_DOCUMENT_TYPE,
       user.company_id,
     );
-    const documentCode =
-      registryEntry?.document_code || this.buildEmployeeDossierCode(user.id);
-    const validationUrl = this.buildDossierPublicValidationUrl(documentCode);
+    const validationUrl = this.buildDossierPublicValidationUrl(
+      documentCode,
+      token,
+    );
     const { logoBase64, logoFormat } =
       await this.resolveEmployeeCompanyLogo(user);
 
@@ -524,12 +586,19 @@ export class DossiersService {
     return { filename, buffer };
   }
 
-  private buildDossierPublicValidationUrl(code: string): string {
+  private buildDossierPublicValidationUrl(
+    code: string,
+    token: string | null,
+  ): string {
     const baseUrl =
       process.env.NEXT_PUBLIC_APP_URL?.trim() ||
       process.env.PUBLIC_APP_URL?.trim() ||
       'https://app.sgsseguranca.com.br';
-    return new URL(`/validar/${encodeURIComponent(code)}`, baseUrl).toString();
+    const url = new URL(`/validar/${encodeURIComponent(code)}`, baseUrl);
+    if (token) {
+      url.searchParams.set('token', token);
+    }
+    return url.toString();
   }
 
   private async resolveEmployeeCompanyLogo(
@@ -1959,11 +2028,11 @@ export class DossiersService {
   }
 
   private buildEmployeeDossierCode(userId: string): string {
-    return this.buildTransitionalDossierCode('employee', userId);
+    return this.buildDossierCode('employee', userId);
   }
 
   private buildSiteDossierCode(siteId: string): string {
-    return this.buildTransitionalDossierCode('site', siteId);
+    return this.buildDossierCode('site', siteId);
   }
 
   private buildLegacyDossierCode(kind: DossierKind, id: string): string {
@@ -1971,7 +2040,11 @@ export class DossiersService {
     return kind === 'employee' ? `DOS-EMP-${prefix}` : `DOS-SIT-${prefix}`;
   }
 
-  private buildTransitionalDossierCode(kind: DossierKind, id: string): string {
+  /**
+   * Código oficial do dossiê: determinístico, para que o PDF possa ser
+   * desenhado com o mesmo código que a emissão registra depois.
+   */
+  private buildDossierCode(kind: DossierKind, id: string): string {
     const prefix = id.slice(0, 8).toUpperCase();
     const checksum = createHash('sha256')
       .update(`dossier:${kind}:${id}`)
@@ -1981,29 +2054,6 @@ export class DossiersService {
     return kind === 'employee'
       ? `DOS-EMP-${prefix}${checksum}`
       : `DOS-SIT-${prefix}${checksum}`;
-  }
-
-  private async buildGovernedDossierCode(kind: DossierKind): Promise<string> {
-    const year = new Date().getUTCFullYear();
-    const prefix = kind === 'employee' ? 'DOS-EMP' : 'DOS-SIT';
-
-    for (let attempt = 0; attempt < 6; attempt += 1) {
-      const token = randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase();
-      const code = `${prefix}-${year}-${token}`;
-      const tenantId = this.tenantService.getTenantId();
-      const existing = tenantId
-        ? await this.documentRegistryService.findByCode(code, tenantId, true)
-        : null;
-      if (!existing) {
-        return code;
-      }
-    }
-
-    return `${prefix}-${year}-${createHash('sha256')
-      .update(randomUUID())
-      .digest('hex')
-      .slice(0, 12)
-      .toUpperCase()}`;
   }
 
   private getDocumentTypeByKind(kind: DossierKind): string {
@@ -2144,7 +2194,7 @@ export class DossiersService {
       );
 
     try {
-      const documentCode = await this.buildGovernedDossierCode(input.kind);
+      const documentCode = this.buildDossierCode(input.kind, input.entityId);
       const { hash, registryEntry } =
         await this.documentGovernanceService.registerFinalDocument({
           companyId: input.companyId,

@@ -222,7 +222,41 @@ describeFlows(
       });
     });
 
-    describe('Dossiê do colaborador — PDF backend jsPDF', () => {
+    describe('Dossiê do colaborador e da obra', () => {
+      it('emite o dossiê do colaborador e o código impresso valida no portal', async () => {
+        const userId = kit.user(Role.TRABALHADOR).id;
+        await attachFinalPdfAndValidate(kit, kit.actors.admin, {
+          base: '/dossiers/employee',
+          id: userId,
+          document: 'Dossiê do colaborador',
+          uploadPath: `/dossiers/employee/${userId}/pdf/file`,
+          accessPath: `/dossiers/employee/${userId}/pdf/access`,
+        });
+      });
+
+      it('emite o dossiê da obra e o código impresso valida no portal', async () => {
+        const siteId = kit.tenant().siteId;
+        await attachFinalPdfAndValidate(kit, kit.actors.admin, {
+          base: '/dossiers/site',
+          id: siteId,
+          document: 'Dossiê da obra',
+          uploadPath: `/dossiers/site/${siteId}/pdf/file`,
+          accessPath: `/dossiers/site/${siteId}/pdf/access`,
+        });
+      });
+
+      it('não entrega código nem token de dossiê a outra empresa', async () => {
+        for (const path of [
+          `/dossiers/employee/${kit.user(Role.TRABALHADOR).id}`,
+          `/dossiers/site/${kit.tenant().siteId}`,
+        ]) {
+          await kit.actors.adminB.get(`${path}/validation-context`, {
+            expect: [403, 404],
+            kind: 'deny',
+          });
+        }
+      });
+
       it('emite o PDF sintético do dossiê do colaborador pelo serviço backend', async () => {
         const startedAt = Date.now();
         const dossier = await kit.runInTenant(
@@ -241,6 +275,9 @@ describeFlows(
           },
         );
         expect(dossier.buffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+        await expectPrintedValidationUrlValid(kit, dossier.buffer, {
+          document: 'Dossiê do colaborador (backend jsPDF)',
+        });
         capturePdfGalleryArtifact(dossier.buffer, {
           document: 'Dossiê do colaborador · backend jsPDF',
           endpoint:

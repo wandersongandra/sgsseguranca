@@ -678,6 +678,8 @@ export async function attachFinalPdfAndValidate(
     mode?: 'upload' | 'generate';
     uploadPath?: string;
     generatePath?: string;
+    /** Route that hands out the final PDF, when it is not `<base>/<id>/pdf`. */
+    accessPath?: string;
     gallery?: { filename: string; endpoint: string };
   },
 ): Promise<{ code: string; hash: string | null }> {
@@ -687,6 +689,7 @@ export async function attachFinalPdfAndValidate(
   await kit.resetSecurityCounters();
   let hash: string | null = null;
   let emissionMs = 0;
+  let printed: { code: string; token: string } | undefined;
   if (input.mode === 'generate') {
     const emissionStartedAt = Date.now();
     await actor.post(
@@ -700,6 +703,9 @@ export async function attachFinalPdfAndValidate(
     );
     emissionMs = Date.now() - emissionStartedAt;
   } else {
+    // The client draws the PDF before sending it, so what gets printed is the
+    // code and token known at this point, not the ones read after emission.
+    printed = await readValidationContext(actor, input);
     const pdf = uniquePdf(input.document);
     hash = sha256(pdf);
     await actor.post(input.uploadPath ?? `${input.base}/${input.id}/file`, {
@@ -721,7 +727,9 @@ export async function attachFinalPdfAndValidate(
     base: input.base,
     id: input.id,
     document: input.document,
+    accessPath: input.accessPath,
     uploadedHash: hash,
+    printed,
     rendered: input.mode === 'generate',
     gallery: input.gallery
       ? { ...input.gallery, elapsedMs: emissionMs }
@@ -742,8 +750,11 @@ export async function validateFinalDocument(
     base: string;
     id: string;
     document: string;
+    accessPath?: string;
     /** Hash of the bytes the client uploaded (null when the server rendered). */
     uploadedHash?: string | null;
+    /** Code and token the client had printed on the PDF before the upload. */
+    printed?: { code: string; token: string };
     /** The server rendered the PDF: check it is a real document. */
     rendered?: boolean;
     gallery?: { filename: string; endpoint: string; elapsedMs: number };
@@ -752,7 +763,12 @@ export async function validateFinalDocument(
   await kit.resetSecurityCounters();
   const hash = input.uploadedHash ?? null;
   const context = await readValidationContext(actor, input);
-  const { code, token } = context;
+  if (input.printed && input.printed.code !== context.code) {
+    throw new Error(
+      `${input.document}: the code printed on the PDF (${input.printed.code}) is not the registered one (${context.code})`,
+    );
+  }
+  const { code, token } = input.printed ?? context;
 
   const validation = await validatePublicCode(kit, {
     code,
@@ -773,7 +789,7 @@ export async function validateFinalDocument(
 
   // The bytes a user downloads must be the bytes the portal vouches for.
   const downloaded = await downloadFinalPdf(kit, actor, {
-    accessPath: `${input.base}/${input.id}/pdf`,
+    accessPath: input.accessPath ?? `${input.base}/${input.id}/pdf`,
     document: input.document,
     gallery: input.gallery,
   });
