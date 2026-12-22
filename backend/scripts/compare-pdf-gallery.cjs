@@ -574,6 +574,36 @@ function matchesShiftedSyntheticDate(token, afterTokens, options) {
   return false;
 }
 
+function matchesSplitTableCellToken(token, afterTokens) {
+  // Em tabelas multi-coluna, o pdftotext pode intercalar a coluna vizinha entre
+  // a 1ª e a 2ª linha de uma célula quebrada (ex.: "foto-sintetica-de-" | "image/png" | "seguranca.png"),
+  // enquanto na baseline o Poppler des-hifenizou a mesma célula em "foto-sintetica-deseguranca.png".
+  if (!token || token.length < 10) return false;
+  for (let i = 4; i <= token.length - 4; i += 1) {
+    const left = token.slice(0, i);
+    const right = token.slice(i);
+    if (
+      !/^\d+$/.test(left) &&
+      !/^\d+$/.test(right) &&
+      afterTokens.has(left) &&
+      afterTokens.has(right)
+    ) {
+      return true;
+    }
+    if (
+      token[i] === '-' &&
+      i + 1 <= token.length - 4 &&
+      !/^\d+$/.test(left) &&
+      !/^\d+$/.test(token.slice(i + 1)) &&
+      afterTokens.has(left) &&
+      afterTokens.has(token.slice(i + 1))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function diffDocumentTokens(
   beforeTokens,
   afterTokens,
@@ -600,6 +630,7 @@ function diffDocumentTokens(
     ) {
       continue;
     }
+    if (matchesSplitTableCellToken(token, afterTokens)) continue;
     // When BEFORE and AFTER runs span different UTC calendar days, accept
     // synthetic fixture dates that shifted by the exact inter-run day delta.
     if (matchesShiftedSyntheticDate(token, afterTokens, options)) continue;

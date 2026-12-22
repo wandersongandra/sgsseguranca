@@ -149,11 +149,13 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
     expect(diff.unexpectedMissing).toEqual([]);
   });
 
-  it('matches Poppler de-hyphenated line wraps against hyphenated line breaks without forgiving dropped filenames', () => {
+  it('matches Poppler de-hyphenated line wraps against hyphenated and column-interleaved table wraps without forgiving dropped filenames', () => {
     const before = comparator.tokenizePdfText(
       'Manifesto foto-sintetica-deseguranca.png 9 KB',
     );
     const afterWrapped = 'Manifesto foto-sintetica-de-\nseguranca.png 9 KB';
+    const afterInterleaved =
+      'Manifesto\n\nfoto-sintetica-de-\n\nimage/png\n\nseguranca.png\n\n9 KB';
     const afterDropped = 'Manifesto outro-arquivo.png 9 KB';
 
     expect(
@@ -166,6 +168,20 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
           afterCompactText: comparator.buildCompactPdfText(afterWrapped),
           afterDehyphenatedCompactText:
             comparator.buildDehyphenatedCompactPdfText(afterWrapped),
+        },
+      ).unexpectedMissing,
+    ).toEqual([]);
+
+    expect(
+      comparator.diffDocumentTokens(
+        before,
+        comparator.tokenizePdfText(afterInterleaved),
+        new Set(),
+        new Set(),
+        {
+          afterCompactText: comparator.buildCompactPdfText(afterInterleaved),
+          afterDehyphenatedCompactText:
+            comparator.buildDehyphenatedCompactPdfText(afterInterleaved),
         },
       ).unexpectedMissing,
     ).toEqual([]);
