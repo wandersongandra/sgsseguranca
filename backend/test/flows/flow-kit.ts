@@ -26,6 +26,7 @@ import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import { computeConsentBodyHash } from '../../src/modules/consents/consents.service';
+import { DocumentRegistryEntry } from '../../src/modules/document-registry/entities/document-registry.entity';
 import type { Redis } from 'ioredis';
 import { REDIS_CLIENT_RATE_LIMIT } from '../../src/shared/redis/redis.constants';
 import type { Type } from '@nestjs/common';
@@ -869,6 +870,34 @@ async function expectForgedTokenRefused(
   if (result.status === 200 && result.body.valid !== false) {
     throw new Error(`${input.document}: forged token was accepted`);
   }
+}
+
+/**
+ * The daily routine deletes the stored PDF at `expires_at`, so the deadline must
+ * be exactly the promised number of calendar years after the document date.
+ */
+export async function expectStoredForYears(
+  kit: FlowKit,
+  input: { module: string; entityId: string; years: number },
+): Promise<DocumentRegistryEntry> {
+  const entry = await kit.runInTenant(
+    kit.tenant().companyId,
+    () =>
+      kit
+        .getService(DataSource)
+        .getRepository(DocumentRegistryEntry)
+        .findOneByOrFail({ module: input.module, entity_id: input.entityId }),
+    undefined,
+    { siteScope: 'all' },
+  );
+  const deadline = new Date(entry.document_date ?? NaN);
+  deadline.setFullYear(deadline.getFullYear() + input.years);
+  if (entry.expires_at?.getTime() !== deadline.getTime()) {
+    throw new Error(
+      `${input.module}: stored until ${entry.expires_at?.toISOString() ?? 'no deadline'}, expected ${input.years} years from ${String(entry.document_date)}`,
+    );
+  }
+  return entry;
 }
 
 /**

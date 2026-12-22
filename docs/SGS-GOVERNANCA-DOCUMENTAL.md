@@ -139,6 +139,8 @@ digital possa ser verificada a qualquer tempo, e o QR impresso não pode ser tro
 
 | Documento | Guarda, contada da data do documento | Base |
 |---|---|---|
+| Ficha de EPI | 20 anos | Comprova a troca de EPI declarada no PPP, que a empresa guarda por 20 anos (IN INSS 128/2022, art. 284, § 9º) |
+| Certificado de treinamento | 20 anos | A NR-1 (1.7.3) manda arquivar sem fixar prazo; segue o da ficha de EPI |
 | APR, ARR e PT | 5 anos | NR-35, 35.3.1 "j" (trabalho em altura) |
 | DDS e DID | 2 anos | Nenhuma NR fixa prazo |
 | Demais documentos | 5 anos | Padrão do sistema |
