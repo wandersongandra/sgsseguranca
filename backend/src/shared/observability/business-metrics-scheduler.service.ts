@@ -2,7 +2,7 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
 
-const BUSINESS_METRICS_REPEAT_JOB_ID = 'refresh-business-metrics-gauges-repeat';
+const BUSINESS_METRICS_SCHEDULER_ID = 'refresh-business-metrics-gauges-repeat';
 const BUSINESS_METRICS_BOOTSTRAP_JOB_ID =
   'refresh-business-metrics-gauges-bootstrap';
 const BUSINESS_METRICS_REFRESH_EVERY_MS = 15 * 60 * 1000;
@@ -36,15 +36,8 @@ export class BusinessMetricsSchedulerService implements OnModuleInit {
   ) {}
 
   private async clearScheduledRefreshJobs(): Promise<void> {
-    const repeatableJobs = await this.businessMetricsQueue.getRepeatableJobs();
-    await Promise.all(
-      repeatableJobs
-        .filter(
-          (job) =>
-            job.id === BUSINESS_METRICS_REPEAT_JOB_ID ||
-            job.name === 'refresh-gauges',
-        )
-        .map((job) => this.businessMetricsQueue.removeRepeatableByKey(job.key)),
+    await this.businessMetricsQueue.removeJobScheduler(
+      BUSINESS_METRICS_SCHEDULER_ID,
     );
 
     const queuedJobs = await this.businessMetricsQueue.getJobs(
@@ -55,12 +48,7 @@ export class BusinessMetricsSchedulerService implements OnModuleInit {
     );
     await Promise.all(
       queuedJobs
-        .filter(
-          (job) =>
-            job.name === 'refresh-gauges' &&
-            (job.id === BUSINESS_METRICS_BOOTSTRAP_JOB_ID ||
-              job.id === BUSINESS_METRICS_REPEAT_JOB_ID),
-        )
+        .filter((job) => job.id === BUSINESS_METRICS_BOOTSTRAP_JOB_ID)
         .map((job) => job.remove()),
     );
   }
@@ -86,14 +74,13 @@ export class BusinessMetricsSchedulerService implements OnModuleInit {
         },
       );
 
-      await this.businessMetricsQueue.add(
-        'refresh-gauges',
-        { trigger: 'startup' },
+      await this.businessMetricsQueue.upsertJobScheduler(
+        BUSINESS_METRICS_SCHEDULER_ID,
+        { every: BUSINESS_METRICS_REFRESH_EVERY_MS },
         {
-          jobId: BUSINESS_METRICS_REPEAT_JOB_ID,
-          repeat: { every: BUSINESS_METRICS_REFRESH_EVERY_MS },
-          removeOnComplete: 20,
-          removeOnFail: 20,
+          name: 'refresh-gauges',
+          data: { trigger: 'startup' },
+          opts: { removeOnComplete: 20, removeOnFail: 20 },
         },
       );
 
