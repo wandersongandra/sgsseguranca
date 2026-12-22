@@ -1,12 +1,21 @@
-// APR, ARR e PT: a análise de risco e a permissão de trabalho em altura ficam
-// arquivadas por 5 anos, no mínimo (NR-35, 35.3.1 "j"). Nenhuma NR fixa prazo
-// para DDS e DID.
+// Prazos em dias, com 365 por ano. `addRetentionPeriod` conta os anos cheios
+// pelo calendário.
+//
+// - APR, ARR e PT: a análise de risco e a permissão de trabalho em altura ficam
+//   arquivadas por 5 anos, no mínimo (NR-35, 35.3.1 "j").
+// - EPI: a ficha comprova a troca de EPI declarada no PPP, que a empresa guarda
+//   por 20 anos (IN INSS 128/2022, art. 284, § 9º).
+// - Treinamento: a NR-1 (1.7.3) manda arquivar o certificado sem fixar prazo;
+//   segue o da ficha de EPI.
+// - DDS e DID: nenhuma NR fixa prazo.
 export const DEFAULT_RETENTION_DAYS = {
   apr: 1825, // 5 anos
   dds: 730, // 2 anos
   did: 730, // 2 anos
   arr: 1825, // 5 anos
   pt: 1825, // 5 anos
+  epi: 7300, // 20 anos
+  training: 7300, // 20 anos
   fallback: 1825, // padrão para módulos sem regra dedicada
 } as const;
 
@@ -42,7 +51,28 @@ export function resolveDefaultRetentionDaysForModule(
       return DEFAULT_RETENTION_DAYS.arr;
     case 'pt':
       return DEFAULT_RETENTION_DAYS.pt;
+    case 'epi':
+      return DEFAULT_RETENTION_DAYS.epi;
+    case 'training':
+      return DEFAULT_RETENTION_DAYS.training;
     default:
       return DEFAULT_RETENTION_DAYS.fallback;
   }
+}
+
+/**
+ * Soma o prazo de guarda à data do documento. Ano cheio conta pelo calendário:
+ * em dias corridos, os anos bissextos fariam o prazo vencer antes da hora.
+ */
+export function addRetentionPeriod(
+  documentDate: Date,
+  retentionDays: number,
+): Date {
+  const expiresAt = new Date(documentDate);
+  if (retentionDays % 365 === 0) {
+    expiresAt.setFullYear(expiresAt.getFullYear() + retentionDays / 365);
+  } else {
+    expiresAt.setDate(expiresAt.getDate() + retentionDays);
+  }
+  return expiresAt;
 }

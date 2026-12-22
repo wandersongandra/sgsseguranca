@@ -8,6 +8,7 @@ import {
   downloadFinalPdf,
   expectPrintedValidationUrlValid,
   expectRenderedPdf,
+  expectStoredForYears,
   type FlowActor,
   PDF_MINIMAL,
   SIGNATURE_DATA_URL,
@@ -92,6 +93,15 @@ describeFlows(
         );
         expect(repeated.body.generated).toBe(false);
         await kit.actors.tst.get('/epi-assignments/summary', { expect: 200 });
+      });
+
+      // A ficha comprova a troca de EPI declarada no PPP, guardado por 20 anos.
+      it('guarda a ficha de EPI por 20 anos', async () => {
+        await expectStoredForYears(kit, {
+          module: 'epi',
+          entityId: assignmentId,
+          years: 20,
+        });
       });
 
       // Decisão do responsável: devolução e substituição são eventos novos,
@@ -197,6 +207,14 @@ describeFlows(
             expect.stringContaining(trainingId),
           );
         }
+      });
+
+      it('guarda o certificado por 20 anos', async () => {
+        await expectStoredForYears(kit, {
+          module: 'training',
+          entityId: trainingId,
+          years: 20,
+        });
       });
 
       it('consulta conformidade e vencimentos', async () => {

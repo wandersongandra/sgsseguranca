@@ -328,7 +328,25 @@ describeE2E('RLS — semântica de guardas fail-open (PostgreSQL real)', () => {
       try {
         await client.query('BEGIN');
         await client.query("SET LOCAL app.is_super_admin = 'true'");
+        // Quase todo usuário tem registro de auditoria, e a coluna do autor é
+        // obrigatória: gravar NULL nela derrubava a exclusão inteira.
+        await client.query(
+          `INSERT INTO audit_logs ("userId", user_id, action, entity, "entityId", ip, company_id)
+           VALUES ($1::text, $1::text::uuid, 'CREATE', 'GDPR_E2E', $1::text, '10.0.0.1', $2)`,
+          [userId, companyId],
+        );
         await client.query(`SELECT * FROM gdpr_delete_user_data($1)`, [userId]);
+
+        const audit = await client.query<Record<string, string | null>>(
+          `SELECT "userId", user_id, ip FROM audit_logs WHERE entity = 'GDPR_E2E'`,
+        );
+        expect(audit.rows).toEqual([
+          {
+            userId: '00000000-0000-0000-0000-000000000000',
+            user_id: null,
+            ip: '[LGPD: anonimizado]',
+          },
+        ]);
 
         // Lê o estado final DENTRO da mesma transação, pela conexão que
         // enxerga tudo. Não basta a função responder "completed": o teste

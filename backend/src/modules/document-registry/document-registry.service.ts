@@ -15,6 +15,7 @@ import {
 } from '../../shared/services/document-bundle.service';
 import { DocumentStorageService } from '../../shared/services/document-storage.service';
 import {
+  addRetentionPeriod,
   resolveDefaultRetentionDaysForModule,
   resolveRetentionColumnForModule,
 } from '../../shared/storage/document-retention.constants';
@@ -912,9 +913,7 @@ export class DocumentRegistryService {
       return null;
     }
 
-    const expiresAt = new Date(documentDate);
-    expiresAt.setDate(expiresAt.getDate() + retentionDays);
-    return expiresAt;
+    return addRetentionPeriod(documentDate, retentionDays);
   }
 
   private extractRetentionDays(rowsRaw: unknown): number | null {

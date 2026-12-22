@@ -15,8 +15,31 @@ import {
 import { TenantService } from '../../../shared/tenant/tenant.service';
 import { PrivilegedDbService } from '../../../shared/database/privileged-db.service';
 import { ProvisioningDataSourceService } from '../../../shared/database/provisioning-datasource.service';
+import { DEFAULT_RETENTION_DAYS } from '../../../shared/storage/document-retention.constants';
 
 export type { GdprDeletionRequest as GDPRDeleteRequest };
+
+/**
+ * A exclusão do titular guarda as entregas de EPI (`nome_trabalhador`) enquanto a
+ * ficha é exigida. Vencido o prazo, o pedido passa a valer também para elas,
+ * inclusive as de empresa já encerrada, que têm `deleted_at`.
+ */
+const ERASE_EXPIRED_EPI_DELIVERIES_SQL = `
+  WITH erased AS (
+    UPDATE epi_assignments
+    SET nome_trabalhador = '[LGPD: removido]',
+        assinatura_entrega = (assinatura_entrega - 'signed_on_behalf_of_user_id')
+          || '{"signer_name": "[LGPD: removido]", "signature_data": "[LGPD: removido]"}'::jsonb,
+        assinatura_devolucao = (assinatura_devolucao - 'signed_on_behalf_of_user_id')
+          || '{"signer_name": "[LGPD: removido]", "signature_data": "[LGPD: removido]"}'::jsonb,
+        deleted_at = COALESCE(deleted_at, NOW())
+    WHERE nome_trabalhador <> '[LGPD: removido]'
+      AND entregue_em < $1
+    RETURNING id
+  )
+  SELECT 'epi_assignments' AS table_name, COUNT(*)::int AS deleted_count
+  FROM erased
+`;
 
 type GDPRDeletionCountRow = {
   table_name?: string;
@@ -88,6 +111,12 @@ export class GDPRDeletionService {
       return Number.isNaN(parsed) ? 0 : parsed;
     }
     return 0;
+  }
+
+  private epiRetentionCutoff(): Date {
+    const cutoff = new Date();
+    cutoff.setFullYear(cutoff.getFullYear() - DEFAULT_RETENTION_DAYS.epi / 365);
+    return cutoff;
   }
 
   /**
@@ -195,12 +224,21 @@ export class GDPRDeletionService {
 
       for (const row of result) {
         const tableName = row.table_name ?? 'unknown';
-        const deletedCount = this.toInt(row.deleted_count);
+        const count = this.toInt(row.deleted_count);
+        if (tableName === 'epi_assignments_retained') {
+          record.tables_processed.push({
+            table: 'epi_assignments',
+            rows_deleted: 0,
+            rows_retained: count,
+          });
+          this.logger.log(`  ✓ epi_assignments: ${count} rows retained by law`);
+          continue;
+        }
         record.tables_processed.push({
           table: tableName,
-          rows_deleted: deletedCount,
+          rows_deleted: count,
         });
-        this.logger.log(`  ✓ ${tableName}: ${deletedCount} rows anonymized`);
+        this.logger.log(`  ✓ ${tableName}: ${count} rows anonymized`);
       }
 
       record.status = 'completed';
@@ -256,8 +294,12 @@ export class GDPRDeletionService {
               const rows = await client.query<GDPRDeletionCountRow>(
                 `SELECT * FROM cleanup_expired_data()`,
               );
+              const epiDeliveries = await client.query<GDPRDeletionCountRow>(
+                ERASE_EXPIRED_EPI_DELIVERIES_SQL,
+                [this.epiRetentionCutoff()],
+              );
               await client.query('COMMIT');
-              return rows.rows;
+              return [...rows.rows, ...epiDeliveries.rows];
             } catch (err) {
               await client.query('ROLLBACK');
               throw err;

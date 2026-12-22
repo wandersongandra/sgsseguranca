@@ -244,6 +244,8 @@ export class EpiAssignmentsService {
 
     const query = this.assignmentsRepository
       .createQueryBuilder('assignment')
+      // Trabalhador, EPI e obra removidos do cadastro continuam na ficha.
+      .withDeleted()
       .leftJoinAndSelect('assignment.epi', 'epi')
       .leftJoinAndSelect('assignment.user', 'user')
       .leftJoinAndSelect('assignment.site', 'site')
@@ -272,7 +274,12 @@ export class EpiAssignmentsService {
     }
 
     const [data, total] = await query.getManyAndCount();
-    return toOffsetPage(data, total, page, limit);
+    return toOffsetPage(
+      data.map((assignment) => this.withRetainedWorkerName(assignment)),
+      total,
+      page,
+      limit,
+    );
   }
 
   async findOne(id: string): Promise<EpiAssignment> {
@@ -282,12 +289,23 @@ export class EpiAssignmentsService {
       where: {
         id,
         company_id: companyId,
+        deleted_at: IsNull(),
         ...(!scope.hasCompanyWideAccess ? { site_id: scope.siteId } : {}),
       },
       relations: ['company', 'epi', 'user', 'site'],
+      // Trabalhador, EPI e obra removidos do cadastro continuam na ficha.
+      withDeleted: true,
     });
     if (!assignment) {
       throw new NotFoundException(`Ficha EPI com ID ${id} não encontrada.`);
+    }
+    return this.withRetainedWorkerName(assignment);
+  }
+
+  /** Titular excluído pela LGPD: vale o nome guardado na própria entrega. */
+  private withRetainedWorkerName(assignment: EpiAssignment): EpiAssignment {
+    if (assignment.nome_trabalhador && assignment.user) {
+      assignment.user.nome = assignment.nome_trabalhador;
     }
     return assignment;
   }

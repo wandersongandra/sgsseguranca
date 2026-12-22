@@ -285,7 +285,7 @@ Estrutura similar: `company_id`, `site_id`, `responsavel_id`, `status`, `pdf_*`,
 
 ### `epis` / `epi_assignments`
 EPI: `nome`, `ca`, `validade_ca`, `status`, `company_id`
-EpiAssignment: `epi_id`, `user_id`, `site_id`, `quantidade`, `status` (entregue/devolvido), `entregue_em/devolvido_em`
+EpiAssignment: `epi_id`, `user_id`, `site_id`, `quantidade`, `status` (entregue/devolvido), `entregue_em/devolvido_em`, `nome_trabalhador` (só depois da exclusão LGPD do trabalhador)
 
 ### `activities` / `tools` / `machines`
 Tabelas de catálogo: `nome`, `status`, `company_id`

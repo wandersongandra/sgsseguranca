@@ -67,9 +67,9 @@ export const PRIVACY_RETENTION_MATRIX: PrivacyRetentionMatrixEntry[] = [
     dataDomain: 'Documentos finais de SST',
     examples: ['PDFs finais', 'document_registry', 'assinaturas', 'evidências'],
     defaultRetention:
-      'DDS e DID: 730 dias; APR, ARR, PT e demais documentos: 1825 dias',
+      'ficha de EPI e certificado de treinamento: 20 anos; DDS e DID: 2 anos; APR, ARR, PT e demais documentos: 5 anos',
     legalBasis:
-      'obrigação legal/regulatória do controlador e execução contratual',
+      'obrigação legal/regulatória do controlador, execução contratual e exercício regular de direitos',
     deletionMode: 'legal_hold',
     sourceOfTruth: 'tenant_document_policies + document-retention worker',
     implementationStatus: 'partially_implemented',
@@ -77,6 +77,20 @@ export const PRIVACY_RETENTION_MATRIX: PrivacyRetentionMatrixEntry[] = [
       'política do tenant',
       'resultado do job document-retention',
       'lifecycle do storage',
+    ],
+  },
+  {
+    dataDomain: 'Entregas de EPI de titular excluído',
+    examples: ['nome do trabalhador', 'assinatura da entrega e da devolução'],
+    defaultRetention: '20 anos a partir da entrega',
+    legalBasis: 'cumprimento de obrigação legal (LGPD, art. 16, I)',
+    deletionMode: 'legal_hold',
+    sourceOfTruth:
+      'gdpr_delete_user_data() + GDPRDeletionService.deleteExpiredData()',
+    implementationStatus: 'implemented',
+    evidenceRequired: [
+      'rows_retained em gdpr_deletion_requests',
+      'run em gdpr_retention_cleanup_runs para epi_assignments',
     ],
   },
   {

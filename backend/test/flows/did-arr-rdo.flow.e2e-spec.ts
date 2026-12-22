@@ -9,6 +9,7 @@ import {
   agePrintedToken,
   attachFinalPdfAndValidate,
   describeFlows,
+  expectStoredForYears,
   publicValidationCall,
   today,
   useFlowKit,
@@ -148,12 +149,11 @@ describeFlows('Fluxos — DID, ARR e RDO', () => {
         return answer.body.valid;
       };
 
-      const entry = await inTenant(() =>
-        registry.findOneByOrFail({ module: 'arr', entity_id: arrId }),
-      );
-      const keptDays =
-        (Number(entry.expires_at) - Number(entry.document_date)) / 86_400_000;
-      expect(Math.round(keptDays)).toBe(5 * 365);
+      const entry = await expectStoredForYears(kit, {
+        module: 'arr',
+        entityId: arrId,
+        years: 5,
+      });
 
       const oldToken = await agePrintedToken(kit, context.body.token);
       await expect(askPortal(oldToken)).resolves.toBe(true);

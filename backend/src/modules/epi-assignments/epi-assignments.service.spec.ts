@@ -14,6 +14,7 @@ const cloneAssignment = (
 
 function makeQb() {
   const qb = {
+    withDeleted: jest.fn().mockReturnThis(),
     leftJoinAndSelect: jest.fn().mockReturnThis(),
     where: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),
@@ -268,9 +269,9 @@ describe('EpiAssignmentsService', () => {
 
   describe('findPaginated()', () => {
     it('exclui atribuições soft-deletadas (deleted_at IS NULL)', async () => {
-      // Regressão LGPD: gdpr_delete_user_data() soft-deleta epi_assignments do
-      // titular anonimizado. Sem este filtro, as fichas de um usuário que
-      // exerceu o direito de exclusão continuariam aparecendo na listagem.
+      // Regressão LGPD: vencidos os 20 anos de guarda, a entrega do titular que
+      // pediu exclusão é anonimizada e soft-deletada. Sem este filtro, ela
+      // continuaria aparecendo na listagem.
       const qb = makeQb();
       const service = makeService({
         assignmentsRepository: {
@@ -281,6 +282,37 @@ describe('EpiAssignmentsService', () => {
       await service.findPaginated({});
 
       expect(qb.andWhere).toHaveBeenCalledWith('assignment.deleted_at IS NULL');
+    });
+
+    it('mostra o trabalhador removido e, na exclusão LGPD, o nome guardado', async () => {
+      const qb = makeQb();
+      qb.getManyAndCount.mockResolvedValue([
+        [
+          { id: 'removido', user: { nome: 'Trabalhador Removido' } },
+          {
+            id: 'lgpd',
+            nome_trabalhador: 'Titular Excluído',
+            user: { nome: 'Usuário Removido' },
+          },
+        ],
+        2,
+      ]);
+      const service = makeService({
+        assignmentsRepository: {
+          createQueryBuilder: jest.fn().mockReturnValue(qb),
+        },
+      });
+
+      const page = await service.findPaginated({});
+
+      // Sem withDeleted antes das junções, o TypeORM esconde o cadastro removido.
+      expect(qb.withDeleted.mock.invocationCallOrder[0]).toBeLessThan(
+        qb.leftJoinAndSelect.mock.invocationCallOrder[0],
+      );
+      expect(page.data.map((item) => item.user.nome)).toEqual([
+        'Trabalhador Removido',
+        'Titular Excluído',
+      ]);
     });
   });
 
