@@ -47,6 +47,10 @@ export class KeepNamesInDocumentsOnGdprErasure1709000000436 implements Migration
         ON public.document_retained_names (module, document_date)
     `);
     await queryRunner.query(`
+      CREATE INDEX IF NOT EXISTS "IDX_document_retained_names_company"
+        ON public.document_retained_names (company_id)
+    `);
+    await queryRunner.query(`
       ALTER TABLE public.document_retained_names ENABLE ROW LEVEL SECURITY
     `);
     await queryRunner.query(`
@@ -59,7 +63,7 @@ export class KeepNamesInDocumentsOnGdprErasure1709000000436 implements Migration
     await queryRunner.query(`
       CREATE POLICY "tenant_isolation_policy" ON public.document_retained_names
         USING (company_id = current_company() OR is_super_admin() = true)
-        WITH CHECK (is_super_admin() = true)
+        WITH CHECK (company_id = current_company() OR is_super_admin() = true)
     `);
     await queryRunner.query(`
       DO $grants$

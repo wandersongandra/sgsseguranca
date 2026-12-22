@@ -36,11 +36,10 @@ describe('0436 retained names migration contract', () => {
       'ALTER TABLE public.document_retained_names FORCE ROW LEVEL SECURITY',
     );
     expect(sql).toContain(
-      'USING (company_id = current_company() OR is_super_admin() = true)',
+      'USING (company_id = current_company() OR is_super_admin() = true) WITH CHECK (company_id = current_company() OR is_super_admin() = true)',
     );
-    expect(sql).toContain('WITH CHECK (is_super_admin() = true)');
     expect(sql).toContain(
-      'GRANT SELECT ON public.document_retained_names TO sgs_app',
+      'REVOKE ALL ON public.document_retained_names FROM sgs_app; GRANT SELECT ON public.document_retained_names TO sgs_app;',
     );
     expect(sql).not.toMatch(/GRANT [A-Z, ]*INSERT[^;]*TO sgs_app/);
     // Sem policy própria o backup lógico sairia sem estas linhas.
