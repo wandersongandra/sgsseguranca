@@ -418,3 +418,14 @@ Grants temporários para download de documentos.
 
 ### `public_validation_grants`
 Grants para validação pública de documentos.
+
+### `document_retained_names`
+Nome de quem pediu exclusão pela LGPD, guardado até o fim do prazo do documento. O runtime só lê.
+
+| Coluna | Tipo | Observação |
+|--------|------|------------|
+| company_id | uuid, FK | RLS por empresa |
+| module | text | `training`, `apr`, `pt` ou `arr` |
+| document_id, user_id | uuid | únicos junto com `module` |
+| nome | text | |
+| document_date | date | de onde o prazo é contado |

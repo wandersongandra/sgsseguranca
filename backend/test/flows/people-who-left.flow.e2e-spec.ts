@@ -1,6 +1,11 @@
 import { DataSource } from 'typeorm';
+import { GDPRDeletionService } from '../../src/modules/admin/services/gdpr-deletion.service';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
+import { ERASED_PERSON_NAME } from '../../src/modules/users/document-people';
 import { User } from '../../src/modules/users/entities/user.entity';
+import { UsersService } from '../../src/modules/users/users.service';
+import { DocumentRetainedName } from '../../src/shared/entities/document-retained-name.entity';
+import { ProvisioningDataSourceService } from '../../src/shared/database/provisioning-datasource.service';
 import {
   dateIn,
   describeFlows,
@@ -15,11 +20,18 @@ import {
 type IdBody = { id: string };
 type Person = { id: string; nome: string };
 type DocumentBody = Record<string, unknown>;
-type SignatureBody = { user_id: string; user: Person | null };
+type SignatureBody = {
+  user_id: string;
+  user: Person | null;
+  signature_data: string | null;
+};
 
 /**
  * Quem participou, assinou ou respondeu por um documento continua nele depois
  * de sair do cadastro. Quem saiu sem assinar não trava o documento.
+ *
+ * Quem pede exclusão pela LGPD só continua com nome nos documentos que a norma
+ * manda arquivar (treinamento, APR, PT e ARR), até o fim do prazo de guarda.
  */
 describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
   const kit = useFlowKit('people-who-left');
@@ -47,6 +59,19 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
     (await kit.actors.admin.get<DocumentBody>(path, { expect: 200 })).body;
   const names = (people: unknown) =>
     (people as Person[]).map((person) => person.nome).sort();
+  const signatureOfWorker = async (type: string, id: string) => {
+    const signatures = await kit.actors.admin.get<SignatureBody[]>(
+      '/signatures',
+      { expect: 200, query: { document_id: id, document_type: type } },
+    );
+    const signature = signatures.body.find(
+      (item) => item.user_id === worker.id,
+    );
+    if (!signature) {
+      throw new Error(`Assinatura do trabalhador ausente em ${type}`);
+    }
+    return signature;
+  };
   const riskItem = {
     atividade: 'Corte de chapa com esmerilhadeira',
     agente_ambiental: 'Ruído e partículas',
@@ -244,12 +269,9 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
       ['PT', ids.pt],
       ['DDS', ids.dds],
     ]) {
-      const signatures = await kit.actors.admin.get<SignatureBody[]>(
-        '/signatures',
-        { expect: 200, query: { document_id: id, document_type: type } },
-      );
-      const signed = signatures.body.find((item) => item.user_id === worker.id);
-      expect(signed?.user?.nome).toBe(worker.nome);
+      await expect(signatureOfWorker(type, id)).resolves.toMatchObject({
+        user: { nome: worker.nome },
+      });
     }
   });
 
@@ -351,6 +373,143 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
       expect: [200, 201],
       kind: 'transition',
       body: {},
+    });
+  });
+
+  describe('exclusão pela LGPD de quem já saiu', () => {
+    const readNames = async () => {
+      const [training, apr, pt, arr, dds, did] = await Promise.all([
+        read(`/trainings/${ids.training}`),
+        read(`/aprs/${ids.apr}`),
+        read(`/pts/${ids.pt}`),
+        read(`/arrs/${ids.arr}`),
+        read(`/dds/${ids.dds}`),
+        read(`/dids/${ids.did}`),
+      ]);
+      return {
+        training: (training.user as Person).nome,
+        apr: names(apr.participants),
+        pt: names(pt.executantes),
+        arr: names(arr.participants),
+        dds: names(dds.participants),
+        did: names(did.participants),
+      };
+    };
+
+    it('mantém o nome só nos documentos que a norma manda arquivar', async () => {
+      await inTenant(() => kit.getService(UsersService).gdprErasure(worker.id));
+
+      await expect(readNames()).resolves.toEqual({
+        training: worker.nome,
+        apr: [author.nome, worker.nome].sort(),
+        pt: [worker.nome],
+        arr: [worker.nome],
+        dds: [ERASED_PERSON_NAME],
+        did: [ERASED_PERSON_NAME],
+      });
+      for (const [path, person] of [
+        ['/trainings', 'user'],
+        ['/aprs', 'elaborador'],
+        ['/arrs', 'responsavel'],
+      ]) {
+        const page = await kit.actors.admin.get<{ data: DocumentBody[] }>(
+          path,
+          { expect: 200, query: { page: 1, limit: 20 } },
+        );
+        expect(JSON.stringify(page.body.data)).not.toContain(
+          ERASED_PERSON_NAME,
+        );
+        expect(page.body.data[0][person]).toBeTruthy();
+      }
+    });
+
+    it('mostra a assinatura só onde o nome continua', async () => {
+      for (const [type, id] of [
+        ['APR', ids.apr],
+        ['PT', ids.pt],
+      ]) {
+        await expect(signatureOfWorker(type, id)).resolves.toMatchObject({
+          user: { nome: worker.nome },
+          signature_data: SIGNATURE_DATA_URL,
+        });
+      }
+      await expect(signatureOfWorker('DDS', ids.dds)).resolves.toMatchObject({
+        user: { nome: ERASED_PERSON_NAME },
+        signature_data: null,
+      });
+    });
+
+    it('não guarda o nome de quem saiu da APR e da PT sem assinar', async () => {
+      await inTenant(() => kit.getService(UsersService).gdprErasure(absent.id));
+
+      const kept = await inTenant(() =>
+        kit
+          .getService(DataSource)
+          .getRepository(DocumentRetainedName)
+          .find({ order: { module: 'ASC' } }),
+      );
+      expect(kept.map((row) => [row.module, row.user_id, row.nome])).toEqual(
+        ['apr', 'arr', 'pt', 'training'].map((module) => [
+          module,
+          worker.id,
+          worker.nome,
+        ]),
+      );
+    });
+
+    it('não mostra o nome guardado para outra empresa', async () => {
+      const tenantB = await kit.runInTenant(
+        kit.tenant('tenantB').companyId,
+        () =>
+          kit.getService(DataSource).getRepository(DocumentRetainedName).find(),
+        undefined,
+        { siteScope: 'all' },
+      );
+      expect(tenantB).toEqual([]);
+    });
+
+    it('apaga o nome no fim do prazo de cada documento', async () => {
+      const cleanUp = async () => {
+        const run = await kit
+          .getService(GDPRDeletionService)
+          .deleteExpiredData();
+        return run.tables_cleaned.find(
+          (item) => item.table === 'document_retained_names',
+        )?.rows_deleted;
+      };
+      const ageDocuments = (years: number) =>
+        kit
+          .getService(ProvisioningDataSourceService)
+          .requiredTransaction('flow_age_retained_names', (manager) => {
+            const date = new Date();
+            date.setFullYear(date.getFullYear() - years);
+            date.setDate(date.getDate() - 1);
+            return manager.query(
+              'UPDATE document_retained_names SET document_date = $1',
+              [date.toISOString().slice(0, 10)],
+            );
+          });
+
+      await expect(cleanUp()).resolves.toBe(0);
+
+      await ageDocuments(5);
+      await expect(cleanUp()).resolves.toBe(3);
+      await expect(readNames()).resolves.toMatchObject({
+        training: worker.nome,
+        apr: [ERASED_PERSON_NAME, author.nome].sort(),
+        pt: [ERASED_PERSON_NAME],
+        arr: [ERASED_PERSON_NAME],
+      });
+      await expect(signatureOfWorker('PT', ids.pt)).resolves.toMatchObject({
+        user: { nome: ERASED_PERSON_NAME },
+        signature_data: null,
+      });
+
+      await ageDocuments(20);
+      await expect(cleanUp()).resolves.toBe(1);
+      await expect(readNames()).resolves.toMatchObject({
+        training: ERASED_PERSON_NAME,
+      });
     });
   });
 

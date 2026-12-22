@@ -27,7 +27,10 @@ import { resolveSiteAccessScopeFromTenantService } from '../../../shared/tenant/
 import { DocumentGovernanceService } from '../../document-registry/document-governance.service';
 import { SignaturesService } from '../../signatures/signatures.service';
 import type { Signature } from '../../signatures/entities/signature.entity';
-import { keepActiveOrSigned } from '../../users/document-people';
+import {
+  keepActiveOrSigned,
+  restoreRetainedNames,
+} from '../../users/document-people';
 import { PublicValidationGrantService } from '../../../shared/services/public-validation-grant.service';
 import { AprWorkflowLockService } from './apr-workflow-lock.service';
 import { AprLog } from '../entities/apr-log.entity';
@@ -197,6 +200,7 @@ export class AprsPdfService {
     apr.participants = await keepActiveOrSigned(apr.participants, () =>
       this.signaturesService.findSignerIds(apr.id, 'APR', apr.company_id),
     );
+    await restoreRetainedNames(this.aprsRepository.manager, 'apr', [apr]);
     return apr;
   }
 

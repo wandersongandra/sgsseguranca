@@ -45,6 +45,7 @@ import { User } from '../users/entities/user.entity';
 import {
   findRemovedPeople,
   keepActiveOrSigned,
+  restoreRetainedNames,
 } from '../users/document-people';
 import {
   normalizeOffsetPagination,
@@ -1670,6 +1671,7 @@ export class AprsService {
     }
 
     const [rows, total] = await qb.getManyAndCount();
+    await restoreRetainedNames(this.aprsRepository.manager, 'apr', rows);
     const rowIds = rows.map((row) => row.id);
     type ParticipantCountRow = { apr_id: string; count: number | string };
     type SignatureCountRow = {
@@ -1803,6 +1805,7 @@ export class AprsService {
     apr.participants = await keepActiveOrSigned(apr.participants, () =>
       this.signaturesService.findSignerIds(apr.id, 'APR', apr.company_id),
     );
+    await restoreRetainedNames(this.aprsRepository.manager, 'apr', [apr]);
     return this.materializeMissingRiskItems(apr);
   }
 

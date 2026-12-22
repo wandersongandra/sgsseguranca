@@ -172,7 +172,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
   const buildSignatureState = (
     sigs: Array<{
       user_id?: string;
-      signature_data?: string;
+      signature_data?: string | null;
       type?: string;
       signed_at?: string;
       created_at?: string;

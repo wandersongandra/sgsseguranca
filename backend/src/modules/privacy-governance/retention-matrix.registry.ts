@@ -94,6 +94,21 @@ export const PRIVACY_RETENTION_MATRIX: PrivacyRetentionMatrixEntry[] = [
     ],
   },
   {
+    dataDomain: 'Nome de titular excluído em documento de guarda obrigatória',
+    examples: ['certificado de treinamento', 'APR', 'PT', 'ARR'],
+    defaultRetention:
+      'treinamento: 20 anos; APR, PT e ARR: 5 anos, contados da data do documento',
+    legalBasis: 'cumprimento de obrigação legal (LGPD, art. 16, I)',
+    deletionMode: 'legal_hold',
+    sourceOfTruth:
+      'gdpr_delete_user_data() + GDPRDeletionService.deleteExpiredData()',
+    implementationStatus: 'implemented',
+    evidenceRequired: [
+      'rows_retained em gdpr_deletion_requests',
+      'run em gdpr_retention_cleanup_runs para document_retained_names',
+    ],
+  },
+  {
     dataDomain: 'Dados de saúde ocupacional',
     examples: ['ASO', 'exames médicos', 'laudos', 'restrições ocupacionais'],
     defaultRetention: 'conforme obrigação legal do controlador',
