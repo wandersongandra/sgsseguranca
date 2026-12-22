@@ -7,7 +7,7 @@ import {
   PrimaryColumn,
 } from 'typeorm';
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 import { ExpenseReport } from './expense-report.entity';
 
 export enum ExpenseCategory {
@@ -64,9 +64,9 @@ export class ExpenseItem extends BaseAuditEntity {
   @Column({ type: 'varchar', length: 120 })
   receipt_mime_type: string;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'created_by_id' })
-  created_by?: User | null;
+  created_by?: DocumentUser | null;
 
   @Column({ type: 'uuid', nullable: true })
   created_by_id?: string | null;

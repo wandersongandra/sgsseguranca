@@ -12,7 +12,7 @@ import {
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
 import { Site } from '../../sites/entities/site.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 
 export enum DidStatus {
   RASCUNHO = 'rascunho',
@@ -82,20 +82,20 @@ export class Did extends BaseAuditEntity {
   @Column()
   site_id: string;
 
-  @ManyToOne(() => User)
+  @ManyToOne(() => DocumentUser)
   @JoinColumn({ name: 'responsavel_id' })
-  responsavel: User;
+  responsavel: DocumentUser;
 
   @Column()
   responsavel_id: string;
 
-  @ManyToMany(() => User)
+  @ManyToMany(() => DocumentUser)
   @JoinTable({
     name: 'did_participants',
     joinColumn: { name: 'did_id', referencedColumnName: 'id' },
     inverseJoinColumn: { name: 'user_id', referencedColumnName: 'id' },
   })
-  participants: User[];
+  participants: DocumentUser[];
 
   @Column({ type: 'text', nullable: true })
   pdf_file_key: string | null;

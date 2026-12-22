@@ -7,7 +7,7 @@ import {
   ManyToOne,
   PrimaryGeneratedColumn,
 } from 'typeorm';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 
 export enum ApprovalRecordAction {
   APROVADO = 'APROVADO',
@@ -37,9 +37,9 @@ export class AprApprovalRecord {
   @Column({ type: 'uuid' })
   approverId: string;
 
-  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @ManyToOne(() => DocumentUser, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'approverId' })
-  approver: User | null;
+  approver: DocumentUser | null;
 
   @Column({ type: 'varchar', length: 20 })
   action: ApprovalRecordAction;

@@ -7,7 +7,7 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 import { ExpenseReport } from './expense-report.entity';
 
 export enum ExpenseAdvanceMethod {
@@ -45,9 +45,9 @@ export class ExpenseAdvance extends BaseAuditEntity {
   @Column({ type: 'text', nullable: true })
   description?: string | null;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'created_by_id' })
-  created_by?: User | null;
+  created_by?: DocumentUser | null;
 
   @Column({ type: 'uuid', nullable: true })
   created_by_id?: string | null;

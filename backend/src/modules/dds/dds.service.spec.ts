@@ -22,6 +22,20 @@ import { Signature } from '../signatures/entities/signature.entity';
 import { Site } from '../sites/entities/site.entity';
 import { User } from '../users/entities/user.entity';
 import { UserSite } from '../users/entities/user-site.entity';
+import { findRemovedPeople } from '../users/document-people';
+
+jest.mock('../users/document-people', () => ({
+  ...jest.requireActual<typeof import('../users/document-people')>(
+    '../users/document-people',
+  ),
+  findRemovedPeople: jest.fn(),
+}));
+
+const findRemovedPeopleMock = jest.mocked(findRemovedPeople);
+
+beforeEach(() => {
+  findRemovedPeopleMock.mockResolvedValue(new Set());
+});
 
 type RegisterFinalDocumentInput = Parameters<
   DocumentGovernanceService['registerFinalDocument']
@@ -1092,7 +1106,7 @@ describe('DdsService', () => {
   it('permite participante vinculado à obra via user_sites ao criar DDS', async () => {
     userRepository.find
       .mockResolvedValueOnce([makeUser({ id: 'facilitador-1' })])
-      .mockResolvedValueOnce([]);
+      .mockResolvedValueOnce([makeUser({ id: 'participante-vinculado' })]);
     userSiteRepository.find
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([

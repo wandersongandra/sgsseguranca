@@ -202,10 +202,10 @@ describe('ArrsService', () => {
       getRepository: jest
         .fn()
         .mockReturnValueOnce(siteRepository)
-        .mockReturnValueOnce(userRepository)
         .mockReturnValueOnce(userSiteRepository)
         .mockReturnValueOnce(userRepository)
-        .mockReturnValueOnce(userSiteRepository),
+        .mockReturnValueOnce(userSiteRepository)
+        .mockReturnValueOnce(userRepository),
     };
 
     await expect(
@@ -251,10 +251,10 @@ describe('ArrsService', () => {
       getRepository: jest
         .fn()
         .mockReturnValueOnce(siteRepository)
-        .mockReturnValueOnce(userRepository)
         .mockReturnValueOnce(userSiteRepository)
         .mockReturnValueOnce(userRepository)
-        .mockReturnValueOnce(userSiteRepository),
+        .mockReturnValueOnce(userSiteRepository)
+        .mockReturnValueOnce(userRepository),
     };
 
     await expect(
@@ -285,7 +285,7 @@ describe('ArrsService', () => {
       find: jest
         .fn()
         .mockResolvedValueOnce([{ id: 'responsavel-1' }])
-        .mockResolvedValueOnce([]),
+        .mockResolvedValueOnce([{ id: 'participante-vinculado' }]),
     };
     const userSiteRepository = {
       find: jest
@@ -301,10 +301,10 @@ describe('ArrsService', () => {
       getRepository: jest
         .fn()
         .mockReturnValueOnce(siteRepository)
-        .mockReturnValueOnce(userRepository)
         .mockReturnValueOnce(userSiteRepository)
         .mockReturnValueOnce(userRepository)
-        .mockReturnValueOnce(userSiteRepository),
+        .mockReturnValueOnce(userSiteRepository)
+        .mockReturnValueOnce(userRepository),
     };
 
     await expect(

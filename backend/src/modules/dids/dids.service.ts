@@ -25,6 +25,7 @@ import {
 } from '../../shared/dto/governed-pdf-access-response.dto';
 import { Site } from '../sites/entities/site.entity';
 import { User } from '../users/entities/user.entity';
+import { findRemovedPeople } from '../users/document-people';
 import { UserSite } from '../users/entities/user-site.entity';
 import { Did, DidStatus, DID_ALLOWED_TRANSITIONS } from './entities/did.entity';
 import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
@@ -365,6 +366,7 @@ export class DidsService {
       siteId: rest.site_id ?? did.site_id,
       responsavelId: rest.responsavel_id ?? did.responsavel_id,
       participantIds,
+      alreadyInDocument: [did.responsavel_id, ...this.getParticipantIds(did)],
     });
 
     Object.assign(did, rest);
@@ -685,16 +687,25 @@ export class DidsService {
     siteId: string;
     responsavelId: string;
     participantIds: string[];
+    /** Pessoas que já estão no documento: ficam nele depois de sair do cadastro. */
+    alreadyInDocument?: string[];
   }): Promise<void> {
+    const removedPeople = await findRemovedPeople(
+      this.didRepository.manager,
+      input.alreadyInDocument ?? [],
+    );
+    const toCheck = (ids: string[]) =>
+      ids.filter((id) => !removedPeople.has(id));
+
     await this.assertSiteBelongsToCompany(input.siteId, input.companyId);
     await this.assertUsersBelongToCompany(
-      [input.responsavelId],
+      toCheck([input.responsavelId]),
       input.companyId,
       'Responsável',
       input.siteId,
     );
     await this.assertUsersBelongToCompany(
-      input.participantIds,
+      toCheck(input.participantIds),
       input.companyId,
       'Participantes',
       input.siteId,
@@ -728,6 +739,17 @@ export class DidsService {
       return;
     }
 
+    const siteLinks = await this.didRepository.manager
+      .getRepository(UserSite)
+      .find({
+        where: {
+          user_id: In(uniqueUserIds),
+          company_id: companyId,
+          site_id: siteId,
+        },
+        select: ['user_id'],
+      });
+
     const users = await this.didRepository.manager.getRepository(User).find({
       where: [
         {
@@ -742,23 +764,18 @@ export class DidsService {
           site_id: IsNull(),
           deletedAt: IsNull(),
         },
+        // O vínculo com a obra sobrevive à saída: a pessoa ainda precisa estar
+        // no cadastro.
+        {
+          id: In(siteLinks.map((link) => link.user_id)),
+          company_id: companyId,
+          deletedAt: IsNull(),
+        },
       ],
       select: ['id'],
     });
 
-    const siteLinks = await this.didRepository.manager
-      .getRepository(UserSite)
-      .find({
-        where: {
-          user_id: In(uniqueUserIds),
-          company_id: companyId,
-          site_id: siteId,
-        },
-        select: ['user_id'],
-      });
-
     const foundIds = new Set(users.map((user) => user.id));
-    siteLinks.forEach((link) => foundIds.add(link.user_id));
     const missingIds = uniqueUserIds.filter((userId) => !foundIds.has(userId));
 
     if (missingIds.length > 0) {

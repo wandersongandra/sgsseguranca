@@ -23,21 +23,12 @@ const isSqlite =
   process.env.DATABASE_TYPE === 'sqlite' ||
   process.env.DATABASE_TYPE === 'better-sqlite3';
 
-@Entity('users')
-@Index('UQ_users_id_company_id', ['id', 'company_id'], { unique: true })
-@Index('IDX_users_auth_user_id_active', ['auth_user_id'], {
-  unique: true,
-  where: '"deleted_at" IS NULL AND "auth_user_id" IS NOT NULL',
-})
-@Index('UQ_users_email_company_active', ['email', 'company_id'], {
-  unique: true,
-  where: '"email" IS NOT NULL AND "deleted_at" IS NULL',
-})
-@Index('UQ_users_cpf_hash_active', ['cpf_hash'], {
-  unique: true,
-  where: '"cpf_hash" IS NOT NULL AND "deleted_at" IS NULL',
-})
-export class User {
+/**
+ * Colunas de `users`. Duas entidades usam esta base e só diferem na exclusão:
+ * `User`, o cadastro, esconde quem foi removido; `DocumentUser`, a pessoa citada
+ * num documento, não.
+ */
+export abstract class UserColumns {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
@@ -135,7 +126,42 @@ export class User {
 
   @UpdateDateColumn()
   updated_at: Date;
+}
 
+/**
+ * A pessoa como aparece num documento. Quem participou, assinou ou respondeu
+ * por ele continua lá depois de sair do cadastro: com `User`, o TypeORM esconde
+ * o removido da relação, o PDF sai sem o nome e o próximo `save` apaga o
+ * vínculo.
+ *
+ * É o alvo das relações de toda entidade que registra um fato. Login, sessão,
+ * permissão e cadastro usam `User`. Só leitura: não grave por aqui.
+ *
+ * Tem de ser declarada antes de `User`. Ao gravar uma lista de participantes, o
+ * TypeORM procura a entidade pelo nome da tabela e fica com a primeira: com
+ * `User` na frente, ele não vê o vínculo de quem saiu e tenta inseri-lo de novo.
+ */
+@Entity('users', { synchronize: false })
+export class DocumentUser extends UserColumns {
+  @Column({ name: 'deleted_at', type: 'timestamp', nullable: true })
+  deletedAt: Date | null;
+}
+
+@Entity('users')
+@Index('UQ_users_id_company_id', ['id', 'company_id'], { unique: true })
+@Index('IDX_users_auth_user_id_active', ['auth_user_id'], {
+  unique: true,
+  where: '"deleted_at" IS NULL AND "auth_user_id" IS NOT NULL',
+})
+@Index('UQ_users_email_company_active', ['email', 'company_id'], {
+  unique: true,
+  where: '"email" IS NOT NULL AND "deleted_at" IS NULL',
+})
+@Index('UQ_users_cpf_hash_active', ['cpf_hash'], {
+  unique: true,
+  where: '"cpf_hash" IS NOT NULL AND "deleted_at" IS NULL',
+})
+export class User extends UserColumns {
   @DeleteDateColumn({ name: 'deleted_at', nullable: true })
   deletedAt: Date | null;
 }

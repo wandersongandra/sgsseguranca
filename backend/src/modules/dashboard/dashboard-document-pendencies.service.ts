@@ -746,6 +746,7 @@ export class DashboardDocumentPendenciesService {
             COUNT(DISTINCT ap.user_id)::int AS required_signatures,
             COUNT(DISTINCT s.user_id)::int AS signed_signatures
           FROM apr_participants ap
+          JOIN users u ON u.id = ap.user_id
           JOIN aprs a
             ON a.id = ap.apr_id
            AND a.deleted_at IS NULL
@@ -753,7 +754,9 @@ export class DashboardDocumentPendenciesService {
             ON s.document_type = 'APR'
            AND s.document_id::text = ap.apr_id::text
            AND s.user_id = ap.user_id
-          WHERE ($1::text IS NULL OR a.company_id::text = $1::text)
+          -- Quem saiu do cadastro sem assinar deixa de ser exigido.
+          WHERE (u.deleted_at IS NULL OR s.user_id IS NOT NULL)
+            AND ($1::text IS NULL OR a.company_id::text = $1::text)
             AND ($2::text IS NULL OR a.site_id::text = $2::text)
             AND ($3::text IS NULL OR $3::text = 'apr')
           GROUP BY ap.apr_id
@@ -764,6 +767,7 @@ export class DashboardDocumentPendenciesService {
             COUNT(DISTINCT pe.user_id)::int AS required_signatures,
             COUNT(DISTINCT s.user_id)::int AS signed_signatures
           FROM pt_executantes pe
+          JOIN users u ON u.id = pe.user_id
           JOIN pts p
             ON p.id = pe.pt_id
            AND p.deleted_at IS NULL
@@ -771,7 +775,9 @@ export class DashboardDocumentPendenciesService {
             ON s.document_type = 'PT'
            AND s.document_id::text = pe.pt_id::text
            AND s.user_id = pe.user_id
-          WHERE ($1::text IS NULL OR p.company_id::text = $1::text)
+          -- Quem saiu do cadastro sem assinar deixa de ser exigido.
+          WHERE (u.deleted_at IS NULL OR s.user_id IS NOT NULL)
+            AND ($1::text IS NULL OR p.company_id::text = $1::text)
             AND ($2::text IS NULL OR p.site_id::text = $2::text)
             AND ($3::text IS NULL OR $3::text = 'pt')
           GROUP BY pe.pt_id
@@ -782,6 +788,7 @@ export class DashboardDocumentPendenciesService {
             COUNT(DISTINCT dp.user_id)::int AS required_signatures,
             COUNT(DISTINCT s.user_id)::int AS signed_signatures
           FROM dds_participants dp
+          JOIN users u ON u.id = dp.user_id
           JOIN dds d
             ON d.id = dp.dds_id
            AND d.deleted_at IS NULL
@@ -789,7 +796,9 @@ export class DashboardDocumentPendenciesService {
             ON s.document_type = 'DDS'
            AND s.document_id::text = dp.dds_id::text
            AND s.user_id = dp.user_id
-          WHERE ($1::text IS NULL OR d.company_id::text = $1::text)
+          -- Quem saiu do cadastro sem assinar deixa de ser exigido.
+          WHERE (u.deleted_at IS NULL OR s.user_id IS NOT NULL)
+            AND ($1::text IS NULL OR d.company_id::text = $1::text)
             AND ($2::text IS NULL OR d.site_id::text = $2::text)
             AND ($3::text IS NULL OR $3::text = 'dds')
           GROUP BY dp.dds_id
@@ -2085,6 +2094,7 @@ export class DashboardDocumentPendenciesService {
               updated_at: true,
               participants: {
                 id: true,
+                deletedAt: true,
               },
             },
           })
@@ -2110,6 +2120,7 @@ export class DashboardDocumentPendenciesService {
               updated_at: true,
               executantes: {
                 id: true,
+                deletedAt: true,
               },
             },
           })
@@ -2134,6 +2145,7 @@ export class DashboardDocumentPendenciesService {
               updated_at: true,
               participants: {
                 id: true,
+                deletedAt: true,
               },
             },
           })
@@ -2191,11 +2203,14 @@ export class DashboardDocumentPendenciesService {
     const items: DashboardDocumentPendencyItem[] = [];
 
     for (const apr of aprs) {
-      const requiredUsers = this.extractRequiredUserIds(apr.participants);
+      const signedUsers = signatureGroups.apr.get(apr.id) || new Set<string>();
+      const requiredUsers = this.extractRequiredUserIds(
+        apr.participants,
+        signedUsers,
+      );
       if (requiredUsers.length === 0) {
         continue;
       }
-      const signedUsers = signatureGroups.apr.get(apr.id) || new Set<string>();
       const missingCount = requiredUsers.filter(
         (userId) => !signedUsers.has(userId),
       ).length;
@@ -2229,11 +2244,14 @@ export class DashboardDocumentPendenciesService {
     }
 
     for (const pt of pts) {
-      const requiredUsers = this.extractRequiredUserIds(pt.executantes);
+      const signedUsers = signatureGroups.pt.get(pt.id) || new Set<string>();
+      const requiredUsers = this.extractRequiredUserIds(
+        pt.executantes,
+        signedUsers,
+      );
       if (requiredUsers.length === 0) {
         continue;
       }
-      const signedUsers = signatureGroups.pt.get(pt.id) || new Set<string>();
       const missingCount = requiredUsers.filter(
         (userId) => !signedUsers.has(userId),
       ).length;
@@ -2267,11 +2285,14 @@ export class DashboardDocumentPendenciesService {
     }
 
     for (const dds of ddsItems) {
-      const requiredUsers = this.extractRequiredUserIds(dds.participants);
+      const signedUsers = signatureGroups.dds.get(dds.id) || new Set<string>();
+      const requiredUsers = this.extractRequiredUserIds(
+        dds.participants,
+        signedUsers,
+      );
       if (requiredUsers.length === 0) {
         continue;
       }
-      const signedUsers = signatureGroups.dds.get(dds.id) || new Set<string>();
       const missingCount = requiredUsers.filter(
         (userId) => !signedUsers.has(userId),
       ).length;
@@ -2978,12 +2999,16 @@ export class DashboardDocumentPendenciesService {
     return false;
   }
 
+  /** Quem saiu do cadastro sem assinar deixa de ser exigido. */
   private extractRequiredUserIds(
-    users?: Array<{ id?: string | null }> | null,
+    users:
+      Array<{ id?: string | null; deletedAt?: Date | null }> | null | undefined,
+    signedUsers: Set<string>,
   ): string[] {
     return Array.from(
       new Set(
         (users || [])
+          .filter((user) => !user?.deletedAt || signedUsers.has(user.id ?? ''))
           .map((user) => user?.id?.trim())
           .filter((value): value is string => Boolean(value)),
       ),

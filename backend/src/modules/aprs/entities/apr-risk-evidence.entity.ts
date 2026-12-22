@@ -8,7 +8,7 @@ import {
 } from 'typeorm';
 import { Apr } from './apr.entity';
 import { AprRiskItem } from './apr-risk-item.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 
 @Entity('apr_risk_evidences')
 export class AprRiskEvidence {
@@ -34,9 +34,9 @@ export class AprRiskEvidence {
   @Column({ type: 'varchar', nullable: true })
   uploaded_by_id: string | null;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'uploaded_by_id' })
-  uploaded_by: User | null;
+  uploaded_by: DocumentUser | null;
 
   @Column({ type: 'text' })
   file_key: string;

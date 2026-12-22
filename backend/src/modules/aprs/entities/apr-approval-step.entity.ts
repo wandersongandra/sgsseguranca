@@ -8,7 +8,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { Role } from '../../auth/enums/roles.enum';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 import { Apr } from './apr.entity';
 
 export enum AprApprovalStepStatus {
@@ -49,9 +49,9 @@ export class AprApprovalStep {
   @Column({ type: 'uuid', nullable: true })
   approver_user_id: string | null;
 
-  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @ManyToOne(() => DocumentUser, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'approver_user_id' })
-  approver_user?: User | null;
+  approver_user?: DocumentUser | null;
 
   @Column({ type: 'text', nullable: true })
   decision_reason: string | null;

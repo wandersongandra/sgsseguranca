@@ -544,6 +544,10 @@ export class DdsSignatureInviteService implements OnModuleInit {
     if (!dds) {
       throw new NotFoundException('DDS não encontrado.');
     }
+    // Quem saiu do cadastro não recebe convite.
+    dds.participants = (dds.participants ?? []).filter(
+      (participant) => !participant.deletedAt,
+    );
     return dds;
   }
 
@@ -795,6 +799,9 @@ export class DdsSignatureInviteService implements OnModuleInit {
       SELECT 1
       FROM "dds_participants" participant
       INNER JOIN "dds" dds ON dds."id" = participant."dds_id"
+      INNER JOIN "users" person
+        ON person."id" = participant."user_id"
+       AND person."deleted_at" IS NULL
       WHERE participant."dds_id" = $1
         AND participant."user_id" = $2
         AND dds."company_id" = $3

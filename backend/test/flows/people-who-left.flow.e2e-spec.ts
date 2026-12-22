@@ -1,0 +1,360 @@
+import { DataSource } from 'typeorm';
+import { Role } from '../../src/modules/auth/enums/roles.enum';
+import { User } from '../../src/modules/users/entities/user.entity';
+import {
+  dateIn,
+  describeFlows,
+  isoIn,
+  lastRenderedPdfHtml,
+  SIGNATURE_DATA_URL,
+  syntheticCpf,
+  today,
+  useFlowKit,
+} from './flow-kit';
+
+type IdBody = { id: string };
+type Person = { id: string; nome: string };
+type DocumentBody = Record<string, unknown>;
+type SignatureBody = { user_id: string; user: Person | null };
+
+/**
+ * Quem participou, assinou ou respondeu por um documento continua nele depois
+ * de sair do cadastro. Quem saiu sem assinar não trava o documento.
+ */
+describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
+  const kit = useFlowKit('people-who-left');
+  const ids: Record<string, string> = {};
+  let worker: Person;
+  let author: Person;
+  let absent: Person;
+
+  const siteId = () => kit.tenant().siteId;
+  const inTenant = <T>(callback: () => Promise<T>) =>
+    kit.runInTenant(kit.tenant().companyId, callback, undefined, {
+      siteScope: 'all',
+    });
+  const users = () => kit.getService(DataSource).getRepository(User);
+  const create = async (path: string, body: DocumentBody) => {
+    const created = await kit.actors.admin.post<IdBody>(path, {
+      expect: 201,
+      kind: 'issue',
+      document: `Documento de quem saiu (${path})`,
+      body,
+    });
+    return created.body.id;
+  };
+  const read = async (path: string) =>
+    (await kit.actors.admin.get<DocumentBody>(path, { expect: 200 })).body;
+  const names = (people: unknown) =>
+    (people as Person[]).map((person) => person.nome).sort();
+  const riskItem = {
+    atividade: 'Corte de chapa com esmerilhadeira',
+    agente_ambiental: 'Ruído e partículas',
+    condicao_perigosa: 'Disco sem proteção',
+    fonte_circunstancia: 'Bancada de corte',
+    lesao: 'Corte e lesão ocular',
+    probabilidade: 2,
+    severidade: 3,
+    medidas_prevencao: 'Proteção do disco, óculos e protetor auricular',
+    responsavel: 'Técnico SST',
+  };
+  const permit = (numero: string, executantes: string[]) => ({
+    numero,
+    titulo: `PT sintética ${numero}`,
+    descricao: 'Manutenção em altura com dados sintéticos',
+    data_hora_inicio: isoIn(0),
+    data_hora_fim: isoIn(1),
+    site_id: siteId(),
+    responsavel_id: author.id,
+    executantes,
+    trabalho_altura: true,
+    probability: 2,
+    severity: 2,
+    exposure: 1,
+    residual_risk: 'LOW',
+  });
+  const signPermit = (id: string, userId: string) =>
+    kit.actors.tst.put(`/pts/${id}/signatures`, {
+      expect: [200, 201],
+      kind: 'transition',
+      body: {
+        signatures: [
+          {
+            user_id: userId,
+            signature_data: SIGNATURE_DATA_URL,
+            type: 'drawn',
+          },
+        ],
+      },
+    });
+
+  it('prepara os documentos com as pessoas ainda na empresa', async () => {
+    const load = (id: string) =>
+      inTenant(() => users().findOneByOrFail({ id }));
+    worker = await load(kit.user(Role.TRABALHADOR).id);
+    author = await load(kit.user(Role.TST).id);
+    const created = await kit.actors.admin.post<Person>('/users', {
+      expect: 201,
+      kind: 'setup',
+      body: {
+        nome: 'Ausente Sintético',
+        cpf: syntheticCpf(20261222),
+        identity_type: 'employee_signer',
+        profile_id: (await load(worker.id)).profile_id,
+        site_id: siteId(),
+      },
+    });
+    absent = created.body;
+
+    ids.training = await create('/trainings', {
+      nome: 'NR-35 Trabalho em Altura',
+      nr_codigo: 'NR-35',
+      carga_horaria: 8,
+      data_conclusao: dateIn(-400),
+      data_vencimento: dateIn(-5),
+      user_id: worker.id,
+      obrigatorio_para_funcao: true,
+      bloqueia_operacao_quando_vencido: true,
+    });
+    ids.apr = await create('/aprs', {
+      numero: 'APR-LEFT-001',
+      titulo: 'APR com quem saiu',
+      data_inicio: today(),
+      data_fim: dateIn(2),
+      site_id: siteId(),
+      elaborador_id: author.id,
+      participants: [author.id, worker.id, absent.id],
+      risk_items: [riskItem],
+    });
+    ids.openApr = await create('/aprs', {
+      numero: 'APR-LEFT-002',
+      titulo: 'APR em aberto',
+      data_inicio: today(),
+      data_fim: dateIn(2),
+      site_id: siteId(),
+      elaborador_id: author.id,
+      participants: [worker.id],
+      risk_items: [riskItem],
+    });
+    ids.pt = await create(
+      '/pts',
+      permit('PT-LEFT-001', [worker.id, absent.id]),
+    );
+    ids.openPt = await create('/pts', permit('PT-LEFT-002', [author.id]));
+    ids.dds = await create('/dds', {
+      tema: 'Uso correto do cinto paraquedista',
+      conteudo: 'Inspeção visual, ancoragem e fator de queda',
+      data: today(),
+      site_id: siteId(),
+      facilitador_id: author.id,
+      participants: [worker.id, absent.id],
+    });
+    ids.openDds = await create('/dds', {
+      tema: 'DDS em aberto',
+      conteudo: 'Ordem e limpeza da frente de trabalho',
+      data: today(),
+      site_id: siteId(),
+      facilitador_id: author.id,
+    });
+    ids.did = await create('/dids', {
+      titulo: 'DID sintético de montagem',
+      data: today(),
+      atividade_principal: 'Montagem de estrutura metálica',
+      atividades_planejadas: 'Içamento e fixação das vigas do mezanino',
+      riscos_operacionais: 'Queda de material e trabalho em altura',
+      controles_planejados: 'Isolamento da área e uso de cinto paraquedista',
+      site_id: siteId(),
+      responsavel_id: author.id,
+      participants: [worker.id],
+    });
+    ids.arr = await create('/arrs', {
+      titulo: 'ARR sintética de esmerilhamento',
+      data: today(),
+      atividade_principal: 'Esmerilhamento de chapas',
+      condicao_observada: 'Projeção de partículas na bancada',
+      risco_identificado: 'Lesão ocular por partículas',
+      nivel_risco: 'medio',
+      probabilidade: 'media',
+      severidade: 'moderada',
+      controles_imediatos: 'Anteparo e óculos de proteção',
+      site_id: siteId(),
+      responsavel_id: author.id,
+      participants: [worker.id],
+    });
+
+    for (const actor of [kit.actors.tst, kit.actors.worker]) {
+      await actor.post('/signatures', {
+        expect: 201,
+        kind: 'transition',
+        document: 'Assinatura (APR)',
+        body: {
+          document_id: ids.apr,
+          document_type: 'APR',
+          signature_data: SIGNATURE_DATA_URL,
+          type: 'drawn',
+        },
+      });
+    }
+    await kit.actors.worker.post('/signatures', {
+      expect: 201,
+      kind: 'transition',
+      document: 'Assinatura (DDS)',
+      body: {
+        document_id: ids.dds,
+        document_type: 'DDS',
+        signature_data: SIGNATURE_DATA_URL,
+        type: 'drawn',
+      },
+    });
+    await signPermit(ids.pt, worker.id);
+  });
+
+  it('tira do cadastro quem assinou, quem não assinou e o autor', async () => {
+    const summary = await read('/trainings/expiry/summary');
+    expect(summary).toMatchObject({ total: 1, expired: 1 });
+
+    await inTenant(() => users().softDelete([worker.id, absent.id, author.id]));
+    await kit.actors.admin.get(`/users/${worker.id}`, { expect: 404 });
+  });
+
+  it('mantém o nome de quem participou, assinou ou respondeu', async () => {
+    const apr = await read(`/aprs/${ids.apr}`);
+    expect(names(apr.participants)).toEqual([author.nome, worker.nome].sort());
+    expect(apr.elaborador).toMatchObject({ nome: author.nome });
+
+    const pt = await read(`/pts/${ids.pt}`);
+    expect(names(pt.executantes)).toEqual([worker.nome]);
+    expect(pt.responsavel).toMatchObject({ nome: author.nome });
+
+    const dds = await read(`/dds/${ids.dds}`);
+    expect(names(dds.participants)).toEqual([worker.nome]);
+    expect(dds.facilitador).toMatchObject({ nome: author.nome });
+
+    for (const path of [`/dids/${ids.did}`, `/arrs/${ids.arr}`]) {
+      const document = await read(path);
+      expect(names(document.participants)).toEqual([worker.nome]);
+      expect(document.responsavel).toMatchObject({ nome: author.nome });
+    }
+
+    const training = await read(`/trainings/${ids.training}`);
+    expect(training.user).toMatchObject({ nome: worker.nome });
+
+    for (const [type, id] of [
+      ['APR', ids.apr],
+      ['PT', ids.pt],
+      ['DDS', ids.dds],
+    ]) {
+      const signatures = await kit.actors.admin.get<SignatureBody[]>(
+        '/signatures',
+        { expect: 200, query: { document_id: id, document_type: type } },
+      );
+      const signed = signatures.body.find((item) => item.user_id === worker.id);
+      expect(signed?.user?.nome).toBe(worker.nome);
+    }
+  });
+
+  it('não conta quem saiu nos treinamentos vencidos', async () => {
+    await expect(read('/trainings/expiry/summary')).resolves.toMatchObject({
+      total: 0,
+      expired: 0,
+    });
+    const blocked = await kit.actors.admin.get<unknown[]>(
+      '/trainings/compliance/blocking-users',
+      { expect: 200 },
+    );
+    expect(blocked.body).toEqual([]);
+  });
+
+  it('edita o documento aberto sem perder quem já estava nele', async () => {
+    const edits: Array<[string, DocumentBody]> = [
+      [`/aprs/${ids.openApr}`, { titulo: 'APR revisada' }],
+      [
+        `/dds/${ids.openDds}`,
+        { tema: 'DDS revisado', confirm_signature_reset: true },
+      ],
+      [`/pts/${ids.openPt}`, { titulo: 'PT revisada' }],
+      [`/dids/${ids.did}`, { titulo: 'DID revisado' }],
+      [`/arrs/${ids.arr}`, { titulo: 'ARR revisada' }],
+      [`/trainings/${ids.training}`, { carga_horaria: 16 }],
+    ];
+    for (const [path, body] of edits) {
+      await kit.actors.admin.patch(path, {
+        expect: 200,
+        kind: 'transition',
+        body,
+      });
+    }
+    for (const path of [`/dids/${ids.did}`, `/arrs/${ids.arr}`]) {
+      const document = await read(path);
+      expect(names(document.participants)).toEqual([worker.nome]);
+      expect(document.responsavel).toMatchObject({ nome: author.nome });
+    }
+    await expect(read(`/aprs/${ids.openApr}`)).resolves.toMatchObject({
+      titulo: 'APR revisada',
+      elaborador: { nome: author.nome },
+    });
+    await expect(read(`/dds/${ids.openDds}`)).resolves.toMatchObject({
+      tema: 'DDS revisado',
+      facilitador: { nome: author.nome },
+    });
+    await expect(read(`/pts/${ids.openPt}`)).resolves.toMatchObject({
+      titulo: 'PT revisada',
+      responsavel: { nome: author.nome },
+    });
+    await expect(read(`/trainings/${ids.training}`)).resolves.toMatchObject({
+      carga_horaria: 16,
+      user: { nome: worker.nome },
+    });
+
+    // Quem entra agora precisa estar no cadastro.
+    await kit.actors.admin.patch(`/dids/${ids.did}`, {
+      expect: 400,
+      kind: 'deny',
+      body: { participants: [worker.id, absent.id] },
+    });
+  });
+
+  it('aprova e emite o PDF com o nome de quem assinou e já saiu', async () => {
+    await kit.actors.admin.patch(`/aprs/${ids.apr}/approve`, {
+      expect: [200, 201],
+      kind: 'transition',
+      body: { reason: 'Riscos e controles conferidos em campo' },
+    });
+    await kit.actors.admin.post(`/aprs/${ids.apr}/generate-final-pdf`, {
+      expect: [200, 201],
+      kind: 'issue',
+      document: 'APR (PDF de quem saiu)',
+      body: {},
+    });
+    const aprHtml = lastRenderedPdfHtml();
+    expect(aprHtml).toContain(worker.nome);
+    expect(aprHtml).toContain(author.nome);
+    expect(aprHtml).not.toContain(absent.nome);
+
+    for (const status of ['analisada', 'tratada']) {
+      await kit.actors.admin.patch(`/arrs/${ids.arr}/status`, {
+        expect: 200,
+        kind: 'transition',
+        body: { status },
+      });
+    }
+    await kit.actors.admin.post(`/arrs/${ids.arr}/generate-final-pdf`, {
+      expect: [200, 201],
+      kind: 'issue',
+      document: 'ARR (PDF de quem saiu)',
+      body: {},
+    });
+    expect(lastRenderedPdfHtml()).toContain(worker.nome);
+
+    // O executante que saiu sem assinar não trava a aprovação da PT.
+    await kit.actors.admin.post(`/pts/${ids.pt}/approve`, {
+      expect: [200, 201],
+      kind: 'transition',
+      body: {},
+    });
+  });
+
+  it('não registra erro de banco durante os fluxos', () => {
+    kit.expectNoQueryErrors();
+  });
+});

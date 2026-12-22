@@ -9,7 +9,7 @@ import {
 } from 'typeorm';
 import { Dds } from './dds.entity';
 import { Company } from '../../companies/entities/company.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 import { Signature } from '../../signatures/entities/signature.entity';
 
 export enum DdsApprovalAction {
@@ -61,9 +61,9 @@ export class DdsApprovalRecord {
   @Column({ type: 'varchar', length: 24 })
   action: DdsApprovalAction;
 
-  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @ManyToOne(() => DocumentUser, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'actor_user_id' })
-  actor: User | null;
+  actor: DocumentUser | null;
 
   @Column({ type: 'uuid', nullable: true })
   actor_user_id: string | null;

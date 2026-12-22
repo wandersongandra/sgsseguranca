@@ -12,6 +12,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   Between,
+  IsNull,
   LessThan,
   type FindManyOptions,
   type FindOptionsSelect,
@@ -26,7 +27,7 @@ import { lockAndAssertRowVersion } from '../../shared/database/row-version.util'
 import { CreateTrainingDto } from './dto/create-training.dto';
 import { UpdateTrainingDto } from './dto/update-training.dto';
 import { TenantService } from '../../shared/tenant/tenant.service';
-import { User } from '../users/entities/user.entity';
+import { DocumentUser, User } from '../users/entities/user.entity';
 import { assertTenantOwnedUserReference } from '../../shared/tenant/assert-tenant-owned-user-reference';
 import {
   ResolvedSiteAccessScope,
@@ -206,11 +207,13 @@ export class TrainingsService {
       return where;
     }
 
+    const person = where.user as FindOptionsWhere<DocumentUser> | undefined;
     return [
-      { ...where, user: { site_id: In(scope.siteIds) } },
+      { ...where, user: { ...person, site_id: In(scope.siteIds) } },
       {
         ...where,
         user: {
+          ...person,
           site_links: {
             company_id: scope.companyId,
             site_id: In(scope.siteIds),
@@ -771,7 +774,10 @@ export class TrainingsService {
     // Capturada ANTES de qualquer `Object.assign`: é a versão sobre a qual esta
     // edição foi feita.
     const loadedVersion = training.row_version;
-    if (updateTrainingDto.user_id) {
+    if (
+      updateTrainingDto.user_id &&
+      updateTrainingDto.user_id !== training.user_id
+    ) {
       await this.assertUserInCurrentScope(
         updateTrainingDto.user_id,
         this.getSiteAccessScopeOrThrow(),
@@ -869,18 +875,27 @@ export class TrainingsService {
       bloqueia_operacao_quando_vencido: true,
     };
 
+    // Quem saiu do cadastro continua no certificado, mas não gera pendência.
     const [total, expiredRaw, expiringSoonRaw] = await Promise.all([
-      this.count(),
+      this.count({ where: { user: { deletedAt: IsNull() } } }),
       this.trainingsRepository.find({
         where: this.withUserSiteScope(
-          { company_id: tenantId, data_vencimento: LessThan(now) },
+          {
+            company_id: tenantId,
+            data_vencimento: LessThan(now),
+            user: { deletedAt: IsNull() },
+          },
           scope,
         ),
         select: supersessionSelect,
       }),
       this.trainingsRepository.find({
         where: this.withUserSiteScope(
-          { company_id: tenantId, data_vencimento: Between(now, limitDate) },
+          {
+            company_id: tenantId,
+            data_vencimento: Between(now, limitDate),
+            user: { deletedAt: IsNull() },
+          },
           scope,
         ),
         select: supersessionSelect,
@@ -933,6 +948,7 @@ export class TrainingsService {
       });
 
     qb.andWhere('training.deleted_at IS NULL');
+    qb.andWhere('user.deletedAt IS NULL');
     qb.andWhere('training.company_id = :tenantId', { tenantId });
     this.applyUserSiteScope(qb, 'user', scope);
 
@@ -980,6 +996,7 @@ export class TrainingsService {
       });
 
     qb.andWhere('training.deleted_at IS NULL');
+    qb.andWhere('user.deletedAt IS NULL');
     qb.andWhere('training.company_id = :tenantId', { tenantId });
     this.applyUserSiteScope(qb, 'user', scope);
 

@@ -12,7 +12,7 @@ import {
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
 import { Site } from '../../sites/entities/site.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 
 export enum DdsStatus {
   RASCUNHO = 'rascunho',
@@ -72,26 +72,26 @@ export class Dds extends BaseAuditEntity {
   @Column({ type: 'uuid' })
   site_id: string;
 
-  @ManyToOne(() => User)
+  @ManyToOne(() => DocumentUser)
   @JoinColumn({ name: 'facilitador_id' })
-  facilitador: User;
+  facilitador: DocumentUser;
 
   @Column()
   facilitador_id: string;
 
-  @ManyToMany(() => User)
+  @ManyToMany(() => DocumentUser)
   @JoinTable({
     name: 'dds_participants',
     joinColumn: { name: 'dds_id', referencedColumnName: 'id' },
     inverseJoinColumn: { name: 'user_id', referencedColumnName: 'id' },
   })
-  participants: User[];
+  participants: DocumentUser[];
 
   participant_count?: number;
 
-  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @ManyToOne(() => DocumentUser, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'auditado_por_id' })
-  auditado_por: User;
+  auditado_por: DocumentUser;
 
   @Column({ nullable: true })
   auditado_por_id: string | null;
@@ -126,9 +126,9 @@ export class Dds extends BaseAuditEntity {
   @Column({ type: 'timestamp', nullable: true })
   pdf_generated_at: Date | null;
 
-  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @ManyToOne(() => DocumentUser, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'emitted_by_user_id' })
-  emitted_by: User | null;
+  emitted_by: DocumentUser | null;
 
   @Column({ type: 'uuid', nullable: true })
   emitted_by_user_id: string | null;

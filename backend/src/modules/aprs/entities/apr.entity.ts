@@ -12,7 +12,7 @@ import {
 } from 'typeorm';
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Site } from '../../sites/entities/site.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 import { Activity } from '../../activities/entities/activity.entity';
 import { Risk } from '../../risks/entities/risk.entity';
 import { Epi } from '../../epis/entities/epi.entity';
@@ -172,9 +172,9 @@ export class Apr extends BaseAuditEntity {
   @Column()
   site_id: string;
 
-  @ManyToOne(() => User)
+  @ManyToOne(() => DocumentUser)
   @JoinColumn({ name: 'elaborador_id' })
-  elaborador: User;
+  elaborador: DocumentUser;
 
   @Index('IDX_apr_elaborador_id', ['elaborador_id'])
   @Column()
@@ -220,17 +220,17 @@ export class Apr extends BaseAuditEntity {
   })
   machines: Machine[];
 
-  @ManyToMany(() => User)
+  @ManyToMany(() => DocumentUser)
   @JoinTable({
     name: 'apr_participants',
     joinColumn: { name: 'apr_id', referencedColumnName: 'id' },
     inverseJoinColumn: { name: 'user_id', referencedColumnName: 'id' },
   })
-  participants: User[];
+  participants: DocumentUser[];
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'auditado_por_id' })
-  auditado_por: User;
+  auditado_por: DocumentUser;
 
   @Index('IDX_apr_auditado_por_id', ['auditado_por_id'])
   @Column({ type: 'varchar', nullable: true })
@@ -274,9 +274,9 @@ export class Apr extends BaseAuditEntity {
   @JoinColumn({ name: 'parent_apr_id' })
   parent_apr: Apr;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'aprovado_por_id' })
-  aprovado_por: User;
+  aprovado_por: DocumentUser;
 
   @Index('IDX_apr_aprovado_por_id', ['aprovado_por_id'])
   @Column({ type: 'varchar', nullable: true })
@@ -288,9 +288,9 @@ export class Apr extends BaseAuditEntity {
   @Column({ type: 'text', nullable: true })
   aprovado_motivo?: string;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'reprovado_por_id' })
-  reprovado_por?: User;
+  reprovado_por?: DocumentUser;
 
   @Index('IDX_apr_reprovado_por_id', ['reprovado_por_id'])
   @Column({ type: 'varchar', nullable: true })

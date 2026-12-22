@@ -11,7 +11,7 @@ import {
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
 import { Site } from '../../sites/entities/site.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 
 export enum ArrStatus {
   RASCUNHO = 'rascunho',
@@ -103,20 +103,20 @@ export class Arr extends BaseAuditEntity {
   @Column()
   site_id: string;
 
-  @ManyToOne(() => User)
+  @ManyToOne(() => DocumentUser)
   @JoinColumn({ name: 'responsavel_id' })
-  responsavel: User;
+  responsavel: DocumentUser;
 
   @Column()
   responsavel_id: string;
 
-  @ManyToMany(() => User)
+  @ManyToMany(() => DocumentUser)
   @JoinTable({
     name: 'arr_participants',
     joinColumn: { name: 'arr_id', referencedColumnName: 'id' },
     inverseJoinColumn: { name: 'user_id', referencedColumnName: 'id' },
   })
-  participants: User[];
+  participants: DocumentUser[];
 
   @Column({ type: 'text', nullable: true })
   pdf_file_key: string | null;
@@ -136,9 +136,9 @@ export class Arr extends BaseAuditEntity {
   @Column({ type: 'timestamp', nullable: true })
   pdf_generated_at: Date | null;
 
-  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @ManyToOne(() => DocumentUser, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'emitted_by_user_id' })
-  emitted_by: User | null;
+  emitted_by: DocumentUser | null;
 
   @Column({ type: 'uuid', nullable: true })
   emitted_by_user_id: string | null;
