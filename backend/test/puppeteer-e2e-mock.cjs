@@ -50,7 +50,7 @@ const syntheticPdfContent = [
   '0 -18 Td',
   '(Tenant A SST LTDA) Tj',
   '0 -18 Td',
-  '(11222333000181) Tj',
+  '(11.222.333/0001-81) Tj',
   '0 -18 Td',
   '(Site A) Tj',
   '0 -18 Td',
@@ -96,7 +96,7 @@ const syntheticPdfContent = [
   '0 -18 Td',
   '(Assinaturas registradas) Tj',
   '0 -18 Td',
-  '(Autenticidade e rastreabilidade) Tj',
+  '(Validação e autenticidade) Tj',
   'ET',
   ' '.repeat(12_000),
 ].join('\n');

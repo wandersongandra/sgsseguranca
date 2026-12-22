@@ -136,15 +136,20 @@ function optionalText(value?: string | null) {
   return value || undefined;
 }
 
-function drawAprOperationalHeader(
-  ctx: PdfContext,
-  autoTable: AutoTableFn,
-  apr: Apr,
-) {
-  const { doc, margin, contentWidth } = ctx;
-  const standard = Boolean(ctx.standardLayout);
-  const titleHeight = standard ? 0 : 18;
-  const fullWidth = contentWidth;
+function buildAprExtraOperationalPairs(apr: Apr): [string, string][] {
+  const candidates: Array<[string, string | null | undefined]> = [
+    ["Tipo de atividade:", apr.tipo_atividade],
+    ["Frente de trabalho:", apr.frente_trabalho],
+    ["Área de risco:", apr.area_risco],
+    ["Turno:", apr.turno],
+    ["Local detalhado:", apr.local_execucao_detalhado],
+  ];
+  return candidates
+    .filter(([, value]) => Boolean(value))
+    .map(([label, value]) => [label, sanitize(value)] as [string, string]);
+}
+
+function buildAprOperationalRows(apr: Apr): string[][] {
   const responsible = resolveSafeDisplayNameForPdf(
     apr.aprovado_por?.nome,
     resolveSafeDisplayNameForPdf(apr.elaborador?.nome, "-"),
@@ -160,32 +165,13 @@ function drawAprOperationalHeader(
   );
   const companyCnpj = formatCnpjForPdf(companyCnpjRaw);
   const siteName = resolveSafeDisplayNameForPdf(apr.site?.nome, "-");
-
+  const techReg = apr.responsavel_tecnico_registro
+    ? `(${apr.responsavel_tecnico_registro})`
+    : "";
   const responsavelTecnico =
-    [
-      resolveSafeDisplayNameForPdf(apr.responsavel_tecnico_nome, ""),
-      apr.responsavel_tecnico_registro
-        ? `(${apr.responsavel_tecnico_registro})`
-        : "",
-    ]
+    [resolveSafeDisplayNameForPdf(apr.responsavel_tecnico_nome, ""), techReg]
       .filter(Boolean)
       .join(" ") || responsible;
-
-  ensureSpace(ctx, standard ? 24 : 34);
-  if (!standard) {
-    doc.setDrawColor(0, 0, 0);
-    doc.setLineWidth(0.18);
-    doc.rect(margin, ctx.y, fullWidth, titleHeight);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(12);
-    doc.setTextColor(20, 20, 20);
-    doc.text(
-      "APR - ANÁLISE PRELIMINAR DE RISCOS",
-      margin + fullWidth / 2,
-      ctx.y + 11.2,
-      { align: "center" },
-    );
-  }
 
   const rows: string[][] = [
     [
@@ -220,28 +206,50 @@ function drawAprOperationalHeader(
     ],
   ];
 
-  // Campos operacionais extras — só inclui linhas com valor
-  const extraPairs: [string, string][] = [
-    ["Tipo de atividade:", apr.tipo_atividade ? sanitize(apr.tipo_atividade) : ""],
-    ["Frente de trabalho:", apr.frente_trabalho ? sanitize(apr.frente_trabalho) : ""],
-    ["Área de risco:", apr.area_risco ? sanitize(apr.area_risco) : ""],
-    ["Turno:", apr.turno ? sanitize(apr.turno) : ""],
-    [
-      "Local detalhado:",
-      apr.local_execucao_detalhado ? sanitize(apr.local_execucao_detalhado) : "",
-    ],
-  ].filter(([, v]) => Boolean(v)) as [string, string][];
-
+  const extraPairs = buildAprExtraOperationalPairs(apr);
   for (let i = 0; i < extraPairs.length; i += 2) {
     const left = extraPairs[i]!;
     const right = extraPairs[i + 1] ?? ["", ""];
     rows.push([left[0], left[1], right[0], right[1]]);
   }
+  return rows;
+}
 
+function drawLegacyAprTitleBox(ctx: PdfContext, titleHeight: number) {
+  const { doc, margin, contentWidth } = ctx;
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.18);
+  doc.rect(margin, ctx.y, contentWidth, titleHeight);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(12);
+  doc.setTextColor(20, 20, 20);
+  doc.text(
+    "APR - ANÁLISE PRELIMINAR DE RISCOS",
+    margin + contentWidth / 2,
+    ctx.y + 11.2,
+    { align: "center" },
+  );
+}
+
+function drawAprOperationalHeader(
+  ctx: PdfContext,
+  autoTable: AutoTableFn,
+  apr: Apr,
+) {
+  const { doc, margin, contentWidth } = ctx;
+  const standard = Boolean(ctx.standardLayout);
+  const titleHeight = standard ? 0 : 18;
+
+  ensureSpace(ctx, standard ? 24 : 34);
+  if (!standard) {
+    drawLegacyAprTitleBox(ctx, titleHeight);
+  }
+
+  const rows = buildAprOperationalRows(apr);
   const labelCol1 = 38;
   const valCol1 = 104;
   const labelCol2 = 34;
-  const valCol2 = fullWidth - labelCol1 - valCol1 - labelCol2;
+  const valCol2 = contentWidth - labelCol1 - valCol1 - labelCol2;
 
   autoTable(doc, {
     startY: ctx.y + titleHeight,

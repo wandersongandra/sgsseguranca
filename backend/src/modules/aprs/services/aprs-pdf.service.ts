@@ -686,6 +686,122 @@ export class AprsPdfService {
     return 'neutral';
   }
 
+  private orNull<T>(value: T | null | undefined): T | null {
+    return value === undefined ? null : value;
+  }
+
+  private mapAprRiskItemForPdf(
+    item: NonNullable<Apr['risk_items']>[number],
+  ): ReturnType<AprsPdfService['normalizeAprRiskItemsForPdf']>[number] {
+    return {
+      id: item.id,
+      ordem: item.ordem ?? 0,
+      atividade: this.orNull(item.atividade),
+      etapa: this.orNull(item.etapa),
+      agente_ambiental: this.orNull(item.agente_ambiental),
+      condicao_perigosa: this.orNull(item.condicao_perigosa),
+      fonte_circunstancia: this.orNull(item.fonte_circunstancia),
+      lesao: this.orNull(item.lesao),
+      probabilidade: this.orNull(item.probabilidade),
+      severidade: this.orNull(item.severidade),
+      score_risco: this.orNull(item.score_risco),
+      categoria_risco: this.orNull(item.categoria_risco),
+      prioridade: this.orNull(item.prioridade),
+      medidas_prevencao: this.orNull(item.medidas_prevencao),
+      epc: this.orNull(item.epc),
+      epi: this.orNull(item.epi),
+      permissao_trabalho: this.orNull(item.permissao_trabalho),
+      normas_relacionadas: this.orNull(item.normas_relacionadas),
+      responsavel: this.orNull(item.responsavel),
+      prazo: this.orNull(item.prazo),
+      status_acao: this.orNull(item.status_acao),
+      hierarquia_controle: this.orNull(item.hierarquia_controle),
+      residual_probabilidade: this.orNull(item.residual_probabilidade),
+      residual_severidade: this.orNull(item.residual_severidade),
+      residual_score: this.orNull(item.residual_score),
+      residual_categoria: this.orNull(item.residual_categoria),
+    };
+  }
+
+  private buildAprRiskPreventionLines(
+    item: ReturnType<AprsPdfService['normalizeAprRiskItemsForPdf']>[number],
+    evidenceCount: number,
+  ): string[] {
+    const labeledPairs: Array<[string, string | number | null | undefined]> = [
+      ['Score inicial', item.score_risco],
+      ['Prioridade', item.prioridade],
+      ['EPC', item.epc],
+      ['EPI', item.epi],
+      ['Permissão', item.permissao_trabalho],
+      ['NRs / normas', item.normas_relacionadas],
+      ['Hierarquia', item.hierarquia_controle],
+      ['Responsável', item.responsavel],
+      ['Prazo', item.prazo ? this.formatAprDisplayDate(item.prazo, '-') : null],
+      ['Status', item.status_acao],
+    ];
+    const lines: string[] = [
+      this.normalizeAprPdfNarrativeValue(item.medidas_prevencao),
+    ];
+    for (const [label, value] of labeledPairs) {
+      if (value !== null && value !== undefined && value !== '') {
+        lines.push(`${label}: ${value}`);
+      }
+    }
+    const residualValues: Array<string | number | null | undefined> = [
+      item.residual_probabilidade,
+      item.residual_severidade,
+      item.residual_score,
+      item.residual_categoria,
+    ];
+    if (residualValues.some((v) => v !== null && v !== undefined && v !== '')) {
+      const formattedResidual = residualValues.map((v) =>
+        v === null || v === undefined || v === '' ? '-' : String(v),
+      );
+      lines.push(`Residual P/S/Score/Cat: ${formattedResidual.join('/')}`);
+    }
+    if (evidenceCount > 0) {
+      lines.push(
+        `Evidências: ${evidenceCount} arquivo${evidenceCount !== 1 ? 's' : ''}`,
+      );
+    }
+    return lines.filter(Boolean);
+  }
+
+  private renderAprRiskTableRowHtml(
+    item: ReturnType<AprsPdfService['normalizeAprRiskItemsForPdf']>[number],
+    evidenceCount: number,
+  ): string {
+    const activityLabel = this.normalizeAprPdfNarrativeValue(
+      item.atividade,
+      'Atividade não informada',
+    );
+    const stepLabel = this.normalizeAprPdfNarrativeValue(item.etapa, '');
+    const defaultField = 'Informação operacional não qualificada';
+    const preventionLines = this.buildAprRiskPreventionLines(
+      item,
+      evidenceCount,
+    );
+    const riskCategory = item.categoria_risco || item.prioridade || '-';
+    return `
+      <tr>
+        <td class="cell-activity">
+          <strong>${this.escapeHtml(activityLabel)}</strong>
+          ${stepLabel ? `<div class="cell-helper">Etapa: ${this.escapeHtml(stepLabel)}</div>` : ''}
+        </td>
+        <td>${this.escapeHtml(this.normalizeAprPdfNarrativeValue(item.agente_ambiental, defaultField))}</td>
+        <td>${this.escapeHtml(this.normalizeAprPdfNarrativeValue(item.condicao_perigosa, defaultField))}</td>
+        <td>${this.escapeHtml(this.normalizeAprPdfNarrativeValue(item.fonte_circunstancia, defaultField))}</td>
+        <td>${this.escapeHtml(this.normalizeAprPdfNarrativeValue(item.lesao, defaultField))}</td>
+        <td class="cell-score">${this.escapeHtml(item.probabilidade ?? '-')}</td>
+        <td class="cell-score">${this.escapeHtml(item.severidade ?? '-')}</td>
+        <td class="risk-level risk-level--${this.escapeHtml(this.getAprRiskTone(riskCategory))}">${this.escapeHtml(riskCategory)}</td>
+        <td class="cell-prevention">${preventionLines
+          .map((line) => `<div>${this.escapeHtml(line)}</div>`)
+          .join('')}</td>
+      </tr>
+    `;
+  }
+
   private normalizeAprRiskItemsForPdf(apr: Apr): Array<{
     id: string;
     ordem: number;
@@ -719,34 +835,7 @@ export class AprsPdfService {
       return structuredItems
         .slice()
         .sort((left, right) => left.ordem - right.ordem)
-        .map((item) => ({
-          id: item.id,
-          ordem: item.ordem ?? 0,
-          atividade: item.atividade ?? null,
-          etapa: item.etapa ?? null,
-          agente_ambiental: item.agente_ambiental ?? null,
-          condicao_perigosa: item.condicao_perigosa ?? null,
-          fonte_circunstancia: item.fonte_circunstancia ?? null,
-          lesao: item.lesao ?? null,
-          probabilidade: item.probabilidade ?? null,
-          severidade: item.severidade ?? null,
-          score_risco: item.score_risco ?? null,
-          categoria_risco: item.categoria_risco ?? null,
-          prioridade: item.prioridade ?? null,
-          medidas_prevencao: item.medidas_prevencao ?? null,
-          epc: item.epc ?? null,
-          epi: item.epi ?? null,
-          permissao_trabalho: item.permissao_trabalho ?? null,
-          normas_relacionadas: item.normas_relacionadas ?? null,
-          responsavel: item.responsavel ?? null,
-          prazo: item.prazo ?? null,
-          status_acao: item.status_acao ?? null,
-          hierarquia_controle: item.hierarquia_controle ?? null,
-          residual_probabilidade: item.residual_probabilidade ?? null,
-          residual_severidade: item.residual_severidade ?? null,
-          residual_score: item.residual_score ?? null,
-          residual_categoria: item.residual_categoria ?? null,
-        }));
+        .map((item) => this.mapAprRiskItemForPdf(item));
     }
 
     return [];
@@ -1217,86 +1306,12 @@ export class AprsPdfService {
 
     const riskTableRowsHtml = riskItems.length
       ? riskItems
-          .map((item) => {
-            const evidenceCount = evidenceCountByRiskItem.get(item.id) || 0;
-            const activityLabel = this.normalizeAprPdfNarrativeValue(
-              item.atividade,
-              'Atividade não informada',
-            );
-            const stepLabel = this.normalizeAprPdfNarrativeValue(
-              item.etapa,
-              '',
-            );
-            const environmentalAgent = this.normalizeAprPdfNarrativeValue(
-              item.agente_ambiental,
-              'Informação operacional não qualificada',
-            );
-            const hazardousCondition = this.normalizeAprPdfNarrativeValue(
-              item.condicao_perigosa,
-              'Informação operacional não qualificada',
-            );
-            const sourceOrCircumstance = this.normalizeAprPdfNarrativeValue(
-              item.fonte_circunstancia,
-              'Informação operacional não qualificada',
-            );
-            const potentialInjury = this.normalizeAprPdfNarrativeValue(
-              item.lesao,
-              'Informação operacional não qualificada',
-            );
-            const preventionLines = [
-              this.normalizeAprPdfNarrativeValue(item.medidas_prevencao),
-              item.score_risco != null
-                ? `Score inicial: ${item.score_risco}`
-                : null,
-              item.prioridade ? `Prioridade: ${item.prioridade}` : null,
-              item.epc ? `EPC: ${item.epc}` : null,
-              item.epi ? `EPI: ${item.epi}` : null,
-              item.permissao_trabalho
-                ? `Permissão: ${item.permissao_trabalho}`
-                : null,
-              item.normas_relacionadas
-                ? `NRs / normas: ${item.normas_relacionadas}`
-                : null,
-              item.hierarquia_controle
-                ? `Hierarquia: ${item.hierarquia_controle}`
-                : null,
-              item.responsavel ? `Responsável: ${item.responsavel}` : null,
-              item.prazo
-                ? `Prazo: ${this.formatAprDisplayDate(item.prazo, '-')}`
-                : null,
-              item.status_acao ? `Status: ${item.status_acao}` : null,
-              item.residual_probabilidade != null ||
-              item.residual_severidade != null ||
-              item.residual_score != null ||
-              item.residual_categoria
-                ? `Residual P/S/Score/Cat: ${item.residual_probabilidade ?? '-'}/${item.residual_severidade ?? '-'}/${item.residual_score ?? '-'}/${item.residual_categoria || '-'}`
-                : null,
-              evidenceCount > 0
-                ? `Evidências: ${evidenceCount} arquivo${evidenceCount !== 1 ? 's' : ''}`
-                : null,
-            ].filter(Boolean);
-
-            return `
-              <tr>
-                <td class="cell-activity">
-                  <strong>${this.escapeHtml(activityLabel)}</strong>
-                  ${stepLabel ? `<div class="cell-helper">Etapa: ${this.escapeHtml(stepLabel)}</div>` : ''}
-                </td>
-                <td>${this.escapeHtml(environmentalAgent)}</td>
-                <td>${this.escapeHtml(hazardousCondition)}</td>
-                <td>${this.escapeHtml(sourceOrCircumstance)}</td>
-                <td>${this.escapeHtml(potentialInjury)}</td>
-                <td class="cell-score">${this.escapeHtml(item.probabilidade ?? '-')}</td>
-                <td class="cell-score">${this.escapeHtml(item.severidade ?? '-')}</td>
-                <td class="risk-level risk-level--${this.escapeHtml(
-                  this.getAprRiskTone(item.categoria_risco || item.prioridade),
-                )}">${this.escapeHtml(item.categoria_risco || item.prioridade || '-')}</td>
-                <td class="cell-prevention">${preventionLines
-                  .map((line) => `<div>${this.escapeHtml(line)}</div>`)
-                  .join('')}</td>
-              </tr>
-            `;
-          })
+          .map((item) =>
+            this.renderAprRiskTableRowHtml(
+              item,
+              evidenceCountByRiskItem.get(item.id) || 0,
+            ),
+          )
           .join('')
       : `
           <tr>

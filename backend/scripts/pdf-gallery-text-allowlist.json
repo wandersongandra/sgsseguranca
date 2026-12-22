@@ -332,7 +332,11 @@
       "vinculados"
     ],
     "pacote-semanal-bundle-api": [
-      "atual"
+      "atual",
+      "esteira",
+      "governado",
+      "pela",
+      "rastreabilidade"
     ],
     "relatorio-diario-template": [
       "ajustes",
@@ -618,6 +622,74 @@
       "risco/perigo",
       "validade",
       "violado"
+    ],
+    "apr-final-assinada": [
+      "esteira",
+      "governado",
+      "pela",
+      "rastreabilidade"
+    ],
+    "apr-final-assinada-supersedida": [
+      "esteira",
+      "governado",
+      "pela",
+      "rastreabilidade"
+    ],
+    "apr-template-final-assinada": [
+      "acoes",
+      "adicionais",
+      "adotar",
+      "detalhado",
+      "equipe",
+      "estabelecer",
+      "imediatas",
+      "informacoes",
+      "iniciado",
+      "local",
+      "meios",
+      "necessario",
+      "parametros",
+      "permanecer",
+      "portal",
+      "publico",
+      "qr",
+      "quando",
+      "rastreabilidade",
+      "requeridos",
+      "sido",
+      "tenha",
+      "titulo",
+      "turno",
+      "valide",
+      "verificados"
+    ],
+    "apr-template-rascunho": [
+      "acoes",
+      "adicionais",
+      "adotar",
+      "detalhado",
+      "equipe",
+      "estabelecer",
+      "imediatas",
+      "informacoes",
+      "iniciado",
+      "local",
+      "meios",
+      "necessario",
+      "parametros",
+      "permanecer",
+      "portal",
+      "publico",
+      "qr",
+      "quando",
+      "rastreabilidade",
+      "requeridos",
+      "sido",
+      "tenha",
+      "titulo",
+      "turno",
+      "valide",
+      "verificados"
     ]
   }
 }
