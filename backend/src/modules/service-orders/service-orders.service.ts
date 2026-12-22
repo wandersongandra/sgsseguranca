@@ -271,6 +271,22 @@ export class ServiceOrdersService {
     return order;
   }
 
+  /** Quem já responde pela OS continua nela depois de sair do cadastro. */
+  private async assertNewResponsavel(
+    order: ServiceOrder,
+    responsavelId: string | undefined,
+    scope: ResolvedSiteAccessScope,
+  ): Promise<void> {
+    if (responsavelId === undefined || responsavelId === order.responsavel_id) {
+      return;
+    }
+    await assertTenantOwnedUserReference(
+      this.serviceOrdersRepository.manager.getRepository(User),
+      responsavelId,
+      scope,
+    );
+  }
+
   async update(id: string, dto: UpdateServiceOrderDto): Promise<ServiceOrder> {
     const order = await this.findOne(id);
     if (dto.company_id !== undefined) {
@@ -288,16 +304,7 @@ export class ServiceOrdersService {
       scope.hasCompanyWideAccess ? dto.site_id : dto.site_id || order.site_id,
       scope,
     );
-    if (
-      dto.responsavel_id !== undefined &&
-      dto.responsavel_id !== order.responsavel_id
-    ) {
-      await assertTenantOwnedUserReference(
-        this.serviceOrdersRepository.manager.getRepository(User),
-        dto.responsavel_id,
-        scope,
-      );
-    }
+    await this.assertNewResponsavel(order, dto.responsavel_id, scope);
     Object.assign(order, {
       ...(dto.titulo !== undefined ? { titulo: dto.titulo } : {}),
       ...(dto.descricao_atividades !== undefined
