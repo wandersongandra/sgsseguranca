@@ -1,8 +1,11 @@
+// APR, ARR e PT: a análise de risco e a permissão de trabalho em altura ficam
+// arquivadas por 5 anos, no mínimo (NR-35, 35.3.1 "j"). Nenhuma NR fixa prazo
+// para DDS e DID.
 export const DEFAULT_RETENTION_DAYS = {
   apr: 1825, // 5 anos
   dds: 730, // 2 anos
   did: 730, // 2 anos
-  arr: 730, // 2 anos
+  arr: 1825, // 5 anos
   pt: 1825, // 5 anos
   fallback: 1825, // padrão para módulos sem regra dedicada
 } as const;

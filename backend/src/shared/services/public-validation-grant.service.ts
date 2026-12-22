@@ -7,7 +7,11 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
+import {
+  DocumentRegistryEntry,
+  DocumentRegistryStatus,
+} from '../../modules/document-registry/entities/document-registry.entity';
 import { TenantService } from '../tenant/tenant.service';
 import { PublicValidationGrant } from '../entities/public-validation-grant.entity';
 import {
@@ -100,7 +104,9 @@ export class PublicValidationGrantService {
       );
     }
 
-    const payload = verifyValidationToken(token);
+    // O token vai impresso no QR e não pode ser trocado depois. A assinatura é
+    // conferida aqui; o prazo, mais abaixo, pelo grant e pelo registro.
+    const payload = verifyValidationToken(token, { ignoreExpiration: true });
     const normalizedExpectedCode = String(expectedCode || '')
       .trim()
       .toUpperCase();
@@ -140,16 +146,19 @@ export class PublicValidationGrantService {
             );
           }
 
-          if (grant.expires_at.getTime() <= Date.now()) {
+          if (
+            grant.company_id !== payload.companyId ||
+            grant.document_code.toUpperCase() !== payload.code.toUpperCase() ||
+            grant.portal !== payload.portal
+          ) {
             throw new ForbiddenException(
               'Token de validação inválido ou expirado.',
             );
           }
 
           if (
-            grant.company_id !== payload.companyId ||
-            grant.document_code.toUpperCase() !== payload.code.toUpperCase() ||
-            grant.portal !== payload.portal
+            grant.expires_at.getTime() <= Date.now() &&
+            !(await this.isStoredOfficialDocument(manager, grant))
           ) {
             throw new ForbiddenException(
               'Token de validação inválido ou expirado.',
@@ -162,6 +171,31 @@ export class PublicValidationGrantService {
           return payload;
         }),
     );
+  }
+
+  /**
+   * O prazo do grant só vale para rascunho. Documento oficial precisa ter a
+   * validade verificável a qualquer tempo (NR-1, 1.6.4): o QR responde enquanto
+   * o PDF estiver no registro e para quando a guarda termina ou o documento é
+   * removido. Cancelar o grant continua valendo antes disso.
+   */
+  private async isStoredOfficialDocument(
+    manager: EntityManager,
+    grant: PublicValidationGrant,
+  ): Promise<boolean> {
+    if (!grant.document_id) {
+      return false;
+    }
+
+    return manager.getRepository(DocumentRegistryEntry).exists({
+      where: {
+        // Todo portal impresso em PDF se chama `<módulo>_public_validation`.
+        module: grant.portal.replace(/_public_validation$/, ''),
+        entity_id: grant.document_id,
+        company_id: grant.company_id,
+        status: DocumentRegistryStatus.ACTIVE,
+      },
+    });
   }
 
   async revokeGrant(grantId: string): Promise<void> {

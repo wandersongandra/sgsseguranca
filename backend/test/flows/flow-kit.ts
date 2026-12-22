@@ -20,13 +20,16 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, join } from 'node:path';
+import * as jwt from 'jsonwebtoken';
 import { PDFParse } from 'pdf-parse';
 import { Client } from 'pg';
+import { DataSource } from 'typeorm';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import { computeConsentBodyHash } from '../../src/modules/consents/consents.service';
 import type { Redis } from 'ioredis';
 import { REDIS_CLIENT_RATE_LIMIT } from '../../src/shared/redis/redis.constants';
 import type { Type } from '@nestjs/common';
+import { PublicValidationGrant } from '../../src/shared/entities/public-validation-grant.entity';
 import { RedisService } from '../../src/shared/redis/redis.service';
 import { TenantService } from '../../src/shared/tenant/tenant.service';
 import { TestApp, type LoginSession } from '../helpers/test-app';
@@ -798,6 +801,12 @@ export async function validateFinalDocument(
     await expectPrintedValidationUrlValid(kit, downloaded, {
       document: input.document,
     });
+  } else {
+    await expectQrOutlivesItsToken(kit, {
+      code,
+      token,
+      document: input.document,
+    });
   }
   expectSameHash(
     sha256(downloaded),
@@ -859,6 +868,67 @@ async function expectForgedTokenRefused(
   });
   if (result.status === 200 && result.body.valid !== false) {
     throw new Error(`${input.document}: forged token was accepted`);
+  }
+}
+
+/**
+ * Ages a printed token: its own deadline and the deadline of its grant are now
+ * in the past, as on a document printed long ago.
+ */
+export async function agePrintedToken(
+  kit: FlowKit,
+  token: string,
+): Promise<string> {
+  const { jti, code, companyId, portal } = jwt.decode(token) as {
+    jti: string;
+    code: string;
+    companyId: string;
+    portal: string;
+  };
+  const deadline = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const updated = await kit.runInTenant(companyId, () =>
+    kit
+      .getService(DataSource)
+      .getRepository(PublicValidationGrant)
+      .update({ id: jti }, { expires_at: deadline }),
+  );
+  if (updated.affected !== 1) {
+    throw new Error('the printed token has no grant');
+  }
+  return jwt.sign(
+    {
+      jti,
+      code,
+      companyId,
+      portal,
+      exp: Math.floor(deadline.getTime() / 1000),
+    },
+    process.env.VALIDATION_TOKEN_SECRET as string,
+    { algorithm: 'HS256' },
+  );
+}
+
+/**
+ * The QR is printed once and cannot be replaced: it must answer for as long as
+ * the official document is stored, well past the deadline of the token.
+ */
+async function expectQrOutlivesItsToken(
+  kit: FlowKit,
+  input: { path?: string; code: string; token: string; document: string },
+): Promise<void> {
+  const token = await agePrintedToken(kit, input.token);
+  await kit.resetSecurityCounters();
+  const response = await publicValidationCall<PublicValidation>(kit, {
+    path: input.path,
+    query: { code: input.code, token },
+    expect: [200],
+    kind: 'validate',
+    document: `${input.document} (QR antigo)`,
+  });
+  if (response.body.valid !== true) {
+    throw new Error(
+      `${input.document}: the printed QR stopped working while the document is still stored`,
+    );
   }
 }
 
@@ -1250,6 +1320,12 @@ export async function expectPrintedValidationUrlValid(
       `${input.document}: printed validation URL (${target.path} code=${target.code}) answered valid=${String(response.body.valid)}`,
     );
   }
+  await expectQrOutlivesItsToken(kit, {
+    path: target.path,
+    code: target.code,
+    token,
+    document: input.document,
+  });
   return { path: target.path, code: target.code };
 }
 

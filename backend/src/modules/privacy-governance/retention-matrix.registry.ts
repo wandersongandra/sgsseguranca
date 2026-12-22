@@ -64,9 +64,10 @@ export const PRIVACY_RETENTION_MATRIX: PrivacyRetentionMatrixEntry[] = [
     ],
   },
   {
-    dataDomain: 'Documentos APR/PT/DDS',
+    dataDomain: 'Documentos finais de SST',
     examples: ['PDFs finais', 'document_registry', 'assinaturas', 'evidências'],
-    defaultRetention: 'APR/PT: 1825 dias; DDS: 730 dias por padrão',
+    defaultRetention:
+      'DDS e DID: 730 dias; APR, ARR, PT e demais documentos: 1825 dias',
     legalBasis:
       'obrigação legal/regulatória do controlador e execução contratual',
     deletionMode: 'legal_hold',

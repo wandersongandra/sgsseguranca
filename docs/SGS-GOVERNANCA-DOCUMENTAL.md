@@ -8,9 +8,9 @@ Não é documentação técnica — não exige saber programar. Para arquitetura
 [`architecture/SGS-FLUXOGRAMA-COMPLETO.md`](./architecture/SGS-FLUXOGRAMA-COMPLETO.md).
 
 > **Diagramas em imagem** (para anexar em apresentação/PDF de auditoria):
-> [ciclo do documento](./assets/architecture/sgs-gov-1-ciclo.svg) ·
-> [validação por QR](./assets/architecture/sgs-gov-2-validacao.svg) ·
-> [isolamento entre empresas](./assets/architecture/sgs-gov-3-isolamento.svg)
+> [ciclo do documento](./architecture/assets/sgs-gov-1-ciclo.svg) ·
+> [validação por QR](./architecture/assets/sgs-gov-2-validacao.svg) ·
+> [isolamento entre empresas](./architecture/assets/sgs-gov-3-isolamento.svg)
 
 ---
 
@@ -132,6 +132,21 @@ O link do QR é **assinado**: alterar o código na URL invalida o acesso. E o re
 **mínimo por design** (LGPD): confirma a autenticidade sem expor o conteúdo do documento nem
 dados pessoais além do necessário.
 
+### Por quanto tempo o QR funciona
+
+**Enquanto o SGS guarda o documento oficial.** A NR-1 (1.6.4) pede que a validade do documento
+digital possa ser verificada a qualquer tempo, e o QR impresso não pode ser trocado depois.
+
+| Documento | Guarda, contada da data do documento | Base |
+|---|---|---|
+| APR, ARR e PT | 5 anos | NR-35, 35.3.1 "j" (trabalho em altura) |
+| DDS e DID | 2 anos | Nenhuma NR fixa prazo |
+| Demais documentos | 5 anos | Padrão do sistema |
+
+Vencido o prazo, uma rotina diária apaga o PDF, registra `DOCUMENT_EXPIRED` na trilha e o QR
+para de funcionar. Documento marcado com `litigation_hold` não é apagado. O QR de um rascunho,
+antes da emissão, vale de 7 a 30 dias.
+
 ---
 
 ## 5. Trilha forense
@@ -143,7 +158,7 @@ Eventos gravados de forma permanente, além do log de auditoria comum:
 | `FINAL_DOCUMENT_REGISTERED` | PDF final emitido e registrado |
 | `SIGNATURE_RECORDED` | Assinatura coletada |
 | `DOCUMENT_CANCELED` | Documento cancelado |
-| `DOCUMENT_EXPIRED` | Validade vencida |
+| `DOCUMENT_EXPIRED` | Prazo de guarda vencido: o PDF foi apagado |
 | `FINAL_DOCUMENT_REMOVED` / `DOCUMENT_HARD_REMOVED` | Remoção (casos excepcionais, ex.: direito de exclusão LGPD) |
 | `VIDEO_ATTACHMENT_UPLOADED` / `_ACCESSED` / `_REMOVED` | Anexo de vídeo enviado, **acessado** ou removido |
 
@@ -160,7 +175,7 @@ comum em investigação de acidente.
 | **Consentimento para IA** | A assistente Sophie só processa dados com consentimento ativo e versionado. Sem consentimento, o acesso é bloqueado |
 | **Direito de exclusão** | Anonimiza os dados pessoais do titular preservando os documentos de SST exigidos por norma |
 | **Transferência internacional** | Declarada no registro de subprocessadores, com finalidade e categorias de dados |
-| **Retenção** | Rotina automática de retenção documental |
+| **Retenção** | O PDF é apagado quando vence o prazo de guarda (seção 4) |
 | **Exclusão em cascata** | Registros anonimizados somem de listagens, contagens e exportações |
 
 > **Tensão real, resolvida explicitamente:** o direito de exclusão (LGPD Art. 18) conflita com a
