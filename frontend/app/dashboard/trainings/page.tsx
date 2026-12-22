@@ -20,6 +20,7 @@ import {
   Printer,
   Search,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
   User,
 } from "lucide-react";
@@ -34,9 +35,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { PaginationControls } from "@/components/PaginationControls";
-import { openPdfForPrint } from "@/lib/print-utils";
+import { openPdfForPrint, openUrlInNewTab } from "@/lib/print-utils";
 import {
   fetchTrainingPdf,
+  issueTrainingFinalPdf,
   requireTrainingPdfAccess,
   TrainingPdfUnavailableError,
 } from "@/lib/pdf/trainingGovernedPdfAccess";
@@ -53,6 +55,8 @@ import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { safeToLocaleDateString } from "@/lib/date/safeFormat";
 import { ResponsiveDataList } from "@/components/ui/responsive-data-list";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { useAuth } from "@/context/AuthContext";
+import { Permission } from "@/lib/permissions";
 import { TrainingMobileCard } from "./TrainingMobileCard";
 const SendMailModal = dynamic(
   () =>
@@ -74,6 +78,8 @@ function getTrainingStatusTone(dataVencimento: string): StatusTone {
 }
 
 export default function TrainingsPage() {
+  const { hasPermission } = useAuth();
+  const canManageTrainings = hasPermission(Permission.CAN_MANAGE_TRAININGS);
   const [trainings, setTrainings] = useState<Training[]>([]);
 const timerRef = useRef<number | undefined>(undefined);
   const [loading, setLoading] = useState(true);
@@ -192,6 +198,28 @@ useEffect(() => {
       toast.error("Nao foi possivel enviar alertas automaticos.");
     }
   }, [loadBlockingUsers, loadExpirySummary, loadTrainings]);
+
+  const canIssueFinalPdf = (training: Training) =>
+    canManageTrainings && !training.pdf_file_key;
+
+  const handleIssueFinalPdf = async (training: Training) => {
+    try {
+      setPrintingId(training.id);
+      const { blob } = await issueTrainingFinalPdf(training);
+      openUrlInNewTab(URL.createObjectURL(blob));
+      toast.success("PDF final do treinamento emitido e registrado.");
+    } catch (error) {
+      logger.error("Erro ao emitir PDF final do treinamento:", error);
+      toast.error(
+        error instanceof TrainingPdfUnavailableError
+          ? error.message
+          : "Não foi possível emitir o PDF final do treinamento.",
+      );
+    } finally {
+      setPrintingId(null);
+      void loadTrainings();
+    }
+  };
 
   const handleDownloadPdf = async (training: Training) => {
     try {
@@ -500,6 +528,11 @@ useEffect(() => {
                   statusLabel={getStatusLabel(training.data_vencimento)}
                   statusTone={getTrainingStatusTone(training.data_vencimento)}
                   busy={printingId === training.id}
+                  onIssue={
+                    canIssueFinalPdf(training)
+                      ? (item) => void handleIssueFinalPdf(item)
+                      : undefined
+                  }
                   onPrint={(item) => void handlePrint(item)}
                   onDownload={(item) => void handleDownloadPdf(item)}
                   onEmail={(item) => void handleSendEmail(item)}
@@ -576,6 +609,19 @@ useEffect(() => {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-1">
+                        {canIssueFinalPdf(training) ? (
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            onClick={() => void handleIssueFinalPdf(training)}
+                            disabled={printingId === training.id}
+                            title="Emitir PDF final"
+                            aria-label="Emitir PDF final"
+                          >
+                            <ShieldCheck className="h-4 w-4" />
+                          </Button>
+                        ) : null}
                         <Button
                           type="button"
                           size="icon"

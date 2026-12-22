@@ -23,6 +23,7 @@ export interface Training {
   data_auditoria?: string;
   resultado_auditoria?: string;
   notas_auditoria?: string;
+  pdf_file_key?: string | null;
   user?: {
     nome: string;
   };

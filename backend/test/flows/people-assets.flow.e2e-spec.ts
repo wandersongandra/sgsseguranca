@@ -8,6 +8,7 @@ import {
   downloadFinalPdf,
   expectPrintedValidationUrlValid,
   expectRenderedPdf,
+  type FlowActor,
   PDF_MINIMAL,
   SIGNATURE_DATA_URL,
   today,
@@ -171,13 +172,31 @@ describeFlows(
         trainingId = created.body.id;
       });
 
+      // A tela só oferece "Emitir PDF final" enquanto a lista não traz o arquivo.
+      const readListedPdfKey = async (actor: FlowActor) => {
+        const list = await actor.get<{
+          data: Array<{ id: string; pdf_file_key?: string | null }>;
+        }>('/trainings?limit=100', { expect: 200 });
+        const listed = list.body.data.find((item) => item.id === trainingId);
+        expect(listed).toBeDefined();
+        return listed?.pdf_file_key ?? null;
+      };
+
       it('emite o certificado e valida no portal público', async () => {
+        for (const actor of [kit.actors.admin, kit.actors.tst]) {
+          await expect(readListedPdfKey(actor)).resolves.toBeNull();
+        }
         await attachFinalPdfAndValidate(kit, kit.actors.tst, {
           base: '/trainings',
           id: trainingId,
           document: 'Treinamento',
           uploadPath: `/trainings/${trainingId}/pdf/file`,
         });
+        for (const actor of [kit.actors.admin, kit.actors.tst]) {
+          await expect(readListedPdfKey(actor)).resolves.toEqual(
+            expect.stringContaining(trainingId),
+          );
+        }
       });
 
       it('consulta conformidade e vencimentos', async () => {

@@ -18,6 +18,17 @@ describe('TrainingMobileCard', () => {
     expect(onPrint).toHaveBeenCalledWith(training);
   });
 
+  it('oferece a emissão do PDF final só quando a página permite', () => {
+    const onIssue = jest.fn();
+    const props = { training, statusLabel: 'Válido', statusTone: 'success' as const, busy: false, onPrint: jest.fn(), onDownload: jest.fn(), onEmail: jest.fn(), onDelete: jest.fn() };
+    const { rerender } = render(<TrainingMobileCard {...props} onIssue={onIssue} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Emitir PDF final' }));
+    expect(onIssue).toHaveBeenCalledWith(training);
+
+    rerender(<TrainingMobileCard {...props} />);
+    expect(screen.queryByRole('button', { name: 'Emitir PDF final' })).not.toBeInTheDocument();
+  });
+
   it('bloqueia as ações de documento enquanto o PDF está sendo preparado', () => {
     render(<TrainingMobileCard training={training} statusLabel="Válido" statusTone="success" busy onPrint={jest.fn()} onDownload={jest.fn()} onEmail={jest.fn()} onDelete={jest.fn()} />);
     expect(screen.getByRole('button', { name: 'Imprimir' })).toBeDisabled();
