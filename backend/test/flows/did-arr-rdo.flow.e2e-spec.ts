@@ -1,7 +1,15 @@
+import { DataSource } from 'typeorm';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import {
+  DocumentRegistryEntry,
+  DocumentRegistryStatus,
+} from '../../src/modules/document-registry/entities/document-registry.entity';
+import { DocumentRetentionService } from '../../src/shared/storage/document-retention.service';
+import {
+  agePrintedToken,
   attachFinalPdfAndValidate,
   describeFlows,
+  publicValidationCall,
   today,
   useFlowKit,
 } from './flow-kit';
@@ -115,6 +123,60 @@ describeFlows('Fluxos — DID, ARR e RDO', () => {
         expect: [403, 404],
         kind: 'deny',
       });
+    });
+
+    // NR-35, 35.3.1 "j": a análise de risco fica arquivada por 5 anos, no mínimo.
+    it('guarda a ARR por 5 anos e, no fim do prazo, apaga o PDF e encerra o QR', async () => {
+      const { companyId } = kit.tenant();
+      const inTenant = <T>(callback: () => Promise<T>) =>
+        kit.runInTenant(companyId, callback, undefined, { siteScope: 'all' });
+      const registry = kit
+        .getService(DataSource)
+        .getRepository(DocumentRegistryEntry);
+      const context = await kit.actors.tst.get<{
+        documentCode: string;
+        token: string;
+      }>(`/arrs/${arrId}/validation-context`, { expect: 200 });
+      const askPortal = async (token: string) => {
+        await kit.resetSecurityCounters();
+        const answer = await publicValidationCall<{ valid: boolean }>(kit, {
+          query: { code: context.body.documentCode, token },
+          expect: [200],
+          kind: 'validate',
+          document: 'ARR (fim da guarda)',
+        });
+        return answer.body.valid;
+      };
+
+      const entry = await inTenant(() =>
+        registry.findOneByOrFail({ module: 'arr', entity_id: arrId }),
+      );
+      const keptDays =
+        (Number(entry.expires_at) - Number(entry.document_date)) / 86_400_000;
+      expect(Math.round(keptDays)).toBe(5 * 365);
+
+      const oldToken = await agePrintedToken(kit, context.body.token);
+      await expect(askPortal(oldToken)).resolves.toBe(true);
+
+      await inTenant(() =>
+        registry.update(
+          { id: entry.id },
+          { expires_at: new Date(Date.now() - 86_400_000) },
+        ),
+      );
+      await expect(
+        inTenant(() =>
+          kit
+            .getService(DocumentRetentionService)
+            .executeTenantExpiry(companyId),
+        ),
+      ).resolves.toEqual({ expired: 1, failed: 0 });
+
+      const discarded = await inTenant(() =>
+        registry.findOneByOrFail({ id: entry.id }),
+      );
+      expect(discarded.status).toBe(DocumentRegistryStatus.EXPIRED);
+      await expect(askPortal(oldToken)).resolves.toBe(false);
     });
   });
 

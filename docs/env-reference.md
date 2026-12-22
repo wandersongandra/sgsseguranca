@@ -222,8 +222,9 @@
 
 | Variável | Obrigatório | Descrição |
 |----------|-------------|-----------|
-| `VALIDATION_TOKEN_SECRET` | Sim (prod) | Min 32 chars |
+| `VALIDATION_TOKEN_SECRET` | Sim (prod) | Min 32 chars. Assina o QR impresso nos documentos: trocar a chave invalida todos os QR já impressos |
 | `PUBLIC_VALIDATION_LEGACY_COMPAT` | Não | `false` |
+| `PUBLIC_VALIDATION_TOKEN_TTL_SECONDS` | Não | Padrão `604800` (7 dias), máximo de 30 dias. Só limita o QR de documento ainda não emitido: depois da emissão, o QR vale enquanto o PDF estiver guardado |
 
 ---
 

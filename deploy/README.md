@@ -118,7 +118,7 @@ O frontend passa a rodar na VPS e usa BACKEND_PROXY_URL apontando para o servico
 2. Criar o Tunnel da Cloudflare e token least-privilege para o ambiente; confirmar dominio, hostname e origem interna Caddy.
 3. Escolher provedor S3 em regiao brasileira, criar bucket de arquivos e bucket de backups, credenciais distintas, lifecycle e criptografia.
 4. Configurar DNS/Tunnel sem expor portas 80/443 ou banco/Redis; validar rota de staging.
-5. Gerar todos os secrets fortes, unicos e privados; preencher arquivos separados e validar permissoes sem os imprimir.
+5. Gerar todos os secrets fortes, unicos e privados; preencher arquivos separados e validar permissoes sem os imprimir. Guardar uma copia do `VALIDATION_TOKEN_SECRET` fora da VPS: ele assina o QR impresso nos documentos, e uma chave nova invalida todos os QR ja impressos.
 6. Construir imagens em workflow autorizado, revisar SBOM/scans e registrar digests; nunca publicar enquanto o repositorio estiver publico.
 7. Fazer deploy apenas em staging com dados sinteticos; rodar migrations separadas, smoke de login/MFA, tenant switch, APR/PDF, assinatura DDS e limites de upload.
 8. Executar backup, restore e reconciliacao por checksum em staging, registrar tempos e confirmar alertas.

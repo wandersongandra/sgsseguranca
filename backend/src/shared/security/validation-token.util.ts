@@ -30,9 +30,11 @@ export const signValidationToken = (
 
 export const verifyValidationToken = (
   token: string,
+  options?: { ignoreExpiration?: boolean },
 ): ValidationTokenPayload => {
   const decoded = jwt.verify(token, getSecret(), {
     algorithms: ['HS256'],
+    ignoreExpiration: options?.ignoreExpiration ?? false,
   }) as jwt.JwtPayload;
 
   const jti = String(decoded.jti || '').trim();
