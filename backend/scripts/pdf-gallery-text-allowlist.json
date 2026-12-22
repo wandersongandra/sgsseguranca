@@ -61,6 +61,9 @@
     ],
     "pt-template-texto-longo": [
       "pt-2026-6long001 — TRANSITIONAL (PR 1): código manual antigo substituído pelo número real da PT (PT-2026-LONG-001)"
+    ],
+    "relatorio-mensal-template": [
+      "eletronico — TRANSITIONAL (PR 2): rodapé oficial 'Documento eletrônico SGS' substituído pelo rodapé de rascunho 'Prévia — documento não oficial' na cópia local do relatório mensal"
     ]
   },
   "global": [
@@ -617,6 +620,7 @@
       "criticidade",
       "data",
       "desempenho",
+      "eletronico",
       "evidencias",
       "executive",
       "gerencial",

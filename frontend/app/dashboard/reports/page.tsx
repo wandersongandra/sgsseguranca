@@ -44,6 +44,7 @@ import {
 import { mailLogsService, type MailLogItem } from "@/services/mailLogsService";
 import { openPdfForPrint } from "@/lib/print-utils";
 import { base64ToPdfBlob } from "@/lib/pdf/pdfFile";
+import { resolveCompanyLogoDataUrl } from "@/lib/pdf/companyLogo";
 import { PaginationControls } from "@/components/PaginationControls";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -66,10 +67,15 @@ const SendMailModal = dynamic(
   { ssr: false },
 );
 
-function enrichReportForPdf(report: Report, companyName?: string | null) {
+function enrichReportForPdf(
+  report: Report,
+  companyName?: string | null,
+  companyLogoUrl?: string | null,
+) {
   return {
     ...report,
     companyName: companyName?.trim() || "Empresa nao informada",
+    companyLogoUrl: companyLogoUrl ?? null,
   };
 }
 
@@ -178,8 +184,7 @@ function downloadBlob(blob: Blob, filename: string) {
 type SelectedDoc = {
   name: string;
   filename: string;
-  base64?: string;
-  storedDocument?: {
+  storedDocument: {
     documentId: string;
     documentType: string;
   };
@@ -242,14 +247,15 @@ async function generateMonthlyReportArtifact(
   companyName?: string | null,
   options: { save?: boolean; output?: "base64"; draftWatermark?: boolean } = {
     save: true,
-    draftWatermark: false,
+    draftWatermark: true,
   },
 ) {
+  const companyLogoUrl = await resolveCompanyLogoDataUrl();
   const { generateMonthlyReportPdf } =
     await import("@/lib/pdf/monthlyReportGenerator");
 
   return generateMonthlyReportPdf(
-    enrichReportForPdf(report, companyName),
+    enrichReportForPdf(report, companyName, companyLogoUrl),
     options,
   );
 }
@@ -261,7 +267,7 @@ async function generateMonthlyReportLocalFallback(
   return (await generateMonthlyReportArtifact(report, companyName, {
     save: false,
     output: "base64",
-    draftWatermark: false,
+    draftWatermark: true,
   })) as { filename: string; base64: string } | null;
 }
 
@@ -794,12 +800,14 @@ export default function ReportsPage() {
 
   async function handleSendEmail(report: Report) {
     try {
-      const selectedTenant = selectedTenantStore.get();
-      const companyName =
-        selectedTenant?.companyName || user?.company?.razao_social;
       const access = await reportsService.getPdfAccess(report.id);
 
-      if (access.hasFinalPdf && !access.degraded) {
+      if (
+        access.hasFinalPdf &&
+        access.availability === "ready" &&
+        !access.degraded &&
+        access.url
+      ) {
         setSelectedDoc({
           name: report.titulo,
           filename: access.originalName || `${report.titulo}.pdf`,
@@ -812,21 +820,10 @@ export default function ReportsPage() {
         return;
       }
 
-      const fallback = await generateMonthlyReportLocalFallback(
-        report,
-        companyName,
+      toast.error(
+        access.message ||
+          "Este relatório não possui um PDF final governado disponível para envio.",
       );
-      if (!fallback?.base64) {
-        toast.error("Não foi possível preparar o PDF para envio.");
-        return;
-      }
-
-      setSelectedDoc({
-        name: report.titulo,
-        filename: fallback.filename,
-        base64: fallback.base64,
-      });
-      setIsMailModalOpen(true);
     } catch (error) {
       logger.error("Erro ao preparar e-mail:", error);
       toast.error(
@@ -1504,7 +1501,6 @@ export default function ReportsPage() {
           }}
           documentName={selectedDoc.name}
           filename={selectedDoc.filename}
-          base64={selectedDoc.base64}
           storedDocument={selectedDoc.storedDocument}
         />
       ) : null}

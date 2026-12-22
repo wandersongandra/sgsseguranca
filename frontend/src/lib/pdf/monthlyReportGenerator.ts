@@ -207,6 +207,8 @@ export function generateMonthlyReportPdf(
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "compliance");
+  const isDraft = Boolean(options.draftWatermark);
+  ctx.isDraft = isDraft;
   ctx.standardLayout = true;
 
   const period = buildReportPeriod(report);
@@ -285,15 +287,19 @@ export function generateMonthlyReportPdf(
     content: report.analise_gandra,
   });
 
+  const validationContent = isDraft
+    ? `Rascunho — prévia local não oficial (${code}) para ${companyName}, consolidando o período ${period}. A emissão oficial exige o PDF governado no SGS.`
+    : `Documento ${code} emitido pelo sistema SGS para ${companyName}, consolidando o período ${period}.`;
+
   drawNarrativeSection(ctx, {
     title: "Validação e autenticidade",
-    content: `Documento ${code} emitido pelo sistema SGS para ${companyName}, consolidando o período ${period}.`,
+    content: validationContent,
   });
 
   applyFooterGovernance(ctx, {
     code,
     generatedAt,
-    draft: options.draftWatermark ?? false,
+    draft: isDraft,
   });
 
   const filename = buildMonthlyReportFilename(report);
