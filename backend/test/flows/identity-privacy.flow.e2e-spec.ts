@@ -1,9 +1,15 @@
+import { DataSource } from 'typeorm';
+import { GDPRDeletionService } from '../../src/modules/admin/services/gdpr-deletion.service';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import { generateTotpCode } from '../../src/modules/auth/utils/totp.util';
+import { EpiAssignment } from '../../src/modules/epi-assignments/entities/epi-assignment.entity';
+import { User } from '../../src/modules/users/entities/user.entity';
 import {
   actorFromToken,
   describeFlows,
+  lastRenderedPdfHtml,
   rawLogin,
+  SIGNATURE_DATA_URL,
   syntheticCnpj,
   syntheticCpf,
   useFlowKit,
@@ -13,6 +19,7 @@ import {
 type IdBody = { id: string; status?: string | boolean };
 type ProfileBody = { id: string; nome: string };
 
+const NEW_USER_NAME = 'Técnica Sintética Nova';
 const INITIAL_PASSWORD = 'Inicio#Fluxo7Kq2';
 const NEW_PASSWORD = 'Fluxo#Sintetico2026';
 
@@ -27,6 +34,7 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
   });
 
   let newUserId: string;
+  let deliveryId: string;
   const newUserCpf = syntheticCpf(4_127_331);
   let newUser: FlowActor;
   let mfaSecret: string;
@@ -181,7 +189,7 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
         kind: 'issue',
         document: 'Usuário',
         body: {
-          nome: 'Técnica Sintética Nova',
+          nome: NEW_USER_NAME,
           cpf: newUserCpf,
           email: 'tecnica-nova@e2e.test',
           password: INITIAL_PASSWORD,
@@ -208,6 +216,33 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
         kind: 'deny',
       });
     });
+  });
+
+  // Deixa registro de auditoria e entrega de EPI no nome de quem, mais abaixo,
+  // pede a exclusão pela LGPD.
+  it('o novo técnico registra a entrega do próprio EPI', async () => {
+    const epi = await kit.actors.admin.post<IdBody>('/epis', {
+      expect: 201,
+      kind: 'issue',
+      document: 'EPI (catálogo)',
+      body: { nome: 'Capacete sintético', ca: '54321' },
+    });
+    const delivery = await newUser.post<IdBody>('/epi-assignments', {
+      expect: 201,
+      kind: 'issue',
+      document: 'Ficha de EPI',
+      body: {
+        epi_id: epi.body.id,
+        user_id: newUserId,
+        site_id: kit.tenant().siteId,
+        quantidade: 1,
+        assinatura_entrega: {
+          signature_data: SIGNATURE_DATA_URL,
+          signature_type: 'drawn',
+        },
+      },
+    });
+    deliveryId = delivery.body.id;
   });
 
   describe('Sessão e senha', () => {
@@ -426,6 +461,18 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
       );
     });
 
+    const inTenant = <T>(callback: () => Promise<T>) =>
+      kit.runInTenant(kit.tenant().companyId, callback, undefined, {
+        siteScope: 'all',
+      });
+    const readDelivery = () =>
+      inTenant(() =>
+        kit
+          .getService(DataSource)
+          .getRepository(EpiAssignment)
+          .findOneOrFail({ where: { id: deliveryId }, withDeleted: true }),
+      );
+
     it('anonimiza o usuário criado com step-up e ele não entra mais', async () => {
       const code = nextTotpCode();
       const stepUp = await kit.actors.admin.post<{ stepUpToken?: string }>(
@@ -449,6 +496,79 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
         expect: [401, 403],
         kind: 'deny',
       });
+      const erased = await inTenant(() =>
+        kit
+          .getService(DataSource)
+          .getRepository(User)
+          .findOneOrFail({
+            select: ['id', 'nome', 'cpf_hash', 'cpf_ciphertext', 'deletedAt'],
+            where: { id: newUserId },
+            withDeleted: true,
+          }),
+      );
+      expect(erased.nome).not.toContain(NEW_USER_NAME);
+      expect(erased.cpf_hash).toBeNull();
+      expect(erased.cpf_ciphertext).toBeNull();
+      expect(erased.deletedAt).not.toBeNull();
+    });
+
+    // Decisão do responsável: a ficha de EPI é prova exigida por 20 anos, então
+    // a exclusão guarda a entrega com nome e assinatura (LGPD, art. 16, I).
+    it('guarda a entrega de EPI do titular excluído e ainda emite a ficha', async () => {
+      const listed = await kit.actors.tst.get<{
+        data: Array<{
+          id: string;
+          user?: { nome?: string };
+          assinatura_entrega: { signature_data: string };
+        }>;
+      }>(`/epi-assignments?page=1&limit=20&user_id=${newUserId}`, {
+        expect: 200,
+      });
+      expect(listed.body.data).toHaveLength(1);
+      expect(listed.body.data[0]).toMatchObject({
+        id: deliveryId,
+        user: { nome: NEW_USER_NAME },
+        assinatura_entrega: { signature_data: SIGNATURE_DATA_URL },
+      });
+
+      await kit.actors.tst.post(
+        `/epi-assignments/${deliveryId}/generate-final-pdf`,
+        {
+          expect: [200, 201],
+          kind: 'issue',
+          document: 'Ficha de EPI (titular excluído)',
+          body: {},
+        },
+      );
+      expect(lastRenderedPdfHtml()).toContain(NEW_USER_NAME);
+    });
+
+    it('apaga o nome e a assinatura da entrega quando vencem os 20 anos', async () => {
+      const deliveredTooLongAgo = new Date();
+      deliveredTooLongAgo.setFullYear(deliveredTooLongAgo.getFullYear() - 20);
+      deliveredTooLongAgo.setDate(deliveredTooLongAgo.getDate() - 1);
+      const cleanUp = () =>
+        kit.getService(GDPRDeletionService).deleteExpiredData();
+
+      await cleanUp();
+      expect((await readDelivery()).nome_trabalhador).toBe(NEW_USER_NAME);
+
+      await inTenant(() =>
+        kit
+          .getService(DataSource)
+          .getRepository(EpiAssignment)
+          .update({ id: deliveryId }, { entregue_em: deliveredTooLongAgo }),
+      );
+      const run = await cleanUp();
+      expect(run.tables_cleaned).toContainEqual({
+        table: 'epi_assignments',
+        rows_deleted: 1,
+      });
+
+      const erased = await readDelivery();
+      expect(JSON.stringify(erased)).not.toContain(NEW_USER_NAME);
+      expect(JSON.stringify(erased)).not.toContain(SIGNATURE_DATA_URL);
+      expect(erased.deleted_at).not.toBeNull();
     });
   });
 

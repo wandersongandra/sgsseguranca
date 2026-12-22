@@ -169,6 +169,20 @@ describe('GDPRDeletionService', () => {
       expect(result.tables_processed[0].rows_deleted).toBe(5);
     });
 
+    it('registra as entregas de EPI como guardadas, não como apagadas', async () => {
+      mockDataSource.query.mockResolvedValue([
+        { table_name: 'epi_assignments_retained', deleted_count: 3 },
+        { table_name: 'users', deleted_count: 1 },
+      ]);
+
+      const result = await service.deleteUserData(VALID_UUID);
+
+      expect(result.tables_processed).toEqual([
+        { table: 'epi_assignments', rows_deleted: 0, rows_retained: 3 },
+        { table: 'users', rows_deleted: 1 },
+      ]);
+    });
+
     it('retorna UUID valido como request ID', async () => {
       mockDataSource.query.mockResolvedValue([]);
 
@@ -257,8 +271,31 @@ describe('GDPRDeletionService', () => {
   });
 
   describe('deleteExpiredData', () => {
+    /** `cleanup_expired_data()` e a limpeza das entregas de EPI são duas consultas. */
+    const answerCleanup = (ttlRows: unknown[], epiRows: unknown[] = []) =>
+      mockDataSource.query.mockImplementation((sql) =>
+        Promise.resolve(
+          sql.includes('cleanup_expired_data') ? ttlRows : epiRows,
+        ),
+      );
+
+    it('apaga a entrega de EPI guardada só depois de 20 anos', async () => {
+      answerCleanup([], [{ table_name: 'epi_assignments', deleted_count: 2 }]);
+
+      const result = await service.deleteExpiredData();
+
+      expect(result.tables_cleaned).toEqual([
+        { table: 'epi_assignments', rows_deleted: 2 },
+      ]);
+      const [sql, params] = mockDataSource.query.mock.calls.find(([text]) =>
+        text.includes('UPDATE epi_assignments'),
+      ) as [string, [Date]];
+      expect(sql).toContain('nome_trabalhador IS NOT NULL');
+      expect(new Date().getFullYear() - params[0].getFullYear()).toBe(20);
+    });
+
     it('executa cleanup TTL com sucesso', async () => {
-      mockDataSource.query.mockResolvedValue([
+      answerCleanup([
         { table_name: 'mail_logs', deleted_count: '100' },
         { table_name: 'user_sessions', deleted_count: '25' },
         { table_name: 'forensic_trail_events', deleted_count: '0' },
@@ -288,9 +325,7 @@ describe('GDPRDeletionService', () => {
     });
 
     it('retorna contagem por tabela', async () => {
-      mockDataSource.query.mockResolvedValue([
-        { table_name: 'mail_logs', deleted_count: '100' },
-      ]);
+      answerCleanup([{ table_name: 'mail_logs', deleted_count: '100' }]);
 
       const result = await service.deleteExpiredData();
 

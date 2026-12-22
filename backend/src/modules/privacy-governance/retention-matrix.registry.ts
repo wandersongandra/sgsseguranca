@@ -80,6 +80,20 @@ export const PRIVACY_RETENTION_MATRIX: PrivacyRetentionMatrixEntry[] = [
     ],
   },
   {
+    dataDomain: 'Entregas de EPI de titular excluído',
+    examples: ['nome do trabalhador', 'assinatura da entrega e da devolução'],
+    defaultRetention: '20 anos a partir da entrega',
+    legalBasis: 'cumprimento de obrigação legal (LGPD, art. 16, I)',
+    deletionMode: 'legal_hold',
+    sourceOfTruth:
+      'gdpr_delete_user_data() + GDPRDeletionService.deleteExpiredData()',
+    implementationStatus: 'implemented',
+    evidenceRequired: [
+      'rows_retained em gdpr_deletion_requests',
+      'run em gdpr_retention_cleanup_runs para epi_assignments',
+    ],
+  },
+  {
     dataDomain: 'Dados de saúde ocupacional',
     examples: ['ASO', 'exames médicos', 'laudos', 'restrições ocupacionais'],
     defaultRetention: 'conforme obrigação legal do controlador',

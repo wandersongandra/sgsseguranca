@@ -112,6 +112,20 @@ Auditoria completa de privacidade identificou 25 achados (A1–A25) cobrindo aus
 
 ---
 
+## Decisão 10 — Entregas de EPI guardadas na exclusão do titular (2026-12)
+
+**Problema:** `gdpr_delete_user_data()` gravava `NULL` em `audit_logs."userId"` e em `epi_assignments.user_id`, que são obrigatórias. A exclusão inteira falhava para quem tinha qualquer registro de auditoria ou entrega de EPI, e nada era anonimizado. Se funcionasse, apagaria a assinatura da entrega, que comprova o fornecimento do EPI.
+
+**Decisão (migration 1709000000435):**
+
+- A entrega de EPI fica com nome e assinatura por 20 anos, o prazo de guarda da ficha. Base: cumprimento de obrigação legal (LGPD, art. 16, I). Só essas duas informações são mantidas; o cadastro é anonimizado por inteiro.
+- O nome vai para `epi_assignments.nome_trabalhador`, preenchida só na exclusão. A ficha continua listada e o PDF ainda pode ser emitido.
+- `GDPRDeletionService.deleteExpiredData()`, que roda todo dia, apaga nome e assinatura quando vencem os 20 anos.
+- O registro do pedido informa quantas entregas foram guardadas (`rows_retained`), separado do que foi anonimizado.
+- Em `audit_logs."userId"`, o UUID nulo marca que não há mais titular.
+
+---
+
 ## Consequências
 
 - **Positivas:** prova material de consentimento para ANPD; auditoria completa de deleção; ai_interactions cobertas pelo direito ao esquecimento; retenção de dados alinhada em código e política; modal garante que nenhum usuário acesse o dashboard sem ter sido exposto aos documentos legais vigentes.

@@ -155,7 +155,7 @@ export default function UsersPage() {
       description={
         pendingDeleteAction === 'hard_delete'
           ? 'O usuário será removido permanentemente do sistema. Esta ação não pode ser desfeita.'
-          : 'Os dados pessoais serão anonimizados e o usuário será desativado permanentemente. Esta ação não pode ser desfeita.'
+          : 'Os dados pessoais serão anonimizados e o usuário será desativado permanentemente. As entregas de EPI continuam guardadas por 20 anos, com nome e assinatura, porque a ficha é prova exigida por lei. Esta ação não pode ser desfeita.'
       }
       confirmLabel={
         pendingDeleteAction === 'hard_delete'
