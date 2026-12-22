@@ -491,6 +491,15 @@ function buildCompactPdfText(rawText) {
   return normalizePdfTextForDiff(rawText).replace(/\s+/g, '');
 }
 
+function buildDehyphenatedCompactPdfText(rawText) {
+  // O pdftotext (Poppler) pode remover ou preservar o hífen no fim de uma linha
+  // quebrada (ex.: "foto-sintetica-de-\nseguranca.png" -> "foto-sintetica-deseguranca.png").
+  // Remove somente hífens imediatamente seguidos por quebra de linha no texto bruto.
+  return normalizePdfTextForDiff(
+    String(rawText || '').replace(/-\r?\n[ \t]*/g, ''),
+  ).replace(/\s+/g, '');
+}
+
 function findPdfPathForSlug(runDir, slug) {
   const pdfsDir = childPath(runDir, 'pdfs');
   if (!fs.existsSync(pdfsDir)) return null;
@@ -574,6 +583,10 @@ function diffDocumentTokens(
 ) {
   const afterCompactText =
     typeof options === 'string' ? options : options?.afterCompactText || '';
+  const afterDehyphenatedCompactText =
+    typeof options === 'string'
+      ? ''
+      : options?.afterDehyphenatedCompactText || '';
   const allowlistedMissing = [];
   const unexpectedMissing = [];
   for (const token of [...beforeTokens].sort()) {
@@ -581,6 +594,12 @@ function diffDocumentTokens(
     // Treat a token as present if it survives when whitespace is removed
     // (handles line-wrap splits such as long filenames wrapped across lines).
     if (afterCompactText && afterCompactText.includes(token)) continue;
+    if (
+      afterDehyphenatedCompactText &&
+      afterDehyphenatedCompactText.includes(token)
+    ) {
+      continue;
+    }
     // When BEFORE and AFTER runs span different UTC calendar days, accept
     // synthetic fixture dates that shifted by the exact inter-run day delta.
     if (matchesShiftedSyntheticDate(token, afterTokens, options)) continue;
@@ -657,6 +676,8 @@ function runDataLossCheck(beforeRun, afterRun, options = {}) {
       allowlist.documents[slug] || new Set(),
       {
         afterCompactText: buildCompactPdfText(afterRawText),
+        afterDehyphenatedCompactText:
+          buildDehyphenatedCompactPdfText(afterRawText),
         deltaDays: allowDayShift ? rawDeltaDays : 0,
         beforeIsoWeek: allowDayShift ? rawBeforeIsoWeek : null,
         afterIsoWeek: allowDayShift ? rawAfterIsoWeek : null,
@@ -1027,6 +1048,7 @@ module.exports = {
   loadTextAllowlist,
   runDataLossCheck,
   buildCompactPdfText,
+  buildDehyphenatedCompactPdfText,
   tokenizePdfText,
   isApiDocument,
   detectPageCountIncreases,
