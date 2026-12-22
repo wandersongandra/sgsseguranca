@@ -379,7 +379,8 @@ export class SignaturesService {
       .where('signature.document_id IN (:...documentIds)', { documentIds })
       .andWhere('signature.document_type = :documentType', { documentType })
       .andWhere('signature.deleted_at IS NULL')
-      .orderBy('signature.created_at', 'DESC');
+      .orderBy('signature.created_at', 'DESC')
+      .addOrderBy('signature.id', 'ASC');
 
     if (effectiveCompanyId) {
       query.andWhere('signature.company_id = :companyId', {
@@ -661,9 +662,37 @@ export class SignaturesService {
           funcao: true,
         },
       },
+      order: {
+        signed_at: 'ASC',
+        created_at: 'ASC',
+        id: 'ASC',
+      },
     });
     const hydratedSignatures = await this.hydrateSignaturesData(signatures);
-    return hydratedSignatures.map((signature) =>
+    const orderedSignatures = [...hydratedSignatures].sort((left, right) => {
+      const leftSigned = left.signed_at
+        ? new Date(left.signed_at).getTime()
+        : Number.POSITIVE_INFINITY;
+      const rightSigned = right.signed_at
+        ? new Date(right.signed_at).getTime()
+        : Number.POSITIVE_INFINITY;
+      if (leftSigned !== rightSigned) {
+        return leftSigned - rightSigned;
+      }
+
+      const leftCreated = left.created_at
+        ? new Date(left.created_at).getTime()
+        : Number.POSITIVE_INFINITY;
+      const rightCreated = right.created_at
+        ? new Date(right.created_at).getTime()
+        : Number.POSITIVE_INFINITY;
+      if (leftCreated !== rightCreated) {
+        return leftCreated - rightCreated;
+      }
+
+      return String(left.id ?? '').localeCompare(String(right.id ?? ''));
+    });
+    return orderedSignatures.map((signature) =>
       this.minimizeSignatureUser(signature),
     );
   }

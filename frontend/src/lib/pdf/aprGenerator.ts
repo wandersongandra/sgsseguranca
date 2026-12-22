@@ -6,6 +6,7 @@ import { resolveCompanyLogoDataUrl } from "./companyLogo";
 import {
   applyFooterGovernance,
   applyInstitutionalDocumentHeader,
+  applyWinAnsiFallbackToDoc,
   buildDocumentCode,
   buildPdfFilename,
   buildValidationUrl,
@@ -14,6 +15,12 @@ import {
   formatDateTime,
   sanitize,
 } from "@/lib/pdf-system";
+import {
+  extractCompanyCnpjForPdf,
+  formatBrDateForPdf,
+  resolveCompanyNameForPdf,
+  resolveSafeDisplayNameForPdf,
+} from "@/lib/pdf-system/aprFormatHelpers";
 import { logger } from "@/lib/logger";
 
 type AprPdfEvidence = {
@@ -43,7 +50,10 @@ export async function generateAprPdf(
   const { default: autoTable } = await import("jspdf-autotable");
 
   const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+  applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "compliance");
+  ctx.isDraft = Boolean(options?.draftWatermark);
+  ctx.standardLayout = true;
 
   const code = buildDocumentCode(
     "APR",
@@ -53,17 +63,31 @@ export async function generateAprPdf(
 
   // Fetch company logo if available
   const logoUrl = await resolveCompanyLogoDataUrl(apr.company);
+  const companyCnpj = extractCompanyCnpjForPdf(
+    apr.company?.razao_social,
+    apr.company?.cnpj,
+  );
+  const companyName = resolveCompanyNameForPdf(
+    apr.company?.razao_social,
+    companyCnpj,
+    "",
+  );
+  const siteName = resolveSafeDisplayNameForPdf(apr.site?.nome, "");
+  const headerNumber = apr.numero?.trim() ? sanitize(apr.numero) : code;
 
   ctx.y = applyInstitutionalDocumentHeader(ctx, {
-    title: "ANÁLISE PRELIMINAR DE RISCO",
-    subtitle: "Documento técnico de avaliação preventiva em SST",
-    code,
-    date: apr.data_inicio,
+    title: "APR - ANÁLISE PRELIMINAR DE RISCOS",
+    subtitle: "",
+    code: headerNumber,
+    codeLabel: apr.numero?.trim() ? "Nº" : "Código",
+    date: formatBrDateForPdf(apr.data_inicio),
+    dateLabel: "Início",
     status: sanitize(apr.status),
     version: sanitize(apr.versao ?? 1),
-    company: sanitize(apr.company?.razao_social || apr.company_id),
-    site: sanitize(apr.site?.nome || apr.site_id),
+    company: companyName || undefined,
+    site: siteName || undefined,
     logoUrl,
+    compactOnRepeat: false,
   });
 
   await drawAprBlueprint(

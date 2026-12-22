@@ -48,6 +48,7 @@ describe('SignaturesService', () => {
     where: jest.fn(),
     andWhere: jest.fn(),
     orderBy: jest.fn(),
+    addOrderBy: jest.fn(),
     getMany: jest.fn<Promise<Signature[]>, []>(),
   };
   const trainingScopeQueryBuilder = {
@@ -180,6 +181,7 @@ describe('SignaturesService', () => {
     queryBuilder.where.mockReturnValue(queryBuilder);
     queryBuilder.andWhere.mockReturnValue(queryBuilder);
     queryBuilder.orderBy.mockReturnValue(queryBuilder);
+    queryBuilder.addOrderBy.mockReturnValue(queryBuilder);
     queryBuilder.getMany.mockResolvedValue([]);
     trainingScopeQueryBuilder.leftJoin.mockReturnValue(
       trainingScopeQueryBuilder,
@@ -595,6 +597,11 @@ describe('SignaturesService', () => {
           nome: true,
           funcao: true,
         },
+      },
+      order: {
+        signed_at: 'ASC',
+        created_at: 'ASC',
+        id: 'ASC',
       },
     });
     expect(storageService.downloadFileBuffer).toHaveBeenCalledWith(
@@ -1360,5 +1367,72 @@ describe('SignaturesService', () => {
     ).rejects.toThrow(
       /RDO com PDF final emitido está bloqueado para alterações de assinatura\./,
     );
+  });
+
+  it('ordena findByDocument por signed_at ASC, created_at ASC e id ASC com desempate determinístico', async () => {
+    const equalTs = new Date('2026-03-16T12:00:00.000Z');
+    const earlierTs = new Date('2026-03-16T11:30:00.000Z');
+    repository.find.mockResolvedValue([
+      {
+        id: '00000000-0000-4000-8000-000000000002',
+        company_id: 'company-1',
+        document_id: 'apr-1',
+        document_type: 'APR',
+        user_id: 'user-2',
+        type: 'drawn',
+        signed_at: equalTs,
+        created_at: equalTs,
+        signature_data: 'data:image/png;base64,BBB',
+      },
+      {
+        id: '00000000-0000-4000-8000-000000000001',
+        company_id: 'company-1',
+        document_id: 'apr-1',
+        document_type: 'APR',
+        user_id: 'user-1',
+        type: 'drawn',
+        signed_at: equalTs,
+        created_at: equalTs,
+        signature_data: 'data:image/png;base64,AAA',
+      },
+      {
+        id: '00000000-0000-4000-8000-000000000003',
+        company_id: 'company-1',
+        document_id: 'apr-1',
+        document_type: 'APR',
+        user_id: 'user-3',
+        type: 'drawn',
+        signed_at: earlierTs,
+        created_at: equalTs,
+        signature_data: 'data:image/png;base64,CCC',
+      },
+    ]);
+
+    const result = await service.findByDocument('apr-1', 'APR');
+
+    expect(repository.find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        order: {
+          signed_at: 'ASC',
+          created_at: 'ASC',
+          id: 'ASC',
+        },
+      }),
+    );
+    expect(result.map((item) => item.id)).toEqual([
+      '00000000-0000-4000-8000-000000000003',
+      '00000000-0000-4000-8000-000000000001',
+      '00000000-0000-4000-8000-000000000002',
+    ]);
+  });
+
+  it('mantém findManyByDocuments em created_at DESC com id como critério de desempate', async () => {
+    await service.findManyByDocuments(['apr-1', 'apr-2'], 'APR');
+
+    expect(queryBuilder.orderBy).toHaveBeenCalledWith(
+      'signature.created_at',
+      'DESC',
+    );
+    expect(queryBuilder.addOrderBy).toHaveBeenCalledWith('signature.id', 'ASC');
   });
 });

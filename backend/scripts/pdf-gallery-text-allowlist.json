@@ -1,5 +1,16 @@
 {
   "_comment": "Committed per-document allowlist of removed LEGACY TEMPLATE chrome words (header/identity-rail/executive-summary boilerplate) for compare-pdf-gallery.cjs. NEVER add document data values (CNPJ, criticidade, validade, names, dates, numbers) here.",
+  "_transitional": {
+    "rdo-template-final-assinado": [
+      "12026121729 — TRANSITIONAL: synthetic full CPF removed from RDO signature fixture (now masked via maskCpfForPdf)"
+    ],
+    "rdo-template-sem-logo": [
+      "12026121729 — TRANSITIONAL: synthetic full CPF removed from RDO signature fixture (now masked via maskCpfForPdf)"
+    ],
+    "rdo-template-texto-longo": [
+      "12026121729 — TRANSITIONAL: synthetic full CPF removed from RDO signature fixture (now masked via maskCpfForPdf)"
+    ]
+  },
   "global": [
     "classe",
     "documental",
@@ -116,6 +127,7 @@
       "via"
     ],
     "rdo-template-final-assinado": [
+      "12026121729",
       "acompanhamento",
       "autenticidade",
       "campo",
@@ -151,6 +163,7 @@
       "volume"
     ],
     "rdo-template-sem-logo": [
+      "12026121729",
       "acompanhamento",
       "autenticidade",
       "campo",
@@ -167,6 +180,9 @@
       "referencia",
       "validade",
       "volume"
+    ],
+    "rdo-template-texto-longo": [
+      "12026121729"
     ],
     "checklist-template-final-assinado": [
       "com",

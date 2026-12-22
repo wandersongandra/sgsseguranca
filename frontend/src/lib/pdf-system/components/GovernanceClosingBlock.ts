@@ -164,7 +164,9 @@ function estimateValidationPanelHeight(
   url?: string,
 ) {
   const textWidth = Math.max(35, width - 32);
-  const subtitleLines = ctx.doc.splitTextToSize(subtitle, textWidth) as string[];
+  const subtitleLines = subtitle
+    ? (ctx.doc.splitTextToSize(subtitle, textWidth) as string[])
+    : [];
   if (ctx.standardLayout) {
     ctx.doc.setFont("helvetica", "bold");
     ctx.doc.setFontSize(ctx.theme.typography.bodySm);
@@ -254,7 +256,13 @@ function drawSignaturePanel(
     doc.setFont("helvetica", "normal");
     doc.setFontSize(theme.typography.caption);
     doc.setTextColor(...theme.tone.textSecondary);
-    const details = [sanitize(signature.role), formatDate(signature.date)]
+    const rawDate = String(signature.date ?? "").trim();
+    const formattedSigDate = /^\d{2}\/\d{2}\/\d{4}(?:,?\s+\d{1,2}:\d{2}(?::\d{2})?)?$/.test(
+      rawDate,
+    )
+      ? rawDate
+      : formatDate(signature.date);
+    const details = [sanitize(signature.role), formattedSigDate]
       .filter((value) => value && value !== "-")
       .join(" · ");
     if (details) {
@@ -355,7 +363,9 @@ function drawValidationPanel(
 
   const textX = qrX + qrSize + 4;
   const textWidth = width - (textX - x) - 4;
-  const subtitleLines = doc.splitTextToSize(subtitle, textWidth) as string[];
+  const subtitleLines = subtitle
+    ? (doc.splitTextToSize(subtitle, textWidth) as string[])
+    : [];
   // Piloto: quebra o código pela largura real disponível (getTextWidth), sem
   // ultrapassar a borda da caixa de verificação. Mede com a mesma fonte/corpo do desenho.
   if (ctx.standardLayout) {
@@ -428,12 +438,16 @@ function drawValidationTextLines(
   const { textX, textWidth, qrY, subtitleLines, codeLines, hashLines, url } =
     params;
 
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(theme.typography.bodySm);
-  doc.setTextColor(...theme.tone.textSecondary);
-  doc.text(subtitleLines, textX, qrY + 2.6);
+  if (subtitleLines.length) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(theme.typography.bodySm);
+    doc.setTextColor(...theme.tone.textSecondary);
+    doc.text(subtitleLines, textX, qrY + 2.6);
+  }
 
-  const codeY = qrY + 3 + subtitleLines.length * 3.5 + 3;
+  const codeY = subtitleLines.length
+    ? qrY + 3 + subtitleLines.length * 3.5 + 3
+    : qrY + 2.6;
   doc.setFont("helvetica", "bold");
   doc.setFontSize(theme.typography.bodySm);
   doc.setTextColor(...theme.tone.textPrimary);
@@ -560,7 +574,7 @@ export async function drawGovernanceClosingBlock(
   };
   const title = options.title || "Validação do documento";
   const subtitle =
-    options.subtitle ||
+    options.subtitle ??
     "Use o QR Code ou o código do documento para conferência no portal SGS.";
   const signatures = (options.signatures || []).filter(
     (signature) => signature.name || signature.role || signature.image,

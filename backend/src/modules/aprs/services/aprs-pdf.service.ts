@@ -15,6 +15,13 @@ import { FindOptionsWhere, In, Repository } from 'typeorm';
 import { cleanupUploadedFile } from '../../../shared/storage/storage-compensation.util';
 import { DocumentStorageService } from '../../../shared/services/document-storage.service';
 import { PdfService } from '../../../shared/services/pdf.service';
+import {
+  extractCompanyCnpj,
+  formatBrDate,
+  formatBrDateTime,
+  resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
+} from '../../../shared/services/pdf-standard-jspdf';
 import { TenantService } from '../../../shared/tenant/tenant.service';
 import { resolveSiteAccessScopeFromTenantService } from '../../../shared/tenant/site-access-scope.util';
 import { DocumentGovernanceService } from '../../document-registry/document-governance.service';
@@ -488,14 +495,8 @@ export class AprsPdfService {
       return fallback;
     }
 
-    const parsed = value instanceof Date ? value : new Date(value);
-    if (Number.isNaN(parsed.getTime())) {
-      return fallback;
-    }
-
-    return parsed.toLocaleDateString('pt-BR', {
-      timeZone: 'UTC',
-    });
+    const formatted = formatBrDate(value);
+    return formatted === '-' ? fallback : formatted;
   }
 
   private formatAprDisplayDateTime(
@@ -506,25 +507,77 @@ export class AprsPdfService {
       return fallback;
     }
 
-    const parsed = value instanceof Date ? value : new Date(value);
-    if (Number.isNaN(parsed.getTime())) {
-      return fallback;
-    }
+    const formatted = formatBrDateTime(value);
+    return formatted === '-' ? fallback : formatted;
+  }
 
-    return parsed.toLocaleString('pt-BR', {
-      timeZone: 'UTC',
+  private formatAprCnpj(
+    razaoSocial?: string | null,
+    cnpj?: string | null,
+  ): string {
+    const raw = extractCompanyCnpj(razaoSocial, cnpj);
+    if (!raw) {
+      return '-';
+    }
+    const digits = raw.replace(/\D/g, '');
+    if (digits.length === 14) {
+      return digits.replace(
+        /^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,
+        '$1.$2.$3/$4-$5',
+      );
+    }
+    return raw;
+  }
+
+  private sortAprSignaturesChronologically(
+    signatures: Signature[],
+  ): Signature[] {
+    return [...signatures].sort((left, right) => {
+      const leftSigned = left.signed_at
+        ? new Date(left.signed_at).getTime()
+        : Number.POSITIVE_INFINITY;
+      const rightSigned = right.signed_at
+        ? new Date(right.signed_at).getTime()
+        : Number.POSITIVE_INFINITY;
+      if (leftSigned !== rightSigned) {
+        return leftSigned - rightSigned;
+      }
+
+      const leftCreated = left.created_at
+        ? new Date(left.created_at).getTime()
+        : Number.POSITIVE_INFINITY;
+      const rightCreated = right.created_at
+        ? new Date(right.created_at).getTime()
+        : Number.POSITIVE_INFINITY;
+      if (leftCreated !== rightCreated) {
+        return leftCreated - rightCreated;
+      }
+
+      return String(left.id ?? '').localeCompare(String(right.id ?? ''));
     });
   }
 
   private buildAprFooterTemplate(input: {
     documentCode: string;
     generatedAt: Date;
+    updatedAt?: Date | string | null;
   }): string {
+    const generatedLabel = this.formatAprDisplayDateTime(
+      input.generatedAt,
+      '-',
+    );
+    const updatedLabel = this.formatAprDisplayDateTime(input.updatedAt, '');
     return `
-      <div style="width: 100%; font-size: 8px; color: #355070; padding: 0 12mm; box-sizing: border-box; font-family: Arial, sans-serif;">
-        <div style="border-top: 1px solid #dbe7f2; padding-top: 4px; display: flex; justify-content: space-between; align-items: center; width: 100%;">
-          <span>APR · Código ${this.escapeHtml(input.documentCode)}</span>
-          <span>Gerado em ${this.escapeHtml(this.formatAprDisplayDateTime(input.generatedAt, '-'))} · Pág. <span class="pageNumber"></span> de <span class="totalPages"></span></span>
+      <div style="width: 100%; font-size: 7pt; color: #64748B; padding: 0 10mm 1.5mm; box-sizing: border-box; font-family: 'Liberation Sans', 'DejaVu Sans', sans-serif;">
+        <div style="border-top: 0.5pt solid #CBD5E1; padding-top: 1.2mm; display: flex; justify-content: space-between; align-items: flex-start; width: 100%;">
+          <div>
+            <div style="font-weight: 700; color: #0F172A;">Emitido pelo SGS</div>
+            <div>Gerado em ${this.escapeHtml(generatedLabel)}${updatedLabel ? ` · Última atualização: ${this.escapeHtml(updatedLabel)}` : ''}</div>
+          </div>
+          <div style="text-align: right;">
+            <div style="font-weight: 700; color: #0F172A;">Código: ${this.escapeHtml(input.documentCode)}</div>
+            <div>Página <span class="pageNumber"></span> de <span class="totalPages"></span></div>
+          </div>
         </div>
       </div>
     `;
@@ -763,8 +816,9 @@ export class AprsPdfService {
         }
       }
     }
+    const orderedSignatures = this.sortAprSignaturesChronologically(signatures);
     const signaturesWithData = await Promise.all(
-      signatures.map(async (signature) => {
+      orderedSignatures.map(async (signature) => {
         const signatureData = await this.signaturesService
           .resolveSignatureData(signature)
           .catch((error) => {
@@ -827,6 +881,33 @@ export class AprsPdfService {
     const participantList = participants
       .map((participant) => participant.nome)
       .filter((name): name is string => Boolean(name));
+    const companyName = resolveSafeDisplayName(
+      resolveCompanyNameWithoutCnpj(
+        apr.company?.razao_social,
+        apr.company?.cnpj,
+      ),
+      '-',
+    );
+    const companyCnpj = this.formatAprCnpj(
+      apr.company?.razao_social,
+      apr.company?.cnpj,
+    );
+    const siteName = resolveSafeDisplayName(apr.site?.nome, '-');
+    const elaboradorName = resolveSafeDisplayName(apr.elaborador?.nome, '-');
+    const approverName = resolveSafeDisplayName(apr.aprovado_por?.nome, '-');
+    const responsibleName = resolveSafeDisplayName(
+      apr.aprovado_por?.nome,
+      resolveSafeDisplayName(apr.elaborador?.nome, '-'),
+    );
+    const headerNumber = String(apr.numero || '').trim();
+    const headerMetaParts = [
+      headerNumber ? `Nº ${headerNumber}` : null,
+      `Código: ${documentCode}`,
+      `Rev. ${apr.versao ?? 1}`,
+      generatedAt
+        ? `Emissão: ${this.formatAprDisplayDateTime(generatedAt, '-')}`
+        : null,
+    ].filter(Boolean);
     const participantRows = participants
       .map((participant, index) => {
         const signatureEntry = signatureEntryByUserId.get(participant.id);
@@ -835,7 +916,7 @@ export class AprsPdfService {
         return `
           <tr>
             <td>${this.escapeHtml(index + 1)}</td>
-            <td>${this.escapeHtml(participant.nome || '-')}</td>
+            <td>${this.escapeHtml(resolveSafeDisplayName(participant.nome, '-'))}</td>
             <td>${this.escapeHtml(this.resolveAprUserFunction(participant))}</td>
             <td>${this.escapeHtml(participant.profile?.nome || '-')}</td>
             <td><span class="status-tag status-tag--${signature ? 'success' : 'warning'}">${this.escapeHtml(statusLabel)}</span></td>
@@ -850,7 +931,7 @@ export class AprsPdfService {
       .map(
         (entry) => `
           <tr>
-            <td>${this.escapeHtml(entry.signature.user?.nome || entry.signature.user_id || 'Usuário')}</td>
+            <td>${this.escapeHtml(resolveSafeDisplayName(entry.signature.user?.nome, resolveSafeDisplayName(entry.signature.user_id, 'Usuário')))}</td>
             <td>${this.escapeHtml(this.resolveAprUserFunction(entry.signature.user))}</td>
             <td>${renderSignatureProofCell(entry)}</td>
             <td>${this.escapeHtml(this.resolveAprSignatureTypeLabel(entry.signature.type))}</td>
@@ -1473,26 +1554,26 @@ export class AprsPdfService {
     })();
 
     const authenticityHtml = `
-      <section class="section-card">
-        <div class="section-banner section-banner--amber">Autenticidade e rastreabilidade</div>
+      <section class="section-card section-card--avoid-break">
+        <div class="section-banner section-banner--brand">Validação e autenticidade</div>
         <div class="section-body">
           <div class="kv-grid kv-grid--4">
-            <div class="kv-box"><div class="kv-label">Código de verificação</div><div class="kv-value">${this.escapeHtml(verificationCode || '-')}</div></div>
-            <div class="kv-box"><div class="kv-label">Hash SHA-256</div><div class="kv-value">${this.escapeHtml(hashDisplay)}</div></div>
+            <div class="kv-box"><div class="kv-label">Código de verificação</div><div class="kv-value kv-value--mono">${this.escapeHtml(verificationCode || '-')}</div></div>
+            <div class="kv-box"><div class="kv-label">Hash SHA-256</div><div class="kv-value kv-value--mono">${this.escapeHtml(hashDisplay)}</div></div>
             <div class="kv-box"><div class="kv-label">Gerado em</div><div class="kv-value">${this.escapeHtml(this.formatAprDisplayDateTime(generatedAt, '-'))}</div></div>
-            <div class="kv-box"><div class="kv-label">Código documental</div><div class="kv-value">${this.escapeHtml(documentCode)}</div></div>
+            <div class="kv-box"><div class="kv-label">Código documental</div><div class="kv-value kv-value--mono">${this.escapeHtml(documentCode)}</div></div>
           </div>
           ${
             verificationUrl
-              ? `<div class="notes-block" style="display:flex;align-items:flex-start;gap:12px;">
+              ? `<div class="notes-block verification-block">
                   ${
                     verificationQrDataUri
-                      ? `<img src="${verificationQrDataUri}" alt="QR code de validação pública" width="72" height="72" style="flex-shrink:0;border:1px solid #dbe7f2;border-radius:4px;" />`
+                      ? `<img src="${verificationQrDataUri}" alt="QR code de validação pública" width="72" height="72" class="verification-qr" />`
                       : ''
                   }
-                  <div style="min-width:0;flex:1;">
+                  <div class="verification-copy">
                     <div class="kv-label">Validação pública</div>
-                    <div class="notes-content">${this.escapeHtml(verificationUrl)}</div>
+                    <div class="verification-url">${this.escapeHtml(verificationUrl)}</div>
                   </div>
                 </div>`
               : ''
@@ -1510,70 +1591,135 @@ export class AprsPdfService {
           <style>
             @page {
               size: A4 landscape;
-              margin: ${isSuperseded ? '18mm' : '9mm'} 10mm 10mm 10mm;
+              margin: 8mm 10mm 13mm 10mm;
             }
             :root {
               color-scheme: light;
               --paper: #ffffff;
               --ink: #0f172a;
-              --muted: #2a455e;
-              --line: #0d3457;
-              --soft-line: #9cbdd8;
-              --teal: #1d5b8d;
-              --teal-soft: #eaf4fb;
-              --header-gray: #d7e6f3;
-              --group-yellow: #fef3c7;
+              --muted: #64748b;
+              --line: #cbd5e1;
+              --soft-line: #cbd5e1;
+              --brand: #1F4E79;
+              --teal: #1F4E79;
+              --header-gray: #eef2f7;
               --acceptable: #15803d;
               --attention: #1d5b8d;
               --substantial: #d97706;
               --critical: #b3261e;
-              --neutral: #edf4fa;
-              --prevention-soft: #f3f9ff;
-              --row-soft: #f8fbff;
-              --score-soft: #f8fbff;
-              --success-soft: #e8f5e9;
-              --critical-soft: #fef2f2;
+              --neutral: #f8fafc;
             }
             * { box-sizing: border-box; }
-            body {
+            html, body {
               margin: 0;
+              padding: 0;
               background: var(--paper);
               color: var(--ink);
-              font-family: Arial, Helvetica, sans-serif;
-              font-size: 10px;
-              line-height: 1.35;
+              font-family: "Liberation Sans", "DejaVu Sans", sans-serif;
+              font-size: 9.5px;
+              line-height: 1.32;
+              -webkit-print-color-adjust: exact;
+              print-color-adjust: exact;
             }
             h1, h2, h3, p { margin: 0; }
             .page { width: 100%; }
-            .stack > * + * { margin-top: 8px; }
+            .stack > * + * { margin-top: 6px; }
             .muted { color: var(--muted); }
-            .empty-state { color: var(--muted); text-align: center; padding: 10px; }
+            .empty-state { color: var(--muted); text-align: center; padding: 8px; }
 
-            .tech-header {
-              border: 1px solid var(--soft-line);
-              border-radius: 12px;
-              background: linear-gradient(180deg, #1865B0 0px, #1865B0 5px, #18517C 5px, #18517C 7px, #ffffff 7px, #ffffff 100%);
-              overflow: hidden;
-              box-shadow: 0 2px 6px rgba(9,30,66,0.08), 0 0 1px rgba(9,30,66,0.08);
+            /* Shell com thead repetido garante cabeçalho institucional em todas as páginas (R6) */
+            .doc-shell {
+              width: 100%;
+              border-collapse: collapse;
+              position: relative;
+              z-index: 1;
             }
-            .logo-box {
-              width: 14%;
-              text-align: center;
-              vertical-align: middle !important;
-              padding: 4px !important;
+            .doc-shell > thead { display: table-header-group; }
+            .doc-shell > thead > tr > td { padding: 0 0 2.5mm 0; }
+            .doc-shell > tbody > tr > td { padding: 0; }
+
+            /* Variante B (SGS forte): faixa sólida industrialBlue (#1F4E79), texto branco, logo em placa branca */
+            .doc-header {
+              background: var(--brand);
+              padding: 2.2mm 3.5mm;
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              gap: 4mm;
             }
-            .logo-img {
-              max-width: 100%;
-              max-height: 42px;
+            .header-left {
+              display: flex;
+              align-items: center;
+              gap: 3.5mm;
+              min-width: 0;
+              flex: 1 1 auto;
+            }
+            .header-logo-slot {
+              flex: 0 0 auto;
+              max-width: 45mm;
+              max-height: 14mm;
+              display: flex;
+              align-items: center;
+            }
+            .header-logo-plate {
+              background: #FFFFFF;
+              padding: 1mm 1.8mm;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+            }
+            .header-logo {
+              max-width: 42mm;
+              max-height: 11mm;
+              width: auto;
+              height: auto;
               object-fit: contain;
               display: block;
-              margin: 0 auto;
             }
-            .doc-title-row {
-              border-bottom: 1px solid var(--line);
+            .header-company-fallback {
+              font-size: 9pt;
+              font-weight: 700;
+              color: #FFFFFF;
+              max-width: 45mm;
+              line-height: 1.2;
+              overflow-wrap: anywhere;
             }
-            .doc-title-table,
+            .header-title-block {
+              min-width: 0;
+              flex: 1 1 auto;
+            }
+            .header-title-block h1 {
+              font-size: 12.5pt;
+              font-weight: 700;
+              color: #FFFFFF;
+              line-height: 1.15;
+              letter-spacing: 0.01em;
+            }
+            .header-meta {
+              margin-top: 0.8mm;
+              font-size: 7.5pt;
+              color: #E2E8F0;
+              line-height: 1.25;
+            }
+            .header-status-box {
+              flex: 0 0 auto;
+              text-align: right;
+              font-size: 7.5pt;
+              color: #E2E8F0;
+              line-height: 1.3;
+            }
+            .header-status-box strong {
+              display: block;
+              color: #FFFFFF;
+              font-size: 8.5pt;
+            }
+
+            .tech-header {
+              border: 0.5pt solid var(--line);
+              background: #FFFFFF;
+            }
             .tech-table,
+            .metrics-table,
             .apr-risk-table,
             .support-table,
             .signature-table,
@@ -1584,28 +1730,9 @@ export class AprsPdfService {
               border-collapse: collapse;
               table-layout: fixed;
             }
-            .doc-title-table td {
-              border-right: 1px solid var(--soft-line);
-              padding: 8px 10px;
-              vertical-align: middle;
-            }
-            .doc-title-table td:last-child { border-right: 0; }
-            .doc-title-main {
-              text-align: center;
-              font-weight: 800;
-              font-size: 15px;
-              letter-spacing: .05em;
-              color: var(--teal);
-              text-transform: uppercase;
-            }
-            .doc-code-box {
-              width: 16%;
-              font-size: 8px;
-              text-align: center;
-              background: linear-gradient(180deg, #eef6fd 0%, #e4f0f9 100%);
-            }
             .tech-table td,
             .tech-table th,
+            .metrics-table td,
             .apr-risk-table td,
             .apr-risk-table th,
             .support-table td,
@@ -1616,248 +1743,253 @@ export class AprsPdfService {
             .matrix-severity-table th,
             .risk-matrix-table td,
             .action-criteria-table td {
-              border: 1px solid var(--soft-line);
-              padding: 4px 6px;
+              border: 0.5pt solid var(--line);
+              padding: 3.5px 5.5px;
               vertical-align: top;
               word-break: break-word;
+              overflow-wrap: anywhere;
             }
             .teal-cell {
-              background: var(--teal);
-              color: #fff;
+              background: var(--brand);
+              color: #FFFFFF;
               font-weight: 700;
               width: 13%;
             }
             .tech-value {
-              background: #fdfefe;
+              background: #FFFFFF;
+              color: var(--ink);
             }
             .status-tag {
-              display: inline-block;
-              padding: 2px 8px;
-              border: 1px solid var(--soft-line);
-              border-radius: 999px;
-              font-size: 8px;
+              display: inline;
+              font-size: 8.5px;
               font-weight: 700;
             }
-            .status-tag--success    { background: #e8f5e9; color: #166534; border-color: #a7d7b4; }
-            .status-tag--critical   { background: #fef2f2; color: #991b1b; border-color: #fca5a5; }
-            .status-tag--warning    { background: #fffbeb; color: #92400e; border-color: #fde68a; }
-            .status-tag--alert      { background: #fff7ed; color: #9a3412; border-color: #fdba74; }
-            .status-tag--info       { background: #eff6ff; color: #1e40af; border-color: #bfdbfe; }
-            .status-tag--neutral    { background: #f9fafb; color: #374151; border-color: #e5e7eb; }
-            .status-tag--incomplete { background: #fef9c3; color: #713f12; border-color: #fde047; }
+            .status-tag--success    { color: #166534; }
+            .status-tag--critical   { color: #991b1b; }
+            .status-tag--warning    { color: #92400e; }
+            .status-tag--alert      { color: #9a3412; }
+            .status-tag--info       { color: #1F4E79; }
+            .status-tag--neutral    { color: #334155; }
+            .status-tag--incomplete { color: #92400e; }
 
-            .metrics-grid {
-              display: grid;
-              grid-template-columns: repeat(7, minmax(0, 1fr));
-              gap: 6px;
-              margin-bottom: 2px;
+            .metrics-table td {
+              background: #FFFFFF;
+              padding: 4px 6px;
+              vertical-align: middle;
             }
-            .metric-card {
-              border: 1px solid var(--soft-line);
-              border-radius: 10px;
-              background: linear-gradient(180deg, #ffffff 0%, #f4f9ff 100%);
-              padding: 8px 10px;
-              box-shadow: 0 1px 3px rgba(9,30,66,0.05);
-            }
-            .metric-bar {
-              height: 4px;
-              border-radius: 999px;
-              margin-bottom: 7px;
-              background: var(--teal);
-              box-shadow: 0 1px 2px rgba(29,91,141,0.25);
-            }
-            .metric-card--acceptable .metric-bar { background: var(--acceptable); box-shadow: 0 1px 2px rgba(21,128,61,0.25); }
-            .metric-card--attention .metric-bar { background: var(--attention); box-shadow: 0 1px 2px rgba(29,91,141,0.25); }
-            .metric-card--substantial .metric-bar { background: var(--substantial); box-shadow: 0 1px 2px rgba(217,119,6,0.25); }
-            .metric-card--critical .metric-bar { background: var(--critical); box-shadow: 0 1px 2px rgba(179,38,30,0.25); }
-            .metric-card--info .metric-bar { background: #2563eb; }
             .metric-label {
-              font-size: 7.5px;
+              font-size: 7pt;
               text-transform: uppercase;
-              letter-spacing: .07em;
+              letter-spacing: 0.03em;
               color: var(--muted);
               font-weight: 700;
             }
             .metric-value {
-              margin-top: 3px;
-              font-size: 14px;
-              font-weight: 800;
+              margin-top: 2px;
+              font-size: 11pt;
+              font-weight: 700;
               color: var(--ink);
               line-height: 1.1;
             }
+            .metric-value--acceptable { color: var(--acceptable); }
+            .metric-value--attention { color: var(--brand); }
+            .metric-value--substantial { color: #b45309; }
+            .metric-value--critical { color: var(--critical); }
 
             .section-card {
-              border: 1px solid var(--soft-line);
-              border-radius: 12px;
-              background: #fff;
+              border: 0.5pt solid var(--line);
+              background: #FFFFFF;
               padding: 0;
-              overflow: hidden;
+              break-inside: auto;
+              page-break-inside: auto;
+            }
+            .section-card--avoid-break {
               break-inside: avoid;
-              box-shadow: 0 1px 4px rgba(9,30,66,0.06), 0 0 1px rgba(9,30,66,0.07);
+              page-break-inside: avoid;
             }
             .section-banner {
-              padding: 7px 12px;
-              font-size: 10px;
+              padding: 4.5px 8px;
+              font-size: 9px;
               font-weight: 700;
-              border-bottom: 1px solid var(--soft-line);
-              color: var(--teal);
-              letter-spacing: .04em;
+              background: var(--brand);
+              color: #FFFFFF;
+              letter-spacing: 0.03em;
+              text-transform: uppercase;
+              break-after: avoid;
+              page-break-after: avoid;
             }
-            .section-banner--teal {
-              background: linear-gradient(90deg, #ddf0fa 0%, #eef8fd 100%);
-              border-left: 6px solid var(--teal);
-            }
-            .section-banner--amber {
-              background: linear-gradient(90deg, #fef3e2 0%, #fffcf7 100%);
-              border-left: 6px solid var(--substantial);
-              color: var(--substantial);
+            .section-banner--teal,
+            .section-banner--amber,
+            .section-banner--brand {
+              background: var(--brand);
+              color: #FFFFFF;
             }
             .section-body {
-              padding: 8px 10px 10px;
+              padding: 6px 8px;
             }
             .kv-grid {
               display: grid;
-              gap: 6px;
+              gap: 0;
+              border-top: 0.5pt solid var(--line);
+              border-left: 0.5pt solid var(--line);
             }
             .kv-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
             .kv-grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
             .kv-box {
-              min-height: 46px;
-              border: 1px solid #dbe7f2;
-              border-left: 3px solid #b0cfe8;
-              padding: 7px 8px 7px 10px;
-              background: linear-gradient(180deg, #ffffff 0%, #f6fbff 100%);
-              border-radius: 8px;
-              box-shadow: 0 1px 2px rgba(9,30,66,0.04);
+              min-height: 32px;
+              border-right: 0.5pt solid var(--line);
+              border-bottom: 0.5pt solid var(--line);
+              padding: 4.5px 6px;
+              background: #FFFFFF;
             }
             .kv-label {
-              font-size: 7.5px;
+              font-size: 7pt;
               text-transform: uppercase;
-              letter-spacing: .07em;
-              color: #355070;
+              letter-spacing: 0.03em;
+              color: var(--muted);
               font-weight: 700;
             }
             .kv-value {
-              margin-top: 4px;
-              font-size: 11.5px;
+              margin-top: 2px;
+              font-size: 9px;
               font-weight: 700;
               color: var(--ink);
+              overflow-wrap: anywhere;
+            }
+            .kv-value--mono {
+              font-family: "Liberation Mono", "DejaVu Sans Mono", monospace;
+              font-size: 8px;
             }
             .notes-block {
-              margin-top: 6px;
-              border-top: 1px solid #dbe7f2;
-              padding: 7px 10px 9px;
-              background: #fbfdff;
+              margin-top: 5px;
+              border-top: 0.5pt solid var(--line);
+              padding: 5px 6px 2px;
+              background: #FFFFFF;
             }
             .notes-content {
-              margin-top: 4px;
+              margin-top: 3px;
+              color: var(--ink);
               white-space: pre-wrap;
               overflow-wrap: anywhere;
               word-break: break-word;
             }
+            .verification-block {
+              display: flex;
+              align-items: flex-start;
+              gap: 10px;
+            }
+            .verification-qr {
+              flex-shrink: 0;
+              border: 0.5pt solid var(--line);
+              background: #FFFFFF;
+            }
+            .verification-copy {
+              min-width: 0;
+              flex: 1;
+            }
+            .verification-url {
+              margin-top: 3px;
+              font-family: "Liberation Mono", "DejaVu Sans Mono", monospace;
+              font-size: 7pt;
+              color: #0F172A;
+              overflow-wrap: anywhere;
+              word-break: break-all;
+            }
 
+            .apr-risk-table thead { display: table-header-group; }
             .apr-risk-table thead th {
               text-align: center;
               font-size: 8px;
               font-weight: 700;
+              background: var(--brand);
+              color: #FFFFFF;
+              border-color: #CBD5E1;
             }
-            .apr-risk-table .group-header-teal {
-              background: var(--teal);
-              color: #fff;
-            }
-            .apr-risk-table .group-header-yellow {
-              background: var(--group-yellow);
-              color: var(--ink);
-            }
+            .apr-risk-table .group-header-teal,
+            .apr-risk-table .group-header-yellow,
             .apr-risk-table .sub-header {
-              background: var(--header-gray);
+              background: var(--brand);
+              color: #FFFFFF;
             }
-            .apr-risk-table tbody tr:nth-child(even) td {
-              background: var(--row-soft);
+            .apr-risk-table tbody td {
+              background: #FFFFFF;
             }
             .apr-risk-table td.cell-activity {
               width: 13%;
-              background: #f7fbff;
               font-weight: 700;
             }
             .cell-helper {
-              margin-top: 3px;
-              font-size: 8px;
+              margin-top: 2px;
+              font-size: 7.5px;
               color: var(--muted);
               font-weight: 400;
             }
             .apr-risk-table td.cell-score {
               text-align: center;
               font-weight: 700;
-              background: var(--score-soft);
-            }
-            .apr-risk-table td.cell-prevention {
-              background: var(--prevention-soft);
             }
             .apr-risk-table td.risk-level {
               text-align: center;
               font-weight: 700;
             }
-            .risk-level--success { background: var(--acceptable) !important; color: #fff; }
+            .risk-level--success { background: var(--acceptable) !important; color: #FFFFFF; }
             .risk-level--warning,
-            .risk-level--info { background: var(--attention) !important; color: #fff; }
-            .risk-level--alert { background: var(--substantial) !important; color: #111; }
-            .risk-level--critical { background: var(--critical) !important; color: #fff; }
+            .risk-level--info { background: var(--attention) !important; color: #FFFFFF; }
+            .risk-level--alert { background: var(--substantial) !important; color: #0F172A; }
+            .risk-level--critical { background: var(--critical) !important; color: #FFFFFF; }
             .risk-level--neutral,
-            .risk-level--incomplete { background: #e5e7eb !important; color: #111; }
+            .risk-level--incomplete { background: #e5e7eb !important; color: #0F172A; }
 
-            .support-table th {
-              background: linear-gradient(180deg, #e4f0f9 0%, #edf4fa 100%);
-              text-transform: uppercase;
-              font-size: 8px;
-              letter-spacing: .05em;
-              color: var(--teal);
-              font-weight: 700;
-            }
-            .support-table tbody tr:nth-child(even) td,
-            .signature-table tbody tr:nth-child(even) td {
-              background: #f8fbff;
-            }
+            .support-table thead,
+            .signature-table thead { display: table-header-group; }
+            .support-table tr,
+            .signature-table tr { break-inside: avoid; page-break-inside: avoid; }
+            .support-table th,
             .signature-table th {
-              background: linear-gradient(180deg, #e4f0f9 0%, #edf4fa 100%);
-              color: var(--teal);
+              background: var(--brand);
+              color: #FFFFFF;
               text-transform: uppercase;
-              font-size: 8px;
-              letter-spacing: .06em;
+              font-size: 7.5px;
+              letter-spacing: 0.03em;
               font-weight: 700;
+              text-align: left;
+            }
+            .support-table tbody td,
+            .signature-table tbody td {
+              background: #FFFFFF;
             }
             .signature-proof {
               display: flex;
               flex-direction: column;
-              gap: 3px;
-              font-size: 8px;
+              gap: 2px;
+              font-size: 7.5px;
               color: var(--muted);
             }
             .signature-proof strong {
               color: var(--ink);
-              font-size: 9px;
+              font-size: 8.5px;
             }
             .signature-image {
               display: block;
-              width: 130px;
-              height: 42px;
+              width: 120px;
+              height: 38px;
               object-fit: contain;
-              border: 1px solid #dbe7f2;
-              border-radius: 6px;
-              background: #fff;
-              padding: 3px;
+              border: 0.5pt solid var(--line);
+              background: #FFFFFF;
+              padding: 2px;
             }
 
-            .matrix-layout > * + * { margin-top: 8px; }
+            .matrix-layout > * + * { margin-top: 6px; }
             .matrix-severity-table th {
-              background: #fff;
+              background: var(--brand);
+              color: #FFFFFF;
               text-align: center;
-              font-size: 9px;
+              font-size: 8.5px;
               font-weight: 700;
             }
             .matrix-severity-table td {
               text-align: center;
-              background: #fff;
+              background: #FFFFFF;
             }
             .matrix-axis-title {
               background: var(--header-gray) !important;
@@ -1865,8 +1997,8 @@ export class AprsPdfService {
               text-transform: uppercase;
             }
             .matrix-index {
-              margin-top: 6px;
-              font-size: 9px;
+              margin-top: 4px;
+              font-size: 8.5px;
               font-weight: 700;
             }
             .risk-matrix-table td {
@@ -1888,17 +2020,17 @@ export class AprsPdfService {
               font-weight: 700;
               text-align: center;
             }
-            .risk-badge--acceptable { background: var(--acceptable); color: #fff; }
-            .risk-badge--attention { background: var(--attention); color: #fff; }
-            .risk-badge--substantial { background: var(--substantial); color: #111; }
-            .risk-badge--critical { background: var(--critical); color: #fff; }
+            .risk-badge--acceptable { background: var(--acceptable); color: #FFFFFF; }
+            .risk-badge--attention { background: var(--attention); color: #FFFFFF; }
+            .risk-badge--substantial { background: var(--substantial); color: #0F172A; }
+            .risk-badge--critical { background: var(--critical); color: #FFFFFF; }
             .matrix-note {
-              font-size: 9px;
+              font-size: 8.5px;
               color: var(--muted);
             }
             .action-criteria-table td:first-child {
               width: 19%;
-              font-size: 9px;
+              font-size: 8.5px;
             }
 
             .watermark-overlay {
@@ -1920,30 +2052,15 @@ export class AprsPdfService {
               white-space: nowrap;
             }
             .watermark-banner {
-              position: fixed;
-              top: ${isSuperseded ? '-12mm' : '0'};
-              left: 0;
-              right: 0;
-              background: rgba(179, 38, 30, 0.85);
-              color: #fff;
-              font-size: 9px;
-              font-weight: 900;
+              background: #b3261e;
+              color: #FFFFFF;
+              font-size: 8.5px;
+              font-weight: 700;
               text-align: center;
-              padding: 4px 8px;
-              letter-spacing: 0.12em;
+              padding: 3.5px 8px;
+              margin-bottom: 1.5mm;
+              letter-spacing: 0.08em;
               text-transform: uppercase;
-              z-index: 10000;
-            }
-            .footer {
-              margin-top: 8px;
-              padding: 7px 4px 2px;
-              border-top: 2px solid var(--soft-line);
-              color: var(--muted);
-              font-size: 8px;
-              display: flex;
-              justify-content: space-between;
-              align-items: center;
-              gap: 8px;
             }
           </style>
         </head>
@@ -1951,246 +2068,263 @@ export class AprsPdfService {
           ${
             isSuperseded
               ? `
-          <div class="watermark-banner">
-            VERSAO SUPERSEDIDA — Existe uma versao mais recente deste documento. Consulte o sistema para a versao vigente.
-          </div>
           <div class="watermark-overlay">
             <div class="watermark-text">Versão Supersedida</div>
           </div>`
               : ''
           }
-          <div class="page stack">
-            <section class="tech-header">
-              <div class="doc-title-row">
-                <table class="doc-title-table">
-                  <tr>
+          <table class="doc-shell">
+            <thead>
+              <tr>
+                <td>
+                  ${
+                    isSuperseded
+                      ? `<div class="watermark-banner">VERSÃO SUPERSEDIDA — Existe uma versão mais recente deste documento. Consulte o sistema para a versão vigente.</div>`
+                      : ''
+                  }
+                  <header class="doc-header">
+                    <div class="header-left">
+                      <div class="header-logo-slot">
+                        ${
+                          logoDataUri
+                            ? `<div class="header-logo-plate"><img class="header-logo" src="${this.escapeHtml(logoDataUri)}" alt="Logo da empresa" /></div>`
+                            : `<div class="header-company-fallback">${this.escapeHtml(companyName === '-' ? 'Empresa' : companyName)}</div>`
+                        }
+                      </div>
+                      <div class="header-title-block">
+                        <h1>APR - ANÁLISE PRELIMINAR DE RISCOS</h1>
+                        <div class="header-meta">${this.escapeHtml(headerMetaParts.join(' · '))}</div>
+                      </div>
+                    </div>
+                    <div class="header-status-box">
+                      <strong>${this.escapeHtml(apr.status || '-')}</strong>
+                      <span>Documento oficial</span>
+                    </div>
+                  </header>
+                </td>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <div class="page stack">
+                    <section class="tech-header">
+                      <table class="tech-table">
+                        <tbody>
+                          <tr>
+                            <td class="teal-cell">Descrição da atividade:</td>
+                            <td class="tech-value">${this.escapeHtml(apr.titulo || apr.descricao || '-')}</td>
+                            <td class="teal-cell">Empresa:</td>
+                            <td class="tech-value">${this.escapeHtml(companyName)}</td>
+                          </tr>
+                          <tr>
+                            <td class="teal-cell">Data de elaboração:</td>
+                            <td class="tech-value">${this.escapeHtml(this.formatAprDisplayDate(apr.created_at || apr.data_inicio, '-'))}</td>
+                            <td class="teal-cell">CNPJ:</td>
+                            <td class="tech-value">${this.escapeHtml(companyCnpj)}</td>
+                          </tr>
+                          <tr>
+                            <td class="teal-cell">Data revisão/ versão:</td>
+                            <td class="tech-value">${this.escapeHtml(this.formatAprDisplayDate(apr.updated_at || apr.data_inicio, '-'))} / v${this.escapeHtml(apr.versao ?? 1)}</td>
+                            <td class="teal-cell">Responsável:</td>
+                            <td class="tech-value">${this.escapeHtml(responsibleName)}</td>
+                          </tr>
+                          <tr>
+                            <td class="teal-cell">Site / obra:</td>
+                            <td class="tech-value">${this.escapeHtml(siteName)}</td>
+                            <td class="teal-cell">Validade:</td>
+                            <td class="tech-value">${this.escapeHtml(this.formatAprDisplayDate(apr.data_inicio, '-'))} a ${this.escapeHtml(this.formatAprDisplayDate(apr.data_fim, '-'))}</td>
+                          </tr>
+                          <tr>
+                            <td class="teal-cell">Status:</td>
+                            <td class="tech-value"><span class="status-tag status-tag--${this.escapeHtml(statusTone)}">${this.escapeHtml(apr.status)}</span></td>
+                            <td class="teal-cell">Número APR:</td>
+                            <td class="tech-value">${this.escapeHtml(apr.numero || '-')}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </section>
+
+                    <table class="metrics-table">
+                      <tbody>
+                        <tr>
+                          <td><div class="metric-label">Itens avaliados</div><div class="metric-value">${this.escapeHtml(summary.total)}</div></td>
+                          <td><div class="metric-label">Aceitável</div><div class="metric-value metric-value--acceptable">${this.escapeHtml(summary.aceitavel)}</div></td>
+                          <td><div class="metric-label">De atenção</div><div class="metric-value metric-value--attention">${this.escapeHtml(summary.atencao)}</div></td>
+                          <td><div class="metric-label">Substancial</div><div class="metric-value metric-value--substantial">${this.escapeHtml(summary.substancial)}</div></td>
+                          <td><div class="metric-label">Crítico</div><div class="metric-value metric-value--critical">${this.escapeHtml(summary.critico)}</div></td>
+                          <td><div class="metric-label">Assinaturas</div><div class="metric-value">${this.escapeHtml(signatureCount)}</div></td>
+                          <td><div class="metric-label">Evidências</div><div class="metric-value">${this.escapeHtml(totalEvidenceCount)}</div></td>
+                        </tr>
+                      </tbody>
+                    </table>
+
+                    <section class="section-card">
+                      <div class="section-banner section-banner--brand">Reconhecimento de Riscos</div>
+                      <table class="apr-risk-table">
+                        <thead>
+                          <tr>
+                            <th class="group-header-yellow" rowspan="2" style="width:13%">Atividades / Processos</th>
+                            <th class="group-header-teal" colspan="4">Reconhecimento de Riscos</th>
+                            <th class="group-header-yellow" colspan="3">Avaliação de Riscos</th>
+                            <th class="group-header-teal" rowspan="2" style="width:21%">Medidas de Prevenção</th>
+                          </tr>
+                          <tr>
+                            <th class="sub-header" style="width:10%">Agente Ambiental</th>
+                            <th class="sub-header" style="width:12%">Condição perigosa</th>
+                            <th class="sub-header" style="width:12%">Fontes ou circunstâncias</th>
+                            <th class="sub-header" style="width:12%">Possíveis lesões ou agravos à saúde</th>
+                            <th class="sub-header" style="width:6%">Probabilidade</th>
+                            <th class="sub-header" style="width:6%">Severidade</th>
+                            <th class="sub-header" style="width:8%">Categoria de Risco</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          ${riskTableRowsHtml}
+                        </tbody>
+                      </table>
+                    </section>
+
+                    <section class="section-card">
+                      <div class="section-banner section-banner--teal">Identificação e contexto</div>
+                      <div class="section-body">
+                        <div class="kv-grid kv-grid--4">
+                          <div class="kv-box"><div class="kv-label">Elaborador</div><div class="kv-value">${this.escapeHtml(elaboradorName)}</div></div>
+                          <div class="kv-box"><div class="kv-label">Aprovado por</div><div class="kv-value">${this.escapeHtml(approverName)}</div></div>
+                          <div class="kv-box"><div class="kv-label">Participantes</div><div class="kv-value">${this.escapeHtml(participantList.length)}</div></div>
+                          <div class="kv-box"><div class="kv-label">Período</div><div class="kv-value">${this.escapeHtml(this.formatAprDisplayDate(apr.data_inicio, '-'))} a ${this.escapeHtml(this.formatAprDisplayDate(apr.data_fim, '-'))}</div></div>
+                        </div>
+                        ${
+                          apr.descricao
+                            ? `<div class="notes-block"><div class="kv-label">Descrição operacional</div><div class="notes-content">${this.escapeHtml(this.normalizeAprPdfNarrativeValue(apr.descricao))}</div></div>`
+                            : ''
+                        }
+                        ${
+                          complementaryFieldsGridHtml
+                            ? `<div class="notes-block"><div class="kv-label">Campos complementares da APR</div><div class="kv-grid kv-grid--4" style="margin-top:6px">${complementaryFieldsGridHtml}</div></div>`
+                            : ''
+                        }
+                      </div>
+                    </section>
+
+                    <section class="section-card">
+                      <div class="section-banner section-banner--teal">Participantes (${this.escapeHtml(participantList.length)})</div>
+                      <table class="support-table">
+                        <thead>
+                          <tr>
+                            <th style="width:5%">#</th>
+                            <th style="width:18%">Nome</th>
+                            <th style="width:17%">Cargo / função</th>
+                            <th style="width:12%">Perfil</th>
+                            <th style="width:10%">Status</th>
+                            <th style="width:20%">Assinatura</th>
+                            <th style="width:10%">Tipo</th>
+                            <th>Registrada em</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          ${
+                            participantList.length
+                              ? participantRows
+                              : `<tr><td colspan="8" class="empty-state">Nenhum participante vinculado.</td></tr>`
+                          }
+                        </tbody>
+                      </table>
+                    </section>
+
+                    <section class="section-card">
+                      <div class="section-banner section-banner--teal">Atividades previstas (${this.escapeHtml(activities.length)})</div>
+                      <table class="support-table">
+                        <thead><tr><th style="width:8%">#</th><th style="width:32%">Atividade</th><th>Descrição</th></tr></thead>
+                        <tbody>${activitiesHtml}</tbody>
+                      </table>
+                    </section>
+
+                    <section class="section-card">
+                      <div class="section-banner section-banner--teal">Equipamentos de Proteção Individual — EPIs (${this.escapeHtml(epis.length)})</div>
+                      <table class="support-table">
+                        <thead><tr><th style="width:8%">#</th><th style="width:28%">EPI</th><th style="width:12%">CA</th><th style="width:14%">Validade CA</th><th>Descrição</th></tr></thead>
+                        <tbody>${episHtml}</tbody>
+                      </table>
+                    </section>
+
                     ${
-                      logoDataUri
-                        ? `<td class="logo-box"><img src="${this.escapeHtml(logoDataUri)}" class="logo-img" alt="Logo" /></td>`
+                      tools.length > 0
+                        ? `
+                    <section class="section-card">
+                      <div class="section-banner section-banner--teal">Ferramentas (${this.escapeHtml(tools.length)})</div>
+                      <table class="support-table">
+                        <thead><tr><th style="width:8%">#</th><th style="width:30%">Ferramenta</th><th style="width:20%">Nº de série</th><th>Descrição</th></tr></thead>
+                        <tbody>${toolsHtml}</tbody>
+                      </table>
+                    </section>`
                         : ''
                     }
-                    <td class="doc-title-main" style="width: ${logoDataUri ? '70%' : '84%'}">APR - ANÁLISE PRELIMINAR DE RISCOS</td>
-                    <td class="doc-code-box">
-                      <div><strong>Código</strong></div>
-                      <div>${this.escapeHtml(documentCode)}</div>
-                    </td>
-                  </tr>
-                </table>
-              </div>
-              <table class="tech-table">
-                <tbody>
-                  <tr>
-                    <td class="teal-cell">Descrição da atividade:</td>
-                    <td class="tech-value">${this.escapeHtml(apr.titulo || apr.descricao || '-')}</td>
-                    <td class="teal-cell">Empresa:</td>
-                    <td class="tech-value">${this.escapeHtml(apr.company?.razao_social || apr.company_id)}</td>
-                  </tr>
-                  <tr>
-                    <td class="teal-cell">Data de elaboração:</td>
-                    <td class="tech-value">${this.escapeHtml(this.formatAprDisplayDate(apr.created_at || apr.data_inicio, '-'))}</td>
-                    <td class="teal-cell">CNPJ:</td>
-                    <td class="tech-value">${this.escapeHtml(apr.company?.cnpj || '-')}</td>
-                  </tr>
-                  <tr>
-                    <td class="teal-cell">Data revisão/ versão:</td>
-                    <td class="tech-value">${this.escapeHtml(this.formatAprDisplayDate(apr.updated_at || apr.data_inicio, '-'))} / v${this.escapeHtml(apr.versao ?? 1)}</td>
-                    <td class="teal-cell">Responsável:</td>
-                    <td class="tech-value">${this.escapeHtml(apr.aprovado_por?.nome || apr.elaborador?.nome || apr.elaborador_id || '-')}</td>
-                  </tr>
-                  <tr>
-                    <td class="teal-cell">Site / obra:</td>
-                    <td class="tech-value">${this.escapeHtml(apr.site?.nome || apr.site_id)}</td>
-                    <td class="teal-cell">Validade:</td>
-                    <td class="tech-value">${this.escapeHtml(this.formatAprDisplayDate(apr.data_inicio, '-'))} a ${this.escapeHtml(this.formatAprDisplayDate(apr.data_fim, '-'))}</td>
-                  </tr>
-                  <tr>
-                    <td class="teal-cell">Status:</td>
-                    <td class="tech-value"><span class="status-tag status-tag--${this.escapeHtml(statusTone)}">${this.escapeHtml(apr.status)}</span></td>
-                    <td class="teal-cell">Número APR:</td>
-                    <td class="tech-value">${this.escapeHtml(apr.numero || '-')}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </section>
 
-            <section class="metrics-grid">
-              <article class="metric-card"><div class="metric-bar"></div><div class="metric-label">Itens avaliados</div><div class="metric-value">${this.escapeHtml(summary.total)}</div></article>
-              <article class="metric-card metric-card--acceptable"><div class="metric-bar"></div><div class="metric-label">Aceitável</div><div class="metric-value">${this.escapeHtml(summary.aceitavel)}</div></article>
-              <article class="metric-card metric-card--attention"><div class="metric-bar"></div><div class="metric-label">De atenção</div><div class="metric-value">${this.escapeHtml(summary.atencao)}</div></article>
-              <article class="metric-card metric-card--substantial"><div class="metric-bar"></div><div class="metric-label">Substancial</div><div class="metric-value">${this.escapeHtml(summary.substancial)}</div></article>
-              <article class="metric-card metric-card--critical"><div class="metric-bar"></div><div class="metric-label">Crítico</div><div class="metric-value">${this.escapeHtml(summary.critico)}</div></article>
-              <article class="metric-card metric-card--info"><div class="metric-bar"></div><div class="metric-label">Assinaturas</div><div class="metric-value">${this.escapeHtml(signatureCount)}</div></article>
-              <article class="metric-card"><div class="metric-bar"></div><div class="metric-label">Evidências</div><div class="metric-value">${this.escapeHtml(totalEvidenceCount)}</div></article>
-            </section>
+                    ${
+                      machines.length > 0
+                        ? `
+                    <section class="section-card">
+                      <div class="section-banner section-banner--teal">Máquinas e equipamentos (${this.escapeHtml(machines.length)})</div>
+                      <table class="support-table">
+                        <thead><tr><th style="width:8%">#</th><th style="width:28%">Máquina</th><th style="width:18%">Placa / ID</th><th>Requisitos de segurança</th></tr></thead>
+                        <tbody>${machinesHtml}</tbody>
+                      </table>
+                    </section>`
+                        : ''
+                    }
 
-            <section class="section-card">
-              <div class="section-banner section-banner--amber">Reconhecimento de Riscos</div>
-              <table class="apr-risk-table">
-                <thead>
-                  <tr>
-                    <th class="group-header-yellow" rowspan="2" style="width:13%">Atividades / Processos</th>
-                    <th class="group-header-teal" colspan="4">Reconhecimento de Riscos</th>
-                    <th class="group-header-yellow" colspan="3">Avaliação de Riscos</th>
-                    <th class="group-header-teal" rowspan="2" style="width:21%">Medidas de Prevenção</th>
-                  </tr>
-                  <tr>
-                    <th class="sub-header" style="width:10%">Agente Ambiental</th>
-                    <th class="sub-header" style="width:12%">Condição perigosa</th>
-                    <th class="sub-header" style="width:12%">Fontes ou circunstâncias</th>
-                    <th class="sub-header" style="width:12%">Possíveis lesões ou agravos à saúde</th>
-                    <th class="sub-header" style="width:6%">Probabilidade</th>
-                    <th class="sub-header" style="width:6%">Severidade</th>
-                    <th class="sub-header" style="width:8%">Categoria de Risco</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${riskTableRowsHtml}
-                </tbody>
-              </table>
-            </section>
+                    ${
+                      risks.length > 0
+                        ? `
+                    <section class="section-card">
+                      <div class="section-banner section-banner--teal">Riscos do catálogo identificados (${this.escapeHtml(risks.length)})</div>
+                      <table class="support-table">
+                        <thead><tr><th style="width:8%">#</th><th style="width:26%">Risco</th><th style="width:16%">Categoria</th><th>Medidas de controle</th></tr></thead>
+                        <tbody>${risksHtml}</tbody>
+                      </table>
+                    </section>`
+                        : ''
+                    }
 
-            <section class="section-card">
-              <div class="section-banner section-banner--teal">Identificação e contexto</div>
-              <div class="section-body">
-                <div class="kv-grid kv-grid--4">
-                  <div class="kv-box"><div class="kv-label">Elaborador</div><div class="kv-value">${this.escapeHtml(apr.elaborador?.nome || apr.elaborador_id || '-')}</div></div>
-                  <div class="kv-box"><div class="kv-label">Aprovado por</div><div class="kv-value">${this.escapeHtml(apr.aprovado_por?.nome || '-')}</div></div>
-                  <div class="kv-box"><div class="kv-label">Participantes</div><div class="kv-value">${this.escapeHtml(participantList.length)}</div></div>
-                  <div class="kv-box"><div class="kv-label">Período</div><div class="kv-value">${this.escapeHtml(this.formatAprDisplayDate(apr.data_inicio, '-'))} a ${this.escapeHtml(this.formatAprDisplayDate(apr.data_fim, '-'))}</div></div>
-                </div>
-                ${
-                  apr.descricao
-                    ? `<div class="notes-block"><div class="kv-label">Descrição operacional</div><div class="notes-content">${this.escapeHtml(this.normalizeAprPdfNarrativeValue(apr.descricao))}</div></div>`
-                    : ''
-                }
-                ${
-                  complementaryFieldsGridHtml
-                    ? `<div class="notes-block"><div class="kv-label">Campos complementares da APR</div><div class="kv-grid kv-grid--4" style="margin-top:8px">${complementaryFieldsGridHtml}</div></div>`
-                    : ''
-                }
-              </div>
-            </section>
+                    ${evidenceManifestHtml}
 
-            <section class="section-card">
-              <div class="section-banner section-banner--teal">Participantes (${this.escapeHtml(participantList.length)})</div>
-              <table class="support-table">
-                <thead>
-                  <tr>
-                    <th style="width:5%">#</th>
-                    <th style="width:18%">Nome</th>
-                    <th style="width:17%">Cargo / função</th>
-                    <th style="width:12%">Perfil</th>
-                    <th style="width:10%">Status</th>
-                    <th style="width:20%">Assinatura</th>
-                    <th style="width:10%">Tipo</th>
-                    <th>Registrada em</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${
-                    participantList.length
-                      ? participantRows
-                      : `<tr><td colspan="8" class="empty-state">Nenhum participante vinculado.</td></tr>`
-                  }
-                </tbody>
-              </table>
-            </section>
+                    <section class="section-card section-card--avoid-break">
+                      <div class="section-banner section-banner--brand">Matriz de risco e critério de ação</div>
+                      <div class="section-body">
+                        ${riskMatrixHtml}
+                      </div>
+                    </section>
 
-            <section class="section-card">
-              <div class="section-banner section-banner--teal">Atividades previstas (${this.escapeHtml(activities.length)})</div>
-              <table class="support-table">
-                <thead><tr><th style="width:8%">#</th><th style="width:32%">Atividade</th><th>Descrição</th></tr></thead>
-                <tbody>${activitiesHtml}</tbody>
-              </table>
-            </section>
+                    ${approvalHistoryHtml}
+                    ${approvalHtml}
+                    ${auditHtml}
+                    ${complianceHtml}
+                    ${authenticityHtml}
 
-            <section class="section-card">
-              <div class="section-banner section-banner--teal">Equipamentos de Proteção Individual — EPIs (${this.escapeHtml(epis.length)})</div>
-              <table class="support-table">
-                <thead><tr><th style="width:8%">#</th><th style="width:28%">EPI</th><th style="width:12%">CA</th><th style="width:14%">Validade CA</th><th>Descrição</th></tr></thead>
-                <tbody>${episHtml}</tbody>
-              </table>
-            </section>
-
-            ${
-              tools.length > 0
-                ? `
-            <section class="section-card">
-              <div class="section-banner section-banner--teal">Ferramentas (${this.escapeHtml(tools.length)})</div>
-              <table class="support-table">
-                <thead><tr><th style="width:8%">#</th><th style="width:30%">Ferramenta</th><th style="width:20%">Nº de série</th><th>Descrição</th></tr></thead>
-                <tbody>${toolsHtml}</tbody>
-              </table>
-            </section>`
-                : ''
-            }
-
-            ${
-              machines.length > 0
-                ? `
-            <section class="section-card">
-              <div class="section-banner section-banner--teal">Máquinas e equipamentos (${this.escapeHtml(machines.length)})</div>
-              <table class="support-table">
-                <thead><tr><th style="width:8%">#</th><th style="width:28%">Máquina</th><th style="width:18%">Placa / ID</th><th>Requisitos de segurança</th></tr></thead>
-                <tbody>${machinesHtml}</tbody>
-              </table>
-            </section>`
-                : ''
-            }
-
-            ${
-              risks.length > 0
-                ? `
-            <section class="section-card">
-              <div class="section-banner section-banner--teal">Riscos do catálogo identificados (${this.escapeHtml(risks.length)})</div>
-              <table class="support-table">
-                <thead><tr><th style="width:8%">#</th><th style="width:26%">Risco</th><th style="width:16%">Categoria</th><th>Medidas de controle</th></tr></thead>
-                <tbody>${risksHtml}</tbody>
-              </table>
-            </section>`
-                : ''
-            }
-
-            ${evidenceManifestHtml}
-
-            <section class="section-card">
-              <div class="section-banner section-banner--amber">Matriz de risco e critério de ação</div>
-              <div class="section-body">
-                ${riskMatrixHtml}
-              </div>
-            </section>
-
-            ${approvalHistoryHtml}
-            ${approvalHtml}
-            ${auditHtml}
-            ${complianceHtml}
-            ${authenticityHtml}
-
-            <section class="section-card">
-              <div class="section-banner section-banner--teal">Assinaturas registradas</div>
-              <table class="signature-table">
-                <thead>
-                  <tr>
-                    <th style="width:18%">Assinante</th>
-                    <th style="width:16%">Cargo / função</th>
-                    <th style="width:26%">Assinatura</th>
-                    <th style="width:12%">Tipo</th>
-                    <th style="width:14%">Registrada em</th>
-                    <th>Hash</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${signatureRows || `<tr><td colspan="6" class="empty-state">Nenhuma assinatura registrada.</td></tr>`}
-                </tbody>
-              </table>
-            </section>
-
-            <div class="footer">
-              Documento técnico governado — emitido pela esteira oficial do SGS ·
-              Código: ${this.escapeHtml(documentCode)} ·
-              Última atualização: ${this.escapeHtml(this.formatAprDisplayDateTime(apr.updated_at, '-'))}
-            </div>
-          </div>
+                    <section class="section-card">
+                      <div class="section-banner section-banner--teal">Assinaturas registradas</div>
+                      <table class="signature-table">
+                        <thead>
+                          <tr>
+                            <th style="width:18%">Assinante</th>
+                            <th style="width:16%">Cargo / função</th>
+                            <th style="width:26%">Assinatura</th>
+                            <th style="width:12%">Tipo</th>
+                            <th style="width:14%">Registrada em</th>
+                            <th>Hash</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          ${signatureRows || `<tr><td colspan="6" class="empty-state">Nenhuma assinatura registrada.</td></tr>`}
+                        </tbody>
+                      </table>
+                    </section>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </body>
       </html>
     `;
@@ -2464,6 +2598,7 @@ export class AprsPdfService {
       footerTemplate: this.buildAprFooterTemplate({
         documentCode,
         generatedAt,
+        updatedAt: apr.updated_at,
       }),
       margin: {
         top: '0mm',

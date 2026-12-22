@@ -48,6 +48,7 @@ export async function generateCatPdf(
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "compliance");
+  ctx.isDraft = Boolean(options?.draftWatermark);
   ctx.standardLayout = true;
 
   const validationContext = await resolveValidationContext("cats", cat.id);

@@ -404,8 +404,26 @@ describe('AprsPdfService', () => {
       expect.any(Object),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
-      expect.stringContaining('--teal: #1d5b8d;'),
+      expect.stringContaining('--brand: #1F4E79;'),
       expect.any(Object),
+    );
+    expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
+      expect.stringContaining('Validação e autenticidade'),
+      expect.any(Object),
+    );
+    expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
+      expect.not.stringContaining(
+        'Documento técnico governado — emitido pela esteira oficial do SGS',
+      ),
+      expect.any(Object),
+    );
+    expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        footerTemplate: expect.stringContaining(
+          'Última atualização',
+        ) as unknown,
+      }),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
       expect.stringContaining('Informação operacional não qualificada'),
@@ -433,5 +451,201 @@ describe('AprsPdfService', () => {
       generated: true,
       hasFinalPdf: true,
     });
+  });
+
+  it('usa cabeçalho Variante B repetido, CNPJ formatado, horário America/Sao_Paulo sem deslocar datas civis, banner supersedido acentuado e sem fallback de IDs', async () => {
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      {
+        id: 'sig-2',
+        user_id: '550e8400-e29b-41d4-a716-446655440001',
+        type: 'drawn',
+        signed_at: new Date('2026-03-14T15:30:00.000Z'),
+        created_at: new Date('2026-03-14T15:30:00.000Z'),
+        signature_hash: 'bbbb2222cccc3333',
+        signature_data: 'assinatura-tardia',
+        user: { nome: 'Maria' },
+      },
+      {
+        id: 'sig-1',
+        user_id: '550e8400-e29b-41d4-a716-446655440001',
+        type: 'hmac',
+        signed_at: new Date('2026-03-14T13:15:00.000Z'),
+        created_at: new Date('2026-03-14T13:15:00.000Z'),
+        signature_hash: 'aaaa1111bbbb2222',
+        signature_data: 'assinatura-inicial',
+        user: { nome: 'Maria' },
+      },
+    ]);
+
+    aprRepository.findOne
+      .mockResolvedValueOnce({
+        id: 'apr-2',
+        company_id: 'company-1',
+        pdf_file_key: null,
+        pdf_folder_path: null,
+        pdf_original_name: null,
+      })
+      .mockResolvedValueOnce({
+        id: 'apr-2',
+        company_id: 'EMP-999',
+        site_id: 'SITE-888',
+        elaborador_id: 'USR-777',
+        titulo: 'APR Subestação',
+        numero: 'APR-2026-099',
+        status: AprStatus.APROVADA,
+        versao: 2,
+        data_inicio: '2026-05-22',
+        data_fim: '2026-05-23',
+        created_at: new Date('2026-05-22T01:30:00.000Z'),
+        updated_at: new Date('2026-05-22T14:45:00.000Z'),
+        pdf_file_key: null,
+        is_modelo: false,
+        participants: [
+          {
+            id: '550e8400-e29b-41d4-a716-446655440001',
+            nome: 'Maria',
+            funcao: 'Técnica de Segurança',
+            profile: { nome: 'TST' },
+          },
+        ],
+        company: {
+          razao_social: 'EMP-999',
+          cnpj: '11222333000181',
+        },
+        site: null,
+        elaborador: null,
+        risk_items: [
+          {
+            id: 'risk-1',
+            atividade: 'Inspeção de painel',
+            agente_ambiental: 'Eletricidade',
+            condicao_perigosa: 'Barreira aberta',
+            fonte_circunstancia: 'Cubículo MT',
+            lesao: 'Choque elétrico',
+            probabilidade: 2,
+            severidade: 4,
+            categoria_risco: 'Substancial',
+            medidas_prevencao: 'Bloqueio e etiquetagem',
+            prazo: '2026-05-25',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({ id: 'apr-3' }) // superseded!
+      .mockResolvedValueOnce({
+        id: 'apr-2',
+        company_id: 'company-1',
+        site_id: 'SITE-888',
+        pdf_file_key: 'documents/company-1/aprs/apr-2/apr-final.pdf',
+        pdf_folder_path: 'aprs/company-1',
+        pdf_original_name: 'APR-2026-099_v2.pdf',
+      });
+
+    await service.generateFinalPdf('apr-2', 'user-1');
+
+    const [html] = (pdfService.generateFromHtml as jest.Mock).mock.calls[0] as [
+      string,
+    ];
+    expect(html).toContain('<table class="doc-shell">');
+    expect(html).toContain('Nº APR-2026-099');
+    expect(html).toContain('11.222.333/0001-81');
+    expect(html).toContain('22/05/2026 a 23/05/2026');
+    expect(html).toContain('Prazo: 25/05/2026');
+    // 13:15 UTC -> 10:15 America/Sao_Paulo (earliest signature chosen for Maria!)
+    expect(html).toContain('14/03/2026, 10:15');
+    expect(html).toContain('Assinatura eletrônica por PIN');
+    expect(html).toContain(
+      'VERSÃO SUPERSEDIDA — Existe uma versão mais recente deste documento. Consulte o sistema para a versão vigente.',
+    );
+    expect(html).not.toContain('EMP-999');
+    expect(html).not.toContain('SITE-888');
+    expect(html).not.toContain('USR-777');
+    expect(html).not.toContain('550e8400-e29b-41d4-a716-446655440001');
+    expect(html).toContain('<table class="metrics-table">');
+    expect(html).not.toContain('metric-card');
+
+    // Participant row for Maria must pick the earliest signature (hmac, 10:15), not the later drawn one (12:30)
+    const participantsSection = html.slice(
+      html.indexOf('Participantes (1)'),
+      html.indexOf('Atividades previstas'),
+    );
+    expect(participantsSection).toContain('14/03/2026, 10:15');
+    expect(participantsSection).toContain('Assinatura eletrônica por PIN');
+    expect(participantsSection).not.toContain('14/03/2026, 12:30');
+  });
+
+  it('desempata assinaturas com timestamps iguais em ordem reversa de inserção por id ASC', async () => {
+    const equalTs = new Date('2026-03-14T15:00:00.000Z');
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      {
+        id: '00000000-0000-4000-8000-000000000002',
+        user_id: 'user-1',
+        type: 'drawn',
+        signed_at: equalTs,
+        created_at: equalTs,
+        signature_hash: '2222222222222222',
+        signature_data: 'assinatura-b',
+        user: { nome: 'Maria B' },
+      },
+      {
+        id: '00000000-0000-4000-8000-000000000001',
+        user_id: 'user-1',
+        type: 'hmac',
+        signed_at: equalTs,
+        created_at: equalTs,
+        signature_hash: '1111111111111111',
+        signature_data: 'assinatura-a',
+        user: { nome: 'Maria A' },
+      },
+    ]);
+
+    aprRepository.findOne
+      .mockResolvedValueOnce({
+        id: 'apr-3',
+        company_id: 'company-1',
+        pdf_file_key: null,
+        pdf_folder_path: null,
+        pdf_original_name: null,
+      })
+      .mockResolvedValueOnce({
+        id: 'apr-3',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        titulo: 'APR Empate',
+        numero: 'APR-003',
+        status: AprStatus.APROVADA,
+        data_inicio: '2026-05-22',
+        data_fim: '2026-05-23',
+        pdf_file_key: null,
+        is_modelo: false,
+        participants: [{ id: 'user-1', nome: 'Maria' }],
+        company: { razao_social: 'Empresa Teste', cnpj: '11222333000181' },
+        site: { nome: 'Obra Centro' },
+        elaborador: { nome: 'Maria' },
+        risk_items: [],
+      })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: 'apr-3',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        pdf_file_key: 'documents/company-1/aprs/apr-3/apr-final.pdf',
+        pdf_folder_path: 'aprs/company-1',
+        pdf_original_name: 'APR-003_v1.pdf',
+      });
+
+    await service.generateFinalPdf('apr-3', 'user-1');
+
+    const [html] = (pdfService.generateFromHtml as jest.Mock).mock.calls[0] as [
+      string,
+    ];
+    const sigSection = html.slice(html.indexOf('Assinaturas registradas'));
+    expect(sigSection.indexOf('Maria A')).toBeLessThan(
+      sigSection.indexOf('Maria B'),
+    );
+    const participantsSection = html.slice(
+      html.indexOf('Participantes (1)'),
+      html.indexOf('Atividades previstas'),
+    );
+    expect(participantsSection).toContain('Assinatura eletrônica por PIN');
   });
 });

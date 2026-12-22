@@ -4,9 +4,5 @@
     "baselineCommit": "e183382c",
     "baselineGalleryRun": "50546209280"
   },
-  "files": {
-    "frontend/src/lib/pdf-system/blueprints/aprBlueprint.ts": {
-      "bannedCopy": 1
-    }
-  }
+  "files": {}
 }
