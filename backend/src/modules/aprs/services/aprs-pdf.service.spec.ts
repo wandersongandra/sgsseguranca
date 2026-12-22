@@ -562,6 +562,10 @@ describe('AprsPdfService', () => {
     expect(html).not.toContain('550e8400-e29b-41d4-a716-446655440001');
     expect(html).toContain('<table class="metrics-table">');
     expect(html).not.toContain('metric-card');
+    // Um risco não pode ser cortado entre duas páginas, longe das suas medidas.
+    expect(html).toMatch(
+      /\.apr-risk-table tbody tr \{[^}]*break-inside: avoid;/,
+    );
 
     // Participant row for Maria must pick the earliest signature (hmac, 10:15), not the later drawn one (12:30)
     const participantsSection = html.slice(

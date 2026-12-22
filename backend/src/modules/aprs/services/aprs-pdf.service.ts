@@ -1912,6 +1912,8 @@ export class AprsPdfService {
             }
 
             .apr-risk-table thead { display: table-header-group; }
+            /* Um risco nunca se separa das suas medidas: a linha inteira vai para a próxima página. */
+            .apr-risk-table tbody tr { break-inside: avoid; page-break-inside: avoid; }
             .apr-risk-table thead th {
               text-align: center;
               font-size: 8px;
