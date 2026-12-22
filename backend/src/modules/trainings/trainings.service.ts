@@ -92,6 +92,7 @@ const TRAINING_LIST_SELECT: FindOptionsSelect<Training> = {
   data_auditoria: true,
   resultado_auditoria: true,
   notas_auditoria: true,
+  pdf_file_key: true,
   created_at: true,
   updated_at: true,
 };
