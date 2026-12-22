@@ -199,7 +199,7 @@ comum em investigação de acidente.
 | Documento | Como a pessoa aparece | Até quando |
 |---|---|---|
 | Entrega de EPI | Nome e assinatura | 20 anos a partir da entrega |
-| Treinamento | Nome | 20 anos a partir da conclusão |
+| Treinamento | Nome e assinatura (o certificado traz os dois, NR-1, 1.7.1.1) | 20 anos a partir da conclusão |
 | APR, PT e ARR | Nome e, na APR e na PT, a assinatura | 5 anos a partir da data do documento |
 | DDS, DID e os demais | "Titular excluído (LGPD)", sem a imagem da assinatura | Desde o pedido |
 

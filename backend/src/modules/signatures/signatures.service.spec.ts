@@ -798,6 +798,24 @@ describe('SignaturesService', () => {
       });
     });
 
+    it('guarda a assinatura do trabalhador no certificado de treinamento', async () => {
+      trainingScopeQueryBuilder.getRawOne.mockResolvedValue({
+        company_id: 'company-1',
+        site_id: 'site-1',
+      });
+      repository.find.mockResolvedValue([erasedSignature('drawn')]);
+      retainedNames.find.mockResolvedValue([
+        { document_id: 'training-1', user_id: 'worker-a', nome: 'Trabalhador' },
+      ]);
+
+      const result = await service.findByDocument('training-1', 'TRAINING');
+
+      expect(result[0]).toMatchObject({
+        user: { id: 'worker-a', nome: 'Trabalhador' },
+        signature_data: image,
+      });
+    });
+
     it('esconde a imagem da assinatura no DDS, mas não a foto da equipe', async () => {
       repository.find.mockResolvedValue([
         erasedSignature('drawn'),

@@ -133,7 +133,7 @@ Auditoria completa de privacidade identificou 25 achados (A1–A25) cobrindo aus
 **Decisão (migration 1709000000436):**
 
 - `gdpr_delete_user_data()` copia o nome para `document_retained_names`, uma linha por pessoa e documento, só para treinamento (20 anos), APR, PT e ARR (5 anos). Base: LGPD, art. 16, I. Para DDS e DID nenhuma NR fixa prazo de guarda, então o nome não fica.
-- Na leitura, `restoreRetainedNames()` devolve o nome a esses quatro documentos. Nos demais, a pessoa aparece como `ERASED_PERSON_NAME` e a imagem da assinatura não é mostrada. O registro da assinatura não é alterado, porque documento assinado não muda.
+- Na leitura, `restoreRetainedNames()` devolve o nome a esses quatro documentos. A assinatura acompanha o nome: na APR, na PT e no treinamento as duas ficam pelo mesmo prazo. Nos demais, a pessoa aparece como `ERASED_PERSON_NAME` e a imagem da assinatura não é mostrada. O registro da assinatura não é alterado, porque documento assinado não muda.
 - `GDPRDeletionService.deleteExpiredData()` apaga o nome quando vence o prazo, contado da data do documento.
 - O runtime só lê a tabela. Quem grava e apaga é a conexão privilegiada.
 - O prazo é o mínimo da norma. Uma empresa que guarda a APR por mais tempo não estende a guarda do nome.
