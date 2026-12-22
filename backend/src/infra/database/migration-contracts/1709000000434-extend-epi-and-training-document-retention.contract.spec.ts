@@ -24,16 +24,20 @@ describe('0434 EPI and training document retention migration contract', () => {
     const statements = (query.mock.calls as [string][]).map(([sql]) =>
       sql.replace(/\s+/g, ' ').trim(),
     );
+    const fiveYears =
+      "document_date + INTERVAL '5 years' " +
+      "+ CASE WHEN to_char(document_date, 'MM-DD') = '02-29' " +
+      "THEN INTERVAL '1 day' ELSE INTERVAL '0 days' END";
     expect(statements).toEqual([
       'UPDATE public.document_registry ' +
         "SET expires_at = document_date + INTERVAL '20 years' " +
         "WHERE module IN ('epi', 'training') AND status = 'ACTIVE' " +
         "AND expires_at < document_date + INTERVAL '20 years'",
       'UPDATE public.document_registry ' +
-        "SET expires_at = document_date + INTERVAL '5 years' " +
+        `SET expires_at = ${fiveYears} ` +
         "WHERE status = 'ACTIVE' " +
         "AND expires_at >= document_date + INTERVAL '1825 days' " +
-        "AND expires_at < document_date + INTERVAL '5 years'",
+        `AND expires_at < ${fiveYears}`,
     ]);
   });
 
