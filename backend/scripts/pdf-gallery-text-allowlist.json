@@ -8,7 +8,59 @@
       "12026121729 — TRANSITIONAL: synthetic full CPF removed from RDO signature fixture (now masked via maskCpfForPdf)"
     ],
     "rdo-template-texto-longo": [
-      "12026121729 — TRANSITIONAL: synthetic full CPF removed from RDO signature fixture (now masked via maskCpfForPdf)"
+      "12026121729 — TRANSITIONAL: synthetic full CPF removed from RDO signature fixture (now masked via maskCpfForPdf)",
+      "rdo-2026-6long001 — TRANSITIONAL (PR 1): código manual antigo substituído pelo código canônico de /rdos/:id/validation-context"
+    ],
+    "arr-template-final": [
+      "arr-2026-teste001 — TRANSITIONAL (PR 1): código manual antigo substituído pelo código canônico de /arrs/:id/validation-context"
+    ],
+    "arr-template-rascunho": [
+      "arr-2026-teste001 — TRANSITIONAL (PR 1): código manual antigo substituído pelo código canônico de /arrs/:id/validation-context"
+    ],
+    "auditoria-template-final": [
+      "aud-2026-rnadesst — TRANSITIONAL (PR 1): código manual antigo substituído pelo código canônico de /audits/:id/validation-context"
+    ],
+    "auditoria-template-rascunho": [
+      "aud-2026-rnadesst — TRANSITIONAL (PR 1): código manual antigo substituído pelo código canônico de /audits/:id/validation-context"
+    ],
+    "cat-template-fechada-assinada": [
+      "cat-2026-teste001 — TRANSITIONAL (PR 1): código manual antigo substituído pelo código canônico de /cats/:id/validation-context"
+    ],
+    "cat-template-rascunho": [
+      "cat-2026-teste001 — TRANSITIONAL (PR 1): código manual antigo substituído pelo código canônico de /cats/:id/validation-context"
+    ],
+    "certificado-treinamento-template": [
+      "trn-2026-emaltura — TRANSITIONAL (PR 1): código manual antigo substituído pelo código canônico de /trainings/:id/validation-context"
+    ],
+    "checklist-template-final-assinado": [
+      "chk-2026-emaltura — TRANSITIONAL (PR 1): código manual antigo substituído pelo código canônico de /checklists/:id/validation-context"
+    ],
+    "checklist-template-rascunho": [
+      "chk-2026-emaltura — TRANSITIONAL (PR 1): código manual antigo substituído pelo código canônico de /checklists/:id/validation-context"
+    ],
+    "checklist-template-texto-longo": [
+      "chk-2026-xtolong, chk-2026-xtolongo — TRANSITIONAL (PR 1): código manual antigo substituído pelo código canônico de /checklists/:id/validation-context"
+    ],
+    "dds-template-final-assinado": [
+      "dds-2026-evatoria — TRANSITIONAL (PR 1): código manual antigo substituído pelo código canônico de /dds/:id/validation-context"
+    ],
+    "dds-template-rascunho": [
+      "dds-2026-evatoria — TRANSITIONAL (PR 1): código manual antigo (buildDocumentCode com tema) substituído pelo gerador real (buildDocumentCode com id)"
+    ],
+    "did-template-executado": [
+      "did-2026-teste001 — TRANSITIONAL (PR 1): código manual antigo substituído pelo código canônico de /dids/:id/validation-context"
+    ],
+    "did-template-rascunho": [
+      "did-2026-teste001 — TRANSITIONAL (PR 1): código manual antigo substituído pelo código canônico de /dids/:id/validation-context"
+    ],
+    "dossie-colaborador-template": [
+      "dos-2026-teste001 — TRANSITIONAL (PR 1): código manual antigo substituído pelo código canônico de /dossiers/employee/:id/validation-context"
+    ],
+    "dossie-unidade-template": [
+      "dos-2026-teste001 — TRANSITIONAL (PR 1): código manual antigo substituído pelo código canônico de /dossiers/site/:id/validation-context"
+    ],
+    "pt-template-texto-longo": [
+      "pt-2026-6long001 — TRANSITIONAL (PR 1): código manual antigo substituído pelo número real da PT (PT-2026-LONG-001)"
     ]
   },
   "global": [
@@ -32,6 +84,7 @@
       "atual",
       "capturada",
       "criticidade",
+      "dds-2026-evatoria",
       "facilitado",
       "moderada",
       "por",
@@ -42,6 +95,7 @@
     "dds-template-rascunho": [
       "atual",
       "criticidade",
+      "dds-2026-evatoria",
       "elaboracao",
       "facilitado",
       "por",
@@ -55,6 +109,7 @@
       "criticas",
       "criticidade",
       "diario",
+      "did-2026-teste001",
       "equipe",
       "foco",
       "leitura",
@@ -65,6 +120,7 @@
       "criticas",
       "criticidade",
       "diario",
+      "did-2026-teste001",
       "equipe",
       "foco",
       "leitura",
@@ -73,6 +129,7 @@
     ],
     "arr-template-final": [
       "arr",
+      "arr-2026-teste001",
       "campo",
       "criticidade",
       "definido",
@@ -89,6 +146,7 @@
     ],
     "arr-template-rascunho": [
       "arr",
+      "arr-2026-teste001",
       "campo",
       "criticidade",
       "definido",
@@ -181,10 +239,10 @@
       "validade",
       "volume"
     ],
-    "rdo-template-texto-longo": [
-      "12026121729"
-    ],
+    "rdo-template-texto-longo": ["12026121729", "rdo-2026-6long001"],
+    "pt-template-texto-longo": ["pt-2026-6long001"],
     "checklist-template-final-assinado": [
+      "chk-2026-emaltura",
       "com",
       "conformidades",
       "contexto",
@@ -201,6 +259,7 @@
       "validade"
     ],
     "checklist-template-rascunho": [
+      "chk-2026-emaltura",
       "com",
       "conformidades",
       "contexto",
@@ -216,14 +275,11 @@
       "score",
       "validade"
     ],
-    "checklist-backend-api": [
-      "assinado",
-      "obra/setor",
-      "trabalho",
-      "validade"
-    ],
+    "checklist-template-texto-longo": ["chk-2026-xtolong", "chk-2026-xtolongo"],
+    "checklist-backend-api": ["assinado", "obra/setor", "trabalho", "validade"],
     "auditoria-template-final": [
       "achados",
+      "aud-2026-rnadesst",
       "compliance",
       "criterio",
       "criticidade",
@@ -238,6 +294,7 @@
     ],
     "auditoria-template-rascunho": [
       "achados",
+      "aud-2026-rnadesst",
       "compliance",
       "criterio",
       "criticidade",
@@ -253,6 +310,7 @@
     "cat-template-fechada-assinada": [
       "adotadas",
       "apuracao",
+      "cat-2026-teste001",
       "compliance",
       "continuacao",
       "criticidade",
@@ -270,6 +328,7 @@
     "cat-template-rascunho": [
       "adotadas",
       "apuracao",
+      "cat-2026-teste001",
       "compliance",
       "continuacao",
       "criticidade",
@@ -295,7 +354,8 @@
       "objetiva",
       "potencial",
       "resumo",
-      "training"
+      "training",
+      "trn-2026-emaltura"
     ],
     "dossie-colaborador-backend-api": [
       "campo",
@@ -312,6 +372,7 @@
       "controlado",
       "criticas",
       "criticidade",
+      "dos-2026-teste001",
       "entregas",
       "historico",
       "leitura",
@@ -324,6 +385,7 @@
       "controlado",
       "criticidade",
       "documentacao",
+      "dos-2026-teste001",
       "efetivo",
       "leitura",
       "permissoes",
@@ -623,12 +685,7 @@
       "validade",
       "violado"
     ],
-    "apr-final-assinada": [
-      "esteira",
-      "governado",
-      "pela",
-      "rastreabilidade"
-    ],
+    "apr-final-assinada": ["esteira", "governado", "pela", "rastreabilidade"],
     "apr-final-assinada-supersedida": [
       "esteira",
       "governado",

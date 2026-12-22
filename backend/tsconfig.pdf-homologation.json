@@ -11,7 +11,7 @@
   "include": [
     "scripts/generate-pdf-homologation.ts",
     "../frontend/src/lib/pdf-system/**/*.ts",
-    "../frontend/src/lib/pdf/monthlyReportGenerator.ts"
+    "../frontend/src/lib/pdf/**/*.ts"
   ],
   "exclude": [
     "node_modules",

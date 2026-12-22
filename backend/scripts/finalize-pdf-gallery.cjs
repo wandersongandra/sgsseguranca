@@ -1,3 +1,5 @@
+'use strict';
+
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -74,6 +76,486 @@ const longTextPdfs = [
   'apr-template-texto-longo.pdf',
 ];
 
+// Amostras não-rascunho isentas da exigência de token= na URL de validação:
+// - 3 blocos legados de NC/fotográfico (mantidos intactos na PR 1 e removidos na PR 3);
+// - 2 APRs de navegador (em produção aprGenerator.ts é apenas rascunho; o backend não
+//   expõe /aprs/:id/validation-context).
+// A verificação de que o código da URL aparece como texto no documento vale para todos os 48 PDFs.
+const OFFICIAL_TOKEN_EXEMPT_PDFS = new Set([
+  'nc-template-final.pdf',
+  'nc-template-texto-longo.pdf',
+  'relatorio-fotografico-template-com-fotos.pdf',
+  'apr-template-final-assinada.pdf',
+  'apr-template-texto-longo.pdf',
+]);
+
+const STANDALONE_UPPERCASE_DATA_VALUES = new Set([
+  'SIM',
+  'NÃO',
+  'NAO',
+  'N/A',
+  'OK',
+  'MEDIUM',
+  'HIGH',
+  'LOW',
+  'CRITICAL',
+  'ABERTA',
+  'FECHADA',
+  'APROVADA',
+  'PENDENTE',
+  'CONFORME',
+  'NÃO CONFORME',
+  'NAO CONFORME',
+  'ATIVO',
+  'INATIVO',
+  'VÁLIDO',
+  'VALIDO',
+  'VENCIDO',
+  'EMITIDO',
+  'TRATADA',
+  'EXECUTADO',
+  'PUBLICADO',
+  'ENCERRADA',
+]);
+
+function decodeXmlEntities(text) {
+  return String(text || '')
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) =>
+      String.fromCodePoint(parseInt(hex, 16)),
+    )
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function parseXmlAttributes(attrText) {
+  const attrs = {};
+  const attrRe = /([A-Za-z0-9_-]+)="([^"]*)"/g;
+  let match;
+  while ((match = attrRe.exec(attrText)) !== null) {
+    attrs[match[1]] = match[2];
+  }
+  return attrs;
+}
+
+/**
+ * Converte a saída XML de `pdftotext -bbox <arquivo> -` em páginas com palavras
+ * posicionadas (`xMin`, `yMin`, `xMax`, `yMax`, `text`).
+ */
+function parseBboxPages(bboxXml) {
+  const pages = [];
+  const pageRe = /<page\b([^>]*)>([\s\S]*?)<\/page>/g;
+  const wordRe = /<word\b([^>]*)>([\s\S]*?)<\/word>/g;
+  let pageMatch;
+  let pageIndex = 0;
+
+  while ((pageMatch = pageRe.exec(String(bboxXml || ''))) !== null) {
+    pageIndex += 1;
+    const pageAttrs = parseXmlAttributes(pageMatch[1]);
+    const width = Number(pageAttrs.width || 0);
+    const height = Number(pageAttrs.height || 0);
+    const body = pageMatch[2];
+    const words = [];
+    let wordMatch;
+
+    while ((wordMatch = wordRe.exec(body)) !== null) {
+      const attrs = parseXmlAttributes(wordMatch[1]);
+      const text = decodeXmlEntities(wordMatch[2]).trim();
+      if (!text) continue;
+      words.push({
+        xMin: Number(attrs.xMin || 0),
+        yMin: Number(attrs.yMin || 0),
+        xMax: Number(attrs.xMax || 0),
+        yMax: Number(attrs.yMax || 0),
+        text,
+      });
+    }
+
+    pages.push({ pageNumber: pageIndex, width, height, words });
+  }
+
+  return pages;
+}
+
+function groupPageWordsIntoLines(words) {
+  const sorted = [...(words || [])].sort((a, b) => {
+    const bucketA = Math.round(a.yMin / 3.0);
+    const bucketB = Math.round(b.yMin / 3.0);
+    if (bucketA !== bucketB) return bucketA - bucketB;
+    return a.xMin - b.xMin;
+  });
+
+  const lines = [];
+  for (const word of sorted) {
+    const prev = lines[lines.length - 1];
+    if (!prev || Math.abs(word.yMin - prev.yMin) > 3.5) {
+      lines.push({
+        yMin: word.yMin,
+        yMax: word.yMax,
+        words: [word],
+      });
+    } else {
+      prev.yMax = Math.max(prev.yMax, word.yMax);
+      prev.words.push(word);
+    }
+  }
+
+  for (const line of lines) {
+    line.words.sort((a, b) => a.xMin - b.xMin);
+    line.text = line.words.map((w) => w.text).join(' ');
+    line.xMin = line.words[0]?.xMin ?? 0;
+    line.xMax = line.words[line.words.length - 1]?.xMax ?? 0;
+  }
+
+  lines.sort((a, b) => a.yMin - b.yMin);
+  return lines;
+}
+
+function isWatermarkLine(lineText) {
+  const low = String(lineText || '')
+    .normalize('NFC')
+    .toLocaleLowerCase('pt-BR')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return (
+    low.includes('rascunho - não é documento oficial') ||
+    low.includes('rascunho - nao e documento oficial') ||
+    low.includes('versão supersedida') ||
+    low.includes('versao supersedida') ||
+    low.includes('v e r s ã o')
+  );
+}
+
+function isPageFooterLine(line, pageHeight) {
+  if (!pageHeight || line.yMin < pageHeight - 42) {
+    return false;
+  }
+  const low = String(line.text || '')
+    .normalize('NFC')
+    .toLocaleLowerCase('pt-BR');
+  return [
+    'página ',
+    'pagina ',
+    'emitido pelo sgs',
+    'gerado em ',
+    'sgs · segurança do trabalho',
+    'sgs - sistema de gestão',
+    'documento eletrônico sgs',
+    'prévia - documento não oficial',
+    'código:',
+    'codigo:',
+    'capa ·',
+    'documento confidencial',
+  ].some((marker) => low.includes(marker));
+}
+
+function isOrphanHeadingOrLabelLine(lineText) {
+  const trimmed = String(lineText || '')
+    .normalize('NFC')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!trimmed) return false;
+  if (/https?:\/\//i.test(trimmed) || /\/validar\//i.test(trimmed)) {
+    return false;
+  }
+
+  // Rótulo de campo terminando com ":" sem valor na mesma linha ou abaixo.
+  if (/[A-Za-zÀ-ÖØ-öø-ÿ]\s*:$/.test(trimmed)) {
+    return true;
+  }
+
+  // Título de seção ou rótulo(s) de campo em caixa alta sem conteúdo abaixo.
+  const hasLetters = /[A-Za-zÀ-ÖØ-öø-ÿ]{2,}/.test(trimmed);
+  const hasLowercase = /[a-zà-öø-ÿ]/.test(trimmed);
+  if (!hasLetters || hasLowercase) {
+    return false;
+  }
+
+  // Ignora valores puros de dados em caixa alta (datas, hashes, códigos e enums simples).
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(trimmed)) return false;
+  if (/\b[0-9A-F]{16,}\b/.test(trimmed)) return false;
+  if (/^[A-Z]{2,14}(?:-[A-Z0-9]+)*-\d+[A-Z0-9-]*$/.test(trimmed)) {
+    return false;
+  }
+  if (STANDALONE_UPPERCASE_DATA_VALUES.has(trimmed)) {
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Check 5a: nenhuma página termina com um título de seção ou rótulo de campo
+ * sem conteúdo abaixo dele.
+ */
+function checkOrphanPageEndings(pages) {
+  const violations = [];
+
+  for (const page of pages || []) {
+    const lines = groupPageWordsIntoLines(page.words);
+    const bodyLines = lines.filter(
+      (line) =>
+        !isWatermarkLine(line.text) && !isPageFooterLine(line, page.height),
+    );
+    if (bodyLines.length === 0) continue;
+
+    const lastLine = bodyLines[bodyLines.length - 1];
+    if (isOrphanHeadingOrLabelLine(lastLine.text)) {
+      violations.push({
+        page: page.pageNumber,
+        line: lastLine.text,
+      });
+    }
+  }
+
+  return {
+    ok: violations.length === 0,
+    violations,
+  };
+}
+
+function isDraftFilename(filename) {
+  return /rascunho/i.test(String(filename || ''));
+}
+
+function parseValidationUrlDetails(rawUrl) {
+  const cleaned = String(rawUrl || '').trim();
+  let code = null;
+  let token = null;
+
+  try {
+    const parsed = new URL(cleaned, 'https://sgs.test.invalid');
+    token = parsed.searchParams.get('token');
+    const validarMatch = /\/validar\/([^/?#\s]+)/i.exec(parsed.pathname);
+    if (validarMatch) {
+      code = decodeURIComponent(validarMatch[1]);
+    } else if (/\/public\/[^/]+\/verify$/i.test(parsed.pathname)) {
+      code = parsed.searchParams.get('code');
+    }
+  } catch {
+    const validarMatch = /\/validar\/([^/?#\s]+)/i.exec(cleaned);
+    if (validarMatch) {
+      code = validarMatch[1];
+    }
+    const tokenMatch = /[?&]token=([^&\s]+)/i.exec(cleaned);
+    if (tokenMatch) {
+      token = tokenMatch[1];
+    }
+  }
+
+  return {
+    url: cleaned,
+    code: code ? code.trim() : null,
+    token: token ? token.trim() : null,
+  };
+}
+
+const URL_CONTINUATION_STOP_RE =
+  /^(?:status:|c[oó]digo:|hash:|emitido\s|gerado\s|sgs\b|este\s+pdf|p[aá]gina\s|id:|tenant\s|assinatura\b)/i;
+const URL_CHUNK_RE = /^[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+$/;
+
+function extractValidationUrlsFromPages(pages) {
+  const results = [];
+
+  for (const page of pages || []) {
+    const lines = groupPageWordsIntoLines(page.words);
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      const anchorWord = line.words.find(
+        (w) =>
+          /\/validar\//i.test(w.text) ||
+          (/\/public\//i.test(w.text) && /\/verify/i.test(w.text)),
+      );
+      if (!anchorWord) continue;
+
+      const sameLineWords = line.words.filter(
+        (w) => w.xMin >= anchorWord.xMin - 2,
+      );
+      const urlWords = [...sameLineWords];
+      let urlStr = sameLineWords.map((w) => w.text).join('');
+      let prevYMax = line.yMax;
+      const isCenteredLayout =
+        page.width > 0 &&
+        anchorWord.xMin < page.width * 0.45 &&
+        line.xMax > page.width * 0.6;
+      const minContinuationX = isCenteredLayout ? 0 : anchorWord.xMin - 2;
+
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const nextLine = lines[j];
+        if (nextLine.yMin - prevYMax > 10) break;
+
+        const candidateWords = nextLine.words.filter(
+          (w) => w.xMin >= minContinuationX,
+        );
+        if (candidateWords.length === 0) break;
+
+        const candidateText = candidateWords.map((w) => w.text).join(' ');
+        if (URL_CONTINUATION_STOP_RE.test(candidateText)) break;
+        if (!URL_CHUNK_RE.test(candidateText)) break;
+
+        urlWords.push(...candidateWords);
+        urlStr += candidateText;
+        prevYMax = nextLine.yMax;
+      }
+
+      const details = parseValidationUrlDetails(urlStr);
+      results.push({
+        page: page.pageNumber,
+        ...details,
+        urlWords,
+      });
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Check 5b:
+ * - amostra oficial que imprime URL de validação também imprime token=;
+ *   (exceção explícita apenas para os 3 blocos legados removidos na PR 3 e as
+ *    2 APRs de navegador, mantendo a checagem de código nos 48 PDFs);
+ * - o código presente na URL aparece também como texto fora da URL no documento.
+ */
+function checkValidationUrls(filename, pages, fullText) {
+  const urls = extractValidationUrlsFromPages(pages);
+  const violations = [];
+  const isDraft = isDraftFilename(filename);
+  const requireToken = !isDraft && !OFFICIAL_TOKEN_EXEMPT_PDFS.has(filename);
+
+  // Exclui exatamente os nós de palavra pertencentes às URLs de validação
+  // (por identidade do objeto de palavra), preservando todas as demais
+  // ocorrências do código no cabeçalho, corpo e rodapé.
+  const urlWordSet = new Set();
+  for (const item of urls) {
+    for (const word of item.urlWords || []) {
+      urlWordSet.add(word);
+    }
+  }
+
+  const nonUrlTokens = [];
+  for (const page of pages || []) {
+    for (const word of page.words || []) {
+      if (!urlWordSet.has(word)) {
+        nonUrlTokens.push(word.text);
+      }
+    }
+  }
+  const compactDocText = (
+    nonUrlTokens.length > 0 ? nonUrlTokens.join('') : String(fullText || '')
+  )
+    .normalize('NFC')
+    .replace(/\s+/g, '')
+    .toUpperCase();
+
+  for (const item of urls) {
+    if (requireToken && !item.token) {
+      violations.push(
+        `pág. ${item.page}: URL de validação oficial sem parâmetro token= (${item.url})`,
+      );
+    }
+
+    if (!item.code) {
+      violations.push(
+        `pág. ${item.page}: URL de validação sem código identificável (${item.url})`,
+      );
+    } else if (!compactDocText.includes(item.code.toUpperCase())) {
+      violations.push(
+        `pág. ${item.page}: código "${item.code}" da URL de validação não aparece como texto no documento`,
+      );
+    }
+  }
+
+  return {
+    ok: violations.length === 0,
+    urls: urls.map(({ page, url, code, token }) => ({
+      page,
+      url,
+      code,
+      hasToken: Boolean(token),
+    })),
+    violations,
+  };
+}
+
+/**
+ * Check 5c: todo rascunho declara ser rascunho e nunca afirma ser documento válido.
+ */
+function checkDraftValidityWording(filename, fullText) {
+  if (!isDraftFilename(filename)) {
+    return { ok: true, violations: [] };
+  }
+
+  const normalized = String(fullText || '')
+    .normalize('NFC')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const lower = normalized.toLocaleLowerCase('pt-BR');
+  const violations = [];
+
+  if (!lower.includes('rascunho')) {
+    violations.push('rascunho não informa explicitamente a palavra "rascunho"');
+  }
+
+  const forbiddenPatterns = [
+    {
+      re: /documento\s+(?:final\s+)?v[aá]lido/i,
+      label: 'afirma ser "documento válido"',
+    },
+    {
+      re: /documento\s+eletr[oô]nico\s+sgs/i,
+      label: 'exibe rodapé oficial "Documento eletrônico SGS"',
+    },
+    {
+      re: /status\s*:\s*(?:documento\s+)?(?:final\s+)?(?:v[aá]lido|oficial)/i,
+      label: 'status declara documento válido/oficial',
+    },
+  ];
+
+  for (const { re, label } of forbiddenPatterns) {
+    if (re.test(normalized)) {
+      violations.push(`rascunho ${label}`);
+    }
+  }
+
+  return {
+    ok: violations.length === 0,
+    violations,
+  };
+}
+
+function validatePdfQuality({ filename, pages, fullText }) {
+  const orphanCheck = checkOrphanPageEndings(pages);
+  const validationUrlCheck = checkValidationUrls(filename, pages, fullText);
+  const draftCheck = checkDraftValidityWording(filename, fullText);
+
+  const errors = [];
+  if (!orphanCheck.ok) {
+    const details = orphanCheck.violations
+      .map((v) => `pág. ${v.page} ("${v.line}")`)
+      .join('; ');
+    errors.push(`título ou rótulo órfão no fim da página: ${details}`);
+  }
+  if (!validationUrlCheck.ok) {
+    errors.push(validationUrlCheck.violations.join('; '));
+  }
+  if (!draftCheck.ok) {
+    errors.push(draftCheck.violations.join('; '));
+  }
+
+  return {
+    ok: errors.length === 0,
+    orphanCheck,
+    validationUrlCheck,
+    draftCheck,
+    errors,
+  };
+}
+
 function readLongTextCompleteness() {
   const records = [
     ...readRecords(path.join(apiDir, 'long-text-completeness.jsonl')),
@@ -134,6 +616,7 @@ function makeWordPreview(records) {
       document: 'Relatório fotográfico · Word (prévia convertida)',
       endpoint:
         'POST /photographic-reports/:id/export/word → conversão local para prévia',
+      source: 'api',
       elapsedMs: wordRecord?.elapsedMs ?? 0,
       file: null,
       status: 'ERRO',
@@ -162,6 +645,7 @@ function makeWordPreview(records) {
       filename: 'relatorio-fotografico-word-preview.pdf',
       document: 'Relatório fotográfico · Word (prévia convertida)',
       endpoint: wordRecord.endpoint,
+      source: 'api',
       elapsedMs: wordRecord.elapsedMs,
       file: null,
       status: 'ERRO',
@@ -181,6 +665,7 @@ function makeWordPreview(records) {
       filename: 'relatorio-fotografico-word-preview.pdf',
       document: 'Relatório fotográfico · Word (prévia convertida)',
       endpoint: wordRecord.endpoint,
+      source: 'api',
       elapsedMs: wordRecord.elapsedMs,
       file: null,
       status: 'ERRO',
@@ -192,6 +677,7 @@ function makeWordPreview(records) {
     filename: 'relatorio-fotografico-word-preview.pdf',
     document: 'Relatório fotográfico · Word (prévia convertida)',
     endpoint: wordRecord.endpoint,
+    source: 'api',
     elapsedMs: wordRecord.elapsedMs,
     file: destination,
     status: 'OK',
@@ -230,14 +716,20 @@ function inspectPdf(entry) {
       encoding: 'utf8',
       maxBuffer: 32 * 1024 * 1024,
     });
+    const bboxXml = execFileSync('pdftotext', ['-bbox', entry.file, '-'], {
+      encoding: 'utf8',
+      maxBuffer: 32 * 1024 * 1024,
+    });
+    const bboxPages = parseBboxPages(bboxXml);
     const normalizedText = text.normalize('NFC').toLocaleLowerCase('pt-BR');
     const monthlyOfficialTemplateMissing =
       entry.filename === 'relatorio-mensal-api.pdf' &&
       !normalizedText.includes('indicadores consolidados do período');
-    const aprDraftBadgeMismatch =
-      entry.filename === 'apr-template-rascunho.pdf' &&
-      (!normalizedText.includes('rascunho') ||
-        normalizedText.includes('documento válido'));
+    const quality = validatePdfQuality({
+      filename: entry.filename,
+      pages: bboxPages,
+      fullText: text,
+    });
     const placeholderTokens = [
       ...new Set(
         [...text.matchAll(/\bundefined\b|\bnull\b|\[object Object\]/gi)].map(
@@ -304,27 +796,39 @@ function inspectPdf(entry) {
     const pageCountMismatch =
       expectedPageCount !== undefined && expectedPageCount !== pages;
 
+    const failureReasons = [];
+    if (pageCountMismatch) {
+      failureReasons.push(
+        `paginação sintética inesperada (${pages}; esperado ${expectedPageCount})`,
+      );
+    }
+    if (monthlyOfficialTemplateMissing) {
+      failureReasons.push(
+        'template mensal oficial não carregado no runtime compilado',
+      );
+    }
+    if (!quality.ok) {
+      failureReasons.push(...quality.errors);
+    }
+    if (entry.error) {
+      failureReasons.push(entry.error);
+    }
+
     return {
       ...entry,
       pages,
       sizeBytes,
       placeholderTokens,
+      qualityChecks: {
+        orphanPageEndings: quality.orphanCheck.ok ? 'PASS' : 'FAIL',
+        validationUrls: quality.validationUrlCheck.ok ? 'PASS' : 'FAIL',
+        draftWording: quality.draftCheck.ok ? 'PASS' : 'FAIL',
+      },
       previewDirectory: path.relative(root, previewDir),
       contactSheet: path.relative(root, contactFile),
       status:
-        entry.status === 'OK' &&
-        !pageCountMismatch &&
-        !monthlyOfficialTemplateMissing &&
-        !aprDraftBadgeMismatch
-          ? 'OK'
-          : 'ERRO',
-      error: pageCountMismatch
-        ? `paginação sintética inesperada (${pages}; esperado ${expectedPageCount})`
-        : monthlyOfficialTemplateMissing
-          ? 'template mensal oficial não carregado no runtime compilado'
-          : aprDraftBadgeMismatch
-            ? 'prévia APR em rascunho com selo de validade incorreto'
-            : entry.error,
+        entry.status === 'OK' && failureReasons.length === 0 ? 'OK' : 'ERRO',
+      error: failureReasons.length > 0 ? failureReasons.join(' | ') : undefined,
     };
   } catch {
     return {
@@ -407,7 +911,7 @@ function writeSummary(entries, invalid) {
   if (!summary) return;
   const rows = entries.map(
     (entry) =>
-      `| ${entry.document} | ${entry.endpoint} | ${entry.pages} | ${(entry.sizeBytes / 1024).toFixed(1)} | ${entry.elapsedMs} | ${entry.status} |`,
+      `| ${entry.document} | ${entry.endpoint} | ${entry.pages} | ${(entry.sizeBytes / 1024).toFixed(1)} | ${entry.elapsedMs} | ${entry.status}${entry.error ? ` (${entry.error})` : ''} |`,
   );
   const content = [
     '## Galeria de PDFs',
@@ -416,7 +920,7 @@ function writeSummary(entries, invalid) {
     '|---|---|---:|---:|---:|---|',
     ...rows,
     '',
-    `PDFs sem página válida: ${invalid.length}.`,
+    `PDFs sem página válida ou com falha de checagem: ${invalid.length}.`,
     '',
     '### Variantes de texto longo: todas as palavras presentes',
     '',
@@ -450,12 +954,21 @@ function main() {
       return wordPreview;
     }
     const record = byFilename.get(filename);
-    const file =
-      locateFile(apiDir, filename) || locateFile(templatesDir, filename);
+    const apiFile = locateFile(apiDir, filename);
+    const templateFile = apiFile ? null : locateFile(templatesDir, filename);
+    const file = apiFile || templateFile;
+    const source = apiFile
+      ? 'api'
+      : templateFile
+        ? 'browser'
+        : String(record?.endpoint || '').startsWith('frontend/')
+          ? 'browser'
+          : 'api';
     return {
       filename,
       document: record?.document || filename.replace(/\.pdf$/, ''),
       endpoint: record?.endpoint || 'não emitido',
+      source,
       elapsedMs: Number(record?.elapsedMs || 0),
       file,
       status: record?.status === 'OK' && file ? 'OK' : 'ERRO',
@@ -525,6 +1038,11 @@ function main() {
     process.exitCode = 1;
   }
   if (invalid.length > 0) {
+    for (const entry of invalid) {
+      process.stderr.write(
+        `Falha em ${entry.filename}: ${entry.error || 'inválido'}\n`,
+      );
+    }
     process.stderr.write(
       `${invalid.length} documento(s) sem emissão ou prévia válida.\n`,
     );
@@ -532,11 +1050,28 @@ function main() {
   }
 }
 
-try {
-  main();
-} catch {
-  process.stderr.write(
-    'Falha ao preparar a galeria de PDFs. Consulte a etapa de conversão/renderização.\n',
-  );
-  process.exitCode = 1;
+if (require.main === module) {
+  try {
+    main();
+  } catch {
+    process.stderr.write(
+      'Falha ao preparar a galeria de PDFs. Consulte a etapa de conversão/renderização.\n',
+    );
+    process.exitCode = 1;
+  }
 }
+
+module.exports = {
+  OFFICIAL_TOKEN_EXEMPT_PDFS,
+  parseBboxPages,
+  groupPageWordsIntoLines,
+  isOrphanHeadingOrLabelLine,
+  checkOrphanPageEndings,
+  extractValidationUrlsFromPages,
+  parseValidationUrlDetails,
+  checkValidationUrls,
+  isDraftFilename,
+  checkDraftValidityWording,
+  validatePdfQuality,
+  inspectPdf,
+};

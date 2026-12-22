@@ -1,6 +1,6 @@
 'use strict';
 
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -203,6 +203,65 @@ function buildColumnTile({
   );
 }
 
+function computeChangedPercent(changedPixels, totalPixels) {
+  const safeChanged = Math.max(0, Number(changedPixels || 0));
+  const safeTotal = Math.max(0, Number(totalPixels || 0));
+  if (safeTotal === 0) return 0;
+  return Number(((safeChanged / safeTotal) * 100).toFixed(4));
+}
+
+function formatChangedPercent(changedPixels, totalPixels) {
+  const safeChanged = Math.max(0, Number(changedPixels || 0));
+  const safeTotal = Math.max(0, Number(totalPixels || 0));
+  if (safeChanged === 0 || safeTotal === 0) return '0%';
+  const pct = (safeChanged / safeTotal) * 100;
+  if (pct < 0.01) return '<0.01%';
+  return `${pct.toFixed(2)}%`;
+}
+
+function measureCanvasChangedPixels(
+  beforeBodyPath,
+  afterBodyPath,
+  width,
+  height,
+) {
+  const totalPixels = Math.max(1, width * height);
+  const res = spawnSync(
+    'compare',
+    ['-metric', 'AE', beforeBodyPath, afterBodyPath, 'null:'],
+    { encoding: 'utf8' },
+  );
+  if (res.error) {
+    throw res.error;
+  }
+  if (res.status !== 0 && res.status !== 1) {
+    throw new Error(
+      `Falha ao comparar pixels (${beforeBodyPath} vs ${afterBodyPath}): exit=${res.status} ${res.stderr || ''}`,
+    );
+  }
+  const rawMetric = String(res.stderr || res.stdout || '')
+    .trim()
+    .split(/\s+/)[0];
+  const changedPixels = Number(rawMetric);
+  if (!Number.isFinite(changedPixels) || changedPixels < 0) {
+    throw new Error(
+      `Métrica AE inválida ao comparar pixels (${beforeBodyPath} vs ${afterBodyPath}): "${rawMetric}"`,
+    );
+  }
+  return {
+    changedPixels: Math.min(totalPixels, Math.round(changedPixels)),
+    totalPixels,
+    changedPercent: computeChangedPercent(
+      Math.min(totalPixels, Math.round(changedPixels)),
+      totalPixels,
+    ),
+    changedPercentLabel: formatChangedPercent(
+      Math.min(totalPixels, Math.round(changedPixels)),
+      totalPixels,
+    ),
+  };
+}
+
 function buildComparisonSheet({
   runs,
   slug,
@@ -214,6 +273,7 @@ function buildComparisonSheet({
   tmpDir,
 }) {
   const tiles = [];
+  const bodyPaths = [];
   for (let i = 0; i < runs.length; i += 1) {
     const run = runs[i];
     const pagePath = run.pages[pageIndex] || null;
@@ -229,6 +289,34 @@ function buildComparisonSheet({
       colIndex: i,
     });
     tiles.push(tileOut);
+    bodyPaths.push({
+      hasPage: Boolean(pagePath),
+      bodyPath: childPath(tmpDir, `body-${i}.png`),
+    });
+  }
+
+  const firstBody = bodyPaths[0];
+  const lastBody = bodyPaths[bodyPaths.length - 1];
+  let pixelDiff;
+  if (!firstBody?.hasPage || !lastBody?.hasPage) {
+    const totalPixels = Math.max(1, width * height);
+    pixelDiff = {
+      page: pageIndex + 1,
+      changedPixels: totalPixels,
+      totalPixels,
+      changedPercent: 100,
+      changedPercentLabel: '100.00%',
+    };
+  } else {
+    pixelDiff = {
+      page: pageIndex + 1,
+      ...measureCanvasChangedPixels(
+        firstBody.bodyPath,
+        lastBody.bodyPath,
+        width,
+        height,
+      ),
+    };
   }
 
   const spacerPath = childPath(tmpDir, 'spacer.png');
@@ -259,8 +347,9 @@ function buildComparisonSheet({
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] },
   );
-}
 
+  return pixelDiff;
+}
 
 const TEXT_ALLOWLIST_PATH = path.resolve(
   __dirname,
@@ -286,9 +375,10 @@ function loadTextAllowlist() {
       : [],
   );
   const documents = {};
-  const rawDocs = parsed.documents && typeof parsed.documents === 'object'
-    ? parsed.documents
-    : {};
+  const rawDocs =
+    parsed.documents && typeof parsed.documents === 'object'
+      ? parsed.documents
+      : {};
   for (const [slug, list] of Object.entries(rawDocs)) {
     documents[slug] = new Set(
       Array.isArray(list)
@@ -314,9 +404,7 @@ function normalizeDigitIdentifiers(text) {
     .replace(/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g, (m) =>
       m.replace(/\D/g, ''),
     )
-    .replace(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, (m) =>
-      m.replace(/\D/g, ''),
-    )
+    .replace(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, (m) => m.replace(/\D/g, ''))
     .replace(/(?:\+?55\s*)?\(?\d{2}\)?\s*9?\d{4}-\d{4}\b/g, (m) =>
       m.replace(/\D/g, ''),
     )
@@ -354,7 +442,10 @@ function normalizePdfTextForDiff(rawText) {
   // Strip page counters ("Página X de Y")
   text = text.replace(/p[aá](?:gina|g\.?)\s+\d+\s+de\s+\d+/gi, ' ');
   // Strip per-run datetime-with-seconds (e.g. Date.now() - 5h crossing midnight) and bare times
-  text = text.replace(/\b\d{2}\/\d{2}\/20\d{2},?\s+\d{1,2}:\d{2}:\d{2}\b/g, ' ');
+  text = text.replace(
+    /\b\d{2}\/\d{2}\/20\d{2},?\s+\d{1,2}:\d{2}:\d{2}\b/g,
+    ' ',
+  );
   text = text.replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ');
   // Strip UUIDs and hex hashes (including line-wrapped SHA-256 prefixes)
   text = text.replace(
@@ -442,7 +533,9 @@ function getIsoWeekLabel(isoStr) {
   if (!isoStr) return null;
   const d = new Date(isoStr);
   if (Number.isNaN(d.getTime())) return null;
-  const utc = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const utc = new Date(
+    Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
+  );
   const dayNum = utc.getUTCDay() || 7;
   utc.setUTCDate(utc.getUTCDate() + 4 - dayNum);
   const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
@@ -458,7 +551,7 @@ function matchesShiftedSyntheticDate(token, afterTokens, options) {
   const weekdayIdx = PT_WEEKDAYS.indexOf(token);
   if (weekdayIdx >= 0) {
     const shiftedWeekday =
-      PT_WEEKDAYS[((weekdayIdx + deltaDays) % 7 + 7) % 7];
+      PT_WEEKDAYS[(((weekdayIdx + deltaDays) % 7) + 7) % 7];
     if (afterTokens.has(shiftedWeekday)) return true;
   }
   if (
@@ -497,39 +590,80 @@ function diffDocumentTokens(
   return { allowlistedMissing, unexpectedMissing };
 }
 
-function runDataLossCheck(beforeRun, afterRun) {
+function isApiDocument(slug, manifest) {
+  const docs = Array.isArray(manifest?.documents) ? manifest.documents : [];
+  const filename = slug.endsWith('.pdf') ? slug : `${slug}.pdf`;
+  const entry = docs.find((doc) => doc && doc.filename === filename);
+  if (!entry) {
+    return false;
+  }
+  if (entry.source === 'api') return true;
+  if (entry.source === 'browser') return false;
+  const endpoint = String(entry.endpoint || '').trim();
+  if (!endpoint) return false;
+  return !endpoint.startsWith('frontend/');
+}
+
+function detectPageCountIncreases(comparedDocuments, beforeRunId, afterRunId) {
+  const increases = [];
+  for (const doc of comparedDocuments || []) {
+    const beforePages = Number(doc.pagesByRun?.[beforeRunId] ?? 0);
+    const afterPages = Number(doc.pagesByRun?.[afterRunId] ?? 0);
+    if (beforePages > 0 && afterPages > beforePages) {
+      increases.push({
+        slug: doc.slug,
+        beforePages,
+        afterPages,
+        delta: afterPages - beforePages,
+      });
+    }
+  }
+  return increases;
+}
+
+function runDataLossCheck(beforeRun, afterRun, options = {}) {
+  const extractText = options.extractText || extractPdfText;
   const allowlist = loadTextAllowlist();
   const beforeSet = new Set(beforeRun.slugs);
   const sharedSlugs = afterRun.slugs.filter((slug) => beforeSet.has(slug));
   const documents = [];
   let totalUnexpectedTokens = 0;
-  const deltaDays = computeUtcDayDelta(
+  const rawDeltaDays = computeUtcDayDelta(
     beforeRun.generatedAt,
     afterRun.generatedAt,
   );
-  const beforeIsoWeek = getIsoWeekLabel(beforeRun.generatedAt);
-  const afterIsoWeek = getIsoWeekLabel(afterRun.generatedAt);
+  const rawBeforeIsoWeek = getIsoWeekLabel(beforeRun.generatedAt);
+  const rawAfterIsoWeek = getIsoWeekLabel(afterRun.generatedAt);
+  const afterManifest = afterRun.manifest || readManifestMeta(afterRun.dir);
+  const beforeManifest = beforeRun.manifest || readManifestMeta(beforeRun.dir);
 
   for (const slug of sharedSlugs) {
     const beforePdf = findPdfPathForSlug(beforeRun.dir, slug);
     const afterPdf = findPdfPathForSlug(afterRun.dir, slug);
     if (!beforePdf || !afterPdf) continue;
 
-    const afterRawText = extractPdfText(afterPdf);
+    // A tolerância de deslocamento de dia vale somente para PDFs emitidos pela API.
+    // Amostras de navegador usam relógio congelado e não podem deslocar datas.
+    const allowDayShift =
+      isApiDocument(slug, afterManifest) ||
+      (!afterManifest?.documents?.length &&
+        isApiDocument(slug, beforeManifest));
+
+    const afterRawText = extractText(afterPdf);
     const diff = diffDocumentTokens(
-      tokenizePdfText(extractPdfText(beforePdf)),
+      tokenizePdfText(extractText(beforePdf)),
       tokenizePdfText(afterRawText),
       allowlist.global,
       allowlist.documents[slug] || new Set(),
       {
         afterCompactText: buildCompactPdfText(afterRawText),
-        deltaDays,
-        beforeIsoWeek,
-        afterIsoWeek,
+        deltaDays: allowDayShift ? rawDeltaDays : 0,
+        beforeIsoWeek: allowDayShift ? rawBeforeIsoWeek : null,
+        afterIsoWeek: allowDayShift ? rawAfterIsoWeek : null,
       },
     );
     totalUnexpectedTokens += diff.unexpectedMissing.length;
-    documents.push({ slug, ...diff });
+    documents.push({ slug, allowDayShift, ...diff });
   }
 
   return {
@@ -558,7 +692,10 @@ function appendDataLossSummaryLines(lines, report) {
 
   const failed = report.documents.filter((d) => d.unexpectedMissing.length > 0);
   if (failed.length > 0) {
-    lines.push('| Documento | Tokens ausentes fora da allowlist |', '|---|---|');
+    lines.push(
+      '| Documento | Tokens ausentes fora da allowlist |',
+      '|---|---|',
+    );
     for (const doc of failed) {
       lines.push(`| ${doc.slug} | ${doc.unexpectedMissing.join(', ')} |`);
     }
@@ -619,19 +756,36 @@ function writeStepSummary(summary) {
     `- Documentos em comum comparados: **${summary.comparedDocuments.length}**`,
     `- Total de pranchas geradas: **${summary.totalSheets}**`,
     `- Pranchas com coluna "sem página": **${summary.sheetsWithMissingPages}**`,
+    `- Documentos que ganharam página(s): **${(summary.pageCountIncreases || []).length}**`,
     '',
     '| Documento | ' +
       summary.runs.map((r) => `Págs (${r.runId})`).join(' | ') +
-      ' | Pranchas |',
-    '|---|' + summary.runs.map(() => '---:').join('|') + '|---:|',
+      ' | Pranchas | % pixels alterados (total) | % por página |',
+    '|---|' + summary.runs.map(() => '---:').join('|') + '|---:|---:|---|',
     ...summary.comparedDocuments.map((doc) => {
       const counts = summary.runs
         .map((r) => String(doc.pagesByRun[r.runId] ?? 0))
         .join(' | ');
-      return `| ${doc.slug} | ${counts} | ${doc.maxPages} |`;
+      const perPage = (doc.pagePixelDiffs || [])
+        .map((p) => `p${p.page}: ${p.changedPercentLabel}`)
+        .join(', ');
+      return `| ${doc.slug} | ${counts} | ${doc.maxPages} | ${doc.changedPercentLabel ?? '0%'} | ${perPage || '-'} |`;
     }),
     '',
   ];
+  if (summary.pageCountIncreases?.length) {
+    lines.push(
+      '### Aumento de páginas detectado (FAIL)',
+      '',
+      '| Documento | Antes | Depois | Delta |',
+      '|---|---:|---:|---:|',
+      ...summary.pageCountIncreases.map(
+        (inc) =>
+          `| ${inc.slug} | ${inc.beforePages} | ${inc.afterPages} | +${inc.delta} |`,
+      ),
+      '',
+    );
+  }
   appendDataLossSummaryLines(lines, summary.dataLossReport);
   appendLongTextCompletenessLines(lines, summary.longTextCompleteness || []);
   fs.appendFileSync(stepSummaryPath, lines.join('\n'), 'utf8');
@@ -667,7 +821,15 @@ function main() {
       : String(manifest.shortSha || 'unknown');
     const slugs = listDocSlugs(dir);
     const generatedAt = manifest.generatedAt || null;
-    return { runId, sha: sha || null, shortSha, dir, slugs, generatedAt };
+    return {
+      runId,
+      sha: sha || null,
+      shortSha,
+      dir,
+      slugs,
+      generatedAt,
+      manifest,
+    };
   });
 
   // Compare every document slug present in the current run (last column).
@@ -708,6 +870,7 @@ function main() {
       fs.mkdirSync(slugOutDir, { recursive: true });
 
       let missingForDoc = 0;
+      const pagePixelDiffs = [];
       for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
         const hasMissing = perRun.some((r) => !r.pages[pageIndex]);
         if (hasMissing) {
@@ -722,7 +885,7 @@ function main() {
         const height = Math.max(...pageDims.map((d) => d.height));
         const sheetName = `page-${String(pageIndex + 1).padStart(2, '0')}.png`;
         const sheetOut = childPath(slugOutDir, sheetName);
-        buildComparisonSheet({
+        const pixelDiff = buildComparisonSheet({
           runs: perRun,
           slug,
           pageIndex,
@@ -732,6 +895,7 @@ function main() {
           outputPath: sheetOut,
           tmpDir,
         });
+        pagePixelDiffs.push(pixelDiff);
         totalSheets += 1;
       }
 
@@ -739,17 +903,38 @@ function main() {
       for (const r of perRun) {
         pagesByRun[r.runId] = r.pages.length;
       }
+      const totalChangedPixels = pagePixelDiffs.reduce(
+        (acc, item) => acc + item.changedPixels,
+        0,
+      );
+      const totalPixels = pagePixelDiffs.reduce(
+        (acc, item) => acc + item.totalPixels,
+        0,
+      );
       comparedDocuments.push({
         slug,
         pagesByRun,
         maxPages,
         missingPageSheets: missingForDoc,
+        pagePixelDiffs,
+        totalChangedPixels,
+        totalPixels,
+        changedPercent: computeChangedPercent(totalChangedPixels, totalPixels),
+        changedPercentLabel: formatChangedPercent(
+          totalChangedPixels,
+          totalPixels,
+        ),
       });
     }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
+  const pageCountIncreases = detectPageCountIncreases(
+    comparedDocuments,
+    runs[0].runId,
+    currentRun.runId,
+  );
   const dataLossReport = runDataLossCheck(runs[0], currentRun);
   const longTextCompleteness = readLongTextCompleteness(currentRun.dir);
 
@@ -762,6 +947,7 @@ function main() {
       documentCount: slugs.length,
     })),
     comparedDocuments,
+    pageCountIncreases,
     onlyInSomeRuns,
     totalSheets,
     sheetsWithMissingPages,
@@ -778,6 +964,14 @@ function main() {
   console.log(
     `Comparação concluída: ${comparedDocuments.length} documentos, ${totalSheets} pranchas (${sheetsWithMissingPages} com "sem página").`,
   );
+  for (const doc of comparedDocuments) {
+    const perPage = doc.pagePixelDiffs
+      .map((p) => `p${p.page}=${p.changedPercentLabel}`)
+      .join(', ');
+    console.log(
+      `  [pixels] ${doc.slug}: total=${doc.changedPercentLabel} (${perPage})`,
+    );
+  }
   console.log(
     `Verificação de perda de dados: ${dataLossReport.checkedDocuments} documentos auditados, ${dataLossReport.totalUnexpectedTokens} token(s) ausente(s) fora da allowlist.`,
   );
@@ -798,6 +992,14 @@ function main() {
         )
         .join('; '),
   );
+  if (pageCountIncreases.length > 0) {
+    for (const inc of pageCountIncreases) {
+      console.error(
+        `::error::Documento ganhou página(s): ${inc.slug} (${inc.beforePages} -> ${inc.afterPages}).`,
+      );
+    }
+    process.exitCode = 1;
+  }
   if (longTextFailed) {
     console.error(
       '::error::Variante de texto longo sem prova de que todas as palavras estão presentes.',
@@ -826,4 +1028,8 @@ module.exports = {
   runDataLossCheck,
   buildCompactPdfText,
   tokenizePdfText,
+  isApiDocument,
+  detectPageCountIncreases,
+  computeChangedPercent,
+  formatChangedPercent,
 };

@@ -331,6 +331,7 @@ function summarizeClassifications(
 function renderMetadataGrid(options: {
   title: string;
   fields: { label: string; value: string }[];
+  keepTogether?: boolean;
 }): string {
   const cells = options.fields
     .map(
@@ -344,7 +345,7 @@ function renderMetadataGrid(options: {
     .join('');
 
   return `
-    <section class="ds-card">
+    <section class="ds-card${options.keepTogether ? ' ds-card--keep' : ''}">
       <div class="ds-card-head">
         <div class="ds-card-accent"></div>
         <div class="ds-card-title">${escapeHtml(options.title)}</div>
@@ -417,6 +418,7 @@ function renderTechnicalResponsible(
 
   return renderMetadataGrid({
     title: 'Responsável técnico',
+    keepTogether: true,
     fields: [
       { label: 'Nome', value: report.responsible_name },
       { label: 'Registro profissional', value: registration || '-' },
@@ -503,7 +505,7 @@ function renderNonconformitySummary(
        </div>`;
 
   return `
-    <section class="ds-card">
+    <section class="ds-card${flagged.length ? '' : ' ds-card--keep'}">
       <div class="ds-card-head">
         <div class="ds-card-accent ds-card-accent--danger"></div>
         <div class="ds-card-title">Resumo de não conformidades</div>
@@ -1192,6 +1194,10 @@ export function buildPhotographicReportHtml(
         border-radius: 0;
         overflow: visible;
       }
+      .ds-card--keep {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
       .ds-card-head {
         background: var(--brand) !important;
         color: #FFFFFF !important;
@@ -1200,6 +1206,10 @@ export function buildPhotographicReportHtml(
         margin: 1.2mm;
         border-radius: 0;
         padding: 2.2mm 3mm 2.2mm 5mm;
+        break-after: avoid;
+        page-break-after: avoid;
+        break-inside: avoid;
+        page-break-inside: avoid;
       }
       /* Acento lateral de 2.4mm colado à borda do cartão */
       .ds-card-accent {
@@ -1249,6 +1259,8 @@ export function buildPhotographicReportHtml(
       .meta-cell {
         padding: 3mm 4mm;
         border-bottom: 0.2mm solid var(--border);
+        break-inside: avoid;
+        page-break-inside: avoid;
       }
       .meta-cell:nth-child(odd) { border-right: 0.2mm solid var(--border); }
       .meta-cell:nth-last-child(1),
@@ -1269,6 +1281,10 @@ export function buildPhotographicReportHtml(
         border-radius: 0;
         padding: 2.6mm 3mm 2.6mm 6mm;
         overflow: hidden;
+        break-after: avoid;
+        page-break-after: avoid;
+        break-inside: avoid;
+        page-break-inside: avoid;
       }
       /* Cabeçalho da galeria usa acento "info" */
       .gallery-accent {
