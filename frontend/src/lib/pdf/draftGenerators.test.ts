@@ -20,7 +20,6 @@ import { generateAprPdf } from "./aprGenerator";
 import { generateAuditPdf } from "./auditGenerator";
 import { generateCatPdf } from "./catGenerator";
 import { generateDossierPdf } from "./dossierGenerator";
-import { generateNonConformityPdf } from "./nonConformityGenerator";
 import { generateRdoPdf } from "./rdoGenerator";
 import { generateTrainingPdf } from "./trainingGenerator";
 
@@ -185,28 +184,6 @@ describe("Real PDF generators — draft status, APR Variant B parity, and signat
 
     expect(result?.base64).toBeTruthy();
     assertDraftNeverClaimsValid(result.base64, "catGenerator");
-  });
-
-  it("draft NonConformity never claims to be valid", async () => {
-    const result = (await generateNonConformityPdf(
-      {
-        id: "nc-real-1",
-        codigo_nc: "NC-2026-001",
-        data_identificacao: "2026-05-22",
-        status: "ABERTA",
-        tipo: "Operacional",
-        risco_nivel: "Alto",
-        local_setor_area: "Setor A",
-        descricao: "Desvio sintético.",
-        company_id: "company-1",
-        company: { razao_social: "Empresa Sintética Ltda" },
-        site: { id: "site-1", nome: "Obra Central" },
-      } as never,
-      { save: false, output: "base64", draftWatermark: true },
-    )) as { base64: string };
-
-    expect(result?.base64).toBeTruthy();
-    assertDraftNeverClaimsValid(result.base64, "nonConformityGenerator");
   });
 
   it("draft Training never claims to be valid", async () => {

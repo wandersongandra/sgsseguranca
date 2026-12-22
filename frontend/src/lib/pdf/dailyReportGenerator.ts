@@ -120,7 +120,6 @@ export async function generateDailyReportPdf(
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "compliance");
-  ctx.standardLayout = true;
 
   const generatedDate = new Date(source.generatedAt);
   const today = format(generatedDate, "dd/MM/yyyy", { locale: ptBR });

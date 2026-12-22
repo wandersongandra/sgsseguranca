@@ -11,7 +11,6 @@ const PORTRAIT_CONSUMERS = [
   'DID',
   'Dossier',
   'Monthly report',
-  'Nonconformity',
   'PT',
   'RDO',
   'Training',
@@ -21,18 +20,15 @@ const PORTRAIT_RULE_Y = 297 - 13.5;
 const PORTRAIT_PRIMARY_TEXT_Y = 297 - 8.3;
 const PORTRAIT_SECONDARY_TEXT_Y = 297 - 4.3;
 
-const PDF_446_PORTRAIT_TRACE: unknown[][] = [
+const STANDARD_PORTRAIT_TRACE: unknown[][] = [
   ['setPage', 1],
-  ['setDrawColor', 1, 2, 3],
-  ['setLineWidth', 0.4],
-  ['line', 12, PORTRAIT_RULE_Y, 36, PORTRAIT_RULE_Y],
-  ['setDrawColor', 4, 5, 6],
-  ['setLineWidth', 0.16],
-  ['line', 38, PORTRAIT_RULE_Y, 198, PORTRAIT_RULE_Y],
+  ['setDrawColor', 203, 213, 225],
+  ['setLineWidth', 0.18],
+  ['line', 12, PORTRAIT_RULE_Y, 198, PORTRAIT_RULE_Y],
   ['setFont', 'helvetica', 'bold'],
   ['setFontSize', 7],
-  ['setTextColor', 7, 8, 9],
-  ['text', 'SGS synthetic issuer', 12, PORTRAIT_PRIMARY_TEXT_Y],
+  ['setTextColor', 15, 23, 42],
+  ['text', 'Emitido pelo SGS', 12, PORTRAIT_PRIMARY_TEXT_Y],
   ['setFont', 'courier', 'normal'],
   ['setFontSize', 6.6],
   ['setTextColor', 10, 11, 12],
@@ -118,19 +114,18 @@ describe('PDF-PAG-001/013 — governança do footer do core PDF', () => {
     const lineY = trace.filter(([name]) => name === 'line').flatMap(([, , y1, , y2]) => [y1, y2]);
     const textY = trace.filter(([name]) => name === 'text').map(([, , , y]) => y);
 
-    expect(lineY).toEqual([210 - 13.5, 210 - 13.5, 210 - 13.5, 210 - 13.5]);
+    expect(lineY).toEqual([210 - 13.5, 210 - 13.5]);
     expect(textY).toEqual([210 - 8.3, 210 - 8.3, 210 - 8.3, 210 - 4.3, 210 - 4.3]);
     expect(Math.max(...(lineY as number[]), ...(textY as number[]))).toBeLessThanOrEqual(210);
   });
 
-  it('PDF-PAG-001 usa a geometria ativa e preserva o estilo do rodapé do #522', () => {
+  it('PDF-PAG-001 usa a geometria ativa e preserva o estilo padrão do rodapé', () => {
     const trace = traceFooter(297, 210, 210, 297);
     const lineCalls = trace.filter(([name]) => name === 'line');
     const textCalls = trace.filter(([name]) => name === 'text');
 
     expect(lineCalls.map(([, x1, y1, x2, y2]) => [x1, y1, x2, y2])).toEqual([
-      [12, 196.5, 36, 196.5],
-      [38, 196.5, 285, 196.5],
+      [12, 196.5, 285, 196.5],
     ]);
     expect(textCalls.map(([, , x, y]) => [x, y])).toEqual([
       [12, 201.7],
@@ -157,7 +152,7 @@ describe('PDF-PAG-001/013 — governança do footer do core PDF', () => {
     ]);
   });
 
-  it.each(PORTRAIT_CONSUMERS)('PDF-PAG-013 %s preserva exatamente o trace portrait do #446', () =>
-    expect(traceFooter(210, 297)).toEqual(PDF_446_PORTRAIT_TRACE),
+  it.each(PORTRAIT_CONSUMERS)('PDF-PAG-013 %s preserva exatamente o trace portrait padrão', () =>
+    expect(traceFooter(210, 297)).toEqual(STANDARD_PORTRAIT_TRACE),
   );
 });

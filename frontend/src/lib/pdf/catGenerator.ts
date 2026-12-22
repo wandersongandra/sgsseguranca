@@ -49,7 +49,6 @@ export async function generateCatPdf(
   applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "compliance");
   ctx.isDraft = Boolean(options?.draftWatermark);
-  ctx.standardLayout = true;
 
   const validationContext = await resolveValidationContext("cats", cat.id);
   const code = validationContext.documentCode || buildCatDocumentCode(cat);

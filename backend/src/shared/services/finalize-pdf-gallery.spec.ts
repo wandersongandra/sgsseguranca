@@ -258,25 +258,27 @@ describe('finalize-pdf-gallery quality checks (5a, 5b, 5c)', () => {
 
     it('exige correspondência de código mesmo nas 5 amostras isentas de token=', () => {
       const brokenExemptPage = makePage(3, [
-        { y: 40, text: 'Código: NC-2026-CERTO001' },
+        { y: 40, text: 'Código: APR-2026-CERTO001' },
         {
           y: 600,
-          text: 'https://sgs.test.invalid/validar/NC-2026-ERRADO99',
+          text: 'https://sgs.test.invalid/validar/APR-2026-ERRADO99',
           x: 320,
         },
       ]);
 
       expect(
-        finalizer.OFFICIAL_TOKEN_EXEMPT_PDFS.has('nc-template-final.pdf'),
+        finalizer.OFFICIAL_TOKEN_EXEMPT_PDFS.has(
+          'apr-template-final-assinada.pdf',
+        ),
       ).toBe(true);
 
       const broken = finalizer.checkValidationUrls(
-        'nc-template-final.pdf',
+        'apr-template-final-assinada.pdf',
         [brokenExemptPage],
-        'Código: NC-2026-CERTO001',
+        'Código: APR-2026-CERTO001',
       );
       expect(broken.ok).toBe(false);
-      expect(broken.violations.join(' ')).toContain('NC-2026-ERRADO99');
+      expect(broken.violations.join(' ')).toContain('APR-2026-ERRADO99');
     });
 
     it('aprova URLs oficiais quebradas em múltiplas linhas e URLs relativas da APR da API', () => {

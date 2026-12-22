@@ -51,7 +51,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
   it("Training Certificate preserves NR-1 fields verbatim, CNPJ cell, criticidade, validade & matching header/body status", async () => {
     const { doc, calls } = createRecordingDoc();
     const ctx = createPdfContext(doc, "training");
-    ctx.standardLayout = true;
 
     const expiry = new Date(Date.now() + 20 * 86400000).toISOString();
     const completion = new Date(Date.now() - 10 * 86400000).toISOString();
@@ -137,7 +136,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
   it("CAT keeps every field and label verbatim, matching Nº and accented status in header and body", async () => {
     const { doc, calls } = createRecordingDoc();
     const ctx = createPdfContext(doc, "compliance");
-    ctx.standardLayout = true;
 
     const cat = {
       id: "cat-c2-001",
@@ -218,7 +216,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
   it("Audit and Dossiers (Employee + Site) render CNPJ, status, accents and no banned copy", async () => {
     const { doc: auditDoc, calls: auditCalls } = createRecordingDoc();
     const auditCtx = createPdfContext(auditDoc, "compliance");
-    auditCtx.standardLayout = true;
     auditCtx.y = applyInstitutionalDocumentHeader(auditCtx, {
       title: "RELATÓRIO DE AUDITORIA",
       subtitle: "",
@@ -274,7 +271,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
 
     const { doc: empDoc, calls: empCalls } = createRecordingDoc();
     const empCtx = createPdfContext(empDoc, "compliance");
-    empCtx.standardLayout = true;
     empCtx.y = applyInstitutionalDocumentHeader(empCtx, {
       title: "DOSSIÊ DE SST - COLABORADOR",
       subtitle: "",
@@ -368,7 +364,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
   it("drawMetadataGrid never leaves a single widow row on a continuation page", () => {
     const { doc, calls } = createRecordingDoc();
     const ctx = createPdfContext(doc, "operational");
-    ctx.standardLayout = true;
     ctx.pageTop = 36;
     // Position near bottom so 3 rows fit and 1 would otherwise spill as a widow row
     ctx.y = 205;
@@ -400,7 +395,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
   it("drawMetadataGrid keeps short grids (<= 3 rows) together on the next page instead of splitting", () => {
     const { doc, calls } = createRecordingDoc();
     const ctx = createPdfContext(doc, "operational");
-    ctx.standardLayout = true;
     ctx.pageTop = 36;
     ctx.y = 235;
 
@@ -434,7 +428,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
     // Audit with missing company object and ID-shaped site name
     const { doc: audDoc, calls: audCalls } = createRecordingDoc();
     const audCtx = createPdfContext(audDoc, "compliance");
-    audCtx.standardLayout = true;
     await drawAuditBlueprint(
       audCtx,
       autoTable as never,
@@ -464,7 +457,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
     // Training with missing company relation (only company_id)
     const { doc: trnDoc, calls: trnCalls } = createRecordingDoc();
     const trnCtx = createPdfContext(trnDoc, "training");
-    trnCtx.standardLayout = true;
     await drawTrainingBlueprint(
       trnCtx,
       autoTable as never,
@@ -490,7 +482,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
     // CAT with ID-shaped company_id and site
     const { doc: catDoc, calls: catCalls } = createRecordingDoc();
     const catCtx = createPdfContext(catDoc, "compliance");
-    catCtx.standardLayout = true;
     await drawCatBlueprint(
       catCtx,
       autoTable as never,
@@ -517,7 +508,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
   it("Audit fits cleanly in 2 pages with verification block on page 2", async () => {
     const { doc, calls } = createRecordingDoc();
     const ctx = createPdfContext(doc, "compliance");
-    ctx.standardLayout = true;
     ctx.decoratePage = (c) =>
       applyInstitutionalDocumentHeader(c, {
         title: "RELATÓRIO DE AUDITORIA DE SST",

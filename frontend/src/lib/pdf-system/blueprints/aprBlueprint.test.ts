@@ -1,8 +1,6 @@
 import { drawAprBlueprint, resolveAprRiskRows } from "./aprBlueprint";
 
-const drawDocumentIdentityRail = jest.fn();
 const drawEvidenceGallery = jest.fn().mockResolvedValue(undefined);
-const drawExecutiveSummaryStrip = jest.fn();
 const drawGovernanceClosingBlock = jest.fn().mockResolvedValue(undefined);
 const drawMetadataGrid = jest.fn();
 const drawNarrativeSection = jest.fn();
@@ -10,11 +8,7 @@ const drawParticipantTable = jest.fn();
 const drawRiskTable = jest.fn();
 
 jest.mock("../components", () => ({
-  drawDocumentIdentityRail: (...args: unknown[]) =>
-    drawDocumentIdentityRail(...args),
   drawEvidenceGallery: (...args: unknown[]) => drawEvidenceGallery(...args),
-  drawExecutiveSummaryStrip: (...args: unknown[]) =>
-    drawExecutiveSummaryStrip(...args),
   drawGovernanceClosingBlock: (...args: unknown[]) =>
     drawGovernanceClosingBlock(...args),
   drawMetadataGrid: (...args: unknown[]) => drawMetadataGrid(...args),

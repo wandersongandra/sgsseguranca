@@ -34,7 +34,6 @@ export async function generateArrPdf(
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, 'operational');
-  ctx.standardLayout = true;
   ctx.isDraft = Boolean(options?.draftWatermark);
 
   const validationContext = await resolveValidationContext('arrs', arr.id);

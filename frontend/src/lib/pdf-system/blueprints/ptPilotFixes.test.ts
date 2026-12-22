@@ -125,7 +125,6 @@ async function renderPilotPt(pt: Pt, validationCode: string) {
 
   applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "critical");
-  ctx.standardLayout = true;
   const company = (pt as Pt & { company?: { razao_social?: string } }).company;
   ctx.y = applyInstitutionalDocumentHeader(ctx, {
     title: "PERMISSÃO DE TRABALHO",

@@ -2,8 +2,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { performance } from 'node:perf_hooks';
 import { PDFParse } from 'pdf-parse';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import {
   syntheticCnpj,
   syntheticCpf,
@@ -121,16 +119,6 @@ const galleryTemplateMetadata: Record<
     endpoint:
       'frontend/src/lib/pdf/checklistGenerator.ts (gerador de modelo; sem HTTP)',
   },
-  'relatorio-fotografico-template-com-fotos.pdf': {
-    document: 'Relatório fotográfico · modelo com fotos',
-    endpoint:
-      'frontend/src/lib/pdf-system/blueprints/photographicReportBlueprint.ts (modelo)',
-  },
-  'nc-template-final.pdf': {
-    document: 'NC · final',
-    endpoint:
-      'frontend/src/lib/pdf/nonConformityGenerator.ts (gerador de modelo; sem HTTP)',
-  },
   'auditoria-template-final.pdf': {
     document: 'Auditoria · final',
     endpoint:
@@ -191,11 +179,6 @@ const galleryTemplateMetadata: Record<
     endpoint:
       'frontend/src/lib/pdf/ptGenerator.ts (gerador de modelo; rascunho sem HTTP)',
   },
-  'nc-template-rascunho.pdf': {
-    document: 'NC · rascunho',
-    endpoint:
-      'frontend/src/lib/pdf/nonConformityGenerator.ts (gerador de modelo; rascunho sem HTTP)',
-  },
   'checklist-template-rascunho.pdf': {
     document: 'Checklist · rascunho',
     endpoint:
@@ -235,11 +218,6 @@ const galleryTemplateMetadata: Record<
     document: 'RDO · final assinado (sem logo)',
     endpoint:
       'frontend/src/lib/pdf/rdoGenerator.ts (gerador de modelo sem logo; fallback)',
-  },
-  'nc-template-texto-longo.pdf': {
-    document: 'NC · final (texto longo 10.000 chars)',
-    endpoint:
-      'frontend/src/lib/pdf/nonConformityGenerator.ts (gerador de modelo; texto longo sem truncamento)',
   },
   'pt-template-texto-longo.pdf': {
     document: 'PT · final (texto longo)',
@@ -344,10 +322,6 @@ function writePdfBuffer(buffer: Buffer, filename: string) {
   fs.writeFileSync(`${outputDir}${path.sep}${safeFilename}`, buffer);
 }
 
-function writePdf(doc: jsPDF, filename: string) {
-  writePdfBuffer(Buffer.from(doc.output('arraybuffer')), filename);
-}
-
 function recordTemplatePdf(filename: string, elapsedMs: number) {
   const metadata = galleryTemplateMetadata[filename];
   if (!metadata) {
@@ -410,7 +384,7 @@ async function main() {
   // Importa pdf-system, o cliente de API e os geradores reais após congelar o
   // relógio e definir NEXT_PUBLIC_API_URL / NEXT_PUBLIC_APP_URL.
   const [
-    pdfSystem,
+    { formatDateTime },
     { default: api },
     { clearCompanyLogoCache, resolveCompanyLogoDataUrl },
     { ddsService },
@@ -446,51 +420,6 @@ async function main() {
     import('../../frontend/src/lib/pdf/dailyReportGenerator'),
     import('../../frontend/src/lib/pdf/monthlyReportGenerator'),
   ]);
-
-  const {
-    applyFooterGovernance,
-    applyInstitutionalDocumentHeader,
-    applyWinAnsiFallbackToDoc,
-    buildDocumentCode,
-    buildValidationUrl,
-    createPdfContext,
-    drawNcBlueprint,
-    drawPageBackground,
-    drawPhotographicReportBlueprint,
-    formatDate,
-    formatDateTime,
-    resolveCompanyNameWithoutCnpj,
-  } = pdfSystem;
-
-  async function renderLegacyDocument(
-    filename: string,
-    variant:
-      'critical' | 'operational' | 'photographic' | 'compliance' | 'training',
-    prefix: string,
-    reference: string,
-    orientation: 'portrait' | 'landscape',
-    draw: (
-      ctx: ReturnType<typeof createPdfContext>,
-      code: string,
-    ) => Promise<void>,
-    draft = false,
-  ) {
-    const startedAt = performance.now();
-    const doc = new jsPDF({ orientation, unit: 'mm', format: 'a4' });
-    const ctx = createPdfContext(doc, variant);
-    ctx.isDraft = draft;
-    const code = buildDocumentCode(prefix, reference);
-    drawPageBackground(ctx);
-    await draw(ctx, code);
-    applyFooterGovernance(ctx, {
-      code,
-      generatedAt: formatDateTime(FROZEN_CLOCK_ISO),
-      draft,
-    });
-    writePdf(doc, filename);
-    recordTemplatePdf(filename, performance.now() - startedAt);
-    return Buffer.from(doc.output('arraybuffer'));
-  }
 
   let logoAvailable = true;
   const stubStats = {
@@ -1374,135 +1303,6 @@ async function main() {
     ],
   };
 
-  const inspection = {
-    id: 'ins-homolog-001',
-    company_id: 'EMP-001',
-    client_id: 'CLIENT-001',
-    project_id: 'SITE-001',
-    client_name: syntheticCompanyName,
-    project_name: 'Unidade Sintética Norte',
-    unit_name: 'Galpao de manutencao',
-    location: 'Frente de troca de luminarias',
-    activity_type: 'Manutencao de infraestrutura industrial',
-    report_tone: 'Preventivo',
-    area_status: 'Area controlada',
-    shift: 'Diurno',
-    start_date: FROZEN_CLOCK_ISO,
-    end_date: null,
-    start_time: '08:30',
-    end_time: '11:30',
-    responsible_name: 'Pessoa Fictícia 02',
-    contractor_company: syntheticCompanyName,
-    general_observations:
-      'Registrar condicoes de trabalho em altura e adequacao de protecoes coletivas.',
-    ai_summary:
-      'A frente apresenta condicoes de execucao com necessidade de ajuste imediato no isolamento.',
-    final_conclusion:
-      'Completar o isolamento e validar a ancoragem antes da continuidade do servico.',
-    status: 'Analisado',
-    created_by: 'USR-004',
-    created_at: FROZEN_CLOCK_ISO,
-    updated_at: FROZEN_CLOCK_ISO,
-    day_count: 1,
-    image_count: 2,
-    export_count: 0,
-    last_exported_at: null,
-    days: [
-      {
-        id: 'ins-day-001',
-        report_id: 'ins-homolog-001',
-        activity_date: FROZEN_CLOCK_ISO,
-        day_summary:
-          'Registro da frente de trabalho antes da liberacao operacional.',
-        created_at: FROZEN_CLOCK_ISO,
-        updated_at: FROZEN_CLOCK_ISO,
-        image_count: 2,
-      },
-    ],
-    images: [
-      {
-        id: 'ins-image-001',
-        report_id: 'ins-homolog-001',
-        report_day_id: 'ins-day-001',
-        image_url: syntheticPhotoDataUrl,
-        download_url: syntheticPhotoDataUrl,
-        image_order: 1,
-        manual_caption: 'Plataforma posicionada para manutencao.',
-        ai_title: 'Frente de trabalho preparada',
-        ai_description: 'Plataforma posicionada para manutencao.',
-        ai_positive_points: ['Equipamento posicionado na area prevista.'],
-        ai_technical_assessment:
-          'Validar isolamento antes do inicio da atividade.',
-        ai_condition_classification: 'Atencao',
-        ai_recommendations: ['Completar o isolamento lateral.'],
-        created_at: FROZEN_CLOCK_ISO,
-        updated_at: FROZEN_CLOCK_ISO,
-      },
-      {
-        id: 'ins-image-002',
-        report_id: 'ins-homolog-001',
-        report_day_id: 'ins-day-001',
-        image_url: syntheticPhotoDataUrl,
-        download_url: syntheticPhotoDataUrl,
-        image_order: 2,
-        manual_caption: 'Barreira lateral incompleta junto ao corredor.',
-        ai_title: 'Isolamento lateral pendente',
-        ai_description: 'Barreira lateral incompleta junto ao corredor.',
-        ai_positive_points: null,
-        ai_technical_assessment:
-          'A segregacao deve ser concluida antes da liberacao.',
-        ai_condition_classification: 'Nao conforme',
-        ai_recommendations: ['Instalar barreira continua no corredor.'],
-        created_at: FROZEN_CLOCK_ISO,
-        updated_at: FROZEN_CLOCK_ISO,
-      },
-    ],
-    exports: [],
-  };
-
-  const nc = {
-    id: 'nc-homolog-001',
-    codigo_nc: 'NC-2026-009',
-    tipo: 'Seguranca operacional',
-    data_identificacao: FROZEN_CLOCK_ISO,
-    local_setor_area: 'Galpao de manutencao',
-    atividade_envolvida: 'Troca de luminarias',
-    responsavel_area: 'Responsável Sintético 01',
-    auditor_responsavel: 'Pessoa Fictícia 02',
-    classificacao: ['Critica'],
-    descricao:
-      'Isolamento lateral insuficiente em frente de trabalho em altura.',
-    evidencia_observada:
-      'Fluxo de pessoas ao lado da plataforma sem segregacao completa.',
-    condicao_insegura: 'Barreira incompleta',
-    requisito_nr: 'NR-35',
-    requisito_item: 'Analise preliminar e protecao coletiva',
-    risco_perigo: 'Queda de materiais',
-    risco_associado: 'Atingimento de terceiros',
-    risco_nivel: 'Critico',
-    acao_imediata_descricao: 'Interditar frente ate completar isolamento',
-    acao_imediata_data: FROZEN_CLOCK_ISO,
-    acao_imediata_responsavel: 'Lider de manutencao',
-    acao_imediata_status: 'Pendente',
-    acao_definitiva_descricao:
-      'Padronizar kit de isolamento para trabalhos em altura',
-    acao_definitiva_prazo: isoOffset(7 * 86400000),
-    acao_definitiva_responsavel: 'Responsável Sintético 01',
-    verificacao_resultado: 'Aguardando tratativa e validacao de campo.',
-    status: 'ABERTA',
-    observacoes_gerais: 'Ocorrencia aberta a partir de inspecao de campo.',
-    assinatura_responsavel_area: null,
-    assinatura_tecnico_auditor: null,
-    assinatura_gestao: null,
-    company_id: 'EMP-001',
-    company: {
-      razao_social: syntheticCompanyName,
-      cnpj: formatCnpj(syntheticCnpjValue),
-    },
-    site_id: 'SITE-001',
-    site: { nome: 'Unidade Sintética Norte' },
-  };
-
   const audit = {
     id: 'aud-homolog-001',
     titulo: 'Auditoria interna de SST',
@@ -2035,77 +1835,6 @@ async function main() {
     }),
   );
 
-  // --- Relatório fotográfico (bloco legado — removido na PR 3) ---
-  currentDocument = 'relatorio-fotografico-template-com-fotos.pdf';
-  await renderLegacyDocument(
-    'relatorio-fotografico-template-com-fotos.pdf',
-    'photographic',
-    'INS',
-    inspection.id,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'RELATÓRIO FOTOGRÁFICO',
-        subtitle: '',
-        code,
-        codeLabel: 'Código',
-        date: formatDate(inspection.start_date),
-        dateLabel: 'Data',
-        status: inspection.status,
-        version: '1',
-        company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
-        site: inspection.project_name,
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawPhotographicReportBlueprint(
-        ctx,
-        autoTable,
-        inspection as any,
-        code,
-        buildValidationUrl(code),
-        async (item) => item.source || null,
-      );
-    },
-  );
-
-  // --- NC (bloco legado — removido na PR 3) ---
-  currentDocument = 'nc-template-final.pdf';
-  await renderLegacyDocument(
-    'nc-template-final.pdf',
-    'compliance',
-    'NC',
-    nc.codigo_nc,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'RELATÓRIO DE NÃO CONFORMIDADE',
-        subtitle: '',
-        code,
-        codeLabel: 'Código',
-        date: formatDate(nc.data_identificacao),
-        dateLabel: 'Data',
-        status: 'Aberta',
-        version: '1',
-        company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
-        site: nc.site?.nome || nc.local_setor_area,
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawNcBlueprint(
-        ctx,
-        autoTable,
-        nc as any,
-        code,
-        buildValidationUrl(code),
-      );
-    },
-  );
-
   // --- Auditoria (gerador real) ---
   currentDocument = 'auditoria-template-final.pdf';
   await emitFromGenerator('auditoria-template-final.pdf', () =>
@@ -2248,43 +1977,6 @@ async function main() {
         draftWatermark: false,
       }),
     ),
-  );
-
-  // --- NC rascunho (bloco legado — removido na PR 3) ---
-  currentDocument = 'nc-template-rascunho.pdf';
-  const ncDraft = { ...nc, status: 'Aberta' };
-  await renderLegacyDocument(
-    'nc-template-rascunho.pdf',
-    'compliance',
-    'NC',
-    nc.codigo_nc,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'RELATÓRIO DE NÃO CONFORMIDADE',
-        subtitle: '',
-        code,
-        codeLabel: 'Código',
-        date: formatDate(ncDraft.data_identificacao),
-        dateLabel: 'Data',
-        status: 'Aberta',
-        version: '1',
-        company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
-        site: ncDraft.site?.nome || ncDraft.local_setor_area,
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawNcBlueprint(
-        ctx,
-        autoTable,
-        ncDraft as any,
-        code,
-        buildValidationUrl(code),
-      );
-    },
-    true,
   );
 
   currentDocument = 'checklist-template-rascunho.pdf';
@@ -2431,56 +2123,6 @@ async function main() {
     );
     return words.size;
   };
-
-  // Variante de texto longo: NC com acoes de 10.000 caracteres (bloco legado — removido na PR 3)
-  const ncLongImediata = buildLongNarrative('NCIMEDIATA', 10_000);
-  const ncLongDefinitiva = buildLongNarrative('NCDEFINITIVA', 10_000);
-  const ncLongPreventiva = buildLongNarrative('NCPREVENTIVA', 10_000);
-  const ncLong = {
-    ...nc,
-    codigo_nc: 'NC-2026-LONG-001',
-    acao_imediata_descricao: ncLongImediata,
-    acao_definitiva_descricao: ncLongDefinitiva,
-    acao_preventiva_medidas: ncLongPreventiva,
-  };
-  currentDocument = 'nc-template-texto-longo.pdf';
-  const ncLongPdf = await renderLegacyDocument(
-    'nc-template-texto-longo.pdf',
-    'compliance',
-    'NC',
-    ncLong.codigo_nc,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'RELATÓRIO DE NÃO CONFORMIDADE',
-        subtitle: '',
-        code,
-        codeLabel: 'Código',
-        date: formatDate(ncLong.data_identificacao),
-        dateLabel: 'Data',
-        status: 'Aberta',
-        version: '1',
-        company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
-        site: ncLong.site?.nome || ncLong.local_setor_area,
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawNcBlueprint(
-        ctx,
-        autoTable,
-        ncLong as any,
-        code,
-        buildValidationUrl(code),
-      );
-    },
-  );
-  await assertAllWordsPresentInPdf(
-    ncLongPdf,
-    'nc-template-texto-longo.pdf',
-    `${ncLongImediata} ${ncLongDefinitiva} ${ncLongPreventiva}`,
-  );
 
   // Variante de texto longo: PT (gerador real)
   const ptLongDesc = buildLongNarrative('PTLONGO', 3_500);

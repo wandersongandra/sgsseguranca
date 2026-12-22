@@ -53,7 +53,6 @@ export async function generateAprPdf(
   applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "compliance");
   ctx.isDraft = Boolean(options?.draftWatermark);
-  ctx.standardLayout = true;
 
   const code = buildDocumentCode(
     "APR",

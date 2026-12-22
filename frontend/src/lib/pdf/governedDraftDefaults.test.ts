@@ -3,7 +3,6 @@ import { generateAuditPdf } from './auditGenerator';
 import { generateCatPdf } from './catGenerator';
 import { generateChecklistPdf } from './checklistGenerator';
 import { generateDossierPdf } from './dossierGenerator';
-import { generateNonConformityPdf } from './nonConformityGenerator';
 
 const mockApplyFooterGovernance = (
   jest.requireMock('@/lib/pdf-system') as { applyFooterGovernance: jest.Mock }
@@ -50,7 +49,6 @@ jest.mock('@/lib/pdf-system', () => ({
   drawCatBlueprint: jest.fn(async () => undefined),
   drawChecklistBlueprint: jest.fn(async () => undefined),
   drawDossierBlueprint: jest.fn(async () => undefined),
-  drawNcBlueprint: jest.fn(async () => undefined),
   extractCompanyCnpj: jest.fn(() => ''),
   formatChecklistDocumentStatus: jest.fn((value: unknown) => String(value ?? '')),
   formatDate: jest.fn(() => '05/05/2026'),
@@ -161,27 +159,6 @@ describe('governed pdf draft defaults', () => {
           siteName: 'Obra Central',
           status: true,
         },
-      } as never,
-      { save: false, output: 'base64' },
-    );
-
-    expect(mockApplyFooterGovernance).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ draft: false }),
-    );
-  });
-
-  it('gera NC sem watermark de rascunho por default', async () => {
-    await generateNonConformityPdf(
-      {
-        id: 'nc-1',
-        codigo_nc: 'NC-001',
-        data_identificacao: '2026-05-05',
-        status: 'Aberta',
-        company_id: 'company-1',
-        local_setor_area: 'Setor A',
-        company: { razao_social: 'Empresa Demo', logo_url: null },
-        site: { id: 'site-1', nome: 'Obra Central' },
       } as never,
       { save: false, output: 'base64' },
     );

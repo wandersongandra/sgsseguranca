@@ -222,37 +222,16 @@ function renderMetadataChunk(
   const totalHeight =
     TITLE_BAR_HEIGHT + chunk.reduce((sum, row) => sum + row.rowHeight, 0);
 
-  if (ctx.standardLayout) {
-    doc.setFillColor(255, 255, 255);
-    doc.setDrawColor(203, 213, 225);
-    doc.setLineWidth(0.18);
-    doc.rect(margin, ctx.y, contentWidth, totalHeight, "FD");
-    doc.setFillColor(31, 78, 121);
-    doc.rect(margin, ctx.y, contentWidth, TITLE_BAR_HEIGHT, "FD");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8.5);
-    doc.setTextColor(255, 255, 255);
-    doc.text(title.toUpperCase(), margin + 3.5, ctx.y + 6.8);
-  } else {
-    doc.setFillColor(...theme.tone.surface);
-    doc.setDrawColor(...theme.tone.borderStrong);
-    doc.setLineWidth(0.24);
-    doc.rect(margin, ctx.y, contentWidth, totalHeight, "FD");
-    doc.setFillColor(...theme.tone.brandStrong);
-    doc.rect(margin, ctx.y, contentWidth, 2.1, "F");
-    doc.setDrawColor(...theme.tone.border);
-    doc.setLineWidth(0.18);
-    doc.line(
-      margin,
-      ctx.y + TITLE_BAR_HEIGHT,
-      margin + contentWidth,
-      ctx.y + TITLE_BAR_HEIGHT,
-    );
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(theme.typography.headingSm);
-    doc.setTextColor(...theme.tone.textPrimary);
-    doc.text(title, margin + 4, ctx.y + 7);
-  }
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.18);
+  doc.rect(margin, ctx.y, contentWidth, totalHeight, "FD");
+  doc.setFillColor(31, 78, 121);
+  doc.rect(margin, ctx.y, contentWidth, TITLE_BAR_HEIGHT, "FD");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8.5);
+  doc.setTextColor(255, 255, 255);
+  doc.text(title.toUpperCase(), margin + 3.5, ctx.y + 6.8);
 
   let cursorY = ctx.y + TITLE_BAR_HEIGHT;
   chunk.forEach((row, rowIndex) => {
@@ -320,9 +299,7 @@ function tryCompactGridToAvoidWidow(
 }
 
 function getTopBound(ctx: PdfContext): number {
-  return ctx.standardLayout
-    ? Math.max(PDF_SAFE_TOP, ctx.pageTop ?? ctx.margin)
-    : Math.max(PDF_SAFE_TOP, ctx.margin);
+  return Math.max(PDF_SAFE_TOP, ctx.pageTop ?? ctx.margin);
 }
 
 function shouldKeepShortGridTogether(
@@ -331,12 +308,7 @@ function shouldKeepShortGridTogether(
   isContinuation: boolean,
   topBound: number,
 ): boolean {
-  return (
-    Boolean(ctx.standardLayout) &&
-    !isContinuation &&
-    rowGroups.length <= 3 &&
-    ctx.y > topBound
-  );
+  return !isContinuation && rowGroups.length <= 3 && ctx.y > topBound;
 }
 
 function collectFittingChunk(
@@ -396,7 +368,7 @@ function resolveWidowRowAdjustment(
     isContinuation,
   } = params;
 
-  if (!ctx.standardLayout || rowGroups.length - nextCursor !== 1) {
+  if (rowGroups.length - nextCursor !== 1) {
     return { action: "render", nextCursor };
   }
 

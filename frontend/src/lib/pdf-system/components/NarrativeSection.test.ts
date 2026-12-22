@@ -69,7 +69,7 @@ describe("drawNarrativeSection", () => {
 
     expect(doc.addPage).toHaveBeenCalled();
     expect(doc.text).toHaveBeenCalledWith(
-      "Contexto tecnico (continuação)",
+      "CONTEXTO TECNICO (CONTINUAÇÃO)",
       expect.any(Number),
       expect.any(Number),
     );

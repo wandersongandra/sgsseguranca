@@ -2,7 +2,15 @@ import QRCode from "qrcode";
 import type { PdfContext } from "../core/types";
 import { ensureSpace, getRemainingHeight, moveY } from "../core/grid";
 import { formatDate, sanitize } from "../core/format";
-import type { AuthoritySignature } from "./AuthoritySignatureBlock";
+
+export type AuthoritySignature = {
+  label: string;
+  name?: string;
+  role?: string;
+  date?: string;
+  image?: string | null;
+  signatureType?: string;
+};
 
 type PdfRgb = [number, number, number];
 
@@ -167,24 +175,20 @@ function estimateValidationPanelHeight(
   const subtitleLines = subtitle
     ? (ctx.doc.splitTextToSize(subtitle, textWidth) as string[])
     : [];
-  if (ctx.standardLayout) {
-    ctx.doc.setFont("helvetica", "bold");
-    ctx.doc.setFontSize(ctx.theme.typography.bodySm);
-  }
-  const codeLines = ctx.standardLayout
-    ? wrapTextToWidth(ctx.doc, `Código: ${sanitize(code)}`, textWidth)
-    : (ctx.doc.splitTextToSize(
-        `Código: ${wrapLongToken(sanitize(code), 24)}`,
-        textWidth,
-      ) as string[]);
-  const urlLines =
-    ctx.standardLayout && url
-      ? (() => {
-          ctx.doc.setFont("helvetica", "normal");
-          ctx.doc.setFontSize(6.5);
-          return wrapUrlToWidth(ctx.doc, url, textWidth);
-        })()
-      : [];
+  ctx.doc.setFont("helvetica", "bold");
+  ctx.doc.setFontSize(ctx.theme.typography.bodySm);
+  const codeLines = wrapTextToWidth(
+    ctx.doc,
+    `Código: ${sanitize(code)}`,
+    textWidth,
+  );
+  const urlLines = url
+    ? (() => {
+        ctx.doc.setFont("helvetica", "normal");
+        ctx.doc.setFontSize(6.5);
+        return wrapUrlToWidth(ctx.doc, url, textWidth);
+      })()
+    : [];
   const hashLines = hash
     ? (ctx.doc.splitTextToSize(
         `Hash: ${wrapLongToken(hash, 28)}`,
@@ -193,13 +197,13 @@ function estimateValidationPanelHeight(
     : [];
 
   return Math.max(
-    ctx.standardLayout ? 40 : 36,
+    40,
     13 +
       subtitleLines.length * 3.4 +
       codeLines.length * 3.4 +
       urlLines.length * 3.1 +
       hashLines.length * 3 +
-      (ctx.standardLayout ? 11 : 9),
+      11,
   );
 }
 
@@ -341,12 +345,11 @@ function drawValidationPanel(
   hash: string | undefined,
   qrDataUrl: string,
   draft: boolean,
-  palette: ClosingPalette,
   url?: string,
 ) {
   const { doc, theme } = ctx;
 
-  drawValidationFrame(ctx, x, y, width, height, palette);
+  drawValidationFrame(ctx, x, y, width, height);
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(theme.typography.caption);
@@ -366,18 +369,11 @@ function drawValidationPanel(
   const subtitleLines = subtitle
     ? (doc.splitTextToSize(subtitle, textWidth) as string[])
     : [];
-  // Piloto: quebra o código pela largura real disponível (getTextWidth), sem
+  // Quebra o código pela largura real disponível (getTextWidth), sem
   // ultrapassar a borda da caixa de verificação. Mede com a mesma fonte/corpo do desenho.
-  if (ctx.standardLayout) {
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(theme.typography.bodySm);
-  }
-  const codeLines = ctx.standardLayout
-    ? wrapTextToWidth(doc, `Código: ${sanitize(code)}`, textWidth)
-    : (doc.splitTextToSize(
-        `Código: ${wrapLongToken(sanitize(code), 24)}`,
-        textWidth,
-      ) as string[]);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(theme.typography.bodySm);
+  const codeLines = wrapTextToWidth(doc, `Código: ${sanitize(code)}`, textWidth);
   const hashLines = hash
     ? (doc.splitTextToSize(
         `Hash: ${wrapLongToken(hash, 28)}`,
@@ -395,7 +391,7 @@ function drawValidationPanel(
     url,
   });
 
-  drawValidationStatus(ctx, x, y, width, height, draft);
+  drawValidationStatus(ctx, x, y, height, draft);
 }
 
 function drawValidationFrame(
@@ -404,22 +400,12 @@ function drawValidationFrame(
   y: number,
   width: number,
   height: number,
-  palette: ClosingPalette,
 ) {
-  const { doc, theme } = ctx;
+  const { doc } = ctx;
 
-  if (ctx.standardLayout) {
-    doc.setDrawColor(203, 213, 225);
-  } else {
-    doc.setDrawColor(...theme.tone.border);
-  }
-  doc.setLineWidth(ctx.standardLayout ? 0.18 : 0.2);
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.18);
   doc.rect(x, y, width, height, "S");
-
-  if (!ctx.standardLayout) {
-    doc.setFillColor(...palette.accent);
-    doc.rect(x, y, 1.8, height, "F");
-  }
 }
 
 function drawValidationTextLines(
@@ -453,9 +439,8 @@ function drawValidationTextLines(
   doc.setTextColor(...theme.tone.textPrimary);
   doc.text(codeLines, textX, codeY);
 
-  // Fora do piloto mantém o deslocamento original de main (+2).
-  let nextY = codeY + codeLines.length * 3.5 + (ctx.standardLayout ? 1.5 : 2);
-  if (ctx.standardLayout && url) {
+  let nextY = codeY + codeLines.length * 3.5 + 1.5;
+  if (url) {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(6.5);
     // URL em tinta escura (#0F172A), 6.5 pt, quebrada dentro da caixa (legível em P&B).
@@ -477,67 +462,33 @@ function drawValidationStatus(
   ctx: PdfContext,
   x: number,
   y: number,
-  width: number,
   height: number,
   draft: boolean,
 ) {
-  const { doc, theme } = ctx;
+  const { doc } = ctx;
 
-  if (ctx.standardLayout) {
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7);
-    doc.setTextColor(15, 23, 42);
-    doc.text(
-      draft ? "Status: Rascunho — prévia não oficial" : "Status: Documento final válido",
-      x + 4.5,
-      y + height - 3.2,
-    );
-  } else {
-    const badgeLabel = draft ? "RASCUNHO" : "DOCUMENTO VÁLIDO";
-    const badgeColor: PdfRgb = draft ? [180, 83, 9] : [22, 101, 52];
-    const badgeW = draft ? 21 : 31;
-
-    doc.setFillColor(...badgeColor);
-    doc.rect(x + width - badgeW - 4, y + height - 8.2, badgeW, 5.2, "F");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(theme.typography.caption);
-    doc.setTextColor(255, 255, 255);
-    doc.text(badgeLabel, x + width - badgeW / 2 - 4, y + height - 4.6, {
-      align: "center",
-    });
-  }
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(7);
+  doc.setTextColor(15, 23, 42);
+  doc.text(
+    draft ? "Status: Rascunho — prévia não oficial" : "Status: Documento final válido",
+    x + 4.5,
+    y + height - 3.2,
+  );
 }
 
-function drawClosingSectionHeader(
-  ctx: PdfContext,
-  title: string,
-  palette: ClosingPalette,
-) {
-  const { doc, margin, contentWidth, theme } = ctx;
+function drawClosingSectionHeader(ctx: PdfContext, title: string) {
+  const { doc, margin, contentWidth } = ctx;
 
-  if (ctx.standardLayout) {
-    // Variante B ("SGS forte"): barra industrialBlue (#1F4E79) com texto branco (#FFFFFF)
-    doc.setFillColor(31, 78, 121);
-    doc.setDrawColor(31, 78, 121);
-    doc.setLineWidth(0.18);
-    doc.rect(margin, ctx.y, contentWidth, 8.8, "FD");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8.5);
-    doc.setTextColor(255, 255, 255);
-    doc.text(title.toUpperCase(), margin + 3.5, ctx.y + 6);
-  } else {
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(theme.typography.headingSm);
-    doc.setTextColor(...theme.tone.textPrimary);
-    doc.text(title, margin, ctx.y + 5.8);
-
-    doc.setDrawColor(...palette.accent);
-    doc.setLineWidth(0.45);
-    doc.line(margin, ctx.y + 8.5, margin + 30, ctx.y + 8.5);
-    doc.setDrawColor(...theme.tone.border);
-    doc.setLineWidth(0.18);
-    doc.line(margin + 32, ctx.y + 8.5, margin + contentWidth, ctx.y + 8.5);
-  }
+  // Variante B ("SGS forte"): barra industrialBlue (#1F4E79) com texto branco (#FFFFFF)
+  doc.setFillColor(31, 78, 121);
+  doc.setDrawColor(31, 78, 121);
+  doc.setLineWidth(0.18);
+  doc.rect(margin, ctx.y, contentWidth, 8.8, "FD");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8.5);
+  doc.setTextColor(255, 255, 255);
+  doc.text(title.toUpperCase(), margin + 3.5, ctx.y + 6);
 }
 
 function drawSignatureContinuationHeader(
@@ -598,7 +549,7 @@ export async function drawGovernanceClosingBlock(
   } = layout;
   const { remainingSignatures } = layout;
 
-  drawClosingSectionHeader(ctx, title, palette);
+  drawClosingSectionHeader(ctx, title);
 
   const innerY = ctx.y + 11.5;
   if (hasSignatures) {
@@ -627,7 +578,6 @@ export async function drawGovernanceClosingBlock(
     options.hash,
     qrDataUrl,
     options.draft ?? Boolean(ctx.isDraft),
-    palette,
     options.url,
   );
 
@@ -678,8 +628,8 @@ function computeClosingLayout(
     : 0;
   let firstSignatures = signatures.slice(0, firstSignatureCount);
   let remainingSignatures = signatures.slice(firstSignatureCount);
-  const headerAllowance = ctx.standardLayout ? 11.5 : 15;
-  const spaceBuffer = ctx.standardLayout ? 1 : 4;
+  const headerAllowance = 11.5;
+  const spaceBuffer = 1;
   let bodyHeight = Math.max(
     estimateSignaturePanelHeight(firstSignatures),
     validationH,

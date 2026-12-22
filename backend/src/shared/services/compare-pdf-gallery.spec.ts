@@ -10,14 +10,12 @@ const comparator = require('../../../scripts/compare-pdf-gallery.cjs') as {
   diffDocumentTokens: (
     beforeTokens: Set<string>,
     afterTokens: Set<string>,
-    globalAllow: Set<string>,
-    docAllow: Set<string>,
     options?: {
       afterCompactText?: string;
       afterDehyphenatedCompactText?: string;
       deltaDays?: number;
     },
-  ) => { allowlistedMissing: string[]; unexpectedMissing: string[] };
+  ) => { unexpectedMissing: string[] };
   isApiDocument: (
     slug: string,
     manifest?: {
@@ -71,50 +69,79 @@ const comparator = require('../../../scripts/compare-pdf-gallery.cjs') as {
 
 describe('compare-pdf-gallery data-loss version normalization', () => {
   it('treats vN and Rev. N as equivalent data tokens', () => {
-    const before = comparator.tokenizePdfText(
-      'Versão v1 emitida em 19/03/2026',
-    );
+    const before = comparator.tokenizePdfText('v1 emitida em 19/03/2026');
     const after = comparator.tokenizePdfText('Rev. 1 emitida em 19/03/2026');
-    const diff = comparator.diffDocumentTokens(
-      before,
-      after,
-      new Set(['versao']),
-      new Set(),
-    );
+    const diff = comparator.diffDocumentTokens(before, after);
     expect(diff.unexpectedMissing).toEqual([]);
   });
 
   it('fails when version number changes (v1 -> Rev. 2) or is dropped', () => {
-    const before = comparator.tokenizePdfText('Revisão v1 documento oficial');
+    const before = comparator.tokenizePdfText('v1 documento oficial');
     const afterChanged = comparator.tokenizePdfText('Rev. 2 documento oficial');
     const afterDropped = comparator.tokenizePdfText('documento oficial');
 
-    const diffChanged = comparator.diffDocumentTokens(
-      before,
-      afterChanged,
-      new Set(['revisao']),
-      new Set(),
-    );
-    const diffDropped = comparator.diffDocumentTokens(
-      before,
-      afterDropped,
-      new Set(['revisao']),
-      new Set(),
-    );
+    const diffChanged = comparator.diffDocumentTokens(before, afterChanged);
+    const diffDropped = comparator.diffDocumentTokens(before, afterDropped);
 
     expect(diffChanged.unexpectedMissing).toContain('v1');
     expect(diffDropped.unexpectedMissing).toContain('v1');
   });
 
-  it('does not include "v1" in pdf-gallery-text-allowlist.json global list', () => {
-    const allowlistPath = path.resolve(
-      __dirname,
-      '../../../scripts/pdf-gallery-text-allowlist.json',
+  it('fails when any word disappears without any allowlist exemption', () => {
+    const tmpRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'compare-gallery-no-allowlist-'),
     );
-    const parsed = JSON.parse(fs.readFileSync(allowlistPath, 'utf8')) as {
-      global: string[];
-    };
-    expect(parsed.global).not.toContain('v1');
+    try {
+      const beforeDir = path.join(tmpRoot, 'before');
+      const afterDir = path.join(tmpRoot, 'after');
+      fs.mkdirSync(path.join(beforeDir, 'pdfs'), { recursive: true });
+      fs.mkdirSync(path.join(afterDir, 'pdfs'), { recursive: true });
+      fs.writeFileSync(
+        path.join(beforeDir, 'pdfs', 'pt-template-final.pdf'),
+        'stub',
+      );
+      fs.writeFileSync(
+        path.join(afterDir, 'pdfs', 'pt-template-final.pdf'),
+        'stub',
+      );
+      const manifest = {
+        documents: [
+          {
+            filename: 'pt-template-final.pdf',
+            source: 'browser',
+            endpoint: 'frontend/src/lib/pdf/ptGenerator.ts',
+          },
+        ],
+      };
+      const report = comparator.runDataLossCheck(
+        {
+          runId: '100',
+          dir: beforeDir,
+          slugs: ['pt-template-final'],
+          generatedAt: '2026-12-22T12:00:00.000Z',
+          manifest,
+        },
+        {
+          runId: '200',
+          dir: afterDir,
+          slugs: ['pt-template-final'],
+          generatedAt: '2026-12-22T12:00:00.000Z',
+          manifest,
+        },
+        {
+          extractText: (pdfPath) =>
+            pdfPath.includes('before')
+              ? 'Sistema de gestao executivo'
+              : 'Documento basico',
+        },
+      );
+      expect(report.totalUnexpectedTokens).toBeGreaterThanOrEqual(3);
+      expect(report.documents[0]?.unexpectedMissing).toEqual(
+        expect.arrayContaining(['sistema', 'gestao', 'executivo']),
+      );
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 
   it('compares CNPJ, CPF and phone tokens by digits only', () => {
@@ -124,12 +151,7 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
     const after = comparator.tokenizePdfText(
       'CNPJ 30.261.217/0001-16 CPF 123.456.789-00 Tel (11) 99999-8888',
     );
-    const diff = comparator.diffDocumentTokens(
-      before,
-      after,
-      new Set(),
-      new Set(),
-    );
+    const diff = comparator.diffDocumentTokens(before, after);
     expect(diff.unexpectedMissing).toEqual([]);
   });
 
@@ -139,13 +161,9 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
     );
     const afterRaw = 'Arquivo foto-sintetica-de-seguranca.png anexado';
     const after = comparator.tokenizePdfText(afterRaw);
-    const diff = comparator.diffDocumentTokens(
-      before,
-      after,
-      new Set(),
-      new Set(),
-      { afterCompactText: comparator.buildCompactPdfText(afterRaw) },
-    );
+    const diff = comparator.diffDocumentTokens(before, after, {
+      afterCompactText: comparator.buildCompactPdfText(afterRaw),
+    });
     expect(diff.unexpectedMissing).toEqual([]);
   });
 
@@ -162,8 +180,6 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
       comparator.diffDocumentTokens(
         before,
         comparator.tokenizePdfText(afterWrapped),
-        new Set(),
-        new Set(),
         {
           afterCompactText: comparator.buildCompactPdfText(afterWrapped),
           afterDehyphenatedCompactText:
@@ -176,8 +192,6 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
       comparator.diffDocumentTokens(
         before,
         comparator.tokenizePdfText(afterInterleaved),
-        new Set(),
-        new Set(),
         {
           afterCompactText: comparator.buildCompactPdfText(afterInterleaved),
           afterDehyphenatedCompactText:
@@ -190,8 +204,6 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
       comparator.diffDocumentTokens(
         before,
         comparator.tokenizePdfText(afterDropped),
-        new Set(),
-        new Set(),
         {
           afterCompactText: comparator.buildCompactPdfText(afterDropped),
           afterDehyphenatedCompactText:
@@ -211,26 +223,14 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
     const afterDropped = comparator.tokenizePdfText('Emissão 21/12/2026');
 
     expect(
-      comparator.diffDocumentTokens(
-        before,
-        afterShifted,
-        new Set(),
-        new Set(),
-        {
-          deltaDays: 1,
-        },
-      ).unexpectedMissing,
+      comparator.diffDocumentTokens(before, afterShifted, {
+        deltaDays: 1,
+      }).unexpectedMissing,
     ).toEqual([]);
     expect(
-      comparator.diffDocumentTokens(
-        before,
-        afterDropped,
-        new Set(),
-        new Set(),
-        {
-          deltaDays: 1,
-        },
-      ).unexpectedMissing,
+      comparator.diffDocumentTokens(before, afterDropped, {
+        deltaDays: 1,
+      }).unexpectedMissing,
     ).toContain('27/12/2026');
   });
 
@@ -243,13 +243,8 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
     );
 
     expect(
-      comparator.diffDocumentTokens(
-        before,
-        afterNextDay,
-        new Set(),
-        new Set(),
-        { deltaDays: 0 },
-      ).unexpectedMissing,
+      comparator.diffDocumentTokens(before, afterNextDay, { deltaDays: 0 })
+        .unexpectedMissing,
     ).toContain('19/12/2027');
   });
 

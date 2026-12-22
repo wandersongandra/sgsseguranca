@@ -37,7 +37,7 @@ export const INSTITUTIONAL_PDF_CSS = `
   :root { color-scheme:light; --page-bg:#fff; --surface:#fff; --surface-muted:#f7f9fc; --border:#d6dce4; --border-strong:#94a3b8; --text:#0f172a; --secondary:#334155; --muted:#64748b; --brand:#1f4e79; --brand-strong:#102033; --success:#166534; --warning:#b45309; --danger:#b91c1c; }
   * { box-sizing:border-box; }
   html, body { background:var(--page-bg); }
-  body { font-family:"Liberation Sans","DejaVu Sans",Arial,sans-serif; color:var(--text); margin:0; font-size:9.5px; line-height:1.42; }
+  body { font-family:"Liberation Sans","DejaVu Sans",sans-serif; color:var(--text); margin:0; font-size:9.5px; line-height:1.42; }
   .institutional-header { border-top:2.8mm solid var(--brand-strong); padding:5mm 0 3.8mm; display:flex; justify-content:space-between; align-items:flex-start; gap:8mm; }
   .header-copy { min-width:0; padding-top:.6mm; flex:1 1 auto; }
   .institutional-header h1 { color:var(--text); font-size:16.5px; line-height:1.12; margin:0 0 1.7mm; letter-spacing:-.015em; }

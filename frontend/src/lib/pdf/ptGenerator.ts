@@ -34,7 +34,6 @@ export async function generatePtPdf(
   applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "compliance");
   ctx.isDraft = options?.draftWatermark ?? false;
-  ctx.standardLayout = true;
 
   const code =
     String(pt.numero || "").trim() ||

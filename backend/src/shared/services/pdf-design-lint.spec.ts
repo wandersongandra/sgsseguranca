@@ -5,10 +5,6 @@ import { pathToFileURL } from 'url';
 type BackendViolationMetric =
   'gradients' | 'shadows' | 'borderRadiusGt2px' | 'emoji' | 'nonStandardFonts';
 
-type AllowlistFile = {
-  files: Record<string, Partial<Record<BackendViolationMetric, number>>>;
-};
-
 const METRICS: readonly BackendViolationMetric[] = [
   'gradients',
   'shadows',
@@ -178,16 +174,9 @@ function discoverBackendPdfRenderers(
   return discovered.sort((a, b) => a.file.localeCompare(b.file));
 }
 
-describe('T6 PDF Design Lint Ratchet (Backend)', () => {
+describe('T6 PDF Design Lint (Backend — zero tolerance)', () => {
   const repoRoot = path.resolve(__dirname, '../../../..');
   const backendSrcDir = path.resolve(__dirname, '../..');
-  const allowlistPath = path.join(
-    __dirname,
-    '__fixtures__/pdf-design-lint-allowlist.json',
-  );
-  const allowlist = JSON.parse(
-    fs.readFileSync(allowlistPath, 'utf8'),
-  ) as AllowlistFile;
 
   it('discovers every backend PDF renderer/template in backend/src and fails if any is missing from BACKEND_PDF_INVENTORY', () => {
     const discovered = discoverBackendPdfRenderers(backendSrcDir);
@@ -200,47 +189,22 @@ describe('T6 PDF Design Lint Ratchet (Backend)', () => {
     ).toEqual([]);
   });
 
-  it('covers every backend PDF renderer/template in the inventory and has no orphaned allowlist entries', () => {
+  it('covers every backend PDF renderer/template in the inventory', () => {
     for (const rel of BACKEND_PDF_INVENTORY) {
       expect(fs.existsSync(path.join(repoRoot, rel))).toBe(true);
     }
-
-    const inventorySet = new Set(BACKEND_PDF_INVENTORY);
-    for (const rel of Object.keys(allowlist.files)) {
-      expect(inventorySet.has(rel)).toBe(true);
-    }
   });
 
-  it('fails on any new violation and on any stale or zero-value allowlist entry', () => {
+  it('has zero design lint violations across every backend PDF renderer/template', () => {
     const errors: string[] = [];
-
-    for (const [rel, entry] of Object.entries(allowlist.files)) {
-      for (const [metric, allowed] of Object.entries(entry)) {
-        if (allowed === undefined || allowed <= 0) {
-          errors.push(
-            `[ZERO ALLOWLIST] ${rel} -> ${metric}=${String(allowed)} (remove zero entries)`,
-          );
-        }
-      }
-    }
 
     for (const rel of BACKEND_PDF_INVENTORY) {
       const content = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
       const actual = scanBackendFile(content);
-      const allowedEntry = allowlist.files[rel] ?? {};
 
       for (const metric of METRICS) {
-        const actualCount = actual[metric];
-        const allowedCount = allowedEntry[metric] ?? 0;
-
-        if (actualCount > allowedCount) {
-          errors.push(
-            `[NEW VIOLATION] ${rel} -> ${metric}: actual ${actualCount} > allowed ${allowedCount}`,
-          );
-        } else if (actualCount < allowedCount) {
-          errors.push(
-            `[STALE ALLOWLIST] ${rel} -> ${metric}: actual ${actualCount} < allowed ${allowedCount} (shrink allowlist)`,
-          );
+        if (actual[metric] > 0) {
+          errors.push(`[VIOLATION] ${rel} -> ${metric}: ${actual[metric]}`);
         }
       }
     }
