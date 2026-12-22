@@ -105,7 +105,7 @@ A Variante B ("SGS forte") é o **padrão visual oficial do SGS** para todos os 
 | **R7 — Identificação** | Bloco de identificação com razão social, CNPJ, obra/site, responsável técnico, código do documento e data/hora no formato `DD/MM/AAAA HH:mm` (fuso `America/Sao_Paulo`, sem ISO cru). |
 | **R8 — Tabelas** | Cabeçalho `thead` repetido em quebras de página, linhas com `break-inside: avoid`, alinhamento numérico consistente e zero texto truncado/sobreposto. |
 | **R9 — Assinaturas** | Bloco de assinaturas não órfão com nome completo, CPF mascarado, papel/função e data/hora da assinatura. |
-| **R10 — Verificação** | Bloco de verificação contendo código do documento, QR Code legível e URL completa com quebra de linha (`overflow-wrap: anywhere`). |
+| **R10 — Verificação** | Bloco de verificação contendo código do documento, QR Code legível e URL completa com quebra de linha (`overflow-wrap: anywhere`). O código impresso é o mesmo que a emissão registra e a URL leva o token do portal (`/validation-context`): sem os dois, o QR não valida. |
 | **R11 — Rodapé** | Rodapé em todas as páginas com identificação institucional curta e paginação `Página X de Y`. |
 | **R12 — Copy limpa** | Proibida copy de marketing/IA ("executivo/executiva", "governança", "consolidação institucional", "rastreabilidade visual", "painel/leitura/síntese executiva", "excelência operacional"). |
 | **R13 — Conteúdo assistido por IA** | Quando o documento contiver texto gerado/assistido por IA, exibir aviso conciso, objetivo e factual (sem jargão promocional). |

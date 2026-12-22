@@ -8,6 +8,7 @@ import { DossiersService } from './dossiers.service';
 
 describe('DossiersService PDF — Variant B & R14 parity (T1)', () => {
   it('renders Employee Dossier PDF with Variant B layout, CNPJ, accents and all R14 tables', async () => {
+    const issueToken = jest.fn().mockResolvedValue('token-sintetico');
     const service = new DossiersService(
       {} as never,
       {} as never,
@@ -29,6 +30,7 @@ describe('DossiersService PDF — Variant B & R14 parity (T1)', () => {
           document_code: 'DOS-EMP-2026-0001',
         }),
       } as never,
+      { issueToken } as never,
     );
 
     const mockBundle = {
@@ -147,6 +149,16 @@ describe('DossiersService PDF — Variant B & R14 parity (T1)', () => {
     expect(text).toContain('Emitido pelo SGS');
     expect(text).toContain('Documento eletrônico SGS');
     expect(text).not.toContain('AUTENTICIDADE E VERIFICAÇÃO');
+    // O portal público recusa o código sem token: o link impresso leva os dois.
+    expect(text.replace(/\s+/g, '')).toContain(
+      '/validar/DOS-EMP-2026-0001?token=token-sintetico',
+    );
+    expect(issueToken).toHaveBeenCalledWith({
+      code: 'DOS-EMP-2026-0001',
+      companyId: 'company-1',
+      portal: 'dossier_public_validation',
+      documentId: 'user-1',
+    });
     expect(text).not.toContain('company-1');
     expect(text).not.toContain('site-1');
   });
@@ -174,6 +186,7 @@ describe('DossiersService PDF — Variant B & R14 parity (T1)', () => {
           document_code: 'DOS-EMP-2026-RAW',
         }),
       } as never,
+      { issueToken: jest.fn().mockResolvedValue('token-sintetico') } as never,
     );
     jest
       .spyOn(

@@ -2,7 +2,28 @@ import type {
   EmployeeDossierContext,
   SiteDossierContext,
 } from "@/services/dossiersService";
+import { applyFooterGovernance, drawDossierBlueprint } from "@/lib/pdf-system";
 import { generateDossierPdf } from "./dossierGenerator";
+import { resolveValidationContext } from "./validationContext";
+
+jest.mock("./validationContext", () => ({
+  resolveValidationContext: jest.fn(),
+}));
+
+// O desenho continua o real; só se observa o que chega a ele.
+jest.mock("@/lib/pdf-system", () => {
+  const actual =
+    jest.requireActual<typeof import("@/lib/pdf-system")>("@/lib/pdf-system");
+  return {
+    ...actual,
+    applyFooterGovernance: jest.fn(actual.applyFooterGovernance),
+    drawDossierBlueprint: jest.fn(actual.drawDossierBlueprint),
+  };
+});
+
+const mockedResolveValidationContext = jest.mocked(resolveValidationContext);
+const drawBlueprint = jest.mocked(drawDossierBlueprint);
+const drawFooter = jest.mocked(applyFooterGovernance);
 
 const employeeContext: EmployeeDossierContext = {
   id: "abcdef12-3456-7890-abcd-ef1234567890",
@@ -273,6 +294,42 @@ const siteContext: SiteDossierContext = {
 };
 
 describe("dossierGenerator", () => {
+  beforeEach(() => {
+    drawBlueprint.mockClear();
+    drawFooter.mockClear();
+    mockedResolveValidationContext.mockReset();
+    mockedResolveValidationContext.mockResolvedValue({
+      documentCode: null,
+      token: null,
+    });
+  });
+
+  it.each([
+    ["employee", employeeContext, "DOS-EMP-ABCDEF12A1B2"],
+    ["site", siteContext, "DOS-SIT-12345678C3D4"],
+  ] as const)(
+    "imprime no dossiê (%s) o código que será registrado e o token de validação",
+    async (kind, context, documentCode) => {
+      mockedResolveValidationContext.mockResolvedValue({
+        documentCode,
+        token: "token-sintetico",
+      });
+
+      await generateDossierPdf(context, { save: false, output: "base64" });
+
+      expect(mockedResolveValidationContext).toHaveBeenCalledWith(
+        `dossiers/${kind}`,
+        context.id,
+      );
+      const printed = drawBlueprint.mock.calls[0];
+      expect(printed?.[3]).toBe(documentCode);
+      const url = new URL(printed?.[4] ?? "");
+      expect(url.pathname).toBe(`/validar/${documentCode}`);
+      expect(url.searchParams.get("token")).toBe("token-sintetico");
+      expect(drawFooter.mock.calls[0]?.[1].code).toBe(documentCode);
+    },
+  );
+
   it("gera o PDF do dossie do colaborador sem quebrar", async () => {
     const result = (await generateDossierPdf(employeeContext, {
       save: false,

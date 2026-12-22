@@ -100,6 +100,14 @@ export class DossiersController {
     return new StreamableFile(buffer);
   }
 
+  @Get('employee/:userId/validation-context')
+  @Authorize('can_view_dossiers')
+  getEmployeeValidationContext(
+    @Param('userId', new ParseUUIDPipe()) userId: string,
+  ) {
+    return this.dossiersService.getEmployeeValidationContext(userId);
+  }
+
   @Get('employee/:userId/pdf/access')
   @Authorize('can_view_dossiers')
   getEmployeePdfAccess(
@@ -131,6 +139,14 @@ export class DossiersController {
     } finally {
       await cleanupUploadedTempFile(pdfFile);
     }
+  }
+
+  @Get('site/:siteId/validation-context')
+  @Authorize('can_view_dossiers')
+  getSiteValidationContext(
+    @Param('siteId', new ParseUUIDPipe()) siteId: string,
+  ) {
+    return this.dossiersService.getSiteValidationContext(siteId);
   }
 
   @Get('site/:siteId/pdf/access')

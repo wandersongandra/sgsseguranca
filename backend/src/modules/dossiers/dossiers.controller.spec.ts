@@ -3,10 +3,12 @@ import {
   ExecutionContext,
   INestApplication,
 } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { Observable } from 'rxjs';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { PERMISSIONS_KEY } from '../auth/permissions.decorator';
 import { PermissionsGuard } from '../auth/permissions.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { TenantGuard } from '../../shared/guards/tenant.guard';
@@ -28,6 +30,8 @@ describe('DossiersController (http)', () => {
     attachEmployeePdf: jest.fn(),
     getSitePdfAccess: jest.fn(),
     attachSitePdf: jest.fn(),
+    getEmployeeValidationContext: jest.fn(),
+    getSiteValidationContext: jest.fn(),
   };
 
   beforeEach(() => {
@@ -90,6 +94,47 @@ describe('DossiersController (http)', () => {
 
     expect(dossiersService.getEmployeePdfAccess).not.toHaveBeenCalled();
     expect(dossiersService.attachEmployeePdf).not.toHaveBeenCalled();
+  });
+
+  it('entrega código e token de validação do dossiê do colaborador e da obra', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    const siteId = '33333333-3333-4333-8333-333333333333';
+    const employeeContext = { documentCode: 'DOS-EMP-1', token: 'token-1' };
+    const siteContext = { documentCode: 'DOS-SIT-1', token: 'token-2' };
+    dossiersService.getEmployeeValidationContext.mockResolvedValue(
+      employeeContext,
+    );
+    dossiersService.getSiteValidationContext.mockResolvedValue(siteContext);
+
+    await request(httpServer)
+      .get(`/dossiers/employee/${employeeId}/validation-context`)
+      .expect(200, employeeContext);
+    await request(httpServer)
+      .get(`/dossiers/site/${siteId}/validation-context`)
+      .expect(200, siteContext);
+
+    expect(dossiersService.getEmployeeValidationContext).toHaveBeenCalledWith(
+      employeeId,
+    );
+    expect(dossiersService.getSiteValidationContext).toHaveBeenCalledWith(
+      siteId,
+    );
+  });
+
+  it('exige a permissão de dossiês nas rotas de validação', () => {
+    const reflector = new Reflector();
+    const handlers = DossiersController.prototype as unknown as Record<
+      string,
+      () => unknown
+    >;
+    for (const name of [
+      'getEmployeeValidationContext',
+      'getSiteValidationContext',
+    ]) {
+      expect(reflector.get<string[]>(PERMISSIONS_KEY, handlers[name])).toEqual([
+        'can_view_dossiers',
+      ]);
+    }
   });
 
   it('mantém o legado de contrato bloqueado com 410 e mensagem explícita', async () => {

@@ -482,8 +482,10 @@ Observacao:
 |-- GET  /dossiers/employee/:userId/pdf
 |-- GET  /dossiers/employee/:userId/context
 |-- GET  /dossiers/site/:siteId/context
+|-- GET  /dossiers/employee/:userId/validation-context
 |-- GET  /dossiers/employee/:userId/pdf/access
 |-- POST /dossiers/employee/:userId/pdf/file
+|-- GET  /dossiers/site/:siteId/validation-context
 |-- GET  /dossiers/site/:siteId/pdf/access
 |-- POST /dossiers/site/:siteId/pdf/file
 `-- GET  /dossiers/contract/:contractId/pdf
