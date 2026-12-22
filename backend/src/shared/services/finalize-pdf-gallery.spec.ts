@@ -369,6 +369,46 @@ describe('finalize-pdf-gallery quality checks (5a, 5b, 5c)', () => {
       expect(result.violations).toEqual([]);
     });
 
+    it('reprova relatorio-mensal-template.pdf quando exibe texto oficial ou omite "rascunho"', () => {
+      const brokenMonthlyDraft = [
+        'RELATÓRIO MENSAL DE SST',
+        'Documento REL-2026-MOLOG001 emitido pelo sistema SGS para Empresa Fictícia de Teste, consolidando o período 03/2026.',
+        'Emitido pelo SGS ID REL-2026-MOLOG001 Página 1 de 1',
+        'Gerado em 22/12/2026 às 12:00 Documento eletrônico SGS',
+      ].join('\n');
+
+      const broken = finalizer.checkDraftValidityWording(
+        'relatorio-mensal-template.pdf',
+        brokenMonthlyDraft,
+      );
+      expect(broken.ok).toBe(false);
+      expect(broken.violations).toContain(
+        'rascunho não informa explicitamente a palavra "rascunho"',
+      );
+      expect(broken.violations).toContain(
+        'rascunho exibe rodapé oficial "Documento eletrônico SGS"',
+      );
+      expect(broken.violations).toContain(
+        'rascunho afirma ter sido "emitido pelo sistema SGS"',
+      );
+
+      const validMonthlyDraft = [
+        'RELATÓRIO MENSAL DE SST',
+        'Ativa',
+        'Rascunho',
+        'Rascunho - prévia local não oficial (REL-2026-MOLOG001) para Empresa Fictícia de Teste, consolidando o período 03/2026. A emissão oficial exige o PDF governado no SGS.',
+        'RASCUNHO - NÃO É DOCUMENTO OFICIAL',
+        'Prévia - documento não oficial',
+      ].join('\n');
+
+      const valid = finalizer.checkDraftValidityWording(
+        'relatorio-mensal-template.pdf',
+        validMonthlyDraft,
+      );
+      expect(valid.ok).toBe(true);
+      expect(valid.violations).toEqual([]);
+    });
+
     it('integra as três verificações (5a, 5b e 5c) em validatePdfQuality e falha com amostra quebrada', () => {
       const brokenPage = makePage(1, [
         { y: 40, text: 'Código: PT-2026-CERTO' },

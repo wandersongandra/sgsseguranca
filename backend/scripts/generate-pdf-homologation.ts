@@ -147,7 +147,7 @@ const galleryTemplateMetadata: Record<
       'frontend/src/lib/pdf/trainingGenerator.ts (gerador de modelo; sem HTTP)',
   },
   'relatorio-mensal-template.pdf': {
-    document: 'Relatório mensal',
+    document: 'Relatório mensal · cópia local (rascunho)',
     endpoint:
       'frontend/src/lib/pdf/monthlyReportGenerator.ts (gerador de modelo; sem HTTP)',
   },
@@ -412,7 +412,7 @@ async function main() {
   const [
     pdfSystem,
     { default: api },
-    { clearCompanyLogoCache },
+    { clearCompanyLogoCache, resolveCompanyLogoDataUrl },
     { ddsService },
     { generateAprPdf },
     { generatePtPdf },
@@ -2146,15 +2146,19 @@ async function main() {
     }),
   );
 
-  // --- Relatório mensal (gerador real) ---
+  // --- Relatório mensal (gerador real; cópia local sempre em modo rascunho) ---
   currentDocument = 'relatorio-mensal-template.pdf';
-  await emitFromGenerator('relatorio-mensal-template.pdf', () =>
-    generateMonthlyReportPdf(report, {
-      save: false,
-      output: 'base64',
-      draftWatermark: false,
-    }),
-  );
+  await emitFromGenerator('relatorio-mensal-template.pdf', async () => {
+    const monthlyLogoUrl = await resolveCompanyLogoDataUrl();
+    return generateMonthlyReportPdf(
+      { ...report, companyLogoUrl: monthlyLogoUrl },
+      {
+        save: false,
+        output: 'base64',
+        draftWatermark: true,
+      },
+    );
+  });
 
   // --- RDO (gerador real) ---
   currentDocument = 'rdo-template-final-assinado.pdf';

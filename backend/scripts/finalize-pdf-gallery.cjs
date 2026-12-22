@@ -317,8 +317,13 @@ function checkOrphanPageEndings(pages) {
   };
 }
 
+// Amostras cujo gerador de navegador em produção só emite cópia local
+// de contingência (rascunho), embora o nome do arquivo não contenha "rascunho".
+const DRAFT_ONLY_GALLERY_PDFS = new Set(['relatorio-mensal-template.pdf']);
+
 function isDraftFilename(filename) {
-  return /rascunho/i.test(String(filename || ''));
+  const name = String(filename || '');
+  return /rascunho/i.test(name) || DRAFT_ONLY_GALLERY_PDFS.has(name);
 }
 
 function parseValidationUrlDetails(rawUrl) {
@@ -530,6 +535,10 @@ function checkDraftValidityWording(filename, fullText) {
     {
       re: /documento\s+eletr[oô]nico\s+sgs/i,
       label: 'exibe rodapé oficial "Documento eletrônico SGS"',
+    },
+    {
+      re: /emitido\s+pelo\s+sistema\s+sgs/i,
+      label: 'afirma ter sido "emitido pelo sistema SGS"',
     },
     {
       re: /status\s*:\s*(?:documento\s+)?(?:final\s+)?(?:v[aá]lido|oficial)/i,
