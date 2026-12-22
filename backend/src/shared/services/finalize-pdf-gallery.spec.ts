@@ -213,6 +213,49 @@ describe('finalize-pdf-gallery quality checks (5a, 5b, 5c)', () => {
       expect(result.violations.join(' ')).toContain('PT-2026-014');
     });
 
+    it('lê a URL quebrada logo depois do domínio e ignora links que não são de validação', () => {
+      const page = makePage(2, [
+        { y: 40, text: 'Código: DOS-EMP-A1B2C30B' },
+        { y: 90, text: 'https://treinamento.test.invalid/certificado/NR-35' },
+        { y: 600, text: 'https://sgs.test.invalid/', x: 320 },
+        { y: 610, text: 'validar/', x: 320 },
+        { y: 620, text: 'DOS-EMP-A1B2C30B', x: 320 },
+      ]);
+
+      const result = finalizer.checkValidationUrls(
+        'dossie-colaborador-template.pdf',
+        [page],
+        '',
+      );
+      expect(result.urls).toEqual([
+        {
+          page: 2,
+          url: 'https://sgs.test.invalid/validar/DOS-EMP-A1B2C30B',
+          code: 'DOS-EMP-A1B2C30B',
+          hasToken: false,
+        },
+      ]);
+      expect(result.violations.join(' ')).toContain('sem parâmetro token=');
+    });
+
+    it('reprova URL de validação impressa que a leitura não consegue montar', () => {
+      const page = makePage(1, [
+        { y: 40, text: 'Código: PT-2026-014' },
+        { y: 600, text: '(https://sgs.test.invalid/vali', x: 320 },
+        { y: 610, text: 'dar/PT-2026-014', x: 320 },
+      ]);
+
+      const result = finalizer.checkValidationUrls(
+        'pt-template-final.pdf',
+        [page],
+        '',
+      );
+      expect(result.urls).toEqual([]);
+      expect(result.violations).toEqual([
+        'URL de validação impressa, mas não reconhecida pela checagem',
+      ]);
+    });
+
     it('exige correspondência de código mesmo nas 5 amostras isentas de token=', () => {
       const brokenExemptPage = makePage(3, [
         { y: 40, text: 'Código: NC-2026-CERTO001' },

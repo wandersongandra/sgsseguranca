@@ -353,6 +353,11 @@ function parseValidationUrlDetails(rawUrl) {
   };
 }
 
+// O fim de linha pode cair em qualquer ponto do endereço, inclusive logo depois
+// do domínio. A leitura parte do começo da URL e só depois confere o caminho.
+const URL_START_RE = /^https?:\/\/|\/validar\/|\/public\/[^\s]*\/verify/i;
+const VALIDATION_PATH_RE = /\/validar\/|\/public\/[^/?#\s]+\/verify/i;
+
 const URL_CONTINUATION_STOP_RE =
   /^(?:status:|c[oó]digo:|hash:|emitido\s|gerado\s|sgs\b|este\s+pdf|p[aá]gina\s|id:|tenant\s|assinatura\b)/i;
 const URL_CHUNK_RE = /^[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+$/;
@@ -365,11 +370,7 @@ function extractValidationUrlsFromPages(pages) {
 
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];
-      const anchorWord = line.words.find(
-        (w) =>
-          /\/validar\//i.test(w.text) ||
-          (/\/public\//i.test(w.text) && /\/verify/i.test(w.text)),
-      );
+      const anchorWord = line.words.find((w) => URL_START_RE.test(w.text));
       if (!anchorWord) continue;
 
       const sameLineWords = line.words.filter(
@@ -401,6 +402,8 @@ function extractValidationUrlsFromPages(pages) {
         urlStr += candidateText;
         prevYMax = nextLine.yMax;
       }
+
+      if (!VALIDATION_PATH_RE.test(urlStr)) continue;
 
       const details = parseValidationUrlDetails(urlStr);
       results.push({
@@ -456,6 +459,19 @@ function checkValidationUrls(filename, pages, fullText) {
     .normalize('NFC')
     .replace(/\s+/g, '')
     .toUpperCase();
+
+  // Endereço impresso que a leitura não reconhece reprova. Sem isto, uma quebra
+  // de linha diferente faria a amostra passar sem nenhuma verificação.
+  const compactPrintedText = (
+    hasBboxWords
+      ? pages.flatMap((page) => page.words.map((word) => word.text)).join('')
+      : String(fullText || '')
+  ).replace(/\s+/g, '');
+  if (urls.length === 0 && VALIDATION_PATH_RE.test(compactPrintedText)) {
+    violations.push(
+      'URL de validação impressa, mas não reconhecida pela checagem',
+    );
+  }
 
   for (const item of urls) {
     if (requireToken && !item.token) {
