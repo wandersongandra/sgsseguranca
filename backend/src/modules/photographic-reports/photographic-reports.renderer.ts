@@ -332,16 +332,21 @@ function renderMetadataGrid(options: {
   title: string;
   fields: { label: string; value: string }[];
 }): string {
-  const cells = options.fields
-    .map(
-      (field) => `
+  const rows: string[] = [];
+  for (let i = 0; i < options.fields.length; i += 2) {
+    const pair = options.fields.slice(i, i + 2);
+    const cells = pair
+      .map(
+        (field) => `
         <div class="meta-cell">
           <div class="ds-label">${escapeHtml(field.label.toUpperCase())}</div>
           <div class="meta-value">${escapeHtml(sanitize(field.value))}</div>
         </div>
       `,
-    )
-    .join('');
+      )
+      .join('');
+    rows.push(`<div class="meta-row">${cells}</div>`);
+  }
 
   return `
     <section class="ds-card">
@@ -349,7 +354,7 @@ function renderMetadataGrid(options: {
         <div class="ds-card-accent"></div>
         <div class="ds-card-title">${escapeHtml(options.title)}</div>
       </div>
-      <div class="meta-grid">${cells}</div>
+      <div class="meta-grid">${rows.join('')}</div>
     </section>
   `;
 }
@@ -503,7 +508,7 @@ function renderNonconformitySummary(
        </div>`;
 
   return `
-    <section class="ds-card">
+    <section class="ds-card${flagged.length ? '' : ' ds-card--keep'}">
       <div class="ds-card-head">
         <div class="ds-card-accent ds-card-accent--danger"></div>
         <div class="ds-card-title">Resumo de não conformidades</div>
@@ -1192,6 +1197,10 @@ export function buildPhotographicReportHtml(
         border-radius: 0;
         overflow: visible;
       }
+      .ds-card--keep {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
       .ds-card-head {
         background: var(--brand) !important;
         color: #FFFFFF !important;
@@ -1200,6 +1209,10 @@ export function buildPhotographicReportHtml(
         margin: 1.2mm;
         border-radius: 0;
         padding: 2.2mm 3mm 2.2mm 5mm;
+        break-after: avoid;
+        page-break-after: avoid;
+        break-inside: avoid;
+        page-break-inside: avoid;
       }
       /* Acento lateral de 2.4mm colado à borda do cartão */
       .ds-card-accent {
@@ -1242,17 +1255,22 @@ export function buildPhotographicReportHtml(
 
       /* Grade de metadados: 2 colunas com divisores de 0.2mm */
       .meta-grid {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
         border-top: 0.2mm solid var(--border);
       }
+      .meta-row {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        border-bottom: 0.2mm solid var(--border);
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+      .meta-row:last-child { border-bottom: 0; }
       .meta-cell {
         padding: 3mm 4mm;
-        border-bottom: 0.2mm solid var(--border);
+        break-inside: avoid;
+        page-break-inside: avoid;
       }
       .meta-cell:nth-child(odd) { border-right: 0.2mm solid var(--border); }
-      .meta-cell:nth-last-child(1),
-      .meta-cell:nth-last-child(2):nth-child(odd) { border-bottom: 0; }
       .meta-value {
         font-size: 9.2pt;
         color: var(--text-primary);
@@ -1269,6 +1287,10 @@ export function buildPhotographicReportHtml(
         border-radius: 0;
         padding: 2.6mm 3mm 2.6mm 6mm;
         overflow: hidden;
+        break-after: avoid;
+        page-break-after: avoid;
+        break-inside: avoid;
+        page-break-inside: avoid;
       }
       /* Cabeçalho da galeria usa acento "info" */
       .gallery-accent {

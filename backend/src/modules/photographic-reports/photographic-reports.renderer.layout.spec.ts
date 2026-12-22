@@ -76,5 +76,13 @@ describe('buildPhotographicReportHtml layout', () => {
     expect(html).toMatch(
       /<div class="gov-qr-caption">[\s\S]*?<\/div>\s*<\/div>\s*<\/div>\s*<div class="gov-qr-url">https:\/\/sgs\.test\.invalid\/validar\/RFP-SINTETICO-001<\/div>/,
     );
+    expect(html).toContain('.ds-card--keep {');
+    expect(html).toMatch(/\.ds-card-head\s*\{[\s\S]*?break-after:\s*avoid;/);
+    expect(html).toMatch(/\.meta-row\s*\{[\s\S]*?break-inside:\s*avoid;/);
+    expect(html).toMatch(/\.meta-cell\s*\{[\s\S]*?break-inside:\s*avoid;/);
+    expect(html).toContain('<div class="meta-row">');
+    expect(html).toMatch(
+      /<section class="ds-card ds-card--keep">\s*<div class="ds-card-head">[\s\S]*?Resumo de não conformidades/,
+    );
   });
 });

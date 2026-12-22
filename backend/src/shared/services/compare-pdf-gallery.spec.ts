@@ -1,17 +1,72 @@
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const comparator = require('../../../scripts/compare-pdf-gallery.cjs') as {
   tokenizePdfText: (raw: string) => Set<string>;
   buildCompactPdfText: (raw: string) => string;
+  buildDehyphenatedCompactPdfText: (raw: string) => string;
   diffDocumentTokens: (
     beforeTokens: Set<string>,
     afterTokens: Set<string>,
     globalAllow: Set<string>,
     docAllow: Set<string>,
-    options?: { afterCompactText?: string; deltaDays?: number },
+    options?: {
+      afterCompactText?: string;
+      afterDehyphenatedCompactText?: string;
+      deltaDays?: number;
+    },
   ) => { allowlistedMissing: string[]; unexpectedMissing: string[] };
+  isApiDocument: (
+    slug: string,
+    manifest?: {
+      documents?: Array<{
+        filename?: string;
+        source?: string;
+        endpoint?: string;
+      }>;
+    },
+  ) => boolean;
+  runDataLossCheck: (
+    beforeRun: {
+      runId: string;
+      dir: string;
+      slugs: string[];
+      generatedAt?: string | null;
+      manifest?: Record<string, unknown>;
+    },
+    afterRun: {
+      runId: string;
+      dir: string;
+      slugs: string[];
+      generatedAt?: string | null;
+      manifest?: Record<string, unknown>;
+    },
+    options?: { extractText?: (pdfPath: string) => string },
+  ) => {
+    totalUnexpectedTokens: number;
+    documents: Array<{
+      slug: string;
+      allowDayShift: boolean;
+      unexpectedMissing: string[];
+    }>;
+  };
+  detectPageCountIncreases: (
+    comparedDocuments: Array<{
+      slug: string;
+      pagesByRun: Record<string, number>;
+    }>,
+    beforeRunId: string,
+    afterRunId: string,
+  ) => Array<{
+    slug: string;
+    beforePages: number;
+    afterPages: number;
+    delta: number;
+  }>;
+  computeChangedPercent: (changedPixels: number, totalPixels: number) => number;
+  formatChangedPercent: (changedPixels: number, totalPixels: number) => string;
 };
 
 describe('compare-pdf-gallery data-loss version normalization', () => {
@@ -94,6 +149,58 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
     expect(diff.unexpectedMissing).toEqual([]);
   });
 
+  it('matches Poppler de-hyphenated line wraps against hyphenated and column-interleaved table wraps without forgiving dropped filenames', () => {
+    const before = comparator.tokenizePdfText(
+      'Manifesto foto-sintetica-deseguranca.png 9 KB',
+    );
+    const afterWrapped = 'Manifesto foto-sintetica-de-\nseguranca.png 9 KB';
+    const afterInterleaved =
+      'Manifesto\n\nfoto-sintetica-de-\n\nimage/png\n\nseguranca.png\n\n9 KB';
+    const afterDropped = 'Manifesto outro-arquivo.png 9 KB';
+
+    expect(
+      comparator.diffDocumentTokens(
+        before,
+        comparator.tokenizePdfText(afterWrapped),
+        new Set(),
+        new Set(),
+        {
+          afterCompactText: comparator.buildCompactPdfText(afterWrapped),
+          afterDehyphenatedCompactText:
+            comparator.buildDehyphenatedCompactPdfText(afterWrapped),
+        },
+      ).unexpectedMissing,
+    ).toEqual([]);
+
+    expect(
+      comparator.diffDocumentTokens(
+        before,
+        comparator.tokenizePdfText(afterInterleaved),
+        new Set(),
+        new Set(),
+        {
+          afterCompactText: comparator.buildCompactPdfText(afterInterleaved),
+          afterDehyphenatedCompactText:
+            comparator.buildDehyphenatedCompactPdfText(afterInterleaved),
+        },
+      ).unexpectedMissing,
+    ).toEqual([]);
+
+    expect(
+      comparator.diffDocumentTokens(
+        before,
+        comparator.tokenizePdfText(afterDropped),
+        new Set(),
+        new Set(),
+        {
+          afterCompactText: comparator.buildCompactPdfText(afterDropped),
+          afterDehyphenatedCompactText:
+            comparator.buildDehyphenatedCompactPdfText(afterDropped),
+        },
+      ).unexpectedMissing,
+    ).toContain('foto-sintetica-deseguranca.png');
+  });
+
   it('accepts synthetic dates shifted by exact inter-run day delta but still fails dropped dates', () => {
     const before = comparator.tokenizePdfText(
       'Emissão 20/12/2026 Validade 27/12/2026',
@@ -144,5 +251,130 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
         { deltaDays: 0 },
       ).unexpectedMissing,
     ).toContain('19/12/2027');
+  });
+
+  it('restricts day-shift tolerance to API PDFs and fails shifted dates on browser PDFs', () => {
+    const tmpRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'compare-gallery-spec-'),
+    );
+    try {
+      const beforeDir = path.join(tmpRoot, 'before');
+      const afterDir = path.join(tmpRoot, 'after');
+      fs.mkdirSync(path.join(beforeDir, 'pdfs'), { recursive: true });
+      fs.mkdirSync(path.join(afterDir, 'pdfs'), { recursive: true });
+
+      const slugs = ['nc-final-api', 'pt-template-final'];
+      for (const slug of slugs) {
+        fs.writeFileSync(path.join(beforeDir, 'pdfs', `${slug}.pdf`), 'stub');
+        fs.writeFileSync(path.join(afterDir, 'pdfs', `${slug}.pdf`), 'stub');
+      }
+
+      const manifest = {
+        documents: [
+          {
+            filename: 'nc-final-api.pdf',
+            source: 'api',
+            endpoint: 'POST /nonconformities/:id/generate-final-pdf',
+          },
+          {
+            filename: 'pt-template-final.pdf',
+            source: 'browser',
+            endpoint: 'frontend/src/lib/pdf/ptGenerator.ts',
+          },
+        ],
+      };
+
+      const texts: Record<string, string> = {
+        [path.join(beforeDir, 'pdfs', 'nc-final-api.pdf')]:
+          'Emissão 20/12/2026 Prazo 27/12/2026',
+        [path.join(afterDir, 'pdfs', 'nc-final-api.pdf')]:
+          'Emissão 21/12/2026 Prazo 28/12/2026',
+        [path.join(beforeDir, 'pdfs', 'pt-template-final.pdf')]:
+          'Emissão 20/12/2026 Prazo 27/12/2026',
+        [path.join(afterDir, 'pdfs', 'pt-template-final.pdf')]:
+          'Emissão 21/12/2026 Prazo 28/12/2026',
+      };
+
+      const report = comparator.runDataLossCheck(
+        {
+          runId: '100',
+          dir: beforeDir,
+          slugs,
+          generatedAt: '2026-12-20T12:00:00.000Z',
+          manifest,
+        },
+        {
+          runId: '200',
+          dir: afterDir,
+          slugs,
+          generatedAt: '2026-12-21T12:00:00.000Z',
+          manifest,
+        },
+        { extractText: (pdfPath) => texts[pdfPath] || '' },
+      );
+
+      const apiDoc = report.documents.find((d) => d.slug === 'nc-final-api');
+      const browserDoc = report.documents.find(
+        (d) => d.slug === 'pt-template-final',
+      );
+      expect(apiDoc?.allowDayShift).toBe(true);
+      expect(apiDoc?.unexpectedMissing).toEqual([]);
+      expect(browserDoc?.allowDayShift).toBe(false);
+      expect(browserDoc?.unexpectedMissing).toEqual([
+        '20/12/2026',
+        '27/12/2026',
+      ]);
+      expect(report.totalUnexpectedTokens).toBe(2);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('infers API vs browser source from endpoint on legacy manifests without explicit source field', () => {
+    const legacyManifest = {
+      documents: [
+        {
+          filename: 'arr-final-api.pdf',
+          endpoint: 'POST /arrs/:id/generate-final-pdf',
+        },
+        {
+          filename: 'arr-template-final.pdf',
+          endpoint: 'frontend/src/lib/pdf/arrGenerator.ts',
+        },
+      ],
+    };
+    expect(comparator.isApiDocument('arr-final-api', legacyManifest)).toBe(
+      true,
+    );
+    expect(comparator.isApiDocument('arr-template-final', legacyManifest)).toBe(
+      false,
+    );
+    expect(comparator.isApiDocument('desconhecido', legacyManifest)).toBe(
+      false,
+    );
+  });
+
+  it('fails when any compared document gains a page and ignores stable/reduced/new documents', () => {
+    const increases = comparator.detectPageCountIncreases(
+      [
+        { slug: 'pt-template-final', pagesByRun: { '100': 8, '200': 8 } },
+        { slug: 'apr-final-assinada', pagesByRun: { '100': 4, '200': 3 } },
+        { slug: 'novo-documento', pagesByRun: { '100': 0, '200': 2 } },
+        { slug: 'rdo-template-final', pagesByRun: { '100': 3, '200': 4 } },
+      ],
+      '100',
+      '200',
+    );
+    expect(increases).toEqual([
+      { slug: 'rdo-template-final', beforePages: 3, afterPages: 4, delta: 1 },
+    ]);
+  });
+
+  it('formats changed pixel percentages honestly without rounding non-zero diffs to 0%', () => {
+    expect(comparator.computeChangedPercent(0, 1000000)).toBe(0);
+    expect(comparator.formatChangedPercent(0, 1000000)).toBe('0%');
+    expect(comparator.formatChangedPercent(5, 1000000)).toBe('<0.01%');
+    expect(comparator.formatChangedPercent(12345, 1000000)).toBe('1.23%');
+    expect(comparator.formatChangedPercent(1000000, 1000000)).toBe('100.00%');
   });
 });

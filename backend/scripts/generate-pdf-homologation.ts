@@ -1,38 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { performance } from 'node:perf_hooks';
 import { PDFParse } from 'pdf-parse';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import {
-  applyFooterGovernance,
-  applyInstitutionalDocumentHeader,
-  applyWinAnsiFallbackToDoc,
-  buildDocumentCode,
-  buildValidationUrl,
-  createPdfContext,
-  drawArrBlueprint,
-  drawAuditBlueprint,
-  drawCatBlueprint,
-  drawChecklistBlueprint,
-  drawDdsBlueprint,
-  drawDidBlueprint,
-  drawDossierBlueprint,
-  drawNcBlueprint,
-  drawPageBackground,
-  drawPhotographicReportBlueprint,
-  drawPtBlueprint,
-  drawRdoBlueprint,
-  drawTrainingBlueprint,
-  formatChecklistDocumentStatus,
-  formatDate,
-  formatDateTime,
-  RDO_STATUS_LABEL,
-  resolveCompanyNameWithoutCnpj,
-} from '../../frontend/src/lib/pdf-system';
-import { generateAprPdf } from '../../frontend/src/lib/pdf/aprGenerator';
-import { generateDailyReportPdf } from '../../frontend/src/lib/pdf/dailyReportGenerator';
-import { generateMonthlyReportPdf } from '../../frontend/src/lib/pdf/monthlyReportGenerator';
-import { maskCpfForPdf } from '../../frontend/src/lib/pdf/rdoGenerator';
 import {
   syntheticCnpj,
   syntheticCpf,
@@ -40,11 +11,39 @@ import {
 import { SYNTHETIC_SIGNATURE_DATA_URL } from '../test/flows/synthetic-signature';
 import type { Rdo } from '../../frontend/src/services/rdosService';
 
+// Relógio congelado para todas as amostras de navegador da galeria.
+const FROZEN_CLOCK_ISO = '2026-12-22T12:00:00.000Z';
+const RealDate = globalThis.Date;
+const FROZEN_CLOCK_MS = RealDate.parse(FROZEN_CLOCK_ISO);
+const isoOffset = (deltaMs = 0): string =>
+  new RealDate(FROZEN_CLOCK_MS + deltaMs).toISOString();
+
+function installFrozenClock(): void {
+  const FrozenDate = new Proxy(RealDate, {
+    construct(target, argArray, newTarget) {
+      if (argArray.length === 0) {
+        return Reflect.construct(target, [FROZEN_CLOCK_MS], newTarget);
+      }
+      return Reflect.construct(target, argArray, newTarget);
+    },
+    apply() {
+      return new RealDate(FROZEN_CLOCK_MS).toString();
+    },
+    get(target, prop, receiver) {
+      if (prop === 'now') {
+        return () => FROZEN_CLOCK_MS;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  globalThis.Date = FrozenDate;
+}
+
+installFrozenClock();
+
 // Homologation is a standalone Node process, so it has no browser origin.
 process.env.NEXT_PUBLIC_APP_URL ??= 'https://sgs.test.invalid';
-
-const tinyImage =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9sotXnQAAAAASUVORK5CYII=';
+process.env.NEXT_PUBLIC_API_URL ??= 'https://sgs.test.invalid';
 
 const rdoEvidenceImage =
   'data:image/jpeg;base64,' +
@@ -87,7 +86,7 @@ const outputDir = process.env.PDF_GALLERY_DIR
       '..',
       'artifacts',
       'pdf-homologation',
-      new Date().toISOString().replace(/[:.]/g, '-'),
+      FROZEN_CLOCK_ISO.replace(/[:.]/g, '-'),
     );
 
 const syntheticCpfValue = syntheticCpf(20261217);
@@ -269,19 +268,84 @@ const galleryTemplateMetadata: Record<
   },
 };
 
+const VALIDATION_CONTEXT_FIXTURES: Record<
+  string,
+  { documentCode: string; token: string }
+> = {
+  'pts/pt-homolog-001': {
+    documentCode: 'PT-2026-014',
+    token: 'homolog-token-pt-2026-014',
+  },
+  'pts/pt-homolog-long-001': {
+    documentCode: 'PT-2026-LONG-001',
+    token: 'homolog-token-pt-2026-long-001',
+  },
+  'checklists/chk-homolog-001': {
+    documentCode: 'CHK-2026-52-A1B2C301',
+    token: 'homolog-token-chk-2026-52-a1b2c301',
+  },
+  'checklists/chk-homolog-long-001': {
+    documentCode: 'CHK-2026-52-A1B2C302',
+    token: 'homolog-token-chk-2026-52-a1b2c302',
+  },
+  'audits/aud-homolog-001': {
+    documentCode: 'AUDIT-2026-52-A1B2C303',
+    token: 'homolog-token-audit-2026-52-a1b2c303',
+  },
+  'dds/dds-homolog-001': {
+    documentCode: 'DDS-2026-52-A1B2C304',
+    token: 'homolog-token-dds-2026-52-a1b2c304',
+  },
+  'trainings/trn-homolog-001': {
+    documentCode: 'TRN-2026-52-A1B2C305',
+    token: 'homolog-token-trn-2026-52-a1b2c305',
+  },
+  'rdos/rdo-homolog-001': {
+    documentCode: 'RDO-2026-12-A1B2C306',
+    token: 'homolog-token-rdo-2026-12-a1b2c306',
+  },
+  'rdos/rdo-homolog-long-001': {
+    documentCode: 'RDO-2026-12-A1B2C307',
+    token: 'homolog-token-rdo-2026-12-a1b2c307',
+  },
+  'arrs/arr-template-sintetico-001': {
+    documentCode: 'ARR-2026-52-A1B2C308',
+    token: 'homolog-token-arr-2026-52-a1b2c308',
+  },
+  'cats/cat-template-sintetico-001': {
+    documentCode: 'CAT-2026-A1B2C309',
+    token: 'homolog-token-cat-2026-a1b2c309',
+  },
+  'dids/did-template-sintetico-001': {
+    documentCode: 'DID-2026-52-A1B2C30A',
+    token: 'homolog-token-did-2026-52-a1b2c30a',
+  },
+  'dossiers/employee/dossie-colaborador-sintetico-001': {
+    documentCode: 'DOS-EMP-A1B2C30B',
+    token: 'homolog-token-dos-emp-a1b2c30b',
+  },
+  'dossiers/site/dossie-unidade-sintetica-001': {
+    documentCode: 'DOS-SIT-A1B2C30C',
+    token: 'homolog-token-dos-sit-a1b2c30c',
+  },
+};
+
 const autoTableWarnings: Array<{ document: string; message: string }> = [];
 
 function ensureDir(dir: string) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
-function writePdf(doc: jsPDF, filename: string) {
+function writePdfBuffer(buffer: Buffer, filename: string) {
   const safeFilename = path.basename(filename);
   if (safeFilename !== filename || !safeFilename.endsWith('.pdf')) {
     throw new Error(`Nome de PDF inválido: ${filename}`);
   }
-  const buffer = Buffer.from(doc.output('arraybuffer'));
   fs.writeFileSync(`${outputDir}${path.sep}${safeFilename}`, buffer);
+}
+
+function writePdf(doc: jsPDF, filename: string) {
+  writePdfBuffer(Buffer.from(doc.output('arraybuffer')), filename);
 }
 
 function recordTemplatePdf(filename: string, elapsedMs: number) {
@@ -295,45 +359,252 @@ function recordTemplatePdf(filename: string, elapsedMs: number) {
       ...metadata,
       filename,
       contentType: 'application/pdf',
-      elapsedMs,
+      elapsedMs: Math.max(0, Math.round(elapsedMs)),
       status: 'OK',
     })}\n`,
     'utf-8',
   );
 }
 
-async function renderDocument(
+function extractGeneratorBase64(
+  result: string | { base64: string; filename?: string } | null | void,
   filename: string,
-  variant:
-    'critical' | 'operational' | 'photographic' | 'compliance' | 'training',
-  prefix: string,
-  reference: string,
-  orientation: 'portrait' | 'landscape',
-  draw: (
-    ctx: ReturnType<typeof createPdfContext>,
-    code: string,
-  ) => Promise<void>,
-  draft = false,
-) {
-  const startedAt = Date.now();
-  const doc = new jsPDF({ orientation, unit: 'mm', format: 'a4' });
-  const ctx = createPdfContext(doc, variant);
-  ctx.isDraft = draft;
-  const code = buildDocumentCode(prefix, reference);
-  drawPageBackground(ctx);
-  await draw(ctx, code);
-  applyFooterGovernance(ctx, {
-    code,
-    generatedAt: formatDateTime(new Date().toISOString()),
-    draft,
-  });
-  writePdf(doc, filename);
-  recordTemplatePdf(filename, Date.now() - startedAt);
-  return Buffer.from(doc.output('arraybuffer'));
+): Buffer {
+  const base64 =
+    typeof result === 'string' ? result : result ? result.base64 : '';
+  if (!base64) {
+    throw new Error(`O gerador de ${filename} não retornou PDF em base64`);
+  }
+  return Buffer.from(base64, 'base64');
+}
+
+async function emitFromGenerator(
+  filename: string,
+  run: () =>
+    | Promise<string | { base64: string; filename?: string } | null | void>
+    | string
+    | { base64: string; filename?: string }
+    | null
+    | void,
+): Promise<Buffer> {
+  const startedAt = performance.now();
+  const result = await run();
+  const buffer = extractGeneratorBase64(result, filename);
+  writePdfBuffer(buffer, filename);
+  recordTemplatePdf(filename, performance.now() - startedAt);
+  return buffer;
+}
+
+function normalizeAdapterPath(url?: string): string {
+  if (!url) return '';
+  try {
+    return new URL(url, process.env.NEXT_PUBLIC_API_URL).pathname;
+  } catch {
+    return url.split('?')[0] || '';
+  }
 }
 
 async function main() {
   ensureDir(outputDir);
+
+  // Importa pdf-system, o cliente de API e os geradores reais após congelar o
+  // relógio e definir NEXT_PUBLIC_API_URL / NEXT_PUBLIC_APP_URL.
+  const [
+    pdfSystem,
+    { default: api },
+    { clearCompanyLogoCache },
+    { ddsService },
+    { generateAprPdf },
+    { generatePtPdf },
+    { generateChecklistPdf },
+    { generateAuditPdf },
+    { generateDdsPdf },
+    { generateTrainingPdf },
+    { generateRdoPdf },
+    { generateArrPdf },
+    { generateCatPdf },
+    { generateDidPdf },
+    { generateDossierPdf },
+    { generateDailyReportPdf },
+    { generateMonthlyReportPdf },
+  ] = await Promise.all([
+    import('../../frontend/src/lib/pdf-system'),
+    import('../../frontend/src/lib/api'),
+    import('../../frontend/src/lib/pdf/companyLogo'),
+    import('../../frontend/src/services/ddsService'),
+    import('../../frontend/src/lib/pdf/aprGenerator'),
+    import('../../frontend/src/lib/pdf/ptGenerator'),
+    import('../../frontend/src/lib/pdf/checklistGenerator'),
+    import('../../frontend/src/lib/pdf/auditGenerator'),
+    import('../../frontend/src/lib/pdf/ddsGenerator'),
+    import('../../frontend/src/lib/pdf/trainingGenerator'),
+    import('../../frontend/src/lib/pdf/rdoGenerator'),
+    import('../../frontend/src/lib/pdf/arrGenerator'),
+    import('../../frontend/src/lib/pdf/catGenerator'),
+    import('../../frontend/src/lib/pdf/didGenerator'),
+    import('../../frontend/src/lib/pdf/dossierGenerator'),
+    import('../../frontend/src/lib/pdf/dailyReportGenerator'),
+    import('../../frontend/src/lib/pdf/monthlyReportGenerator'),
+  ]);
+
+  const {
+    applyFooterGovernance,
+    applyInstitutionalDocumentHeader,
+    applyWinAnsiFallbackToDoc,
+    buildDocumentCode,
+    buildValidationUrl,
+    createPdfContext,
+    drawNcBlueprint,
+    drawPageBackground,
+    drawPhotographicReportBlueprint,
+    formatDate,
+    formatDateTime,
+    resolveCompanyNameWithoutCnpj,
+  } = pdfSystem;
+
+  async function renderLegacyDocument(
+    filename: string,
+    variant:
+      'critical' | 'operational' | 'photographic' | 'compliance' | 'training',
+    prefix: string,
+    reference: string,
+    orientation: 'portrait' | 'landscape',
+    draw: (
+      ctx: ReturnType<typeof createPdfContext>,
+      code: string,
+    ) => Promise<void>,
+    draft = false,
+  ) {
+    const startedAt = performance.now();
+    const doc = new jsPDF({ orientation, unit: 'mm', format: 'a4' });
+    const ctx = createPdfContext(doc, variant);
+    ctx.isDraft = draft;
+    const code = buildDocumentCode(prefix, reference);
+    drawPageBackground(ctx);
+    await draw(ctx, code);
+    applyFooterGovernance(ctx, {
+      code,
+      generatedAt: formatDateTime(FROZEN_CLOCK_ISO),
+      draft,
+    });
+    writePdf(doc, filename);
+    recordTemplatePdf(filename, performance.now() - startedAt);
+    return Buffer.from(doc.output('arraybuffer'));
+  }
+
+  let logoAvailable = true;
+  const stubStats = {
+    logoWithImage: 0,
+    logoWithoutImage: 0,
+    ptPhotos: 0,
+    validationContexts: new Set<string>(),
+  };
+
+  const handleSyntheticApiGet = async (
+    url: string,
+    config?: Record<string, unknown>,
+  ) => {
+    const reqPath = normalizeAdapterPath(url);
+    const makeResponse = (data: unknown) => ({
+      data,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      config: { ...(config || {}), method: 'get', url },
+    });
+
+    if (reqPath === '/companies/current/logo') {
+      if (logoAvailable) {
+        stubStats.logoWithImage += 1;
+      } else {
+        stubStats.logoWithoutImage += 1;
+      }
+      return makeResponse({
+        logo_data_url: logoAvailable ? syntheticLogoDataUrl : null,
+      });
+    }
+
+    const validationMatch = /^\/(.+?)\/validation-context$/i.exec(reqPath);
+    if (validationMatch) {
+      const fixtureKey = validationMatch[1];
+      const fixture = VALIDATION_CONTEXT_FIXTURES[fixtureKey];
+      if (!fixture) {
+        throw new Error(
+          `Rota de validation-context não cadastrada na galeria: ${reqPath}`,
+        );
+      }
+      stubStats.validationContexts.add(fixtureKey);
+      return makeResponse(fixture);
+    }
+
+    if (/^\/pts\/[^/]+\/photos\/\d+\/access$/i.test(reqPath)) {
+      stubStats.ptPhotos += 1;
+      return makeResponse({
+        url: syntheticPhotoDataUrl,
+        availability: 'ready',
+      });
+    }
+
+    if (
+      /^\/rdos\/[^/]+\/activities\/\d+\/photos\/\d+\/access$/i.test(reqPath)
+    ) {
+      return makeResponse({
+        url: syntheticPhotoDataUrl,
+        availability: 'ready',
+      });
+    }
+
+    throw new Error(
+      `Chamada de rede inesperada durante a homologação de PDFs: GET ${reqPath}`,
+    );
+  };
+
+  const rejectUnexpectedCall = (method: string) => async (url?: string) => {
+    throw new Error(
+      `Chamada de rede inesperada durante a homologação de PDFs: ${method} ${url || ''}`,
+    );
+  };
+
+  const apiClient = api as unknown as Record<
+    string,
+    (...args: any[]) => Promise<any>
+  >;
+  apiClient.get = handleSyntheticApiGet;
+  apiClient.post = rejectUnexpectedCall('POST');
+  apiClient.put = rejectUnexpectedCall('PUT');
+  apiClient.patch = rejectUnexpectedCall('PATCH');
+  apiClient.delete = rejectUnexpectedCall('DELETE');
+  apiClient.request = async (config: { method?: string; url?: string }) => {
+    if ((config.method || 'get').toLowerCase() === 'get' && config.url) {
+      return handleSyntheticApiGet(
+        config.url,
+        config as Record<string, unknown>,
+      );
+    }
+    throw new Error(
+      `Chamada de rede inesperada durante a homologação de PDFs: ${String(config.method || 'REQUEST').toUpperCase()} ${config.url || ''}`,
+    );
+  };
+  (api.defaults as unknown as { adapter?: unknown }).adapter = async (config: {
+    method?: string;
+    url?: string;
+  }) => {
+    throw new Error(
+      `Adapter de rede real acionado durante a homologação de PDFs: ${String(config.method || 'GET').toUpperCase()} ${config.url || ''}`,
+    );
+  };
+
+  const withoutCompanyLogo = async <T>(fn: () => Promise<T>): Promise<T> => {
+    logoAvailable = false;
+    clearCompanyLogoCache();
+    try {
+      return await fn();
+    } finally {
+      logoAvailable = true;
+      clearCompanyLogoCache();
+    }
+  };
+
   const originalWarn = console.warn;
   const originalStdoutWrite = process.stdout.write.bind(process.stdout);
   const originalStderrWrite = process.stderr.write.bind(process.stderr);
@@ -387,8 +658,8 @@ async function main() {
     {
       type: 'Responsavel tecnico',
       user: { nome: 'Pessoa Fictícia 01' },
-      created_at: new Date().toISOString(),
-      signed_at: new Date().toISOString(),
+      created_at: FROZEN_CLOCK_ISO,
+      signed_at: FROZEN_CLOCK_ISO,
       signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
     },
   ];
@@ -399,14 +670,14 @@ async function main() {
     titulo: 'Manutencao em plataforma elevatoria',
     descricao:
       'Analise preliminar de risco para manutencao corretiva em altura, com apoio de eletricidade e isolamento de area.',
-    data_inicio: new Date().toISOString(),
-    data_fim: new Date(Date.now() + 86400000).toISOString(),
+    data_inicio: FROZEN_CLOCK_ISO,
+    data_fim: isoOffset(86400000),
     status: 'Aprovada',
     versao: 3,
     company_id: 'EMP-001',
     company: {
       razao_social: syntheticCompanyName,
-      logo_url: syntheticLogoDataUrl,
+      logo_url: null,
     },
     site_id: 'SITE-001',
     site: { nome: 'Unidade Sintética Norte' },
@@ -442,13 +713,13 @@ async function main() {
       {
         nome: 'Cinto paraquedista',
         ca: '12345',
-        validade_ca: new Date(Date.now() + 120 * 86400000).toISOString(),
+        validade_ca: isoOffset(120 * 86400000),
         descricao: 'Uso obrigatório em altura',
       },
       {
         nome: 'Luva isolante',
         ca: '67890',
-        validade_ca: new Date(Date.now() + 180 * 86400000).toISOString(),
+        validade_ca: isoOffset(180 * 86400000),
         descricao: 'Proteção para intervenção elétrica',
       },
     ],
@@ -501,11 +772,11 @@ async function main() {
         medidas_prevencao:
           'Linha de vida, isolamento da area e conferencia de ancoragem',
         responsavel: 'Líder de manutenção',
-        prazo: new Date(Date.now() + 86400000).toISOString(),
+        prazo: isoOffset(86400000),
         status_acao: 'Em andamento',
         ordem: 1,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        created_at: FROZEN_CLOCK_ISO,
+        updated_at: FROZEN_CLOCK_ISO,
       },
       {
         id: '2',
@@ -522,11 +793,11 @@ async function main() {
         prioridade: 'Alta',
         medidas_prevencao: 'Bloqueio, etiquetagem e ausencia de tensao',
         responsavel: 'Técnico eletricista',
-        prazo: new Date(Date.now() + 2 * 86400000).toISOString(),
+        prazo: isoOffset(2 * 86400000),
         status_acao: 'Pendente validação',
         ordem: 2,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        created_at: FROZEN_CLOCK_ISO,
+        updated_at: FROZEN_CLOCK_ISO,
       },
     ],
   };
@@ -537,8 +808,8 @@ async function main() {
     titulo: 'Liberacao de trabalho em altura',
     descricao:
       'Permissao para troca de luminarias em area industrial com necessidade de acesso em altura e desligamento local.',
-    data_hora_inicio: new Date().toISOString(),
-    data_hora_fim: new Date(Date.now() + 6 * 3600000).toISOString(),
+    data_hora_inicio: FROZEN_CLOCK_ISO,
+    data_hora_fim: isoOffset(6 * 3600000),
     status: 'Encerrada',
     company_id: 'EMP-001',
     company: {
@@ -606,17 +877,17 @@ async function main() {
         ref: 'gst:pt-photo:homolog-antes',
         legenda: 'Area isolada e sinalizada antes do inicio',
         fase: 'antes',
-        uploaded_at: new Date(Date.now() - 5 * 3600000).toISOString(),
+        uploaded_at: isoOffset(-5 * 3600000),
       },
       {
         ref: 'gst:pt-photo:homolog-depois',
         legenda: 'Area limpa e desmobilizada apos a atividade',
         fase: 'depois',
-        uploaded_at: new Date().toISOString(),
+        uploaded_at: FROZEN_CLOCK_ISO,
       },
     ],
     encerrado_por: { nome: 'Responsável Sintético 01' },
-    data_hora_real_fim: new Date(Date.now() + 5 * 3600000).toISOString(),
+    data_hora_real_fim: isoOffset(5 * 3600000),
     condicao_area_encerramento: 'Limpa e liberada',
     observacoes_encerramento:
       'Bloqueios removidos, sistema reenergizado e area devolvida a operacao sem pendencias.',
@@ -1061,8 +1332,8 @@ async function main() {
       type: 'Responsavel tecnico',
       user_id: pt.responsavel_id,
       user: { nome: pt.responsavel.nome },
-      created_at: new Date().toISOString(),
-      signed_at: new Date().toISOString(),
+      created_at: FROZEN_CLOCK_ISO,
+      signed_at: FROZEN_CLOCK_ISO,
       signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
     },
   ];
@@ -1073,7 +1344,7 @@ async function main() {
     descricao: 'Verificacao pre-operacional para tarefa critica.',
     equipamento: 'Plataforma articulada',
     foto_equipamento: syntheticPhotoDataUrl,
-    data: new Date().toISOString(),
+    data: FROZEN_CLOCK_ISO,
     status: 'Nao Conforme',
     company_id: 'EMP-001',
     company: { razao_social: syntheticCompanyName },
@@ -1116,7 +1387,7 @@ async function main() {
     report_tone: 'Preventivo',
     area_status: 'Area controlada',
     shift: 'Diurno',
-    start_date: new Date().toISOString(),
+    start_date: FROZEN_CLOCK_ISO,
     end_date: null,
     start_time: '08:30',
     end_time: '11:30',
@@ -1130,8 +1401,8 @@ async function main() {
       'Completar o isolamento e validar a ancoragem antes da continuidade do servico.',
     status: 'Analisado',
     created_by: 'USR-004',
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
+    created_at: FROZEN_CLOCK_ISO,
+    updated_at: FROZEN_CLOCK_ISO,
     day_count: 1,
     image_count: 2,
     export_count: 0,
@@ -1140,11 +1411,11 @@ async function main() {
       {
         id: 'ins-day-001',
         report_id: 'ins-homolog-001',
-        activity_date: new Date().toISOString(),
+        activity_date: FROZEN_CLOCK_ISO,
         day_summary:
           'Registro da frente de trabalho antes da liberacao operacional.',
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        created_at: FROZEN_CLOCK_ISO,
+        updated_at: FROZEN_CLOCK_ISO,
         image_count: 2,
       },
     ],
@@ -1164,8 +1435,8 @@ async function main() {
           'Validar isolamento antes do inicio da atividade.',
         ai_condition_classification: 'Atencao',
         ai_recommendations: ['Completar o isolamento lateral.'],
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        created_at: FROZEN_CLOCK_ISO,
+        updated_at: FROZEN_CLOCK_ISO,
       },
       {
         id: 'ins-image-002',
@@ -1182,8 +1453,8 @@ async function main() {
           'A segregacao deve ser concluida antes da liberacao.',
         ai_condition_classification: 'Nao conforme',
         ai_recommendations: ['Instalar barreira continua no corredor.'],
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        created_at: FROZEN_CLOCK_ISO,
+        updated_at: FROZEN_CLOCK_ISO,
       },
     ],
     exports: [],
@@ -1193,7 +1464,7 @@ async function main() {
     id: 'nc-homolog-001',
     codigo_nc: 'NC-2026-009',
     tipo: 'Seguranca operacional',
-    data_identificacao: new Date().toISOString(),
+    data_identificacao: FROZEN_CLOCK_ISO,
     local_setor_area: 'Galpao de manutencao',
     atividade_envolvida: 'Troca de luminarias',
     responsavel_area: 'Responsável Sintético 01',
@@ -1210,12 +1481,12 @@ async function main() {
     risco_associado: 'Atingimento de terceiros',
     risco_nivel: 'Critico',
     acao_imediata_descricao: 'Interditar frente ate completar isolamento',
-    acao_imediata_data: new Date().toISOString(),
+    acao_imediata_data: FROZEN_CLOCK_ISO,
     acao_imediata_responsavel: 'Lider de manutencao',
     acao_imediata_status: 'Pendente',
     acao_definitiva_descricao:
       'Padronizar kit de isolamento para trabalhos em altura',
-    acao_definitiva_prazo: new Date(Date.now() + 7 * 86400000).toISOString(),
+    acao_definitiva_prazo: isoOffset(7 * 86400000),
     acao_definitiva_responsavel: 'Responsável Sintético 01',
     verificacao_resultado: 'Aguardando tratativa e validacao de campo.',
     status: 'ABERTA',
@@ -1235,7 +1506,7 @@ async function main() {
   const audit = {
     id: 'aud-homolog-001',
     titulo: 'Auditoria interna de SST',
-    data_auditoria: new Date().toISOString(),
+    data_auditoria: FROZEN_CLOCK_ISO,
     tipo_auditoria: 'Interna',
     company_id: 'EMP-001',
     company: {
@@ -1277,7 +1548,7 @@ async function main() {
     tema: 'Trabalho em altura com plataforma elevatoria',
     conteudo:
       'Reforco sobre uso correto de cinto, segregacao de area, inspecao da plataforma e proibicao de improvisos durante a atividade.',
-    data: new Date().toISOString(),
+    data: FROZEN_CLOCK_ISO,
     status: 'publicado',
     company_id: 'EMP-001',
     site_id: 'SITE-001',
@@ -1302,8 +1573,8 @@ async function main() {
     carga_horaria: 8,
     obrigatorio_para_funcao: true,
     bloqueia_operacao_quando_vencido: true,
-    data_conclusao: new Date(Date.now() - 10 * 86400000).toISOString(),
-    data_vencimento: new Date(Date.now() + 20 * 86400000).toISOString(),
+    data_conclusao: isoOffset(-10 * 86400000),
+    data_vencimento: isoOffset(20 * 86400000),
     certificado_url: 'https://gst-sst.app/certificados/nr35-homologacao',
     user_id: 'USR-007',
     user: { nome: 'Pessoa Fictícia 03' },
@@ -1407,6 +1678,16 @@ async function main() {
       'Documento sintetico de homologacao visual do RDO. Dados sem PII real.',
     programa_servicos_amanha:
       'Finalizar concretagem do bloco B, liberar infraestrutura eletrica e revisar sinalizacao das frentes.',
+    assinatura_responsavel: JSON.stringify({
+      nome: 'Responsável Sintético 02',
+      cpf: syntheticCpfValue,
+      signed_at: FROZEN_CLOCK_ISO,
+    }),
+    assinatura_engenheiro: JSON.stringify({
+      nome: 'Responsável Sintético 03',
+      cpf: syntheticCpfValue,
+      signed_at: FROZEN_CLOCK_ISO,
+    }),
     created_at: '2026-03-19T08:00:00.000Z',
     updated_at: '2026-03-19T18:00:00.000Z',
   } satisfies Rdo;
@@ -1414,7 +1695,7 @@ async function main() {
   const arrTemplate = {
     id: 'arr-template-sintetico-001',
     titulo: 'Análise sintética de risco da atividade',
-    data: new Date().toISOString(),
+    data: FROZEN_CLOCK_ISO,
     status: 'tratada',
     company_id: 'EMP-001',
     company: { razao_social: syntheticCompanyName },
@@ -1438,7 +1719,7 @@ async function main() {
     ],
     descricao: 'Registro de homologação com dados exclusivamente sintéticos.',
     observacoes: 'Sem atividade ou pessoa real associada.',
-    updated_at: new Date().toISOString(),
+    updated_at: FROZEN_CLOCK_ISO,
   };
 
   const catTemplate = {
@@ -1447,7 +1728,7 @@ async function main() {
     status: 'fechada',
     gravidade: 'moderada',
     tipo: 'Ocorrência sintética sem afastamento',
-    data_ocorrencia: new Date().toISOString(),
+    data_ocorrencia: FROZEN_CLOCK_ISO,
     local_ocorrencia: 'Área de teste da unidade sintética',
     descricao: 'Exemplo fictício para revisão visual do documento.',
     pessoas_envolvidas: ['Pessoa Fictícia 03'],
@@ -1456,11 +1737,11 @@ async function main() {
     causa_raiz: 'Condição de teste controlada.',
     plano_acao_fechamento: 'Revisar a barreira antes da retomada.',
     licoes_aprendidas: 'Manter inspeção pré-operacional documentada.',
-    opened_at: new Date().toISOString(),
+    opened_at: FROZEN_CLOCK_ISO,
     opened_by: { nome: 'Pessoa Fictícia 02' },
-    investigated_at: new Date().toISOString(),
+    investigated_at: FROZEN_CLOCK_ISO,
     investigated_by: { nome: 'Pessoa Fictícia 01' },
-    closed_at: new Date().toISOString(),
+    closed_at: FROZEN_CLOCK_ISO,
     closed_by: { nome: 'Responsável Sintético 01' },
     worker: { nome: 'Pessoa Fictícia 03' },
     company_id: 'EMP-001',
@@ -1478,7 +1759,7 @@ async function main() {
   const didTemplate = {
     id: 'did-template-sintetico-001',
     titulo: 'Alinhamento sintético do início do dia',
-    data: new Date().toISOString(),
+    data: FROZEN_CLOCK_ISO,
     turno: 'manha',
     status: 'executado',
     company_id: 'EMP-001',
@@ -1499,16 +1780,16 @@ async function main() {
       { nome: 'Pessoa Fictícia 03', funcao: 'Operador sintético' },
       { nome: 'Pessoa Fictícia 04', funcao: 'Apoio sintético' },
     ],
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
+    created_at: FROZEN_CLOCK_ISO,
+    updated_at: FROZEN_CLOCK_ISO,
   };
 
   const dossierBase = {
     code: 'DOS-TESTE-001',
     companyId: 'EMP-001',
     companyName: syntheticCompanyName,
-    companyLogoUrl: syntheticLogoDataUrl,
-    generatedAt: new Date().toISOString(),
+    companyLogoUrl: null,
+    generatedAt: FROZEN_CLOCK_ISO,
     summary: {
       trainings: 1,
       assignments: 1,
@@ -1553,7 +1834,7 @@ async function main() {
         codigo_documento: 'APR-TESTE-001',
         arquivo: 'apr-sintetica.pdf',
         disponibilidade: 'ready',
-        emitido_em: new Date().toISOString(),
+        emitido_em: FROZEN_CLOCK_ISO,
       },
     ],
     pendingGovernedDocumentLines: [
@@ -1570,8 +1851,8 @@ async function main() {
         id: 'TRN-001',
         nome: 'Capacitação sintética NR-35',
         nrCodigo: 'NR-35',
-        dataConclusao: new Date().toISOString(),
-        dataVencimento: new Date(Date.now() + 86_400_000).toISOString(),
+        dataConclusao: FROZEN_CLOCK_ISO,
+        dataVencimento: isoOffset(86_400_000),
         status: 'Válido',
       },
     ],
@@ -1580,9 +1861,9 @@ async function main() {
         id: 'EPI-001',
         epiNome: 'Capacete sintético',
         ca: 'CA-TESTE-001',
-        validadeCa: new Date(Date.now() + 86_400_000).toISOString(),
+        validadeCa: isoOffset(86_400_000),
         status: 'entregue',
-        entregueEm: new Date().toISOString(),
+        entregueEm: FROZEN_CLOCK_ISO,
         devolvidoEm: null,
       },
     ],
@@ -1593,8 +1874,8 @@ async function main() {
         titulo: 'Inspeção sintética',
         status: 'aprovada',
         responsavel: 'Pessoa Fictícia 02',
-        dataInicio: new Date().toISOString(),
-        dataFim: new Date(Date.now() + 3_600_000).toISOString(),
+        dataInicio: FROZEN_CLOCK_ISO,
+        dataFim: isoOffset(3_600_000),
       },
     ],
     cats: [
@@ -1603,7 +1884,7 @@ async function main() {
         numero: 'CAT-TESTE-001',
         status: 'fechada',
         gravidade: 'moderada',
-        dataOcorrencia: new Date().toISOString(),
+        dataOcorrencia: FROZEN_CLOCK_ISO,
         descricao: 'Evento fictício de teste.',
       },
     ],
@@ -1621,7 +1902,7 @@ async function main() {
       profileName: 'Trabalhador sintético',
       siteName: 'Unidade Sintética Norte',
       cpf: formatCpf(syntheticCpfValue),
-      updatedAt: new Date().toISOString(),
+      updatedAt: FROZEN_CLOCK_ISO,
     },
   };
 
@@ -1636,7 +1917,7 @@ async function main() {
       cidade: 'Cidade Sintética',
       estado: 'TS',
       status: true,
-      updatedAt: new Date().toISOString(),
+      updatedAt: FROZEN_CLOCK_ISO,
     },
     workers: [
       {
@@ -1651,10 +1932,10 @@ async function main() {
 
   const dailyReportSource = {
     companyName: syntheticCompanyName,
-    companyLogoUrl: syntheticLogoDataUrl,
+    companyLogoUrl: null,
     siteName: 'Unidade Sintética Norte',
     userName: 'Pessoa Fictícia 02',
-    generatedAt: new Date().toISOString(),
+    generatedAt: FROZEN_CLOCK_ISO,
     summary: {
       total: 4,
       critical: 1,
@@ -1674,14 +1955,14 @@ async function main() {
         type: 'apr',
         title: 'APR sintética revisada',
         description: 'Revisão de risco fictícia',
-        timestamp: new Date().toISOString(),
+        timestamp: FROZEN_CLOCK_ISO,
         user: 'Pessoa Fictícia 02',
       },
       {
         type: 'pt',
         title: 'PT sintética emitida',
         description: 'Emissão para teste',
-        timestamp: new Date().toISOString(),
+        timestamp: FROZEN_CLOCK_ISO,
         user: 'Pessoa Fictícia 03',
       },
     ],
@@ -1711,123 +1992,52 @@ async function main() {
     },
     analise_gandra:
       'O periodo apresenta boa disciplina documental, com principal desvio concentrado em isolamento de area em atividades de altura. Recomenda-se reforco imediato de segregacao, auditoria de kits de bloqueio e nova verificacao de campo em 7 dias.',
-    created_at: new Date().toISOString(),
+    created_at: FROZEN_CLOCK_ISO,
   };
 
+  // --- APR (gerador real) ---
   currentDocument = 'apr-template-final-assinada.pdf';
-  const aprFinalStartedAt = Date.now();
-  const aprFinalResult = (await generateAprPdf(apr as any, signatures as any, {
-    save: false,
-    output: 'base64',
-    draftWatermark: false,
-  })) as { filename: string; base64: string } | void;
-  if (!aprFinalResult?.base64) {
-    throw new Error('o gerador da APR final não retornou PDF');
-  }
-  fs.writeFileSync(
-    path.join(outputDir, 'apr-template-final-assinada.pdf'),
-    Buffer.from(aprFinalResult.base64, 'base64'),
-  );
-  recordTemplatePdf(
-    'apr-template-final-assinada.pdf',
-    Date.now() - aprFinalStartedAt,
+  await emitFromGenerator('apr-template-final-assinada.pdf', () =>
+    generateAprPdf(apr as any, signatures as any, {
+      save: false,
+      output: 'base64',
+      draftWatermark: false,
+    }),
   );
 
   currentDocument = 'apr-template-rascunho.pdf';
   const aprDraft = { ...apr, status: 'Pendente' };
-  const aprDraftStartedAt = Date.now();
-  const aprDraftResult = (await generateAprPdf(aprDraft as any, [], {
-    save: false,
-    output: 'base64',
-    draftWatermark: true,
-  })) as { filename: string; base64: string } | void;
-  if (!aprDraftResult?.base64) {
-    throw new Error('o gerador da APR em rascunho não retornou PDF');
-  }
-  fs.writeFileSync(
-    path.join(outputDir, 'apr-template-rascunho.pdf'),
-    Buffer.from(aprDraftResult.base64, 'base64'),
-  );
-  recordTemplatePdf(
-    'apr-template-rascunho.pdf',
-    Date.now() - aprDraftStartedAt,
+  await emitFromGenerator('apr-template-rascunho.pdf', () =>
+    generateAprPdf(aprDraft as any, [], {
+      save: false,
+      output: 'base64',
+      draftWatermark: true,
+    }),
   );
 
+  // --- PT (gerador real: 4 variantes) ---
   currentDocument = 'pt-template-final.pdf';
-  await renderDocument(
-    'pt-template-final.pdf',
-    'critical',
-    'PT',
-    pt.numero,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'PERMISSÃO DE TRABALHO',
-        subtitle: '',
-        // Número do documento igual ao bloco de identificação (pt.numero).
-        code: pt.numero,
-        codeLabel: 'Número da PT',
-        date: formatDateTime(pt.data_hora_inicio),
-        status: pt.status,
-        version: '1',
-        company: syntheticCompanyName,
-        site: pt.site.nome,
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawPtBlueprint(
-        ctx,
-        autoTable,
-        pt as any,
-        ptSignatures as any,
-        code,
-        buildValidationUrl(code),
-        {
-          resolveEvidencePhotoDataUrl: async () => syntheticPhotoDataUrl,
-        },
-      );
-    },
+  await emitFromGenerator('pt-template-final.pdf', () =>
+    generatePtPdf(pt as any, ptSignatures as any, {
+      save: false,
+      output: 'base64',
+      draftWatermark: false,
+    }),
   );
 
+  // --- Checklist (gerador real) ---
   currentDocument = 'checklist-template-final-assinado.pdf';
-  await renderDocument(
-    'checklist-template-final-assinado.pdf',
-    'operational',
-    'CHK',
-    checklist.titulo,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'CHECKLIST DE INSPEÇÃO',
-        subtitle: '',
-        code,
-        codeLabel: 'Código',
-        date: formatDate(checklist.data),
-        dateLabel: 'Data',
-        status: formatChecklistDocumentStatus(checklist.status),
-        version: '1',
-        company: syntheticCompanyName,
-        site: checklist.site?.nome,
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawChecklistBlueprint(
-        ctx,
-        autoTable,
-        checklist as any,
-        signatures as any,
-        code,
-        buildValidationUrl(code),
-      );
-    },
+  await emitFromGenerator('checklist-template-final-assinado.pdf', () =>
+    generateChecklistPdf(checklist as any, signatures as any, {
+      save: false,
+      output: 'base64',
+      draftWatermark: false,
+    }),
   );
 
+  // --- Relatório fotográfico (bloco legado — removido na PR 3) ---
   currentDocument = 'relatorio-fotografico-template-com-fotos.pdf';
-  await renderDocument(
+  await renderLegacyDocument(
     'relatorio-fotografico-template-com-fotos.pdf',
     'photographic',
     'INS',
@@ -1861,8 +2071,9 @@ async function main() {
     },
   );
 
+  // --- NC (bloco legado — removido na PR 3) ---
   currentDocument = 'nc-template-final.pdf';
-  await renderDocument(
+  await renderLegacyDocument(
     'nc-template-final.pdf',
     'compliance',
     'NC',
@@ -1895,462 +2106,150 @@ async function main() {
     },
   );
 
+  // --- Auditoria (gerador real) ---
   currentDocument = 'auditoria-template-final.pdf';
-  await renderDocument(
-    'auditoria-template-final.pdf',
-    'compliance',
-    'AUD',
-    audit.titulo,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'RELATÓRIO DE AUDITORIA',
-        subtitle: '',
-        code,
-        codeLabel: 'Código',
-        date: formatDate(audit.data_auditoria),
-        dateLabel: 'Data',
-        status: 'Emitido',
-        version: '1',
-        company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
-        site: audit.site?.nome,
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawAuditBlueprint(
-        ctx,
-        autoTable,
-        audit as any,
-        code,
-        buildValidationUrl(code),
-        { statusLabel: 'Emitido' },
-      );
-    },
+  await emitFromGenerator('auditoria-template-final.pdf', () =>
+    generateAuditPdf(audit as any, {
+      save: false,
+      output: 'base64',
+      draftWatermark: false,
+    }),
   );
 
+  // --- DDS (gerador real com validation-context como na tela) ---
   currentDocument = 'dds-template-final-assinado.pdf';
-  await renderDocument(
-    'dds-template-final-assinado.pdf',
-    'operational',
-    'DDS',
-    dds.tema,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'DIÁLOGO DIÁRIO DE SEGURANÇA',
-        subtitle: '',
-        code,
-        codeLabel: 'Código',
-        date: formatDate(dds.data),
-        dateLabel: 'Data',
-        status: dds.status === 'publicado' ? 'Publicado' : dds.status,
-        version: '1',
-        company: syntheticCompanyName,
-        site: dds.site?.nome,
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawDdsBlueprint(
-        ctx,
-        autoTable,
-        dds as any,
-        signatures as any,
-        [],
-        code,
-        buildValidationUrl(code),
-      );
-    },
-  );
+  await emitFromGenerator('dds-template-final-assinado.pdf', async () => {
+    const validationContext = await ddsService.getValidationContext(dds.id);
+    return generateDdsPdf(
+      {
+        ...(dds as any),
+        document_code: validationContext.documentCode,
+        validation_token: validationContext.token,
+      },
+      signatures as any,
+      [],
+      {
+        save: false,
+        output: 'base64',
+        draftWatermark: false,
+      },
+    );
+  });
 
+  // --- Treinamento (gerador real) ---
   currentDocument = 'certificado-treinamento-template.pdf';
-  await renderDocument(
-    'certificado-treinamento-template.pdf',
-    'training',
-    'TRN',
-    training.nome,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      const trainingRemainingDays = Math.ceil(
-        (new Date(training.data_vencimento).getTime() - Date.now()) / 86400000,
-      );
-      const trainingStatusLabel =
-        trainingRemainingDays < 0
-          ? 'Vencido'
-          : trainingRemainingDays <= 30
-            ? `Vence em ${trainingRemainingDays} dias`
-            : 'Válido';
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'COMPROVANTE DE TREINAMENTO',
-        subtitle: '',
-        code,
-        codeLabel: 'Código',
-        date: formatDate(training.data_conclusao),
-        dateLabel: 'Data',
-        status: trainingStatusLabel,
-        version: '1',
-        company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
-        site: '-',
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawTrainingBlueprint(
-        ctx,
-        autoTable,
-        training as any,
-        signatures as any,
-        code,
-        buildValidationUrl(code),
-      );
-    },
+  await emitFromGenerator('certificado-treinamento-template.pdf', () =>
+    generateTrainingPdf(training as any, signatures as any, {
+      save: false,
+      output: 'base64',
+      draftWatermark: false,
+    }),
   );
 
+  // --- Relatório mensal (gerador real) ---
   currentDocument = 'relatorio-mensal-template.pdf';
-  const monthlyStartedAt = Date.now();
-  const monthlyResult = generateMonthlyReportPdf(report, {
-    save: false,
-    output: 'base64',
-    draftWatermark: false,
-  }) as {
-    filename: string;
-    base64: string;
-  };
-  fs.writeFileSync(
-    path.join(outputDir, 'relatorio-mensal-template.pdf'),
-    Buffer.from(monthlyResult.base64, 'base64'),
-  );
-  recordTemplatePdf(
-    'relatorio-mensal-template.pdf',
-    Date.now() - monthlyStartedAt,
+  await emitFromGenerator('relatorio-mensal-template.pdf', () =>
+    generateMonthlyReportPdf(report, {
+      save: false,
+      output: 'base64',
+      draftWatermark: false,
+    }),
   );
 
+  // --- RDO (gerador real) ---
   currentDocument = 'rdo-template-final-assinado.pdf';
-  await renderDocument(
-    'rdo-template-final-assinado.pdf',
-    'operational',
-    'RDO',
-    rdo.numero,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'RELATÓRIO DIÁRIO DE OBRA',
-        subtitle: '',
-        code: rdo.numero,
-        codeLabel: 'Número do RDO',
-        date: formatDate(rdo.data),
-        dateLabel: 'Data',
-        status: RDO_STATUS_LABEL[rdo.status] ?? rdo.status,
-        version: String(rdo.version),
-        company: resolveCompanyNameWithoutCnpj(rdo.company.razao_social),
-        site: `${rdo.site.nome} - ${rdo.site.cidade}/${rdo.site.estado}`,
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-
-      await drawRdoBlueprint(
-        ctx,
-        autoTable,
-        rdo,
-        [
-          {
-            label: 'Responsavel pela obra',
-            name: 'Responsável Sintético 02',
-            role: `Responsável sintético — CPF ${maskCpfForPdf(syntheticCpfValue)}`,
-            date: new Date().toISOString(),
-            image: SYNTHETIC_SIGNATURE_DATA_URL,
-          },
-          {
-            label: 'Engenheiro responsavel',
-            name: 'Responsável Sintético 03',
-            role: `Responsável sintético — CPF ${maskCpfForPdf(syntheticCpfValue)}`,
-            date: new Date().toISOString(),
-            image: SYNTHETIC_SIGNATURE_DATA_URL,
-          },
-        ],
-        code,
-        buildValidationUrl(code),
-        undefined,
-        false,
-      );
-    },
+  await emitFromGenerator('rdo-template-final-assinado.pdf', () =>
+    generateRdoPdf(rdo, {
+      save: false,
+      output: 'base64',
+      draftWatermark: false,
+    }),
   );
 
+  // --- ARR (gerador real) ---
   currentDocument = 'arr-template-final.pdf';
-  await renderDocument(
-    'arr-template-final.pdf',
-    'operational',
-    'ARR',
-    'ARR-TESTE-001',
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'ANÁLISE DE RISCO RÁPIDA',
-        subtitle: '',
-        code,
-        codeLabel: 'Código',
-        date: formatDate(arrTemplate.data),
-        dateLabel: 'Data',
-        status: 'Tratada',
-        version: '1',
-        company: syntheticCompanyName,
-        site: 'Unidade Sintética Norte',
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawArrBlueprint(
-        ctx,
-        autoTable,
-        arrTemplate as any,
-        code,
-        buildValidationUrl(code),
-      );
-    },
+  await emitFromGenerator('arr-template-final.pdf', () =>
+    generateArrPdf(arrTemplate as any, {
+      save: false,
+      output: 'base64',
+      draftWatermark: false,
+    }),
   );
 
+  // --- CAT (gerador real) ---
   currentDocument = 'cat-template-fechada-assinada.pdf';
-  await renderDocument(
-    'cat-template-fechada-assinada.pdf',
-    'compliance',
-    'CAT',
-    'CAT-TESTE-001',
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'COMUNICAÇÃO DE ACIDENTE DE TRABALHO',
-        subtitle: '',
-        code: catTemplate.numero,
-        codeLabel: 'Nº',
-        date: formatDate(catTemplate.data_ocorrencia),
-        dateLabel: 'Data',
-        status: 'Fechada',
-        version: '1',
-        company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
-        site: 'Unidade Sintética Norte',
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawCatBlueprint(
-        ctx,
-        autoTable,
-        catTemplate as any,
-        code,
-        buildValidationUrl(code),
-      );
-    },
+  await emitFromGenerator('cat-template-fechada-assinada.pdf', () =>
+    generateCatPdf(catTemplate as any, {
+      save: false,
+      output: 'base64',
+      draftWatermark: false,
+    }),
   );
 
+  // --- DID (gerador real) ---
   currentDocument = 'did-template-executado.pdf';
-  await renderDocument(
-    'did-template-executado.pdf',
-    'operational',
-    'DID',
-    'DID-TESTE-001',
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'DIÁLOGO DO INÍCIO DO DIA',
-        subtitle: '',
-        code,
-        codeLabel: 'Código',
-        date: formatDate(didTemplate.data),
-        dateLabel: 'Data',
-        status: 'Executado',
-        version: '1',
-        company: syntheticCompanyName,
-        site: 'Unidade Sintética Norte',
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawDidBlueprint(
-        ctx,
-        autoTable,
-        didTemplate as any,
-        code,
-        buildValidationUrl(code),
-      );
-    },
+  await emitFromGenerator('did-template-executado.pdf', () =>
+    generateDidPdf(didTemplate as any, {
+      save: false,
+      output: 'base64',
+      draftWatermark: false,
+    }),
   );
 
+  // --- Dossiês (gerador real) ---
   currentDocument = 'dossie-colaborador-template.pdf';
-  await renderDocument(
-    'dossie-colaborador-template.pdf',
-    'compliance',
-    'DOS',
-    employeeDossier.code,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'DOSSIÊ DE SST - COLABORADOR',
-        subtitle: '',
-        code,
-        codeLabel: 'Código',
-        date: formatDateTime(employeeDossier.generatedAt),
-        dateLabel: 'Emissão',
-        status: 'Ativo',
-        version: '1',
-        company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
-        site: 'Unidade Sintética Norte',
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawDossierBlueprint(
-        ctx,
-        autoTable,
-        employeeDossier as any,
-        code,
-        buildValidationUrl(code),
-      );
-    },
+  await emitFromGenerator('dossie-colaborador-template.pdf', () =>
+    generateDossierPdf(employeeDossier as any, {
+      save: false,
+      output: 'base64',
+      draftWatermark: false,
+    }),
   );
 
   currentDocument = 'dossie-unidade-template.pdf';
-  await renderDocument(
-    'dossie-unidade-template.pdf',
-    'compliance',
-    'DOS',
-    siteDossier.code,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'DOSSIÊ DE SST - OBRA/SETOR',
-        subtitle: '',
-        code,
-        codeLabel: 'Código',
-        date: formatDateTime(siteDossier.generatedAt),
-        dateLabel: 'Emissão',
-        status: 'Ativo',
-        version: '1',
-        company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
-        site: 'Unidade Sintética Norte',
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawDossierBlueprint(
-        ctx,
-        autoTable,
-        siteDossier as any,
-        code,
-        buildValidationUrl(code),
-      );
-    },
+  await emitFromGenerator('dossie-unidade-template.pdf', () =>
+    generateDossierPdf(siteDossier as any, {
+      save: false,
+      output: 'base64',
+      draftWatermark: false,
+    }),
   );
 
+  // --- Relatório diário (gerador real) ---
   currentDocument = 'relatorio-diario-template.pdf';
-  const dailyStartedAt = Date.now();
-  const dailyResult = (await generateDailyReportPdf(dailyReportSource, {
-    save: false,
-    output: 'base64',
-  })) as { filename: string; base64: string } | null;
-  if (!dailyResult?.base64) {
-    throw new Error('o gerador do relatório diário não retornou PDF');
-  }
-  fs.writeFileSync(
-    path.join(outputDir, 'relatorio-diario-template.pdf'),
-    Buffer.from(dailyResult.base64, 'base64'),
-  );
-  recordTemplatePdf(
-    'relatorio-diario-template.pdf',
-    Date.now() - dailyStartedAt,
+  await emitFromGenerator('relatorio-diario-template.pdf', () =>
+    generateDailyReportPdf(dailyReportSource, {
+      save: false,
+      output: 'base64',
+    }),
   );
 
+  // --- Variantes de rascunho e sem logo ---
   currentDocument = 'pt-template-rascunho.pdf';
   const ptDraft = { ...pt, status: 'Pendente' };
-  await renderDocument(
-    'pt-template-rascunho.pdf',
-    'critical',
-    'PT',
-    pt.numero,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'PERMISSÃO DE TRABALHO',
-        subtitle: '',
-        // Número do documento igual ao bloco de identificação (pt.numero).
-        code: pt.numero,
-        codeLabel: 'Número da PT',
-        date: formatDateTime(ptDraft.data_hora_inicio),
-        status: ptDraft.status,
-        version: '1',
-        company: syntheticCompanyName,
-        site: ptDraft.site.nome,
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawPtBlueprint(
-        ctx,
-        autoTable,
-        ptDraft as any,
-        [],
-        code,
-        buildValidationUrl(code),
-        {
-          resolveEvidencePhotoDataUrl: async () => syntheticPhotoDataUrl,
-        },
-      );
-    },
-    true,
+  await emitFromGenerator('pt-template-rascunho.pdf', () =>
+    generatePtPdf(ptDraft as any, [], {
+      save: false,
+      output: 'base64',
+      draftWatermark: true,
+    }),
   );
 
   currentDocument = 'pt-template-sem-logo.pdf';
-  await renderDocument(
-    'pt-template-sem-logo.pdf',
-    'critical',
-    'PT',
-    pt.numero,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'PERMISSÃO DE TRABALHO',
-        subtitle: '',
-        // Número do documento igual ao bloco de identificação (pt.numero).
-        code: pt.numero,
-        codeLabel: 'Número da PT',
-        date: formatDateTime(pt.data_hora_inicio),
-        status: pt.status,
-        version: '1',
-        company: syntheticCompanyName,
-        site: pt.site.nome,
-        logoUrl: null,
-        compactOnRepeat: false,
-      });
-      await drawPtBlueprint(
-        ctx,
-        autoTable,
-        pt as any,
-        ptSignatures as any,
-        code,
-        buildValidationUrl(code),
-        {
-          resolveEvidencePhotoDataUrl: async () => syntheticPhotoDataUrl,
-        },
-      );
-    },
+  await withoutCompanyLogo(() =>
+    emitFromGenerator('pt-template-sem-logo.pdf', () =>
+      generatePtPdf(pt as any, ptSignatures as any, {
+        save: false,
+        output: 'base64',
+        draftWatermark: false,
+      }),
+    ),
   );
 
+  // --- NC rascunho (bloco legado — removido na PR 3) ---
   currentDocument = 'nc-template-rascunho.pdf';
   const ncDraft = { ...nc, status: 'Aberta' };
-  await renderDocument(
+  await renderLegacyDocument(
     'nc-template-rascunho.pdf',
     'compliance',
     'NC',
@@ -2386,313 +2285,87 @@ async function main() {
 
   currentDocument = 'checklist-template-rascunho.pdf';
   const checklistDraft = { ...checklist, status: 'Pendente' };
-  await renderDocument(
-    'checklist-template-rascunho.pdf',
-    'operational',
-    'CHK',
-    checklist.titulo,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'CHECKLIST DE INSPEÇÃO',
-        subtitle: '',
-        code,
-        codeLabel: 'Código',
-        date: formatDate(checklistDraft.data),
-        dateLabel: 'Data',
-        status: 'Rascunho',
-        version: '1',
-        company: syntheticCompanyName,
-        site: checklistDraft.site?.nome,
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawChecklistBlueprint(
-        ctx,
-        autoTable,
-        checklistDraft as any,
-        [],
-        code,
-        buildValidationUrl(code),
-      );
-    },
-    true,
+  await emitFromGenerator('checklist-template-rascunho.pdf', () =>
+    generateChecklistPdf(checklistDraft as any, [], {
+      save: false,
+      output: 'base64',
+      draftWatermark: true,
+    }),
   );
 
   currentDocument = 'dds-template-rascunho.pdf';
   const ddsDraft = { ...dds, status: 'rascunho' };
-  await renderDocument(
-    'dds-template-rascunho.pdf',
-    'operational',
-    'DDS',
-    dds.tema,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'DIÁLOGO DIÁRIO DE SEGURANÇA',
-        subtitle: '',
-        code,
-        codeLabel: 'Código',
-        date: formatDate(ddsDraft.data),
-        dateLabel: 'Data',
-        status: 'Rascunho',
-        version: '1',
-        company: syntheticCompanyName,
-        site: ddsDraft.site?.nome,
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawDdsBlueprint(
-        ctx,
-        autoTable,
-        ddsDraft as any,
-        [],
-        [],
-        code,
-        buildValidationUrl(code),
-      );
-    },
-    true,
+  await emitFromGenerator('dds-template-rascunho.pdf', () =>
+    generateDdsPdf(ddsDraft as any, [], [], {
+      save: false,
+      output: 'base64',
+      draftWatermark: true,
+    }),
   );
 
   currentDocument = 'rdo-template-rascunho.pdf';
-  const rdoDraft = { ...rdo, status: 'rascunho' };
-  await renderDocument(
-    'rdo-template-rascunho.pdf',
-    'operational',
-    'RDO',
-    rdo.numero,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'RELATÓRIO DIÁRIO DE OBRA',
-        subtitle: '',
-        code: rdoDraft.numero,
-        codeLabel: 'Número do RDO',
-        date: formatDate(rdoDraft.data),
-        dateLabel: 'Data',
-        status: 'Rascunho',
-        version: String(rdoDraft.version),
-        company: resolveCompanyNameWithoutCnpj(rdoDraft.company.razao_social),
-        site: `${rdoDraft.site.nome} - ${rdoDraft.site.cidade}/${rdoDraft.site.estado}`,
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawRdoBlueprint(
-        ctx,
-        autoTable,
-        rdoDraft as any,
-        [],
-        code,
-        buildValidationUrl(code),
-        undefined,
-        false,
-      );
-    },
-    true,
+  const rdoDraft: Rdo = {
+    ...rdo,
+    status: 'rascunho',
+    assinatura_responsavel: undefined,
+    assinatura_engenheiro: undefined,
+  };
+  await emitFromGenerator('rdo-template-rascunho.pdf', () =>
+    generateRdoPdf(rdoDraft, {
+      save: false,
+      output: 'base64',
+      draftWatermark: true,
+    }),
   );
 
   currentDocument = 'arr-template-rascunho.pdf';
   const arrDraft = { ...arrTemplate, status: 'rascunho' };
-  await renderDocument(
-    'arr-template-rascunho.pdf',
-    'operational',
-    'ARR',
-    'ARR-TESTE-001',
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'ANÁLISE DE RISCO RÁPIDA',
-        subtitle: '',
-        code,
-        codeLabel: 'Código',
-        date: formatDate(arrDraft.data),
-        dateLabel: 'Data',
-        status: 'Rascunho',
-        version: '1',
-        company: syntheticCompanyName,
-        site: 'Unidade Sintética Norte',
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawArrBlueprint(
-        ctx,
-        autoTable,
-        arrDraft as any,
-        code,
-        buildValidationUrl(code),
-      );
-    },
-    true,
+  await emitFromGenerator('arr-template-rascunho.pdf', () =>
+    generateArrPdf(arrDraft as any, {
+      save: false,
+      output: 'base64',
+      draftWatermark: true,
+    }),
   );
 
   currentDocument = 'auditoria-template-rascunho.pdf';
-  await renderDocument(
-    'auditoria-template-rascunho.pdf',
-    'compliance',
-    'AUD',
-    audit.titulo,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'RELATÓRIO DE AUDITORIA',
-        subtitle: '',
-        code,
-        codeLabel: 'Código',
-        date: formatDate(audit.data_auditoria),
-        dateLabel: 'Data',
-        status: 'Rascunho',
-        version: '1',
-        company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
-        site: audit.site?.nome,
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawAuditBlueprint(
-        ctx,
-        autoTable,
-        audit as any,
-        code,
-        buildValidationUrl(code),
-        { statusLabel: 'Rascunho' },
-      );
-    },
-    true,
+  await emitFromGenerator('auditoria-template-rascunho.pdf', () =>
+    generateAuditPdf(audit as any, {
+      save: false,
+      output: 'base64',
+      draftWatermark: true,
+    }),
   );
 
   currentDocument = 'cat-template-rascunho.pdf';
   const catDraft = { ...catTemplate, status: 'aberta' };
-  await renderDocument(
-    'cat-template-rascunho.pdf',
-    'compliance',
-    'CAT',
-    'CAT-TESTE-001',
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'COMUNICAÇÃO DE ACIDENTE DE TRABALHO',
-        subtitle: '',
-        code: catDraft.numero,
-        codeLabel: 'Nº',
-        date: formatDate(catDraft.data_ocorrencia),
-        dateLabel: 'Data',
-        status: 'Aberta',
-        version: '1',
-        company: resolveCompanyNameWithoutCnpj(syntheticCompanyName),
-        site: 'Unidade Sintética Norte',
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawCatBlueprint(
-        ctx,
-        autoTable,
-        catDraft as any,
-        code,
-        buildValidationUrl(code),
-      );
-    },
-    true,
+  await emitFromGenerator('cat-template-rascunho.pdf', () =>
+    generateCatPdf(catDraft as any, {
+      save: false,
+      output: 'base64',
+      draftWatermark: true,
+    }),
   );
 
   currentDocument = 'did-template-rascunho.pdf';
   const didDraft = { ...didTemplate, status: 'rascunho' };
-  await renderDocument(
-    'did-template-rascunho.pdf',
-    'operational',
-    'DID',
-    'DID-TESTE-001',
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'DIÁLOGO DO INÍCIO DO DIA',
-        subtitle: '',
-        code,
-        codeLabel: 'Código',
-        date: formatDate(didDraft.data),
-        dateLabel: 'Data',
-        status: 'Rascunho',
-        version: '1',
-        company: syntheticCompanyName,
-        site: 'Unidade Sintética Norte',
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawDidBlueprint(
-        ctx,
-        autoTable,
-        didDraft as any,
-        code,
-        buildValidationUrl(code),
-      );
-    },
-    true,
+  await emitFromGenerator('did-template-rascunho.pdf', () =>
+    generateDidPdf(didDraft as any, {
+      save: false,
+      output: 'base64',
+      draftWatermark: true,
+    }),
   );
 
   currentDocument = 'rdo-template-sem-logo.pdf';
-  await renderDocument(
-    'rdo-template-sem-logo.pdf',
-    'operational',
-    'RDO',
-    rdo.numero,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'RELATÓRIO DIÁRIO DE OBRA',
-        subtitle: '',
-        code: rdo.numero,
-        codeLabel: 'Número do RDO',
-        date: formatDate(rdo.data),
-        dateLabel: 'Data',
-        status: RDO_STATUS_LABEL[rdo.status] ?? rdo.status,
-        version: String(rdo.version),
-        company: resolveCompanyNameWithoutCnpj(rdo.company.razao_social),
-        site: `${rdo.site.nome} - ${rdo.site.cidade}/${rdo.site.estado}`,
-        logoUrl: null,
-        compactOnRepeat: false,
-      });
-
-      await drawRdoBlueprint(
-        ctx,
-        autoTable,
-        rdo,
-        [
-          {
-            label: 'Responsavel pela obra',
-            name: 'Responsável Sintético 02',
-            role: `Responsável sintético — CPF ${maskCpfForPdf(syntheticCpfValue)}`,
-            date: new Date().toISOString(),
-            image: SYNTHETIC_SIGNATURE_DATA_URL,
-          },
-          {
-            label: 'Engenheiro responsavel',
-            name: 'Responsável Sintético 03',
-            role: `Responsável sintético — CPF ${maskCpfForPdf(syntheticCpfValue)}`,
-            date: new Date().toISOString(),
-            image: SYNTHETIC_SIGNATURE_DATA_URL,
-          },
-        ],
-        code,
-        buildValidationUrl(code),
-        undefined,
-        false,
-      );
-    },
+  await withoutCompanyLogo(() =>
+    emitFromGenerator('rdo-template-sem-logo.pdf', () =>
+      generateRdoPdf(rdo, {
+        save: false,
+        output: 'base64',
+        draftWatermark: false,
+      }),
+    ),
   );
 
   const buildLongNarrative = (prefix: string, targetChars: number): string => {
@@ -2755,7 +2428,7 @@ async function main() {
     return words.size;
   };
 
-  // Variante de texto longo: NC com acoes de 10.000 caracteres
+  // Variante de texto longo: NC com acoes de 10.000 caracteres (bloco legado — removido na PR 3)
   const ncLongImediata = buildLongNarrative('NCIMEDIATA', 10_000);
   const ncLongDefinitiva = buildLongNarrative('NCDEFINITIVA', 10_000);
   const ncLongPreventiva = buildLongNarrative('NCPREVENTIVA', 10_000);
@@ -2767,7 +2440,7 @@ async function main() {
     acao_preventiva_medidas: ncLongPreventiva,
   };
   currentDocument = 'nc-template-texto-longo.pdf';
-  const ncLongPdf = await renderDocument(
+  const ncLongPdf = await renderLegacyDocument(
     'nc-template-texto-longo.pdf',
     'compliance',
     'NC',
@@ -2805,44 +2478,21 @@ async function main() {
     `${ncLongImediata} ${ncLongDefinitiva} ${ncLongPreventiva}`,
   );
 
-  // Variante de texto longo: PT
+  // Variante de texto longo: PT (gerador real)
   const ptLongDesc = buildLongNarrative('PTLONGO', 3_500);
-  const ptLong = { ...pt, numero: 'PT-2026-LONG-001', descricao: ptLongDesc };
+  const ptLong = {
+    ...pt,
+    id: 'pt-homolog-long-001',
+    numero: 'PT-2026-LONG-001',
+    descricao: ptLongDesc,
+  };
   currentDocument = 'pt-template-texto-longo.pdf';
-  const ptLongPdf = await renderDocument(
-    'pt-template-texto-longo.pdf',
-    'critical',
-    'PT',
-    ptLong.numero,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'PERMISSÃO DE TRABALHO',
-        subtitle: '',
-        code: ptLong.numero,
-        codeLabel: 'Número da PT',
-        date: formatDateTime(ptLong.data_hora_inicio),
-        status: ptLong.status,
-        version: '1',
-        company: syntheticCompanyName,
-        site: ptLong.site.nome,
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawPtBlueprint(
-        ctx,
-        autoTable,
-        ptLong as any,
-        ptSignatures as any,
-        code,
-        buildValidationUrl(code),
-        {
-          resolveEvidencePhotoDataUrl: async () => syntheticPhotoDataUrl,
-        },
-      );
-    },
+  const ptLongPdf = await emitFromGenerator('pt-template-texto-longo.pdf', () =>
+    generatePtPdf(ptLong as any, ptSignatures as any, {
+      save: false,
+      output: 'base64',
+      draftWatermark: false,
+    }),
   );
   await assertAllWordsPresentInPdf(
     ptLongPdf,
@@ -2850,56 +2500,24 @@ async function main() {
     ptLongDesc,
   );
 
-  // Variante de texto longo: RDO
+  // Variante de texto longo: RDO (gerador real)
   const rdoLongObs = buildLongNarrative('RDOLONGO', 3_500);
-  const rdoLong = {
+  const rdoLong: Rdo = {
     ...rdo,
+    id: 'rdo-homolog-long-001',
     numero: 'RDO-2026-LONG-001',
     observacoes: rdoLongObs,
+    assinatura_engenheiro: undefined,
   };
   currentDocument = 'rdo-template-texto-longo.pdf';
-  const rdoLongPdf = await renderDocument(
+  const rdoLongPdf = await emitFromGenerator(
     'rdo-template-texto-longo.pdf',
-    'operational',
-    'RDO',
-    rdoLong.numero,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'RELATÓRIO DIÁRIO DE OBRA',
-        subtitle: '',
-        code: rdoLong.numero,
-        codeLabel: 'Nº',
-        date: formatDate(rdoLong.data),
-        dateLabel: 'Data',
-        status: RDO_STATUS_LABEL[rdoLong.status] ?? rdoLong.status,
-        version: String(rdoLong.version),
-        company: resolveCompanyNameWithoutCnpj(rdoLong.company.razao_social),
-        site: `${rdoLong.site.nome} - ${rdoLong.site.cidade}/${rdoLong.site.estado}`,
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawRdoBlueprint(
-        ctx,
-        autoTable,
-        rdoLong,
-        [
-          {
-            label: 'Responsavel pela obra',
-            name: 'Responsável Sintético 02',
-            role: `Responsável sintético — CPF ${maskCpfForPdf(syntheticCpfValue)}`,
-            date: new Date().toISOString(),
-            image: SYNTHETIC_SIGNATURE_DATA_URL,
-          },
-        ],
-        code,
-        buildValidationUrl(code),
-        undefined,
-        false,
-      );
-    },
+    () =>
+      generateRdoPdf(rdoLong, {
+        save: false,
+        output: 'base64',
+        draftWatermark: false,
+      }),
   );
   await assertAllWordsPresentInPdf(
     rdoLongPdf,
@@ -2907,10 +2525,11 @@ async function main() {
     rdoLongObs,
   );
 
-  // Variante de texto longo: Checklist
+  // Variante de texto longo: Checklist (gerador real)
   const chkLongDesc = buildLongNarrative('CHKLONGO', 3_500);
   const checklistLong = {
     ...checklist,
+    id: 'chk-homolog-long-001',
     titulo: 'Checklist de Inspeção — Texto Longo',
     descricao: chkLongDesc,
     itens: (checklist.itens || []).map((item: any, idx: number) =>
@@ -2918,38 +2537,14 @@ async function main() {
     ),
   };
   currentDocument = 'checklist-template-texto-longo.pdf';
-  const chkLongPdf = await renderDocument(
+  const chkLongPdf = await emitFromGenerator(
     'checklist-template-texto-longo.pdf',
-    'operational',
-    'CHK',
-    checklistLong.titulo,
-    'portrait',
-    async (ctx, code) => {
-      applyWinAnsiFallbackToDoc(ctx.doc);
-      ctx.standardLayout = true;
-      ctx.y = applyInstitutionalDocumentHeader(ctx, {
-        title: 'CHECKLIST DE INSPEÇÃO',
-        subtitle: '',
-        code,
-        codeLabel: 'Código',
-        date: formatDate(checklistLong.data),
-        dateLabel: 'Data',
-        status: formatChecklistDocumentStatus(checklistLong.status),
-        version: '1',
-        company: syntheticCompanyName,
-        site: checklistLong.site?.nome,
-        logoUrl: syntheticLogoDataUrl,
-        compactOnRepeat: false,
-      });
-      await drawChecklistBlueprint(
-        ctx,
-        autoTable,
-        checklistLong as any,
-        signatures as any,
-        code,
-        buildValidationUrl(code),
-      );
-    },
+    () =>
+      generateChecklistPdf(checklistLong as any, signatures as any, {
+        save: false,
+        output: 'base64',
+        draftWatermark: false,
+      }),
   );
   await assertAllWordsPresentInPdf(
     chkLongPdf,
@@ -2957,7 +2552,7 @@ async function main() {
     chkLongDesc,
   );
 
-  // Variante de texto longo: APR (gerador de produção)
+  // Variante de texto longo: APR (gerador real)
   const aprLongDesc = buildLongNarrative('APRDESC', 3_500);
   const aprLongPrev = buildLongNarrative('APRMEDIDAS', 3_500);
   const aprLong = {
@@ -2970,27 +2565,14 @@ async function main() {
     ),
   };
   currentDocument = 'apr-template-texto-longo.pdf';
-  const aprLongStartedAt = Date.now();
-  const aprLongResult = (await generateAprPdf(
-    aprLong as any,
-    signatures as any,
-    {
-      save: false,
-      output: 'base64',
-      draftWatermark: false,
-    },
-  )) as { filename: string; base64: string } | void;
-  if (!aprLongResult?.base64) {
-    throw new Error('o gerador da APR texto longo não retornou PDF');
-  }
-  const aprLongPdf = Buffer.from(aprLongResult.base64, 'base64');
-  fs.writeFileSync(
-    path.join(outputDir, 'apr-template-texto-longo.pdf'),
-    aprLongPdf,
-  );
-  recordTemplatePdf(
+  const aprLongPdf = await emitFromGenerator(
     'apr-template-texto-longo.pdf',
-    Date.now() - aprLongStartedAt,
+    () =>
+      generateAprPdf(aprLong as any, signatures as any, {
+        save: false,
+        output: 'base64',
+        draftWatermark: false,
+      }),
   );
   await assertAllWordsPresentInPdf(
     aprLongPdf,
@@ -3003,7 +2585,7 @@ async function main() {
     [
       '# Rodada de Homologacao de PDFs',
       '',
-      `Gerado em: ${new Date().toLocaleString('pt-BR')}`,
+      `Gerado em: ${formatDateTime(FROZEN_CLOCK_ISO)}`,
       '',
       'Arquivos:',
       ...Object.keys(galleryTemplateMetadata).map(
@@ -3022,6 +2604,25 @@ async function main() {
     ].join('\n'),
     'utf-8',
   );
+
+  const missingFixtures = Object.keys(VALIDATION_CONTEXT_FIXTURES).filter(
+    (key) => !stubStats.validationContexts.has(key),
+  );
+  if (missingFixtures.length > 0) {
+    throw new Error(
+      `Fixture(s) de validation-context não exercitadas pelos geradores reais: ${missingFixtures.join(', ')}`,
+    );
+  }
+  if (stubStats.logoWithImage < 1 || stubStats.logoWithoutImage < 2) {
+    throw new Error(
+      `Stub de /companies/current/logo não foi exercitado como esperado (comLogo=${stubStats.logoWithImage}, semLogo=${stubStats.logoWithoutImage}).`,
+    );
+  }
+  if (stubStats.ptPhotos < 2) {
+    throw new Error(
+      `Stub de fotos de evidência da PT não foi exercitado (hits=${stubStats.ptPhotos}).`,
+    );
+  }
 
   console.warn = originalWarn;
   process.stdout.write = originalStdoutWrite as typeof process.stdout.write;
