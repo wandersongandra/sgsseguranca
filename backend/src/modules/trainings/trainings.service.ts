@@ -12,6 +12,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   Between,
+  IsNull,
   LessThan,
   type FindManyOptions,
   type FindOptionsSelect,
@@ -26,7 +27,7 @@ import { lockAndAssertRowVersion } from '../../shared/database/row-version.util'
 import { CreateTrainingDto } from './dto/create-training.dto';
 import { UpdateTrainingDto } from './dto/update-training.dto';
 import { TenantService } from '../../shared/tenant/tenant.service';
-import { User } from '../users/entities/user.entity';
+import { DocumentUser, User } from '../users/entities/user.entity';
 import { assertTenantOwnedUserReference } from '../../shared/tenant/assert-tenant-owned-user-reference';
 import {
   ResolvedSiteAccessScope,
@@ -53,6 +54,7 @@ import {
   COMPANY_SUMMARY_SELECT,
   companySummaryColumns,
 } from '../companies/company-summary.select';
+import { restoreRetainedNames } from '../users/document-people';
 
 export interface BlockingTrainingUser {
   user: Training['user'];
@@ -206,11 +208,13 @@ export class TrainingsService {
       return where;
     }
 
+    const person = where.user as FindOptionsWhere<DocumentUser> | undefined;
     return [
-      { ...where, user: { site_id: In(scope.siteIds) } },
+      { ...where, user: { ...person, site_id: In(scope.siteIds) } },
       {
         ...where,
         user: {
+          ...person,
           site_links: {
             company_id: scope.companyId,
             site_id: In(scope.siteIds),
@@ -353,7 +357,7 @@ export class TrainingsService {
         take: limit,
       });
 
-      return toOffsetPage(data, total, page, limit);
+      return toOffsetPage(await this.restoreNames(data), total, page, limit);
     }
 
     const query = this.trainingsRepository
@@ -370,7 +374,7 @@ export class TrainingsService {
 
     const [data, total] = await query.getManyAndCount();
 
-    return toOffsetPage(data, total, page, limit);
+    return toOffsetPage(await this.restoreNames(data), total, page, limit);
   }
 
   // Carrega todos os registros para uso interno (exportações, relatórios).
@@ -378,12 +382,14 @@ export class TrainingsService {
   async findAllForExport(): Promise<Training[]> {
     const scope = this.getSiteAccessScopeOrThrow();
     if (scope.hasCompanyWideAccess) {
-      return this.trainingsRepository.find({
-        where: { company_id: scope.companyId },
-        select: TRAINING_LIST_SELECT,
-        order: { data_vencimento: 'ASC' },
-        take: 5000,
-      });
+      return this.restoreNames(
+        await this.trainingsRepository.find({
+          where: { company_id: scope.companyId },
+          select: TRAINING_LIST_SELECT,
+          order: { data_vencimento: 'ASC' },
+          take: 5000,
+        }),
+      );
     }
 
     const qb = this.trainingsRepository
@@ -413,7 +419,7 @@ export class TrainingsService {
       .orderBy('training.data_vencimento', 'ASC')
       .take(5000);
     this.applyUserSiteScope(qb, 'user', scope);
-    return qb.getMany();
+    return this.restoreNames(await qb.getMany());
   }
 
   async findPaginated(opts?: {
@@ -437,7 +443,7 @@ export class TrainingsService {
         take: limit,
       });
 
-      return toOffsetPage(data, total, page, limit);
+      return toOffsetPage(await this.restoreNames(data), total, page, limit);
     }
 
     const query = this.trainingsRepository
@@ -454,7 +460,7 @@ export class TrainingsService {
 
     const [data, total] = await query.getManyAndCount();
 
-    return toOffsetPage(data, total, page, limit);
+    return toOffsetPage(await this.restoreNames(data), total, page, limit);
   }
 
   async findByCursor(opts?: {
@@ -522,12 +528,22 @@ export class TrainingsService {
       );
     }
 
-    const rows = await qb.getMany();
+    const rows = await this.restoreNames(await qb.getMany());
     return toCursorPaginatedResponse({
       rows,
       limit,
       getCreatedAt: (row) => row.created_at,
     });
+  }
+
+  /** Certificado guarda o nome de quem pediu exclusão pelo prazo da norma. */
+  private async restoreNames(trainings: Training[]): Promise<Training[]> {
+    await restoreRetainedNames(
+      this.trainingsRepository.manager,
+      'training',
+      trainings,
+    );
+    return trainings;
   }
 
   async findOne(id: string): Promise<Training> {
@@ -541,7 +557,7 @@ export class TrainingsService {
       if (!training) {
         throw new NotFoundException(`Treinamento com ID ${id} não encontrado`);
       }
-      return training;
+      return (await this.restoreNames([training]))[0];
     }
 
     const qb = this.trainingsRepository
@@ -559,7 +575,7 @@ export class TrainingsService {
     if (!training) {
       throw new NotFoundException(`Treinamento com ID ${id} não encontrado`);
     }
-    return training;
+    return (await this.restoreNames([training]))[0];
   }
 
   async attachPdf(
@@ -771,7 +787,10 @@ export class TrainingsService {
     // Capturada ANTES de qualquer `Object.assign`: é a versão sobre a qual esta
     // edição foi feita.
     const loadedVersion = training.row_version;
-    if (updateTrainingDto.user_id) {
+    if (
+      updateTrainingDto.user_id &&
+      updateTrainingDto.user_id !== training.user_id
+    ) {
       await this.assertUserInCurrentScope(
         updateTrainingDto.user_id,
         this.getSiteAccessScopeOrThrow(),
@@ -869,18 +888,27 @@ export class TrainingsService {
       bloqueia_operacao_quando_vencido: true,
     };
 
+    // Quem saiu do cadastro continua no certificado, mas não gera pendência.
     const [total, expiredRaw, expiringSoonRaw] = await Promise.all([
-      this.count(),
+      this.count({ where: { user: { deletedAt: IsNull() } } }),
       this.trainingsRepository.find({
         where: this.withUserSiteScope(
-          { company_id: tenantId, data_vencimento: LessThan(now) },
+          {
+            company_id: tenantId,
+            data_vencimento: LessThan(now),
+            user: { deletedAt: IsNull() },
+          },
           scope,
         ),
         select: supersessionSelect,
       }),
       this.trainingsRepository.find({
         where: this.withUserSiteScope(
-          { company_id: tenantId, data_vencimento: Between(now, limitDate) },
+          {
+            company_id: tenantId,
+            data_vencimento: Between(now, limitDate),
+            user: { deletedAt: IsNull() },
+          },
           scope,
         ),
         select: supersessionSelect,
@@ -933,6 +961,7 @@ export class TrainingsService {
       });
 
     qb.andWhere('training.deleted_at IS NULL');
+    qb.andWhere('user.deletedAt IS NULL');
     qb.andWhere('training.company_id = :tenantId', { tenantId });
     this.applyUserSiteScope(qb, 'user', scope);
 
@@ -980,6 +1009,7 @@ export class TrainingsService {
       });
 
     qb.andWhere('training.deleted_at IS NULL');
+    qb.andWhere('user.deletedAt IS NULL');
     qb.andWhere('training.company_id = :tenantId', { tenantId });
     this.applyUserSiteScope(qb, 'user', scope);
 
@@ -1075,7 +1105,7 @@ export class TrainingsService {
       .orderBy('training.data_vencimento', 'ASC');
     qb.andWhere('training.company_id = :tenantId', { tenantId });
     this.applyUserSiteScope(qb, 'user', scope);
-    const trainings = await qb.getMany();
+    const trainings = await this.restoreNames(await qb.getMany());
 
     const now = new Date();
     const rows = trainings.map((t) => {

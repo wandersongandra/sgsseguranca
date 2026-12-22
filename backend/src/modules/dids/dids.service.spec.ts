@@ -351,10 +351,10 @@ describe('DidsService', () => {
       getRepository: jest
         .fn()
         .mockReturnValueOnce(siteRepository)
-        .mockReturnValueOnce(userRepository)
         .mockReturnValueOnce(userSiteRepository)
         .mockReturnValueOnce(userRepository)
-        .mockReturnValueOnce(userSiteRepository),
+        .mockReturnValueOnce(userSiteRepository)
+        .mockReturnValueOnce(userRepository),
     };
 
     await expect(
@@ -399,10 +399,10 @@ describe('DidsService', () => {
       getRepository: jest
         .fn()
         .mockReturnValueOnce(siteRepository)
-        .mockReturnValueOnce(userRepository)
         .mockReturnValueOnce(userSiteRepository)
         .mockReturnValueOnce(userRepository)
-        .mockReturnValueOnce(userSiteRepository),
+        .mockReturnValueOnce(userSiteRepository)
+        .mockReturnValueOnce(userRepository),
     };
 
     await expect(
@@ -432,7 +432,7 @@ describe('DidsService', () => {
       find: jest
         .fn()
         .mockResolvedValueOnce([{ id: 'responsavel-1' }])
-        .mockResolvedValueOnce([]),
+        .mockResolvedValueOnce([{ id: 'participante-vinculado' }]),
     };
     const userSiteRepository = {
       find: jest
@@ -448,10 +448,10 @@ describe('DidsService', () => {
       getRepository: jest
         .fn()
         .mockReturnValueOnce(siteRepository)
-        .mockReturnValueOnce(userRepository)
         .mockReturnValueOnce(userSiteRepository)
         .mockReturnValueOnce(userRepository)
-        .mockReturnValueOnce(userSiteRepository),
+        .mockReturnValueOnce(userSiteRepository)
+        .mockReturnValueOnce(userRepository),
     };
 
     await expect(

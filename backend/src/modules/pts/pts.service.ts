@@ -40,7 +40,12 @@ import { CreatePtDto, PtAtmosphericReadingDto } from './dto/create-pt.dto';
 import { UpdatePtDto } from './dto/update-pt.dto';
 import { FinalizePtDto } from './dto/finalize-pt.dto';
 import { LogPreApprovalReviewDto } from './dto/log-pre-approval-review.dto';
-import { User } from '../users/entities/user.entity';
+import { DocumentUser, User } from '../users/entities/user.entity';
+import {
+  findRemovedPeople,
+  keepActiveOrSigned,
+  restoreRetainedNames,
+} from '../users/document-people';
 import { Company } from '../companies/entities/company.entity';
 import { Site } from '../sites/entities/site.entity';
 import { Apr } from '../aprs/entities/apr.entity';
@@ -1258,6 +1263,14 @@ export class PtsService {
     if (!isSuperAdmin && siteScope !== 'all' && !siteIds.includes(pt.site_id)) {
       throw new NotFoundException(`PT com ID ${id} não encontrada`);
     }
+    await restoreRetainedNames(this.ptsRepository.manager, 'pt', [pt]);
+    return this.withoutUnsignedRemovedExecutantes(pt);
+  }
+
+  private async withoutUnsignedRemovedExecutantes(pt: Pt): Promise<Pt> {
+    pt.executantes = await keepActiveOrSigned(pt.executantes, () =>
+      this.signaturesService.findSignerIds(pt.id, 'PT', pt.company_id),
+    );
     return pt;
   }
 
@@ -1281,7 +1294,7 @@ export class PtsService {
     if (!pt) {
       throw new NotFoundException(`PT com ID ${id} não encontrada`);
     }
-    return pt;
+    return this.withoutUnsignedRemovedExecutantes(pt);
   }
 
   private assertPtUpdateSiteScope(
@@ -1321,27 +1334,35 @@ export class PtsService {
   private buildPtUpdateScope(
     pt: Pt,
     updateFields: Omit<UpdatePtDto, 'executantes' | 'status'>,
-    executantes?: string[],
+    executantes: string[] | undefined,
+    removedPeople: Set<string>,
   ) {
+    const keepIfRemoved = (id: string | null | undefined) =>
+      id && removedPeople.has(id) ? undefined : id;
+
     return {
       companyId: pt.company_id,
       siteId: updateFields.site_id ?? pt.site_id,
       aprId:
         updateFields.apr_id !== undefined ? updateFields.apr_id : pt.apr_id,
-      responsavelId: updateFields.responsavel_id ?? pt.responsavel_id,
-      auditadoPorId:
+      responsavelId: keepIfRemoved(
+        updateFields.responsavel_id ?? pt.responsavel_id,
+      ),
+      auditadoPorId: keepIfRemoved(
         updateFields.auditado_por_id !== undefined
           ? updateFields.auditado_por_id
           : pt.auditado_por_id,
+      ),
       executantes:
         executantes ??
         (Array.isArray(pt.executantes)
           ? pt.executantes.map((executante) => executante.id)
           : []),
-      vigiaUserId:
+      vigiaUserId: keepIfRemoved(
         updateFields.vigia_user_id !== undefined
           ? updateFields.vigia_user_id
           : pt.vigia_user_id,
+      ),
     };
   }
 
@@ -1405,8 +1426,13 @@ export class PtsService {
         this.assertPtUpdateDates(pt, rest);
         const before = { ...pt };
 
+        const removedPeople = await findRemovedPeople(manager, [
+          pt.responsavel_id,
+          pt.auditado_por_id,
+          pt.vigia_user_id,
+        ]);
         await this.validateRelatedEntityScope(
-          this.buildPtUpdateScope(pt, rest, executantes),
+          this.buildPtUpdateScope(pt, rest, executantes, removedPeople),
           manager,
         );
         this.applyPtUpdateFields(pt, rest, status, executantes);
@@ -1661,16 +1687,26 @@ export class PtsService {
 
           const pt = manager.getRepository(Pt).create({ ...rows[0] });
           const executanteRows: unknown = await manager.query(
-            'SELECT "user_id" FROM "pt_executantes" WHERE "pt_id" = $1',
+            `SELECT e."user_id", u."nome", u."deleted_at"
+               FROM "pt_executantes" e
+               JOIN "users" u ON u."id" = e."user_id"
+              WHERE e."pt_id" = $1`,
             [pt.id],
           );
           pt.executantes = Array.isArray(executanteRows)
             ? executanteRows.flatMap((row: unknown) =>
                 isRecord(row) && typeof row.user_id === 'string'
-                  ? [{ id: row.user_id } as User]
+                  ? [
+                      {
+                        id: row.user_id,
+                        nome: row.nome,
+                        deletedAt: row.deleted_at,
+                      } as DocumentUser,
+                    ]
                   : [],
               )
             : [];
+          await this.withoutUnsignedRemovedExecutantes(pt);
           return fn(pt, manager);
         });
       } catch (error: unknown) {

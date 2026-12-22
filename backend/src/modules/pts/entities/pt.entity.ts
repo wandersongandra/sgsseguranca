@@ -57,7 +57,7 @@ export type PtAtmosphericReading = {
 };
 import { Company } from '../../companies/entities/company.entity';
 import { Site } from '../../sites/entities/site.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 import { Apr } from '../../aprs/entities/apr.entity';
 
 @Index('IDX_pts_company_created', ['company_id', 'created_at'])
@@ -109,20 +109,20 @@ export class Pt extends BaseAuditEntity {
   @Column({ nullable: true })
   apr_id: string;
 
-  @ManyToOne(() => User)
+  @ManyToOne(() => DocumentUser)
   @JoinColumn({ name: 'responsavel_id' })
-  responsavel: User;
+  responsavel: DocumentUser;
 
   @Column()
   responsavel_id: string;
 
-  @ManyToMany(() => User)
+  @ManyToMany(() => DocumentUser)
   @JoinTable({
     name: 'pt_executantes',
     joinColumn: { name: 'pt_id', referencedColumnName: 'id' },
     inverseJoinColumn: { name: 'user_id', referencedColumnName: 'id' },
   })
-  executantes: User[];
+  executantes: DocumentUser[];
 
   @Column({ default: false })
   trabalho_altura: boolean;
@@ -259,9 +259,9 @@ export class Pt extends BaseAuditEntity {
   ponto_encontro?: string | null;
 
   /** Vigia designado para espaço confinado (usuário do sistema OU nome livre). */
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'vigia_user_id' })
-  vigia?: User;
+  vigia?: DocumentUser;
 
   @Column({ type: 'uuid', nullable: true })
   vigia_user_id?: string | null;
@@ -269,9 +269,9 @@ export class Pt extends BaseAuditEntity {
   @Column({ type: 'text', nullable: true })
   vigia_nome?: string | null;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'encerrado_por_id' })
-  encerrado_por?: User;
+  encerrado_por?: DocumentUser;
 
   @Column({ type: 'uuid', nullable: true })
   encerrado_por_id?: string | null;
@@ -285,9 +285,9 @@ export class Pt extends BaseAuditEntity {
   @Column({ type: 'text', nullable: true })
   observacoes_encerramento?: string | null;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'auditado_por_id' })
-  auditado_por: User;
+  auditado_por: DocumentUser;
 
   @Column({ nullable: true })
   auditado_por_id: string;
@@ -318,9 +318,9 @@ export class Pt extends BaseAuditEntity {
   @Column({ type: 'timestamp', nullable: true })
   pdf_generated_at: Date | null;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'aprovado_por_id' })
-  aprovado_por?: User;
+  aprovado_por?: DocumentUser;
 
   @Column({ type: 'uuid', nullable: true })
   aprovado_por_id?: string | null;
@@ -331,9 +331,9 @@ export class Pt extends BaseAuditEntity {
   @Column({ type: 'text', nullable: true })
   aprovado_motivo?: string;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'reprovado_por_id' })
-  reprovado_por?: User;
+  reprovado_por?: DocumentUser;
 
   @Column({ type: 'uuid', nullable: true })
   reprovado_por_id?: string | null;

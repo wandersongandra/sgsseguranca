@@ -451,7 +451,7 @@ export class MedicalExamsService {
       );
     }
     const exam = await this.findOne(id);
-    if (dto.user_id) {
+    if (dto.user_id && dto.user_id !== exam.user_id) {
       await this.assertUserInCurrentScope(
         dto.user_id,
         this.getSiteAccessScopeOrThrow(),
@@ -484,7 +484,9 @@ export class MedicalExamsService {
       .createQueryBuilder('exam')
       .leftJoin('exam.user', 'user')
       .where('exam.company_id = :tenantId', { tenantId: scope.companyId })
-      .andWhere('exam.deleted_at IS NULL');
+      .andWhere('exam.deleted_at IS NULL')
+      // Quem saiu do cadastro continua no exame, mas não gera pendência.
+      .andWhere('user.deletedAt IS NULL');
 
     if (!scope.hasCompanyWideAccess) {
       this.applyUserSiteScope(qb, 'user', scope);
@@ -532,6 +534,7 @@ export class MedicalExamsService {
       .createQueryBuilder('exam')
       .leftJoinAndSelect('exam.user', 'user')
       .where('exam.deleted_at IS NULL')
+      .andWhere('user.deletedAt IS NULL')
       .andWhere('exam.data_vencimento BETWEEN :now AND :future', {
         now,
         future,

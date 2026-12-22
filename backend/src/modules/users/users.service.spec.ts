@@ -207,7 +207,7 @@ describe('UsersService.gdprErasure', () => {
 
     expect(updateMock).toHaveBeenCalledWith(user.id, {
       email: `deleted_${user.id}@anon.invalid`,
-      nome: 'Usuário Removido',
+      nome: 'Titular excluído (LGPD)',
       cpf: null,
       cpf_hash: null,
       cpf_ciphertext: null,
@@ -251,6 +251,8 @@ describe('UsersService.gdprErasure', () => {
       'COMMIT',
     ]);
     expect(runtimeQuery).not.toHaveBeenCalled();
+    // Quem já foi removido do cadastro também pode pedir a exclusão.
+    expect(repo.findOne.mock.calls[0][0]).toMatchObject({ withDeleted: true });
   });
 
   it('falha fechado sem a conexão privilegiada e não anonimiza pela metade', async () => {

@@ -620,14 +620,14 @@ export function DdsForm({ id }: DdsFormProps) {
             if (sig.type.startsWith(TEAM_PHOTO_SIGNATURE_PREFIX)) {
               try {
                 const parsed = JSON.parse(
-                  sig.signature_data,
+                  sig.signature_data ?? "",
                 ) as TeamPhotoEvidence;
                 if (parsed?.imageData && parsed?.hash) {
                   loadedTeamPhotos.push(parsed);
                 }
               } catch {
                 loadedTeamPhotos.push({
-                  imageData: sig.signature_data,
+                  imageData: sig.signature_data ?? "",
                   capturedAt: sig.created_at || new Date().toISOString(),
                   hash: "indisponivel",
                   metadata: { userAgent: "legacy" },
@@ -637,7 +637,7 @@ export function DdsForm({ id }: DdsFormProps) {
             }
             if (sig.user_id) {
               participantSignatures[sig.user_id] = {
-                data: sig.signature_data,
+                data: sig.signature_data ?? "",
                 type: sig.type || "participant",
               };
             }

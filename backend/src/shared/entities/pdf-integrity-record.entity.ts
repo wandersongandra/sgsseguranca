@@ -7,7 +7,7 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { Company } from '../../modules/companies/entities/company.entity';
-import { User } from '../../modules/users/entities/user.entity';
+import { DocumentUser } from '../../modules/users/entities/user.entity';
 
 @Entity('pdf_integrity_records')
 export class PdfIntegrityRecord {
@@ -25,9 +25,9 @@ export class PdfIntegrityRecord {
   @Column({ type: 'varchar', nullable: true })
   signed_by_user_id: string | null;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'signed_by_user_id' })
-  signed_by_user?: User | null;
+  signed_by_user?: DocumentUser | null;
 
   @Column({ type: 'varchar', nullable: true })
   company_id: string | null;

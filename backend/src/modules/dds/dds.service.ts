@@ -31,6 +31,10 @@ import { UpdateDdsDto } from './dto/update-dds.dto';
 import { UpdateDdsAuditDto } from './dto/update-dds-audit.dto';
 import { ReplaceDdsSignaturesDto } from './dto/replace-dds-signatures.dto';
 import { User } from '../users/entities/user.entity';
+import {
+  findRemovedPeople,
+  keepActiveOrSigned,
+} from '../users/document-people';
 import { UserSite } from '../users/entities/user-site.entity';
 import { Site } from '../sites/entities/site.entity';
 import {
@@ -253,7 +257,18 @@ export class DdsService {
     const ids = ddsList.map((dds) => dds.id);
     const qb = this.ddsRepository
       .createQueryBuilder('dds')
-      .leftJoin('dds.participants', 'participant')
+      // Conta quem o DDS mostra: ver `keepActiveOrSigned`.
+      .leftJoin(
+        'dds.participants',
+        'participant',
+        `(participant.deletedAt IS NULL OR EXISTS (
+          SELECT 1 FROM "signatures" s
+          WHERE s."document_type" = 'DDS'
+            AND s."document_id" = "dds"."id"::text
+            AND s."user_id" = "participant"."id"
+            AND s."deleted_at" IS NULL
+        ))`,
+      )
       .select('dds.id', 'id')
       .addSelect('COUNT(participant.id)', 'participant_count')
       .where('dds.id IN (:...ids)', { ids })
@@ -726,6 +741,9 @@ export class DdsService {
     if (!dds) {
       throw new NotFoundException(`DDS com ID ${id} não encontrado`);
     }
+    dds.participants = await keepActiveOrSigned(dds.participants, () =>
+      this.signaturesService.findSignerIds(dds.id, 'DDS', dds.company_id),
+    );
     return dds;
   }
 
@@ -1410,6 +1428,7 @@ export class DdsService {
       facilitatorId: requestedFields.facilitador_id ?? dds.facilitador_id,
       participantIds,
       auditorId: dds.auditado_por_id ?? undefined,
+      alreadyInDds: [dds.facilitador_id, dds.auditado_por_id],
     });
 
     const signatureResetReasons = this.getSignatureResetReasons(
@@ -1584,6 +1603,7 @@ export class DdsService {
       facilitatorId: dds.facilitador_id,
       participantIds: this.getParticipantIds(dds),
       auditorId: dto.auditado_por_id,
+      alreadyInDds: [dds.facilitador_id, ...this.getParticipantIds(dds)],
     });
     let saved: Dds;
     try {
@@ -2025,11 +2045,20 @@ export class DdsService {
     facilitatorId: string;
     participantIds: string[];
     auditorId?: string;
+    /** Pessoas que já estão no DDS: continuam nele depois de sair do cadastro. */
+    alreadyInDds?: Array<string | null | undefined>;
   }): Promise<void> {
+    const removedPeople = await findRemovedPeople(
+      this.ddsRepository.manager,
+      input.alreadyInDds ?? [],
+    );
+    const toCheck = (ids: string[]) =>
+      ids.filter((id) => !removedPeople.has(id));
+
     const checks: Promise<void>[] = [
       this.assertSiteBelongsToCompany(input.siteId, input.companyId),
       this.assertUsersBelongToCompany(
-        [input.facilitatorId],
+        toCheck([input.facilitatorId]),
         input.companyId,
         'Facilitador',
         input.siteId,
@@ -2039,7 +2068,7 @@ export class DdsService {
     if (input.auditorId) {
       checks.push(
         this.assertUsersBelongToCompany(
-          [input.auditorId],
+          toCheck([input.auditorId]),
           input.companyId,
           'Auditor',
           input.siteId,
@@ -2050,7 +2079,7 @@ export class DdsService {
     if (input.participantIds.length > 0) {
       checks.push(
         this.assertUsersBelongToCompany(
-          input.participantIds,
+          toCheck(input.participantIds),
           input.companyId,
           'Participantes',
           input.siteId,
@@ -2102,6 +2131,17 @@ export class DdsService {
       );
     }
 
+    const siteLinks = await this.ddsRepository.manager
+      .getRepository(UserSite)
+      .find({
+        where: {
+          user_id: In(uniqueUserIds),
+          company_id: companyId,
+          site_id: siteId,
+        },
+        select: ['user_id'],
+      });
+
     const users = await this.ddsRepository.manager.getRepository(User).find({
       where: [
         {
@@ -2116,23 +2156,18 @@ export class DdsService {
           site_id: IsNull(),
           deletedAt: IsNull(),
         },
+        // O vínculo com a obra sobrevive à saída: a pessoa ainda precisa estar
+        // no cadastro.
+        {
+          id: In(siteLinks.map((link) => link.user_id)),
+          company_id: companyId,
+          deletedAt: IsNull(),
+        },
       ],
       select: ['id'],
     });
 
-    const siteLinks = await this.ddsRepository.manager
-      .getRepository(UserSite)
-      .find({
-        where: {
-          user_id: In(uniqueUserIds),
-          company_id: companyId,
-          site_id: siteId,
-        },
-        select: ['user_id'],
-      });
-
     const foundIds = new Set(users.map((user) => user.id));
-    siteLinks.forEach((link) => foundIds.add(link.user_id));
     const missingIds = uniqueUserIds.filter((userId) => !foundIds.has(userId));
     if (missingIds.length > 0) {
       throw new NotFoundException('Referência não encontrada.');

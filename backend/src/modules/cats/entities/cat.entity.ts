@@ -12,7 +12,7 @@ import {
 } from 'typeorm';
 import { Company } from '../../companies/entities/company.entity';
 import { Site } from '../../sites/entities/site.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 import {
   encryptedJsonTransformer,
   encryptedTextTransformer,
@@ -72,9 +72,9 @@ export class Cat {
   @Column({ nullable: true })
   worker_id?: string;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'worker_id' })
-  worker?: User;
+  worker?: DocumentUser;
 
   @Column()
   data_ocorrencia: Date;
@@ -143,23 +143,23 @@ export class Cat {
   @Column({ nullable: true })
   opened_by_id?: string;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'opened_by_id' })
-  opened_by?: User;
+  opened_by?: DocumentUser;
 
   @Column({ nullable: true })
   investigated_by_id?: string;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'investigated_by_id' })
-  investigated_by?: User;
+  investigated_by?: DocumentUser;
 
   @Column({ nullable: true })
   closed_by_id?: string;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'closed_by_id' })
-  closed_by?: User;
+  closed_by?: DocumentUser;
 
   @Column({ nullable: true })
   opened_at?: Date;

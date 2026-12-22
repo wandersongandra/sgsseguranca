@@ -8,7 +8,7 @@ import {
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
 import { Site } from '../../sites/entities/site.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 
 export type CorrectiveActionSource = 'manual' | 'nonconformity' | 'audit';
 export type CorrectiveActionStatus =
@@ -49,9 +49,9 @@ export class CorrectiveAction extends BaseAuditEntity {
   @Column({ nullable: true })
   site_id?: string;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'responsible_user_id' })
-  responsible_user?: User;
+  responsible_user?: DocumentUser;
 
   @Column({ nullable: true })
   responsible_user_id?: string;

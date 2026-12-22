@@ -30,6 +30,7 @@ import { Rdo } from '../rdos/entities/rdo.entity';
 import { Site } from '../sites/entities/site.entity';
 import { Training } from '../trainings/entities/training.entity';
 import { User } from '../users/entities/user.entity';
+import { restoreRetainedNames } from '../users/document-people';
 import {
   applyStandardFrontendParityFooter,
   cleanWinAnsi,
@@ -1573,6 +1574,7 @@ export class DossiersService {
     const ptsMap = new Map<string, Pt>();
     [...responsiblePts, ...executingPts].forEach((pt) => ptsMap.set(pt.id, pt));
     const pts = [...ptsMap.values()];
+    await restoreRetainedNames(this.ptsRepository.manager, 'pt', pts);
     const attachmentLines = await this.collectEmployeeAttachments(
       trainings,
       assignments,
@@ -1715,6 +1717,7 @@ export class DossiersService {
         take: DOSSIER_RECORD_LIMIT,
       }),
     ]);
+    await restoreRetainedNames(this.ptsRepository.manager, 'pt', pts);
 
     const attachmentLines = await this.collectSiteAttachments(
       trainings,

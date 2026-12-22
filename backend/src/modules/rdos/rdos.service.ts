@@ -1400,16 +1400,20 @@ export class RdosService {
       );
     }
 
+    const responsavelId =
+      normalizedPayload.responsavel_id !== undefined
+        ? normalizedPayload.responsavel_id
+        : rdo.responsavel_id;
+    const responsavelLeft =
+      responsavelId === rdo.responsavel_id &&
+      Boolean(rdo.responsavel?.deletedAt);
     await this.validateRelatedEntityScope({
       companyId: rdo.company_id,
       siteId:
         normalizedPayload.site_id !== undefined
           ? normalizedPayload.site_id
           : rdo.site_id,
-      responsavelId:
-        normalizedPayload.responsavel_id !== undefined
-          ? normalizedPayload.responsavel_id
-          : rdo.responsavel_id,
+      responsavelId: responsavelLeft ? undefined : responsavelId,
     });
 
     const previousSnapshot = this.buildSnapshotHash(rdo);

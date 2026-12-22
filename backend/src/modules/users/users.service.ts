@@ -73,6 +73,7 @@ import {
   normalizeUserModuleAccessKeys,
   USER_MODULE_ACCESS_OPTIONS,
 } from './user-module-access.config';
+import { ERASED_PERSON_NAME } from './document-people';
 
 type ExportConsentRow = {
   type: string;
@@ -1604,6 +1605,9 @@ export class UsersService {
     const tenantId = this.getTenantIdOrThrow();
     const user = await this.usersRepository.findOne({
       where: { id, company_id: tenantId },
+      // Quem já saiu da empresa também pode pedir a exclusão, e repetir um
+      // pedido que parou no meio precisa achar a pessoa já removida.
+      withDeleted: true,
     });
 
     if (!user) {
@@ -1632,7 +1636,7 @@ export class UsersService {
 
       await userRepo.update(user.id, {
         email: `deleted_${user.id}@anon.invalid`,
-        nome: 'Usuário Removido',
+        nome: ERASED_PERSON_NAME,
         cpf: null,
         cpf_hash: null,
         cpf_ciphertext: null,

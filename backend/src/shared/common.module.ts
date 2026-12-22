@@ -22,8 +22,10 @@ import { DocumentRetentionService } from './storage/document-retention.service';
 import { PdfIntegrityRecord } from './entities/pdf-integrity-record.entity';
 import { DocumentDownloadGrant } from './entities/document-download-grant.entity';
 import { PublicValidationGrant } from './entities/public-validation-grant.entity';
+import { DocumentRetainedName } from './entities/document-retained-name.entity';
 import { DocumentRegistryEntry } from '../modules/document-registry/entities/document-registry.entity';
 import { Company } from '../modules/companies/entities/company.entity';
+import { DocumentUser } from '../modules/users/entities/user.entity';
 import { StorageModule as CommonStorageModule } from './storage/storage.module';
 import { ForensicTrailModule } from '../modules/forensic-trail/forensic-trail.module';
 import { ForensicAuditInterceptor } from './interceptors/forensic-audit.interceptor';
@@ -47,6 +49,9 @@ import { FileInspectionModule } from './security/file-inspection.module';
       PublicValidationGrant,
       DocumentRegistryEntry,
       Company,
+      // Alvo das relações de pessoa de todo documento, na API e no worker.
+      DocumentUser,
+      DocumentRetainedName,
     ]),
   ],
   providers: [

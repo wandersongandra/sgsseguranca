@@ -24,6 +24,20 @@ import type { ConfigService } from '@nestjs/config';
 import type { IntegrationResilienceService } from '../../shared/resilience/integration-resilience.service';
 import type { OpenAiCircuitBreakerService } from '../../shared/resilience/openai-circuit-breaker.service';
 import { stringContainingMatcher } from '../../../test/helpers/typed-matchers';
+import { findRemovedPeople } from '../users/document-people';
+
+jest.mock('../users/document-people', () => ({
+  ...jest.requireActual<typeof import('../users/document-people')>(
+    '../users/document-people',
+  ),
+  findRemovedPeople: jest.fn(),
+}));
+
+const findRemovedPeopleMock = jest.mocked(findRemovedPeople);
+
+beforeEach(() => {
+  findRemovedPeopleMock.mockResolvedValue(new Set());
+});
 
 type RegisterFinalDocumentInput = Parameters<
   DocumentGovernanceService['registerFinalDocument']

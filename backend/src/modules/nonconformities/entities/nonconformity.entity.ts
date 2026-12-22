@@ -9,7 +9,7 @@ import {
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
 import { Site } from '../../sites/entities/site.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 import { Checklist } from '../../checklists/entities/checklist.entity';
 
 @Entity('nonconformities')
@@ -183,9 +183,9 @@ export class NonConformity extends BaseAuditEntity {
   @Column({ type: 'timestamp', nullable: true })
   closed_at?: Date | null;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'resolved_by' })
-  resolved_by_user?: User | null;
+  resolved_by_user?: DocumentUser | null;
 
   @Column({ type: 'uuid', nullable: true })
   resolved_by?: string | null;

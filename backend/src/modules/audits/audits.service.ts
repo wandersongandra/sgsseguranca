@@ -586,11 +586,16 @@ export class AuditsService {
         'Auditoria com PDF final anexado. Edição bloqueada. Gere uma nova auditoria para alterar o documento.',
       );
     }
-    await this.assertAuditorAllowed(
-      normalizedAudit.auditor_id,
-      normalizedAudit.site_id,
-      scope,
-    );
+    const auditorLeft =
+      normalizedAudit.auditor_id === audit.auditor_id &&
+      Boolean(audit.auditor?.deletedAt);
+    if (!auditorLeft) {
+      await this.assertAuditorAllowed(
+        normalizedAudit.auditor_id,
+        normalizedAudit.site_id,
+        scope,
+      );
+    }
     Object.assign(audit, normalizedAudit);
     // Sem isto, um `attachPdf` confirmado entre a leitura e este `save` seria
     // desfeito (o `save` reverte `pdf_file_key` para o valor lido), e a

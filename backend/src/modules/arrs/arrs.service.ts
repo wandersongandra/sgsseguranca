@@ -28,6 +28,10 @@ import {
 } from '../../shared/dto/governed-pdf-access-response.dto';
 import { Site } from '../sites/entities/site.entity';
 import { User } from '../users/entities/user.entity';
+import {
+  findRemovedPeople,
+  restoreRetainedNames,
+} from '../users/document-people';
 import { UserSite } from '../users/entities/user-site.entity';
 import {
   cleanupUploadedFile,
@@ -237,6 +241,7 @@ export class ArrsService {
     const ordered = ids
       .map((id) => data.find((item) => item.id === id))
       .filter((item): item is Arr => Boolean(item));
+    await restoreRetainedNames(this.arrRepository.manager, 'arr', ordered);
 
     return toOffsetPage(ordered, total, page, limit);
   }
@@ -260,6 +265,7 @@ export class ArrsService {
       );
     }
 
+    await restoreRetainedNames(this.arrRepository.manager, 'arr', [arr]);
     return arr;
   }
 
@@ -305,16 +311,27 @@ export class ArrsService {
         if (rest.site_id) {
           this.assertSiteAllowed(rest.site_id);
         }
+        // A linha travada vem sem os participantes: sem esta leitura, editar só
+        // o título os apagaria.
+        const current = await repo.findOne({
+          select: { id: true, participants: { id: true } },
+          where: { id: locked.id },
+          relations: { participants: true },
+        });
+        const currentParticipantIds = current
+          ? this.getParticipantIds(current)
+          : [];
         const participantIds =
           participants !== undefined
             ? this.normalizeUniqueIds(participants)
-            : this.getParticipantIds(locked);
+            : currentParticipantIds;
 
         await this.assertRelationsBelongToCompany({
           companyId: locked.company_id,
           siteId: rest.site_id ?? locked.site_id,
           responsavelId: rest.responsavel_id ?? locked.responsavel_id,
           participantIds,
+          alreadyInDocument: [locked.responsavel_id, ...currentParticipantIds],
         });
 
         Object.assign(locked, rest);
@@ -776,16 +793,25 @@ export class ArrsService {
     siteId: string;
     responsavelId: string;
     participantIds: string[];
+    /** Pessoas que já estão no documento: ficam nele depois de sair do cadastro. */
+    alreadyInDocument?: string[];
   }): Promise<void> {
+    const removedPeople = await findRemovedPeople(
+      this.arrRepository.manager,
+      input.alreadyInDocument ?? [],
+    );
+    const toCheck = (ids: string[]) =>
+      ids.filter((id) => !removedPeople.has(id));
+
     await this.assertSiteBelongsToCompany(input.siteId, input.companyId);
     await this.assertUsersBelongToCompany(
-      [input.responsavelId],
+      toCheck([input.responsavelId]),
       input.companyId,
       'Responsável',
       input.siteId,
     );
     await this.assertUsersBelongToCompany(
-      input.participantIds,
+      toCheck(input.participantIds),
       input.companyId,
       'Participantes',
       input.siteId,
@@ -819,6 +845,17 @@ export class ArrsService {
       return;
     }
 
+    const siteLinks = await this.arrRepository.manager
+      .getRepository(UserSite)
+      .find({
+        where: {
+          user_id: In(uniqueUserIds),
+          company_id: companyId,
+          site_id: siteId,
+        },
+        select: ['user_id'],
+      });
+
     const users = await this.arrRepository.manager.getRepository(User).find({
       where: [
         {
@@ -833,23 +870,18 @@ export class ArrsService {
           site_id: IsNull(),
           deletedAt: IsNull(),
         },
+        // O vínculo com a obra sobrevive à saída: a pessoa ainda precisa estar
+        // no cadastro.
+        {
+          id: In(siteLinks.map((link) => link.user_id)),
+          company_id: companyId,
+          deletedAt: IsNull(),
+        },
       ],
       select: ['id'],
     });
 
-    const siteLinks = await this.arrRepository.manager
-      .getRepository(UserSite)
-      .find({
-        where: {
-          user_id: In(uniqueUserIds),
-          company_id: companyId,
-          site_id: siteId,
-        },
-        select: ['user_id'],
-      });
-
     const foundIds = new Set(users.map((user) => user.id));
-    siteLinks.forEach((link) => foundIds.add(link.user_id));
     const missingIds = uniqueUserIds.filter((userId) => !foundIds.has(userId));
 
     if (missingIds.length > 0) {

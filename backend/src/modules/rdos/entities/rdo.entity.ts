@@ -10,7 +10,7 @@ import {
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
 import { Site } from '../../sites/entities/site.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 
 export interface MaoDeObraItem {
   funcao: string;
@@ -82,9 +82,9 @@ export class Rdo extends BaseAuditEntity {
   site_id?: string;
 
   // Responsável
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'responsavel_id' })
-  responsavel?: User;
+  responsavel?: DocumentUser;
 
   @Column({ nullable: true })
   responsavel_id?: string;

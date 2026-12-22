@@ -12,7 +12,7 @@
 import { Company } from '../../companies/entities/company.entity';
 import { Epi } from '../../epis/entities/epi.entity';
 import { Site } from '../../sites/entities/site.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 
 export type EpiAssignmentStatus = 'entregue' | 'devolvido' | 'substituido';
 
@@ -55,9 +55,9 @@ export class EpiAssignment {
   @Column()
   user_id: string;
 
-  @ManyToOne(() => User)
+  @ManyToOne(() => DocumentUser)
   @JoinColumn({ name: 'user_id' })
-  user: User;
+  user: DocumentUser;
 
   /** Só existe depois da exclusão pela LGPD, que anonimiza o cadastro. */
   @Column({ type: 'text', nullable: true })
@@ -124,16 +124,16 @@ export class EpiAssignment {
   @Column({ nullable: true })
   created_by_id?: string;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'created_by_id' })
-  created_by?: User;
+  created_by?: DocumentUser;
 
   @Column({ nullable: true })
   updated_by_id?: string;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'updated_by_id' })
-  updated_by?: User;
+  updated_by?: DocumentUser;
 
   @CreateDateColumn()
   created_at: Date;

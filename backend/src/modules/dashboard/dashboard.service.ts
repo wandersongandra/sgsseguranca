@@ -10,7 +10,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Queue } from 'bullmq';
 import { Counter } from '@opentelemetry/api';
-import { Between, LessThanOrEqual, Repository } from 'typeorm';
+import { Between, IsNull, LessThanOrEqual, Repository } from 'typeorm';
 import { Apr, AprStatus } from '../aprs/entities/apr.entity';
 import { Audit } from '../audits/entities/audit.entity';
 import { Cat } from '../cats/entities/cat.entity';
@@ -367,6 +367,7 @@ export class DashboardService {
                   .andWhere('training.deleted_at IS NULL')
                   .andWhere('user.company_id = :companyId', { companyId })
                   .andWhere('user.site_id = :siteId', { siteId: scope.siteId })
+                  .andWhere('user.deletedAt IS NULL')
                   .andWhere('training.data_vencimento <= :warningLimit', {
                     warningLimit,
                   })
@@ -377,6 +378,7 @@ export class DashboardService {
                   where: {
                     company_id: companyId,
                     data_vencimento: LessThanOrEqual(warningLimit),
+                    user: { deletedAt: IsNull() },
                   },
                   relations: { user: true },
                   select: {
@@ -547,6 +549,7 @@ export class DashboardService {
                   .andWhere('training.deleted_at IS NULL')
                   .andWhere('user.company_id = :companyId', { companyId })
                   .andWhere('user.site_id = :siteId', { siteId: scope.siteId })
+                  .andWhere('user.deletedAt IS NULL')
                   .orderBy('training.data_conclusao', 'DESC')
                   .limit(5)
                   .getMany()
@@ -1382,6 +1385,7 @@ export class DashboardService {
               .andWhere('training.deleted_at IS NULL')
               .andWhere('user.company_id = :companyId', { companyId })
               .andWhere('user.site_id = :siteId', { siteId: scope.siteId })
+              .andWhere('user.deletedAt IS NULL')
               .andWhere(this.notSupersededSql(), { companyId, now })
               .getCount()
           : this.trainingsRepository
@@ -1402,6 +1406,7 @@ export class DashboardService {
               .andWhere('training.data_vencimento >= :now', { now })
               .andWhere('user.company_id = :companyId', { companyId })
               .andWhere('user.site_id = :siteId', { siteId: scope.siteId })
+              .andWhere('user.deletedAt IS NULL')
               .andWhere(this.notSupersededSql(), { companyId, now })
               .getCount()
           : this.trainingsRepository
@@ -1962,12 +1967,14 @@ export class DashboardService {
               )
               .andWhere('user.company_id = :companyId', { companyId })
               .andWhere('user.site_id = :siteId', { siteId: scope.siteId })
+              .andWhere('user.deletedAt IS NULL')
               .orderBy('medicalExam.data_vencimento', 'ASC')
               .getMany()
           : this.medicalExamsRepository.find({
               where: {
                 company_id: companyId,
                 data_vencimento: Between(now, nextWeek),
+                user: { deletedAt: IsNull() },
               },
               relations: { user: true },
               select: {
@@ -2004,12 +2011,14 @@ export class DashboardService {
               })
               .andWhere('user.company_id = :companyId', { companyId })
               .andWhere('user.site_id = :siteId', { siteId: scope.siteId })
+              .andWhere('user.deletedAt IS NULL')
               .orderBy('training.data_vencimento', 'ASC')
               .getMany()
           : this.trainingsRepository.find({
               where: {
                 company_id: companyId,
                 data_vencimento: Between(now, nextWeek),
+                user: { deletedAt: IsNull() },
               },
               relations: { user: true },
               select: {

@@ -157,7 +157,8 @@ export function TrainingForm({ id }: TrainingFormProps) {
               }
               const sigs: Record<string, { data: string; type: string }> = {};
               docSignatures.forEach((sig) => {
-                if (!sig.user_id) return;
+                // Titular excluído pela LGPD: a assinatura vem sem a imagem.
+                if (!sig.user_id || !sig.signature_data) return;
                 const data = sig.signature_data.startsWith('data:image')
                   ? sig.signature_data
                   : `data:image/png;base64,${sig.signature_data}`;

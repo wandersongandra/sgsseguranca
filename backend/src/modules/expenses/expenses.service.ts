@@ -226,7 +226,7 @@ export class ExpensesService {
       report.site_id = dto.site_id;
     }
 
-    if (dto.responsible_id) {
+    if (dto.responsible_id && dto.responsible_id !== report.responsible_id) {
       await assertTenantOwnedUserReference(
         this.usersRepository,
         dto.responsible_id,

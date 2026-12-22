@@ -1361,10 +1361,11 @@ export function PtForm({ id }: PtFormProps) {
           > = {};
           sigs.forEach(s => {
             if (!s.user_id) return;
-            sigMap[s.user_id] = { data: s.signature_data, type: s.type };
+            const data = s.signature_data ?? '';
+            sigMap[s.user_id] = { data, type: s.type };
             persistedSigMap[s.user_id] = {
               id: s.id,
-              data: s.signature_data,
+              data,
               type: s.type,
             };
           });

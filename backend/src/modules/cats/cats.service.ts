@@ -375,7 +375,9 @@ export class CatsService {
 
     await this.validateScopedRelations(scope, {
       site_id: updateDto.site_id,
-      worker_id: updateDto.worker_id,
+      // O trabalhador que já está na CAT continua nela depois de sair.
+      worker_id:
+        updateDto.worker_id === cat.worker_id ? undefined : updateDto.worker_id,
     });
     if (updateDto.site_id) {
       this.assertSiteAllowed(updateDto.site_id, scope);

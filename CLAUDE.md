@@ -19,11 +19,12 @@ SGS é um SaaS multi-tenant de SST (Saúde e Segurança do Trabalho) para empres
 - Rota pública: `@Public()`. Rota pública sem tenant obrigatório: `@TenantOptional()`.
 - Multi-tenant via header `x-company-id`. RLS no PostgreSQL com `SET LOCAL app.current_company_id`.
 - Entities carregadas via `autoLoadEntities: true`.
+- Entidade que registra um fato (documento, assinatura, treinamento) aponta pessoas com `() => DocumentUser`, nunca `() => User`: com `User`, quem sai da empresa some do documento.
 - Módulos registrados em `src/infra/config/modules.config.ts` por domínio.
 - Nunca usar URL com `-pooler` em `DATABASE_URL` (quebra RLS). `DATABASE_MIGRATION_URL` pode usar pooler.
 - Role runtime (`sgs_app`) sem `BYPASSRLS`. Role migrations (`owner`) com permissão DDL.
 - Índices: `CONCURRENTLY IF NOT EXISTS`. Migrations com `CREATE/DROP INDEX CONCURRENTLY` usam `transaction = false`.
-- Próximo timestamp de migration: `1709000000436` (confira antes a maior em `backend/src/infra/database/migrations/`).
+- Próximo timestamp de migration: `1709000000437` (confira antes a maior em `backend/src/infra/database/migrations/`).
 - Rota de admin em `/admin/queues` (Bull Board) com Basic Auth.
 
 ## Regras Absolutas — Frontend

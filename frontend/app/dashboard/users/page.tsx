@@ -155,7 +155,7 @@ export default function UsersPage() {
       description={
         pendingDeleteAction === 'hard_delete'
           ? 'O usuário será removido permanentemente do sistema. Esta ação não pode ser desfeita.'
-          : 'Os dados pessoais serão anonimizados e o usuário será desativado permanentemente. As entregas de EPI continuam guardadas por 20 anos, com nome e assinatura, porque a ficha é prova exigida por lei. Esta ação não pode ser desfeita.'
+          : 'Os dados pessoais serão anonimizados e o usuário será desativado permanentemente. Pelo prazo que a norma manda guardar, o nome continua nas entregas de EPI e nos treinamentos (20 anos) e nas APRs, PTs e ARRs (5 anos). Nos outros documentos a pessoa aparece como titular excluído. Esta ação não pode ser desfeita.'
       }
       confirmLabel={
         pendingDeleteAction === 'hard_delete'

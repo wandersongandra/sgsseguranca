@@ -106,6 +106,7 @@ import {
   GovernedPdfAccessResponseDto,
 } from '../../shared/dto/governed-pdf-access-response.dto';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
+import { findRemovedPeople } from '../users/document-people';
 
 type ChecklistPdfAccessAvailability = GovernedPdfAccessAvailability;
 type ChecklistPdfAccessResponse = GovernedPdfAccessResponseDto;
@@ -1925,26 +1926,29 @@ export class ChecklistsService {
     return [item.status];
   }
 
-  private async validateChecklistRelations(checklist: {
-    company_id?: string | null;
-    site_id?: string | null;
-    inspetor_id?: string | null;
-    auditado_por_id?: string | null;
-  }) {
+  private async validateChecklistRelations(
+    checklist: {
+      company_id?: string | null;
+      site_id?: string | null;
+      inspetor_id?: string | null;
+      auditado_por_id?: string | null;
+    },
+    /** Pessoas que já estavam no checklist e saíram do cadastro. */
+    removedPeople: Set<string> = new Set(),
+  ) {
     if (!checklist.company_id) {
       throw new BadRequestException(
         'Não foi possível identificar a empresa do checklist.',
       );
     }
 
+    const findPerson = (id?: string | null) =>
+      id && !removedPeople.has(id) ? this.usersService.findOne(id) : null;
+
     await Promise.all([
       checklist.site_id ? this.sitesService.findOne(checklist.site_id) : null,
-      checklist.inspetor_id
-        ? this.usersService.findOne(checklist.inspetor_id)
-        : null,
-      checklist.auditado_por_id
-        ? this.usersService.findOne(checklist.auditado_por_id)
-        : null,
+      findPerson(checklist.inspetor_id),
+      findPerson(checklist.auditado_por_id),
     ]);
   }
 
@@ -2544,6 +2548,10 @@ export class ChecklistsService {
     // feita; a gravação abaixo a confere sob lock.
     const loadedVersion = checklist.row_version;
     this.assertChecklistDocumentMutable(checklist);
+    const removedPeople = await findRemovedPeople(
+      this.checklistsRepository.manager,
+      [checklist.inspetor_id, checklist.auditado_por_id],
+    );
     const allowedGovernedPhotoReferences =
       this.getAllowedGovernedChecklistPhotoReferences(checklist);
     const previousPhotoEntries =
@@ -2647,7 +2655,7 @@ export class ChecklistsService {
       status: updateChecklistDto.status ?? checklist.status,
     });
     this.assertChecklistExecutionRequirements(checklist);
-    await this.validateChecklistRelations(checklist);
+    await this.validateChecklistRelations(checklist, removedPeople);
     // Sem a conferência, o `save` da linha inteira reverteria colunas gravadas
     // por outra requisição entre a leitura e esta gravação (PDF final, fotos
     // anexadas, status).

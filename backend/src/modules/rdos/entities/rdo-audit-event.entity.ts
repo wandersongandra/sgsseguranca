@@ -8,7 +8,7 @@ import {
   Index,
 } from 'typeorm';
 import { Rdo } from './rdo.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 
 @Entity('rdo_audit_events')
 @Index(['rdo_id', 'created_at'])
@@ -26,9 +26,9 @@ export class RdoAuditEvent {
   @Column({ type: 'uuid', nullable: true })
   user_id?: string;
 
-  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @ManyToOne(() => DocumentUser, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'user_id' })
-  user?: User;
+  user?: DocumentUser;
 
   @Column()
   event_type: string;
