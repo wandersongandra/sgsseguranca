@@ -1,7 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { performance } from 'node:perf_hooks';
-import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios';
 import { PDFParse } from 'pdf-parse';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -575,22 +574,25 @@ async function main() {
   apiClient.put = rejectUnexpectedCall('PUT');
   apiClient.patch = rejectUnexpectedCall('PATCH');
   apiClient.delete = rejectUnexpectedCall('DELETE');
-  apiClient.request = async (config: InternalAxiosRequestConfig) => {
+  apiClient.request = async (config: { method?: string; url?: string }) => {
     if ((config.method || 'get').toLowerCase() === 'get' && config.url) {
       return handleSyntheticApiGet(
         config.url,
-        config as unknown as Record<string, unknown>,
+        config as Record<string, unknown>,
       );
     }
     throw new Error(
       `Chamada de rede inesperada durante a homologação de PDFs: ${String(config.method || 'REQUEST').toUpperCase()} ${config.url || ''}`,
     );
   };
-  api.defaults.adapter = (async (config: InternalAxiosRequestConfig) => {
+  (api.defaults as unknown as { adapter?: unknown }).adapter = async (config: {
+    method?: string;
+    url?: string;
+  }) => {
     throw new Error(
       `Adapter de rede real acionado durante a homologação de PDFs: ${String(config.method || 'GET').toUpperCase()} ${config.url || ''}`,
     );
-  }) as AxiosAdapter;
+  };
 
   const withoutCompanyLogo = async <T>(fn: () => Promise<T>): Promise<T> => {
     logoAvailable = false;

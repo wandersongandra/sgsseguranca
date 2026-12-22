@@ -194,6 +194,25 @@ describe('finalize-pdf-gallery quality checks (5a, 5b, 5c)', () => {
       expect(result.violations.join(' ')).toContain('DOS-EMP-ERRADO99');
     });
 
+    it('reprova PDF quebrado contendo apenas a própria URL de validação sem nenhum outro texto', () => {
+      const urlOnlyXml = `
+        <doc>
+          <page width="595.28" height="841.89">
+            <word xMin="340" yMin="600" xMax="540" yMax="608">https://sgs.test.invalid/validar/PT-2026-014?token=homolog-tok</word>
+          </page>
+        </doc>
+      `;
+      const pages = finalizer.parseBboxPages(urlOnlyXml);
+      const result = finalizer.checkValidationUrls(
+        'pt-template-final.pdf',
+        pages,
+        'https://sgs.test.invalid/validar/PT-2026-014?token=homolog-tok',
+      );
+
+      expect(result.ok).toBe(false);
+      expect(result.violations.join(' ')).toContain('PT-2026-014');
+    });
+
     it('exige correspondência de código mesmo nas 5 amostras isentas de token=', () => {
       const brokenExemptPage = makePage(3, [
         { y: 40, text: 'Código: NC-2026-CERTO001' },

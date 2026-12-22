@@ -78,10 +78,9 @@ describe('buildPhotographicReportHtml layout', () => {
     );
     expect(html).toContain('.ds-card--keep {');
     expect(html).toMatch(/\.ds-card-head\s*\{[\s\S]*?break-after:\s*avoid;/);
+    expect(html).toMatch(/\.meta-row\s*\{[\s\S]*?break-inside:\s*avoid;/);
     expect(html).toMatch(/\.meta-cell\s*\{[\s\S]*?break-inside:\s*avoid;/);
-    expect(html).toMatch(
-      /<section class="ds-card ds-card--keep">\s*<div class="ds-card-head">[\s\S]*?Responsável técnico/,
-    );
+    expect(html).toContain('<div class="meta-row">');
     expect(html).toMatch(
       /<section class="ds-card ds-card--keep">\s*<div class="ds-card-head">[\s\S]*?Resumo de não conformidades/,
     );

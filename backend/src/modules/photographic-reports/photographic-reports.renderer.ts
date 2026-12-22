@@ -331,26 +331,30 @@ function summarizeClassifications(
 function renderMetadataGrid(options: {
   title: string;
   fields: { label: string; value: string }[];
-  keepTogether?: boolean;
 }): string {
-  const cells = options.fields
-    .map(
-      (field) => `
+  const rows: string[] = [];
+  for (let i = 0; i < options.fields.length; i += 2) {
+    const pair = options.fields.slice(i, i + 2);
+    const cells = pair
+      .map(
+        (field) => `
         <div class="meta-cell">
           <div class="ds-label">${escapeHtml(field.label.toUpperCase())}</div>
           <div class="meta-value">${escapeHtml(sanitize(field.value))}</div>
         </div>
       `,
-    )
-    .join('');
+      )
+      .join('');
+    rows.push(`<div class="meta-row">${cells}</div>`);
+  }
 
   return `
-    <section class="ds-card${options.keepTogether ? ' ds-card--keep' : ''}">
+    <section class="ds-card">
       <div class="ds-card-head">
         <div class="ds-card-accent"></div>
         <div class="ds-card-title">${escapeHtml(options.title)}</div>
       </div>
-      <div class="meta-grid">${cells}</div>
+      <div class="meta-grid">${rows.join('')}</div>
     </section>
   `;
 }
@@ -418,7 +422,6 @@ function renderTechnicalResponsible(
 
   return renderMetadataGrid({
     title: 'Responsável técnico',
-    keepTogether: true,
     fields: [
       { label: 'Nome', value: report.responsible_name },
       { label: 'Registro profissional', value: registration || '-' },
@@ -1252,19 +1255,22 @@ export function buildPhotographicReportHtml(
 
       /* Grade de metadados: 2 colunas com divisores de 0.2mm */
       .meta-grid {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
         border-top: 0.2mm solid var(--border);
       }
-      .meta-cell {
-        padding: 3mm 4mm;
+      .meta-row {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         border-bottom: 0.2mm solid var(--border);
         break-inside: avoid;
         page-break-inside: avoid;
       }
+      .meta-row:last-child { border-bottom: 0; }
+      .meta-cell {
+        padding: 3mm 4mm;
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
       .meta-cell:nth-child(odd) { border-right: 0.2mm solid var(--border); }
-      .meta-cell:nth-last-child(1),
-      .meta-cell:nth-last-child(2):nth-child(odd) { border-bottom: 0; }
       .meta-value {
         font-size: 9.2pt;
         color: var(--text-primary);

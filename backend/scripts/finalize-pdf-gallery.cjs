@@ -437,16 +437,21 @@ function checkValidationUrls(filename, pages, fullText) {
     }
   }
 
+  let hasBboxWords = false;
   const nonUrlTokens = [];
   for (const page of pages || []) {
     for (const word of page.words || []) {
+      hasBboxWords = true;
       if (!urlWordSet.has(word)) {
         nonUrlTokens.push(word.text);
       }
     }
   }
+  // Quando há palavras posicionadas (bbox), nunca voltar para fullText caso
+  // nonUrlTokens fique vazio: um PDF contendo apenas a própria URL não pode
+  // usar a URL para validar a si mesmo.
   const compactDocText = (
-    nonUrlTokens.length > 0 ? nonUrlTokens.join('') : String(fullText || '')
+    hasBboxWords ? nonUrlTokens.join('') : String(fullText || '')
   )
     .normalize('NFC')
     .replace(/\s+/g, '')
