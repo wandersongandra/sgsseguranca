@@ -83,14 +83,15 @@ export class WorkerReadinessService {
         const worker = processor.worker;
         if (!worker.isRunning() || worker.isPaused()) return false;
         const [client, blockingClient] = await Promise.all([
-          worker.client,
+          worker.backend.client,
+          worker.backend.blockingClient,
           worker.waitUntilReady(),
         ]);
         // Do not PING the blocking client: an idle consumer is blocked waiting
         // for jobs. Read the queue pause flag through its command connection.
         return (
           client.status === 'ready' &&
-          blockingClient.status === 'ready' &&
+          blockingClient?.status === 'ready' &&
           (await client.hexists(worker.toKey('meta'), 'paused')) === 0 &&
           worker.isRunning() &&
           !worker.isPaused()

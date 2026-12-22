@@ -21,9 +21,12 @@ function setup() {
   const client = { status: 'ready', hexists: jest.fn().mockResolvedValue(0) };
   const blockingClient = { status: 'ready' };
   const worker = {
-    client: Promise.resolve(client),
+    backend: {
+      client: Promise.resolve(client),
+      blockingClient: Promise.resolve(blockingClient),
+    },
     toKey: jest.fn(() => 'bull:synthetic:meta'),
-    waitUntilReady: jest.fn().mockResolvedValue(blockingClient),
+    waitUntilReady: jest.fn().mockResolvedValue(undefined),
     isRunning: jest.fn().mockReturnValue(true),
     isPaused: jest.fn().mockReturnValue(false),
   };
