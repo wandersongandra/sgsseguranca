@@ -24,7 +24,12 @@ export class GdprDeletionRequest {
   status: GdprDeletionStatus;
 
   @Column({ name: 'tables_processed', type: 'jsonb', default: [] })
-  tables_processed: { table: string; rows_deleted: number }[];
+  tables_processed: {
+    table: string;
+    rows_deleted: number;
+    /** Linhas que a lei manda guardar, mantidas com nome e assinatura. */
+    rows_retained?: number;
+  }[];
 
   @Column({ name: 'error_message', type: 'text', nullable: true })
   error_message: string | null;

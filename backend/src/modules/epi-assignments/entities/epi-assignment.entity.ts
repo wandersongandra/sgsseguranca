@@ -59,6 +59,10 @@ export class EpiAssignment {
   @JoinColumn({ name: 'user_id' })
   user: User;
 
+  /** Só existe depois da exclusão pela LGPD, que anonimiza o cadastro. */
+  @Column({ type: 'text', nullable: true })
+  nome_trabalhador?: string | null;
+
   @Column({ nullable: true })
   site_id?: string;
 

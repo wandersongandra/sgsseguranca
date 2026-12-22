@@ -175,10 +175,10 @@ comum em investigação de acidente.
 |---|---|
 | **CPF e dados médicos** | Criptografados em repouso (AES-256-GCM). O CPF é buscado por hash, nunca por texto aberto |
 | **Consentimento para IA** | A assistente Sophie só processa dados com consentimento ativo e versionado. Sem consentimento, o acesso é bloqueado |
-| **Direito de exclusão** | Anonimiza os dados pessoais do titular preservando os documentos de SST exigidos por norma |
+| **Direito de exclusão** | Anonimiza os dados pessoais do titular preservando os documentos de SST exigidos por norma. As entregas de EPI ficam com nome e assinatura por 20 anos, mesmo sem PDF emitido (LGPD, art. 16, I); no fim do prazo, a limpeza diária apaga os dois |
 | **Transferência internacional** | Declarada no registro de subprocessadores, com finalidade e categorias de dados |
 | **Retenção** | O PDF é apagado quando vence o prazo de guarda (seção 4) |
-| **Exclusão em cascata** | Registros anonimizados somem de listagens, contagens e exportações |
+| **Exclusão em cascata** | Registros anonimizados somem de listagens, contagens e exportações. A entrega de EPI só some depois dos 20 anos |
 
 > **Tensão real, resolvida explicitamente:** o direito de exclusão (LGPD Art. 18) conflita com a
 > obrigação de guardar documentos de SST. O SGS resolve **anonimizando o titular** e mantendo o
