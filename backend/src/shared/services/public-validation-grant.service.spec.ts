@@ -1,5 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { randomBytes } from 'node:crypto';
 import * as jwt from 'jsonwebtoken';
 import { DataSource, Repository } from 'typeorm';
 import {
@@ -10,7 +11,7 @@ import { PublicValidationGrant } from '../entities/public-validation-grant.entit
 import { TenantService } from '../tenant/tenant.service';
 import { PublicValidationGrantService } from './public-validation-grant.service';
 
-const SECRET = 'segredo-sintetico-somente-para-teste';
+const SECRET = randomBytes(32).toString('hex');
 const DAY_SECONDS = 60 * 60 * 24;
 const COMPANY_ID = '11111111-1111-4111-8111-111111111111';
 const DOCUMENT_ID = '22222222-2222-4222-8222-222222222222';
@@ -205,7 +206,10 @@ describe('PublicValidationGrantService', () => {
       });
 
       await expect(
-        validate(service, printedToken(ageInDays, 'outro-segredo-sintetico')),
+        validate(
+          service,
+          printedToken(ageInDays, randomBytes(32).toString('hex')),
+        ),
       ).rejects.toThrow('invalid signature');
       expect(grantRepository.createQueryBuilder).not.toHaveBeenCalled();
     }
