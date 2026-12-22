@@ -54,12 +54,14 @@ const expectedPdfs = [
   'did-template-rascunho.pdf',
   'pt-template-sem-logo.pdf',
   'rdo-template-sem-logo.pdf',
-  // Variantes de texto longo (revisão C4): provam ausência de truncamento.
+  // Variantes de texto longo (revisão C4/C5): provam ausência de truncamento.
   'nc-final-api-texto-longo.pdf',
   'nc-template-texto-longo.pdf',
   'pt-template-texto-longo.pdf',
   'rdo-template-texto-longo.pdf',
   'checklist-template-texto-longo.pdf',
+  'apr-final-api-texto-longo.pdf',
+  'apr-template-texto-longo.pdf',
 ];
 
 const longTextPdfs = [
@@ -68,6 +70,8 @@ const longTextPdfs = [
   'pt-template-texto-longo.pdf',
   'rdo-template-texto-longo.pdf',
   'checklist-template-texto-longo.pdf',
+  'apr-final-api-texto-longo.pdf',
+  'apr-template-texto-longo.pdf',
 ];
 
 function readLongTextCompleteness() {
@@ -104,7 +108,11 @@ function readRecords(file) {
     try {
       records.push(JSON.parse(line));
     } catch {
-      records.push({ status: 'ERRO', filename: '', document: 'Registro inválido' });
+      records.push({
+        status: 'ERRO',
+        filename: '',
+        document: 'Registro inválido',
+      });
     }
   }
   return records;
@@ -116,15 +124,16 @@ function locateFile(directory, filename) {
 }
 
 function makeWordPreview(records) {
-  const wordRecord = records.find(
-    (record) => record.contentType?.includes('wordprocessingml'),
+  const wordRecord = records.find((record) =>
+    record.contentType?.includes('wordprocessingml'),
   );
   const wordPath = wordRecord && locateFile(apiDir, wordRecord.filename);
   if (!wordRecord || !wordPath) {
     return {
       filename: 'relatorio-fotografico-word-preview.pdf',
       document: 'Relatório fotográfico · Word (prévia convertida)',
-      endpoint: 'POST /photographic-reports/:id/export/word → conversão local para prévia',
+      endpoint:
+        'POST /photographic-reports/:id/export/word → conversão local para prévia',
       elapsedMs: wordRecord?.elapsedMs ?? 0,
       file: null,
       status: 'ERRO',
@@ -193,15 +202,24 @@ function pageFiles(directory) {
   return fs
     .readdirSync(directory)
     .filter((file) => /^pagina-\d+\.png$/.test(file))
-    .sort((left, right) =>
-      Number(left.match(/\d+/)?.[0] || 0) - Number(right.match(/\d+/)?.[0] || 0),
+    .sort(
+      (left, right) =>
+        Number(left.match(/\d+/)?.[0] || 0) -
+        Number(right.match(/\d+/)?.[0] || 0),
     )
     .map((file) => path.join(directory, file));
 }
 
 function inspectPdf(entry) {
   if (!entry.file || !fs.existsSync(entry.file)) {
-    return { ...entry, pages: 0, sizeBytes: 0, placeholderTokens: [], status: 'ERRO', error: entry.error || 'PDF não encontrado' };
+    return {
+      ...entry,
+      pages: 0,
+      sizeBytes: 0,
+      placeholderTokens: [],
+      status: 'ERRO',
+      error: entry.error || 'PDF não encontrado',
+    };
   }
 
   try {
@@ -218,23 +236,43 @@ function inspectPdf(entry) {
       !normalizedText.includes('indicadores consolidados do período');
     const aprDraftBadgeMismatch =
       entry.filename === 'apr-template-rascunho.pdf' &&
-      (!normalizedText.includes('rascunho') || normalizedText.includes('documento válido'));
-    const placeholderTokens = [...new Set(
-      [...text.matchAll(/\bundefined\b|\bnull\b|\[object Object\]/gi)].map((match) =>
-        match[0].toLowerCase(),
+      (!normalizedText.includes('rascunho') ||
+        normalizedText.includes('documento válido'));
+    const placeholderTokens = [
+      ...new Set(
+        [...text.matchAll(/\bundefined\b|\bnull\b|\[object Object\]/gi)].map(
+          (match) => match[0].toLowerCase(),
+        ),
       ),
-    )];
+    ];
     if (pages < 1 || sizeBytes < 1) {
-      return { ...entry, pages, sizeBytes, placeholderTokens, status: 'ERRO', error: 'PDF sem páginas ou vazio' };
+      return {
+        ...entry,
+        pages,
+        sizeBytes,
+        placeholderTokens,
+        status: 'ERRO',
+        error: 'PDF sem páginas ou vazio',
+      };
     }
 
-    const previewDir = path.join(previewRoot, path.basename(entry.filename, '.pdf'));
-    const contactFile = path.join(contactRoot, `${path.basename(entry.filename, '.pdf')}-contato.png`);
+    const previewDir = path.join(
+      previewRoot,
+      path.basename(entry.filename, '.pdf'),
+    );
+    const contactFile = path.join(
+      contactRoot,
+      `${path.basename(entry.filename, '.pdf')}-contato.png`,
+    );
     fs.mkdirSync(previewDir, { recursive: true });
     fs.mkdirSync(contactRoot, { recursive: true });
-    execFileSync('pdftoppm', ['-r', '110', '-png', entry.file, path.join(previewDir, 'pagina')], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    execFileSync(
+      'pdftoppm',
+      ['-r', '110', '-png', entry.file, path.join(previewDir, 'pagina')],
+      {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
     const pagesRendered = pageFiles(previewDir);
     if (pagesRendered.length !== pages) {
       return {
@@ -280,14 +318,13 @@ function inspectPdf(entry) {
         !aprDraftBadgeMismatch
           ? 'OK'
           : 'ERRO',
-      error:
-        pageCountMismatch
-          ? `paginação sintética inesperada (${pages}; esperado ${expectedPageCount})`
-          : monthlyOfficialTemplateMissing
-            ? 'template mensal oficial não carregado no runtime compilado'
-            : aprDraftBadgeMismatch
-              ? 'prévia APR em rascunho com selo de validade incorreto'
-              : entry.error,
+      error: pageCountMismatch
+        ? `paginação sintética inesperada (${pages}; esperado ${expectedPageCount})`
+        : monthlyOfficialTemplateMissing
+          ? 'template mensal oficial não carregado no runtime compilado'
+          : aprDraftBadgeMismatch
+            ? 'prévia APR em rascunho com selo de validade incorreto'
+            : entry.error,
     };
   } catch {
     return {
@@ -310,16 +347,24 @@ function stageArtifact(entries) {
   fs.mkdirSync(previewOutput, { recursive: true });
   fs.mkdirSync(contactOutput, { recursive: true });
 
-  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'),
+  );
   for (const document of manifest.documents) {
     document.pdfPath = path.posix.join('pdfs', document.filename);
     if (document.previewDirectory) {
       const directory = document.previewDirectory.replace(/\\/g, '/');
-      document.previewDirectory = path.posix.join('pages', path.posix.basename(directory));
+      document.previewDirectory = path.posix.join(
+        'pages',
+        path.posix.basename(directory),
+      );
     }
     if (document.contactSheet) {
       const contactSheet = document.contactSheet.replace(/\\/g, '/');
-      document.contactSheet = path.posix.join('contact-sheets', path.posix.basename(contactSheet));
+      document.contactSheet = path.posix.join(
+        'contact-sheets',
+        path.posix.basename(contactSheet),
+      );
     }
   }
   fs.writeFileSync(
@@ -335,7 +380,10 @@ function stageArtifact(entries) {
 
     if (entry.previewDirectory) {
       const source = path.resolve(root, entry.previewDirectory);
-      const destination = path.join(previewOutput, path.basename(entry.previewDirectory));
+      const destination = path.join(
+        previewOutput,
+        path.basename(entry.previewDirectory),
+      );
       fs.mkdirSync(destination, { recursive: true });
       for (const page of pageFiles(source)) {
         fs.copyFileSync(page, path.join(destination, path.basename(page)));
@@ -345,7 +393,10 @@ function stageArtifact(entries) {
     if (entry.contactSheet) {
       const source = path.resolve(root, entry.contactSheet);
       if (fs.existsSync(source)) {
-        fs.copyFileSync(source, path.join(contactOutput, path.basename(source)));
+        fs.copyFileSync(
+          source,
+          path.join(contactOutput, path.basename(source)),
+        );
       }
     }
   }
@@ -354,8 +405,9 @@ function stageArtifact(entries) {
 function writeSummary(entries, invalid) {
   const summary = process.env.GITHUB_STEP_SUMMARY;
   if (!summary) return;
-  const rows = entries.map((entry) =>
-    `| ${entry.document} | ${entry.endpoint} | ${entry.pages} | ${(entry.sizeBytes / 1024).toFixed(1)} | ${entry.elapsedMs} | ${entry.status} |`,
+  const rows = entries.map(
+    (entry) =>
+      `| ${entry.document} | ${entry.endpoint} | ${entry.pages} | ${(entry.sizeBytes / 1024).toFixed(1)} | ${entry.elapsedMs} | ${entry.status} |`,
   );
   const content = [
     '## Galeria de PDFs',
@@ -388,7 +440,9 @@ function main() {
     ...readRecords(path.join(apiDir, 'gallery-records.jsonl')),
     ...readRecords(path.join(templatesDir, 'gallery-records.jsonl')),
   ];
-  const byFilename = new Map(records.map((record) => [record.filename, record]));
+  const byFilename = new Map(
+    records.map((record) => [record.filename, record]),
+  );
   const wordPreview = makeWordPreview(records);
 
   const entries = expectedPdfs.map((filename) => {
@@ -396,7 +450,8 @@ function main() {
       return wordPreview;
     }
     const record = byFilename.get(filename);
-    const file = locateFile(apiDir, filename) || locateFile(templatesDir, filename);
+    const file =
+      locateFile(apiDir, filename) || locateFile(templatesDir, filename);
     return {
       filename,
       document: record?.document || filename.replace(/\.pdf$/, ''),
@@ -404,11 +459,17 @@ function main() {
       elapsedMs: Number(record?.elapsedMs || 0),
       file,
       status: record?.status === 'OK' && file ? 'OK' : 'ERRO',
-      error: !record ? 'registro de emissão ausente' : !file ? 'arquivo ausente' : undefined,
+      error: !record
+        ? 'registro de emissão ausente'
+        : !file
+          ? 'arquivo ausente'
+          : undefined,
     };
   });
   const inspected = entries.map(inspectPdf);
-  const invalid = inspected.filter((entry) => entry.status !== 'OK' || entry.pages < 1);
+  const invalid = inspected.filter(
+    (entry) => entry.status !== 'OK' || entry.pages < 1,
+  );
   const longTextIncomplete = readLongTextCompleteness().filter(
     (entry) => entry.status !== 'PASS',
   );
@@ -419,12 +480,19 @@ function main() {
         generatedAt: new Date().toISOString(),
         runId: process.env.GITHUB_RUN_ID || null,
         commitSha: process.env.GITHUB_SHA || null,
-        shortSha: process.env.GITHUB_SHA ? process.env.GITHUB_SHA.slice(0, 8) : null,
-        syntheticLogoConfigured: Boolean(process.env.PDF_GALLERY_SYNTHETIC_LOGO_PATH),
-        renderer: 'Imagem backend/Dockerfile (Chromium Debian + fonts-liberation) para PDFs do backend; geradores jsPDF do frontend em Node para prévias de modelo',
+        shortSha: process.env.GITHUB_SHA
+          ? process.env.GITHUB_SHA.slice(0, 8)
+          : null,
+        syntheticLogoConfigured: Boolean(
+          process.env.PDF_GALLERY_SYNTHETIC_LOGO_PATH,
+        ),
+        renderer:
+          'Imagem backend/Dockerfile (Chromium Debian + fonts-liberation) para PDFs do backend; geradores jsPDF do frontend em Node para prévias de modelo',
         renderParity: {
-          backendImage: process.env.PDF_GALLERY_BACKEND_IMAGE || 'unverified-host',
-          chromiumVersion: process.env.PDF_GALLERY_CHROMIUM_VERSION || 'unknown',
+          backendImage:
+            process.env.PDF_GALLERY_BACKEND_IMAGE || 'unverified-host',
+          chromiumVersion:
+            process.env.PDF_GALLERY_CHROMIUM_VERSION || 'unknown',
           fontFamilies: (process.env.PDF_GALLERY_FONT_FAMILIES || '')
             .split(',')
             .map((value) => value.trim())
@@ -457,7 +525,9 @@ function main() {
     process.exitCode = 1;
   }
   if (invalid.length > 0) {
-    process.stderr.write(`${invalid.length} documento(s) sem emissão ou prévia válida.\n`);
+    process.stderr.write(
+      `${invalid.length} documento(s) sem emissão ou prévia válida.\n`,
+    );
     process.exitCode = 1;
   }
 }
@@ -465,6 +535,8 @@ function main() {
 try {
   main();
 } catch {
-  process.stderr.write('Falha ao preparar a galeria de PDFs. Consulte a etapa de conversão/renderização.\n');
+  process.stderr.write(
+    'Falha ao preparar a galeria de PDFs. Consulte a etapa de conversão/renderização.\n',
+  );
   process.exitCode = 1;
 }

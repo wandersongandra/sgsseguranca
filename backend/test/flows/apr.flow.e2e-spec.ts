@@ -4,11 +4,13 @@ import {
   capturePdfGalleryArtifact,
   describeFlows,
   downloadFinalPdf,
+  expectAllWordsInPdf,
   expectPrintedValidationUrlValid,
   expectRenderedPdf,
   galleryPhotoFixture,
   printedVerificationLink,
   publicValidationCall,
+  recordLongTextCompleteness,
   sha256,
   SIGNATURE_DATA_URL,
   today,
@@ -274,6 +276,76 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
     await expectRenderedPdf(supersededPdf);
     await expectPrintedValidationUrlValid(kit, supersededPdf, {
       document: 'APR (superseded)',
+    });
+  });
+
+  it('gera o PDF final da APR com texto longo sem truncamento', async () => {
+    const buildLongText = (prefix: string, targetChars: number): string => {
+      const chunks: string[] = [];
+      let index = 1;
+      while (chunks.join(' ').length < targetChars - 160) {
+        const tag = `${prefix}_${String(index).padStart(3, '0')}`;
+        chunks.push(
+          `Etapa ${tag}: verificação de isolamento físico, bloqueio elétrico, conferência de EPIs e acompanhamento integral da atividade em campo.`,
+        );
+        index += 1;
+      }
+      return chunks.join(' ').slice(0, targetChars).trim();
+    };
+
+    const longDescricao = buildLongText('APRDESC', 3_500);
+    const longMedidas = buildLongText('APRMEDIDAS', 3_500);
+    expect(longDescricao.length).toBeGreaterThanOrEqual(3_300);
+    expect(longMedidas.length).toBeGreaterThanOrEqual(3_300);
+
+    const payload = aprPayload('APR-FLOW-LONG-001');
+    const created = await kit.actors.tst.post<AprBody>('/aprs', {
+      expect: 201,
+      kind: 'issue',
+      document: 'APR (texto longo)',
+      body: {
+        ...payload,
+        descricao: longDescricao,
+        risk_items: [
+          {
+            ...payload.risk_items[0],
+            medidas_prevencao: longMedidas,
+          },
+        ],
+      },
+    });
+    const longAprId = created.body.id;
+    await signAndApprove(longAprId);
+
+    const emissionStartedAt = Date.now();
+    await kit.actors.admin.post(`/aprs/${longAprId}/generate-final-pdf`, {
+      expect: [200, 201],
+      kind: 'issue',
+      document: 'APR (PDF final texto longo)',
+      body: {},
+    });
+    const longPdf = await downloadFinalPdf(kit, kit.actors.admin, {
+      accessPath: `/aprs/${longAprId}/pdf`,
+      document: 'APR (texto longo)',
+      gallery: {
+        filename: 'apr-final-api-texto-longo.pdf',
+        endpoint:
+          'POST /aprs/:id/generate-final-pdf → GET /aprs/:id/pdf (texto longo)',
+        elapsedMs: Date.now() - emissionStartedAt,
+      },
+    });
+    await expectRenderedPdf(longPdf);
+    await expectPrintedValidationUrlValid(kit, longPdf, {
+      document: 'APR (texto longo)',
+    });
+    const checkedWords = await expectAllWordsInPdf(
+      longPdf,
+      `${longDescricao} ${longMedidas}`,
+      'apr-final-api-texto-longo.pdf',
+    );
+    recordLongTextCompleteness({
+      filename: 'apr-final-api-texto-longo.pdf',
+      checkedWords,
     });
   });
 
