@@ -120,9 +120,7 @@ export class RetainEpiDeliveriesOnGdprErasure1709000000435 implements MigrationI
         -- os dois no fim do prazo (GDPRDeletionService.deleteExpiredData).
         UPDATE epi_assignments
         SET nome_trabalhador = (SELECT nome FROM users WHERE id = p_user_id)
-        WHERE user_id = p_user_id
-          AND nome_trabalhador IS NULL
-          AND deleted_at IS NULL;
+        WHERE user_id = p_user_id AND nome_trabalhador IS NULL;
         GET DIAGNOSTICS v_count = ROW_COUNT;
         RETURN QUERY SELECT 'epi_assignments_retained'::text, v_count;
 

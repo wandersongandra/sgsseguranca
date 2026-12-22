@@ -34,7 +34,7 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
   });
 
   let newUserId: string;
-  let deliveryId: string;
+  const deliveryIds: string[] = [];
   const newUserCpf = syntheticCpf(4_127_331);
   let newUser: FlowActor;
   let mfaSecret: string;
@@ -220,29 +220,31 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
 
   // Deixa registro de auditoria e entrega de EPI no nome de quem, mais abaixo,
   // pede a exclusão pela LGPD.
-  it('o novo técnico registra a entrega do próprio EPI', async () => {
-    const epi = await kit.actors.admin.post<IdBody>('/epis', {
-      expect: 201,
-      kind: 'issue',
-      document: 'EPI (catálogo)',
-      body: { nome: 'Capacete sintético', ca: '54321' },
-    });
-    const delivery = await newUser.post<IdBody>('/epi-assignments', {
-      expect: 201,
-      kind: 'issue',
-      document: 'Ficha de EPI',
-      body: {
-        epi_id: epi.body.id,
-        user_id: newUserId,
-        site_id: kit.tenant().siteId,
-        quantidade: 1,
-        assinatura_entrega: {
-          signature_data: SIGNATURE_DATA_URL,
-          signature_type: 'drawn',
+  it('o novo técnico registra as entregas do próprio EPI', async () => {
+    for (const nome of ['Capacete sintético', 'Luva sintética']) {
+      const epi = await kit.actors.admin.post<IdBody>('/epis', {
+        expect: 201,
+        kind: 'issue',
+        document: 'EPI (catálogo)',
+        body: { nome, ca: '54321' },
+      });
+      const delivery = await newUser.post<IdBody>('/epi-assignments', {
+        expect: 201,
+        kind: 'issue',
+        document: 'Ficha de EPI',
+        body: {
+          epi_id: epi.body.id,
+          user_id: newUserId,
+          site_id: kit.tenant().siteId,
+          quantidade: 1,
+          assinatura_entrega: {
+            signature_data: SIGNATURE_DATA_URL,
+            signature_type: 'drawn',
+          },
         },
-      },
-    });
-    deliveryId = delivery.body.id;
+      });
+      deliveryIds.push(delivery.body.id);
+    }
   });
 
   describe('Sessão e senha', () => {
@@ -465,12 +467,11 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
       kit.runInTenant(kit.tenant().companyId, callback, undefined, {
         siteScope: 'all',
       });
-    const readDelivery = () =>
+    const deliveries = () =>
+      kit.getService(DataSource).getRepository(EpiAssignment);
+    const readDeliveries = () =>
       inTenant(() =>
-        kit
-          .getService(DataSource)
-          .getRepository(EpiAssignment)
-          .findOneOrFail({ where: { id: deliveryId }, withDeleted: true }),
+        deliveries().find({ where: { user_id: newUserId }, withDeleted: true }),
       );
 
     it('anonimiza o usuário criado com step-up e ele não entra mais', async () => {
@@ -514,7 +515,7 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
 
     // Decisão do responsável: a ficha de EPI é prova exigida por 20 anos, então
     // a exclusão guarda a entrega com nome e assinatura (LGPD, art. 16, I).
-    it('guarda a entrega de EPI do titular excluído e ainda emite a ficha', async () => {
+    it('guarda as entregas de EPI do titular excluído e ainda emite a ficha', async () => {
       const listed = await kit.actors.tst.get<{
         data: Array<{
           id: string;
@@ -524,15 +525,18 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
       }>(`/epi-assignments?page=1&limit=20&user_id=${newUserId}`, {
         expect: 200,
       });
-      expect(listed.body.data).toHaveLength(1);
-      expect(listed.body.data[0]).toMatchObject({
-        id: deliveryId,
-        user: { nome: NEW_USER_NAME },
-        assinatura_entrega: { signature_data: SIGNATURE_DATA_URL },
-      });
+      expect(listed.body.data.map((item) => item.id).sort()).toEqual(
+        [...deliveryIds].sort(),
+      );
+      for (const delivery of listed.body.data) {
+        expect(delivery).toMatchObject({
+          user: { nome: NEW_USER_NAME },
+          assinatura_entrega: { signature_data: SIGNATURE_DATA_URL },
+        });
+      }
 
       await kit.actors.tst.post(
-        `/epi-assignments/${deliveryId}/generate-final-pdf`,
+        `/epi-assignments/${deliveryIds[0]}/generate-final-pdf`,
         {
           expect: [200, 201],
           kind: 'issue',
@@ -543,32 +547,42 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
       expect(lastRenderedPdfHtml()).toContain(NEW_USER_NAME);
     });
 
-    it('apaga o nome e a assinatura da entrega quando vencem os 20 anos', async () => {
+    it('apaga o nome e a assinatura das entregas quando vencem os 20 anos', async () => {
       const deliveredTooLongAgo = new Date();
       deliveredTooLongAgo.setFullYear(deliveredTooLongAgo.getFullYear() - 20);
       deliveredTooLongAgo.setDate(deliveredTooLongAgo.getDate() - 1);
-      const cleanUp = () =>
-        kit.getService(GDPRDeletionService).deleteExpiredData();
+      const erasedByCleanup = async () => {
+        const run = await kit
+          .getService(GDPRDeletionService)
+          .deleteExpiredData();
+        return run.tables_cleaned.find(
+          (item) => item.table === 'epi_assignments',
+        )?.rows_deleted;
+      };
 
-      await cleanUp();
-      expect((await readDelivery()).nome_trabalhador).toBe(NEW_USER_NAME);
+      await expect(erasedByCleanup()).resolves.toBe(0);
+      for (const delivery of await readDeliveries()) {
+        expect(delivery.nome_trabalhador).toBe(NEW_USER_NAME);
+      }
 
-      await inTenant(() =>
-        kit
-          .getService(DataSource)
-          .getRepository(EpiAssignment)
-          .update({ id: deliveryId }, { entregue_em: deliveredTooLongAgo }),
-      );
-      const run = await cleanUp();
-      expect(run.tables_cleaned).toContainEqual({
-        table: 'epi_assignments',
-        rows_deleted: 1,
+      await inTenant(async () => {
+        await deliveries().update(
+          { user_id: newUserId },
+          { entregue_em: deliveredTooLongAgo },
+        );
+        // O encerramento da empresa marca a entrega como removida antes do prazo.
+        await deliveries().softDelete({ id: deliveryIds[1] });
       });
+      await expect(erasedByCleanup()).resolves.toBe(2);
+      await expect(erasedByCleanup()).resolves.toBe(0);
 
-      const erased = await readDelivery();
-      expect(JSON.stringify(erased)).not.toContain(NEW_USER_NAME);
-      expect(JSON.stringify(erased)).not.toContain(SIGNATURE_DATA_URL);
-      expect(erased.deleted_at).not.toBeNull();
+      const erased = await readDeliveries();
+      expect(erased).toHaveLength(2);
+      for (const delivery of erased) {
+        expect(JSON.stringify(delivery)).not.toContain(NEW_USER_NAME);
+        expect(JSON.stringify(delivery)).not.toContain(SIGNATURE_DATA_URL);
+        expect(delivery.deleted_at).not.toBeNull();
+      }
     });
   });
 

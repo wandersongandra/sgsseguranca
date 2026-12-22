@@ -21,7 +21,8 @@ export type { GdprDeletionRequest as GDPRDeleteRequest };
 
 /**
  * A exclusão do titular guarda as entregas de EPI (`nome_trabalhador`) enquanto a
- * ficha é exigida. Vencido o prazo, o pedido passa a valer também para elas.
+ * ficha é exigida. Vencido o prazo, o pedido passa a valer também para elas,
+ * inclusive as de empresa já encerrada, que têm `deleted_at`.
  */
 const ERASE_EXPIRED_EPI_DELIVERIES_SQL = `
   WITH erased AS (
@@ -31,9 +32,8 @@ const ERASE_EXPIRED_EPI_DELIVERIES_SQL = `
           || '{"signer_name": "[LGPD: removido]", "signature_data": "[LGPD: removido]"}'::jsonb,
         assinatura_devolucao = (assinatura_devolucao - 'signed_on_behalf_of_user_id')
           || '{"signer_name": "[LGPD: removido]", "signature_data": "[LGPD: removido]"}'::jsonb,
-        deleted_at = NOW()
-    WHERE nome_trabalhador IS NOT NULL
-      AND deleted_at IS NULL
+        deleted_at = COALESCE(deleted_at, NOW())
+    WHERE nome_trabalhador <> '[LGPD: removido]'
       AND entregue_em < $1
     RETURNING id
   )

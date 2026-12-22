@@ -290,7 +290,7 @@ describe('GDPRDeletionService', () => {
       const [sql, params] = mockDataSource.query.mock.calls.find(([text]) =>
         text.includes('UPDATE epi_assignments'),
       ) as [string, [Date]];
-      expect(sql).toContain('nome_trabalhador IS NOT NULL');
+      expect(sql).toContain("nome_trabalhador <> '[LGPD: removido]'");
       expect(new Date().getFullYear() - params[0].getFullYear()).toBe(20);
     });
 
