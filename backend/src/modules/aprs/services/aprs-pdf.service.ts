@@ -1830,9 +1830,29 @@ export class AprsPdfService {
               color: #FFFFFF;
               letter-spacing: 0.03em;
               text-transform: uppercase;
+              break-inside: avoid;
+              page-break-inside: avoid;
               break-after: avoid;
               page-break-after: avoid;
             }
+            /*
+             * Título e rótulo não ficam sozinhos no pé da página. O break-after
+             * sozinho não basta: o Chromium ainda quebra dentro do bloco seguinte,
+             * antes da primeira linha. O ::after reserva o espaço dessa linha sem
+             * aumentar a altura, porque a margem negativa devolve tudo.
+             */
+            .section-banner::after,
+            .notes-block > .kv-label::after {
+              content: "";
+              display: block;
+              height: 18px;
+              margin-bottom: -18px;
+            }
+            .section-banner::after { height: 56px; margin-bottom: -56px; }
+            .notes-block > .kv-label:has(+ .kv-grid)::after { height: 44px; margin-bottom: -44px; }
+            .notes-block > .kv-label,
+            .kv-box,
+            .metrics-table tr { break-inside: avoid; page-break-inside: avoid; }
             .section-banner--teal,
             .section-banner--amber,
             .section-banner--brand {

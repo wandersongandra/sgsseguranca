@@ -566,6 +566,11 @@ describe('AprsPdfService', () => {
     expect(html).toMatch(
       /\.apr-risk-table tbody tr \{[^}]*break-inside: avoid;/,
     );
+    // Título de seção e rótulo não ficam no pé da página sem o seu conteúdo.
+    expect(html).toMatch(/\.section-banner::after \{ height: 56px;/);
+    expect(html).toMatch(
+      /\.kv-box,\s*\.metrics-table tr \{ break-inside: avoid;/,
+    );
 
     // Participant row for Maria must pick the earliest signature (hmac, 10:15), not the later drawn one (12:30)
     const participantsSection = html.slice(
