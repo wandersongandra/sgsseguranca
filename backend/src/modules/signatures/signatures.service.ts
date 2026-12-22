@@ -57,13 +57,20 @@ import {
   LEGACY_SIGNATURE_TYPES,
   SIGNATURE_LEGAL_ASSURANCE,
   SIGNATURE_PROOF_SCOPES,
+  SIGNATURE_TYPES,
   SIGNATURE_TYPE_VALUES,
   SIGNATURE_VERIFICATION_MODES,
   canonicalizeSignaturePayload,
   hashCanonicalSignaturePayload,
   hashSignatureEvidence,
   isAcceptedSignatureType,
+  isTeamPhotoSignatureType,
 } from './signature-proof.util';
+import {
+  ERASED_PERSON_NAME,
+  restoreRetainedNames,
+} from '../users/document-people';
+import type { RetainedNameModule } from '../../shared/entities/document-retained-name.entity';
 
 export type RemovedSignatureEvidence = {
   removedCount: number;
@@ -153,6 +160,14 @@ const SITE_SCOPED_SIGNATURE_DOCUMENT_ENTITIES: Record<
 /** Base64 payload larger than this threshold (in bytes) is offloaded to S3. */
 const SIGNATURE_DATA_S3_THRESHOLD_BYTES = 4096;
 const DEPRECATED_SIGNATURE_DOCUMENT_TYPES = new Set(['inspection', 'inspecao']);
+/** Documentos assinados que guardam o nome de quem pediu exclusão. */
+const RETAINED_NAME_MODULES: Record<string, RetainedNameModule | undefined> = {
+  APR: 'apr',
+  PT: 'pt',
+  TRAINING: 'training',
+  TREINAMENTO: 'training',
+};
+
 const ACTIVE_SIGNATURE_DOCUMENT_TYPES = new Set([
   'apr',
   'pt',
@@ -668,6 +683,11 @@ export class SignaturesService {
         id: 'ASC',
       },
     });
+    await this.applyErasedSigners(
+      document_id,
+      normalizedDocumentType,
+      signatures,
+    );
     const hydratedSignatures = await this.hydrateSignaturesData(signatures);
     const orderedSignatures = [...hydratedSignatures].sort((left, right) => {
       const leftSigned = left.signed_at
@@ -695,6 +715,34 @@ export class SignaturesService {
     return orderedSignatures.map((signature) =>
       this.minimizeSignatureUser(signature),
     );
+  }
+
+  /**
+   * Assinatura de quem pediu exclusão pela LGPD. Na APR, na PT e no treinamento
+   * ela continua com o nome pelo prazo de guarda. Nos demais documentos a pessoa
+   * aparece como excluída, e a imagem da assinatura, que a identificaria, não é
+   * mostrada. O registro guardado não muda.
+   */
+  private async applyErasedSigners(
+    documentId: string,
+    documentType: string,
+    signatures: Signature[],
+  ): Promise<void> {
+    const module = RETAINED_NAME_MODULES[documentType.toUpperCase()];
+    if (module) {
+      await restoreRetainedNames(this.signaturesRepository.manager, module, [
+        { id: documentId, signatures } as { id: string },
+      ]);
+    }
+    for (const signature of signatures) {
+      const hasPersonalImage =
+        signature.type !== SIGNATURE_TYPES.HMAC &&
+        !isTeamPhotoSignatureType(signature.type);
+      if (hasPersonalImage && signature.user?.nome === ERASED_PERSON_NAME) {
+        signature.signature_data = null;
+        signature.signature_data_key = null;
+      }
+    }
   }
 
   /** Quem assinou o documento, sem carregar as imagens das assinaturas. */

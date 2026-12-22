@@ -44,6 +44,7 @@ import { DocumentUser, User } from '../users/entities/user.entity';
 import {
   findRemovedPeople,
   keepActiveOrSigned,
+  restoreRetainedNames,
 } from '../users/document-people';
 import { Company } from '../companies/entities/company.entity';
 import { Site } from '../sites/entities/site.entity';
@@ -1262,6 +1263,7 @@ export class PtsService {
     if (!isSuperAdmin && siteScope !== 'all' && !siteIds.includes(pt.site_id)) {
       throw new NotFoundException(`PT com ID ${id} não encontrada`);
     }
+    await restoreRetainedNames(this.ptsRepository.manager, 'pt', [pt]);
     return this.withoutUnsignedRemovedExecutantes(pt);
   }
 

@@ -1,5 +1,11 @@
 import { EntityManager, In, IsNull, Not } from 'typeorm';
-import { findRemovedPeople, keepActiveOrSigned } from './document-people';
+import { DocumentRetainedName } from '../../shared/entities/document-retained-name.entity';
+import {
+  ERASED_PERSON_NAME,
+  findRemovedPeople,
+  keepActiveOrSigned,
+  restoreRetainedNames,
+} from './document-people';
 import { DocumentUser } from './entities/user.entity';
 
 describe('pessoas do documento', () => {
@@ -56,6 +62,75 @@ describe('pessoas do documento', () => {
         keepActiveOrSigned(undefined, findSignerIds),
       ).resolves.toEqual([]);
       expect(findSignerIds).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('restoreRetainedNames', () => {
+    const find = jest.fn();
+    const getRepository = jest.fn(() => ({ find }));
+    const manager = { getRepository } as unknown as EntityManager;
+    const person = (id: string, nome = ERASED_PERSON_NAME) =>
+      Object.assign(new DocumentUser(), { id, nome });
+
+    beforeEach(() => jest.clearAllMocks());
+
+    it('devolve o nome na pessoa, na lista, na etapa e na assinatura', async () => {
+      const apr = {
+        id: 'apr-1',
+        created_at: new Date('2026-12-01T00:00:00Z'),
+        elaborador: person('autor'),
+        participants: [person('ativo', 'Ana'), person('assinou')],
+        approval_steps: [{ id: 'etapa', approver: person('aprovou') }],
+        signatures: [{ id: 'assinatura', user: person('assinou') }],
+      };
+      find.mockResolvedValue([
+        { document_id: 'apr-1', user_id: 'autor', nome: 'Autor' },
+        { document_id: 'apr-1', user_id: 'assinou', nome: 'Assinante' },
+        { document_id: 'apr-1', user_id: 'aprovou', nome: 'Aprovador' },
+      ]);
+
+      await restoreRetainedNames(manager, 'apr', [apr]);
+
+      expect(apr.elaborador.nome).toBe('Autor');
+      expect(apr.participants.map((item) => item.nome)).toEqual([
+        'Ana',
+        'Assinante',
+      ]);
+      expect(apr.approval_steps[0].approver.nome).toBe('Aprovador');
+      expect(apr.signatures[0].user.nome).toBe('Assinante');
+      expect(getRepository).toHaveBeenCalledWith(DocumentRetainedName);
+      expect(find).toHaveBeenCalledTimes(1);
+      expect(find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            module: 'apr',
+            document_id: In(['apr-1']),
+            user_id: In(['autor', 'assinou', 'aprovou']),
+          },
+        }),
+      );
+    });
+
+    it('só usa o nome guardado para aquele documento', async () => {
+      const inTerm = { id: 'pt-1', responsavel: person('autor') };
+      const expired = { id: 'pt-2', responsavel: person('autor') };
+      find.mockResolvedValue([
+        { document_id: 'pt-1', user_id: 'autor', nome: 'Autor' },
+      ]);
+
+      await restoreRetainedNames(manager, 'pt', [inTerm, expired]);
+
+      expect(inTerm.responsavel.nome).toBe('Autor');
+      expect(expired.responsavel.nome).toBe(ERASED_PERSON_NAME);
+    });
+
+    it('não consulta o banco quando ninguém pediu exclusão', async () => {
+      await restoreRetainedNames(manager, 'arr', [
+        { id: 'arr-1', responsavel: person('ativo', 'Ana') } as { id: string },
+      ]);
+      await restoreRetainedNames(manager, 'arr', []);
+
+      expect(find).not.toHaveBeenCalled();
     });
   });
 });

@@ -16,6 +16,7 @@ import { TenantService } from '../../../shared/tenant/tenant.service';
 import { PrivilegedDbService } from '../../../shared/database/privileged-db.service';
 import { ProvisioningDataSourceService } from '../../../shared/database/provisioning-datasource.service';
 import { DEFAULT_RETENTION_DAYS } from '../../../shared/storage/document-retention.constants';
+import type { RetainedNameModule } from '../../../shared/entities/document-retained-name.entity';
 
 export type { GdprDeletionRequest as GDPRDeleteRequest };
 
@@ -40,6 +41,35 @@ const ERASE_EXPIRED_EPI_DELIVERIES_SQL = `
   SELECT 'epi_assignments' AS table_name, COUNT(*)::int AS deleted_count
   FROM erased
 `;
+
+/**
+ * Nome guardado em treinamento, APR, PT e ARR: vale até o prazo de guarda do
+ * documento, contado da data dele. `$1` traz a data de corte de cada módulo.
+ */
+const ERASE_EXPIRED_RETAINED_NAMES_SQL = `
+  WITH erased AS (
+    DELETE FROM document_retained_names retained
+    USING jsonb_each_text($1::jsonb) AS term(module, cutoff)
+    WHERE retained.module = term.module
+      AND retained.document_date < term.cutoff::date
+    RETURNING retained.id
+  )
+  SELECT 'document_retained_names' AS table_name, COUNT(*)::int AS deleted_count
+  FROM erased
+`;
+
+const RETAINED_NAME_MODULES: RetainedNameModule[] = [
+  'training',
+  'apr',
+  'pt',
+  'arr',
+];
+
+/** Linhas que a exclusão guarda por lei, em vez de anonimizar. */
+const RETAINED_ROWS_TABLES = new Map([
+  ['epi_assignments_retained', 'epi_assignments'],
+  ['document_retained_names', 'document_retained_names'],
+]);
 
 type GDPRDeletionCountRow = {
   table_name?: string;
@@ -113,10 +143,21 @@ export class GDPRDeletionService {
     return 0;
   }
 
-  private epiRetentionCutoff(): Date {
+  private retentionCutoff(retentionDays: number): Date {
     const cutoff = new Date();
-    cutoff.setFullYear(cutoff.getFullYear() - DEFAULT_RETENTION_DAYS.epi / 365);
+    cutoff.setFullYear(cutoff.getFullYear() - retentionDays / 365);
     return cutoff;
+  }
+
+  private retainedNameCutoffs(): string {
+    return JSON.stringify(
+      Object.fromEntries(
+        RETAINED_NAME_MODULES.map((module) => [
+          module,
+          this.retentionCutoff(DEFAULT_RETENTION_DAYS[module]).toISOString(),
+        ]),
+      ),
+    );
   }
 
   /**
@@ -225,13 +266,16 @@ export class GDPRDeletionService {
       for (const row of result) {
         const tableName = row.table_name ?? 'unknown';
         const count = this.toInt(row.deleted_count);
-        if (tableName === 'epi_assignments_retained') {
+        const retainedTable = RETAINED_ROWS_TABLES.get(tableName);
+        if (retainedTable) {
           record.tables_processed.push({
-            table: 'epi_assignments',
+            table: retainedTable,
             rows_deleted: 0,
             rows_retained: count,
           });
-          this.logger.log(`  ✓ epi_assignments: ${count} rows retained by law`);
+          this.logger.log(
+            `  ✓ ${retainedTable}: ${count} rows retained by law`,
+          );
           continue;
         }
         record.tables_processed.push({
@@ -296,10 +340,18 @@ export class GDPRDeletionService {
               );
               const epiDeliveries = await client.query<GDPRDeletionCountRow>(
                 ERASE_EXPIRED_EPI_DELIVERIES_SQL,
-                [this.epiRetentionCutoff()],
+                [this.retentionCutoff(DEFAULT_RETENTION_DAYS.epi)],
+              );
+              const retainedNames = await client.query<GDPRDeletionCountRow>(
+                ERASE_EXPIRED_RETAINED_NAMES_SQL,
+                [this.retainedNameCutoffs()],
               );
               await client.query('COMMIT');
-              return [...rows.rows, ...epiDeliveries.rows];
+              return [
+                ...rows.rows,
+                ...epiDeliveries.rows,
+                ...retainedNames.rows,
+              ];
             } catch (err) {
               await client.query('ROLLBACK');
               throw err;

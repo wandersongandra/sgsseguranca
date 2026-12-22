@@ -19,7 +19,8 @@ export interface Signature {
   };
   document_id: string;
   document_type: string;
-  signature_data: string;
+  /** Vem `null` quando o titular foi excluído pela LGPD. */
+  signature_data: string | null;
   type: string;
   company_id?: string;
   signature_hash?: string;
@@ -40,7 +41,7 @@ export const signaturesService = {
     if (data.type === "hmac") {
       payload = {
         ...tenantSafeData,
-        pin: data.pin ?? data.signature_data, // PIN vindo como signature_data
+        pin: data.pin ?? data.signature_data ?? undefined, // PIN vindo como signature_data
         signature_data: "HMAC_PENDING", // backend substitui pelo HMAC real
       };
     }

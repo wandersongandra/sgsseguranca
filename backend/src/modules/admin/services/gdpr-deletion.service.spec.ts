@@ -169,9 +169,10 @@ describe('GDPRDeletionService', () => {
       expect(result.tables_processed[0].rows_deleted).toBe(5);
     });
 
-    it('registra as entregas de EPI como guardadas, não como apagadas', async () => {
+    it('registra o que a lei manda guardar como guardado, não como apagado', async () => {
       mockDataSource.query.mockResolvedValue([
         { table_name: 'epi_assignments_retained', deleted_count: 3 },
+        { table_name: 'document_retained_names', deleted_count: 4 },
         { table_name: 'users', deleted_count: 1 },
       ]);
 
@@ -179,6 +180,7 @@ describe('GDPRDeletionService', () => {
 
       expect(result.tables_processed).toEqual([
         { table: 'epi_assignments', rows_deleted: 0, rows_retained: 3 },
+        { table: 'document_retained_names', rows_deleted: 0, rows_retained: 4 },
         { table: 'users', rows_deleted: 1 },
       ]);
     });
@@ -271,13 +273,23 @@ describe('GDPRDeletionService', () => {
   });
 
   describe('deleteExpiredData', () => {
-    /** `cleanup_expired_data()` e a limpeza das entregas de EPI são duas consultas. */
-    const answerCleanup = (ttlRows: unknown[], epiRows: unknown[] = []) =>
-      mockDataSource.query.mockImplementation((sql) =>
-        Promise.resolve(
-          sql.includes('cleanup_expired_data') ? ttlRows : epiRows,
-        ),
-      );
+    /** `cleanup_expired_data()`, entregas de EPI e nomes guardados: três consultas. */
+    const answerCleanup = (
+      ttlRows: unknown[],
+      epiRows: unknown[] = [],
+      nameRows: unknown[] = [],
+    ) =>
+      mockDataSource.query.mockImplementation((sql) => {
+        if (sql.includes('cleanup_expired_data')) {
+          return Promise.resolve(ttlRows);
+        }
+        return Promise.resolve(
+          sql.includes('document_retained_names') ? nameRows : epiRows,
+        );
+      });
+
+    const yearsAgo = (date: string) =>
+      new Date().getFullYear() - new Date(date).getFullYear();
 
     it('apaga a entrega de EPI guardada só depois de 20 anos', async () => {
       answerCleanup([], [{ table_name: 'epi_assignments', deleted_count: 2 }]);
@@ -292,6 +304,32 @@ describe('GDPRDeletionService', () => {
       ) as [string, [Date]];
       expect(sql).toContain("nome_trabalhador <> '[LGPD: removido]'");
       expect(new Date().getFullYear() - params[0].getFullYear()).toBe(20);
+    });
+
+    it('apaga o nome guardado no prazo de cada documento', async () => {
+      answerCleanup(
+        [],
+        [],
+        [{ table_name: 'document_retained_names', deleted_count: 3 }],
+      );
+
+      const result = await service.deleteExpiredData();
+
+      expect(result.tables_cleaned).toEqual([
+        { table: 'document_retained_names', rows_deleted: 3 },
+      ]);
+      const [, params] = mockDataSource.query.mock.calls.find(([text]) =>
+        text.includes('DELETE FROM document_retained_names'),
+      ) as [string, [string]];
+      const cutoffs = JSON.parse(params[0]) as Record<string, string>;
+      expect(
+        Object.fromEntries(
+          Object.entries(cutoffs).map(([module, date]) => [
+            module,
+            yearsAgo(date),
+          ]),
+        ),
+      ).toEqual({ training: 20, apr: 5, pt: 5, arr: 5 });
     });
 
     it('executa cleanup TTL com sucesso', async () => {

@@ -105,6 +105,8 @@ Remover uma pessoa do cadastro não mexe nos documentos dela:
   precisa estar no cadastro;
 - treinamento e exame de quem saiu não contam como pendência.
 
+Se a pessoa pedir a exclusão dos dados pela LGPD, vale a regra da seção 6.
+
 ---
 
 ## 4. Como validar um documento sem acesso ao sistema
@@ -187,10 +189,26 @@ comum em investigação de acidente.
 |---|---|
 | **CPF e dados médicos** | Criptografados em repouso (AES-256-GCM). O CPF é buscado por hash, nunca por texto aberto |
 | **Consentimento para IA** | A assistente Sophie só processa dados com consentimento ativo e versionado. Sem consentimento, o acesso é bloqueado |
-| **Direito de exclusão** | Anonimiza os dados pessoais do titular preservando os documentos de SST exigidos por norma. As entregas de EPI ficam com nome e assinatura por 20 anos, mesmo sem PDF emitido (LGPD, art. 16, I); no fim do prazo, a limpeza diária apaga os dois |
+| **Direito de exclusão** | Anonimiza os dados pessoais do titular preservando os documentos de SST exigidos por norma. O nome fica só nos documentos que a norma manda arquivar, pelo prazo da tabela abaixo (LGPD, art. 16, I) |
 | **Transferência internacional** | Declarada no registro de subprocessadores, com finalidade e categorias de dados |
 | **Retenção** | O PDF é apagado quando vence o prazo de guarda (seção 4) |
 | **Exclusão em cascata** | Registros anonimizados somem de listagens, contagens e exportações. A entrega de EPI só some depois dos 20 anos |
+
+**Onde o nome fica depois do pedido de exclusão**
+
+| Documento | Como a pessoa aparece | Até quando |
+|---|---|---|
+| Entrega de EPI | Nome e assinatura | 20 anos a partir da entrega |
+| Treinamento | Nome | 20 anos a partir da conclusão |
+| APR, PT e ARR | Nome e, na APR e na PT, a assinatura | 5 anos a partir da data do documento |
+| DDS, DID e os demais | "Titular excluído (LGPD)", sem a imagem da assinatura | Desde o pedido |
+
+- No fim do prazo, a limpeza diária apaga o nome e a pessoa passa a aparecer como excluída.
+- Quem saiu da APR ou da PT sem assinar não participou, então o nome não fica guardado.
+- O pedido vale também para quem já foi removido do cadastro.
+- PDF já emitido não muda: ele é imutável e sai no fim do próprio prazo de guarda.
+- Nome digitado à mão no documento (assinatura do RDO, não conformidade, relatório fotográfico) não
+  tem vínculo com o cadastro e precisa ser tratado no próprio documento.
 
 > **Tensão real, resolvida explicitamente:** o direito de exclusão (LGPD Art. 18) conflita com a
 > obrigação de guardar documentos de SST. O SGS resolve **anonimizando o titular** e mantendo o
@@ -238,7 +256,8 @@ recusado.
 
 **O que acontece com os documentos se um colaborador pedir exclusão dos dados (LGPD)?**
 Os dados pessoais dele são anonimizados; os documentos de SST permanecem, como exige a norma
-trabalhista. Ver seção 6.
+trabalhista. O nome continua só em EPI, treinamento, APR, PT e ARR, até o fim do prazo de cada um.
+Ver seção 6.
 
 **Uma empresa consegue ver dados de outra?**
 Não. São duas camadas independentes (aplicação + RLS no banco), e o padrão é negar. Ver seção 7.

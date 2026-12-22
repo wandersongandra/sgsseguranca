@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react';
+import { toast } from 'sonner';
 import { TrainingForm } from './TrainingForm';
 import { signaturesService } from '@/services/signaturesService';
 import { trainingsService } from '@/services/trainingsService';
@@ -28,6 +29,9 @@ jest.mock('@/lib/auth-session-state', () => ({
   isAdminGeralAccount: () => false,
 }));
 jest.mock('./SignatureModal', () => ({ SignatureModal: () => null }));
+jest.mock('sonner', () => ({
+  toast: { error: jest.fn(), success: jest.fn(), warning: jest.fn() },
+}));
 
 const mockAccess = (hasFinalPdf: boolean) =>
   jest
@@ -83,6 +87,30 @@ describe('TrainingForm em edição', () => {
     expect(
       screen.getByLabelText('Bloqueia operação quando vencido'),
     ).not.toBeChecked();
+  });
+
+  it('abre o treinamento de titular excluído pela LGPD, sem a imagem da assinatura', async () => {
+    mockAccess(false);
+    const signatures = Promise.resolve([
+      {
+        document_id: 'training-1',
+        document_type: 'TRAINING',
+        user_id: 'user-1',
+        signature_data: null,
+        type: 'drawn',
+      },
+    ]);
+    jest.mocked(signaturesService.findByDocument).mockReturnValue(signatures);
+
+    render(<TrainingForm id="training-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue(
+        'NR-35',
+      ),
+    );
+    await signatures;
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it('trava a edição e orienta a renovação quando o certificado já foi emitido', async () => {

@@ -28,7 +28,10 @@ import {
 } from '../../shared/dto/governed-pdf-access-response.dto';
 import { Site } from '../sites/entities/site.entity';
 import { User } from '../users/entities/user.entity';
-import { findRemovedPeople } from '../users/document-people';
+import {
+  findRemovedPeople,
+  restoreRetainedNames,
+} from '../users/document-people';
 import { UserSite } from '../users/entities/user-site.entity';
 import {
   cleanupUploadedFile,
@@ -238,6 +241,7 @@ export class ArrsService {
     const ordered = ids
       .map((id) => data.find((item) => item.id === id))
       .filter((item): item is Arr => Boolean(item));
+    await restoreRetainedNames(this.arrRepository.manager, 'arr', ordered);
 
     return toOffsetPage(ordered, total, page, limit);
   }
@@ -261,6 +265,7 @@ export class ArrsService {
       );
     }
 
+    await restoreRetainedNames(this.arrRepository.manager, 'arr', [arr]);
     return arr;
   }
 

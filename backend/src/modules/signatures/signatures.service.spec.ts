@@ -15,6 +15,8 @@ import { Cat } from '../cats/entities/cat.entity';
 import { Inspection } from '../../shared/entities/inspection.entity';
 import { Rdo } from '../rdos/entities/rdo.entity';
 import { Training } from '../trainings/entities/training.entity';
+import { ERASED_PERSON_NAME } from '../users/document-people';
+import { DocumentUser } from '../users/entities/user.entity';
 import {
   SIGNATURE_PROOF_SCOPES,
   SIGNATURE_VERIFICATION_MODES,
@@ -63,6 +65,8 @@ describe('SignaturesService', () => {
     >(),
   };
 
+  const retainedNames = { find: jest.fn() };
+
   const repository = {
     create: jest.fn((input: Signature) => input),
     save: jest.fn((input: Signature) => Promise.resolve(input)),
@@ -72,6 +76,7 @@ describe('SignaturesService', () => {
     softDelete: jest.fn(() => Promise.resolve({ affected: 1 })),
     createQueryBuilder: jest.fn(() => queryBuilder),
     manager: {
+      getRepository: jest.fn(() => retainedNames),
       transaction: jest.fn((callback: (manager: unknown) => unknown) =>
         Promise.resolve(
           callback({
@@ -759,6 +764,69 @@ describe('SignaturesService', () => {
       id: 'user-obra-a',
       nome: 'Ana',
       funcao: 'TST',
+    });
+  });
+
+  describe('assinatura de quem pediu exclusão pela LGPD', () => {
+    const image = 'data:image/png;base64,ASSINATURA';
+    const erasedSignature = (type: string, extra = {}) => ({
+      id: `signature-${type}`,
+      company_id: 'company-1',
+      document_id: 'document-1',
+      user_id: 'worker-a',
+      type,
+      signature_data: image,
+      signature_data_key: null,
+      user: Object.assign(new DocumentUser(), {
+        id: 'worker-a',
+        nome: ERASED_PERSON_NAME,
+      }),
+      ...extra,
+    });
+
+    it('guarda nome e imagem na APR pelo prazo de guarda', async () => {
+      repository.find.mockResolvedValue([erasedSignature('drawn')]);
+      retainedNames.find.mockResolvedValue([
+        { document_id: 'apr-1', user_id: 'worker-a', nome: 'Trabalhador A' },
+      ]);
+
+      const result = await service.findByDocument('apr-1', 'APR');
+
+      expect(result[0]).toMatchObject({
+        user: { id: 'worker-a', nome: 'Trabalhador A' },
+        signature_data: image,
+      });
+    });
+
+    it('esconde a imagem da assinatura no DDS, mas não a foto da equipe', async () => {
+      repository.find.mockResolvedValue([
+        erasedSignature('drawn'),
+        erasedSignature('upload', {
+          signature_data: null,
+          signature_data_key: 'documents/company-1/signatures/x.dat',
+        }),
+        erasedSignature('hmac', { signature_data: 'a1b2c3' }),
+        erasedSignature('team_photo_1', { signature_data: '{"hash":"h"}' }),
+      ]);
+
+      const result = await service.findByDocument('dds-1', 'DDS');
+
+      expect(
+        Object.fromEntries(
+          result.map((item) => [item.type, item.signature_data]),
+        ),
+      ).toEqual({
+        drawn: null,
+        upload: null,
+        hmac: 'a1b2c3',
+        team_photo_1: '{"hash":"h"}',
+      });
+      expect(new Set(result.map((item) => item.user?.nome))).toEqual(
+        new Set([ERASED_PERSON_NAME]),
+      );
+      expect(storageService.downloadFileBuffer).not.toHaveBeenCalled();
+      expect(retainedNames.find).not.toHaveBeenCalled();
+      expect(repository.save).not.toHaveBeenCalled();
     });
   });
 
