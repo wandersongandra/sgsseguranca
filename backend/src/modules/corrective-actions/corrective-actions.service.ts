@@ -575,7 +575,10 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
       relations: ['responsible_user', 'site'],
     });
     const scope = this.getSiteAccessScopeOrThrow();
-    if (dto.responsible_user_id !== undefined) {
+    if (
+      dto.responsible_user_id !== undefined &&
+      dto.responsible_user_id !== entity.responsible_user_id
+    ) {
       await this.assertResponsibleUserBelongsToCompany(
         dto.responsible_user_id,
         scope.companyId,

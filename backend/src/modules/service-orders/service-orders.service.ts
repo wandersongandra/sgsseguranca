@@ -288,7 +288,10 @@ export class ServiceOrdersService {
       scope.hasCompanyWideAccess ? dto.site_id : dto.site_id || order.site_id,
       scope,
     );
-    if (dto.responsavel_id !== undefined) {
+    if (
+      dto.responsavel_id !== undefined &&
+      dto.responsavel_id !== order.responsavel_id
+    ) {
       await assertTenantOwnedUserReference(
         this.serviceOrdersRepository.manager.getRepository(User),
         dto.responsavel_id,

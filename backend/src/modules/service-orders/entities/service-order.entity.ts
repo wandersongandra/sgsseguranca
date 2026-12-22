@@ -9,7 +9,7 @@ import {
 } from 'typeorm';
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 import { Site } from '../../sites/entities/site.entity';
 
 export interface RiscoIdentificado {
@@ -61,9 +61,9 @@ export class ServiceOrder extends BaseAuditEntity {
   @Column({ type: 'date', nullable: true })
   data_fim_previsto: Date | null;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'responsavel_id' })
-  responsavel: User;
+  responsavel: DocumentUser;
 
   @Column({ type: 'varchar', nullable: true })
   responsavel_id: string | null;

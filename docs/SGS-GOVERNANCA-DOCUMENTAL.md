@@ -93,6 +93,18 @@ flowchart TD
 tentativa de excluir um documento com PDF final é **recusada pelo sistema** — não depende de
 disciplina do usuário nem de permissão de perfil.
 
+### Quem saiu da empresa continua no documento
+
+Remover uma pessoa do cadastro não mexe nos documentos dela:
+
+- quem assinou, participou, elaborou ou respondeu pelo documento continua com o nome nele, na
+  tela e no PDF;
+- na APR, na PT e no DDS, quem saiu **sem assinar** não participou: deixa a lista e não trava a
+  aprovação nem o PDF;
+- o documento em aberto pode ser editado sem trocar quem já estava nele. Só quem entra agora
+  precisa estar no cadastro;
+- treinamento e exame de quem saiu não contam como pendência.
+
 ---
 
 ## 4. Como validar um documento sem acesso ao sistema

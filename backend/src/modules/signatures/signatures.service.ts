@@ -697,6 +697,24 @@ export class SignaturesService {
     );
   }
 
+  /** Quem assinou o documento, sem carregar as imagens das assinaturas. */
+  async findSignerIds(
+    documentId: string,
+    documentType: string,
+    companyId: string,
+  ): Promise<Set<string>> {
+    const signatures = await this.signaturesRepository.find({
+      select: { id: true, user_id: true },
+      where: {
+        document_id: documentId,
+        document_type: this.normalizeLegacyReadDocumentType(documentType),
+        company_id: companyId,
+        deleted_at: IsNull(),
+      },
+    });
+    return new Set(signatures.map((signature) => signature.user_id));
+  }
+
   async hasActiveSignatures(
     documentId: string,
     documentType: string,

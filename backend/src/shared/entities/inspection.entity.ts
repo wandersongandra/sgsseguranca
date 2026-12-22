@@ -10,7 +10,7 @@ import {
 } from 'typeorm';
 import { Company } from '../../modules/companies/entities/company.entity';
 import { Site } from '../../modules/sites/entities/site.entity';
-import { User } from '../../modules/users/entities/user.entity';
+import { DocumentUser } from '../../modules/users/entities/user.entity';
 
 @Entity('inspections')
 export class Inspection {
@@ -45,9 +45,9 @@ export class Inspection {
   @Column()
   horario: string;
 
-  @ManyToOne(() => User)
+  @ManyToOne(() => DocumentUser)
   @JoinColumn({ name: 'responsavel_id' })
-  responsavel: User;
+  responsavel: DocumentUser;
 
   @Column()
   responsavel_id: string;

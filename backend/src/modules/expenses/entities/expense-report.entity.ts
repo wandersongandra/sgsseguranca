@@ -10,7 +10,7 @@ import {
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
 import { Site } from '../../sites/entities/site.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 import { ExpenseAdvance } from './expense-advance.entity';
 import { ExpenseItem } from './expense-item.entity';
 
@@ -59,9 +59,9 @@ export class ExpenseReport extends BaseAuditEntity {
   @Column({ type: 'timestamp', nullable: true })
   closed_at?: Date | null;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'closed_by_id' })
-  closed_by?: User | null;
+  closed_by?: DocumentUser | null;
 
   @Column({ type: 'uuid', nullable: true })
   closed_by_id?: string | null;
@@ -80,9 +80,9 @@ export class ExpenseReport extends BaseAuditEntity {
   @Column({ type: 'uuid' })
   site_id: string;
 
-  @ManyToOne(() => User)
+  @ManyToOne(() => DocumentUser)
   @JoinColumn({ name: 'responsible_id' })
-  responsible: User;
+  responsible: DocumentUser;
 
   @Column({ type: 'uuid' })
   responsible_id: string;

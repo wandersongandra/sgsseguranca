@@ -43,6 +43,10 @@ import { Tool } from '../tools/entities/tool.entity';
 import { Machine } from '../machines/entities/machine.entity';
 import { User } from '../users/entities/user.entity';
 import {
+  findRemovedPeople,
+  keepActiveOrSigned,
+} from '../users/document-people';
+import {
   normalizeOffsetPagination,
   OffsetPage,
   toOffsetPage,
@@ -1682,10 +1686,22 @@ export class AprsService {
         ? await Promise.all([
             this.aprsRepository.manager.query<ParticipantCountRow[]>(
               `
-                SELECT apr_id, COUNT(*)::int AS count
-                FROM apr_participants
-                WHERE apr_id = ANY($1::uuid[])
-                GROUP BY apr_id
+                SELECT ap.apr_id, COUNT(*)::int AS count
+                FROM apr_participants ap
+                JOIN users u ON u.id = ap.user_id
+                WHERE ap.apr_id = ANY($1::uuid[])
+                  AND (
+                    u.deleted_at IS NULL
+                    OR EXISTS (
+                      SELECT 1
+                      FROM signatures s
+                      WHERE s.document_type = 'APR'
+                        AND s.document_id = ap.apr_id::text
+                        AND s.user_id = ap.user_id
+                        AND s.deleted_at IS NULL
+                    )
+                  )
+                GROUP BY ap.apr_id
               `,
               [rowIds],
             ),
@@ -1784,6 +1800,9 @@ export class AprsService {
     if (!apr) {
       throw new NotFoundException(`APR com ID ${id} não encontrada`);
     }
+    apr.participants = await keepActiveOrSigned(apr.participants, () =>
+      this.signaturesService.findSignerIds(apr.id, 'APR', apr.company_id),
+    );
     return this.materializeMissingRiskItems(apr);
   }
 
@@ -1918,6 +1937,12 @@ export class AprsService {
         // auditoria v2). Mesmo padrão já usado por auditadoPorId abaixo.
         const effectiveSiteId =
           next.site_id !== undefined ? next.site_id : apr.site_id;
+        const removedPeople = await findRemovedPeople(manager, [
+          apr.elaborador_id,
+          apr.auditado_por_id,
+        ]);
+        const keepIfRemoved = (id: string | null | undefined) =>
+          id && removedPeople.has(id) ? undefined : id;
         let participantsForScopeCheck = participants;
         if (effectiveSiteId !== apr.site_id && participants === undefined) {
           // Troca de obra sem payload de participantes: sem isto, os
@@ -1931,6 +1956,7 @@ export class AprsService {
             relations: ['participants'],
           });
           participantsForScopeCheck = (currentParticipants?.participants ?? [])
+            .filter((participant) => !participant.deletedAt)
             .map((participant) => participant.id)
             .filter((participantId): participantId is string =>
               Boolean(participantId),
@@ -1941,11 +1967,12 @@ export class AprsService {
           manager,
           companyId: apr.company_id,
           siteId: effectiveSiteId,
-          elaboradorId: next.elaborador_id ?? apr.elaborador_id,
-          auditadoPorId:
+          elaboradorId: keepIfRemoved(next.elaborador_id ?? apr.elaborador_id),
+          auditadoPorId: keepIfRemoved(
             next.auditado_por_id !== undefined
               ? next.auditado_por_id
               : apr.auditado_por_id,
+          ),
           activities,
           risks,
           epis,
@@ -2564,9 +2591,10 @@ export class AprsService {
       epis: (original.epis || []).map((item) => ({ id: item.id })),
       tools: (original.tools || []).map((item) => ({ id: item.id })),
       machines: (original.machines || []).map((item) => ({ id: item.id })),
-      participants: (original.participants || []).map((item) => ({
-        id: item.id,
-      })),
+      // A versão nova é um documento novo: quem saiu do cadastro não entra.
+      participants: (original.participants || [])
+        .filter((item) => !item.deletedAt)
+        .map((item) => ({ id: item.id })),
     });
 
     // As 3 escritas (save da nova versão + sincronização dos itens de risco +

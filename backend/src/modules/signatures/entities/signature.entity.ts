@@ -10,7 +10,7 @@
 } from 'typeorm';
 import { Company } from '../../companies/entities/company.entity';
 import { Site } from '../../sites/entities/site.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 
 @Entity('signatures')
 @Index('IDX_signatures_document_type_document_id', [
@@ -35,9 +35,9 @@ export class Signature {
   @Column({ type: 'uuid', nullable: true })
   site_id: string | null;
 
-  @ManyToOne(() => User)
+  @ManyToOne(() => DocumentUser)
   @JoinColumn({ name: 'user_id' })
-  user: User;
+  user: DocumentUser;
 
   @Column({ type: 'uuid' })
   user_id: string;

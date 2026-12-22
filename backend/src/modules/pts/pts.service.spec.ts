@@ -22,6 +22,20 @@ import type { ForensicTrailService } from '../forensic-trail/forensic-trail.serv
 import { FORENSIC_EVENT_TYPES } from '../forensic-trail/forensic-trail.constants';
 import type { AppendForensicTrailEventInput } from '../forensic-trail/forensic-trail.service';
 import { markAuthorizedStorageReference } from '../../shared/storage/storage-object-reference';
+import { findRemovedPeople } from '../users/document-people';
+
+jest.mock('../users/document-people', () => ({
+  ...jest.requireActual<typeof import('../users/document-people')>(
+    '../users/document-people',
+  ),
+  findRemovedPeople: jest.fn(),
+}));
+
+const findRemovedPeopleMock = jest.mocked(findRemovedPeople);
+
+beforeEach(() => {
+  findRemovedPeopleMock.mockResolvedValue(new Set());
+});
 
 type RegisterFinalDocumentInput = Parameters<
   DocumentGovernanceService['registerFinalDocument']

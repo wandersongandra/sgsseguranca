@@ -8,7 +8,7 @@ import {
 } from 'typeorm';
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 import { encryptedTextTransformer } from '../../../shared/security/encrypted-column.transformer';
 
 @Index('IDX_medical_exams_company_created', ['company_id', 'created_at'])
@@ -60,9 +60,9 @@ export class MedicalExam extends BaseAuditEntity {
   })
   observacoes: string | null;
 
-  @ManyToOne(() => User)
+  @ManyToOne(() => DocumentUser)
   @JoinColumn({ name: 'user_id' })
-  user: User;
+  user: DocumentUser;
 
   @Column()
   user_id: string;
@@ -74,9 +74,9 @@ export class MedicalExam extends BaseAuditEntity {
   @Column()
   company_id: string;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'auditado_por_id' })
-  auditado_por: User;
+  auditado_por: DocumentUser;
 
   @Column({ type: 'varchar', nullable: true })
   auditado_por_id: string | null;

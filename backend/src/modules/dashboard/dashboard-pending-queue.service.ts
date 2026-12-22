@@ -274,6 +274,7 @@ export class DashboardPendingQueueService {
             ])
             .where('training.company_id = :companyId', { companyId })
             .andWhere('training.deleted_at IS NULL')
+            .andWhere('user.deletedAt IS NULL')
             // Usa expressao SQL nativa para evitar desvio de timezone entre
             // o runtime Node e o banco PostgreSQL.
             .andWhere(
@@ -309,6 +310,7 @@ export class DashboardPendingQueueService {
             ])
             .where('medicalExam.company_id = :companyId', { companyId })
             .andWhere('medicalExam.deleted_at IS NULL')
+            .andWhere('user.deletedAt IS NULL')
             // Mesmo padrao: expressao SQL nativa para warningLimit.
             .andWhere(
               `(medicalExam.resultado_hash = :inaptoHash OR medicalExam.data_vencimento <= (NOW() AT TIME ZONE 'UTC' + INTERVAL '${WARNING_INTERVAL_DAYS} days'))`,

@@ -10,7 +10,7 @@ import {
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
 import { Site } from '../../sites/entities/site.entity';
-import { User } from '../../users/entities/user.entity';
+import { DocumentUser } from '../../users/entities/user.entity';
 import {
   type ChecklistItemValue,
   type ChecklistStatus,
@@ -58,9 +58,9 @@ export class Checklist extends BaseAuditEntity {
   @Column({ nullable: true })
   site_id: string;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'inspetor_id' })
-  inspetor: User;
+  inspetor: DocumentUser;
 
   @Index('IDX_checklist_inspetor_id', ['inspetor_id'])
   @Column({ nullable: true })
@@ -91,9 +91,9 @@ export class Checklist extends BaseAuditEntity {
   @Column({ nullable: true })
   nivel_risco_padrao: string; // Baixo, Médio, Alto
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => DocumentUser, { nullable: true })
   @JoinColumn({ name: 'auditado_por_id' })
-  auditado_por: User;
+  auditado_por: DocumentUser;
 
   @Column({ nullable: true })
   auditado_por_id: string;
