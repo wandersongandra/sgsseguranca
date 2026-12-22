@@ -224,7 +224,7 @@
     "jspdf-autotable": "^5.0.8",
     "jszip": "^3.10.1",
     "keyv": "^6.2.0",
-    "mammoth": "^1.12.2",
+    "mammoth": "^1.12.3",
     "multer": "^2.3.0",
     "nest-winston": "file:./vendor/nest-winston-1.10.2-nestjs12-compat.tgz",
     "newrelic": "^14.3.7",
