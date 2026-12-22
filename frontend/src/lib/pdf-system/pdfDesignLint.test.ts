@@ -8,10 +8,6 @@ type FrontendViolationMetric =
   | "nonWinAnsiInStrings"
   | "bannedCopy";
 
-type AllowlistFile = {
-  files: Record<string, Partial<Record<FrontendViolationMetric, number>>>;
-};
-
 const METRICS: readonly FrontendViolationMetric[] = [
   "bom",
   "emoji",
@@ -44,10 +40,6 @@ const SCAN_ROOTS: readonly { prefix: string; dir: string }[] = [
     dir: path.resolve(__dirname, "../pdf"),
   },
 ];
-const ALLOWLIST_PATH = path.resolve(
-  __dirname,
-  "__fixtures__/pdf-design-lint-allowlist.json",
-);
 
 function isWinAnsi(cp: number): boolean {
   if (cp === 0x09 || cp === 0x0a || cp === 0x0d) return true;
@@ -159,20 +151,12 @@ function scanFrontendFile(
   };
 }
 
-describe("T6 PDF Design Lint Ratchet (Frontend)", () => {
-  const allowlist = JSON.parse(
-    fs.readFileSync(ALLOWLIST_PATH, "utf8"),
-  ) as AllowlistFile;
-
+describe("T6 PDF Design Lint (Frontend — zero tolerance)", () => {
   const sourceFiles = listScannedFiles();
 
-  it("scans all frontend pdf-system and pdf source files with no orphaned allowlist entries", () => {
+  it("scans all frontend pdf-system and pdf source files", () => {
     expect(REPO_ROOT.length).toBeGreaterThan(0);
     expect(sourceFiles.length).toBeGreaterThan(0);
-    const scannedSet = new Set(sourceFiles.map((file) => file.rel));
-    for (const rel of Object.keys(allowlist.files)) {
-      expect(scannedSet.has(rel)).toBe(true);
-    }
   });
 
   it("inspects string literals nested inside template interpolations", () => {
@@ -187,36 +171,16 @@ describe("T6 PDF Design Lint Ratchet (Frontend)", () => {
     expect(result.bannedCopy).toBe(1);
   });
 
-  it("fails on any new violation and on any stale or zero-value allowlist entry", () => {
+  it("has zero design lint violations across all frontend pdf-system and pdf source files", () => {
     const errors: string[] = [];
-
-    for (const [rel, entry] of Object.entries(allowlist.files)) {
-      for (const [metric, allowed] of Object.entries(entry)) {
-        if (allowed === undefined || allowed <= 0) {
-          errors.push(
-            `[ZERO ALLOWLIST] ${rel} -> ${metric}=${String(allowed)} (remove zero entries)`,
-          );
-        }
-      }
-    }
 
     for (const file of sourceFiles) {
       const rawBuffer = fs.readFileSync(file.abs);
       const actual = scanFrontendFile(file.rel, rawBuffer);
-      const allowedEntry = allowlist.files[file.rel] ?? {};
 
       for (const metric of METRICS) {
-        const actualCount = actual[metric];
-        const allowedCount = allowedEntry[metric] ?? 0;
-
-        if (actualCount > allowedCount) {
-          errors.push(
-            `[NEW VIOLATION] ${file.rel} -> ${metric}: actual ${actualCount} > allowed ${allowedCount}`,
-          );
-        } else if (actualCount < allowedCount) {
-          errors.push(
-            `[STALE ALLOWLIST] ${file.rel} -> ${metric}: actual ${actualCount} < allowed ${allowedCount} (shrink allowlist)`,
-          );
+        if (actual[metric] > 0) {
+          errors.push(`[VIOLATION] ${file.rel} -> ${metric}: ${actual[metric]}`);
         }
       }
     }

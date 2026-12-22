@@ -1,7 +1,5 @@
 import { drawAuditBlueprint } from "./auditBlueprint";
 
-const drawDocumentIdentityRail = jest.fn();
-const drawExecutiveSummaryStrip = jest.fn();
 const drawEvidenceGallery = jest.fn().mockResolvedValue(undefined);
 const drawGovernanceClosingBlock = jest.fn().mockResolvedValue(undefined);
 const drawMetadataGrid = jest.fn();
@@ -10,10 +8,6 @@ const drawComplianceTable = jest.fn();
 const drawActionPlanTable = jest.fn();
 
 jest.mock("../components", () => ({
-  drawDocumentIdentityRail: (...args: unknown[]) =>
-    drawDocumentIdentityRail(...args),
-  drawExecutiveSummaryStrip: (...args: unknown[]) =>
-    drawExecutiveSummaryStrip(...args),
   drawEvidenceGallery: (...args: unknown[]) => drawEvidenceGallery(...args),
   drawGovernanceClosingBlock: (...args: unknown[]) =>
     drawGovernanceClosingBlock(...args),

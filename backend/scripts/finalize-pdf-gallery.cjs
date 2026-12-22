@@ -32,8 +32,6 @@ const expectedPdfs = [
   'apr-template-final-assinada.pdf',
   'pt-template-final.pdf',
   'checklist-template-final-assinado.pdf',
-  'relatorio-fotografico-template-com-fotos.pdf',
-  'nc-template-final.pdf',
   'auditoria-template-final.pdf',
   'dds-template-final-assinado.pdf',
   'certificado-treinamento-template.pdf',
@@ -46,7 +44,6 @@ const expectedPdfs = [
   'dossie-unidade-template.pdf',
   'relatorio-diario-template.pdf',
   'pt-template-rascunho.pdf',
-  'nc-template-rascunho.pdf',
   'checklist-template-rascunho.pdf',
   'dds-template-rascunho.pdf',
   'rdo-template-rascunho.pdf',
@@ -58,7 +55,6 @@ const expectedPdfs = [
   'rdo-template-sem-logo.pdf',
   // Variantes de texto longo (revisão C4/C5): provam ausência de truncamento.
   'nc-final-api-texto-longo.pdf',
-  'nc-template-texto-longo.pdf',
   'pt-template-texto-longo.pdf',
   'rdo-template-texto-longo.pdf',
   'checklist-template-texto-longo.pdf',
@@ -68,7 +64,6 @@ const expectedPdfs = [
 
 const longTextPdfs = [
   'nc-final-api-texto-longo.pdf',
-  'nc-template-texto-longo.pdf',
   'pt-template-texto-longo.pdf',
   'rdo-template-texto-longo.pdf',
   'checklist-template-texto-longo.pdf',
@@ -77,14 +72,10 @@ const longTextPdfs = [
 ];
 
 // Amostras não-rascunho isentas da exigência de token= na URL de validação:
-// - 3 blocos legados de NC/fotográfico (mantidos intactos na PR 1 e removidos na PR 3);
 // - 2 APRs de navegador (em produção aprGenerator.ts é apenas rascunho; o backend não
 //   expõe /aprs/:id/validation-context).
-// A verificação de que o código da URL aparece como texto no documento vale para todos os 48 PDFs.
+// A verificação de que o código da URL aparece como texto no documento vale para todos os 44 PDFs.
 const OFFICIAL_TOKEN_EXEMPT_PDFS = new Set([
-  'nc-template-final.pdf',
-  'nc-template-texto-longo.pdf',
-  'relatorio-fotografico-template-com-fotos.pdf',
   'apr-template-final-assinada.pdf',
   'apr-template-texto-longo.pdf',
 ]);

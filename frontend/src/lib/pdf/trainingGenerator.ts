@@ -50,7 +50,6 @@ export async function generateTrainingPdf(
   applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, 'training');
   ctx.isDraft = Boolean(options?.draftWatermark);
-  ctx.standardLayout = true;
 
   const validationContext = await resolveValidationContext(
     'trainings',

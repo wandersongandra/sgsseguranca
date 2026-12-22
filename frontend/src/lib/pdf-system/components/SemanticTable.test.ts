@@ -118,7 +118,7 @@ describe("drawSemanticTable", () => {
     });
 
     expect(doc.text).toHaveBeenCalledWith(
-      "Tabela de risco (continuação)",
+      "TABELA DE RISCO (CONTINUAÇÃO)",
       expect.any(Number),
       expect.any(Number),
     );

@@ -215,35 +215,14 @@ function buildAprOperationalRows(apr: Apr): string[][] {
   return rows;
 }
 
-function drawLegacyAprTitleBox(ctx: PdfContext, titleHeight: number) {
-  const { doc, margin, contentWidth } = ctx;
-  doc.setDrawColor(0, 0, 0);
-  doc.setLineWidth(0.18);
-  doc.rect(margin, ctx.y, contentWidth, titleHeight);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(12);
-  doc.setTextColor(20, 20, 20);
-  doc.text(
-    "APR - ANÁLISE PRELIMINAR DE RISCOS",
-    margin + contentWidth / 2,
-    ctx.y + 11.2,
-    { align: "center" },
-  );
-}
-
 function drawAprOperationalHeader(
   ctx: PdfContext,
   autoTable: AutoTableFn,
   apr: Apr,
 ) {
   const { doc, margin, contentWidth } = ctx;
-  const standard = Boolean(ctx.standardLayout);
-  const titleHeight = standard ? 0 : 18;
 
-  ensureSpace(ctx, standard ? 24 : 34);
-  if (!standard) {
-    drawLegacyAprTitleBox(ctx, titleHeight);
-  }
+  ensureSpace(ctx, 24);
 
   const rows = buildAprOperationalRows(apr);
   const labelCol1 = 38;
@@ -252,7 +231,7 @@ function drawAprOperationalHeader(
   const valCol2 = contentWidth - labelCol1 - valCol1 - labelCol2;
 
   autoTable(doc, {
-    startY: ctx.y + titleHeight,
+    startY: ctx.y,
     margin: {
       left: margin,
       right: margin,

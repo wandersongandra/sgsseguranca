@@ -351,44 +351,6 @@ function buildComparisonSheet({
   return pixelDiff;
 }
 
-const TEXT_ALLOWLIST_PATH = path.resolve(
-  __dirname,
-  'pdf-gallery-text-allowlist.json',
-);
-
-function normalizeAllowlistToken(token) {
-  return String(token || '')
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
-}
-
-function loadTextAllowlist() {
-  if (!fs.existsSync(TEXT_ALLOWLIST_PATH)) {
-    return { global: new Set(), documents: {} };
-  }
-  const parsed = JSON.parse(fs.readFileSync(TEXT_ALLOWLIST_PATH, 'utf8'));
-  const globalSet = new Set(
-    Array.isArray(parsed.global)
-      ? parsed.global.map(normalizeAllowlistToken).filter(Boolean)
-      : [],
-  );
-  const documents = {};
-  const rawDocs =
-    parsed.documents && typeof parsed.documents === 'object'
-      ? parsed.documents
-      : {};
-  for (const [slug, list] of Object.entries(rawDocs)) {
-    documents[slug] = new Set(
-      Array.isArray(list)
-        ? list.map(normalizeAllowlistToken).filter(Boolean)
-        : [],
-    );
-  }
-  return { global: globalSet, documents };
-}
-
 function extractPdfText(pdfPath) {
   return execFileSync('pdftotext', [pdfPath, '-'], {
     encoding: 'utf8',
@@ -604,20 +566,13 @@ function matchesSplitTableCellToken(token, afterTokens) {
   return false;
 }
 
-function diffDocumentTokens(
-  beforeTokens,
-  afterTokens,
-  globalAllow,
-  docAllow,
-  options = {},
-) {
+function diffDocumentTokens(beforeTokens, afterTokens, options = {}) {
   const afterCompactText =
     typeof options === 'string' ? options : options?.afterCompactText || '';
   const afterDehyphenatedCompactText =
     typeof options === 'string'
       ? ''
       : options?.afterDehyphenatedCompactText || '';
-  const allowlistedMissing = [];
   const unexpectedMissing = [];
   for (const token of [...beforeTokens].sort()) {
     if (afterTokens.has(token)) continue;
@@ -634,10 +589,9 @@ function diffDocumentTokens(
     // When BEFORE and AFTER runs span different UTC calendar days, accept
     // synthetic fixture dates that shifted by the exact inter-run day delta.
     if (matchesShiftedSyntheticDate(token, afterTokens, options)) continue;
-    const isAllowed = globalAllow.has(token) || docAllow.has(token);
-    (isAllowed ? allowlistedMissing : unexpectedMissing).push(token);
+    unexpectedMissing.push(token);
   }
-  return { allowlistedMissing, unexpectedMissing };
+  return { unexpectedMissing };
 }
 
 function isApiDocument(slug, manifest) {
@@ -673,7 +627,6 @@ function detectPageCountIncreases(comparedDocuments, beforeRunId, afterRunId) {
 
 function runDataLossCheck(beforeRun, afterRun, options = {}) {
   const extractText = options.extractText || extractPdfText;
-  const allowlist = loadTextAllowlist();
   const beforeSet = new Set(beforeRun.slugs);
   const sharedSlugs = afterRun.slugs.filter((slug) => beforeSet.has(slug));
   const documents = [];
@@ -703,8 +656,6 @@ function runDataLossCheck(beforeRun, afterRun, options = {}) {
     const diff = diffDocumentTokens(
       tokenizePdfText(extractText(beforePdf)),
       tokenizePdfText(afterRawText),
-      allowlist.global,
-      allowlist.documents[slug] || new Set(),
       {
         afterCompactText: buildCompactPdfText(afterRawText),
         afterDehyphenatedCompactText:
@@ -744,10 +695,7 @@ function appendDataLossSummaryLines(lines, report) {
 
   const failed = report.documents.filter((d) => d.unexpectedMissing.length > 0);
   if (failed.length > 0) {
-    lines.push(
-      '| Documento | Tokens ausentes fora da allowlist |',
-      '|---|---|',
-    );
+    lines.push('| Documento | Tokens ausentes |', '|---|---|');
     for (const doc of failed) {
       lines.push(`| ${doc.slug} | ${doc.unexpectedMissing.join(', ')} |`);
     }
@@ -1076,7 +1024,6 @@ if (require.main === module) {
 
 module.exports = {
   diffDocumentTokens,
-  loadTextAllowlist,
   runDataLossCheck,
   buildCompactPdfText,
   buildDehyphenatedCompactPdfText,

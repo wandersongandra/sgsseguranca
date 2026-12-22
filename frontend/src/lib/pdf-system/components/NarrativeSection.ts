@@ -23,7 +23,7 @@ export function drawNarrativeSection(
   const titleGap = 11.2;
   const bottomPadding = 4.2;
   const minHeight = titleGap + lineHeight + bottomPadding;
-  if (ctx.standardLayout && lines.length <= 6) {
+  if (lines.length <= 6) {
     const fullHeight = titleGap + lines.length * lineHeight + bottomPadding;
     ensureSpace(ctx, fullHeight + 4);
   }
@@ -43,40 +43,17 @@ export function drawNarrativeSection(
       ? `${options.title} (continuação)`
       : options.title;
 
-    if (ctx.standardLayout) {
-      doc.setFillColor(255, 255, 255);
-      doc.setDrawColor(203, 213, 225);
-      doc.setLineWidth(0.18);
-      doc.rect(margin, ctx.y, contentWidth, height, "FD");
-      // Variante B ("SGS forte"): faixa industrialBlue (#1F4E79) com texto branco (#FFFFFF)
-      doc.setFillColor(31, 78, 121);
-      doc.rect(margin, ctx.y, contentWidth, 8.7, "FD");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(255, 255, 255);
-      doc.text(title.toUpperCase(), margin + 3.5, ctx.y + 5.9);
-    } else {
-      doc.setFillColor(...theme.tone.surface);
-      doc.setDrawColor(...theme.tone.border);
-      doc.setLineWidth(0.22);
-      doc.rect(margin, ctx.y, contentWidth, height, "FD");
-      doc.setFillColor(...theme.tone.brand);
-      doc.rect(margin, ctx.y, 1.5, height, "F");
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(theme.typography.headingSm);
-      doc.setTextColor(...theme.tone.textPrimary);
-      doc.text(title, margin + 4.5, ctx.y + 6.1);
-
-      doc.setDrawColor(...theme.tone.border);
-      doc.setLineWidth(0.16);
-      doc.line(
-        margin + 4.5,
-        ctx.y + 8.7,
-        margin + contentWidth - 4,
-        ctx.y + 8.7,
-      );
-    }
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.18);
+    doc.rect(margin, ctx.y, contentWidth, height, "FD");
+    // Variante B ("SGS forte"): faixa industrialBlue (#1F4E79) com texto branco (#FFFFFF)
+    doc.setFillColor(31, 78, 121);
+    doc.rect(margin, ctx.y, contentWidth, 8.7, "FD");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.5);
+    doc.setTextColor(255, 255, 255);
+    doc.text(title.toUpperCase(), margin + 3.5, ctx.y + 5.9);
 
     doc.setFont("helvetica", "normal");
     doc.setFontSize(theme.typography.body);

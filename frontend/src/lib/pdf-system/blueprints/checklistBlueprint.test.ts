@@ -1,17 +1,11 @@
 import { drawChecklistBlueprint } from './checklistBlueprint';
 
-const drawDocumentIdentityRail = jest.fn();
-const drawExecutiveSummaryStrip = jest.fn();
 const drawGovernanceClosingBlock = jest.fn().mockResolvedValue(undefined);
 const drawMetadataGrid = jest.fn();
 const drawNarrativeSection = jest.fn();
 const drawSemanticTable = jest.fn();
 
 jest.mock('../components', () => ({
-  drawDocumentIdentityRail: (...args: unknown[]) =>
-    drawDocumentIdentityRail(...args),
-  drawExecutiveSummaryStrip: (...args: unknown[]) =>
-    drawExecutiveSummaryStrip(...args),
   drawGovernanceClosingBlock: (...args: unknown[]) =>
     drawGovernanceClosingBlock(...args),
   drawMetadataGrid: (...args: unknown[]) => drawMetadataGrid(...args),

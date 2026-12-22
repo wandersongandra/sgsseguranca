@@ -6,7 +6,7 @@ Este documento estabelece a especificação normativa para geração, tipografia
 
 ### 1.1 Motores cobertos
 - **Backend HTML → Chromium/Puppeteer** (`backend/Dockerfile`: Debian GNU/Linux 12 Bookworm, Chromium + `fonts-liberation`): Ficha de Entrega de EPI, APR (API), Não Conformidade (API), Relatório Fotográfico (API) e Relatório Mensal (API — template ativo `backend/src/modules/reports/templates/monthly-report.template.html`, carregado dinamicamente por `reports.service.ts`).
-- **Frontend jsPDF** (`frontend/src/lib/pdf-system/` e `frontend/src/lib/pdf/`): PT, NC, APR, ARR, Auditoria, CAT, Certificado de Treinamento, Checklist, DDS, DID, Dossiês, RDO, Relatório Fotográfico e Relatório Mensal.
+- **Frontend jsPDF** (`frontend/src/lib/pdf-system/` e `frontend/src/lib/pdf/`): PT, APR, ARR, Auditoria, CAT, Certificado de Treinamento, Checklist, DDS, DID, Dossiês, RDO, Relatório Diário e Relatório Mensal (cópia local em modo rascunho). Os PDFs oficiais de Não Conformidade e Relatório Fotográfico são gerados exclusivamente no servidor (HTML → Chromium/Puppeteer).
 - **Backend jsPDF**: ARR (`arr-official-pdf.ts`), Checklist (`checklists.service.ts`) e Dossiês (`dossiers.service.ts`). Todos os renderizadores jsPDF do backend seguem exatamente as mesmas regras de variante visual, tokens e fallback de glifos do frontend.
 - **Backend `pdf-lib`**: capa e consolidação do pacote semanal (`document-bundle.service.ts`).
 - **Backend DOCX → LibreOffice**: prévia Word do Relatório Fotográfico (`photographic-reports.word.ts`).
@@ -21,9 +21,10 @@ As 15 rotas `POST` que ainda recebem upload de PDFs gerados no navegador permane
 
 ## 2. Linha de Base e Paridade de Renderização
 
-- **Baseline oficial (BEFORE):** execução `50546209280` do workflow `pdf-gallery.yml` na `main` (`e183382c`), com **38 PDFs** (`invalidCount: 0`), retenção de **30 dias** e paridade de produção (`backendProductionEquivalent: true`, executado dentro da imagem construída a partir de `backend/Dockerfile`).
-- **Regra de comparação:** o BEFORE de cada PR é sempre a execução da galeria no base SHA do próprio PR. **Nunca** comparar contra a execução legada em Ubuntu `50404665011` (fontes distintas distorcem a comparação visual).
-- **Nota de jsPDF no CI:** a galeria executa jsPDF em Node; o embutimento de logo no navegador permanece validado por teste dedicado no frontend.
+- **Galeria de homologação (`pdf-gallery.yml`):** emite **44 PDFs sintéticos** (`invalidCount: 0`), com paridade de produção (`backendProductionEquivalent: true`, executado dentro da imagem construída a partir de `backend/Dockerfile`), relógio congelado nas amostras de navegador, retenção de **30 dias** e validação automática de órfãos no fim da página (5a), URL/token/código de validação (5b), texto de rascunho (5c), bloqueio de aumento de páginas e comparação textual sem allowlist (qualquer palavra removida reprova a comparação).
+- **Linha de base atual:** execução `51162698728` na `main` (`17cd71be`).
+- **Regra de comparação:** o BEFORE de cada PR é sempre a execução da galeria no base SHA do próprio PR.
+- **Nota de jsPDF no CI:** a galeria executa os geradores reais de `frontend/src/lib/pdf/` em Node simulando apenas a rede (`/companies/current/logo` e `/validation-context`).
 
 ---
 
@@ -43,13 +44,7 @@ A Variante B ("SGS forte") é o **padrão visual oficial do SGS** para todos os 
 | Elementos proibidos | Zero gradientes, zero sombras, zero cards arredondados, zero KPI cards, zero badges |
 
 - **Relaxamento restrito da R4:** a regra R4 é relaxada **unicamente** para a faixa sólida de cabeçalho e o preenchimento de cabeçalho de tabela/seção da Variante B.
-- **APR:** permanece intocada; eventual limpeza cosmética (C5) só ocorre mediante aprovação explícita.
-
----
-
-### 3.1 Ativação por documento durante o rollout (`ctx.standardLayout`)
-- Nos renderizadores jsPDF do frontend (`frontend/src/lib/pdf-system/`), a Variante B é ativada por documento via `ctx.standardLayout = true` (opt-in por documento durante o rollout, preservando os documentos fora da onda atual).
-- **O último PR de rollout remove a flag `ctx.standardLayout` e todos os caminhos de layout legados**, tornando a Variante B o único caminho de renderização do sistema.
+- **Caminho único de renderização:** a Variante B é o único layout ativo nos renderizadores jsPDF e HTML do sistema (sem flag de rollout nem caminhos legados).
 
 ## 4. Cor de Destaque Única (R3) e Tokens Canônicos
 
@@ -154,16 +149,12 @@ Os testes T5 (frontend e backend jsPDF) devem comprovar:
 
 ---
 
-## 7. Lint de Design T6 como Catraca (Ratchet)
+## 7. Lint de Design T6 (Tolerância Zero)
 
-O lint T6 roda nos pipelines de CI de backend e frontend usando allowlists versionadas por arquivo:
-- **Backend:** `backend/src/shared/services/pdf-design-lint.spec.ts` + `backend/src/shared/services/__fixtures__/pdf-design-lint-allowlist.json`
-  - Verifica: gradientes (`linear/radial/conic-gradient`), sombras (`box-shadow`/`text-shadow`), `border-radius > 2px`, emojis e fontes fora do padrão (`Arial`, `Courier New`, `Inter`, `Roboto`, etc.) em todos os 14 arquivos de renderização/template do inventário.
-- **Frontend:** `frontend/src/lib/pdf-system/pdfDesignLint.test.ts` + `frontend/src/lib/pdf-system/__fixtures__/pdf-design-lint-allowlist.json`
-  - Verifica: UTF-8 BOM (`0` tolerado), emojis em strings literais, caracteres fora de WinAnsi em strings literais estáticas e copy banida pela R12 em `frontend/src/lib/pdf-system/` e `frontend/src/lib/pdf/`.
+O lint T6 roda nos pipelines de CI de backend e frontend com **tolerância zero** (sem arquivos de allowlist):
+- **Backend (`backend/src/shared/services/pdf-design-lint.spec.ts`):**
+  - Verifica com zero exceções: gradientes (`linear/radial/conic-gradient`), sombras (`box-shadow`/`text-shadow`), `border-radius > 2px`, emojis e fontes fora do padrão (`Arial`, `Courier New`, `Inter`, `Roboto`, etc.) em todos os renderizadores e templates do inventário, falhando também caso surja um novo renderizador fora do inventário.
+- **Frontend (`frontend/src/lib/pdf-system/pdfDesignLint.test.ts`):**
+  - Verifica com zero exceções: UTF-8 BOM, emojis em strings literais, caracteres fora de WinAnsi em strings literais estáticas e copy banida pela R12 em `frontend/src/lib/pdf-system/` e `frontend/src/lib/pdf/`.
 
-### Contrato de catraca
-1. **Nova violação (`actual > allowed`):** o teste **falha** — corrija a violação em vez de aumentar a allowlist.
-2. **Entrada obsoleta (`actual < allowed`):** o teste **falha** — reduza ou remova a entrada da allowlist no mesmo PR que corrigiu o arquivo.
-3. **Zero entradas nulas:** nenhuma métrica com valor `0` pode permanecer na allowlist.
-4. **Objetivo:** a `main` nunca fica vermelha; cada PR de rollout (C1–C4) reduz a allowlist até que termine vazia.
+Qualquer violação nova em backend ou frontend reprova o CI imediatamente.

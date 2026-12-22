@@ -3,17 +3,13 @@ import autoTable from "jspdf-autotable";
 import { generateDailyReportPdf } from "@/lib/pdf/dailyReportGenerator";
 import { generateMonthlyReportPdf } from "@/lib/pdf/monthlyReportGenerator";
 import {
-  applyInstitutionalDocumentHeader,
   applyWinAnsiFallbackToDoc,
   createPdfContext,
   drawArrBlueprint,
   drawCatBlueprint,
-  drawPhotographicReportBlueprint,
-  PHOTOGRAPHIC_REPORT_AI_NOTICE,
 } from "../index";
 import type { Arr } from "@/services/arrsService";
 import type { CatRecord } from "@/services/catsService";
-import type { PhotographicReport } from "@/services/photographicReportsService";
 
 function extractJsPdfText(doc: jsPDF): string {
   const internal = doc.internal as unknown as {
@@ -121,98 +117,10 @@ describe("Wave C3 Variant B — T1, anti-ID, R13 AI notice & CAT/ARR carry-over"
     expect(raw).not.toContain("VALIDADE");
   });
 
-  it("Photographic report renders R13 1-line AI notice, verbatim AI texts, and no false Criticidade/Validade", async () => {
-    const doc = new jsPDF({ unit: "mm", format: "a4" });
-    applyWinAnsiFallbackToDoc(doc);
-    const ctx = createPdfContext(doc, "photographic");
-    ctx.standardLayout = true;
-    ctx.y = applyInstitutionalDocumentHeader(ctx, {
-      title: "RELATÓRIO FOTOGRÁFICO",
-      subtitle: "",
-      code: "INS-2026-001",
-      codeLabel: "Código",
-      date: "20/12/2026",
-      dateLabel: "Data",
-      status: "Analisado",
-      version: "1",
-      company: "EMPRESA SINTÉTICA LTDA",
-      site: "Obra Sintética Norte",
-      compactOnRepeat: false,
-    });
-
-    const report: PhotographicReport = {
-      id: "ins-c3-001",
-      company_id: "EMP-001",
-      client_name: "EMPRESA SINTÉTICA LTDA · CNPJ 12.345.678/0001-99",
-      project_name: "Obra Sintética Norte",
-      unit_name: "Galpão A",
-      location: "Setor elétrico",
-      activity_type: "Inspeção preventiva",
-      report_tone: "Preventivo",
-      area_status: "Área controlada",
-      shift: "Diurno",
-      start_date: "2026-12-20",
-      end_date: "2026-12-20",
-      start_time: "08:00",
-      end_time: "12:00",
-      responsible_name: "Eng. Responsável",
-      contractor_company: "EMP-001",
-      general_observations: "Sem desvios críticos.",
-      ai_summary: "TEXTO_IA_VERBATIM_RESUMO_001",
-      final_conclusion: "TEXTO_IA_VERBATIM_CONCLUSAO_002",
-      status: "Analisado",
-      days: [
-        {
-          id: "day-1",
-          report_id: "ins-c3-001",
-          activity_date: "2026-12-20",
-          day_summary: "Resumo diário da frente.",
-        } as PhotographicReport["days"][number],
-      ],
-      images: [
-        {
-          id: "img-1",
-          report_id: "ins-c3-001",
-          report_day_id: "day-1",
-          image_url: "",
-          image_order: 1,
-          ai_title: "TEXTO_IA_VERBATIM_TITULO_003",
-          ai_description: "TEXTO_IA_VERBATIM_DESC_004",
-          ai_technical_assessment: "TEXTO_IA_VERBATIM_AVAL_005",
-          ai_recommendations: ["TEXTO_IA_VERBATIM_REC_006"],
-        } as PhotographicReport["images"][number],
-      ],
-    } as PhotographicReport;
-
-    await drawPhotographicReportBlueprint(
-      ctx,
-      autoTable,
-      report,
-      "INS-2026-001",
-      "https://app.sgsseguranca.com.br/validar/INS-2026-001",
-      async () => null,
-    );
-
-    const printed = extractJsPdfText(doc);
-    expect(printed).toContain("Nota de transpar");
-    expect(PHOTOGRAPHIC_REPORT_AI_NOTICE.length).toBeLessThan(200);
-    expect(printed).toContain("TEXTO_IA_VERBATIM_RESUMO_001");
-    expect(printed).toContain("TEXTO_IA_VERBATIM_CONCLUSAO_002");
-    expect(printed).toContain("TEXTO_IA_VERBATIM_TITULO_003");
-    expect(printed).toContain("TEXTO_IA_VERBATIM_DESC_004");
-    expect(printed).toContain("TEXTO_IA_VERBATIM_AVAL_005");
-    expect(printed).toContain("TEXTO_IA_VERBATIM_REC_006");
-    expect(printed).not.toContain("EMP-001");
-    expect(printed).not.toContain("CRITICIDADE");
-    expect(printed).not.toContain("VALIDADE");
-    expect(printed).toContain("AVALIAÇÃO GERAL");
-  });
-
   it("Carry-over fixes: archived ARR prints Nível de risco from nivel_risco (never Arquivado) and CAT omits duplicate Criticidade", async () => {
     const arrDoc = new jsPDF({ unit: "mm", format: "a4" });
     applyWinAnsiFallbackToDoc(arrDoc);
     const arrCtx = createPdfContext(arrDoc, "compliance");
-    arrCtx.standardLayout = true;
     await drawArrBlueprint(
       arrCtx,
       autoTable,
@@ -244,7 +152,6 @@ describe("Wave C3 Variant B — T1, anti-ID, R13 AI notice & CAT/ARR carry-over"
     const catDoc = new jsPDF({ unit: "mm", format: "a4" });
     applyWinAnsiFallbackToDoc(catDoc);
     const catCtx = createPdfContext(catDoc, "compliance");
-    catCtx.standardLayout = true;
     await drawCatBlueprint(
       catCtx,
       autoTable,

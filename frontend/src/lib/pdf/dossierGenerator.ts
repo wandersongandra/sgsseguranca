@@ -60,7 +60,6 @@ export async function generateDossierPdf(
   applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "compliance");
   ctx.isDraft = Boolean(options?.draftWatermark);
-  ctx.standardLayout = true;
 
   const validationContext = await resolveValidationContext(
     `dossiers/${context.kind}`,

@@ -54,12 +54,12 @@ function createMockContext(): {
 }
 
 describe("drawDocumentHeader", () => {
-  it("posiciona o conteudo logo abaixo do cabecalho sem somar a margem duas vezes", () => {
-    const { ctx } = createMockContext();
+  it("desenha a faixa padrao industrialBlue e posiciona ctx.y em 30 mm sem precisar de flag", () => {
+    const { ctx, doc } = createMockContext();
 
     drawDocumentHeader(ctx, {
       title: "RELATORIO DE AUDITORIA",
-      subtitle: "Documento oficial de conformidade",
+      subtitle: "",
       code: "AUD-2026-12345678",
       date: "2026-07-06",
       status: "Emitido",
@@ -68,17 +68,24 @@ describe("drawDocumentHeader", () => {
       site: "Unidade Norte",
     });
 
-    expect(ctx.y).toBeGreaterThan(48);
-    expect(ctx.y).toBeLessThan(54);
+    expect(doc.setFillColor).toHaveBeenCalledWith(31, 78, 121);
+    expect(doc.text).toHaveBeenCalledWith(
+      "Documento oficial",
+      194,
+      18.5,
+      { align: "right" },
+    );
+    expect(ctx.y).toBe(30);
   });
 
-  it("usa cabecalho compacto nas paginas seguintes quando compactOnRepeat=true", () => {
+  it("marca Rascunho no cabecalho quando ctx.isDraft=true e mantem faixa padrao em todas as paginas", () => {
     const { ctx, doc } = createMockContext();
+    ctx.isDraft = true;
     doc.getCurrentPageInfo.mockReturnValue({ pageNumber: 2 });
 
     drawDocumentHeader(ctx, {
       title: "PERMISSAO DE TRABALHO",
-      subtitle: "Documento oficial de liberacao operacional em SST",
+      subtitle: "",
       code: "PT-2026-001",
       codeLabel: "Numero da PT",
       date: "10/07/2026 08:00",
@@ -88,7 +95,13 @@ describe("drawDocumentHeader", () => {
       compactOnRepeat: true,
     });
 
-    expect(ctx.y).toBeGreaterThan(22);
-    expect(ctx.y).toBeLessThan(28);
+    expect(doc.setFillColor).toHaveBeenCalledWith(31, 78, 121);
+    expect(doc.text).toHaveBeenCalledWith(
+      "Rascunho",
+      194,
+      18.5,
+      { align: "right" },
+    );
+    expect(ctx.y).toBe(30);
   });
 });

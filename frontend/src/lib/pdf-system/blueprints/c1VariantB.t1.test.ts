@@ -99,7 +99,6 @@ describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DDS, DID
     applyWinAnsiFallbackToDoc(doc);
     const draws = attachDrawRecorder(doc);
     const ctx = createPdfContext(doc, "operational");
-    ctx.standardLayout = true;
 
     const code = "DDS-2026-C1-AAAA-BBBB-CCCC";
     const url = `${validationBase}/${code}?module=dds`;
@@ -175,7 +174,6 @@ describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DDS, DID
     applyWinAnsiFallbackToDoc(doc);
     const draws = attachDrawRecorder(doc);
     const ctx = createPdfContext(doc, "operational");
-    ctx.standardLayout = true;
 
     const code = "DID-2026-C1-AAAA-BBBB-CCCC";
     const url = `${validationBase}/${code}?module=did`;
@@ -236,7 +234,6 @@ describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DDS, DID
     applyWinAnsiFallbackToDoc(doc);
     const draws = attachDrawRecorder(doc);
     const ctx = createPdfContext(doc, "operational");
-    ctx.standardLayout = true;
 
     const code = "ARR-2026-C1-AAAA-BBBB-CCCC";
     const url = `${validationBase}/${code}?module=arr`;
@@ -301,7 +298,6 @@ describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DDS, DID
     applyWinAnsiFallbackToDoc(doc);
     const draws = attachDrawRecorder(doc);
     const ctx = createPdfContext(doc, "operational");
-    ctx.standardLayout = true;
 
     const code = "RDO-2026-24-AAAA-BBBB";
     const url = `${validationBase}/${code}`;
@@ -364,7 +360,6 @@ describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DDS, DID
     applyWinAnsiFallbackToDoc(doc);
     const draws = attachDrawRecorder(doc);
     const ctx = createPdfContext(doc, "operational");
-    ctx.standardLayout = true;
 
     const code = "CHK-2026-C1-AAAA-BBBB-CCCC";
     const url = `${validationBase}/${code}`;
@@ -460,7 +455,6 @@ describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DDS, DID
     applyWinAnsiFallbackToDoc(doc);
     const draws = attachDrawRecorder(doc);
     const ctx = createPdfContext(doc, "operational");
-    ctx.standardLayout = true;
     const code = "CHK-2026-NC-001";
     const url = `https://app.sgsseguranca.com.br/validar/${code}?token=AAAA-BBBB-CCCC-DDDD`;
     const checklist = {

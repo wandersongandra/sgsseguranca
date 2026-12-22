@@ -1,23 +1,5 @@
 import { logger } from "@/lib/logger";
 
-export async function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const result = String(reader.result || '');
-      const base64 = result.includes(',') ? result.split(',')[1] : result;
-      if (!base64) {
-        reject(new Error('Falha ao converter PDF para base64.'));
-        return;
-      }
-      resolve(base64);
-    };
-    reader.onerror = () =>
-      reject(new Error('Falha ao ler o PDF armazenado para envio.'));
-    reader.readAsDataURL(blob);
-  });
-}
-
 /** Converte um Blob em uma Data URL (base64 com prefixo mime) */
 export async function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise<string>((resolve, reject) => {

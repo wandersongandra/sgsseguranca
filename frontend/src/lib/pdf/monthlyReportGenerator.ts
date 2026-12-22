@@ -172,30 +172,6 @@ export function buildMonthlyReportMetadata(
   ];
 }
 
-export function paginateMonthlyReportLines(
-  lines: string[],
-  firstPageLineCapacity: number,
-  nextPageLineCapacity: number,
-) {
-  const safeFirstCapacity = Math.max(1, firstPageLineCapacity);
-  const safeNextCapacity = Math.max(1, nextPageLineCapacity);
-  const pages: string[][] = [];
-  let cursor = 0;
-  let capacity = safeFirstCapacity;
-
-  while (cursor < lines.length) {
-    pages.push(lines.slice(cursor, cursor + capacity));
-    cursor += capacity;
-    capacity = safeNextCapacity;
-  }
-
-  if (pages.length === 0) {
-    pages.push(["-"]);
-  }
-
-  return pages;
-}
-
 export function generateMonthlyReportPdf(
   report: MonthlyReportPdfSource,
   options: {
@@ -209,7 +185,6 @@ export function generateMonthlyReportPdf(
   const ctx = createPdfContext(doc, "compliance");
   const isDraft = Boolean(options.draftWatermark);
   ctx.isDraft = isDraft;
-  ctx.standardLayout = true;
 
   const period = buildReportPeriod(report);
   const code = buildDocumentCode(

@@ -1,7 +1,6 @@
 ﻿import {
   buildMonthlyReportMetadata,
   generateMonthlyReportPdf,
-  paginateMonthlyReportLines,
   type MonthlyReportPdfSource,
 } from './monthlyReportGenerator';
 
@@ -50,14 +49,6 @@ describe('monthlyReportGenerator', () => {
         }),
       ]),
     );
-  });
-
-  it('paginates long analysis lines without dropping content', () => {
-    const lines = Array.from({ length: 120 }, (_, index) => `Linha ${index + 1}`);
-    const pages = paginateMonthlyReportLines(lines, 20, 30);
-
-    expect(pages).toHaveLength(5);
-    expect(pages.flat()).toEqual(lines);
   });
 
   it('generates a pdf for long analysis content without throwing', () => {

@@ -31,6 +31,7 @@ function createMockContext(): {
 } {
   const doc = {
     splitTextToSize: jest.fn((value: string) => [value]),
+    getTextWidth: jest.fn((value: string) => String(value).length * 1.5),
     addPage: jest.fn(),
     setFillColor: jest.fn(),
     setDrawColor: jest.fn(),
@@ -100,14 +101,19 @@ describe("drawGovernanceClosingBlock", () => {
       expect.any(Number),
     );
     expect(doc.text).toHaveBeenCalledWith(
-      "Validação do documento",
+      "VALIDAÇÃO DO DOCUMENTO",
+      expect.any(Number),
+      expect.any(Number),
+    );
+    expect(doc.text).toHaveBeenCalledWith(
+      "Status: Documento final válido",
       expect.any(Number),
       expect.any(Number),
     );
     expect(ctx.y).toBeGreaterThan(24);
   });
 
-  it("renders draft badge when preview mode is enabled", async () => {
+  it("renders draft status line when preview mode is enabled", async () => {
     const { ctx, doc } = createMockContext();
     ctx.isDraft = true;
 
@@ -126,10 +132,9 @@ describe("drawGovernanceClosingBlock", () => {
     });
 
     expect(doc.text).toHaveBeenCalledWith(
-      "RASCUNHO",
+      "Status: Rascunho — prévia não oficial",
       expect.any(Number),
       expect.any(Number),
-      { align: "center" },
     );
   });
 
