@@ -10,7 +10,6 @@ import {
   buildDocumentCode,
   buildValidationUrl,
   createPdfContext,
-  drawAprBlueprint,
   drawArrBlueprint,
   drawAuditBlueprint,
   drawCatBlueprint,
@@ -30,8 +29,10 @@ import {
   RDO_STATUS_LABEL,
   resolveCompanyNameWithoutCnpj,
 } from '../../frontend/src/lib/pdf-system';
+import { generateAprPdf } from '../../frontend/src/lib/pdf/aprGenerator';
 import { generateDailyReportPdf } from '../../frontend/src/lib/pdf/dailyReportGenerator';
 import { generateMonthlyReportPdf } from '../../frontend/src/lib/pdf/monthlyReportGenerator';
+import { maskCpfForPdf } from '../../frontend/src/lib/pdf/rdoGenerator';
 import {
   syntheticCnpj,
   syntheticCpf,
@@ -256,6 +257,11 @@ const galleryTemplateMetadata: Record<
     endpoint:
       'frontend/src/lib/pdf/checklistGenerator.ts (gerador de modelo; texto longo sem truncamento)',
   },
+  'apr-template-texto-longo.pdf': {
+    document: 'APR · final (texto longo)',
+    endpoint:
+      'frontend/src/lib/pdf/aprGenerator.ts (gerador de produção; texto longo sem truncamento)',
+  },
   'did-template-rascunho.pdf': {
     document: 'DID · rascunho',
     endpoint:
@@ -398,7 +404,10 @@ async function main() {
     status: 'Aprovada',
     versao: 3,
     company_id: 'EMP-001',
-    company: { razao_social: syntheticCompanyName },
+    company: {
+      razao_social: syntheticCompanyName,
+      logo_url: syntheticLogoDataUrl,
+    },
     site_id: 'SITE-001',
     site: { nome: 'Unidade Sintética Norte' },
     elaborador_id: 'USR-001',
@@ -1706,43 +1715,42 @@ async function main() {
   };
 
   currentDocument = 'apr-template-final-assinada.pdf';
-  await renderDocument(
+  const aprFinalStartedAt = Date.now();
+  const aprFinalResult = (await generateAprPdf(apr as any, signatures as any, {
+    save: false,
+    output: 'base64',
+    draftWatermark: false,
+  })) as { filename: string; base64: string } | void;
+  if (!aprFinalResult?.base64) {
+    throw new Error('o gerador da APR final não retornou PDF');
+  }
+  fs.writeFileSync(
+    path.join(outputDir, 'apr-template-final-assinada.pdf'),
+    Buffer.from(aprFinalResult.base64, 'base64'),
+  );
+  recordTemplatePdf(
     'apr-template-final-assinada.pdf',
-    'critical',
-    'APR',
-    apr.numero,
-    'landscape',
-    async (ctx, code) => {
-      await drawAprBlueprint(
-        ctx,
-        autoTable,
-        apr as any,
-        signatures as any,
-        code,
-        buildValidationUrl(code),
-      );
-    },
+    Date.now() - aprFinalStartedAt,
   );
 
   currentDocument = 'apr-template-rascunho.pdf';
   const aprDraft = { ...apr, status: 'Pendente' };
-  await renderDocument(
+  const aprDraftStartedAt = Date.now();
+  const aprDraftResult = (await generateAprPdf(aprDraft as any, [], {
+    save: false,
+    output: 'base64',
+    draftWatermark: true,
+  })) as { filename: string; base64: string } | void;
+  if (!aprDraftResult?.base64) {
+    throw new Error('o gerador da APR em rascunho não retornou PDF');
+  }
+  fs.writeFileSync(
+    path.join(outputDir, 'apr-template-rascunho.pdf'),
+    Buffer.from(aprDraftResult.base64, 'base64'),
+  );
+  recordTemplatePdf(
     'apr-template-rascunho.pdf',
-    'critical',
-    'APR',
-    apr.numero,
-    'landscape',
-    async (ctx, code) => {
-      await drawAprBlueprint(
-        ctx,
-        autoTable,
-        aprDraft as any,
-        [],
-        code,
-        buildValidationUrl(code),
-      );
-    },
-    true,
+    Date.now() - aprDraftStartedAt,
   );
 
   currentDocument = 'pt-template-final.pdf';
@@ -2054,14 +2062,14 @@ async function main() {
           {
             label: 'Responsavel pela obra',
             name: 'Responsável Sintético 02',
-            role: `Responsável sintético — CPF ${formatCpf(syntheticCpfValue)}`,
+            role: `Responsável sintético — CPF ${maskCpfForPdf(syntheticCpfValue)}`,
             date: new Date().toISOString(),
             image: SYNTHETIC_SIGNATURE_DATA_URL,
           },
           {
             label: 'Engenheiro responsavel',
             name: 'Responsável Sintético 03',
-            role: `Responsável sintético — CPF ${formatCpf(syntheticCpfValue)}`,
+            role: `Responsável sintético — CPF ${maskCpfForPdf(syntheticCpfValue)}`,
             date: new Date().toISOString(),
             image: SYNTHETIC_SIGNATURE_DATA_URL,
           },
@@ -2667,14 +2675,14 @@ async function main() {
           {
             label: 'Responsavel pela obra',
             name: 'Responsável Sintético 02',
-            role: `Responsável sintético — CPF ${formatCpf(syntheticCpfValue)}`,
+            role: `Responsável sintético — CPF ${maskCpfForPdf(syntheticCpfValue)}`,
             date: new Date().toISOString(),
             image: SYNTHETIC_SIGNATURE_DATA_URL,
           },
           {
             label: 'Engenheiro responsavel',
             name: 'Responsável Sintético 03',
-            role: `Responsável sintético — CPF ${formatCpf(syntheticCpfValue)}`,
+            role: `Responsável sintético — CPF ${maskCpfForPdf(syntheticCpfValue)}`,
             date: new Date().toISOString(),
             image: SYNTHETIC_SIGNATURE_DATA_URL,
           },
@@ -2881,7 +2889,7 @@ async function main() {
           {
             label: 'Responsavel pela obra',
             name: 'Responsável Sintético 02',
-            role: `Responsável sintético — CPF ${formatCpf(syntheticCpfValue)}`,
+            role: `Responsável sintético — CPF ${maskCpfForPdf(syntheticCpfValue)}`,
             date: new Date().toISOString(),
             image: SYNTHETIC_SIGNATURE_DATA_URL,
           },
@@ -2947,6 +2955,47 @@ async function main() {
     chkLongPdf,
     'checklist-template-texto-longo.pdf',
     chkLongDesc,
+  );
+
+  // Variante de texto longo: APR (gerador de produção)
+  const aprLongDesc = buildLongNarrative('APRDESC', 3_500);
+  const aprLongPrev = buildLongNarrative('APRMEDIDAS', 3_500);
+  const aprLong = {
+    ...apr,
+    id: 'apr-homolog-long-001',
+    numero: 'APR-2026-LONG-001',
+    descricao: aprLongDesc,
+    risk_items: apr.risk_items.map((item, idx) =>
+      idx === 0 ? { ...item, medidas_prevencao: aprLongPrev } : item,
+    ),
+  };
+  currentDocument = 'apr-template-texto-longo.pdf';
+  const aprLongStartedAt = Date.now();
+  const aprLongResult = (await generateAprPdf(
+    aprLong as any,
+    signatures as any,
+    {
+      save: false,
+      output: 'base64',
+      draftWatermark: false,
+    },
+  )) as { filename: string; base64: string } | void;
+  if (!aprLongResult?.base64) {
+    throw new Error('o gerador da APR texto longo não retornou PDF');
+  }
+  const aprLongPdf = Buffer.from(aprLongResult.base64, 'base64');
+  fs.writeFileSync(
+    path.join(outputDir, 'apr-template-texto-longo.pdf'),
+    aprLongPdf,
+  );
+  recordTemplatePdf(
+    'apr-template-texto-longo.pdf',
+    Date.now() - aprLongStartedAt,
+  );
+  await assertAllWordsPresentInPdf(
+    aprLongPdf,
+    'apr-template-texto-longo.pdf',
+    `${aprLongDesc} ${aprLongPrev}`,
   );
 
   fs.writeFileSync(

@@ -3,9 +3,18 @@ import type { Signature } from "@/services/signaturesService";
 import type { CellHookData, HookData } from "jspdf-autotable";
 import type { AutoTableFn, PdfContext } from "../core/types";
 import { formatDate, sanitize } from "../core/format";
-import { ensureSpace, moveY } from "../core/grid";
+import { decorateCurrentPage, ensureSpace, moveY } from "../core/grid";
 import { drawEvidenceGallery, drawGovernanceClosingBlock } from "../components";
 import { drawRiskTable } from "../tables";
+import {
+  extractCompanyCnpjForPdf,
+  formatBrDateForPdf,
+  formatBrDateTimeForPdf,
+  formatCnpjForPdf,
+  resolveCompanyNameForPdf,
+  resolveSafeDisplayNameForPdf,
+  sortSignaturesDeterministically,
+} from "../aprFormatHelpers";
 import {
   resolveSignatureSignerName,
   resolveSignatureSignerRole,
@@ -66,17 +75,54 @@ type AprStructuredRiskRow = {
   status_acao?: string | null;
 };
 
-type AprParticipantLike = { id?: string; nome?: string; funcao?: string | null };
+type AprParticipantLike = {
+  id?: string;
+  nome?: string;
+  funcao?: string | null;
+  profile?: { nome?: string | null } | null;
+};
 
-const APR_TEAL: [number, number, number] = [0, 128, 128];
-const APR_TEAL_SOFT: [number, number, number] = [255, 255, 255];
-const APR_HEADER_GRAY: [number, number, number] = [217, 217, 217];
-const APR_ACCEPTABLE: [number, number, number] = [0, 176, 80];
-const APR_ATTENTION: [number, number, number] = [0, 112, 192];
-const APR_SUBSTANTIAL: [number, number, number] = [255, 192, 0];
-const APR_CRITICAL: [number, number, number] = [255, 0, 0];
-const APR_DARK: [number, number, number] = [0, 0, 0];
+const INDUSTRIAL_BLUE: [number, number, number] = [31, 78, 121];
+const GRID_BORDER: [number, number, number] = [203, 213, 225];
+const INK_DARK: [number, number, number] = [15, 23, 42];
+const APR_HEADER_GRAY: [number, number, number] = [238, 242, 247];
+const APR_ACCEPTABLE: [number, number, number] = [21, 128, 61];
+const APR_ATTENTION: [number, number, number] = [29, 91, 141];
+const APR_SUBSTANTIAL: [number, number, number] = [217, 119, 6];
+const APR_CRITICAL: [number, number, number] = [179, 38, 30];
+const APR_DARK: [number, number, number] = INK_DARK;
 const APR_WHITE: [number, number, number] = [255, 255, 255];
+
+function autoTableWillDrawPage(ctx: PdfContext) {
+  return (data: { pageNumber?: number }) => {
+    if ((data.pageNumber || 1) <= 1) return;
+    decorateCurrentPage(ctx);
+  };
+}
+
+function autoTableBaseStyles() {
+  return {
+    font: "helvetica",
+    fontSize: 7.4,
+    cellPadding: 1.5,
+    lineColor: GRID_BORDER,
+    lineWidth: 0.18,
+    textColor: INK_DARK,
+    overflow: "linebreak",
+    valign: "top",
+  };
+}
+
+function autoTableHeadStyles() {
+  return {
+    fillColor: INDUSTRIAL_BLUE,
+    textColor: APR_WHITE,
+    lineColor: GRID_BORDER,
+    lineWidth: 0.18,
+    fontStyle: "bold",
+    fontSize: 7.4,
+  };
+}
 
 function normalizeRiskLabel(value: unknown): string {
   return String(value || "")
@@ -90,96 +136,120 @@ function optionalText(value?: string | null) {
   return value || undefined;
 }
 
+function buildAprExtraOperationalPairs(apr: Apr): [string, string][] {
+  const candidates: Array<[string, string | null | undefined]> = [
+    ["Tipo de atividade:", apr.tipo_atividade],
+    ["Frente de trabalho:", apr.frente_trabalho],
+    ["Área de risco:", apr.area_risco],
+    ["Turno:", apr.turno],
+    ["Local detalhado:", apr.local_execucao_detalhado],
+  ];
+  return candidates
+    .filter(([, value]) => Boolean(value))
+    .map(([label, value]) => [label, sanitize(value)] as [string, string]);
+}
+
+function buildAprOperationalRows(apr: Apr): string[][] {
+  const responsible = resolveSafeDisplayNameForPdf(
+    apr.aprovado_por?.nome,
+    resolveSafeDisplayNameForPdf(apr.elaborador?.nome, "-"),
+  );
+  const companyCnpjRaw = extractCompanyCnpjForPdf(
+    apr.company?.razao_social,
+    apr.company?.cnpj,
+  );
+  const companyName = resolveCompanyNameForPdf(
+    apr.company?.razao_social,
+    companyCnpjRaw,
+    "-",
+  );
+  const companyCnpj = formatCnpjForPdf(companyCnpjRaw);
+  const siteName = resolveSafeDisplayNameForPdf(apr.site?.nome, "-");
+  const techReg = apr.responsavel_tecnico_registro
+    ? `(${apr.responsavel_tecnico_registro})`
+    : "";
+  const responsavelTecnico =
+    [resolveSafeDisplayNameForPdf(apr.responsavel_tecnico_nome, ""), techReg]
+      .filter(Boolean)
+      .join(" ") || responsible;
+
+  const rows: string[][] = [
+    [
+      "Descrição da atividade:",
+      sanitize(apr.titulo || apr.descricao || "-"),
+      "Empresa:",
+      sanitize(companyName),
+    ],
+    [
+      "Data de elaboração:",
+      formatBrDateForPdf(apr.created_at || apr.data_inicio),
+      "CNPJ:",
+      sanitize(companyCnpj),
+    ],
+    [
+      "Data revisão/ versão:",
+      `${formatBrDateForPdf(apr.updated_at || apr.data_inicio)} / v${apr.versao ?? 1}`,
+      "Responsável:",
+      sanitize(responsavelTecnico),
+    ],
+    [
+      "Site / obra:",
+      sanitize(siteName),
+      "Validade:",
+      `${formatBrDateForPdf(apr.data_inicio)} a ${formatBrDateForPdf(apr.data_fim)}`,
+    ],
+    [
+      "Status:",
+      sanitize(apr.status),
+      "Número APR:",
+      sanitize(apr.numero || "-"),
+    ],
+  ];
+
+  const extraPairs = buildAprExtraOperationalPairs(apr);
+  for (let i = 0; i < extraPairs.length; i += 2) {
+    const left = extraPairs[i]!;
+    const right = extraPairs[i + 1] ?? ["", ""];
+    rows.push([left[0], left[1], right[0], right[1]]);
+  }
+  return rows;
+}
+
+function drawLegacyAprTitleBox(ctx: PdfContext, titleHeight: number) {
+  const { doc, margin, contentWidth } = ctx;
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.18);
+  doc.rect(margin, ctx.y, contentWidth, titleHeight);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(12);
+  doc.setTextColor(20, 20, 20);
+  doc.text(
+    "APR - ANÁLISE PRELIMINAR DE RISCOS",
+    margin + contentWidth / 2,
+    ctx.y + 11.2,
+    { align: "center" },
+  );
+}
+
 function drawAprOperationalHeader(
   ctx: PdfContext,
   autoTable: AutoTableFn,
   apr: Apr,
 ) {
   const { doc, margin, contentWidth } = ctx;
-  const titleHeight = 18;
-  const tableWidth = contentWidth - 4;
-  const title = "APR - ANÁLISE PRELIMINAR DE RISCO";
-  const responsible =
-    apr.aprovado_por?.nome || apr.elaborador?.nome || apr.elaborador_id || "-";
-  const activityDescription = [
-    apr.titulo,
-    apr.descricao ? `- ${apr.descricao}` : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const standard = Boolean(ctx.standardLayout);
+  const titleHeight = standard ? 0 : 18;
 
-  const responsavelTecnico =
-    [
-      apr.responsavel_tecnico_nome,
-      apr.responsavel_tecnico_registro
-        ? `(${apr.responsavel_tecnico_registro})`
-        : "",
-    ]
-      .filter(Boolean)
-      .join(" ") || responsible;
-
-  ensureSpace(ctx, 34);
-  doc.setDrawColor(0, 0, 0);
-  doc.setLineWidth(0.18);
-  doc.rect(margin, ctx.y, tableWidth + 4, titleHeight);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(12);
-  doc.setTextColor(20, 20, 20);
-  doc.text(title, margin + (tableWidth + 4) / 2, ctx.y + 11.2, {
-    align: "center",
-  });
-
-  const rows: string[][] = [
-    [
-      "Nº / Título:",
-      sanitize(
-        [apr.numero, apr.titulo].filter(Boolean).join(" — ") ||
-          activityDescription,
-      ),
-      "Empresa:",
-      sanitize(apr.company?.razao_social || apr.company_id),
-    ],
-    [
-      "Descrição:",
-      sanitize(apr.descricao || "-"),
-      "CNPJ:",
-      sanitize(apr.company?.cnpj),
-    ],
-    [
-      "Data elaboração:",
-      formatDate(apr.created_at || apr.data_inicio),
-      "Responsável técnico:",
-      sanitize(responsavelTecnico),
-    ],
-    [
-      "Versão / revisão:",
-      `${formatDate(apr.updated_at || apr.data_inicio)} / v${apr.versao ?? 1}`,
-      "Elaborador:",
-      sanitize(apr.elaborador?.nome || apr.elaborador_id || "-"),
-    ],
-    [
-      "Site / obra:",
-      sanitize(apr.site?.nome || apr.site_id),
-      "Validade:",
-      `${formatDate(apr.data_inicio)} a ${formatDate(apr.data_fim)}`,
-    ],
-  ];
-
-  // Campos operacionais extras — só inclui linhas com valor
-  const extraPairs: [string, string][] = [
-    ["Tipo de atividade:", sanitize(apr.tipo_atividade)],
-    ["Frente de trabalho:", sanitize(apr.frente_trabalho)],
-    ["Área de risco:", sanitize(apr.area_risco)],
-    ["Turno:", sanitize(apr.turno)],
-    ["Local detalhado:", sanitize(apr.local_execucao_detalhado)],
-  ].filter(([, v]) => Boolean(v)) as [string, string][];
-
-  // Empacota aos pares em linhas de 4 colunas
-  for (let i = 0; i < extraPairs.length; i += 2) {
-    const left = extraPairs[i]!;
-    const right = extraPairs[i + 1] ?? ["", ""];
-    rows.push([left[0], left[1], right[0], right[1]]);
+  ensureSpace(ctx, standard ? 24 : 34);
+  if (!standard) {
+    drawLegacyAprTitleBox(ctx, titleHeight);
   }
+
+  const rows = buildAprOperationalRows(apr);
+  const labelCol1 = 38;
+  const valCol1 = 104;
+  const labelCol2 = 34;
+  const valCol2 = contentWidth - labelCol1 - valCol1 - labelCol2;
 
   autoTable(doc, {
     startY: ctx.y + titleHeight,
@@ -187,64 +257,135 @@ function drawAprOperationalHeader(
       left: margin,
       right: margin,
       top: ctx.pageTop ?? margin,
+      bottom: 20,
     },
     theme: "grid",
     styles: {
-      font: "helvetica",
-      fontSize: 8,
-      cellPadding: 1.8,
-      lineColor: [0, 0, 0],
-      lineWidth: 0.12,
-      textColor: [20, 20, 20],
-      overflow: "linebreak",
+      ...autoTableBaseStyles(),
+      fontSize: 7.6,
       valign: "middle",
     },
     body: rows,
     columnStyles: {
       0: {
-        cellWidth: 40,
-        fillColor: APR_TEAL,
+        cellWidth: labelCol1,
+        fillColor: INDUSTRIAL_BLUE,
         textColor: APR_WHITE,
         fontStyle: "bold",
       },
-      1: { cellWidth: 111 },
+      1: { cellWidth: valCol1 },
       2: {
-        cellWidth: 38,
-        fillColor: APR_TEAL,
+        cellWidth: labelCol2,
+        fillColor: INDUSTRIAL_BLUE,
         textColor: APR_WHITE,
         fontStyle: "bold",
       },
-      3: { cellWidth: tableWidth + 4 - 40 - 111 - 38 },
+      3: { cellWidth: valCol2 },
     },
+    willDrawPage: autoTableWillDrawPage(ctx),
     didDrawPage: (hookData: HookData) => {
-      ctx.y = hookData.cursor?.y ? hookData.cursor.y + 5 : ctx.y + 5;
+      ctx.y = hookData.cursor?.y ? hookData.cursor.y + 3.5 : ctx.y + 3.5;
+    },
+  });
+}
+
+function drawAprSummaryRow(
+  ctx: PdfContext,
+  autoTable: AutoTableFn,
+  apr: Apr,
+  riskRowCount: number,
+  signatureCount: number,
+  evidenceCount: number,
+) {
+  const { doc, margin, contentWidth } = ctx;
+  const rawItems = Array.isArray(apr.risk_items) ? apr.risk_items : [];
+  const summary = apr.classificacao_resumo || {
+    total: riskRowCount,
+    aceitavel: rawItems.filter((item) =>
+      normalizeRiskLabel(item.categoria_risco).includes("aceit"),
+    ).length,
+    atencao: rawItems.filter((item) =>
+      normalizeRiskLabel(item.categoria_risco).includes("atencao"),
+    ).length,
+    substancial: rawItems.filter((item) =>
+      normalizeRiskLabel(item.categoria_risco).includes("subst"),
+    ).length,
+    critico: rawItems.filter((item) =>
+      normalizeRiskLabel(item.categoria_risco).includes("crit"),
+    ).length,
+  };
+
+  ensureSpace(ctx, 14);
+  const colW = Number((contentWidth / 7).toFixed(2));
+  autoTable(doc, {
+    startY: ctx.y,
+    margin: {
+      left: margin,
+      right: margin,
+      top: ctx.pageTop ?? margin,
+      bottom: 20,
+    },
+    theme: "grid",
+    styles: {
+      ...autoTableBaseStyles(),
+      fontSize: 7.2,
+      cellPadding: 1.3,
+      halign: "center",
+      valign: "middle",
+    },
+    body: [
+      [
+        `ITENS AVALIADOS\n${summary.total}`,
+        `ACEITÁVEL\n${summary.aceitavel}`,
+        `DE ATENÇÃO\n${summary.atencao}`,
+        `SUBSTANCIAL\n${summary.substancial}`,
+        `CRÍTICO\n${summary.critico}`,
+        `ASSINATURAS\n${signatureCount}`,
+        `EVIDÊNCIAS\n${evidenceCount}`,
+      ],
+    ],
+    columnStyles: {
+      0: { cellWidth: colW, fontStyle: "bold" },
+      1: { cellWidth: colW, fontStyle: "bold", textColor: APR_ACCEPTABLE },
+      2: { cellWidth: colW, fontStyle: "bold", textColor: INDUSTRIAL_BLUE },
+      3: { cellWidth: colW, fontStyle: "bold", textColor: [180, 83, 9] },
+      4: { cellWidth: colW, fontStyle: "bold", textColor: APR_CRITICAL },
+      5: { cellWidth: colW, fontStyle: "bold" },
+      6: { cellWidth: contentWidth - colW * 6, fontStyle: "bold" },
+    },
+    willDrawPage: autoTableWillDrawPage(ctx),
+    didDrawPage: (hookData: HookData) => {
+      ctx.y = hookData.cursor?.y ? hookData.cursor.y + 3.5 : ctx.y + 3.5;
     },
   });
 }
 
 function drawSectionBanner(ctx: PdfContext, label: string) {
-  const { doc, margin, contentWidth, theme } = ctx;
-  ensureSpace(ctx, 14);
-  doc.setDrawColor(120, 120, 120);
-  doc.setFillColor(...APR_TEAL_SOFT);
-  doc.roundedRect(margin, ctx.y, contentWidth, 8.6, 1.6, 1.6, "FD");
-  doc.setFillColor(...APR_TEAL);
-  doc.rect(margin, ctx.y, 2.3, 8.6, "F");
+  const { doc, margin, contentWidth } = ctx;
+  ensureSpace(ctx, 16);
+  doc.setFillColor(...INDUSTRIAL_BLUE);
+  doc.setDrawColor(...INDUSTRIAL_BLUE);
+  doc.setLineWidth(0.18);
+  doc.rect(margin, ctx.y, contentWidth, 7.6, "FD");
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(theme.typography.headingSm);
-  doc.setTextColor(...APR_DARK);
-  doc.text(label, margin + 4, ctx.y + 5.7);
-  moveY(ctx, 9.6);
+  doc.setFontSize(8.5);
+  doc.setTextColor(...APR_WHITE);
+  doc.text(label.toUpperCase(), margin + 3.5, ctx.y + 5.2);
+  moveY(ctx, 7.6);
 }
 
 function drawAprComplementaryInfo(
   ctx: PdfContext,
   autoTable: AutoTableFn,
   apr: Apr,
+  signatures: Signature[],
 ) {
   const { doc, margin, contentWidth } = ctx;
+  const participants = Array.isArray(apr.participants) ? apr.participants : [];
+  const elaboradorName = resolveSafeDisplayNameForPdf(apr.elaborador?.nome, "-");
+  const approverName = resolveSafeDisplayNameForPdf(apr.aprovado_por?.nome, "-");
 
-  // ── Campos complementares globais ────────────────────────────────────────
+  // ── Identificação e contexto ──────────────────────────────────────────────
   const notes = [
     apr.control_description
       ? `Controles globais: ${apr.control_description}`
@@ -258,65 +399,113 @@ function drawAprComplementaryInfo(
     .filter(Boolean)
     .join(" | ");
 
-  if (notes) {
-    drawSectionBanner(ctx, "Informações complementares");
-    autoTable(doc, {
-      startY: ctx.y,
-      margin: { left: margin, right: margin, top: ctx.pageTop ?? margin },
-      theme: "grid",
-      styles: {
-        font: "helvetica",
-        fontSize: 7.6,
-        cellPadding: 1.8,
-        lineColor: [0, 0, 0],
-        lineWidth: 0.12,
-        textColor: [20, 20, 20],
-        overflow: "linebreak",
+  drawSectionBanner(ctx, "Identificação e contexto");
+  const contextBody: Array<Array<string | { content: string; colSpan?: number }>> = [
+    [
+      `ELABORADOR\n${sanitize(elaboradorName)}`,
+      `APROVADO POR\n${sanitize(approverName)}`,
+      `PARTICIPANTES\n${participants.length}`,
+      `PERÍODO\n${formatBrDateForPdf(apr.data_inicio)} a ${formatBrDateForPdf(apr.data_fim)}`,
+    ],
+  ];
+  if (apr.descricao) {
+    contextBody.push([
+      {
+        content: `DESCRIÇÃO OPERACIONAL\n${sanitize(apr.descricao)}`,
+        colSpan: 4,
       },
-      body: [[sanitize(notes)]],
-      columnStyles: { 0: { cellWidth: contentWidth } },
-      didDrawPage: (hookData: HookData) => {
-        ctx.y = hookData.cursor?.y ? hookData.cursor.y + 4 : ctx.y + 4;
-      },
-    });
+    ]);
   }
+  if (notes) {
+    contextBody.push([
+      {
+        content: `CAMPOS COMPLEMENTARES DA APR\n${sanitize(notes)}`,
+        colSpan: 4,
+      },
+    ]);
+  }
+  const quarterW = Number((contentWidth / 4).toFixed(2));
+  autoTable(doc, {
+    startY: ctx.y,
+    margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
+    theme: "grid",
+    styles: autoTableBaseStyles(),
+    body: contextBody,
+    columnStyles: {
+      0: { cellWidth: quarterW },
+      1: { cellWidth: quarterW },
+      2: { cellWidth: quarterW },
+      3: { cellWidth: contentWidth - quarterW * 3 },
+    },
+    willDrawPage: autoTableWillDrawPage(ctx),
+    didDrawPage: (hookData: HookData) => {
+      ctx.y = hookData.cursor?.y ? hookData.cursor.y + 3.5 : ctx.y + 3.5;
+    },
+  });
 
-  // ── Participantes ─────────────────────────────────────────────────────────
-  const participants = Array.isArray(apr.participants) ? apr.participants : [];
+  // ── Participantes (tabela única, sem duplicação com "Equipe participante") ─
+  const orderedSignatures = sortSignaturesDeterministically(signatures);
+  const signatureByUserId = new Map<string, Signature>();
+  for (const sig of orderedSignatures) {
+    if (sig.user_id && !signatureByUserId.has(sig.user_id)) {
+      signatureByUserId.set(sig.user_id, sig);
+    }
+  }
   if (participants.length > 0) {
     drawSectionBanner(ctx, `Participantes (${participants.length})`);
     autoTable(doc, {
       startY: ctx.y,
-      margin: { left: margin, right: margin, top: ctx.pageTop ?? margin },
+      margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
+      showHead: "everyPage",
       theme: "grid",
-      styles: {
-        font: "helvetica",
-        fontSize: 7.6,
-        cellPadding: 1.8,
-        lineColor: [0, 0, 0],
-        lineWidth: 0.12,
-        textColor: [20, 20, 20],
-        overflow: "linebreak",
-      },
-      head: [["#", "Nome do participante", "Função"]],
-      body: participants.map((p: AprParticipantLike, i: number) => [
-        String(i + 1),
-        sanitize(p.nome || "-"),
-        sanitize(p.funcao),
-      ]),
-      headStyles: {
-        fillColor: APR_TEAL,
-        textColor: APR_WHITE,
-        fontStyle: "bold",
-        fontSize: 7.6,
-      },
+      styles: autoTableBaseStyles(),
+      head: [
+        [
+          "#",
+          "Nome",
+          "Cargo / função",
+          "Perfil",
+          "Status",
+          "Tipo",
+          "Registrada em",
+        ],
+      ],
+      body: participants.map((p: AprParticipantLike, i: number) => {
+        const sig = p.id ? signatureByUserId.get(p.id) : undefined;
+        return [
+          String(i + 1),
+          sanitize(resolveSafeDisplayNameForPdf(p.nome, "-")),
+          sanitize(p.funcao || p.profile?.nome || "-"),
+          sanitize(p.profile?.nome || "-"),
+          sig ? "Assinado" : "Pendente",
+          sig ? resolveSignatureTypeLabel(sig.type) : "-",
+          sig ? formatBrDateTimeForPdf(sig.signed_at || sig.created_at) : "-",
+        ];
+      }),
+      headStyles: autoTableHeadStyles(),
       columnStyles: {
-        0: { cellWidth: 12 },
-        1: { cellWidth: contentWidth - 62 },
-        2: { cellWidth: 50 },
+        0: { cellWidth: 10, halign: "center" },
+        1: { cellWidth: 62 },
+        2: { cellWidth: 42 },
+        3: { cellWidth: 30 },
+        4: { cellWidth: 24, halign: "center" },
+        5: { cellWidth: 52 },
+        6: { cellWidth: contentWidth - 220 },
       },
+      didParseCell: (hookData: CellHookData) => {
+        if (hookData.section !== "body" || hookData.column.index !== 4) return;
+        const val = String(hookData.cell.raw ?? "").toLowerCase();
+        if (val === "assinado") {
+          hookData.cell.styles.textColor = APR_ACCEPTABLE;
+          hookData.cell.styles.fontStyle = "bold";
+        } else if (val === "pendente") {
+          hookData.cell.styles.textColor = [180, 83, 9];
+          hookData.cell.styles.fontStyle = "bold";
+        }
+      },
+      willDrawPage: autoTableWillDrawPage(ctx),
       didDrawPage: (hookData: HookData) => {
-        ctx.y = hookData.cursor?.y ? hookData.cursor.y + 4 : ctx.y + 4;
+        ctx.y = hookData.cursor?.y ? hookData.cursor.y + 3.5 : ctx.y + 3.5;
       },
     });
   }
@@ -327,17 +516,10 @@ function drawAprComplementaryInfo(
     drawSectionBanner(ctx, `Atividades previstas (${activities.length})`);
     autoTable(doc, {
       startY: ctx.y,
-      margin: { left: margin, right: margin, top: ctx.pageTop ?? margin },
+      margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
+      showHead: "everyPage",
       theme: "grid",
-      styles: {
-        font: "helvetica",
-        fontSize: 7.6,
-        cellPadding: 1.8,
-        lineColor: [0, 0, 0],
-        lineWidth: 0.12,
-        textColor: [20, 20, 20],
-        overflow: "linebreak",
-      },
+      styles: autoTableBaseStyles(),
       head: [["#", "Atividade", "Descrição"]],
       body: activities.map(
         (a: { nome?: string; descricao?: string }, i: number) => [
@@ -346,19 +528,15 @@ function drawAprComplementaryInfo(
           sanitize(a.descricao || "-"),
         ],
       ),
-      headStyles: {
-        fillColor: APR_TEAL,
-        textColor: APR_WHITE,
-        fontStyle: "bold",
-        fontSize: 7.6,
-      },
+      headStyles: autoTableHeadStyles(),
       columnStyles: {
-        0: { cellWidth: 12 },
+        0: { cellWidth: 12, halign: "center" },
         1: { cellWidth: 70 },
         2: { cellWidth: contentWidth - 82 },
       },
+      willDrawPage: autoTableWillDrawPage(ctx),
       didDrawPage: (hookData: HookData) => {
-        ctx.y = hookData.cursor?.y ? hookData.cursor.y + 4 : ctx.y + 4;
+        ctx.y = hookData.cursor?.y ? hookData.cursor.y + 3.5 : ctx.y + 3.5;
       },
     });
   }
@@ -372,40 +550,29 @@ function drawAprComplementaryInfo(
     );
     autoTable(doc, {
       startY: ctx.y,
-      margin: { left: margin, right: margin, top: ctx.pageTop ?? margin },
+      margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
+      showHead: "everyPage",
       theme: "grid",
-      styles: {
-        font: "helvetica",
-        fontSize: 7.6,
-        cellPadding: 1.8,
-        lineColor: [0, 0, 0],
-        lineWidth: 0.12,
-        textColor: [20, 20, 20],
-        overflow: "linebreak",
-      },
+      styles: autoTableBaseStyles(),
       head: [["#", "EPI", "CA", "Validade CA", "Descrição"]],
       body: epis.map((e, i) => [
         String(i + 1),
         sanitize(e.nome || "-"),
         sanitize(e.ca || "-"),
-        sanitize(e.validade_ca ? formatDate(e.validade_ca) : "-"),
+        sanitize(e.validade_ca ? formatBrDateForPdf(e.validade_ca) : "-"),
         sanitize(e.descricao || "-"),
       ]),
-      headStyles: {
-        fillColor: APR_TEAL,
-        textColor: APR_WHITE,
-        fontStyle: "bold",
-        fontSize: 7.6,
-      },
+      headStyles: autoTableHeadStyles(),
       columnStyles: {
-        0: { cellWidth: 12 },
+        0: { cellWidth: 12, halign: "center" },
         1: { cellWidth: 55 },
         2: { cellWidth: 20 },
         3: { cellWidth: 26 },
         4: { cellWidth: contentWidth - 113 },
       },
+      willDrawPage: autoTableWillDrawPage(ctx),
       didDrawPage: (hookData: HookData) => {
-        ctx.y = hookData.cursor?.y ? hookData.cursor.y + 4 : ctx.y + 4;
+        ctx.y = hookData.cursor?.y ? hookData.cursor.y + 3.5 : ctx.y + 3.5;
       },
     });
   }
@@ -416,17 +583,10 @@ function drawAprComplementaryInfo(
     drawSectionBanner(ctx, `Ferramentas (${tools.length})`);
     autoTable(doc, {
       startY: ctx.y,
-      margin: { left: margin, right: margin, top: ctx.pageTop ?? margin },
+      margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
+      showHead: "everyPage",
       theme: "grid",
-      styles: {
-        font: "helvetica",
-        fontSize: 7.6,
-        cellPadding: 1.8,
-        lineColor: [0, 0, 0],
-        lineWidth: 0.12,
-        textColor: [20, 20, 20],
-        overflow: "linebreak",
-      },
+      styles: autoTableBaseStyles(),
       head: [["#", "Ferramenta", "Nº de série", "Descrição"]],
       body: tools.map(
         (
@@ -439,20 +599,16 @@ function drawAprComplementaryInfo(
           sanitize(t.descricao || "-"),
         ],
       ),
-      headStyles: {
-        fillColor: APR_TEAL,
-        textColor: APR_WHITE,
-        fontStyle: "bold",
-        fontSize: 7.6,
-      },
+      headStyles: autoTableHeadStyles(),
       columnStyles: {
-        0: { cellWidth: 12 },
+        0: { cellWidth: 12, halign: "center" },
         1: { cellWidth: 60 },
         2: { cellWidth: 35 },
         3: { cellWidth: contentWidth - 107 },
       },
+      willDrawPage: autoTableWillDrawPage(ctx),
       didDrawPage: (hookData: HookData) => {
-        ctx.y = hookData.cursor?.y ? hookData.cursor.y + 4 : ctx.y + 4;
+        ctx.y = hookData.cursor?.y ? hookData.cursor.y + 3.5 : ctx.y + 3.5;
       },
     });
   }
@@ -463,17 +619,10 @@ function drawAprComplementaryInfo(
     drawSectionBanner(ctx, `Máquinas e equipamentos (${machines.length})`);
     autoTable(doc, {
       startY: ctx.y,
-      margin: { left: margin, right: margin, top: ctx.pageTop ?? margin },
+      margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
+      showHead: "everyPage",
       theme: "grid",
-      styles: {
-        font: "helvetica",
-        fontSize: 7.6,
-        cellPadding: 1.8,
-        lineColor: [0, 0, 0],
-        lineWidth: 0.12,
-        textColor: [20, 20, 20],
-        overflow: "linebreak",
-      },
+      styles: autoTableBaseStyles(),
       head: [["#", "Máquina", "Placa / ID", "Requisitos de segurança"]],
       body: machines.map(
         (
@@ -486,58 +635,77 @@ function drawAprComplementaryInfo(
           sanitize(m.requisitos_seguranca || "-"),
         ],
       ),
-      headStyles: {
-        fillColor: APR_TEAL,
-        textColor: APR_WHITE,
-        fontStyle: "bold",
-        fontSize: 7.6,
-      },
+      headStyles: autoTableHeadStyles(),
       columnStyles: {
-        0: { cellWidth: 12 },
+        0: { cellWidth: 12, halign: "center" },
         1: { cellWidth: 60 },
         2: { cellWidth: 35 },
         3: { cellWidth: contentWidth - 107 },
       },
+      willDrawPage: autoTableWillDrawPage(ctx),
       didDrawPage: (hookData: HookData) => {
-        ctx.y = hookData.cursor?.y ? hookData.cursor.y + 4 : ctx.y + 4;
+        ctx.y = hookData.cursor?.y ? hookData.cursor.y + 3.5 : ctx.y + 3.5;
+      },
+    });
+  }
+
+  // ── Riscos do catálogo identificados ──────────────────────────────────────
+  const risks = Array.isArray(apr.risks) ? apr.risks : [];
+  if (risks.length > 0) {
+    drawSectionBanner(ctx, `Riscos do catálogo identificados (${risks.length})`);
+    autoTable(doc, {
+      startY: ctx.y,
+      margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
+      showHead: "everyPage",
+      theme: "grid",
+      styles: autoTableBaseStyles(),
+      head: [["#", "Risco", "Categoria", "Medidas de controle"]],
+      body: risks.map(
+        (
+          r: { nome?: string; categoria?: string; medidas_controle?: string },
+          i: number,
+        ) => [
+          String(i + 1),
+          sanitize(r.nome || "-"),
+          sanitize(r.categoria || "-"),
+          sanitize(r.medidas_controle || "-"),
+        ],
+      ),
+      headStyles: autoTableHeadStyles(),
+      columnStyles: {
+        0: { cellWidth: 12, halign: "center" },
+        1: { cellWidth: 62 },
+        2: { cellWidth: 38 },
+        3: { cellWidth: contentWidth - 112 },
+      },
+      willDrawPage: autoTableWillDrawPage(ctx),
+      didDrawPage: (hookData: HookData) => {
+        ctx.y = hookData.cursor?.y ? hookData.cursor.y + 3.5 : ctx.y + 3.5;
       },
     });
   }
 }
 
 function drawAprRiskMatrixReference(ctx: PdfContext, autoTable: AutoTableFn) {
-  const { doc, margin, contentWidth, theme } = ctx;
-  ensureSpace(ctx, 86);
+  const { doc, margin, contentWidth } = ctx;
+  ensureSpace(ctx, 84);
 
-  // Larguras calculadas para preencher o contentWidth em paisagem (A4: ~265mm)
   const sevHdrLabelW = 36;
   const sevHdrColW = Number(((contentWidth - sevHdrLabelW) / 5).toFixed(2));
   const matProbLabelW = 26;
   const matDescW = 42;
   const matCellW = Number(((contentWidth - matProbLabelW - matDescW) / 5).toFixed(2));
 
-  doc.setDrawColor(120, 120, 120);
-  doc.setFillColor(...APR_TEAL_SOFT);
-  doc.roundedRect(margin, ctx.y, contentWidth, 8.6, 1.6, 1.6, "FD");
-  doc.setFillColor(...APR_TEAL);
-  doc.rect(margin, ctx.y, 2.3, 8.6, "F");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(theme.typography.headingSm);
-  doc.setTextColor(...APR_DARK);
-  doc.text("Matriz de risco e critério de ação", margin + 4, ctx.y + 5.7);
-  moveY(ctx, 9.8);
+  drawSectionBanner(ctx, "Matriz de risco e critério de ação");
 
   autoTable(doc, {
     startY: ctx.y,
-    margin: { left: margin, right: margin, top: ctx.pageTop ?? margin },
+    margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
     theme: "grid",
     styles: {
-      font: "helvetica",
-      fontSize: 7.2,
-      cellPadding: 1.5,
-      lineColor: [0, 0, 0],
-      lineWidth: 0.12,
-      textColor: [20, 20, 20],
+      ...autoTableBaseStyles(),
+      fontSize: 7,
+      cellPadding: 1.3,
       halign: "center",
       valign: "middle",
     },
@@ -552,59 +720,34 @@ function drawAprRiskMatrixReference(ctx: PdfContext, autoTable: AutoTableFn) {
       ],
     ],
     body: [["Severidade", "1", "2", "3", "4", "5"]],
+    headStyles: autoTableHeadStyles(),
     columnStyles: {
       0: { cellWidth: sevHdrLabelW, fillColor: APR_HEADER_GRAY, fontStyle: "bold" },
-      1: {
-        cellWidth: sevHdrColW,
-        fillColor: [44, 184, 162],
-        textColor: APR_DARK,
-        fontStyle: "bold",
-      },
-      2: {
-        cellWidth: sevHdrColW,
-        fillColor: [39, 183, 163],
-        textColor: APR_DARK,
-        fontStyle: "bold",
-      },
-      3: {
-        cellWidth: sevHdrColW,
-        fillColor: [35, 182, 164],
-        textColor: APR_DARK,
-        fontStyle: "bold",
-      },
-      4: {
-        cellWidth: sevHdrColW,
-        fillColor: [31, 179, 162],
-        textColor: APR_DARK,
-        fontStyle: "bold",
-      },
-      5: {
-        cellWidth: sevHdrColW,
-        fillColor: [26, 176, 160],
-        textColor: APR_DARK,
-        fontStyle: "bold",
-      },
+      1: { cellWidth: sevHdrColW, fontStyle: "bold" },
+      2: { cellWidth: sevHdrColW, fontStyle: "bold" },
+      3: { cellWidth: sevHdrColW, fontStyle: "bold" },
+      4: { cellWidth: sevHdrColW, fontStyle: "bold" },
+      5: { cellWidth: sevHdrColW, fontStyle: "bold" },
     },
+    willDrawPage: autoTableWillDrawPage(ctx),
     didDrawPage: (hookData: HookData) => {
-      ctx.y = hookData.cursor?.y ? hookData.cursor.y + 3 : ctx.y + 3;
+      ctx.y = hookData.cursor?.y ? hookData.cursor.y + 2.5 : ctx.y + 2.5;
     },
   });
 
   autoTable(doc, {
     startY: ctx.y,
-    margin: { left: margin, right: margin, top: ctx.pageTop ?? margin },
+    margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
     theme: "grid",
     styles: {
-      font: "helvetica",
-      fontSize: 7.2,
-      cellPadding: 1.5,
-      lineColor: [0, 0, 0],
-      lineWidth: 0.12,
-      textColor: [20, 20, 20],
+      ...autoTableBaseStyles(),
+      fontSize: 7,
+      cellPadding: 1.3,
       halign: "center",
       valign: "middle",
     },
     head: [["Probabilidade", "Descrição", "1", "2", "3", "4", "5"]],
+    headStyles: autoTableHeadStyles(),
     body: [
       [
         "1",
@@ -613,23 +756,23 @@ function drawAprRiskMatrixReference(ctx: PdfContext, autoTable: AutoTableFn) {
         "Aceitável",
         "Aceitável",
         "Aceitável",
-        "Atenção",
+        "De atenção",
       ],
       [
         "2",
         "Remota\nSituação excepcional",
         "Aceitável",
-        "Aceitável",
-        "Atenção",
-        "Atenção",
+        "De atenção",
+        "De atenção",
+        "De atenção",
         "Substancial",
       ],
       [
         "3",
         "Ocasional\nPode ocorrer",
         "Aceitável",
-        "Atenção",
-        "Atenção",
+        "De atenção",
+        "De atenção",
         "Substancial",
         "Substancial",
       ],
@@ -637,7 +780,7 @@ function drawAprRiskMatrixReference(ctx: PdfContext, autoTable: AutoTableFn) {
         "4",
         "Provável\nTendência de ocorrência",
         "Aceitável",
-        "Atenção",
+        "De atenção",
         "Substancial",
         "Substancial",
         "Crítico",
@@ -645,8 +788,8 @@ function drawAprRiskMatrixReference(ctx: PdfContext, autoTable: AutoTableFn) {
       [
         "5",
         "Frequente\nOcorrência repetida",
-        "Atenção",
-        "Substancial",
+        "De atenção",
+        "De atenção",
         "Substancial",
         "Crítico",
         "Crítico",
@@ -654,7 +797,7 @@ function drawAprRiskMatrixReference(ctx: PdfContext, autoTable: AutoTableFn) {
     ],
     columnStyles: {
       0: { cellWidth: matProbLabelW, fillColor: APR_HEADER_GRAY, fontStyle: "bold" },
-      1: { cellWidth: matDescW, fillColor: [245, 245, 245], fontStyle: "bold" },
+      1: { cellWidth: matDescW, fillColor: [248, 250, 252], fontStyle: "bold" },
       2: { cellWidth: matCellW },
       3: { cellWidth: matCellW },
       4: { cellWidth: matCellW },
@@ -678,44 +821,41 @@ function drawAprRiskMatrixReference(ctx: PdfContext, autoTable: AutoTableFn) {
         hookData.cell.styles.fontStyle = "bold";
       } else if (value.includes("crit")) {
         hookData.cell.styles.fillColor = APR_CRITICAL;
-        hookData.cell.styles.textColor = APR_DARK;
+        hookData.cell.styles.textColor = APR_WHITE;
         hookData.cell.styles.fontStyle = "bold";
       }
     },
+    willDrawPage: autoTableWillDrawPage(ctx),
     didDrawPage: (hookData: HookData) => {
-      ctx.y = hookData.cursor?.y ? hookData.cursor.y + 3 : ctx.y + 3;
+      ctx.y = hookData.cursor?.y ? hookData.cursor.y + 2.5 : ctx.y + 2.5;
     },
   });
 
   autoTable(doc, {
     startY: ctx.y,
-    margin: { left: margin, right: margin, top: ctx.pageTop ?? margin },
+    margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
     theme: "grid",
     styles: {
-      font: "helvetica",
-      fontSize: 7.2,
-      cellPadding: 1.5,
-      lineColor: [0, 0, 0],
-      lineWidth: 0.12,
-      textColor: [20, 20, 20],
-      overflow: "linebreak",
+      ...autoTableBaseStyles(),
+      fontSize: 7,
+      cellPadding: 1.3,
     },
     body: [
       [
         "Aceitável",
-        "NÃO PRIORITÁRIO - Não são requeridos controles adicionais. A condição pode permanecer dentro dos parâmetros verificados.",
+        "NÃO PRIORITÁRIO - Risco dentro do patamar aceitável. Manter controles vigentes, registrar e monitorar a atividade.",
       ],
       [
-        "Atenção",
-        "PRIORIDADE BÁSICA - Reavaliar os meios de controle e, quando necessário, adotar medidas complementares.",
+        "De atenção",
+        "PRIORIDADE BÁSICA - Reavaliar controles, registrar justificativa de aceitação e acompanhar a execução com vigilância operacional.",
       ],
       [
         "Substancial",
-        "PRIORIDADE PREFERENCIAL - O trabalho não deve ser iniciado até que o risco tenha sido reduzido.",
+        "PRIORIDADE PREFERENCIAL - A atividade não deve iniciar ou continuar sem redução de risco e validação dos controles implementados.",
       ],
       [
         "Crítico",
-        "PRIORIDADE MÁXIMA - Interromper o processo ou atividade e estabelecer ações imediatas de controle.",
+        "PRIORIDADE MÁXIMA - Interromper imediatamente a atividade e escalar para gestão até que o risco seja reduzido e formalmente revalidado.",
       ],
     ],
     columnStyles: {
@@ -736,110 +876,12 @@ function drawAprRiskMatrixReference(ctx: PdfContext, autoTable: AutoTableFn) {
         hookData.cell.styles.textColor = APR_DARK;
       } else if (value.includes("crit")) {
         hookData.cell.styles.fillColor = APR_CRITICAL;
-        hookData.cell.styles.textColor = APR_DARK;
+        hookData.cell.styles.textColor = APR_WHITE;
       }
     },
+    willDrawPage: autoTableWillDrawPage(ctx),
     didDrawPage: (hookData: HookData) => {
-      ctx.y = hookData.cursor?.y ? hookData.cursor.y + 5 : ctx.y + 5;
-    },
-  });
-}
-
-function drawAprParticipantRoster(
-  ctx: PdfContext,
-  autoTable: AutoTableFn,
-  participants: Array<{ name?: string; role?: string | null; userId?: string }>,
-  signedUserIds?: Set<string>,
-) {
-  if (!participants.length) return;
-  const { doc, margin, contentWidth, theme } = ctx;
-  const showSigned = signedUserIds !== undefined && signedUserIds.size > 0;
-  ensureSpace(ctx, 26);
-
-  doc.setDrawColor(120, 120, 120);
-  doc.setFillColor(...APR_TEAL_SOFT);
-  doc.roundedRect(margin, ctx.y, contentWidth, 8.6, 1.6, 1.6, "FD");
-  doc.setFillColor(...APR_ATTENTION);
-  doc.rect(margin, ctx.y, 2.3, 8.6, "F");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(theme.typography.headingSm);
-  doc.setTextColor(...APR_DARK);
-  doc.text(
-    `Equipe participante (${participants.length})`,
-    margin + 4,
-    ctx.y + 5.7,
-  );
-  moveY(ctx, 9.8);
-
-  const signedColW = 20;
-  const roleColW = showSigned ? 40 : 52;
-  const nameColW = showSigned
-    ? contentWidth - 12 - roleColW - signedColW
-    : contentWidth - 64;
-
-  autoTable(doc, {
-    startY: ctx.y,
-    margin: {
-      left: margin,
-      right: margin,
-      top: ctx.pageTop ?? margin,
-    },
-    theme: "grid",
-    styles: {
-      font: "helvetica",
-      fontSize: 8,
-      cellPadding: 1.8,
-      lineColor: [0, 0, 0],
-      lineWidth: 0.12,
-      textColor: APR_DARK,
-      overflow: "linebreak",
-      valign: "middle",
-    },
-    head: [showSigned ? ["#", "Nome do participante", "Função", "Assinou"] : ["#", "Nome do participante", "Função"]],
-    body: participants.map((participant, index) => {
-      const signed = participant.userId && signedUserIds?.has(participant.userId) ? "Sim" : "Não";
-      return showSigned
-        ? [index + 1, sanitize(participant.name), sanitize(participant.role), signed]
-        : [index + 1, sanitize(participant.name), sanitize(participant.role)];
-    }),
-    headStyles: {
-      fillColor: APR_ATTENTION,
-      textColor: APR_WHITE,
-      fontStyle: "bold",
-      halign: "left",
-    },
-    alternateRowStyles: {
-      fillColor: [244, 249, 255],
-    },
-    columnStyles: showSigned
-      ? {
-          0: { cellWidth: 12, halign: "center", fontStyle: "bold" },
-          1: { cellWidth: nameColW },
-          2: { cellWidth: roleColW },
-          3: { cellWidth: signedColW, halign: "center" },
-        }
-      : {
-          0: { cellWidth: 12, halign: "center", fontStyle: "bold" },
-          1: { cellWidth: nameColW },
-          2: { cellWidth: roleColW },
-        },
-    didParseCell: showSigned
-      ? (hookData: CellHookData) => {
-          if (hookData.section !== "body" || hookData.column.index !== 3) return;
-          const val = String(hookData.cell.raw ?? "").toLowerCase();
-          if (val === "sim") {
-            hookData.cell.styles.fillColor = APR_ACCEPTABLE;
-            hookData.cell.styles.textColor = APR_WHITE;
-            hookData.cell.styles.fontStyle = "bold";
-          } else if (val === "não" || val === "nao") {
-            hookData.cell.styles.fillColor = APR_CRITICAL;
-            hookData.cell.styles.textColor = APR_WHITE;
-            hookData.cell.styles.fontStyle = "bold";
-          }
-        }
-      : undefined,
-    didDrawPage: (hookData: HookData) => {
-      ctx.y = hookData.cursor?.y ? hookData.cursor.y + 5 : ctx.y + 5;
+      ctx.y = hookData.cursor?.y ? hookData.cursor.y + 4 : ctx.y + 4;
     },
   });
 }
@@ -851,14 +893,15 @@ type AprApprovalStepPdf = {
   status?: string;
   decided_at?: string | Date | null;
   decision_reason?: string | null;
+  approver_user?: { nome?: string | null } | null;
 };
 
 const APR_STEP_STATUS_LABEL: Record<string, string> = {
-  pending: "Aguardando",
+  pending: "Pendente",
   approved: "Aprovado",
   rejected: "Reprovado",
   skipped: "Ignorado",
-  PENDING: "Aguardando",
+  PENDING: "Pendente",
   APPROVED: "Aprovado",
   REJECTED: "Reprovado",
   SKIPPED: "Ignorado",
@@ -870,77 +913,146 @@ function drawAprApprovalStepsHistory(
   steps: AprApprovalStepPdf[],
 ) {
   if (!steps.length) return;
-  const { doc, margin, contentWidth, theme } = ctx;
-  const stepTextColW = Number(((contentWidth - 70) / 2).toFixed(2)); // 70 = cols 0+3+4 fixos
-  ensureSpace(ctx, 26);
+  const { doc, margin, contentWidth } = ctx;
+  const sortedSteps = [...steps].sort(
+    (left, right) => (left.level_order ?? 0) - (right.level_order ?? 0),
+  );
+  const fixedW = 14 + 26 + 34 + 48;
+  const stepTextColW = Number(((contentWidth - fixedW) / 2).toFixed(2));
+  ensureSpace(ctx, 24);
 
-  doc.setDrawColor(120, 120, 120);
-  doc.setFillColor(...APR_TEAL_SOFT);
-  doc.roundedRect(margin, ctx.y, contentWidth, 8.6, 1.6, 1.6, "FD");
-  doc.setFillColor(...APR_TEAL);
-  doc.rect(margin, ctx.y, 2.3, 8.6, "F");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(theme.typography.headingSm);
-  doc.setTextColor(...APR_DARK);
-  doc.text("Histórico de aprovação", margin + 4, ctx.y + 5.7);
-  moveY(ctx, 9.8);
+  drawSectionBanner(ctx, "Histórico de aprovação");
 
   autoTable(doc, {
     startY: ctx.y,
-    margin: { left: margin, right: margin, top: ctx.pageTop ?? margin },
+    margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
+    showHead: "everyPage",
     theme: "grid",
-    styles: {
-      font: "helvetica",
-      fontSize: 7.6,
-      cellPadding: 1.8,
-      lineColor: [0, 0, 0],
-      lineWidth: 0.12,
-      textColor: APR_DARK,
-      overflow: "linebreak",
-      valign: "middle",
-    },
-    head: [["Nível", "Etapa", "Papel aprovador", "Status", "Decisão em"]],
-    body: steps.map((step) => [
+    styles: autoTableBaseStyles(),
+    head: [["Nível", "Etapa", "Perfil", "Status", "Decisão em", "Responsável"]],
+    body: sortedSteps.map((step) => [
       String(step.level_order ?? ""),
       sanitize(step.title),
       sanitize(step.approver_role),
       APR_STEP_STATUS_LABEL[step.status ?? ""] ?? sanitize(step.status),
-      step.decided_at ? formatDate(String(step.decided_at)) : "—",
+      step.decided_at ? formatBrDateTimeForPdf(step.decided_at) : "-",
+      sanitize(resolveSafeDisplayNameForPdf(step.approver_user?.nome, "-")),
     ]),
-    headStyles: {
-      fillColor: APR_TEAL,
-      textColor: APR_WHITE,
-      fontStyle: "bold",
-      fontSize: 7.6,
-    },
+    headStyles: autoTableHeadStyles(),
     columnStyles: {
       0: { cellWidth: 14, halign: "center" },
       1: { cellWidth: stepTextColW },
       2: { cellWidth: stepTextColW },
-      3: { cellWidth: 28, halign: "center" },
-      4: { cellWidth: 28, halign: "center" },
+      3: { cellWidth: 26, halign: "center" },
+      4: { cellWidth: 34, halign: "center" },
+      5: { cellWidth: contentWidth - 14 - stepTextColW * 2 - 26 - 34 },
     },
     didParseCell: (hookData: CellHookData) => {
       if (hookData.section !== "body" || hookData.column.index !== 3) return;
       const val = String(hookData.cell.raw ?? "").toLowerCase();
       if (val.includes("aprovad")) {
-        hookData.cell.styles.fillColor = APR_ACCEPTABLE;
-        hookData.cell.styles.textColor = APR_WHITE;
+        hookData.cell.styles.textColor = APR_ACCEPTABLE;
         hookData.cell.styles.fontStyle = "bold";
       } else if (val.includes("reprovad") || val.includes("cancelad")) {
-        hookData.cell.styles.fillColor = APR_CRITICAL;
-        hookData.cell.styles.textColor = APR_WHITE;
+        hookData.cell.styles.textColor = APR_CRITICAL;
         hookData.cell.styles.fontStyle = "bold";
-      } else if (val.includes("aguard")) {
-        hookData.cell.styles.fillColor = APR_SUBSTANTIAL;
-        hookData.cell.styles.textColor = APR_DARK;
+      } else if (val.includes("pendent") || val.includes("aguard")) {
+        hookData.cell.styles.textColor = [180, 83, 9];
         hookData.cell.styles.fontStyle = "bold";
       }
     },
+    willDrawPage: autoTableWillDrawPage(ctx),
     didDrawPage: (hookData: HookData) => {
-      ctx.y = hookData.cursor?.y ? hookData.cursor.y + 4 : ctx.y + 4;
+      ctx.y = hookData.cursor?.y ? hookData.cursor.y + 3.5 : ctx.y + 3.5;
     },
   });
+}
+
+function drawAprApprovalAndAudit(
+  ctx: PdfContext,
+  autoTable: AutoTableFn,
+  apr: Apr,
+) {
+  const { doc, margin, contentWidth } = ctx;
+  const thirdW = Number((contentWidth / 3).toFixed(2));
+
+  if (apr.aprovado_por) {
+    drawSectionBanner(ctx, "Aprovação");
+    const body: Array<Array<string | { content: string; colSpan?: number }>> = [
+      [
+        `APROVADO POR\n${sanitize(resolveSafeDisplayNameForPdf(apr.aprovado_por?.nome, "-"))}`,
+        `DATA DE APROVAÇÃO\n${formatBrDateTimeForPdf(apr.aprovado_em)}`,
+        "RESULTADO\nAprovada",
+      ],
+    ];
+    const approvalReason = (apr as Apr & { aprovado_motivo?: string })
+      .aprovado_motivo;
+    if (approvalReason) {
+      body.push([
+        {
+          content: `OBSERVAÇÕES DE APROVAÇÃO\n${sanitize(approvalReason)}`,
+          colSpan: 3,
+        },
+      ]);
+    }
+    autoTable(doc, {
+      startY: ctx.y,
+      margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
+      theme: "grid",
+      styles: autoTableBaseStyles(),
+      body,
+      columnStyles: {
+        0: { cellWidth: thirdW },
+        1: { cellWidth: thirdW },
+        2: { cellWidth: contentWidth - thirdW * 2 },
+      },
+      willDrawPage: autoTableWillDrawPage(ctx),
+      didDrawPage: (hookData: HookData) => {
+        ctx.y = hookData.cursor?.y ? hookData.cursor.y + 3.5 : ctx.y + 3.5;
+      },
+    });
+  }
+
+  const hasAudit = Boolean(
+    apr.auditado_por ||
+      apr.data_auditoria ||
+      apr.resultado_auditoria ||
+      apr.notas_auditoria,
+  );
+  if (hasAudit) {
+    drawSectionBanner(ctx, "Auditoria");
+    const body: Array<Array<string | { content: string; colSpan?: number }>> = [
+      [
+        `AUDITADO POR\n${sanitize(resolveSafeDisplayNameForPdf(apr.auditado_por?.nome, "-"))}`,
+        `DATA DE AUDITORIA\n${formatBrDateForPdf(apr.data_auditoria)}`,
+        `RESULTADO\n${sanitize(apr.resultado_auditoria || "-")}`,
+      ],
+    ];
+    if (apr.notas_auditoria) {
+      body.push([
+        {
+          content: `NOTAS DE AUDITORIA\n${sanitize(apr.notas_auditoria)}`,
+          colSpan: 3,
+        },
+      ]);
+    }
+    autoTable(doc, {
+      startY: ctx.y,
+      margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
+      theme: "grid",
+      styles: autoTableBaseStyles(),
+      body,
+      columnStyles: {
+        0: { cellWidth: thirdW },
+        1: { cellWidth: thirdW },
+        2: { cellWidth: contentWidth - thirdW * 2 },
+      },
+      willDrawPage: autoTableWillDrawPage(ctx),
+      didDrawPage: (hookData: HookData) => {
+        ctx.y = hookData.cursor?.y ? hookData.cursor.y + 3.5 : ctx.y + 3.5;
+      },
+    });
+  }
 }
 export function resolveAprRiskRows(apr: Apr) {
   const structuredRows = Array.isArray(apr.risk_items) ? apr.risk_items : [];
@@ -1057,37 +1169,22 @@ export async function drawAprBlueprint(
   ) => Promise<string | null>,
 ) {
   const riskRows = resolveAprRiskRows(apr);
+  const orderedSignatures = sortSignaturesDeterministically(signatures);
   drawAprOperationalHeader(ctx, autoTable, apr);
+  drawAprSummaryRow(
+    ctx,
+    autoTable,
+    apr,
+    riskRows.length,
+    orderedSignatures.length,
+    evidences.length,
+  );
 
   drawRiskTable(ctx, autoTable, riskRows, {
     semanticRules: { profile: "apr" },
   });
 
-  drawAprComplementaryInfo(ctx, autoTable, apr);
-  drawAprRiskMatrixReference(ctx, autoTable);
-  const signedUserIds = new Set<string>(
-    signatures.filter((s) => Boolean(s.user_id)).map((s) => s.user_id as string),
-  );
-  drawAprParticipantRoster(
-    ctx,
-    autoTable,
-    (apr.participants ?? []).map((participant: AprParticipantLike) => ({
-      name: participant.nome,
-      role: participant.funcao,
-      userId: participant.id,
-    })),
-    signedUserIds.size > 0 ? signedUserIds : undefined,
-  );
-
-
-  // Historico de etapas de aprovacao
-  const approvalSteps = Array.isArray(apr.approval_steps)
-    ? (apr.approval_steps as AprApprovalStepPdf[])
-    : [];
-  const decidedSteps = approvalSteps.filter(
-    (s) => s.status && s.status !== "pending" && s.status !== "PENDING",
-  );
-  drawAprApprovalStepsHistory(ctx, autoTable, decidedSteps.length > 0 ? approvalSteps : []);
+  drawAprComplementaryInfo(ctx, autoTable, apr, orderedSignatures);
 
   await drawEvidenceGallery(ctx, {
     title: "Evidências visuais",
@@ -1100,10 +1197,10 @@ export async function drawAprBlueprint(
           : "Registro visual anexado à APR.",
       meta: [
         item.captured_at
-          ? `Capturada em: ${formatDate(item.captured_at)}`
+          ? `Capturada em: ${formatBrDateTimeForPdf(item.captured_at)}`
           : undefined,
         item.uploaded_at
-          ? `Upload: ${formatDate(item.uploaded_at)}`
+          ? `Upload: ${formatBrDateTimeForPdf(item.uploaded_at)}`
           : undefined,
       ]
         .filter(Boolean)
@@ -1116,20 +1213,32 @@ export async function drawAprBlueprint(
       : undefined,
   });
 
+  drawAprRiskMatrixReference(ctx, autoTable);
+
+  // Historico de etapas de aprovacao
+  const approvalSteps = Array.isArray(apr.approval_steps)
+    ? (apr.approval_steps as AprApprovalStepPdf[])
+    : [];
+  const decidedSteps = approvalSteps.filter(
+    (s) => s.status && s.status !== "pending" && s.status !== "PENDING",
+  );
+  drawAprApprovalStepsHistory(ctx, autoTable, decidedSteps.length > 0 ? approvalSteps : []);
+  drawAprApprovalAndAudit(ctx, autoTable, apr);
+
   await drawGovernanceClosingBlock(ctx, {
-    signatures: signatures.map((signature) => ({
+    signatures: orderedSignatures.map((signature) => ({
       label: resolveSignatureTypeLabel(signature.type),
       name: resolveSignatureSignerName(signature),
       role: resolveSignatureSignerRole(signature),
-      date: formatDate(signature.signed_at || signature.created_at),
+      date: formatBrDateTimeForPdf(signature.signed_at || signature.created_at),
       image: signature.signature_data ?? null,
     })),
     code,
     url: validationUrl,
-    title: "Governança, autenticidade e rastreabilidade",
-    subtitle: "Valide por QR Code ou código no portal público.",
-    accentColor: APR_TEAL,
-    accentSoftColor: [240, 249, 248],
+    title: "Validação e autenticidade",
+    subtitle: "",
+    accentColor: INDUSTRIAL_BLUE,
+    accentSoftColor: [248, 250, 252],
   });
 }
 

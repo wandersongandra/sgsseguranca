@@ -40,7 +40,7 @@ const EXPECTED_SAMPLE_PDF_TEXTS = [
   'APR-BATCH-001',
   'APR lote governado 1',
   'Tenant A SST LTDA',
-  '11222333000181',
+  '11.222.333/0001-81',
   'Site A',
   '22/05/2026',
   '23/05/2026',
@@ -63,7 +63,7 @@ const EXPECTED_SAMPLE_PDF_TEXTS = [
   'Aprovada',
   'APR validada para emissão em lote.',
   'Assinaturas registradas',
-  'Autenticidade e rastreabilidade',
+  'Validação e autenticidade',
 ];
 
 jest.setTimeout(BATCH_TIMEOUT_MS);

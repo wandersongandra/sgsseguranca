@@ -5,12 +5,6 @@
     "baselineGalleryRun": "50546209280"
   },
   "files": {
-    "backend/src/modules/aprs/services/aprs-pdf.service.ts": {
-      "gradients": 8,
-      "shadows": 9,
-      "borderRadiusGt2px": 8,
-      "nonStandardFonts": 2
-    },
     "backend/src/shared/services/pdf-institutional-template.ts": {
       "nonStandardFonts": 1
     }
