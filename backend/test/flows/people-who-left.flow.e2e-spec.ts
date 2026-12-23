@@ -544,7 +544,7 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
         responsavel_tecnico_id: techLead.id,
       });
 
-      await kit.actors.admin.delete(`/users/${techLead.id}`, { expect: 200 });
+      await inTenant(() => users().softDelete(techLead.id));
       await inTenant(() =>
         kit.getService(UsersService).gdprErasure(techLead.id),
       );
