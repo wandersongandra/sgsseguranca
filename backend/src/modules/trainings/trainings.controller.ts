@@ -5,6 +5,7 @@ import {
   Post,
   Body,
   Patch,
+  Put,
   Param,
   ParseUUIDPipe,
   Delete,
@@ -21,6 +22,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { TrainingsService } from './trainings.service';
 import { CreateTrainingDto } from './dto/create-training.dto';
 import { UpdateTrainingDto } from './dto/update-training.dto';
+import { ReplaceTrainingSignaturesDto } from './dto/replace-training-signatures.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
@@ -211,6 +213,25 @@ export class TrainingsController {
     } finally {
       await cleanupUploadedTempFile(pdfFile);
     }
+  }
+
+  @Put(':id/signatures')
+  @Roles(Role.ADMIN_GERAL, Role.ADMIN_EMPRESA, Role.TST)
+  @Authorize('can_manage_trainings', 'can_manage_signatures')
+  @ForensicAuditAction('update', 'training_signatures')
+  replaceSignatures(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: ReplaceTrainingSignaturesDto,
+    @Req()
+    req: Request & {
+      user?: { id?: string; userId?: string; sub?: string };
+    },
+  ) {
+    const userId = this.getRequestUserId(req);
+    if (!userId) {
+      throw new BadRequestException('Usuário autenticado inválido');
+    }
+    return this.trainingsService.replaceSignatures(id, dto, userId);
   }
 
   @Patch(':id')

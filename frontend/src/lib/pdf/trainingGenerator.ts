@@ -24,18 +24,15 @@ type PdfOptions = {
 };
 
 export function resolveTrainingStatusLabel(training: Training): string {
-  if (!training.data_vencimento) return "Válido";
+  const formatted = formatDate(training.data_vencimento);
+  if (!formatted || formatted === "-") return "Sem validade";
+  return `Válido até ${formatted}`;
+}
 
-  const expiryDate = new Date(training.data_vencimento);
-  if (Number.isNaN(expiryDate.getTime())) return "Válido";
-
-  const remainingDays = Math.ceil(
-    (expiryDate.getTime() - Date.now()) / 86400000,
-  );
-
-  if (remainingDays < 0) return "Vencido";
-  if (remainingDays <= 30) return `Vence em ${remainingDays} dias`;
-  return "Válido";
+export function resolveTrainingDocumentTitle(training: Training): string {
+  return training.certificate_readiness?.eligibleForCertificate
+    ? "CERTIFICADO DE TREINAMENTO"
+    : "COMPROVANTE DE TREINAMENTO";
 }
 
 export async function generateTrainingPdf(
@@ -63,7 +60,7 @@ export async function generateTrainingPdf(
   const logoUrl = await resolveCompanyLogoDataUrl(training.company);
 
   ctx.y = applyInstitutionalDocumentHeader(ctx, {
-    title: "COMPROVANTE DE TREINAMENTO",
+    title: resolveTrainingDocumentTitle(training),
     subtitle: "",
     code,
     codeLabel: "Código",

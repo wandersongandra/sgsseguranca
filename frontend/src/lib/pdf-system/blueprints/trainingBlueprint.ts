@@ -5,7 +5,9 @@ import {
   extractCompanyCnpj,
   formatDate,
   resolveCompanyNameWithoutCnpj,
+  sanitize,
 } from "../core/format";
+import { ensureSpace } from "../core/grid";
 import {
   type MetadataFieldTone,
   drawGovernanceClosingBlock,
@@ -19,46 +21,58 @@ import {
   resolveSignatureTypeLabel,
 } from "../signaturePresentation";
 
+const DEFAULT_INTERNAL_RECEIPT_NOTICE =
+  "Comprovante interno. Não substitui o certificado da NR-1 (1.7.1.1).";
+
 function resolveTrainingValidityMetrics(training: Training): {
-  remainingDays: number | null;
   statusLabel: string;
   statusTone: MetadataFieldTone;
   criticalityLabel: string;
   criticalityTone: MetadataFieldTone;
 } {
-  const expiryDate = training.data_vencimento
-    ? new Date(training.data_vencimento)
-    : null;
-  const remainingDays =
-    expiryDate && !Number.isNaN(expiryDate.getTime())
-      ? Math.ceil((expiryDate.getTime() - Date.now()) / 86400000)
-      : null;
+  const formattedExpiry = formatDate(training.data_vencimento);
+  const statusLabel =
+    formattedExpiry && formattedExpiry !== "-"
+      ? `Válido até ${formattedExpiry}`
+      : "Sem validade";
 
-  if (remainingDays !== null && remainingDays < 0) {
-    return {
-      remainingDays,
-      statusLabel: "Vencido",
-      statusTone: "danger",
-      criticalityLabel: "Alta",
-      criticalityTone: "danger",
-    };
-  }
-  if (remainingDays !== null && remainingDays <= 30) {
-    return {
-      remainingDays,
-      statusLabel: `Vence em ${remainingDays} dias`,
-      statusTone: "warning",
-      criticalityLabel: "Moderada",
-      criticalityTone: "warning",
-    };
-  }
+  const criticalityLabel = training.bloqueia_operacao_quando_vencido
+    ? "Alta"
+    : "Baixa";
+  const criticalityTone: MetadataFieldTone =
+    training.bloqueia_operacao_quando_vencido ? "warning" : "success";
+
   return {
-    remainingDays,
-    statusLabel: "Válido",
-    statusTone: "success",
-    criticalityLabel: "Baixa",
-    criticalityTone: "success",
+    statusLabel,
+    statusTone: formattedExpiry && formattedExpiry !== "-" ? "success" : "default",
+    criticalityLabel,
+    criticalityTone,
   };
+}
+
+function drawInternalReceiptNotice(ctx: PdfContext, notice: string): void {
+  const { doc, margin, contentWidth } = ctx;
+  const textLines = doc.splitTextToSize(
+    sanitize(notice),
+    contentWidth - 8,
+  ) as string[];
+  const boxHeight = Math.max(8, textLines.length * 4 + 4);
+  ensureSpace(ctx, boxHeight + 4);
+
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.25);
+  doc.rect(margin, ctx.y, contentWidth, boxHeight, "FD");
+
+  doc.setFillColor(180, 83, 9);
+  doc.rect(margin, ctx.y, 1.5, boxHeight, "F");
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8.2);
+  doc.setTextColor(120, 53, 15);
+  doc.text(textLines, margin + 4, ctx.y + 5.2);
+
+  ctx.y += boxHeight + 4;
 }
 
 function buildTrainingIdentificationFields(
@@ -92,17 +106,44 @@ function buildTrainingIdentificationFields(
       value: training.carga_horaria ? `${training.carga_horaria}h` : "-",
     },
     {
+      label: "Local de realização",
+      value: training.local_realizacao || "-",
+    },
+    {
+      label: "Responsável técnico",
+      value: training.responsavel_tecnico?.nome || "-",
+    },
+    {
       label: "Obrigatório para função",
       value: training.obrigatorio_para_funcao ? "Sim" : "Não",
     },
     {
       label: "Bloqueia operação",
       value: training.bloqueia_operacao_quando_vencido ? "Sim" : "Não",
-      tone: (training.bloqueia_operacao_quando_vencido ? "danger" : "default") as MetadataFieldTone,
+      tone: (training.bloqueia_operacao_quando_vencido
+        ? "danger"
+        : "default") as MetadataFieldTone,
     },
     { label: "Auditor", value: training.auditado_por?.nome || "-" },
     { label: "Data auditoria", value: formatDate(training.data_auditoria) },
   ];
+}
+
+function resolveTrainingSignatureLabel(
+  training: Training,
+  signature: Signature,
+): string {
+  if (signature.user_id && signature.user_id === training.user_id) {
+    return "Trabalhador";
+  }
+  if (
+    signature.user_id &&
+    training.responsavel_tecnico_id &&
+    signature.user_id === training.responsavel_tecnico_id
+  ) {
+    return "Responsável técnico";
+  }
+  return resolveSignatureTypeLabel(signature.type);
 }
 
 export async function drawTrainingBlueprint(
@@ -114,7 +155,14 @@ export async function drawTrainingBlueprint(
   validationUrl: string,
 ) {
   const metrics = resolveTrainingValidityMetrics(training);
-  const { remainingDays, statusLabel } = metrics;
+  const { statusLabel } = metrics;
+
+  if (!training.certificate_readiness?.eligibleForCertificate) {
+    drawInternalReceiptNotice(
+      ctx,
+      training.certificate_readiness?.notice || DEFAULT_INTERNAL_RECEIPT_NOTICE,
+    );
+  }
 
   drawMetadataGrid(ctx, {
     title: "Identificação do treinamento",
@@ -126,25 +174,44 @@ export async function drawTrainingBlueprint(
     title: "Controle de validade e bloqueio",
     tone: "attendance",
     autoTable,
-    head: [
-      ["Status", "Conclusão", "Vencimento", "Bloqueio operacional", "Restante"],
-    ],
+    head: [["Status", "Conclusão", "Vencimento", "Bloqueio operacional"]],
     body: [
       [
         statusLabel,
         formatDate(training.data_conclusao),
         formatDate(training.data_vencimento),
         training.bloqueia_operacao_quando_vencido ? "Sim" : "Não",
-        remainingDays === null ? "-" : `${remainingDays} dias`,
       ],
     ],
-    semanticRules: { profile: "audit", columns: [0, 2, 3, 4] },
+    semanticRules: { profile: "audit", columns: [0, 2, 3] },
   });
 
-  drawNarrativeSection(ctx, {
-    title: "Certificado / referência",
-    content: training.certificado_url || "Não informado.",
-  });
+  if (training.conteudo_programatico?.trim()) {
+    drawNarrativeSection(ctx, {
+      title: "Conteúdo programático",
+      content: training.conteudo_programatico,
+    });
+  }
+
+  if (Array.isArray(training.instrutores) && training.instrutores.length > 0) {
+    drawSemanticTable(ctx, {
+      title: "Instrutores",
+      tone: "attendance",
+      autoTable,
+      head: [["Instrutor", "Qualificação"]],
+      body: training.instrutores.map((instructor) => [
+        sanitize(instructor.nome),
+        sanitize(instructor.qualificacao),
+      ]),
+    });
+  }
+
+  if (training.certificado_url?.trim()) {
+    drawNarrativeSection(ctx, {
+      title: "Certificado / referência",
+      content: training.certificado_url,
+    });
+  }
 
   if (training.notas_auditoria) {
     drawNarrativeSection(ctx, {
@@ -155,7 +222,7 @@ export async function drawTrainingBlueprint(
 
   await drawGovernanceClosingBlock(ctx, {
     signatures: signatures.map((signature) => ({
-      label: resolveSignatureTypeLabel(signature.type),
+      label: resolveTrainingSignatureLabel(training, signature),
       name: resolveSignatureSignerName(signature),
       role: resolveSignatureSignerRole(signature),
       date: formatDate(signature.signed_at || signature.created_at),

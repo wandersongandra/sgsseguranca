@@ -57,4 +57,37 @@ describe('TrainingsController lookup endpoints', () => {
       profile: { id: 'p-1', nome: Role.TST },
     });
   });
+
+  it('delega PUT :id/signatures com o usuário autenticado como capturador', async () => {
+    const trainingsService = {
+      replaceSignatures: jest
+        .fn()
+        .mockResolvedValue({ entityId: 'training-1', replaced: 1 }),
+    } as jest.Mocked<Pick<TrainingsService, 'replaceSignatures'>>;
+    const controller = new TrainingsController(
+      trainingsService as unknown as TrainingsService,
+      {} as unknown as UsersService,
+      {} as unknown as FileInspectionService,
+    );
+    const dto = {
+      signatures: [
+        {
+          user_id: 'worker-1',
+          signature_data: 'data:image/png;base64,AAAA',
+          type: 'drawn',
+        },
+      ],
+    };
+
+    const result = await controller.replaceSignatures('training-1', dto, {
+      user: { userId: 'tst-1' },
+    } as never);
+
+    expect(trainingsService.replaceSignatures).toHaveBeenCalledWith(
+      'training-1',
+      dto,
+      'tst-1',
+    );
+    expect(result).toEqual({ entityId: 'training-1', replaced: 1 });
+  });
 });

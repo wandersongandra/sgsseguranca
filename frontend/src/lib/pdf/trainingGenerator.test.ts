@@ -1,10 +1,16 @@
 import type { Training } from '@/services/trainingsService';
 import type { Signature } from '@/services/signaturesService';
-import { generateTrainingPdf } from './trainingGenerator';
+import {
+  generateTrainingPdf,
+  resolveTrainingStatusLabel,
+} from './trainingGenerator';
 
-const mockApplyFooterGovernance = (
-  jest.requireMock('@/lib/pdf-system') as { applyFooterGovernance: jest.Mock }
-).applyFooterGovernance;
+const mockPdfSystem = jest.requireMock('@/lib/pdf-system') as {
+  applyFooterGovernance: jest.Mock;
+  applyInstitutionalDocumentHeader: jest.Mock;
+};
+const mockApplyFooterGovernance = mockPdfSystem.applyFooterGovernance;
+const mockApplyHeader = mockPdfSystem.applyInstitutionalDocumentHeader;
 
 jest.mock('jspdf', () => ({
   jsPDF: class MockJsPdf {
@@ -74,9 +80,10 @@ describe('trainingGenerator', () => {
 
   beforeEach(() => {
     mockApplyFooterGovernance.mockReset();
+    mockApplyHeader.mockClear();
   });
 
-  it('gera comprovante sem watermark de rascunho por default', async () => {
+  it('gera comprovante sem watermark de rascunho por default e usa validade absoluta sem tempo relativo', async () => {
     await generateTrainingPdf(trainingBase, signatures, {
       save: false,
       output: 'base64',
@@ -86,6 +93,48 @@ describe('trainingGenerator', () => {
       expect.anything(),
       expect.objectContaining({ draft: false }),
     );
+    expect(mockApplyHeader).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        title: 'COMPROVANTE DE TREINAMENTO',
+        status: 'Válido até 05/05/2026',
+      }),
+    );
+  });
+
+  it('usa o título CERTIFICADO DE TREINAMENTO quando o backend confirma NR-1 completa', async () => {
+    await generateTrainingPdf(
+      {
+        ...trainingBase,
+        certificate_readiness: {
+          eligibleForCertificate: true,
+          missingFields: [],
+          documentTitle: 'CERTIFICADO DE TREINAMENTO',
+          notice: null,
+        },
+      },
+      signatures,
+      { save: false, output: 'base64' },
+    );
+
+    expect(mockApplyHeader).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        title: 'CERTIFICADO DE TREINAMENTO',
+        status: 'Válido até 05/05/2026',
+      }),
+    );
+  });
+
+  it('resolveTrainingStatusLabel nunca retorna tempo relativo ("Vence em X dias")', () => {
+    const soon = new Date(Date.now() + 20 * 86400000).toISOString();
+    const label = resolveTrainingStatusLabel({
+      ...trainingBase,
+      data_vencimento: soon,
+    });
+
+    expect(label).toBe('Válido até 05/05/2026');
+    expect(label).not.toMatch(/Vence em|dias/i);
   });
 
   it('permite solicitar watermark de rascunho explicitamente', async () => {

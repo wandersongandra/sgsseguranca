@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { toast } from 'sonner';
 import { TrainingForm } from './TrainingForm';
 import { signaturesService } from '@/services/signaturesService';
@@ -16,6 +16,7 @@ jest.mock('@/services/trainingsService', () => ({
     findAllLookupUsers: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
+    replaceSignatures: jest.fn(),
   },
 }));
 jest.mock('@/services/signaturesService', () => ({
@@ -28,7 +29,33 @@ jest.mock('@/lib/sessionStore', () => ({ sessionStore: { get: jest.fn() } }));
 jest.mock('@/lib/auth-session-state', () => ({
   isAdminGeralAccount: () => false,
 }));
-jest.mock('./SignatureModal', () => ({ SignatureModal: () => null }));
+jest.mock('./SignatureModal', () => ({
+  SignatureModal: ({
+    isOpen,
+    onSave,
+    onClose,
+    userName,
+  }: {
+    isOpen: boolean;
+    onSave: (data: string, type: string) => void;
+    onClose: () => void;
+    userName: string;
+  }) =>
+    isOpen ? (
+      <div data-testid="signature-modal">
+        <span>{userName}</span>
+        <button
+          type="button"
+          onClick={() => {
+            onSave('data:image/png;base64,MOCKSIG', 'drawn');
+            onClose();
+          }}
+        >
+          Confirmar assinatura mock
+        </button>
+      </div>
+    ) : null,
+}));
 jest.mock('sonner', () => ({
   toast: { error: jest.fn(), success: jest.fn(), warning: jest.fn() },
 }));
@@ -42,6 +69,7 @@ const mockAccess = (hasFinalPdf: boolean) =>
 
 describe('TrainingForm em edição', () => {
   beforeEach(() => {
+    jest.clearAllMocks();
     jest.mocked(sessionStore.get).mockReturnValue({
       companyId: 'company-1',
     } as ReturnType<typeof sessionStore.get>);
@@ -146,5 +174,229 @@ describe('TrainingForm em edição', () => {
     expect(
       screen.getByRole('button', { name: /Salvar alterações/ }),
     ).toBeEnabled();
+  });
+
+  it('permite salvar novo treinamento sem assinatura', async () => {
+    jest.mocked(trainingsService.findAllLookupUsers).mockResolvedValue([
+      {
+        id: 'worker-1',
+        nome: 'João Operador',
+        funcao: 'Operador',
+        role: 'user',
+        company_id: 'company-1',
+      },
+    ]);
+    jest.mocked(trainingsService.create).mockResolvedValue({
+      id: 'training-new-1',
+      nome: 'NR-35 Trabalho em Altura',
+      data_conclusao: '2026-12-10',
+      data_vencimento: '2027-12-10',
+      user_id: 'worker-1',
+      company_id: 'company-1',
+    });
+
+    render(<TrainingForm />);
+
+    await screen.findAllByRole('option', { name: /João Operador/ });
+    fireEvent.change(screen.getByLabelText('Colaborador'), {
+      target: { value: 'worker-1' },
+    });
+    fireEvent.change(screen.getByLabelText('Nome do Treinamento / NR'), {
+      target: { value: 'NR-35 Trabalho em Altura' },
+    });
+    fireEvent.change(screen.getByLabelText('Data de Conclusão'), {
+      target: { value: '2026-12-10' },
+    });
+    fireEvent.change(screen.getByLabelText('Data de Vencimento'), {
+      target: { value: '2027-12-10' },
+    });
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Registrar treinamento/ }),
+    );
+
+    await waitFor(() =>
+      expect(trainingsService.create).toHaveBeenCalledTimes(1),
+    );
+    expect(trainingsService.replaceSignatures).not.toHaveBeenCalled();
+    expect(signaturesService.create).not.toHaveBeenCalled();
+    expect(mockRouter.push).toHaveBeenCalledWith('/dashboard/trainings');
+  });
+
+  it('mantém o id após falha na assinatura e, no segundo clique, reenvia só a assinatura (exatamente um POST /trainings)', async () => {
+    jest.mocked(trainingsService.findAllLookupUsers).mockResolvedValue([
+      {
+        id: 'worker-1',
+        nome: 'João Operador',
+        funcao: 'Operador',
+        role: 'user',
+        company_id: 'company-1',
+      },
+    ]);
+    jest.mocked(trainingsService.create).mockResolvedValue({
+      id: 'training-new-2',
+      nome: 'NR-35 Trabalho em Altura',
+      data_conclusao: '2026-12-10',
+      data_vencimento: '2027-12-10',
+      user_id: 'worker-1',
+      company_id: 'company-1',
+    });
+    jest
+      .mocked(trainingsService.replaceSignatures)
+      .mockRejectedValueOnce(new Error('Falha temporária na assinatura'))
+      .mockResolvedValueOnce({ entityId: 'training-new-2', replaced: 1 });
+
+    render(<TrainingForm />);
+
+    await screen.findAllByRole('option', { name: /João Operador/ });
+    fireEvent.change(screen.getByLabelText('Colaborador'), {
+      target: { value: 'worker-1' },
+    });
+    fireEvent.change(screen.getByLabelText('Nome do Treinamento / NR'), {
+      target: { value: 'NR-35 Trabalho em Altura' },
+    });
+    fireEvent.change(screen.getByLabelText('Data de Conclusão'), {
+      target: { value: '2026-12-10' },
+    });
+    fireEvent.change(screen.getByLabelText('Data de Vencimento'), {
+      target: { value: '2027-12-10' },
+    });
+
+    // Captura assinatura do trabalhador
+    fireEvent.click(
+      screen.getByRole('button', { name: /Assinar colaborador|^Assinar$/i }),
+    );
+    fireEvent.click(screen.getByText('Confirmar assinatura mock'));
+
+    // 1º clique: cria o treinamento e falha ao enviar assinatura
+    fireEvent.click(
+      screen.getByRole('button', { name: /Registrar treinamento/ }),
+    );
+
+    await waitFor(() =>
+      expect(trainingsService.replaceSignatures).toHaveBeenCalledTimes(1),
+    );
+    expect(trainingsService.create).toHaveBeenCalledTimes(1);
+    expect(mockRouter.push).not.toHaveBeenCalled();
+
+    // 2º clique: não chama POST /trainings nem PATCH, apenas tenta novamente a assinatura
+    fireEvent.click(
+      screen.getByRole('button', { name: /Tentar assinatura|Salvar alterações|Registrar treinamento/i }),
+    );
+
+    await waitFor(() =>
+      expect(trainingsService.replaceSignatures).toHaveBeenCalledTimes(2),
+    );
+    expect(trainingsService.create).toHaveBeenCalledTimes(1);
+    expect(trainingsService.update).not.toHaveBeenCalled();
+    expect(signaturesService.create).not.toHaveBeenCalled();
+    expect(trainingsService.replaceSignatures).toHaveBeenNthCalledWith(
+      2,
+      'training-new-2',
+      [
+        {
+          user_id: 'worker-1',
+          signature_data: 'data:image/png;base64,MOCKSIG',
+          type: 'drawn',
+        },
+      ],
+      'company-1',
+    );
+    expect(mockRouter.push).toHaveBeenCalledWith('/dashboard/trainings');
+  });
+
+  it('lista na tela os itens faltantes da NR-1 (1.7.1.1) vindos do backend', async () => {
+    mockAccess(false);
+    jest.mocked(trainingsService.findOne).mockResolvedValue({
+      id: 'training-1',
+      nome: 'NR-35',
+      data_conclusao: '2026-01-10',
+      data_vencimento: '2028-01-10',
+      user_id: 'user-1',
+      company_id: 'company-1',
+      certificate_readiness: {
+        eligibleForCertificate: false,
+        missingFields: [
+          'Conteúdo programático',
+          'Local de realização',
+          'Assinatura do responsável técnico',
+        ],
+        documentTitle: 'COMPROVANTE DE TREINAMENTO',
+        notice:
+          'Comprovante interno. Não substitui o certificado da NR-1 (1.7.1.1).',
+      },
+    });
+
+    render(<TrainingForm id="training-1" />);
+
+    expect(
+      await screen.findByText('Assinatura do responsável técnico'),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Comprovante interno — requisitos da NR-1/)).toBeInTheDocument();
+    expect(screen.getAllByText('Conteúdo programático').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Local de realização').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('pede confirmação (confirm_signature_reset) quando o backend avisa que a edição invalida assinaturas', async () => {
+    mockAccess(false);
+    jest.mocked(trainingsService.findAllLookupUsers).mockResolvedValue([
+      {
+        id: 'user-1',
+        nome: 'João Operador',
+        funcao: 'Operador',
+        role: 'user',
+        company_id: 'company-1',
+      },
+    ]);
+    jest
+      .mocked(trainingsService.update)
+      .mockRejectedValueOnce({
+        response: {
+          status: 400,
+          data: {
+            message: 'Treinamento assinado não pode ser alterado',
+            signatureResetReasons: ['nome_changed'],
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        id: 'training-1',
+        nome: 'NR-35 Revisada',
+        data_conclusao: '2026-01-10',
+        data_vencimento: '2028-01-10',
+        user_id: 'user-1',
+        company_id: 'company-1',
+      });
+
+    render(<TrainingForm id="training-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue(
+        'NR-35',
+      ),
+    );
+    fireEvent.change(screen.getByLabelText('Nome do Treinamento / NR'), {
+      target: { value: 'NR-35 Revisada' },
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: /Salvar alterações/ }),
+    );
+
+    expect(await screen.findByText(/Resetar assinaturas/i)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: /Remover assinaturas e salvar/i }),
+    );
+
+    await waitFor(() =>
+      expect(trainingsService.update).toHaveBeenNthCalledWith(
+        2,
+        'training-1',
+        expect.objectContaining({
+          nome: 'NR-35 Revisada',
+          confirm_signature_reset: true,
+        }),
+      ),
+    );
+    expect(mockRouter.push).toHaveBeenCalledWith('/dashboard/trainings');
   });
 });

@@ -35,6 +35,7 @@ const expectedPdfs = [
   'auditoria-template-final.pdf',
   'dds-template-final-assinado.pdf',
   'certificado-treinamento-template.pdf',
+  'comprovante-treinamento-template.pdf',
   'relatorio-mensal-template.pdf',
   'rdo-template-final-assinado.pdf',
   'arr-template-final.pdf',
