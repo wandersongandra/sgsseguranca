@@ -39,7 +39,7 @@ describe('0437 training certificate fields & GDPR migration contract', () => {
       'ADD COLUMN IF NOT EXISTS "responsavel_tecnico_id" uuid',
     );
     expect(sql).toContain(
-      'CREATE INDEX IF NOT EXISTS "IDX_trainings_responsavel_tecnico_id" ON public.trainings ("responsavel_tecnico_id")',
+      'CREATE INDEX IF NOT EXISTS "IDX_trainings_responsavel_tecnico_id" ON public.trainings ("responsavel_tecnico_id", "company_id")',
     );
     expect(sql).toContain(
       'FOREIGN KEY ("responsavel_tecnico_id", "company_id") REFERENCES public.users ("id", "company_id") ON DELETE NO ACTION',

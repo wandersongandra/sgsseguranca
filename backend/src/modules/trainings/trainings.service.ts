@@ -1005,6 +1005,7 @@ export class TrainingsService {
         message:
           'Treinamento assinado não pode ser alterado sem confirmar o reset das assinaturas. Reenvie a requisição com confirm_signature_reset: true para confirmar.',
         signatureResetReasons,
+        details: { signatureResetReasons },
       });
     }
   }

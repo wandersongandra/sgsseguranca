@@ -338,14 +338,16 @@ describeFlows(
 
         const rejected = await kit.actors.tst.patch<{
           signatureResetReasons?: string[];
+          error?: { details?: { signatureResetReasons?: string[] } };
         }>(`/trainings/${trainingId}`, {
           expect: 400,
           kind: 'deny',
           body: { local_realizacao: 'Sala B — Obra A' },
         });
-        expect(rejected.body.signatureResetReasons).toContain(
-          'local_realizacao_changed',
-        );
+        const resetReasons =
+          rejected.body.error?.details?.signatureResetReasons ??
+          rejected.body.signatureResetReasons;
+        expect(resetReasons).toContain('local_realizacao_changed');
 
         await kit.actors.tst.patch(`/trainings/${trainingId}`, {
           expect: 200,

@@ -355,7 +355,12 @@ describe('TrainingForm em edição', () => {
           status: 400,
           data: {
             message: 'Treinamento assinado não pode ser alterado',
-            signatureResetReasons: ['nome_changed'],
+            error: {
+              code: 'BadRequestException',
+              details: {
+                signatureResetReasons: ['nome_changed'],
+              },
+            },
           },
         },
       })

@@ -516,6 +516,12 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
       const adminUser = await inTenant(() =>
         users().findOneByOrFail({ id: kit.user(Role.ADMIN_EMPRESA).id }),
       );
+      const tstUser = await inTenant(() =>
+        users().findOneOrFail({
+          where: { id: author.id },
+          withDeleted: true,
+        }),
+      );
       const createdTechLead = await kit.actors.admin.post<Person>('/users', {
         expect: 201,
         kind: 'setup',
@@ -523,7 +529,7 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
           nome: 'Responsável Técnico Sintético',
           cpf: syntheticCpf(20261223),
           identity_type: 'employee_signer',
-          profile_id: adminUser.profile_id,
+          profile_id: tstUser.profile_id,
           site_id: siteId(),
         },
       });

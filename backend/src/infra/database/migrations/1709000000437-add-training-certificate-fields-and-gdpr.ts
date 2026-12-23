@@ -34,7 +34,7 @@ export class AddTrainingCertificateFieldsAndGdpr1709000000437 implements Migrati
 
     await queryRunner.query(`
       CREATE INDEX IF NOT EXISTS "IDX_trainings_responsavel_tecnico_id"
-        ON public.trainings ("responsavel_tecnico_id")
+        ON public.trainings ("responsavel_tecnico_id", "company_id")
     `);
 
     await queryRunner.query(`

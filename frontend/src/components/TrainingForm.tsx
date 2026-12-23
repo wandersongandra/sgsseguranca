@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   trainingsService,
+  type Training,
   type TrainingCertificateReadiness,
   type TrainingInstructor,
   type TrainingLookupUser,
@@ -11,7 +12,7 @@ import {
   type TrainingUpdatePayload,
 } from '@/services/trainingsService';
 import { companiesService, Company } from '@/services/companiesService';
-import { signaturesService } from '@/services/signaturesService';
+import { signaturesService, type Signature } from '@/services/signaturesService';
 import { SignatureModal } from './SignatureModal';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -82,11 +83,74 @@ function extractSignatureResetReasons(error: unknown): string[] {
   if (!error || typeof error !== 'object') {
     return [];
   }
-  const response = (error as { response?: { data?: { signatureResetReasons?: unknown } } }).response;
-  const reasons = response?.data?.signatureResetReasons;
+  const data = (
+    error as {
+      response?: {
+        data?: {
+          signatureResetReasons?: unknown;
+          error?: { details?: { signatureResetReasons?: unknown } };
+        };
+      };
+    }
+  ).response?.data;
+  const reasons =
+    data?.error?.details?.signatureResetReasons ?? data?.signatureResetReasons;
   return Array.isArray(reasons)
     ? reasons.filter((item): item is string => typeof item === 'string')
     : [];
+}
+
+function mapTrainingToFormValues(trainingData: Training): TrainingFormData {
+  return {
+    nome: trainingData.nome,
+    nr_codigo: trainingData.nr_codigo || '',
+    carga_horaria: trainingData.carga_horaria
+      ? String(trainingData.carga_horaria)
+      : '',
+    bloqueia_operacao_quando_vencido:
+      trainingData.bloqueia_operacao_quando_vencido ?? true,
+    data_conclusao: toInputDateValue(trainingData.data_conclusao),
+    data_vencimento: toInputDateValue(trainingData.data_vencimento),
+    certificado_url: trainingData.certificado_url || '',
+    conteudo_programatico: trainingData.conteudo_programatico || '',
+    local_realizacao: trainingData.local_realizacao || '',
+    responsavel_tecnico_id: trainingData.responsavel_tecnico_id || '',
+    user_id: trainingData.user_id,
+    company_id: trainingData.company_id,
+    auditado_por_id: trainingData.auditado_por_id || '',
+    data_auditoria: toInputDateValue(trainingData.data_auditoria),
+    resultado_auditoria: trainingData.resultado_auditoria || '',
+    notas_auditoria: trainingData.notas_auditoria || '',
+  };
+}
+
+function mapLoadedInstructors(trainingData: Training): TrainingInstructor[] {
+  if (!Array.isArray(trainingData.instrutores)) {
+    return [];
+  }
+  return trainingData.instrutores.map((item) => ({
+    nome: item.nome || '',
+    qualificacao: item.qualificacao || '',
+  }));
+}
+
+function mapLoadedSignatures(docSignatures: Signature[]): {
+  signatures: SignatureMap;
+  persistedIds: Set<string>;
+} {
+  const sigs: SignatureMap = {};
+  const persistedIds = new Set<string>();
+  for (const sig of docSignatures) {
+    if (!sig.user_id) continue;
+    persistedIds.add(sig.user_id);
+    // Titular excluído pela LGPD: a assinatura vem sem a imagem.
+    if (!sig.signature_data) continue;
+    const data = sig.signature_data.startsWith('data:image')
+      ? sig.signature_data
+      : `data:image/png;base64,${sig.signature_data}`;
+    sigs[sig.user_id] = { data, type: sig.type };
+  }
+  return { signatures: sigs, persistedIds };
 }
 
 function buildTrainingPayload(
@@ -406,108 +470,62 @@ export function TrainingForm({ id }: TrainingFormProps) {
   useEffect(() => {
     let cancelled = false;
 
+    async function loadExistingTraining(trainingId: string) {
+      setSignatures({});
+      setPersistedSignerIds(new Set());
+      setHasFinalPdf(false);
+      // Com o certificado emitido o backend recusa a edição; a tela avisa
+      // antes. Se a consulta falhar, a recusa ainda acontece ao salvar.
+      void trainingsService
+        .getPdfAccess(trainingId)
+        .then((access) => {
+          if (!cancelled) setHasFinalPdf(access.hasFinalPdf);
+        })
+        .catch((error) => {
+          logger.error('Erro ao consultar o certificado do treinamento:', error);
+        });
+
+      const docSignaturesPromise = signaturesService.findByDocument(
+        trainingId,
+        'TRAINING',
+      );
+      const trainingData = await trainingsService.findOne(trainingId);
+      if (cancelled) return;
+
+      setCertificateReadiness(trainingData.certificate_readiness ?? null);
+      setInstructors(mapLoadedInstructors(trainingData));
+      reset(mapTrainingToFormValues(trainingData));
+
+      void docSignaturesPromise
+        .then((docSignatures) => {
+          if (cancelled) return;
+          const mapped = mapLoadedSignatures(docSignatures);
+          setPersistedSignerIds(mapped.persistedIds);
+          setSignatures(mapped.signatures);
+        })
+        .catch((error) => {
+          if (cancelled) return;
+          logger.error('Erro ao carregar assinaturas do treinamento:', error);
+          toast.error(
+            'As assinaturas do treinamento não puderam ser carregadas agora.',
+          );
+        });
+    }
+
     async function loadInitialData() {
       try {
         if (isAdminGeral) {
-          const companiesData = await companiesService.findAll();
-          setCompanies(companiesData);
+          setCompanies(await companiesService.findAll());
         }
-
         if (id) {
-          setSignatures({});
-          setPersistedSignerIds(new Set());
-          setHasFinalPdf(false);
-          // Com o certificado emitido o backend recusa a edição; a tela avisa
-          // antes. Se a consulta falhar, a recusa ainda acontece ao salvar.
-          void trainingsService
-            .getPdfAccess(id)
-            .then((access) => {
-              if (!cancelled) {
-                setHasFinalPdf(access.hasFinalPdf);
-              }
-            })
-            .catch((error) => {
-              logger.error('Erro ao consultar o certificado do treinamento:', error);
-            });
-          const docSignaturesPromise = signaturesService.findByDocument(
-            id,
-            'TRAINING',
-          );
-          const trainingData = await trainingsService.findOne(id);
-          if (cancelled) {
-            return;
-          }
-
-          setCertificateReadiness(trainingData.certificate_readiness ?? null);
-          setInstructors(
-            Array.isArray(trainingData.instrutores)
-              ? trainingData.instrutores.map((item) => ({
-                  nome: item.nome || '',
-                  qualificacao: item.qualificacao || '',
-                }))
-              : [],
-          );
-
-          reset({
-            nome: trainingData.nome,
-            nr_codigo: trainingData.nr_codigo || '',
-            carga_horaria: trainingData.carga_horaria
-              ? String(trainingData.carga_horaria)
-              : '',
-            bloqueia_operacao_quando_vencido:
-              trainingData.bloqueia_operacao_quando_vencido ?? true,
-            data_conclusao: toInputDateValue(trainingData.data_conclusao),
-            data_vencimento: toInputDateValue(trainingData.data_vencimento),
-            certificado_url: trainingData.certificado_url || '',
-            conteudo_programatico: trainingData.conteudo_programatico || '',
-            local_realizacao: trainingData.local_realizacao || '',
-            responsavel_tecnico_id: trainingData.responsavel_tecnico_id || '',
-            user_id: trainingData.user_id,
-            company_id: trainingData.company_id,
-            auditado_por_id: trainingData.auditado_por_id || '',
-            data_auditoria: toInputDateValue(trainingData.data_auditoria),
-            resultado_auditoria: trainingData.resultado_auditoria || '',
-            notas_auditoria: trainingData.notas_auditoria || '',
-          });
-
-          void docSignaturesPromise
-            .then((docSignatures) => {
-              if (cancelled) {
-                return;
-              }
-              const sigs: SignatureMap = {};
-              const persistedIds = new Set<string>();
-              docSignatures.forEach((sig) => {
-                if (!sig.user_id) return;
-                persistedIds.add(sig.user_id);
-                // Titular excluído pela LGPD: a assinatura vem sem a imagem.
-                if (!sig.signature_data) return;
-                const data = sig.signature_data.startsWith('data:image')
-                  ? sig.signature_data
-                  : `data:image/png;base64,${sig.signature_data}`;
-                sigs[sig.user_id] = { data, type: sig.type };
-              });
-              setPersistedSignerIds(persistedIds);
-              setSignatures(sigs);
-            })
-            .catch((error) => {
-              if (cancelled) {
-                return;
-              }
-              logger.error('Erro ao carregar assinaturas do treinamento:', error);
-              toast.error(
-                'As assinaturas do treinamento não puderam ser carregadas agora.',
-              );
-            });
+          await loadExistingTraining(id);
         }
       } catch (error) {
         logger.error('Erro ao carregar dados:', error);
         toast.error('Erro ao carregar dados para o formulário.');
         router.push('/dashboard/trainings');
       } finally {
-        if (!cancelled) {
-          setFetching(false);
-        }
+        if (!cancelled) setFetching(false);
       }
     }
 
