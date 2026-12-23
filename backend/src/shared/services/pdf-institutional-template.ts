@@ -115,17 +115,19 @@ export function buildInstitutionalPdfFooterTemplate(input: {
     ? 'Prévia — documento não oficial'
     : 'Documento eletrônico SGS';
 
-  return `<div style="width:100%;box-sizing:border-box;padding:1.6mm ${marginMm}mm 0;border-top:0.5pt solid #cbd5e1;font-family:'Liberation Sans','DejaVu Sans',sans-serif;font-size:7pt;line-height:1.35;color:#64748b;display:flex;justify-content:space-between;align-items:flex-start;gap:4mm">
-  <div style="flex:1 1 0;text-align:left">
-    <div style="font-weight:700;color:#0f172a">Emitido pelo SGS</div>
-    <div>Gerado em ${generatedAt}</div>
-  </div>
-  <div style="flex:1 1 0;text-align:center;font-family:'Liberation Mono','DejaVu Sans Mono',monospace;color:#64748b">
-    <div>ID ${code}</div>
-  </div>
-  <div style="flex:1 1 0;text-align:right">
-    <div>Página <span class="pageNumber"></span> de <span class="totalPages"></span></div>
-    <div>${rightSubtitle}</div>
+  return `<div style="width:100%;box-sizing:border-box;padding:0 ${marginMm}mm">
+  <div style="width:100%;box-sizing:border-box;padding-top:1.6mm;border-top:0.5pt solid #cbd5e1;font-family:'Liberation Sans','DejaVu Sans',sans-serif;font-size:7pt;line-height:1.35;color:#64748b;display:flex;justify-content:space-between;align-items:flex-start;gap:4mm">
+    <div style="flex:1 1 0;text-align:left">
+      <div style="font-weight:700;color:#0f172a">Emitido pelo SGS</div>
+      <div>Gerado em ${generatedAt}</div>
+    </div>
+    <div style="flex:1 1 0;text-align:center;font-family:'Liberation Mono','DejaVu Sans Mono',monospace;color:#64748b">
+      <div>ID ${code}</div>
+    </div>
+    <div style="flex:1 1 0;text-align:right">
+      <div>Página <span class="pageNumber"></span> de <span class="totalPages"></span></div>
+      <div>${rightSubtitle}</div>
+    </div>
   </div>
 </div>`;
 }

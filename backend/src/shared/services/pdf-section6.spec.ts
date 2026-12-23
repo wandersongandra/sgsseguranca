@@ -20,6 +20,7 @@ import {
 import type { PhotographicReportResponse } from '../../modules/photographic-reports/photographic-reports.types';
 import { DocumentBundleService } from './document-bundle.service';
 import type { DocumentStorageService } from './document-storage.service';
+import { buildInstitutionalPdfFooterTemplate } from './pdf-institutional-template';
 
 const WIDE_PNG_5X1 =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADIAAAAKCAIAAAB5dJomAAAAI0lEQVR4nGP4PygBw0A7ADsYdRYpYNRZpIBRZ5ECRp1FCgAAlEvWcDfvsVIAAAAASUVORK5CYII=';
@@ -325,5 +326,41 @@ describe('PR 5 seção 6 — documentos do servidor (TDD)', () => {
     expect(allText).not.toContain('documento(s)');
     expect(allText).toContain('Emitido pelo SGS');
     expect(allText).toContain('Documento eletr');
+  });
+
+  it('6.2: rodapé HTML do servidor mantém padding lateral no div externo e border-top no div interno (dentro das margens)', () => {
+    const html = buildInstitutionalPdfFooterTemplate({
+      code: 'NC-2026-52-A1B2C3D4',
+      generatedAt: '23/12/2026 11:47',
+      horizontalMarginMm: 15,
+    });
+
+    const outerMatch = html.match(
+      /^<div\s+style="([^"]+)"[^>]*>([\s\S]*)<\/div>$/,
+    );
+    expect(outerMatch).not.toBeNull();
+    const outerStyle = outerMatch![1];
+    const outerInnerHtml = outerMatch![2].trim();
+
+    expect(outerStyle).toMatch(/padding:\s*0\s+15mm/);
+    expect(outerStyle).not.toContain('border-top');
+
+    const innerMatch = outerInnerHtml.match(/^<div\s+style="([^"]+)"/);
+    expect(innerMatch).not.toBeNull();
+    expect(innerMatch![1]).toContain('border-top:0.5pt solid #cbd5e1');
+
+    expect(html).toContain('Emitido pelo SGS');
+    expect(html).toContain('Gerado em 23/12/2026 11:47');
+    expect(html).toContain('ID NC-2026-52-A1B2C3D4');
+    expect(html).toContain('Documento eletrônico SGS');
+
+    const draftHtml = buildInstitutionalPdfFooterTemplate({
+      code: 'APR-2026-52-A1B2C3D4',
+      generatedAt: '23/12/2026 11:47',
+      isDraft: true,
+      horizontalMarginMm: 10,
+    });
+    expect(draftHtml).toContain('padding:0 10mm');
+    expect(draftHtml).toContain('Prévia — documento não oficial');
   });
 });
