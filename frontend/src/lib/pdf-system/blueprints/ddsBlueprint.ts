@@ -7,8 +7,16 @@ import type {
 } from "@/services/ddsService";
 import type { Signature } from "@/services/signaturesService";
 import type { GovernedDocumentVideoAttachment } from "@/lib/videos/documentVideos";
+import type { CellHookData } from "jspdf-autotable";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { extractCompanyCnpj, formatDate, formatDateTime, resolveCompanyNameWithoutCnpj, resolveSafeDisplayName, sanitize } from "../core/format";
+import {
+  extractCompanyCnpj,
+  formatDate,
+  formatDateTime,
+  resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
+  sanitize,
+} from "../core/format";
 import {
   drawEvidenceGallery,
   drawGovernanceClosingBlock,
@@ -16,35 +24,18 @@ import {
   drawNarrativeSection,
   drawSemanticTable,
 } from "../components";
-import { drawParticipantTable } from "../tables";
 import {
   resolveSignatureSignerName,
   resolveSignatureSignerRole,
+  resolveSignatureTypeLabel,
 } from "../signaturePresentation";
 
 const TEAM_PHOTO_REUSE_JUSTIFICATION_TYPE = "team_photo_reuse_justification";
 const TEAM_PHOTO_SIGNATURE_PATTERN = /^team_photo_\d+$/i;
 
-// Mapeamento de tipos técnicos de assinatura para rótulos legíveis em PT-BR.
-const SIGNATURE_TYPE_LABEL: Record<string, string> = {
-  digital: "Participante",
-  facilitador: "Facilitador",
-  supervisor: "Supervisor",
-  gestor: "Gestor",
-  coordenador: "Coordenador",
-  auditor: "Auditor",
-  responsavel: "Responsável",
-  lider: "Líder",
-  encarregado: "Encarregado",
-  tecnico: "Técnico",
-  operador: "Operador",
-};
-
-function resolveDdsSignatureLabel(type?: string): string {
-  if (!type) return "Signatário";
-  const key = type.toLowerCase().trim();
-  return SIGNATURE_TYPE_LABEL[key] ?? sanitize(type);
-}
+const APPROVAL_BASE_WIDTHS = [36, 42, 20, 28, 28, 26];
+const ATTENDANCE_SIGNED_BASE_WIDTHS = [10, 64, 44, 34, 28];
+const ATTENDANCE_UNSIGNED_BASE_WIDTHS = [10, 102, 68];
 
 type TeamPhotoEvidence = {
   imageData?: string;
@@ -59,14 +50,10 @@ type TeamPhotoEvidence = {
 
 type DdsParticipantLike = { id?: string; nome?: string; funcao?: string | null };
 
-// Mapeia os valores canônicos da entidade AuditResult para labels legíveis.
-// Os valores já vêm formatados do backend (ex: "Não Conforme"), mas este mapa
-// serve de fallback para variações antigas ou vindas de migração.
 const AUDIT_RESULT_LABEL: Record<string, string> = {
   Conforme: "Conforme",
   "Não Conforme": "Não Conforme",
   Observação: "Observação",
-  // Aliases de versões anteriores
   CONFORME: "Conforme",
   NAO_CONFORME: "Não Conforme",
   OBSERVACAO: "Observação",
@@ -80,35 +67,35 @@ const APPROVAL_STATUS_LABEL: Record<DdsApprovalAction, string> = {
   reopened: "Reaberto",
 };
 
+function scaleColumnWidths(base: number[], contentWidth: number): number[] {
+  const baseSum = base.reduce((sum, w) => sum + w, 0);
+  if (Math.abs(contentWidth - baseSum) < 0.01) {
+    return [...base];
+  }
+  const factor = contentWidth / baseSum;
+  const scaled = base.map((w) => Number((w * factor).toFixed(2)));
+  const currentSum = scaled.reduce((sum, w) => sum + w, 0);
+  scaled[scaled.length - 1] = Number(
+    (scaled[scaled.length - 1]! + (contentWidth - currentSum)).toFixed(2),
+  );
+  return scaled;
+}
+
+function toColumnStyles(widths: number[]): Record<number, { cellWidth: number }> {
+  const styles: Record<number, { cellWidth: number }> = {};
+  widths.forEach((cellWidth, idx) => {
+    styles[idx] = { cellWidth };
+  });
+  return styles;
+}
+
 function approvalStatusLabel(action?: string | null): string {
   if (!action) return "Não registrado";
   return APPROVAL_STATUS_LABEL[action as DdsApprovalAction] ?? sanitize(action);
 }
 
 function approvalActorLabel(event?: DdsApprovalRecord): string {
-  return sanitize(event?.actor?.nome || event?.actor_user_id || "Sistema");
-}
-
-function eventHashPreview(hash?: string | null): string {
-  return hash ? sanitize(hash) : "Não registrado";
-}
-
-function signatureHashPreview(hash?: string | null): string {
-  return hash ? sanitize(hash) : "Não registrada";
-}
-
-function approvalTrailPreview(event: DdsApprovalRecord): string {
-  const parts = [
-    event.actor_signature_hash
-      ? `Ass: ${signatureHashPreview(event.actor_signature_hash)}`
-      : null,
-    event.previous_event_hash
-      ? `Ant: ${eventHashPreview(event.previous_event_hash)}`
-      : null,
-    `Evt: ${eventHashPreview(event.event_hash)}`,
-  ].filter(Boolean);
-
-  return parts.join(" | ");
+  return sanitize(event?.actor?.nome || event?.actor_user_id || "-");
 }
 
 function compactPdfFileName(value?: string | null): string {
@@ -192,6 +179,280 @@ function parseTeamPhoto(signature: Signature): TeamPhotoEvidence | null {
   }
 }
 
+function isHmacSignatureRecord(signature: Signature): boolean {
+  if (signature.type === "hmac") return true;
+  const raw = String(signature.signature_data || "").trim();
+  return !raw.startsWith("data:image") && /^[a-f0-9]{64}$/i.test(raw);
+}
+
+function inferImageFormat(dataUrl: string): "PNG" | "JPEG" | "WEBP" {
+  const lower = dataUrl.slice(0, 40).toLowerCase();
+  if (lower.includes("jpeg") || lower.includes("jpg")) return "JPEG";
+  if (lower.includes("webp")) return "WEBP";
+  return "PNG";
+}
+
+function resolveClosingSignerLabel(dds: Dds, signature: Signature): string {
+  if (dds.facilitador_id && signature.user_id === dds.facilitador_id) {
+    return "Facilitador";
+  }
+  return resolveSignatureTypeLabel(signature.type);
+}
+
+function classifyAttendanceSignature(signature?: Signature): {
+  text: string;
+  inlineImage: string | null;
+  dateText: string;
+} {
+  if (!signature) {
+    return { text: "Não assinou", inlineImage: null, dateText: "-" };
+  }
+
+  const dateText = formatDateTime(signature.signed_at || signature.created_at);
+
+  if (isHmacSignatureRecord(signature)) {
+    return { text: "PIN confirmado", inlineImage: null, dateText };
+  }
+
+  const rawData = String(signature.signature_data || "").trim();
+  if (rawData.startsWith("data:image/")) {
+    return { text: "", inlineImage: rawData, dateText };
+  }
+
+  const normalizedType = String(signature.type || "").trim().toLowerCase();
+  if (normalizedType === "acknowledgement" || normalizedType === "simple") {
+    return { text: "Aceite eletrônico", inlineImage: null, dateText };
+  }
+
+  return { text: "Assinatura registrada", inlineImage: null, dateText };
+}
+
+function drawAttendanceInlineSignature(
+  ctx: PdfContext,
+  imageData: string,
+  cell: { x: number; y: number; width: number; height: number },
+) {
+  const { doc, theme } = ctx;
+  const maxW = Math.min(28, Math.max(4, cell.width - 3));
+  const maxH = Math.min(7, Math.max(3, cell.height - 1.6));
+
+  try {
+    let drawW = maxW;
+    let drawH = maxH;
+    try {
+      const props = doc.getImageProperties(imageData as unknown as string);
+      const ratio = Math.min(
+        maxW / Math.max(1, props.width),
+        maxH / Math.max(1, props.height),
+      );
+      drawW = props.width * ratio;
+      drawH = props.height * ratio;
+    } catch {
+      // Mantém caixa máxima segura caso o parser não extraia dimensões.
+    }
+    const imgX = cell.x + (cell.width - drawW) / 2;
+    const imgY = cell.y + (cell.height - drawH) / 2;
+    doc.addImage(
+      imageData,
+      inferImageFormat(imageData),
+      imgX,
+      imgY,
+      drawW,
+      drawH,
+    );
+  } catch {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(...theme.tone.textMuted);
+    doc.text(
+      "Assinatura registrada",
+      cell.x + cell.width / 2,
+      cell.y + cell.height / 2 + 1,
+      { align: "center" },
+    );
+  }
+}
+
+function drawApprovalsTable(
+  ctx: PdfContext,
+  autoTable: AutoTableFn,
+  approvalFlow: NonNullable<Dds["approval_flow"]>,
+) {
+  if (approvalFlow.activeCycle == null || approvalFlow.steps.length === 0) {
+    return;
+  }
+
+  const widths = scaleColumnWidths(APPROVAL_BASE_WIDTHS, ctx.contentWidth);
+
+  drawSemanticTable(ctx, {
+    title: "Aprovações",
+    autoTable,
+    head: [
+      [
+        "Etapa",
+        "Perfil",
+        "Status",
+        "Responsável",
+        "Data e hora",
+        "Assinatura",
+      ],
+    ],
+    semanticRules: {
+      columns: [2],
+      keywordOverrides: { danger: ["cancelado", "cancelad"] },
+    },
+    body: approvalFlow.steps.map((step) => {
+      const decisionEvent = findDecisionEvent(
+        approvalFlow.events,
+        approvalFlow.activeCycle,
+        step.level_order,
+      );
+      const decidedAt = decisionEvent?.event_at || step.decided_at;
+      return [
+        sanitize(step.title),
+        sanitize(step.approver_role),
+        approvalStatusLabel(step.status),
+        decisionEvent ? approvalActorLabel(decisionEvent) : "-",
+        decidedAt ? formatDateTime(decidedAt) : "-",
+        step.actor_signature_hash ? "PIN confirmado" : "-",
+      ];
+    }),
+    overrides: {
+      tableWidth: ctx.contentWidth,
+      styles: {
+        font: "helvetica",
+        fontSize: 7.5,
+        textColor: ctx.theme.tone.textPrimary,
+        lineColor: [203, 213, 225],
+        lineWidth: 0.18,
+        cellPadding: 1.8,
+        overflow: "linebreak",
+        valign: "middle",
+      },
+      columnStyles: toColumnStyles(widths),
+    },
+  });
+}
+
+function drawAttendanceTable(
+  ctx: PdfContext,
+  autoTable: AutoTableFn,
+  participants: DdsParticipantLike[],
+  participantCount: number,
+  signatureByUserId: Map<string, Signature>,
+) {
+  if (participants.length === 0) return;
+
+  const anySigned = participants.some((p) =>
+    Boolean(p.id && signatureByUserId.has(p.id)),
+  );
+  const title = `Lista de presença (${participantCount})`;
+
+  if (!anySigned) {
+    const widths = scaleColumnWidths(
+      ATTENDANCE_UNSIGNED_BASE_WIDTHS,
+      ctx.contentWidth,
+    );
+    drawSemanticTable(ctx, {
+      title,
+      autoTable,
+      head: [["#", "Nome", "Função"]],
+      body: participants.map((participant, index) => [
+        index + 1,
+        sanitize(participant.nome),
+        sanitize(participant.funcao),
+      ]),
+      semanticRules: false,
+      overrides: {
+        tableWidth: ctx.contentWidth,
+        styles: {
+          font: "helvetica",
+          fontSize: 7.6,
+          textColor: ctx.theme.tone.textPrimary,
+          lineColor: [203, 213, 225],
+          lineWidth: 0.18,
+          cellPadding: 1.8,
+          minCellHeight: 8.6,
+          overflow: "linebreak",
+          valign: "middle",
+        },
+        columnStyles: toColumnStyles(widths),
+      },
+    });
+    return;
+  }
+
+  const widths = scaleColumnWidths(
+    ATTENDANCE_SIGNED_BASE_WIDTHS,
+    ctx.contentWidth,
+  );
+  const inlineImages = new Map<number, string>();
+  const body = participants.map((participant, index) => {
+    const sig = participant.id
+      ? signatureByUserId.get(participant.id)
+      : undefined;
+    const classified = classifyAttendanceSignature(sig);
+    if (classified.inlineImage) {
+      inlineImages.set(index, classified.inlineImage);
+    }
+    return [
+      index + 1,
+      sanitize(participant.nome),
+      sanitize(participant.funcao),
+      classified.text,
+      classified.dateText,
+    ];
+  });
+
+  drawSemanticTable(ctx, {
+    title,
+    autoTable,
+    head: [["#", "Nome", "Função", "Assinatura", "Data e hora"]],
+    body,
+    semanticRules: false,
+    overrides: {
+      tableWidth: ctx.contentWidth,
+      styles: {
+        font: "helvetica",
+        fontSize: 7.4,
+        textColor: ctx.theme.tone.textPrimary,
+        lineColor: [203, 213, 225],
+        lineWidth: 0.18,
+        cellPadding: 1.5,
+        minCellHeight: 8.6,
+        overflow: "linebreak",
+        valign: "middle",
+      },
+      columnStyles: {
+        ...toColumnStyles(widths),
+        3: { cellWidth: widths[3], halign: "center" },
+      },
+      didParseCell: (data: CellHookData) => {
+        if (data.section !== "body" || data.column.index !== 3) return;
+        const text = String(data.cell.raw ?? "");
+        if (text === "Não assinou") {
+          data.cell.styles.textColor = ctx.theme.tone.danger;
+          data.cell.styles.fontStyle = "bold";
+        } else if (
+          text === "PIN confirmado" ||
+          text === "Aceite eletrônico"
+        ) {
+          data.cell.styles.textColor = ctx.theme.tone.brand;
+          data.cell.styles.fontStyle = "bold";
+        } else if (text === "Assinatura registrada") {
+          data.cell.styles.textColor = ctx.theme.tone.textMuted;
+        }
+      },
+      didDrawCell: (data: CellHookData) => {
+        if (data.section !== "body" || data.column.index !== 3) return;
+        const imageData = inlineImages.get(data.row.index);
+        if (!imageData) return;
+        drawAttendanceInlineSignature(ctx, imageData, data.cell);
+      },
+    },
+  });
+}
+
 export async function drawDdsBlueprint(
   ctx: PdfContext,
   autoTable: AutoTableFn,
@@ -201,15 +462,8 @@ export async function drawDdsBlueprint(
   code: string,
   validationUrl: string,
 ) {
-  const participantCount =
-    dds.participant_count ?? dds.participants?.length ?? 0;
-  const hasFinalPdfMetadata = Boolean(
-    dds.document_code ||
-    dds.final_pdf_hash_sha256 ||
-    dds.pdf_generated_at ||
-    dds.emitted_by ||
-    dds.emitted_ip,
-  );
+  const participants = (dds.participants || []) as DdsParticipantLike[];
+  const participantCount = dds.participant_count ?? participants.length;
   const teamPhotos = signatures
     .filter((signature) => isTeamPhotoSignature(signature.type))
     .map((signature) => parseTeamPhoto(signature))
@@ -233,21 +487,24 @@ export async function drawDdsBlueprint(
   );
 
   drawNarrativeSection(ctx, {
-    title: "Tema completo do DDS",
+    title: "Tema",
     content: dds.tema,
   });
 
   drawNarrativeSection(ctx, {
-    title: "Conteúdo do DDS",
+    title: "Conteúdo",
     content: dds.conteudo,
   });
 
   drawMetadataGrid(ctx, {
-    title: "Identificação e contexto documental",
+    title: "Identificação",
     columns: 2,
     fields: [
       { label: "Código", value: code },
-      { label: "Status", value: DDS_STATUS_LABEL[dds.status] ?? sanitize(dds.status) },
+      {
+        label: "Status",
+        value: DDS_STATUS_LABEL[dds.status] ?? sanitize(dds.status),
+      },
       { label: "Empresa", value: companyName || "-" },
       { label: "CNPJ", value: companyCnpj || "-" },
       { label: "Data do DDS", value: formatDate(dds.data) },
@@ -255,33 +512,10 @@ export async function drawDdsBlueprint(
       { label: "Facilitador", value: dds.facilitador?.nome },
       { label: "Participantes", value: participantCount },
       { label: "Fotos registradas", value: teamPhotos.length },
-      { label: "Modelo reutilizável", value: dds.is_modelo ? "Sim" : "Não" },
       { label: "Revisão", value: `v${dds.version ?? 1}` },
-      { label: "Criado em", value: formatDateTime(dds.created_at) },
-      { label: "Última atualização", value: formatDateTime(dds.updated_at) },
     ],
   });
 
-  if (hasFinalPdfMetadata) {
-    drawMetadataGrid(ctx, {
-      title: "Rastreabilidade do PDF final",
-      columns: 2,
-      fields: [
-        { label: "Código documental", value: code },
-        {
-          label: "Hash SHA-256 do PDF",
-          value:
-            dds.final_pdf_hash_sha256 ||
-            "Gerado no registro governado após emissão",
-        },
-        { label: "PDF gerado em", value: formatDateTime(dds.pdf_generated_at) },
-        { label: "Emitido por", value: dds.emitted_by?.nome },
-        { label: "IP de emissão", value: dds.emitted_ip },
-      ],
-    });
-  }
-
-  // Seção de auditoria — exibida apenas quando o DDS foi auditado.
   if (
     dds.status === "auditado" &&
     (dds.resultado_auditoria || dds.data_auditoria || dds.auditado_por)
@@ -294,7 +528,9 @@ export async function drawDdsBlueprint(
         { label: "Data da auditoria", value: formatDate(dds.data_auditoria) },
         {
           label: "Resultado",
-          value: AUDIT_RESULT_LABEL[dds.resultado_auditoria as string] ?? sanitize(dds.resultado_auditoria as string | undefined),
+          value:
+            AUDIT_RESULT_LABEL[dds.resultado_auditoria as string] ??
+            sanitize(dds.resultado_auditoria as string | undefined),
         },
       ],
     });
@@ -307,136 +543,10 @@ export async function drawDdsBlueprint(
     }
   }
 
-  if (dds.approval_flow && dds.approval_flow.activeCycle != null) {
-    const approvalFlow = dds.approval_flow;
-    const activeCycleEvents = approvalFlow.events.filter(
-      (event) => event.cycle === approvalFlow.activeCycle,
-    );
-    const finalApprovalEvent = [...activeCycleEvents]
-      .reverse()
-      .find((event) => event.action === "approved");
-    const latestEvent = approvalFlow.events[approvalFlow.events.length - 1];
-
-    drawMetadataGrid(ctx, {
-      title: "Fluxo de aprovação rastreável",
-      columns: 2,
-      fields: [
-        {
-          label: "Status do fluxo",
-          value: approvalStatusLabel(approvalFlow.status),
-        },
-        {
-          label: "Ciclo ativo",
-          value: approvalFlow.activeCycle
-            ? `Ciclo ${approvalFlow.activeCycle}`
-            : "Não iniciado",
-        },
-        {
-          label: "Níveis configurados",
-          value: approvalFlow.steps.length,
-        },
-        {
-          label: "Último evento",
-          value: latestEvent
-            ? `${approvalStatusLabel(latestEvent.action)} em ${formatDateTime(latestEvent.event_at)}`
-            : "Sem eventos",
-        },
-        {
-          label: "Aprovador final",
-          value: approvalActorLabel(finalApprovalEvent),
-        },
-        {
-          label: "Hash final da trilha",
-          value: eventHashPreview(latestEvent?.event_hash),
-        },
-      ],
-    });
-
-    if (approvalFlow.steps.length > 0) {
-      drawSemanticTable(ctx, {
-        title: "Etapas de aprovação",
-        autoTable,
-        head: [
-          [
-            "Nível",
-            "Etapa",
-            "Perfil",
-            "Status",
-            "Decisão",
-            "Assinatura",
-            "Hash",
-          ],
-        ],
-        // Semantic coloring on the Status column (index 3): Aprovado=verde, Pendente=amarelo, Reprovado=vermelho
-        semanticRules: { columns: [3], keywordOverrides: { danger: ["cancelado", "cancelad"] } },
-        body: approvalFlow.steps.map((step) => {
-          const decisionEvent = findDecisionEvent(
-            approvalFlow.events,
-            approvalFlow.activeCycle,
-            step.level_order,
-          );
-          return [
-            step.level_order,
-            sanitize(step.title),
-            sanitize(step.approver_role),
-            approvalStatusLabel(step.status),
-            decisionEvent
-              ? `${approvalActorLabel(decisionEvent)} | ${formatDateTime(decisionEvent.event_at)}`
-              : "Pendente",
-            step.actor_signature_hash
-              ? `${signatureHashPreview(step.actor_signature_hash)} | ${formatDateTime(step.actor_signature_signed_at)}`
-              : "Sem assinatura",
-            eventHashPreview(step.event_hash),
-          ];
-        }),
-        overrides: {
-          tableWidth: ctx.contentWidth,
-          columnStyles: {
-            0: { cellWidth: 14 },
-            1: { cellWidth: 30 },
-            2: { cellWidth: 24 },
-            3: { cellWidth: 18 },
-            4: { cellWidth: 32 },
-            5: { cellWidth: 36 },
-            6: { cellWidth: ctx.contentWidth - 152 },
-          },
-        },
-      });
-    }
-
-    if (approvalFlow.events.length > 0) {
-      drawSemanticTable(ctx, {
-        title: "Histórico técnico de aprovação",
-        autoTable,
-        head: [
-          [
-            "Data/hora",
-            "Ação",
-            "Ator",
-            "Rastro técnico",
-          ],
-        ],
-        semanticRules: { columns: [1] },
-        body: approvalFlow.events.map((event) => [
-          formatDateTime(event.event_at),
-          approvalStatusLabel(event.action),
-          approvalActorLabel(event),
-          approvalTrailPreview(event),
-        ]),
-        overrides: {
-          tableWidth: ctx.contentWidth,
-          columnStyles: {
-            0: { cellWidth: 26 },
-            1: { cellWidth: 20 },
-            2: { cellWidth: 26 },
-            3: { cellWidth: ctx.contentWidth - 72 },
-          },
-        },
-      });
-    }
+  if (dds.approval_flow) {
+    drawApprovalsTable(ctx, autoTable, dds.approval_flow);
   }
 
-  // Justificativa de reutilização de fotos — exibida apenas quando presente.
   if (dds.photo_reuse_justification) {
     drawNarrativeSection(ctx, {
       title: "Justificativa de reutilização de fotos",
@@ -444,24 +554,25 @@ export async function drawDdsBlueprint(
     });
   }
 
-  // Construir conjunto de user_ids que efetivamente assinaram o DDS
-  const signedUserIds = new Set<string>(
-    participantSignatures
-      .filter((s) => Boolean(s.user_id))
-      .map((s) => s.user_id as string),
+  const signatureByUserId = new Map<string, Signature>();
+  for (const sig of participantSignatures) {
+    if (sig.user_id && !signatureByUserId.has(sig.user_id)) {
+      signatureByUserId.set(sig.user_id, sig);
+    }
+  }
+
+  const participantUserIds = new Set<string>(
+    participants
+      .map((participant) => participant.id)
+      .filter((id): id is string => Boolean(id)),
   );
 
-  drawParticipantTable(
+  drawAttendanceTable(
     ctx,
     autoTable,
-    `Participantes (${participantCount})`,
-    (dds.participants || []).map((participant: DdsParticipantLike) => ({
-      name: participant.nome,
-      role: participant.funcao,
-      userId: participant.id,
-    })),
-    signedUserIds.size > 0 ? signedUserIds : undefined,
-    { fullWidth: true },
+    participants,
+    participantCount,
+    signatureByUserId,
   );
 
   await drawEvidenceGallery(ctx, {
@@ -517,9 +628,14 @@ export async function drawDdsBlueprint(
     });
   }
 
+  const closingSignatures = participantSignatures.filter(
+    (signature) =>
+      !(signature.user_id && participantUserIds.has(signature.user_id)),
+  );
+
   await drawGovernanceClosingBlock(ctx, {
-    signatures: participantSignatures.map((signature) => ({
-      label: resolveDdsSignatureLabel(signature.type),
+    signatures: closingSignatures.map((signature) => ({
+      label: resolveClosingSignerLabel(dds, signature),
       name: resolveSignatureSignerName(signature),
       role: resolveSignatureSignerRole(signature),
       date: formatDateTime(signature.signed_at || signature.created_at),
@@ -534,6 +650,3 @@ export async function drawDdsBlueprint(
     subtitle: "Confira este DDS pelo QR Code ou pelo link.",
   });
 }
-
-
-
