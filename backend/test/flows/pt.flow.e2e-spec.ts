@@ -116,6 +116,13 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
   });
 
   it('emite o PDF final e valida no portal público', async () => {
+    const context = await kit.actors.tst.get<{
+      documentCode: string;
+      token: string | null;
+    }>(`/pts/${ptId}/validation-context`, { expect: 200 });
+    expect(context.body.token).toHaveLength(43);
+    expect(context.body.token).not.toContain('.');
+
     await attachFinalPdfAndValidate(kit, kit.actors.tst, {
       base: '/pts',
       id: ptId,

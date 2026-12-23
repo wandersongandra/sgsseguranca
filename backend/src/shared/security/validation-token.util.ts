@@ -1,3 +1,5 @@
+import { BadRequestException } from '@nestjs/common';
+import { createHash, randomBytes } from 'node:crypto';
 import * as jwt from 'jsonwebtoken';
 
 export type ValidationTokenPayload = {
@@ -6,6 +8,41 @@ export type ValidationTokenPayload = {
   companyId: string;
   portal: string;
 };
+
+export const SHORT_VALIDATION_TOKEN_LENGTH = 43;
+export const SHORT_VALIDATION_TOKEN_REGEX = /^[A-Za-z0-9_-]{43}$/;
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isShortValidationTokenShape(value: string): boolean {
+  return SHORT_VALIDATION_TOKEN_REGEX.test(value);
+}
+
+export function createShortValidationToken(companyId: string): string {
+  const normalized = String(companyId || '').trim();
+  if (!UUID_REGEX.test(normalized)) {
+    throw new BadRequestException(
+      'Empresa inválida para emitir token público.',
+    );
+  }
+  const companyBytes = Buffer.from(normalized.replace(/-/g, ''), 'hex');
+  return Buffer.concat([companyBytes, randomBytes(16)]).toString('base64url');
+}
+
+export function extractCompanyIdFromShortValidationToken(
+  token: string,
+): string {
+  const bytes = Buffer.from(token, 'base64url');
+  if (bytes.length !== 32) {
+    throw new BadRequestException('Token de validação inválido.');
+  }
+  const hex = bytes.subarray(0, 16).toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+export function hashPublicValidationToken(token: string): string {
+  return createHash('sha256').update(token, 'utf8').digest('hex');
+}
 
 const getSecret = (): string => {
   const secret = process.env.VALIDATION_TOKEN_SECRET?.trim();

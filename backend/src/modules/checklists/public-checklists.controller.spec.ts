@@ -84,4 +84,37 @@ describe('PublicChecklistsController', () => {
       publicValidationGrantService.assertActiveToken,
     ).not.toHaveBeenCalled();
   });
+
+  it('aceita token curto de 43 caracteres sem pontos', async () => {
+    const shortToken = Buffer.from(
+      '11111111111141118111111111111111abcdef0123456789abcdef0123456789',
+      'hex',
+    ).toString('base64url');
+    (checklistsService.validateByCode as jest.Mock).mockResolvedValue({
+      valid: true,
+      code: 'CHK-2026-11-ABCD1234',
+    });
+    (
+      publicValidationGrantService.assertActiveToken as jest.Mock
+    ).mockResolvedValue({
+      jti: 'grant-1',
+      code: 'CHK-2026-11-ABCD1234',
+      companyId: 'tenant-1',
+    });
+
+    await expect(
+      controller.validateByCode({
+        code: 'CHK-2026-11-ABCD1234',
+        token: shortToken,
+      }),
+    ).resolves.toEqual({
+      valid: true,
+      code: 'CHK-2026-11-ABCD1234',
+    });
+    expect(publicValidationGrantService.assertActiveToken).toHaveBeenCalledWith(
+      shortToken,
+      'CHK-2026-11-ABCD1234',
+      'checklist_public_validation',
+    );
+  });
 });

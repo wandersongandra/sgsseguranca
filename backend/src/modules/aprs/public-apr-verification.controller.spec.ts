@@ -58,4 +58,28 @@ describe('PublicAprVerificationController', () => {
       publicValidationGrantService.assertActiveToken,
     ).not.toHaveBeenCalled();
   });
+
+  it('aceita token curto de 43 caracteres sem pontos', async () => {
+    const shortToken = Buffer.from(
+      '11111111111141118111111111111111abcdef0123456789abcdef0123456789',
+      'hex',
+    ).toString('base64url');
+    publicValidationGrantService.assertActiveToken.mockResolvedValue({
+      companyId: 'company-1',
+    });
+    aprsService.verifyFinalPdfPublic.mockResolvedValue({
+      valid: true,
+    });
+
+    await expect(
+      controller.verify({ code: 'apr-ab12cd34', token: shortToken }),
+    ).resolves.toEqual({
+      valid: true,
+    });
+    expect(publicValidationGrantService.assertActiveToken).toHaveBeenCalledWith(
+      shortToken,
+      'APR-AB12CD34',
+      'apr_public_validation',
+    );
+  });
 });

@@ -24,7 +24,7 @@ import {
   SecuritySeverity,
 } from '../../shared/security/security-audit.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
-import { assertValidSignedToken } from '../../shared/security/signed-token.util';
+import { assertValidPublicValidationToken } from '../../shared/security/signed-token.util';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { DocumentRegistryService } from '../document-registry/document-registry.service';
 import { getRequestIp } from '../../shared/utils/request-ip.util';
@@ -145,7 +145,7 @@ export class PublicDdsValidationController {
       this.recordSuspiciousSignals(['legacy_without_token'], resolvedCompanyId);
       throw new BadRequestException('Token de validação ausente.');
     }
-    const normalizedToken = assertValidSignedToken(
+    const normalizedToken = assertValidPublicValidationToken(
       token,
       'Token de validação inválido.',
     );

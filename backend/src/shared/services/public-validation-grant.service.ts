@@ -15,7 +15,10 @@ import {
 import { TenantService } from '../tenant/tenant.service';
 import { PublicValidationGrant } from '../entities/public-validation-grant.entity';
 import {
-  signValidationToken,
+  createShortValidationToken,
+  extractCompanyIdFromShortValidationToken,
+  hashPublicValidationToken,
+  isShortValidationTokenShape,
   ValidationTokenPayload,
   verifyValidationToken,
 } from '../security/validation-token.util';
@@ -63,6 +66,8 @@ export class PublicValidationGrantService {
     );
     const expiresAt = new Date(Date.now() + expiresInSeconds * 1000);
     const portal = String(input.portal || 'public_validation').trim();
+    const token = createShortValidationToken(companyId);
+    const tokenHash = hashPublicValidationToken(token);
 
     await this.tenantService.run(
       { companyId, isSuperAdmin: false, siteScope: 'all' },
@@ -74,6 +79,7 @@ export class PublicValidationGrantService {
             document_code: code,
             portal,
             document_id: input.documentId?.trim() || null,
+            token_hash: tokenHash,
             expires_at: expiresAt,
             revoked_at: null,
             disabled_at: null,
@@ -82,15 +88,7 @@ export class PublicValidationGrantService {
         ),
     );
 
-    return signValidationToken(
-      {
-        jti: grantId,
-        code,
-        companyId,
-        portal,
-      },
-      { expiresIn: expiresInSeconds },
-    );
+    return token;
   }
 
   async assertActiveToken(
@@ -104,12 +102,63 @@ export class PublicValidationGrantService {
       );
     }
 
-    // O token vai impresso no QR e não pode ser trocado depois. A assinatura é
-    // conferida aqui; o prazo, mais abaixo, pelo grant e pelo registro.
-    const payload = verifyValidationToken(token, { ignoreExpiration: true });
+    const normalizedToken = String(token || '').trim();
     const normalizedExpectedCode = String(expectedCode || '')
       .trim()
       .toUpperCase();
+    const allowedPortals = this.normalizeExpectedPortals(expectedPortal);
+
+    if (isShortValidationTokenShape(normalizedToken)) {
+      return this.assertActiveShortToken(
+        normalizedToken,
+        normalizedExpectedCode,
+        allowedPortals,
+      );
+    }
+
+    return this.assertActiveJwtToken(
+      normalizedToken,
+      normalizedExpectedCode,
+      allowedPortals,
+    );
+  }
+
+  private async assertActiveShortToken(
+    token: string,
+    normalizedExpectedCode: string,
+    allowedPortals: string[],
+  ): Promise<ValidationTokenPayload> {
+    const companyId = extractCompanyIdFromShortValidationToken(token);
+    const tokenHash = hashPublicValidationToken(token);
+
+    return this.tenantService.run(
+      { companyId, isSuperAdmin: false, siteScope: 'all' },
+      () =>
+        this.dataSource.transaction(async (manager) => {
+          const repository = manager.getRepository(PublicValidationGrant);
+          const grant = await repository
+            .createQueryBuilder('grant')
+            .setLock('pessimistic_write')
+            .where('grant.token_hash = :tokenHash', { tokenHash })
+            .getOne();
+
+          return this.validateGrantAndTouch(manager, repository, grant, {
+            expectedCompanyId: companyId,
+            expectedCode: normalizedExpectedCode,
+            allowedPortals,
+          });
+        }),
+    );
+  }
+
+  private async assertActiveJwtToken(
+    token: string,
+    normalizedExpectedCode: string,
+    allowedPortals: string[],
+  ): Promise<ValidationTokenPayload> {
+    // O token vai impresso no QR e não pode ser trocado depois. A assinatura é
+    // conferida aqui; o prazo, mais abaixo, pelo grant e pelo registro.
+    const payload = verifyValidationToken(token, { ignoreExpiration: true });
 
     if (
       normalizedExpectedCode &&
@@ -118,7 +167,6 @@ export class PublicValidationGrantService {
       throw new ForbiddenException('Token de validação inválido ou expirado.');
     }
 
-    const allowedPortals = this.normalizeExpectedPortals(expectedPortal);
     if (allowedPortals.length > 0 && !allowedPortals.includes(payload.portal)) {
       throw new ForbiddenException('Token de validação inválido ou expirado.');
     }
@@ -134,43 +182,56 @@ export class PublicValidationGrantService {
             .where('grant.id = :id', { id: payload.jti })
             .getOne();
 
-          if (!grant) {
-            throw new ForbiddenException(
-              'Token de validação inválido ou expirado.',
-            );
-          }
-
-          if (grant.revoked_at || grant.disabled_at) {
-            throw new ForbiddenException(
-              'Token de validação inválido ou expirado.',
-            );
-          }
-
-          if (
-            grant.company_id !== payload.companyId ||
-            grant.document_code.toUpperCase() !== payload.code.toUpperCase() ||
-            grant.portal !== payload.portal
-          ) {
-            throw new ForbiddenException(
-              'Token de validação inválido ou expirado.',
-            );
-          }
-
-          if (
-            grant.expires_at.getTime() <= Date.now() &&
-            !(await this.isStoredOfficialDocument(manager, grant))
-          ) {
-            throw new ForbiddenException(
-              'Token de validação inválido ou expirado.',
-            );
-          }
-
-          grant.last_validated_at = new Date();
-          await repository.save(grant);
-
-          return payload;
+          return this.validateGrantAndTouch(manager, repository, grant, {
+            expectedCompanyId: payload.companyId,
+            expectedCode: payload.code.toUpperCase(),
+            allowedPortals: [payload.portal],
+          });
         }),
     );
+  }
+
+  private async validateGrantAndTouch(
+    manager: EntityManager,
+    repository: Repository<PublicValidationGrant>,
+    grant: PublicValidationGrant | null,
+    expected: {
+      expectedCompanyId: string;
+      expectedCode: string;
+      allowedPortals: string[];
+    },
+  ): Promise<ValidationTokenPayload> {
+    if (!grant || grant.revoked_at || grant.disabled_at) {
+      throw new ForbiddenException('Token de validação inválido ou expirado.');
+    }
+
+    if (
+      grant.company_id.toLowerCase() !==
+        expected.expectedCompanyId.toLowerCase() ||
+      (expected.expectedCode &&
+        grant.document_code.toUpperCase() !== expected.expectedCode) ||
+      (expected.allowedPortals.length > 0 &&
+        !expected.allowedPortals.includes(grant.portal))
+    ) {
+      throw new ForbiddenException('Token de validação inválido ou expirado.');
+    }
+
+    if (
+      grant.expires_at.getTime() <= Date.now() &&
+      !(await this.isStoredOfficialDocument(manager, grant))
+    ) {
+      throw new ForbiddenException('Token de validação inválido ou expirado.');
+    }
+
+    grant.last_validated_at = new Date();
+    await repository.save(grant);
+
+    return {
+      jti: grant.id,
+      code: grant.document_code,
+      companyId: grant.company_id,
+      portal: grant.portal,
+    };
   }
 
   /**

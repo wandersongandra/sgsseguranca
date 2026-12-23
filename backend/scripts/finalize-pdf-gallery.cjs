@@ -600,6 +600,9 @@ function readLongTextCompleteness() {
 const expectedPageCounts = new Map([
   ['relatorio-mensal-api.pdf', 1],
   ['relatorio-fotografico-word-preview.pdf', 3],
+  ['dossie-colaborador-template.pdf', 2],
+  ['dossie-colaborador-backend-api.pdf', 2],
+  ['pt-template-final.pdf', 8],
 ]);
 
 function readRecords(file) {

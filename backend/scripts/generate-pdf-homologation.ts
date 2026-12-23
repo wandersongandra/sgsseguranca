@@ -41,8 +41,8 @@ function installFrozenClock(): void {
 installFrozenClock();
 
 // Homologation is a standalone Node process, so it has no browser origin.
-process.env.NEXT_PUBLIC_APP_URL ??= 'https://sgs.test.invalid';
-process.env.NEXT_PUBLIC_API_URL ??= 'https://sgs.test.invalid';
+process.env.NEXT_PUBLIC_APP_URL ??= 'https://app.sgsseguranca.invalid';
+process.env.NEXT_PUBLIC_API_URL ??= 'https://app.sgsseguranca.invalid';
 
 const rdoEvidenceImage =
   'data:image/jpeg;base64,' +
@@ -252,69 +252,78 @@ const galleryTemplateMetadata: Record<
   },
 };
 
+// Gera tokens sintéticos determinísticos de 43 caracteres no mesmo formato
+// emitido por PublicValidationGrantService (base64url de 16B company_id + 16B).
+function makeSyntheticShortToken(index: number): string {
+  const companyBytes = Buffer.from('11111111111141118111111111111111', 'hex');
+  const randomLikeBytes = Buffer.alloc(16, 0x40 + index);
+  randomLikeBytes.writeUInt32BE(0x20260000 + index, 0);
+  return Buffer.concat([companyBytes, randomLikeBytes]).toString('base64url');
+}
+
 const VALIDATION_CONTEXT_FIXTURES: Record<
   string,
   { documentCode: string; token: string }
 > = {
   'pts/pt-homolog-001': {
     documentCode: 'PT-2026-014',
-    token: 'homolog-token-pt-2026-014',
+    token: makeSyntheticShortToken(1),
   },
   'pts/pt-homolog-long-001': {
     documentCode: 'PT-2026-LONG-001',
-    token: 'homolog-token-pt-2026-long-001',
+    token: makeSyntheticShortToken(2),
   },
   'checklists/chk-homolog-001': {
     documentCode: 'CHK-2026-52-A1B2C301',
-    token: 'homolog-token-chk-2026-52-a1b2c301',
+    token: makeSyntheticShortToken(3),
   },
   'checklists/chk-homolog-long-001': {
     documentCode: 'CHK-2026-52-A1B2C302',
-    token: 'homolog-token-chk-2026-52-a1b2c302',
+    token: makeSyntheticShortToken(4),
   },
   'audits/aud-homolog-001': {
     documentCode: 'AUDIT-2026-52-A1B2C303',
-    token: 'homolog-token-audit-2026-52-a1b2c303',
+    token: makeSyntheticShortToken(5),
   },
   'dds/dds-homolog-001': {
     documentCode: 'DDS-2026-52-A1B2C304',
-    token: 'homolog-token-dds-2026-52-a1b2c304',
+    token: makeSyntheticShortToken(6),
   },
   'trainings/trn-homolog-001': {
     documentCode: 'TRN-2026-52-A1B2C305',
-    token: 'homolog-token-trn-2026-52-a1b2c305',
+    token: makeSyntheticShortToken(7),
   },
   'trainings/trn-homolog-002': {
     documentCode: 'TRN-2026-52-A1B2C312',
-    token: 'homolog-token-trn-2026-52-a1b2c312',
+    token: makeSyntheticShortToken(8),
   },
   'rdos/rdo-homolog-001': {
     documentCode: 'RDO-2026-12-A1B2C306',
-    token: 'homolog-token-rdo-2026-12-a1b2c306',
+    token: makeSyntheticShortToken(9),
   },
   'rdos/rdo-homolog-long-001': {
     documentCode: 'RDO-2026-12-A1B2C307',
-    token: 'homolog-token-rdo-2026-12-a1b2c307',
+    token: makeSyntheticShortToken(10),
   },
   'arrs/arr-template-sintetico-001': {
     documentCode: 'ARR-2026-52-A1B2C308',
-    token: 'homolog-token-arr-2026-52-a1b2c308',
+    token: makeSyntheticShortToken(11),
   },
   'cats/cat-template-sintetico-001': {
     documentCode: 'CAT-2026-A1B2C309',
-    token: 'homolog-token-cat-2026-a1b2c309',
+    token: makeSyntheticShortToken(12),
   },
   'dids/did-template-sintetico-001': {
     documentCode: 'DID-2026-52-A1B2C30A',
-    token: 'homolog-token-did-2026-52-a1b2c30a',
+    token: makeSyntheticShortToken(13),
   },
   'dossiers/employee/dossie-colaborador-sintetico-001': {
     documentCode: 'DOS-EMP-A1B2C30B',
-    token: 'homolog-token-dos-emp-a1b2c30b',
+    token: makeSyntheticShortToken(14),
   },
   'dossiers/site/dossie-unidade-sintetica-001': {
     documentCode: 'DOS-SIT-A1B2C30C',
-    token: 'homolog-token-dos-sit-a1b2c30c',
+    token: makeSyntheticShortToken(15),
   },
 };
 

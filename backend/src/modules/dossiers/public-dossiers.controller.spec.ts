@@ -84,4 +84,37 @@ describe('PublicDossiersController', () => {
       publicValidationGrantService.assertActiveToken,
     ).not.toHaveBeenCalled();
   });
+
+  it('aceita token curto de 43 caracteres sem pontos', async () => {
+    const shortToken = Buffer.from(
+      '11111111111141118111111111111111abcdef0123456789abcdef0123456789',
+      'hex',
+    ).toString('base64url');
+    (dossiersService.validateByCode as jest.Mock).mockResolvedValue({
+      valid: true,
+      code: 'DOS-EMP-ABCDEF12',
+    });
+    (
+      publicValidationGrantService.assertActiveToken as jest.Mock
+    ).mockResolvedValue({
+      jti: 'grant-1',
+      code: 'DOS-EMP-ABCDEF12',
+      companyId: 'tenant-1',
+    });
+
+    await expect(
+      controller.validateByCode({
+        code: 'DOS-EMP-ABCDEF12',
+        token: shortToken,
+      }),
+    ).resolves.toEqual({
+      valid: true,
+      code: 'DOS-EMP-ABCDEF12',
+    });
+    expect(publicValidationGrantService.assertActiveToken).toHaveBeenCalledWith(
+      shortToken,
+      'DOS-EMP-ABCDEF12',
+      'dossier_public_validation',
+    );
+  });
 });

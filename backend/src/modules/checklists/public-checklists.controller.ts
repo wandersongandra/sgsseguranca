@@ -5,7 +5,7 @@ import { ChecklistsService } from './checklists.service';
 import { Throttle } from '@nestjs/throttler';
 import { PublicValidationQueryDto } from '../../shared/dto/public-validation-query.dto';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
-import { assertValidSignedToken } from '../../shared/security/signed-token.util';
+import { assertValidPublicValidationToken } from '../../shared/security/signed-token.util';
 
 @Controller('public/checklists')
 export class PublicChecklistsController {
@@ -28,7 +28,7 @@ export class PublicChecklistsController {
     if (!token || !token.trim()) {
       throw new BadRequestException('Token de validação ausente.');
     }
-    const normalizedToken = assertValidSignedToken(
+    const normalizedToken = assertValidPublicValidationToken(
       token,
       'Token de validação inválido.',
     );

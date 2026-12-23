@@ -31,6 +31,11 @@ import type { Redis } from 'ioredis';
 import { REDIS_CLIENT_RATE_LIMIT } from '../../src/shared/redis/redis.constants';
 import type { Type } from '@nestjs/common';
 import { PublicValidationGrant } from '../../src/shared/entities/public-validation-grant.entity';
+import {
+  extractCompanyIdFromShortValidationToken,
+  hashPublicValidationToken,
+  isShortValidationTokenShape,
+} from '../../src/shared/security/validation-token.util';
 import { RedisService } from '../../src/shared/redis/redis.service';
 import { TenantService } from '../../src/shared/tenant/tenant.service';
 import { TestApp, type LoginSession } from '../helpers/test-app';
@@ -40,7 +45,7 @@ import { SYNTHETIC_SIGNATURE_DATA_URL } from './synthetic-signature';
 // Public validation tokens need a signing secret. A synthetic one is used when
 // the environment does not provide it (read at call time by the server).
 process.env.VALIDATION_TOKEN_SECRET ||= randomBytes(32).toString('hex');
-process.env.NEXT_PUBLIC_APP_URL ||= 'https://sgs.test.invalid';
+process.env.NEXT_PUBLIC_APP_URL ||= 'https://app.sgsseguranca.invalid';
 
 export type StepKind =
   'issue' | 'transition' | 'validate' | 'read' | 'deny' | 'setup';
@@ -908,13 +913,28 @@ export async function agePrintedToken(
   kit: FlowKit,
   token: string,
 ): Promise<string> {
+  const deadline = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  if (isShortValidationTokenShape(token)) {
+    const companyId = extractCompanyIdFromShortValidationToken(token);
+    const tokenHash = hashPublicValidationToken(token);
+    const updated = await kit.runInTenant(companyId, () =>
+      kit
+        .getService(DataSource)
+        .getRepository(PublicValidationGrant)
+        .update({ token_hash: tokenHash }, { expires_at: deadline }),
+    );
+    if (updated.affected !== 1) {
+      throw new Error('the printed token has no grant');
+    }
+    return token;
+  }
+
   const { jti, code, companyId, portal } = jwt.decode(token) as {
     jti: string;
     code: string;
     companyId: string;
     portal: string;
   };
-  const deadline = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const updated = await kit.runInTenant(companyId, () =>
     kit
       .getService(DataSource)
@@ -1202,7 +1222,7 @@ function extractUrlContinuationFragment(
   if (/^\d+\/\d+$/.test(fragment)) return null;
   if (/^[0-9a-f]{32,64}$/i.test(fragment)) return null;
   if (
-    /^(?:Validar|Codigo|Código|Emitido|Este|Tenant|Pagina|Página|SGS|Hash|Documento|Verificacao|Verificação)/i.test(
+    /^(?:Validar\b(?!\/)|C[oó]digo\b|Emitido\b|Este\b|Tenant\b|P[aá]gina\b|SGS$|Hash\b|Documento\b|Verifica[cç][aã]o\b|Status:)/i.test(
       fragment,
     )
   ) {
@@ -1219,7 +1239,7 @@ function parsePrintedValidationCandidate(
 ): { path: string; code: string; token: string } | null {
   const parseable = /^https?:\/\//i.test(candidate)
     ? candidate
-    : `https://sgs.test.invalid${candidate}`;
+    : `https://app.sgsseguranca.invalid${candidate}`;
   let parsed: URL;
   try {
     parsed = new URL(parseable);
@@ -1280,7 +1300,7 @@ function rejoinWrappedUrl(
   return continuation;
 }
 
-function extractPrintedValidationTarget(
+export function extractPrintedValidationTarget(
   rawText: string,
 ): { path: string; code: string; token: string } | null {
   const normalized = rawText.replace(/\r\n/g, '\n').replace(/&amp;/g, '&');
@@ -1288,7 +1308,7 @@ function extractPrintedValidationTarget(
 
   for (let i = 0; i < lines.length; i += 1) {
     const startMatch =
-      /(?:https?:\/\/[^\s"'<>]+)?(?:\/validar\/|\/public\/aprs\/verify|\/verify)[^\s"'<>]*/i.exec(
+      /(?:https?:\/\/[^\s"'<>]*|\/(?:validar\/|public\/aprs\/verify|verify)[^\s"'<>]*)/i.exec(
         lines[i],
       );
     if (!startMatch) continue;

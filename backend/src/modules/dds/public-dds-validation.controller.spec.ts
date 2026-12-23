@@ -285,4 +285,39 @@ describe('PublicDdsValidationController', () => {
       'success',
     );
   });
+
+  it('aceita token curto de 43 caracteres sem pontos e rejeita token malformado com 400', async () => {
+    const shortToken = Buffer.from(
+      '11111111111141118111111111111111abcdef0123456789abcdef0123456789',
+      'hex',
+    ).toString('base64url');
+    (documentRegistryService.validatePublicCode as jest.Mock).mockResolvedValue(
+      {
+        valid: true,
+        code: 'DDS-SHORT',
+        dds: { tema: 'DDS Curto' },
+      },
+    );
+    (
+      publicValidationGrantService.assertActiveToken as jest.Mock
+    ).mockResolvedValue({
+      jti: 'grant-short',
+      code: 'DDS-SHORT',
+      companyId: 'tenant-1',
+    });
+
+    await expect(
+      controller.validateByCode(
+        { code: 'DDS-SHORT', token: shortToken },
+        makeRequest(),
+      ),
+    ).resolves.toMatchObject({ valid: true, code: 'DDS-SHORT' });
+
+    await expect(
+      controller.validateByCode(
+        { code: 'DDS-SHORT', token: 'token-bruto' },
+        makeRequest(),
+      ),
+    ).rejects.toThrow('Token de validação inválido.');
+  });
 });
