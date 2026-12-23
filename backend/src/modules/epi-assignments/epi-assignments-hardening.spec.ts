@@ -231,13 +231,17 @@ describe('CreateEpiAssignmentDto — achado M2', () => {
 });
 
 describe('EpiSignatureInputDto — achado M2', () => {
-  it('rejeita signature_data acima de 400_000 caracteres', async () => {
+  it('rejeita signature_data acima de 400_000 caracteres com mensagem em pt-BR', async () => {
     const dto = plainToInstance(EpiSignatureInputDto, {
       signature_data: 'x'.repeat(400_001),
       signature_type: 'drawn',
     });
     const errors = await validate(dto);
-    expect(errors.some((e) => e.property === 'signature_data')).toBe(true);
+    const sigError = errors.find((e) => e.property === 'signature_data');
+    expect(sigError).toBeDefined();
+    expect(Object.values(sigError?.constraints ?? {}).join(' ')).toMatch(
+      /400\.000|caracteres|assinatura/i,
+    );
   });
 
   it('rejeita signer_name acima de 200 caracteres', async () => {

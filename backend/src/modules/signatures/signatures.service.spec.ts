@@ -133,6 +133,11 @@ describe('SignaturesService', () => {
       .fn()
       .mockResolvedValue(null as Record<string, unknown> | null),
   };
+  const trainingRepository = {
+    findOne: jest
+      .fn()
+      .mockResolvedValue(null as Record<string, unknown> | null),
+  };
 
   const dataSource = {
     query: jest.fn(() => Promise.resolve([{ count: '0' }])),
@@ -171,6 +176,7 @@ describe('SignaturesService', () => {
       if (entity === Training) {
         return {
           createQueryBuilder: jest.fn(() => trainingScopeQueryBuilder),
+          findOne: trainingRepository.findOne,
         };
       }
 
@@ -368,6 +374,136 @@ describe('SignaturesService', () => {
       'Assinaturas de PT devem usar o endpoint específico da PT.',
     );
     expect(repository.manager.transaction).not.toHaveBeenCalled();
+  });
+
+  it('recusa assinatura de treinamento pelo endpoint genérico (TRAINING e TREINAMENTO)', async () => {
+    for (const documentType of ['TRAINING', 'TREINAMENTO']) {
+      await expect(
+        service.create(
+          {
+            document_id: 'training-1',
+            document_type: documentType,
+            user_id: 'worker-1',
+            signature_data: 'data:image/png;base64,AAAA',
+            type: 'drawn',
+          },
+          'tst-1',
+        ),
+      ).rejects.toThrow(
+        'Assinaturas de treinamento devem usar o endpoint específico do treinamento.',
+      );
+    }
+    expect(repository.manager.transaction).not.toHaveBeenCalled();
+  });
+
+  it('recusa remoção e substituição genéricas de assinatura de treinamento', async () => {
+    repository.findOne.mockResolvedValue({
+      id: 'signature-training-1',
+      document_id: 'training-1',
+      document_type: 'TRAINING',
+      company_id: 'company-1',
+      user_id: 'worker-1',
+      signature_data_key: null,
+    });
+
+    await expect(
+      service.remove('signature-training-1', 'tst-1'),
+    ).rejects.toThrow(
+      'Assinaturas de treinamento devem usar o endpoint específico do treinamento.',
+    );
+    await expect(
+      service.removeByDocument('training-1', 'TRAINING', 'tst-1'),
+    ).rejects.toThrow(
+      'Assinaturas de treinamento devem usar o endpoint específico do treinamento.',
+    );
+    await expect(
+      service.replaceDocumentSignatures({
+        document_id: 'training-1',
+        document_type: 'TRAINING',
+        company_id: 'company-1',
+        authenticated_user_id: 'tst-1',
+        signatures: [],
+      }),
+    ).rejects.toThrow(
+      'Assinaturas de treinamento devem usar o endpoint específico do treinamento.',
+    );
+    expect(repository.softDelete).not.toHaveBeenCalled();
+  });
+
+  it('createWithManager aceita TRAINING, grava a pessoa como signatária e registra quem capturou', async () => {
+    trainingScopeQueryBuilder.getRawOne.mockResolvedValue({
+      company_id: 'company-1',
+      site_id: 'site-1',
+    });
+    trainingRepository.findOne.mockResolvedValue({
+      id: 'training-1',
+      company_id: 'company-1',
+      nome: 'NR-35 Trabalho em Altura',
+      nr_codigo: 'NR-35',
+      pdf_file_key: null,
+      updated_at: new Date('2026-12-22T12:00:00.000Z'),
+    });
+    const manager = {
+      getRepository: jest.fn(() => transactionalRepository),
+    } as unknown as EntityManager;
+
+    const saved = await service.createWithManager(
+      {
+        document_id: 'training-1',
+        document_type: 'TRAINING',
+        user_id: 'worker-1',
+        signer_user_id: 'worker-1',
+        signature_data: 'data:image/png;base64,AAAA',
+        type: 'drawn',
+        company_id: 'company-1',
+      },
+      'tst-capturer-1',
+      manager,
+      'worker-1',
+    );
+
+    expect(saved.user_id).toBe('worker-1');
+    expect(saved.document_type).toBe('TRAINING');
+    expect(saved.integrity_payload).toMatchObject({
+      proof_scope: SIGNATURE_PROOF_SCOPES.DOCUMENT_REVISION,
+      user_id: 'worker-1',
+      captured_by_user_id: 'tst-capturer-1',
+    });
+  });
+
+  it('createWithManager recusa TRAINING quando já existe PDF final emitido', async () => {
+    trainingScopeQueryBuilder.getRawOne.mockResolvedValue({
+      company_id: 'company-1',
+      site_id: 'site-1',
+    });
+    trainingRepository.findOne.mockResolvedValue({
+      id: 'training-1',
+      company_id: 'company-1',
+      nome: 'NR-35',
+      nr_codigo: 'NR-35',
+      pdf_file_key: 'documents/company-1/trainings/training-1/final.pdf',
+      updated_at: new Date('2026-12-22T12:00:00.000Z'),
+    });
+    const manager = {
+      getRepository: jest.fn(() => transactionalRepository),
+    } as unknown as EntityManager;
+
+    await expect(
+      service.createWithManager(
+        {
+          document_id: 'training-1',
+          document_type: 'TRAINING',
+          user_id: 'worker-1',
+          signer_user_id: 'worker-1',
+          signature_data: 'data:image/png;base64,AAAA',
+          type: 'drawn',
+          company_id: 'company-1',
+        },
+        'tst-capturer-1',
+        manager,
+        'worker-1',
+      ),
+    ).rejects.toThrow(/PDF final/i);
   });
 
   it('rejeita replay de assinatura DDS direta para o mesmo participante', async () => {

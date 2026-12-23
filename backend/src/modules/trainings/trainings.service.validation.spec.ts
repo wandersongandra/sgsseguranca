@@ -1,12 +1,20 @@
-﻿import { BadRequestException, NotFoundException } from '@nestjs/common';
+﻿import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { TrainingsService } from './trainings.service';
 import { Training } from './entities/training.entity';
+import { Signature } from '../signatures/entities/signature.entity';
 import { UpdateTrainingDto } from './dto/update-training.dto';
 import { StaleEntityVersionException } from '../../shared/database/row-version.util';
 
 const COMPANY_ID = 'company-uuid-1';
 const SITE_ID = 'site-uuid-1';
 const USER_ID = 'user-uuid-1';
+const TECH_LEAD_ID = 'tech-lead-uuid-1';
+const CAPTURER_ID = 'tst-capturer-uuid-1';
 
 const makeTraining = (overrides: Partial<Training> = {}): Training =>
   ({
@@ -18,6 +26,7 @@ const makeTraining = (overrides: Partial<Training> = {}): Training =>
     data_conclusao: '2025-01-10' as unknown as Date,
     data_vencimento: '2026-01-10' as unknown as Date,
     carga_horaria: 8,
+    row_version: 1,
     ...overrides,
   }) as Training;
 
@@ -25,17 +34,22 @@ const makeService = (opts: { companyWideAccess?: boolean } = {}) => {
   const { companyWideAccess = true } = opts;
 
   const userRepo = { findOne: jest.fn().mockResolvedValue({ id: USER_ID }) };
+  const signatureRepo = {
+    find: jest.fn().mockResolvedValue([]),
+  };
   // `Training` resolve para o repositório de treinamentos (leitura com lock de
-  // `row_version` e `save` da gravação); as demais entities, para o de usuários.
-  // Declarado antes de `manager` e preenchido logo abaixo.
+  // `row_version` e `save` da gravação); `Signature` para assinaturas; as demais
+  // entities, para o de usuários. Declarado antes de `manager` e preenchido logo abaixo.
   const trainingsRepositoryRef: { current?: unknown } = {};
   const manager: {
     getRepository: jest.Mock;
     transaction: jest.Mock;
   } = {
-    getRepository: jest.fn((entity: unknown) =>
-      entity === Training ? trainingsRepositoryRef.current : userRepo,
-    ),
+    getRepository: jest.fn((entity: unknown) => {
+      if (entity === Training) return trainingsRepositoryRef.current;
+      if (entity === Signature) return signatureRepo;
+      return userRepo;
+    }),
     transaction: jest.fn((callback: (m: unknown) => unknown) =>
       callback(manager),
     ),
@@ -84,11 +98,26 @@ const makeService = (opts: { companyWideAccess?: boolean } = {}) => {
     removeFinalDocumentReference: jest.fn(),
   };
   const documentRegistryService = {
+    findByDocument: jest.fn().mockResolvedValue(null),
     findByEntityId: jest.fn().mockResolvedValue(null),
     upsertFromEntityEvent: jest.fn().mockResolvedValue(undefined),
   };
   const signaturesService = {
     findByDocument: jest.fn().mockResolvedValue([]),
+    findSignerIds: jest.fn().mockResolvedValue(new Set<string>()),
+    createWithManager: jest.fn((input: { user_id: string; type: string }) =>
+      Promise.resolve({
+        id: `sig-${input.user_id}`,
+        user_id: input.user_id,
+        type: input.type,
+        signature_data_key: null,
+      }),
+    ),
+    removeByDocumentSystem: jest.fn().mockResolvedValue({
+      removedCount: 1,
+      evidenceFiles: [],
+    }),
+    cleanupRemovedSignatureEvidence: jest.fn().mockResolvedValue(undefined),
   };
 
   const service = new TrainingsService(
@@ -106,8 +135,11 @@ const makeService = (opts: { companyWideAccess?: boolean } = {}) => {
     trainingsRepository,
     tenantService,
     userRepo,
+    signatureRepo,
+    manager,
     queryBuilderBase,
     documentGovernanceService,
+    documentRegistryService,
     signaturesService,
   };
 };
@@ -146,6 +178,7 @@ describe('TrainingsService — validações de cadastro', () => {
     it('aceita quando data_vencimento > data_conclusao', async () => {
       const { service, trainingsRepository } = makeService();
       trainingsRepository.save.mockResolvedValueOnce(makeTraining());
+      trainingsRepository.findOne.mockResolvedValueOnce(makeTraining());
 
       await expect(
         service.create({
@@ -160,6 +193,7 @@ describe('TrainingsService — validações de cadastro', () => {
     it('aceita quando apenas data_conclusao é fornecida (sem data_vencimento)', async () => {
       const { service, trainingsRepository } = makeService();
       trainingsRepository.save.mockResolvedValueOnce(makeTraining());
+      trainingsRepository.findOne.mockResolvedValueOnce(makeTraining());
 
       await expect(
         service.create({
@@ -173,6 +207,7 @@ describe('TrainingsService — validações de cadastro', () => {
     it('aceita quando apenas data_vencimento é fornecida (sem data_conclusao)', async () => {
       const { service, trainingsRepository } = makeService();
       trainingsRepository.save.mockResolvedValueOnce(makeTraining());
+      trainingsRepository.findOne.mockResolvedValueOnce(makeTraining());
 
       await expect(
         service.create({
@@ -198,6 +233,7 @@ describe('TrainingsService — validações de cadastro', () => {
     it('persiste com company_id do tenant autenticado, não do payload', async () => {
       const { service, trainingsRepository } = makeService();
       trainingsRepository.save.mockResolvedValueOnce(makeTraining());
+      trainingsRepository.findOne.mockResolvedValueOnce(makeTraining());
 
       await service.create({
         nome: 'NR-35',
@@ -257,8 +293,9 @@ describe('TrainingsService — validações de cadastro', () => {
 
         await service.update('training-uuid-1', { nome: 'Novo nome' });
 
-        // 1ª chamada: leitura do serviço; 2ª: leitura com lock do guard.
-        expect(trainingsRepository.findOne).toHaveBeenLastCalledWith(
+        // 1ª chamada: leitura do serviço; 2ª: leitura com lock do guard; 3ª: recarga pós-save.
+        expect(trainingsRepository.findOne).toHaveBeenNthCalledWith(
+          2,
           expect.objectContaining({
             where: { id: 'training-uuid-1' },
             select: { id: true, row_version: true },
@@ -266,6 +303,9 @@ describe('TrainingsService — validações de cadastro', () => {
           }),
         );
         expect(trainingsRepository.save).toHaveBeenCalledTimes(1);
+        expect(
+          trainingsRepository.findOne.mock.invocationCallOrder[1],
+        ).toBeLessThan(trainingsRepository.save.mock.invocationCallOrder[0]);
       });
 
       it('409 e nada gravado quando um attachPdf (ou outra edição) confirmou depois da leitura', async () => {
@@ -442,6 +482,7 @@ describe('TrainingsService — validações de cadastro', () => {
         companyWideAccess: true,
       });
       trainingsRepository.save.mockResolvedValueOnce(makeTraining());
+      trainingsRepository.findOne.mockResolvedValueOnce(makeTraining());
 
       await expect(
         service.create({ nome: 'NR-35', user_id: USER_ID } as never),
@@ -596,5 +637,387 @@ describe('TrainingsService — validações de cadastro', () => {
     await expect(
       service.update(training.id, { nome: 'Outro treinamento' }),
     ).rejects.toThrow('Treinamento assinado não pode ser alterado');
+    expect(signaturesService.findByDocument).toHaveBeenCalledWith(
+      training.id,
+      'TRAINING',
+    );
+  });
+
+  describe('assinaturas dedicadas (PUT /trainings/:id/signatures) e reset de assinatura', () => {
+    it('grava assinaturas do trabalhador e do responsável técnico via createWithManager com a pessoa como signatária', async () => {
+      const { service, trainingsRepository, signaturesService, manager } =
+        makeService();
+      const training = makeTraining({
+        responsavel_tecnico_id: TECH_LEAD_ID,
+      });
+      trainingsRepository.findOne.mockResolvedValue(training);
+
+      const result = await service.replaceSignatures(
+        training.id,
+        {
+          signatures: [
+            {
+              user_id: USER_ID,
+              signature_data: 'data:image/png;base64,WORKER',
+              type: 'drawn',
+            },
+            {
+              user_id: TECH_LEAD_ID,
+              signature_data: '1234',
+              type: 'hmac',
+              pin: '1234',
+            },
+          ],
+        },
+        CAPTURER_ID,
+      );
+
+      expect(result).toMatchObject({
+        entityId: training.id,
+        replaced: 2,
+      });
+      expect(signaturesService.createWithManager).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          document_id: training.id,
+          document_type: 'TRAINING',
+          user_id: USER_ID,
+          signer_user_id: USER_ID,
+          type: 'drawn',
+          signature_data: 'data:image/png;base64,WORKER',
+        }),
+        CAPTURER_ID,
+        manager,
+        USER_ID,
+      );
+      expect(signaturesService.createWithManager).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          document_id: training.id,
+          document_type: 'TRAINING',
+          user_id: TECH_LEAD_ID,
+          signer_user_id: TECH_LEAD_ID,
+          type: 'hmac',
+          signature_data: 'HMAC_PENDING',
+          pin: '1234',
+        }),
+        CAPTURER_ID,
+        manager,
+        TECH_LEAD_ID,
+      );
+    });
+
+    it('recusa signatário que não é nem o trabalhador nem o responsável técnico', async () => {
+      const { service, trainingsRepository, signaturesService } = makeService();
+      trainingsRepository.findOne.mockResolvedValue(
+        makeTraining({ responsavel_tecnico_id: TECH_LEAD_ID }),
+      );
+
+      await expect(
+        service.replaceSignatures(
+          'training-uuid-1',
+          {
+            signatures: [
+              {
+                user_id: 'terceiro-uuid',
+                signature_data: 'data:image/png;base64,AAAA',
+                type: 'drawn',
+              },
+            ],
+          },
+          CAPTURER_ID,
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(signaturesService.createWithManager).not.toHaveBeenCalled();
+    });
+
+    it('permite adicionar a assinatura do responsável técnico sem sobrescrever a do trabalhador já gravada, mas recusa reescrever quem já assinou', async () => {
+      const { service, trainingsRepository, signatureRepo, signaturesService } =
+        makeService();
+      trainingsRepository.findOne.mockResolvedValue(
+        makeTraining({ responsavel_tecnico_id: TECH_LEAD_ID }),
+      );
+      signatureRepo.find.mockResolvedValue([
+        { id: 'sig-worker', user_id: USER_ID, signature_data_key: null },
+      ]);
+
+      await expect(
+        service.replaceSignatures(
+          'training-uuid-1',
+          {
+            signatures: [
+              {
+                user_id: USER_ID,
+                signature_data: 'data:image/png;base64,NEW',
+                type: 'drawn',
+              },
+            ],
+          },
+          CAPTURER_ID,
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      const added = await service.replaceSignatures(
+        'training-uuid-1',
+        {
+          signatures: [
+            {
+              user_id: TECH_LEAD_ID,
+              signature_data: 'data:image/png;base64,TECH',
+              type: 'drawn',
+            },
+          ],
+        },
+        CAPTURER_ID,
+      );
+      expect(added.replaced).toBe(1);
+      expect(signaturesService.createWithManager).toHaveBeenCalledTimes(1);
+    });
+
+    it('recusa assinar treinamento com PDF final emitido', async () => {
+      const { service, trainingsRepository, signaturesService } = makeService();
+      trainingsRepository.findOne.mockResolvedValue(
+        makeTraining({ pdf_file_key: 'documents/company-1/t-1.pdf' }),
+      );
+
+      await expect(
+        service.replaceSignatures(
+          'training-uuid-1',
+          {
+            signatures: [
+              {
+                user_id: USER_ID,
+                signature_data: 'data:image/png;base64,AAAA',
+                type: 'drawn',
+              },
+            ],
+          },
+          CAPTURER_ID,
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(signaturesService.createWithManager).not.toHaveBeenCalled();
+    });
+
+    it('permite alterar os quatro campos de auditoria em treinamento assinado sem resetar assinaturas', async () => {
+      const { service, trainingsRepository, signaturesService } = makeService();
+      const training = makeTraining({ row_version: 4 });
+      trainingsRepository.findOne
+        .mockResolvedValueOnce(training)
+        .mockResolvedValueOnce({ id: training.id, row_version: 4 })
+        .mockResolvedValueOnce(training);
+      signaturesService.findByDocument.mockResolvedValue([
+        { id: 'sig-1', user_id: USER_ID },
+      ]);
+
+      await expect(
+        service.update(training.id, {
+          auditado_por_id: 'auditor-uuid-1',
+          data_auditoria: '2026-12-20',
+          resultado_auditoria: 'Conforme',
+          notas_auditoria: 'Auditoria concluída.',
+        }),
+      ).resolves.toBeDefined();
+
+      expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
+      expect(trainingsRepository.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('exige confirm_signature_reset: true ao alterar campo assinado e faz soft-delete na mesma transação quando confirmado', async () => {
+      const { service, trainingsRepository, signaturesService, manager } =
+        makeService();
+      const training = makeTraining({ row_version: 4 });
+      trainingsRepository.findOne
+        .mockResolvedValueOnce(training)
+        .mockResolvedValueOnce(training)
+        .mockResolvedValueOnce({ id: training.id, row_version: 4 })
+        .mockResolvedValueOnce(
+          makeTraining({ row_version: 5, local_realizacao: 'Novo local' }),
+        );
+      signaturesService.findByDocument.mockResolvedValue([
+        { id: 'sig-1', user_id: USER_ID },
+      ]);
+      const evidence = [
+        { id: 'sig-1', signature_data_key: 'documents/c1/sig-1.dat' },
+      ];
+      signaturesService.removeByDocumentSystem.mockResolvedValueOnce({
+        removedCount: 1,
+        evidenceFiles: evidence,
+      });
+
+      let rejectedError: unknown;
+      try {
+        await service.update(training.id, { local_realizacao: 'Novo local' });
+      } catch (err) {
+        rejectedError = err;
+      }
+      expect(rejectedError).toBeInstanceOf(BadRequestException);
+      const response = (rejectedError as BadRequestException).getResponse() as {
+        signatureResetReasons?: unknown;
+        details?: { signatureResetReasons?: string[] };
+      };
+      expect(response.signatureResetReasons).toBeUndefined();
+      expect(response.details).toEqual({
+        signatureResetReasons: ['local_realizacao_changed'],
+      });
+      expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
+
+      await service.update(training.id, {
+        local_realizacao: 'Novo local',
+        confirm_signature_reset: true,
+      });
+
+      expect(signaturesService.removeByDocumentSystem).toHaveBeenCalledWith(
+        manager,
+        training.id,
+        'TRAINING',
+        expect.objectContaining({ companyId: COMPANY_ID }),
+      );
+      expect(
+        signaturesService.cleanupRemovedSignatureEvidence,
+      ).toHaveBeenCalledWith(evidence, training.id);
+    });
+
+    it('valida responsavel_tecnico_id na mesma empresa ao criar treinamento', async () => {
+      const { service, userRepo, trainingsRepository } = makeService();
+      userRepo.findOne
+        .mockResolvedValueOnce({ id: USER_ID })
+        .mockResolvedValueOnce(null);
+
+      await expect(
+        service.create({
+          nome: 'NR-35',
+          user_id: USER_ID,
+          data_conclusao: '2026-01-01',
+          data_vencimento: '2027-01-01',
+          responsavel_tecnico_id: 'foreign-tech-lead',
+        }),
+      ).rejects.toThrow(NotFoundException);
+      expect(trainingsRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('retorna certificate_readiness em findOne usando a função única de NR-1', async () => {
+      const { service, trainingsRepository, signaturesService } = makeService();
+      trainingsRepository.findOne.mockResolvedValueOnce(
+        makeTraining({
+          user: { id: USER_ID, nome: 'Trabalhador Sintético' } as never,
+          conteudo_programatico: 'Conteúdo NR-35',
+          local_realizacao: 'Sala 1',
+          instrutores: [{ nome: 'Instrutor', qualificacao: 'Eng. SST' }],
+          responsavel_tecnico_id: TECH_LEAD_ID,
+          responsavel_tecnico: { id: TECH_LEAD_ID, nome: 'RT' } as never,
+        }),
+      );
+      signaturesService.findSignerIds.mockResolvedValueOnce(
+        new Set([USER_ID, TECH_LEAD_ID]),
+      );
+
+      const found = await service.findOne('training-uuid-1');
+
+      expect(found.certificate_readiness).toEqual({
+        eligibleForCertificate: true,
+        missingFields: [],
+        documentTitle: 'CERTIFICADO DE TREINAMENTO',
+        notice: null,
+      });
+    });
+
+    it('recarrega o treinamento com user em create() para não acusar falta de Nome do trabalhador', async () => {
+      const { service, trainingsRepository } = makeService();
+      const savedWithoutUser = makeTraining({ user: undefined });
+      const reloadedWithUser = makeTraining({
+        user: { id: USER_ID, nome: 'Trabalhador Sintético' } as never,
+      });
+      trainingsRepository.save.mockResolvedValueOnce(savedWithoutUser);
+      trainingsRepository.findOne.mockResolvedValueOnce(reloadedWithUser);
+
+      const created = await service.create({
+        nome: 'NR-35 Trabalho em Altura',
+        user_id: USER_ID,
+        data_conclusao: '2026-01-01',
+        data_vencimento: '2027-01-01',
+      });
+
+      expect(created.user?.nome).toBe('Trabalhador Sintético');
+      expect(created.certificate_readiness?.missingFields).not.toContain(
+        'Nome do trabalhador',
+      );
+    });
+
+    it('recarrega o treinamento em update() ao trocar user_id e remove responsavel_tecnico com delete ao trocar RT de A para B', async () => {
+      const { service, trainingsRepository } = makeService();
+      const otherWorkerId = 'user-uuid-2';
+      const techLeadBId = 'tech-lead-uuid-2';
+      const initialTraining = makeTraining({
+        row_version: 4,
+        user: { id: USER_ID, nome: 'Trabalhador A' } as never,
+        responsavel_tecnico_id: TECH_LEAD_ID,
+        responsavel_tecnico: { id: TECH_LEAD_ID, nome: 'RT A' } as never,
+      });
+      const reloadedAfterSave = makeTraining({
+        row_version: 5,
+        user_id: otherWorkerId,
+        user: { id: otherWorkerId, nome: 'Trabalhador B' } as never,
+        responsavel_tecnico_id: techLeadBId,
+        responsavel_tecnico: { id: techLeadBId, nome: 'RT B' } as never,
+      });
+      let savedArgHasOwnTechLeadRelation: boolean | undefined;
+      trainingsRepository.save.mockImplementationOnce((entity: Training) => {
+        savedArgHasOwnTechLeadRelation = 'responsavel_tecnico' in entity;
+        return Promise.resolve({ ...entity });
+      });
+      trainingsRepository.findOne
+        .mockResolvedValueOnce(initialTraining)
+        .mockResolvedValueOnce({ id: initialTraining.id, row_version: 4 })
+        .mockResolvedValueOnce(reloadedAfterSave);
+
+      const updated = await service.update(initialTraining.id, {
+        user_id: otherWorkerId,
+        responsavel_tecnico_id: techLeadBId,
+      });
+
+      expect(savedArgHasOwnTechLeadRelation).toBe(false);
+      expect(updated.responsavel_tecnico_id).toBe(techLeadBId);
+      expect(updated.user?.nome).toBe('Trabalhador B');
+      expect(updated.certificate_readiness?.missingFields).not.toContain(
+        'Nome do trabalhador',
+      );
+    });
+
+    it('replaceSignatures trava com lockAndAssertRowVersion e responde 409 se row_version mudou entre a leitura e a transação', async () => {
+      const { service, trainingsRepository, signaturesService } = makeService();
+      const training = makeTraining({
+        row_version: 4,
+        responsavel_tecnico_id: TECH_LEAD_ID,
+      });
+      trainingsRepository.findOne
+        .mockResolvedValueOnce(training)
+        .mockResolvedValueOnce({ id: training.id, row_version: 5 });
+
+      await expect(
+        service.replaceSignatures(
+          training.id,
+          {
+            signatures: [
+              {
+                user_id: USER_ID,
+                signature_data: 'data:image/png;base64,WORKER',
+                type: 'drawn',
+              },
+            ],
+          },
+          CAPTURER_ID,
+        ),
+      ).rejects.toBeInstanceOf(StaleEntityVersionException);
+
+      expect(trainingsRepository.findOne).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          where: { id: training.id },
+          select: { id: true, row_version: true },
+          lock: { mode: 'pessimistic_write' },
+        }),
+      );
+      expect(signaturesService.createWithManager).not.toHaveBeenCalled();
+    });
   });
 });

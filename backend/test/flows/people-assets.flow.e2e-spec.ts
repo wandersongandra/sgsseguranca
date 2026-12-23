@@ -163,8 +163,18 @@ describeFlows(
     describe('Treinamento', () => {
       let trainingId: string;
 
-      it('registra o treinamento obrigatório do trabalhador', async () => {
-        const created = await kit.actors.tst.post<IdBody>('/trainings', {
+      it('registra o treinamento obrigatório do trabalhador (sem exigir assinatura) e relata pendências NR-1', async () => {
+        const created = await kit.actors.tst.post<
+          IdBody & {
+            user?: { id: string; nome?: string };
+            certificate_readiness?: {
+              eligibleForCertificate: boolean;
+              missingFields: string[];
+              documentTitle: string;
+              notice: string | null;
+            };
+          }
+        >('/trainings', {
           expect: 201,
           kind: 'issue',
           document: 'Treinamento',
@@ -180,6 +190,272 @@ describeFlows(
           },
         });
         trainingId = created.body.id;
+
+        expect(created.body.certificate_readiness).toMatchObject({
+          eligibleForCertificate: false,
+          documentTitle: 'COMPROVANTE DE TREINAMENTO',
+        });
+        expect(created.body.certificate_readiness?.missingFields).not.toContain(
+          'Nome do trabalhador',
+        );
+
+        const loaded = await kit.actors.tst.get<{
+          certificate_readiness: {
+            eligibleForCertificate: boolean;
+            missingFields: string[];
+            documentTitle: string;
+            notice: string | null;
+          };
+        }>(`/trainings/${trainingId}`, { expect: 200 });
+
+        expect(loaded.body.certificate_readiness).toMatchObject({
+          eligibleForCertificate: false,
+          documentTitle: 'COMPROVANTE DE TREINAMENTO',
+          notice:
+            'Comprovante interno. Não substitui o certificado da NR-1 (1.7.1.1).',
+        });
+        expect(loaded.body.certificate_readiness.missingFields).not.toContain(
+          'Nome do trabalhador',
+        );
+        expect(loaded.body.certificate_readiness.missingFields).toEqual(
+          expect.arrayContaining([
+            'Assinatura do trabalhador',
+            'Conteúdo programático',
+            'Local de realização',
+            'Nome e qualificação dos instrutores',
+            'Assinatura do responsável técnico',
+          ]),
+        );
+      });
+
+      it('recusa rota genérica de assinatura para TRAINING e assina via PUT /trainings/:id/signatures', async () => {
+        await kit.actors.tst.post('/signatures', {
+          expect: 400,
+          kind: 'deny',
+          body: {
+            document_id: trainingId,
+            document_type: 'TRAINING',
+            user_id: kit.user(Role.TRABALHADOR).id,
+            signature_data: SIGNATURE_DATA_URL,
+            type: 'drawn',
+          },
+        });
+
+        await kit.actors.tst.put(`/trainings/${trainingId}/signatures`, {
+          expect: 403,
+          kind: 'deny',
+          body: {
+            signatures: [
+              {
+                user_id: kit.user(Role.ADMIN_EMPRESA).id,
+                signature_data: SIGNATURE_DATA_URL,
+                type: 'drawn',
+              },
+            ],
+          },
+        });
+
+        // Troca trabalhador (PATCH) e define responsável técnico A: não acusa falta de "Nome do trabalhador"
+        const switchedWorkerAndTechA = await kit.actors.tst.patch<{
+          user_id: string;
+          responsavel_tecnico_id: string | null;
+          certificate_readiness?: { missingFields: string[] };
+        }>(`/trainings/${trainingId}`, {
+          expect: 200,
+          kind: 'transition',
+          body: {
+            user_id: kit.user(Role.TST).id,
+            responsavel_tecnico_id: kit.user(Role.ADMIN_EMPRESA).id,
+          },
+        });
+        expect(switchedWorkerAndTechA.body.responsavel_tecnico_id).toBe(
+          kit.user(Role.ADMIN_EMPRESA).id,
+        );
+        expect(
+          switchedWorkerAndTechA.body.certificate_readiness?.missingFields,
+        ).not.toContain('Nome do trabalhador');
+
+        // Volta o trabalhador para o colaborador e troca o responsável técnico de A -> B
+        const patchedToTechB = await kit.actors.tst.patch<{
+          user_id: string;
+          responsavel_tecnico_id: string | null;
+          responsavel_tecnico?: { id: string } | null;
+          certificate_readiness?: { missingFields: string[] };
+        }>(`/trainings/${trainingId}`, {
+          expect: 200,
+          kind: 'transition',
+          body: {
+            user_id: kit.user(Role.TRABALHADOR).id,
+            conteudo_programatico:
+              'Normas NR-35, análise de risco, EPIs e resgate em altura.',
+            local_realizacao: 'Centro de Treinamento — Obra A',
+            instrutores: [
+              {
+                nome: 'Instrutor Sintético',
+                qualificacao: 'Engenheiro SST · CREA 0001',
+              },
+            ],
+            responsavel_tecnico_id: kit.user(Role.TST).id,
+          },
+        });
+        expect(patchedToTechB.body.responsavel_tecnico_id).toBe(
+          kit.user(Role.TST).id,
+        );
+        expect(patchedToTechB.body.responsavel_tecnico?.id).toBe(
+          kit.user(Role.TST).id,
+        );
+        expect(
+          patchedToTechB.body.certificate_readiness?.missingFields,
+        ).not.toContain('Nome do trabalhador');
+
+        // Limite de tamanho de assinatura na API: recusa 400.001 e aceita 150.000 caracteres
+        await kit.actors.tst.put(`/trainings/${trainingId}/signatures`, {
+          expect: 400,
+          kind: 'deny',
+          body: {
+            signatures: [
+              {
+                user_id: kit.user(Role.TRABALHADOR).id,
+                signature_data: 'A'.repeat(400_001),
+                type: 'drawn',
+              },
+            ],
+          },
+        });
+
+        const largeRealSignature = `data:image/png;base64,${'A'.repeat(150_000 - 22)}`;
+        const signed = await kit.actors.tst.put<{
+          entityId: string;
+          replaced: number;
+          certificate_readiness: {
+            eligibleForCertificate: boolean;
+            missingFields: string[];
+            documentTitle: string;
+            notice: string | null;
+          };
+        }>(`/trainings/${trainingId}/signatures`, {
+          expect: 200,
+          kind: 'transition',
+          body: {
+            signatures: [
+              {
+                user_id: kit.user(Role.TRABALHADOR).id,
+                signature_data: largeRealSignature,
+                type: 'drawn',
+              },
+              {
+                user_id: kit.user(Role.TST).id,
+                signature_data: SIGNATURE_DATA_URL,
+                type: 'drawn',
+              },
+            ],
+          },
+        });
+
+        expect(signed.body).toMatchObject({
+          entityId: trainingId,
+          replaced: 2,
+          certificate_readiness: {
+            eligibleForCertificate: true,
+            missingFields: [],
+            documentTitle: 'CERTIFICADO DE TREINAMENTO',
+            notice: null,
+          },
+        });
+
+        const listedSigs = await kit.actors.tst.get<
+          Array<{ user_id: string; document_type: string }>
+        >('/signatures', {
+          expect: 200,
+          query: { document_id: trainingId, document_type: 'TRAINING' },
+        });
+        expect(listedSigs.body.map((s) => s.user_id).sort()).toEqual(
+          [kit.user(Role.TRABALHADOR).id, kit.user(Role.TST).id].sort(),
+        );
+
+        await kit.actors.tst.put(`/trainings/${trainingId}/signatures`, {
+          expect: 409,
+          kind: 'deny',
+          body: {
+            signatures: [
+              {
+                user_id: kit.user(Role.TRABALHADOR).id,
+                signature_data: SIGNATURE_DATA_URL,
+                type: 'drawn',
+              },
+            ],
+          },
+        });
+      });
+
+      it('permite editar auditoria sem reset e exige confirm_signature_reset para alterar campos assinados', async () => {
+        await kit.actors.tst.patch(`/trainings/${trainingId}`, {
+          expect: 200,
+          kind: 'transition',
+          body: {
+            auditado_por_id: kit.user(Role.TST).id,
+            data_auditoria: today(),
+            resultado_auditoria: 'Conforme',
+            notas_auditoria: 'Conferência documental aprovada.',
+          },
+        });
+
+        const stillSigned = await kit.actors.tst.get<Array<{ id: string }>>(
+          '/signatures',
+          {
+            expect: 200,
+            query: { document_id: trainingId, document_type: 'TRAINING' },
+          },
+        );
+        expect(stillSigned.body).toHaveLength(2);
+
+        const rejected = await kit.actors.tst.patch<{
+          error?: { details?: { signatureResetReasons?: string[] } };
+        }>(`/trainings/${trainingId}`, {
+          expect: 400,
+          kind: 'deny',
+          body: { local_realizacao: 'Sala B — Obra A' },
+        });
+        expect(rejected.body.error?.details?.signatureResetReasons).toContain(
+          'local_realizacao_changed',
+        );
+
+        await kit.actors.tst.patch(`/trainings/${trainingId}`, {
+          expect: 200,
+          kind: 'transition',
+          body: {
+            local_realizacao: 'Sala B — Obra A',
+            confirm_signature_reset: true,
+          },
+        });
+
+        const afterReset = await kit.actors.tst.get<Array<{ id: string }>>(
+          '/signatures',
+          {
+            expect: 200,
+            query: { document_id: trainingId, document_type: 'TRAINING' },
+          },
+        );
+        expect(afterReset.body).toHaveLength(0);
+
+        await kit.actors.tst.put(`/trainings/${trainingId}/signatures`, {
+          expect: 200,
+          kind: 'transition',
+          body: {
+            signatures: [
+              {
+                user_id: kit.user(Role.TRABALHADOR).id,
+                signature_data: SIGNATURE_DATA_URL,
+                type: 'drawn',
+              },
+              {
+                user_id: kit.user(Role.TST).id,
+                signature_data: SIGNATURE_DATA_URL,
+                type: 'drawn',
+              },
+            ],
+          },
+        });
       });
 
       // A tela só oferece "Emitir PDF final" enquanto a lista não traz o arquivo.
@@ -192,7 +468,7 @@ describeFlows(
         return listed?.pdf_file_key ?? null;
       };
 
-      it('emite o certificado e valida no portal público', async () => {
+      it('emite o certificado, valida no portal público e bloqueia novas edições ou assinaturas', async () => {
         for (const actor of [kit.actors.admin, kit.actors.tst]) {
           await expect(readListedPdfKey(actor)).resolves.toBeNull();
         }
@@ -207,6 +483,28 @@ describeFlows(
             expect.stringContaining(trainingId),
           );
         }
+
+        await kit.actors.tst.patch(`/trainings/${trainingId}`, {
+          expect: 400,
+          kind: 'deny',
+          body: {
+            local_realizacao: 'Alteração pós-PDF',
+            confirm_signature_reset: true,
+          },
+        });
+        await kit.actors.tst.put(`/trainings/${trainingId}/signatures`, {
+          expect: 409,
+          kind: 'deny',
+          body: {
+            signatures: [
+              {
+                user_id: kit.user(Role.TRABALHADOR).id,
+                signature_data: SIGNATURE_DATA_URL,
+                type: 'drawn',
+              },
+            ],
+          },
+        });
       });
 
       it('guarda o certificado por 20 anos', async () => {

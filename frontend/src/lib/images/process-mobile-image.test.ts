@@ -48,6 +48,41 @@ describe("processMobileImage", () => {
   it("falha explicitamente sem atingir limite", async () => {
     await expect(processMobileImage(image("large.jpg"), { decode: async () => drawable(), encode: async () => new Blob([new Uint8Array(2000)]), maxOutputBytes: 1000 })).rejects.toMatchObject({ code: "output-size" });
   });
+  it("pinta o canvas de branco antes de desenhar ao codificar JPEG para não escurecer PNG transparente", async () => {
+    const ops: string[] = [];
+    const ctx = {
+      fillStyle: "",
+      fillRect: jest.fn((x: number, y: number, w: number, h: number) => {
+        ops.push(`fillRect:${ctx.fillStyle}:${x},${y},${w}x${h}`);
+      }),
+      drawImage: jest.fn(() => {
+        ops.push("drawImage");
+      }),
+    };
+    const originalCreateElement = document.createElement.bind(document);
+    const createSpy = jest.spyOn(document, "createElement").mockImplementation(((tag: string) => {
+      if (tag === "canvas") {
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => ctx,
+          toBlob: (cb: (b: Blob | null) => void) => cb(new Blob([new Uint8Array(400)], { type: "image/jpeg" })),
+        } as unknown as HTMLCanvasElement;
+      }
+      return originalCreateElement(tag);
+    }) as typeof document.createElement);
+
+    try {
+      const result = await processMobileImage(
+        image("assinatura-transparente.png", 5000, "image/png", { width: 800, height: 400 }),
+        { decode: async () => drawable(800, 400), mimeType: "image/jpeg", maxWidth: 1000, maxHeight: 1000 },
+      );
+      expect(result.mimeType).toBe("image/jpeg");
+      expect(ops).toEqual(["fillRect:#ffffff:0,0,800x400", "drawImage"]);
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
 });
 
 describe("processMobileImages", () => {

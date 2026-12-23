@@ -578,6 +578,15 @@ useEffect(() => {
                           {training.nr_codigo}
                         </div>
                       ) : null}
+                      {training.certificate_readiness &&
+                      !training.certificate_readiness.eligibleForCertificate ? (
+                        <div className="mt-0.5 text-xs text-[var(--ds-color-text-muted)]">
+                          Comprovante · falta:{' '}
+                          {training.certificate_readiness.missingFields.join(
+                            ', ',
+                          )}
+                        </div>
+                      ) : null}
                     </TableCell>
                     <TableCell>
                       {safeToLocaleDateString(

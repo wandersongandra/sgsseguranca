@@ -7,6 +7,7 @@ import {
   syntheticCpf,
 } from '../test/flows/synthetic-identifiers';
 import { SYNTHETIC_SIGNATURE_DATA_URL } from '../test/flows/synthetic-signature';
+import { evaluateTrainingCertificateReadiness } from '../src/modules/trainings/training-certificate-readiness';
 import type { Rdo } from '../../frontend/src/services/rdosService';
 
 // Relógio congelado para todas as amostras de navegador da galeria.
@@ -130,7 +131,12 @@ const galleryTemplateMetadata: Record<
       'frontend/src/lib/pdf/ddsGenerator.ts (gerador de modelo; sem HTTP)',
   },
   'certificado-treinamento-template.pdf': {
-    document: 'Certificado de treinamento',
+    document: 'Certificado de treinamento (NR-1 completa)',
+    endpoint:
+      'frontend/src/lib/pdf/trainingGenerator.ts (gerador de modelo; sem HTTP)',
+  },
+  'comprovante-treinamento-template.pdf': {
+    document: 'Comprovante de treinamento (NR-1 incompleta)',
     endpoint:
       'frontend/src/lib/pdf/trainingGenerator.ts (gerador de modelo; sem HTTP)',
   },
@@ -277,6 +283,10 @@ const VALIDATION_CONTEXT_FIXTURES: Record<
   'trainings/trn-homolog-001': {
     documentCode: 'TRN-2026-52-A1B2C305',
     token: 'homolog-token-trn-2026-52-a1b2c305',
+  },
+  'trainings/trn-homolog-002': {
+    documentCode: 'TRN-2026-52-A1B2C312',
+    token: 'homolog-token-trn-2026-52-a1b2c312',
   },
   'rdos/rdo-homolog-001': {
     documentCode: 'RDO-2026-12-A1B2C306',
@@ -1366,7 +1376,29 @@ async function main() {
       'Conteudo aderente ao risco da frente e participantes corretamente registrados.',
   };
 
-  const training = {
+  const trainingSignatures = [
+    {
+      user_id: 'USR-007',
+      type: 'drawn',
+      user: { nome: 'Pessoa Fictícia 03', funcao: 'Montador Industrial' },
+      created_at: FROZEN_CLOCK_ISO,
+      signed_at: FROZEN_CLOCK_ISO,
+      signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
+    },
+    {
+      user_id: 'USR-001',
+      type: 'drawn',
+      user: {
+        nome: 'Pessoa Fictícia 01',
+        funcao: 'Engenheiro de Segurança do Trabalho',
+      },
+      created_at: FROZEN_CLOCK_ISO,
+      signed_at: FROZEN_CLOCK_ISO,
+      signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
+    },
+  ];
+
+  const trainingBase = {
     id: 'trn-homolog-001',
     nome: 'NR-35 Trabalho em Altura',
     nr_codigo: 'NR-35',
@@ -1376,8 +1408,27 @@ async function main() {
     data_conclusao: isoOffset(-10 * 86400000),
     data_vencimento: isoOffset(20 * 86400000),
     certificado_url: 'https://gst-sst.app/certificados/nr35-homologacao',
+    conteudo_programatico:
+      'Normas e regulamentos aplicáveis ao trabalho em altura (NR-35 e NR-1); análise de risco e condições impeditivas; sistemas, equipamentos e procedimentos de proteção coletiva e individual; condutas em situações de emergência.',
+    local_realizacao: 'Centro de Treinamento - Unidade Sintética Norte',
+    instrutores: [
+      {
+        nome: 'Instrutor Sintético 01',
+        qualificacao: 'Engenheiro de Segurança do Trabalho - CREA 000001',
+      },
+    ],
+    responsavel_tecnico_id: 'USR-001',
+    responsavel_tecnico: {
+      id: 'USR-001',
+      nome: 'Pessoa Fictícia 01',
+      funcao: 'Engenheiro de Segurança do Trabalho',
+    },
     user_id: 'USR-007',
-    user: { nome: 'Pessoa Fictícia 03' },
+    user: {
+      id: 'USR-007',
+      nome: 'Pessoa Fictícia 03',
+      funcao: 'Montador Industrial',
+    },
     company_id: 'EMP-001',
     company: {
       razao_social: syntheticCompanyName,
@@ -1385,6 +1436,43 @@ async function main() {
     },
     notas_auditoria:
       'Treinamento dentro da validade e aderente a funcao executada.',
+  };
+  const training = {
+    ...trainingBase,
+    certificate_readiness: evaluateTrainingCertificateReadiness(
+      trainingBase,
+      trainingSignatures,
+    ),
+  };
+
+  const incompleteTrainingSignatures = [trainingSignatures[0]];
+  const incompleteTrainingBase = {
+    id: 'trn-homolog-002',
+    nome: 'NR-35 Trabalho em Altura',
+    nr_codigo: 'NR-35',
+    carga_horaria: 8,
+    obrigatorio_para_funcao: true,
+    bloqueia_operacao_quando_vencido: true,
+    data_conclusao: isoOffset(-10 * 86400000),
+    data_vencimento: isoOffset(20 * 86400000),
+    user_id: 'USR-007',
+    user: {
+      id: 'USR-007',
+      nome: 'Pessoa Fictícia 03',
+      funcao: 'Montador Industrial',
+    },
+    company_id: 'EMP-001',
+    company: {
+      razao_social: syntheticCompanyName,
+      cnpj: formatCnpj(syntheticCnpjValue),
+    },
+  };
+  const incompleteTraining = {
+    ...incompleteTrainingBase,
+    certificate_readiness: evaluateTrainingCertificateReadiness(
+      incompleteTrainingBase,
+      incompleteTrainingSignatures,
+    ),
   };
 
   const rdo = {
@@ -1865,14 +1953,27 @@ async function main() {
     );
   });
 
-  // --- Treinamento (gerador real) ---
+  // --- Treinamento (gerador real: certificado NR-1 completo e comprovante incompleto) ---
   currentDocument = 'certificado-treinamento-template.pdf';
   await emitFromGenerator('certificado-treinamento-template.pdf', () =>
-    generateTrainingPdf(training as any, signatures as any, {
+    generateTrainingPdf(training as any, trainingSignatures as any, {
       save: false,
       output: 'base64',
       draftWatermark: false,
     }),
+  );
+
+  currentDocument = 'comprovante-treinamento-template.pdf';
+  await emitFromGenerator('comprovante-treinamento-template.pdf', () =>
+    generateTrainingPdf(
+      incompleteTraining as any,
+      incompleteTrainingSignatures as any,
+      {
+        save: false,
+        output: 'base64',
+        draftWatermark: false,
+      },
+    ),
   );
 
   // --- Relatório mensal (gerador real; cópia local sempre em modo rascunho) ---

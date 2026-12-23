@@ -48,12 +48,12 @@ function allPrintedText(calls: Array<{ text: string }>): string {
 }
 
 describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-rows", () => {
-  it("Training Certificate preserves NR-1 fields verbatim, CNPJ cell, criticidade, validade & matching header/body status", async () => {
+  it("Training Certificate prints all NR-1 1.7.1.1 fields, absolute validity date and removes Restante column", async () => {
     const { doc, calls } = createRecordingDoc();
     const ctx = createPdfContext(doc, "training");
 
-    const expiry = new Date(Date.now() + 20 * 86400000).toISOString();
-    const completion = new Date(Date.now() - 10 * 86400000).toISOString();
+    const expiry = "2027-01-11T12:00:00.000Z";
+    const completion = "2026-12-12T12:00:00.000Z";
     const training = {
       id: "trn-c2-001",
       nome: "NR-35 Trabalho em Altura",
@@ -64,6 +64,17 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
       data_conclusao: completion,
       data_vencimento: expiry,
       certificado_url: "https://gst-sst.app/certificados/nr35-c2",
+      conteudo_programatico:
+        "Normas NR-35, análise de risco, EPIs e resgate em altura.",
+      local_realizacao: "Centro de Treinamento — Obra Norte",
+      instrutores: [
+        {
+          nome: "Instrutor Sintético 01",
+          qualificacao: "Engenheiro de Segurança do Trabalho · CREA 0001",
+        },
+      ],
+      responsavel_tecnico_id: "usr-rt-1",
+      responsavel_tecnico: { nome: "Eng. Responsável Técnico" },
       user_id: "usr-1",
       user: { nome: "Trabalhador Sintético 01" },
       company_id: "emp-1",
@@ -71,19 +82,25 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
         razao_social: "EMPRESA SINTÉTICA LTDA - CNPJ 12.345.678/0001-99",
         cnpj: "12.345.678/0001-99",
       },
-      auditado_por: { nome: "Eng. Responsável Técnico" },
+      auditado_por: { nome: "Auditor Sintético" },
       data_auditoria: completion,
       notas_auditoria: "Conteúdo programático conforme NR-35 e NR-1.",
+      certificate_readiness: {
+        eligibleForCertificate: true,
+        missingFields: [],
+        documentTitle: "CERTIFICADO DE TREINAMENTO" as const,
+        notice: null,
+      },
     };
 
     ctx.y = applyInstitutionalDocumentHeader(ctx, {
-      title: "COMPROVANTE DE TREINAMENTO",
+      title: "CERTIFICADO DE TREINAMENTO",
       subtitle: "",
       code: "TRN-2026-0001",
       codeLabel: "Código",
       date: formatDate(completion),
       dateLabel: "Data",
-      status: "Vence em 20 dias",
+      status: `Válido até ${formatDate(expiry)}`,
       version: "1",
       company: resolveCompanyNameWithoutCnpj(
         training.company.razao_social,
@@ -100,13 +117,15 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
       [
         {
           id: "sig-1",
-          type: "digital",
+          user_id: "usr-1",
+          type: "drawn",
           signed_at: completion,
           user: { nome: "Trabalhador Sintético 01", funcao: "Montador" },
         } as never,
         {
           id: "sig-2",
-          type: "responsavel",
+          user_id: "usr-rt-1",
+          type: "drawn",
           signed_at: completion,
           user: { nome: "Eng. Responsável Técnico", funcao: "Engenheiro SST" },
         } as never,
@@ -121,16 +140,150 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
     });
 
     const printed = allPrintedText(calls);
+    expect(printed).toContain("CERTIFICADO DE TREINAMENTO");
     expect(printed).toContain("NR-35 Trabalho em Altura");
     expect(printed).toContain("Trabalhador Sintético 01");
     expect(printed).toContain("8h");
     expect(printed).toContain("CNPJ");
     expect(printed).toContain("12.345.678/0001-99");
-    expect(printed).toContain("CRITICIDADE");
-    expect(printed).toContain("Moderada");
-    expect(printed).toContain("VALIDADE");
+    expect(printed).toContain("Válido até 11/01/2027");
+    expect(printed).not.toContain("Vence em");
+    expect(printed).not.toContain("Restante");
+    expect(printed).not.toMatch(/CRITICIDADE/i);
+    expect(calls.some((c) => c.text.trim() === "STATUS")).toBe(false);
+    expect(printed).toContain("Centro de Treinamento");
+    expect(printed).toContain("Normas NR-35");
+    expect(printed).toContain("Instrutor Sintético 01");
+    expect(printed).toContain("CREA 0001");
     expect(printed).toContain("Eng. Responsável Técnico");
+    expect(printed).not.toContain("Comprovante interno.");
     expect(printed).not.toContain("00:00:00");
+    expect(doc.getNumberOfPages()).toBe(2);
+  });
+
+  it("Training Receipt prints NR-1 internal receipt notice when backend reports missing fields", async () => {
+    const { doc, calls } = createRecordingDoc();
+    const ctx = createPdfContext(doc, "training");
+
+    const training = {
+      id: "trn-c2-002",
+      nome: "NR-35 Trabalho em Altura",
+      nr_codigo: "NR-35",
+      carga_horaria: 8,
+      obrigatorio_para_funcao: true,
+      bloqueia_operacao_quando_vencido: true,
+      data_conclusao: "2026-12-12T12:00:00.000Z",
+      data_vencimento: "2027-01-11T12:00:00.000Z",
+      user_id: "usr-1",
+      user: { nome: "Trabalhador Sintético 01" },
+      company_id: "emp-1",
+      company: {
+        razao_social: "EMPRESA SINTÉTICA LTDA",
+        cnpj: "12.345.678/0001-99",
+      },
+      certificate_readiness: {
+        eligibleForCertificate: false,
+        missingFields: ["Conteúdo programático", "Local de realização"],
+        documentTitle: "COMPROVANTE DE TREINAMENTO" as const,
+        notice:
+          "Comprovante interno. Não substitui o certificado da NR-1 (1.7.1.1).",
+      },
+    };
+
+    ctx.y = applyInstitutionalDocumentHeader(ctx, {
+      title: "COMPROVANTE DE TREINAMENTO",
+      subtitle: "",
+      code: "TRN-2026-0002",
+      codeLabel: "Código",
+      date: "12/12/2026",
+      dateLabel: "Data",
+      status: "Válido até 11/01/2027",
+      version: "1",
+      company: "EMPRESA SINTÉTICA LTDA",
+      site: "-",
+      compactOnRepeat: false,
+    });
+
+    await drawTrainingBlueprint(
+      ctx,
+      autoTable as never,
+      training as never,
+      [],
+      "TRN-2026-0002",
+      "https://app.sgsseguranca.com.br/validar/TRN-2026-0002",
+    );
+
+    const printed = allPrintedText(calls);
+    expect(printed).toContain("COMPROVANTE DE TREINAMENTO");
+    expect(printed).toContain(
+      "Comprovante interno. Não substitui o certificado da NR-1 (1.7.1.1).",
+    );
+    expect(printed).toContain("Válido até 11/01/2027");
+    expect(printed).not.toContain("Restante");
+    expect(printed).not.toMatch(/CRITICIDADE/i);
+    expect(calls.some((c) => c.text.trim() === "STATUS")).toBe(false);
+    expect(doc.getNumberOfPages()).toBe(2);
+  });
+
+  it("Training validity table disables semanticRules so future/past dates are not colored by relative time", async () => {
+    const { doc } = createRecordingDoc();
+    const ctx = createPdfContext(doc, "training");
+    const bodyColors: Array<{ text: string; color: unknown; fontStyle: unknown }> = [];
+
+    const spyAutoTable = (d: jsPDF, options: Record<string, unknown>) => {
+      const origDidParseCell = options.didParseCell as
+        | ((data: {
+            section: string;
+            column: { index: number };
+            cell: { raw: unknown; styles: { textColor?: unknown; fontStyle?: unknown } };
+          }) => void)
+        | undefined;
+      return autoTable(d, {
+        ...options,
+        didParseCell: (data: {
+          section: string;
+          column: { index: number };
+          cell: { raw: unknown; styles: { textColor?: unknown; fontStyle?: unknown } };
+        }) => {
+          origDidParseCell?.(data);
+          if (data.section === "body") {
+            bodyColors.push({
+              text: String(data.cell.raw ?? ""),
+              color: data.cell.styles.textColor,
+              fontStyle: data.cell.styles.fontStyle,
+            });
+          }
+        },
+      } as never);
+    };
+
+    await drawTrainingBlueprint(
+      ctx,
+      spyAutoTable as never,
+      {
+        id: "trn-c2-003",
+        nome: "NR-35 Trabalho em Altura",
+        nr_codigo: "NR-35",
+        carga_horaria: 8,
+        obrigatorio_para_funcao: true,
+        bloqueia_operacao_quando_vencido: true,
+        data_conclusao: "2020-01-10T12:00:00.000Z",
+        data_vencimento: "2021-01-10T12:00:00.000Z",
+        user_id: "usr-1",
+        user: { nome: "Trabalhador Sintético 01" },
+        company_id: "emp-1",
+        company: { razao_social: "EMPRESA SINTÉTICA LTDA", cnpj: "12.345.678/0001-99" },
+      } as never,
+      [],
+      "TRN-2026-0003",
+      "https://app.sgsseguranca.com.br/validar/TRN-2026-0003",
+    );
+
+    expect(bodyColors.length).toBeGreaterThanOrEqual(4);
+    for (const cell of bodyColors) {
+      expect(cell.color).toEqual(ctx.theme.tone.textPrimary);
+      expect(cell.fontStyle).not.toBe("bold");
+    }
   });
 
   it("CAT keeps every field and label verbatim, matching Nº and accented status in header and body", async () => {

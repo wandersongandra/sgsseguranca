@@ -511,6 +511,50 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
         training: ERASED_PERSON_NAME,
       });
     });
+
+    it('mantém também o nome do responsável técnico do treinamento após exclusão pela LGPD', async () => {
+      const adminUser = await inTenant(() =>
+        users().findOneByOrFail({ id: kit.user(Role.ADMIN_EMPRESA).id }),
+      );
+      const tstUser = await inTenant(() =>
+        users().findOneOrFail({
+          where: { id: author.id },
+          withDeleted: true,
+        }),
+      );
+      const createdTechLead = await kit.actors.admin.post<Person>('/users', {
+        expect: 201,
+        kind: 'setup',
+        body: {
+          nome: 'Responsável Técnico Sintético',
+          cpf: syntheticCpf(20261223),
+          identity_type: 'employee_signer',
+          profile_id: tstUser.profile_id,
+          site_id: siteId(),
+        },
+      });
+      const techLead = createdTechLead.body;
+      const trainingWithRtId = await create('/trainings', {
+        nome: 'NR-10 Segurança em Eletricidade',
+        nr_codigo: 'NR-10',
+        carga_horaria: 40,
+        data_conclusao: today(),
+        data_vencimento: dateIn(730),
+        user_id: adminUser.id,
+        responsavel_tecnico_id: techLead.id,
+      });
+
+      await inTenant(() => users().softDelete(techLead.id));
+      await inTenant(() =>
+        kit.getService(UsersService).gdprErasure(techLead.id),
+      );
+
+      await expect(
+        read(`/trainings/${trainingWithRtId}`),
+      ).resolves.toMatchObject({
+        responsavel_tecnico: { nome: techLead.nome },
+      });
+    });
   });
 
   it('não registra erro de banco durante os fluxos', () => {

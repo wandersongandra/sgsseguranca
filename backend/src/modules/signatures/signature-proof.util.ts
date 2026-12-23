@@ -17,6 +17,10 @@ export const SIGNATURE_LEGAL_ASSURANCE = {
   NOT_LEGAL_STRONG: 'not_legal_strong',
 } as const;
 
+export const SIGNATURE_DATA_MAX_LENGTH = 400_000;
+export const SIGNATURE_DATA_MAX_LENGTH_MESSAGE =
+  'A imagem da assinatura excede o tamanho máximo permitido (400.000 caracteres).';
+
 /**
  * Tipos de assinatura aceitos pela API.
  *

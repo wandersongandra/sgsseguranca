@@ -7,6 +7,7 @@ jest.mock('@/lib/api', () => ({
   default: {
     get: jest.fn(),
     post: jest.fn(),
+    put: jest.fn(),
     patch: jest.fn(),
     delete: jest.fn(),
   },
@@ -53,5 +54,49 @@ describe('trainingsService', () => {
       }),
     );
     expect(result).toEqual([{ id: 'u-1', nome: 'Ana' }]);
+  });
+
+  it('envia assinaturas do treinamento via PUT /trainings/:id/signatures e remapeia PIN em HMAC', async () => {
+    (api.put as jest.Mock).mockResolvedValue({
+      data: { entityId: 'trn-1', replaced: 2 },
+    });
+
+    const result = await trainingsService.replaceSignatures(
+      'trn-1',
+      [
+        {
+          user_id: 'worker-1',
+          signature_data: 'data:image/png;base64,AAAA',
+          type: 'drawn',
+        },
+        {
+          user_id: 'tech-1',
+          signature_data: '1234',
+          type: 'hmac',
+        },
+      ],
+      'company-1',
+    );
+
+    expect(api.put).toHaveBeenCalledWith(
+      '/trainings/trn-1/signatures',
+      {
+        signatures: [
+          {
+            user_id: 'worker-1',
+            signature_data: 'data:image/png;base64,AAAA',
+            type: 'drawn',
+          },
+          {
+            user_id: 'tech-1',
+            signature_data: 'HMAC_PENDING',
+            type: 'hmac',
+            pin: '1234',
+          },
+        ],
+      },
+      { headers: { 'x-company-id': 'company-1' } },
+    );
+    expect(result).toEqual({ entityId: 'trn-1', replaced: 2 });
   });
 });

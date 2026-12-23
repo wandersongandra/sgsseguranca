@@ -1,4 +1,7 @@
+import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsInt,
   IsString,
@@ -7,8 +10,28 @@ import {
   IsEmpty,
   IsOptional,
   IsUUID,
+  MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
+
+const emptyStringToNull = ({ value }: { value: unknown }) =>
+  typeof value === 'string' && value.trim() === '' ? null : value;
+
+const emptyStringToUndefined = ({ value }: { value: unknown }) =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
+
+export class TrainingInstructorDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  nome: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  qualificacao: string;
+}
 
 export class CreateTrainingDto {
   @IsString()
@@ -44,6 +67,30 @@ export class CreateTrainingDto {
   @IsOptional()
   certificado_url?: string;
 
+  @Transform(emptyStringToNull)
+  @IsString()
+  @MaxLength(20_000)
+  @IsOptional()
+  conteudo_programatico?: string | null;
+
+  @Transform(emptyStringToNull)
+  @IsString()
+  @MaxLength(255)
+  @IsOptional()
+  local_realizacao?: string | null;
+
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => TrainingInstructorDto)
+  @IsOptional()
+  instrutores?: TrainingInstructorDto[] | null;
+
+  @Transform(emptyStringToNull)
+  @IsUUID()
+  @IsOptional()
+  responsavel_tecnico_id?: string | null;
+
   @IsUUID()
   @IsNotEmpty()
   user_id: string;
@@ -55,10 +102,12 @@ export class CreateTrainingDto {
   })
   company_id?: never;
 
+  @Transform(emptyStringToUndefined)
   @IsUUID()
   @IsOptional()
   auditado_por_id?: string;
 
+  @Transform(emptyStringToUndefined)
   @IsDateString()
   @IsOptional()
   data_auditoria?: string;

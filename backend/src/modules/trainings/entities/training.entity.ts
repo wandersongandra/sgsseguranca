@@ -10,6 +10,12 @@ import {
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
 import { DocumentUser } from '../../users/entities/user.entity';
+import type { TrainingCertificateReadiness } from '../training-certificate-readiness';
+
+export interface TrainingInstructor {
+  nome: string;
+  qualificacao: string;
+}
 
 @Index('IDX_trainings_company_created', ['company_id', 'created_at'])
 @Entity('trainings')
@@ -40,6 +46,22 @@ export class Training extends BaseAuditEntity {
 
   @Column({ nullable: true })
   certificado_url: string;
+
+  @Column({ type: 'text', nullable: true })
+  conteudo_programatico?: string | null;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  local_realizacao?: string | null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  instrutores?: TrainingInstructor[] | null;
+
+  @ManyToOne(() => DocumentUser, { nullable: true })
+  @JoinColumn({ name: 'responsavel_tecnico_id' })
+  responsavel_tecnico?: DocumentUser | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  responsavel_tecnico_id?: string | null;
 
   @ManyToOne(() => DocumentUser)
   @JoinColumn({ name: 'user_id' })
@@ -93,4 +115,10 @@ export class Training extends BaseAuditEntity {
    */
   @VersionColumn({ name: 'row_version' })
   row_version: number;
+
+  /**
+   * Prontidão NR-1 (item 1.7.1.1), calculada na leitura/gravação pela função
+   * única do backend. Não é coluna do banco.
+   */
+  certificate_readiness?: TrainingCertificateReadiness;
 }

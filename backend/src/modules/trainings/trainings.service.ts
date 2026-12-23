@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   forwardRef,
   Inject,
   Injectable,
@@ -12,6 +13,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   Between,
+  type EntityManager,
   IsNull,
   LessThan,
   type FindManyOptions,
@@ -21,15 +23,21 @@ import {
   Repository,
 } from 'typeorm';
 import { jsonToExcelBuffer } from '../../shared/utils/excel.util';
-import { Training } from './entities/training.entity';
+import { Training, type TrainingInstructor } from './entities/training.entity';
 import { excludeSupersededTrainings } from './training-supersession';
+import {
+  evaluateTrainingCertificateReadiness,
+  type TrainingCertificateReadiness,
+} from './training-certificate-readiness';
 import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
 import { CreateTrainingDto } from './dto/create-training.dto';
 import { UpdateTrainingDto } from './dto/update-training.dto';
+import { ReplaceTrainingSignaturesDto } from './dto/replace-training-signatures.dto';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { DocumentUser, User } from '../users/entities/user.entity';
 import { assertTenantOwnedUserReference } from '../../shared/tenant/assert-tenant-owned-user-reference';
 import {
+  isSiteVisibleToScope,
   ResolvedSiteAccessScope,
   resolveSiteAccessScopeFromTenantService,
 } from '../../shared/tenant/site-access-scope.util';
@@ -49,7 +57,11 @@ import {
 } from '../../shared/utils/cursor-pagination.util';
 import { MetricsService } from '../../shared/observability/metrics.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
-import { SignaturesService } from '../signatures/signatures.service';
+import {
+  type RemovedSignatureEvidence,
+  SignaturesService,
+} from '../signatures/signatures.service';
+import { Signature } from '../signatures/entities/signature.entity';
 import {
   COMPANY_SUMMARY_SELECT,
   companySummaryColumns,
@@ -88,6 +100,10 @@ const TRAINING_LIST_SELECT: FindOptionsSelect<Training> = {
   data_conclusao: true,
   data_vencimento: true,
   certificado_url: true,
+  conteudo_programatico: true,
+  local_realizacao: true,
+  instrutores: true,
+  responsavel_tecnico_id: true,
   user_id: true,
   company_id: true,
   auditado_por_id: true,
@@ -109,6 +125,10 @@ const TRAINING_UPDATABLE_FIELDS = [
   'data_conclusao',
   'data_vencimento',
   'certificado_url',
+  'conteudo_programatico',
+  'local_realizacao',
+  'instrutores',
+  'responsavel_tecnico_id',
   'user_id',
   'auditado_por_id',
   'data_auditoria',
@@ -116,11 +136,91 @@ const TRAINING_UPDATABLE_FIELDS = [
   'notas_auditoria',
 ] as const satisfies ReadonlyArray<keyof UpdateTrainingDto>;
 
+const TRAINING_SCALAR_SIGNED_FIELDS = [
+  'nome',
+  'nr_codigo',
+  'carga_horaria',
+  'obrigatorio_para_funcao',
+  'bloqueia_operacao_quando_vencido',
+  'certificado_url',
+  'conteudo_programatico',
+  'local_realizacao',
+  'responsavel_tecnico_id',
+  'user_id',
+] as const;
+
+function normalizeInstructors(
+  instructors: TrainingInstructor[] | null | undefined,
+): TrainingInstructor[] | null | undefined {
+  if (instructors === undefined || instructors === null) {
+    return instructors;
+  }
+  return instructors.map((item) => ({
+    nome: String(item.nome ?? '').trim(),
+    qualificacao: String(item.qualificacao ?? '').trim(),
+  }));
+}
+
+function toIsoDateOnly(value: Date | string | null | undefined): string {
+  if (!value) {
+    return '';
+  }
+  if (typeof value === 'string') {
+    return value.slice(0, 10);
+  }
+  return value.toISOString().slice(0, 10);
+}
+
+function getTrainingSignatureResetReasons(
+  training: Training,
+  dto: UpdateTrainingDto,
+): string[] {
+  const reasons: string[] = [];
+
+  for (const field of TRAINING_SCALAR_SIGNED_FIELDS) {
+    const nextValue = dto[field];
+    if (nextValue === undefined) {
+      continue;
+    }
+    const currentNormalized = training[field] ?? null;
+    const nextNormalized = nextValue ?? null;
+    if (nextNormalized !== currentNormalized) {
+      reasons.push(`${field}_changed`);
+    }
+  }
+
+  if (
+    dto.data_conclusao !== undefined &&
+    toIsoDateOnly(dto.data_conclusao) !== toIsoDateOnly(training.data_conclusao)
+  ) {
+    reasons.push('data_conclusao_changed');
+  }
+  if (
+    dto.data_vencimento !== undefined &&
+    toIsoDateOnly(dto.data_vencimento) !==
+      toIsoDateOnly(training.data_vencimento)
+  ) {
+    reasons.push('data_vencimento_changed');
+  }
+  if (dto.instrutores !== undefined) {
+    const currentList = normalizeInstructors(training.instrutores) ?? [];
+    const nextList = normalizeInstructors(dto.instrutores) ?? [];
+    if (JSON.stringify(currentList) !== JSON.stringify(nextList)) {
+      reasons.push('instrutores_changed');
+    }
+  }
+
+  return reasons;
+}
+
 function pickDefinedTrainingChanges(dto: UpdateTrainingDto): Partial<Training> {
   const changes: Record<string, unknown> = {};
   for (const field of TRAINING_UPDATABLE_FIELDS) {
     if (dto[field] !== undefined) {
-      changes[field] = dto[field];
+      changes[field] =
+        field === 'instrutores'
+          ? normalizeInstructors(dto.instrutores)
+          : dto[field];
     }
   }
   return changes;
@@ -271,6 +371,67 @@ export class TrainingsService {
     );
   }
 
+  private async assertUserInCompany(
+    userId: string,
+    companyId: string,
+  ): Promise<void> {
+    await assertTenantOwnedUserReference(
+      this.trainingsRepository.manager.getRepository(User),
+      userId,
+      { companyId, hasCompanyWideAccess: true, siteIds: [] },
+    );
+  }
+
+  private async loadSignerIdsForTraining(
+    training: Pick<Training, 'id' | 'company_id'>,
+  ): Promise<Set<string>> {
+    if (typeof this.signaturesService?.findSignerIds !== 'function') {
+      return new Set<string>();
+    }
+    return this.signaturesService.findSignerIds(
+      training.id,
+      'TRAINING',
+      training.company_id,
+    );
+  }
+
+  private async attachReadinessToList(
+    trainings: Training[],
+    companyId: string,
+  ): Promise<Training[]> {
+    if (trainings.length === 0) {
+      return trainings;
+    }
+    const signerMap =
+      typeof this.signaturesService?.findSignerIdsByDocuments === 'function'
+        ? await this.signaturesService.findSignerIdsByDocuments(
+            trainings.map((item) => item.id),
+            'TRAINING',
+            companyId,
+          )
+        : new Map<string, Set<string>>();
+
+    for (const training of trainings) {
+      training.certificate_readiness = evaluateTrainingCertificateReadiness(
+        training,
+        signerMap.get(training.id) ?? [],
+      );
+    }
+    return trainings;
+  }
+
+  private resolveKnownSignatureScope(
+    training: Training,
+    scope: ResolvedSiteAccessScope,
+  ): { companyId: string; siteId: string | null } {
+    const workerSiteId = training.user?.site_id ?? null;
+    const siteId =
+      workerSiteId && isSiteVisibleToScope(workerSiteId, scope)
+        ? workerSiteId
+        : (scope.siteIds[0] ?? null);
+    return { companyId: training.company_id, siteId };
+  }
+
   private buildPdfDocumentCode(training: Training): string {
     const parsedDate = new Date(training.data_conclusao);
     const year = Number.isNaN(parsedDate.getTime())
@@ -314,6 +475,12 @@ export class TrainingsService {
       );
     }
     await this.assertUserInCurrentScope(createTrainingDto.user_id, scope);
+    if (createTrainingDto.responsavel_tecnico_id) {
+      await this.assertUserInCompany(
+        createTrainingDto.responsavel_tecnico_id,
+        tenantId,
+      );
+    }
     if (
       createTrainingDto.data_conclusao &&
       createTrainingDto.data_vencimento &&
@@ -326,6 +493,7 @@ export class TrainingsService {
     }
     const training = this.trainingsRepository.create({
       ...createTrainingDto,
+      instrutores: normalizeInstructors(createTrainingDto.instrutores),
       company_id: tenantId,
     });
     const saved = await this.trainingsRepository.save(training);
@@ -333,7 +501,7 @@ export class TrainingsService {
       saved.company_id,
       saved.nr_codigo || saved.nome,
     );
-    return saved;
+    return this.findOne(saved.id);
   }
 
   async findAll(opts?: {
@@ -350,19 +518,26 @@ export class TrainingsService {
     if (scope.hasCompanyWideAccess) {
       const [data, total] = await this.trainingsRepository.findAndCount({
         where: { company_id: tenantId },
-        relations: ['user', 'company'],
+        relations: ['user', 'company', 'responsavel_tecnico'],
         select: { ...TRAINING_LIST_SELECT, company: COMPANY_SUMMARY_SELECT },
         order: { data_vencimento: 'ASC' },
         skip,
         take: limit,
       });
 
-      return toOffsetPage(await this.restoreNames(data), total, page, limit);
+      const restored = await this.restoreNames(data);
+      return toOffsetPage(
+        await this.attachReadinessToList(restored, tenantId),
+        total,
+        page,
+        limit,
+      );
     }
 
     const query = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
+      .leftJoinAndSelect('training.responsavel_tecnico', 'responsavel_tecnico')
       .leftJoin('training.company', 'company')
       .addSelect(companySummaryColumns('company'))
       .where('training.company_id = :tenantId', { tenantId })
@@ -373,8 +548,13 @@ export class TrainingsService {
     this.applyUserSiteScope(query, 'user', scope);
 
     const [data, total] = await query.getManyAndCount();
-
-    return toOffsetPage(await this.restoreNames(data), total, page, limit);
+    const restored = await this.restoreNames(data);
+    return toOffsetPage(
+      await this.attachReadinessToList(restored, tenantId),
+      total,
+      page,
+      limit,
+    );
   }
 
   // Carrega todos os registros para uso interno (exportações, relatórios).
@@ -405,6 +585,10 @@ export class TrainingsService {
         'training.data_conclusao',
         'training.data_vencimento',
         'training.certificado_url',
+        'training.conteudo_programatico',
+        'training.local_realizacao',
+        'training.instrutores',
+        'training.responsavel_tecnico_id',
         'training.user_id',
         'training.company_id',
         'training.auditado_por_id',
@@ -436,19 +620,26 @@ export class TrainingsService {
     if (scope.hasCompanyWideAccess) {
       const [data, total] = await this.trainingsRepository.findAndCount({
         where: { company_id: tenantId },
-        relations: ['user', 'company'],
+        relations: ['user', 'company', 'responsavel_tecnico'],
         select: { ...TRAINING_LIST_SELECT, company: COMPANY_SUMMARY_SELECT },
         order: { data_vencimento: 'ASC' },
         skip,
         take: limit,
       });
 
-      return toOffsetPage(await this.restoreNames(data), total, page, limit);
+      const restored = await this.restoreNames(data);
+      return toOffsetPage(
+        await this.attachReadinessToList(restored, tenantId),
+        total,
+        page,
+        limit,
+      );
     }
 
     const query = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
+      .leftJoinAndSelect('training.responsavel_tecnico', 'responsavel_tecnico')
       .leftJoin('training.company', 'company')
       .addSelect(companySummaryColumns('company'))
       .where('training.company_id = :tenantId', { tenantId })
@@ -459,8 +650,13 @@ export class TrainingsService {
     this.applyUserSiteScope(query, 'user', scope);
 
     const [data, total] = await query.getManyAndCount();
-
-    return toOffsetPage(await this.restoreNames(data), total, page, limit);
+    const restored = await this.restoreNames(data);
+    return toOffsetPage(
+      await this.attachReadinessToList(restored, tenantId),
+      total,
+      page,
+      limit,
+    );
   }
 
   async findByCursor(opts?: {
@@ -487,6 +683,7 @@ export class TrainingsService {
     const qb = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
+      .leftJoinAndSelect('training.responsavel_tecnico', 'responsavel_tecnico')
       .leftJoin('training.company', 'company')
       .addSelect(companySummaryColumns('company'))
       .where('training.deleted_at IS NULL')
@@ -500,6 +697,10 @@ export class TrainingsService {
         'training.data_conclusao',
         'training.data_vencimento',
         'training.certificado_url',
+        'training.conteudo_programatico',
+        'training.local_realizacao',
+        'training.instrutores',
+        'training.responsavel_tecnico_id',
         'training.user_id',
         'training.company_id',
         'training.auditado_por_id',
@@ -510,6 +711,8 @@ export class TrainingsService {
         'training.updated_at',
         'user.id',
         'user.nome',
+        'responsavel_tecnico.id',
+        'responsavel_tecnico.nome',
       ])
       .orderBy('training.created_at', 'DESC')
       .addOrderBy('training.id', 'DESC')
@@ -528,7 +731,10 @@ export class TrainingsService {
       );
     }
 
-    const rows = await this.restoreNames(await qb.getMany());
+    const rows = await this.attachReadinessToList(
+      await this.restoreNames(await qb.getMany()),
+      tenantId,
+    );
     return toCursorPaginatedResponse({
       rows,
       limit,
@@ -551,18 +757,25 @@ export class TrainingsService {
     if (scope.hasCompanyWideAccess) {
       const training = await this.trainingsRepository.findOne({
         where: { id, company_id: scope.companyId },
-        relations: ['user', 'company'],
+        relations: ['user', 'company', 'responsavel_tecnico', 'auditado_por'],
         select: { company: COMPANY_SUMMARY_SELECT },
       });
       if (!training) {
         throw new NotFoundException(`Treinamento com ID ${id} não encontrado`);
       }
-      return (await this.restoreNames([training]))[0];
+      const [restored] = await this.restoreNames([training]);
+      restored.certificate_readiness = evaluateTrainingCertificateReadiness(
+        restored,
+        await this.loadSignerIdsForTraining(restored),
+      );
+      return restored;
     }
 
     const qb = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
+      .leftJoinAndSelect('training.responsavel_tecnico', 'responsavel_tecnico')
+      .leftJoinAndSelect('training.auditado_por', 'auditado_por')
       .leftJoin('training.company', 'company')
       .addSelect(companySummaryColumns('company'))
       .where('training.id = :id', { id })
@@ -575,7 +788,12 @@ export class TrainingsService {
     if (!training) {
       throw new NotFoundException(`Treinamento com ID ${id} não encontrado`);
     }
-    return (await this.restoreNames([training]))[0];
+    const [restored] = await this.restoreNames([training]);
+    restored.certificate_readiness = evaluateTrainingCertificateReadiness(
+      restored,
+      await this.loadSignerIdsForTraining(restored),
+    );
+    return restored;
   }
 
   async attachPdf(
@@ -769,14 +987,210 @@ export class TrainingsService {
     }
   }
 
+  private assertTrainingSignatureResetConfirmed(
+    hasActiveSignatures: boolean,
+    signatureResetReasons: string[],
+    confirmSignatureReset?: boolean,
+  ): void {
+    if (
+      hasActiveSignatures &&
+      signatureResetReasons.length > 0 &&
+      !confirmSignatureReset
+    ) {
+      throw new BadRequestException({
+        message:
+          'Treinamento assinado não pode ser alterado sem confirmar o reset das assinaturas. Reenvie a requisição com confirm_signature_reset: true para confirmar.',
+        details: { signatureResetReasons },
+      });
+    }
+  }
+
+  private assertTrainingSignatureInput(
+    training: Training,
+    dto: ReplaceTrainingSignaturesDto,
+  ): void {
+    if (!dto.signatures || dto.signatures.length === 0) {
+      throw new BadRequestException(
+        'Informe ao menos uma assinatura para o treinamento.',
+      );
+    }
+    const signerIds = dto.signatures.map((signature) => signature.user_id);
+    if (new Set(signerIds).size !== signerIds.length) {
+      throw new BadRequestException(
+        'Cada signatário pode possuir somente uma assinatura ativa no treinamento.',
+      );
+    }
+    const allowedSignerIds = new Set<string>([training.user_id]);
+    if (training.responsavel_tecnico_id) {
+      allowedSignerIds.add(training.responsavel_tecnico_id);
+    }
+    if (signerIds.some((userId) => !allowedSignerIds.has(userId))) {
+      throw new ForbiddenException(
+        'Somente o colaborador e o responsável técnico vinculados ao treinamento podem assinar este documento.',
+      );
+    }
+  }
+
+  private async persistTrainingSignatures(
+    training: Training,
+    loadedVersion: number,
+    dto: ReplaceTrainingSignaturesDto,
+    authenticatedUserId: string,
+    manager: EntityManager,
+    createdSignatureFiles: Array<{
+      id: string;
+      signature_data_key: string | null;
+    }>,
+  ): Promise<Set<string>> {
+    await lockAndAssertRowVersion(
+      manager,
+      Training,
+      training.id,
+      loadedVersion,
+      'O treinamento',
+    );
+
+    const existing = await manager.getRepository(Signature).find({
+      where: {
+        document_id: training.id,
+        document_type: 'TRAINING',
+        company_id: training.company_id,
+        deleted_at: IsNull(),
+      },
+      select: ['id', 'user_id', 'signature_data_key'],
+    });
+    const existingSignerIds = new Set(existing.map((item) => item.user_id));
+    if (dto.signatures.some((item) => existingSignerIds.has(item.user_id))) {
+      throw new ConflictException(
+        'Signatário já possui assinatura registrada neste treinamento.',
+      );
+    }
+
+    for (const signature of dto.signatures) {
+      const saved = await this.signaturesService.createWithManager(
+        {
+          user_id: signature.user_id,
+          signer_user_id: signature.user_id,
+          signature_data:
+            signature.type === 'hmac'
+              ? 'HMAC_PENDING'
+              : signature.signature_data,
+          type: signature.type,
+          pin:
+            signature.type === 'hmac'
+              ? (signature.pin ?? signature.signature_data)
+              : undefined,
+          company_id: training.company_id,
+          document_id: training.id,
+          document_type: 'TRAINING',
+        },
+        authenticatedUserId,
+        manager,
+        signature.user_id,
+      );
+      createdSignatureFiles.push(saved);
+      existingSignerIds.add(signature.user_id);
+    }
+    return existingSignerIds;
+  }
+
+  async replaceSignatures(
+    id: string,
+    dto: ReplaceTrainingSignaturesDto,
+    authenticatedUserId: string,
+  ): Promise<{
+    entityId: string;
+    replaced: number;
+    certificate_readiness: TrainingCertificateReadiness;
+  }> {
+    const training = await this.findOne(id);
+    const loadedVersion = training.row_version;
+    if (
+      training.pdf_file_key ||
+      (await this.documentRegistryService.findByDocument(
+        'training',
+        training.id,
+        'pdf',
+        training.company_id,
+      ))
+    ) {
+      throw new ConflictException(
+        'Treinamento com certificado (PDF) final emitido não aceita alterações de assinatura.',
+      );
+    }
+    this.assertTrainingSignatureInput(training, dto);
+
+    const createdSignatureFiles: Array<{
+      id: string;
+      signature_data_key: string | null;
+    }> = [];
+    let allSignerIds: Set<string>;
+
+    try {
+      allSignerIds = await this.trainingsRepository.manager.transaction(
+        async (manager) =>
+          this.persistTrainingSignatures(
+            training,
+            loadedVersion,
+            dto,
+            authenticatedUserId,
+            manager,
+            createdSignatureFiles,
+          ),
+      );
+    } catch (error) {
+      if (
+        createdSignatureFiles.length > 0 &&
+        typeof this.signaturesService?.cleanupRemovedSignatureEvidence ===
+          'function'
+      ) {
+        await this.signaturesService.cleanupRemovedSignatureEvidence(
+          createdSignatureFiles,
+          training.id,
+        );
+      }
+      throw error;
+    }
+
+    return {
+      entityId: training.id,
+      replaced: createdSignatureFiles.length,
+      certificate_readiness: evaluateTrainingCertificateReadiness(
+        training,
+        allSignerIds,
+      ),
+    };
+  }
+
+  private clearStaleRelationObjects(
+    training: Training,
+    changes: Partial<Training>,
+  ): void {
+    if (changes.user_id !== undefined && changes.user_id !== training.user_id) {
+      delete (training as Partial<Training>).user;
+    }
+    if (
+      changes.responsavel_tecnico_id !== undefined &&
+      changes.responsavel_tecnico_id !== training.responsavel_tecnico_id
+    ) {
+      delete (training as Partial<Training>).responsavel_tecnico;
+    }
+    if (
+      changes.auditado_por_id !== undefined &&
+      changes.auditado_por_id !== training.auditado_por_id
+    ) {
+      delete (training as Partial<Training>).auditado_por;
+    }
+  }
+
   async update(id: string, updateTrainingDto: UpdateTrainingDto) {
     if (updateTrainingDto.company_id !== undefined) {
       throw new BadRequestException(
         'company_id não é permitido no payload. O tenant autenticado define a empresa.',
       );
     }
+    const scope = this.getSiteAccessScopeOrThrow();
     const training = await this.findOne(id);
-    await this.assertTrainingUnsigned(training);
     // O certificado emitido (hash e QR de validação pública) não acompanha
     // edições. Um `attachPdf` concorrente é barrado pela `row_version` abaixo.
     if (training.pdf_file_key) {
@@ -791,29 +1205,86 @@ export class TrainingsService {
       updateTrainingDto.user_id &&
       updateTrainingDto.user_id !== training.user_id
     ) {
-      await this.assertUserInCurrentScope(
-        updateTrainingDto.user_id,
-        this.getSiteAccessScopeOrThrow(),
+      await this.assertUserInCurrentScope(updateTrainingDto.user_id, scope);
+    }
+    if (
+      updateTrainingDto.responsavel_tecnico_id &&
+      updateTrainingDto.responsavel_tecnico_id !==
+        training.responsavel_tecnico_id
+    ) {
+      await this.assertUserInCompany(
+        updateTrainingDto.responsavel_tecnico_id,
+        scope.companyId,
       );
     }
     this.assertTrainingDateOrder(
       updateTrainingDto.data_conclusao ?? training.data_conclusao,
       updateTrainingDto.data_vencimento ?? training.data_vencimento,
     );
-    Object.assign(training, pickDefinedTrainingChanges(updateTrainingDto));
+
+    const signatureResetReasons = getTrainingSignatureResetReasons(
+      training,
+      updateTrainingDto,
+    );
+    const activeSignaturesBefore =
+      signatureResetReasons.length > 0
+        ? await this.signaturesService.findByDocument(training.id, 'TRAINING')
+        : [];
+    this.assertTrainingSignatureResetConfirmed(
+      activeSignaturesBefore.length > 0,
+      signatureResetReasons,
+      updateTrainingDto.confirm_signature_reset,
+    );
+
+    const changes = pickDefinedTrainingChanges(updateTrainingDto);
+    const knownScope = this.resolveKnownSignatureScope(training, scope);
+    this.clearStaleRelationObjects(training, changes);
+    Object.assign(training, changes);
+
     // Sem isto, um `attachPdf` confirmado entre a leitura e este `save` seria
     // desfeito (o `save` reverte `pdf_file_key`/hash para os valores lidos).
-    return this.trainingsRepository.manager.transaction(async (manager) => {
-      await lockAndAssertRowVersion(
-        manager,
-        Training,
+    const { saved, signatureReset } =
+      await this.trainingsRepository.manager.transaction(async (manager) => {
+        await lockAndAssertRowVersion(
+          manager,
+          Training,
+          training.id,
+          loadedVersion,
+          'O treinamento',
+        );
+        const activeInside =
+          signatureResetReasons.length > 0
+            ? await this.signaturesService.findByDocument(
+                training.id,
+                'TRAINING',
+              )
+            : [];
+        this.assertTrainingSignatureResetConfirmed(
+          activeInside.length > 0,
+          signatureResetReasons,
+          updateTrainingDto.confirm_signature_reset,
+        );
+        const persisted = await manager.getRepository(Training).save(training);
+        const resetResult: RemovedSignatureEvidence =
+          activeInside.length > 0 && signatureResetReasons.length > 0
+            ? await this.signaturesService.removeByDocumentSystem(
+                manager,
+                training.id,
+                'TRAINING',
+                knownScope,
+              )
+            : { removedCount: 0, evidenceFiles: [] };
+        return { saved: persisted, signatureReset: resetResult };
+      });
+
+    if (signatureReset.evidenceFiles.length > 0) {
+      await this.signaturesService.cleanupRemovedSignatureEvidence(
+        signatureReset.evidenceFiles,
         training.id,
-        loadedVersion,
-        'O treinamento',
       );
-      await this.assertTrainingUnsigned(training);
-      return manager.getRepository(Training).save(training);
-    });
+    }
+
+    return this.findOne(saved.id);
   }
 
   async remove(id: string): Promise<void> {
@@ -842,7 +1313,7 @@ export class TrainingsService {
   ): Promise<void> {
     const signatures = await this.signaturesService.findByDocument(
       training.id,
-      'TREINAMENTO',
+      'TRAINING',
     );
     if (signatures.length > 0) {
       throw new ConflictException(

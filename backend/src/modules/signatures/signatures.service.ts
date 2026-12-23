@@ -14,6 +14,7 @@ import {
   type EntityManager,
   type EntityTarget,
   DataSource,
+  In,
   IsNull,
   Repository,
 } from 'typeorm';
@@ -178,6 +179,7 @@ const ACTIVE_SIGNATURE_DOCUMENT_TYPES = new Set([
   'audit',
   'rdo',
   'photographic_report',
+  'training',
 ]);
 
 @Injectable()
@@ -206,6 +208,7 @@ export class SignaturesService {
       createSignatureDto.document_type,
     );
     this.assertPtMutationsUseDedicatedEndpoint(documentType);
+    this.assertTrainingMutationsUseDedicatedEndpoint(documentType);
     this.assertDocumentTypeAllowedForNewSignatures(documentType);
     const documentScope = await this.assertDocumentSiteVisibleForCurrentScope({
       documentId: createSignatureDto.document_id,
@@ -311,6 +314,7 @@ export class SignaturesService {
       input.document_type,
     );
     this.assertPtMutationsUseDedicatedEndpoint(documentType);
+    this.assertTrainingMutationsUseDedicatedEndpoint(documentType);
     this.assertDocumentTypeAllowedForNewSignatures(documentType);
 
     const documentScope = await this.assertDocumentSiteVisibleForCurrentScope({
@@ -763,6 +767,35 @@ export class SignaturesService {
     return new Set(signatures.map((signature) => signature.user_id));
   }
 
+  /** Quem assinou cada documento de uma lista, sem carregar imagens. */
+  async findSignerIdsByDocuments(
+    documentIds: string[],
+    documentType: string,
+    companyId: string,
+  ): Promise<Map<string, Set<string>>> {
+    const map = new Map<string, Set<string>>();
+    const uniqueIds = [...new Set(documentIds.filter(Boolean))];
+    if (uniqueIds.length === 0) {
+      return map;
+    }
+
+    const signatures = await this.signaturesRepository.find({
+      select: { id: true, document_id: true, user_id: true },
+      where: {
+        document_id: In(uniqueIds),
+        document_type: this.normalizeLegacyReadDocumentType(documentType),
+        company_id: companyId,
+        deleted_at: IsNull(),
+      },
+    });
+    for (const signature of signatures) {
+      const set = map.get(signature.document_id) ?? new Set<string>();
+      set.add(signature.user_id);
+      map.set(signature.document_id, set);
+    }
+    return map;
+  }
+
   async hasActiveSignatures(
     documentId: string,
     documentType: string,
@@ -825,6 +858,7 @@ export class SignaturesService {
     }
 
     this.assertPtMutationsUseDedicatedEndpoint(signature.document_type);
+    this.assertTrainingMutationsUseDedicatedEndpoint(signature.document_type);
 
     await this.assertDocumentSiteVisibleForCurrentScope({
       documentId: signature.document_id,
@@ -858,6 +892,7 @@ export class SignaturesService {
     requesterRole?: string | null,
   ): Promise<void> {
     this.assertPtMutationsUseDedicatedEndpoint(document_type);
+    this.assertTrainingMutationsUseDedicatedEndpoint(document_type);
     const tenantId = this.tenantService.getTenantId();
     await this.assertDocumentSiteVisibleForCurrentScope({
       documentId: document_id,
@@ -1479,6 +1514,27 @@ export class SignaturesService {
         });
         return;
       }
+      case 'training': {
+        const training = await this.dataSource.getRepository(Training).findOne({
+          where: input.companyId
+            ? { id: input.documentId, company_id: input.companyId }
+            : { id: input.documentId },
+          select: ['id', 'company_id', 'pdf_file_key'],
+        });
+
+        if (!training) {
+          throw new NotFoundException(
+            'Treinamento não encontrado para assinatura.',
+          );
+        }
+
+        this.assertNoFinalPdfSignatureMutation({
+          documentLabel: 'Treinamento',
+          hasLegacyPdf: Boolean(training.pdf_file_key),
+          hasGovernedFinalPdf,
+        });
+        return;
+      }
       default:
         return;
     }
@@ -1939,6 +1995,29 @@ export class SignaturesService {
           updatedAt: report.updated_at,
         });
       }
+      case 'training': {
+        const training = await this.dataSource.getRepository(Training).findOne({
+          where: companyId
+            ? { id: documentId, company_id: companyId }
+            : { id: documentId },
+          select: ['id', 'company_id', 'nome', 'nr_codigo', 'updated_at'],
+        });
+        if (!training) {
+          return null;
+        }
+
+        return this.buildEntityBindingContext({
+          module,
+          documentId: training.id,
+          companyId: training.company_id,
+          reference: training.nr_codigo
+            ? `${training.nr_codigo} - ${training.nome}`
+            : training.nome,
+          status: null,
+          version: null,
+          updatedAt: training.updated_at,
+        });
+      }
       default:
         return null;
     }
@@ -2192,6 +2271,21 @@ export class SignaturesService {
     if (normalized === 'pt') {
       throw new BadRequestException(
         'Assinaturas de PT devem usar o endpoint específico da PT.',
+      );
+    }
+  }
+
+  private assertTrainingMutationsUseDedicatedEndpoint(
+    documentType: string,
+  ): void {
+    const normalized = this.normalizeLegacyReadDocumentType(documentType)
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+
+    if (normalized === 'training' || normalized === 'treinamento') {
+      throw new BadRequestException(
+        'Assinaturas de treinamento devem usar o endpoint específico do treinamento.',
       );
     }
   }

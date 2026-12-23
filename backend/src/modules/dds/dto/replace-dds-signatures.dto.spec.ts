@@ -69,6 +69,35 @@ describe('ReplaceDdsSignaturesDto — limites de array (achado M1)', () => {
       );
       expect(sigErrors.length).toBeGreaterThan(0);
     });
+
+    it('aceita signature_data de 150.000 caracteres e rejeita 400.001 em pt-BR', async () => {
+      const validLong = plainToInstance(ReplaceDdsSignaturesDto, {
+        participant_signatures: [
+          {
+            ...makeSignature(),
+            signature_data: `data:image/png;base64,${'A'.repeat(150_000 - 22)}`,
+            type: 'drawn',
+          },
+        ],
+      });
+      expect(await validate(validLong)).toHaveLength(0);
+
+      const tooLong = plainToInstance(ReplaceDdsSignaturesDto, {
+        participant_signatures: [
+          {
+            ...makeSignature(),
+            signature_data: 'A'.repeat(400_001),
+            type: 'drawn',
+          },
+        ],
+      });
+      const errors = await validate(tooLong);
+      const msg = Object.values(
+        errors[0]?.children?.[0]?.children?.[0]?.constraints ?? {},
+      ).join(' ');
+      expect(errors.length).toBeGreaterThan(0);
+      expect(msg).toMatch(/400\.000|caracteres|assinatura/i);
+    });
   });
 
   describe('team_photos', () => {

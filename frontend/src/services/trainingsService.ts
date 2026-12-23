@@ -2,6 +2,25 @@ import api from '@/lib/api';
 import { CursorPaginatedResponse, PaginatedResponse, fetchAllPages } from './pagination';
 import { omitCompanyId, tenantConfigFromPayload } from './tenantWriteScope';
 
+export interface TrainingInstructor {
+  nome: string;
+  qualificacao: string;
+}
+
+export interface TrainingCertificateReadiness {
+  eligibleForCertificate: boolean;
+  missingFields: string[];
+  documentTitle: 'CERTIFICADO DE TREINAMENTO' | 'COMPROVANTE DE TREINAMENTO';
+  notice: string | null;
+}
+
+export interface TrainingSignatureInput {
+  user_id: string;
+  signature_data: string;
+  type: string;
+  pin?: string;
+}
+
 export interface Training {
   id: string;
   nome: string;
@@ -12,6 +31,15 @@ export interface Training {
   data_conclusao: string;
   data_vencimento: string;
   certificado_url?: string;
+  conteudo_programatico?: string | null;
+  local_realizacao?: string | null;
+  instrutores?: TrainingInstructor[] | null;
+  responsavel_tecnico_id?: string | null;
+  responsavel_tecnico?: {
+    id?: string;
+    nome: string;
+    funcao?: string | null;
+  } | null;
   user_id: string;
   company_id: string;
   company?: {
@@ -25,12 +53,19 @@ export interface Training {
   notas_auditoria?: string;
   pdf_file_key?: string | null;
   user?: {
+    id?: string;
     nome: string;
+    funcao?: string | null;
   };
   auditado_por?: {
     nome: string;
   };
+  certificate_readiness?: TrainingCertificateReadiness;
 }
+
+export type TrainingUpdatePayload = Partial<Training> & {
+  confirm_signature_reset?: boolean;
+};
 
 export interface TrainingLookupUser {
   id: string;
@@ -212,12 +247,47 @@ export const trainingsService = {
     return response.data;
   },
 
-  update: async (id: string, data: Partial<Training>): Promise<Training> => {
+  update: async (
+    id: string,
+    data: TrainingUpdatePayload,
+  ): Promise<Training> => {
     const payload = omitCompanyId(data);
     const config = tenantConfigFromPayload(data);
     const response = config
       ? await api.patch(`/trainings/${id}`, payload, config)
       : await api.patch(`/trainings/${id}`, payload);
+    return response.data;
+  },
+
+  replaceSignatures: async (
+    id: string,
+    signatures: TrainingSignatureInput[],
+    companyId?: string,
+  ): Promise<{
+    entityId: string;
+    replaced: number;
+    certificate_readiness?: TrainingCertificateReadiness;
+  }> => {
+    const normalized = signatures.map((sig) =>
+      sig.type === 'hmac'
+        ? {
+            user_id: sig.user_id,
+            signature_data: 'HMAC_PENDING',
+            type: sig.type,
+            pin: sig.pin ?? sig.signature_data,
+          }
+        : {
+            user_id: sig.user_id,
+            signature_data: sig.signature_data,
+            type: sig.type,
+          },
+    );
+    const config = companyId
+      ? { headers: { 'x-company-id': companyId } }
+      : undefined;
+    const response = config
+      ? await api.put(`/trainings/${id}/signatures`, { signatures: normalized }, config)
+      : await api.put(`/trainings/${id}/signatures`, { signatures: normalized });
     return response.data;
   },
 
