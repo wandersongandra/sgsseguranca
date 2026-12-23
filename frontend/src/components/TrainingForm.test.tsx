@@ -3,6 +3,8 @@ import { toast } from 'sonner';
 import { TrainingForm } from './TrainingForm';
 import { signaturesService } from '@/services/signaturesService';
 import { trainingsService } from '@/services/trainingsService';
+import { companiesService } from '@/services/companiesService';
+import { isAdminGeralAccount } from '@/lib/auth-session-state';
 import { sessionStore } from '@/lib/sessionStore';
 
 // Estável entre renders: o efeito de carga depende do objeto do router.
@@ -27,7 +29,7 @@ jest.mock('@/services/companiesService', () => ({
 }));
 jest.mock('@/lib/sessionStore', () => ({ sessionStore: { get: jest.fn() } }));
 jest.mock('@/lib/auth-session-state', () => ({
-  isAdminGeralAccount: () => false,
+  isAdminGeralAccount: jest.fn(() => false),
 }));
 jest.mock('./SignatureModal', () => ({
   SignatureModal: ({
@@ -70,6 +72,8 @@ const mockAccess = (hasFinalPdf: boolean) =>
 describe('TrainingForm em edição', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(isAdminGeralAccount).mockReturnValue(false);
+    jest.mocked(companiesService.findAll).mockResolvedValue([]);
     jest.mocked(sessionStore.get).mockReturnValue({
       companyId: 'company-1',
     } as ReturnType<typeof sessionStore.get>);
@@ -403,5 +407,353 @@ describe('TrainingForm em edição', () => {
       ),
     );
     expect(mockRouter.push).toHaveBeenCalledWith('/dashboard/trainings');
+  });
+
+  it('após reset confirmado com assinatura armazenada, não chama replaceSignatures e avisa que assinaturas precisam ser coletadas novamente', async () => {
+    mockAccess(false);
+    jest.mocked(trainingsService.findAllLookupUsers).mockResolvedValue([
+      {
+        id: 'user-1',
+        nome: 'João Operador',
+        funcao: 'Operador',
+        role: 'user',
+        company_id: 'company-1',
+      },
+    ]);
+    jest.mocked(signaturesService.findByDocument).mockResolvedValue([
+      {
+        id: 'sig-old-1',
+        document_id: 'training-1',
+        document_type: 'TRAINING',
+        user_id: 'user-1',
+        signature_data: 'data:image/png;base64,OLDIMAGE',
+        type: 'drawn',
+      },
+    ]);
+    jest
+      .mocked(trainingsService.update)
+      .mockRejectedValueOnce({
+        response: {
+          status: 400,
+          data: {
+            message: 'Treinamento assinado não pode ser alterado',
+            error: {
+              code: 'BadRequestException',
+              details: { signatureResetReasons: ['nome_changed'] },
+            },
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        id: 'training-1',
+        nome: 'NR-35 Alterada',
+        data_conclusao: '2026-01-10',
+        data_vencimento: '2028-01-10',
+        user_id: 'user-1',
+        company_id: 'company-1',
+      });
+
+    render(<TrainingForm id="training-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue(
+        'NR-35',
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Assinar colaborador' })).toBeDisabled(),
+    );
+
+    fireEvent.change(screen.getByLabelText('Nome do Treinamento / NR'), {
+      target: { value: 'NR-35 Alterada' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Salvar alterações/ }));
+
+    expect(await screen.findByText(/Resetar assinaturas/i)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: /Remover assinaturas e salvar/i }),
+    );
+
+    await waitFor(() =>
+      expect(trainingsService.update).toHaveBeenCalledTimes(2),
+    );
+    expect(trainingsService.replaceSignatures).not.toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith(
+      expect.stringMatching(/coletad.*novamente/i),
+    );
+    expect(mockRouter.push).toHaveBeenCalledWith('/dashboard/trainings');
+  });
+
+  it('após reset confirmado, envia somente a assinatura recém-capturada de quem não tinha assinatura armazenada', async () => {
+    mockAccess(false);
+    jest.mocked(trainingsService.findAllLookupUsers).mockResolvedValue([
+      {
+        id: 'user-1',
+        nome: 'João Operador',
+        funcao: 'Operador',
+        role: 'user',
+        company_id: 'company-1',
+      },
+      {
+        id: 'tech-1',
+        nome: 'Eng. Responsável',
+        funcao: 'Engenheiro SST',
+        role: 'admin',
+        company_id: 'company-1',
+      },
+    ]);
+    jest.mocked(signaturesService.findByDocument).mockResolvedValue([
+      {
+        id: 'sig-old-1',
+        document_id: 'training-1',
+        document_type: 'TRAINING',
+        user_id: 'user-1',
+        signature_data: 'data:image/png;base64,OLDWORKER',
+        type: 'drawn',
+      },
+    ]);
+    jest
+      .mocked(trainingsService.update)
+      .mockRejectedValueOnce({
+        response: {
+          status: 400,
+          data: {
+            message: 'Treinamento assinado não pode ser alterado',
+            error: {
+              code: 'BadRequestException',
+              details: { signatureResetReasons: ['responsavel_tecnico_id_changed'] },
+            },
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        id: 'training-1',
+        nome: 'NR-35',
+        data_conclusao: '2026-01-10',
+        data_vencimento: '2028-01-10',
+        user_id: 'user-1',
+        responsavel_tecnico_id: 'tech-1',
+        company_id: 'company-1',
+      });
+    jest.mocked(trainingsService.replaceSignatures).mockResolvedValueOnce({
+      entityId: 'training-1',
+      replaced: 1,
+    });
+
+    render(<TrainingForm id="training-1" />);
+
+    await screen.findAllByRole('option', { name: /Eng\. Responsável/ });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Assinar colaborador' })).toBeDisabled(),
+    );
+
+    fireEvent.change(screen.getByLabelText('Responsável técnico'), {
+      target: { value: 'tech-1' },
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Assinar responsável técnico' }),
+    );
+    fireEvent.click(screen.getByText('Confirmar assinatura mock'));
+
+    fireEvent.click(screen.getByRole('button', { name: /Salvar alterações/ }));
+    expect(await screen.findByText(/Resetar assinaturas/i)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: /Remover assinaturas e salvar/i }),
+    );
+
+    await waitFor(() =>
+      expect(trainingsService.replaceSignatures).toHaveBeenCalledTimes(1),
+    );
+    expect(trainingsService.replaceSignatures).toHaveBeenCalledWith(
+      'training-1',
+      [
+        {
+          user_id: 'tech-1',
+          signature_data: 'data:image/png;base64,MOCKSIG',
+          type: 'drawn',
+        },
+      ],
+      'company-1',
+    );
+    expect(toast.success).toHaveBeenCalledWith(
+      expect.stringMatching(/coletad.*novamente/i),
+    );
+  });
+
+  it('ADMIN_GERAL abre treinamento existente e salva sem perder responsável técnico, e trocar empresa manualmente ainda limpa pessoas', async () => {
+    jest.mocked(isAdminGeralAccount).mockReturnValue(true);
+    mockAccess(false);
+    jest.mocked(companiesService.findAll).mockResolvedValue([
+      { id: 'company-1', razao_social: 'Empresa Um', cnpj: '11.111.111/0001-11' } as never,
+      { id: 'company-2', razao_social: 'Empresa Dois', cnpj: '22.222.222/0001-22' } as never,
+    ]);
+    jest.mocked(trainingsService.findOne).mockResolvedValue({
+      id: 'training-1',
+      nome: 'NR-35',
+      data_conclusao: '2026-01-10',
+      data_vencimento: '2028-01-10',
+      user_id: 'user-1',
+      responsavel_tecnico_id: 'tech-1',
+      auditado_por_id: 'auditor-1',
+      company_id: 'company-1',
+    });
+    jest.mocked(trainingsService.findAllLookupUsers).mockResolvedValue([
+      {
+        id: 'user-1',
+        nome: 'João Operador',
+        funcao: 'Operador',
+        role: 'user',
+        company_id: 'company-1',
+      },
+      {
+        id: 'tech-1',
+        nome: 'Eng. Responsável',
+        funcao: 'Engenheiro SST',
+        role: 'admin',
+        company_id: 'company-1',
+      },
+      {
+        id: 'auditor-1',
+        nome: 'Maria Auditora',
+        funcao: 'Auditora',
+        role: 'manager',
+        company_id: 'company-1',
+      },
+    ]);
+    jest.mocked(trainingsService.update).mockResolvedValue({
+      id: 'training-1',
+      nome: 'NR-35',
+      data_conclusao: '2026-01-10',
+      data_vencimento: '2028-01-10',
+      user_id: 'user-1',
+      responsavel_tecnico_id: 'tech-1',
+      auditado_por_id: 'auditor-1',
+      company_id: 'company-1',
+    });
+
+    render(<TrainingForm id="training-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Responsável técnico')).toHaveValue('tech-1'),
+    );
+    expect(screen.getByLabelText('Colaborador')).toHaveValue('user-1');
+    expect(screen.getByLabelText('Auditado por')).toHaveValue('auditor-1');
+
+    fireEvent.click(screen.getByRole('button', { name: /Salvar alterações/ }));
+    await waitFor(() =>
+      expect(trainingsService.update).toHaveBeenCalledWith(
+        'training-1',
+        expect.objectContaining({
+          user_id: 'user-1',
+          responsavel_tecnico_id: 'tech-1',
+          auditado_por_id: 'auditor-1',
+        }),
+      ),
+    );
+
+    // Trocar a empresa manualmente ainda deve limpar os três campos de pessoa
+    fireEvent.change(screen.getByLabelText('Empresa'), {
+      target: { value: 'company-2' },
+    });
+    await waitFor(() => {
+      expect(screen.getByLabelText('Colaborador')).toHaveValue('');
+      expect(screen.getByLabelText('Responsável técnico')).toHaveValue('');
+      expect(screen.getByLabelText('Auditado por')).toHaveValue('');
+    });
+  });
+
+  it('quando a lista de pessoas chega depois do treinamento, os três selects exibem os nomes salvos', async () => {
+    mockAccess(false);
+    jest.mocked(trainingsService.findOne).mockResolvedValue({
+      id: 'training-1',
+      nome: 'NR-35',
+      data_conclusao: '2026-01-10',
+      data_vencimento: '2028-01-10',
+      user_id: 'user-1',
+      responsavel_tecnico_id: 'tech-1',
+      auditado_por_id: 'auditor-1',
+      company_id: 'company-1',
+    });
+
+    let resolveUsers!: (
+      value: Awaited<ReturnType<typeof trainingsService.findAllLookupUsers>>,
+    ) => void;
+    jest.mocked(trainingsService.findAllLookupUsers).mockReturnValue(
+      new Promise((resolve) => {
+        resolveUsers = resolve;
+      }),
+    );
+
+    render(<TrainingForm id="training-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue(
+        'NR-35',
+      ),
+    );
+
+    resolveUsers([
+      {
+        id: 'user-1',
+        nome: 'João Operador',
+        funcao: 'Operador',
+        role: 'user',
+        company_id: 'company-1',
+      },
+      {
+        id: 'tech-1',
+        nome: 'Eng. Responsável',
+        funcao: 'Engenheiro SST',
+        role: 'admin',
+        company_id: 'company-1',
+      },
+      {
+        id: 'auditor-1',
+        nome: 'Maria Auditora',
+        funcao: 'Auditora',
+        role: 'manager',
+        company_id: 'company-1',
+      },
+    ]);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Colaborador')).toHaveValue('user-1');
+      expect(screen.getByLabelText('Responsável técnico')).toHaveValue('tech-1');
+      expect(screen.getByLabelText('Auditado por')).toHaveValue('auditor-1');
+    });
+  });
+
+  it('lê motivos de reset somente de error.details (ignora chave de topo)', async () => {
+    mockAccess(false);
+    jest.mocked(trainingsService.findAllLookupUsers).mockResolvedValue([
+      {
+        id: 'user-1',
+        nome: 'João Operador',
+        funcao: 'Operador',
+        role: 'user',
+        company_id: 'company-1',
+      },
+    ]);
+    jest.mocked(trainingsService.update).mockRejectedValueOnce({
+      response: {
+        status: 400,
+        data: {
+          message: 'Erro genérico',
+          signatureResetReasons: ['nome_changed'],
+        },
+      },
+    });
+
+    render(<TrainingForm id="training-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue(
+        'NR-35',
+      ),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Salvar alterações/ }));
+
+    await waitFor(() => expect(trainingsService.update).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/Resetar assinaturas/i)).toBeNull();
   });
 });

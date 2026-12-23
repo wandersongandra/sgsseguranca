@@ -497,15 +497,11 @@ export class TrainingsService {
       company_id: tenantId,
     });
     const saved = await this.trainingsRepository.save(training);
-    saved.certificate_readiness = evaluateTrainingCertificateReadiness(
-      saved,
-      [],
-    );
     this.metricsService?.incrementTrainingRegistered(
       saved.company_id,
       saved.nr_codigo || saved.nome,
     );
-    return saved;
+    return this.findOne(saved.id);
   }
 
   async findAll(opts?: {
@@ -1004,7 +1000,6 @@ export class TrainingsService {
       throw new BadRequestException({
         message:
           'Treinamento assinado não pode ser alterado sem confirmar o reset das assinaturas. Reenvie a requisição com confirm_signature_reset: true para confirmar.',
-        signatureResetReasons,
         details: { signatureResetReasons },
       });
     }
@@ -1038,6 +1033,7 @@ export class TrainingsService {
 
   private async persistTrainingSignatures(
     training: Training,
+    loadedVersion: number,
     dto: ReplaceTrainingSignaturesDto,
     authenticatedUserId: string,
     manager: EntityManager,
@@ -1046,22 +1042,13 @@ export class TrainingsService {
       signature_data_key: string | null;
     }>,
   ): Promise<Set<string>> {
-    const locked = await manager.getRepository(Training).findOne({
-      where: { id: training.id, company_id: training.company_id },
-      select: ['id', 'pdf_file_key'],
-      lock: { mode: 'pessimistic_write' },
-      loadEagerRelations: false,
-    });
-    if (!locked) {
-      throw new NotFoundException(
-        `Treinamento com ID ${training.id} não encontrado`,
-      );
-    }
-    if (locked.pdf_file_key) {
-      throw new ConflictException(
-        'Treinamento com certificado (PDF) final emitido não aceita alterações de assinatura.',
-      );
-    }
+    await lockAndAssertRowVersion(
+      manager,
+      Training,
+      training.id,
+      loadedVersion,
+      'O treinamento',
+    );
 
     const existing = await manager.getRepository(Signature).find({
       where: {
@@ -1117,6 +1104,7 @@ export class TrainingsService {
     certificate_readiness: TrainingCertificateReadiness;
   }> {
     const training = await this.findOne(id);
+    const loadedVersion = training.row_version;
     if (
       training.pdf_file_key ||
       (await this.documentRegistryService.findByDocument(
@@ -1143,6 +1131,7 @@ export class TrainingsService {
         async (manager) =>
           this.persistTrainingSignatures(
             training,
+            loadedVersion,
             dto,
             authenticatedUserId,
             manager,
@@ -1184,7 +1173,7 @@ export class TrainingsService {
       changes.responsavel_tecnico_id !== undefined &&
       changes.responsavel_tecnico_id !== training.responsavel_tecnico_id
     ) {
-      training.responsavel_tecnico = null;
+      delete (training as Partial<Training>).responsavel_tecnico;
     }
     if (
       changes.auditado_por_id !== undefined &&
@@ -1295,15 +1284,7 @@ export class TrainingsService {
       );
     }
 
-    const remainingSigners =
-      signatureReset.removedCount > 0
-        ? new Set<string>()
-        : await this.loadSignerIdsForTraining(saved);
-    saved.certificate_readiness = evaluateTrainingCertificateReadiness(
-      saved,
-      remainingSigners,
-    );
-    return saved;
+    return this.findOne(saved.id);
   }
 
   async remove(id: string): Promise<void> {

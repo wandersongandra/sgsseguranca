@@ -60,4 +60,32 @@ describe('ReplaceTrainingSignaturesDto', () => {
     const errors = await validate(dto);
     expect(errors.some((error) => error.property === 'signatures')).toBe(true);
   });
+
+  it('aceita signature_data de 150.000 caracteres e rejeita 400.001 com mensagem em pt-BR', async () => {
+    const validLong = plainToInstance(ReplaceTrainingSignaturesDto, {
+      signatures: [
+        {
+          ...baseSignature,
+          signature_data: `data:image/png;base64,${'A'.repeat(150_000 - 22)}`,
+        },
+      ],
+    });
+    expect(await validate(validLong)).toHaveLength(0);
+
+    const tooLong = plainToInstance(ReplaceTrainingSignaturesDto, {
+      signatures: [
+        {
+          ...baseSignature,
+          signature_data: 'A'.repeat(400_001),
+        },
+      ],
+    });
+    const errors = await validate(tooLong);
+    const sigErrors = errors.find((error) => error.property === 'signatures');
+    const nestedMessage = Object.values(
+      sigErrors?.children?.[0]?.children?.[0]?.constraints ?? {},
+    ).join(' ');
+    expect(errors.length).toBeGreaterThan(0);
+    expect(nestedMessage).toMatch(/400\.000|caracteres|assinatura/i);
+  });
 });

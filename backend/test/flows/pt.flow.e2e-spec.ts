@@ -3,7 +3,6 @@ import {
   attachFinalPdfAndValidate,
   describeFlows,
   isoIn,
-  SIGNATURE_DATA_URL,
   useFlowKit,
 } from './flow-kit';
 
@@ -52,7 +51,21 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
     });
   });
 
-  it('coleta a assinatura do executante', async () => {
+  it('coleta a assinatura do executante (aceita 150.000 caracteres e recusa 400.001)', async () => {
+    await kit.actors.tst.put(`/pts/${ptId}/signatures`, {
+      expect: 400,
+      kind: 'deny',
+      body: {
+        signatures: [
+          {
+            user_id: kit.user(Role.TRABALHADOR).id,
+            signature_data: 'A'.repeat(400_001),
+            type: 'drawn',
+          },
+        ],
+      },
+    });
+    const largeSignature = `data:image/png;base64,${'A'.repeat(150_000 - 22)}`;
     await kit.actors.tst.put(`/pts/${ptId}/signatures`, {
       expect: [200, 201],
       kind: 'transition',
@@ -60,7 +73,7 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
         signatures: [
           {
             user_id: kit.user(Role.TRABALHADOR).id,
-            signature_data: SIGNATURE_DATA_URL,
+            signature_data: largeSignature,
             type: 'drawn',
           },
         ],

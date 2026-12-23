@@ -294,8 +294,11 @@ Tabelas de catálogo: `nome`, `status`, `company_id`
 | Coluna | Tipo |
 |--------|------|
 | nome, nr_codigo, carga_horaria, obrigatorio_para_funcao, bloqueia_operacao_quando_vencido | |
+| conteudo_programatico | text |
+| local_realizacao | varchar(255) |
+| instrutores | jsonb |
 | data_conclusao, data_vencimento | date |
-| user_id, company_id | FK |
+| user_id, responsavel_tecnico_id, company_id | FK |
 
 ### `medical_exams`
 | Coluna | Tipo |

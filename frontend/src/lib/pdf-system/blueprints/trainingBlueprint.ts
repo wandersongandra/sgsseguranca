@@ -24,30 +24,11 @@ import {
 const DEFAULT_INTERNAL_RECEIPT_NOTICE =
   "Comprovante interno. Não substitui o certificado da NR-1 (1.7.1.1).";
 
-function resolveTrainingValidityMetrics(training: Training): {
-  statusLabel: string;
-  statusTone: MetadataFieldTone;
-  criticalityLabel: string;
-  criticalityTone: MetadataFieldTone;
-} {
+function resolveTrainingStatusLabel(training: Training): string {
   const formattedExpiry = formatDate(training.data_vencimento);
-  const statusLabel =
-    formattedExpiry && formattedExpiry !== "-"
-      ? `Válido até ${formattedExpiry}`
-      : "Sem validade";
-
-  const criticalityLabel = training.bloqueia_operacao_quando_vencido
-    ? "Alta"
-    : "Baixa";
-  const criticalityTone: MetadataFieldTone =
-    training.bloqueia_operacao_quando_vencido ? "warning" : "success";
-
-  return {
-    statusLabel,
-    statusTone: formattedExpiry && formattedExpiry !== "-" ? "success" : "default",
-    criticalityLabel,
-    criticalityTone,
-  };
+  return formattedExpiry && formattedExpiry !== "-"
+    ? `Válido até ${formattedExpiry}`
+    : "Sem validade";
 }
 
 function drawInternalReceiptNotice(ctx: PdfContext, notice: string): void {
@@ -75,10 +56,7 @@ function drawInternalReceiptNotice(ctx: PdfContext, notice: string): void {
   ctx.y += boxHeight + 4;
 }
 
-function buildTrainingIdentificationFields(
-  training: Training,
-  metrics: ReturnType<typeof resolveTrainingValidityMetrics>,
-) {
+function buildTrainingIdentificationFields(training: Training) {
   const companyName = resolveCompanyNameWithoutCnpj(
     training.company?.razao_social,
     training.company?.cnpj,
@@ -93,12 +71,6 @@ function buildTrainingIdentificationFields(
     { label: "NR/Código", value: training.nr_codigo },
     { label: "Empresa", value: companyName || "-" },
     { label: "CNPJ", value: companyCnpj },
-    { label: "Status", value: metrics.statusLabel, tone: metrics.statusTone },
-    {
-      label: "Criticidade",
-      value: metrics.criticalityLabel,
-      tone: metrics.criticalityTone,
-    },
     { label: "Conclusão", value: formatDate(training.data_conclusao) },
     { label: "Vencimento", value: formatDate(training.data_vencimento) },
     {
@@ -154,8 +126,7 @@ export async function drawTrainingBlueprint(
   code: string,
   validationUrl: string,
 ) {
-  const metrics = resolveTrainingValidityMetrics(training);
-  const { statusLabel } = metrics;
+  const statusLabel = resolveTrainingStatusLabel(training);
 
   if (!training.certificate_readiness?.eligibleForCertificate) {
     drawInternalReceiptNotice(
@@ -167,7 +138,7 @@ export async function drawTrainingBlueprint(
   drawMetadataGrid(ctx, {
     title: "Identificação do treinamento",
     columns: 2,
-    fields: buildTrainingIdentificationFields(training, metrics),
+    fields: buildTrainingIdentificationFields(training),
   });
 
   drawSemanticTable(ctx, {
@@ -183,7 +154,7 @@ export async function drawTrainingBlueprint(
         training.bloqueia_operacao_quando_vencido ? "Sim" : "Não",
       ],
     ],
-    semanticRules: { profile: "audit", columns: [0, 2, 3] },
+    semanticRules: false,
   });
 
   if (training.conteudo_programatico?.trim()) {

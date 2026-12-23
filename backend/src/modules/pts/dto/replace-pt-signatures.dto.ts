@@ -11,6 +11,10 @@ import {
   MaxLength,
   ValidateNested,
 } from 'class-validator';
+import {
+  SIGNATURE_DATA_MAX_LENGTH,
+  SIGNATURE_DATA_MAX_LENGTH_MESSAGE,
+} from '../../signatures/signature-proof.util';
 
 export class PtSignatureInputDto {
   @IsUUID()
@@ -18,7 +22,9 @@ export class PtSignatureInputDto {
 
   @IsString()
   @IsNotEmpty()
-  @MaxLength(10_000)
+  @MaxLength(SIGNATURE_DATA_MAX_LENGTH, {
+    message: SIGNATURE_DATA_MAX_LENGTH_MESSAGE,
+  })
   signature_data: string;
 
   @IsString()

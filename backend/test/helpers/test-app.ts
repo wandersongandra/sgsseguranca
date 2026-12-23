@@ -137,6 +137,11 @@ export class TestApp {
       applyRequestBodyParsing(app);
       app.useGlobalPipes(createGlobalValidationPipe());
     } else {
+      const { REQUEST_BODY_LIMIT } =
+        await import('../../src/shared/http/request-pipeline');
+      const { json, urlencoded } = await import('express');
+      app.use(json({ limit: REQUEST_BODY_LIMIT }));
+      app.use(urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT }));
       app.useGlobalPipes(
         new ValidationPipe({
           whitelist: true,

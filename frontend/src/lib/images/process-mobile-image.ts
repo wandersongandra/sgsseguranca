@@ -89,6 +89,10 @@ async function decodeBrowserImage(file: File, header: ImageHeader, maxWidth: num
 async function encodeCanvas(drawable: Drawable, width: number, height: number, mime: MobileImageOutputMime, quality: number): Promise<Blob> {
   const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height;
   const context = canvas.getContext("2d"); if (!context) throw new MobileImageError("unknown", "O navegador não permite otimizar esta imagem.");
+  if (mime === "image/jpeg") {
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, width, height);
+  }
   context.drawImage(drawable, 0, 0, width, height);
   return await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new MobileImageError("unknown", "Falha ao comprimir a imagem.")), mime, quality));
 }

@@ -247,6 +247,51 @@ describeFlows('Fluxos — DDS (Diálogo Diário de Segurança)', () => {
     });
   });
 
+  it('aceita assinatura de 150.000 caracteres e recusa 400.001 em PUT /dds/:id/signatures', async () => {
+    const created = await kit.actors.tst.post<DdsBody>('/dds', {
+      expect: 201,
+      kind: 'issue',
+      document: 'DDS (assinatura presencial)',
+      body: {
+        tema: 'Assinatura presencial com desenho extenso',
+        conteudo: 'Verificação do limite de 400.000 caracteres',
+        data: today(),
+        site_id: kit.tenant().siteId,
+        facilitador_id: kit.user(Role.TST).id,
+        participants: [kit.user(Role.TRABALHADOR).id],
+      },
+    });
+
+    await kit.actors.tst.put(`/dds/${created.body.id}/signatures`, {
+      expect: 400,
+      kind: 'deny',
+      body: {
+        participant_signatures: [
+          {
+            user_id: kit.user(Role.TRABALHADOR).id,
+            signature_data: 'A'.repeat(400_001),
+            type: 'drawn',
+          },
+        ],
+      },
+    });
+
+    const largeSignature = `data:image/png;base64,${'A'.repeat(150_000 - 22)}`;
+    await kit.actors.tst.put(`/dds/${created.body.id}/signatures`, {
+      expect: [200, 201],
+      kind: 'transition',
+      body: {
+        participant_signatures: [
+          {
+            user_id: kit.user(Role.TRABALHADOR).id,
+            signature_data: largeSignature,
+            type: 'drawn',
+          },
+        ],
+      },
+    });
+  });
+
   it('não registra erro de banco durante os fluxos de DDS', () => {
     kit.expectNoQueryErrors();
   });

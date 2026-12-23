@@ -87,14 +87,12 @@ function extractSignatureResetReasons(error: unknown): string[] {
     error as {
       response?: {
         data?: {
-          signatureResetReasons?: unknown;
           error?: { details?: { signatureResetReasons?: unknown } };
         };
       };
     }
   ).response?.data;
-  const reasons =
-    data?.error?.details?.signatureResetReasons ?? data?.signatureResetReasons;
+  const reasons = data?.error?.details?.signatureResetReasons;
   return Array.isArray(reasons)
     ? reasons.filter((item): item is string => typeof item === 'string')
     : [];
@@ -432,6 +430,7 @@ export function TrainingForm({ id }: TrainingFormProps) {
     reset,
     watch,
     setValue,
+    getValues,
     formState: { errors },
   } = useForm<TrainingFormData>({
     resolver: zodResolver(trainingSchema),
@@ -494,6 +493,7 @@ export function TrainingForm({ id }: TrainingFormProps) {
 
       setCertificateReadiness(trainingData.certificate_readiness ?? null);
       setInstructors(mapLoadedInstructors(trainingData));
+      previousCompanyIdRef.current = trainingData.company_id;
       reset(mapTrainingToFormValues(trainingData));
 
       void docSignaturesPromise
@@ -588,6 +588,22 @@ export function TrainingForm({ id }: TrainingFormProps) {
     };
   }, [selectedCompanyId]);
 
+  useEffect(() => {
+    if (users.length === 0) {
+      return;
+    }
+    for (const field of [
+      'user_id',
+      'responsavel_tecnico_id',
+      'auditado_por_id',
+    ] as const) {
+      const currentValue = getValues(field);
+      if (currentValue) {
+        setValue(field, currentValue);
+      }
+    }
+  }, [users, getValues, setValue]);
+
   const handleOpenSignatureFor = (targetUserId: string | undefined, emptyMessage: string) => {
     if (!targetUserId) {
       toast.error(emptyMessage);
@@ -615,7 +631,12 @@ export function TrainingForm({ id }: TrainingFormProps) {
   async function persistTrainingRecord(
     data: TrainingFormData,
     confirmSignatureReset: boolean,
-  ): Promise<{ trainingId: string; persistedSigners: Set<string> }> {
+  ): Promise<{
+    trainingId: string;
+    persistedSigners: Set<string>;
+    effectiveSignatures: SignatureMap;
+    signaturesReset: boolean;
+  }> {
     const activeId = savedTrainingIdRef.current;
     const formSnapshotJson = JSON.stringify({ data, instructors });
 
@@ -628,14 +649,24 @@ export function TrainingForm({ id }: TrainingFormProps) {
       if (created.certificate_readiness) {
         setCertificateReadiness(created.certificate_readiness);
       }
-      return { trainingId: created.id, persistedSigners: persistedSignerIds };
+      return {
+        trainingId: created.id,
+        persistedSigners: persistedSignerIds,
+        effectiveSignatures: signatures,
+        signaturesReset: false,
+      };
     }
 
     if (
       !confirmSignatureReset &&
       lastSavedPayloadJsonRef.current === formSnapshotJson
     ) {
-      return { trainingId: activeId, persistedSigners: persistedSignerIds };
+      return {
+        trainingId: activeId,
+        persistedSigners: persistedSignerIds,
+        effectiveSignatures: signatures,
+        signaturesReset: false,
+      };
     }
 
     const payload = buildTrainingPayload(data, instructors, true);
@@ -648,12 +679,26 @@ export function TrainingForm({ id }: TrainingFormProps) {
       setCertificateReadiness(updated.certificate_readiness);
     }
     if (!confirmSignatureReset) {
-      return { trainingId: activeId, persistedSigners: persistedSignerIds };
+      return {
+        trainingId: activeId,
+        persistedSigners: persistedSignerIds,
+        effectiveSignatures: signatures,
+        signaturesReset: false,
+      };
     }
 
+    const nextSignatures = stripPersistedSignatures(
+      signatures,
+      persistedSignerIds,
+    );
     setPersistedSignerIds(new Set());
-    setSignatures((prev) => stripPersistedSignatures(prev, persistedSignerIds));
-    return { trainingId: activeId, persistedSigners: new Set() };
+    setSignatures(nextSignatures);
+    return {
+      trainingId: activeId,
+      persistedSigners: new Set(),
+      effectiveSignatures: nextSignatures,
+      signaturesReset: true,
+    };
   }
 
   async function persistPendingSignatures(
@@ -701,13 +746,15 @@ export function TrainingForm({ id }: TrainingFormProps) {
     const hadIdBefore = Boolean(savedTrainingIdRef.current);
     try {
       setLoading(true);
-      const { trainingId, persistedSigners } = await persistTrainingRecord(
-        data,
-        confirmSignatureReset,
-      );
+      const {
+        trainingId,
+        persistedSigners,
+        effectiveSignatures,
+        signaturesReset,
+      } = await persistTrainingRecord(data, confirmSignatureReset);
       const pendingSignatures = collectPendingSignatures(
         data,
-        signatures,
+        effectiveSignatures,
         persistedSigners,
       );
       const signaturesOk = await persistPendingSignatures(
@@ -720,11 +767,17 @@ export function TrainingForm({ id }: TrainingFormProps) {
         return;
       }
 
-      toast.success(
-        hadIdBefore
-          ? 'Treinamento atualizado com sucesso!'
-          : 'Treinamento registrado com sucesso!',
-      );
+      if (signaturesReset) {
+        toast.success(
+          'Treinamento atualizado. As assinaturas anteriores foram removidas e precisam ser coletadas novamente.',
+        );
+      } else {
+        toast.success(
+          hadIdBefore
+            ? 'Treinamento atualizado com sucesso!'
+            : 'Treinamento registrado com sucesso!',
+        );
+      }
       router.push('/dashboard/trainings');
       router.refresh();
     } catch (error) {

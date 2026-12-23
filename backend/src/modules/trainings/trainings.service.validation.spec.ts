@@ -26,6 +26,7 @@ const makeTraining = (overrides: Partial<Training> = {}): Training =>
     data_conclusao: '2025-01-10' as unknown as Date,
     data_vencimento: '2026-01-10' as unknown as Date,
     carga_horaria: 8,
+    row_version: 1,
     ...overrides,
   }) as Training;
 
@@ -177,6 +178,7 @@ describe('TrainingsService — validações de cadastro', () => {
     it('aceita quando data_vencimento > data_conclusao', async () => {
       const { service, trainingsRepository } = makeService();
       trainingsRepository.save.mockResolvedValueOnce(makeTraining());
+      trainingsRepository.findOne.mockResolvedValueOnce(makeTraining());
 
       await expect(
         service.create({
@@ -191,6 +193,7 @@ describe('TrainingsService — validações de cadastro', () => {
     it('aceita quando apenas data_conclusao é fornecida (sem data_vencimento)', async () => {
       const { service, trainingsRepository } = makeService();
       trainingsRepository.save.mockResolvedValueOnce(makeTraining());
+      trainingsRepository.findOne.mockResolvedValueOnce(makeTraining());
 
       await expect(
         service.create({
@@ -204,6 +207,7 @@ describe('TrainingsService — validações de cadastro', () => {
     it('aceita quando apenas data_vencimento é fornecida (sem data_conclusao)', async () => {
       const { service, trainingsRepository } = makeService();
       trainingsRepository.save.mockResolvedValueOnce(makeTraining());
+      trainingsRepository.findOne.mockResolvedValueOnce(makeTraining());
 
       await expect(
         service.create({
@@ -229,6 +233,7 @@ describe('TrainingsService — validações de cadastro', () => {
     it('persiste com company_id do tenant autenticado, não do payload', async () => {
       const { service, trainingsRepository } = makeService();
       trainingsRepository.save.mockResolvedValueOnce(makeTraining());
+      trainingsRepository.findOne.mockResolvedValueOnce(makeTraining());
 
       await service.create({
         nome: 'NR-35',
@@ -288,8 +293,9 @@ describe('TrainingsService — validações de cadastro', () => {
 
         await service.update('training-uuid-1', { nome: 'Novo nome' });
 
-        // 1ª chamada: leitura do serviço; 2ª: leitura com lock do guard.
-        expect(trainingsRepository.findOne).toHaveBeenLastCalledWith(
+        // 1ª chamada: leitura do serviço; 2ª: leitura com lock do guard; 3ª: recarga pós-save.
+        expect(trainingsRepository.findOne).toHaveBeenNthCalledWith(
+          2,
           expect.objectContaining({
             where: { id: 'training-uuid-1' },
             select: { id: true, row_version: true },
@@ -297,6 +303,9 @@ describe('TrainingsService — validações de cadastro', () => {
           }),
         );
         expect(trainingsRepository.save).toHaveBeenCalledTimes(1);
+        expect(
+          trainingsRepository.findOne.mock.invocationCallOrder[1],
+        ).toBeLessThan(trainingsRepository.save.mock.invocationCallOrder[0]);
       });
 
       it('409 e nada gravado quando um attachPdf (ou outra edição) confirmou depois da leitura', async () => {
@@ -473,6 +482,7 @@ describe('TrainingsService — validações de cadastro', () => {
         companyWideAccess: true,
       });
       trainingsRepository.save.mockResolvedValueOnce(makeTraining());
+      trainingsRepository.findOne.mockResolvedValueOnce(makeTraining());
 
       await expect(
         service.create({ nome: 'NR-35', user_id: USER_ID } as never),
@@ -793,7 +803,8 @@ describe('TrainingsService — validações de cadastro', () => {
       const training = makeTraining({ row_version: 4 });
       trainingsRepository.findOne
         .mockResolvedValueOnce(training)
-        .mockResolvedValueOnce({ id: training.id, row_version: 4 });
+        .mockResolvedValueOnce({ id: training.id, row_version: 4 })
+        .mockResolvedValueOnce(training);
       signaturesService.findByDocument.mockResolvedValue([
         { id: 'sig-1', user_id: USER_ID },
       ]);
@@ -818,7 +829,10 @@ describe('TrainingsService — validações de cadastro', () => {
       trainingsRepository.findOne
         .mockResolvedValueOnce(training)
         .mockResolvedValueOnce(training)
-        .mockResolvedValueOnce({ id: training.id, row_version: 4 });
+        .mockResolvedValueOnce({ id: training.id, row_version: 4 })
+        .mockResolvedValueOnce(
+          makeTraining({ row_version: 5, local_realizacao: 'Novo local' }),
+        );
       signaturesService.findByDocument.mockResolvedValue([
         { id: 'sig-1', user_id: USER_ID },
       ]);
@@ -837,9 +851,12 @@ describe('TrainingsService — validações de cadastro', () => {
         rejectedError = err;
       }
       expect(rejectedError).toBeInstanceOf(BadRequestException);
-      expect(
-        (rejectedError as BadRequestException).getResponse(),
-      ).toMatchObject({
+      const response = (rejectedError as BadRequestException).getResponse() as {
+        signatureResetReasons?: unknown;
+        details?: { signatureResetReasons?: string[] };
+      };
+      expect(response.signatureResetReasons).toBeUndefined();
+      expect(response.details).toEqual({
         signatureResetReasons: ['local_realizacao_changed'],
       });
       expect(signaturesService.removeByDocumentSystem).not.toHaveBeenCalled();
@@ -902,6 +919,105 @@ describe('TrainingsService — validações de cadastro', () => {
         documentTitle: 'CERTIFICADO DE TREINAMENTO',
         notice: null,
       });
+    });
+
+    it('recarrega o treinamento com user em create() para não acusar falta de Nome do trabalhador', async () => {
+      const { service, trainingsRepository } = makeService();
+      const savedWithoutUser = makeTraining({ user: undefined });
+      const reloadedWithUser = makeTraining({
+        user: { id: USER_ID, nome: 'Trabalhador Sintético' } as never,
+      });
+      trainingsRepository.save.mockResolvedValueOnce(savedWithoutUser);
+      trainingsRepository.findOne.mockResolvedValueOnce(reloadedWithUser);
+
+      const created = await service.create({
+        nome: 'NR-35 Trabalho em Altura',
+        user_id: USER_ID,
+        data_conclusao: '2026-01-01',
+        data_vencimento: '2027-01-01',
+      });
+
+      expect(created.user?.nome).toBe('Trabalhador Sintético');
+      expect(created.certificate_readiness?.missingFields).not.toContain(
+        'Nome do trabalhador',
+      );
+    });
+
+    it('recarrega o treinamento em update() ao trocar user_id e remove responsavel_tecnico com delete ao trocar RT de A para B', async () => {
+      const { service, trainingsRepository } = makeService();
+      const otherWorkerId = 'user-uuid-2';
+      const techLeadBId = 'tech-lead-uuid-2';
+      const initialTraining = makeTraining({
+        row_version: 4,
+        user: { id: USER_ID, nome: 'Trabalhador A' } as never,
+        responsavel_tecnico_id: TECH_LEAD_ID,
+        responsavel_tecnico: { id: TECH_LEAD_ID, nome: 'RT A' } as never,
+      });
+      const reloadedAfterSave = makeTraining({
+        row_version: 5,
+        user_id: otherWorkerId,
+        user: { id: otherWorkerId, nome: 'Trabalhador B' } as never,
+        responsavel_tecnico_id: techLeadBId,
+        responsavel_tecnico: { id: techLeadBId, nome: 'RT B' } as never,
+      });
+      let savedArgHasOwnTechLeadRelation: boolean | undefined;
+      trainingsRepository.save.mockImplementationOnce((entity: Training) => {
+        savedArgHasOwnTechLeadRelation = 'responsavel_tecnico' in entity;
+        return Promise.resolve({ ...entity });
+      });
+      trainingsRepository.findOne
+        .mockResolvedValueOnce(initialTraining)
+        .mockResolvedValueOnce({ id: initialTraining.id, row_version: 4 })
+        .mockResolvedValueOnce(reloadedAfterSave);
+
+      const updated = await service.update(initialTraining.id, {
+        user_id: otherWorkerId,
+        responsavel_tecnico_id: techLeadBId,
+      });
+
+      expect(savedArgHasOwnTechLeadRelation).toBe(false);
+      expect(updated.responsavel_tecnico_id).toBe(techLeadBId);
+      expect(updated.user?.nome).toBe('Trabalhador B');
+      expect(updated.certificate_readiness?.missingFields).not.toContain(
+        'Nome do trabalhador',
+      );
+    });
+
+    it('replaceSignatures trava com lockAndAssertRowVersion e responde 409 se row_version mudou entre a leitura e a transação', async () => {
+      const { service, trainingsRepository, signaturesService } = makeService();
+      const training = makeTraining({
+        row_version: 4,
+        responsavel_tecnico_id: TECH_LEAD_ID,
+      });
+      trainingsRepository.findOne
+        .mockResolvedValueOnce(training)
+        .mockResolvedValueOnce({ id: training.id, row_version: 5 });
+
+      await expect(
+        service.replaceSignatures(
+          training.id,
+          {
+            signatures: [
+              {
+                user_id: USER_ID,
+                signature_data: 'data:image/png;base64,WORKER',
+                type: 'drawn',
+              },
+            ],
+          },
+          CAPTURER_ID,
+        ),
+      ).rejects.toBeInstanceOf(StaleEntityVersionException);
+
+      expect(trainingsRepository.findOne).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          where: { id: training.id },
+          select: { id: true, row_version: true },
+          lock: { mode: 'pessimistic_write' },
+        }),
+      );
+      expect(signaturesService.createWithManager).not.toHaveBeenCalled();
     });
   });
 });

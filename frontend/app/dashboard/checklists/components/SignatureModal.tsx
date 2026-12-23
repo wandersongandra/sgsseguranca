@@ -14,7 +14,45 @@ import {
   ModalHeader,
 } from '@/components/ui/modal-frame';
 import { readThemeVar } from '@/lib/theme/read-theme-var';
+import {
+  blobToBoundedDataUrl,
+  processMobileImage,
+} from '@/lib/images/process-mobile-image';
 import { signaturesService } from '@/services/signaturesService';
+
+const SIGNATURE_IMAGE_MAX_SIDE_PX = 1000;
+const SIGNATURE_IMAGE_MAX_BYTES = 280 * 1024;
+const SIGNATURE_DATA_URL_MAX_BYTES = 400_000;
+
+async function prepareSignatureImageDataUrl(file: File): Promise<string> {
+  const processed = await processMobileImage(file, {
+    maxWidth: SIGNATURE_IMAGE_MAX_SIDE_PX,
+    maxHeight: SIGNATURE_IMAGE_MAX_SIDE_PX,
+    mimeType: 'image/jpeg',
+    maxOutputBytes: SIGNATURE_IMAGE_MAX_BYTES,
+  });
+  return blobToBoundedDataUrl(processed.file, SIGNATURE_DATA_URL_MAX_BYTES);
+}
+
+function canvasToImageFile(canvas: HTMLCanvasElement): Promise<File> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          reject(new Error('Não foi possível capturar a foto da câmera.'));
+          return;
+        }
+        resolve(
+          new File([blob], 'assinatura-facial.jpg', {
+            type: blob.type || 'image/jpeg',
+          }),
+        );
+      },
+      'image/jpeg',
+      0.92,
+    );
+  });
+}
 
 interface SignatureModalProps {
   isOpen: boolean;
@@ -27,6 +65,7 @@ export function SignatureModal({ isOpen, onClose, onSave, userName }: SignatureM
   const [activeTab, setActiveTab] = useState<'digital' | 'upload' | 'facial' | 'hmac'>('hmac');
 const timerRef = useRef<number | undefined>(undefined);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [processingImage, setProcessingImage] = useState(false);
   const [pin, setPin] = useState('');
   const [hasPin, setHasPin] = useState<boolean | null>(null);
   const [newPin, setNewPin] = useState('');
@@ -99,30 +138,58 @@ useEffect(() => {
     }
   }, [activeTab, isOpen, hasPin]);
 
-  const capturePhoto = () => {
-    if (videoRef.current && canvasRef.current) {
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL('image/png');
-        setPreviewImage(dataUrl);
-        stopCamera();
-      }
+  const capturePhoto = async () => {
+    if (!videoRef.current || !canvasRef.current) {
+      return;
+    }
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return;
+    }
+    setProcessingImage(true);
+    try {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const capturedFile = await canvasToImageFile(canvas);
+      const dataUrl = await prepareSignatureImageDataUrl(capturedFile);
+      setPreviewImage(dataUrl);
+      stopCamera();
+    } catch (error) {
+      logger.error('Erro ao processar foto facial da assinatura:', error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Não foi possível preparar a foto da assinatura.',
+      );
+    } finally {
+      setProcessingImage(false);
     }
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setPreviewImage(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+    if (!file) {
+      return;
+    }
+    setProcessingImage(true);
+    try {
+      const dataUrl = await prepareSignatureImageDataUrl(file);
+      setPreviewImage(dataUrl);
+    } catch (error) {
+      logger.error('Erro ao preparar imagem de assinatura:', error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Não foi possível preparar a imagem da assinatura.',
+      );
+    } finally {
+      setProcessingImage(false);
+      e.target.value = '';
     }
   };
 
@@ -197,6 +264,9 @@ useEffect(() => {
   };
 
   const handleSave = () => {
+    if (processingImage) {
+      return;
+    }
     let signatureData = '';
     // A aba é rótulo de UI; o `type` enviado precisa ser um dos tipos
     // canônicos aceitos pelo backend (só `hmac` é prova verificada — os
@@ -445,6 +515,7 @@ useEffect(() => {
             <Button
               type="button"
               onClick={handleSave}
+              disabled={processingImage}
               leftIcon={<Check className="h-4 w-4" />}
             >
               Confirmar assinatura
