@@ -479,14 +479,44 @@ const PT_WEEKDAYS = [
   'sabado',
 ];
 
-function computeUtcDayDelta(beforeIso, afterIso) {
+const GALLERY_TIMEZONES = ['UTC', 'America/Sao_Paulo'];
+
+function toTimeZoneDayUtcMs(date, timeZone) {
+  if (!timeZone || timeZone === 'UTC') {
+    return Date.UTC(
+      date.getUTCFullYear(),
+      date.getUTCMonth(),
+      date.getUTCDate(),
+    );
+  }
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const year = Number(parts.find((p) => p.type === 'year')?.value);
+  const month = Number(parts.find((p) => p.type === 'month')?.value);
+  const day = Number(parts.find((p) => p.type === 'day')?.value);
+  return Date.UTC(year, month - 1, day);
+}
+
+function computeTimeZoneDayDelta(beforeIso, afterIso, timeZone) {
   if (!beforeIso || !afterIso) return 0;
   const b = new Date(beforeIso);
   const a = new Date(afterIso);
   if (Number.isNaN(b.getTime()) || Number.isNaN(a.getTime())) return 0;
-  const bDay = Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate());
-  const aDay = Date.UTC(a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate());
-  return Math.round((aDay - bDay) / 86400000);
+  return Math.round(
+    (toTimeZoneDayUtcMs(a, timeZone) - toTimeZoneDayUtcMs(b, timeZone)) /
+      86400000,
+  );
+}
+
+function computeInterRunDayDeltas(beforeIso, afterIso) {
+  const deltas = GALLERY_TIMEZONES.map((tz) =>
+    computeTimeZoneDayDelta(beforeIso, afterIso, tz),
+  ).filter((delta) => delta !== 0);
+  return Array.from(new Set(deltas));
 }
 
 function shiftBrDate(token, deltaDays) {
@@ -500,13 +530,11 @@ function shiftBrDate(token, deltaDays) {
   return `${dd}/${mm}/${dt.getUTCFullYear()}`;
 }
 
-function getIsoWeekLabel(isoStr) {
+function getIsoWeekLabel(isoStr, timeZone = 'UTC') {
   if (!isoStr) return null;
   const d = new Date(isoStr);
   if (Number.isNaN(d.getTime())) return null;
-  const utc = new Date(
-    Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
-  );
+  const utc = new Date(toTimeZoneDayUtcMs(d, timeZone));
   const dayNum = utc.getUTCDay() || 7;
   utc.setUTCDate(utc.getUTCDate() + 4 - dayNum);
   const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
@@ -514,26 +542,47 @@ function getIsoWeekLabel(isoStr) {
   return `${String(weekNo).padStart(2, '0')}/${utc.getUTCFullYear()}`;
 }
 
-function matchesShiftedSyntheticDate(token, afterTokens, options) {
-  const deltaDays = options?.deltaDays || 0;
-  if (!deltaDays) return false;
+function computeIsoWeekPairs(beforeIso, afterIso) {
+  const pairs = [];
+  for (const tz of GALLERY_TIMEZONES) {
+    const beforeWeek = getIsoWeekLabel(beforeIso, tz);
+    const afterWeek = getIsoWeekLabel(afterIso, tz);
+    if (beforeWeek && afterWeek && beforeWeek !== afterWeek) {
+      pairs.push([beforeWeek, afterWeek]);
+    }
+  }
+  return pairs;
+}
+
+function matchesDeltaShift(token, afterTokens, deltaDays) {
   const shiftedDate = shiftBrDate(token, deltaDays);
   if (shiftedDate && afterTokens.has(shiftedDate)) return true;
   const weekdayIdx = PT_WEEKDAYS.indexOf(token);
-  if (weekdayIdx >= 0) {
-    const shiftedWeekday =
-      PT_WEEKDAYS[(((weekdayIdx + deltaDays) % 7) + 7) % 7];
-    if (afterTokens.has(shiftedWeekday)) return true;
+  if (weekdayIdx < 0) return false;
+  const shiftedWeekday = PT_WEEKDAYS[(((weekdayIdx + deltaDays) % 7) + 7) % 7];
+  return afterTokens.has(shiftedWeekday);
+}
+
+function matchesShiftedSyntheticDate(token, afterTokens, options) {
+  const dayDeltas = Array.isArray(options?.dayDeltas)
+    ? options.dayDeltas
+    : options?.deltaDays
+      ? [options.deltaDays]
+      : [];
+  for (const deltaDays of dayDeltas) {
+    if (deltaDays && matchesDeltaShift(token, afterTokens, deltaDays)) {
+      return true;
+    }
   }
-  if (
-    options?.beforeIsoWeek &&
-    options?.afterIsoWeek &&
-    token === options.beforeIsoWeek &&
-    afterTokens.has(options.afterIsoWeek)
-  ) {
-    return true;
-  }
-  return false;
+  const isoWeekPairs = Array.isArray(options?.isoWeekPairs)
+    ? options.isoWeekPairs
+    : options?.beforeIsoWeek && options?.afterIsoWeek
+      ? [[options.beforeIsoWeek, options.afterIsoWeek]]
+      : [];
+  return isoWeekPairs.some(
+    ([beforeWeek, afterWeek]) =>
+      token === beforeWeek && afterTokens.has(afterWeek),
+  );
 }
 
 function matchesSplitTableCellToken(token, afterTokens) {
@@ -631,12 +680,14 @@ function runDataLossCheck(beforeRun, afterRun, options = {}) {
   const sharedSlugs = afterRun.slugs.filter((slug) => beforeSet.has(slug));
   const documents = [];
   let totalUnexpectedTokens = 0;
-  const rawDeltaDays = computeUtcDayDelta(
+  const rawDayDeltas = computeInterRunDayDeltas(
     beforeRun.generatedAt,
     afterRun.generatedAt,
   );
-  const rawBeforeIsoWeek = getIsoWeekLabel(beforeRun.generatedAt);
-  const rawAfterIsoWeek = getIsoWeekLabel(afterRun.generatedAt);
+  const rawIsoWeekPairs = computeIsoWeekPairs(
+    beforeRun.generatedAt,
+    afterRun.generatedAt,
+  );
   const afterManifest = afterRun.manifest || readManifestMeta(afterRun.dir);
   const beforeManifest = beforeRun.manifest || readManifestMeta(beforeRun.dir);
 
@@ -660,9 +711,8 @@ function runDataLossCheck(beforeRun, afterRun, options = {}) {
         afterCompactText: buildCompactPdfText(afterRawText),
         afterDehyphenatedCompactText:
           buildDehyphenatedCompactPdfText(afterRawText),
-        deltaDays: allowDayShift ? rawDeltaDays : 0,
-        beforeIsoWeek: allowDayShift ? rawBeforeIsoWeek : null,
-        afterIsoWeek: allowDayShift ? rawAfterIsoWeek : null,
+        dayDeltas: allowDayShift ? rawDayDeltas : [],
+        isoWeekPairs: allowDayShift ? rawIsoWeekPairs : [],
       },
     );
     totalUnexpectedTokens += diff.unexpectedMissing.length;
