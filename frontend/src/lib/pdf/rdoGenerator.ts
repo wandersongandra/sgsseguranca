@@ -37,6 +37,7 @@ type GovernanceSignature = {
   role: string;
   date: string | undefined;
   image: null;
+  proofMode: "operational_ack";
 };
 
 export function maskCpfForPdf(value?: string | null): string {
@@ -190,7 +191,9 @@ export async function generateRdoPdf(
   const ctx = createPdfContext(doc, "operational");
   ctx.isDraft = Boolean(options?.draftWatermark);
 
-  const validationContext = await resolveValidationContext('rdos', rdo.id);
+  const validationContext = ctx.isDraft
+    ? { documentCode: null, token: null }
+    : await resolveValidationContext('rdos', rdo.id);
   const code =
     validationContext.documentCode ||
     buildRdoDocumentCode(rdo.id || rdo.numero, rdo.data);
@@ -198,7 +201,9 @@ export async function generateRdoPdf(
   // Fetch company logo if available
   const logoUrl = await resolveCompanyLogoDataUrl(rdo.company);
 
-  const validationUrl = buildValidationUrl(code, validationContext.token);
+  const validationUrl = ctx.isDraft
+    ? ""
+    : buildValidationUrl(code, validationContext.token);
   const responsavelSignature = parseSignature(
     rdo.assinatura_responsavel ?? undefined,
   );
@@ -234,7 +239,6 @@ export async function generateRdoPdf(
         .join(" - "),
     ),
     logoUrl,
-    compactOnRepeat: false,
   });
 
   await drawRdoBlueprint(
@@ -246,22 +250,20 @@ export async function generateRdoPdf(
         ? {
             label: "Responsável pela obra",
             name: sanitize(responsavelSignature.nome || "-"),
-            role: `Responsável pela obra • CPF ${sanitize(
-              maskCpfForPdf(responsavelSignature.cpf),
-            )}`,
+            role: `CPF ${sanitize(maskCpfForPdf(responsavelSignature.cpf))}`,
             date: responsavelSignature.signed_at,
             image: null,
+            proofMode: "operational_ack",
           }
         : null,
       engineerSignature
         ? {
             label: "Engenheiro responsável",
             name: sanitize(engineerSignature.nome || "-"),
-            role: `Engenheiro responsável • CPF ${sanitize(
-              maskCpfForPdf(engineerSignature.cpf),
-            )}`,
+            role: `CPF ${sanitize(maskCpfForPdf(engineerSignature.cpf))}`,
             date: engineerSignature.signed_at,
             image: null,
+            proofMode: "operational_ack",
           }
         : null,
     ].filter((signature): signature is GovernanceSignature =>

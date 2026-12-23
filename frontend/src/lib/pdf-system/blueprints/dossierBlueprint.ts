@@ -15,14 +15,52 @@ import {
 import {
   drawGovernanceClosingBlock,
   drawMetadataGrid,
-  drawNarrativeSection,
   drawSemanticTable,
 } from "../components";
 
-const DOSSIER_CAT_STATUS_LABEL: Record<string, string> = {
+const DOSSIER_STATUS_LABEL: Record<string, string> = {
+  entregue: "Entregue",
+  devolvido: "Devolvido",
+  substituido: "Substituído",
+  valido: "Válido",
+  vencido: "Vencido",
+  pendente: "Pendente",
+  aprovada: "Aprovada",
+  aprovado: "Aprovado",
+  cancelada: "Cancelada",
+  cancelado: "Cancelado",
+  encerrada: "Encerrada",
+  encerrado: "Encerrado",
+  expirada: "Expirada",
+  expirado: "Expirado",
   aberta: "Aberta",
-  investigacao: "Em Investigação",
+  aberto: "Aberto",
+  investigacao: "Em investigação",
+  "em investigacao": "Em investigação",
   fechada: "Fechada",
+  fechado: "Fechado",
+  rascunho: "Rascunho",
+  publicado: "Publicado",
+  publicada: "Publicada",
+  auditado: "Auditado",
+  auditada: "Auditada",
+  arquivado: "Arquivado",
+  arquivada: "Arquivada",
+  enviado: "Enviado",
+  enviada: "Enviada",
+  analisada: "Analisada",
+  tratada: "Tratada",
+  alinhado: "Alinhado",
+  executado: "Executado",
+  emitido: "Emitido",
+  conforme: "Conforme",
+  "nao conforme": "Não Conforme",
+  "em andamento": "Em andamento",
+  "aguardando validacao": "Aguardando validação",
+  concluido: "Concluído",
+  concluida: "Concluída",
+  ativo: "Ativo",
+  inativo: "Inativo",
 };
 
 const DOSSIER_CAT_GRAVIDADE_LABEL: Record<string, string> = {
@@ -32,10 +70,17 @@ const DOSSIER_CAT_GRAVIDADE_LABEL: Record<string, string> = {
   fatal: "Fatal",
 };
 
-function formatTrainingStatusLabel(status?: string | null): string {
-  const normalized = sanitize(status);
-  if (normalized.toLowerCase() === "valido") return "Válido";
-  return normalized;
+function formatDossierStatusLabel(status?: string | null): string {
+  const cleaned = sanitize(status);
+  if (cleaned === "-") return "-";
+  const key = cleaned
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/_/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return DOSSIER_STATUS_LABEL[key] ?? cleaned;
 }
 
 function isEmployeeContext(
@@ -87,7 +132,6 @@ function drawEmployeeSections(
 
   drawSemanticTable(ctx, {
     title: "Treinamentos e validade",
-    tone: "attendance",
     autoTable,
     head: [["Treinamento", "NR/Código", "Conclusão", "Vencimento", "Status"]],
     body:
@@ -97,7 +141,7 @@ function drawEmployeeSections(
             sanitize(item.nrCodigo),
             formatDate(item.dataConclusao),
             formatDate(item.dataVencimento),
-            formatTrainingStatusLabel(item.status),
+            formatDossierStatusLabel(item.status),
           ])
         : [["-", "-", "-", "-", "Nenhum treinamento encontrado"]],
     semanticRules: { profile: "audit", columns: [4] },
@@ -105,7 +149,6 @@ function drawEmployeeSections(
 
   drawSemanticTable(ctx, {
     title: "Controle de EPIs",
-    tone: "action",
     autoTable,
     head: [["EPI", "CA", "Validade CA", "Status", "Entrega", "Devolução"]],
     body:
@@ -114,7 +157,7 @@ function drawEmployeeSections(
             sanitize(item.epiNome),
             sanitize(item.ca),
             formatDate(item.validadeCa),
-            sanitize(item.status),
+            formatDossierStatusLabel(item.status),
             formatDate(item.entregueEm),
             formatDate(item.devolvidoEm),
           ])
@@ -124,7 +167,6 @@ function drawEmployeeSections(
 
   drawSemanticTable(ctx, {
     title: "Permissões de trabalho relacionadas",
-    tone: "default",
     autoTable,
     head: [["Número", "Título", "Status", "Responsável", "Período"]],
     body:
@@ -132,7 +174,7 @@ function drawEmployeeSections(
         ? context.pts.map((item) => [
             sanitize(item.numero),
             sanitize(item.titulo),
-            sanitize(item.status),
+            formatDossierStatusLabel(item.status),
             sanitize(item.responsavel),
             `${formatDateTime(item.dataInicio)} até ${formatDateTime(item.dataFim)}`,
           ])
@@ -142,14 +184,13 @@ function drawEmployeeSections(
 
   drawSemanticTable(ctx, {
     title: "CATs relacionadas",
-    tone: "risk",
     autoTable,
     head: [["Número", "Status", "Gravidade", "Data", "Descrição"]],
     body:
       context.cats.length > 0
         ? context.cats.map((item) => [
             sanitize(item.numero),
-            DOSSIER_CAT_STATUS_LABEL[item.status] ?? sanitize(item.status),
+            formatDossierStatusLabel(item.status),
             DOSSIER_CAT_GRAVIDADE_LABEL[item.gravidade] ?? sanitize(item.gravidade),
             formatDateTime(item.dataOcorrencia),
             sanitize(item.descricao),
@@ -211,7 +252,6 @@ function drawSiteSections(
 
   drawSemanticTable(ctx, {
     title: "Equipe vinculada",
-    tone: "attendance",
     autoTable,
     head: [["Colaborador", "Função", "Perfil", "Status"]],
     body:
@@ -228,7 +268,6 @@ function drawSiteSections(
 
   drawSemanticTable(ctx, {
     title: "Treinamentos do escopo",
-    tone: "attendance",
     autoTable,
     head: [["Treinamento", "Colaborador", "Conclusão", "Vencimento", "Status"]],
     body:
@@ -238,7 +277,7 @@ function drawSiteSections(
             sanitize(item.workerName),
             formatDate(item.dataConclusao),
             formatDate(item.dataVencimento),
-            formatTrainingStatusLabel(item.status),
+            formatDossierStatusLabel(item.status),
           ])
         : [["-", "-", "-", "-", "Nenhum treinamento encontrado"]],
     semanticRules: { profile: "audit", columns: [4] },
@@ -246,7 +285,6 @@ function drawSiteSections(
 
   drawSemanticTable(ctx, {
     title: "Entregas de EPI do escopo",
-    tone: "action",
     autoTable,
     head: [["Colaborador", "EPI", "Status", "Entrega", "Devolução"]],
     body:
@@ -254,7 +292,7 @@ function drawSiteSections(
         ? context.assignments.map((item) => [
             sanitize(item.workerName),
             sanitize(item.epiNome),
-            sanitize(item.status),
+            formatDossierStatusLabel(item.status),
             formatDate(item.entregueEm),
             formatDate(item.devolvidoEm),
           ])
@@ -264,7 +302,6 @@ function drawSiteSections(
 
   drawSemanticTable(ctx, {
     title: "PTs e CATs vinculadas",
-    tone: "default",
     autoTable,
     head: [["Tipo", "Número", "Status", "Responsável / Colaborador", "Data"]],
     body:
@@ -273,14 +310,14 @@ function drawSiteSections(
             ...context.pts.map((item) => [
               "PT",
               sanitize(item.numero),
-              sanitize(item.status),
+              formatDossierStatusLabel(item.status),
               sanitize(item.responsavel),
               formatDateTime(item.dataInicio),
             ]),
             ...context.cats.map((item) => [
               "CAT",
               sanitize(item.numero),
-              DOSSIER_CAT_STATUS_LABEL[item.status] ?? sanitize(item.status),
+              formatDossierStatusLabel(item.status),
               sanitize(item.workerName),
               formatDateTime(item.dataOcorrencia),
             ]),
@@ -304,8 +341,7 @@ export async function drawDossierBlueprint(
   }
 
   drawSemanticTable(ctx, {
-    title: "Índice de documentos oficiais governados",
-    tone: "default",
+    title: "Documentos oficiais",
     autoTable,
     head: [["Módulo", "Referência", "Código", "Arquivo", "Disponibilidade"]],
     body:
@@ -315,11 +351,9 @@ export async function drawDossierBlueprint(
             sanitize(item.referencia),
             sanitize(item.codigo_documento),
             sanitize(item.arquivo),
-            item.disponibilidade === "ready"
-              ? "Pronto"
-              : "Registrado sem URL assinada",
+            item.disponibilidade === "ready" ? "Pronto" : "Registrado",
           ])
-        : [["-", "-", "-", "-", "Nenhum documento oficial governado relacionado"]],
+        : [["-", "-", "-", "-", "Nenhum documento oficial relacionado"]],
     semanticRules: { profile: "audit", columns: [0, 4] },
     overrides: {
       styles: { fontSize: 7.6, cellPadding: 2 },
@@ -331,8 +365,7 @@ export async function drawDossierBlueprint(
   });
 
   drawSemanticTable(ctx, {
-    title: "Pendências documentais oficiais",
-    tone: "risk",
+    title: "Documentos oficiais pendentes",
     autoTable,
     head: [["Módulo", "Referência", "Status atual", "Pendência"]],
     body:
@@ -340,7 +373,7 @@ export async function drawDossierBlueprint(
         ? context.pendingGovernedDocumentLines.map((item) => [
             sanitize(item.modulo_label),
             sanitize(item.referencia),
-            sanitize(item.status_atual),
+            formatDossierStatusLabel(item.status_atual),
             sanitize(item.pendencia),
           ])
         : [["-", "-", "-", "Nenhuma pendência documental oficial identificada"]],
@@ -354,61 +387,33 @@ export async function drawDossierBlueprint(
   });
 
   drawSemanticTable(ctx, {
-    title: "Índice de anexos de apoio e referências complementares",
-    tone: "default",
+    title: "Anexos",
     autoTable,
-    head: [["Tipo", "Referência", "Arquivo", "URL/Chave"]],
+    head: [["Tipo", "Referência", "Arquivo"]],
     body:
       context.attachmentLines.length > 0
         ? context.attachmentLines.map((item) => [
             sanitize(item.tipo),
             sanitize(item.referencia),
             sanitize(item.arquivo),
-            sanitize(item.url),
           ])
-        : [["-", "-", "-", "Nenhum anexo complementar relacionado"]],
+        : [["-", "-", "Nenhum anexo complementar relacionado"]],
     semanticRules: { profile: "audit", columns: [0] },
     overrides: {
       styles: { fontSize: 7.6, cellPadding: 2 },
       columnStyles: {
-        2: { cellWidth: 40 },
-        3: { cellWidth: 78 },
+        0: { cellWidth: 38 },
+        1: { cellWidth: 74 },
+        2: { cellWidth: ctx.contentWidth - 38 - 74 },
       },
     },
-  });
-
-  drawNarrativeSection(ctx, {
-    title: "Síntese institucional",
-    content:
-      context.kind === "employee"
-        ? `Dossiê consolidado do colaborador ${context.subject.nome}, distinguindo documentos oficiais governados, pendências documentais e anexos complementares sob trilha institucional.`
-        : `Dossiê consolidado da unidade ${context.subject.nome}, distinguindo documentos oficiais governados, pendências documentais e anexos complementares do escopo operacional.`,
   });
 
   await drawGovernanceClosingBlock(ctx, {
     code,
     url: validationUrl,
-    signatures: isEmployeeContext(context)
-      ? [
-          {
-            label: "Titular do dossiê",
-            name: sanitize(context.subject.nome),
-            role: sanitize(context.subject.funcao || "Colaborador"),
-            date: context.generatedAt,
-            image: null,
-          },
-        ]
-      : [
-          {
-            label: "Escopo validado",
-            name: sanitize(context.subject.nome),
-            role: "Obra/Setor",
-            date: context.generatedAt,
-            image: null,
-          },
-        ],
+    signatures: [],
     title: "Validação e autenticidade",
-    subtitle:
-      "Valide o código público do dossiê para confirmar o escopo institucional desta emissão sob demanda.",
+    subtitle: "Confira este dossiê pelo QR Code ou pelo link.",
   });
 }

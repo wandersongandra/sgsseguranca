@@ -102,14 +102,19 @@ export function formatBrDateTimeForPdf(value?: string | Date | null): string {
   if (!value) return "-";
   const parsed = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(parsed.getTime())) return String(value);
-  return parsed.toLocaleString("pt-BR", {
+  const parts = new Intl.DateTimeFormat("pt-BR", {
     timeZone: "America/Sao_Paulo",
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
-  });
+    hour12: false,
+  }).formatToParts(parsed);
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value ?? "";
+  const hour = get("hour") === "24" ? "00" : get("hour");
+  return `${get("day")}/${get("month")}/${get("year")} ${hour}:${get("minute")}`;
 }
 
 export function sortSignaturesDeterministically<

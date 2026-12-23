@@ -174,7 +174,6 @@ async function renderPtAndCollectText(
     company: company?.razao_social || pt.company_id,
     site: pt.site?.nome,
     logoUrl: null,
-    compactOnRepeat: false,
   });
 
   await drawPtBlueprint(ctx, autoTable, pt, signatures, pt.numero, validationUrl);
@@ -258,6 +257,9 @@ describe("T1 & T5 PT Pilot Fidelity", () => {
     expect(text).toContain("RASCUNHO");
     expect(text).toContain("PT-PILOT-T1-2026");
     expect(text).toContain("EMPRESA SINTÉTICA LTDA");
-    expect(text.replace(/\s+/g, "")).toContain(validationUrl);
+    expect(text).toContain(
+      "Rascunho, sem validade como documento oficial. O QR Code de verificação é gerado na emissão oficial.",
+    );
+    expect(text.replace(/\s+/g, "")).not.toContain(validationUrl);
   });
 });

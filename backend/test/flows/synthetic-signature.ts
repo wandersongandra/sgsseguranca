@@ -1,7 +1,7 @@
 import { deflateSync } from 'node:zlib';
 
-const WIDTH = 320;
-const HEIGHT = 120;
+const WIDTH = 400;
+const HEIGHT = 80;
 const STROKE = [20, 43, 68, 255] as const;
 
 function crc32(buffer: Buffer): number {
@@ -73,25 +73,24 @@ function drawSegment(
 function createSignaturePng(): Buffer {
   const pixels = Buffer.alloc(WIDTH * HEIGHT * 4);
   const strokes: readonly (readonly [number, number])[] = [
-    [18, 76],
-    [34, 50],
-    [48, 76],
-    [63, 62],
-    [77, 71],
-    [92, 46],
-    [105, 76],
-    [120, 64],
-    [135, 69],
-    [150, 50],
-    [165, 75],
-    [182, 66],
-    [198, 68],
-    [215, 43],
-    [228, 70],
-    [242, 58],
-    [258, 64],
-    [273, 40],
-    [291, 70],
+    [20, 56],
+    [40, 28],
+    [58, 56],
+    [76, 40],
+    [96, 52],
+    [116, 24],
+    [136, 56],
+    [156, 42],
+    [176, 48],
+    [198, 28],
+    [220, 54],
+    [242, 44],
+    [264, 46],
+    [288, 22],
+    [310, 50],
+    [332, 36],
+    [354, 44],
+    [378, 24],
   ];
 
   for (let index = 1; index < strokes.length; index += 1) {

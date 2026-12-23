@@ -43,8 +43,11 @@ import {
   EpiAssignment,
   EpiSignatureStamp,
 } from './entities/epi-assignment.entity';
-import { buildEpiAssignmentPdfHtml } from './epi-assignment-pdf.template';
-import { INSTITUTIONAL_PDF_FOOTER_TEMPLATE } from '../../shared/services/pdf-institutional-template';
+import {
+  buildEpiAssignmentPdfHtml,
+  formatEpiInstantDateTime,
+} from './epi-assignment-pdf.template';
+import { buildInstitutionalPdfFooterTemplate } from '../../shared/services/pdf-institutional-template';
 
 const EPI_PDF_SIGNED_URL_EXPIRY_SECONDS = 900;
 const MAX_COMPANY_LOGO_BYTES = 2 * 1024 * 1024;
@@ -614,8 +617,11 @@ export class EpiAssignmentsService {
         format: 'A4',
         displayHeaderFooter: true,
         headerTemplate: '<span></span>',
-        footerTemplate: INSTITUTIONAL_PDF_FOOTER_TEMPLATE,
-        margin: { top: '12mm', right: '14mm', bottom: '16mm', left: '14mm' },
+        footerTemplate: buildInstitutionalPdfFooterTemplate({
+          code: documentCode,
+          generatedAt: formatEpiInstantDateTime(generatedAt),
+        }),
+        margin: { top: '12mm', right: '14mm', bottom: '18mm', left: '14mm' },
       },
     );
     const originalName = `${this.safePdfName(assignment.id)}.pdf`;

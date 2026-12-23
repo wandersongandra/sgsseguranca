@@ -36,7 +36,9 @@ export async function generateArrPdf(
   const ctx = createPdfContext(doc, 'operational');
   ctx.isDraft = Boolean(options?.draftWatermark);
 
-  const validationContext = await resolveValidationContext('arrs', arr.id);
+  const validationContext = ctx.isDraft
+    ? { documentCode: null, token: null }
+    : await resolveValidationContext('arrs', arr.id);
   const code =
     validationContext.documentCode ||
     arr.document_code ||
@@ -63,7 +65,6 @@ export async function generateArrPdf(
     company: sanitize(companyName),
     site: sanitize(arr.site?.nome || arr.site_id),
     logoUrl,
-    compactOnRepeat: false,
   });
 
   await drawArrBlueprint(
@@ -71,15 +72,16 @@ export async function generateArrPdf(
     autoTable,
     arr,
     code,
-    buildValidationUrl(code, validationContext.token, {
-      module: 'arr',
-    }),
+    ctx.isDraft
+      ? ''
+      : buildValidationUrl(code, validationContext.token, {
+          module: 'arr',
+        }),
   );
 
   applyFooterGovernance(ctx, {
     code,
     generatedAt: formatDateTime(arr.pdf_generated_at || new Date().toISOString()),
-    issuer: arr.emitted_by?.nome,
     draft: options?.draftWatermark ?? false,
   });
 

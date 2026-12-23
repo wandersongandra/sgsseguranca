@@ -1,8 +1,10 @@
 import {
   extractCompanyCnpj,
+  formatBrDateTime,
   resolveCompanyNameWithoutCnpj,
   resolveSafeDisplayName,
 } from '../../shared/services/pdf-standard-jspdf';
+import { resolveServerSignatureTypeLabel } from '../../shared/services/pdf-signature-labels';
 import type {
   PhotographicReportDayResponse,
   PhotographicReportImageResponse,
@@ -75,10 +77,7 @@ function formatDate(value?: string | null): string {
 }
 
 function formatDateTime(value?: string | null): string {
-  if (!value) return '-';
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return String(value);
-  return parsed.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+  return formatBrDateTime(value);
 }
 
 /**
@@ -205,13 +204,8 @@ function buildFinalConclusion(
   return report.final_conclusion ? sanitize(report.final_conclusion) : '';
 }
 
-function buildDaySummary(
-  day: PhotographicReportDayResponse | null,
-  images: PhotographicReportRenderableImage[],
-  report: PhotographicReportListItemResponse,
-): string {
-  if (day?.day_summary) return sanitize(day.day_summary);
-  return `Data com ${images.length} foto(s) vinculada(s) à atividade de ${sanitize(report.activity_type)}, registrada sob condição ${sanitize(report.area_status)}.`;
+function buildDaySummary(day: PhotographicReportDayResponse | null): string {
+  return day?.day_summary?.trim() ? sanitize(day.day_summary) : '';
 }
 
 // ── agrupamento por data ──────────────────────────────────────────────────────
@@ -363,7 +357,7 @@ function renderMetadataGrid(options: {
 function renderNarrative(title: string, content?: string | null): string {
   if (!content || !String(content).trim()) return '';
   return `
-    <section class="ds-card">
+    <section class="ds-card ds-card--keep">
       <div class="ds-card-head">
         <div class="ds-card-accent"></div>
         <div class="ds-card-title">${escapeHtml(title)}</div>
@@ -443,7 +437,7 @@ function renderApplicableNrs(nrs?: string[] | null): string {
     .join('');
 
   return `
-    <section class="ds-card">
+    <section class="ds-card ds-card--keep">
       <div class="ds-card-head">
         <div class="ds-card-accent"></div>
         <div class="ds-card-title">Normas regulamentadoras aplicáveis</div>
@@ -583,12 +577,12 @@ function renderEvidenceManifest(
           <tr>
             <th style="width:4%">#</th>
             <th style="width:10%">Data</th>
-            <th style="width:19%">Arquivo</th>
+            <th style="width:18%">Arquivo</th>
             <th style="width:10%">Tipo</th>
             <th style="width:9%">Tamanho</th>
             <th style="width:15%">Captura</th>
-            <th style="width:17%">Hash SHA-256</th>
-            <th style="width:16%">Geolocalização</th>
+            <th style="width:16%">Hash SHA-256</th>
+            <th style="width:18%">Geolocalização</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
@@ -611,7 +605,7 @@ function renderSignatures(signatures?: RenderableSignature[]): string {
   const cards = signatures
     .map((signature) => {
       const proof = [
-        signature.type ? sanitize(signature.type).toUpperCase() : '',
+        signature.type ? resolveServerSignatureTypeLabel(signature.type) : '',
         signature.signedAt ? formatDateTime(signature.signedAt) : '',
       ]
         .filter(Boolean)
@@ -645,7 +639,7 @@ function renderSignatures(signatures?: RenderableSignature[]): string {
     .join('');
 
   return `
-    <section class="ds-card">
+    <section class="ds-card ds-card--keep">
       <div class="ds-card-head">
         <div class="ds-card-accent"></div>
         <div class="ds-card-title">Assinaturas</div>
@@ -808,9 +802,6 @@ export function buildPhotographicReportHtml(
   const totalPhotos = renderableImages.length;
   const totalDays = (report.days || []).length || (totalPhotos > 0 ? 1 : 0);
   const summary = summarizeClassifications(renderableImages);
-  const generatedAtLabel = formatDateTime(
-    options.generatedAt || new Date().toISOString(),
-  );
   const documentCode = options.documentCode;
   const validationUrl = options.validation?.url ?? null;
   const qrDataUri = options.validation?.qrDataUri ?? null;
@@ -832,14 +823,16 @@ export function buildPhotographicReportHtml(
   let seq = 0;
   const photoSections = groups
     .map((group) => {
-      const dateLabel = group.day
-        ? formatDate(group.day.activity_date)
-        : 'sem data vinculada';
+      const dateLabel = group.day ? formatDate(group.day.activity_date) : '';
+      const narrativeTitle = group.day
+        ? `Registro fotográfico — ${dateLabel}`
+        : 'Registro fotográfico';
+      const galleryHeading = group.day
+        ? `Fotos da data ${dateLabel}`
+        : 'Fotos sem data';
       const narrative = renderNarrative(
-        group.day
-          ? `Registro fotográfico — ${dateLabel}`
-          : 'Registro fotográfico — sem data vinculada',
-        buildDaySummary(group.day, group.items, report),
+        narrativeTitle,
+        buildDaySummary(group.day),
       );
       const cards = group.items
         .map((image) => renderEvidenceCard(image, seq++))
@@ -847,7 +840,7 @@ export function buildPhotographicReportHtml(
       return `
         ${narrative}
         <section class="gallery">
-          ${renderGalleryHeading(`Fotos da data ${dateLabel}`)}
+          ${renderGalleryHeading(galleryHeading)}
           ${cards}
         </section>
       `;
@@ -865,7 +858,7 @@ export function buildPhotographicReportHtml(
         border-collapse: collapse;
       }
       .doc-shell > thead { display: table-header-group; }
-      .doc-shell > thead > tr > td,
+      .doc-shell > thead > tr > td { padding: 0 0 5mm 0; }
       .doc-shell > tbody > tr > td { padding: 0; }
       .doc-header {
         background: var(--brand);
@@ -1095,8 +1088,8 @@ export function buildPhotographicReportHtml(
       }
 
       /* ── folha de conteúdo (pageMargin) ──────────────────────────── */
-      .sheet { padding: var(--section-gap) var(--page-margin) 12mm; }
-      .sheet > * + * { margin-top: var(--section-gap); }
+      .sheet { padding: 2mm var(--page-margin) 10mm; }
+      .sheet > * + * { margin-top: 5mm; }
 
       /* Rótulo padrão: caption 7pt, bold, uppercase, textMuted */
       .ds-label {
@@ -1205,14 +1198,19 @@ export function buildPhotographicReportHtml(
         background: var(--brand) !important;
         color: #FFFFFF !important;
         position: relative;
-        background: var(--surface-muted);
-        margin: 1.2mm;
+        margin: 0;
         border-radius: 0;
-        padding: 2.2mm 3mm 2.2mm 5mm;
+        padding: 2.2mm 3.5mm;
         break-after: avoid;
         page-break-after: avoid;
         break-inside: avoid;
         page-break-inside: avoid;
+      }
+      .section-body {
+        padding: 3.5mm 4mm;
+      }
+      .ds-card-body {
+        padding: 0;
       }
       /* Acento lateral de 2.4mm colado à borda do cartão */
       .ds-card-accent {
@@ -1330,7 +1328,10 @@ export function buildPhotographicReportHtml(
         object-fit: contain;
         display: block;
       }
-      .ev-well-empty { text-align: center; }
+      .ev-well-empty {
+        text-align: center;
+        padding: 4mm 5mm;
+      }
       .ev-well-empty p {
         font-size: 8.3pt;
         color: var(--text-secondary);
@@ -1426,19 +1427,25 @@ export function buildPhotographicReportHtml(
         table-layout: fixed;
         font-size: 8.3pt;
       }
+      .data-table tr {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
       .data-table thead th {
         background: var(--surface-muted);
         color: var(--text-secondary);
         font-size: 7pt;
         font-weight: 700;
         text-transform: uppercase;
-        letter-spacing: .06em;
+        letter-spacing: .02em;
         text-align: left;
-        padding: 2mm 2.4mm;
+        padding: 1.8mm 1.8mm;
         border-bottom: 0.25mm solid var(--border);
+        overflow-wrap: break-word;
+        word-break: normal;
       }
       .data-table tbody td {
-        padding: 2mm 2.4mm;
+        padding: 2mm 1.8mm;
         border-bottom: 0.2mm solid var(--border);
         color: var(--text-primary);
         vertical-align: top;
@@ -1446,12 +1453,12 @@ export function buildPhotographicReportHtml(
       }
       .data-table tbody tr:last-child td { border-bottom: 0; }
 
-      /* O manifesto tem 8 colunas: reduzir o corpo e o cabeçalho evita corte de colunas. */
+      /* O manifesto tem 8 colunas: espaçamento compacto sem fonte menor que 7pt. */
       .manifest-table { font-size: 7pt; }
       .manifest-table thead th {
-        font-size: 6.2pt;
-        letter-spacing: 0.02em;
-        padding: 1.8mm 1.5mm;
+        font-size: 7pt;
+        letter-spacing: 0;
+        padding: 1.6mm 1.2mm;
         overflow-wrap: break-word;
       }
       .manifest-table .mono { word-break: break-all; }
@@ -1460,7 +1467,7 @@ export function buildPhotographicReportHtml(
         border-top: 0.2mm solid var(--border);
       }
       .manifest-notes p {
-        font-size: 6.5pt;
+        font-size: 7pt;
         color: var(--text-secondary);
         line-height: 1.4;
       }
@@ -1523,18 +1530,17 @@ export function buildPhotographicReportHtml(
         background: #fff;
       }
       .gov-qr-caption {
-        font-size: 6.5pt;
+        font-size: 7pt;
         color: var(--text-secondary);
         margin-top: 1.2mm;
         line-height: 1.25;
       }
-      /* 6pt para digitação manual quando a câmera não estiver disponível. */
       .gov-qr-url {
-        font-size: 6pt;
+        font-size: 6.5pt;
         color: var(--text-muted);
         margin-top: 0.8mm;
-        word-break: break-all;
-        line-height: 1.2;
+        overflow-wrap: anywhere;
+        line-height: 1.25;
         text-align: center;
       }
       .gov-hash {
@@ -1604,7 +1610,7 @@ export function buildPhotographicReportHtml(
         letter-spacing: .04em;
       }
       .sig-hash {
-        font-size: 6.5pt;
+        font-size: 7pt;
         color: var(--text-muted);
         margin-top: 0.8mm;
         word-break: break-all;
@@ -1632,16 +1638,6 @@ export function buildPhotographicReportHtml(
         letter-spacing: .1em;
         color: var(--text-primary);
       }
-      .doc-footer {
-        display: flex;
-        justify-content: space-between;
-        gap: 6mm;
-        border-top: 0.25mm solid var(--border);
-        padding-top: 2.4mm;
-        font-size: 7pt;
-        color: var(--text-secondary);
-      }
-      .doc-footer strong { font-weight: 700; }
     </style>
   `;
 
@@ -1660,21 +1656,21 @@ export function buildPhotographicReportHtml(
   const safeResponsibleName = resolveSafeDisplayName(report.responsible_name);
 
   const summaryTableHtml = `
-    <section class="ds-card">
+    <section class="ds-card ds-card--keep">
       <div class="ds-card-head">
         <div class="ds-card-title">Resumo do registro</div>
       </div>
       <div class="ds-card-body">
-        <table class="data-table">
+        <table class="data-table summary-table">
           <thead>
             <tr>
-              <th>Fotos</th>
-              <th>Datas</th>
-              <th>Muito satisfatória</th>
-              <th>Satisfatória</th>
-              <th>Preventiva</th>
-              <th>Atenção necessária</th>
-              <th>Não conformidades</th>
+              <th style="width:9%">Fotos</th>
+              <th style="width:9%">Datas</th>
+              <th style="width:17%">Muito satisfatória</th>
+              <th style="width:15%">Satisfatória</th>
+              <th style="width:14%">Preventiva</th>
+              <th style="width:18%">Atenção necessária</th>
+              <th style="width:18%">Não conformidades</th>
             </tr>
           </thead>
           <tbody>
@@ -1820,11 +1816,6 @@ export function buildPhotographicReportHtml(
             : ''
         }
       </section>
-
-      <div class="doc-footer">
-        <span><strong>SGS — Sistema de Gestão de Segurança</strong><br />Gerado em ${escapeHtml(generatedAtLabel)}</span>
-        <span style="text-align:right"><strong>ID: ${escapeHtml(documentCode || '-')}</strong><br />${escapeHtml(safeCompanyName)}</span>
-      </div>
     </main>
         </td>
       </tr>

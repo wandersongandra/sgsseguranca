@@ -1,7 +1,13 @@
 import type { Pt } from "@/services/ptsService";
 import type { Signature } from "@/services/signaturesService";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { formatDate, formatDateTime, sanitize } from "../core/format";
+import {
+  extractCompanyCnpj,
+  formatDate,
+  formatDateTime,
+  resolveCompanyNameWithoutCnpj,
+  sanitize,
+} from "../core/format";
 import {
   drawEvidenceGallery,
   drawGovernanceClosingBlock,
@@ -60,24 +66,6 @@ const PT_EVIDENCE_FASE_LABELS: Record<string, string> = {
   durante: "Durante a atividade",
   depois: "Depois da atividade",
 };
-
-
-function resolveCompanyNameWithoutCnpj(
-  razaoSocial?: string | null,
-  cnpj?: string | null,
-): string {
-  const name = String(razaoSocial || "").trim();
-  if (!name) return "";
-  const digits = String(cnpj || "").replace(/\D/g, "");
-  // Remove um sufixo "· CNPJ 00.000.000/0000-00" quando ele repete o CNPJ da
-  // própria empresa (dado de apresentação já exibido na célula CNPJ).
-  const suffix = /\s*[·\-–|,]?\s*CNPJ\s*:?\s*([\d.\-/\s]+)\s*$/i.exec(name);
-  if (!suffix) return name;
-  const suffixDigits = (suffix[1] ?? "").replace(/\D/g, "");
-  if (digits && suffixDigits && suffixDigits !== digits) return name;
-  const stripped = name.slice(0, suffix.index).trim();
-  return stripped || name;
-}
 
 export type PtBlueprintOptions = {
   /**
@@ -423,9 +411,16 @@ export async function drawPtBlueprint(
           resolveCompanyNameWithoutCnpj(
             companyRecord?.razao_social,
             companyRecord?.cnpj,
-          ) || pt.company_id,
+          ) || "-",
       },
-      { label: "CNPJ", value: companyRecord?.cnpj || "-" },
+      {
+        label: "CNPJ",
+        value:
+          extractCompanyCnpj(
+            companyRecord?.razao_social,
+            companyRecord?.cnpj,
+          ) || "-",
+      },
       { label: "Número", value: pt.numero },
       { label: "Título", value: pt.titulo },
       { label: "Site/Obra", value: pt.site?.nome },
@@ -483,7 +478,6 @@ export async function drawPtBlueprint(
   if (readiness.blockers.length) {
     drawSemanticTable(ctx, {
       title: "Bloqueios antes da liberação",
-      tone: "action",
       autoTable,
       head: [["Pendência", "Ação requerida"]],
       body: readiness.blockers.map((blocker) => [
@@ -744,7 +738,6 @@ export async function drawPtBlueprint(
 
     drawSemanticTable(ctx, {
       title: "Medições atmosféricas (NR-33)",
-      tone: "risk",
       autoTable,
       head: [
         [
@@ -891,16 +884,16 @@ export async function drawPtBlueprint(
       label: resolveSignatureTypeLabel(signature.type),
       name: resolveSignatureSignerName(signature),
       role: resolveSignatureSignerRole(signature),
-      date: formatDate(signature.signed_at || signature.created_at),
+      date: formatDateTime(signature.signed_at || signature.created_at),
       image: signature.signature_data ?? null,
+      signatureType: signature.type,
+      signatureHash: signature.signature_hash ?? null,
     })),
     code,
     hash: options?.finalPdfHash ?? undefined,
     url: validationUrl,
     title: "Autenticidade e assinaturas",
-    subtitle: ctx.isDraft
-      ? "Prévia local para revisão interna. A emissão oficial exige fluxo governado no SGS."
-      : "Documento válido para auditoria por QR code e identificador público.",
+    subtitle: "Confira esta PT pelo QR Code ou pelo link.",
     draft: Boolean(ctx.isDraft),
   });
 }

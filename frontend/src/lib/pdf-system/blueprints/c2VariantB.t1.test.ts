@@ -107,7 +107,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
         training.company.cnpj,
       ),
       site: "-",
-      compactOnRepeat: false,
     });
 
     await drawTrainingBlueprint(
@@ -156,9 +155,14 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
     expect(printed).toContain("Instrutor Sintético 01");
     expect(printed).toContain("CREA 0001");
     expect(printed).toContain("Eng. Responsável Técnico");
+    expect(printed).not.toContain("CONTROLE DE VALIDADE E BLOQUEIO");
+    expect(printed).not.toContain("OBRIGATÓRIO PARA FUNÇÃO");
+    expect(printed).not.toContain("BLOQUEIA OPERAÇÃO");
+    expect(printed).not.toContain("AUDITOR");
+    expect(printed).not.toContain("NOTAS DE AUDITORIA");
     expect(printed).not.toContain("Comprovante interno.");
     expect(printed).not.toContain("00:00:00");
-    expect(doc.getNumberOfPages()).toBe(2);
+    expect(doc.getNumberOfPages()).toBe(1);
   });
 
   it("Training Receipt prints NR-1 internal receipt notice when backend reports missing fields", async () => {
@@ -201,7 +205,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
       version: "1",
       company: "EMPRESA SINTÉTICA LTDA",
       site: "-",
-      compactOnRepeat: false,
     });
 
     await drawTrainingBlueprint(
@@ -219,71 +222,13 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
       "Comprovante interno. Não substitui o certificado da NR-1 (1.7.1.1).",
     );
     expect(printed).toContain("Válido até 11/01/2027");
+    expect(printed).not.toContain("CONTROLE DE VALIDADE E BLOQUEIO");
+    expect(printed).toContain("OBRIGATÓRIO PARA FUNÇÃO");
+    expect(printed).toContain("BLOQUEIA OPERAÇÃO");
     expect(printed).not.toContain("Restante");
     expect(printed).not.toMatch(/CRITICIDADE/i);
     expect(calls.some((c) => c.text.trim() === "STATUS")).toBe(false);
-    expect(doc.getNumberOfPages()).toBe(2);
-  });
-
-  it("Training validity table disables semanticRules so future/past dates are not colored by relative time", async () => {
-    const { doc } = createRecordingDoc();
-    const ctx = createPdfContext(doc, "training");
-    const bodyColors: Array<{ text: string; color: unknown; fontStyle: unknown }> = [];
-
-    const spyAutoTable = (d: jsPDF, options: Record<string, unknown>) => {
-      const origDidParseCell = options.didParseCell as
-        | ((data: {
-            section: string;
-            column: { index: number };
-            cell: { raw: unknown; styles: { textColor?: unknown; fontStyle?: unknown } };
-          }) => void)
-        | undefined;
-      return autoTable(d, {
-        ...options,
-        didParseCell: (data: {
-          section: string;
-          column: { index: number };
-          cell: { raw: unknown; styles: { textColor?: unknown; fontStyle?: unknown } };
-        }) => {
-          origDidParseCell?.(data);
-          if (data.section === "body") {
-            bodyColors.push({
-              text: String(data.cell.raw ?? ""),
-              color: data.cell.styles.textColor,
-              fontStyle: data.cell.styles.fontStyle,
-            });
-          }
-        },
-      } as never);
-    };
-
-    await drawTrainingBlueprint(
-      ctx,
-      spyAutoTable as never,
-      {
-        id: "trn-c2-003",
-        nome: "NR-35 Trabalho em Altura",
-        nr_codigo: "NR-35",
-        carga_horaria: 8,
-        obrigatorio_para_funcao: true,
-        bloqueia_operacao_quando_vencido: true,
-        data_conclusao: "2020-01-10T12:00:00.000Z",
-        data_vencimento: "2021-01-10T12:00:00.000Z",
-        user_id: "usr-1",
-        user: { nome: "Trabalhador Sintético 01" },
-        company_id: "emp-1",
-        company: { razao_social: "EMPRESA SINTÉTICA LTDA", cnpj: "12.345.678/0001-99" },
-      } as never,
-      [],
-      "TRN-2026-0003",
-      "https://app.sgsseguranca.com.br/validar/TRN-2026-0003",
-    );
-
-    expect(bodyColors.length).toBeGreaterThanOrEqual(4);
-    for (const cell of bodyColors) {
-      expect(cell.color).toEqual(ctx.theme.tone.textPrimary);
-      expect(cell.fontStyle).not.toBe("bold");
-    }
+    expect(doc.getNumberOfPages()).toBe(1);
   });
 
   it("CAT keeps every field and label verbatim, matching Nº and accented status in header and body", async () => {
@@ -339,7 +284,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
         cat.company.cnpj,
       ),
       site: cat.site.nome,
-      compactOnRepeat: false,
     });
 
     await drawCatBlueprint(
@@ -380,7 +324,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
       version: "1",
       company: "EMPRESA SINTÉTICA LTDA",
       site: "Obra Norte",
-      compactOnRepeat: false,
     });
     await drawAuditBlueprint(
       auditCtx,
@@ -435,7 +378,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
       version: "1",
       company: "EMPRESA SINTÉTICA LTDA",
       site: "Obra Norte",
-      compactOnRepeat: false,
     });
     await drawDossierBlueprint(
       empCtx,
@@ -672,7 +614,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
         status: "Emitido",
         version: "1",
         company: "Empresa Fictícia de Teste",
-        compactOnRepeat: false,
       });
     ctx.y = ctx.decoratePage(ctx) ?? ctx.y;
     await drawAuditBlueprint(

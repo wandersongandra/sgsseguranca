@@ -61,10 +61,9 @@ export async function generateDossierPdf(
   const ctx = createPdfContext(doc, "compliance");
   ctx.isDraft = Boolean(options?.draftWatermark);
 
-  const validationContext = await resolveValidationContext(
-    `dossiers/${context.kind}`,
-    context.id,
-  );
+  const validationContext = ctx.isDraft
+    ? { documentCode: null, token: null }
+    : await resolveValidationContext(`dossiers/${context.kind}`, context.id);
   const code =
     validationContext.documentCode || buildDossierDocumentCode(context);
 
@@ -87,7 +86,6 @@ export async function generateDossierPdf(
     ),
     site: buildDossierSiteLabel(context),
     logoUrl,
-    compactOnRepeat: false,
   });
 
   await drawDossierBlueprint(
@@ -95,7 +93,7 @@ export async function generateDossierPdf(
     autoTable,
     context,
     code,
-    buildValidationUrl(code, validationContext.token),
+    ctx.isDraft ? "" : buildValidationUrl(code, validationContext.token),
   );
 
   applyFooterGovernance(ctx, {

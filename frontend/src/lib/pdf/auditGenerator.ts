@@ -35,7 +35,9 @@ export async function generateAuditPdf(
   const ctx = createPdfContext(doc, "compliance");
   ctx.isDraft = Boolean(options?.draftWatermark);
 
-  const validationContext = await resolveValidationContext("audits", audit.id);
+  const validationContext = ctx.isDraft
+    ? { documentCode: null, token: null }
+    : await resolveValidationContext("audits", audit.id);
   const code =
     validationContext.documentCode ||
     buildDocumentCode("AUD", audit.id || audit.titulo);
@@ -58,14 +60,13 @@ export async function generateAuditPdf(
     ),
     site: sanitize(audit.site?.nome),
     logoUrl,
-    compactOnRepeat: false,
   });
   await drawAuditBlueprint(
     ctx,
     autoTable,
     audit,
     code,
-    buildValidationUrl(code, validationContext.token),
+    ctx.isDraft ? "" : buildValidationUrl(code, validationContext.token),
     { statusLabel },
   );
 

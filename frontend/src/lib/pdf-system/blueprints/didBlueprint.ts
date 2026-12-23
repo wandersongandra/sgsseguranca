@@ -125,6 +125,6 @@ export async function drawDidBlueprint(
     code,
     url: validationUrl,
     title: 'Autenticidade e verificação',
-    subtitle: 'Valide o documento pelo QR Code, pelo código público ou pela URL abaixo.',
+    subtitle: 'Confira este DID pelo QR Code ou pelo link.',
   });
 }

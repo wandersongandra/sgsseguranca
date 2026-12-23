@@ -1,6 +1,16 @@
-import type { Rdo } from "@/services/rdosService";
+import {
+  OCORRENCIA_TIPO_LABEL,
+  RDO_TURNO_LABEL,
+  type Rdo,
+} from "@/services/rdosService";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { extractCompanyCnpj, formatDate, resolveCompanyNameWithoutCnpj, resolveSafeDisplayName, sanitize } from "../core/format";
+import {
+  extractCompanyCnpj,
+  formatDate,
+  resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
+  sanitize,
+} from "../core/format";
 import {
   drawEvidenceGallery,
   drawGovernanceClosingBlock,
@@ -9,13 +19,7 @@ import {
   drawSemanticTable,
 } from "../components";
 
-type RdoSignature = {
-  label: string;
-  name: string;
-  role: string;
-  date?: string;
-  image?: string | null;
-};
+import type { AuthoritySignature } from "../components";
 
 type RdoLaborLike = {
   quantidade?: number | null;
@@ -58,6 +62,20 @@ type RdoOccurrenceLike = {
   hora?: string;
 };
 
+const FALLBACK_TURNO_LABEL: Record<string, string> = {
+  manha: "Manhã",
+  tarde: "Tarde",
+  noite: "Noite",
+};
+
+const FALLBACK_OCORRENCIA_LABEL: Record<string, string> = {
+  acidente: "Acidente",
+  incidente: "Incidente",
+  visita: "Visita",
+  paralisacao: "Paralisação",
+  outro: "Outro",
+};
+
 function buildClimateLabel(value?: string | null) {
   const labels: Record<string, string> = {
     ensolarado: "Ensolarado",
@@ -67,6 +85,18 @@ function buildClimateLabel(value?: string | null) {
   };
 
   return sanitize(labels[value || ""] || value || "-");
+}
+
+function buildShiftLabel(value?: string | null) {
+  const key = String(value || "").trim().toLowerCase();
+  const map = RDO_TURNO_LABEL ?? FALLBACK_TURNO_LABEL;
+  return sanitize(map[key] || value || "-");
+}
+
+function buildOccurrenceTypeLabel(value?: string | null) {
+  const key = String(value || "").trim().toLowerCase();
+  const map = OCORRENCIA_TIPO_LABEL ?? FALLBACK_OCORRENCIA_LABEL;
+  return sanitize(map[key] || value || "-");
 }
 
 function buildLocationLabel(rdo: Rdo) {
@@ -79,46 +109,12 @@ function buildLocationLabel(rdo: Rdo) {
   return "-";
 }
 
-function buildSiteLine(rdo: Rdo) {
-  const site = rdo.site?.nome?.trim();
-  const location = buildLocationLabel(rdo);
-
-  if (site && location !== "-") {
-    return `${site} - ${location}`;
-  }
-
-  return site || location;
-}
-
 export const RDO_STATUS_LABEL: Record<string, string> = {
   rascunho: "Rascunho",
   enviado: "Enviado",
   aprovado: "Aprovado",
   cancelado: "Cancelado",
 };
-
-function buildStatusTone(status?: string) {
-  const normalized = String(status || "").toLowerCase();
-  if (normalized.includes("aprov")) return "success" as const;
-  if (normalized.includes("envi")) return "info" as const;
-  if (normalized.includes("rascun")) return "warning" as const;
-  return "default" as const;
-}
-
-
-function buildRdoCriticality(rdo: Rdo): string {
-  if (rdo.houve_acidente) return "Alta";
-  if (rdo.houve_paralisacao) return "Moderada";
-  if (String(rdo.status || "").toLowerCase() === "aprovado") return "Controlada";
-  return "Monitorado";
-}
-
-function buildRdoCriticalityTone(rdo: Rdo) {
-  if (rdo.houve_acidente) return "danger" as const;
-  if (rdo.houve_paralisacao) return "warning" as const;
-  if (String(rdo.status || "").toLowerCase() === "aprovado") return "success" as const;
-  return "default" as const;
-}
 
 function buildTemperatureRange(rdo: Rdo) {
   if (rdo.temperatura_min == null && rdo.temperatura_max == null) {
@@ -130,32 +126,11 @@ function buildTemperatureRange(rdo: Rdo) {
   return `${min} a ${max}`;
 }
 
-function buildOperationalSummary(rdo: Rdo) {
-  const segments = [
-    `Registro operacional do dia ${formatDate(rdo.data)} para ${sanitize(buildSiteLine(rdo))}.`,
-    `Status atual: ${RDO_STATUS_LABEL[rdo.status] ?? sanitize(rdo.status)}.`,
-    `Responsável principal: ${sanitize(rdo.responsavel?.nome)}.`,
-    `Mobilização registrada com ${(rdo.mao_de_obra || []).reduce((sum: number, item: RdoLaborLike) => sum + (item.quantidade || 0), 0)} trabalhador(es), ${(rdo.equipamentos || []).length} equipamento(s), ${(rdo.servicos_executados || []).length} serviço(s) executado(s) e ${(rdo.servicos_executados || []).reduce((sum: number, item: RdoServiceLike) => sum + (item.fotos?.length || 0), 0)} evidência(s) fotográfica(s).`,
-  ];
-
-  if (rdo.houve_acidente) {
-    segments.push("Há registro de acidente e o fechamento deste documento exige leitura prioritária.");
-  }
-
-  if (rdo.houve_paralisacao) {
-    segments.push(
-      `Houve paralisação operacional${rdo.motivo_paralisacao ? ` por ${sanitize(rdo.motivo_paralisacao)}` : ""}.`,
-    );
-  }
-
-  return segments.join(" ");
-}
-
 export async function drawRdoBlueprint(
   ctx: PdfContext,
   autoTable: AutoTableFn,
   rdo: Rdo,
-  signatures: RdoSignature[],
+  signatures: AuthoritySignature[],
   code: string,
   validationUrl: string,
   resolveActivityPhotoImageDataUrl?: RdoActivityPhotoGalleryResolver,
@@ -168,10 +143,6 @@ export async function drawRdoBlueprint(
   const totalEquipment = (rdo.equipamentos || []).length;
   const totalMaterials = (rdo.materiais_recebidos || []).length;
   const totalServices = (rdo.servicos_executados || []).length;
-  const totalActivityPhotos = (rdo.servicos_executados || []).reduce(
-    (sum: number, item: RdoServiceLike) => sum + (item.fotos?.length || 0),
-    0,
-  );
   const totalOccurrences = (rdo.ocorrencias || []).length;
 
   const companyWithCnpj = rdo.company as
@@ -196,11 +167,14 @@ export async function drawRdoBlueprint(
       { label: "Cidade / UF", value: buildLocationLabel(rdo) },
       { label: "Empresa", value: companyName || "-" },
       { label: "CNPJ", value: companyCnpj || "-" },
-      { label: "Criticidade", value: buildRdoCriticality(rdo), tone: buildRdoCriticalityTone(rdo) },
-      { label: "Trabalhadores", value: totalWorkers },
-      { label: "Equipamentos", value: totalEquipment },
-      { label: "Responsável", value: resolveSafeDisplayName(rdo.responsavel?.nome) },
-      { label: "Status operacional", value: RDO_STATUS_LABEL[rdo.status] ?? sanitize(rdo.status) },
+      {
+        label: "Responsável",
+        value: resolveSafeDisplayName(rdo.responsavel?.nome),
+      },
+      {
+        label: "Status operacional",
+        value: RDO_STATUS_LABEL[rdo.status] ?? sanitize(rdo.status),
+      },
       { label: "Condição do terreno", value: rdo.condicao_terreno || "-" },
     ],
   });
@@ -212,31 +186,30 @@ export async function drawRdoBlueprint(
       { label: "Clima manhã", value: buildClimateLabel(rdo.clima_manha) },
       { label: "Clima tarde", value: buildClimateLabel(rdo.clima_tarde) },
       { label: "Temperatura", value: buildTemperatureRange(rdo) },
-      { label: "Acidente registrado", value: rdo.houve_acidente ? "Sim" : "Não" },
-      { label: "Paralisação", value: rdo.houve_paralisacao ? "Sim" : "Não" },
+      {
+        label: "Acidente registrado",
+        value: rdo.houve_acidente ? "Sim" : "Não",
+        tone: rdo.houve_acidente ? "danger" : "default",
+      },
+      {
+        label: "Paralisação",
+        value: rdo.houve_paralisacao ? "Sim" : "Não",
+        tone: rdo.houve_paralisacao ? "warning" : "default",
+      },
       { label: "Motivo da paralisação", value: rdo.motivo_paralisacao || "-" },
-      { label: "Materiais recebidos", value: totalMaterials },
-      { label: "Serviços executados", value: totalServices },
-      { label: "Fotos em atividades", value: totalActivityPhotos },
-      { label: "Ocorrências", value: totalOccurrences },
     ],
   });
 
-  drawNarrativeSection(ctx, {
-    title: "Síntese operacional do dia",
-    content: buildOperationalSummary(rdo),
-  });
-
   if ((rdo.mao_de_obra || []).length > 0) {
+    const workerUnit = totalWorkers === 1 ? "trabalhador" : "trabalhadores";
     drawSemanticTable(ctx, {
-      title: `Mão de obra mobilizada (${totalWorkers} trabalhador(es))`,
+      title: `Mão de obra mobilizada (${totalWorkers} ${workerUnit})`,
       autoTable,
-      tone: "attendance",
       head: [["Função", "Quantidade", "Turno", "Horas"]],
       body: (rdo.mao_de_obra || []).map((item: RdoLaborLike) => [
         sanitize(item.funcao),
         String(item.quantidade ?? 0),
-        sanitize(item.turno),
+        buildShiftLabel(item.turno),
         `${sanitize(item.horas ?? 0)} h`,
       ]),
       overrides: {
@@ -256,7 +229,6 @@ export async function drawRdoBlueprint(
     drawSemanticTable(ctx, {
       title: `Equipamentos e disponibilidade (${totalEquipment})`,
       autoTable,
-      tone: "default",
       head: [["Equipamento", "Qtd.", "H. trab.", "H. ociosas", "Observação"]],
       body: (rdo.equipamentos || []).map((item: RdoEquipmentLike) => [
         sanitize(item.nome),
@@ -283,7 +255,6 @@ export async function drawRdoBlueprint(
     drawSemanticTable(ctx, {
       title: `Materiais recebidos (${totalMaterials})`,
       autoTable,
-      tone: "action",
       head: [["Descrição", "Unidade", "Quantidade", "Fornecedor"]],
       body: (rdo.materiais_recebidos || []).map((item: RdoMaterialLike) => [
         sanitize(item.descricao),
@@ -308,7 +279,6 @@ export async function drawRdoBlueprint(
     drawSemanticTable(ctx, {
       title: `Frentes e serviços executados (${totalServices})`,
       autoTable,
-      tone: "action",
       head: [["Serviço executado", "% concl.", "Observação", "Fotos"]],
       body: (rdo.servicos_executados || []).map((item: RdoServiceLike) => [
         sanitize(item.descricao),
@@ -333,10 +303,9 @@ export async function drawRdoBlueprint(
     drawSemanticTable(ctx, {
       title: `Ocorrências e registros do dia (${totalOccurrences})`,
       autoTable,
-      tone: "risk",
       head: [["Tipo", "Descrição", "Hora"]],
       body: (rdo.ocorrencias || []).map((item: RdoOccurrenceLike) => [
-        sanitize(item.tipo),
+        buildOccurrenceTypeLabel(item.tipo),
         sanitize(item.descricao),
         sanitize(item.hora || "-"),
       ]),
@@ -358,8 +327,7 @@ export async function drawRdoBlueprint(
       (service.fotos || []).map((photoReference, photoIndex) => ({
         activityIndex,
         photoIndex,
-        reference:
-          typeof photoReference === "string" ? photoReference : "",
+        reference: typeof photoReference === "string" ? photoReference : "",
         service,
       })),
   );
@@ -411,7 +379,6 @@ export async function drawRdoBlueprint(
     code,
     url: validationUrl,
     title: "Assinaturas e verificação",
-    subtitle:
-      "Documento oficial de obra com validação pública por QR Code e identificador documental.",
+    subtitle: "Confira este RDO pelo QR Code ou pelo link.",
   });
 }

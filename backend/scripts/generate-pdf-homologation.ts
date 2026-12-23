@@ -130,6 +130,11 @@ const galleryTemplateMetadata: Record<
     endpoint:
       'frontend/src/lib/pdf/ddsGenerator.ts (gerador de modelo; sem HTTP)',
   },
+  'dds-template-equipe-grande.pdf': {
+    document: 'DDS · equipe grande (25 participantes e aprovações)',
+    endpoint:
+      'frontend/src/lib/pdf/ddsGenerator.ts (gerador de modelo; sem HTTP)',
+  },
   'certificado-treinamento-template.pdf': {
     document: 'Certificado de treinamento (NR-1 completa)',
     endpoint:
@@ -288,6 +293,10 @@ const VALIDATION_CONTEXT_FIXTURES: Record<
   'dds/dds-homolog-001': {
     documentCode: 'DDS-2026-52-A1B2C304',
     token: makeSyntheticShortToken(6),
+  },
+  'dds/dds-homolog-large-001': {
+    documentCode: 'DDS-2026-52-A1B2C316',
+    token: makeSyntheticShortToken(16),
   },
   'trainings/trn-homolog-001': {
     documentCode: 'TRN-2026-52-A1B2C305',
@@ -602,13 +611,32 @@ async function main() {
     'stderr',
   ) as typeof process.stderr.write;
 
+  const syntheticPinHex = (seed: string) =>
+    seed.repeat(Math.ceil(64 / seed.length)).slice(0, 64);
+
   const signatures = [
     {
-      type: 'Responsavel tecnico',
-      user: { nome: 'Pessoa Fictícia 01' },
+      user_id: 'USR-001',
+      type: 'drawn',
+      user: {
+        nome: 'Pessoa Fictícia 01',
+        funcao: 'Engenheiro de Segurança do Trabalho',
+      },
       created_at: FROZEN_CLOCK_ISO,
       signed_at: FROZEN_CLOCK_ISO,
       signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
+    },
+    {
+      user_id: 'USR-002',
+      type: 'hmac',
+      user: {
+        nome: 'Pessoa Fictícia 02',
+        funcao: 'Técnico de Segurança do Trabalho',
+      },
+      created_at: FROZEN_CLOCK_ISO,
+      signed_at: FROZEN_CLOCK_ISO,
+      signature_data: syntheticPinHex('a1b2c3d4'),
+      signature_hash: syntheticPinHex('a1b2c3d4'),
     },
   ];
 
@@ -632,8 +660,8 @@ async function main() {
     elaborador_id: 'USR-001',
     elaborador: { nome: 'Pessoa Fictícia 02' },
     participants: [
-      { nome: 'Pessoa Fictícia 03' },
-      { nome: 'Pessoa Fictícia 04' },
+      { id: 'USR-003', nome: 'Pessoa Fictícia 03', funcao: 'Eletricista' },
+      { id: 'USR-004', nome: 'Pessoa Fictícia 04', funcao: 'Montador' },
     ],
     activities: [
       {
@@ -1277,9 +1305,12 @@ async function main() {
 
   const ptSignatures = [
     {
-      type: 'Responsavel tecnico',
+      type: 'drawn',
       user_id: pt.responsavel_id,
-      user: { nome: pt.responsavel.nome },
+      user: {
+        nome: pt.responsavel.nome,
+        funcao: 'Engenheiro de Segurança do Trabalho',
+      },
       created_at: FROZEN_CLOCK_ISO,
       signed_at: FROZEN_CLOCK_ISO,
       signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
@@ -1374,15 +1405,222 @@ async function main() {
     facilitador_id: 'USR-006',
     facilitador: { nome: 'Pessoa Fictícia 02' },
     participants: [
-      { nome: 'Pessoa Fictícia 03' },
-      { nome: 'Pessoa Fictícia 04' },
-      { nome: 'Pessoa Fictícia 05' },
+      { id: 'USR-003', nome: 'Pessoa Fictícia 03', funcao: 'Eletricista' },
+      { id: 'USR-004', nome: 'Pessoa Fictícia 04', funcao: 'Montador' },
+      { id: 'USR-005', nome: 'Pessoa Fictícia 05', funcao: 'Auxiliar Técnico' },
     ],
     company: { razao_social: syntheticCompanyName },
     site: { nome: 'Unidade Sintética Norte' },
     is_modelo: false,
     notas_auditoria:
       'Conteudo aderente ao risco da frente e participantes corretamente registrados.',
+  };
+
+  const ddsSignatures = [
+    {
+      user_id: 'USR-003',
+      type: 'drawn',
+      user: { nome: 'Pessoa Fictícia 03', funcao: 'Eletricista' },
+      created_at: FROZEN_CLOCK_ISO,
+      signed_at: FROZEN_CLOCK_ISO,
+      signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
+    },
+    {
+      user_id: 'USR-004',
+      type: 'hmac',
+      user: { nome: 'Pessoa Fictícia 04', funcao: 'Montador' },
+      created_at: FROZEN_CLOCK_ISO,
+      signed_at: FROZEN_CLOCK_ISO,
+      signature_data: syntheticPinHex('c1d2e3f4'),
+      signature_hash: syntheticPinHex('c1d2e3f4'),
+    },
+    {
+      user_id: 'USR-005',
+      type: 'acknowledgement',
+      user: { nome: 'Pessoa Fictícia 05', funcao: 'Auxiliar Técnico' },
+      created_at: FROZEN_CLOCK_ISO,
+      signed_at: FROZEN_CLOCK_ISO,
+      signature_data: null,
+    },
+    {
+      user_id: 'USR-006',
+      type: 'hmac',
+      user: {
+        nome: 'Pessoa Fictícia 02',
+        funcao: 'Técnico de Segurança do Trabalho',
+      },
+      created_at: FROZEN_CLOCK_ISO,
+      signed_at: FROZEN_CLOCK_ISO,
+      signature_data: syntheticPinHex('d4e5f607'),
+      signature_hash: syntheticPinHex('d4e5f607'),
+    },
+  ];
+
+  const largeDdsParticipants = Array.from({ length: 25 }, (_, index) => ({
+    id: `USR-G${String(index + 1).padStart(2, '0')}`,
+    nome:
+      index === 0
+        ? 'Alexsandro Maximiliano Figueiredo de Albuquerque Cavalcanti Júnior'
+        : `Colaborador Sintético ${String(index + 1).padStart(2, '0')}`,
+    funcao:
+      index === 0
+        ? 'Técnico Especialista em Manutenção Elétrica de Subestações Industriais'
+        : index % 3 === 0
+          ? 'Eletricista Industrial'
+          : index % 3 === 1
+            ? 'Montador Mecânico'
+            : 'Operador de Equipamentos',
+  }));
+
+  const largeDdsSignatures = [
+    ...largeDdsParticipants.slice(0, 22).map((participant, index) => {
+      const kind = index % 4;
+      if (kind === 0) {
+        const pinHex = syntheticPinHex(`f${String(index + 10)}`);
+        return {
+          user_id: participant.id,
+          type: 'hmac',
+          user: { nome: participant.nome, funcao: participant.funcao },
+          created_at: FROZEN_CLOCK_ISO,
+          signed_at: FROZEN_CLOCK_ISO,
+          signature_data: pinHex,
+          signature_hash: pinHex,
+        };
+      }
+      if (kind === 1) {
+        return {
+          user_id: participant.id,
+          type: 'drawn',
+          user: { nome: participant.nome, funcao: participant.funcao },
+          created_at: FROZEN_CLOCK_ISO,
+          signed_at: FROZEN_CLOCK_ISO,
+          signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
+        };
+      }
+      if (kind === 2) {
+        return {
+          user_id: participant.id,
+          type: 'upload',
+          user: { nome: participant.nome, funcao: participant.funcao },
+          created_at: FROZEN_CLOCK_ISO,
+          signed_at: FROZEN_CLOCK_ISO,
+          signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
+        };
+      }
+      return {
+        user_id: participant.id,
+        type: 'acknowledgement',
+        user: { nome: participant.nome, funcao: participant.funcao },
+        created_at: FROZEN_CLOCK_ISO,
+        signed_at: FROZEN_CLOCK_ISO,
+        signature_data: null,
+      };
+    }),
+    {
+      user_id: 'USR-006',
+      type: 'hmac',
+      user: {
+        nome: 'Pessoa Fictícia 02',
+        funcao: 'Técnico de Segurança do Trabalho',
+      },
+      created_at: FROZEN_CLOCK_ISO,
+      signed_at: FROZEN_CLOCK_ISO,
+      signature_data: syntheticPinHex('99aabbcc'),
+      signature_hash: syntheticPinHex('99aabbcc'),
+    },
+  ];
+
+  const ddsLarge = {
+    ...dds,
+    id: 'dds-homolog-large-001',
+    tema: 'Bloqueio de energias perigosas e trabalho em equipe de grande porte',
+    conteudo:
+      'Revisão das etapas de bloqueio, etiquetagem, teste de energia zero e conferência coletiva de EPIs antes da liberação da frente.',
+    status: 'auditado',
+    participants: largeDdsParticipants,
+    approval_flow: {
+      ddsId: 'dds-homolog-large-001',
+      companyId: 'EMP-001',
+      activeCycle: 1,
+      status: 'approved',
+      currentStep: null,
+      steps: [
+        {
+          level_order: 1,
+          title: 'Conferência técnica SST',
+          approver_role: 'Técnico de Segurança do Trabalho',
+          status: 'approved',
+          pending_record_id: null,
+          decided_by_user_id: 'USR-002',
+          decided_at: FROZEN_CLOCK_ISO,
+          decision_reason: 'Conferido em campo.',
+          event_hash: syntheticPinHex('11223344'),
+          actor_signature_id: 'sig-app-1',
+          actor_signature_hash: syntheticPinHex('55667788'),
+          actor_signature_signed_at: FROZEN_CLOCK_ISO,
+          actor_signature_timestamp_authority: 'sgs-internal',
+        },
+        {
+          level_order: 2,
+          title: 'Aprovação da engenharia',
+          approver_role: 'Engenheiro de Segurança do Trabalho',
+          status: 'approved',
+          pending_record_id: null,
+          decided_by_user_id: 'USR-001',
+          decided_at: FROZEN_CLOCK_ISO,
+          decision_reason: 'Aprovado para execução.',
+          event_hash: syntheticPinHex('22334455'),
+          actor_signature_id: 'sig-app-2',
+          actor_signature_hash: syntheticPinHex('66778899'),
+          actor_signature_signed_at: FROZEN_CLOCK_ISO,
+          actor_signature_timestamp_authority: 'sgs-internal',
+        },
+      ],
+      events: [
+        {
+          id: 'ev-1',
+          company_id: 'EMP-001',
+          dds_id: 'dds-homolog-large-001',
+          cycle: 1,
+          level_order: 1,
+          title: 'Conferência técnica SST',
+          approver_role: 'Técnico de Segurança do Trabalho',
+          action: 'approved',
+          actor_user_id: 'USR-002',
+          actor: { nome: 'Pessoa Fictícia 02' },
+          decision_reason: 'Conferido em campo.',
+          decided_ip: '10.0.0.1',
+          event_at: FROZEN_CLOCK_ISO,
+          previous_event_hash: null,
+          event_hash: syntheticPinHex('11223344'),
+          actor_signature_id: 'sig-app-1',
+          actor_signature_hash: syntheticPinHex('55667788'),
+          actor_signature_signed_at: FROZEN_CLOCK_ISO,
+          actor_signature_timestamp_authority: 'sgs-internal',
+        },
+        {
+          id: 'ev-2',
+          company_id: 'EMP-001',
+          dds_id: 'dds-homolog-large-001',
+          cycle: 1,
+          level_order: 2,
+          title: 'Aprovação da engenharia',
+          approver_role: 'Engenheiro de Segurança do Trabalho',
+          action: 'approved',
+          actor_user_id: 'USR-001',
+          actor: { nome: 'Pessoa Fictícia 01' },
+          decision_reason: 'Aprovado para execução.',
+          decided_ip: '10.0.0.2',
+          event_at: FROZEN_CLOCK_ISO,
+          previous_event_hash: syntheticPinHex('11223344'),
+          event_hash: syntheticPinHex('22334455'),
+          actor_signature_id: 'sig-app-2',
+          actor_signature_hash: syntheticPinHex('66778899'),
+          actor_signature_signed_at: FROZEN_CLOCK_ISO,
+          actor_signature_timestamp_authority: 'sgs-internal',
+        },
+      ],
+    },
   };
 
   const trainingSignatures = [
@@ -1952,7 +2190,28 @@ async function main() {
         document_code: validationContext.documentCode,
         validation_token: validationContext.token,
       },
-      signatures as any,
+      ddsSignatures as any,
+      [],
+      {
+        save: false,
+        output: 'base64',
+        draftWatermark: false,
+      },
+    );
+  });
+
+  currentDocument = 'dds-template-equipe-grande.pdf';
+  await emitFromGenerator('dds-template-equipe-grande.pdf', async () => {
+    const validationContext = await ddsService.getValidationContext(
+      ddsLarge.id,
+    );
+    return generateDdsPdf(
+      {
+        ...(ddsLarge as any),
+        document_code: validationContext.documentCode,
+        validation_token: validationContext.token,
+      },
+      largeDdsSignatures as any,
       [],
       {
         save: false,

@@ -21,6 +21,20 @@ const finalizer = require('../../../scripts/finalize-pdf-gallery.cjs') as {
     ok: boolean;
     violations: Array<{ page: number; line: string }>;
   };
+  checkEmptyContentPages: (pages: BboxPage[]) => {
+    ok: boolean;
+    violations: Array<{ page: number }>;
+  };
+  checkOverlappingText: (pages: BboxPage[]) => {
+    ok: boolean;
+    violations: Array<{
+      page: number;
+      wordA: string;
+      wordB: string;
+      overlapW: number;
+      overlapRatio: number;
+    }>;
+  };
   checkValidationUrls: (
     filename: string,
     pages: BboxPage[],
@@ -428,7 +442,142 @@ describe('finalize-pdf-gallery quality checks (5a, 5b, 5c)', () => {
         fullText: 'Código: PT-2026-CERTO\nStatus: Documento final válido',
       });
       expect(res.ok).toBe(false);
-      expect(res.errors.length).toBe(3);
+      expect(res.errors.length).toBeGreaterThanOrEqual(3);
+    });
+  });
+
+  describe('PR 5 seção 7.3 — rascunho sem link, página em branco e sobreposição de texto', () => {
+    it('reprova rascunho que imprime qualquer link de validação', () => {
+      const draftWithUrl = makePage(1, [
+        { y: 40, text: 'Código: PT-2026-014' },
+        {
+          y: 600,
+          text: 'https://app.sgsseguranca.invalid/validar/PT-2026-014',
+          x: 320,
+        },
+      ]);
+      const result = finalizer.checkValidationUrls(
+        'pt-template-rascunho.pdf',
+        [draftWithUrl],
+        'RASCUNHO\nCódigo: PT-2026-014\nhttps://app.sgsseguranca.invalid/validar/PT-2026-014',
+      );
+      expect(result.ok).toBe(false);
+      expect(result.violations.join(' ')).toContain('rascunho');
+
+      const cleanDraft = makePage(1, [
+        { y: 40, text: 'Código: PT-2026-014' },
+        {
+          y: 600,
+          text: 'Rascunho, sem validade como documento oficial.',
+          x: 48,
+        },
+      ]);
+      const okResult = finalizer.checkValidationUrls(
+        'pt-template-rascunho.pdf',
+        [cleanDraft],
+        'RASCUNHO\nRascunho, sem validade como documento oficial.',
+      );
+      expect(okResult.ok).toBe(true);
+    });
+
+    it('reprova página contendo apenas cabeçalho, rodapé e marca d’água (página em branco)', () => {
+      const blankPage: BboxPage = {
+        pageNumber: 2,
+        width: 595.28,
+        height: 841.89,
+        words: [
+          ...makeLineWords(28, 'DIÁLOGO DIÁRIO DE SEGURANÇA', 48, 12),
+          ...makeLineWords(52, 'Código: DDS-2026-01', 48, 8),
+          {
+            xMin: 110,
+            yMin: 260,
+            xMax: 485,
+            yMax: 580,
+            text: 'RASCUNHO',
+          },
+          ...makeLineWords(816, 'Emitido pelo SGS Página 2 de 2', 48, 8),
+        ],
+      };
+
+      const failRes = finalizer.checkEmptyContentPages([blankPage]);
+      expect(failRes.ok).toBe(false);
+      expect(failRes.violations).toEqual([{ page: 2 }]);
+
+      const contentPage = makePage(1, [
+        { y: 28, text: 'DIÁLOGO DIÁRIO DE SEGURANÇA' },
+        { y: 140, text: 'Conteúdo real do documento.' },
+        { y: 816, text: 'Emitido pelo SGS Página 1 de 1' },
+      ]);
+      expect(finalizer.checkEmptyContentPages([contentPage]).ok).toBe(true);
+    });
+
+    it('reprova texto sobreposto (> 1 pt largura e > 45% altura) e ignora marca d’água diagonal', () => {
+      const overlapPage: BboxPage = {
+        pageNumber: 1,
+        width: 595.28,
+        height: 841.89,
+        words: [
+          { xMin: 50, yMin: 200, xMax: 120, yMax: 210, text: 'NomeLongo' },
+          {
+            xMin: 80,
+            yMin: 203,
+            xMax: 150,
+            yMax: 213,
+            text: 'FuncaoSobreposta',
+          },
+        ],
+      };
+      const failRes = finalizer.checkOverlappingText([overlapPage]);
+      expect(failRes.ok).toBe(false);
+      expect(failRes.violations).toHaveLength(1);
+      expect(failRes.violations[0]).toMatchObject({
+        page: 1,
+        wordA: 'NomeLongo',
+        wordB: 'FuncaoSobreposta',
+      });
+
+      // Sobreposição apenas com a marca d'água diagonal RASCUNHO ou glifos
+      // isolados rotacionados de VERSÃO SUPERSEDIDA é ignorada
+      const watermarkOverlapPage: BboxPage = {
+        pageNumber: 1,
+        width: 595.28,
+        height: 841.89,
+        words: [
+          { xMin: 110, yMin: 260, xMax: 485, yMax: 580, text: 'RASCUNHO' },
+          { xMin: 140, yMin: 340, xMax: 180, yMax: 376, text: 'Ã' },
+          { xMin: 150, yMin: 350, xMax: 240, yMax: 360, text: 'TextoNormal' },
+        ],
+      };
+      expect(finalizer.checkOverlappingText([watermarkOverlapPage]).ok).toBe(
+        true,
+      );
+
+      // Letra isolada de tamanho normal (não marca d'água) sobreposta ainda reprova
+      const normalSingleLetterOverlap: BboxPage = {
+        pageNumber: 1,
+        width: 595.28,
+        height: 841.89,
+        words: [
+          { xMin: 150, yMin: 350, xMax: 158, yMax: 360, text: 'E' },
+          { xMin: 151, yMin: 350, xMax: 210, yMax: 360, text: '25/12/2026' },
+        ],
+      };
+      expect(
+        finalizer.checkOverlappingText([normalSingleLetterOverlap]).ok,
+      ).toBe(false);
+
+      // Toque leve <= 1 pt de largura ou <= 45% da altura é permitido
+      const slightTouchPage: BboxPage = {
+        pageNumber: 1,
+        width: 595.28,
+        height: 841.89,
+        words: [
+          { xMin: 50, yMin: 200, xMax: 100, yMax: 210, text: 'Linha1' },
+          { xMin: 50, yMin: 206, xMax: 100, yMax: 216, text: 'Linha2' }, // 4/10 = 40% <= 45%
+          { xMin: 99.5, yMin: 200, xMax: 140, yMax: 210, text: 'Lado' }, // 0.5pt <= 1pt
+        ],
+      };
+      expect(finalizer.checkOverlappingText([slightTouchPage]).ok).toBe(true);
     });
   });
 });

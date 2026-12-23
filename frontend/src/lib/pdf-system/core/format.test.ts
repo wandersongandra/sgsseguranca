@@ -2,9 +2,9 @@ import {
   buildDocumentCode,
   buildValidationUrl,
   formatDate,
+  formatDateTime,
   normalizeWinAnsiText,
   sanitize,
-  wrapLongTokens,
 } from './format';
 
 describe('buildDocumentCode', () => {
@@ -33,6 +33,12 @@ describe('formatDate', () => {
   });
 });
 
+describe('formatDateTime', () => {
+  it('formata data e hora sem vírgula e sem segundos em America/Sao_Paulo', () => {
+    expect(formatDateTime('2026-12-22T12:00:00.000Z')).toBe('22/12/2026 09:00');
+  });
+});
+
 describe('buildValidationUrl', () => {
   const originalAppUrl = process.env.NEXT_PUBLIC_APP_URL;
 
@@ -54,12 +60,6 @@ describe('buildValidationUrl', () => {
   });
 });
 
-describe('wrapLongTokens', () => {
-  it('wraps long tokens at the requested width', () => {
-    expect(wrapLongTokens('ABCDEFGHIJK', 4)).toBe('ABCD EFGH IJK');
-  });
-});
-
 describe('sanitize', () => {
   it('normaliza caracteres problemáticos para o PDF', () => {
     expect(sanitize('Garantir extintores de CO₂ — “próximos”\x00')).toBe(
@@ -71,12 +71,13 @@ describe('sanitize', () => {
     expect(sanitize('Linha 1\x13\nLinha 2')).toBe('Linha 1\nLinha 2');
   });
 
-  it('insere quebra suave em tokens longos para evitar estouro no layout do PDF', () => {
-    const longToken =
-      'SEMESPACO1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZTOKENFINAL';
+  it('não insere espaços no meio de tokens ou links longos (120 caracteres)', () => {
+    const longToken = `https://app.sgsseguranca.invalid/validar/APR-2026-001?token=${'A'.repeat(60)}`;
+    expect(longToken.length).toBeGreaterThanOrEqual(120);
     const sanitized = sanitize(longToken);
 
-    expect(sanitized).toContain(' ');
+    expect(sanitized).toBe(longToken);
+    expect(sanitized).not.toContain(' ');
   });
 });
 

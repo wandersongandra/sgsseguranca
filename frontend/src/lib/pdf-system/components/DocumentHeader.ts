@@ -1,5 +1,9 @@
 import type { PdfContext } from "../core/types";
-import { sanitize } from "../core/format";
+import {
+  resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
+  sanitize,
+} from "../core/format";
 import { logger } from "../../logger";
 
 export type DocumentHeaderOptions = {
@@ -14,7 +18,7 @@ export type DocumentHeaderOptions = {
   company?: string;
   site?: string;
   logoUrl?: string | null;
-  compactOnRepeat?: boolean;
+  documentKindLabel?: string;
 };
 
 export function drawDocumentHeader(
@@ -67,7 +71,10 @@ export function drawDocumentHeader(
   }
 
   if (!logoRendered) {
-    const fallbackName = sanitize(options.company || "Empresa");
+    const cleanedCompany = resolveCompanyNameWithoutCnpj(options.company);
+    const fallbackName = sanitize(
+      resolveSafeDisplayName(cleanedCompany, "Empresa"),
+    );
     doc.setFont("helvetica", "bold");
     doc.setFontSize(9.5);
     doc.setTextColor(255, 255, 255);
@@ -119,14 +126,20 @@ export function drawDocumentHeader(
   doc.text(metaLines, titleX, metaY);
 
   const rightX = margin + contentWidth;
+  const statusText = sanitize(options.status);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8);
   doc.setTextColor(255, 255, 255);
-  doc.text(sanitize(options.status), rightX, logoY + 6, { align: "right" });
+  doc.text(statusText, rightX, logoY + 6, { align: "right" });
   doc.setFont("helvetica", "normal");
   doc.setFontSize(7);
   doc.setTextColor(226, 232, 240);
-  doc.text(ctx.isDraft ? "Rascunho" : "Documento oficial", rightX, logoY + 10.5, {
+  const secondaryStatus = ctx.isDraft
+    ? statusText.trim().toLowerCase() === "rascunho"
+      ? "Sem validade oficial"
+      : "Rascunho"
+    : sanitize(options.documentKindLabel || "Documento oficial");
+  doc.text(secondaryStatus, rightX, logoY + 10.5, {
     align: "right",
   });
 

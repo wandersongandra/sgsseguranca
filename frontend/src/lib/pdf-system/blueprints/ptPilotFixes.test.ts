@@ -137,7 +137,6 @@ async function renderPilotPt(pt: Pt, validationCode: string) {
     company: company?.razao_social || pt.company_id,
     site: pt.site?.nome,
     logoUrl: null,
-    compactOnRepeat: false,
   });
   const validationUrl = `https://sgs.test.invalid/validar/${validationCode}?module=pt&mode=code`;
   await drawPtBlueprint(ctx, autoTable, pt, pilotSignatures, validationCode, validationUrl);

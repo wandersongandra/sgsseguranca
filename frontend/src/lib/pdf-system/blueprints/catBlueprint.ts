@@ -63,6 +63,7 @@ function buildResponsibilitySignatures(cat: CatRecord): AuthoritySignature[] {
           role: "Registro inicial da CAT",
           date: cat.opened_at || undefined,
           image: null,
+          proofMode: "recorded",
         }
       : null,
     cat.investigated_by?.nome
@@ -72,6 +73,7 @@ function buildResponsibilitySignatures(cat: CatRecord): AuthoritySignature[] {
           role: "Responsável pela investigação",
           date: cat.investigated_at || undefined,
           image: null,
+          proofMode: "recorded",
         }
       : null,
     cat.closed_by?.nome
@@ -81,6 +83,7 @@ function buildResponsibilitySignatures(cat: CatRecord): AuthoritySignature[] {
           role: "Responsável pelo encerramento",
           date: cat.closed_at || undefined,
           image: null,
+          proofMode: "recorded",
         }
       : null,
   ];
@@ -88,6 +91,21 @@ function buildResponsibilitySignatures(cat: CatRecord): AuthoritySignature[] {
   return signatures.filter((signature): signature is AuthoritySignature =>
     Boolean(signature),
   );
+}
+
+function formatCatAttachmentType(fileType?: string | null): string {
+  const normalized = String(fileType || "").trim().toLowerCase();
+  if (!normalized) return "Arquivo";
+  if (normalized === "imagem" || normalized.startsWith("image/")) {
+    return "Imagem";
+  }
+  if (normalized === "pdf" || normalized === "application/pdf" || normalized.includes("pdf")) {
+    return "PDF";
+  }
+  if (normalized === "vídeo" || normalized === "video" || normalized.startsWith("video/")) {
+    return "Vídeo";
+  }
+  return "Arquivo";
 }
 
 function buildCatIdentificationFields(cat: CatRecord) {
@@ -114,7 +132,7 @@ function buildCatIdentificationFields(cat: CatRecord) {
     { label: "Gravidade", value: gravidadeLabel, tone: criticality.tone },
     { label: "Aberta em", value: cat.opened_at ? formatDateTime(cat.opened_at) : "-" },
     {
-      label: "Em investigação em",
+      label: "Investigação iniciada em",
       value: cat.investigated_at ? formatDateTime(cat.investigated_at) : "-",
     },
     { label: "Fechada em", value: cat.closed_at ? formatDateTime(cat.closed_at) : "-" },
@@ -178,13 +196,12 @@ export async function drawCatBlueprint(
   if ((cat.attachments || []).length) {
     drawSemanticTable(ctx, {
       title: "Anexos e evidências",
-      tone: "action",
       autoTable,
       head: [["Arquivo", "Categoria", "Tipo", "Data de upload"]],
       body: (cat.attachments || []).map((item: CatAttachmentLike) => [
         sanitize(item.file_name),
         sanitize(item.category),
-        sanitize(item.file_type),
+        formatCatAttachmentType(item.file_type),
         formatDateTime(item.uploaded_at),
       ]),
       semanticRules: { profile: "audit", columns: [1, 2] },
@@ -199,7 +216,6 @@ export async function drawCatBlueprint(
     url: validationUrl,
     signatures: buildResponsibilitySignatures(cat),
     title: "Validação e autenticidade",
-    subtitle:
-      "Valide a CAT por QR Code ou código público no portal institucional.",
+    subtitle: "Confira esta CAT pelo QR Code ou pelo link.",
   });
 }

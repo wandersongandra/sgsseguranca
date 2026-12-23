@@ -132,6 +132,24 @@ function normalizeRiskLabel(value: unknown): string {
     .trim();
 }
 
+function formatResidualRiskLabel(value?: string | null): string {
+  const key = normalizeRiskLabel(value);
+  const labels: Record<string, string> = {
+    low: "Baixo",
+    baixo: "Baixo",
+    medium: "Médio",
+    medio: "Médio",
+    high: "Alto",
+    alto: "Alto",
+    critical: "Crítico",
+    critico: "Crítico",
+    aceitavel: "Aceitável",
+    atencao: "Atenção",
+    substancial: "Substancial",
+  };
+  return labels[key] ?? sanitize(value);
+}
+
 function optionalText(value?: string | null) {
   return value || undefined;
 }
@@ -232,6 +250,7 @@ function drawAprOperationalHeader(
 
   autoTable(doc, {
     startY: ctx.y,
+    rowPageBreak: "avoid",
     margin: {
       left: margin,
       right: margin,
@@ -298,6 +317,7 @@ function drawAprSummaryRow(
   const colW = Number((contentWidth / 7).toFixed(2));
   autoTable(doc, {
     startY: ctx.y,
+    rowPageBreak: "avoid",
     margin: {
       left: margin,
       right: margin,
@@ -369,7 +389,9 @@ function drawAprComplementaryInfo(
     apr.control_description
       ? `Controles globais: ${apr.control_description}`
       : "",
-    apr.residual_risk ? `Risco residual: ${apr.residual_risk}` : "",
+    apr.residual_risk
+      ? `Risco residual: ${formatResidualRiskLabel(apr.residual_risk)}`
+      : "",
     apr.evidence_document
       ? `Evidência documental: ${apr.evidence_document}`
       : "",
@@ -406,6 +428,7 @@ function drawAprComplementaryInfo(
   const quarterW = Number((contentWidth / 4).toFixed(2));
   autoTable(doc, {
     startY: ctx.y,
+    rowPageBreak: "avoid",
     margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
     theme: "grid",
     styles: autoTableBaseStyles(),
@@ -434,6 +457,7 @@ function drawAprComplementaryInfo(
     drawSectionBanner(ctx, `Participantes (${participants.length})`);
     autoTable(doc, {
       startY: ctx.y,
+      rowPageBreak: "avoid",
       margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
       showHead: "everyPage",
       theme: "grid",
@@ -495,6 +519,7 @@ function drawAprComplementaryInfo(
     drawSectionBanner(ctx, `Atividades previstas (${activities.length})`);
     autoTable(doc, {
       startY: ctx.y,
+      rowPageBreak: "avoid",
       margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
       showHead: "everyPage",
       theme: "grid",
@@ -529,6 +554,7 @@ function drawAprComplementaryInfo(
     );
     autoTable(doc, {
       startY: ctx.y,
+      rowPageBreak: "avoid",
       margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
       showHead: "everyPage",
       theme: "grid",
@@ -562,6 +588,7 @@ function drawAprComplementaryInfo(
     drawSectionBanner(ctx, `Ferramentas (${tools.length})`);
     autoTable(doc, {
       startY: ctx.y,
+      rowPageBreak: "avoid",
       margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
       showHead: "everyPage",
       theme: "grid",
@@ -598,6 +625,7 @@ function drawAprComplementaryInfo(
     drawSectionBanner(ctx, `Máquinas e equipamentos (${machines.length})`);
     autoTable(doc, {
       startY: ctx.y,
+      rowPageBreak: "avoid",
       margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
       showHead: "everyPage",
       theme: "grid",
@@ -634,6 +662,7 @@ function drawAprComplementaryInfo(
     drawSectionBanner(ctx, `Riscos do catálogo identificados (${risks.length})`);
     autoTable(doc, {
       startY: ctx.y,
+      rowPageBreak: "avoid",
       margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
       showHead: "everyPage",
       theme: "grid",
@@ -679,6 +708,7 @@ function drawAprRiskMatrixReference(ctx: PdfContext, autoTable: AutoTableFn) {
 
   autoTable(doc, {
     startY: ctx.y,
+    rowPageBreak: "avoid",
     margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
     theme: "grid",
     styles: {
@@ -716,6 +746,7 @@ function drawAprRiskMatrixReference(ctx: PdfContext, autoTable: AutoTableFn) {
 
   autoTable(doc, {
     startY: ctx.y,
+    rowPageBreak: "avoid",
     margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
     theme: "grid",
     styles: {
@@ -812,6 +843,7 @@ function drawAprRiskMatrixReference(ctx: PdfContext, autoTable: AutoTableFn) {
 
   autoTable(doc, {
     startY: ctx.y,
+    rowPageBreak: "avoid",
     margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
     theme: "grid",
     styles: {
@@ -904,6 +936,7 @@ function drawAprApprovalStepsHistory(
 
   autoTable(doc, {
     startY: ctx.y,
+    rowPageBreak: "avoid",
     margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
     showHead: "everyPage",
     theme: "grid",
@@ -976,6 +1009,7 @@ function drawAprApprovalAndAudit(
     }
     autoTable(doc, {
       startY: ctx.y,
+      rowPageBreak: "avoid",
       margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
       theme: "grid",
       styles: autoTableBaseStyles(),
@@ -1017,6 +1051,7 @@ function drawAprApprovalAndAudit(
     }
     autoTable(doc, {
       startY: ctx.y,
+      rowPageBreak: "avoid",
       margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
       theme: "grid",
       styles: autoTableBaseStyles(),
@@ -1211,11 +1246,13 @@ export async function drawAprBlueprint(
       role: resolveSignatureSignerRole(signature),
       date: formatBrDateTimeForPdf(signature.signed_at || signature.created_at),
       image: signature.signature_data ?? null,
+      signatureType: signature.type,
+      signatureHash: signature.signature_hash ?? null,
     })),
     code,
     url: validationUrl,
     title: "Validação e autenticidade",
-    subtitle: "",
+    subtitle: "Confira esta APR pelo QR Code ou pelo link.",
     accentColor: INDUSTRIAL_BLUE,
     accentSoftColor: [248, 250, 252],
   });

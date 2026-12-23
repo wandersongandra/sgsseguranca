@@ -100,7 +100,45 @@ export function buildInstitutionalHeaderHtml(
 }
 
 export const INSTITUTIONAL_PDF_FOOTER_TEMPLATE =
-  '<div style="font-size:7px;width:100%;border-top:0.3mm solid #d6dce4;padding:2mm 14mm 0;color:#64748b;display:flex;justify-content:space-between"><span style="font-weight:700;color:#334155">SGS · Segurança do Trabalho</span><span>Documento eletrônico · Página <span class="pageNumber"></span> de <span class="totalPages"></span></span></div>';
+  '<div style="font-size:7pt;width:100%;border-top:0.5pt solid #cbd5e1;padding:1.8mm 14mm 0;color:#64748b;display:flex;justify-content:space-between;font-family:\'Liberation Sans\',\'DejaVu Sans\',sans-serif"><span style="font-weight:700;color:#0f172a">Emitido pelo SGS</span><span>Documento eletrônico SGS · Página <span class="pageNumber"></span> de <span class="totalPages"></span></span></div>';
+
+export function buildInstitutionalPdfFooterTemplate(input: {
+  code: string;
+  generatedAt: string;
+  isDraft?: boolean;
+  horizontalMarginMm?: number;
+}): string {
+  const marginMm = input.horizontalMarginMm ?? 14;
+  const code = escapeInstitutionalPdfHtml(input.code);
+  const generatedAt = escapeInstitutionalPdfHtml(input.generatedAt);
+  const rightSubtitle = input.isDraft
+    ? 'Prévia — documento não oficial'
+    : 'Documento eletrônico SGS';
+
+  return `<div style="width:100%;box-sizing:border-box;padding:0 ${marginMm}mm">
+  <div style="width:100%;box-sizing:border-box;padding-top:1.6mm;border-top:0.5pt solid #cbd5e1;font-family:'Liberation Sans','DejaVu Sans',sans-serif;font-size:7pt;line-height:1.35;color:#64748b;display:flex;justify-content:space-between;align-items:flex-start;gap:4mm">
+    <div style="flex:1 1 0;text-align:left">
+      <div style="font-weight:700;color:#0f172a">Emitido pelo SGS</div>
+      <div>Gerado em ${generatedAt}</div>
+    </div>
+    <div style="flex:1 1 0;text-align:center;font-family:'Liberation Mono','DejaVu Sans Mono',monospace;color:#64748b">
+      <div>ID ${code}</div>
+    </div>
+    <div style="flex:1 1 0;text-align:right">
+      <div>Página <span class="pageNumber"></span> de <span class="totalPages"></span></div>
+      <div>${rightSubtitle}</div>
+    </div>
+  </div>
+</div>`;
+}
+
+export function formatHtmlUrlWithBreakOpportunities(url: string): string {
+  const escaped = escapeInstitutionalPdfHtml(url);
+  return escaped
+    .replace(/([^:/])\//g, '$1/<wbr>')
+    .replace(/\?/g, '<wbr>?')
+    .replace(/&amp;/g, '<wbr>&amp;');
+}
 
 export type InstitutionalPdfRgb = [number, number, number];
 

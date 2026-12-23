@@ -2,39 +2,35 @@ import type { Signature } from "@/services/signaturesService";
 import { sanitize } from "./core/format";
 
 /**
- * Rótulo de prova impresso no documento governado.
- *
- * Só `hmac` é verificado no servidor (PIN do signatário via HMAC-SHA256).
- * Os demais são CAPTURA DE EVIDÊNCIA — o rótulo não pode sugerir verificação
- * criptográfica que não ocorreu. Os tipos legados (`digital`, `facial`,
- * `simple`) eram apresentados como "Assinatura Digital"/"Facial" sem
- * qualquer verificação; agora são rotulados pelo que de fato são.
+ * Rótulos unificados de tipo de assinatura (navegador e servidor — item 2.4).
+ * Nunca retorna o tipo cru e nunca usa "Assinatura digital" (reservado a ICP-Brasil).
  */
-const SIGNATURE_TYPE_LABEL: Record<string, string> = {
-  hmac: "Assinatura eletrônica verificada por PIN (HMAC-SHA256)",
-  drawn: "Assinatura manuscrita capturada",
-  upload: "Imagem de assinatura enviada",
-  acknowledgement: "Aceite eletrônico registrado",
-  // Legado (dados anteriores à allowlist de tipos) — rótulo honesto.
-  digital: "Assinatura eletrônica registrada",
-  facial: "Registro facial capturado",
-  simple: "Aceite eletrônico registrado",
-  cpf_pin: "Assinatura eletrônica registrada",
+export const SIGNATURE_TYPE_LABELS: Record<string, string> = {
+  hmac: "Assinatura eletrônica por PIN",
+  drawn: "Assinatura desenhada",
+  draw: "Assinatura desenhada",
+  upload: "Assinatura anexada",
+  acknowledgement: "Aceite eletrônico",
+  simple: "Aceite eletrônico",
+  facial: "Registro facial",
+  digital: "Assinatura eletrônica",
+  cpf_pin: "Assinatura eletrônica",
 };
+
+const DEFAULT_SIGNATURE_TYPE_LABEL = "Assinatura eletrônica";
 
 export function resolveSignatureTypeLabel(type?: string | null): string {
   const key = String(type || "")
     .trim()
     .toLowerCase();
-  return SIGNATURE_TYPE_LABEL[key] ?? sanitize(type);
+  return SIGNATURE_TYPE_LABELS[key] ?? DEFAULT_SIGNATURE_TYPE_LABEL;
 }
 
 export function resolveSignatureSignerName(signature: Signature): string {
-  return sanitize(signature.user?.nome || signature.type);
+  return sanitize(signature.user?.nome || "Signatário");
 }
 
 export function resolveSignatureSignerRole(signature: Signature): string {
-  return sanitize(
-    signature.user?.funcao || resolveSignatureTypeLabel(signature.type),
-  );
+  const role = String(signature.user?.funcao || "").trim();
+  return role ? sanitize(role) : "";
 }

@@ -21,8 +21,14 @@ As 15 rotas `POST` que ainda recebem upload de PDFs gerados no navegador permane
 
 ## 2. Linha de Base e Paridade de Renderização
 
-- **Galeria de homologação (`pdf-gallery.yml`):** emite **44 PDFs sintéticos** (`invalidCount: 0`), com paridade de produção (`backendProductionEquivalent: true`, executado dentro da imagem construída a partir de `backend/Dockerfile`), relógio congelado nas amostras de navegador, retenção de **30 dias** e validação automática de órfãos no fim da página (5a), URL/token/código de validação (5b), texto de rascunho (5c), bloqueio de aumento de páginas e comparação textual sem allowlist (qualquer palavra removida reprova a comparação).
-- **Linha de base atual:** execução `51162698728` na `main` (`17cd71be`).
+- **Galeria de homologação (`pdf-gallery.yml`):** emite **48 PDFs sintéticos** (`invalidCount: 0`), com paridade de produção (`backendProductionEquivalent: true`, executado dentro da imagem construída a partir de `backend/Dockerfile`), relógio congelado nas amostras de navegador, retenção de **30 dias** e validação automática de:
+  - órfãos no fim da página (5a);
+  - URL/token/código de validação em oficiais e proibição de link de validação em rascunhos (5b);
+  - texto de rascunho (5c);
+  - páginas em branco ou apenas com cabeçalho/rodapé (5d);
+  - sobreposição de texto (> 1 pt de largura e > 45% da altura, ignorando marca d'água diagonal) (5e);
+  - bloqueio de aumento de páginas e comparação textual sem allowlist.
+- **Linha de base anterior:** execução `51323181560` na `main` (`acf2c561`).
 - **Regra de comparação:** o BEFORE de cada PR é sempre a execução da galeria no base SHA do próprio PR.
 - **Nota de jsPDF no CI:** a galeria executa os geradores reais de `frontend/src/lib/pdf/` em Node simulando apenas a rede (`/companies/current/logo` e `/validation-context`).
 
@@ -80,10 +86,21 @@ A Variante B ("SGS forte") é o **padrão visual oficial do SGS** para todos os 
   - HTML/Chromium: `"Liberation Sans", "DejaVu Sans", sans-serif` (e `"Liberation Mono", "DejaVu Sans Mono", monospace` para códigos/hashes).
   - jsPDF (frontend e backend): `helvetica` (WinAnsi, sem embutimento de fonte).
 - **Espaçamento e geometria:**
-  - `pageMargin: 15 mm` (mínimo absoluto `12 mm`), `sectionGap: 7 mm`, `blockGap: 4.5 mm`, `inset: 4.5 mm`, `baseline: 4 mm`.
+  - `pageMargin: 15 mm` (mínimo absoluto `12 mm`), espaçamento entre seções `5 mm` (`visualTokens.ts`), `blockGap: 4.5 mm`, `inset: 4.5 mm`, `baseline: 4 mm`.
+  - Faixa de título de seção (`MetadataGrid`, `NarrativeSection`, `SemanticTable`, bloco de fechamento): `8,8 mm` de altura, baseline do título em `+6 mm`.
+  - `MetadataGrid`: linha de 1 linha mede `12 mm` (rótulo `+4,2 mm`, linha `2,9 mm`, valor `+1,5 mm` abaixo do rótulo, linha `3,81 mm`, folga inferior `3,4 mm`; modo compacto `3,7 / 1,1 / 2,6`). Grades cujos valores são todos `"-"` não são impressas.
+  - `NarrativeSection`: texto em `margin + 3,5 mm`, primeira baseline `13,8 mm`, entrelinha `3,81 mm`, folga inferior `3,6 mm`.
+  - `EvidenceGallery`: pré-medição antes do desenho, cartões da mesma linha com altura igualada movendo juntos na quebra de página, padding `5 mm` (rótulo `+8`, título `+13,4`), foto preservando proporção.
+  - Tabelas: largura total útil (`contentWidth`) e `rowPageBreak: "avoid"` / `tr { break-inside: avoid }` em navegador e servidor. Quebra nativa de palavras longas sem inserir espaços no meio de links ou códigos.
+  - Marca d'água de rascunho: somente `"RASCUNHO"`, Helvetica negrito `90 pt`, RGB `150`, opacidade `0,15`, `45°`, centralizada com origem compensando a rotação para manter toda a palavra dentro da folha.
+  - Cabeçalho de rascunho: quando o status já é `"Rascunho"`, a segunda linha exibe `"Sem validade oficial"`; nos demais casos exibe `"Rascunho"`. No Relatório Diário, o cabeçalho exibe `"Relatório gerencial"`.
+  - Bloco de fechamento unificado (navegador e servidor jsPDF): cartão de verificação com `41%` da largura útil, folga `5 mm`, painel de assinaturas no restante alinhado à margem direita da faixa de seção; prova de assinatura em `26 × 9,4 mm` preservando proporção (ou caixa `"PIN CONFIRMADO"` + 8 caracteres, `"Aceite eletrônico"`, `"Registrado no SGS"`, `"Assinatura registrada"`, ou linha `"assinatura"` apenas para pendentes); QR `23 mm`, código em 1 linha (`8,4` até `7 pt`), link `6,5 pt` abaixo do QR (ou ao lado quando não há assinaturas). Rascunhos não exibem QR, link nem código e exibem `"Rascunho, sem validade como documento oficial. O QR Code de verificação é gerado na emissão oficial."`.
+  - Rodapé unificado (navegador e servidor): esquerda `"Emitido pelo SGS"` e `"Gerado em DD/MM/AAAA HH:mm"`; centro `"ID <código>"`; direita `"Página X de Y"` e `"Documento eletrônico SGS"` (ou `"Prévia — documento não oficial"` em rascunhos).
+  - Rótulos unificados de assinatura (navegador e servidor, validados por teste de paridade): `hmac` → `"Assinatura eletrônica por PIN"`; `drawn`/`draw` → `"Assinatura desenhada"`; `upload` → `"Assinatura anexada"`; `acknowledgement`/`simple` → `"Aceite eletrônico"`; `facial` → `"Registro facial"`; `digital`, `cpf_pin` e desconhecidos → `"Assinatura eletrônica"` (nunca imprimir tipo cru nem `"Assinatura digital"`).
+  - Datas/horas: `DD/MM/AAAA HH:mm` no fuso `America/Sao_Paulo`, sem vírgula e sem segundos. CNPJs sempre com máscara `00.000.000/0000-00`.
   - `border-radius`: máximo `2 px` em HTML/CSS (e `<= 1.4 mm` em jsPDF).
   - Filetes/bordas: `0,5 pt` a `0,75 pt`.
-  - Logo da empresa: caixa máxima `14 mm` (altura) × `45 mm` (largura), preservando proporção original; na ausência de logo, exibir o nome da empresa em texto.
+  - Logo da empresa: caixa máxima `14 mm` (altura) × `45 mm` (largura), preservando proporção original; na ausência de logo, exibir o nome da empresa em texto (sem CNPJ nem IDs).
 
 ---
 

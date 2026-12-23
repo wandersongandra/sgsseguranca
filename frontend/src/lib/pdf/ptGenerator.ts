@@ -13,6 +13,7 @@ import {
   createPdfContext,
   drawPtBlueprint,
   formatDateTime,
+  resolveCompanyNameWithoutCnpj,
   sanitize,
 } from "@/lib/pdf-system";
 
@@ -21,6 +22,47 @@ type PdfOptions = {
   output?: "base64";
   draftWatermark?: boolean;
 };
+
+async function resolvePtValidationData(
+  pt: Pt,
+  code: string,
+  isDraft: boolean,
+): Promise<{ validationUrl: string; finalPdfHash: string | null }> {
+  if (isDraft) {
+    return { validationUrl: "", finalPdfHash: null };
+  }
+  let validationToken: string | null = null;
+  let finalPdfHash: string | null = pt.final_pdf_hash_sha256 ?? null;
+  if (pt.id) {
+    try {
+      const context = await ptsService.getValidationContext(pt.id);
+      validationToken = context.token ?? null;
+      finalPdfHash = context.finalPdfHash ?? finalPdfHash;
+    } catch {
+      // silencioso: mantém geração resiliente
+    }
+  }
+  return {
+    validationUrl: buildValidationUrl(code, validationToken, {
+      module: "pt",
+      mode: "code",
+    }),
+    finalPdfHash,
+  };
+}
+
+function createPtEvidencePhotoResolver(ptId?: string) {
+  return async (photoIndex: number): Promise<string | null> => {
+    if (!ptId) return null;
+    try {
+      const access = await ptsService.getEvidencePhotoAccess(ptId, photoIndex);
+      if (!access.url) return null;
+      return await fetchImageAsDataUrl(access.url);
+    } catch {
+      return null;
+    }
+  };
+}
 
 export async function generatePtPdf(
   pt: Pt,
@@ -39,28 +81,17 @@ export async function generatePtPdf(
     String(pt.numero || "").trim() ||
     buildDocumentCode("PT", pt.id || pt.titulo, pt.data_hora_inicio);
 
-  // Contexto de validação governado (best-effort): hash de integridade do PDF
-  // final + token público para o QR. Falha degrada graciosamente — o PDF ainda
-  // é gerado, apenas sem token/hash. Não buscamos para rascunhos (draftWatermark):
-  // uma prévia local não deve carregar QR/token de validação oficial.
-  let validationToken: string | null = null;
-  let finalPdfHash: string | null = pt.final_pdf_hash_sha256 ?? null;
-  if (pt.id && !ctx.isDraft) {
-    try {
-      const context = await ptsService.getValidationContext(pt.id);
-      validationToken = context.token ?? null;
-      finalPdfHash = context.finalPdfHash ?? finalPdfHash;
-    } catch {
-      // silencioso: mantém geração resiliente
-    }
-  }
-  const validationUrl = buildValidationUrl(code, validationToken, {
-    module: "pt",
-    mode: "code",
-  });
+  const { validationUrl, finalPdfHash } = await resolvePtValidationData(
+    pt,
+    code,
+    ctx.isDraft,
+  );
 
-  // Fetch company logo if available
-  const company = (pt as Pt & { company?: { logo_url?: string } }).company;
+  const company = (
+    pt as Pt & {
+      company?: { logo_url?: string; razao_social?: string; cnpj?: string };
+    }
+  ).company;
   const logoUrl = await resolveCompanyLogoDataUrl(company);
 
   ctx.y = applyInstitutionalDocumentHeader(ctx, {
@@ -71,38 +102,22 @@ export async function generatePtPdf(
     date: formatDateTime(pt.data_hora_inicio),
     status: sanitize(pt.status),
     version: "1",
-    company: sanitize(
-      (pt as Pt & { company?: { razao_social?: string } }).company
-        ?.razao_social || pt.company_id,
-    ),
+    company:
+      resolveCompanyNameWithoutCnpj(company?.razao_social, company?.cnpj) ||
+      "Empresa",
     site: sanitize(pt.site?.nome),
     logoUrl,
-    compactOnRepeat: false,
   });
-  // Resolve fotos de evidência via URL assinada → data URL inline no PDF.
-  // Falhas individuais degradam para placeholder (modo não-strict da galeria).
-  const resolveEvidencePhotoDataUrl = async (
-    photoIndex: number,
-  ): Promise<string | null> => {
-    if (!pt.id) return null;
-    try {
-      const access = await ptsService.getEvidencePhotoAccess(pt.id, photoIndex);
-      if (!access.url) return null;
-      return await fetchImageAsDataUrl(access.url);
-    } catch {
-      return null;
-    }
-  };
 
   await drawPtBlueprint(ctx, autoTable, pt, signatures, code, validationUrl, {
-    resolveEvidencePhotoDataUrl,
+    resolveEvidencePhotoDataUrl: createPtEvidencePhotoResolver(pt.id),
     finalPdfHash,
   });
 
   applyFooterGovernance(ctx, {
     code,
     generatedAt: formatDateTime(new Date().toISOString()),
-    draft: options?.draftWatermark ?? false,
+    draft: ctx.isDraft,
   });
 
   const filename = buildPdfFilename("PT", sanitize(pt.numero || code), pt.data_hora_inicio);

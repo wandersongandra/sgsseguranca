@@ -86,7 +86,6 @@ export async function generateAprPdf(
     company: companyName || undefined,
     site: siteName || undefined,
     logoUrl,
-    compactOnRepeat: false,
   });
 
   await drawAprBlueprint(
@@ -95,7 +94,7 @@ export async function generateAprPdf(
     apr,
     signatures,
     code,
-    buildValidationUrl(code),
+    ctx.isDraft ? "" : buildValidationUrl(code),
     options?.evidences,
     async (item) => {
       const sources = [item.watermarked_url, item.url].filter(

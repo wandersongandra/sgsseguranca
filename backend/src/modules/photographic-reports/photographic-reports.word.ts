@@ -6,6 +6,7 @@ import type {
 } from './photographic-reports.types';
 import {
   extractCompanyCnpj,
+  formatBrDateTime,
   resolveCompanyNameWithoutCnpj,
   resolveSafeDisplayName,
 } from '../../shared/services/pdf-standard-jspdf';
@@ -83,12 +84,7 @@ function formatDate(value?: string | null): string {
 }
 
 function formatDateTime(value?: string | null): string {
-  if (!value) return '-';
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return value;
-  }
-  return parsed.toLocaleString('pt-BR');
+  return formatBrDateTime(value);
 }
 
 function formatTime(value?: string | null): string {
@@ -681,29 +677,38 @@ function buildDocumentBody(
     }),
   );
 
+  const hasDatedGroup = groupedImages.some((group) => Boolean(group.day));
   body.push(
-    makeParagraph(nextSection('Registro fotográfico separado por data'), {
-      bold: true,
-      size: 16,
-      spacingAfter: 80,
-    }),
+    makeParagraph(
+      nextSection(
+        hasDatedGroup
+          ? 'Registro fotográfico separado por data'
+          : 'Registro fotográfico',
+      ),
+      {
+        bold: true,
+        size: 16,
+        spacingAfter: 80,
+      },
+    ),
   );
   groupedImages.forEach((group) => {
     body.push(
       makeParagraph(
         group.day
           ? `Registro da data ${formatDate(group.day.activity_date)}`
-          : 'Registros sem data vinculada',
+          : 'Fotos sem data',
         { bold: true, size: 13, spacingAfter: 40 },
       ),
     );
-    body.push(
-      makeParagraph(
-        group.day?.day_summary ||
-          'Fotos ainda não vinculadas a uma data específica.',
-        { size: 10, spacingAfter: 80 },
-      ),
-    );
+    if (group.day?.day_summary?.trim()) {
+      body.push(
+        makeParagraph(group.day.day_summary.trim(), {
+          size: 10,
+          spacingAfter: 80,
+        }),
+      );
+    }
 
     group.items.forEach((image) => {
       const media = image.data_url ? mediaEntries[mediaIndex] : undefined;

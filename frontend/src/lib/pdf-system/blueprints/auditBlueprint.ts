@@ -292,6 +292,6 @@ export async function drawAuditBlueprint(
     code,
     url: validationUrl,
     title: "Validação e autenticidade",
-    subtitle: "Valide por QR Code ou código no portal público.",
+    subtitle: "Confira esta auditoria pelo QR Code ou pelo link.",
   });
 }

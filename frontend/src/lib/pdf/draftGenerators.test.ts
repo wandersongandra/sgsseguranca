@@ -10,6 +10,7 @@ jest.mock("./validationContext", () => ({
 }));
 
 jest.mock("@/services/rdosService", () => ({
+  ...jest.requireActual("@/services/rdosService"),
   RDO_ACTIVITY_GOVERNED_PHOTO_REF_PREFIX: "gst:rdo-activity-photo:",
   rdosService: {
     getActivityPhotoAccess: jest.fn(),
@@ -134,7 +135,8 @@ describe("Real PDF generators — draft status, APR Variant B parity, and signat
     const normalized = normalizeForAssertion(decoded);
     expect(decoded).toContain("30.261.217/0001-16");
     expect(decoded).toContain("11:30"); // 14:30 UTC -> 11:30 America/Sao_Paulo
-    expect(decoded).toContain("Risco residual: MEDIUM");
+    expect(decoded).toContain("Risco residual: M");
+    expect(decoded).not.toContain("Risco residual: MEDIUM");
     expect(normalized).toContain("validacao e autenticidade");
     expect(normalized).not.toContain("equipe participante");
     expect(normalized).not.toContain("governanca");

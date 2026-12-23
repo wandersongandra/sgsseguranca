@@ -338,7 +338,7 @@ describe('AprsPdfService', () => {
         margin: {
           top: '0mm',
           right: '0mm',
-          bottom: '8mm',
+          bottom: '14mm',
           left: '0mm',
         },
       }),
@@ -392,7 +392,7 @@ describe('AprsPdfService', () => {
       expect.any(Object),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
-      expect.stringContaining('Calculado e registrado após a emissão'),
+      expect.not.stringContaining('Calculado e registrado após a emissão'),
       expect.any(Object),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
@@ -421,8 +421,14 @@ describe('AprsPdfService', () => {
       expect.any(String),
       expect.objectContaining({
         footerTemplate: expect.stringContaining(
-          'Última atualização',
+          'Documento eletrônico SGS',
         ) as unknown,
+      }),
+    );
+    expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        footerTemplate: expect.stringContaining('ID APR-') as unknown,
       }),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
@@ -551,7 +557,7 @@ describe('AprsPdfService', () => {
     expect(html).toContain('22/05/2026 a 23/05/2026');
     expect(html).toContain('Prazo: 25/05/2026');
     // 13:15 UTC -> 10:15 America/Sao_Paulo (earliest signature chosen for Maria!)
-    expect(html).toContain('14/03/2026, 10:15');
+    expect(html).toContain('14/03/2026 10:15');
     expect(html).toContain('Assinatura eletrônica por PIN');
     expect(html).toContain(
       'VERSÃO SUPERSEDIDA — Existe uma versão mais recente deste documento. Consulte o sistema para a versão vigente.',
@@ -577,9 +583,9 @@ describe('AprsPdfService', () => {
       html.indexOf('Participantes (1)'),
       html.indexOf('Atividades previstas'),
     );
-    expect(participantsSection).toContain('14/03/2026, 10:15');
+    expect(participantsSection).toContain('14/03/2026 10:15');
     expect(participantsSection).toContain('Assinatura eletrônica por PIN');
-    expect(participantsSection).not.toContain('14/03/2026, 12:30');
+    expect(participantsSection).not.toContain('14/03/2026 12:30');
   });
 
   it('desempata assinaturas com timestamps iguais em ordem reversa de inserção por id ASC', async () => {

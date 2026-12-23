@@ -65,7 +65,7 @@ export type PdfSpacing = {
 export const spacing: PdfSpacing = {
   pageMargin: 15,
   blockGap: 4.5,
-  sectionGap: 7,
+  sectionGap: 5,
   inset: 4.5,
   radius: 1.4,
 };

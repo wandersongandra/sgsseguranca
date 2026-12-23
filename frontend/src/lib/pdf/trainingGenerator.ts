@@ -48,10 +48,9 @@ export async function generateTrainingPdf(
   const ctx = createPdfContext(doc, 'training');
   ctx.isDraft = Boolean(options?.draftWatermark);
 
-  const validationContext = await resolveValidationContext(
-    'trainings',
-    training.id,
-  );
+  const validationContext = ctx.isDraft
+    ? { documentCode: null, token: null }
+    : await resolveValidationContext('trainings', training.id);
   const code =
     validationContext.documentCode ||
     buildDocumentCode('TRN', training.id || training.nr_codigo || training.nome);
@@ -74,7 +73,6 @@ export async function generateTrainingPdf(
     ),
     site: "-",
     logoUrl,
-    compactOnRepeat: false,
   });
   await drawTrainingBlueprint(
     ctx,
@@ -82,7 +80,7 @@ export async function generateTrainingPdf(
     training,
     signatures,
     code,
-    buildValidationUrl(code, validationContext.token),
+    ctx.isDraft ? '' : buildValidationUrl(code, validationContext.token),
   );
   applyFooterGovernance(ctx, {
     code,

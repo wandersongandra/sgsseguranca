@@ -47,6 +47,7 @@ import autoTable from 'jspdf-autotable';
 import { UsersService } from '../users/users.service';
 import { SitesService } from '../sites/sites.service';
 import { FORENSIC_EVENT_TYPES } from '../forensic-trail/forensic-trail.constants';
+import { resolveServerSignatureTypeLabel } from '../../shared/services/pdf-signature-labels';
 import {
   applyStandardHeadersAndFooters,
   cleanWinAnsi,
@@ -243,16 +244,6 @@ const CHECKLIST_SEGMENT_KEYWORDS = {
 const CHECKLIST_POSTGRES_LOCK_NOT_AVAILABLE_CODE = '55P03';
 const CHECKLIST_ROW_LOCK_RETRY_DELAYS_MS = [50, 100, 200] as const;
 
-const CHECKLIST_SIGNATURE_TYPE_LABELS: Record<string, string> = {
-  drawn: 'Assinatura desenhada',
-  draw: 'Assinatura desenhada',
-  digital: 'Assinatura digital',
-  simple: 'Assinatura simples',
-  hmac: 'Assinatura eletrônica por PIN',
-  upload: 'Assinatura anexada',
-  facial: 'Validação facial',
-};
-
 const CHECKLIST_DOCUMENT_STATUS_MAP: Record<string, string> = {
   'nao conforme': 'Não Conforme',
   nao_conforme: 'Não Conforme',
@@ -276,10 +267,7 @@ function formatChecklistDocumentStatus(status?: string | null): string {
 }
 
 function checklistSignatureTypeLabel(type?: string | null): string {
-  const normalized = String(type || '')
-    .trim()
-    .toLowerCase();
-  return CHECKLIST_SIGNATURE_TYPE_LABELS[normalized] || 'Assinatura';
+  return resolveServerSignatureTypeLabel(type);
 }
 
 @Injectable()
@@ -988,54 +976,58 @@ export class ChecklistsService {
     }
 
     return subitems
-      .map((subitem, index) => {
-        const current =
-          subitem && typeof subitem === 'object'
-            ? (subitem as Record<string, unknown>)
-            : {};
-        const rawTexto =
-          typeof current.descricao === 'string'
-            ? current.descricao
-            : typeof current.texto === 'string'
-              ? current.texto
-              : typeof current.item === 'string'
-                ? current.item
-                : '';
-        const texto = rawTexto
-          ? (sanitizePlainText(rawTexto) as string).trim()
-          : '';
-
-        if (!texto) {
-          return null;
-        }
-
-        const normalized: ChecklistSubitemValue = {
-          texto,
-          ordem:
-            typeof current.ordem === 'number' && Number.isFinite(current.ordem)
-              ? current.ordem
-              : index + 1,
-          status: options?.resetExecutionState
-            ? undefined
-            : typeof current.status === 'string' ||
-                typeof current.status === 'boolean'
-              ? (current.status as ChecklistSubitemValue['status'])
-              : undefined,
-          resposta: options?.resetExecutionState ? '' : current.resposta,
-          observacao: options?.resetExecutionState
-            ? ''
-            : typeof current.observacao === 'string'
-              ? (sanitizePlainText(current.observacao) as string).trim()
-              : '',
-        };
-
-        if (typeof current.id === 'string' && current.id.trim()) {
-          normalized.id = current.id.trim();
-        }
-
-        return normalized;
-      })
+      .map((subitem, index) =>
+        this.normalizeSingleChecklistSubitem(subitem, index, options),
+      )
       .filter((value): value is ChecklistSubitemValue => value !== null);
+  }
+
+  private normalizeSingleChecklistSubitem(
+    subitem: unknown,
+    index: number,
+    options?: { resetExecutionState?: boolean },
+  ): ChecklistSubitemValue | null {
+    const current =
+      subitem && typeof subitem === 'object'
+        ? (subitem as Record<string, unknown>)
+        : {};
+    const rawTexto =
+      [current.descricao, current.texto, current.item].find(
+        (candidate): candidate is string => typeof candidate === 'string',
+      ) ?? '';
+    const texto = rawTexto
+      ? (sanitizePlainText(rawTexto) as string).trim()
+      : '';
+    if (!texto) return null;
+
+    const reset = Boolean(options?.resetExecutionState);
+    const status =
+      !reset &&
+      (typeof current.status === 'string' ||
+        typeof current.status === 'boolean')
+        ? (current.status as ChecklistSubitemValue['status'])
+        : undefined;
+    const observacao =
+      !reset && typeof current.observacao === 'string'
+        ? (sanitizePlainText(current.observacao) as string).trim()
+        : '';
+
+    const normalized: ChecklistSubitemValue = {
+      texto,
+      ordem:
+        typeof current.ordem === 'number' && Number.isFinite(current.ordem)
+          ? current.ordem
+          : index + 1,
+      status,
+      resposta: reset ? '' : current.resposta,
+      observacao,
+    };
+
+    if (typeof current.id === 'string' && current.id.trim()) {
+      normalized.id = current.id.trim();
+    }
+
+    return normalized;
   }
 
   private normalizeChecklistBarrierType(
@@ -1465,6 +1457,95 @@ export class ChecklistsService {
     });
   }
 
+  private mergeTopicMetadata(
+    existing: ChecklistTopicValue & { __firstSeen: number },
+    item: ChecklistItemValue,
+    title: string,
+  ): void {
+    if (existing.titulo === 'Itens do checklist' && title !== existing.titulo) {
+      existing.titulo = title;
+    }
+    const descricao =
+      typeof item.topico_descricao === 'string' && item.topico_descricao.trim()
+        ? item.topico_descricao.trim()
+        : undefined;
+    if (!existing.descricao && descricao) {
+      existing.descricao = descricao;
+    }
+    if (!existing.barreira_tipo) {
+      existing.barreira_tipo = this.normalizeChecklistBarrierType(
+        item.barreira_tipo,
+      );
+    }
+    if (typeof existing.peso_barreira !== 'number') {
+      existing.peso_barreira = this.normalizeChecklistPositiveNumber(
+        item.peso_barreira,
+      );
+    }
+    if (typeof existing.limite_ruptura !== 'number') {
+      existing.limite_ruptura = this.normalizeChecklistPositiveNumber(
+        item.limite_ruptura,
+      );
+    }
+    if (
+      typeof existing.ordem !== 'number' &&
+      typeof item.ordem_topico === 'number' &&
+      Number.isFinite(item.ordem_topico)
+    ) {
+      existing.ordem = item.ordem_topico;
+    }
+  }
+
+  private appendItemToTopicMap(
+    topics: Map<string, ChecklistTopicValue & { __firstSeen: number }>,
+    item: ChecklistItemValue,
+    index: number,
+  ): void {
+    const title =
+      typeof item.topico_titulo === 'string' && item.topico_titulo.trim()
+        ? item.topico_titulo.trim()
+        : 'Itens do checklist';
+    const id =
+      typeof item.topico_id === 'string' && item.topico_id.trim()
+        ? item.topico_id.trim()
+        : `topic-${title.toLowerCase().replace(/[^a-z0-9]+/gi, '-') || 'legacy'}`;
+    const existing = topics.get(id);
+    const nextItem = {
+      ...item,
+      subitens: this.normalizeChecklistSubitems(item.subitens),
+    };
+
+    if (!existing) {
+      topics.set(id, {
+        id,
+        titulo: title,
+        descricao:
+          typeof item.topico_descricao === 'string' &&
+          item.topico_descricao.trim()
+            ? item.topico_descricao.trim()
+            : undefined,
+        ordem:
+          typeof item.ordem_topico === 'number' &&
+          Number.isFinite(item.ordem_topico)
+            ? item.ordem_topico
+            : undefined,
+        barreira_tipo: this.normalizeChecklistBarrierType(item.barreira_tipo),
+        peso_barreira: this.normalizeChecklistPositiveNumber(
+          item.peso_barreira,
+        ),
+        limite_ruptura: this.normalizeChecklistPositiveNumber(
+          item.limite_ruptura,
+        ),
+        itens: [nextItem],
+        __firstSeen: index,
+      });
+      return;
+    }
+
+    this.mergeTopicMetadata(existing, item, title);
+    existing.itens.push(nextItem);
+  }
+
   private buildChecklistTopicsFromItems(
     items: ChecklistItemValue[] | undefined,
   ): ChecklistTopicValue[] {
@@ -1478,83 +1559,7 @@ export class ChecklistsService {
     >();
 
     items.forEach((item, index) => {
-      const title =
-        typeof item.topico_titulo === 'string' && item.topico_titulo.trim()
-          ? item.topico_titulo.trim()
-          : 'Itens do checklist';
-      const id =
-        typeof item.topico_id === 'string' && item.topico_id.trim()
-          ? item.topico_id.trim()
-          : `topic-${title.toLowerCase().replace(/[^a-z0-9]+/gi, '-') || 'legacy'}`;
-      const existing = topics.get(id);
-      const nextItem = {
-        ...item,
-        subitens: this.normalizeChecklistSubitems(item.subitens),
-      };
-
-      if (!existing) {
-        topics.set(id, {
-          id,
-          titulo: title,
-          descricao:
-            typeof item.topico_descricao === 'string' &&
-            item.topico_descricao.trim()
-              ? item.topico_descricao.trim()
-              : undefined,
-          ordem:
-            typeof item.ordem_topico === 'number' &&
-            Number.isFinite(item.ordem_topico)
-              ? item.ordem_topico
-              : undefined,
-          barreira_tipo: this.normalizeChecklistBarrierType(item.barreira_tipo),
-          peso_barreira: this.normalizeChecklistPositiveNumber(
-            item.peso_barreira,
-          ),
-          limite_ruptura: this.normalizeChecklistPositiveNumber(
-            item.limite_ruptura,
-          ),
-          itens: [nextItem],
-          __firstSeen: index,
-        });
-        return;
-      }
-
-      if (
-        existing.titulo === 'Itens do checklist' &&
-        title !== existing.titulo
-      ) {
-        existing.titulo = title;
-      }
-      if (
-        !existing.descricao &&
-        typeof item.topico_descricao === 'string' &&
-        item.topico_descricao.trim()
-      ) {
-        existing.descricao = item.topico_descricao.trim();
-      }
-      if (!existing.barreira_tipo) {
-        existing.barreira_tipo = this.normalizeChecklistBarrierType(
-          item.barreira_tipo,
-        );
-      }
-      if (typeof existing.peso_barreira !== 'number') {
-        existing.peso_barreira = this.normalizeChecklistPositiveNumber(
-          item.peso_barreira,
-        );
-      }
-      if (typeof existing.limite_ruptura !== 'number') {
-        existing.limite_ruptura = this.normalizeChecklistPositiveNumber(
-          item.limite_ruptura,
-        );
-      }
-      existing.itens.push(nextItem);
-      if (
-        typeof existing.ordem !== 'number' &&
-        typeof item.ordem_topico === 'number' &&
-        Number.isFinite(item.ordem_topico)
-      ) {
-        existing.ordem = item.ordem_topico;
-      }
+      this.appendItemToTopicMap(topics, item, index);
     });
 
     return Array.from(topics.values())
@@ -3435,9 +3440,17 @@ export class ChecklistsService {
       'CHECKLIST',
     );
     const sigEntries: StandardSignatureEntry[] = signatures.map((sig) => {
+      const rawSignatureData = sig.signature_data?.trim() ?? '';
+      const isPin =
+        sig.type === 'hmac' ||
+        (rawSignatureData.length > 0 &&
+          !rawSignatureData.startsWith('data:image') &&
+          /^[a-f0-9]{64}$/i.test(rawSignatureData));
       let imageData: string | null = null;
       let imageFormat: 'PNG' | 'JPEG' = 'PNG';
-      if (sig.signature_data) {
+      if (isPin) {
+        imageData = rawSignatureData || sig.signature_hash || null;
+      } else if (sig.signature_data) {
         try {
           const resolved = this.resolvePdfImage(sig.signature_data);
           imageData = resolved.data;
@@ -3449,9 +3462,12 @@ export class ChecklistsService {
       return {
         label: checklistSignatureTypeLabel(sig.type),
         name: sig.user?.nome || 'Usuário',
+        role: sig.user?.funcao || undefined,
         date: formatBrDateTime(sig.signed_at || sig.created_at),
         imageData,
         imageFormat,
+        signatureType: sig.type,
+        signatureHash: sig.signature_hash ?? null,
       };
     });
 
@@ -3459,7 +3475,7 @@ export class ChecklistsService {
       code,
       validationUrl,
       signatures: sigEntries,
-      subtitle: 'Valide por QR Code, código público ou URL abaixo.',
+      subtitle: 'Confira este checklist pelo QR Code ou pelo link.',
     });
 
     applyStandardHeadersAndFooters(

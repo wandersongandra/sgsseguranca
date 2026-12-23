@@ -107,7 +107,7 @@ describe('ChecklistsService.generatePdf (Onda C1 Variante B — T1 e critérios 
       const compact = allText.replace(/\s+/g, '');
 
       const assinaturasHeadings = captured.filter(
-        (s) => s.trim().toUpperCase() === 'ASSINATURAS',
+        (s) => s.trim().toUpperCase() === 'RESPONSABILIDADES E ASSINATURAS',
       );
       expect(assinaturasHeadings).toHaveLength(1);
 
@@ -119,7 +119,11 @@ describe('ChecklistsService.generatePdf (Onda C1 Variante B — T1 e critérios 
       expect(allText).toContain('Cabo de aço sem fios rompidos?');
       expect(allText).toContain('>= 10t -> aprovação OK.');
       expect(allText).toContain('Eng. Paula Ribeiro');
-      expect(allText).toContain('ASSINATURA DIGITAL');
+      expect(allText).toContain('ASSINATURA ELETRÔNICA');
+      expect(allText).not.toContain('ASSINATURA DIGITAL');
+      expect(allText).toContain('Emitido pelo SGS');
+      expect(allText).toContain('Documento eletrônico SGS');
+      expect(allText).toContain('ID CHK-');
       expect(captured.map((s) => s.trim().toUpperCase())).not.toContain(
         'DIGITAL',
       );
@@ -158,6 +162,71 @@ describe('ChecklistsService.generatePdf (Onda C1 Variante B — T1 e critérios 
       for (const line of urlLines) {
         expect(probe.getTextWidth(line)).toBeLessThanOrEqual(52.5);
       }
+    } finally {
+      restore();
+    }
+  });
+
+  it('6.1: assinatura por PIN (hmac) imprime PIN CONFIRMADO sem registrar erro de imagem', async () => {
+    const loggerError = jest.fn();
+    const service = Object.create(
+      ChecklistsService.prototype,
+    ) as ChecklistsService;
+
+    Object.assign(service, {
+      documentStorageService: {
+        downloadFileBuffer: jest.fn(),
+        referenceForExistingObject: jest.fn(),
+      },
+      publicValidationGrantService: {
+        issueToken: jest.fn().mockResolvedValue('B'.repeat(43)),
+      },
+      signaturesService: {
+        findByDocument: jest.fn().mockResolvedValue([
+          {
+            id: 'sig-pin-1',
+            type: 'hmac',
+            user: { nome: 'Carlos PIN', funcao: 'Inspetor SST' },
+            signed_at: new Date('2026-12-22T12:00:00.000Z'),
+            created_at: new Date('2026-12-22T12:00:00.000Z'),
+            signature_data: 'a1b2c3d4'.repeat(8),
+            signature_hash: 'a1b2c3d4'.repeat(8),
+          },
+        ]),
+      },
+      logger: { error: loggerError, warn: jest.fn() },
+    });
+
+    const checklist = {
+      id: 'chk-be-pin-001',
+      titulo: 'Checklist PIN',
+      data: new Date('2026-12-22T08:00:00.000Z'),
+      status: 'Conforme',
+      company_id: 'comp-1',
+      site_id: 'site-1',
+      company: { razao_social: 'EMPRESA PIN LTDA', cnpj: '12345678000199' },
+      site: { nome: 'Obra Norte' },
+      inspetor: { nome: 'Carlos PIN' },
+      itens: [
+        {
+          ordem_item: 1,
+          item: 'Bloqueio instalado?',
+          tipo_resposta: 'sim_nao',
+          status: 'sim',
+          observacao: 'Ok',
+        },
+      ],
+    } as unknown as Checklist;
+
+    const { captured, restore } = captureJsPdfTextCalls();
+    try {
+      await service.generatePdf(checklist);
+      const allText = captured.join(' ');
+      expect(loggerError).not.toHaveBeenCalled();
+      expect(allText).toContain('PIN CONFIRMADO');
+      expect(allText).toContain('A1B2C3D4');
+      expect(allText).toContain('ASSINATURA ELETRÔNICA POR PIN');
+      expect(allText).toContain('12.345.678/0001-99');
     } finally {
       restore();
     }

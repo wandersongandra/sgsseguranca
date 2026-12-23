@@ -36,7 +36,9 @@ export async function generateDidPdf(
   const ctx = createPdfContext(doc, 'operational');
   ctx.isDraft = Boolean(options?.draftWatermark);
 
-  const validationContext = await resolveValidationContext('dids', did.id);
+  const validationContext = ctx.isDraft
+    ? { documentCode: null, token: null }
+    : await resolveValidationContext('dids', did.id);
   const code =
     validationContext.documentCode ||
     buildDocumentCode('DID', did.id || did.titulo, did.data);
@@ -63,7 +65,6 @@ export async function generateDidPdf(
     company: sanitize(companyName),
     site: sanitize(did.site?.nome || did.site_id),
     logoUrl,
-    compactOnRepeat: false,
   });
 
   await drawDidBlueprint(
@@ -71,9 +72,11 @@ export async function generateDidPdf(
     autoTable,
     did,
     code,
-    buildValidationUrl(code, validationContext.token, {
-      module: 'did',
-    }),
+    ctx.isDraft
+      ? ''
+      : buildValidationUrl(code, validationContext.token, {
+          module: 'did',
+        }),
   );
 
   applyFooterGovernance(ctx, {

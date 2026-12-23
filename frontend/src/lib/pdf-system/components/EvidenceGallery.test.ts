@@ -182,4 +182,51 @@ describe("drawEvidenceGallery", () => {
     expect(doc.addPage).toHaveBeenCalled();
     expect(ctx.y).toBeGreaterThanOrEqual(22);
   });
+
+  it("iguala a altura dos dois cards da mesma linha, usa padding 5/label 8/título 13.4 e mantém proporção da foto", async () => {
+    const { ctx, doc } = createMockContext();
+    ctx.y = 30;
+    doc.getImageProperties.mockReturnValue({ width: 400, height: 200, fileType: "JPEG" });
+    doc.splitTextToSize.mockImplementation((value: string) => {
+      if (String(value).includes("Descrição longa")) {
+        return ["Linha 1", "Linha 2", "Linha 3", "Linha 4", "Linha 5", "Linha 6"];
+      }
+      return [String(value)];
+    });
+
+    await drawEvidenceGallery(ctx, {
+      title: "Evidências",
+      items: [
+        {
+          title: "Card curto",
+          description: "Texto curto",
+          meta: "09:00",
+          source: "data:image/jpeg;base64,AAA",
+        },
+        {
+          title: "Card alto",
+          description: "Descrição longa",
+          meta: "09:10",
+          source: "data:image/jpeg;base64,BBB",
+        },
+      ],
+    });
+
+    // Os dois rects externos dos cards (com fill/draw "FD") devem ter a mesma altura e Y
+    const cardRects = doc.rect.mock.calls.filter(
+      (call) => call[4] === "FD" && Math.abs(Number(call[2]) - (ctx.contentWidth - 5) / 2) < 0.5,
+    );
+    expect(cardRects).toHaveLength(2);
+    expect(cardRects[0]?.[1]).toBeCloseTo(cardRects[1]?.[1], 2);
+    expect(cardRects[0]?.[3]).toBeCloseTo(cardRects[1]?.[3], 2);
+
+    const cardTopY = Number(cardRects[0]?.[1]);
+    expect(doc.text).toHaveBeenCalledWith("EVIDÊNCIA 1", expect.any(Number), cardTopY + 8);
+    expect(doc.text).toHaveBeenCalledWith(["Card curto"], expect.any(Number), cardTopY + 13.4);
+
+    // Proporção 400x200 (2:1) preservada no addImage
+    const imgCall = doc.addImage.mock.calls[0];
+    expect(imgCall).toBeDefined();
+    expect(Number(imgCall?.[4]) / Number(imgCall?.[5])).toBeCloseTo(2, 1);
+  });
 });

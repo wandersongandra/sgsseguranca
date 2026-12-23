@@ -1,5 +1,6 @@
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import { ChecklistsService } from '../../src/modules/checklists/checklists.service';
+import { TestApp } from '../helpers/test-app';
 import {
   attachFinalPdfAndValidate,
   captureGallerySupplement,
@@ -146,6 +147,91 @@ describeFlows('Fluxos — checklist, relatório fotográfico e assinaturas', () 
       });
       await expectPrintedValidationUrlValid(kit, backendChecklistPdf, {
         document: 'Checklist (backend jsPDF)',
+      });
+    });
+
+    it('emite PDF backend de checklist assinado por PIN (hmac)', async () => {
+      const pinCode = '482910';
+      await kit.actors.admin.post('/auth/signature-pin', {
+        expect: [200, 201],
+        kind: 'setup',
+        body: { pin: pinCode, current_password: TestApp.defaultPassword },
+      });
+
+      const pinChecklist = await kit.actors.admin.post<IdBody>(
+        `/checklists/fill-from-template/${templateId}`,
+        {
+          expect: 201,
+          kind: 'issue',
+          document: 'Checklist (PIN)',
+          body: {
+            titulo: 'Inspeção de andaime — assinatura por PIN',
+            data: today(),
+            site_id: kit.tenant().siteId,
+            inspetor_id: kit.user(Role.TST).id,
+            itens: [
+              {
+                item: 'Guarda-corpo instalado em todos os níveis',
+                status: 'sim',
+                tipo_resposta: 'sim_nao_na',
+                obrigatorio: true,
+                peso: 1,
+              },
+              {
+                item: 'Sapatas niveladas e travadas',
+                status: 'sim',
+                tipo_resposta: 'sim_nao_na',
+                obrigatorio: true,
+                peso: 1,
+              },
+            ],
+          },
+        },
+      );
+      const pinChecklistId = pinChecklist.body.id;
+
+      await kit.actors.admin.post('/signatures', {
+        expect: 201,
+        kind: 'transition',
+        document: 'Assinatura por PIN (checklist)',
+        body: {
+          document_id: pinChecklistId,
+          document_type: 'CHECKLIST',
+          signature_data: 'hmac-pin',
+          type: 'hmac',
+          pin: pinCode,
+        },
+      });
+
+      const startedAt = Date.now();
+      const pinChecklistPdf = await kit.runInTenant(
+        kit.actors.admin.companyId,
+        async () => {
+          const checklistsService = kit.getService(ChecklistsService);
+          const entity = await checklistsService.findOneEntity(pinChecklistId);
+          return checklistsService.generatePdf(entity);
+        },
+        kit.user(Role.ADMIN_EMPRESA).id,
+        {
+          siteId: kit.tenant().siteId,
+          siteIds: [kit.tenant().siteId],
+          siteScope: 'single',
+        },
+      );
+      expect(pinChecklistPdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+      capturePdfGalleryArtifact(pinChecklistPdf, {
+        document: 'Checklist · backend jsPDF (assinatura por PIN)',
+        endpoint: 'ChecklistsService.generatePdf (assinatura PIN hmac)',
+        filename: 'checklist-backend-pin-api.pdf',
+        elapsedMs: Date.now() - startedAt,
+      });
+      await attachFinalPdfAndValidate(kit, kit.actors.admin, {
+        base: '/checklists',
+        id: pinChecklistId,
+        document: 'Checklist (PIN)',
+      });
+      await expectPrintedValidationUrlValid(kit, pinChecklistPdf, {
+        document: 'Checklist PIN (backend jsPDF)',
       });
     });
 

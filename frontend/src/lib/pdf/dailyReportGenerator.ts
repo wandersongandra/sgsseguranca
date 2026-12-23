@@ -12,6 +12,7 @@ import {
   drawNarrativeSection,
   drawSemanticTable,
   extractCompanyCnpj,
+  formatDateTime,
   resolveCompanyNameWithoutCnpj,
   resolveSafeDisplayName,
 } from "@/lib/pdf-system";
@@ -123,7 +124,7 @@ export async function generateDailyReportPdf(
 
   const generatedDate = new Date(source.generatedAt);
   const today = format(generatedDate, "dd/MM/yyyy", { locale: ptBR });
-  const generatedAtLabel = format(generatedDate, "dd/MM/yyyy 'às' HH:mm", { locale: ptBR });
+  const generatedAtLabel = formatDateTime(source.generatedAt);
   const dayLabel = format(generatedDate, "EEEE, d 'de' MMMM 'de' yyyy", { locale: ptBR });
 
   const companyCnpj = extractCompanyCnpj(source.companyName, source.companyCnpj);
@@ -156,7 +157,7 @@ export async function generateDailyReportPdf(
     company,
     site,
     logoUrl,
-    compactOnRepeat: false,
+    documentKindLabel: "Relatório gerencial",
   });
 
   drawMetadataGrid(ctx, {
@@ -189,7 +190,6 @@ export async function generateDailyReportPdf(
 
   drawSemanticTable(ctx, {
     title: "Pendências por categoria",
-    tone: "action",
     autoTable,
     head: [["Categoria", "Quantidade", "Status"]],
     body: buildCategoryRows(source.summary),
@@ -202,7 +202,6 @@ export async function generateDailyReportPdf(
 
   drawSemanticTable(ctx, {
     title: "Aprovações pendentes por módulo",
-    tone: "default",
     autoTable,
     head: [["Módulo", "Aguardando aprovação"]],
     body: [
@@ -221,9 +220,8 @@ export async function generateDailyReportPdf(
   if (source.siteCompliance.length > 0) {
     drawSemanticTable(ctx, {
       title: "Conformidade por obra",
-      tone: "action",
       autoTable,
-      head: [["Obra / Setor", "Score", "Status"]],
+      head: [["Obra / Setor", "Pontuação", "Status"]],
       body: source.siteCompliance.map((s) => [
         resolveSafeDisplayName(s.siteName),
         s.score != null ? `${s.score} pts` : "-",
@@ -240,7 +238,6 @@ export async function generateDailyReportPdf(
   if (source.recentActivities.length > 0) {
     drawSemanticTable(ctx, {
       title: "Atividades registradas no período",
-      tone: "default",
       autoTable,
       head: [["Tipo", "Título", "Responsável", "Horário"]],
       body: source.recentActivities.map((a) => [
@@ -261,7 +258,7 @@ export async function generateDailyReportPdf(
   drawNarrativeSection(ctx, {
     title: "Resumo de riscos ativos",
     content: riskTotal > 0
-      ? `${source.riskSummary.alto} risco(s) alto(s), ${source.riskSummary.medio} médio(s) e ${source.riskSummary.baixo} baixo(s) catalogados no sistema. Total: ${riskTotal} riscos ativos.`
+      ? `Total: ${riskTotal}. Altos: ${source.riskSummary.alto}. Médios: ${source.riskSummary.medio}. Baixos: ${source.riskSummary.baixo}.`
       : "Nenhum risco ativo registrado no sistema para o período analisado.",
   });
 

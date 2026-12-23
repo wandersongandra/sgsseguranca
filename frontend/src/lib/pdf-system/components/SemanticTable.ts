@@ -2,7 +2,6 @@ import type { AutoTableFn, PdfContext } from "../core/types";
 import { decorateCurrentPage, ensureSpace } from "../core/grid";
 import type { CellHookData } from "jspdf-autotable";
 
-export type SemanticTableTone = "default" | "risk" | "action" | "attendance";
 export type SemanticProfile = "default" | "apr" | "pt" | "nc" | "audit" | "checklist";
 
 type SemanticRiskThresholds = {
@@ -36,7 +35,6 @@ type SemanticTableOptions = {
   head: string[][];
   body: Array<Array<string | number>>;
   autoTable: AutoTableFn;
-  tone?: SemanticTableTone;
   semanticRules?: boolean | SemanticRulesConfig;
   repeatTitleOnPageBreak?: boolean;
   overrides?: Record<string, unknown>;
@@ -67,35 +65,6 @@ function normalize(value: string): string {
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .trim();
-}
-
-function softWrapLongTokens(value: string, maxTokenLength = 26): string {
-  const splitIntoChunks = (segment: string): string[] => {
-    const chunks: string[] = [];
-    for (let i = 0; i < segment.length; i += maxTokenLength) {
-      chunks.push(segment.slice(i, i + maxTokenLength));
-    }
-    return chunks;
-  };
-
-  return value
-    .split("\n")
-    .map((line) =>
-      line
-        .split(/(\s+)/)
-        .map((segment) => {
-          if (
-            !segment ||
-            /^\s+$/.test(segment) ||
-            segment.length <= maxTokenLength
-          ) {
-            return segment;
-          }
-          return splitIntoChunks(segment).join(" ");
-        })
-        .join(""),
-    )
-    .join("\n");
 }
 
 function shouldApplySemantic(header: string, columnIndex: number, rules?: boolean | SemanticRulesConfig) {
@@ -386,12 +355,10 @@ export function drawSemanticTable(ctx: PdfContext, options: SemanticTableOptions
     drawPilotSectionBand(ctx, title, y);
   };
   const normalizedHead = options.head.map((row) =>
-    row.map((cell) => softWrapLongTokens(String(cell))),
+    row.map((cell) => String(cell)),
   );
   const normalizedBody = options.body.map((row) =>
-    row.map((cell) =>
-      typeof cell === "string" ? softWrapLongTokens(cell) : cell,
-    ),
+    row.map((cell) => (typeof cell === "string" ? cell : cell)),
   );
   // Keep the section title together with the table header and at least one body row.
   ensureSpace(ctx, 34);
@@ -400,6 +367,8 @@ export function drawSemanticTable(ctx: PdfContext, options: SemanticTableOptions
 
   options.autoTable(doc, {
     startY: ctx.y + 10.5,
+    tableWidth: ctx.contentWidth,
+    rowPageBreak: "avoid",
     margin: {
       left: margin,
       right: margin,

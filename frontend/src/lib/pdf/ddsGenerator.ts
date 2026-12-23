@@ -40,10 +40,12 @@ export async function generateDdsPdf(
 
   const code =
     dds.document_code || buildDocumentCode("DDS", dds.id || dds.tema, dds.data);
-  const validationUrl = buildValidationUrl(code, dds.validation_token, {
-    module: "dds",
-    mode: "code",
-  });
+  const validationUrl = ctx.isDraft
+    ? ""
+    : buildValidationUrl(code, dds.validation_token, {
+        module: "dds",
+        mode: "code",
+      });
 
   // Fetch company logo if available
   const logoUrl = await resolveCompanyLogoDataUrl(dds.company);
@@ -67,7 +69,6 @@ export async function generateDdsPdf(
     company: sanitize(companyName),
     site: sanitize(dds.site?.nome || dds.site_id),
     logoUrl,
-    compactOnRepeat: false,
   });
 
   await drawDdsBlueprint(
@@ -85,7 +86,6 @@ export async function generateDdsPdf(
     generatedAt: formatDateTime(
       dds.pdf_generated_at || new Date().toISOString(),
     ),
-    issuer: dds.emitted_by?.nome,
     draft: options?.draftWatermark ?? false,
   });
 

@@ -29,7 +29,8 @@ import {
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import { DocumentRegistryService } from '../document-registry/document-registry.service';
 import { PdfService } from '../../shared/services/pdf.service';
-import { INSTITUTIONAL_PDF_FOOTER_TEMPLATE } from '../../shared/services/pdf-institutional-template';
+import { buildInstitutionalPdfFooterTemplate } from '../../shared/services/pdf-institutional-template';
+import { formatBrDateTime } from '../../shared/services/pdf-standard-jspdf';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { RequestContext } from '../../shared/middleware/request-context.middleware';
 import { FileInspectionService } from '../../shared/security/file-inspection.service';
@@ -1043,152 +1044,13 @@ export class PhotographicReportsService {
         event: 'photographic_report_updated',
       },
       async (report, manager) => {
-        let hasMutations = false;
-
-        if (dto.client_id !== undefined) {
-          report.client_id = this.normalizeText(dto.client_id);
-          hasMutations = true;
-        }
-        if (dto.project_id !== undefined) {
-          report.project_id = this.normalizeText(dto.project_id);
-          hasMutations = true;
-        }
-        if (dto.client_name !== undefined) {
-          report.client_name = this.normalizeRequiredText(
-            dto.client_name,
-            'Cliente',
-          );
-          hasMutations = true;
-        }
-        if (dto.project_name !== undefined) {
-          report.project_name = this.normalizeRequiredText(
-            dto.project_name,
-            'Obra',
-          );
-          hasMutations = true;
-        }
-        if (dto.unit_name !== undefined) {
-          report.unit_name = this.normalizeText(dto.unit_name);
-          hasMutations = true;
-        }
-        if (dto.location !== undefined) {
-          report.location = this.normalizeText(dto.location);
-          hasMutations = true;
-        }
-        if (dto.activity_type !== undefined) {
-          report.activity_type = this.normalizeRequiredText(
-            dto.activity_type,
-            'Tipo de atividade',
-          );
-          hasMutations = true;
-        }
-        if (dto.report_tone !== undefined) {
-          report.report_tone = dto.report_tone;
-          hasMutations = true;
-        }
-        if (dto.area_status !== undefined) {
-          report.area_status = dto.area_status;
-          hasMutations = true;
-        }
-        if (dto.shift !== undefined) {
-          report.shift = dto.shift;
-          hasMutations = true;
-        }
-        if (dto.start_date !== undefined) {
-          report.start_date =
-            this.normalizeDate(dto.start_date) || report.start_date;
-          hasMutations = true;
-        }
-        if (dto.end_date !== undefined) {
-          report.end_date = this.normalizeDate(dto.end_date);
-          hasMutations = true;
-        }
-        if (dto.start_time !== undefined) {
-          report.start_time = this.normalizeTime(
-            dto.start_time,
-            'Horário de início',
-          );
-          hasMutations = true;
-        }
-        if (dto.end_time !== undefined) {
-          report.end_time = this.normalizeTime(
-            dto.end_time,
-            'Horário de término',
-          );
-          hasMutations = true;
-        }
-        if (dto.responsible_name !== undefined) {
-          report.responsible_name = this.normalizeRequiredText(
-            dto.responsible_name,
-            'Responsável pelo relatório',
-          );
-          hasMutations = true;
-        }
-        if (dto.responsible_registration_type !== undefined) {
-          report.responsible_registration_type =
-            dto.responsible_registration_type ?? null;
-          hasMutations = true;
-        }
-        if (dto.responsible_registration_number !== undefined) {
-          report.responsible_registration_number = this.normalizeText(
-            dto.responsible_registration_number,
-          );
-          hasMutations = true;
-        }
-        if (dto.responsible_registration_state !== undefined) {
-          report.responsible_registration_state =
-            this.normalizeRegistrationState(dto.responsible_registration_state);
-          hasMutations = true;
-        }
-        if (dto.art_number !== undefined) {
-          report.art_number = this.normalizeText(dto.art_number);
-          hasMutations = true;
-        }
-        if (dto.contractor_company !== undefined) {
-          report.contractor_company = this.normalizeRequiredText(
-            dto.contractor_company,
-            'Empresa executora',
-          );
-          hasMutations = true;
-        }
-        if (dto.applicable_nrs !== undefined) {
-          report.applicable_nrs = this.normalizeApplicableNrs(
-            dto.applicable_nrs,
-          );
-          hasMutations = true;
-        }
-        if (dto.inspection_methodology !== undefined) {
-          report.inspection_methodology = this.normalizeText(
-            dto.inspection_methodology,
-          );
-          hasMutations = true;
-        }
-        if (dto.scope_and_limitations !== undefined) {
-          report.scope_and_limitations = this.normalizeText(
-            dto.scope_and_limitations,
-          );
-          hasMutations = true;
-        }
-        if (dto.general_observations !== undefined) {
-          report.general_observations = this.normalizeText(
-            dto.general_observations,
-          );
-          hasMutations = true;
-        }
-        if (dto.ai_summary !== undefined) {
-          report.ai_summary = this.normalizeText(dto.ai_summary);
-          hasMutations = true;
-        }
-        if (dto.final_conclusion !== undefined) {
-          report.final_conclusion = this.normalizeText(dto.final_conclusion);
-          hasMutations = true;
-        }
         if (dto.status !== undefined && dto.status !== report.status) {
           throw new BadRequestException(
             'A transição de status deve ocorrer pelos fluxos dedicados (análise, finalização ou exportação).',
           );
         }
 
+        const hasMutations = this.applyReportFieldUpdates(report, dto);
         if (hasMutations) {
           this.markEditingIfNeeded(report, report.status);
         }
@@ -1198,6 +1060,172 @@ export class PhotographicReportsService {
       },
     );
     return this.findOne(id);
+  }
+
+  private applyReportCoreUpdates(
+    report: PhotographicReport,
+    dto: UpdatePhotographicReportDto,
+  ): boolean {
+    let changed = false;
+    const set = <K extends keyof PhotographicReport>(
+      key: K,
+      value: PhotographicReport[K],
+    ) => {
+      report[key] = value;
+      changed = true;
+    };
+
+    if (dto.client_id !== undefined) {
+      set('client_id', this.normalizeText(dto.client_id));
+    }
+    if (dto.project_id !== undefined) {
+      set('project_id', this.normalizeText(dto.project_id));
+    }
+    if (dto.client_name !== undefined) {
+      set(
+        'client_name',
+        this.normalizeRequiredText(dto.client_name, 'Cliente'),
+      );
+    }
+    if (dto.project_name !== undefined) {
+      set('project_name', this.normalizeRequiredText(dto.project_name, 'Obra'));
+    }
+    if (dto.unit_name !== undefined) {
+      set('unit_name', this.normalizeText(dto.unit_name));
+    }
+    if (dto.location !== undefined) {
+      set('location', this.normalizeText(dto.location));
+    }
+    if (dto.activity_type !== undefined) {
+      set(
+        'activity_type',
+        this.normalizeRequiredText(dto.activity_type, 'Tipo de atividade'),
+      );
+    }
+    if (dto.report_tone !== undefined) set('report_tone', dto.report_tone);
+    if (dto.area_status !== undefined) set('area_status', dto.area_status);
+    if (dto.shift !== undefined) set('shift', dto.shift);
+    return changed;
+  }
+
+  private applyReportScheduleAndResponsibleUpdates(
+    report: PhotographicReport,
+    dto: UpdatePhotographicReportDto,
+  ): boolean {
+    let changed = false;
+    const set = <K extends keyof PhotographicReport>(
+      key: K,
+      value: PhotographicReport[K],
+    ) => {
+      report[key] = value;
+      changed = true;
+    };
+
+    if (dto.start_date !== undefined) {
+      set(
+        'start_date',
+        this.normalizeDate(dto.start_date) || report.start_date,
+      );
+    }
+    if (dto.end_date !== undefined) {
+      set('end_date', this.normalizeDate(dto.end_date));
+    }
+    if (dto.start_time !== undefined) {
+      set(
+        'start_time',
+        this.normalizeTime(dto.start_time, 'Horário de início'),
+      );
+    }
+    if (dto.end_time !== undefined) {
+      set('end_time', this.normalizeTime(dto.end_time, 'Horário de término'));
+    }
+    if (dto.responsible_name !== undefined) {
+      set(
+        'responsible_name',
+        this.normalizeRequiredText(
+          dto.responsible_name,
+          'Responsável pelo relatório',
+        ),
+      );
+    }
+    if (dto.responsible_registration_type !== undefined) {
+      set(
+        'responsible_registration_type',
+        dto.responsible_registration_type ?? null,
+      );
+    }
+    if (dto.responsible_registration_number !== undefined) {
+      set(
+        'responsible_registration_number',
+        this.normalizeText(dto.responsible_registration_number),
+      );
+    }
+    if (dto.responsible_registration_state !== undefined) {
+      set(
+        'responsible_registration_state',
+        this.normalizeRegistrationState(dto.responsible_registration_state),
+      );
+    }
+    if (dto.art_number !== undefined) {
+      set('art_number', this.normalizeText(dto.art_number));
+    }
+    if (dto.contractor_company !== undefined) {
+      set(
+        'contractor_company',
+        this.normalizeRequiredText(dto.contractor_company, 'Empresa executora'),
+      );
+    }
+    return changed;
+  }
+
+  private applyReportNarrativeUpdates(
+    report: PhotographicReport,
+    dto: UpdatePhotographicReportDto,
+  ): boolean {
+    let changed = false;
+    const set = <K extends keyof PhotographicReport>(
+      key: K,
+      value: PhotographicReport[K],
+    ) => {
+      report[key] = value;
+      changed = true;
+    };
+
+    if (dto.applicable_nrs !== undefined) {
+      set('applicable_nrs', this.normalizeApplicableNrs(dto.applicable_nrs));
+    }
+    if (dto.inspection_methodology !== undefined) {
+      set(
+        'inspection_methodology',
+        this.normalizeText(dto.inspection_methodology),
+      );
+    }
+    if (dto.scope_and_limitations !== undefined) {
+      set(
+        'scope_and_limitations',
+        this.normalizeText(dto.scope_and_limitations),
+      );
+    }
+    if (dto.general_observations !== undefined) {
+      set('general_observations', this.normalizeText(dto.general_observations));
+    }
+    if (dto.ai_summary !== undefined) {
+      set('ai_summary', this.normalizeText(dto.ai_summary));
+    }
+    if (dto.final_conclusion !== undefined) {
+      set('final_conclusion', this.normalizeText(dto.final_conclusion));
+    }
+    return changed;
+  }
+
+  private applyReportFieldUpdates(
+    report: PhotographicReport,
+    dto: UpdatePhotographicReportDto,
+  ): boolean {
+    const core = this.applyReportCoreUpdates(report, dto);
+    const schedule = this.applyReportScheduleAndResponsibleUpdates(report, dto);
+    const narrative = this.applyReportNarrativeUpdates(report, dto);
+    return core || schedule || narrative;
   }
 
   async saveDraft(
@@ -1222,117 +1250,8 @@ export class PhotographicReportsService {
           );
         }
 
-        Object.assign(report, {
-          ...report,
-          ...dto,
-          status: PhotographicReportStatus.RASCUNHO,
-          client_id:
-            dto.client_id !== undefined
-              ? this.normalizeText(dto.client_id)
-              : report.client_id,
-          project_id:
-            dto.project_id !== undefined
-              ? this.normalizeText(dto.project_id)
-              : report.project_id,
-          client_name:
-            dto.client_name !== undefined
-              ? this.normalizeRequiredText(dto.client_name, 'Cliente')
-              : report.client_name,
-          project_name:
-            dto.project_name !== undefined
-              ? this.normalizeRequiredText(dto.project_name, 'Obra')
-              : report.project_name,
-          unit_name:
-            dto.unit_name !== undefined
-              ? this.normalizeText(dto.unit_name)
-              : report.unit_name,
-          location:
-            dto.location !== undefined
-              ? this.normalizeText(dto.location)
-              : report.location,
-          activity_type:
-            dto.activity_type !== undefined
-              ? this.normalizeRequiredText(
-                  dto.activity_type,
-                  'Tipo de atividade',
-                )
-              : report.activity_type,
-          report_tone: dto.report_tone ?? report.report_tone,
-          area_status: dto.area_status ?? report.area_status,
-          shift: dto.shift ?? report.shift,
-          start_date:
-            dto.start_date !== undefined
-              ? this.normalizeDate(dto.start_date) || report.start_date
-              : report.start_date,
-          end_date:
-            dto.end_date !== undefined
-              ? this.normalizeDate(dto.end_date)
-              : report.end_date,
-          start_time:
-            dto.start_time !== undefined
-              ? this.normalizeTime(dto.start_time, 'Horário de início')
-              : report.start_time,
-          end_time:
-            dto.end_time !== undefined
-              ? this.normalizeTime(dto.end_time, 'Horário de término')
-              : report.end_time,
-          responsible_name:
-            dto.responsible_name !== undefined
-              ? this.normalizeRequiredText(
-                  dto.responsible_name,
-                  'Responsável pelo relatório',
-                )
-              : report.responsible_name,
-          responsible_registration_type:
-            dto.responsible_registration_type !== undefined
-              ? (dto.responsible_registration_type ?? null)
-              : report.responsible_registration_type,
-          responsible_registration_number:
-            dto.responsible_registration_number !== undefined
-              ? this.normalizeText(dto.responsible_registration_number)
-              : report.responsible_registration_number,
-          responsible_registration_state:
-            dto.responsible_registration_state !== undefined
-              ? this.normalizeRegistrationState(
-                  dto.responsible_registration_state,
-                )
-              : report.responsible_registration_state,
-          art_number:
-            dto.art_number !== undefined
-              ? this.normalizeText(dto.art_number)
-              : report.art_number,
-          contractor_company:
-            dto.contractor_company !== undefined
-              ? this.normalizeRequiredText(
-                  dto.contractor_company,
-                  'Empresa executora',
-                )
-              : report.contractor_company,
-          applicable_nrs:
-            dto.applicable_nrs !== undefined
-              ? this.normalizeApplicableNrs(dto.applicable_nrs)
-              : report.applicable_nrs,
-          inspection_methodology:
-            dto.inspection_methodology !== undefined
-              ? this.normalizeText(dto.inspection_methodology)
-              : report.inspection_methodology,
-          scope_and_limitations:
-            dto.scope_and_limitations !== undefined
-              ? this.normalizeText(dto.scope_and_limitations)
-              : report.scope_and_limitations,
-          general_observations:
-            dto.general_observations !== undefined
-              ? this.normalizeText(dto.general_observations)
-              : report.general_observations,
-          ai_summary:
-            dto.ai_summary !== undefined
-              ? this.normalizeText(dto.ai_summary)
-              : report.ai_summary,
-          final_conclusion:
-            dto.final_conclusion !== undefined
-              ? this.normalizeText(dto.final_conclusion)
-              : report.final_conclusion,
-        });
+        report.status = PhotographicReportStatus.RASCUNHO;
+        this.applyReportFieldUpdates(report, dto);
         await this.reportRepositoryFor(manager).save(report);
         return report;
       },
@@ -1815,96 +1734,105 @@ export class PhotographicReportsService {
               ).id
             : null;
         }
-        if (dto.manual_caption !== undefined) {
-          image.manual_caption = this.normalizeText(dto.manual_caption);
-        }
-        if (dto.image_order !== undefined) {
-          image.image_order = dto.image_order;
-        }
-        if (dto.ai_title !== undefined) {
-          image.ai_title = this.normalizeText(dto.ai_title);
-        }
-        if (dto.ai_description !== undefined) {
-          image.ai_description = this.normalizeText(dto.ai_description);
-        }
-        if (dto.ai_positive_points !== undefined) {
-          image.ai_positive_points = this.normalizeStringArray(
-            dto.ai_positive_points,
-            8,
-          );
-        }
-        if (dto.ai_technical_assessment !== undefined) {
-          image.ai_technical_assessment = this.normalizeText(
-            dto.ai_technical_assessment,
-          );
-        }
-        if (dto.ai_condition_classification !== undefined) {
-          image.ai_condition_classification = this.normalizeText(
-            dto.ai_condition_classification,
-          );
-        }
-        if (dto.ai_recommendations !== undefined) {
-          image.ai_recommendations = this.normalizeStringArray(
-            dto.ai_recommendations,
-            5,
-          );
-        }
-
-        // BUG CORRIGIDO: `photo_conditions` era declarado no DTO, devolvido por
-        // mapImageEntity e enviado pelo PhotoCard, mas NÃO tinha branch de escrita
-        // aqui — todo checkbox marcado pelo usuário era descartado em silêncio
-        // desde que a feature foi entregue.
-        if (dto.photo_conditions !== undefined) {
-          image.photo_conditions = this.normalizeStringArray(
-            dto.photo_conditions,
-            MAX_PHOTO_CONDITIONS,
-          );
-        }
-
-        // Não conformidade. Os campos são independentes de propósito: desmarcar a
-        // NC não deve exigir reenviar a ação, e limpar a ação não deve exigir
-        // desmarcar a NC.
-        if (dto.is_nonconformity !== undefined) {
-          image.is_nonconformity = Boolean(dto.is_nonconformity);
-        }
-        if (dto.recommended_action !== undefined) {
-          image.recommended_action = this.normalizeText(dto.recommended_action);
-        }
-        if (dto.action_deadline !== undefined) {
-          image.action_deadline = dto.action_deadline
-            ? this.normalizeDate(dto.action_deadline)
-            : null;
-        }
-        if (dto.action_responsible !== undefined) {
-          image.action_responsible = this.normalizeText(dto.action_responsible);
-        }
+        this.applyImageMetadataUpdates(image, dto);
+        this.applyImageNonconformityUpdates(image, dto);
 
         this.markEditingIfNeeded(report, PhotographicReportStatus.EM_EDICAO);
         await this.imageRepositoryFor(manager).save(image);
         await this.reportRepositoryFor(manager).save(report);
         mapped = await this.mapImageEntity(
           image,
-          new Map(
-            (report.days || []).map((day) => [
-              day.id,
-              {
-                id: day.id,
-                report_id: day.report_id,
-                activity_date: day.activity_date,
-                day_summary: day.day_summary,
-                created_at: day.created_at.toISOString(),
-                updated_at: day.updated_at.toISOString(),
-                image_count: (report.images || []).filter(
-                  (item) => item.report_day_id === day.id,
-                ).length,
-              } satisfies PhotographicReportDayResponse,
-            ]),
-          ),
+          this.buildDayResponseMap(report),
         );
         return mapped;
       },
     );
     return mapped!;
+  }
+
+  private applyImageMetadataUpdates(
+    image: PhotographicReportImage,
+    dto: UpdatePhotographicReportImageDto,
+  ): void {
+    if (dto.manual_caption !== undefined) {
+      image.manual_caption = this.normalizeText(dto.manual_caption);
+    }
+    if (dto.image_order !== undefined) image.image_order = dto.image_order;
+    if (dto.ai_title !== undefined) {
+      image.ai_title = this.normalizeText(dto.ai_title);
+    }
+    if (dto.ai_description !== undefined) {
+      image.ai_description = this.normalizeText(dto.ai_description);
+    }
+    if (dto.ai_positive_points !== undefined) {
+      image.ai_positive_points = this.normalizeStringArray(
+        dto.ai_positive_points,
+        8,
+      );
+    }
+    if (dto.ai_technical_assessment !== undefined) {
+      image.ai_technical_assessment = this.normalizeText(
+        dto.ai_technical_assessment,
+      );
+    }
+    if (dto.ai_condition_classification !== undefined) {
+      image.ai_condition_classification = this.normalizeText(
+        dto.ai_condition_classification,
+      );
+    }
+    if (dto.ai_recommendations !== undefined) {
+      image.ai_recommendations = this.normalizeStringArray(
+        dto.ai_recommendations,
+        5,
+      );
+    }
+    if (dto.photo_conditions !== undefined) {
+      image.photo_conditions = this.normalizeStringArray(
+        dto.photo_conditions,
+        MAX_PHOTO_CONDITIONS,
+      );
+    }
+  }
+
+  private applyImageNonconformityUpdates(
+    image: PhotographicReportImage,
+    dto: UpdatePhotographicReportImageDto,
+  ): void {
+    if (dto.is_nonconformity !== undefined) {
+      image.is_nonconformity = Boolean(dto.is_nonconformity);
+    }
+    if (dto.recommended_action !== undefined) {
+      image.recommended_action = this.normalizeText(dto.recommended_action);
+    }
+    if (dto.action_deadline !== undefined) {
+      image.action_deadline = dto.action_deadline
+        ? this.normalizeDate(dto.action_deadline)
+        : null;
+    }
+    if (dto.action_responsible !== undefined) {
+      image.action_responsible = this.normalizeText(dto.action_responsible);
+    }
+  }
+
+  private buildDayResponseMap(
+    report: PhotographicReport,
+  ): Map<string, PhotographicReportDayResponse> {
+    return new Map(
+      (report.days || []).map((day) => [
+        day.id,
+        {
+          id: day.id,
+          report_id: day.report_id,
+          activity_date: day.activity_date,
+          day_summary: day.day_summary,
+          created_at: day.created_at.toISOString(),
+          updated_at: day.updated_at.toISOString(),
+          image_count: (report.images || []).filter(
+            (item) => item.report_day_id === day.id,
+          ).length,
+        } satisfies PhotographicReportDayResponse,
+      ]),
+    );
   }
 
   async removeImage(
@@ -2562,6 +2490,7 @@ export class PhotographicReportsService {
       this.loadReportSignatures(report.id),
     ]);
 
+    const generatedAtIso = new Date().toISOString();
     const html = buildPhotographicReportHtml(report, {
       companyIdentity: {
         razaoSocial: branding.razaoSocial,
@@ -2569,7 +2498,7 @@ export class PhotographicReportsService {
       },
       clientName: report.client_name,
       documentCode,
-      generatedAt: new Date().toISOString(),
+      generatedAt: generatedAtIso,
       renderableImages,
       logoDataUrl: branding.logoDataUrl,
       validation,
@@ -2579,7 +2508,12 @@ export class PhotographicReportsService {
     return this.pdfService.generateFromHtml(html, {
       preferCssPageSize: true,
       displayHeaderFooter: true,
-      footerTemplate: INSTITUTIONAL_PDF_FOOTER_TEMPLATE,
+      headerTemplate: '<span></span>',
+      footerTemplate: buildInstitutionalPdfFooterTemplate({
+        code: documentCode,
+        generatedAt: formatBrDateTime(generatedAtIso),
+        horizontalMarginMm: 15,
+      }),
       margin: {
         top: '10mm',
         right: '10mm',
