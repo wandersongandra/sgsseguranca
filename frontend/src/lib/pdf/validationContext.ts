@@ -13,15 +13,15 @@ const EMPTY: PdfValidationContext = { documentCode: null, token: null };
  * gravado no document_registry na emissão), e o token permite que o QR do
  * documento valide no portal público (/public/documents/validate).
  *
- * Falha de rede/permissão não pode impedir a emissão do PDF — retorna vazio
- * e o gerador usa o código local como fallback (QR sem token).
- * Sem cache: o token tem TTL e a emissão de PDF é um evento raro.
+ * Rascunhos nunca solicitam token ao backend (item 2.7): o QR de verificação
+ * só é gerado na emissão oficial.
  */
 export async function resolveValidationContext(
   modulePath: string,
   id: string | undefined | null,
+  options?: { isDraft?: boolean },
 ): Promise<PdfValidationContext> {
-  if (!id) return EMPTY;
+  if (!id || options?.isDraft) return EMPTY;
 
   try {
     const { data } = await api.get<{

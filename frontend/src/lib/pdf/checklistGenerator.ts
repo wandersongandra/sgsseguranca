@@ -38,10 +38,9 @@ export async function generateChecklistPdf(
   const ctx = createPdfContext(doc, "operational");
   ctx.isDraft = Boolean(options?.draftWatermark);
 
-  const validationContext = await resolveValidationContext(
-    "checklists",
-    checklist.id,
-  );
+  const validationContext = ctx.isDraft
+    ? { documentCode: null, token: null }
+    : await resolveValidationContext("checklists", checklist.id);
   const code =
     validationContext.documentCode ||
     buildDocumentCode("CHK", checklist.id || checklist.titulo, checklist.data);
@@ -74,7 +73,7 @@ export async function generateChecklistPdf(
     checklist,
     signatures,
     code,
-    buildValidationUrl(code, validationContext.token),
+    ctx.isDraft ? "" : buildValidationUrl(code, validationContext.token),
   );
 
   applyFooterGovernance(ctx, {

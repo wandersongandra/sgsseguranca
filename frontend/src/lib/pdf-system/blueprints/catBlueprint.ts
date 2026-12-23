@@ -63,6 +63,7 @@ function buildResponsibilitySignatures(cat: CatRecord): AuthoritySignature[] {
           role: "Registro inicial da CAT",
           date: cat.opened_at || undefined,
           image: null,
+          proofMode: "recorded",
         }
       : null,
     cat.investigated_by?.nome
@@ -72,6 +73,7 @@ function buildResponsibilitySignatures(cat: CatRecord): AuthoritySignature[] {
           role: "Responsável pela investigação",
           date: cat.investigated_at || undefined,
           image: null,
+          proofMode: "recorded",
         }
       : null,
     cat.closed_by?.nome
@@ -81,6 +83,7 @@ function buildResponsibilitySignatures(cat: CatRecord): AuthoritySignature[] {
           role: "Responsável pelo encerramento",
           date: cat.closed_at || undefined,
           image: null,
+          proofMode: "recorded",
         }
       : null,
   ];
@@ -198,7 +201,6 @@ export async function drawCatBlueprint(
     url: validationUrl,
     signatures: buildResponsibilitySignatures(cat),
     title: "Validação e autenticidade",
-    subtitle:
-      "Valide a CAT por QR Code ou código público no portal institucional.",
+    subtitle: "Confira esta CAT pelo QR Code ou pelo link.",
   });
 }

@@ -884,16 +884,16 @@ export async function drawPtBlueprint(
       label: resolveSignatureTypeLabel(signature.type),
       name: resolveSignatureSignerName(signature),
       role: resolveSignatureSignerRole(signature),
-      date: formatDate(signature.signed_at || signature.created_at),
+      date: formatDateTime(signature.signed_at || signature.created_at),
       image: signature.signature_data ?? null,
+      signatureType: signature.type,
+      signatureHash: signature.signature_hash ?? null,
     })),
     code,
     hash: options?.finalPdfHash ?? undefined,
     url: validationUrl,
     title: "Autenticidade e assinaturas",
-    subtitle: ctx.isDraft
-      ? "Prévia local para revisão interna. A emissão oficial exige fluxo governado no SGS."
-      : "Documento válido para auditoria por QR code e identificador público.",
+    subtitle: "Confira esta PT pelo QR Code ou pelo link.",
     draft: Boolean(ctx.isDraft),
   });
 }

@@ -257,6 +257,9 @@ describe("T1 & T5 PT Pilot Fidelity", () => {
     expect(text).toContain("RASCUNHO");
     expect(text).toContain("PT-PILOT-T1-2026");
     expect(text).toContain("EMPRESA SINTÉTICA LTDA");
-    expect(text.replace(/\s+/g, "")).toContain(validationUrl);
+    expect(text).toContain(
+      "Rascunho, sem validade como documento oficial. O QR Code de verificação é gerado na emissão oficial.",
+    );
+    expect(text.replace(/\s+/g, "")).not.toContain(validationUrl);
   });
 });

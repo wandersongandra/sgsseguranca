@@ -50,7 +50,9 @@ export async function generateCatPdf(
   const ctx = createPdfContext(doc, "compliance");
   ctx.isDraft = Boolean(options?.draftWatermark);
 
-  const validationContext = await resolveValidationContext("cats", cat.id);
+  const validationContext = ctx.isDraft
+    ? { documentCode: null, token: null }
+    : await resolveValidationContext("cats", cat.id);
   const code = validationContext.documentCode || buildCatDocumentCode(cat);
   const headerNumber = cat.numero?.trim() ? sanitize(cat.numero) : code;
 
@@ -78,7 +80,7 @@ export async function generateCatPdf(
     autoTable,
     cat,
     code,
-    buildValidationUrl(code, validationContext.token),
+    ctx.isDraft ? "" : buildValidationUrl(code, validationContext.token),
   );
 
   applyFooterGovernance(ctx, {

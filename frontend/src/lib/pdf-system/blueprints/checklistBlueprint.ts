@@ -4,6 +4,7 @@ import type { AutoTableFn, PdfContext } from "../core/types";
 import {
   extractCompanyCnpj,
   formatDate,
+  formatDateTime,
   resolveCompanyNameWithoutCnpj,
   resolveSafeDisplayName,
   sanitize,
@@ -278,14 +279,15 @@ export async function drawChecklistBlueprint(
       label: resolveSignatureTypeLabel(signature.type),
       name: resolveSignatureSignerName(signature),
       role: resolveSignatureSignerRole(signature),
-      date: formatDate(signature.signed_at || signature.created_at),
+      date: formatDateTime(signature.signed_at || signature.created_at),
       // For HMAC, signature_data is a hex string — mark it so GovernanceClosingBlock handles it correctly
       image: signature.signature_data ?? null,
       signatureType: signature.type,
+      signatureHash: signature.signature_hash ?? null,
     })),
     code,
     url: validationUrl,
     title: "Autenticidade e verificação",
-    subtitle: "Valide por QR Code, código público ou URL abaixo.",
+    subtitle: "Confira este checklist pelo QR Code ou pelo link.",
   });
 }

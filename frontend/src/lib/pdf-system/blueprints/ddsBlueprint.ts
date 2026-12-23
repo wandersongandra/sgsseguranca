@@ -522,15 +522,16 @@ export async function drawDdsBlueprint(
       label: resolveDdsSignatureLabel(signature.type),
       name: resolveSignatureSignerName(signature),
       role: resolveSignatureSignerRole(signature),
-      date: formatDate(signature.signed_at || signature.created_at),
+      date: formatDateTime(signature.signed_at || signature.created_at),
       image: signature.signature_data ?? null,
+      signatureType: signature.type,
+      signatureHash: signature.signature_hash ?? null,
     })),
     code,
     url: validationUrl,
     hash: dds.final_pdf_hash_sha256 || undefined,
     title: "Autenticidade e verificação",
-    subtitle:
-      "Valide o DDS, o fluxo de aprovação e a assinatura final no portal público.",
+    subtitle: "Confira este DDS pelo QR Code ou pelo link.",
   });
 }
 

@@ -55,10 +55,12 @@ export async function generatePtPdf(
       // silencioso: mantém geração resiliente
     }
   }
-  const validationUrl = buildValidationUrl(code, validationToken, {
-    module: "pt",
-    mode: "code",
-  });
+  const validationUrl = ctx.isDraft
+    ? ""
+    : buildValidationUrl(code, validationToken, {
+        module: "pt",
+        mode: "code",
+      });
 
   // Fetch company logo if available
   const company = (
@@ -99,7 +101,7 @@ export async function generatePtPdf(
 
   await drawPtBlueprint(ctx, autoTable, pt, signatures, code, validationUrl, {
     resolveEvidencePhotoDataUrl,
-    finalPdfHash,
+    finalPdfHash: ctx.isDraft ? null : finalPdfHash,
   });
 
   applyFooterGovernance(ctx, {

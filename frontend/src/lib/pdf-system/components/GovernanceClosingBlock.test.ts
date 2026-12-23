@@ -116,13 +116,14 @@ describe("drawGovernanceClosingBlock", () => {
     expect(ctx.y).toBeGreaterThan(24);
   });
 
-  it("renders draft status line when preview mode is enabled", async () => {
+  it("renders draft card without QR, link or code when preview mode is enabled", async () => {
     const { ctx, doc } = createMockContext();
     ctx.isDraft = true;
+    (QRCode.toDataURL as jest.Mock).mockClear();
 
     await drawGovernanceClosingBlock(ctx, {
       code: "PT-2026-001",
-      url: "https://gst.example/validar/PT-2026-001",
+      url: "https://gst.example/validar/PT-2026-001?token=secret",
       draft: true,
       signatures: [
         {
@@ -134,34 +135,206 @@ describe("drawGovernanceClosingBlock", () => {
       ],
     });
 
-    expect(doc.text).toHaveBeenCalledWith(
-      "Status: Rascunho — prévia não oficial",
-      expect.any(Number),
-      expect.any(Number),
+    expect(QRCode.toDataURL).not.toHaveBeenCalled();
+    expect(doc.addImage).not.toHaveBeenCalled();
+    const rendered = doc.text.mock.calls
+      .flatMap((call) => (Array.isArray(call[0]) ? call[0] : [call[0]]))
+      .map(String)
+      .join(" ");
+    expect(rendered).toContain(
+      "Rascunho, sem validade como documento oficial. O QR Code de verificação é gerado na emissão oficial.",
     );
+    expect(rendered).not.toContain("https://gst.example");
+    expect(rendered).not.toContain("PT-2026-001");
   });
 
-  it("paginates signatures when the block exceeds a single page", async () => {
-    const { ctx, doc } = createMockContext();
+  it("paginates signatures under the same blue bar with (continuação) and never creates blank pages (25 signatures)", async () => {
+    const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+    applyWinAnsiFallbackToDoc(doc);
+    const pageTextCount = new Map<number, number>();
+    const drawnHeaders: string[] = [];
+    const origText = doc.text.bind(doc);
+    doc.text = ((
+      text: string | string[],
+      x: number,
+      y: number,
+      options?: unknown,
+      transform?: unknown,
+    ) => {
+      const page = doc.getCurrentPageInfo().pageNumber;
+      const lines = Array.isArray(text) ? text.map(String) : [String(text)];
+      pageTextCount.set(page, (pageTextCount.get(page) ?? 0) + lines.length);
+      drawnHeaders.push(...lines);
+      return (origText as (...args: unknown[]) => jsPDF)(
+        text,
+        x,
+        y,
+        options,
+        transform,
+      );
+    }) as jsPDF["text"];
+
+    const ctx = createPdfContext(doc, "operational");
     ctx.y = 180;
+    (QRCode.toDataURL as jest.Mock).mockResolvedValue(
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    );
 
     await drawGovernanceClosingBlock(ctx, {
-      code: "APR-2026-ABC123",
-      url: "https://gst.example/validar/APR-2026-ABC123",
-      signatures: Array.from({ length: 12 }, (_, index) => ({
+      title: "Autenticidade e verificação",
+      code: "DDS-2026-001",
+      url: "https://app.sgsseguranca.invalid/validar/DDS-2026-001?token=" + "A".repeat(43),
+      signatures: Array.from({ length: 25 }, (_, index) => ({
         label: `Participante ${index + 1}`,
-        name: `Assinante ${index + 1}`,
+        name: `Assinante Sintético ${index + 1}`,
         role: "Equipe de campo",
-        date: "2026-03-14T10:00:00.000Z",
+        date: "2026-12-22T12:00:00.000Z",
       })),
     });
 
-    expect(doc.addPage).toHaveBeenCalled();
-    expect(doc.text).toHaveBeenCalledWith(
-      "Validação do documento - assinaturas complementares",
-      expect.any(Number),
-      expect.any(Number),
+    const totalPages = doc.getNumberOfPages();
+    expect(totalPages).toBeGreaterThanOrEqual(2);
+    // Nenhuma página em branco gerada durante a paginação
+    for (let page = 1; page <= totalPages; page++) {
+      expect(pageTextCount.get(page) ?? 0).toBeGreaterThan(0);
+    }
+    expect(drawnHeaders).toContain("AUTENTICIDADE E VERIFICAÇÃO (CONTINUAÇÃO)");
+  });
+
+  it("mede linhas de assinatura sem sobrepor nome longo na função e preserva proporção de assinatura 5:1", async () => {
+    const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+    applyWinAnsiFallbackToDoc(doc);
+    const textDraws: Array<{ text: string; x: number; y: number }> = [];
+    const imageDraws: Array<{ x: number; y: number; w: number; h: number }> = [];
+    const rects: Array<{ x: number; y: number; w: number; h: number }> = [];
+
+    const origText = doc.text.bind(doc);
+    doc.text = ((text: string | string[], x: number, y: number, opts?: unknown) => {
+      const items = Array.isArray(text) ? text : [String(text)];
+      const step = doc.getFontSize() * doc.getLineHeightFactor() * (25.4 / 72);
+      items.forEach((line, i) => textDraws.push({ text: String(line), x, y: y + i * step }));
+      return (origText as (...args: unknown[]) => jsPDF)(text, x, y, opts);
+    }) as jsPDF["text"];
+
+    const origAddImage = doc.addImage.bind(doc);
+    doc.addImage = ((...args: unknown[]) => {
+      imageDraws.push({
+        x: Number(args[2]),
+        y: Number(args[3]),
+        w: Number(args[4]),
+        h: Number(args[5]),
+      });
+      return origAddImage(...(args as Parameters<typeof doc.addImage>));
+    }) as jsPDF["addImage"];
+
+    const origRect = doc.rect.bind(doc);
+    doc.rect = ((x: number, y: number, w: number, h: number, style?: string) => {
+      rects.push({ x, y, w, h });
+      return (origRect as (...args: unknown[]) => jsPDF)(x, y, w, h, style);
+    }) as jsPDF["rect"];
+
+    const origGetImgProps = doc.getImageProperties.bind(doc);
+    doc.getImageProperties = ((src: unknown) => {
+      if (String(src).includes("WIDE5X1")) {
+        return { width: 500, height: 100, fileType: "PNG" } as never;
+      }
+      return origGetImgProps(src as never);
+    }) as jsPDF["getImageProperties"];
+
+    const TINY_PNG =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    (QRCode.toDataURL as jest.Mock).mockResolvedValue(TINY_PNG);
+
+    // Mock addImage para imagem sintética 5:1 não decodificada
+    doc.addImage = jest.fn((...args: unknown[]) => {
+      imageDraws.push({
+        x: Number(args[2]),
+        y: Number(args[3]),
+        w: Number(args[4]),
+        h: Number(args[5]),
+      });
+      return doc;
+    }) as unknown as jsPDF["addImage"];
+
+    const ctx = createPdfContext(doc, "operational");
+    await drawGovernanceClosingBlock(ctx, {
+      title: "Validação e autenticidade",
+      code: "RDO-2026-12-A1B2C306",
+      url: "https://app.sgsseguranca.invalid/validar/RDO-2026-12-A1B2C306?token=" + "A".repeat(43),
+      signatures: [
+        {
+          label: "RESPONSÁVEL TÉCNICO",
+          name: "Alexandre Maximiliano Constâncio de Albuquerque Montenegro Filho Júnior",
+          role: "Engenheiro de Segurança do Trabalho Especialista em Espaço Confinado",
+          date: "2026-12-22T12:00:00.000Z",
+          image: "data:image/png;base64,WIDE5X1",
+          signatureType: "drawn",
+        },
+        {
+          label: "APROVADOR",
+          name: "Pessoa PIN",
+          role: "Aprovador",
+          date: "2026-12-22T12:00:00.000Z",
+          image: "abcdef01".repeat(8),
+          signatureType: "hmac",
+        },
+        {
+          label: "ENCARREGADO",
+          name: "Pessoa Aceite",
+          date: "2026-12-22T12:00:00.000Z",
+          signatureType: "acknowledgement",
+        },
+        {
+          label: "ABERTURA",
+          name: "Pessoa CAT",
+          date: "2026-12-22T12:00:00.000Z",
+          proofMode: "recorded",
+        },
+        {
+          label: "PARTICIPANTE",
+          name: "Titular excluído (LGPD)",
+          date: "2026-12-22T12:00:00.000Z",
+          image: null,
+        },
+      ],
+    });
+
+    // 1. Nome longo não sobrepõe a linha de função/detalhes
+    const nameLines = textDraws.filter(
+      (d) =>
+        d.text.includes("Alexandre") ||
+        d.text.includes("Montenegro") ||
+        d.text.includes("Albuquerque"),
     );
+    const detailLines = textDraws.filter(
+      (d) => d.text.includes("Engenheiro") || d.text.includes("22/12/2026"),
+    );
+    expect(nameLines.length).toBeGreaterThanOrEqual(2);
+    expect(detailLines.length).toBeGreaterThan(0);
+    const lastNameY = Math.max(...nameLines.map((d) => d.y));
+    const firstDetailY = Math.min(...detailLines.map((d) => d.y));
+    expect(firstDetailY - lastNameY).toBeGreaterThanOrEqual(2.5);
+
+    // 2. Assinatura 5:1 não foi esticada (mantém proporção ~5:1 dentro de 26 x 9.4)
+    const sigImg = imageDraws.find((img) => img.w !== img.h);
+    expect(sigImg).toBeDefined();
+    expect(sigImg!.w).toBeLessThanOrEqual(26.01);
+    expect(sigImg!.h).toBeLessThanOrEqual(9.41);
+    expect(sigImg!.w / sigImg!.h).toBeCloseTo(5, 1);
+
+    // 3. Modos de prova corretos e sem repetir o label como função
+    const allTexts = textDraws.map((d) => d.text);
+    expect(allTexts).toContain("PIN CONFIRMADO");
+    expect(allTexts).toContain("ABCDEF01");
+    expect(allTexts).toContain("Aceite eletrônico");
+    expect(allTexts).toContain("Registrado no SGS");
+    expect(allTexts).toContain("Assinatura registrada");
+    expect(allTexts.some((t) => t.includes("Aprovador ·"))).toBe(false);
+
+    // 4. Ambos os painéis terminam exatamente na margem da barra de seção
+    const rightEdge = ctx.margin + ctx.contentWidth;
+    const panelRects = rects.filter((r) => r.h > 30 && Math.abs(r.x + r.w - rightEdge) < 0.2);
+    expect(panelRects.length).toBeGreaterThan(0);
   });
 
   describe("layout real (jsPDF) — linha de status sempre abaixo do link sem sobreposição", () => {
@@ -279,7 +452,8 @@ describe("drawGovernanceClosingBlock", () => {
         const cardBodyLines = textDraws.filter(
           (d) =>
             d.page === statusDraw!.page &&
-            d.x > headingDraw!.x + 20 &&
+            d.x >= headingDraw!.x - 0.5 &&
+            d.text !== headingDraw!.text &&
             d.text !== statusDraw!.text,
         );
         expect(cardBodyLines.length).toBeGreaterThan(0);
@@ -296,7 +470,7 @@ describe("drawGovernanceClosingBlock", () => {
               r.x <= headingDraw!.x &&
               headingDraw!.x <= r.x + r.w &&
               r.y <= headingDraw!.y &&
-              r.h >= 40,
+              r.h >= 34,
           )
           .sort((a, b) => a.w - b.w)[0];
         expect(cardRect).toBeDefined();

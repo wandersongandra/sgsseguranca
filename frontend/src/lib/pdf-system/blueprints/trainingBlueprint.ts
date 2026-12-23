@@ -4,6 +4,7 @@ import type { AutoTableFn, PdfContext } from "../core/types";
 import {
   extractCompanyCnpj,
   formatDate,
+  formatDateTime,
   resolveCompanyNameWithoutCnpj,
   sanitize,
 } from "../core/format";
@@ -194,12 +195,14 @@ export async function drawTrainingBlueprint(
       label: resolveTrainingSignatureLabel(training, signature),
       name: resolveSignatureSignerName(signature),
       role: resolveSignatureSignerRole(signature),
-      date: formatDate(signature.signed_at || signature.created_at),
+      date: formatDateTime(signature.signed_at || signature.created_at),
       image: signature.signature_data ?? null,
+      signatureType: signature.type,
+      signatureHash: signature.signature_hash ?? null,
     })),
     code,
     url: validationUrl,
     title: "Validação e autenticidade",
-    subtitle: "Valide a autenticidade por QR Code ou código no portal público.",
+    subtitle: "Confira este treinamento pelo QR Code ou pelo link.",
   });
 }

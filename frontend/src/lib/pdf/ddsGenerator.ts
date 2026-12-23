@@ -40,10 +40,12 @@ export async function generateDdsPdf(
 
   const code =
     dds.document_code || buildDocumentCode("DDS", dds.id || dds.tema, dds.data);
-  const validationUrl = buildValidationUrl(code, dds.validation_token, {
-    module: "dds",
-    mode: "code",
-  });
+  const validationUrl = ctx.isDraft
+    ? ""
+    : buildValidationUrl(code, dds.validation_token, {
+        module: "dds",
+        mode: "code",
+      });
 
   // Fetch company logo if available
   const logoUrl = await resolveCompanyLogoDataUrl(dds.company);

@@ -176,6 +176,6 @@ export async function drawArrBlueprint(
     url: validationUrl,
     hash: arr.final_pdf_hash_sha256 || undefined,
     title: 'Autenticidade e verificação',
-    subtitle: 'Valide o documento pelo QR Code, pelo código público ou pela URL abaixo.',
+    subtitle: 'Confira esta ARR pelo QR Code ou pelo link.',
   });
 }

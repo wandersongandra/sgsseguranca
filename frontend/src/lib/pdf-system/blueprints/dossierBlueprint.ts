@@ -397,7 +397,6 @@ export async function drawDossierBlueprint(
           },
         ],
     title: "Validação e autenticidade",
-    subtitle:
-      "Valide o código público do dossiê para confirmar o escopo institucional desta emissão sob demanda.",
+    subtitle: "Confira este dossiê pelo QR Code ou pelo link.",
   });
 }

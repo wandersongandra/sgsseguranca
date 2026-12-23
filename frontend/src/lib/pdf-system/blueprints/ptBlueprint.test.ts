@@ -329,8 +329,7 @@ describe("drawPtBlueprint", () => {
       expect.anything(),
       expect.objectContaining({
         draft: true,
-        subtitle:
-          "Prévia local para revisão interna. A emissão oficial exige fluxo governado no SGS.",
+        subtitle: "Confira esta PT pelo QR Code ou pelo link.",
       }),
     );
   });

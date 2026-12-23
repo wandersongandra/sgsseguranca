@@ -9,13 +9,7 @@ import {
   drawSemanticTable,
 } from "../components";
 
-type RdoSignature = {
-  label: string;
-  name: string;
-  role: string;
-  date?: string;
-  image?: string | null;
-};
+import type { AuthoritySignature } from "../components";
 
 type RdoLaborLike = {
   quantidade?: number | null;
@@ -155,7 +149,7 @@ export async function drawRdoBlueprint(
   ctx: PdfContext,
   autoTable: AutoTableFn,
   rdo: Rdo,
-  signatures: RdoSignature[],
+  signatures: AuthoritySignature[],
   code: string,
   validationUrl: string,
   resolveActivityPhotoImageDataUrl?: RdoActivityPhotoGalleryResolver,
@@ -406,7 +400,6 @@ export async function drawRdoBlueprint(
     code,
     url: validationUrl,
     title: "Assinaturas e verificação",
-    subtitle:
-      "Documento oficial de obra com validação pública por QR Code e identificador documental.",
+    subtitle: "Confira este RDO pelo QR Code ou pelo link.",
   });
 }
