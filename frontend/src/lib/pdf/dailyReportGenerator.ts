@@ -12,6 +12,7 @@ import {
   drawNarrativeSection,
   drawSemanticTable,
   extractCompanyCnpj,
+  formatDateTime,
   resolveCompanyNameWithoutCnpj,
   resolveSafeDisplayName,
 } from "@/lib/pdf-system";
@@ -123,7 +124,7 @@ export async function generateDailyReportPdf(
 
   const generatedDate = new Date(source.generatedAt);
   const today = format(generatedDate, "dd/MM/yyyy", { locale: ptBR });
-  const generatedAtLabel = format(generatedDate, "dd/MM/yyyy 'às' HH:mm", { locale: ptBR });
+  const generatedAtLabel = formatDateTime(source.generatedAt);
   const dayLabel = format(generatedDate, "EEEE, d 'de' MMMM 'de' yyyy", { locale: ptBR });
 
   const companyCnpj = extractCompanyCnpj(source.companyName, source.companyCnpj);
@@ -156,6 +157,7 @@ export async function generateDailyReportPdf(
     company,
     site,
     logoUrl,
+    documentKindLabel: "Relatório gerencial",
   });
 
   drawMetadataGrid(ctx, {
@@ -219,7 +221,7 @@ export async function generateDailyReportPdf(
     drawSemanticTable(ctx, {
       title: "Conformidade por obra",
       autoTable,
-      head: [["Obra / Setor", "Score", "Status"]],
+      head: [["Obra / Setor", "Pontuação", "Status"]],
       body: source.siteCompliance.map((s) => [
         resolveSafeDisplayName(s.siteName),
         s.score != null ? `${s.score} pts` : "-",
@@ -256,7 +258,7 @@ export async function generateDailyReportPdf(
   drawNarrativeSection(ctx, {
     title: "Resumo de riscos ativos",
     content: riskTotal > 0
-      ? `${source.riskSummary.alto} risco(s) alto(s), ${source.riskSummary.medio} médio(s) e ${source.riskSummary.baixo} baixo(s) catalogados no sistema. Total: ${riskTotal} riscos ativos.`
+      ? `Total: ${riskTotal}. Altos: ${source.riskSummary.alto}. Médios: ${source.riskSummary.medio}. Baixos: ${source.riskSummary.baixo}.`
       : "Nenhum risco ativo registrado no sistema para o período analisado.",
   });
 

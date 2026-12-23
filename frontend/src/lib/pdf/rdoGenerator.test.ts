@@ -1,4 +1,5 @@
 jest.mock("@/services/rdosService", () => ({
+  ...jest.requireActual("@/services/rdosService"),
   RDO_ACTIVITY_GOVERNED_PHOTO_REF_PREFIX: "gst:rdo-activity-photo:",
   rdosService: {
     getActivityPhotoAccess: jest.fn(),

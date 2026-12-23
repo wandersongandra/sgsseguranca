@@ -132,6 +132,24 @@ function normalizeRiskLabel(value: unknown): string {
     .trim();
 }
 
+function formatResidualRiskLabel(value?: string | null): string {
+  const key = normalizeRiskLabel(value);
+  const labels: Record<string, string> = {
+    low: "Baixo",
+    baixo: "Baixo",
+    medium: "Médio",
+    medio: "Médio",
+    high: "Alto",
+    alto: "Alto",
+    critical: "Crítico",
+    critico: "Crítico",
+    aceitavel: "Aceitável",
+    atencao: "Atenção",
+    substancial: "Substancial",
+  };
+  return labels[key] ?? sanitize(value);
+}
+
 function optionalText(value?: string | null) {
   return value || undefined;
 }
@@ -371,7 +389,9 @@ function drawAprComplementaryInfo(
     apr.control_description
       ? `Controles globais: ${apr.control_description}`
       : "",
-    apr.residual_risk ? `Risco residual: ${apr.residual_risk}` : "",
+    apr.residual_risk
+      ? `Risco residual: ${formatResidualRiskLabel(apr.residual_risk)}`
+      : "",
     apr.evidence_document
       ? `Evidência documental: ${apr.evidence_document}`
       : "",

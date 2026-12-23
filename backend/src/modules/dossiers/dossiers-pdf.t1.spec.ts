@@ -148,8 +148,16 @@ describe('DossiersService PDF — Variant B & R14 parity (T1)', () => {
     const lines = text.split('\n').map((line) => line.trim());
     expect(lines).not.toContain('CRITICIDADE');
     expect(lines).not.toContain('VALIDADE');
+    expect(text).toContain('DOCUMENTOS OFICIAIS');
+    expect(text).toContain('DOCUMENTOS OFICIAIS PENDENTES');
+    expect(text).toContain('ANEXOS');
+    expect(text).not.toContain('URL/Chave');
+    expect(text).not.toContain('SÍNTESE INSTITUCIONAL');
+    expect(text).not.toContain('TITULAR DO DOSSIÊ');
+    expect(text).toContain('Entregue');
+    expect(text).toContain('Em investigação');
     expect(text).toContain('VALIDAÇÃO E AUTENTICIDADE');
-    expect(text).toContain('RESPONSABILIDADES E ASSINATURAS');
+    expect(text).not.toContain('RESPONSABILIDADES E ASSINATURAS');
     expect(text).toContain('VERIFICAÇÃO DO DOCUMENTO');
     expect(text).toContain('Status: Documento final válido');
     expect(text).toContain('Emitido pelo SGS');

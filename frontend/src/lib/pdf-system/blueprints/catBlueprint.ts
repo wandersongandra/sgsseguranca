@@ -93,6 +93,21 @@ function buildResponsibilitySignatures(cat: CatRecord): AuthoritySignature[] {
   );
 }
 
+function formatCatAttachmentType(fileType?: string | null): string {
+  const normalized = String(fileType || "").trim().toLowerCase();
+  if (!normalized) return "Arquivo";
+  if (normalized === "imagem" || normalized.startsWith("image/")) {
+    return "Imagem";
+  }
+  if (normalized === "pdf" || normalized === "application/pdf" || normalized.includes("pdf")) {
+    return "PDF";
+  }
+  if (normalized === "vídeo" || normalized === "video" || normalized.startsWith("video/")) {
+    return "Vídeo";
+  }
+  return "Arquivo";
+}
+
 function buildCatIdentificationFields(cat: CatRecord) {
   const criticality = resolveCatCriticality(cat.gravidade);
   const statusLabel = CAT_STATUS_LABEL[cat.status] ?? sanitize(cat.status);
@@ -117,7 +132,7 @@ function buildCatIdentificationFields(cat: CatRecord) {
     { label: "Gravidade", value: gravidadeLabel, tone: criticality.tone },
     { label: "Aberta em", value: cat.opened_at ? formatDateTime(cat.opened_at) : "-" },
     {
-      label: "Em investigação em",
+      label: "Investigação iniciada em",
       value: cat.investigated_at ? formatDateTime(cat.investigated_at) : "-",
     },
     { label: "Fechada em", value: cat.closed_at ? formatDateTime(cat.closed_at) : "-" },
@@ -186,7 +201,7 @@ export async function drawCatBlueprint(
       body: (cat.attachments || []).map((item: CatAttachmentLike) => [
         sanitize(item.file_name),
         sanitize(item.category),
-        sanitize(item.file_type),
+        formatCatAttachmentType(item.file_type),
         formatDateTime(item.uploaded_at),
       ]),
       semanticRules: { profile: "audit", columns: [1, 2] },

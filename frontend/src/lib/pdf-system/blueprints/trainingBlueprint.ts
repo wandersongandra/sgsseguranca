@@ -25,13 +25,6 @@ import {
 const DEFAULT_INTERNAL_RECEIPT_NOTICE =
   "Comprovante interno. Não substitui o certificado da NR-1 (1.7.1.1).";
 
-function resolveTrainingStatusLabel(training: Training): string {
-  const formattedExpiry = formatDate(training.data_vencimento);
-  return formattedExpiry && formattedExpiry !== "-"
-    ? `Válido até ${formattedExpiry}`
-    : "Sem validade";
-}
-
 function drawInternalReceiptNotice(ctx: PdfContext, notice: string): void {
   const { doc, margin, contentWidth } = ctx;
   const textLines = doc.splitTextToSize(
@@ -57,7 +50,10 @@ function drawInternalReceiptNotice(ctx: PdfContext, notice: string): void {
   ctx.y += boxHeight + 4;
 }
 
-function buildTrainingIdentificationFields(training: Training) {
+function buildTrainingIdentificationFields(
+  training: Training,
+  isCertificate: boolean,
+) {
   const companyName = resolveCompanyNameWithoutCnpj(
     training.company?.razao_social,
     training.company?.cnpj,
@@ -66,7 +62,11 @@ function buildTrainingIdentificationFields(training: Training) {
     extractCompanyCnpj(training.company?.razao_social, training.company?.cnpj) ||
     "-";
 
-  return [
+  const fields: Array<{
+    label: string;
+    value: string | number | null | undefined;
+    tone?: MetadataFieldTone;
+  }> = [
     { label: "Treinamento", value: training.nome },
     { label: "Colaborador", value: training.user?.nome },
     { label: "NR/Código", value: training.nr_codigo },
@@ -86,20 +86,33 @@ function buildTrainingIdentificationFields(training: Training) {
       label: "Responsável técnico",
       value: training.responsavel_tecnico?.nome || "-",
     },
-    {
-      label: "Obrigatório para função",
-      value: training.obrigatorio_para_funcao ? "Sim" : "Não",
-    },
-    {
-      label: "Bloqueia operação",
-      value: training.bloqueia_operacao_quando_vencido ? "Sim" : "Não",
-      tone: (training.bloqueia_operacao_quando_vencido
-        ? "danger"
-        : "default") as MetadataFieldTone,
-    },
-    { label: "Auditor", value: training.auditado_por?.nome || "-" },
-    { label: "Data auditoria", value: formatDate(training.data_auditoria) },
   ];
+
+  if (!isCertificate) {
+    fields.push(
+      {
+        label: "Obrigatório para função",
+        value: training.obrigatorio_para_funcao ? "Sim" : "Não",
+      },
+      {
+        label: "Bloqueia operação",
+        value: training.bloqueia_operacao_quando_vencido ? "Sim" : "Não",
+        tone: training.bloqueia_operacao_quando_vencido ? "danger" : "default",
+      },
+    );
+
+    if (training.auditado_por?.nome?.trim()) {
+      fields.push({ label: "Auditor", value: training.auditado_por.nome });
+    }
+    if (training.data_auditoria) {
+      fields.push({
+        label: "Data auditoria",
+        value: formatDate(training.data_auditoria),
+      });
+    }
+  }
+
+  return fields;
 }
 
 function resolveTrainingSignatureLabel(
@@ -127,9 +140,11 @@ export async function drawTrainingBlueprint(
   code: string,
   validationUrl: string,
 ) {
-  const statusLabel = resolveTrainingStatusLabel(training);
+  const isCertificate = Boolean(
+    training.certificate_readiness?.eligibleForCertificate,
+  );
 
-  if (!training.certificate_readiness?.eligibleForCertificate) {
+  if (!isCertificate) {
     drawInternalReceiptNotice(
       ctx,
       training.certificate_readiness?.notice || DEFAULT_INTERNAL_RECEIPT_NOTICE,
@@ -139,22 +154,7 @@ export async function drawTrainingBlueprint(
   drawMetadataGrid(ctx, {
     title: "Identificação do treinamento",
     columns: 2,
-    fields: buildTrainingIdentificationFields(training),
-  });
-
-  drawSemanticTable(ctx, {
-    title: "Controle de validade e bloqueio",
-    autoTable,
-    head: [["Status", "Conclusão", "Vencimento", "Bloqueio operacional"]],
-    body: [
-      [
-        statusLabel,
-        formatDate(training.data_conclusao),
-        formatDate(training.data_vencimento),
-        training.bloqueia_operacao_quando_vencido ? "Sim" : "Não",
-      ],
-    ],
-    semanticRules: false,
+    fields: buildTrainingIdentificationFields(training, isCertificate),
   });
 
   if (training.conteudo_programatico?.trim()) {
@@ -173,6 +173,7 @@ export async function drawTrainingBlueprint(
         sanitize(instructor.nome),
         sanitize(instructor.qualificacao),
       ]),
+      semanticRules: false,
     });
   }
 
@@ -183,7 +184,7 @@ export async function drawTrainingBlueprint(
     });
   }
 
-  if (training.notas_auditoria) {
+  if (!isCertificate && training.notas_auditoria?.trim()) {
     drawNarrativeSection(ctx, {
       title: "Notas de auditoria",
       content: training.notas_auditoria,

@@ -162,6 +162,12 @@ export const CLIMA_LABEL: Record<string, string> = {
   parcialmente_nublado: "Parcialmente Nublado",
 };
 
+export const RDO_TURNO_LABEL: Record<string, string> = {
+  manha: "Manhã",
+  tarde: "Tarde",
+  noite: "Noite",
+};
+
 export const OCORRENCIA_TIPO_LABEL: Record<string, string> = {
   acidente: "Acidente",
   incidente: "Incidente",

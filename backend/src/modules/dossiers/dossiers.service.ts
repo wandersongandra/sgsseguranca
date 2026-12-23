@@ -39,7 +39,6 @@ import {
   drawStandardAutoTable,
   drawStandardGovernanceClosingBlock,
   drawStandardMetadataGrid,
-  drawStandardNarrativeSection,
   extractCompanyCnpj,
   extractInlineLogoDataUrl,
   formatBrDate,
@@ -911,13 +910,65 @@ export class DossiersService {
     });
   }
 
-  private formatCatStatusLabel(status?: string | null): string {
+  private formatDossierStatusLabel(status?: string | null): string {
+    const cleaned = cleanWinAnsi(status || '-');
+    if (cleaned === '-') return '-';
+    const key = cleaned
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/_/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
     const map: Record<string, string> = {
+      entregue: 'Entregue',
+      devolvido: 'Devolvido',
+      substituido: 'Substituído',
+      valido: 'Válido',
+      vencido: 'Vencido',
+      pendente: 'Pendente',
+      aprovada: 'Aprovada',
+      aprovado: 'Aprovado',
+      cancelada: 'Cancelada',
+      cancelado: 'Cancelado',
+      encerrada: 'Encerrada',
+      encerrado: 'Encerrado',
+      expirada: 'Expirada',
+      expirado: 'Expirado',
       aberta: 'Aberta',
-      investigacao: 'Em Investigação',
+      aberto: 'Aberto',
+      investigacao: 'Em investigação',
+      'em investigacao': 'Em investigação',
       fechada: 'Fechada',
+      fechado: 'Fechado',
+      rascunho: 'Rascunho',
+      publicado: 'Publicado',
+      publicada: 'Publicada',
+      auditado: 'Auditado',
+      auditada: 'Auditada',
+      arquivado: 'Arquivado',
+      arquivada: 'Arquivada',
+      enviado: 'Enviado',
+      enviada: 'Enviada',
+      analisada: 'Analisada',
+      tratada: 'Tratada',
+      alinhado: 'Alinhado',
+      executado: 'Executado',
+      emitido: 'Emitido',
+      conforme: 'Conforme',
+      'nao conforme': 'Não Conforme',
+      'em andamento': 'Em andamento',
+      'aguardando validacao': 'Aguardando validação',
+      concluido: 'Concluído',
+      concluida: 'Concluída',
+      ativo: 'Ativo',
+      inativo: 'Inativo',
     };
-    return status ? (map[status] ?? cleanWinAnsi(status)) : '-';
+    return map[key] ?? cleaned;
+  }
+
+  private formatCatStatusLabel(status?: string | null): string {
+    return this.formatDossierStatusLabel(status);
   }
 
   private formatCatGravidadeLabel(gravidade?: string | null): string {
@@ -996,26 +1047,12 @@ export class DossiersService {
       attachmentLines,
     });
 
-    drawStandardNarrativeSection(
-      ctx,
-      'Síntese institucional',
-      `Dossiê consolidado do colaborador ${user.nome}, distinguindo documentos oficiais governados, pendências documentais e anexos complementares sob trilha institucional.`,
-    );
-
     await drawStandardGovernanceClosingBlock(ctx, {
       title: 'Validação e autenticidade',
-      subtitle:
-        'Valide o código público do dossiê para confirmar o escopo institucional desta emissão sob demanda.',
+      subtitle: 'Confira este dossiê pelo QR Code ou pelo link.',
       code: documentCode,
       validationUrl,
-      signatures: [
-        {
-          label: 'Titular do dossiê',
-          name: cleanWinAnsi(user.nome),
-          role: cleanWinAnsi(user.funcao || 'Colaborador'),
-          date: formatBrDate(generatedAt),
-        },
-      ],
+      signatures: [],
     });
 
     applyStandardFrontendParityFooter(
@@ -1075,7 +1112,7 @@ export class DossiersService {
               cleanWinAnsi(item.epi?.nome || item.epi_id),
               cleanWinAnsi(item.ca || '-'),
               item.validade_ca ? formatBrDate(item.validade_ca) : '-',
-              cleanWinAnsi(item.status),
+              this.formatDossierStatusLabel(item.status),
               formatBrDate(item.entregue_em),
               item.devolvido_em ? formatBrDate(item.devolvido_em) : '-',
             ])
@@ -1090,7 +1127,7 @@ export class DossiersService {
           ? pts.map((item: Pt) => [
               cleanWinAnsi(item.numero),
               cleanWinAnsi(item.titulo),
-              cleanWinAnsi(item.status),
+              this.formatDossierStatusLabel(item.status),
               cleanWinAnsi(item.responsavel?.nome || '-'),
               `${formatBrDateTime(item.data_hora_inicio)} até ${formatBrDateTime(item.data_hora_fim)}`,
             ])
@@ -1129,7 +1166,7 @@ export class DossiersService {
     } = input;
 
     drawStandardAutoTable(ctx, autoTable, {
-      title: 'Índice de documentos oficiais governados',
+      title: 'Documentos oficiais',
       head: [['Módulo', 'Referência', 'Código', 'Arquivo', 'Disponibilidade']],
       body:
         governedDocumentLines.length > 0
@@ -1138,31 +1175,21 @@ export class DossiersService {
               cleanWinAnsi(item.referencia),
               cleanWinAnsi(item.codigo_documento || '-'),
               cleanWinAnsi(item.arquivo),
-              item.disponibilidade === 'ready'
-                ? 'Pronto'
-                : 'Registrado sem URL assinada',
+              item.disponibilidade === 'ready' ? 'Pronto' : 'Registrado',
             ])
-          : [
-              [
-                '-',
-                '-',
-                '-',
-                '-',
-                'Nenhum documento oficial governado relacionado',
-              ],
-            ],
+          : [['-', '-', '-', '-', 'Nenhum documento oficial relacionado']],
       columnStyles: { 2: { cellWidth: 38 }, 3: { cellWidth: 48 } },
     });
 
     drawStandardAutoTable(ctx, autoTable, {
-      title: 'Pendências documentais oficiais',
+      title: 'Documentos oficiais pendentes',
       head: [['Módulo', 'Referência', 'Status atual', 'Pendência']],
       body:
         pendingGovernedDocumentLines.length > 0
           ? pendingGovernedDocumentLines.map((item) => [
               cleanWinAnsi(item.modulo_label),
               cleanWinAnsi(item.referencia),
-              cleanWinAnsi(item.status_atual || '-'),
+              this.formatDossierStatusLabel(item.status_atual),
               cleanWinAnsi(item.pendencia),
             ])
           : [
@@ -1177,18 +1204,17 @@ export class DossiersService {
     });
 
     drawStandardAutoTable(ctx, autoTable, {
-      title: 'Índice de anexos de apoio e referências complementares',
-      head: [['Tipo', 'Referência', 'Arquivo', 'URL/Chave']],
+      title: 'Anexos',
+      head: [['Tipo', 'Referência', 'Arquivo']],
       body:
         attachmentLines.length > 0
           ? attachmentLines.map((item) => [
               cleanWinAnsi(item.tipo),
               cleanWinAnsi(item.referencia),
               cleanWinAnsi(item.arquivo),
-              cleanWinAnsi(item.url),
             ])
-          : [['-', '-', '-', 'Nenhum anexo complementar relacionado']],
-      columnStyles: { 2: { cellWidth: 40 }, 3: { cellWidth: 78 } },
+          : [['-', '-', 'Nenhum anexo complementar relacionado']],
+      columnStyles: { 0: { cellWidth: 38 }, 1: { cellWidth: 74 } },
     });
   }
 
