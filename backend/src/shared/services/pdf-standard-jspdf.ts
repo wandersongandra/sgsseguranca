@@ -1108,10 +1108,7 @@ function measureStandardValidationPanel(
       ? urlYOffset + (urlLines.length - 1) * 3.1
       : Math.max(qrBottom, rightColBottom);
 
-  const height = Math.max(
-    urlBelowQr ? 40 : 36,
-    Math.max(qrBottom + 4, contentBottom + 7.2),
-  );
+  const height = Math.max(38, Math.max(qrBottom, contentBottom) + 7.5);
 
   return {
     isDraft: false,
@@ -1292,7 +1289,7 @@ async function drawStandardValidationCard(
   doc.text(
     'Status: Documento final válido',
     x + CLOSING_CARD_PAD,
-    y + height - 3,
+    y + height - 3.2,
   );
 }
 
@@ -1311,6 +1308,74 @@ function drawStandardClosingBand(doc: jsPDF, y: number, title: string): void {
   doc.setFontSize(8.5);
   doc.setTextColor(...STANDARD_PDF.white);
   doc.text(cleanWinAnsi(title).toUpperCase(), STANDARD_PDF.margin + 3.5, y + 6);
+}
+
+function takeStandardSignatureChunk(
+  rows: MeasuredStandardSignatureRow[],
+  startIndex: number,
+  maxRowsHeight: number,
+): {
+  chunk: MeasuredStandardSignatureRow[];
+  height: number;
+  nextIndex: number;
+} {
+  const chunk: MeasuredStandardSignatureRow[] = [];
+  let accHeight = 0;
+  let index = startIndex;
+  while (index < rows.length) {
+    const candidate = rows[index];
+    const limit = Math.max(candidate.height, maxRowsHeight);
+    if (chunk.length > 0 && accHeight + candidate.height > limit) {
+      break;
+    }
+    chunk.push(candidate);
+    accHeight += candidate.height;
+    index += 1;
+  }
+  return {
+    chunk,
+    height: CLOSING_PANEL_HEADING_OFFSET + accHeight + CLOSING_PANEL_BOTTOM_PAD,
+    nextIndex: index,
+  };
+}
+
+function drawStandardContinuationPages(
+  ctx: StandardPdfContext,
+  measuredRows: MeasuredStandardSignatureRow[],
+  startIndex: number,
+  title: string,
+): void {
+  const { doc } = ctx;
+  const { margin, contentWidth } = STANDARD_PDF;
+  let cursor = startIndex;
+  while (cursor < measuredRows.length) {
+    doc.addPage();
+    ctx.y = STANDARD_PDF.contentTopY;
+    const maxContRowsH =
+      STANDARD_PDF.safeBottomY -
+      ctx.y -
+      CLOSING_HEADER_ALLOWANCE -
+      CLOSING_PANEL_HEADING_OFFSET -
+      CLOSING_PANEL_BOTTOM_PAD;
+    const { chunk, height, nextIndex } = takeStandardSignatureChunk(
+      measuredRows,
+      cursor,
+      maxContRowsH,
+    );
+    cursor = nextIndex;
+    drawStandardClosingBand(doc, ctx.y, `${title} (continuação)`);
+    const contInnerY = ctx.y + CLOSING_HEADER_ALLOWANCE;
+    drawStandardSignaturePanel(
+      doc,
+      margin,
+      contInnerY,
+      contentWidth,
+      height,
+      chunk,
+      'RESPONSABILIDADES E ASSINATURAS (CONTINUAÇÃO)',
+    );
+    ctx.y = contInnerY + height + 5;
+  }
 }
 
 /**
@@ -1361,132 +1426,70 @@ export async function drawStandardClosingBlock(
   const freshPageCapacity = STANDARD_PDF.safeBottomY - STANDARD_PDF.contentTopY;
   const remainingHeight = STANDARD_PDF.safeBottomY - ctx.y;
 
+  let firstRows = measuredRows;
+  let firstBodyH = singlePageBodyH;
+  let nextCursor = measuredRows.length;
+
   if (singlePageTotalH <= freshPageCapacity) {
     if (singlePageTotalH > remainingHeight) {
       doc.addPage();
       ctx.y = STANDARD_PDF.contentTopY;
     }
-
-    drawStandardClosingBand(doc, ctx.y, title);
-    const innerY = ctx.y + CLOSING_HEADER_ALLOWANCE;
-    if (hasSignatures) {
-      drawStandardSignaturePanel(
-        doc,
-        margin,
-        innerY,
-        signatureW,
-        singlePageBodyH,
-        measuredRows,
+  } else {
+    const minFirstPageH =
+      CLOSING_HEADER_ALLOWANCE +
+      Math.max(
+        validationLayout.height,
+        CLOSING_PANEL_HEADING_OFFSET +
+          (measuredRows[0]?.height ?? 14) +
+          CLOSING_PANEL_BOTTOM_PAD,
       );
+    if (minFirstPageH > remainingHeight) {
+      doc.addPage();
+      ctx.y = STANDARD_PDF.contentTopY;
     }
-    const validationX = hasSignatures ? margin + signatureW + gap : margin;
-    await drawStandardValidationCard(
-      doc,
-      validationX,
-      innerY,
-      validationW,
-      singlePageBodyH,
-      validationLayout,
-      options.validationUrl,
-    );
-    ctx.y = innerY + singlePageBodyH + 5;
-    return;
-  }
-
-  const minFirstPageH =
-    CLOSING_HEADER_ALLOWANCE +
-    Math.max(
-      validationLayout.height,
-      CLOSING_PANEL_HEADING_OFFSET +
-        (measuredRows[0]?.height ?? 14) +
-        CLOSING_PANEL_BOTTOM_PAD,
-    );
-  if (minFirstPageH > remainingHeight) {
-    doc.addPage();
-    ctx.y = STANDARD_PDF.contentTopY;
-  }
-
-  const maxFirstRowsH =
-    STANDARD_PDF.safeBottomY -
-    ctx.y -
-    CLOSING_HEADER_ALLOWANCE -
-    CLOSING_PANEL_HEADING_OFFSET -
-    CLOSING_PANEL_BOTTOM_PAD;
-  const firstPageRows: MeasuredStandardSignatureRow[] = [];
-  let accFirstH = 0;
-  for (const row of measuredRows) {
-    if (
-      firstPageRows.length > 0 &&
-      accFirstH + row.height > Math.max(row.height, maxFirstRowsH)
-    ) {
-      break;
-    }
-    firstPageRows.push(row);
-    accFirstH += row.height;
-  }
-  const firstSigH =
-    CLOSING_PANEL_HEADING_OFFSET + accFirstH + CLOSING_PANEL_BOTTOM_PAD;
-  const firstBodyH = Math.max(firstSigH, validationLayout.height);
-
-  drawStandardClosingBand(doc, ctx.y, title);
-  const firstInnerY = ctx.y + CLOSING_HEADER_ALLOWANCE;
-  drawStandardSignaturePanel(
-    doc,
-    margin,
-    firstInnerY,
-    signatureW,
-    firstBodyH,
-    firstPageRows,
-  );
-  await drawStandardValidationCard(
-    doc,
-    margin + signatureW + gap,
-    firstInnerY,
-    validationW,
-    firstBodyH,
-    validationLayout,
-    options.validationUrl,
-  );
-  ctx.y = firstInnerY + firstBodyH + 5;
-
-  let cursor = firstPageRows.length;
-  while (cursor < measuredRows.length) {
-    doc.addPage();
-    ctx.y = STANDARD_PDF.contentTopY;
-    const pageRows: MeasuredStandardSignatureRow[] = [];
-    const maxContRowsH =
+    const maxFirstRowsH =
       STANDARD_PDF.safeBottomY -
       ctx.y -
       CLOSING_HEADER_ALLOWANCE -
       CLOSING_PANEL_HEADING_OFFSET -
       CLOSING_PANEL_BOTTOM_PAD;
-    let accContH = 0;
-    while (cursor < measuredRows.length) {
-      const candidate = measuredRows[cursor];
-      if (
-        pageRows.length > 0 &&
-        accContH + candidate.height > Math.max(candidate.height, maxContRowsH)
-      ) {
-        break;
-      }
-      pageRows.push(candidate);
-      accContH += candidate.height;
-      cursor += 1;
-    }
-    const contPanelH =
-      CLOSING_PANEL_HEADING_OFFSET + accContH + CLOSING_PANEL_BOTTOM_PAD;
-    drawStandardClosingBand(doc, ctx.y, `${title} (continuação)`);
-    const contInnerY = ctx.y + CLOSING_HEADER_ALLOWANCE;
+    const firstChunk = takeStandardSignatureChunk(
+      measuredRows,
+      0,
+      maxFirstRowsH,
+    );
+    firstRows = firstChunk.chunk;
+    firstBodyH = Math.max(firstChunk.height, validationLayout.height);
+    nextCursor = firstChunk.nextIndex;
+  }
+
+  drawStandardClosingBand(doc, ctx.y, title);
+  const innerY = ctx.y + CLOSING_HEADER_ALLOWANCE;
+  if (hasSignatures) {
     drawStandardSignaturePanel(
       doc,
       margin,
-      contInnerY,
-      contentWidth,
-      contPanelH,
-      pageRows,
-      'RESPONSABILIDADES E ASSINATURAS (CONTINUAÇÃO)',
+      innerY,
+      signatureW,
+      firstBodyH,
+      firstRows,
     );
-    ctx.y = contInnerY + contPanelH + 5;
+  }
+  const validationX = hasSignatures ? margin + signatureW + gap : margin;
+  await drawStandardValidationCard(
+    doc,
+    validationX,
+    innerY,
+    validationW,
+    firstBodyH,
+    validationLayout,
+    options.validationUrl,
+  );
+  ctx.y = innerY + firstBodyH + 5;
+
+  if (nextCursor < measuredRows.length) {
+    drawStandardContinuationPages(ctx, measuredRows, nextCursor, title);
   }
 }
 

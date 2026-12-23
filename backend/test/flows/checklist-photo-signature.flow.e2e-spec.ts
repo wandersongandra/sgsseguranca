@@ -225,6 +225,11 @@ describeFlows('Fluxos — checklist, relatório fotográfico e assinaturas', () 
         filename: 'checklist-backend-pin-api.pdf',
         elapsedMs: Date.now() - startedAt,
       });
+      await attachFinalPdfAndValidate(kit, kit.actors.admin, {
+        base: '/checklists',
+        id: pinChecklistId,
+        document: 'Checklist (PIN)',
+      });
       await expectPrintedValidationUrlValid(kit, pinChecklistPdf, {
         document: 'Checklist PIN (backend jsPDF)',
       });

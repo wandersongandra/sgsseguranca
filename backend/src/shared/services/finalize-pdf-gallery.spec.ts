@@ -536,19 +536,35 @@ describe('finalize-pdf-gallery quality checks (5a, 5b, 5c)', () => {
         wordB: 'FuncaoSobreposta',
       });
 
-      // Sobreposição apenas com a marca d'água diagonal RASCUNHO é ignorada
+      // Sobreposição apenas com a marca d'água diagonal RASCUNHO ou glifos
+      // isolados rotacionados de VERSÃO SUPERSEDIDA é ignorada
       const watermarkOverlapPage: BboxPage = {
         pageNumber: 1,
         width: 595.28,
         height: 841.89,
         words: [
           { xMin: 110, yMin: 260, xMax: 485, yMax: 580, text: 'RASCUNHO' },
+          { xMin: 140, yMin: 340, xMax: 180, yMax: 376, text: 'Ã' },
           { xMin: 150, yMin: 350, xMax: 240, yMax: 360, text: 'TextoNormal' },
         ],
       };
       expect(finalizer.checkOverlappingText([watermarkOverlapPage]).ok).toBe(
         true,
       );
+
+      // Letra isolada de tamanho normal (não marca d'água) sobreposta ainda reprova
+      const normalSingleLetterOverlap: BboxPage = {
+        pageNumber: 1,
+        width: 595.28,
+        height: 841.89,
+        words: [
+          { xMin: 150, yMin: 350, xMax: 158, yMax: 360, text: 'E' },
+          { xMin: 151, yMin: 350, xMax: 210, yMax: 360, text: '25/12/2026' },
+        ],
+      };
+      expect(
+        finalizer.checkOverlappingText([normalSingleLetterOverlap]).ok,
+      ).toBe(false);
 
       // Toque leve <= 1 pt de largura ou <= 45% da altura é permitido
       const slightTouchPage: BboxPage = {

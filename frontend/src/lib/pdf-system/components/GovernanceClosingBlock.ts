@@ -781,6 +781,50 @@ function drawContinuationSignaturePages(
   }
 }
 
+function resolveFirstPageSignatureSplit(
+  ctx: PdfContext,
+  measuredFirst: MeasuredSignatureRow[],
+  validationHeight: number,
+): {
+  firstRows: MeasuredSignatureRow[];
+  remainingSignatures: AuthoritySignature[];
+} {
+  const allSignaturesBodyH = Math.max(
+    measureSignaturePanelHeight(measuredFirst),
+    validationHeight,
+  );
+  const topBound = Math.max(PDF_SAFE_TOP, ctx.pageTop ?? ctx.margin);
+  const freshPageHeight = ctx.pageHeight - PDF_SAFE_BOTTOM - topBound;
+  const remainingNow = getRemainingHeight(ctx);
+
+  if (HEADER_ALLOWANCE + allSignaturesBodyH <= freshPageHeight) {
+    if (
+      HEADER_ALLOWANCE + allSignaturesBodyH > remainingNow &&
+      ctx.y > topBound
+    ) {
+      startNewPage(ctx);
+    }
+    return { firstRows: measuredFirst, remainingSignatures: [] };
+  }
+
+  const firstRowHeight = measuredFirst[0]
+    ? measureSignaturePanelHeight([measuredFirst[0]])
+    : 0;
+  const minFirstBodyH = Math.max(firstRowHeight, validationHeight);
+  if (HEADER_ALLOWANCE + minFirstBodyH > remainingNow && ctx.y > topBound) {
+    startNewPage(ctx);
+  }
+  const availableBody = Math.max(
+    minFirstBodyH,
+    getRemainingHeight(ctx) - HEADER_ALLOWANCE,
+  );
+  const { chunk, rest } = takeFittingRows(measuredFirst, availableBody);
+  return {
+    firstRows: chunk,
+    remainingSignatures: rest.map((row) => row.signature),
+  };
+}
+
 export async function drawGovernanceClosingBlock(
   ctx: PdfContext,
   options: GovernanceClosingBlockOptions,
@@ -827,40 +871,11 @@ export async function drawGovernanceClosingBlock(
   const measuredFirst = hasSignatures
     ? signatures.map((sig) => measureSignatureRow(ctx, sig, signatureW))
     : [];
-  const allSignaturesBodyH = Math.max(
-    measureSignaturePanelHeight(measuredFirst),
+  const { firstRows, remainingSignatures } = resolveFirstPageSignatureSplit(
+    ctx,
+    measuredFirst,
     validationLayout.height,
   );
-  const topBound = Math.max(PDF_SAFE_TOP, ctx.pageTop ?? margin);
-  const freshPageHeight = ctx.pageHeight - PDF_SAFE_BOTTOM - topBound;
-  const remainingNow = getRemainingHeight(ctx);
-
-  let firstRows: MeasuredSignatureRow[] = measuredFirst;
-  let remainingSignatures: AuthoritySignature[] = [];
-
-  if (HEADER_ALLOWANCE + allSignaturesBodyH <= freshPageHeight) {
-    // Todas as assinaturas cabem em uma página: se não couberem no espaço
-    // restante, inicia nova página e desenha o bloco completo sem dividir.
-    if (HEADER_ALLOWANCE + allSignaturesBodyH > remainingNow && ctx.y > topBound) {
-      startNewPage(ctx);
-    }
-  } else {
-    // Precisa de mais de uma página: verifica se ao menos a 1ª assinatura + cartão cabem aqui.
-    const minFirstBodyH = Math.max(
-      measuredFirst[0] ? measureSignaturePanelHeight([measuredFirst[0]]) : 0,
-      validationLayout.height,
-    );
-    if (HEADER_ALLOWANCE + minFirstBodyH > remainingNow && ctx.y > topBound) {
-      startNewPage(ctx);
-    }
-    const availableBody = Math.max(
-      minFirstBodyH,
-      getRemainingHeight(ctx) - HEADER_ALLOWANCE,
-    );
-    const { chunk, rest } = takeFittingRows(measuredFirst, availableBody);
-    firstRows = chunk;
-    remainingSignatures = rest.map((row) => row.signature);
-  }
 
   const bodyHeight = Math.max(
     measureSignaturePanelHeight(firstRows),

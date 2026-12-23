@@ -219,7 +219,11 @@ function isWatermarkWord(word) {
   if (height > 25 && (low.includes('rascunho') || low.includes('supersed'))) {
     return true;
   }
-  if (height > 32 && /^(?:[rascunho]+|vers[aã]o|supersedida)$/.test(low)) {
+  if (
+    height > 22 &&
+    (/^[a-zà-ü]$/i.test(low) ||
+      /^(?:[rascunho]+|vers[aã]o|supersedida)$/.test(low))
+  ) {
     return true;
   }
   return false;

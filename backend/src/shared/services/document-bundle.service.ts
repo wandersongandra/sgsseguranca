@@ -206,81 +206,77 @@ export class DocumentBundleService {
     }
   }
 
+  private decodeInlineLogoDataUrl(
+    rawUrl?: string | null,
+  ): { buffer: Buffer; format: 'png' | 'jpg' } | null {
+    const trimmed = String(rawUrl || '').trim();
+    const match = /^data:image\/(png|jpe?g);base64,(.+)$/i.exec(trimmed);
+    if (!match) return null;
+    return {
+      buffer: Buffer.from(match[2], 'base64'),
+      format: match[1].toLowerCase() === 'png' ? 'png' : 'jpg',
+    };
+  }
+
+  private detectLogoBufferFormat(buffer: Buffer): 'png' | 'jpg' | null {
+    if (buffer.length === 0 || buffer.length > 2 * 1024 * 1024) return null;
+    if (buffer.length >= 8 && buffer[0] === 0x89 && buffer[1] === 0x50) {
+      return 'png';
+    }
+    if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8) {
+      return 'jpg';
+    }
+    return null;
+  }
+
+  private async resolveCompanyLogoPayload(
+    filters: WeeklyBundleFilters,
+  ): Promise<{ buffer: Buffer; format: 'png' | 'jpg' } | null> {
+    const inline = this.decodeInlineLogoDataUrl(filters.companyLogoUrl);
+    if (inline) return inline;
+
+    const contextCompanyId = requestContextStorage.getStore()?.get('companyId');
+    const companyId =
+      (typeof contextCompanyId === 'string' && contextCompanyId) ||
+      filters.companyId;
+    let storageKey = filters.companyLogoStorageKey || null;
+
+    if (!storageKey && companyId && this.dataSource) {
+      const repo = this.dataSource.getRepository(Company);
+      if (typeof repo?.createQueryBuilder === 'function') {
+        const row = await repo
+          .createQueryBuilder('company')
+          .select(['company.logo_storage_key', 'company.logo_url'])
+          .where('company.id = :id', { id: companyId })
+          .getOne();
+        const rowInline = this.decodeInlineLogoDataUrl(row?.logo_url);
+        if (rowInline) return rowInline;
+        storageKey = row?.logo_storage_key || null;
+      }
+    }
+
+    if (!storageKey || !companyId) return null;
+    const downloaded = await this.documentStorageService.downloadFileBuffer(
+      this.documentStorageService.referenceForExistingObject(
+        storageKey,
+        { resourceType: 'company', resourceId: companyId },
+        'company-logo',
+      ),
+    );
+    const format = this.detectLogoBufferFormat(downloaded);
+    return format ? { buffer: downloaded, format } : null;
+  }
+
   private async embedCompanyLogo(
     pdfDoc: PDFDocument,
     filters: WeeklyBundleFilters,
   ): Promise<PDFImage | null> {
     try {
-      let logoBuffer: Buffer | null = null;
-      let isPng = false;
-      let isJpg = false;
-
-      const inlineUrl = String(filters.companyLogoUrl || '').trim();
-      const inlineMatch = /^data:image\/(png|jpe?g);base64,(.+)$/i.exec(
-        inlineUrl,
-      );
-      if (inlineMatch) {
-        logoBuffer = Buffer.from(inlineMatch[2], 'base64');
-        isPng = inlineMatch[1].toLowerCase() === 'png';
-        isJpg = !isPng;
-      } else {
-        let storageKey = filters.companyLogoStorageKey || null;
-        const contextCompanyId = requestContextStorage
-          .getStore()
-          ?.get('companyId');
-        const companyId =
-          (typeof contextCompanyId === 'string' && contextCompanyId) ||
-          filters.companyId;
-        if (!storageKey && companyId && this.dataSource) {
-          const repo = this.dataSource.getRepository(Company);
-          if (typeof repo?.createQueryBuilder === 'function') {
-            const row = await repo
-              .createQueryBuilder('company')
-              .select(['company.logo_storage_key', 'company.logo_url'])
-              .where('company.id = :id', { id: companyId })
-              .getOne();
-            if (row?.logo_storage_key) {
-              storageKey = row.logo_storage_key;
-            } else if (row?.logo_url) {
-              const rowMatch = /^data:image\/(png|jpe?g);base64,(.+)$/i.exec(
-                row.logo_url.trim(),
-              );
-              if (rowMatch) {
-                logoBuffer = Buffer.from(rowMatch[2], 'base64');
-                isPng = rowMatch[1].toLowerCase() === 'png';
-                isJpg = !isPng;
-              }
-            }
-          }
-        }
-        if (!logoBuffer && storageKey && companyId) {
-          const downloaded =
-            await this.documentStorageService.downloadFileBuffer(
-              this.documentStorageService.referenceForExistingObject(
-                storageKey,
-                { resourceType: 'company', resourceId: companyId },
-                'company-logo',
-              ),
-            );
-          if (downloaded.length > 0 && downloaded.length <= 2 * 1024 * 1024) {
-            logoBuffer = downloaded;
-            isPng =
-              downloaded.length >= 8 &&
-              downloaded[0] === 0x89 &&
-              downloaded[1] === 0x50;
-            isJpg =
-              !isPng &&
-              downloaded.length >= 3 &&
-              downloaded[0] === 0xff &&
-              downloaded[1] === 0xd8;
-          }
-        }
-      }
-
-      if (!logoBuffer) return null;
-      if (isPng) return await pdfDoc.embedPng(logoBuffer);
-      if (isJpg) return await pdfDoc.embedJpg(logoBuffer);
-      return null;
+      const payload = await this.resolveCompanyLogoPayload(filters);
+      if (!payload) return null;
+      return payload.format === 'png'
+        ? await pdfDoc.embedPng(payload.buffer)
+        : await pdfDoc.embedJpg(payload.buffer);
     } catch {
       return null;
     }

@@ -427,6 +427,33 @@ const EPI_VARIANT_B_CSS = `
   }
 `;
 
+function renderEpiSignatureProofHtml(assignment: EpiAssignmentPdfData): string {
+  const esc = escapeInstitutionalPdfHtml;
+  const signature = assignment.assinatura_entrega;
+  if (isAnonymisedWorker(assignment)) {
+    return '<div class="signature-text-proof">Assinatura registrada</div>';
+  }
+  if (isEpiPinSignature(signature)) {
+    return '<div class="signature-pin-badge">PIN confirmado</div>';
+  }
+  const inlineImage = extractSafeInlineSignatureImageDataUri(
+    signature?.signature_data,
+  );
+  if (inlineImage) {
+    return `<img class="signature-image" src="${esc(inlineImage)}" alt="Assinatura do trabalhador" />`;
+  }
+  const normalizedSigType = String(signature?.signature_type || '')
+    .trim()
+    .toLowerCase();
+  if (
+    normalizedSigType === 'acknowledgement' ||
+    normalizedSigType === 'simple'
+  ) {
+    return '<div class="signature-text-proof">Aceite eletrônico</div>';
+  }
+  return '<div class="signature-text-proof">Assinatura registrada</div>';
+}
+
 export function buildEpiAssignmentPdfHtml(
   assignment: EpiAssignmentPdfData,
   documentCode = buildEpiDocumentCode(assignment.id),
@@ -485,33 +512,7 @@ export function buildEpiAssignmentPdfHtml(
     { label: 'Status', value: 'Emitido' },
   ]);
 
-  const anonymised = isAnonymisedWorker(assignment);
-  const inlineImage = anonymised
-    ? null
-    : extractSafeInlineSignatureImageDataUri(signature?.signature_data);
-  const normalizedSigType = String(signature?.signature_type || '')
-    .trim()
-    .toLowerCase();
-
-  let signatureProofHtml: string;
-  if (anonymised) {
-    signatureProofHtml =
-      '<div class="signature-text-proof">Assinatura registrada</div>';
-  } else if (isEpiPinSignature(signature)) {
-    signatureProofHtml =
-      '<div class="signature-pin-badge">PIN confirmado</div>';
-  } else if (inlineImage) {
-    signatureProofHtml = `<img class="signature-image" src="${esc(inlineImage)}" alt="Assinatura do trabalhador" />`;
-  } else if (
-    normalizedSigType === 'acknowledgement' ||
-    normalizedSigType === 'simple'
-  ) {
-    signatureProofHtml =
-      '<div class="signature-text-proof">Aceite eletrônico</div>';
-  } else {
-    signatureProofHtml =
-      '<div class="signature-text-proof">Assinatura registrada</div>';
-  }
+  const signatureProofHtml = renderEpiSignatureProofHtml(assignment);
 
   const qrBlock = options.qrDataUri
     ? `<img class="validation-qr" src="${esc(options.qrDataUri)}" alt="QR Code para validação pública" />`
