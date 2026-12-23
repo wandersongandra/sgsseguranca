@@ -220,7 +220,7 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
     expect(printed).not.toContain("Restante");
     expect(printed).not.toMatch(/CRITICIDADE/i);
     expect(calls.some((c) => c.text.trim() === "STATUS")).toBe(false);
-    expect(doc.getNumberOfPages()).toBe(2);
+    expect(doc.getNumberOfPages()).toBe(1);
   });
 
   it("Training validity table disables semanticRules so future/past dates are not colored by relative time", async () => {

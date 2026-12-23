@@ -103,4 +103,26 @@ describe("drawDocumentHeader", () => {
     );
     expect(ctx.y).toBe(30);
   });
+
+  it("evita repetir Rascunho quando o status já é Rascunho e usa Sem validade oficial na segunda linha", () => {
+    const { ctx, doc } = createMockContext();
+    ctx.isDraft = true;
+
+    drawDocumentHeader(ctx, {
+      title: "RELATÓRIO DE AUDITORIA",
+      subtitle: "",
+      code: "AUD-2026-001",
+      status: "Rascunho",
+      company: "Empresa Demo · CNPJ 12.345.678/0001-99",
+    });
+
+    expect(doc.text).toHaveBeenCalledWith("Rascunho", 194, 14, { align: "right" });
+    expect(doc.text).toHaveBeenCalledWith("Sem validade oficial", 194, 18.5, {
+      align: "right",
+    });
+    const renderedStrings = doc.text.mock.calls
+      .flatMap((call) => (Array.isArray(call[0]) ? call[0] : [call[0]]))
+      .map(String);
+    expect(renderedStrings.some((s) => s.includes("12.345.678/0001-99"))).toBe(false);
+  });
 });

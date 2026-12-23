@@ -1,3 +1,4 @@
+import { jsPDF } from "jspdf";
 import { drawMetadataGrid } from "./MetadataGrid";
 import { baseTone, spacing, typography } from "../tokens/visualTokens";
 import type { PdfContext } from "../core/types";
@@ -75,26 +76,92 @@ describe("drawMetadataGrid", () => {
     expect(ctx.y).toBeGreaterThanOrEqual(22);
   });
 
-  it("aplica quebra suave em tokens longos para evitar estouro horizontal da celula", () => {
-    const { ctx, doc } = createMockContext();
-    const veryLongToken =
-      "CHAVESEMESPACO1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ9876543210TOKENFINAL";
+  it("mantém token de 120 caracteres dentro da célula sem inserir espaços (jsPDF real)", () => {
+    const doc = new jsPDF({ unit: "mm", format: "a4" });
+    const drawnTexts: Array<{ lines: string[]; x: number }> = [];
+    const origText = doc.text.bind(doc) as (...args: unknown[]) => unknown;
+    doc.text = ((text: string | string[], x: number, y: number, options?: unknown) => {
+      drawnTexts.push({
+        lines: Array.isArray(text) ? text.map(String) : [String(text)],
+        x,
+      });
+      return origText(text, x, y, options);
+    }) as typeof doc.text;
+
+    const ctx: PdfContext = {
+      doc: doc as unknown as PdfContext["doc"],
+      pageWidth: 210,
+      pageHeight: 297,
+      margin: 15,
+      contentWidth: 180,
+      y: 30,
+      theme: {
+        variant: "operational",
+        tone: baseTone,
+        typography,
+        spacing,
+      },
+    };
+    const token120 = "TOKEN120CHARS".padEnd(120, "X");
 
     drawMetadataGrid(ctx, {
-      title: "Quebra suave",
+      title: "Integridade de link",
       columns: 2,
       fields: [
-        { label: "Campo tecnico", value: veryLongToken },
+        { label: "Link", value: token120 },
         { label: "Apoio", value: "Valor curto" },
       ],
     });
 
-    const calls = doc.splitTextToSize.mock.calls
-      .map((call) => String(call[0]))
-      .filter((value) => value.includes("CHAVESEMESPACO1234567890"));
+    const tokenDraw = drawnTexts.find((entry) =>
+      entry.lines.join("").includes("TOKEN120CHARS"),
+    );
+    expect(tokenDraw).toBeDefined();
+    expect(tokenDraw!.lines.join("")).toBe(token120);
+    expect(tokenDraw!.lines.some((line) => line.includes(" "))).toBe(false);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(typography.body);
+    for (const line of tokenDraw!.lines) {
+      expect(doc.getTextWidth(line)).toBeLessThanOrEqual(90 - 7 + 0.5);
+    }
+  });
 
-    expect(calls.length).toBeGreaterThan(0);
-    expect(calls.some((value) => value.includes(" "))).toBe(true);
+  it("desenha barra de 8.8 mm e linha de uma linha com 12 mm de altura", () => {
+    const { ctx, doc } = createMockContext();
+    ctx.y = 30;
+
+    drawMetadataGrid(ctx, {
+      title: "Identificação",
+      columns: 2,
+      fields: [
+        { label: "Empresa", value: "Empresa Sintética" },
+        { label: "Status", value: "Ativo" },
+      ],
+    });
+
+    const outerRect = doc.rect.mock.calls[0];
+    const barRect = doc.rect.mock.calls[1];
+    expect(barRect?.[3]).toBeCloseTo(8.8, 2);
+    expect(outerRect?.[3]).toBeCloseTo(8.8 + 12, 2);
+  });
+
+  it("não imprime seção de grade quando todos os valores são '-'", () => {
+    const { ctx, doc } = createMockContext();
+    ctx.y = 30;
+
+    drawMetadataGrid(ctx, {
+      title: "Caracterização operacional",
+      columns: 2,
+      fields: [
+        { label: "Setor", value: "-" },
+        { label: "Equipamento", value: null },
+        { label: "Atividade", value: "" },
+      ],
+    });
+
+    expect(doc.rect).not.toHaveBeenCalled();
+    expect(doc.text).not.toHaveBeenCalled();
+    expect(ctx.y).toBe(30);
   });
 
   it("nunca trunca valores longos (10.000+ caracteres) e pagina integralmente sem reticencias", () => {

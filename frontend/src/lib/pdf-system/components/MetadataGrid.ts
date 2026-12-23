@@ -21,13 +21,13 @@ type MetadataGridOptions = {
   title: string;
   fields: MetadataField[];
   columns?: 2 | 3;
+  compact?: boolean;
 };
 
 type RowPadding = {
-  top: number;
-  bottom: number;
-  gap: number;
   baseOffset: number;
+  gap: number;
+  bottom: number;
 };
 
 type RowMetric = {
@@ -42,22 +42,20 @@ type RowGroup = {
   rowHeight: number;
 };
 
-const LABEL_LINE_HEIGHT = 3.6;
-const VALUE_LINE_HEIGHT = 4.8;
-const TITLE_BAR_HEIGHT = 10.5;
+const LABEL_LINE_HEIGHT = 2.9;
+const VALUE_LINE_HEIGHT = 3.81;
+const TITLE_BAR_HEIGHT = 8.8;
 
 const STANDARD_PADDING: RowPadding = {
-  top: 4.8,
-  bottom: 4.8,
-  gap: 1.8,
   baseOffset: 4.2,
+  gap: 1.5,
+  bottom: 3.4,
 };
 
 const COMPACT_PADDING: RowPadding = {
-  top: 3.1,
-  bottom: 3.1,
-  gap: 1.2,
-  baseOffset: 3.1,
+  baseOffset: 3.7,
+  gap: 1.1,
+  bottom: 2.6,
 };
 
 function resolveFieldToneColor(
@@ -71,43 +69,28 @@ function resolveFieldToneColor(
   return ctx.theme.tone.textPrimary;
 }
 
-function softWrapLongTokens(value: string, maxTokenLength = 26): string {
-  const splitIntoChunks = (segment: string): string[] => {
-    const chunks: string[] = [];
-    for (let i = 0; i < segment.length; i += maxTokenLength) {
-      chunks.push(segment.slice(i, i + maxTokenLength));
-    }
-    return chunks;
-  };
-
-  return value
-    .split("\n")
-    .map((line) =>
-      line
-        .split(/(\s+)/)
-        .map((segment) => {
-          if (!segment || /^\s+$/.test(segment) || segment.length <= maxTokenLength) {
-            return segment;
-          }
-          return splitIntoChunks(segment).join(" ");
-        })
-        .join(""),
-    )
-    .join("\n");
-}
-
 function computeRowHeight(
   labelLines: string[],
   valueLines: string[],
   padding: RowPadding,
 ): number {
-  return (
-    padding.top +
-    labelLines.length * LABEL_LINE_HEIGHT +
-    padding.gap +
-    valueLines.length * VALUE_LINE_HEIGHT +
-    padding.bottom
-  );
+  const labelCount = labelLines.length;
+  const valueCount = valueLines.length;
+  if (labelCount === 0 && valueCount === 0) {
+    return padding.baseOffset + padding.bottom;
+  }
+  if (valueCount === 0) {
+    const lastLabelBaseline =
+      padding.baseOffset + Math.max(0, labelCount - 1) * LABEL_LINE_HEIGHT;
+    return lastLabelBaseline + padding.bottom;
+  }
+  const valueStartOffset =
+    labelCount > 0
+      ? padding.baseOffset + labelCount * LABEL_LINE_HEIGHT + padding.gap
+      : padding.baseOffset;
+  const lastValueBaseline =
+    valueStartOffset + Math.max(0, valueCount - 1) * VALUE_LINE_HEIGHT;
+  return lastValueBaseline + padding.bottom;
 }
 
 function splitTallRowGroup(
@@ -124,13 +107,13 @@ function splitTallRowGroup(
     ...group.rowData.map((cell) => cell.labelLines.length),
   );
   const overhead =
-    padding.top +
+    padding.baseOffset +
     maxLabelLines * LABEL_LINE_HEIGHT +
     padding.gap +
     padding.bottom;
   const maxLinesPerChunk = Math.max(
     1,
-    Math.floor((maxRowHeight - overhead) / VALUE_LINE_HEIGHT),
+    Math.floor((maxRowHeight - overhead) / VALUE_LINE_HEIGHT) + 1,
   );
   const totalLines = Math.max(
     1,
@@ -159,7 +142,7 @@ function splitTallRowGroup(
     chunks.push({
       rowFields: group.rowFields,
       rowData: chunkData,
-      rowHeight: Math.max(...chunkData.map((x) => x.rowHeight), 11),
+      rowHeight: Math.max(...chunkData.map((x) => x.rowHeight)),
     });
   }
   return chunks;
@@ -173,22 +156,18 @@ function measureRowGroups(
   padding: RowPadding,
 ): RowGroup[] {
   const { doc, theme } = ctx;
+  const innerWidth = Math.max(12, colWidth - 7);
   const rowMetrics: RowMetric[] = fields.map((field) => {
-    const safeLabel = softWrapLongTokens(field.label.toUpperCase());
-    const safeValue = softWrapLongTokens(sanitize(field.value));
+    const safeLabel = field.label.toUpperCase();
+    const safeValue = sanitize(field.value);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(theme.typography.caption);
-    const labelLines = doc.splitTextToSize(safeLabel, colWidth - 10) as string[];
+    const labelLines = doc.splitTextToSize(safeLabel, innerWidth) as string[];
     const measureTone = Boolean(field.tone && field.tone !== "default");
     doc.setFont("helvetica", measureTone ? "bold" : "normal");
     doc.setFontSize(theme.typography.body);
-    const valueLines = doc.splitTextToSize(safeValue, colWidth - 10) as string[];
-    const rowHeight =
-      padding.top +
-      labelLines.length * LABEL_LINE_HEIGHT +
-      padding.gap +
-      valueLines.length * VALUE_LINE_HEIGHT +
-      padding.bottom;
+    const valueLines = doc.splitTextToSize(safeValue, innerWidth) as string[];
+    const rowHeight = computeRowHeight(labelLines, valueLines, padding);
     return { labelLines, valueLines, rowHeight };
   });
 
@@ -204,7 +183,7 @@ function measureRowGroups(
     const group: RowGroup = {
       rowFields,
       rowData,
-      rowHeight: Math.max(...rowData.map((x) => x.rowHeight), 11),
+      rowHeight: Math.max(...rowData.map((x) => x.rowHeight)),
     };
     groups.push(...splitTallRowGroup(group, maxRowHeight, padding));
   }
@@ -231,7 +210,7 @@ function renderMetadataChunk(
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8.5);
   doc.setTextColor(255, 255, 255);
-  doc.text(title.toUpperCase(), margin + 3.5, ctx.y + 6.8);
+  doc.text(title.toUpperCase(), margin + 3.5, ctx.y + 6);
 
   let cursorY = ctx.y + TITLE_BAR_HEIGHT;
   chunk.forEach((row, rowIndex) => {
@@ -261,7 +240,9 @@ function renderMetadataChunk(
         doc.setFontSize(theme.typography.body);
         doc.setTextColor(...resolveFieldToneColor(ctx, field.tone));
         const valueStart =
-          baseY + data.labelLines.length * LABEL_LINE_HEIGHT + padding.gap;
+          data.labelLines.length > 0
+            ? baseY + data.labelLines.length * LABEL_LINE_HEIGHT + padding.gap
+            : baseY;
         doc.text(data.valueLines, baseX, valueStart);
       }
     });
@@ -318,7 +299,7 @@ function collectFittingChunk(
 ): { chunk: RowGroup[]; nextCursor: number } {
   const chunk: RowGroup[] = [];
   let cursor = startIndex;
-  let consumedHeight = 12;
+  let consumedHeight = TITLE_BAR_HEIGHT;
 
   while (cursor < rowGroups.length) {
     const next = rowGroups[cursor];
@@ -458,8 +439,8 @@ function ensureRowOrShortGridFits(
   const nextRow = rowGroups[cursor];
   if (
     nextRow &&
-    12 + nextRow.rowHeight > availableHeight &&
-    12 + nextRow.rowHeight <= freshPageAvailableHeight &&
+    TITLE_BAR_HEIGHT + nextRow.rowHeight > availableHeight &&
+    TITLE_BAR_HEIGHT + nextRow.rowHeight <= freshPageAvailableHeight &&
     ctx.y > topBound
   ) {
     startNewPage(ctx);
@@ -469,20 +450,28 @@ function ensureRowOrShortGridFits(
 }
 
 export function drawMetadataGrid(ctx: PdfContext, options: MetadataGridOptions) {
+  if (
+    !options.fields.length ||
+    options.fields.every((field) => sanitize(field.value) === "-")
+  ) {
+    return;
+  }
+
   const columns = options.columns || 2;
   const colWidth = ctx.contentWidth / columns;
+  const padding = options.compact ? COMPACT_PADDING : STANDARD_PADDING;
   const rowGroups = measureRowGroups(
     ctx,
     options.fields,
     columns,
     colWidth,
-    STANDARD_PADDING,
+    padding,
   );
 
   let cursor = 0;
   let isContinuation = false;
   while (cursor < rowGroups.length) {
-    ensureSpace(ctx, 24);
+    ensureSpace(ctx, 21);
     let availableHeight = getRemainingHeight(ctx);
     const topBound = getTopBound(ctx);
     const freshPageAvailableHeight = ctx.pageHeight - PDF_SAFE_BOTTOM - topBound;
@@ -525,7 +514,7 @@ export function drawMetadataGrid(ctx: PdfContext, options: MetadataGridOptions) 
       chunk,
       isContinuation ? `${options.title} (continuação)` : options.title,
       colWidth,
-      STANDARD_PADDING,
+      padding,
     );
     isContinuation = true;
   }

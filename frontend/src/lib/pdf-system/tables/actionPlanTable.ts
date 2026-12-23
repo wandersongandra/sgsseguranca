@@ -17,7 +17,7 @@ export function drawActionPlanTable(
   options?: { semanticRules?: boolean | SemanticRulesConfig },
 ) {
   if (!rows.length) return;
-  const tableWidth = ctx.contentWidth - 4;
+  const tableWidth = ctx.contentWidth;
   const actionColumnWidth = 88;
   const ownerColumnWidth = 34;
   const dueDateColumnWidth = 19;

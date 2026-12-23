@@ -1,3 +1,4 @@
+import { jsPDF } from 'jspdf';
 import { applyDocumentFooter, applyDraftWatermark } from './pagination';
 
 const PORTRAIT_CONSUMERS = [
@@ -30,7 +31,7 @@ const STANDARD_PORTRAIT_TRACE: unknown[][] = [
   ['setTextColor', 15, 23, 42],
   ['text', 'Emitido pelo SGS', 12, PORTRAIT_PRIMARY_TEXT_Y],
   ['setFont', 'courier', 'normal'],
-  ['setFontSize', 6.6],
+  ['setFontSize', 7],
   ['setTextColor', 10, 11, 12],
   ['text', 'ID SYNTHETIC', 105, PORTRAIT_PRIMARY_TEXT_Y, { align: 'center' }],
   ['setFont', 'helvetica', 'normal'],
@@ -135,14 +136,65 @@ describe('PDF-PAG-001/013 — governança do footer do core PDF', () => {
     ]);
   });
 
+  it('desenha marca d’água RASCUNHO inteiramente dentro da página em portrait e landscape (jsPDF real)', () => {
+    for (const [orientation, width, height] of [
+      ['portrait', 210, 297],
+      ['landscape', 297, 210],
+    ] as const) {
+      const doc = new jsPDF({ orientation, unit: 'mm', format: 'a4' });
+      const textCalls: Array<{ text: string; x: number; y: number; options?: { align?: string; angle?: number } }> = [];
+      const origText = doc.text.bind(doc) as (...args: unknown[]) => unknown;
+      doc.text = ((text: string | string[], x: number, y: number, options?: { align?: string; angle?: number }) => {
+        textCalls.push({ text: Array.isArray(text) ? text.join(' ') : String(text), x, y, options });
+        return origText(text, x, y, options);
+      }) as typeof doc.text;
+
+      applyDraftWatermark({
+        doc: doc as never,
+        pageWidth: width,
+        pageHeight: height,
+      } as never);
+
+      const watermark = textCalls.find((call) => call.text === 'RASCUNHO');
+      expect(watermark).toBeDefined();
+      expect(watermark?.options?.angle).toBe(45);
+      expect(watermark?.options?.align).toBeUndefined();
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(90);
+      const t = doc.getTextWidth('RASCUNHO');
+      const c = 90 * 0.3528 * 0.72;
+      const cos45 = Math.SQRT1_2;
+      const x0 = watermark!.x;
+      const y0 = watermark!.y;
+      const corners = [
+        [x0, y0],
+        [x0 + t * cos45, y0 - t * cos45],
+        [x0 - c * cos45, y0 - c * cos45],
+        [x0 + (t - c) * cos45, y0 - (t + c) * cos45],
+      ];
+      for (const [cx, cy] of corners) {
+        expect(cx).toBeGreaterThanOrEqual(0);
+        expect(cx).toBeLessThanOrEqual(width);
+        expect(cy).toBeGreaterThanOrEqual(0);
+        expect(cy).toBeLessThanOrEqual(height);
+      }
+    }
+  });
+
   it('mantém o aviso de rascunho em uma linha dentro da área do rodapé', () => {
-    const draftTextCalls = traceDraftWatermark().filter(
+    const trace = traceDraftWatermark();
+    const watermarkCalls = trace.filter(
+      ([name, content]) => name === 'text' && content === 'RASCUNHO',
+    );
+    const disclaimerCalls = trace.filter(
       ([name, content]) =>
         name === 'text' && content === 'RASCUNHO — NÃO É DOCUMENTO OFICIAL',
     );
 
-    expect(draftTextCalls).toHaveLength(2);
-    expect(draftTextCalls[1]).toEqual([
+    expect(watermarkCalls).toHaveLength(1);
+    expect(disclaimerCalls).toHaveLength(1);
+    expect(disclaimerCalls[0]).toEqual([
       'text',
       'RASCUNHO — NÃO É DOCUMENTO OFICIAL',
       105,

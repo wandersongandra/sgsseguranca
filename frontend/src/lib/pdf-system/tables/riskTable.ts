@@ -170,6 +170,8 @@ export function drawRiskTable(
 
   autoTable(doc, {
     startY: ctx.y + 7.6,
+    tableWidth,
+    rowPageBreak: "avoid",
     margin: {
       left: margin,
       right: margin,

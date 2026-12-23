@@ -232,6 +232,7 @@ function drawAprOperationalHeader(
 
   autoTable(doc, {
     startY: ctx.y,
+    rowPageBreak: "avoid",
     margin: {
       left: margin,
       right: margin,
@@ -298,6 +299,7 @@ function drawAprSummaryRow(
   const colW = Number((contentWidth / 7).toFixed(2));
   autoTable(doc, {
     startY: ctx.y,
+    rowPageBreak: "avoid",
     margin: {
       left: margin,
       right: margin,
@@ -406,6 +408,7 @@ function drawAprComplementaryInfo(
   const quarterW = Number((contentWidth / 4).toFixed(2));
   autoTable(doc, {
     startY: ctx.y,
+    rowPageBreak: "avoid",
     margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
     theme: "grid",
     styles: autoTableBaseStyles(),
@@ -434,6 +437,7 @@ function drawAprComplementaryInfo(
     drawSectionBanner(ctx, `Participantes (${participants.length})`);
     autoTable(doc, {
       startY: ctx.y,
+      rowPageBreak: "avoid",
       margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
       showHead: "everyPage",
       theme: "grid",
@@ -495,6 +499,7 @@ function drawAprComplementaryInfo(
     drawSectionBanner(ctx, `Atividades previstas (${activities.length})`);
     autoTable(doc, {
       startY: ctx.y,
+      rowPageBreak: "avoid",
       margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
       showHead: "everyPage",
       theme: "grid",
@@ -529,6 +534,7 @@ function drawAprComplementaryInfo(
     );
     autoTable(doc, {
       startY: ctx.y,
+      rowPageBreak: "avoid",
       margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
       showHead: "everyPage",
       theme: "grid",
@@ -562,6 +568,7 @@ function drawAprComplementaryInfo(
     drawSectionBanner(ctx, `Ferramentas (${tools.length})`);
     autoTable(doc, {
       startY: ctx.y,
+      rowPageBreak: "avoid",
       margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
       showHead: "everyPage",
       theme: "grid",
@@ -598,6 +605,7 @@ function drawAprComplementaryInfo(
     drawSectionBanner(ctx, `Máquinas e equipamentos (${machines.length})`);
     autoTable(doc, {
       startY: ctx.y,
+      rowPageBreak: "avoid",
       margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
       showHead: "everyPage",
       theme: "grid",
@@ -634,6 +642,7 @@ function drawAprComplementaryInfo(
     drawSectionBanner(ctx, `Riscos do catálogo identificados (${risks.length})`);
     autoTable(doc, {
       startY: ctx.y,
+      rowPageBreak: "avoid",
       margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
       showHead: "everyPage",
       theme: "grid",
@@ -679,6 +688,7 @@ function drawAprRiskMatrixReference(ctx: PdfContext, autoTable: AutoTableFn) {
 
   autoTable(doc, {
     startY: ctx.y,
+    rowPageBreak: "avoid",
     margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
     theme: "grid",
     styles: {
@@ -716,6 +726,7 @@ function drawAprRiskMatrixReference(ctx: PdfContext, autoTable: AutoTableFn) {
 
   autoTable(doc, {
     startY: ctx.y,
+    rowPageBreak: "avoid",
     margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
     theme: "grid",
     styles: {
@@ -812,6 +823,7 @@ function drawAprRiskMatrixReference(ctx: PdfContext, autoTable: AutoTableFn) {
 
   autoTable(doc, {
     startY: ctx.y,
+    rowPageBreak: "avoid",
     margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
     theme: "grid",
     styles: {
@@ -904,6 +916,7 @@ function drawAprApprovalStepsHistory(
 
   autoTable(doc, {
     startY: ctx.y,
+    rowPageBreak: "avoid",
     margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
     showHead: "everyPage",
     theme: "grid",
@@ -976,6 +989,7 @@ function drawAprApprovalAndAudit(
     }
     autoTable(doc, {
       startY: ctx.y,
+      rowPageBreak: "avoid",
       margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
       theme: "grid",
       styles: autoTableBaseStyles(),
@@ -1017,6 +1031,7 @@ function drawAprApprovalAndAudit(
     }
     autoTable(doc, {
       startY: ctx.y,
+      rowPageBreak: "avoid",
       margin: { left: margin, right: margin, top: ctx.pageTop ?? margin, bottom: 20 },
       theme: "grid",
       styles: autoTableBaseStyles(),

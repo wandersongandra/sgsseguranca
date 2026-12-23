@@ -53,24 +53,6 @@ type ValidationPanelLayout = {
   height: number;
 };
 
-function wrapLongToken(value: string, chunk = 34): string {
-  const source = String(value || "").trim();
-  if (!source) return "";
-  return source
-    .split(/(\s+)/)
-    .map((part) => {
-      if (!part || /^\s+$/.test(part) || part.length <= chunk) return part;
-      const slices: string[] = [];
-      for (let i = 0; i < part.length; i += chunk) {
-        slices.push(part.slice(i, i + chunk));
-      }
-      return slices.join(" ");
-    })
-    .join("")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 /**
  * Quebra texto em linhas cuja largura medida (doc.getTextWidth) nunca excede
  * maxWidth. Palavras longas (códigos, URLs) são quebradas caractere a caractere.
@@ -230,12 +212,9 @@ function measureValidationPanelLayout(
   let hashLines: string[] = [];
   if (hash) {
     doc.setFont("courier", "normal");
-    doc.setFontSize(5.8);
-    hashLines = doc.splitTextToSize(
-      `Hash: ${wrapLongToken(hash, 28)}`,
-      textWidth,
-    ) as string[];
-    lastBaseline = hashYOffset + Math.max(0, hashLines.length - 1) * 3;
+    doc.setFontSize(7);
+    hashLines = wrapTextToWidth(doc, `Hash: ${hash}`, textWidth);
+    lastBaseline = hashYOffset + Math.max(0, hashLines.length - 1) * 3.1;
   }
 
   return {

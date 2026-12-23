@@ -1,3 +1,5 @@
+import { jsPDF } from "jspdf";
+import autoTableReal from "jspdf-autotable";
 import { drawSemanticTable } from "./SemanticTable";
 import { baseTone, spacing, typography } from "../tokens/visualTokens";
 import type { AutoTableFn, PdfContext } from "../core/types";
@@ -75,24 +77,58 @@ describe("drawSemanticTable", () => {
     expect(ctx.y).toBeGreaterThanOrEqual(22);
   });
 
-  it("aplica quebra suave em tokens longos para evitar texto vazando da celula", () => {
-    const { ctx, autoTable } = createMockContext();
-    const veryLongToken =
-      "SEMESPACO1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZTOKENFINAL";
+  it("mantém token de 120 caracteres dentro da célula sem inserir espaços e evita quebra de linha no meio (jsPDF real)", () => {
+    const doc = new jsPDF({ unit: "mm", format: "a4" });
+    const ctx: PdfContext = {
+      doc: doc as unknown as PdfContext["doc"],
+      pageWidth: 210,
+      pageHeight: 297,
+      margin: 15,
+      contentWidth: 180,
+      y: 30,
+      theme: {
+        variant: "operational",
+        tone: baseTone,
+        typography,
+        spacing,
+      },
+    };
+    const token120 = `https://app.sgsseguranca.invalid/validar/CHK-2026-001?token=${"A".repeat(60)}`;
+    expect(token120.length).toBeGreaterThanOrEqual(120);
 
-    drawSemanticTable(ctx, {
-      title: "Tabela de risco",
-      head: [["Controle"]],
-      body: [[veryLongToken]],
-      autoTable: autoTable as unknown as AutoTableFn,
+    const capturedCellLines: string[] = [];
+    const autoTableSpy = jest.fn((targetDoc: PdfContext["doc"], opts: Record<string, unknown>) => {
+      expect(opts.rowPageBreak).toBe("avoid");
+      autoTableReal(targetDoc as never, {
+        ...opts,
+        didDrawCell: (data: {
+          section: string;
+          column: { index: number };
+          cell: { text: string[] };
+        }) => {
+          if (data.section === "body" && data.column.index === 0) {
+            capturedCellLines.push(...data.cell.text);
+          }
+        },
+      } as never);
     });
 
-    const options = autoTable.mock.calls[0]?.[1] as {
-      body?: Array<Array<string | number>>;
-    };
-    const firstCell = String(options.body?.[0]?.[0] || "");
+    drawSemanticTable(ctx, {
+      title: "Tabela de controle",
+      head: [["Link", "Status"]],
+      body: [[token120, "Ativo"]],
+      autoTable: autoTableSpy as unknown as AutoTableFn,
+      overrides: { columnStyles: { 0: { cellWidth: 60 }, 1: { cellWidth: 120 } } },
+    });
 
-    expect(firstCell).toContain(" ");
+    expect(capturedCellLines.length).toBeGreaterThan(1);
+    expect(capturedCellLines.join("")).toBe(token120);
+    expect(capturedCellLines.some((line) => line.includes(" "))).toBe(false);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.2);
+    for (const line of capturedCellLines) {
+      expect(doc.getTextWidth(line)).toBeLessThanOrEqual(60);
+    }
   });
 
   it("repete o titulo com sufixo de continuacao em pagina adicional da tabela", () => {

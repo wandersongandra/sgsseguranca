@@ -13,6 +13,7 @@ import {
   createPdfContext,
   drawPtBlueprint,
   formatDateTime,
+  resolveCompanyNameWithoutCnpj,
   sanitize,
 } from "@/lib/pdf-system";
 
@@ -60,7 +61,11 @@ export async function generatePtPdf(
   });
 
   // Fetch company logo if available
-  const company = (pt as Pt & { company?: { logo_url?: string } }).company;
+  const company = (
+    pt as Pt & {
+      company?: { logo_url?: string; razao_social?: string; cnpj?: string };
+    }
+  ).company;
   const logoUrl = await resolveCompanyLogoDataUrl(company);
 
   ctx.y = applyInstitutionalDocumentHeader(ctx, {
@@ -71,10 +76,9 @@ export async function generatePtPdf(
     date: formatDateTime(pt.data_hora_inicio),
     status: sanitize(pt.status),
     version: "1",
-    company: sanitize(
-      (pt as Pt & { company?: { razao_social?: string } }).company
-        ?.razao_social || pt.company_id,
-    ),
+    company:
+      resolveCompanyNameWithoutCnpj(company?.razao_social, company?.cnpj) ||
+      "Empresa",
     site: sanitize(pt.site?.nome),
     logoUrl,
   });

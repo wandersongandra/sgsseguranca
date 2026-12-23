@@ -152,39 +152,6 @@ function parseDocumentDate(value: string): Date | null {
   return parsed;
 }
 
-export function wrapLongTokens(value: string, maxTokenLength = 32): string {
-  const chunkSize =
-    Number.isSafeInteger(maxTokenLength) && maxTokenLength > 0
-      ? maxTokenLength
-      : 32;
-  const splitIntoChunks = (segment: string): string[] => {
-    const chunks: string[] = [];
-    for (let i = 0; i < segment.length; i += chunkSize) {
-      chunks.push(segment.slice(i, i + chunkSize));
-    }
-    return chunks;
-  };
-
-  return value
-    .split("\n")
-    .map((line) =>
-      line
-        .split(/(\s+)/)
-        .map((segment) => {
-          if (
-            !segment ||
-            /^\s+$/.test(segment) ||
-            segment.length <= chunkSize
-          ) {
-            return segment;
-          }
-          return splitIntoChunks(segment).join(" ");
-        })
-        .join(""),
-    )
-    .join("\n");
-}
-
 export function sanitize(value?: string | number | boolean | null): string {
   if (value === undefined || value === null || value === "") return "-";
 
@@ -220,22 +187,45 @@ export function sanitize(value?: string | number | boolean | null): string {
     .join("\n")
     .trim();
 
-  const wrapped = wrapLongTokens(collapsed);
-  return wrapped || "-";
+  return collapsed || "-";
 }
 
 export function formatDate(value?: string | null): string {
   if (!value) return "-";
-  const date = parseDocumentDate(value);
+  const raw = String(value).trim();
+  const dateOnlyMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:T00:00:00(?:\.000)?Z)?$/);
+  if (dateOnlyMatch) {
+    const [, year, month, day] = dateOnlyMatch;
+    return `${day}/${month}/${year}`;
+  }
+  const date = parseDocumentDate(raw);
   if (!date) return String(value);
-  return date.toLocaleDateString("pt-BR");
+  return date.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
 }
 
 export function formatDateTime(value?: string | null): string {
   if (!value) return "-";
-  const date = parseDocumentDate(value);
+  const raw = String(value).trim();
+  const dateOnlyMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (dateOnlyMatch) {
+    const [, year, month, day] = dateOnlyMatch;
+    return `${day}/${month}/${year} 00:00`;
+  }
+  const date = parseDocumentDate(raw);
   if (!date) return String(value);
-  return date.toLocaleString("pt-BR");
+  const parts = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value ?? "";
+  const hour = get("hour") === "24" ? "00" : get("hour");
+  return `${get("day")}/${get("month")}/${get("year")} ${hour}:${get("minute")}`;
 }
 
 export function slugify(value: string): string {

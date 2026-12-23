@@ -75,4 +75,24 @@ describe("drawNarrativeSection", () => {
     );
     expect(ctx.y).toBeGreaterThan(22);
   });
+
+  it("usa barra de 8.8 mm, texto em margin + 3.5, primeira baseline em 13.8 e 3.6 após a última baseline", () => {
+    const { ctx, doc } = createMockContext();
+    ctx.y = 40;
+
+    drawNarrativeSection(ctx, {
+      title: "Resumo",
+      content: "Linha única\nSegunda linha",
+    });
+
+    const outerRect = doc.rect.mock.calls[0];
+    const barRect = doc.rect.mock.calls[1];
+    expect(barRect?.[3]).toBeCloseTo(8.8, 2);
+    expect(outerRect?.[3]).toBeCloseTo(13.8 + 3.81 + 3.6, 2);
+    expect(doc.text).toHaveBeenCalledWith(
+      ["Linha única", "Segunda linha"],
+      ctx.margin + 3.5,
+      40 + 13.8,
+    );
+  });
 });
