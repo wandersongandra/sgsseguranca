@@ -1,3 +1,5 @@
+import { PDFDocument } from 'pdf-lib';
+import { PDFParse } from 'pdf-parse';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import { DossiersService } from '../../src/modules/dossiers/dossiers.service';
 import {
@@ -9,6 +11,7 @@ import {
   expectPrintedValidationUrlValid,
   expectRenderedPdf,
   expectStoredForYears,
+  extractPrintedValidationTarget,
   type FlowActor,
   PDF_MINIMAL,
   SIGNATURE_DATA_URL,
@@ -610,6 +613,18 @@ describeFlows(
           },
         );
         expect(dossier.buffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+        const loadedDossierPdf = await PDFDocument.load(dossier.buffer);
+        expect(loadedDossierPdf.getPageCount()).toBe(2);
+        const dossierParser = new PDFParse({ data: dossier.buffer });
+        try {
+          const parsedTarget = extractPrintedValidationTarget(
+            (await dossierParser.getText()).text,
+          );
+          expect(parsedTarget?.token).toHaveLength(43);
+          expect(parsedTarget?.token).not.toContain('.');
+        } finally {
+          await dossierParser.destroy();
+        }
         await expectPrintedValidationUrlValid(kit, dossier.buffer, {
           document: 'Dossiê do colaborador (backend jsPDF)',
         });

@@ -84,4 +84,32 @@ describe('PublicCatsController', () => {
       publicValidationGrantService.assertActiveToken,
     ).not.toHaveBeenCalled();
   });
+
+  it('aceita token curto de 43 caracteres sem pontos', async () => {
+    const shortToken = Buffer.from(
+      '11111111111141118111111111111111abcdef0123456789abcdef0123456789',
+      'hex',
+    ).toString('base64url');
+    (catsService.validateByCode as jest.Mock).mockResolvedValue({
+      valid: true,
+      code: 'CAT-2026-ABCDEF12',
+    });
+    (
+      publicValidationGrantService.assertActiveToken as jest.Mock
+    ).mockResolvedValue({
+      jti: 'grant-1',
+      code: 'CAT-2026-ABCDEF12',
+      companyId: 'tenant-1',
+    });
+
+    await expect(
+      controller.validateByCode({
+        code: 'CAT-2026-ABCDEF12',
+        token: shortToken,
+      }),
+    ).resolves.toEqual({
+      valid: true,
+      code: 'CAT-2026-ABCDEF12',
+    });
+  });
 });

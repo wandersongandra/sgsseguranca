@@ -115,7 +115,7 @@ jobs:
       FLOWS_VOLUME: '2'
       FLOWS_CONCURRENCY: '1'
       FLOWS_REPEAT: '1'
-      NEXT_PUBLIC_APP_URL: https://sgs.test.invalid
+      NEXT_PUBLIC_APP_URL: https://app.sgsseguranca.invalid
 
     steps:
       - name: Checkout

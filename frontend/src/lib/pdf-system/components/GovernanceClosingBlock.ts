@@ -32,6 +32,26 @@ type ClosingPalette = {
 };
 
 const SIGNATURE_ROW_HEIGHT = 14.5;
+const VALIDATION_QR_SIZE = 23;
+const VALIDATION_QR_X_OFFSET = 4.5;
+const VALIDATION_QR_Y_OFFSET = 8;
+const VALIDATION_TEXT_X_OFFSET =
+  VALIDATION_QR_X_OFFSET + VALIDATION_QR_SIZE + 4;
+const VALIDATION_TEXT_RIGHT_PADDING = 4;
+
+type ValidationPanelLayout = {
+  textXOffset: number;
+  textWidth: number;
+  subtitleLines: string[];
+  subtitleYOffset: number;
+  codeLines: string[];
+  codeYOffset: number;
+  urlLines: string[];
+  urlYOffset: number;
+  hashLines: string[];
+  hashYOffset: number;
+  height: number;
+};
 
 function wrapLongToken(value: string, chunk = 34): string {
   const source = String(value || "").trim();
@@ -163,48 +183,74 @@ function estimateSignaturePanelHeight(signatures: AuthoritySignature[]) {
   return 8 + signatures.length * SIGNATURE_ROW_HEIGHT + 2;
 }
 
-function estimateValidationPanelHeight(
+function measureValidationPanelLayout(
   ctx: PdfContext,
   width: number,
   subtitle: string,
   code: string,
   hash?: string,
   url?: string,
-) {
-  const textWidth = Math.max(35, width - 32);
-  const subtitleLines = subtitle
-    ? (ctx.doc.splitTextToSize(subtitle, textWidth) as string[])
-    : [];
-  ctx.doc.setFont("helvetica", "bold");
-  ctx.doc.setFontSize(ctx.theme.typography.bodySm);
+): ValidationPanelLayout {
+  const { doc, theme } = ctx;
+  const textXOffset = VALIDATION_TEXT_X_OFFSET;
+  const textWidth = width - textXOffset - VALIDATION_TEXT_RIGHT_PADDING;
+
+  let subtitleLines: string[] = [];
+  const subtitleYOffset = VALIDATION_QR_Y_OFFSET + 2.6;
+  if (subtitle) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(theme.typography.bodySm);
+    subtitleLines = doc.splitTextToSize(subtitle, textWidth) as string[];
+  }
+
+  const codeYOffset = subtitleLines.length
+    ? VALIDATION_QR_Y_OFFSET + 3 + subtitleLines.length * 3.5 + 3
+    : VALIDATION_QR_Y_OFFSET + 2.6;
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(theme.typography.bodySm);
   const codeLines = wrapTextToWidth(
-    ctx.doc,
+    doc,
     `Código: ${sanitize(code)}`,
     textWidth,
   );
-  const urlLines = url
-    ? (() => {
-        ctx.doc.setFont("helvetica", "normal");
-        ctx.doc.setFontSize(6.5);
-        return wrapUrlToWidth(ctx.doc, url, textWidth);
-      })()
-    : [];
-  const hashLines = hash
-    ? (ctx.doc.splitTextToSize(
-        `Hash: ${wrapLongToken(hash, 28)}`,
-        textWidth,
-      ) as string[])
-    : [];
+  let lastBaseline = codeYOffset + Math.max(0, codeLines.length - 1) * 3.5;
 
-  return Math.max(
-    40,
-    13 +
-      subtitleLines.length * 3.4 +
-      codeLines.length * 3.4 +
-      urlLines.length * 3.1 +
-      hashLines.length * 3 +
-      11,
-  );
+  const urlYOffset = codeYOffset + codeLines.length * 3.5 + 1.5;
+  let urlLines: string[] = [];
+  let nextYOffset = urlYOffset;
+  if (url) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.5);
+    urlLines = wrapUrlToWidth(doc, url, textWidth);
+    lastBaseline = urlYOffset + Math.max(0, urlLines.length - 1) * 3.1;
+    nextYOffset = urlYOffset + urlLines.length * 3.1 + 1.2;
+  }
+
+  const hashYOffset = nextYOffset;
+  let hashLines: string[] = [];
+  if (hash) {
+    doc.setFont("courier", "normal");
+    doc.setFontSize(5.8);
+    hashLines = doc.splitTextToSize(
+      `Hash: ${wrapLongToken(hash, 28)}`,
+      textWidth,
+    ) as string[];
+    lastBaseline = hashYOffset + Math.max(0, hashLines.length - 1) * 3;
+  }
+
+  return {
+    textXOffset,
+    textWidth,
+    subtitleLines,
+    subtitleYOffset,
+    codeLines,
+    codeYOffset,
+    urlLines,
+    urlYOffset,
+    hashLines,
+    hashYOffset,
+    height: Math.max(40, lastBaseline + 8),
+  };
 }
 
 function getMaxSignatureRows(availableBodyHeight: number) {
@@ -340,12 +386,9 @@ function drawValidationPanel(
   y: number,
   width: number,
   height: number,
-  subtitle: string,
-  code: string,
-  hash: string | undefined,
+  validationLayout: ValidationPanelLayout,
   qrDataUrl: string,
   draft: boolean,
-  url?: string,
 ) {
   const { doc, theme } = ctx;
 
@@ -354,42 +397,17 @@ function drawValidationPanel(
   doc.setFont("helvetica", "bold");
   doc.setFontSize(theme.typography.caption);
   doc.setTextColor(...theme.tone.textMuted);
-  doc.text("VERIFICAÇÃO DO DOCUMENTO", x + 4.5, y + 4.8);
+  doc.text("VERIFICAÇÃO DO DOCUMENTO", x + VALIDATION_QR_X_OFFSET, y + 4.8);
 
-  const qrSize = 23;
-  const qrX = x + 4.5;
-  const qrY = y + 8;
+  const qrSize = VALIDATION_QR_SIZE;
+  const qrX = x + VALIDATION_QR_X_OFFSET;
+  const qrY = y + VALIDATION_QR_Y_OFFSET;
   doc.addImage(qrDataUrl, "PNG", qrX, qrY, qrSize, qrSize);
   doc.setDrawColor(...theme.tone.border);
   doc.setLineWidth(0.16);
   doc.rect(qrX - 0.8, qrY - 0.8, qrSize + 1.6, qrSize + 1.6, "S");
 
-  const textX = qrX + qrSize + 4;
-  const textWidth = width - (textX - x) - 4;
-  const subtitleLines = subtitle
-    ? (doc.splitTextToSize(subtitle, textWidth) as string[])
-    : [];
-  // Quebra o código pela largura real disponível (getTextWidth), sem
-  // ultrapassar a borda da caixa de verificação. Mede com a mesma fonte/corpo do desenho.
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(theme.typography.bodySm);
-  const codeLines = wrapTextToWidth(doc, `Código: ${sanitize(code)}`, textWidth);
-  const hashLines = hash
-    ? (doc.splitTextToSize(
-        `Hash: ${wrapLongToken(hash, 28)}`,
-        textWidth,
-      ) as string[])
-    : [];
-
-  drawValidationTextLines(ctx, {
-    textX,
-    textWidth,
-    qrY,
-    subtitleLines,
-    codeLines,
-    hashLines,
-    url,
-  });
+  drawValidationTextLines(ctx, x, y, validationLayout);
 
   drawValidationStatus(ctx, x, y, height, draft);
 }
@@ -410,51 +428,38 @@ function drawValidationFrame(
 
 function drawValidationTextLines(
   ctx: PdfContext,
-  params: {
-    textX: number;
-    textWidth: number;
-    qrY: number;
-    subtitleLines: string[];
-    codeLines: string[];
-    hashLines: string[];
-    url?: string;
-  },
+  x: number,
+  y: number,
+  layout: ValidationPanelLayout,
 ) {
   const { doc, theme } = ctx;
-  const { textX, textWidth, qrY, subtitleLines, codeLines, hashLines, url } =
-    params;
+  const textX = x + layout.textXOffset;
 
-  if (subtitleLines.length) {
+  if (layout.subtitleLines.length) {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(theme.typography.bodySm);
     doc.setTextColor(...theme.tone.textSecondary);
-    doc.text(subtitleLines, textX, qrY + 2.6);
+    doc.text(layout.subtitleLines, textX, y + layout.subtitleYOffset);
   }
 
-  const codeY = subtitleLines.length
-    ? qrY + 3 + subtitleLines.length * 3.5 + 3
-    : qrY + 2.6;
   doc.setFont("helvetica", "bold");
   doc.setFontSize(theme.typography.bodySm);
   doc.setTextColor(...theme.tone.textPrimary);
-  doc.text(codeLines, textX, codeY);
+  doc.text(layout.codeLines, textX, y + layout.codeYOffset);
 
-  let nextY = codeY + codeLines.length * 3.5 + 1.5;
-  if (url) {
+  if (layout.urlLines.length) {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(6.5);
     // URL em tinta escura (#0F172A), 6.5 pt, quebrada dentro da caixa (legível em P&B).
     doc.setTextColor(15, 23, 42);
-    const urlLines = wrapUrlToWidth(doc, url, textWidth);
-    doc.text(urlLines, textX, nextY);
-    nextY += urlLines.length * 3.1 + 1.2;
+    doc.text(layout.urlLines, textX, y + layout.urlYOffset);
   }
 
-  if (hashLines.length) {
+  if (layout.hashLines.length) {
     doc.setFont("courier", "normal");
     doc.setFontSize(5.8);
     doc.setTextColor(...theme.tone.textMuted);
-    doc.text(hashLines, textX, nextY);
+    doc.text(layout.hashLines, textX, y + layout.hashYOffset);
   }
 }
 
@@ -571,14 +576,11 @@ export async function drawGovernanceClosingBlock(
     ctx,
     validationX,
     innerY,
-    hasSignatures ? validationW : contentWidth,
+    validationW,
     bodyHeight,
-    subtitle,
-    options.code,
-    options.hash,
+    layout.validationLayout,
     qrDataUrl,
     options.draft ?? Boolean(ctx.isDraft),
-    options.url,
   );
 
   moveY(ctx, totalHeight + theme.spacing.sectionGap);
@@ -593,6 +595,7 @@ type ClosingLayout = {
   signatureW: number;
   firstSignatures: AuthoritySignature[];
   remainingSignatures: AuthoritySignature[];
+  validationLayout: ValidationPanelLayout;
   bodyHeight: number;
   totalHeight: number;
 };
@@ -608,12 +611,12 @@ function computeClosingLayout(
   const gap = 5;
   const validationW = hasSignatures
     ? Math.max(62, Math.round(contentWidth * 0.37))
-    : contentWidth - 6;
+    : contentWidth;
   const signatureW = hasSignatures
     ? contentWidth - validationW - gap - 6
     : 0;
 
-  const validationH = estimateValidationPanelHeight(
+  const validationLayout = measureValidationPanelLayout(
     ctx,
     validationW,
     subtitle,
@@ -621,6 +624,7 @@ function computeClosingLayout(
     options.hash,
     options.url,
   );
+  const validationH = validationLayout.height;
 
   let availableFirstBodyHeight = Math.max(32, getRemainingHeight(ctx) - 18);
   let firstSignatureCount = hasSignatures
@@ -663,6 +667,7 @@ function computeClosingLayout(
     signatureW,
     firstSignatures,
     remainingSignatures,
+    validationLayout,
     bodyHeight,
     totalHeight,
   };

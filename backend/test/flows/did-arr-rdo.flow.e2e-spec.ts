@@ -1,15 +1,24 @@
+import { PDFParse } from 'pdf-parse';
 import { DataSource } from 'typeorm';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import {
   DocumentRegistryEntry,
   DocumentRegistryStatus,
 } from '../../src/modules/document-registry/entities/document-registry.entity';
+import { PublicValidationGrant } from '../../src/shared/entities/public-validation-grant.entity';
+import {
+  hashPublicValidationToken,
+  signValidationToken,
+} from '../../src/shared/security/validation-token.util';
+import { PublicValidationGrantService } from '../../src/shared/services/public-validation-grant.service';
 import { DocumentRetentionService } from '../../src/shared/storage/document-retention.service';
 import {
   agePrintedToken,
   attachFinalPdfAndValidate,
   describeFlows,
+  downloadFinalPdf,
   expectStoredForYears,
+  extractPrintedValidationTarget,
   publicValidationCall,
   today,
   useFlowKit,
@@ -117,6 +126,84 @@ describeFlows('Fluxos — DID, ARR e RDO', () => {
           endpoint: 'POST /arrs/:id/generate-final-pdf → GET /arrs/:id/pdf',
         },
       });
+    });
+
+    it('valida o link curto impresso no PDF oficial, rejeita após revogação e mantém JWT de grant existente válido', async () => {
+      const { companyId } = kit.tenant();
+      const otherCompanyId = kit.actors.adminB.companyId;
+      const pdf = await downloadFinalPdf(kit, kit.actors.tst, {
+        accessPath: `/arrs/${arrId}/pdf`,
+        document: 'ARR (link curto)',
+      });
+      const parser = new PDFParse({ data: pdf });
+      let text: string;
+      try {
+        text = (await parser.getText()).text;
+      } finally {
+        await parser.destroy();
+      }
+
+      const target = extractPrintedValidationTarget(text);
+      expect(target).not.toBeNull();
+      expect(target!.token).toHaveLength(43);
+      expect(target!.token).not.toContain('.');
+
+      const ask = async (token: string, label: string) => {
+        await kit.resetSecurityCounters();
+        const res = await publicValidationCall<{ valid: boolean }>(kit, {
+          path: target!.path,
+          query: { code: target!.code, token },
+          expect: [200],
+          kind: 'validate',
+          document: label,
+        });
+        return res.body.valid;
+      };
+
+      await expect(ask(target!.token, 'ARR (link curto)')).resolves.toBe(true);
+
+      // Trocar os primeiros 16 bytes pelo id de outra empresa precisa falhar.
+      const tamperedBytes = Buffer.concat([
+        Buffer.from(otherCompanyId.replace(/-/g, ''), 'hex'),
+        Buffer.from(target!.token, 'base64url').subarray(16),
+      ]);
+      const tamperedToken = tamperedBytes.toString('base64url');
+      await expect(
+        ask(tamperedToken, 'ARR (token curto outra empresa)'),
+      ).resolves.toBe(false);
+
+      // Um JWT legado apontando para o mesmo grant existente segue válido.
+      const grant = await kit.runInTenant(
+        companyId,
+        () =>
+          kit
+            .getService(DataSource)
+            .getRepository(PublicValidationGrant)
+            .findOneByOrFail({
+              token_hash: hashPublicValidationToken(target!.token),
+            }),
+        undefined,
+        { siteScope: 'all' },
+      );
+      const legacyJwt = signValidationToken(
+        {
+          jti: grant.id,
+          code: grant.document_code,
+          companyId: grant.company_id,
+          portal: grant.portal,
+        },
+        { expiresIn: '7d' },
+      );
+      await expect(ask(legacyJwt, 'ARR (JWT legado)')).resolves.toBe(true);
+
+      // Revogar o grant invalida o link curto e o JWT legado.
+      await kit
+        .getService(PublicValidationGrantService)
+        .revokeCompanyCode(companyId, target!.code);
+      await expect(
+        ask(target!.token, 'ARR (link curto revogado)'),
+      ).resolves.toBe(false);
+      await expect(ask(legacyJwt, 'ARR (JWT revogado)')).resolves.toBe(false);
     });
 
     it('nega a ARR a outra empresa', async () => {

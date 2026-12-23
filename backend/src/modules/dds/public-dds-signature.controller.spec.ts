@@ -71,6 +71,14 @@ describe('PublicDdsSignatureController', () => {
       BadRequestException,
     );
 
+    const shortToken = Buffer.from(
+      '11111111111141118111111111111111abcdef0123456789abcdef0123456789',
+      'hex',
+    ).toString('base64url');
+    expect(() => controller.getContext(shortToken)).toThrow(
+      BadRequestException,
+    );
+
     expect(signatureInviteService.getPublicContext).not.toHaveBeenCalled();
   });
 });

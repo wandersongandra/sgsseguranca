@@ -325,6 +325,78 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
     }
   });
 
+  it('accepts America/Sao_Paulo midnight date shift on API PDFs even within the same UTC day', () => {
+    const tmpRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'compare-gallery-brt-midnight-'),
+    );
+    try {
+      const beforeDir = path.join(tmpRoot, 'before');
+      const afterDir = path.join(tmpRoot, 'after');
+      fs.mkdirSync(path.join(beforeDir, 'pdfs'), { recursive: true });
+      fs.mkdirSync(path.join(afterDir, 'pdfs'), { recursive: true });
+
+      const slugs = ['nc-final-api', 'pt-template-final'];
+      for (const slug of slugs) {
+        fs.writeFileSync(path.join(beforeDir, 'pdfs', `${slug}.pdf`), 'stub');
+        fs.writeFileSync(path.join(afterDir, 'pdfs', `${slug}.pdf`), 'stub');
+      }
+
+      const manifest = {
+        documents: [
+          {
+            filename: 'nc-final-api.pdf',
+            source: 'api',
+            endpoint: 'POST /nonconformities/:id/generate-final-pdf',
+          },
+          {
+            filename: 'pt-template-final.pdf',
+            source: 'browser',
+            endpoint: 'frontend/src/lib/pdf/ptGenerator.ts',
+          },
+        ],
+      };
+
+      const texts: Record<string, string> = {
+        [path.join(beforeDir, 'pdfs', 'nc-final-api.pdf')]:
+          'Emissão 22/12/2026 Validade 29/12/2026 Referência 15/12/2026',
+        [path.join(afterDir, 'pdfs', 'nc-final-api.pdf')]:
+          'Emissão 23/12/2026 Validade 30/12/2026',
+        [path.join(beforeDir, 'pdfs', 'pt-template-final.pdf')]:
+          'Emissão 22/12/2026',
+        [path.join(afterDir, 'pdfs', 'pt-template-final.pdf')]:
+          'Emissão 23/12/2026',
+      };
+
+      const report = comparator.runDataLossCheck(
+        {
+          runId: '100',
+          dir: beforeDir,
+          slugs,
+          generatedAt: '2026-12-23T02:08:23.000Z',
+          manifest,
+        },
+        {
+          runId: '200',
+          dir: afterDir,
+          slugs,
+          generatedAt: '2026-12-23T03:05:22.000Z',
+          manifest,
+        },
+        { extractText: (pdfPath) => texts[pdfPath] || '' },
+      );
+
+      const apiDoc = report.documents.find((d) => d.slug === 'nc-final-api');
+      const browserDoc = report.documents.find(
+        (d) => d.slug === 'pt-template-final',
+      );
+      expect(apiDoc?.unexpectedMissing).toEqual(['15/12/2026', 'referencia']);
+      expect(browserDoc?.unexpectedMissing).toEqual(['22/12/2026']);
+      expect(report.totalUnexpectedTokens).toBe(3);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it('infers API vs browser source from endpoint on legacy manifests without explicit source field', () => {
     const legacyManifest = {
       documents: [

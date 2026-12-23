@@ -17,6 +17,10 @@ import {
   'revoked_at',
   'disabled_at',
 ])
+@Index('UQ_public_validation_grants_token_hash', ['token_hash'], {
+  unique: true,
+  where: '"token_hash" IS NOT NULL',
+})
 export class PublicValidationGrant {
   @PrimaryColumn('uuid')
   id: string;
@@ -32,6 +36,9 @@ export class PublicValidationGrant {
 
   @Column({ type: 'uuid', nullable: true })
   document_id: string | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  token_hash: string | null;
 
   @Column({ type: 'timestamp' })
   expires_at: Date;

@@ -138,7 +138,7 @@ jobs:
       AWS_ENDPOINT: http://127.0.0.1:9000
       AWS_S3_PUBLIC_ENDPOINT: http://127.0.0.1:9000
       S3_FORCE_PATH_STYLE: true
-      NEXT_PUBLIC_APP_URL: https://sgs.test.invalid
+      NEXT_PUBLIC_APP_URL: https://app.sgsseguranca.invalid
       PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
       FLOWS_PDF_RENDERER: ${{ inputs.renderizador == 'simulado' && 'mock' || 'chromium' }}
       FLOWS_VOLUME: ${{ inputs.volume || (github.event_name == 'pull_request' && '10') || '20' }}

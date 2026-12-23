@@ -1,9 +1,15 @@
 import { jsPDF } from 'jspdf';
+import { PDFDocument } from 'pdf-lib';
+import { ConfigService } from '@nestjs/config';
+import { DataSource, Repository } from 'typeorm';
 import {
   STANDARD_PDF,
   drawStandardMetadataGrid,
   type StandardPdfContext,
 } from '../../shared/services/pdf-standard-jspdf';
+import { PublicValidationGrant } from '../../shared/entities/public-validation-grant.entity';
+import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
+import { TenantService } from '../../shared/tenant/tenant.service';
 import { DossiersService } from './dossiers.service';
 
 describe('DossiersService PDF — Variant B & R14 parity (T1)', () => {
@@ -161,6 +167,135 @@ describe('DossiersService PDF — Variant B & R14 parity (T1)', () => {
     });
     expect(text).not.toContain('company-1');
     expect(text).not.toContain('site-1');
+  });
+
+  it('mantém o dossiê do colaborador em 2 páginas com token emitido pelo PublicValidationGrantService real e domínio de produção', async () => {
+    const previousUrl = process.env.NEXT_PUBLIC_APP_URL;
+    process.env.NEXT_PUBLIC_APP_URL = 'https://app.sgsseguranca.invalid';
+    try {
+      const companyId = '11111111-1111-4111-8111-111111111111';
+      const userId = '22222222-2222-4222-8222-222222222222';
+      const grantRepo = {
+        create: jest.fn((v: Partial<PublicValidationGrant>) => ({ ...v })),
+        save: jest.fn((v: Partial<PublicValidationGrant>) =>
+          Promise.resolve(v),
+        ),
+      };
+      const grantService = new PublicValidationGrantService(
+        grantRepo as unknown as Repository<PublicValidationGrant>,
+        {} as unknown as DataSource,
+        {
+          get: jest.fn((_key: string, fallback?: unknown) => fallback),
+        } as unknown as ConfigService,
+        {
+          run: jest.fn((_ctx: unknown, cb: () => Promise<unknown>) => cb()),
+        } as unknown as TenantService,
+      );
+      const service = new DossiersService(
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {
+          findByDocument: jest.fn().mockResolvedValue({
+            document_code: 'DOS-EMP-2026-0001',
+          }),
+        } as never,
+        grantService,
+      );
+
+      jest
+        .spyOn(
+          service as unknown as {
+            loadEmployeeDossierBundle: () => Promise<unknown>;
+          },
+          'loadEmployeeDossierBundle',
+        )
+        .mockResolvedValue({
+          user: {
+            id: userId,
+            nome: 'Colaborador Sintético 01',
+            cpf: '111.222.333-44',
+            funcao: 'Eletricista',
+            status: true,
+            company_id: companyId,
+            company: {
+              id: companyId,
+              razao_social: 'EMPRESA SINTÉTICA LTDA',
+              cnpj: '12.345.678/0001-99',
+              logo_url: null,
+              logo_storage_key: null,
+            },
+            profile: { nome: 'Operacional' },
+            site: { nome: 'Unidade Sintética Norte' },
+          },
+          trainings: [
+            {
+              id: 'trn-1',
+              nome: 'NR-10 Básico',
+              nr_codigo: 'NR-10',
+              data_conclusao: '2026-01-10',
+              data_vencimento: '2027-01-10',
+            },
+          ],
+          assignments: [
+            {
+              id: 'epi-1',
+              epi_id: 'e-1',
+              epi: { nome: 'Capacete Classe B' },
+              ca: '12345',
+              validade_ca: '2027-06-01',
+              status: 'entregue',
+              entregue_em: '2026-02-01',
+              devolvido_em: null,
+            },
+          ],
+          pts: [],
+          cats: [],
+          attachmentLines: [],
+          governedDocumentLines: [],
+          pendingGovernedDocumentLines: [],
+          governedArtifacts: [],
+          truncation: {
+            limit: 100,
+            truncated: false,
+            datasets: {
+              trainings: false,
+              assignments: false,
+              pts: false,
+              cats: false,
+              workers: false,
+            },
+          },
+        });
+
+      const { buffer } = await service.generateEmployeeDossier(userId);
+      const pdfDoc = await PDFDocument.load(buffer);
+      expect(pdfDoc.getPageCount()).toBe(2);
+
+      const savedGrant = grantRepo.save.mock.calls[0]?.[0] as Record<
+        string,
+        unknown
+      >;
+      expect(savedGrant.token_hash).toMatch(/^[0-9a-f]{64}$/);
+    } finally {
+      if (previousUrl === undefined) {
+        delete process.env.NEXT_PUBLIC_APP_URL;
+      } else {
+        process.env.NEXT_PUBLIC_APP_URL = previousUrl;
+      }
+    }
   });
 
   it('never prints raw company_id or UUID when company name is absent or ID-shaped', async () => {

@@ -420,7 +420,17 @@ Interações com a IA Sophie (tabela grande — particionar, TTL 1 ano)
 Grants temporários para download de documentos.
 
 ### `public_validation_grants`
-Grants para validação pública de documentos.
+Grants para validação pública de documentos (tokens curtos por `token_hash` e grants legados por JWT).
+
+| Coluna | Tipo | Observação |
+|--------|------|------------|
+| id | uuid, PK | |
+| company_id | uuid, FK | RLS por empresa |
+| document_code | text | |
+| portal | varchar(80) | |
+| document_id | uuid, nullable | referência polimórfica ao registro |
+| token_hash | varchar(64), nullable | SHA-256 hex do token curto; índice único parcial (`WHERE token_hash IS NOT NULL`) |
+| expires_at, revoked_at, disabled_at, last_validated_at | timestamp | |
 
 ### `document_retained_names`
 Nome de quem pediu exclusão pela LGPD, guardado até o fim do prazo do documento. O runtime só lê.
