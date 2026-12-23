@@ -52,7 +52,6 @@ export function applyDocumentFooter(
   options: {
     code: string;
     generatedAt?: string;
-    issuer?: string;
     draft?: boolean;
   },
 ) {

@@ -231,7 +231,6 @@ export async function drawRdoBlueprint(
     drawSemanticTable(ctx, {
       title: `Mão de obra mobilizada (${totalWorkers} trabalhador(es))`,
       autoTable,
-      tone: "attendance",
       head: [["Função", "Quantidade", "Turno", "Horas"]],
       body: (rdo.mao_de_obra || []).map((item: RdoLaborLike) => [
         sanitize(item.funcao),
@@ -256,7 +255,6 @@ export async function drawRdoBlueprint(
     drawSemanticTable(ctx, {
       title: `Equipamentos e disponibilidade (${totalEquipment})`,
       autoTable,
-      tone: "default",
       head: [["Equipamento", "Qtd.", "H. trab.", "H. ociosas", "Observação"]],
       body: (rdo.equipamentos || []).map((item: RdoEquipmentLike) => [
         sanitize(item.nome),
@@ -283,7 +281,6 @@ export async function drawRdoBlueprint(
     drawSemanticTable(ctx, {
       title: `Materiais recebidos (${totalMaterials})`,
       autoTable,
-      tone: "action",
       head: [["Descrição", "Unidade", "Quantidade", "Fornecedor"]],
       body: (rdo.materiais_recebidos || []).map((item: RdoMaterialLike) => [
         sanitize(item.descricao),
@@ -308,7 +305,6 @@ export async function drawRdoBlueprint(
     drawSemanticTable(ctx, {
       title: `Frentes e serviços executados (${totalServices})`,
       autoTable,
-      tone: "action",
       head: [["Serviço executado", "% concl.", "Observação", "Fotos"]],
       body: (rdo.servicos_executados || []).map((item: RdoServiceLike) => [
         sanitize(item.descricao),
@@ -333,7 +329,6 @@ export async function drawRdoBlueprint(
     drawSemanticTable(ctx, {
       title: `Ocorrências e registros do dia (${totalOccurrences})`,
       autoTable,
-      tone: "risk",
       head: [["Tipo", "Descrição", "Hora"]],
       body: (rdo.ocorrencias || []).map((item: RdoOccurrenceLike) => [
         sanitize(item.tipo),

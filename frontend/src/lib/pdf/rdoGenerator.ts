@@ -234,7 +234,6 @@ export async function generateRdoPdf(
         .join(" - "),
     ),
     logoUrl,
-    compactOnRepeat: false,
   });
 
   await drawRdoBlueprint(

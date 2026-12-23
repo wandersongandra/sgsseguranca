@@ -237,7 +237,6 @@ export async function drawChecklistBlueprint(
 
       drawSemanticTable(ctx, {
         title: `${group.titulo || `Tópico ${groupIndex + 1}`} (${groupConformes}/${groupItems.length} conformes)`,
-        tone: groupNaoConformes > 0 ? "risk" : "default",
         autoTable,
         head: [["Item avaliado", "Tipo", "Status", "Observação"]],
         body: groupItems.map((item: ChecklistItemLike, index: number) => {

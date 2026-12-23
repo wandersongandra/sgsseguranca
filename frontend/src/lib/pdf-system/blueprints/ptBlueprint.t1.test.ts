@@ -174,7 +174,6 @@ async function renderPtAndCollectText(
     company: company?.razao_social || pt.company_id,
     site: pt.site?.nome,
     logoUrl: null,
-    compactOnRepeat: false,
   });
 
   await drawPtBlueprint(ctx, autoTable, pt, signatures, pt.numero, validationUrl);

@@ -156,7 +156,6 @@ export async function generateDailyReportPdf(
     company,
     site,
     logoUrl,
-    compactOnRepeat: false,
   });
 
   drawMetadataGrid(ctx, {
@@ -189,7 +188,6 @@ export async function generateDailyReportPdf(
 
   drawSemanticTable(ctx, {
     title: "Pendências por categoria",
-    tone: "action",
     autoTable,
     head: [["Categoria", "Quantidade", "Status"]],
     body: buildCategoryRows(source.summary),
@@ -202,7 +200,6 @@ export async function generateDailyReportPdf(
 
   drawSemanticTable(ctx, {
     title: "Aprovações pendentes por módulo",
-    tone: "default",
     autoTable,
     head: [["Módulo", "Aguardando aprovação"]],
     body: [
@@ -221,7 +218,6 @@ export async function generateDailyReportPdf(
   if (source.siteCompliance.length > 0) {
     drawSemanticTable(ctx, {
       title: "Conformidade por obra",
-      tone: "action",
       autoTable,
       head: [["Obra / Setor", "Score", "Status"]],
       body: source.siteCompliance.map((s) => [
@@ -240,7 +236,6 @@ export async function generateDailyReportPdf(
   if (source.recentActivities.length > 0) {
     drawSemanticTable(ctx, {
       title: "Atividades registradas no período",
-      tone: "default",
       autoTable,
       head: [["Tipo", "Título", "Responsável", "Horário"]],
       body: source.recentActivities.map((a) => [

@@ -87,7 +87,6 @@ function drawEmployeeSections(
 
   drawSemanticTable(ctx, {
     title: "Treinamentos e validade",
-    tone: "attendance",
     autoTable,
     head: [["Treinamento", "NR/Código", "Conclusão", "Vencimento", "Status"]],
     body:
@@ -105,7 +104,6 @@ function drawEmployeeSections(
 
   drawSemanticTable(ctx, {
     title: "Controle de EPIs",
-    tone: "action",
     autoTable,
     head: [["EPI", "CA", "Validade CA", "Status", "Entrega", "Devolução"]],
     body:
@@ -124,7 +122,6 @@ function drawEmployeeSections(
 
   drawSemanticTable(ctx, {
     title: "Permissões de trabalho relacionadas",
-    tone: "default",
     autoTable,
     head: [["Número", "Título", "Status", "Responsável", "Período"]],
     body:
@@ -142,7 +139,6 @@ function drawEmployeeSections(
 
   drawSemanticTable(ctx, {
     title: "CATs relacionadas",
-    tone: "risk",
     autoTable,
     head: [["Número", "Status", "Gravidade", "Data", "Descrição"]],
     body:
@@ -211,7 +207,6 @@ function drawSiteSections(
 
   drawSemanticTable(ctx, {
     title: "Equipe vinculada",
-    tone: "attendance",
     autoTable,
     head: [["Colaborador", "Função", "Perfil", "Status"]],
     body:
@@ -228,7 +223,6 @@ function drawSiteSections(
 
   drawSemanticTable(ctx, {
     title: "Treinamentos do escopo",
-    tone: "attendance",
     autoTable,
     head: [["Treinamento", "Colaborador", "Conclusão", "Vencimento", "Status"]],
     body:
@@ -246,7 +240,6 @@ function drawSiteSections(
 
   drawSemanticTable(ctx, {
     title: "Entregas de EPI do escopo",
-    tone: "action",
     autoTable,
     head: [["Colaborador", "EPI", "Status", "Entrega", "Devolução"]],
     body:
@@ -264,7 +257,6 @@ function drawSiteSections(
 
   drawSemanticTable(ctx, {
     title: "PTs e CATs vinculadas",
-    tone: "default",
     autoTable,
     head: [["Tipo", "Número", "Status", "Responsável / Colaborador", "Data"]],
     body:
@@ -305,7 +297,6 @@ export async function drawDossierBlueprint(
 
   drawSemanticTable(ctx, {
     title: "Índice de documentos oficiais governados",
-    tone: "default",
     autoTable,
     head: [["Módulo", "Referência", "Código", "Arquivo", "Disponibilidade"]],
     body:
@@ -332,7 +323,6 @@ export async function drawDossierBlueprint(
 
   drawSemanticTable(ctx, {
     title: "Pendências documentais oficiais",
-    tone: "risk",
     autoTable,
     head: [["Módulo", "Referência", "Status atual", "Pendência"]],
     body:
@@ -355,7 +345,6 @@ export async function drawDossierBlueprint(
 
   drawSemanticTable(ctx, {
     title: "Índice de anexos de apoio e referências complementares",
-    tone: "default",
     autoTable,
     head: [["Tipo", "Referência", "Arquivo", "URL/Chave"]],
     body:

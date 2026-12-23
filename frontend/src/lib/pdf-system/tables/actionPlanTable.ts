@@ -28,7 +28,6 @@ export function drawActionPlanTable(
     dueDateColumnWidth;
   drawSemanticTable(ctx, {
     title: "Plano de ação",
-    tone: "action",
     autoTable,
     head: [["Ação", "Responsável", "Prazo", "Status"]],
     body: rows.map((r) => [

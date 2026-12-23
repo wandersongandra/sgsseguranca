@@ -92,7 +92,6 @@ describe("drawDocumentHeader", () => {
       status: "Pendente",
       company: "Empresa Demo",
       site: "Obra Norte",
-      compactOnRepeat: true,
     });
 
     expect(doc.setFillColor).toHaveBeenCalledWith(31, 78, 121);

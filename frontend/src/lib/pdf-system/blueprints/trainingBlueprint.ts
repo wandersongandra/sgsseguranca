@@ -143,7 +143,6 @@ export async function drawTrainingBlueprint(
 
   drawSemanticTable(ctx, {
     title: "Controle de validade e bloqueio",
-    tone: "attendance",
     autoTable,
     head: [["Status", "Conclusão", "Vencimento", "Bloqueio operacional"]],
     body: [
@@ -167,7 +166,6 @@ export async function drawTrainingBlueprint(
   if (Array.isArray(training.instrutores) && training.instrutores.length > 0) {
     drawSemanticTable(ctx, {
       title: "Instrutores",
-      tone: "attendance",
       autoTable,
       head: [["Instrutor", "Qualificação"]],
       body: training.instrutores.map((instructor) => [

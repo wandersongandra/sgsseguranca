@@ -4,7 +4,6 @@ import { applyDocumentFooter } from "../core/pagination";
 type FooterGovernanceOptions = {
   code: string;
   generatedAt?: string;
-  issuer?: string;
   draft?: boolean;
 };
 

@@ -58,7 +58,6 @@ export async function generateAuditPdf(
     ),
     site: sanitize(audit.site?.nome),
     logoUrl,
-    compactOnRepeat: false,
   });
   await drawAuditBlueprint(
     ctx,

@@ -80,7 +80,6 @@ function traceFooter(width: number, height: number, contextWidth = width, contex
   applyDocumentFooter(context, {
     code: 'SYNTHETIC',
     generatedAt: '02/12/2026 12:00',
-    issuer: 'SGS synthetic issuer',
     draft: false,
   });
   return trace;

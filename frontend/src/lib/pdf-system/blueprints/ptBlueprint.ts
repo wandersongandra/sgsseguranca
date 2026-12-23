@@ -483,7 +483,6 @@ export async function drawPtBlueprint(
   if (readiness.blockers.length) {
     drawSemanticTable(ctx, {
       title: "Bloqueios antes da liberação",
-      tone: "action",
       autoTable,
       head: [["Pendência", "Ação requerida"]],
       body: readiness.blockers.map((blocker) => [
@@ -744,7 +743,6 @@ export async function drawPtBlueprint(
 
     drawSemanticTable(ctx, {
       title: "Medições atmosféricas (NR-33)",
-      tone: "risk",
       autoTable,
       head: [
         [

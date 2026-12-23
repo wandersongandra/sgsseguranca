@@ -63,7 +63,6 @@ export async function generateArrPdf(
     company: sanitize(companyName),
     site: sanitize(arr.site?.nome || arr.site_id),
     logoUrl,
-    compactOnRepeat: false,
   });
 
   await drawArrBlueprint(
@@ -79,7 +78,6 @@ export async function generateArrPdf(
   applyFooterGovernance(ctx, {
     code,
     generatedAt: formatDateTime(arr.pdf_generated_at || new Date().toISOString()),
-    issuer: arr.emitted_by?.nome,
     draft: options?.draftWatermark ?? false,
   });
 

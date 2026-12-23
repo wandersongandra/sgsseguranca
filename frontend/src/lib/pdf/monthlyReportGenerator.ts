@@ -216,7 +216,6 @@ export function generateMonthlyReportPdf(
     company: companyName,
     site: "Consolidado da empresa",
     logoUrl: report.companyLogoUrl || null,
-    compactOnRepeat: false,
   });
 
   drawMetadataGrid(ctx, {
@@ -239,7 +238,6 @@ export function generateMonthlyReportPdf(
 
   drawSemanticTable(ctx, {
     title: "Indicadores consolidados do período",
-    tone: "action",
     autoTable,
     head: [["Indicador", "Quantidade", "Situação"]],
     body: buildIndicatorRows(report).map((row) => [

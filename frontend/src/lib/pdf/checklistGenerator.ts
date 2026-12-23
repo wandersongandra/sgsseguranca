@@ -67,7 +67,6 @@ export async function generateChecklistPdf(
     company: sanitize(companyName),
     site: sanitize(checklist.site?.nome),
     logoUrl,
-    compactOnRepeat: false,
   });
   await drawChecklistBlueprint(
     ctx,

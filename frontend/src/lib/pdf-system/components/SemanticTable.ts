@@ -2,7 +2,6 @@ import type { AutoTableFn, PdfContext } from "../core/types";
 import { decorateCurrentPage, ensureSpace } from "../core/grid";
 import type { CellHookData } from "jspdf-autotable";
 
-export type SemanticTableTone = "default" | "risk" | "action" | "attendance";
 export type SemanticProfile = "default" | "apr" | "pt" | "nc" | "audit" | "checklist";
 
 type SemanticRiskThresholds = {
@@ -36,7 +35,6 @@ type SemanticTableOptions = {
   head: string[][];
   body: Array<Array<string | number>>;
   autoTable: AutoTableFn;
-  tone?: SemanticTableTone;
   semanticRules?: boolean | SemanticRulesConfig;
   repeatTitleOnPageBreak?: boolean;
   overrides?: Record<string, unknown>;

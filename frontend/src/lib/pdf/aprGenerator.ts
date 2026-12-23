@@ -86,7 +86,6 @@ export async function generateAprPdf(
     company: companyName || undefined,
     site: siteName || undefined,
     logoUrl,
-    compactOnRepeat: false,
   });
 
   await drawAprBlueprint(

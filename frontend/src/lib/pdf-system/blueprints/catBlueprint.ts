@@ -178,7 +178,6 @@ export async function drawCatBlueprint(
   if ((cat.attachments || []).length) {
     drawSemanticTable(ctx, {
       title: "Anexos e evidências",
-      tone: "action",
       autoTable,
       head: [["Arquivo", "Categoria", "Tipo", "Data de upload"]],
       body: (cat.attachments || []).map((item: CatAttachmentLike) => [

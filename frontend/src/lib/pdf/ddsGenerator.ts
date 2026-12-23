@@ -67,7 +67,6 @@ export async function generateDdsPdf(
     company: sanitize(companyName),
     site: sanitize(dds.site?.nome || dds.site_id),
     logoUrl,
-    compactOnRepeat: false,
   });
 
   await drawDdsBlueprint(
@@ -85,7 +84,6 @@ export async function generateDdsPdf(
     generatedAt: formatDateTime(
       dds.pdf_generated_at || new Date().toISOString(),
     ),
-    issuer: dds.emitted_by?.nome,
     draft: options?.draftWatermark ?? false,
   });
 

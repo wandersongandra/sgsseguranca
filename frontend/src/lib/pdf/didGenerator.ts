@@ -63,7 +63,6 @@ export async function generateDidPdf(
     company: sanitize(companyName),
     site: sanitize(did.site?.nome || did.site_id),
     logoUrl,
-    compactOnRepeat: false,
   });
 
   await drawDidBlueprint(

@@ -20,7 +20,6 @@ export function drawComplianceTable(
   if (!rows.length) return;
   drawSemanticTable(ctx, {
     title,
-    tone: "default",
     autoTable,
     head: [["Item", "Requisito", "Evidência", "Classificação"]],
     body: rows.map((r) => [

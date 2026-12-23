@@ -33,7 +33,6 @@ export function drawChecklistTable(
 
   drawSemanticTable(ctx, {
     title,
-    tone: "risk",
     autoTable,
     head: [
       shouldHideJustification

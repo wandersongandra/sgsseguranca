@@ -14,7 +14,6 @@ export type DocumentHeaderOptions = {
   company?: string;
   site?: string;
   logoUrl?: string | null;
-  compactOnRepeat?: boolean;
 };
 
 export function drawDocumentHeader(

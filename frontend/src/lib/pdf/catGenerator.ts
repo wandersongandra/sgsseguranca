@@ -71,7 +71,6 @@ export async function generateCatPdf(
     ),
     site: sanitize(cat.site?.nome || cat.local_ocorrencia),
     logoUrl,
-    compactOnRepeat: false,
   });
 
   await drawCatBlueprint(

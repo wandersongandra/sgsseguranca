@@ -107,7 +107,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
         training.company.cnpj,
       ),
       site: "-",
-      compactOnRepeat: false,
     });
 
     await drawTrainingBlueprint(
@@ -201,7 +200,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
       version: "1",
       company: "EMPRESA SINTÉTICA LTDA",
       site: "-",
-      compactOnRepeat: false,
     });
 
     await drawTrainingBlueprint(
@@ -339,7 +337,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
         cat.company.cnpj,
       ),
       site: cat.site.nome,
-      compactOnRepeat: false,
     });
 
     await drawCatBlueprint(
@@ -380,7 +377,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
       version: "1",
       company: "EMPRESA SINTÉTICA LTDA",
       site: "Obra Norte",
-      compactOnRepeat: false,
     });
     await drawAuditBlueprint(
       auditCtx,
@@ -435,7 +431,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
       version: "1",
       company: "EMPRESA SINTÉTICA LTDA",
       site: "Obra Norte",
-      compactOnRepeat: false,
     });
     await drawDossierBlueprint(
       empCtx,
@@ -672,7 +667,6 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
         status: "Emitido",
         version: "1",
         company: "Empresa Fictícia de Teste",
-        compactOnRepeat: false,
       });
     ctx.y = ctx.decoratePage(ctx) ?? ctx.y;
     await drawAuditBlueprint(

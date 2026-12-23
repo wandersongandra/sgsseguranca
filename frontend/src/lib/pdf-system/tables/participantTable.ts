@@ -47,7 +47,6 @@ export function drawParticipantTable(
 
   drawSemanticTable(ctx, {
     title,
-    tone: "attendance",
     autoTable,
     head,
     body,

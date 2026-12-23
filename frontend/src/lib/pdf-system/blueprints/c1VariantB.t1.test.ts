@@ -150,7 +150,6 @@ describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DDS, DID
       ),
       site: dds.site?.nome,
       logoUrl: null,
-      compactOnRepeat: false,
     });
     await drawDdsBlueprint(ctx, autoTable, dds, sigs, [], code, url);
     applyFooterGovernance(ctx, { code, generatedAt: "10/06/2026 10:00" });
@@ -213,7 +212,6 @@ describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DDS, DID
       company: did.company?.razao_social,
       site: did.site?.nome,
       logoUrl: null,
-      compactOnRepeat: false,
     });
     await drawDidBlueprint(ctx, autoTable, did, code, url);
     applyFooterGovernance(ctx, { code, generatedAt: "11/06/2026 07:30" });
@@ -277,7 +275,6 @@ describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DDS, DID
       company: arr.company?.razao_social,
       site: arr.site?.nome,
       logoUrl: null,
-      compactOnRepeat: false,
     });
     await drawArrBlueprint(ctx, autoTable, arr, code, url);
     applyFooterGovernance(ctx, { code, generatedAt: "12/06/2026 11:05" });
@@ -340,7 +337,6 @@ describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DDS, DID
       company: rdo.company?.razao_social,
       site: rdo.site?.nome,
       logoUrl: null,
-      compactOnRepeat: false,
     });
     await drawRdoBlueprint(ctx, autoTable, rdo, [], code, url);
     applyFooterGovernance(ctx, { code, generatedAt: "13/06/2026 18:00" });
@@ -405,7 +401,6 @@ describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DDS, DID
       company: checklist.company?.razao_social,
       site: checklist.site?.nome,
       logoUrl: null,
-      compactOnRepeat: false,
     });
     await drawChecklistBlueprint(ctx, autoTable, checklist, [], code, url);
     applyFooterGovernance(ctx, { code, generatedAt: "14/06/2026 09:00" });
@@ -499,7 +494,6 @@ describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DDS, DID
       company: "EMPRESA TESTE LTDA",
       site: checklist.site?.nome,
       logoUrl: null,
-      compactOnRepeat: false,
     });
     await drawChecklistBlueprint(ctx, autoTable, checklist, [], code, url);
 

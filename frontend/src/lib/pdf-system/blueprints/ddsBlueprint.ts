@@ -355,7 +355,6 @@ export async function drawDdsBlueprint(
     if (approvalFlow.steps.length > 0) {
       drawSemanticTable(ctx, {
         title: "Etapas de aprovação",
-        tone: "action",
         autoTable,
         head: [
           [
@@ -408,7 +407,6 @@ export async function drawDdsBlueprint(
     if (approvalFlow.events.length > 0) {
       drawSemanticTable(ctx, {
         title: "Histórico técnico de aprovação",
-        tone: "default",
         autoTable,
         head: [
           [
@@ -497,7 +495,6 @@ export async function drawDdsBlueprint(
   if (availableVideos.length > 0) {
     drawSemanticTable(ctx, {
       title: `Vídeos governados (${availableVideos.length})`,
-      tone: "default",
       autoTable,
       head: [["Arquivo", "Tipo", "Tamanho", "Enviado em", "Hash"]],
       body: availableVideos.map((video) => [

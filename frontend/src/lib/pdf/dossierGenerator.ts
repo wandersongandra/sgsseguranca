@@ -87,7 +87,6 @@ export async function generateDossierPdf(
     ),
     site: buildDossierSiteLabel(context),
     logoUrl,
-    compactOnRepeat: false,
   });
 
   await drawDossierBlueprint(

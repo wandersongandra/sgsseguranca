@@ -74,7 +74,6 @@ export async function generateTrainingPdf(
     ),
     site: "-",
     logoUrl,
-    compactOnRepeat: false,
   });
   await drawTrainingBlueprint(
     ctx,

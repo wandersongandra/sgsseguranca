@@ -77,7 +77,6 @@ export async function generatePtPdf(
     ),
     site: sanitize(pt.site?.nome),
     logoUrl,
-    compactOnRepeat: false,
   });
   // Resolve fotos de evidência via URL assinada → data URL inline no PDF.
   // Falhas individuais degradam para placeholder (modo não-strict da galeria).
