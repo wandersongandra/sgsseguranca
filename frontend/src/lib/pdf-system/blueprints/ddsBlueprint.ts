@@ -325,7 +325,7 @@ function drawApprovalsTable(
         textColor: ctx.theme.tone.textPrimary,
         lineColor: [203, 213, 225],
         lineWidth: 0.18,
-        cellPadding: 1.8,
+        cellPadding: 1.5,
         overflow: "linebreak",
         valign: "middle",
       },

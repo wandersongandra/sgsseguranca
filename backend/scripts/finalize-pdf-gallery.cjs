@@ -22,10 +22,12 @@ const expectedPdfs = [
   'nc-final-api-sem-logo.pdf',
   'ficha-epi-final-assinada.pdf',
   'ficha-epi-com-devolucao.pdf',
+  'ficha-epi-pin-api.pdf',
   'relatorio-fotografico-sintetico-api.pdf',
   'relatorio-mensal-api.pdf',
   'relatorio-fotografico-word-preview.pdf',
   'checklist-backend-api.pdf',
+  'checklist-backend-pin-api.pdf',
   'dossie-colaborador-backend-api.pdf',
   'pacote-semanal-bundle-api.pdf',
   'apr-template-rascunho.pdf',
@@ -34,6 +36,7 @@ const expectedPdfs = [
   'checklist-template-final-assinado.pdf',
   'auditoria-template-final.pdf',
   'dds-template-final-assinado.pdf',
+  'dds-template-equipe-grande.pdf',
   'certificado-treinamento-template.pdf',
   'comprovante-treinamento-template.pdf',
   'relatorio-mensal-template.pdf',
@@ -75,7 +78,7 @@ const longTextPdfs = [
 // Amostras não-rascunho isentas da exigência de token= na URL de validação:
 // - 2 APRs de navegador (em produção aprGenerator.ts é apenas rascunho; o backend não
 //   expõe /aprs/:id/validation-context).
-// A verificação de que o código da URL aparece como texto no documento vale para todos os 44 PDFs.
+// A verificação de que o código da URL aparece como texto no documento vale para todos os 48 PDFs.
 const OFFICIAL_TOKEN_EXEMPT_PDFS = new Set([
   'apr-template-final-assinada.pdf',
   'apr-template-texto-longo.pdf',
@@ -206,6 +209,22 @@ function groupPageWordsIntoLines(words) {
   return lines;
 }
 
+function isWatermarkWord(word) {
+  if (!word) return false;
+  const height = Number(word.yMax || 0) - Number(word.yMin || 0);
+  const low = String(word.text || '')
+    .normalize('NFC')
+    .toLocaleLowerCase('pt-BR')
+    .trim();
+  if (height > 25 && (low.includes('rascunho') || low.includes('supersed'))) {
+    return true;
+  }
+  if (height > 32 && /^(?:[rascunho]+|vers[aã]o|supersedida)$/.test(low)) {
+    return true;
+  }
+  return false;
+}
+
 function isWatermarkLine(lineText) {
   const low = String(lineText || '')
     .normalize('NFC')
@@ -213,6 +232,7 @@ function isWatermarkLine(lineText) {
     .replace(/\s+/g, ' ')
     .trim();
   return (
+    low === 'rascunho' ||
     low.includes('rascunho - não é documento oficial') ||
     low.includes('rascunho - nao e documento oficial') ||
     low.includes('versão supersedida') ||
@@ -221,8 +241,12 @@ function isWatermarkLine(lineText) {
   );
 }
 
+function isPageHeaderLine(line) {
+  return Number(line.yMax || 0) <= 80;
+}
+
 function isPageFooterLine(line, pageHeight) {
-  if (!pageHeight || line.yMin < pageHeight - 42) {
+  if (!pageHeight || line.yMin < pageHeight - 50) {
     return false;
   }
   const low = String(line.text || '')
@@ -236,9 +260,12 @@ function isPageFooterLine(line, pageHeight) {
     'sgs · segurança do trabalho',
     'sgs - sistema de gestão',
     'documento eletrônico sgs',
+    'prévia — documento não oficial',
     'prévia - documento não oficial',
+    'previa - documento nao oficial',
     'código:',
     'codigo:',
+    'id ',
     'capa ·',
     'documento confidencial',
   ].some((marker) => low.includes(marker));
@@ -287,7 +314,10 @@ function checkOrphanPageEndings(pages) {
   const violations = [];
 
   for (const page of pages || []) {
-    const lines = groupPageWordsIntoLines(page.words);
+    const nonWatermarkWords = (page.words || []).filter(
+      (w) => !isWatermarkWord(w),
+    );
+    const lines = groupPageWordsIntoLines(nonWatermarkWords);
     const bodyLines = lines.filter(
       (line) =>
         !isWatermarkLine(line.text) && !isPageFooterLine(line, page.height),
@@ -300,6 +330,82 @@ function checkOrphanPageEndings(pages) {
         page: page.pageNumber,
         line: lastLine.text,
       });
+    }
+  }
+
+  return {
+    ok: violations.length === 0,
+    violations,
+  };
+}
+
+/**
+ * Check 5d (PR 5 item 7.3): nenhuma página pode conter apenas cabeçalho,
+ * rodapé e marca d'água (página em branco).
+ */
+function checkEmptyContentPages(pages) {
+  const violations = [];
+
+  for (const page of pages || []) {
+    const nonWatermarkWords = (page.words || []).filter(
+      (w) => !isWatermarkWord(w),
+    );
+    const lines = groupPageWordsIntoLines(nonWatermarkWords);
+    const bodyLines = lines.filter(
+      (line) =>
+        !isWatermarkLine(line.text) &&
+        !isPageHeaderLine(line) &&
+        !isPageFooterLine(line, page.height),
+    );
+    if (bodyLines.length === 0) {
+      violations.push({ page: page.pageNumber });
+    }
+  }
+
+  return {
+    ok: violations.length === 0,
+    violations,
+  };
+}
+
+/**
+ * Check 5e (PR 5 item 7.3): caixas de palavras sobrepostas em mais de 1 pt
+ * de largura e mais de 45% da altura reprovam (ignorando marca d'água).
+ */
+function checkOverlappingText(pages) {
+  const violations = [];
+
+  for (const page of pages || []) {
+    const words = (page.words || []).filter(
+      (w) => !isWatermarkWord(w) && !isWatermarkLine(w.text),
+    );
+    for (let i = 0; i < words.length; i += 1) {
+      const a = words[i];
+      const hA = a.yMax - a.yMin;
+      if (hA <= 0) continue;
+      for (let j = i + 1; j < words.length; j += 1) {
+        const b = words[j];
+        const hB = b.yMax - b.yMin;
+        if (hB <= 0) continue;
+
+        const overlapW = Math.min(a.xMax, b.xMax) - Math.max(a.xMin, b.xMin);
+        if (overlapW <= 1) continue;
+
+        const overlapH = Math.min(a.yMax, b.yMax) - Math.max(a.yMin, b.yMin);
+        if (overlapH <= 0) continue;
+
+        const minH = Math.min(hA, hB);
+        const overlapRatio = overlapH / minH;
+        if (overlapRatio > 0.45) {
+          violations.push({
+            page: page.pageNumber,
+            wordA: a.text,
+            wordB: b.text,
+            overlapW: Number(overlapW.toFixed(2)),
+            overlapRatio: Number(overlapRatio.toFixed(2)),
+          });
+        }
+      }
     }
   }
 
@@ -464,6 +570,24 @@ function checkValidationUrls(filename, pages, fullText) {
       ? pages.flatMap((page) => page.words.map((word) => word.text)).join('')
       : String(fullText || '')
   ).replace(/\s+/g, '');
+
+  // PR 5 item 7.3: rascunhos não podem imprimir nenhum link de validação.
+  if (isDraft) {
+    if (urls.length > 0 || VALIDATION_PATH_RE.test(compactPrintedText)) {
+      violations.push('rascunho não pode conter link de validação');
+    }
+    return {
+      ok: violations.length === 0,
+      urls: urls.map(({ page, url, code, token }) => ({
+        page,
+        url,
+        code,
+        hasToken: Boolean(token),
+      })),
+      violations,
+    };
+  }
+
   if (urls.length === 0 && VALIDATION_PATH_RE.test(compactPrintedText)) {
     violations.push(
       'URL de validação impressa, mas não reconhecida pela checagem',
@@ -552,6 +676,8 @@ function checkDraftValidityWording(filename, fullText) {
 
 function validatePdfQuality({ filename, pages, fullText }) {
   const orphanCheck = checkOrphanPageEndings(pages);
+  const emptyPageCheck = checkEmptyContentPages(pages);
+  const overlapCheck = checkOverlappingText(pages);
   const validationUrlCheck = checkValidationUrls(filename, pages, fullText);
   const draftCheck = checkDraftValidityWording(filename, fullText);
 
@@ -561,6 +687,24 @@ function validatePdfQuality({ filename, pages, fullText }) {
       .map((v) => `pág. ${v.page} ("${v.line}")`)
       .join('; ');
     errors.push(`título ou rótulo órfão no fim da página: ${details}`);
+  }
+  if (!emptyPageCheck.ok) {
+    const details = emptyPageCheck.violations
+      .map((v) => `pág. ${v.page}`)
+      .join(', ');
+    errors.push(
+      `página em branco ou apenas com cabeçalho e rodapé: ${details}`,
+    );
+  }
+  if (!overlapCheck.ok) {
+    const details = overlapCheck.violations
+      .slice(0, 5)
+      .map(
+        (v) =>
+          `pág. ${v.page} ("${v.wordA}" sobre "${v.wordB}", ${v.overlapW}pt/${Math.round(v.overlapRatio * 100)}%)`,
+      )
+      .join('; ');
+    errors.push(`texto sobreposto detectado: ${details}`);
   }
   if (!validationUrlCheck.ok) {
     errors.push(validationUrlCheck.violations.join('; '));
@@ -572,6 +716,8 @@ function validatePdfQuality({ filename, pages, fullText }) {
   return {
     ok: errors.length === 0,
     orphanCheck,
+    emptyPageCheck,
+    overlapCheck,
     validationUrlCheck,
     draftCheck,
     errors,
@@ -602,7 +748,22 @@ const expectedPageCounts = new Map([
   ['relatorio-fotografico-word-preview.pdf', 3],
   ['dossie-colaborador-template.pdf', 2],
   ['dossie-colaborador-backend-api.pdf', 2],
-  ['pt-template-final.pdf', 8],
+  ['dds-template-equipe-grande.pdf', 2],
+  ['dds-template-final-assinado.pdf', 1],
+  ['dds-template-rascunho.pdf', 1],
+  ['certificado-treinamento-template.pdf', 1],
+  ['comprovante-treinamento-template.pdf', 1],
+  ['checklist-template-final-assinado.pdf', 1],
+  ['checklist-template-rascunho.pdf', 1],
+  ['rdo-template-final-assinado.pdf', 2],
+  ['rdo-template-rascunho.pdf', 2],
+  ['rdo-template-sem-logo.pdf', 2],
+  ['rdo-template-texto-longo.pdf', 3],
+  ['pt-template-final.pdf', 7],
+  ['pt-template-rascunho.pdf', 7],
+  ['pt-template-sem-logo.pdf', 7],
+  ['pt-template-texto-longo.pdf', 7],
+  ['apr-template-rascunho.pdf', 3],
 ]);
 
 function readRecords(file) {
@@ -846,6 +1007,8 @@ function inspectPdf(entry) {
       placeholderTokens,
       qualityChecks: {
         orphanPageEndings: quality.orphanCheck.ok ? 'PASS' : 'FAIL',
+        emptyContentPages: quality.emptyPageCheck.ok ? 'PASS' : 'FAIL',
+        overlappingText: quality.overlapCheck.ok ? 'PASS' : 'FAIL',
         validationUrls: quality.validationUrlCheck.ok ? 'PASS' : 'FAIL',
         draftWording: quality.draftCheck.ok ? 'PASS' : 'FAIL',
       },
@@ -1092,6 +1255,8 @@ module.exports = {
   groupPageWordsIntoLines,
   isOrphanHeadingOrLabelLine,
   checkOrphanPageEndings,
+  checkEmptyContentPages,
+  checkOverlappingText,
   extractValidationUrlsFromPages,
   parseValidationUrlDetails,
   checkValidationUrls,

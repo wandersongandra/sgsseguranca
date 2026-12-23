@@ -161,6 +161,54 @@ describeFlows(
           body: { motivo_substituicao: 'Desgaste por uso normal' },
         });
       });
+
+      it('emite ficha de EPI assinada por PIN (hmac)', async () => {
+        const pinAssignment = await kit.actors.tst.post<IdBody>(
+          '/epi-assignments',
+          {
+            expect: 201,
+            kind: 'issue',
+            document: 'Ficha de EPI (PIN)',
+            body: {
+              epi_id: epiId,
+              user_id: kit.user(Role.TRABALHADOR).id,
+              site_id: kit.tenant().siteId,
+              quantidade: 1,
+              observacoes: 'Entrega confirmada por PIN eletrônico.',
+              assinatura_entrega: {
+                signature_data: 'a1b2c3d4'.repeat(8),
+                signature_type: 'hmac',
+              },
+            },
+          },
+        );
+        const pinAssignmentId = pinAssignment.body.id;
+
+        const startedAt = Date.now();
+        await kit.actors.tst.post<{ generated?: boolean }>(
+          `/epi-assignments/${pinAssignmentId}/generate-final-pdf`,
+          {
+            expect: [200, 201],
+            kind: 'issue',
+            document: 'Ficha de EPI PIN (PDF final)',
+            body: {},
+          },
+        );
+        const pinPdf = await downloadFinalPdf(kit, kit.actors.tst, {
+          accessPath: `/epi-assignments/${pinAssignmentId}/pdf`,
+          document: 'Ficha de EPI (PIN)',
+          gallery: {
+            filename: 'ficha-epi-pin-api.pdf',
+            endpoint:
+              'POST /epi-assignments/:id/generate-final-pdf (assinatura PIN hmac)',
+            elapsedMs: Date.now() - startedAt,
+          },
+        });
+        await expectRenderedPdf(pinPdf);
+        await expectPrintedValidationUrlValid(kit, pinPdf, {
+          document: 'Ficha de EPI (PIN)',
+        });
+      });
     });
 
     describe('Treinamento', () => {
