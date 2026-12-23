@@ -3423,15 +3423,16 @@ export class ChecklistsService {
       'CHECKLIST',
     );
     const sigEntries: StandardSignatureEntry[] = signatures.map((sig) => {
+      const rawSignatureData = sig.signature_data?.trim() ?? '';
       const isPin =
         sig.type === 'hmac' ||
-        (Boolean(sig.signature_data) &&
-          !sig.signature_data.startsWith('data:image') &&
-          /^[a-f0-9]{64}$/i.test(sig.signature_data.trim()));
+        (rawSignatureData.length > 0 &&
+          !rawSignatureData.startsWith('data:image') &&
+          /^[a-f0-9]{64}$/i.test(rawSignatureData));
       let imageData: string | null = null;
       let imageFormat: 'PNG' | 'JPEG' = 'PNG';
       if (isPin) {
-        imageData = sig.signature_data || sig.signature_hash || null;
+        imageData = rawSignatureData || sig.signature_hash || null;
       } else if (sig.signature_data) {
         try {
           const resolved = this.resolvePdfImage(sig.signature_data);
