@@ -167,7 +167,7 @@ describe("drawGovernanceClosingBlock", () => {
   describe("layout real (jsPDF) — linha de status sempre abaixo do link sem sobreposição", () => {
     const TINY_PNG =
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-    const SHORT_TOKEN_43 = "ERERERERQRGBEREREREREavN7wEjRWeJq83vASNFZ4k";
+    const SHORT_TOKEN_43 = "A".repeat(43);
     const LEGACY_JWT_340 = `${"e".repeat(36)}.${"p".repeat(258)}.${"s".repeat(43)}`;
 
     function recordRealDoc() {

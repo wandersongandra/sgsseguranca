@@ -35,7 +35,9 @@ function makeRunner(options?: {
 
   return {
     connection: { options: { type: options?.driver ?? 'postgres' } },
-    hasTable: jest.fn(() => Promise.resolve(options?.hasTable ?? true)),
+    hasTable: jest.fn((_table: string) =>
+      Promise.resolve(options?.hasTable ?? true),
+    ),
     query,
     statements: () => [...recorded],
   };
