@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto';
 import {
   PDFDocument,
   type PDFFont,
+  type PDFImage,
   type PDFPage,
   StandardFonts,
   rgb,
@@ -32,6 +33,8 @@ export interface WeeklyBundleFilters {
   companyId?: string;
   companyName?: string | null;
   companyCnpj?: string | null;
+  companyLogoUrl?: string | null;
+  companyLogoStorageKey?: string | null;
   year?: number;
   week?: number;
 }
@@ -147,11 +150,13 @@ export class DocumentBundleService {
     }
 
     const resolvedFilters = await this.resolveCompanyFilters(filters);
+    const logoImage = await this.embedCompanyLogo(mergedPdf, resolvedFilters);
     const coverPage = mergedPdf.insertPage(0);
     this.drawCoverPage({
       coverPage,
       titleFont,
       textFont,
+      logoImage,
       moduleName,
       filters: resolvedFilters,
       sortedDocuments,
@@ -201,10 +206,91 @@ export class DocumentBundleService {
     }
   }
 
+  private async embedCompanyLogo(
+    pdfDoc: PDFDocument,
+    filters: WeeklyBundleFilters,
+  ): Promise<PDFImage | null> {
+    try {
+      let logoBuffer: Buffer | null = null;
+      let isPng = false;
+      let isJpg = false;
+
+      const inlineUrl = String(filters.companyLogoUrl || '').trim();
+      const inlineMatch = /^data:image\/(png|jpe?g);base64,(.+)$/i.exec(
+        inlineUrl,
+      );
+      if (inlineMatch) {
+        logoBuffer = Buffer.from(inlineMatch[2], 'base64');
+        isPng = inlineMatch[1].toLowerCase() === 'png';
+        isJpg = !isPng;
+      } else {
+        let storageKey = filters.companyLogoStorageKey || null;
+        const contextCompanyId = requestContextStorage
+          .getStore()
+          ?.get('companyId');
+        const companyId =
+          (typeof contextCompanyId === 'string' && contextCompanyId) ||
+          filters.companyId;
+        if (!storageKey && companyId && this.dataSource) {
+          const repo = this.dataSource.getRepository(Company);
+          if (typeof repo?.createQueryBuilder === 'function') {
+            const row = await repo
+              .createQueryBuilder('company')
+              .select(['company.logo_storage_key', 'company.logo_url'])
+              .where('company.id = :id', { id: companyId })
+              .getOne();
+            if (row?.logo_storage_key) {
+              storageKey = row.logo_storage_key;
+            } else if (row?.logo_url) {
+              const rowMatch = /^data:image\/(png|jpe?g);base64,(.+)$/i.exec(
+                row.logo_url.trim(),
+              );
+              if (rowMatch) {
+                logoBuffer = Buffer.from(rowMatch[2], 'base64');
+                isPng = rowMatch[1].toLowerCase() === 'png';
+                isJpg = !isPng;
+              }
+            }
+          }
+        }
+        if (!logoBuffer && storageKey && companyId) {
+          const downloaded =
+            await this.documentStorageService.downloadFileBuffer(
+              this.documentStorageService.referenceForExistingObject(
+                storageKey,
+                { resourceType: 'company', resourceId: companyId },
+                'company-logo',
+              ),
+            );
+          if (downloaded.length > 0 && downloaded.length <= 2 * 1024 * 1024) {
+            logoBuffer = downloaded;
+            isPng =
+              downloaded.length >= 8 &&
+              downloaded[0] === 0x89 &&
+              downloaded[1] === 0x50;
+            isJpg =
+              !isPng &&
+              downloaded.length >= 3 &&
+              downloaded[0] === 0xff &&
+              downloaded[1] === 0xd8;
+          }
+        }
+      }
+
+      if (!logoBuffer) return null;
+      if (isPng) return await pdfDoc.embedPng(logoBuffer);
+      if (isJpg) return await pdfDoc.embedJpg(logoBuffer);
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
   private drawCoverPage(params: {
     coverPage: PDFPage;
     titleFont: PDFFont;
     textFont: PDFFont;
+    logoImage: PDFImage | null;
     moduleName: string;
     filters: WeeklyBundleFilters;
     sortedDocuments: WeeklyBundleDocument[];
@@ -215,6 +301,7 @@ export class DocumentBundleService {
       coverPage,
       titleFont,
       textFont,
+      logoImage,
       moduleName,
       filters,
       sortedDocuments,
@@ -225,6 +312,13 @@ export class DocumentBundleService {
     const contentWidth = width - COVER_MARGIN * 2;
     const weekLabel = `${String(filters.week).padStart(2, '0')}/${filters.year}`;
     const generatedAt = formatBrDateTime(new Date().toISOString());
+    const companyCnpj = extractCompanyCnpj(
+      filters.companyName,
+      filters.companyCnpj,
+    );
+    const companyName =
+      resolveCompanyNameWithoutCnpj(filters.companyName, companyCnpj) ||
+      'Empresa não informada';
 
     coverPage.drawRectangle({
       x: 0,
@@ -238,6 +332,8 @@ export class DocumentBundleService {
       coverPage,
       titleFont,
       textFont,
+      logoImage,
+      companyName,
       width,
       height,
       moduleName,
@@ -271,9 +367,11 @@ export class DocumentBundleService {
 
     this.drawCoverFooter({
       coverPage,
+      titleFont,
       textFont,
       contentWidth,
       importedDocuments,
+      generatedAt,
     });
   }
 
@@ -281,6 +379,8 @@ export class DocumentBundleService {
     coverPage: PDFPage;
     titleFont: PDFFont;
     textFont: PDFFont;
+    logoImage: PDFImage | null;
+    companyName: string;
     width: number;
     height: number;
     moduleName: string;
@@ -291,13 +391,15 @@ export class DocumentBundleService {
       coverPage,
       titleFont,
       textFont,
+      logoImage,
+      companyName,
       width,
       height,
       moduleName,
       weekLabel,
       generatedAt,
     } = params;
-    const headerH = 68;
+    const headerH = 74;
     const headerY = height - headerH;
 
     coverPage.drawRectangle({
@@ -308,39 +410,85 @@ export class DocumentBundleService {
       color: BUNDLE_COLORS.brand,
     });
 
-    coverPage.drawText(cleanWinAnsi('SGS · SEGURANÇA DO TRABALHO'), {
-      x: COVER_MARGIN,
-      y: height - 24,
-      size: 8.5,
-      font: titleFont,
-      color: BUNDLE_COLORS.white,
-    });
+    let titleX: number;
+    if (logoImage) {
+      const maxLogoW = 112;
+      const maxLogoH = 34;
+      const scale = Math.min(
+        maxLogoW / Math.max(1, logoImage.width),
+        maxLogoH / Math.max(1, logoImage.height),
+      );
+      const drawW = logoImage.width * scale;
+      const drawH = logoImage.height * scale;
+      const platePadX = 6;
+      const platePadY = 4;
+      const plateW = drawW + platePadX * 2;
+      const plateH = drawH + platePadY * 2;
+      const plateY = headerY + (headerH - plateH) / 2;
+
+      coverPage.drawRectangle({
+        x: COVER_MARGIN,
+        y: plateY,
+        width: plateW,
+        height: plateH,
+        color: BUNDLE_COLORS.white,
+      });
+      coverPage.drawImage(logoImage, {
+        x: COVER_MARGIN + platePadX,
+        y: plateY + platePadY,
+        width: drawW,
+        height: drawH,
+      });
+      titleX = COVER_MARGIN + Math.max(plateW, 74) + 14;
+    } else {
+      coverPage.drawText(this.fitSingleLine(companyName, 24), {
+        x: COVER_MARGIN,
+        y: headerY + headerH / 2 - 4,
+        size: 9,
+        font: titleFont,
+        color: BUNDLE_COLORS.white,
+      });
+      titleX = COVER_MARGIN + 126;
+    }
 
     coverPage.drawText(
       cleanWinAnsi(`PACOTE SEMANAL - ${moduleName.toUpperCase()}`),
       {
-        x: COVER_MARGIN,
-        y: height - 46,
-        size: 14.5,
+        x: titleX,
+        y: height - 34,
+        size: 13.5,
         font: titleFont,
         color: BUNDLE_COLORS.white,
       },
     );
 
-    const rightX = width - COVER_MARGIN - 130;
-    coverPage.drawText(cleanWinAnsi(`Semana ISO: ${weekLabel}`), {
-      x: rightX,
-      y: height - 28,
-      size: 8.5,
+    coverPage.drawText(
+      cleanWinAnsi(`Semana ${weekLabel} · Emitido: ${generatedAt}`),
+      {
+        x: titleX,
+        y: height - 50,
+        size: 7.8,
+        font: textFont,
+        color: rgb(226 / 255, 232 / 255, 240 / 255),
+      },
+    );
+
+    const statusLabel = cleanWinAnsi('Emitido');
+    const docKindLabel = cleanWinAnsi('Documento oficial');
+    const rightEdge = width - COVER_MARGIN;
+    coverPage.drawText(statusLabel, {
+      x: rightEdge - titleFont.widthOfTextAtSize(statusLabel, 8.2),
+      y: height - 34,
+      size: 8.2,
       font: titleFont,
       color: BUNDLE_COLORS.white,
     });
-    coverPage.drawText(cleanWinAnsi(`Emitido: ${generatedAt}`), {
-      x: rightX,
-      y: height - 44,
-      size: 7.5,
+    coverPage.drawText(docKindLabel, {
+      x: rightEdge - textFont.widthOfTextAtSize(docKindLabel, 7.2),
+      y: height - 48,
+      size: 7.2,
       font: textFont,
-      color: BUNDLE_COLORS.white,
+      color: rgb(226 / 255, 232 / 255, 240 / 255),
     });
 
     return headerY;
@@ -399,7 +547,7 @@ export class DocumentBundleService {
 
     const rows: Array<[string, string, string, string]> = [
       ['EMPRESA', companyName, 'CNPJ', companyCnpj || '-'],
-      ['MÓDULO', moduleName, 'SEMANA ISO', weekLabel],
+      ['MÓDULO', moduleName, 'SEMANA', `Semana ${weekLabel}`],
       [
         'DOCUMENTOS INCLUÍDOS',
         String(importedDocuments),
@@ -595,9 +743,12 @@ export class DocumentBundleService {
 
     if (sortedDocuments.length > 18) {
       cursorY -= 16;
+      const extraCount = sortedDocuments.length - 18;
+      const extraLabel =
+        extraCount === 1 ? 'documento anexado' : 'documentos anexados';
       coverPage.drawText(
         cleanWinAnsi(
-          `E mais ${sortedDocuments.length - 18} documento(s) anexado(s) nas páginas seguintes.`,
+          `E mais ${extraCount} ${extraLabel} nas páginas seguintes.`,
         ),
         {
           x: COVER_MARGIN,
@@ -628,41 +779,66 @@ export class DocumentBundleService {
 
   private drawCoverFooter(params: {
     coverPage: PDFPage;
+    titleFont: PDFFont;
     textFont: PDFFont;
     contentWidth: number;
     importedDocuments: number;
+    generatedAt: string;
   }): void {
-    const { coverPage, textFont, contentWidth, importedDocuments } = params;
-    const footerY = 34;
+    const {
+      coverPage,
+      titleFont,
+      textFont,
+      contentWidth,
+      importedDocuments,
+      generatedAt,
+    } = params;
+    const primaryY = 34;
+    const secondaryY = 23;
+    const rightEdge = COVER_MARGIN + contentWidth;
 
     coverPage.drawLine({
-      start: { x: COVER_MARGIN, y: footerY + 11 },
-      end: { x: COVER_MARGIN + contentWidth, y: footerY + 11 },
+      start: { x: COVER_MARGIN, y: primaryY + 12 },
+      end: { x: rightEdge, y: primaryY + 12 },
       thickness: 0.5,
       color: BUNDLE_COLORS.border,
     });
 
-    coverPage.drawText(
-      cleanWinAnsi('SGS · Segurança do Trabalho · Pacote semanal consolidado'),
-      {
-        x: COVER_MARGIN,
-        y: footerY,
-        size: 7.5,
-        font: textFont,
-        color: BUNDLE_COLORS.muted,
-      },
-    );
+    coverPage.drawText(cleanWinAnsi('Emitido pelo SGS'), {
+      x: COVER_MARGIN,
+      y: primaryY,
+      size: 7,
+      font: titleFont,
+      color: BUNDLE_COLORS.ink,
+    });
 
-    coverPage.drawText(
-      cleanWinAnsi(`Capa · ${importedDocuments} documento(s)`),
-      {
-        x: COVER_MARGIN + contentWidth - 110,
-        y: footerY,
-        size: 7.5,
-        font: textFont,
-        color: BUNDLE_COLORS.muted,
-      },
+    coverPage.drawText(cleanWinAnsi(`Gerado em ${generatedAt}`), {
+      x: COVER_MARGIN,
+      y: secondaryY,
+      size: 7,
+      font: textFont,
+      color: BUNDLE_COLORS.muted,
+    });
+
+    const docsUnit = importedDocuments === 1 ? 'documento' : 'documentos';
+    const rightPrimary = cleanWinAnsi(
+      `Capa · ${importedDocuments} ${docsUnit}`,
     );
+    const rightSecondary = cleanWinAnsi('Documento eletrônico SGS');
+    coverPage.drawText(rightPrimary, {
+      x: rightEdge - textFont.widthOfTextAtSize(rightPrimary, 7),
+      y: primaryY,
+      size: 7,
+      font: textFont,
+      color: BUNDLE_COLORS.muted,
+    });
+    coverPage.drawText(rightSecondary, {
+      x: rightEdge - textFont.widthOfTextAtSize(rightSecondary, 7),
+      y: secondaryY,
+      size: 7,
+      font: textFont,
+      color: BUNDLE_COLORS.muted,
+    });
   }
 
   private fitSingleLine(value: string, maxChars: number): string {

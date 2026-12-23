@@ -29,7 +29,8 @@ import {
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import { DocumentRegistryService } from '../document-registry/document-registry.service';
 import { PdfService } from '../../shared/services/pdf.service';
-import { INSTITUTIONAL_PDF_FOOTER_TEMPLATE } from '../../shared/services/pdf-institutional-template';
+import { buildInstitutionalPdfFooterTemplate } from '../../shared/services/pdf-institutional-template';
+import { formatBrDateTime } from '../../shared/services/pdf-standard-jspdf';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { RequestContext } from '../../shared/middleware/request-context.middleware';
 import { FileInspectionService } from '../../shared/security/file-inspection.service';
@@ -2562,6 +2563,7 @@ export class PhotographicReportsService {
       this.loadReportSignatures(report.id),
     ]);
 
+    const generatedAtIso = new Date().toISOString();
     const html = buildPhotographicReportHtml(report, {
       companyIdentity: {
         razaoSocial: branding.razaoSocial,
@@ -2569,7 +2571,7 @@ export class PhotographicReportsService {
       },
       clientName: report.client_name,
       documentCode,
-      generatedAt: new Date().toISOString(),
+      generatedAt: generatedAtIso,
       renderableImages,
       logoDataUrl: branding.logoDataUrl,
       validation,
@@ -2579,7 +2581,12 @@ export class PhotographicReportsService {
     return this.pdfService.generateFromHtml(html, {
       preferCssPageSize: true,
       displayHeaderFooter: true,
-      footerTemplate: INSTITUTIONAL_PDF_FOOTER_TEMPLATE,
+      headerTemplate: '<span></span>',
+      footerTemplate: buildInstitutionalPdfFooterTemplate({
+        code: documentCode,
+        generatedAt: formatBrDateTime(generatedAtIso),
+        horizontalMarginMm: 15,
+      }),
       margin: {
         top: '10mm',
         right: '10mm',

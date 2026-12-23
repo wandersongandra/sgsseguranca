@@ -133,7 +133,7 @@ export function buildInstitutionalPdfFooterTemplate(input: {
 export function formatHtmlUrlWithBreakOpportunities(url: string): string {
   const escaped = escapeInstitutionalPdfHtml(url);
   return escaped
-    .replace(/\//g, '/<wbr>')
+    .replace(/([^:/])\//g, '$1/<wbr>')
     .replace(/\?/g, '<wbr>?')
     .replace(/&amp;/g, '<wbr>&amp;');
 }

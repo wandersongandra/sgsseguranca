@@ -786,6 +786,7 @@ describe('NonConformitiesPdfService', () => {
     ];
     const plainText = html
       .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<wbr\s*\/?>/gi, '')
       .replace(/<[^>]+>/g, ' ')
       .replace(/&amp;/g, '&')
       .replace(/&lt;/g, '<')
@@ -905,8 +906,31 @@ describe('NonConformitiesPdfService', () => {
       expect(bodyNumber).toBe(headerNumber);
       expect(html).not.toMatch(/Nº\s*NONCONFORMITY-/);
       expect(footer).not.toMatch(/Nº\s*NONCONFORMITY-/);
-      expect(footer).toMatch(/Código:\s*NONCONFORMITY-/);
+      expect(footer).toMatch(/ID\s+NONCONFORMITY-/);
+      expect(footer).toContain('Emitido pelo SGS');
+      expect(footer).toContain('Documento eletrônico SGS');
       expect(body).toMatch(/Código:\s*NONCONFORMITY-/);
+    });
+
+    it('PR 5 seção 6.4: título em maiúsculas, Documento oficial, omite signatários vazios, Registrado no SGS, sem hash/Verificação e link sem sublinhado', async () => {
+      const { html } = await renderHtml({
+        assinatura_responsavel_area: 'Carlos Área',
+        responsavel_area: 'Carlos Área',
+        assinatura_gestao: '',
+      });
+      expect(html).toContain('<h1>RELATÓRIO DE NÃO CONFORMIDADE</h1>');
+      expect(html).toContain('Documento oficial');
+      expect(html).not.toContain('Documento final');
+      expect(html).toContain('Registrado no SGS');
+      expect(html).not.toContain('Confirmação documental');
+      expect(html).toContain('Carlos Área');
+      expect(html).not.toContain('<div class="sign-role">Gestão</div>');
+      expect(html).not.toContain('O hash SHA-256 é calculado');
+      expect(html).not.toContain('Verificação: NC-');
+      expect(html).toMatch(
+        /\.validation-url\s*\{[^}]*text-decoration:\s*none;/,
+      );
+      expect(html).toContain('<wbr>');
     });
 
     it('não trunca dados com reticências e não usa text-overflow', async () => {

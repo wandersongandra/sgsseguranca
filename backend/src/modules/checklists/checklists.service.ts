@@ -47,6 +47,7 @@ import autoTable from 'jspdf-autotable';
 import { UsersService } from '../users/users.service';
 import { SitesService } from '../sites/sites.service';
 import { FORENSIC_EVENT_TYPES } from '../forensic-trail/forensic-trail.constants';
+import { resolveServerSignatureTypeLabel } from '../../shared/services/pdf-signature-labels';
 import {
   applyStandardHeadersAndFooters,
   cleanWinAnsi,
@@ -243,16 +244,6 @@ const CHECKLIST_SEGMENT_KEYWORDS = {
 const CHECKLIST_POSTGRES_LOCK_NOT_AVAILABLE_CODE = '55P03';
 const CHECKLIST_ROW_LOCK_RETRY_DELAYS_MS = [50, 100, 200] as const;
 
-const CHECKLIST_SIGNATURE_TYPE_LABELS: Record<string, string> = {
-  drawn: 'Assinatura desenhada',
-  draw: 'Assinatura desenhada',
-  digital: 'Assinatura digital',
-  simple: 'Assinatura simples',
-  hmac: 'Assinatura eletrônica por PIN',
-  upload: 'Assinatura anexada',
-  facial: 'Validação facial',
-};
-
 const CHECKLIST_DOCUMENT_STATUS_MAP: Record<string, string> = {
   'nao conforme': 'Não Conforme',
   nao_conforme: 'Não Conforme',
@@ -276,10 +267,7 @@ function formatChecklistDocumentStatus(status?: string | null): string {
 }
 
 function checklistSignatureTypeLabel(type?: string | null): string {
-  const normalized = String(type || '')
-    .trim()
-    .toLowerCase();
-  return CHECKLIST_SIGNATURE_TYPE_LABELS[normalized] || 'Assinatura';
+  return resolveServerSignatureTypeLabel(type);
 }
 
 @Injectable()
@@ -3435,9 +3423,16 @@ export class ChecklistsService {
       'CHECKLIST',
     );
     const sigEntries: StandardSignatureEntry[] = signatures.map((sig) => {
+      const isPin =
+        sig.type === 'hmac' ||
+        (Boolean(sig.signature_data) &&
+          !sig.signature_data.startsWith('data:image') &&
+          /^[a-f0-9]{64}$/i.test(sig.signature_data.trim()));
       let imageData: string | null = null;
       let imageFormat: 'PNG' | 'JPEG' = 'PNG';
-      if (sig.signature_data) {
+      if (isPin) {
+        imageData = sig.signature_data || sig.signature_hash || null;
+      } else if (sig.signature_data) {
         try {
           const resolved = this.resolvePdfImage(sig.signature_data);
           imageData = resolved.data;
@@ -3449,9 +3444,12 @@ export class ChecklistsService {
       return {
         label: checklistSignatureTypeLabel(sig.type),
         name: sig.user?.nome || 'Usuário',
+        role: sig.user?.funcao || undefined,
         date: formatBrDateTime(sig.signed_at || sig.created_at),
         imageData,
         imageFormat,
+        signatureType: sig.type,
+        signatureHash: sig.signature_hash ?? null,
       };
     });
 
@@ -3459,7 +3457,7 @@ export class ChecklistsService {
       code,
       validationUrl,
       signatures: sigEntries,
-      subtitle: 'Valide por QR Code, código público ou URL abaixo.',
+      subtitle: 'Confira este checklist pelo QR Code ou pelo link.',
     });
 
     applyStandardHeadersAndFooters(

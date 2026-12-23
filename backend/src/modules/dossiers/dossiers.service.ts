@@ -32,12 +32,12 @@ import { Training } from '../trainings/entities/training.entity';
 import { User } from '../users/entities/user.entity';
 import { restoreRetainedNames } from '../users/document-people';
 import {
-  applyStandardFrontendParityFooter,
+  applyStandardHeadersAndFooters,
   cleanWinAnsi,
   STANDARD_PDF,
   type StandardPdfContext,
   drawStandardAutoTable,
-  drawStandardGovernanceClosingBlock,
+  drawStandardClosingBlock,
   drawStandardMetadataGrid,
   extractCompanyCnpj,
   extractInlineLogoDataUrl,
@@ -1047,7 +1047,7 @@ export class DossiersService {
       attachmentLines,
     });
 
-    await drawStandardGovernanceClosingBlock(ctx, {
+    await drawStandardClosingBlock(ctx, {
       title: 'Validação e autenticidade',
       subtitle: 'Confira este dossiê pelo QR Code ou pelo link.',
       code: documentCode,
@@ -1055,12 +1055,8 @@ export class DossiersService {
       signatures: [],
     });
 
-    applyStandardFrontendParityFooter(
+    applyStandardHeadersAndFooters(
       doc,
-      {
-        code: documentCode,
-        generatedAt: formatBrDateTime(generatedAt),
-      },
       {
         title: 'DOSSIÊ DE SST - COLABORADOR',
         code: documentCode,
@@ -1071,6 +1067,10 @@ export class DossiersService {
         companyName: companyName || '-',
         logoBase64,
         logoFormat,
+      },
+      {
+        code: documentCode,
+        generatedAt: formatBrDateTime(generatedAt),
       },
     );
   }

@@ -15,6 +15,8 @@ import { FindOptionsWhere, In, Repository } from 'typeorm';
 import { cleanupUploadedFile } from '../../../shared/storage/storage-compensation.util';
 import { DocumentStorageService } from '../../../shared/services/document-storage.service';
 import { PdfService } from '../../../shared/services/pdf.service';
+import { buildInstitutionalPdfFooterTemplate } from '../../../shared/services/pdf-institutional-template';
+import { resolveServerSignatureTypeLabel } from '../../../shared/services/pdf-signature-labels';
 import {
   extractCompanyCnpj,
   formatBrDate,
@@ -294,19 +296,7 @@ export class AprsPdfService {
   }
 
   private resolveAprSignatureTypeLabel(type?: string | null): string {
-    const normalized = String(type || '')
-      .trim()
-      .toLowerCase();
-    const labels: Record<string, string> = {
-      drawn: 'Assinatura desenhada',
-      draw: 'Assinatura desenhada',
-      digital: 'Assinatura digital',
-      simple: 'Assinatura simples',
-      hmac: 'Assinatura eletrônica por PIN',
-      upload: 'Assinatura anexada',
-      facial: 'Validação facial',
-    };
-    return labels[normalized] || type || '-';
+    return resolveServerSignatureTypeLabel(type);
   }
 
   private resolveAprApprovalStepStatus(status?: string | null): {
@@ -568,27 +558,16 @@ export class AprsPdfService {
   private buildAprFooterTemplate(input: {
     documentCode: string;
     generatedAt: Date;
-    updatedAt?: Date | string | null;
   }): string {
     const generatedLabel = this.formatAprDisplayDateTime(
       input.generatedAt,
       '-',
     );
-    const updatedLabel = this.formatAprDisplayDateTime(input.updatedAt, '');
-    return `
-      <div style="width: 100%; font-size: 7pt; color: #64748B; padding: 0 10mm 1.5mm; box-sizing: border-box; font-family: 'Liberation Sans', 'DejaVu Sans', sans-serif;">
-        <div style="border-top: 0.5pt solid #CBD5E1; padding-top: 1.2mm; display: flex; justify-content: space-between; align-items: flex-start; width: 100%;">
-          <div>
-            <div style="font-weight: 700; color: #0F172A;">Emitido pelo SGS</div>
-            <div>Gerado em ${this.escapeHtml(generatedLabel)}${updatedLabel ? ` · Última atualização: ${this.escapeHtml(updatedLabel)}` : ''}</div>
-          </div>
-          <div style="text-align: right;">
-            <div style="font-weight: 700; color: #0F172A;">Código: ${this.escapeHtml(input.documentCode)}</div>
-            <div>Página <span class="pageNumber"></span> de <span class="totalPages"></span></div>
-          </div>
-        </div>
-      </div>
-    `;
+    return buildInstitutionalPdfFooterTemplate({
+      code: input.documentCode,
+      generatedAt: generatedLabel,
+      horizontalMarginMm: 10,
+    });
   }
 
   private getAprStatusTone(status?: string | null): string {
@@ -871,10 +850,6 @@ export class AprsPdfService {
     const verificationCode =
       authenticity?.verificationCode ?? apr.verification_code ?? null;
     const generatedAt = authenticity?.generatedAt ?? apr.pdf_generated_at;
-    const hashDisplay =
-      authenticity?.hashLabel ??
-      apr.final_pdf_hash_sha256 ??
-      'Calculado e registrado após a emissão';
     let verificationUrl: string | null = null;
     let verificationQrDataUri: string | null = null;
     if (verificationCode) {
@@ -1580,9 +1555,8 @@ export class AprsPdfService {
       <section class="section-card section-card--avoid-break">
         <div class="section-banner section-banner--brand">Validação e autenticidade</div>
         <div class="section-body">
-          <div class="kv-grid kv-grid--4">
+          <div class="kv-grid kv-grid--3">
             <div class="kv-box"><div class="kv-label">Código de verificação</div><div class="kv-value kv-value--mono">${this.escapeHtml(verificationCode || '-')}</div></div>
-            <div class="kv-box"><div class="kv-label">Hash SHA-256</div><div class="kv-value kv-value--mono">${this.escapeHtml(hashDisplay)}</div></div>
             <div class="kv-box"><div class="kv-label">Gerado em</div><div class="kv-value">${this.escapeHtml(this.formatAprDisplayDateTime(generatedAt, '-'))}</div></div>
             <div class="kv-box"><div class="kv-label">Código documental</div><div class="kv-value kv-value--mono">${this.escapeHtml(documentCode)}</div></div>
           </div>
@@ -1861,6 +1835,8 @@ export class AprsPdfService {
             .notes-block > .kv-label,
             .kv-box,
             .metrics-table tr { break-inside: avoid; page-break-inside: avoid; }
+            .support-table tr,
+            tr { break-inside: avoid; page-break-inside: avoid; }
             .section-banner--teal,
             .section-banner--amber,
             .section-banner--brand {
@@ -2631,7 +2607,6 @@ export class AprsPdfService {
       authenticity: {
         verificationCode,
         generatedAt,
-        hashLabel: 'Calculado e registrado após a emissão',
       },
     });
     const buffer = await this.pdfService.generateFromHtml(html, {
@@ -2643,12 +2618,11 @@ export class AprsPdfService {
       footerTemplate: this.buildAprFooterTemplate({
         documentCode,
         generatedAt,
-        updatedAt: apr.updated_at,
       }),
       margin: {
         top: '0mm',
         right: '0mm',
-        bottom: '8mm',
+        bottom: '14mm',
         left: '0mm',
       },
     });

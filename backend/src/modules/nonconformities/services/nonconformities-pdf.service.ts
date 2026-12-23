@@ -20,6 +20,11 @@ import {
 } from '../../../shared/tenant/site-access-scope.util';
 import { DocumentStorageService } from '../../../shared/services/document-storage.service';
 import { PdfService } from '../../../shared/services/pdf.service';
+import {
+  buildInstitutionalPdfFooterTemplate,
+  formatHtmlUrlWithBreakOpportunities,
+} from '../../../shared/services/pdf-institutional-template';
+import { formatBrDateTime } from '../../../shared/services/pdf-standard-jspdf';
 import { DocumentGovernanceService } from '../../document-registry/document-governance.service';
 import { cleanupUploadedFile } from '../../../shared/storage/storage-compensation.util';
 import {
@@ -254,8 +259,6 @@ export class NonConformitiesPdfService {
       authenticity: {
         verificationCode,
         generatedAt,
-        integrityMessage:
-          'O hash SHA-256 é calculado e registrado no catálogo oficial após a emissão.',
         ...publicValidation,
       },
     });
@@ -981,9 +984,8 @@ export class NonConformitiesPdfService {
     fallback = '-',
   ): string {
     if (!value) return fallback;
-    const parsed = value instanceof Date ? value : new Date(value);
-    if (Number.isNaN(parsed.getTime())) return fallback;
-    return parsed.toLocaleString('pt-BR', { timeZone: PDF_TIME_ZONE });
+    const formatted = formatBrDateTime(value);
+    return formatted === '-' ? fallback : formatted;
   }
 
   private textOr(value?: string | null, fallback = '-'): string {
@@ -1014,20 +1016,12 @@ export class NonConformitiesPdfService {
     generatedAt: Date;
     isDraft?: boolean;
   }): string {
-    return `
-      <div style="width: 100%; font-size: 7pt; color: #64748B; padding: 0 15mm 2mm; box-sizing: border-box; font-family: 'Liberation Sans', 'DejaVu Sans', sans-serif;">
-        <div style="border-top: 0.5pt solid #CBD5E1; padding-top: 1.5mm; display: flex; justify-content: space-between; align-items: flex-start; width: 100%;">
-          <div>
-            <div style="font-weight: 700; color: #0F172A;">Emitido pelo SGS</div>
-            <div>Gerado em ${this.escapeHtml(this.formatDisplayDateTime(input.generatedAt))}${input.isDraft ? ' · Rascunho' : ''}</div>
-          </div>
-          <div style="text-align: right;">
-            <div style="font-weight: 700; color: #0F172A;">Código: ${this.escapeHtml(input.documentCode)}</div>
-            <div>Página <span class="pageNumber"></span> de <span class="totalPages"></span></div>
-          </div>
-        </div>
-      </div>
-    `;
+    return buildInstitutionalPdfFooterTemplate({
+      code: input.documentCode,
+      generatedAt: this.formatDisplayDateTime(input.generatedAt),
+      isDraft: input.isDraft,
+      horizontalMarginMm: 15,
+    });
   }
 
   /**
@@ -1046,7 +1040,6 @@ export class NonConformitiesPdfService {
     authenticity: {
       verificationCode: string;
       generatedAt: Date;
-      integrityMessage: string;
       url: string | null;
       qrDataUri: string | null;
     };
@@ -1570,12 +1563,15 @@ export class NonConformitiesPdfService {
             .validation-url {
               display: block;
               font-family: "Liberation Mono", "DejaVu Sans Mono", monospace;
-              font-size: 6.6pt;
+              font-size: 6.5pt;
               color: var(--ink);
               margin-top: 0.5mm;
-              text-decoration: underline;
+              text-decoration: none;
               overflow-wrap: anywhere;
-              word-break: break-all;
+            }
+            tr {
+              break-inside: avoid;
+              page-break-inside: avoid;
             }
             .validation-unavailable {
               font-size: 7pt;
@@ -1608,13 +1604,13 @@ export class NonConformitiesPdfService {
                         }
                       </div>
                       <div class="header-title-block">
-                        <h1>Relatório de Não Conformidade</h1>
+                        <h1>RELATÓRIO DE NÃO CONFORMIDADE</h1>
                         <div class="header-meta">Nº ${esc(this.textOr(nc.codigo_nc))} · Rev. 1 · Emissão: ${esc(emissionDateTime)}</div>
                       </div>
                     </div>
                     <div class="header-status-box">
                       <strong>${esc(statusLabel(nc.status))}</strong>
-                      <span>${isDraft ? 'Rascunho' : 'Documento final'}</span>
+                      <span>${isDraft ? 'Rascunho' : 'Documento oficial'}</span>
                     </div>
                   </header>
                 </td>
@@ -1732,34 +1728,62 @@ export class NonConformitiesPdfService {
                   ${photosHtml}
                   ${unembeddedAttachmentsHtml}
 
-                  <section class="closing-block">
+                  ${(() => {
+                    const signerEntries = [
+                      {
+                        role: 'Responsável da área',
+                        name: String(
+                          nc.assinatura_responsavel_area ||
+                            nc.responsavel_area ||
+                            '',
+                        ).trim(),
+                      },
+                      {
+                        role: 'Técnico/Auditor',
+                        name: String(
+                          nc.assinatura_tecnico_auditor ||
+                            nc.auditor_responsavel ||
+                            '',
+                        ).trim(),
+                      },
+                      {
+                        role: 'Gestão',
+                        name: String(nc.assinatura_gestao || '').trim(),
+                      },
+                    ].filter((entry) => Boolean(entry.name));
+
+                    const signColumnHead = signerEntries.length
+                      ? '<th class="sign-col">Assinaturas e responsáveis</th>'
+                      : '';
+                    const signColumnCell = signerEntries.length
+                      ? `<td class="sign-col">${signerEntries
+                          .map(
+                            (entry) => `
+                            <div class="sign-entry">
+                              <div class="sign-role">${esc(entry.role)}</div>
+                              <div class="sign-name">${esc(entry.name)}</div>
+                              <div class="sign-meta">Registrado no SGS</div>
+                            </div>`,
+                          )
+                          .join('')}</td>`
+                      : '';
+                    const authColClass = signerEntries.length ? 'auth-col' : '';
+                    const formattedUrl = authenticity.url
+                      ? formatHtmlUrlWithBreakOpportunities(authenticity.url)
+                      : '';
+
+                    return `<section class="closing-block">
                     <table class="closing-table">
                       <thead>
                         <tr>
-                          <th class="sign-col">Assinaturas e responsáveis</th>
-                          <th class="auth-col">Verificação do documento</th>
+                          ${signColumnHead}
+                          <th class="${authColClass}">Verificação do documento</th>
                         </tr>
                       </thead>
                       <tbody>
                         <tr>
-                          <td class="sign-col">
-                            <div class="sign-entry">
-                              <div class="sign-role">Responsável da área</div>
-                              <div class="sign-name">${esc(this.textOr(nc.assinatura_responsavel_area || nc.responsavel_area))}</div>
-                              <div class="sign-meta">Confirmação documental</div>
-                            </div>
-                            <div class="sign-entry">
-                              <div class="sign-role">Técnico/Auditor</div>
-                              <div class="sign-name">${esc(this.textOr(nc.assinatura_tecnico_auditor || nc.auditor_responsavel))}</div>
-                              <div class="sign-meta">Confirmação documental</div>
-                            </div>
-                            <div class="sign-entry">
-                              <div class="sign-role">Gestão</div>
-                              <div class="sign-name">${esc(this.textOr(nc.assinatura_gestao))}</div>
-                              <div class="sign-meta">Confirmação documental</div>
-                            </div>
-                          </td>
-                          <td class="auth-col">
+                          ${signColumnCell}
+                          <td class="${authColClass}">
                             <div class="auth-content">
                               ${
                                 authenticity.qrDataUri
@@ -1768,22 +1792,21 @@ export class NonConformitiesPdfService {
                               }
                               <div class="auth-copy">
                                 <div class="auth-code">Código: ${esc(documentCode)}</div>
-                                <div class="auth-code">Verificação: ${esc(authenticity.verificationCode)}</div>
-                                <div class="auth-meta">${esc(authenticity.integrityMessage)}</div>
                                 <div class="auth-meta">Emitido em ${esc(emissionDateTime)}</div>
                                 ${
                                   authenticity.url
-                                    ? `<div class="validation-label">Validar no portal público:</div><a class="validation-url" href="${esc(authenticity.url)}">${esc(authenticity.url)}</a>`
+                                    ? `<div class="validation-label">Validar no portal público:</div><a class="validation-url" href="${esc(authenticity.url)}">${formattedUrl}</a>`
                                     : '<div class="validation-unavailable">A validação pública não foi incorporada porque a origem segura do portal não está configurada.</div>'
                                 }
                               </div>
                             </div>
-                            <div class="doc-validity-note">${isDraft ? 'Rascunho — prévia não oficial' : 'Documento final emitido pelo SGS'}</div>
+                            <div class="doc-validity-note">${isDraft ? 'Rascunho — prévia não oficial' : 'Documento oficial emitido pelo SGS'}</div>
                           </td>
                         </tr>
                       </tbody>
                     </table>
-                  </section>
+                  </section>`;
+                  })()}
                 </td>
               </tr>
             </tbody>
