@@ -1,7 +1,16 @@
-import { escapeInstitutionalPdfHtml } from '../../shared/services/pdf-institutional-template';
+import {
+  escapeInstitutionalPdfHtml,
+  formatHtmlUrlWithBreakOpportunities,
+} from '../../shared/services/pdf-institutional-template';
+import {
+  extractSafeInlineSignatureImageDataUri,
+  isLgpdErasedPersonName,
+  resolveServerSignatureTypeLabel,
+} from '../../shared/services/pdf-signature-labels';
 import {
   extractCompanyCnpj,
   resolveCompanyNameWithoutCnpj,
+  resolveSafeDisplayName,
 } from '../../shared/services/pdf-standard-jspdf';
 
 export interface EpiAssignmentPdfData {
@@ -13,12 +22,14 @@ export interface EpiAssignmentPdfData {
   validade_ca?: Date | string | null;
   entregue_em: Date | string;
   observacoes?: string | null;
+  nome_trabalhador?: string | null;
   company?: { razao_social?: string | null; cnpj?: string | null } | null;
   site?: { nome?: string | null } | null;
   user?: { nome?: string | null } | null;
   epi?: { nome?: string | null } | null;
   assinatura_entrega?: {
     signer_name?: string;
+    signature_data?: string | null;
     signature_type?: string;
     signature_hash?: string;
     timestamp_issued_at?: string;
@@ -68,25 +79,7 @@ function formatCalendarDate(value: Date | string | null | undefined): string {
   return `${day}/${month}/${year}`;
 }
 
-const EPI_SIGNATURE_TYPE_LABELS: Record<string, string> = {
-  drawn: 'Assinatura desenhada',
-  draw: 'Assinatura desenhada',
-  digital: 'Assinatura digital',
-  simple: 'Assinatura simples',
-  hmac: 'Assinatura eletrônica por PIN',
-  upload: 'Assinatura anexada',
-  facial: 'Validação facial',
-};
-
-function formatEpiSignatureType(type?: string | null): string {
-  const normalized = String(type || '')
-    .trim()
-    .toLowerCase();
-  if (!normalized) return '-';
-  return EPI_SIGNATURE_TYPE_LABELS[normalized] || String(type).trim();
-}
-
-function formatInstantDateTime(
+export function formatEpiInstantDateTime(
   value: Date | string | null | undefined,
 ): string {
   if (!value) return '-';
@@ -130,15 +123,39 @@ function renderKeyValueRows(
   return rows.join('');
 }
 
+function isEpiPinSignature(
+  signature?: EpiAssignmentPdfData['assinatura_entrega'],
+): boolean {
+  if (!signature) return false;
+  if (
+    String(signature.signature_type || '')
+      .trim()
+      .toLowerCase() === 'hmac'
+  ) {
+    return true;
+  }
+  const raw = String(signature.signature_data || '').trim();
+  return !raw.startsWith('data:image/') && /^[a-f0-9]{64}$/i.test(raw);
+}
+
+function isAnonymisedWorker(assignment: EpiAssignmentPdfData): boolean {
+  const signature = assignment.assinatura_entrega;
+  return Boolean(
+    assignment.nome_trabalhador ||
+    isLgpdErasedPersonName(assignment.user?.nome) ||
+    isLgpdErasedPersonName(signature?.signer_name) ||
+    isLgpdErasedPersonName(signature?.signature_data),
+  );
+}
+
 const EPI_VARIANT_B_CSS = `
   @page {
     size: A4 portrait;
-    margin: 12mm 14mm 16mm;
+    margin: 12mm 14mm 18mm;
   }
   :root {
     color-scheme: light;
     --ink: #0F172A;
-    --navy: #102033;
     --brand: #1F4E79;
     --text-secondary: #334155;
     --muted: #64748B;
@@ -171,7 +188,7 @@ const EPI_VARIANT_B_CSS = `
     justify-content: space-between;
     align-items: center;
     gap: 5mm;
-    background: var(--navy);
+    background: var(--brand);
     color: var(--white);
     padding: 3.6mm 4.5mm;
     margin-bottom: 5mm;
@@ -224,31 +241,28 @@ const EPI_VARIANT_B_CSS = `
   }
   .header-meta {
     font-size: 7.4pt;
-    color: #CBD5E1;
+    color: #E2E8F0;
     line-height: 1.3;
   }
-  .header-status-box {
+  .header-status {
     flex: 0 0 auto;
-    background: var(--brand);
-    border-radius: 1.4px;
-    padding: 2mm 3.2mm;
     text-align: right;
   }
-  .header-status-box strong {
+  .header-status strong {
     display: block;
     font-size: 8.4pt;
     font-weight: 700;
     color: var(--white);
     line-height: 1.2;
   }
-  .header-status-box span {
+  .header-status span {
     display: block;
-    font-size: 6.8pt;
-    color: #CBD5E1;
+    font-size: 7pt;
+    color: #E2E8F0;
     margin-top: 0.6mm;
   }
   .section {
-    margin-bottom: 4.5mm;
+    margin-bottom: 5mm;
     break-inside: avoid;
     page-break-inside: avoid;
   }
@@ -269,6 +283,10 @@ const EPI_VARIANT_B_CSS = `
     border-top: 0;
     table-layout: fixed;
   }
+  .meta-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
   .meta-table td {
     width: 50%;
     padding: 2mm 3mm;
@@ -281,7 +299,7 @@ const EPI_VARIANT_B_CSS = `
   .meta-table tr:last-child td { border-bottom: 0; }
   .meta-label {
     display: block;
-    font-size: 6.8pt;
+    font-size: 7pt;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.04em;
@@ -307,56 +325,100 @@ const EPI_VARIANT_B_CSS = `
     overflow-wrap: anywhere;
     background: var(--white);
   }
+  .worker-signature-box {
+    border: 0.5pt solid var(--border);
+    border-top: 0;
+    padding: 4mm 6mm 3.5mm;
+    background: var(--white);
+    text-align: center;
+  }
+  .signature-proof-slot {
+    min-height: 16mm;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 1.5mm;
+  }
+  .signature-image {
+    max-width: 70mm;
+    max-height: 15mm;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    display: block;
+  }
+  .signature-pin-badge {
+    display: inline-block;
+    border: 0.6pt solid var(--brand);
+    border-radius: 1.4px;
+    padding: 1.4mm 4mm;
+    font-size: 7.8pt;
+    font-weight: 700;
+    color: var(--brand);
+    letter-spacing: 0.03em;
+  }
+  .signature-text-proof {
+    font-size: 8pt;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .signature-line {
+    width: 82mm;
+    max-width: 100%;
+    margin: 0 auto 2mm;
+    border-top: 0.6pt solid #94A3B8;
+  }
+  .signature-name {
+    font-size: 9pt;
+    font-weight: 700;
+    color: var(--ink);
+    line-height: 1.3;
+  }
+  .signature-meta {
+    margin-top: 0.8mm;
+    font-size: 7.4pt;
+    color: var(--text-secondary);
+    line-height: 1.35;
+  }
   .validation-box {
     border: 0.5pt solid var(--border);
     border-top: 0;
-    padding: 2.8mm 3mm;
+    padding: 3mm 3.5mm;
     background: var(--white);
   }
   .validation-inline {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 3.5mm;
-    margin-bottom: 2.2mm;
   }
   .validation-qr {
-    width: 18mm;
-    height: 18mm;
+    width: 23mm;
+    height: 23mm;
     flex: 0 0 auto;
     display: block;
+    border: 0.5pt solid var(--border);
+    padding: 0.8mm;
+    background: var(--white);
   }
   .validation-copy {
     display: flex;
     flex-direction: column;
-    gap: 0.9mm;
+    gap: 1mm;
     font-size: 7.6pt;
     line-height: 1.35;
     color: var(--text-secondary);
     min-width: 0;
-    overflow-wrap: anywhere;
+    flex: 1 1 auto;
   }
   .validation-copy strong {
     color: var(--ink);
     font-size: 8.2pt;
+    white-space: nowrap;
   }
   .validation-url {
     font-family: "Liberation Mono", "DejaVu Sans Mono", monospace;
-    font-size: 6.7pt;
+    font-size: 6.5pt;
     color: var(--ink);
-    overflow-wrap: anywhere;
-    word-break: break-all;
-  }
-  .governance-note {
-    font-size: 7.8pt;
-    color: var(--text-secondary);
-    line-height: 1.4;
-    padding-top: 1.8mm;
-    border-top: 0.5pt solid var(--border);
-  }
-  .integrity {
-    margin-top: 1.6mm;
-    font-size: 6.8pt;
-    color: var(--muted);
     overflow-wrap: anywhere;
   }
   .mono {
@@ -379,9 +441,25 @@ export function buildEpiAssignmentPdfHtml(
   const formattedCnpj = rawCnpj ? formatCnpj(rawCnpj) : '-';
   const companyName =
     resolveCompanyNameWithoutCnpj(assignment.company?.razao_social, rawCnpj) ||
-    assignment.company_id;
-  const emissionDateTime = formatInstantDateTime(
+    resolveSafeDisplayName(assignment.company_id);
+  const workerName =
+    assignment.nome_trabalhador ||
+    assignment.user?.nome ||
+    signature?.signer_name ||
+    '-';
+  const signerDisplayName =
+    assignment.nome_trabalhador ||
+    signature?.signer_name ||
+    assignment.user?.nome ||
+    '-';
+  const emissionDateTime = formatEpiInstantDateTime(
     options.generatedAt || assignment.entregue_em,
+  );
+  const signatureDateTime = formatEpiInstantDateTime(
+    signature?.timestamp_issued_at || assignment.entregue_em,
+  );
+  const signatureTypeLabel = resolveServerSignatureTypeLabel(
+    signature?.signature_type,
   );
 
   const logoBlock = options.logoDataUri
@@ -391,8 +469,8 @@ export function buildEpiAssignmentPdfHtml(
   const identificationRows = renderKeyValueRows([
     { label: 'Empresa', value: companyName },
     { label: 'CNPJ', value: formattedCnpj },
-    { label: 'Obra', value: assignment.site?.nome },
-    { label: 'Trabalhador', value: assignment.user?.nome },
+    { label: 'Obra', value: resolveSafeDisplayName(assignment.site?.nome) },
+    { label: 'Trabalhador', value: workerName },
     { label: 'Equipamento', value: assignment.epi?.nome },
     { label: 'Quantidade', value: assignment.quantidade },
     { label: 'C.A.', value: assignment.ca },
@@ -402,36 +480,45 @@ export function buildEpiAssignmentPdfHtml(
     },
     {
       label: 'Data da entrega',
-      value: formatInstantDateTime(assignment.entregue_em),
+      value: formatEpiInstantDateTime(assignment.entregue_em),
     },
     { label: 'Status', value: 'Emitido' },
   ]);
 
-  const signatureRows = renderKeyValueRows([
-    {
-      label: 'Signatário',
-      value: signature?.signer_name || assignment.user?.nome,
-    },
-    { label: 'Tipo', value: formatEpiSignatureType(signature?.signature_type) },
-    {
-      label: 'Hash da assinatura',
-      value: signature?.signature_hash,
-      mono: true,
-    },
-    {
-      label: 'Carimbo emitido em',
-      value: formatInstantDateTime(signature?.timestamp_issued_at),
-    },
-    { label: 'Autoridade do carimbo', value: signature?.timestamp_authority },
-    { label: 'Versão do carimbo', value: signature?.timestamp_token_version },
-  ]);
+  const anonymised = isAnonymisedWorker(assignment);
+  const inlineImage = anonymised
+    ? null
+    : extractSafeInlineSignatureImageDataUri(signature?.signature_data);
+  const normalizedSigType = String(signature?.signature_type || '')
+    .trim()
+    .toLowerCase();
+
+  let signatureProofHtml: string;
+  if (anonymised) {
+    signatureProofHtml =
+      '<div class="signature-text-proof">Assinatura registrada</div>';
+  } else if (isEpiPinSignature(signature)) {
+    signatureProofHtml =
+      '<div class="signature-pin-badge">PIN confirmado</div>';
+  } else if (inlineImage) {
+    signatureProofHtml = `<img class="signature-image" src="${esc(inlineImage)}" alt="Assinatura do trabalhador" />`;
+  } else if (
+    normalizedSigType === 'acknowledgement' ||
+    normalizedSigType === 'simple'
+  ) {
+    signatureProofHtml =
+      '<div class="signature-text-proof">Aceite eletrônico</div>';
+  } else {
+    signatureProofHtml =
+      '<div class="signature-text-proof">Assinatura registrada</div>';
+  }
 
   const qrBlock = options.qrDataUri
     ? `<img class="validation-qr" src="${esc(options.qrDataUri)}" alt="QR Code para validação pública" />`
     : '';
   const urlBlock = options.validationUrl
-    ? `<div>Validar no portal público:</div><div class="validation-url">${esc(options.validationUrl)}</div>`
-    : `<div>Validação disponível pelo código documental no portal público do SGS.</div>`;
+    ? `<div class="validation-url">${formatHtmlUrlWithBreakOpportunities(options.validationUrl)}</div>`
+    : '';
 
   return `<!doctype html>
 <html lang="pt-BR">
@@ -449,7 +536,7 @@ export function buildEpiAssignmentPdfHtml(
                 <div class="header-meta">Código: ${esc(documentCode)} · Rev. 1 · Emissão: ${esc(emissionDateTime)}</div>
               </div>
             </div>
-            <div class="header-status-box">
+            <div class="header-status">
               <strong>Emitido</strong>
               <span>Documento oficial</span>
             </div>
@@ -471,8 +558,13 @@ export function buildEpiAssignmentPdfHtml(
           </section>
 
           <section class="section">
-            <div class="section-bar">Prova de assinatura</div>
-            <table class="meta-table"><tbody>${signatureRows}</tbody></table>
+            <div class="section-bar">Assinatura do trabalhador</div>
+            <div class="worker-signature-box">
+              <div class="signature-proof-slot">${signatureProofHtml}</div>
+              <div class="signature-line"></div>
+              <div class="signature-name">${esc(signerDisplayName)}</div>
+              <div class="signature-meta">${esc(signatureTypeLabel)} · ${esc(signatureDateTime)}</div>
+            </div>
           </section>
 
           <section class="section">
@@ -481,13 +573,11 @@ export function buildEpiAssignmentPdfHtml(
               <div class="validation-inline">
                 ${qrBlock}
                 <div class="validation-copy">
+                  <div>Confira esta ficha de EPI pelo QR Code ou pelo link.</div>
                   <strong>Código: ${esc(documentCode)}</strong>
-                  <div>Emitido em ${esc(emissionDateTime)}</div>
                   ${urlBlock}
                 </div>
               </div>
-              <div class="governance-note">Este PDF é um snapshot imutável da entrega registrada. Dados brutos da assinatura não são incorporados ao documento.</div>
-              <div class="integrity">Tenant resolvido no servidor: ${esc(assignment.company_id)} - Ficha: ${esc(assignment.id)}</div>
             </div>
           </section>
         </td>
