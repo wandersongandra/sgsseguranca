@@ -403,23 +403,34 @@ describe('PublicDocumentRegistryController', () => {
       'dds',
       'success',
     );
-    expect(forensicTrail.append).toHaveBeenCalledWith(
-      expect.objectContaining({
-        eventType: 'PUBLIC_VALIDATION_ATTEMPT',
-        module: 'dds_public_validation',
-        entityId: 'DDS-2026-ABCD1234',
-        companyId: 'tenant-1',
-        ip: '127.0.0.1',
-        userAgent: 'Mozilla/5.0',
-        metadata: expect.objectContaining({
-          document_ref: 'DDS-2026-ABCD1234',
-          outcome: 'success',
-          blocked: false,
-          token_protected: true,
-          source: 'public_documents_validate',
-        }),
-      }),
-    );
+    expect(forensicTrail.append).toHaveBeenCalledTimes(1);
+    const [successEvent] = (forensicTrail.append as jest.Mock).mock
+      .calls[0] as [
+      {
+        eventType: string;
+        module: string;
+        entityId: string;
+        companyId: string | null;
+        ip: string | null;
+        userAgent: string | null;
+        metadata: Record<string, unknown>;
+      },
+    ];
+    expect(successEvent).toMatchObject({
+      eventType: 'PUBLIC_VALIDATION_ATTEMPT',
+      module: 'dds_public_validation',
+      entityId: 'DDS-2026-ABCD1234',
+      companyId: 'tenant-1',
+      ip: '127.0.0.1',
+      userAgent: 'Mozilla/5.0',
+      metadata: {
+        document_ref: 'DDS-2026-ABCD1234',
+        outcome: 'success',
+        blocked: false,
+        token_protected: true,
+        source: 'public_documents_validate',
+      },
+    });
   });
 
   it('registra trilha forense e métricas de token inválido para DDS em /public/documents/validate', async () => {
@@ -453,19 +464,33 @@ describe('PublicDocumentRegistryController', () => {
       metricsService.recordPublicValidationSuspicious,
     ).toHaveBeenCalledWith('dds', 'invalid_token', null);
     expect(securityAudit.emit).toHaveBeenCalled();
-    expect(forensicTrail.append).toHaveBeenCalledWith(
-      expect.objectContaining({
-        eventType: 'PUBLIC_VALIDATION_ATTEMPT',
-        module: 'dds_public_validation',
-        entityId: 'DDS-2026-ABCD1234',
-        metadata: expect.objectContaining({
-          outcome: 'invalid_token',
-          suspicious: true,
-          reasons: expect.arrayContaining(['bot_user_agent', 'invalid_token']),
-          source: 'public_documents_validate',
-        }),
-      }),
-    );
+    expect(forensicTrail.append).toHaveBeenCalledTimes(1);
+    const [invalidEvent] = (forensicTrail.append as jest.Mock).mock
+      .calls[0] as [
+      {
+        eventType: string;
+        module: string;
+        entityId: string;
+        metadata: {
+          outcome: string;
+          suspicious: boolean;
+          reasons: string[];
+          source: string;
+        };
+      },
+    ];
+    expect(invalidEvent).toMatchObject({
+      eventType: 'PUBLIC_VALIDATION_ATTEMPT',
+      module: 'dds_public_validation',
+      entityId: 'DDS-2026-ABCD1234',
+      metadata: {
+        outcome: 'invalid_token',
+        suspicious: true,
+        source: 'public_documents_validate',
+      },
+    });
+    expect(invalidEvent.metadata.reasons).toContain('bot_user_agent');
+    expect(invalidEvent.metadata.reasons).toContain('invalid_token');
   });
 
   it('bloqueia bot suspeito de DDS em /public/documents/validate quando bloqueio está habilitado', async () => {
@@ -487,16 +512,22 @@ describe('PublicDocumentRegistryController', () => {
       publicValidationGrantService.assertActiveToken,
     ).not.toHaveBeenCalled();
     expect(securityAudit.bruteForceBlocked).toHaveBeenCalled();
-    expect(forensicTrail.append).toHaveBeenCalledWith(
-      expect.objectContaining({
-        eventType: 'PUBLIC_VALIDATION_ATTEMPT',
-        metadata: expect.objectContaining({
-          outcome: 'blocked',
-          blocked: true,
-          source: 'public_documents_validate',
-        }),
-      }),
-    );
+    expect(forensicTrail.append).toHaveBeenCalledTimes(1);
+    const [blockedEvent] = (forensicTrail.append as jest.Mock).mock
+      .calls[0] as [
+      {
+        eventType: string;
+        metadata: Record<string, unknown>;
+      },
+    ];
+    expect(blockedEvent).toMatchObject({
+      eventType: 'PUBLIC_VALIDATION_ATTEMPT',
+      metadata: {
+        outcome: 'blocked',
+        blocked: true,
+        source: 'public_documents_validate',
+      },
+    });
   });
 
   it('rejeita token malformado antes de consultar grant', async () => {

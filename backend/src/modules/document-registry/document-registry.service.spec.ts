@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/unbound-method */
 import { BadRequestException } from '@nestjs/common';
-import { DataSource, EntityManager, Repository } from 'typeorm';
+import { DataSource, EntityManager, FindOneOptions, Repository } from 'typeorm';
 import { DocumentBundleService } from '../../shared/services/document-bundle.service';
 import { DocumentStorageService } from '../../shared/services/document-storage.service';
 import { TenantService } from '../../shared/tenant/tenant.service';
@@ -492,11 +492,19 @@ describe('DocumentRegistryService', () => {
           },
         ]),
       };
-      const registryFindOne = jest.fn(({ where }) =>
-        where?.entity_id === 'apr-v2'
-          ? Promise.resolve({ document_code: 'APR-2026-14-V2DOC' })
-          : Promise.resolve(null),
-      );
+      const registryFindOne: jest.Mock<
+        Promise<DocumentRegistryEntry | null>,
+        [FindOneOptions<DocumentRegistryEntry>]
+      > = jest.fn((options) => {
+        const where = Array.isArray(options.where)
+          ? options.where[0]
+          : options.where;
+        return Promise.resolve(
+          where?.entity_id === 'apr-v2'
+            ? ({ document_code: 'APR-2026-14-V2DOC' } as DocumentRegistryEntry)
+            : null,
+        );
+      });
       registryRepository.findOne = registryFindOne;
       const apr = {
         id: 'apr-v1',

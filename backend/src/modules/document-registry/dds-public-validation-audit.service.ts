@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import type { Request } from 'express';
+import { DataSource } from 'typeorm';
 import { MetricsService } from '../../shared/observability/metrics.service';
 import {
   getPublicValidationThrottleLimit,
@@ -11,8 +12,15 @@ import {
   SecurityEventType,
   SecuritySeverity,
 } from '../../shared/security/security-audit.service';
+import { isLikelySignedToken } from '../../shared/security/signed-token.util';
+import {
+  extractCompanyIdFromShortValidationToken,
+  isShortValidationTokenShape,
+} from '../../shared/security/validation-token.util';
+import { TenantService } from '../../shared/tenant/tenant.service';
 import { getRequestIp } from '../../shared/utils/request-ip.util';
 import { ForensicTrailService } from '../forensic-trail/forensic-trail.service';
+import { DocumentRegistryEntry } from './entities/document-registry.entity';
 
 export type DdsSuspiciousReason =
   | 'bot_user_agent'
@@ -42,6 +50,9 @@ export type DdsRequestAuditContext = {
   shouldBlockBot: boolean;
 };
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const SUSPICIOUS_USER_AGENTS = [
   'bot',
   'crawler',
@@ -63,6 +74,8 @@ export class DdsPublicValidationAuditService {
     private readonly securityAudit: SecurityAuditService,
     private readonly metricsService: MetricsService,
     private readonly forensicTrail: ForensicTrailService,
+    @Optional() private readonly dataSource?: DataSource,
+    @Optional() private readonly tenantService?: TenantService,
   ) {}
 
   isDdsValidationRequest(
@@ -117,22 +130,31 @@ export class DdsPublicValidationAuditService {
     companyId: string | null;
     suspiciousReasons: DdsSuspiciousReason[];
     tokenProtected: boolean;
+    token?: string;
     source: DdsAuditSource;
     ip: string | null;
     userAgent: string | null;
   }): Promise<void> {
-    this.metricsService.recordPublicValidation(
-      input.companyId,
-      'dds',
-      'blocked',
-    );
-    this.recordSuspiciousSignals(input.suspiciousReasons, input.companyId);
+    const companyId =
+      input.companyId ??
+      (await this.resolveVerifiedCompanyIdForDdsAttempt(
+        input.code,
+        input.token,
+      ));
+    this.metricsService.recordPublicValidation(companyId, 'dds', 'blocked');
+    this.recordSuspiciousSignals(input.suspiciousReasons, companyId);
     this.securityAudit.bruteForceBlocked(
       input.ip ?? undefined,
       'dds_public_validation_bot',
     );
     await this.persistValidationTrace({
-      ...input,
+      code: input.code,
+      companyId,
+      suspiciousReasons: input.suspiciousReasons,
+      tokenProtected: input.tokenProtected,
+      source: input.source,
+      ip: input.ip,
+      userAgent: input.userAgent,
       outcome: 'blocked',
       blocked: true,
     });
@@ -143,24 +165,31 @@ export class DdsPublicValidationAuditService {
     companyId: string | null;
     suspiciousReasons: DdsSuspiciousReason[];
     tokenProtected: boolean;
+    token?: string;
     source: DdsAuditSource;
     req?: Request;
     ip: string | null;
     userAgent: string | null;
   }): Promise<DdsSuspiciousReason[]> {
+    const companyId =
+      input.companyId ??
+      (await this.resolveVerifiedCompanyIdForDdsAttempt(
+        input.code,
+        input.token,
+      ));
     this.metricsService.recordPublicValidation(
-      input.companyId,
+      companyId,
       'dds',
       'invalid_token',
     );
     const invalidReasons = Array.from(
       new Set([...input.suspiciousReasons, 'invalid_token' as const]),
     );
-    this.recordSuspiciousSignals(invalidReasons, input.companyId);
+    this.recordSuspiciousSignals(invalidReasons, companyId);
     this.securityAudit.emit({
       event: SecurityEventType.BRUTE_FORCE_BLOCKED,
       severity: SecuritySeverity.WARNING,
-      companyId: input.companyId,
+      companyId,
       ip: input.ip,
       userAgent: input.userAgent,
       method: input.req?.method,
@@ -173,7 +202,7 @@ export class DdsPublicValidationAuditService {
     });
     await this.persistValidationTrace({
       code: input.code,
-      companyId: input.companyId,
+      companyId,
       suspiciousReasons: invalidReasons,
       tokenProtected: input.tokenProtected,
       source: input.source,
@@ -225,6 +254,82 @@ export class DdsPublicValidationAuditService {
       outcome,
       blocked: false,
     });
+  }
+
+  private extractClaimedCompanyId(token?: string): string | null {
+    const trimmed = String(token || '').trim();
+    if (!trimmed) {
+      return null;
+    }
+    if (isShortValidationTokenShape(trimmed)) {
+      try {
+        const candidate = extractCompanyIdFromShortValidationToken(trimmed);
+        return UUID_RE.test(candidate) ? candidate : null;
+      } catch {
+        return null;
+      }
+    }
+    if (!isLikelySignedToken(trimmed)) {
+      return null;
+    }
+    try {
+      const payloadSegment = trimmed.split('.')[1];
+      if (!payloadSegment) return null;
+      const decoded: unknown = JSON.parse(
+        Buffer.from(payloadSegment, 'base64url').toString('utf8'),
+      );
+      if (
+        typeof decoded !== 'object' ||
+        decoded === null ||
+        !('companyId' in decoded)
+      ) {
+        return null;
+      }
+      const candidate =
+        typeof decoded.companyId === 'string' ? decoded.companyId.trim() : '';
+      return UUID_RE.test(candidate) ? candidate : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async resolveVerifiedCompanyIdForDdsAttempt(
+    code: string,
+    token?: string,
+  ): Promise<string | null> {
+    const dataSource = this.dataSource;
+    const tenantService = this.tenantService;
+    if (!dataSource || !tenantService) {
+      return null;
+    }
+    const candidateCompanyId = this.extractClaimedCompanyId(token);
+    if (!candidateCompanyId) {
+      return null;
+    }
+    const normalizedCode = code.trim().toUpperCase();
+    try {
+      const belongsToTenant = await tenantService.run(
+        {
+          companyId: candidateCompanyId,
+          isSuperAdmin: false,
+          siteScope: 'all',
+        },
+        () =>
+          dataSource
+            .getRepository(DocumentRegistryEntry)
+            .createQueryBuilder('entry')
+            .where('entry.company_id = :companyId', {
+              companyId: candidateCompanyId,
+            })
+            .andWhere('UPPER(entry.document_code) = :code', {
+              code: normalizedCode,
+            })
+            .getExists(),
+      );
+      return belongsToTenant ? candidateCompanyId : null;
+    } catch {
+      return null;
+    }
   }
 
   private buildSecurityPayload(
@@ -292,6 +397,15 @@ export class DdsPublicValidationAuditService {
     ip: string | null;
     userAgent: string | null;
   }): Promise<void> {
+    if (!input.companyId && this.dataSource?.options?.type === 'postgres') {
+      this.logger.warn({
+        event: 'dds_public_validation_forensic_skipped_no_tenant',
+        outcome: input.outcome,
+        codePrefix: input.code.slice(0, 12),
+      });
+      return;
+    }
+
     try {
       await this.forensicTrail.append({
         eventType: 'PUBLIC_VALIDATION_ATTEMPT',

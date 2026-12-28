@@ -206,7 +206,7 @@ describe('scrubSentryEvent', () => {
           message: `Link /assinar/dds/${opaqueToken} e https://app.example.com/onboarding/${opaqueToken}`,
         },
       ],
-    }) as Record<string, unknown>;
+    });
 
     const serialized = JSON.stringify(sanitized);
     expect(serialized).not.toContain(opaqueToken);

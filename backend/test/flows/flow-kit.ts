@@ -1225,25 +1225,24 @@ export async function expectRenderedPdf(pdf: Buffer): Promise<void> {
   }
 }
 
-async function assertPublicDocumentIntegrity(
-  kit: FlowKit,
+function assertPublicDocumentShape(
   validation: PublicValidation,
-  input: { code: string; token: string; document: string },
-): Promise<void> {
+  documentLabel: string,
+): NonNullable<PublicValidation['document']> {
   const doc = validation.document;
   if (!doc) {
     throw new Error(
-      `${input.document}: /public/documents/validate não retornou o objeto document`,
+      `${documentLabel}: /public/documents/validate não retornou o objeto document`,
     );
   }
   if (!doc.type_label?.trim() || !doc.title?.trim() || !doc.code?.trim()) {
     throw new Error(
-      `${input.document}: document sem type_label, title ou code (${JSON.stringify(doc)})`,
+      `${documentLabel}: document sem type_label, title ou code (${JSON.stringify(doc)})`,
     );
   }
   if (!doc.company_name?.trim() || !doc.document_date?.trim()) {
     throw new Error(
-      `${input.document}: document sem company_name ou document_date (${JSON.stringify(doc)})`,
+      `${documentLabel}: document sem company_name ou document_date (${JSON.stringify(doc)})`,
     );
   }
   for (const forbidden of [
@@ -1254,7 +1253,7 @@ async function assertPublicDocumentIntegrity(
   ] as const) {
     if (forbidden in doc) {
       throw new Error(
-        `${input.document}: campo interno "${forbidden}" exposto no payload público`,
+        `${documentLabel}: campo interno "${forbidden}" exposto no payload público`,
       );
     }
   }
@@ -1264,20 +1263,30 @@ async function assertPublicDocumentIntegrity(
     'final_document' in validation
   ) {
     throw new Error(
-      `${input.document}: metadados internos/telemetria expostos em /public/documents/validate`,
+      `${documentLabel}: metadados internos/telemetria expostos em /public/documents/validate`,
     );
   }
+  return doc;
+}
 
-  let companyId = kit.tenant().companyId;
-  if (isShortValidationTokenShape(input.token)) {
-    companyId =
-      extractCompanyIdFromShortValidationToken(input.token) ?? companyId;
-  } else {
-    const decoded = jwt.decode(input.token) as { companyId?: string } | null;
-    if (decoded?.companyId) companyId = decoded.companyId;
+function resolveValidationCompanyId(kit: FlowKit, token: string): string {
+  const fallback = kit.tenant().companyId;
+  if (isShortValidationTokenShape(token)) {
+    return extractCompanyIdFromShortValidationToken(token) ?? fallback;
   }
+  const decoded = jwt.decode(token) as { companyId?: string } | null;
+  return decoded?.companyId ?? fallback;
+}
 
+async function assertPublicDocumentIntegrity(
+  kit: FlowKit,
+  validation: PublicValidation,
+  input: { code: string; token: string; document: string },
+): Promise<void> {
+  const doc = assertPublicDocumentShape(validation, input.document);
+  const companyId = resolveValidationCompanyId(kit, input.token);
   const normalizedCode = input.code.trim().toUpperCase();
+
   const [entry, company] = await kit.runInTenant(
     companyId,
     async () => {
@@ -1303,11 +1312,11 @@ async function assertPublicDocumentIntegrity(
     );
   }
   if (entry) {
-    if (
-      doc.title !== entry.title &&
-      !entry.title.includes(doc.title) &&
-      !doc.title.includes(entry.title)
-    ) {
+    const titleMatches =
+      doc.title === entry.title ||
+      entry.title.includes(doc.title) ||
+      doc.title.includes(entry.title);
+    if (!titleMatches) {
       throw new Error(
         `${input.document}: title divergente ("${doc.title}" vs "${entry.title}")`,
       );

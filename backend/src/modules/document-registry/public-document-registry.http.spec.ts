@@ -258,16 +258,22 @@ describe('PublicDocumentRegistryController (http DDS audit & 503)', () => {
       document: { code: 'DDS-2026-HTTP01' },
     });
     expect(ddsResponse.body).not.toHaveProperty('validation_security');
-    expect(forensicTrail.append).toHaveBeenCalledWith(
-      expect.objectContaining({
-        eventType: 'PUBLIC_VALIDATION_ATTEMPT',
-        entityId: 'DDS-2026-HTTP01',
-        metadata: expect.objectContaining({
-          source: 'public_documents_validate',
-          outcome: 'success',
-        }),
-      }),
-    );
+    expect(forensicTrail.append).toHaveBeenCalledTimes(1);
+    const [httpForensicEvent] = forensicTrail.append.mock.calls[0] as [
+      {
+        eventType: string;
+        entityId: string;
+        metadata: Record<string, unknown>;
+      },
+    ];
+    expect(httpForensicEvent).toMatchObject({
+      eventType: 'PUBLIC_VALIDATION_ATTEMPT',
+      entityId: 'DDS-2026-HTTP01',
+      metadata: {
+        source: 'public_documents_validate',
+        outcome: 'success',
+      },
+    });
 
     publicValidationGrantService.assertActiveToken.mockRejectedValueOnce(
       new ForbiddenException('Validação pública temporariamente desabilitada.'),

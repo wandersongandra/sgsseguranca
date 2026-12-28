@@ -1,4 +1,6 @@
+import { DataSource } from 'typeorm';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
+import { ForensicTrailEvent } from '../../src/modules/forensic-trail/entities/forensic-trail-event.entity';
 import { TestApp } from '../helpers/test-app';
 import {
   attachFinalPdfAndValidate,
@@ -189,11 +191,40 @@ describeFlows('Fluxos — DDS (Diálogo Diário de Segurança)', () => {
   });
 
   it('emite o PDF final do DDS e valida no portal público', async () => {
-    await attachFinalPdfAndValidate(kit, kit.actors.tst, {
+    const validated = await attachFinalPdfAndValidate(kit, kit.actors.tst, {
       base: '/dds',
       id: ddsId,
       document: 'DDS',
     });
+
+    const events = await kit.runInTenant(
+      kit.tenant().companyId,
+      () =>
+        kit
+          .getService(DataSource)
+          .getRepository(ForensicTrailEvent)
+          .find({
+            where: {
+              company_id: kit.tenant().companyId,
+              module: 'dds_public_validation',
+              entity_id: validated.code,
+            },
+            order: { stream_sequence: 'ASC' },
+          }),
+      undefined,
+      { siteScope: 'all' },
+    );
+
+    const outcomes = events.map((event) => event.metadata?.outcome);
+    expect(outcomes).toContain('success');
+    expect(outcomes).toContain('invalid_token');
+    expect(
+      events.some(
+        (event) =>
+          event.event_type === 'PUBLIC_VALIDATION_ATTEMPT' &&
+          event.metadata?.source === 'public_documents_validate',
+      ),
+    ).toBe(true);
   });
 
   it('mantém o DDS com PDF final bloqueado e arquiva um rascunho', async () => {

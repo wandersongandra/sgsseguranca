@@ -111,7 +111,7 @@ function formatDateKeyInSaoPaulo(date: Date): string {
 
 function toIsoEndOfDaySaoPaulo(value?: Date | string | null): string | null {
   if (!value) return null;
-  let dayKey: string | null = null;
+  let dayKey: string | null;
   if (typeof value === 'string') {
     const trimmed = value.trim();
     if (!trimmed) return null;

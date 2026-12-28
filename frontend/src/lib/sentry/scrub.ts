@@ -30,7 +30,7 @@ function redactPathTokenSegments(pathname: string): string {
 }
 
 function scrubUrlsAndPathTokensInText(text: string): string {
-  return text.replace(/(?:https?:\/\/[^\s"'<>#]+|(?<=^|[\s"'(\[<:,=])\/[^\s"'<>#]*)/gi, (raw) => {
+  return text.replace(/(?:https?:\/\/[^\s"'<>#]+|(?<=^|[\s"'([<:,=])\/[^\s"'<>#]*)/gi, (raw) => {
     const clean = raw.split('?')[0]?.split('#')[0] || raw;
     if (/^https?:\/\//i.test(clean)) {
       try {
