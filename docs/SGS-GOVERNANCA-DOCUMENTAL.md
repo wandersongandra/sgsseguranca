@@ -198,11 +198,17 @@ comum em investigação de acidente.
 
 | Documento | Como a pessoa aparece | Até quando |
 |---|---|---|
+| Exame médico (NR-7 e Anexo V) | Nome no registro do exame (prontuário da pessoa segue o maior prazo da empresa) | 20 anos após o desligamento; 40 para substâncias químicas cancerígenas; 30 para radiação ionizante |
 | Entrega de EPI | Nome e assinatura | 20 anos a partir da entrega |
 | Treinamento | Nome e assinatura do trabalhador e do responsável técnico (NR-1, 1.7.1.1) | 20 anos a partir da conclusão |
 | APR, PT e ARR | Nome e, na APR e na PT, a assinatura | 5 anos a partir da data do documento |
 | DDS, DID e os demais | "Titular excluído (LGPD)", sem a imagem da assinatura | Desde o pedido |
 
+- Base legal da guarda do nome nos documentos acima: cumprimento de obrigação legal e
+  regulatória (LGPD, art. 16, I; no caso dos exames ocupacionais, NR-7 e seu Anexo V).
+- Nos exames médicos, a contagem inicia na data de desligamento (`users.deleted_at`, ou na data
+  do pedido quando a pessoa ainda estiver ativa), e todos os exames da pessoa na empresa seguem
+  a exposição de maior prazo registrada para ela.
 - No fim do prazo, a limpeza diária apaga o nome e a pessoa passa a aparecer como excluída.
 - Quem saiu da APR ou da PT sem assinar não participou, então o nome não fica guardado.
 - O pedido vale também para quem já foi removido do cadastro.
@@ -256,8 +262,8 @@ recusado.
 
 **O que acontece com os documentos se um colaborador pedir exclusão dos dados (LGPD)?**
 Os dados pessoais dele são anonimizados; os documentos de SST permanecem, como exige a norma
-trabalhista. O nome continua só em EPI, treinamento, APR, PT e ARR, até o fim do prazo de cada um.
-Ver seção 6.
+trabalhista. O nome continua só em EPI, treinamento, exame médico, APR, PT e ARR, até o fim do
+prazo de cada um. Ver seção 6.
 
 **Uma empresa consegue ver dados de outra?**
 Não. São duas camadas independentes (aplicação + RLS no banco), e o padrão é negar. Ver seção 7.

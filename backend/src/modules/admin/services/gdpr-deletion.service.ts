@@ -63,6 +63,9 @@ const RETAINED_NAME_MODULES: RetainedNameModule[] = [
   'apr',
   'pt',
   'arr',
+  'medical_exam',
+  'medical_exam_radiation',
+  'medical_exam_carcinogen',
 ];
 
 /** Linhas que a exclusão guarda por lei, em vez de anonimizar. */

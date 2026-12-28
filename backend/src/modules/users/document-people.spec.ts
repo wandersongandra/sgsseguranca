@@ -132,5 +132,36 @@ describe('pessoas do documento', () => {
 
       expect(find).not.toHaveBeenCalled();
     });
+
+    it('restaura nomes quando a leitura aceita múltiplos módulos de retenção', async () => {
+      const normalExam = { id: 'exam-1', user: person('u-1') };
+      const radiationExam = { id: 'exam-2', user: person('u-2') };
+      find.mockResolvedValue([
+        { document_id: 'exam-1', user_id: 'u-1', nome: 'Trab Normal' },
+        { document_id: 'exam-2', user_id: 'u-2', nome: 'Trab Radiação' },
+      ]);
+
+      await restoreRetainedNames(
+        manager,
+        ['medical_exam', 'medical_exam_radiation', 'medical_exam_carcinogen'],
+        [normalExam, radiationExam],
+      );
+
+      expect(normalExam.user.nome).toBe('Trab Normal');
+      expect(radiationExam.user.nome).toBe('Trab Radiação');
+      expect(find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            module: In([
+              'medical_exam',
+              'medical_exam_radiation',
+              'medical_exam_carcinogen',
+            ]),
+            document_id: In(['exam-1', 'exam-2']),
+            user_id: In(['u-1', 'u-2']),
+          },
+        }),
+      );
+    });
   });
 });

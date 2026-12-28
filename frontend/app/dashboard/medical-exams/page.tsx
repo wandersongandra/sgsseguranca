@@ -5,8 +5,10 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   medicalExamsService,
   MedicalExam,
+  MedicalExamAnnexVExposure,
   MedicalExamExpirySummary,
   MedicalExamLookupUser,
+  EXPOSICAO_ANEXO_V_LABEL,
   TIPO_EXAME_LABEL,
   RESULTADO_LABEL,
 } from '@/services/medicalExamsService';
@@ -14,6 +16,7 @@ import { downloadExcel } from '@/lib/download-excel';
 import { maskCpf } from '@/lib/format/cpf';
 import {
   Calendar,
+  Eye,
   FileSpreadsheet,
   Pencil,
   Plus,
@@ -58,6 +61,7 @@ type FormState = {
   user_id: string;
   tipo_exame: string;
   resultado: string;
+  exposicao_anexo_v: MedicalExamAnnexVExposure;
   data_realizacao: string;
   data_vencimento: string;
   medico_responsavel: string;
@@ -69,6 +73,7 @@ const INITIAL_FORM: FormState = {
   user_id: '',
   tipo_exame: 'periodico',
   resultado: 'apto',
+  exposicao_anexo_v: 'nenhuma',
   data_realizacao: '',
   data_vencimento: '',
   medico_responsavel: '',
@@ -120,12 +125,25 @@ export default function MedicalExamsPage() {
   const [users, setUsers] = useState<MedicalExamLookupUser[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [showModal, setShowModal] = useState(false);
+  const [detailExam, setDetailExam] = useState<MedicalExam | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const activeDetailRequestRef = useRef<{
+    requestId: number;
+    examId: string;
+  } | null>(null);
+  const detailRequestSeqRef = useRef(0);
   const [deleteTarget, setDeleteTarget] = useState<MedicalExam | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(INITIAL_FORM);
   const [saving, setSaving] = useState(false);
   const usersRequestRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      activeDetailRequestRef.current = null;
+    };
+  }, []);
   const [activeCompanyId, setActiveCompanyId] = useState<string | null>(() =>
     selectedTenantStore.get()?.companyId || sessionStore.get()?.companyId || null,
   );
@@ -261,6 +279,7 @@ export default function MedicalExamsPage() {
       user_id: exam.user_id,
       tipo_exame: exam.tipo_exame,
       resultado: exam.resultado,
+      exposicao_anexo_v: exam.exposicao_anexo_v ?? 'nenhuma',
       data_realizacao: toMedicalExamInputDateValue(exam.data_realizacao),
       data_vencimento: toMedicalExamInputDateValue(exam.data_vencimento),
       medico_responsavel: exam.medico_responsavel ?? '',
@@ -268,6 +287,41 @@ export default function MedicalExamsPage() {
       observacoes: exam.observacoes ?? '',
     });
     setShowModal(true);
+  };
+
+  const closeDetails = useCallback(() => {
+    activeDetailRequestRef.current = null;
+    setDetailLoading(false);
+    setDetailExam(null);
+  }, []);
+
+  const openDetails = async (exam: MedicalExam) => {
+    const requestId = ++detailRequestSeqRef.current;
+    activeDetailRequestRef.current = { requestId, examId: exam.id };
+    setDetailExam(exam);
+    if (!activeCompanyId) {
+      setDetailLoading(false);
+      return;
+    }
+    setDetailLoading(true);
+    try {
+      const fullExam = await medicalExamsService.findOne(exam.id, activeCompanyId);
+      const current = activeDetailRequestRef.current;
+      if (!current || current.requestId !== requestId || current.examId !== exam.id) {
+        return;
+      }
+      setDetailExam(fullExam);
+    } catch (error) {
+      const current = activeDetailRequestRef.current;
+      if (current && current.requestId === requestId && current.examId === exam.id) {
+        logger.error('Erro ao carregar detalhes do exame medico:', error);
+      }
+    } finally {
+      const current = activeDetailRequestRef.current;
+      if (current && current.requestId === requestId && current.examId === exam.id) {
+        setDetailLoading(false);
+      }
+    }
   };
 
   const closeModal = () => {
@@ -490,8 +544,8 @@ export default function MedicalExamsPage() {
                 const expiry = getMedicalExamExpiryTone(exam.data_vencimento);
                 return <article className="rounded-[var(--ds-radius-lg)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] p-4 shadow-sm">
                   <div className="flex items-start justify-between gap-3"><div><h3 className="font-semibold">{exam.user?.nome ?? 'Colaborador'}</h3><p className="text-sm text-[var(--ds-color-text-secondary)]">{TIPO_EXAME_LABEL[exam.tipo_exame] ?? exam.tipo_exame}</p></div><StatusPill tone={getResultTone(exam.resultado)}>{RESULTADO_LABEL[exam.resultado] ?? exam.resultado}</StatusPill></div>
-                  <dl className="mt-3 grid grid-cols-2 gap-3 text-sm"><div><dt className="text-xs text-[var(--ds-color-text-muted)]">Realização</dt><dd>{formatMedicalExamDateOnly(exam.data_realizacao)}</dd></div><div><dt className="text-xs text-[var(--ds-color-text-muted)]">Vencimento</dt><dd>{exam.data_vencimento ? formatMedicalExamDateOnly(exam.data_vencimento) : 'Sem vencimento'}<span className="block text-xs text-[var(--ds-color-text-muted)]">{expiry.label}</span></dd></div><div className="col-span-2"><dt className="text-xs text-[var(--ds-color-text-muted)]">Médico</dt><dd>{exam.medico_responsavel ?? '-'}</dd></div></dl>
-                  <div className="mt-4 grid grid-cols-2 gap-2 border-t pt-3"><Button variant="outline" size="sm" data-offline-action="write" onClick={() => openEdit(exam)} leftIcon={<Pencil className="h-4 w-4" />}>Editar</Button><Button variant="danger" size="sm" data-offline-action="write" onClick={() => setDeleteTarget(exam)} leftIcon={<Trash2 className="h-4 w-4" />}>Excluir</Button></div>
+                  <dl className="mt-3 grid grid-cols-2 gap-3 text-sm"><div><dt className="text-xs text-[var(--ds-color-text-muted)]">Realização</dt><dd>{formatMedicalExamDateOnly(exam.data_realizacao)}</dd></div><div><dt className="text-xs text-[var(--ds-color-text-muted)]">Vencimento</dt><dd>{exam.data_vencimento ? formatMedicalExamDateOnly(exam.data_vencimento) : 'Sem vencimento'}<span className="block text-xs text-[var(--ds-color-text-muted)]">{expiry.label}</span></dd></div><div className="col-span-2"><dt className="text-xs text-[var(--ds-color-text-muted)]">Exposição Anexo V (NR-7)</dt><dd>{EXPOSICAO_ANEXO_V_LABEL[exam.exposicao_anexo_v ?? 'nenhuma'] ?? 'Nenhuma'}</dd></div><div className="col-span-2"><dt className="text-xs text-[var(--ds-color-text-muted)]">Médico</dt><dd>{exam.medico_responsavel ?? '-'}</dd></div></dl>
+                  <div className="mt-4 grid grid-cols-3 gap-2 border-t pt-3"><Button variant="outline" size="sm" onClick={() => void openDetails(exam)} leftIcon={<Eye className="h-4 w-4" />} title="Detalhes do exame">Detalhes</Button><Button variant="outline" size="sm" data-offline-action="write" onClick={() => openEdit(exam)} leftIcon={<Pencil className="h-4 w-4" />}>Editar</Button><Button variant="danger" size="sm" data-offline-action="write" onClick={() => setDeleteTarget(exam)} leftIcon={<Trash2 className="h-4 w-4" />}>Excluir</Button></div>
                 </article>;
               }}
               desktop={() => (
@@ -501,6 +555,7 @@ export default function MedicalExamsPage() {
                       <TableHead>Funcionario</TableHead>
                       <TableHead>Tipo</TableHead>
                       <TableHead>Resultado</TableHead>
+                      <TableHead>Exposição Anexo V (NR-7)</TableHead>
                       <TableHead>Data realizacao</TableHead>
                       <TableHead>Vencimento</TableHead>
                       <TableHead>Medico responsavel</TableHead>
@@ -536,6 +591,10 @@ export default function MedicalExamsPage() {
                               {RESULTADO_LABEL[exam.resultado] ?? exam.resultado}
                             </StatusPill>
                           </TableCell>
+                          <TableCell className="text-[var(--ds-color-text-secondary)]">
+                            {EXPOSICAO_ANEXO_V_LABEL[exam.exposicao_anexo_v ?? 'nenhuma'] ??
+                              'Nenhuma'}
+                          </TableCell>
                           <TableCell>
                             <div className="flex items-center gap-2 text-[var(--ds-color-text-secondary)]">
                               <Calendar className="h-4 w-4" />
@@ -566,6 +625,15 @@ export default function MedicalExamsPage() {
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex items-center justify-end gap-1">
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                onClick={() => void openDetails(exam)}
+                                title="Detalhes do exame"
+                              >
+                                <Eye className="h-4 w-4" />
+                              </Button>
                               <Button
                                 type="button"
                                 size="icon"
@@ -706,6 +774,34 @@ export default function MedicalExamsPage() {
                     ))}
                   </select>
                 </div>
+
+                <div className="md:col-span-2">
+                  <label
+                    htmlFor="medical-exam-exposicao-anexo-v"
+                    className={labelClassName}
+                  >
+                    Exposição do Anexo V da NR-7
+                  </label>
+                  <select
+                    id="medical-exam-exposicao-anexo-v"
+                    value={form.exposicao_anexo_v}
+                    onChange={(event) =>
+                      setForm({
+                        ...form,
+                        exposicao_anexo_v: event.target
+                          .value as MedicalExamAnnexVExposure,
+                      })
+                    }
+                    className={fieldClassName}
+                    disabled={saving}
+                  >
+                    {Object.entries(EXPOSICAO_ANEXO_V_LABEL).map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </section>
 
@@ -838,6 +934,77 @@ export default function MedicalExamsPage() {
             </Button>
           </ModalFooter>
         </form>
+      </ModalFrame>
+      <ModalFrame
+        isOpen={Boolean(detailExam)}
+        onClose={closeDetails}
+        shellClassName="max-w-xl"
+      >
+        <ModalHeader
+          title="Detalhes do exame médico"
+          description={detailExam?.user?.nome ?? 'Colaborador'}
+          onClose={closeDetails}
+        />
+        <ModalBody>
+          {detailLoading ? (
+            <InlineLoadingState label="Carregando detalhes do exame médico..." />
+          ) : detailExam ? (
+            <dl className="grid gap-3 text-sm md:grid-cols-2">
+              <div>
+                <dt className="text-xs text-[var(--ds-color-text-muted)]">Funcionário</dt>
+                <dd className="font-medium text-[var(--ds-color-text-primary)]">
+                  {detailExam.user?.nome ?? 'Colaborador'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[var(--ds-color-text-muted)]">Tipo de exame</dt>
+                <dd>{TIPO_EXAME_LABEL[detailExam.tipo_exame] ?? detailExam.tipo_exame}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[var(--ds-color-text-muted)]">Resultado</dt>
+                <dd>{RESULTADO_LABEL[detailExam.resultado] ?? detailExam.resultado}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[var(--ds-color-text-muted)]">
+                  Exposição do Anexo V da NR-7
+                </dt>
+                <dd>
+                  {EXPOSICAO_ANEXO_V_LABEL[detailExam.exposicao_anexo_v ?? 'nenhuma'] ??
+                    'Nenhuma'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[var(--ds-color-text-muted)]">Data de realização</dt>
+                <dd>{formatMedicalExamDateOnly(detailExam.data_realizacao)}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[var(--ds-color-text-muted)]">Vencimento</dt>
+                <dd>
+                  {detailExam.data_vencimento
+                    ? formatMedicalExamDateOnly(detailExam.data_vencimento)
+                    : 'Sem vencimento'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[var(--ds-color-text-muted)]">Médico responsável</dt>
+                <dd>{detailExam.medico_responsavel ?? '-'}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[var(--ds-color-text-muted)]">CRM</dt>
+                <dd>{detailExam.crm_medico ?? '-'}</dd>
+              </div>
+              <div className="md:col-span-2">
+                <dt className="text-xs text-[var(--ds-color-text-muted)]">Observações</dt>
+                <dd className="whitespace-pre-wrap">{detailExam.observacoes ?? '-'}</dd>
+              </div>
+            </dl>
+          ) : null}
+        </ModalBody>
+        <ModalFooter>
+          <Button type="button" variant="outline" onClick={closeDetails}>
+            Fechar
+          </Button>
+        </ModalFooter>
       </ModalFrame>
       <ConfirmModal open={Boolean(deleteTarget)} onClose={() => !deleting && setDeleteTarget(null)} onConfirm={() => void confirmDelete()} title="Excluir exame médico" description={`Tem certeza que deseja excluir o exame de ${deleteTarget?.user?.nome || 'este colaborador'}? Esta ação não pode ser desfeita.`} confirmLabel="Excluir" loading={deleting} />
     </>

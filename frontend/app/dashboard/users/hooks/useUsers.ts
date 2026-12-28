@@ -1,5 +1,10 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { usersService, User, UserIdentityType } from '@/services/usersService';
+import {
+  RemovedUser,
+  usersService,
+  User,
+  UserIdentityType,
+} from '@/services/usersService';
 import { handleApiError } from '@/lib/error-handler';
 import { toast } from 'sonner';
 import { authService } from '@/services/authService';
@@ -11,6 +16,7 @@ import { selectedTenantStore } from '@/lib/selectedTenantStore';
 import { sessionStore } from '@/lib/sessionStore';
 
 type PendingDeleteAction = 'gdpr_erasure' | 'hard_delete';
+export type UsersStatusFilter = 'active' | 'removed';
 
 function resolveActiveCompanyId(): string | undefined {
   return (
@@ -22,6 +28,9 @@ function resolveActiveCompanyId(): string | undefined {
 
 export function useUsers() {
   const [users, setUsers] = useState<User[]>([]);
+  const [removedUsers, setRemovedUsers] = useState<RemovedUser[]>([]);
+  const [statusFilter, setStatusFilterState] =
+    useState<UsersStatusFilter>('active');
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [page, setPage] = useState(1);
@@ -36,9 +45,27 @@ export function useUsers() {
   const [pendingDeleteAction, setPendingDeleteAction] =
     useState<PendingDeleteAction>('gdpr_erasure');
 
+  const setStatusFilter = useCallback((next: UsersStatusFilter) => {
+    setPage(1);
+    setSearchTerm('');
+    setStatusFilterState(next);
+  }, []);
+
   const loadUsers = useCallback(async () => {
     try {
       setLoading(true);
+      if (statusFilter === 'removed') {
+        const res = await usersService.findRemovedPaginated({
+          page,
+          limit,
+          companyId: resolveActiveCompanyId(),
+        });
+        setRemovedUsers(res.data);
+        setTotal(res.total);
+        setLastPage(res.lastPage);
+        return;
+      }
+
       const res = await usersService.findPaginated({
         page,
         limit,
@@ -52,7 +79,7 @@ export function useUsers() {
     } finally {
       setLoading(false);
     }
-  }, [page, limit]);
+  }, [page, limit, statusFilter]);
 
   useEffect(() => {
     loadUsers();
@@ -103,6 +130,10 @@ export function useUsers() {
           resolveActiveCompanyId(),
         );
         setUsers((prev) => prev.filter((u) => u.id !== confirmDeleteId));
+        setRemovedUsers((prev) =>
+          prev.filter((u) => u.id !== confirmDeleteId),
+        );
+        setTotal((prev) => Math.max(0, prev - 1));
         toast.success('Dados anonimizados e usuário desativado!');
       }
       setConfirmDeleteId(null);
@@ -117,15 +148,34 @@ export function useUsers() {
 
   const filteredUsers = useMemo(() => {
     const term = searchTerm.toLowerCase();
-    return users.filter(user =>
-      (user.nome ?? '').toLowerCase().includes(term) ||
-      (user.cpf ?? '').includes(term) ||
-      (user.email ?? '').toLowerCase().includes(term)
+    return users.filter(
+      (user) =>
+        (user.nome ?? '').toLowerCase().includes(term) ||
+        (user.cpf ?? '').includes(term) ||
+        (user.email ?? '').toLowerCase().includes(term),
     );
   }, [users, searchTerm]);
 
+  const filteredRemovedUsers = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    if (!term) return removedUsers;
+    return removedUsers.filter((user) => {
+      const siteNames = user.sites?.map((s) => s.nome).join(' ') ?? '';
+      return (
+        (user.nome ?? '').toLowerCase().includes(term) ||
+        (user.funcao ?? '').toLowerCase().includes(term) ||
+        (user.site?.nome ?? '').toLowerCase().includes(term) ||
+        siteNames.toLowerCase().includes(term)
+      );
+    });
+  }, [removedUsers, searchTerm]);
+
   return {
     users,
+    removedUsers,
+    filteredRemovedUsers,
+    statusFilter,
+    setStatusFilter,
     loading,
     filteredUsers,
     searchTerm,

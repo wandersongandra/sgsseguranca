@@ -1,4 +1,6 @@
+import { Reflector } from '@nestjs/core';
 import { UnauthorizedException } from '@nestjs/common';
+import { PERMISSIONS_KEY } from '../auth/permissions.decorator';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
 import { WorkerOperationalStatusService } from './worker-operational-status.service';
@@ -8,13 +10,17 @@ import { ConsentsService } from '../consents/consents.service';
 describe('UsersController', () => {
   let controller: UsersController;
   let usersService: jest.Mocked<
-    Pick<UsersService, 'exportMyData' | 'updateAiConsent'>
+    Pick<
+      UsersService,
+      'exportMyData' | 'updateAiConsent' | 'findRemovedPaginated'
+    >
   >;
 
   beforeEach(() => {
     usersService = {
       exportMyData: jest.fn(),
       updateAiConsent: jest.fn(),
+      findRemovedPaginated: jest.fn(),
     };
 
     controller = new UsersController(
@@ -37,5 +43,15 @@ describe('UsersController', () => {
       controller.updateMyAiConsent({ consent: true }, {} as never),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(usersService.updateAiConsent).not.toHaveBeenCalled();
+  });
+
+  it('exige permissão can_manage_users no endpoint de pessoas removidas', () => {
+    const reflector = new Reflector();
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const handler = UsersController.prototype.findRemoved;
+
+    expect(reflector.get<string[]>(PERMISSIONS_KEY, handler)).toEqual([
+      'can_manage_users',
+    ]);
   });
 });

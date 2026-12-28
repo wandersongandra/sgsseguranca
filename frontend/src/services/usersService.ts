@@ -88,6 +88,17 @@ export interface User {
   updated_at: string;
 }
 
+export interface RemovedUser {
+  id: string;
+  nome: string;
+  funcao?: string | null;
+  site_id?: string | null;
+  site_ids?: string[];
+  sites?: Array<{ id: string; nome: string }>;
+  site?: { id: string; nome: string } | null;
+  deleted_at: string;
+}
+
 export interface WorkerOperationalStatus {
   user: {
     id: string;
@@ -211,6 +222,32 @@ export const usersService = {
     } catch (error) {
       throw error;
     }
+  },
+
+  findRemovedPaginated: async (opts?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    companyId?: string;
+    siteId?: string;
+    signal?: AbortSignal;
+  }): Promise<PaginatedResponse<RemovedUser>> => {
+    const params = {
+      page: opts?.page ?? 1,
+      limit: normalizeUsersLimit(opts?.limit),
+      ...(opts?.search ? { search: opts.search } : {}),
+      ...(opts?.siteId ? { site_id: opts.siteId } : {}),
+    };
+    const headers = opts?.companyId ? { "x-company-id": opts.companyId } : {};
+    const response = await api.get<PaginatedResponse<RemovedUser>>(
+      "/users/removed",
+      {
+        params,
+        headers,
+        signal: opts?.signal,
+      },
+    );
+    return response.data;
   },
 
   findAll: async (companyId?: string, siteId?: string) => {

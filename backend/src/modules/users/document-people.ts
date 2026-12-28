@@ -1,4 +1,4 @@
-import { EntityManager, In, IsNull, Not } from 'typeorm';
+import { EntityManager, type FindOptionsWhere, In, IsNull, Not } from 'typeorm';
 import {
   DocumentRetainedName,
   type RetainedNameModule,
@@ -78,7 +78,7 @@ function findErasedPeople(value: unknown, depth = 0): DocumentUser[] {
  */
 export async function restoreRetainedNames(
   manager: EntityManager,
-  module: RetainedNameModule,
+  module: RetainedNameModule | readonly RetainedNameModule[],
   documents: Array<{ id: string }>,
 ): Promise<void> {
   const erased = documents.flatMap((document) =>
@@ -91,13 +91,20 @@ export async function restoreRetainedNames(
     return;
   }
 
+  const modules: readonly RetainedNameModule[] =
+    typeof module === 'string' ? [module] : module;
+  const where: FindOptionsWhere<DocumentRetainedName> = {
+    module:
+      modules.length === 1 ? modules[0] : In<RetainedNameModule>([...modules]),
+    document_id: In<string>([
+      ...new Set(erased.map((item) => item.documentId)),
+    ]),
+    user_id: In<string>([...new Set(erased.map((item) => item.person.id))]),
+  };
+
   const retained = await manager.getRepository(DocumentRetainedName).find({
     select: { id: true, document_id: true, user_id: true, nome: true },
-    where: {
-      module,
-      document_id: In([...new Set(erased.map((item) => item.documentId))]),
-      user_id: In([...new Set(erased.map((item) => item.person.id))]),
-    },
+    where,
   });
   const names = new Map(
     retained.map((row) => [`${row.document_id}:${row.user_id}`, row.nome]),

@@ -7,6 +7,7 @@ import {
   IsUUID,
   IsIn,
 } from 'class-validator';
+import type { MedicalExamAnnexVExposure } from '../entities/medical-exam.entity';
 
 const TIPOS_EXAME = [
   'admissional',
@@ -16,6 +17,11 @@ const TIPOS_EXAME = [
   'mudanca_funcao',
 ];
 const RESULTADOS = ['apto', 'inapto', 'apto_com_restricoes'];
+export const EXPOSICOES_ANEXO_V: readonly MedicalExamAnnexVExposure[] = [
+  'nenhuma',
+  'substancia_quimica_cancerigena',
+  'radiacao_ionizante',
+];
 
 export class CreateMedicalExamDto {
   @IsIn(TIPOS_EXAME)
@@ -25,6 +31,10 @@ export class CreateMedicalExamDto {
   @IsIn(RESULTADOS)
   @IsNotEmpty()
   resultado: string;
+
+  @IsIn(EXPOSICOES_ANEXO_V)
+  @IsOptional()
+  exposicao_anexo_v?: MedicalExamAnnexVExposure;
 
   @IsDateString()
   @IsNotEmpty()

@@ -1,11 +1,16 @@
-﻿import { Repository } from 'typeorm';
+﻿import * as ExcelJS from 'exceljs';
+import { In, Repository } from 'typeorm';
 import { NotFoundException } from '@nestjs/common';
 import { MedicalExamsService } from './medical-exams.service';
 import { MedicalExam } from './entities/medical-exam.entity';
 import { UpdateMedicalExamDto } from './dto/update-medical-exam.dto';
 import { CreateMedicalExamDto } from './dto/create-medical-exam.dto';
 import type { TenantService } from '../../shared/tenant/tenant.service';
+import type { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 import { hashMedicalExamResult } from './medical-exam-security.util';
+import { DocumentUser } from '../users/entities/user.entity';
+import { DocumentRetainedName } from '../../shared/entities/document-retained-name.entity';
+import { ERASED_PERSON_NAME } from '../users/document-people';
 
 const COMPANY_ID = 'company-1';
 const EXAM_ID = 'exam-uuid-1';
@@ -414,5 +419,246 @@ describe('MedicalExamsService', () => {
 
     // Deve gerar o buffer sem lançar exceção
     await expect(service.exportExcel()).resolves.toBeInstanceOf(Buffer);
+  });
+
+  // ─── Anexo V NR-7 e restauração de nomes ─────────────────────────────────────
+
+  it('persiste e atualiza exposicao_anexo_v no exame médico', async () => {
+    const dto: CreateMedicalExamDto = {
+      tipo_exame: 'periodico',
+      resultado: 'apto',
+      data_realizacao: '2026-03-01',
+      user_id: '11111111-1111-1111-1111-111111111111',
+      exposicao_anexo_v: 'substancia_quimica_cancerigena',
+    };
+    const created = await service.create(dto);
+    expect(getFirstCreateArg(repository.create).exposicao_anexo_v).toBe(
+      'substancia_quimica_cancerigena',
+    );
+    expect(created.exposicao_anexo_v).toBe('substancia_quimica_cancerigena');
+
+    repository.findOne.mockResolvedValueOnce(
+      makeExam({ exposicao_anexo_v: 'nenhuma' }),
+    );
+    const updated = await service.update(EXAM_ID, {
+      exposicao_anexo_v: 'radiacao_ionizante',
+    });
+    expect(updated.exposicao_anexo_v).toBe('radiacao_ionizante');
+  });
+
+  it('restaura nomes retidos em findOne, findPaginated, findAll, findByCursor, findAllForExport e exportExcel', async () => {
+    const retainedFind = jest.fn().mockResolvedValue([
+      {
+        document_id: EXAM_ID,
+        user_id: 'erased-user-1',
+        nome: 'Trabalhador Excluído Preservado',
+      },
+    ]);
+    (repository as unknown as { manager: unknown }).manager = {
+      getRepository: jest.fn((entity: unknown) =>
+        entity === DocumentRetainedName
+          ? { find: retainedFind }
+          : usersRepository,
+      ),
+    };
+
+    const erasedUser = Object.assign(new DocumentUser(), {
+      id: 'erased-user-1',
+      nome: ERASED_PERSON_NAME,
+    });
+
+    const examForRead = () =>
+      makeExam({
+        user_id: 'erased-user-1',
+        exposicao_anexo_v: 'radiacao_ionizante',
+        user: Object.assign(new DocumentUser(), {
+          id: 'erased-user-1',
+          nome: ERASED_PERSON_NAME,
+        }),
+      });
+
+    repository.findOne.mockResolvedValueOnce(examForRead());
+    const single = await service.findOne(EXAM_ID);
+    expect(single.user?.nome).toBe('Trabalhador Excluído Preservado');
+    expect(retainedFind).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          module: In([
+            'medical_exam',
+            'medical_exam_radiation',
+            'medical_exam_carcinogen',
+          ]),
+          document_id: In([EXAM_ID]),
+          user_id: In(['erased-user-1']),
+        },
+      }),
+    );
+
+    repository.createQueryBuilder.mockReturnValue(
+      makeQueryBuilder([examForRead()]),
+    );
+    const paged = await service.findPaginated();
+    expect(paged.data[0].user?.nome).toBe('Trabalhador Excluído Preservado');
+
+    repository.createQueryBuilder.mockReturnValue(
+      makeQueryBuilder([examForRead()]),
+    );
+    const listAll = await service.findAll();
+    expect(listAll.data[0].user?.nome).toBe('Trabalhador Excluído Preservado');
+
+    repository.createQueryBuilder.mockReturnValue(
+      makeQueryBuilder([examForRead()]),
+    );
+    const cursorPage = await service.findByCursor();
+    expect(cursorPage.data[0].user?.nome).toBe(
+      'Trabalhador Excluído Preservado',
+    );
+
+    const exportQb = makeQueryBuilder([
+      makeExam({
+        user_id: 'erased-user-1',
+        exposicao_anexo_v: 'substancia_quimica_cancerigena',
+        user: erasedUser,
+      }),
+    ]);
+    repository.createQueryBuilder.mockReturnValue(exportQb);
+    const exportRows = await service.findAllForExport();
+    expect(exportRows[0].user?.nome).toBe('Trabalhador Excluído Preservado');
+    expect(exportQb.select).toHaveBeenCalledWith(
+      expect.arrayContaining(['exam.exposicao_anexo_v']),
+    );
+
+    const excelQb = makeQueryBuilder([
+      makeExam({
+        user_id: 'erased-user-1',
+        exposicao_anexo_v: 'radiacao_ionizante',
+        user: Object.assign(new DocumentUser(), {
+          id: 'erased-user-1',
+          nome: ERASED_PERSON_NAME,
+        }),
+      }),
+    ]);
+    repository.createQueryBuilder.mockReturnValue(excelQb);
+    const excelBuffer = await service.exportExcel();
+    const workbook = new ExcelJS.Workbook();
+    const arrayBuffer = excelBuffer.buffer.slice(
+      excelBuffer.byteOffset,
+      excelBuffer.byteOffset + excelBuffer.byteLength,
+    );
+    await workbook.xlsx.load(arrayBuffer as ExcelJS.Buffer);
+    const worksheet = workbook.getWorksheet('Exames');
+    expect(worksheet).toBeDefined();
+    const rowsAsText = JSON.stringify(
+      worksheet?.getSheetValues().filter(Boolean),
+    );
+    expect(rowsAsText).toContain('Trabalhador Excluído Preservado');
+    expect(rowsAsText).toContain('Exposição Anexo V (NR-7)');
+    expect(rowsAsText).toContain('Radiação ionizante (guarda de 30 anos)');
+  });
+
+  it('recomputa os módulos retidos na conexão privilegiada ao editar exposição de trabalhador já anonimizado e aborta se falhar', async () => {
+    const queryMock = jest.fn().mockResolvedValue({ rows: [], rowCount: 2 });
+    const withRequiredPrivilegedClient = jest.fn(
+      async (
+        _op: string,
+        fn: (client: { query: jest.Mock }) => Promise<void>,
+      ) => {
+        await fn({ query: queryMock });
+      },
+    );
+    const privilegedDb = {
+      withRequiredPrivilegedClient,
+    } as unknown as PrivilegedDbService;
+
+    const txSave = jest.fn((input: MedicalExam) => Promise.resolve(input));
+    const txManager = {
+      getRepository: jest.fn((entity: unknown) =>
+        entity === MedicalExam ? { save: txSave } : usersRepository,
+      ),
+    };
+    const transaction = jest.fn(
+      (cb: (mgr: typeof txManager) => Promise<MedicalExam>) => cb(txManager),
+    );
+    (repository as unknown as { manager: unknown }).manager = {
+      getRepository: jest.fn(() => usersRepository),
+      transaction,
+    };
+
+    usersRepository.findOne.mockResolvedValue({
+      id: 'erased-user-1',
+      nome: ERASED_PERSON_NAME,
+    });
+
+    const svc = new MedicalExamsService(
+      repository as unknown as Repository<MedicalExam>,
+      tenantService as TenantService,
+      undefined,
+      privilegedDb,
+    );
+
+    repository.findOne.mockResolvedValueOnce(
+      makeExam({
+        id: EXAM_ID,
+        user_id: 'erased-user-1',
+        exposicao_anexo_v: 'nenhuma',
+      }),
+    );
+
+    const elevated = await svc.update(EXAM_ID, {
+      exposicao_anexo_v: 'substancia_quimica_cancerigena',
+    });
+    expect(elevated.exposicao_anexo_v).toBe('substancia_quimica_cancerigena');
+    expect(withRequiredPrivilegedClient).toHaveBeenCalledWith(
+      'recompute_medical_exam_retained_names',
+      expect.any(Function),
+    );
+    expect(queryMock).toHaveBeenCalledWith('BEGIN');
+    expect(queryMock).toHaveBeenCalledWith(
+      "SET LOCAL app.is_super_admin = 'true'",
+    );
+    expect(queryMock).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE document_retained_names'),
+      expect.arrayContaining([
+        COMPANY_ID,
+        'erased-user-1',
+        EXAM_ID,
+        'substancia_quimica_cancerigena',
+      ]),
+    );
+    expect(queryMock).toHaveBeenCalledWith('COMMIT');
+
+    // Corrige de volta para nenhuma
+    queryMock.mockClear();
+    withRequiredPrivilegedClient.mockClear();
+    repository.findOne.mockResolvedValueOnce(
+      makeExam({
+        id: EXAM_ID,
+        user_id: 'erased-user-1',
+        exposicao_anexo_v: 'substancia_quimica_cancerigena',
+      }),
+    );
+    const reverted = await svc.update(EXAM_ID, {
+      exposicao_anexo_v: 'nenhuma',
+    });
+    expect(reverted.exposicao_anexo_v).toBe('nenhuma');
+    expect(queryMock).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE document_retained_names'),
+      expect.arrayContaining([COMPANY_ID, 'erased-user-1', EXAM_ID, 'nenhuma']),
+    );
+
+    // Se a etapa privilegiada falhar, a edição falha
+    withRequiredPrivilegedClient.mockRejectedValueOnce(
+      new Error('Conexão privilegiada indisponível'),
+    );
+    repository.findOne.mockResolvedValueOnce(
+      makeExam({
+        id: EXAM_ID,
+        user_id: 'erased-user-1',
+        exposicao_anexo_v: 'nenhuma',
+      }),
+    );
+    await expect(
+      svc.update(EXAM_ID, { exposicao_anexo_v: 'radiacao_ionizante' }),
+    ).rejects.toThrow('Conexão privilegiada indisponível');
   });
 });

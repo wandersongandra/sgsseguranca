@@ -11,6 +11,9 @@ import { Company } from '../../companies/entities/company.entity';
 import { DocumentUser } from '../../users/entities/user.entity';
 import { encryptedTextTransformer } from '../../../shared/security/encrypted-column.transformer';
 
+export type MedicalExamAnnexVExposure =
+  'nenhuma' | 'substancia_quimica_cancerigena' | 'radiacao_ionizante';
+
 @Index('IDX_medical_exams_company_created', ['company_id', 'created_at'])
 @Index(
   'IDX_medical_exams_company_result_hash',
@@ -29,6 +32,9 @@ export class MedicalExam extends BaseAuditEntity {
 
   @Column({ transformer: encryptedTextTransformer })
   resultado: string; // apto | inapto | apto_com_restricoes
+
+  @Column({ type: 'varchar', length: 40, default: 'nenhuma' })
+  exposicao_anexo_v: MedicalExamAnnexVExposure;
 
   @Column({ type: 'varchar', length: 64, nullable: true, select: false })
   resultado_hash?: string | null;

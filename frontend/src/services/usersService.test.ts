@@ -241,4 +241,38 @@ describe("usersService", () => {
       },
     );
   });
+
+  it("busca pessoas removidas ainda não anonimizadas em /users/removed", async () => {
+    const removedPayload = {
+      data: [
+        {
+          id: "rem-1",
+          nome: "Ex Colaborador",
+          funcao: "Operador",
+          site_id: "site-1",
+          site: { id: "site-1", nome: "Obra Alfa" },
+          deleted_at: "2026-04-01T10:00:00.000Z",
+        },
+      ],
+      page: 1,
+      limit: 20,
+      total: 1,
+      lastPage: 1,
+    };
+    (api.get as jest.Mock).mockResolvedValue({ data: removedPayload });
+
+    const result = await usersService.findRemovedPaginated({
+      page: 1,
+      limit: 20,
+      search: "Ex",
+      companyId: "company-1",
+    });
+
+    expect(api.get).toHaveBeenCalledWith("/users/removed", {
+      params: { page: 1, limit: 20, search: "Ex" },
+      headers: { "x-company-id": "company-1" },
+      signal: undefined,
+    });
+    expect(result).toEqual(removedPayload);
+  });
 });

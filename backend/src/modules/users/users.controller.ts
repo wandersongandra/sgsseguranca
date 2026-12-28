@@ -33,11 +33,17 @@ import { Role } from '../auth/enums/roles.enum';
 import { TenantInterceptor } from '../../shared/tenant/tenant.interceptor';
 import { TenantGuard } from '../../shared/guards/tenant.guard';
 import { CreateUserDto } from './dto/create-user.dto';
-import { FindUsersQueryDto } from './dto/find-users-query.dto';
+import {
+  FindRemovedUsersQueryDto,
+  FindUsersQueryDto,
+} from './dto/find-users-query.dto';
 import { UpdateUserDetailsDto } from './dto/update-user-details.dto';
 import { UpdateAiConsentDto } from './dto/update-ai-consent.dto';
 import { WorkerCpfLookupDto } from './dto/worker-cpf-lookup.dto';
-import { UserResponseDto } from './dto/user-response.dto';
+import {
+  RemovedUserResponseDto,
+  UserResponseDto,
+} from './dto/user-response.dto';
 import { ExportMyDataResponseDto } from './dto/export-my-data-response.dto';
 import { Authorize } from '../auth/authorize.decorator';
 import { UpdateUserRoleDto } from './dto/update-user-role.dto';
@@ -252,6 +258,28 @@ export class UsersController {
   @ApiResponse({ status: 403, description: 'Sem permissão' })
   getModuleAccessOptions() {
     return { modules: this.usersService.listModuleAccessOptions() };
+  }
+
+  @Get('removed')
+  @Authorize('can_manage_users')
+  @ApiOperation({
+    summary: 'Listar pessoas removidas ainda não anonimizadas (LGPD)',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Lista paginada de pessoas removidas sem CPF ou e-mail',
+  })
+  @ApiResponse({ status: 401, description: 'Não autenticado' })
+  @ApiResponse({ status: 403, description: 'Sem permissão' })
+  findRemoved(
+    @Query() query: FindRemovedUsersQueryDto,
+  ): Promise<OffsetPage<RemovedUserResponseDto>> {
+    return this.usersService.findRemovedPaginated({
+      page: query.page ?? 1,
+      limit: query.limit ?? 20,
+      search: query.search || undefined,
+      siteId: query.site_id || undefined,
+    });
   }
 
   @Post('worker-status/by-cpf')

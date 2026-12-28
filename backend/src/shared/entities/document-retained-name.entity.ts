@@ -1,7 +1,20 @@
 import { Column, CreateDateColumn, Entity, PrimaryColumn } from 'typeorm';
 
 /** Documentos que a norma manda arquivar com o nome de quem participou. */
-export type RetainedNameModule = 'training' | 'apr' | 'pt' | 'arr';
+export type RetainedNameModule =
+  | 'training'
+  | 'apr'
+  | 'pt'
+  | 'arr'
+  | 'medical_exam'
+  | 'medical_exam_radiation'
+  | 'medical_exam_carcinogen';
+
+export const MEDICAL_EXAM_RETAINED_MODULES: readonly RetainedNameModule[] = [
+  'medical_exam',
+  'medical_exam_radiation',
+  'medical_exam_carcinogen',
+];
 
 /**
  * Nome de quem pediu exclusão pela LGPD, preso a um documento e guardado até o

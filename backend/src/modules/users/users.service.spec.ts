@@ -1687,3 +1687,156 @@ describe('UsersService.findAuthSessionUser', () => {
     );
   });
 });
+
+describe('UsersService.findRemovedPaginated', () => {
+  let service: UsersService;
+  let repo: jest.Mocked<Repository<User>>;
+  let profilesRepo: jest.Mocked<Repository<Profile>>;
+  let tenantService: Partial<TenantService>;
+  let qb: {
+    withDeleted: jest.Mock;
+    leftJoinAndSelect: jest.Mock;
+    addSelect: jest.Mock;
+    skip: jest.Mock;
+    take: jest.Mock;
+    orderBy: jest.Mock;
+    addOrderBy: jest.Mock;
+    where: jest.Mock;
+    andWhere: jest.Mock;
+    getManyAndCount: jest.Mock;
+  };
+
+  beforeEach(() => {
+    qb = {
+      withDeleted: jest.fn().mockReturnThis(),
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
+      addSelect: jest.fn().mockReturnThis(),
+      skip: jest.fn().mockReturnThis(),
+      take: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      addOrderBy: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
+    };
+    repo = {
+      createQueryBuilder: jest.fn().mockReturnValue(qb),
+    } as unknown as jest.Mocked<Repository<User>>;
+    profilesRepo = {
+      findOne: jest.fn(),
+    } as unknown as jest.Mocked<Repository<Profile>>;
+    tenantService = {
+      getTenantId: jest.fn().mockReturnValue('company-1'),
+      isSuperAdmin: jest.fn().mockReturnValue(false),
+      getContext: jest.fn().mockReturnValue({
+        companyId: 'company-1',
+        isSuperAdmin: false,
+        siteScope: 'all',
+        userId: 'admin-1',
+      }),
+    };
+
+    service = new UsersService(
+      repo,
+      buildUserSitesRepositoryMock(),
+      profilesRepo,
+      tenantService as TenantService,
+      {} as PasswordService,
+      { assertNotPwned: jest.fn() } as unknown as PwnedPasswordService,
+      { log: jest.fn() } as unknown as AuditService,
+      { invalidateUserAccess: jest.fn() } as unknown as RbacService,
+      { getClient: jest.fn() } as unknown as AuthRedisService,
+      { get: jest.fn() } as unknown as ConfigService,
+      { invalidateBridgeCache: jest.fn() } as unknown as AuthPrincipalService,
+    );
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('filtra apenas removidos não anonimizados da empresa sem selecionar nem devolver CPF ou e-mail', async () => {
+    qb.getManyAndCount.mockResolvedValue([
+      [
+        {
+          id: 'removed-1',
+          nome: 'Ex-Colaborador Um',
+          funcao: 'Eletricista',
+          email: 'ex@example.com',
+          cpf: '12345678900',
+          company_id: 'company-1',
+          site_id: 'site-1',
+          site: {
+            id: 'site-1',
+            nome: 'Obra Norte',
+            endereco: 'Rua Oculta',
+          },
+          site_links: [
+            {
+              site_id: 'site-1',
+              site: { id: 'site-1', nome: 'Obra Norte' },
+            },
+          ],
+          deletedAt: new Date('2026-04-10T14:30:00.000Z'),
+        },
+      ],
+      1,
+    ]);
+
+    const result = await service.findRemovedPaginated({
+      page: 1,
+      limit: 20,
+      search: 'Colaborador',
+    });
+
+    expect(qb.withDeleted).toHaveBeenCalled();
+    expect(qb.where).toHaveBeenCalledWith('user.deleted_at IS NOT NULL');
+    expect(qb.orderBy).toHaveBeenCalledWith('user.deletedAt', 'DESC');
+    expect(qb.andWhere).toHaveBeenCalledWith('user.nome <> :erasedName', {
+      erasedName: 'Titular excluído (LGPD)',
+    });
+    expect(qb.andWhere).toHaveBeenCalledWith('user.company_id = :tenantId', {
+      tenantId: 'company-1',
+    });
+    expect(qb.addSelect).not.toHaveBeenCalledWith('user.cpf_ciphertext');
+    expect(qb.addSelect).not.toHaveBeenCalledWith('user.cpf_hash');
+    expect(qb.andWhere).toHaveBeenCalledWith(
+      "(user.nome ILIKE :search ESCAPE '\\')",
+      { search: '%Colaborador%' },
+    );
+
+    expect(result.total).toBe(1);
+    expect(result.data).toHaveLength(1);
+    const row = result.data[0] as unknown as Record<string, unknown>;
+    expect(row).toEqual({
+      id: 'removed-1',
+      nome: 'Ex-Colaborador Um',
+      funcao: 'Eletricista',
+      site_id: 'site-1',
+      site_ids: ['site-1'],
+      sites: [{ id: 'site-1', nome: 'Obra Norte' }],
+      site: { id: 'site-1', nome: 'Obra Norte' },
+      deleted_at: new Date('2026-04-10T14:30:00.000Z'),
+    });
+    expect(row).not.toHaveProperty('cpf');
+    expect(row).not.toHaveProperty('email');
+  });
+
+  it('restringe removidos à obra do contexto quando usuário tem escopo de obra', async () => {
+    (tenantService.getContext as jest.Mock).mockReturnValue({
+      companyId: 'company-1',
+      isSuperAdmin: false,
+      siteScope: 'single',
+      siteId: 'site-ctx',
+      siteIds: ['site-ctx'],
+      userId: 'user-ctx',
+    });
+
+    await service.findRemovedPaginated({ page: 1, limit: 20 });
+
+    expect(qb.andWhere).toHaveBeenCalledWith(
+      '(user.site_id IN (:...scopeSiteIds) OR siteLinks.site_id IN (:...scopeSiteIds))',
+      { scopeSiteIds: ['site-ctx'] },
+    );
+  });
+});
