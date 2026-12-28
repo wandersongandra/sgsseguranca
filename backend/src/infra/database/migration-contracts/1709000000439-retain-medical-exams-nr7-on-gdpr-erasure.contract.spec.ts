@@ -120,7 +120,9 @@ describe('0439 NR-7 medical exams retention & Anexo V migration contract', () =>
       prevBeforeWhere.length,
       currentFn.length - prevAfterUnion.length,
     );
-    expect(addedBranch.startsWith(' UNION ALL SELECT m.company_id')).toBe(true);
+    expect(addedBranch.trim().startsWith('UNION ALL SELECT m.company_id')).toBe(
+      true,
+    );
     expect(addedBranch).toContain('FROM medical_exams m');
   });
 

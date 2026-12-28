@@ -123,7 +123,11 @@ describe('MedicalExamsPage', () => {
       screen.getAllByText('Radiação ionizante (guarda de 30 anos)'),
     ).not.toHaveLength(0);
 
-    fireEvent.click(screen.getAllByTitle('Detalhes do exame')[0]);
+    const [detailsButton] = screen.getAllByTitle('Detalhes do exame');
+    if (!detailsButton) {
+      throw new Error('Botão de detalhes do exame não encontrado');
+    }
+    fireEvent.click(detailsButton);
     expect(
       await screen.findByText('Detalhes do exame médico'),
     ).toBeInTheDocument();
