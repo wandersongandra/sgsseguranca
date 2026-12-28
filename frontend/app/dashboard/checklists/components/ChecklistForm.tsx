@@ -17,6 +17,11 @@ import type { Company } from "@/services/companiesService";
 import { companiesService } from "@/services/companiesService";
 import { aiService } from "@/services/aiService";
 import { isAiEnabled } from "@/lib/featureFlags";
+import {
+  formatCatalogOptionLabel,
+  mergeSelectedRemovedOption,
+  useRhfSelectReconciliation,
+} from "@/lib/removedCatalogOptions";
 import type { Site } from "@/services/sitesService";
 import type { User } from "@/services/usersService";
 import {
@@ -157,6 +162,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
 
   const [companies, setCompanies] = useState<Company[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
+  const [sitesLoadedCompanyId, setSitesLoadedCompanyId] = useState<string | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   const [checklistMode, setChecklistMode] = useState<ChecklistAssetMode>("tool");
   const [structureMode, setStructureMode] =
@@ -473,8 +479,50 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
   const isFinalized =
     !isTemplateMode && (Boolean(currentChecklist?.pdf_file_key) || hasFinalPdf);
   const hasAnySignature = Object.keys(signatures).length > 0;
-  const filteredSites = sites.filter(
-    (site) => !selectedCompanyId || site.company_id === selectedCompanyId,
+  const activeCompanySites = useMemo(
+    () =>
+      sites.filter(
+        (site) => !selectedCompanyId || site.company_id === selectedCompanyId,
+      ),
+    [selectedCompanyId, sites],
+  );
+  const filteredSites = useMemo(
+    () =>
+      mergeSelectedRemovedOption(
+        activeCompanySites,
+        currentChecklist?.site
+          ? {
+              ...currentChecklist.site,
+              id: currentChecklist.site.id || currentChecklist.site_id,
+              company_id:
+                currentChecklist.site.company_id || currentChecklist.company_id,
+            }
+          : null,
+        selectedSiteId,
+        Boolean(
+          selectedCompanyId && sitesLoadedCompanyId === selectedCompanyId,
+        ),
+        {
+          companyId: selectedCompanyId,
+          fallbackId: currentChecklist?.site_id,
+        },
+      ),
+    [
+      activeCompanySites,
+      currentChecklist?.company_id,
+      currentChecklist?.site,
+      currentChecklist?.site_id,
+      selectedCompanyId,
+      selectedSiteId,
+      sitesLoadedCompanyId,
+    ],
+  );
+  useRhfSelectReconciliation(
+    "site_id",
+    filteredSites,
+    getValues,
+    setValue,
+    !fetching,
   );
   const filteredInspectors = users.filter(
     (u) => isUserVisibleForSite(u, selectedCompanyId, selectedSiteId || ""),
@@ -1163,6 +1211,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
     async function loadTenantSites() {
       if (!selectedCompanyId) {
         setSites([]);
+        setSitesLoadedCompanyId(null);
         return;
       }
 
@@ -1189,9 +1238,11 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
         }
 
         setSites(nextSites);
+        setSitesLoadedCompanyId(selectedCompanyId);
       } catch (error) {
         logger.error("Erro ao carregar obras do checklist:", error);
         setSites([]);
+        setSitesLoadedCompanyId(null);
       }
     }
 
@@ -2287,7 +2338,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
                   </option>
                   {filteredSites.map((site) => (
                     <option key={site.id} value={site.id}>
-                      {site.nome}
+                      {formatCatalogOptionLabel(site.nome, site.isRemoved)}
                     </option>
                   ))}
                 </select>

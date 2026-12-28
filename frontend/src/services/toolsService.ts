@@ -8,6 +8,7 @@ export interface Tool {
   descricao?: string;
   numero_serie?: string;
   company_id: string;
+  deleted_at?: string | null;
   created_at: string;
   updated_at: string;
 }

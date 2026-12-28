@@ -52,6 +52,11 @@ import { Permission } from '@/lib/permissions';
 import { isAdminGeralAccount } from '@/lib/auth-session-state';
 import { cn } from '@/lib/utils';
 import { openPdfForPrint } from '@/lib/print-utils';
+import {
+  formatCatalogOptionLabel,
+  mergeSelectedRemovedOption,
+  useRhfSelectReconciliation,
+} from '@/lib/removedCatalogOptions';
 
 const SendMailModal = dynamic(
   () => import('@/components/SendMailModal').then((module) => module.SendMailModal),
@@ -144,6 +149,7 @@ export function ArrForm({ id }: ArrFormProps) {
   const [generatingPdf, setGeneratingPdf] = useState(false);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
+  const [sitesLoadedCompanyId, setSitesLoadedCompanyId] = useState<string | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   const [currentArr, setCurrentArr] = useState<Arr | null>(null);
   const [isMailModalOpen, setIsMailModalOpen] = useState(false);
@@ -164,6 +170,7 @@ export function ArrForm({ id }: ArrFormProps) {
     reset,
     watch,
     setValue,
+    getValues,
     formState: { errors, isValid, isSubmitting },
   } = useForm<ArrFormData>({
     resolver: zodResolver(arrSchema),
@@ -211,9 +218,39 @@ export function ArrForm({ id }: ArrFormProps) {
   const selectedProbability = watch('probabilidade');
   const selectedSeverity = watch('severidade');
 
-  const filteredSites = useMemo(
+  const activeCompanySites = useMemo(
     () => sites.filter((site) => site.company_id === selectedCompanyId),
     [selectedCompanyId, sites],
+  );
+  const filteredSites = useMemo(
+    () =>
+      mergeSelectedRemovedOption(
+        activeCompanySites,
+        currentArr?.site,
+        selectedSiteId,
+        Boolean(
+          selectedCompanyId && sitesLoadedCompanyId === selectedCompanyId,
+        ),
+        {
+          companyId: selectedCompanyId,
+          fallbackId: currentArr?.site_id,
+        },
+      ),
+    [
+      activeCompanySites,
+      currentArr?.site,
+      currentArr?.site_id,
+      selectedCompanyId,
+      selectedSiteId,
+      sitesLoadedCompanyId,
+    ],
+  );
+  useRhfSelectReconciliation(
+    'site_id',
+    filteredSites,
+    getValues,
+    setValue,
+    !fetching,
   );
   const filteredUsers = useMemo(
     () =>
@@ -410,6 +447,7 @@ export function ArrForm({ id }: ArrFormProps) {
     async function loadCompanySites() {
       if (!selectedCompanyId) {
         setSites([]);
+        setSitesLoadedCompanyId(null);
         return;
       }
 
@@ -436,6 +474,7 @@ export function ArrForm({ id }: ArrFormProps) {
       }
 
       setSites(sitesResult.data);
+      setSitesLoadedCompanyId(selectedCompanyId);
     }
 
     void loadCompanySites();
@@ -851,7 +890,7 @@ export function ArrForm({ id }: ArrFormProps) {
                   </option>
                   {filteredSites.map((site) => (
                     <option key={site.id} value={site.id}>
-                      {site.nome}
+                      {formatCatalogOptionLabel(site.nome, site.isRemoved)}
                     </option>
                   ))}
                 </select>

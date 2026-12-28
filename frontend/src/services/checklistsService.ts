@@ -121,7 +121,7 @@ export interface Checklist {
   pdf_original_name?: string; // prefer from ChecklistPdfAccess response
   created_at: string;
   updated_at: string;
-  site?: { nome: string };
+  site?: { id?: string; nome: string; company_id?: string; deleted_at?: string | null };
   inspetor?: { nome: string };
   auditado_por?: { nome: string };
   company?: { razao_social: string; logo_url?: string | null };

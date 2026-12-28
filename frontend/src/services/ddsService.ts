@@ -72,7 +72,7 @@ export interface Dds {
   created_at: string;
   updated_at: string;
   deleted_at?: string;
-  site?: { nome: string };
+  site?: { id?: string; nome: string; company_id?: string; deleted_at?: string | null };
   facilitador?: { nome: string };
   auditado_por?: { nome: string };
   emitted_by?: { nome: string };

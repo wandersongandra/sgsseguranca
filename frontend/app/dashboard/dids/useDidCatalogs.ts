@@ -7,6 +7,9 @@ import { companiesService, type Company } from '@/services/companiesService';
 import { didsService, type DidPerson } from '@/services/didsService';
 import { sitesService, type Site } from '@/services/sitesService';
 import { selectedTenantStore } from '@/lib/selectedTenantStore';
+import { mergeSelectedRemovedOption } from '@/lib/removedCatalogOptions';
+import type { UseFormGetValues } from 'react-hook-form';
+import type { DidFormData } from './didForm.schema';
 
 type UseDidCatalogsOptions = {
   selectedCompanyId: string;
@@ -15,6 +18,15 @@ type UseDidCatalogsOptions = {
   selectedParticipantIds: string[];
   initialCompanyId: string;
   isAdminGeral: boolean;
+  storedSite?: {
+    id?: string;
+    nome: string;
+    company_id?: string;
+    deleted_at?: string | null;
+  } | null;
+  storedSiteId?: string | null;
+  storedCompanyId?: string | null;
+  getValues?: UseFormGetValues<DidFormData>;
   setValue: (
     name: 'company_id' | 'site_id' | 'responsavel_id' | 'participants',
     value: string | string[],
@@ -33,10 +45,15 @@ export function useDidCatalogs({
   selectedParticipantIds,
   initialCompanyId,
   isAdminGeral,
+  storedSite,
+  storedSiteId,
+  storedCompanyId,
+  getValues,
   setValue,
 }: UseDidCatalogsOptions) {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
+  const [sitesLoadedCompanyId, setSitesLoadedCompanyId] = useState<string | null>(null);
   const [users, setUsers] = useState<DidPerson[]>([]);
 
   useEffect(() => {
@@ -91,6 +108,7 @@ export function useDidCatalogs({
     async function loadCompanySites() {
       if (!selectedCompanyId) {
         setSites([]);
+        setSitesLoadedCompanyId(null);
         return;
       }
 
@@ -117,6 +135,7 @@ export function useDidCatalogs({
         }
 
         setSites(sitesResult.data);
+        setSitesLoadedCompanyId(selectedCompanyId);
 
         if (sitesResult.lastPage > 1) {
           toast.warning(
@@ -176,27 +195,73 @@ export function useDidCatalogs({
     };
   }, [selectedCompanyId, selectedSiteId]);
 
-  const filteredSites = useMemo(
+  const activeCompanySites = useMemo(
     () => sites.filter((site) => site.company_id === selectedCompanyId),
     [selectedCompanyId, sites],
+  );
+  const filteredSites = useMemo(
+    () =>
+      mergeSelectedRemovedOption(
+        activeCompanySites,
+        storedSite,
+        selectedSiteId,
+        Boolean(
+          selectedCompanyId && sitesLoadedCompanyId === selectedCompanyId,
+        ),
+        {
+          companyId: selectedCompanyId,
+          fallbackId: storedSiteId,
+        },
+      ),
+    [
+      activeCompanySites,
+      selectedCompanyId,
+      selectedSiteId,
+      sitesLoadedCompanyId,
+      storedSite,
+      storedSiteId,
+    ],
   );
 
   const filteredUsers = useMemo(() => users, [users]);
 
+  // Reconcilia o <select> nativo depois que as opções carregam tarde e só
+  // descarta o site_id quando o documento pertencia a outra empresa.
   useEffect(() => {
-    if (!selectedSiteId) {
+    const currentSiteId = getValues?.('site_id') ?? selectedSiteId;
+    if (!currentSiteId) {
       return;
     }
 
-    const siteStillAvailable = filteredSites.some((site) => site.id === selectedSiteId);
-    if (!siteStillAvailable) {
+    if (
+      storedCompanyId &&
+      selectedCompanyId &&
+      storedCompanyId !== selectedCompanyId &&
+      !filteredSites.some((site) => site.id === currentSiteId)
+    ) {
       setValue('site_id', '', {
-        shouldDirty: true,
-        shouldTouch: true,
-        shouldValidate: true,
+        shouldDirty: false,
+        shouldTouch: false,
+        shouldValidate: false,
+      });
+      return;
+    }
+
+    if (filteredSites.some((site) => site.id === currentSiteId)) {
+      setValue('site_id', currentSiteId, {
+        shouldDirty: false,
+        shouldTouch: false,
+        shouldValidate: false,
       });
     }
-  }, [filteredSites, selectedSiteId, setValue]);
+  }, [
+    filteredSites,
+    getValues,
+    selectedCompanyId,
+    selectedSiteId,
+    setValue,
+    storedCompanyId,
+  ]);
 
   useEffect(() => {
     if (!selectedSiteId) {

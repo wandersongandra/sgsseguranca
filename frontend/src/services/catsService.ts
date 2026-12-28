@@ -62,7 +62,7 @@ export interface CatRecord {
   created_at: string;
   updated_at: string;
   worker?: { id: string; nome: string };
-  site?: { id: string; nome: string };
+  site?: { id: string; nome: string; deleted_at?: string | null };
   opened_by?: { id: string; nome: string };
   investigated_by?: { id: string; nome: string };
   closed_by?: { id: string; nome: string };

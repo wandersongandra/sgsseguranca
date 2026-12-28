@@ -30,6 +30,7 @@ export function useRdoTenantReferenceData({
     selectedTenantStore.get()?.companyId || sessionStore.get()?.companyId || null,
   );
   const [sites, setSites] = useState<Site[]>([]);
+  const [sitesLoaded, setSitesLoaded] = useState(false);
   const [users, setUsers] = useState<User[]>([]);
 
   const referenceDataScopeRef = useRef<string | null>(null);
@@ -40,6 +41,7 @@ export function useRdoTenantReferenceData({
 
   const clearTenantOwnedData = useCallback(() => {
     setSites([]);
+    setSitesLoaded(false);
     referenceDataScopeRef.current = null;
     referenceDataRequestGateRef.current.invalidate();
     setUsers([]);
@@ -102,6 +104,7 @@ export function useRdoTenantReferenceData({
           return;
         }
         setSites(sitesResult);
+        setSitesLoaded(true);
         referenceDataScopeRef.current = nextScope;
       })
       .catch((error: unknown) => {
@@ -168,5 +171,5 @@ export function useRdoTenantReferenceData({
     }
   }, [activeCompanyId, canManageRdo, users.length]);
 
-  return { activeCompanyId, sites, users, ensureUsersLoaded };
+  return { activeCompanyId, sites, sitesLoaded, users, ensureUsersLoaded };
 }

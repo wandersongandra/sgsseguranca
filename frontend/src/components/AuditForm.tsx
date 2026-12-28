@@ -24,6 +24,11 @@ import { InlineLoadingState } from '@/components/ui/state';
 import { StatusPill } from '@/components/ui/status-pill';
 import { isUserVisibleForSite } from '@/lib/site-scoped-user-visibility';
 import {
+  formatCatalogOptionLabel,
+  mergeSelectedRemovedOption,
+  useRhfSelectReconciliation,
+} from '@/lib/removedCatalogOptions';
+import {
   AUDIT_CHECKLIST_SECTIONS,
   createDefaultAuditChecklistAnswers,
   formatAuditChecklistAnswer,
@@ -117,6 +122,8 @@ export function AuditForm({ id }: AuditFormProps) {
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(true);
   const [sites, setSites] = useState<Site[]>([]);
+  const [storedSite, setStoredSite] = useState<Site | null>(null);
+  const [sitesLoadedCompanyId, setSitesLoadedCompanyId] = useState<string | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   const [activeCompanyId, setActiveCompanyId] = useState(
     () => selectedTenantStore.get()?.companyId || sessionStore.get()?.companyId || '',
@@ -131,6 +138,7 @@ export function AuditForm({ id }: AuditFormProps) {
     reset,
     setFocus,
     setValue,
+    getValues,
     watch,
     formState: { errors, isValid, isSubmitting },
   } = useForm<AuditFormData>({
@@ -165,6 +173,25 @@ export function AuditForm({ id }: AuditFormProps) {
   const { fields: actionFields, append: appendAction, remove: removeAction } = useFieldArray({ control, name: 'plano_acao' });
   const selectedSiteId = watch('site_id');
   const selectedAuditorId = watch('auditor_id');
+
+  const selectableSites = useMemo(
+    () =>
+      mergeSelectedRemovedOption(
+        sites,
+        storedSite,
+        selectedSiteId,
+        Boolean(activeCompanyId && sitesLoadedCompanyId === activeCompanyId),
+        { companyId: activeCompanyId },
+      ),
+    [activeCompanyId, selectedSiteId, sites, sitesLoadedCompanyId, storedSite],
+  );
+  useRhfSelectReconciliation(
+    'site_id',
+    selectableSites,
+    getValues,
+    setValue,
+    !fetching,
+  );
   const checklistAnswers = watch('checklist_respostas') ?? [];
   const filteredUsers = useMemo(
     () =>
@@ -216,11 +243,21 @@ export function AuditForm({ id }: AuditFormProps) {
         ]);
 
         setSites(sitesData);
+        setSitesLoadedCompanyId(activeCompanyId);
         setUsers(usersData);
 
         void auditPromise
           .then((audit) => {
             if (audit) {
+              setStoredSite(
+                audit.site
+                  ? {
+                      ...audit.site,
+                      id: audit.site.id || audit.site_id,
+                      company_id: audit.site.company_id || audit.company_id,
+                    }
+                  : null,
+              );
               reset({
                 ...audit,
                 data_auditoria: toInputDateValue(audit.data_auditoria),
@@ -728,8 +765,10 @@ export function AuditForm({ id }: AuditFormProps) {
               aria-invalid={errors.site_id ? 'true' : undefined}
             >
               <option value="">Selecione um site</option>
-              {sites.map((site) => (
-                <option key={site.id} value={site.id}>{site.nome}</option>
+              {selectableSites.map((site) => (
+                <option key={site.id} value={site.id}>
+                  {formatCatalogOptionLabel(site.nome, site.isRemoved)}
+                </option>
               ))}
             </select>
             {errors.site_id && <p className="mt-1 text-xs text-[var(--ds-color-danger)]">{errors.site_id.message}</p>}

@@ -74,6 +74,7 @@ export function DidForm({ id }: DidFormProps) {
     reset,
     watch,
     setValue,
+    getValues,
     formState: { errors, isValid, isSubmitting },
   } = useForm<DidFormData>({
     resolver: zodResolver(didSchema),
@@ -112,6 +113,10 @@ export function DidForm({ id }: DidFormProps) {
     selectedParticipantIds,
     initialCompanyId,
     isAdminGeral,
+    storedSite: currentDid?.site,
+    storedSiteId: currentDid?.site_id,
+    storedCompanyId: currentDid?.company_id,
+    getValues,
     setValue,
   });
 

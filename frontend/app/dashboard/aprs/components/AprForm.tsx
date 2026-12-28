@@ -67,6 +67,12 @@ import { buttonVariants } from "@/components/ui/button";
 import { MobileActionBar } from "@/components/ui/mobile-action-bar";
 import { StatusPill } from "@/components/ui/status-pill";
 import { cn } from "@/lib/utils";
+import {
+  formatCatalogOptionLabel,
+  mergeSelectedRemovedList,
+  mergeSelectedRemovedOption,
+  useRhfSelectReconciliation,
+} from "@/lib/removedCatalogOptions";
 import { downloadExcel } from "@/lib/download-excel";
 import type { AprLogEntry } from "./AprTimeline";
 import { useAuth } from "@/context/AuthContext";
@@ -347,6 +353,10 @@ export function AprForm({ id }: AprFormProps) {
   const prefillDescription = searchParams.get("description") || "";
   const isFieldMode = searchParams.get("field") === "1";
   const [fetching, setFetching] = useState(true);
+  const [coreCatalogsLoadedCompanyId, setCoreCatalogsLoadedCompanyId] =
+    useState<string | null>(null);
+  const [siteCatalogLoadedCompanyId, setSiteCatalogLoadedCompanyId] =
+    useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [finalizing, setFinalizing] = useState(false);
   const [emittingGovernedPdf, setEmittingGovernedPdf] = useState(false);
@@ -604,8 +614,39 @@ export function AprForm({ id }: AprFormProps) {
     currentStep,
     getValues: () => getValues(),
   });
-  const filteredSites = sites.filter(
+  const activeCompanySites = sites.filter(
     (site) => site.company_id === selectedCompanyId,
+  );
+  const filteredSites = useMemo(
+    () =>
+      mergeSelectedRemovedOption(
+        activeCompanySites,
+        currentApr?.site,
+        selectedSiteId,
+        Boolean(
+          selectedCompanyId &&
+            siteCatalogLoadedCompanyId === selectedCompanyId,
+        ),
+        {
+          companyId: selectedCompanyId,
+          fallbackId: currentApr?.site_id,
+        },
+      ),
+    [
+      activeCompanySites,
+      currentApr?.site,
+      currentApr?.site_id,
+      selectedCompanyId,
+      selectedSiteId,
+      siteCatalogLoadedCompanyId,
+    ],
+  );
+  useRhfSelectReconciliation(
+    "site_id",
+    filteredSites,
+    getValues,
+    setValue,
+    !fetching,
   );
   const filteredUsers = users.filter((user) =>
     isUserVisibleForSite(user, selectedCompanyId, selectedSiteId),
@@ -950,14 +991,28 @@ export function AprForm({ id }: AprFormProps) {
       return missingGovernanceData ? count + 1 : count;
     }, 0);
   }, [compactMode, expandedRows, watchedRiskRows]);
-  const selectedEpiCatalog = useMemo(
-    () => epis.filter((epi) => selectedEpiIds.includes(epi.id)),
-    [epis, selectedEpiIds],
-  );
-  const requiredEpiLabels = useMemo(() => {
-    const catalogLabels = selectedEpiCatalog.map((epi) =>
-      epi.ca ? `${epi.nome} CA ${epi.ca}` : epi.nome,
+  const selectedEpiCatalog = useMemo(() => {
+    const merged = mergeSelectedRemovedList(
+      epis.filter((epi) => epi.company_id === selectedCompanyId),
+      currentApr?.epis,
+      selectedEpiIds,
+      Boolean(
+        selectedCompanyId && coreCatalogsLoadedCompanyId === selectedCompanyId,
+      ),
     );
+    return merged.filter((epi) => selectedEpiIds.includes(epi.id));
+  }, [
+    coreCatalogsLoadedCompanyId,
+    currentApr?.epis,
+    epis,
+    selectedCompanyId,
+    selectedEpiIds,
+  ]);
+  const requiredEpiLabels = useMemo(() => {
+    const catalogLabels = selectedEpiCatalog.map((epi) => {
+      const baseLabel = epi.ca ? `${epi.nome} CA ${epi.ca}` : epi.nome;
+      return formatCatalogOptionLabel(baseLabel, epi.isRemoved);
+    });
     const rowLabels = (watchedRiskRows || []).flatMap((item) =>
       splitDocumentTokens(item?.epi),
     );
@@ -2237,6 +2292,8 @@ export function AprForm({ id }: AprFormProps) {
     companies,
     sites,
     users,
+    onCoreCatalogsLoaded: setCoreCatalogsLoadedCompanyId,
+    onSiteCatalogLoaded: setSiteCatalogLoadedCompanyId,
   });
 
   // Reconciliação de <select>s nativos (achado da auditoria v2): existem
@@ -4555,7 +4612,7 @@ export function AprForm({ id }: AprFormProps) {
                       </option>
                       {filteredSites.map((site) => (
                         <option key={site.id} value={site.id}>
-                          {site.nome}
+                          {formatCatalogOptionLabel(site.nome, site.isRemoved)}
                         </option>
                       ))}
                     </select>

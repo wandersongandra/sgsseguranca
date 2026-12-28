@@ -11,10 +11,15 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import type { PtFormData } from './pt-schema-and-data';
 import { isAiEnabled } from '@/lib/featureFlags';
+import {
+  formatCatalogOptionLabel,
+  type SelectableCatalogOption,
+  useRhfSelectReconciliation,
+} from '@/lib/removedCatalogOptions';
 
 type BasicInfoSectionProps = {
   companies: Company[];
-  filteredSites: Site[];
+  filteredSites: Array<SelectableCatalogOption<Site>>;
   filteredAprs: Apr[];
   filteredUsers: User[];
   analyzing: boolean;
@@ -37,11 +42,13 @@ export function BasicInfoSection({
     register,
     watch,
     setValue,
+    getValues,
     formState: { errors },
   } = useFormContext<PtFormData>();
 
   const companyId = watch('company_id');
   const siteId = watch('site_id');
+  useRhfSelectReconciliation('site_id', filteredSites, getValues, setValue);
   const currentStatus = watch('status') || 'Pendente';
   const statusOptions = useMemo(() => [currentStatus], [currentStatus]);
 
@@ -249,7 +256,7 @@ export function BasicInfoSection({
             <option value="">{companyId ? 'Selecione...' : 'Selecione a empresa'}</option>
             {filteredSites.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.nome}
+                {formatCatalogOptionLabel(s.nome, s.isRemoved)}
               </option>
             ))}
           </select>

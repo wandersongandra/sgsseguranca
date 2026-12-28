@@ -423,4 +423,40 @@ describe("DdsForm", () => {
     });
   });
 
+  it("exibe '(removido)' para obra excluída selecionada no DDS e a oculta após desselecionar", async () => {
+    (ddsService.findOne as jest.Mock).mockResolvedValueOnce({
+      ...mockDds,
+      site_id: "site-removed",
+      site: {
+        id: "site-removed",
+        nome: "Obra Encerrada DDS",
+        company_id: mockDds.company_id,
+      },
+    });
+
+    render(<DdsForm id={mockDds.id} />);
+
+    const siteSelect = (await screen.findByLabelText(
+      "Site ou unidade do DDS",
+    )) as HTMLSelectElement;
+
+    await waitFor(() => {
+      expect(siteSelect.value).toBe("site-removed");
+      expect(
+        screen.getByRole("option", { name: "Obra Encerrada DDS (removido)" }),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.change(siteSelect, {
+      target: { value: "22222222-2222-4222-8222-222222222222" },
+    });
+
+    await waitFor(() => {
+      expect(siteSelect.value).toBe("22222222-2222-4222-8222-222222222222");
+      expect(
+        screen.queryByRole("option", { name: "Obra Encerrada DDS (removido)" }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
 });

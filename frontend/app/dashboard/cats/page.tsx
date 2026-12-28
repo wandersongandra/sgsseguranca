@@ -32,6 +32,7 @@ import {
   resolveCatPdfAccess,
 } from "@/lib/pdf/catGovernedPdfAccess";
 import { useAuth } from "@/context/AuthContext";
+import { formatCatalogOptionLabel, mergeSelectedRemovedOption } from "@/lib/removedCatalogOptions";
 import { Permission } from '@/lib/permissions';
 import { useCachedFetch } from "@/hooks/useCachedFetch";
 import { CACHE_KEYS } from "@/lib/cache/cacheKeys";
@@ -81,6 +82,8 @@ export default function CatsPage() {
   const [workerOptions, setWorkerOptions] = useState<User[]>([]);
   const [selectedWorker, setSelectedWorker] = useState<User | null>(null);
   const [sites, setSites] = useState<Site[]>([]);
+  const [storedSite, setStoredSite] = useState<Site | null>(null);
+  const [sitesLoaded, setSitesLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [workerSearch, setWorkerSearch] = useState("");
@@ -201,6 +204,7 @@ export default function CatsPage() {
   useEffect(() => {
     if (!canManageCats) {
       setSites([]);
+      setSitesLoaded(false);
       return;
     }
 
@@ -226,6 +230,7 @@ export default function CatsPage() {
           nextSites = dedupeById(nextSites);
         }
         setSites(nextSites);
+        setSitesLoaded(true);
       } catch (error) {
         logger.error("Erro ao carregar obras/setores:", error);
         toast.error("Erro ao carregar obras/setores.");
@@ -259,6 +264,7 @@ export default function CatsPage() {
   }, [canManageCats, deferredWorkerSearch, workersLookupCache]);
 
   const resetCatForm = useCallback(() => {
+    setStoredSite(null);
     setForm({
       data_ocorrencia: new Date().toISOString().slice(0, 16),
       tipo: "tipico",
@@ -576,6 +582,18 @@ export default function CatsPage() {
     if (cat.worker) {
       setSelectedWorker(cat.worker as User);
     }
+    setStoredSite(
+      cat.site
+        ? {
+            id: cat.site.id || cat.site_id || "",
+            nome: cat.site.nome,
+            company_id: cat.company_id,
+            deleted_at: cat.site.deleted_at ?? null,
+            created_at: "",
+            updated_at: "",
+          }
+        : null,
+    );
   };
 
   if (authLoading) {
@@ -692,9 +710,14 @@ export default function CatsPage() {
               className="rounded-md border px-3 py-2 text-sm"
             >
               <option value="">Obra/Setor</option>
-              {sites.map((item) => (
+              {mergeSelectedRemovedOption(
+                sites,
+                storedSite,
+                form.site_id,
+                sitesLoaded,
+              ).map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.nome}
+                  {formatCatalogOptionLabel(item.nome, item.isRemoved)}
                 </option>
               ))}
             </select>

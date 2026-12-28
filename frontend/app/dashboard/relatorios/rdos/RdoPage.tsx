@@ -90,6 +90,7 @@ import {
   RdoServicoItem,
 } from "@/components/rdos/rdo-modal-types";
 import { useRdoTenantReferenceData } from "./useRdoTenantReferenceData";
+import type { Site } from "@/services/sitesService";
 import {
   useRdoTenantPageIsolation,
   type RdoTenantOperation,
@@ -218,6 +219,7 @@ export default function RdosPage() {
   const [saving, setSaving] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [storedSite, setStoredSite] = useState<Site | null>(null);
   const [currentStep, setCurrentStep] = useState(0);
   const [form, setForm] = useState<RdoFormState>(defaultForm);
   const [pendingActivityPhotos, setPendingActivityPhotos] = useState<
@@ -350,6 +352,7 @@ useEffect(() => {
     setViewRdo(null);
     setShowModal(false);
     setEditingId(null);
+    setStoredSite(null);
     setCurrentStep(0);
     setForm(defaultForm);
     resetPendingActivityPhotos();
@@ -366,7 +369,7 @@ useEffect(() => {
   const tenantPageIsolation = useRdoTenantPageIsolation(
     clearTenantOwnedPageState,
   );
-  const { activeCompanyId, sites, users, ensureUsersLoaded } =
+  const { activeCompanyId, sites, sitesLoaded, users, ensureUsersLoaded } =
     useRdoTenantReferenceData({
       canManageRdo,
       onReferenceDataError: handleReferenceDataError,
@@ -702,6 +705,7 @@ useEffect(() => {
       }
       resetPendingActivityPhotos();
       setEditingId(null);
+      setStoredSite(null);
       setForm(defaultForm);
       setCurrentStep(0);
       setShowModal(true);
@@ -743,6 +747,18 @@ useEffect(() => {
       }
       resetPendingActivityPhotos();
       setEditingId(rdo.id);
+      setStoredSite(
+        rdo.site
+          ? {
+              id: rdo.site.id,
+              nome: rdo.site.nome,
+              company_id: rdo.company_id,
+              deleted_at: rdo.site.deleted_at ?? null,
+              created_at: "",
+              updated_at: "",
+            }
+          : null,
+      );
       setForm(rdoToForm(rdo));
       setCurrentStep(0);
       setShowModal(true);
@@ -2278,6 +2294,8 @@ useEffect(() => {
         form={form}
         setForm={setForm}
         sites={sites}
+        storedSite={storedSite}
+        sitesLoaded={sitesLoaded}
         users={users}
         saving={saving}
         formInputClassName={formInputClassName}

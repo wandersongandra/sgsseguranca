@@ -21,6 +21,7 @@ import {
   FormSection,
 } from '@/components/layout';
 import { cn } from '@/lib/utils';
+import { formatCatalogOptionLabel } from '@/lib/removedCatalogOptions';
 import { DID_STATUS_LABEL } from '@/services/didsService';
 import { DID_TURNO_LABEL } from '../didMeta';
 import type { DidFormData } from '../didForm.schema';
@@ -190,7 +191,7 @@ type DidContextSectionProps = {
   register: (name: FieldPath<DidFormData>) => Record<string, unknown>;
   errors: FieldErrors<DidFormData>;
   companies: Array<{ id: string; razao_social: string }>;
-  filteredSites: Array<{ id: string; nome: string }>;
+  filteredSites: Array<{ id: string; nome: string; isRemoved?: boolean }>;
   filteredUsers: Array<{ id: string; nome: string }>;
   isAdminGeral: boolean;
   companyLabel?: string | null;
@@ -315,7 +316,7 @@ export function DidContextSection({
             </option>
             {filteredSites.map((site) => (
               <option key={site.id} value={site.id}>
-                {site.nome}
+                {formatCatalogOptionLabel(site.nome, site.isRemoved)}
               </option>
             ))}
           </select>

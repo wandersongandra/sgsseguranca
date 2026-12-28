@@ -3,6 +3,10 @@
 import type { Dispatch, SetStateAction } from "react";
 import { ChevronLeft, ChevronRight, Plus, Trash2 } from "lucide-react";
 import type { Site } from "@/services/sitesService";
+import {
+  formatCatalogOptionLabel,
+  mergeSelectedRemovedOption,
+} from "@/lib/removedCatalogOptions";
 import type { User } from "@/services/usersService";
 import { isUserVisibleForSite } from "@/lib/site-scoped-user-visibility";
 import type {
@@ -39,6 +43,8 @@ interface RdoEditorModalProps {
   form: RdoFormState;
   setForm: Dispatch<SetStateAction<RdoFormState>>;
   sites: Site[];
+  storedSite?: Site | null;
+  sitesLoaded?: boolean;
   users: User[];
   saving: boolean;
   formInputClassName: string;
@@ -102,6 +108,8 @@ export function RdoEditorModal({
   form,
   setForm,
   sites,
+  storedSite,
+  sitesLoaded = true,
   users,
   saving,
   formInputClassName,
@@ -219,9 +227,14 @@ export function RdoEditorModal({
                       className={formInputClassName}
                     >
                       <option value="">Selecionar obra...</option>
-                      {sites.map((site) => (
+                      {mergeSelectedRemovedOption(
+                        sites,
+                        storedSite,
+                        form.site_id,
+                        sitesLoaded,
+                      ).map((site) => (
                         <option key={site.id} value={site.id}>
-                          {site.nome}
+                          {formatCatalogOptionLabel(site.nome, site.isRemoved)}
                         </option>
                       ))}
                     </select>

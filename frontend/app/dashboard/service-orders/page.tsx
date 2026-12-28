@@ -35,6 +35,7 @@ import { ListPageLayout } from '@/components/layout';
 import { cn } from '@/lib/utils';
 import { safeToLocaleDateString } from '@/lib/date/safeFormat';
 import { isUserVisibleForSite } from '@/lib/site-scoped-user-visibility';
+import { formatCatalogOptionLabel, mergeSelectedRemovedOption } from '@/lib/removedCatalogOptions';
 import { runWithMutationLock } from '@/lib/mutation-lock';
 import {
   ModalBody,
@@ -64,7 +65,7 @@ type User = {
   sites?: Array<{ id?: string }>;
   profile?: { nome?: string | null };
 };
-type Site = { id: string; nome: string };
+type Site = { id: string; nome: string; deleted_at?: string | null };
 
 type FormState = {
   titulo: string;
@@ -125,6 +126,8 @@ export default function ServiceOrdersPage() {
   const [filterSite, setFilterSite] = useState('');
   const [users, setUsers] = useState<User[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
+  const [storedSite, setStoredSite] = useState<Site | null>(null);
+  const [sitesLoaded, setSitesLoaded] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(INITIAL_FORM);
@@ -176,10 +179,12 @@ export default function ServiceOrdersPage() {
           return;
         }
         setSites(dedupeById(sitesPage.data as Site[]));
+        setSitesLoaded(true);
       })
       .catch(() => {
         if (active) {
           setSites([]);
+          setSitesLoaded(false);
         }
       });
 
@@ -236,6 +241,7 @@ export default function ServiceOrdersPage() {
 
   const openCreate = () => {
     setEditId(null);
+    setStoredSite(null);
     setForm(INITIAL_FORM);
     setShowModal(true);
   };
@@ -247,6 +253,15 @@ export default function ServiceOrdersPage() {
 
   const openEdit = (order: ServiceOrder) => {
     setEditId(order.id);
+    setStoredSite(
+      order.site
+        ? {
+            id: order.site.id || order.site_id || '',
+            nome: order.site.nome,
+            deleted_at: order.site.deleted_at ?? null,
+          }
+        : null,
+    );
     setForm({
       titulo: order.titulo,
       descricao_atividades: order.descricao_atividades,
@@ -609,8 +624,15 @@ export default function ServiceOrdersPage() {
                     className={inputClassName}
                   >
                     <option value="">Selecione...</option>
-                    {sites.map((s) => (
-                      <option key={s.id} value={s.id}>{s.nome}</option>
+                    {mergeSelectedRemovedOption(
+                      sites,
+                      storedSite,
+                      form.site_id,
+                      sitesLoaded,
+                    ).map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {formatCatalogOptionLabel(s.nome, s.isRemoved)}
+                      </option>
                     ))}
                   </select>
                 </div>
