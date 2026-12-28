@@ -11,6 +11,9 @@ import { Company } from '../../companies/entities/company.entity';
 import { DocumentUser } from '../../users/entities/user.entity';
 import { encryptedTextTransformer } from '../../../shared/security/encrypted-column.transformer';
 
+export type MedicalExamAnnexVExposure =
+  'nenhuma' | 'substancia_quimica_cancerigena' | 'radiacao_ionizante';
+
 @Index('IDX_medical_exams_company_created', ['company_id', 'created_at'])
 @Index(
   'IDX_medical_exams_company_result_hash',
@@ -19,11 +22,6 @@ import { encryptedTextTransformer } from '../../../shared/security/encrypted-col
     where: 'deleted_at IS NULL',
   },
 )
-export type MedicalExamAnnexVExposure =
-  | 'nenhuma'
-  | 'substancia_quimica_cancerigena'
-  | 'radiacao_ionizante';
-
 @Entity('medical_exams')
 export class MedicalExam extends BaseAuditEntity {
   @PrimaryGeneratedColumn('uuid')
