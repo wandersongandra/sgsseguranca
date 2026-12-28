@@ -1778,7 +1778,7 @@ describe('UsersService.findRemovedPaginated', () => {
             },
           ],
           deletedAt: new Date('2026-04-10T14:30:00.000Z'),
-        } as unknown as User,
+        },
       ],
       1,
     ]);

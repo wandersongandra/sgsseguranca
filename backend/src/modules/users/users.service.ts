@@ -1062,14 +1062,20 @@ export class UsersService {
         user.site_links?.map((link) => link.site_id),
         user.site_id,
       );
-      this.attachUserSiteSummary(user, siteIds);
+      const sites = (user.site_links ?? [])
+        .map((link) => link.site)
+        .filter(
+          (site): site is Site =>
+            Boolean(site?.id) && siteIds.includes(site.id),
+        )
+        .map((site) => ({ id: site.id, nome: site.nome }));
       return plainToClass(RemovedUserResponseDto, {
         id: user.id,
         nome: user.nome,
         funcao: user.funcao ?? null,
         site_id: user.site_id ?? null,
-        site_ids: user.site_ids,
-        sites: user.sites,
+        site_ids: siteIds,
+        sites,
         site: user.site
           ? { id: user.site.id, nome: user.site.nome }
           : undefined,

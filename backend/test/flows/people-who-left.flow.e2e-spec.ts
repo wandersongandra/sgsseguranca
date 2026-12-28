@@ -914,8 +914,8 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
         id: leftPerson.id,
         nome: 'Pessoa Removida Pendente',
         funcao: 'Soldador',
-        site: expect.objectContaining({ id: siteId() }),
       });
+      expect(leftRow?.site).toMatchObject({ id: siteId() });
       expect(leftRow?.deleted_at).toBeTruthy();
       expect(leftRow).not.toHaveProperty('cpf');
       expect(leftRow).not.toHaveProperty('email');
