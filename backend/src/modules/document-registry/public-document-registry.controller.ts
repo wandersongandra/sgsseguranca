@@ -6,6 +6,10 @@ import { Throttle } from '@nestjs/throttler';
 import { PublicValidationQueryDto } from '../../shared/dto/public-validation-query.dto';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { assertValidPublicValidationToken } from '../../shared/security/signed-token.util';
+import {
+  getPublicValidationThrottleLimit,
+  getPublicValidationThrottleTtlMs,
+} from '../../shared/security/public-validation.config';
 
 const DOCUMENT_REGISTRY_VALIDATION_PORTALS = [
   'document_public_validation',
@@ -39,7 +43,12 @@ export class PublicDocumentRegistryController {
   @Get('validate')
   @Public()
   @TenantOptional()
-  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @Throttle({
+    default: {
+      limit: getPublicValidationThrottleLimit(),
+      ttl: getPublicValidationThrottleTtlMs(),
+    },
+  })
   async validateByCode(@Query() query: PublicValidationQueryDto) {
     const { code, token } = query;
     if (!code || !code.trim()) {

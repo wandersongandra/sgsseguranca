@@ -5,6 +5,10 @@ import { TenantOptional } from '../../shared/decorators/tenant-optional.decorato
 import { PublicValidationQueryDto } from '../../shared/dto/public-validation-query.dto';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { assertValidPublicValidationToken } from '../../shared/security/signed-token.util';
+import {
+  getPublicValidationThrottleLimit,
+  getPublicValidationThrottleTtlMs,
+} from '../../shared/security/public-validation.config';
 import { DossiersService } from './dossiers.service';
 
 @Controller('public/dossiers')
@@ -17,7 +21,12 @@ export class PublicDossiersController {
   @Get('validate')
   @Public()
   @TenantOptional()
-  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @Throttle({
+    default: {
+      limit: getPublicValidationThrottleLimit(),
+      ttl: getPublicValidationThrottleTtlMs(),
+    },
+  })
   async validateByCode(@Query() query: PublicValidationQueryDto) {
     const { code, token } = query;
     if (!code?.trim()) {

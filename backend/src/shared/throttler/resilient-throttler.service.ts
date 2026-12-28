@@ -2,6 +2,7 @@ import { Injectable, HttpException, HttpStatus, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { RateLimitRedisService } from '../redis/redis.service';
 import { Request } from 'express';
+import { getPublicValidationThrottleLimit } from '../security/public-validation.config';
 
 /**
  * Sistema de rate limiting resiliente com fail-closed em rotas críticas
@@ -47,7 +48,10 @@ export class ResilientThrottlerService {
         window: this.windowMs,
       },
       PUBLIC_VALIDATE: {
-        limit: this.configService.get<number>('THROTTLER_PUBLIC_LIMIT', 10),
+        limit: this.configService.get<number>(
+          'THROTTLER_PUBLIC_LIMIT',
+          getPublicValidationThrottleLimit(),
+        ),
         window: this.windowMs,
       },
       API_ROUTES: {

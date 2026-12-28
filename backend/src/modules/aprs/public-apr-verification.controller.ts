@@ -4,6 +4,10 @@ import { Public } from '../../shared/decorators/public.decorator';
 import { PublicValidationQueryDto } from '../../shared/dto/public-validation-query.dto';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { assertValidPublicValidationToken } from '../../shared/security/signed-token.util';
+import {
+  getPublicValidationThrottleLimit,
+  getPublicValidationThrottleTtlMs,
+} from '../../shared/security/public-validation.config';
 import { AprsService } from './aprs.service';
 
 const VERIFICATION_CODE_RE = /^[A-Z0-9-]{6,24}$/;
@@ -18,7 +22,12 @@ export class PublicAprVerificationController {
   ) {}
 
   @Get('verify')
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Throttle({
+    default: {
+      limit: getPublicValidationThrottleLimit(),
+      ttl: getPublicValidationThrottleTtlMs(),
+    },
+  })
   async verify(@Query() query: PublicValidationQueryDto) {
     const { code, token } = query;
     const normalizedCode = String(code || '')
