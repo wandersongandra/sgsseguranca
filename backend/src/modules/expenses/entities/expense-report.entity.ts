@@ -9,7 +9,7 @@ import {
 } from 'typeorm';
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
-import { Site } from '../../sites/entities/site.entity';
+import { DocumentSite } from '../../sites/entities/site.entity';
 import { DocumentUser } from '../../users/entities/user.entity';
 import { ExpenseAdvance } from './expense-advance.entity';
 import { ExpenseItem } from './expense-item.entity';
@@ -73,9 +73,9 @@ export class ExpenseReport extends BaseAuditEntity {
   @Column({ type: 'uuid' })
   company_id: string;
 
-  @ManyToOne(() => Site)
+  @ManyToOne(() => DocumentSite)
   @JoinColumn({ name: 'site_id' })
-  site: Site;
+  site: DocumentSite;
 
   @Column({ type: 'uuid' })
   site_id: string;

@@ -6,7 +6,7 @@ import {
   ManyToOne,
   PrimaryGeneratedColumn,
 } from 'typeorm';
-import { Risk } from './risk.entity';
+import { DocumentRisk } from './risk.entity';
 
 @Entity('risk_history')
 export class RiskHistory {
@@ -16,9 +16,9 @@ export class RiskHistory {
   @Column()
   risk_id: string;
 
-  @ManyToOne(() => Risk, { onDelete: 'CASCADE' })
+  @ManyToOne(() => DocumentRisk, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'risk_id' })
-  risk: Risk;
+  risk: DocumentRisk;
 
   @Column({ nullable: true })
   changed_by?: string;

@@ -2,14 +2,15 @@ import {
   Entity,
   PrimaryGeneratedColumn,
   Column,
+  CreateDateColumn,
+  UpdateDateColumn,
+  DeleteDateColumn,
   ManyToOne,
   JoinColumn,
 } from 'typeorm';
-import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
 
-@Entity('epis')
-export class Epi extends BaseAuditEntity {
+export abstract class EpiColumns {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
@@ -40,4 +41,26 @@ export class Epi extends BaseAuditEntity {
 
   @Column()
   company_id: string;
+
+  @CreateDateColumn()
+  created_at: Date;
+
+  @UpdateDateColumn()
+  updated_at: Date;
+}
+
+/**
+ * EPI como aparece em um documento ou ficha de entrega (leitura apenas).
+ * Declarada antes de `Epi` para preservar registros após remoção do catálogo.
+ */
+@Entity('epis', { synchronize: false })
+export class DocumentEpi extends EpiColumns {
+  @Column({ name: 'deleted_at', type: 'timestamp', nullable: true })
+  deleted_at?: Date | null;
+}
+
+@Entity('epis')
+export class Epi extends EpiColumns {
+  @DeleteDateColumn({ name: 'deleted_at', nullable: true })
+  deleted_at?: Date | null;
 }

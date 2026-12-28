@@ -2,14 +2,15 @@ import {
   Entity,
   PrimaryGeneratedColumn,
   Column,
+  CreateDateColumn,
+  UpdateDateColumn,
+  DeleteDateColumn,
   ManyToOne,
   JoinColumn,
 } from 'typeorm';
-import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
 
-@Entity('machines')
-export class Machine extends BaseAuditEntity {
+export abstract class MachineColumns {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
@@ -37,4 +38,26 @@ export class Machine extends BaseAuditEntity {
 
   @Column()
   company_id: string;
+
+  @CreateDateColumn()
+  created_at: Date;
+
+  @UpdateDateColumn()
+  updated_at: Date;
+}
+
+/**
+ * Máquina/equipamento como aparece em um documento (leitura apenas). Declarada
+ * antes de `Machine` para manter vínculos em APRs após remoção do catálogo.
+ */
+@Entity('machines', { synchronize: false })
+export class DocumentMachine extends MachineColumns {
+  @Column({ name: 'deleted_at', type: 'timestamp', nullable: true })
+  deleted_at?: Date | null;
+}
+
+@Entity('machines')
+export class Machine extends MachineColumns {
+  @DeleteDateColumn({ name: 'deleted_at', nullable: true })
+  deleted_at?: Date | null;
 }

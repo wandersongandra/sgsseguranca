@@ -10,7 +10,7 @@ import {
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
 import { DocumentUser } from '../../users/entities/user.entity';
-import { Site } from '../../sites/entities/site.entity';
+import { DocumentSite } from '../../sites/entities/site.entity';
 
 export interface RiscoIdentificado {
   risco: string;
@@ -68,9 +68,9 @@ export class ServiceOrder extends BaseAuditEntity {
   @Column({ type: 'varchar', nullable: true })
   responsavel_id: string | null;
 
-  @ManyToOne(() => Site, { nullable: true })
+  @ManyToOne(() => DocumentSite, { nullable: true })
   @JoinColumn({ name: 'site_id' })
-  site: Site;
+  site: DocumentSite;
 
   @Column({ type: 'varchar', nullable: true })
   site_id: string | null;

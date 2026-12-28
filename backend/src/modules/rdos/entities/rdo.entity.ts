@@ -9,7 +9,7 @@ import {
 } from 'typeorm';
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
-import { Site } from '../../sites/entities/site.entity';
+import { DocumentSite } from '../../sites/entities/site.entity';
 import { DocumentUser } from '../../users/entities/user.entity';
 
 export interface MaoDeObraItem {
@@ -74,9 +74,9 @@ export class Rdo extends BaseAuditEntity {
   company_id: string;
 
   // Obra/Setor
-  @ManyToOne(() => Site, { nullable: true })
+  @ManyToOne(() => DocumentSite, { nullable: true })
   @JoinColumn({ name: 'site_id' })
-  site?: Site;
+  site?: DocumentSite;
 
   @Column({ nullable: true })
   site_id?: string;

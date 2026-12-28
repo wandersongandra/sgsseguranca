@@ -11,13 +11,13 @@ import {
   VersionColumn,
 } from 'typeorm';
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
-import { Site } from '../../sites/entities/site.entity';
+import { DocumentSite } from '../../sites/entities/site.entity';
 import { DocumentUser } from '../../users/entities/user.entity';
-import { Activity } from '../../activities/entities/activity.entity';
-import { Risk } from '../../risks/entities/risk.entity';
-import { Epi } from '../../epis/entities/epi.entity';
-import { Tool } from '../../tools/entities/tool.entity';
-import { Machine } from '../../machines/entities/machine.entity';
+import { DocumentActivity } from '../../activities/entities/activity.entity';
+import { DocumentRisk } from '../../risks/entities/risk.entity';
+import { DocumentEpi } from '../../epis/entities/epi.entity';
+import { DocumentTool } from '../../tools/entities/tool.entity';
+import { DocumentMachine } from '../../machines/entities/machine.entity';
 import { Company } from '../../companies/entities/company.entity';
 import { AprLog } from './apr-log.entity';
 import { AprApprovalStep } from './apr-approval-step.entity';
@@ -164,9 +164,9 @@ export class Apr extends BaseAuditEntity {
   @Column()
   company_id: string;
 
-  @ManyToOne(() => Site)
+  @ManyToOne(() => DocumentSite)
   @JoinColumn({ name: 'site_id' })
-  site: Site;
+  site: DocumentSite;
 
   @Index('IDX_apr_site_id', ['site_id'])
   @Column()
@@ -180,45 +180,45 @@ export class Apr extends BaseAuditEntity {
   @Column()
   elaborador_id: string;
 
-  @ManyToMany(() => Activity)
+  @ManyToMany(() => DocumentActivity)
   @JoinTable({
     name: 'apr_activities',
     joinColumn: { name: 'apr_id', referencedColumnName: 'id' },
     inverseJoinColumn: { name: 'activity_id', referencedColumnName: 'id' },
   })
-  activities: Activity[];
+  activities: DocumentActivity[];
 
-  @ManyToMany(() => Risk)
+  @ManyToMany(() => DocumentRisk)
   @JoinTable({
     name: 'apr_risks',
     joinColumn: { name: 'apr_id', referencedColumnName: 'id' },
     inverseJoinColumn: { name: 'risk_id', referencedColumnName: 'id' },
   })
-  risks: Risk[];
+  risks: DocumentRisk[];
 
-  @ManyToMany(() => Epi)
+  @ManyToMany(() => DocumentEpi)
   @JoinTable({
     name: 'apr_epis',
     joinColumn: { name: 'apr_id', referencedColumnName: 'id' },
     inverseJoinColumn: { name: 'epi_id', referencedColumnName: 'id' },
   })
-  epis: Epi[];
+  epis: DocumentEpi[];
 
-  @ManyToMany(() => Tool)
+  @ManyToMany(() => DocumentTool)
   @JoinTable({
     name: 'apr_tools',
     joinColumn: { name: 'apr_id', referencedColumnName: 'id' },
     inverseJoinColumn: { name: 'tool_id', referencedColumnName: 'id' },
   })
-  tools: Tool[];
+  tools: DocumentTool[];
 
-  @ManyToMany(() => Machine)
+  @ManyToMany(() => DocumentMachine)
   @JoinTable({
     name: 'apr_machines',
     joinColumn: { name: 'apr_id', referencedColumnName: 'id' },
     inverseJoinColumn: { name: 'machine_id', referencedColumnName: 'id' },
   })
-  machines: Machine[];
+  machines: DocumentMachine[];
 
   @ManyToMany(() => DocumentUser)
   @JoinTable({
