@@ -33,6 +33,10 @@ import {
 } from '../../../shared/dto/governed-pdf-access-response.dto';
 import { NonConformityWorkflowLockService } from './nonconformity-workflow-lock.service';
 import { PublicValidationGrantService } from '../../../shared/services/public-validation-grant.service';
+import {
+  buildPublicValidationUrl,
+  resolvePublicAppOrigin,
+} from '../../../shared/security/public-app-origin.util';
 import { getNonConformityClosureMissingFields } from '../utils/nonconformity-closure.util';
 import {
   CivilDocumentCalendar,
@@ -418,7 +422,7 @@ export class NonConformitiesPdfService {
     const calendar = this.resolveNcDocumentCalendar(nc);
     const year = calendar.year;
     const week = String(calendar.isoWeek).padStart(2, '0');
-    return `NONCONFORMITY-${year}-${week}-${nc.id.slice(0, 8).toUpperCase()}`;
+    return `NC-${year}-${week}-${nc.id.slice(0, 8).toUpperCase()}`;
   }
 
   private resolveNcDocumentCalendar(
@@ -462,15 +466,7 @@ export class NonConformitiesPdfService {
     nc: Pick<NonConformity, 'id' | 'company_id'>,
     documentCode: string,
   ): Promise<PublicValidationPresentation> {
-    const portalOrigin = this.resolvePublicValidationPortalOrigin();
-    if (!portalOrigin) {
-      this.logger.warn({
-        event: 'nonconformity_pdf_public_validation_unavailable',
-        ncId: nc.id,
-        reason: 'public_portal_origin_not_configured',
-      });
-      return { url: null, qrDataUri: null };
-    }
+    resolvePublicAppOrigin();
 
     try {
       const token = await this.publicValidationGrantService.issueToken({
@@ -480,12 +476,7 @@ export class NonConformitiesPdfService {
         portal: 'nonconformity_public_validation',
         expiresInSeconds: PUBLIC_VALIDATION_TOKEN_TTL_SECONDS,
       });
-      const validationUrl = new URL(
-        `/validar/${encodeURIComponent(documentCode)}`,
-        portalOrigin,
-      );
-      validationUrl.searchParams.set('token', token);
-      const url = validationUrl.toString();
+      const url = buildPublicValidationUrl(documentCode, token);
       const qrDataUri = await QRCode.toDataURL(url, {
         errorCorrectionLevel: 'M',
         margin: 1,
@@ -506,32 +497,6 @@ export class NonConformitiesPdfService {
       });
       return { url: null, qrDataUri: null };
     }
-  }
-
-  private resolvePublicValidationPortalOrigin(): string | null {
-    const configuredOrigins = [
-      process.env.FRONTEND_URL,
-      process.env.NEXT_PUBLIC_APP_URL,
-      process.env.APP_URL,
-    ];
-
-    for (const candidate of configuredOrigins) {
-      const value = String(candidate || '').trim();
-      if (!value) {
-        continue;
-      }
-
-      try {
-        const parsed = new URL(value);
-        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-          return parsed.origin;
-        }
-      } catch {
-        // Tenta a próxima variável; nenhum valor é interpolado no HTML.
-      }
-    }
-
-    return null;
   }
 
   /**

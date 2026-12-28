@@ -590,7 +590,7 @@ describe('NonConformitiesPdfService', () => {
     ];
     expect(publicValidationGrantService.issueToken).toHaveBeenCalledWith(
       expect.objectContaining({
-        code: 'NONCONFORMITY-2026-11-NC-1',
+        code: 'NC-2026-11-NC-1',
         companyId: 'company-1',
         documentId: 'nc-1',
         portal: 'nonconformity_public_validation',
@@ -600,11 +600,11 @@ describe('NonConformitiesPdfService', () => {
     expect(html).toContain('data:image/png;base64,');
     expect(html).toContain('Validar no portal público');
     expect(html).toContain(
-      'https://app.sgs.example/validar/NONCONFORMITY-2026-11-NC-1?token=validation-token',
+      'https://app.sgs.example/validar/NC-2026-11-NC-1?token=validation-token',
     );
   });
 
-  it('mantém fallback textual quando não há uma origem segura do portal público', async () => {
+  it('falha antes de armazenar o PDF oficial quando não há uma origem pública configurada', async () => {
     const environment = {
       frontend: process.env.FRONTEND_URL,
       nextPublic: process.env.NEXT_PUBLIC_APP_URL,
@@ -616,7 +616,9 @@ describe('NonConformitiesPdfService', () => {
     ncRepository.findOne.mockResolvedValue({ ...baseNc });
 
     try {
-      await service.generateFinalPdf('nc-1', 'user-1');
+      await expect(service.generateFinalPdf('nc-1', 'user-1')).rejects.toThrow(
+        /origem pública/i,
+      );
     } finally {
       if (environment.frontend === undefined) {
         delete process.env.FRONTEND_URL;
@@ -635,12 +637,13 @@ describe('NonConformitiesPdfService', () => {
       }
     }
 
-    const [html] = (pdfService.generateFromHtml as jest.Mock).mock.calls[0] as [
-      string,
-    ];
     expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
-    expect(html).toContain('class="validation-unavailable"');
-    expect(html).toContain('origem segura do portal não está configurada');
+    expect(
+      documentStorageService.uploadFileWithCapability,
+    ).not.toHaveBeenCalled();
+    expect(
+      documentGovernanceService.registerFinalDocument,
+    ).not.toHaveBeenCalled();
   });
 
   it('preserva a data civil, mostra timestamps no fuso operacional e usa a mesma semana na pasta e no código', async () => {
@@ -655,7 +658,7 @@ describe('NonConformitiesPdfService', () => {
     const [html] = (pdfService.generateFromHtml as jest.Mock).mock.calls[0] as [
       string,
     ];
-    expect(html).toContain('NONCONFORMITY-2026-11-NC-1');
+    expect(html).toContain('NC-2026-11-NC-1');
     expect(html).toContain('10/03/2026');
     // 01:30 UTC ainda é 09/03 em America/Araguaina (UTC-3).
     expect(html).toContain('09/03/2026');
@@ -904,12 +907,12 @@ describe('NonConformitiesPdfService', () => {
       const bodyNumber = /Código\s+(NC-FLOW-001)/.exec(body)?.[1];
       expect(headerNumber).toBe('NC-FLOW-001');
       expect(bodyNumber).toBe(headerNumber);
-      expect(html).not.toMatch(/Nº\s*NONCONFORMITY-/);
-      expect(footer).not.toMatch(/Nº\s*NONCONFORMITY-/);
-      expect(footer).toMatch(/ID\s+NONCONFORMITY-/);
+      expect(html).not.toMatch(/Nº\s*(?:NONCONFORMITY-|NC-\d{4}-)/);
+      expect(footer).not.toMatch(/Nº\s*(?:NONCONFORMITY-|NC-\d{4}-)/);
+      expect(footer).toMatch(/ID\s+NC-\d{4}-/);
       expect(footer).toContain('Emitido pelo SGS');
       expect(footer).toContain('Documento eletrônico SGS');
-      expect(body).toMatch(/Código:\s*NONCONFORMITY-/);
+      expect(body).toMatch(/Código:\s*NC-\d{4}-/);
     });
 
     it('PR 5 seção 6.4: título em maiúsculas, Documento oficial, omite signatários vazios, Registrado no SGS, sem hash/Verificação e link sem sublinhado', async () => {

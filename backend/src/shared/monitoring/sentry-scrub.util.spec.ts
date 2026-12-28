@@ -134,4 +134,110 @@ describe('scrubSentryEvent', () => {
     });
     expect(sanitized.extra).toMatchObject({ detail: 'Contato [CPF]' });
   });
+
+  it('remove query strings de validação e assinatura no Sentry e configura New Relic sem query params', () => {
+    const sanitized = scrubSentryEvent({
+      transaction: 'GET /public/documents/validate?code=PT-1&token=sec-123',
+      request: {
+        url: '/validar/PT-1?token=sec-123',
+        headers: {
+          referer: 'https://app.sgs.invalid/validar/PT-1?token=sec-123',
+        },
+      },
+      breadcrumbs: [
+        {
+          message: 'GET /verify?code=APR-1&token=sec-123',
+          data: { url: '/assinar/dds/tok?token=sec-123' },
+        },
+      ],
+    });
+    const serialized = JSON.stringify(sanitized);
+    expect(serialized).not.toContain('sec-123');
+    expect(serialized).not.toContain('?code=');
+    expect(serialized).not.toContain('?token=');
+
+    // Verifica que New Relic exclui parâmetros de query string e referer.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const nrConfig = require('../../../newrelic') as {
+      config: {
+        capture_params?: boolean;
+        attributes?: { exclude?: string[] };
+      };
+    };
+    expect(nrConfig.config.capture_params).toBe(false);
+    expect(nrConfig.config.attributes?.exclude).toEqual(
+      expect.arrayContaining([
+        'request.parameters.*',
+        'request.headers.referer',
+        'request.uri',
+      ]),
+    );
+  });
+
+  it('redacts token-like and JWT path segments across URL fields, navigation breadcrumbs and free text', () => {
+    const opaqueToken = `tok_sign_${'a1b2'.repeat(5)}`;
+    const jwtToken = [
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9',
+      'eyJzdWIiOiIxMjM0NTY3ODkwIn0',
+      `sig_${'0123'.repeat(4)}`,
+    ].join('.');
+
+    const sanitized = scrubSentryEvent({
+      message: `Erro em /proxy/public/dds/signature/${opaqueToken} e https://app.example.com/onboarding/${jwtToken}`,
+      request: {
+        url: `/proxy/storage/download/${opaqueToken}?download=1`,
+      },
+      breadcrumbs: [
+        {
+          category: 'fetch',
+          data: {
+            url: `/proxy/public/dds/signature/${jwtToken}`,
+          },
+        },
+        {
+          category: 'navigation',
+          data: {
+            from: `/assinar/dds/${opaqueToken}`,
+            to: `/assinar/dds/${jwtToken}`,
+          },
+        },
+        {
+          category: 'console',
+          message: `Link /assinar/dds/${opaqueToken} e https://app.example.com/onboarding/${opaqueToken}`,
+        },
+      ],
+    });
+
+    const serialized = JSON.stringify(sanitized);
+    expect(serialized).not.toContain(opaqueToken);
+    expect(serialized).not.toContain(jwtToken);
+    expect(serialized).not.toContain('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9');
+    expect(sanitized).toMatchObject({
+      message:
+        'Erro em /proxy/public/dds/signature/[REDACTED] e https://app.example.com/onboarding/[REDACTED]',
+      request: {
+        url: '/proxy/storage/download/[REDACTED]',
+      },
+      breadcrumbs: [
+        {
+          category: 'fetch',
+          data: {
+            url: '/proxy/public/dds/signature/[REDACTED]',
+          },
+        },
+        {
+          category: 'navigation',
+          data: {
+            from: '/assinar/dds/[REDACTED]',
+            to: '/assinar/dds/[REDACTED]',
+          },
+        },
+        {
+          category: 'console',
+          message:
+            'Link /assinar/dds/[REDACTED] e https://app.example.com/onboarding/[REDACTED]',
+        },
+      ],
+    });
+  });
 });

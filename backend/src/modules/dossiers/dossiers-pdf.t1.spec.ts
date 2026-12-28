@@ -13,6 +13,26 @@ import { TenantService } from '../../shared/tenant/tenant.service';
 import { DossiersService } from './dossiers.service';
 
 describe('DossiersService PDF — Variant B & R14 parity (T1)', () => {
+  const originalFrontendUrl = process.env.FRONTEND_URL;
+  const originalNextPublicAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+  const originalAppUrl = process.env.APP_URL;
+
+  beforeEach(() => {
+    process.env.FRONTEND_URL = 'https://app.sgs.example';
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    delete process.env.APP_URL;
+  });
+
+  afterEach(() => {
+    if (originalFrontendUrl === undefined) delete process.env.FRONTEND_URL;
+    else process.env.FRONTEND_URL = originalFrontendUrl;
+    if (originalNextPublicAppUrl === undefined)
+      delete process.env.NEXT_PUBLIC_APP_URL;
+    else process.env.NEXT_PUBLIC_APP_URL = originalNextPublicAppUrl;
+    if (originalAppUrl === undefined) delete process.env.APP_URL;
+    else process.env.APP_URL = originalAppUrl;
+  });
+
   it('renders Employee Dossier PDF with Variant B layout, CNPJ, accents and all R14 tables', async () => {
     const issueToken = jest.fn().mockResolvedValue('token-sintetico');
     const service = new DossiersService(
@@ -165,8 +185,9 @@ describe('DossiersService PDF — Variant B & R14 parity (T1)', () => {
     expect(text).not.toContain('AUTENTICIDADE E VERIFICAÇÃO');
     // O portal público recusa o código sem token: o link impresso leva os dois.
     expect(text.replace(/\s+/g, '')).toContain(
-      '/validar/DOS-EMP-2026-0001?token=token-sintetico',
+      'https://app.sgs.example/validar/DOS-EMP-2026-0001?token=token-sintetico',
     );
+    expect(text).not.toContain('app.sgsseguranca.com.br');
     expect(issueToken).toHaveBeenCalledWith({
       code: 'DOS-EMP-2026-0001',
       companyId: 'company-1',
@@ -178,8 +199,8 @@ describe('DossiersService PDF — Variant B & R14 parity (T1)', () => {
   });
 
   it('mantém o dossiê do colaborador em 2 páginas com token emitido pelo PublicValidationGrantService real e domínio de produção', async () => {
-    const previousUrl = process.env.NEXT_PUBLIC_APP_URL;
-    process.env.NEXT_PUBLIC_APP_URL = 'https://app.sgsseguranca.invalid';
+    const previousUrl = process.env.FRONTEND_URL;
+    process.env.FRONTEND_URL = 'https://app.sgsseguranca.invalid';
     try {
       const companyId = '11111111-1111-4111-8111-111111111111';
       const userId = '22222222-2222-4222-8222-222222222222';
@@ -299,9 +320,9 @@ describe('DossiersService PDF — Variant B & R14 parity (T1)', () => {
       expect(savedGrant.token_hash).toMatch(/^[0-9a-f]{64}$/);
     } finally {
       if (previousUrl === undefined) {
-        delete process.env.NEXT_PUBLIC_APP_URL;
+        delete process.env.FRONTEND_URL;
       } else {
-        process.env.NEXT_PUBLIC_APP_URL = previousUrl;
+        process.env.FRONTEND_URL = previousUrl;
       }
     }
   });
@@ -415,5 +436,63 @@ describe('DossiersService PDF — Variant B & R14 parity (T1)', () => {
     if (page2Labels.length > 0) {
       expect(page2Labels.length).toBeGreaterThanOrEqual(4);
     }
+  });
+
+  it('falha com erro claro quando a origem pública não está configurada', async () => {
+    delete process.env.FRONTEND_URL;
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    delete process.env.APP_URL;
+
+    const service = new DossiersService(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {
+        findByDocument: jest.fn().mockResolvedValue({
+          document_code: 'DOS-EMP-2026-0001',
+        }),
+      } as never,
+      { issueToken: jest.fn().mockResolvedValue('tok-123') } as never,
+    );
+
+    jest
+      .spyOn(
+        service as unknown as {
+          loadEmployeeDossierBundle: () => Promise<unknown>;
+        },
+        'loadEmployeeDossierBundle',
+      )
+      .mockResolvedValue({
+        user: {
+          id: 'user-no-origin',
+          nome: 'Pessoa Teste',
+          company_id: 'company-1',
+          company: { id: 'company-1', razao_social: 'EMPRESA LTDA' },
+        },
+        trainings: [],
+        assignments: [],
+        pts: [],
+        cats: [],
+        attachmentLines: [],
+        governedDocumentLines: [],
+        pendingGovernedDocumentLines: [],
+        governedArtifacts: [],
+      });
+
+    await expect(
+      service.generateEmployeeDossier('user-no-origin'),
+    ).rejects.toThrow(/origem pública/i);
   });
 });

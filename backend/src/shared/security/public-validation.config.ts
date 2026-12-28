@@ -23,7 +23,7 @@ const parseInteger = (value: string | undefined, fallback: number): number => {
 };
 
 export function getPublicValidationThrottleLimit(): number {
-  return parseInteger(process.env.PUBLIC_VALIDATION_THROTTLE_LIMIT, 3);
+  return parseInteger(process.env.PUBLIC_VALIDATION_THROTTLE_LIMIT, 30);
 }
 
 export function getPublicValidationThrottleTtlMs(): number {

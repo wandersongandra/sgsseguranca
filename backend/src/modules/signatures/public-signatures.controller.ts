@@ -3,12 +3,18 @@ import { Throttle } from '@nestjs/throttler';
 import { Public } from '../../shared/decorators/public.decorator';
 import { SignaturesService } from './signatures.service';
 import { PublicSignatureVerifyQueryDto } from './dto/public-signature-verify-query.dto';
+import {
+  getPublicValidationThrottleLimit,
+  getPublicValidationThrottleTtlMs,
+} from '../../shared/security/public-validation.config';
 
 const VERIFY_THROTTLE_LIMIT = Number(
-  process.env.SIGNATURE_VERIFY_THROTTLE_LIMIT || 3,
+  process.env.SIGNATURE_VERIFY_THROTTLE_LIMIT ||
+    getPublicValidationThrottleLimit(),
 );
 const VERIFY_THROTTLE_TTL = Number(
-  process.env.SIGNATURE_VERIFY_THROTTLE_TTL || 60000,
+  process.env.SIGNATURE_VERIFY_THROTTLE_TTL ||
+    getPublicValidationThrottleTtlMs(),
 );
 @Public()
 @Controller('public/signature')

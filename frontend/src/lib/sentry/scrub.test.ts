@@ -207,4 +207,108 @@ describe('scrubSentryEvent', () => {
       data: {},
     });
   });
+
+  it('remove query strings de /validar, /verify e /assinar em breadcrumbs, spans e transações', () => {
+    const event = {
+      transaction: 'GET /validar/APR-2026-014?token=secret-tok',
+      breadcrumbs: [
+        {
+          category: 'navigation',
+          message: 'Navigated to /verify?code=PT-2026-1&token=tok-xyz',
+          data: {
+            from: '/assinar/dds/tok-1?token=abc',
+            to: '/validar/PT-2026-1?token=tok-xyz',
+          },
+        },
+      ],
+    };
+
+    const sanitizedEvent = scrubSentryEvent(event);
+    const serializedEvent = JSON.stringify(sanitizedEvent);
+    expect(serializedEvent).not.toContain('secret-tok');
+    expect(serializedEvent).not.toContain('tok-xyz');
+    expect(serializedEvent).not.toContain('?code=');
+    expect(serializedEvent).not.toContain('?token=');
+
+    const span = {
+      trace_id: '123456789abcdef0123456789abcdef0',
+      span_id: '123456789abcdef0',
+      description: 'GET /validar/APR-2026-014?token=span-secret',
+      data: {
+        'http.target': '/verify?code=PT-1&token=span-secret',
+        route: '/assinar/dds/tok?token=span-secret',
+      },
+    };
+    const serializedSpan = JSON.stringify(scrubSentrySpan(span));
+    expect(serializedSpan).not.toContain('span-secret');
+    expect(serializedSpan).not.toContain('?code=');
+    expect(serializedSpan).not.toContain('?token=');
+  });
+
+  it('redacts token-like and JWT path segments across URL fields, navigation breadcrumbs and free text', () => {
+    const opaqueToken = `tok_sign_${'a1b2'.repeat(5)}`;
+    const jwtToken = [
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9',
+      'eyJzdWIiOiIxMjM0NTY3ODkwIn0',
+      `sig_${'0123'.repeat(4)}`,
+    ].join('.');
+
+    const sanitized = scrubSentryEvent({
+      message: `Falha ao abrir /proxy/public/dds/signature/${opaqueToken} ou https://app.example.com/onboarding/${jwtToken}?foo=bar`,
+      request: {
+        url: `/proxy/public/dds/signature/${opaqueToken}?dl=1`,
+      },
+      breadcrumbs: [
+        {
+          category: 'fetch',
+          data: {
+            url: `/proxy/storage/download/${jwtToken}`,
+          },
+        },
+        {
+          category: 'navigation',
+          data: {
+            from: `/assinar/dds/${opaqueToken}`,
+            to: `/assinar/dds/${jwtToken}`,
+          },
+        },
+        {
+          category: 'console',
+          message: `Redirecionado para /proxy/storage/download/${opaqueToken} e https://app.example.com/onboarding/${opaqueToken}`,
+        },
+      ],
+    });
+
+    const serialized = JSON.stringify(sanitized);
+    expect(serialized).not.toContain(opaqueToken);
+    expect(serialized).not.toContain(jwtToken);
+    expect(serialized).not.toContain('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9');
+    expect(sanitized).toMatchObject({
+      message:
+        'Falha ao abrir /proxy/public/dds/signature/[REDACTED] ou https://app.example.com/onboarding/[REDACTED]',
+      request: {
+        url: '/proxy/public/dds/signature/[REDACTED]',
+      },
+      breadcrumbs: [
+        {
+          category: 'fetch',
+          data: {
+            url: '/proxy/storage/download/[REDACTED]',
+          },
+        },
+        {
+          category: 'navigation',
+          data: {
+            from: '/assinar/dds/[REDACTED]',
+            to: '/assinar/dds/[REDACTED]',
+          },
+        },
+        {
+          category: 'console',
+          message:
+            'Redirecionado para /proxy/storage/download/[REDACTED] e https://app.example.com/onboarding/[REDACTED]',
+        },
+      ],
+    });
+  });
 });

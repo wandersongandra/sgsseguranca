@@ -67,6 +67,10 @@ import {
   type StandardPdfContext,
   type StandardSignatureEntry,
 } from '../../shared/services/pdf-standard-jspdf';
+import {
+  buildPublicValidationUrl,
+  resolvePublicAppOrigin,
+} from '../../shared/security/public-app-origin.util';
 
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import {
@@ -3158,13 +3162,7 @@ export class ChecklistsService {
     code: string,
     token: string | null,
   ): string {
-    const baseUrl =
-      process.env.NEXT_PUBLIC_APP_URL?.trim() ||
-      process.env.PUBLIC_APP_URL?.trim() ||
-      'https://app.sgsseguranca.com.br';
-    const url = new URL(`/validar/${encodeURIComponent(code)}`, baseUrl);
-    if (token?.trim()) url.searchParams.set('token', token.trim());
-    return url.toString();
+    return buildPublicValidationUrl(code, token);
   }
 
   private normalizeChecklistPdfStatus(status: unknown): string {
@@ -3231,6 +3229,7 @@ export class ChecklistsService {
   }
 
   async generatePdf(checklist: Checklist): Promise<Buffer> {
+    resolvePublicAppOrigin();
     const { logoBase64, logoFormat } =
       await this.resolveChecklistCompanyLogo(checklist);
 

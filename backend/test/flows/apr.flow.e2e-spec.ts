@@ -15,10 +15,12 @@ import {
   SIGNATURE_DATA_URL,
   today,
   useFlowKit,
+  type PublicDocumentShape,
 } from './flow-kit';
 
 type AprBody = {
   id: string;
+  numero?: string;
   status: string;
   parent_apr_id?: string | null;
   versao?: number;
@@ -170,7 +172,7 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
       document: 'APR (PDF final)',
       body: {},
     });
-    const link = printedVerificationLink('/public/aprs/verify');
+    const link = printedVerificationLink('/validar/');
     const pdf = await downloadFinalPdf(kit, kit.actors.admin, {
       accessPath: `/aprs/${aprId}/pdf`,
       document: 'APR',
@@ -184,7 +186,7 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
     await expectPrintedValidationUrlValid(kit, pdf, { document: 'APR' });
     expect(link).not.toBeNull();
     const verified = await publicValidationCall<VerifyBody>(kit, {
-      path: '/public/aprs/verify',
+      path: '/public/documents/validate',
       query: { code: link!.code, token: link!.token },
       expect: [200],
       kind: 'validate',
@@ -192,7 +194,7 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
     });
     expect(verified.body.valid).toBe(true);
     const forged = await publicValidationCall<VerifyBody>(kit, {
-      path: '/public/aprs/verify',
+      path: '/public/documents/validate',
       query: { code: link!.code, token: `${link!.token.slice(0, -4)}AAAA` },
       expect: [200, 400, 403],
       kind: 'deny',
@@ -277,6 +279,51 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
     await expectPrintedValidationUrlValid(kit, supersededPdf, {
       document: 'APR (superseded)',
     });
+    const link = printedVerificationLink('/validar/');
+    expect(link).not.toBeNull();
+    const beforeIssuingV2 = await publicValidationCall<{
+      valid: boolean;
+      document: PublicDocumentShape;
+    }>(kit, {
+      path: '/public/documents/validate',
+      query: { code: link!.code, token: link!.token },
+      expect: [200],
+      kind: 'validate',
+      document: 'APR (nova versão Pendente não supera)',
+    });
+    expect(beforeIssuingV2.body.valid).toBe(true);
+    expect(beforeIssuingV2.body.document.superseded_by).toBeNull();
+
+    await signAndApprove(version.body.id);
+    await kit.actors.admin.post(`/aprs/${version.body.id}/generate-final-pdf`, {
+      expect: [200, 201],
+      kind: 'issue',
+      document: 'APR v2 (PDF final)',
+      body: {},
+    });
+    const v2Pdf = await downloadFinalPdf(kit, kit.actors.admin, {
+      accessPath: `/aprs/${version.body.id}/pdf`,
+      document: 'APR v2',
+    });
+    await expectRenderedPdf(v2Pdf);
+    const v2Printed = await expectPrintedValidationUrlValid(kit, v2Pdf, {
+      document: 'APR v2',
+    });
+
+    const supersededRes = await publicValidationCall<{
+      valid: boolean;
+      document: PublicDocumentShape;
+    }>(kit, {
+      path: '/public/documents/validate',
+      query: { code: link!.code, token: link!.token },
+      expect: [200],
+      kind: 'validate',
+      document: 'APR (superseded_by)',
+    });
+    expect(supersededRes.body.valid).toBe(true);
+    expect(supersededRes.body.document.superseded_by).toBe(
+      `${v2Printed.code}, versão 2`,
+    );
   });
 
   it('gera o PDF final da APR com texto longo sem truncamento', async () => {

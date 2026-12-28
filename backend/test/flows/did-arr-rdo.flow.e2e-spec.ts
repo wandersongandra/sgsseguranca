@@ -28,6 +28,7 @@ type StatusBody = { id: string; status: string };
 
 describeFlows('Fluxos — DID, ARR e RDO', () => {
   const kit = useFlowKit('did-arr-rdo');
+  let issuedDidId = '';
 
   describe('DID — Diálogo Inicial de Desenvolvimento', () => {
     let didId: string;
@@ -52,6 +53,7 @@ describeFlows('Fluxos — DID, ARR e RDO', () => {
       });
       expect(created.body.status).toBe('rascunho');
       didId = created.body.id;
+      issuedDidId = didId;
     });
 
     it('recusa salto de status e percorre alinhado → executado', async () => {
@@ -126,6 +128,72 @@ describeFlows('Fluxos — DID, ARR e RDO', () => {
           endpoint: 'POST /arrs/:id/generate-final-pdf → GET /arrs/:id/pdf',
         },
       });
+    });
+
+    it('valida dois documentos seguidos no mesmo minuto e recusa token cruzado entre empresas', async () => {
+      const didCtx = await kit.actors.tst.get<{
+        documentCode: string;
+        token: string;
+      }>(`/dids/${issuedDidId}/validation-context`, { expect: 200 });
+      const arrCtx = await kit.actors.tst.get<{
+        documentCode: string;
+        token: string;
+      }>(`/arrs/${arrId}/validation-context`, { expect: 200 });
+
+      const tenantBArr = await kit.actors.adminB.post<StatusBody>('/arrs', {
+        expect: 201,
+        kind: 'issue',
+        document: 'ARR Tenant B',
+        body: {
+          titulo: 'ARR sintética Tenant B',
+          data: today(),
+          atividade_principal: 'Soldagem em bancada',
+          condicao_observada: 'Fagulhas locais',
+          risco_identificado: 'Queimadura leve',
+          nivel_risco: 'medio',
+          probabilidade: 'media',
+          severidade: 'moderada',
+          controles_imediatos: 'Biombo metálico',
+          site_id: kit.tenant('tenantB').siteId,
+          responsavel_id: kit.user(Role.ADMIN_EMPRESA, 'tenantB').id,
+          participants: [kit.user(Role.ADMIN_EMPRESA, 'tenantB').id],
+        },
+      });
+      const tenantBArrCtx = await kit.actors.adminB.get<{
+        documentCode: string;
+        token: string;
+      }>(`/arrs/${tenantBArr.body.id}/validation-context`, { expect: 200 });
+
+      await kit.resetSecurityCounters();
+      for (const item of [
+        { code: didCtx.body.documentCode, token: didCtx.body.token },
+        { code: arrCtx.body.documentCode, token: arrCtx.body.token },
+        { code: didCtx.body.documentCode, token: didCtx.body.token },
+        { code: arrCtx.body.documentCode, token: arrCtx.body.token },
+      ]) {
+        const res = await publicValidationCall<{ valid: boolean }>(kit, {
+          path: '/public/documents/validate',
+          query: item,
+          expect: [200],
+          kind: 'validate',
+          document: '2 docs no mesmo minuto',
+        });
+        expect(res.body.valid).toBe(true);
+      }
+
+      const crossTenant = await publicValidationCall<{ valid: boolean }>(kit, {
+        path: '/public/documents/validate',
+        query: {
+          code: arrCtx.body.documentCode,
+          token: tenantBArrCtx.body.token,
+        },
+        expect: [200, 400, 403],
+        kind: 'deny',
+        document: 'Token de outra empresa no portal público',
+      });
+      if (crossTenant.status === 200) {
+        expect(crossTenant.body.valid).toBe(false);
+      }
     });
 
     it('valida o link curto impresso no PDF oficial, rejeita após revogação e mantém JWT de grant existente válido', async () => {

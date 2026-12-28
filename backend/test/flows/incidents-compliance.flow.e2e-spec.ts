@@ -179,7 +179,7 @@ describeFlows(
       });
 
       it('gera o PDF final da NC no servidor e valida no portal público', async () => {
-        await attachFinalPdfAndValidate(kit, kit.actors.tst, {
+        const { code } = await attachFinalPdfAndValidate(kit, kit.actors.tst, {
           base: '/nonconformities',
           id: ncId,
           document: 'NC',
@@ -190,6 +190,7 @@ describeFlows(
               'POST /nonconformities/:id/generate-final-pdf → GET /nonconformities/:id/pdf',
           },
         });
+        expect(code).toMatch(/^NC-/);
       });
 
       it('gera o PDF final da NC para empresa sem logo (fallback de cabeçalho)', async () => {
@@ -443,11 +444,16 @@ describeFlows(
       });
 
       it('emite o PDF final da auditoria e valida no portal público', async () => {
-        await attachFinalPdfAndValidate(kit, kit.actors.admin, {
-          base: '/audits',
-          id: auditId,
-          document: 'Auditoria',
-        });
+        const { code } = await attachFinalPdfAndValidate(
+          kit,
+          kit.actors.admin,
+          {
+            base: '/audits',
+            id: auditId,
+            document: 'Auditoria',
+          },
+        );
+        expect(code).toMatch(/^AUD-/);
       });
 
       it('nega a auditoria ao técnico, ao trabalhador e a outra empresa', async () => {

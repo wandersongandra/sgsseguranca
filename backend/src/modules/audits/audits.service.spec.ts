@@ -978,4 +978,19 @@ describe('AuditsService', () => {
       },
     );
   });
+
+  it('gera código documental com prefixo AUD- para novas auditorias', async () => {
+    tenantRepo.findOne.mockResolvedValue({
+      id: 'audit-1234abcd',
+      company_id: 'company-1',
+      data_auditoria: new Date('2026-04-10T12:00:00.000Z'),
+    });
+
+    await expect(
+      service.getValidationContext('audit-1234abcd', 'company-1'),
+    ).resolves.toEqual({
+      documentCode: 'AUD-2026-15-AUDIT-12',
+      token: 'token-mock',
+    });
+  });
 });

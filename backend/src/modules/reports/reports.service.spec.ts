@@ -189,6 +189,45 @@ describe('ReportsService monthly report rendering', () => {
     }
   });
 
+  it('throws clear error before storing when public app origin is missing', async () => {
+    const previous = {
+      frontend: process.env.FRONTEND_URL,
+      nextPublic: process.env.NEXT_PUBLIC_APP_URL,
+      app: process.env.APP_URL,
+    };
+    delete process.env.FRONTEND_URL;
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    delete process.env.APP_URL;
+
+    try {
+      const internals = service as unknown as {
+        buildMonthlyReportValidationMarkup: (report: {
+          id: string;
+          company_id: string;
+          ano: number;
+          mes: number;
+        }) => Promise<string>;
+      };
+
+      await expect(
+        internals.buildMonthlyReportValidationMarkup({
+          id: '12345678-1234-4234-8234-123456789012',
+          company_id: 'company-synthetic',
+          ano: 2026,
+          mes: 12,
+        }),
+      ).rejects.toThrow(/origem pública/i);
+    } finally {
+      if (previous.frontend === undefined) delete process.env.FRONTEND_URL;
+      else process.env.FRONTEND_URL = previous.frontend;
+      if (previous.nextPublic === undefined)
+        delete process.env.NEXT_PUBLIC_APP_URL;
+      else process.env.NEXT_PUBLIC_APP_URL = previous.nextPublic;
+      if (previous.app === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = previous.app;
+    }
+  });
+
   it('renders the validation block in the official monthly template', () => {
     const validationMarkup =
       '<div class="validation-inline">Código sintético</div>';

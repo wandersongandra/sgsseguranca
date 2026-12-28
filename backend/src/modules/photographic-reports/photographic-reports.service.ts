@@ -17,6 +17,10 @@ import QRCode from 'qrcode';
 import { DocumentStorageService } from '../../shared/services/document-storage.service';
 import { storageKeyFingerprint } from '../../shared/storage/storage-compensation.util';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
+import {
+  buildPublicValidationUrl,
+  resolvePublicAppOrigin,
+} from '../../shared/security/public-app-origin.util';
 import { SignaturesService } from '../signatures/signatures.service';
 import type { Signature } from '../signatures/entities/signature.entity';
 import {
@@ -2313,15 +2317,7 @@ export class PhotographicReportsService {
     report: Pick<PhotographicReport, 'id' | 'company_id'>,
     documentCode: string,
   ): Promise<{ url: string | null; qrDataUri: string | null }> {
-    const portalOrigin = this.resolvePublicValidationPortalOrigin();
-    if (!portalOrigin) {
-      this.logger.warn({
-        event: 'photographic_report_public_validation_unavailable',
-        reportId: report.id,
-        reason: 'public_portal_origin_not_configured',
-      });
-      return { url: null, qrDataUri: null };
-    }
+    resolvePublicAppOrigin();
 
     try {
       const token = await this.publicValidationGrantService.issueToken({
@@ -2331,12 +2327,7 @@ export class PhotographicReportsService {
         portal: 'photographic_report_public_validation',
         expiresInSeconds: PUBLIC_VALIDATION_TOKEN_TTL_SECONDS,
       });
-      const validationUrl = new URL(
-        `/validar/${encodeURIComponent(documentCode)}`,
-        portalOrigin,
-      );
-      validationUrl.searchParams.set('token', token);
-      const url = validationUrl.toString();
+      const url = buildPublicValidationUrl(documentCode, token);
       const qrDataUri = await QRCode.toDataURL(url, {
         errorCorrectionLevel: 'M',
         margin: 1,
@@ -2357,32 +2348,6 @@ export class PhotographicReportsService {
       });
       return { url: null, qrDataUri: null };
     }
-  }
-
-  private resolvePublicValidationPortalOrigin(): string | null {
-    const configuredOrigins = [
-      process.env.FRONTEND_URL,
-      process.env.NEXT_PUBLIC_APP_URL,
-      process.env.APP_URL,
-    ];
-
-    for (const candidate of configuredOrigins) {
-      const value = String(candidate || '').trim();
-      if (!value) {
-        continue;
-      }
-
-      try {
-        const parsed = new URL(value);
-        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-          return parsed.origin;
-        }
-      } catch {
-        // Tenta a próxima variável; nenhum valor é interpolado no HTML.
-      }
-    }
-
-    return null;
   }
 
   /**

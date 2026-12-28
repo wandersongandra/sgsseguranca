@@ -112,7 +112,7 @@ export class AuditsService {
       new Date();
     const year = documentDate.getFullYear();
     const week = String(getIsoWeekNumber(documentDate) || 1).padStart(2, '0');
-    const documentCode = `AUDIT-${year}-${week}-${audit.id.slice(0, 8).toUpperCase()}`;
+    const documentCode = `AUD-${year}-${week}-${audit.id.slice(0, 8).toUpperCase()}`;
     let token: string | null = null;
 
     try {

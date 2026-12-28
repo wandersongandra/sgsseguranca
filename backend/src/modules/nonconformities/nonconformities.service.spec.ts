@@ -570,7 +570,7 @@ describe('NonConformitiesService', () => {
     } as unknown as NonConformity);
 
     await expect(service.getValidationContext('nc-1')).resolves.toMatchObject({
-      documentCode: 'NONCONFORMITY-2021-53-NC-1',
+      documentCode: 'NC-2021-53-NC-1',
       token: 'token-mock',
     });
   });

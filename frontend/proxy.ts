@@ -10,12 +10,22 @@ const PUBLIC_ROUTE_PREFIXES = [
   "/login",
   "/forgot-password",
   "/reset-password",
+  "/validar",
+  "/verify",
   "/assinar",
   "/_next",
   "/favicon.ico",
   "/monitoring-tunnel",
   "/api",
 ];
+
+const SENSITIVE_PUBLIC_ROUTE_PREFIXES = ["/validar", "/verify", "/assinar"];
+
+function isSensitivePublicRoute(pathname: string): boolean {
+  return SENSITIVE_PUBLIC_ROUTE_PREFIXES.some((prefix) =>
+    matchesPathSegment(pathname, prefix),
+  );
+}
 
 // Chamadas ao proxy que o navegador faz sem sessão (login, recuperação de
 // senha, assinatura e validação públicas, onboarding).
@@ -127,10 +137,17 @@ export function proxy(request: NextRequest) {
       },
     });
 
+    const sensitivePublic = isSensitivePublicRoute(pathname);
     response.headers.set("Content-Security-Policy", buildCsp(nonce));
     response.headers.set("X-Frame-Options", "DENY");
     response.headers.set("X-Content-Type-Options", "nosniff");
-    response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+    response.headers.set(
+      "Referrer-Policy",
+      sensitivePublic ? "no-referrer" : "strict-origin-when-cross-origin",
+    );
+    if (sensitivePublic) {
+      response.headers.set("X-Robots-Tag", "noindex");
+    }
     response.headers.set(
       "Permissions-Policy",
       "camera=(), microphone=(), geolocation=(), payment=(), usb=()",

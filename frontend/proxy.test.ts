@@ -146,4 +146,23 @@ describe("proxy de API sem sessão", () => {
       expect(result.headers.set).not.toHaveBeenCalled();
     },
   );
+
+  it.each(["/validar/PT-2026-014", "/verify", "/assinar/dds/token-123"])(
+    "aplica Referrer-Policy no-referrer e X-Robots-Tag noindex em %s",
+    (path) => {
+      const result = proxy(makeRequest(path)) as ProxyResult & {
+        headers: { set: jest.Mock };
+      };
+
+      expect(result.kind).toBe("next");
+      expect(result.headers.set).toHaveBeenCalledWith(
+        "Referrer-Policy",
+        "no-referrer",
+      );
+      expect(result.headers.set).toHaveBeenCalledWith(
+        "X-Robots-Tag",
+        "noindex",
+      );
+    },
+  );
 });

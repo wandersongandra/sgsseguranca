@@ -7,6 +7,7 @@ import { DocumentRegistryController } from './document-registry.controller';
 import { PublicDocumentRegistryController } from './public-document-registry.controller';
 import { DocumentDownloadController } from './document-download.controller';
 import { DocumentGovernanceService } from './document-governance.service';
+import { DdsPublicValidationAuditService } from './dds-public-validation-audit.service';
 import { CommonModule } from '../../shared/common.module';
 import { AuthModule } from '../auth/auth.module';
 import { ForensicTrailModule } from '../forensic-trail/forensic-trail.module';
@@ -28,7 +29,15 @@ import { SecurityAuditModule } from '../../shared/security/security-audit.module
     PublicDocumentRegistryController,
     DocumentDownloadController,
   ],
-  providers: [DocumentRegistryService, DocumentGovernanceService],
-  exports: [DocumentRegistryService, DocumentGovernanceService],
+  providers: [
+    DocumentRegistryService,
+    DocumentGovernanceService,
+    DdsPublicValidationAuditService,
+  ],
+  exports: [
+    DocumentRegistryService,
+    DocumentGovernanceService,
+    DdsPublicValidationAuditService,
+  ],
 })
 export class DocumentRegistryModule {}

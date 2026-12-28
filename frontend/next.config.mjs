@@ -206,6 +206,22 @@ const nextConfig = {
         source: "/((?!proxy/).*)",
         headers: pageHeaders,
       },
+      // Rotas públicas com token na URL/caminho: sem vazar Referer nem indexar.
+      ...["/validar", "/validar/:path*", "/verify", "/verify/:path*", "/assinar", "/assinar/:path*"].map(
+        (source) => ({
+          source,
+          headers: [
+            {
+              key: "Referrer-Policy",
+              value: "no-referrer",
+            },
+            {
+              key: "X-Robots-Tag",
+              value: "noindex",
+            },
+          ],
+        }),
+      ),
       // Favicons e assets públicos estáticos — cachear por 24h
       {
         source:

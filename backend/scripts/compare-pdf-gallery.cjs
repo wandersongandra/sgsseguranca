@@ -388,13 +388,129 @@ function normalizeToken(token) {
   return token;
 }
 
+function isLikelyWrappedUrlTokenTail(candidate, headLength, immediateNextLine) {
+  if (!/^[A-Za-z0-9_-]{1,27}$/.test(candidate)) {
+    return false;
+  }
+  const combinedLength = headLength + candidate.length;
+  if (combinedLength < 42 || combinedLength > 44) {
+    return false;
+  }
+  const hasLower = /[a-z]/.test(candidate);
+  const hasUpper = /[A-Z]/.test(candidate);
+  const hasDigit = /[0-9]/.test(candidate);
+  const hasSymbol = /[_-]/.test(candidate);
+  const classCount = [hasLower, hasUpper, hasDigit, hasSymbol].filter(
+    Boolean,
+  ).length;
+  // Never strip normal lowercase/Titlecase prose words or bare numbers.
+  if (/^(?:[A-Z][a-z]+|[a-z]+|\d+)$/.test(candidate)) {
+    return false;
+  }
+  if (immediateNextLine) {
+    // Allow 1-4 uppercase/digit/symbol fragments like "YM" right under ?token=...
+    return candidate.length <= 4 || classCount >= 2;
+  }
+  // Across interleaved multi-column text, require mixed-entropy token fragment.
+  return candidate.length >= 4 && classCount >= 2;
+}
+
+const URL_START_RE =
+  /(?:https?:\/\/|\/(?:public|validar|verify)(?:\/|\?))[^\s)]+/gi;
+const ORPHAN_TOKEN_RE = /(?:[?&]|\b)token=([A-Za-z0-9_~%.-]{16,})/gi;
+const WHOLE_LINE_URL_CONTINUATION_RE =
+  /^(?:[?&=][A-Za-z0-9_~%&=+./?-]*|(?:validar|public|verify)\/[^\s)]+|[^\s)]*[/?&=][A-Za-z0-9_~%&=+./?-]*)$/;
+
+function extractShortTokenHead(segment) {
+  const tm = /(?:[?&]|^)token=([A-Za-z0-9_~%.-]{16,})/i.exec(segment);
+  if (!tm || tm[1].includes('.') || tm[1].length > 42) {
+    return null;
+  }
+  return tm[1];
+}
+
+function consumeWrappedUrlLines(lines, startIndex) {
+  let tokenHead = null;
+  let anchorIndex = startIndex;
+  for (let j = startIndex + 1; j < lines.length; j += 1) {
+    const nextTrimmed = lines[j].trim();
+    if (!nextTrimmed || !WHOLE_LINE_URL_CONTINUATION_RE.test(nextTrimmed)) {
+      break;
+    }
+    const found = extractShortTokenHead(nextTrimmed);
+    if (found) {
+      tokenHead = found;
+      anchorIndex = j;
+    }
+    lines[j] = '';
+  }
+  return { tokenHead, anchorIndex };
+}
+
+function clearSplitTokenTail(lines, tokenHead, anchorIndex) {
+  if (!tokenHead) return;
+  let nonEmptySeen = 0;
+  for (
+    let k = anchorIndex + 1;
+    k < Math.min(lines.length, anchorIndex + 7);
+    k += 1
+  ) {
+    const candidate = lines[k].trim();
+    if (!candidate) continue;
+    nonEmptySeen += 1;
+    if (
+      isLikelyWrappedUrlTokenTail(
+        candidate,
+        tokenHead.length,
+        nonEmptySeen === 1,
+      )
+    ) {
+      lines[k] = '';
+      break;
+    }
+  }
+}
+
+function stripPublicValidationUrlsAndTokens(rawText) {
+  const lines = String(rawText || '').split(/\r?\n/);
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (!line) continue;
+
+    let tokenHead = null;
+    let anchorIndex = i;
+    const urlMatches = [...line.matchAll(URL_START_RE)];
+    if (urlMatches.length > 0) {
+      for (const match of urlMatches) {
+        tokenHead = extractShortTokenHead(match[0]) || tokenHead;
+      }
+      lines[i] = lines[i].replace(URL_START_RE, ' ');
+      const wrapped = consumeWrappedUrlLines(lines, i);
+      if (wrapped.tokenHead) {
+        tokenHead = wrapped.tokenHead;
+        anchorIndex = wrapped.anchorIndex;
+      }
+    }
+
+    for (const match of line.matchAll(ORPHAN_TOKEN_RE)) {
+      if (!match[1].includes('.') && match[1].length <= 42) {
+        tokenHead = match[1];
+        anchorIndex = i;
+      }
+    }
+    lines[i] = lines[i].replace(ORPHAN_TOKEN_RE, ' ');
+    clearSplitTokenTail(lines, tokenHead, anchorIndex);
+  }
+
+  return lines.join('\n');
+}
+
 function normalizePdfTextForDiff(rawText) {
-  let text = String(rawText || '');
-  // Strip multi-line wrapped verification/QR URLs (absolute or relative)
-  text = text.replace(
-    /(?:https?:\/\/|\/(?:public|validar)\/)[^\s)]+(?:\r?\n[ \t]*[A-Za-z0-9_~%&=+.\/?-]{3,})*/gi,
-    ' ',
-  );
+  // Strip multi-line wrapped verification/QR URLs and split token fragments first.
+  let text = stripPublicValidationUrlsAndTokens(rawText);
+  // Strip ephemeral 8-16 hex PIN hash previews while keeping "PIN CONFIRMADO".
+  text = text.replace(/(\bpin\s+confirmado\s+)[0-9a-f]{8,16}\b/gi, '$1 ');
   // Normalize ISO timestamps and ISO dates to dd/mm/yyyy (drops per-run time)
   text = text.replace(
     /\b(20\d{2})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b/gi,

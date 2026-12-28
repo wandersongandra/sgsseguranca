@@ -44,6 +44,7 @@ import { UpdateArrDto } from './dto/update-arr.dto';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { generateOfficialArrPdf } from './arr-official-pdf';
 import { SignaturesService } from '../signatures/signatures.service';
+import { buildPublicValidationUrl as buildSharedPublicValidationUrl } from '../../shared/security/public-app-origin.util';
 
 export type ArrPdfAccessAvailability = GovernedPdfAccessAvailability;
 
@@ -911,14 +912,7 @@ export class ArrsService {
   }
 
   private buildPublicValidationUrl(code: string, token: string | null): string {
-    const baseUrl =
-      process.env.NEXT_PUBLIC_APP_URL?.trim() ||
-      process.env.PUBLIC_APP_URL?.trim() ||
-      'https://app.sgsseguranca.com.br';
-    const url = new URL(`/validar/${encodeURIComponent(code)}`, baseUrl);
-    if (token?.trim()) url.searchParams.set('token', token.trim());
-    url.searchParams.set('module', 'arr');
-    return url.toString();
+    return buildSharedPublicValidationUrl(code, token);
   }
 
   private formatDocumentDate(value: string | Date): string {

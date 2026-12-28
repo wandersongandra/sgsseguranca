@@ -10,6 +10,12 @@ type SentryInitOptions = {
   beforeSend?: (
     event: Record<string, unknown>,
   ) => Record<string, unknown> | null;
+  beforeBreadcrumb?: (
+    breadcrumb: Record<string, unknown>,
+  ) => Record<string, unknown> | null;
+  beforeSendTransaction?: (
+    event: Record<string, unknown>,
+  ) => Record<string, unknown> | null;
 };
 
 type SentryUser = {
@@ -104,6 +110,8 @@ export function initSentry(serviceTag = 'backend'): SentryInitStatus {
       attachStacktrace: true,
       sendDefaultPii: false,
       beforeSend: scrubSentryEvent,
+      beforeBreadcrumb: scrubSentryEvent,
+      beforeSendTransaction: scrubSentryEvent,
     });
     sdk.setTag('service', serviceTag);
     sentry = sdk;

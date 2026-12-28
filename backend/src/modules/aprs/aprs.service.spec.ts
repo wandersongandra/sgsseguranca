@@ -81,6 +81,7 @@ type AprRepositoryMock = {
   };
 };
 describe('AprsService', () => {
+  const previousFrontendUrl = process.env.FRONTEND_URL;
   let service: AprsService;
   let tenantService: Pick<TenantService, 'getTenantId' | 'getContext' | 'run'>;
   let aprRepository: AprRepositoryMock;
@@ -124,7 +125,16 @@ describe('AprsService', () => {
   let metricsService: Pick<MetricsService, 'incrementAprCreated'>;
   let cacheService: Pick<CacheService, 'getOrSet' | 'del'>;
 
+  afterAll(() => {
+    if (previousFrontendUrl === undefined) {
+      delete process.env.FRONTEND_URL;
+    } else {
+      process.env.FRONTEND_URL = previousFrontendUrl;
+    }
+  });
+
   beforeEach(() => {
+    process.env.FRONTEND_URL = 'https://app.sgs.example';
     aprRepository = {
       findOne: jest
         .fn<Promise<ConfiguredApr | null>, [AprFindOneArgs?]>()

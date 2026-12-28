@@ -30,6 +30,10 @@ import { User } from '../users/entities/user.entity';
 import { Signature } from '../signatures/entities/signature.entity';
 import { SignaturesService } from '../signatures/signatures.service';
 import { SIGNATURE_TYPES } from '../signatures/signature-proof.util';
+import {
+  resolvePublicAppOrigin,
+  tryResolvePublicAppOrigin,
+} from '../../shared/security/public-app-origin.util';
 
 const DDS_PUBLIC_SIGNATURE_PORTAL = 'dds_public_signature';
 const DEFAULT_INVITE_TTL_DAYS = 7;
@@ -103,7 +107,7 @@ export class DdsSignatureInviteService implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    const frontendUrl = this.resolveFrontendBaseUrl();
+    const frontendUrl = tryResolvePublicAppOrigin(this.configService);
     if (!frontendUrl) {
       this.logger.warn(
         'FRONTEND_URL (ou NEXT_PUBLIC_APP_URL / APP_URL) não está configurado. ' +
@@ -1020,21 +1024,8 @@ export class DdsSignatureInviteService implements OnModuleInit {
     return createHash('sha256').update(normalized, 'utf8').digest('hex');
   }
 
-  private resolveFrontendBaseUrl(): string | null {
-    const raw =
-      this.configService.get<string>('FRONTEND_URL')?.trim() ||
-      this.configService.get<string>('NEXT_PUBLIC_APP_URL')?.trim() ||
-      this.configService.get<string>('APP_URL')?.trim() ||
-      '';
-    return raw || null;
-  }
-
   private resolvePublicSigningUrl(path: string): string | null {
-    const rawBase = this.resolveFrontendBaseUrl();
-    if (!rawBase) {
-      return null;
-    }
-
+    const rawBase = resolvePublicAppOrigin(this.configService);
     try {
       const base = new URL(rawBase);
       return new URL(path, base).toString();

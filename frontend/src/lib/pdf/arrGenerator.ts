@@ -74,9 +74,7 @@ export async function generateArrPdf(
     code,
     ctx.isDraft
       ? ''
-      : buildValidationUrl(code, validationContext.token, {
-          module: 'arr',
-        }),
+      : buildValidationUrl(code, validationContext.token),
   );
 
   applyFooterGovernance(ctx, {

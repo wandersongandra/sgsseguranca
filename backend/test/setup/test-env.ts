@@ -43,6 +43,7 @@ export function bootstrapBackendTestEnvironment() {
   applyForced('SEED_ON_BOOTSTRAP', 'false');
   applyForced('DISABLE_AUTO_CONSENT_SEED', 'true');
   applyForced('API_CRONS_DISABLED', 'true');
+  applyDefault('NEXT_PUBLIC_APP_URL', 'https://app.sgsseguranca.invalid');
   applyForced('CACHE_WARMING_ENABLED', 'false');
   applyForced('TENANT_VALIDATION_WARMUP_ENABLED', 'false');
   applyForced('RBAC_WARMUP_ENABLED', 'false');

@@ -6,14 +6,19 @@ import { EpiAssignment } from '../../src/modules/epi-assignments/entities/epi-as
 import { User } from '../../src/modules/users/entities/user.entity';
 import {
   actorFromToken,
+  attachFinalPdfAndValidate,
   describeFlows,
+  isoIn,
   lastRenderedPdfHtml,
+  publicValidationCall,
   rawLogin,
   SIGNATURE_DATA_URL,
   syntheticCnpj,
   syntheticCpf,
+  today,
   useFlowKit,
   type FlowActor,
+  type PublicDocumentShape,
 } from './flow-kit';
 
 type IdBody = { id: string; status?: string | boolean };
@@ -35,6 +40,8 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
 
   let newUserId: string;
   const deliveryIds: string[] = [];
+  let lgpdDdsId: string;
+  let lgpdPtId: string;
   const newUserCpf = syntheticCpf(4_127_331);
   let newUser: FlowActor;
   let mfaSecret: string;
@@ -245,6 +252,131 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
       });
       deliveryIds.push(delivery.body.id);
     }
+
+    const inviteToken = (result: {
+      invites?: Array<{ token?: string; signingPath?: string | null }>;
+      links?: Array<{ token?: string; signingPath?: string | null }>;
+    }) => {
+      const link = (result.invites ?? result.links ?? [])[0];
+      if (!link) throw new Error('DDS: nenhum convite emitido');
+      if (link.token) return link.token;
+      return decodeURIComponent(
+        (link.signingPath ?? '')
+          .split('/')
+          .filter(Boolean)
+          .pop()
+          ?.split('?')[0] ?? '',
+      );
+    };
+
+    const createdDds = await newUser.post<{ id: string }>('/dds', {
+      expect: 201,
+      kind: 'issue',
+      document: 'DDS (titular pré-exclusão LGPD)',
+      body: {
+        tema: 'DDS Pré-Exclusão LGPD',
+        conteudo: 'Verificação prévia à anonimização',
+        data: today(),
+        site_id: kit.tenant().siteId,
+        facilitador_id: newUserId,
+        participants: [kit.user(Role.TRABALHADOR).id],
+      },
+    });
+    lgpdDdsId = createdDds.body.id;
+    await newUser.patch(`/dds/${lgpdDdsId}/status`, {
+      expect: 200,
+      kind: 'transition',
+      body: { status: 'publicado' },
+    });
+    const issuedInvite = await newUser.post<{
+      invites?: Array<{ token?: string; signingPath?: string | null }>;
+      links?: Array<{ token?: string; signingPath?: string | null }>;
+    }>(`/dds/${lgpdDdsId}/signature-invites`, {
+      expect: [200, 201],
+      kind: 'issue',
+      document: 'Convite DDS (LGPD)',
+      body: { participant_user_ids: [kit.user(Role.TRABALHADOR).id] },
+    });
+    await kit.actors.anonymous.post(
+      `/public/dds/signature/${inviteToken(issuedInvite.body)}`,
+      {
+        expect: [200, 201],
+        kind: 'transition',
+        document: 'Assinatura pública DDS (LGPD)',
+        body: { accepted_terms: true, signature_data: SIGNATURE_DATA_URL },
+      },
+    );
+    await newUser.post('/auth/signature-pin', {
+      expect: [200, 201],
+      kind: 'setup',
+      body: { pin: '4826', current_password: INITIAL_PASSWORD },
+    });
+    const ddsFlow = await newUser.post<{
+      currentStep: { pending_record_id: string | null } | null;
+    }>(`/dds/${lgpdDdsId}/approvals/initialize`, {
+      expect: [200, 201],
+      kind: 'transition',
+      body: {
+        steps: [{ title: 'Conferência técnica SST', approver_role: Role.TST }],
+      },
+    });
+    await newUser.post(
+      `/dds/${lgpdDdsId}/approvals/${ddsFlow.body.currentStep?.pending_record_id}/approve`,
+      {
+        expect: [200, 201],
+        kind: 'transition',
+        body: { pin: '4826', reason: 'Aprovado antes da exclusão LGPD' },
+      },
+    );
+    await attachFinalPdfAndValidate(kit, kit.actors.tst, {
+      base: '/dds',
+      id: lgpdDdsId,
+      document: 'DDS (LGPD)',
+    });
+
+    const createdPt = await newUser.post<{ id: string }>('/pts', {
+      expect: 201,
+      kind: 'issue',
+      document: 'PT (titular pré-exclusão LGPD)',
+      body: {
+        numero: 'PT-LGPD-001',
+        titulo: 'PT Retenção Nominal LGPD',
+        data_hora_inicio: isoIn(0),
+        data_hora_fim: isoIn(1),
+        site_id: kit.tenant().siteId,
+        responsavel_id: newUserId,
+        executantes: [kit.user(Role.TRABALHADOR).id],
+        trabalho_altura: true,
+        probability: 1,
+        severity: 1,
+        exposure: 1,
+        residual_risk: 'LOW',
+      },
+    });
+    lgpdPtId = createdPt.body.id;
+    await newUser.put(`/pts/${lgpdPtId}/signatures`, {
+      expect: [200, 201],
+      kind: 'transition',
+      body: {
+        signatures: [
+          {
+            user_id: kit.user(Role.TRABALHADOR).id,
+            signature_data: SIGNATURE_DATA_URL,
+            type: 'drawn',
+          },
+        ],
+      },
+    });
+    await kit.actors.admin.post(`/pts/${lgpdPtId}/approve`, {
+      expect: [200, 201],
+      kind: 'transition',
+      body: {},
+    });
+    await attachFinalPdfAndValidate(kit, kit.actors.tst, {
+      base: '/pts',
+      id: lgpdPtId,
+      document: 'PT (LGPD)',
+    });
   });
 
   describe('Sessão e senha', () => {
@@ -545,6 +677,48 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
         },
       );
       expect(lastRenderedPdfHtml()).toContain(NEW_USER_NAME);
+
+      const ddsCtx = await kit.actors.tst.get<{
+        documentCode: string;
+        token: string;
+      }>(`/dds/${lgpdDdsId}/validation-context`, { expect: 200 });
+      await kit.resetSecurityCounters();
+      const ddsPublic = await publicValidationCall<{
+        valid: boolean;
+        document: PublicDocumentShape;
+      }>(kit, {
+        path: '/public/documents/validate',
+        query: { code: ddsCtx.body.documentCode, token: ddsCtx.body.token },
+        expect: [200],
+        kind: 'validate',
+        document: 'DDS após exclusão LGPD',
+      });
+      expect(ddsPublic.body.valid).toBe(true);
+      expect(ddsPublic.body.document.details).toContainEqual({
+        label: 'Facilitador',
+        value: 'Titular excluído (LGPD)',
+      });
+
+      const ptCtx = await kit.actors.tst.get<{
+        documentCode: string;
+        token: string;
+      }>(`/pts/${lgpdPtId}/validation-context`, { expect: 200 });
+      await kit.resetSecurityCounters();
+      const ptPublic = await publicValidationCall<{
+        valid: boolean;
+        document: PublicDocumentShape;
+      }>(kit, {
+        path: '/public/documents/validate',
+        query: { code: ptCtx.body.documentCode, token: ptCtx.body.token },
+        expect: [200],
+        kind: 'validate',
+        document: 'PT após exclusão LGPD',
+      });
+      expect(ptPublic.body.valid).toBe(true);
+      expect(ptPublic.body.document.details).toContainEqual({
+        label: 'Responsável',
+        value: NEW_USER_NAME,
+      });
     });
 
     it('apaga o nome e a assinatura das entregas quando vencem os 20 anos', async () => {

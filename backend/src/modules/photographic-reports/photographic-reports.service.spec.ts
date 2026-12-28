@@ -969,5 +969,41 @@ describe('PhotographicReportsService', () => {
       expect(downloadSpy).toHaveBeenCalledWith('report-1', 'pdf-export-1');
       expect(buildPdfSpy).not.toHaveBeenCalled();
     });
+
+    it('falha antes de armazenar o PDF oficial quando a origem pública não está configurada', async () => {
+      const previous = {
+        frontend: process.env.FRONTEND_URL,
+        nextPublic: process.env.NEXT_PUBLIC_APP_URL,
+        app: process.env.APP_URL,
+      };
+      delete process.env.FRONTEND_URL;
+      delete process.env.NEXT_PUBLIC_APP_URL;
+      delete process.env.APP_URL;
+
+      try {
+        await expect(
+          (
+            service as unknown as {
+              buildPublicValidationPresentation: (
+                report: { id: string; company_id: string },
+                code: string,
+              ) => Promise<unknown>;
+            }
+          ).buildPublicValidationPresentation(
+            { id: 'report-1', company_id: 'company-1' },
+            'RFP-2026-0001',
+          ),
+        ).rejects.toThrow(/origem pública/i);
+        expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+      } finally {
+        if (previous.frontend === undefined) delete process.env.FRONTEND_URL;
+        else process.env.FRONTEND_URL = previous.frontend;
+        if (previous.nextPublic === undefined)
+          delete process.env.NEXT_PUBLIC_APP_URL;
+        else process.env.NEXT_PUBLIC_APP_URL = previous.nextPublic;
+        if (previous.app === undefined) delete process.env.APP_URL;
+        else process.env.APP_URL = previous.app;
+      }
+    });
   });
 });

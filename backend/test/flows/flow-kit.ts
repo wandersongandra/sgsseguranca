@@ -26,6 +26,7 @@ import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import { computeConsentBodyHash } from '../../src/modules/consents/consents.service';
+import { Company } from '../../src/modules/companies/entities/company.entity';
 import { DocumentRegistryEntry } from '../../src/modules/document-registry/entities/document-registry.entity';
 import type { Redis } from 'ioredis';
 import { REDIS_CLIENT_RATE_LIMIT } from '../../src/shared/redis/redis.constants';
@@ -663,11 +664,31 @@ type ValidationContext = {
   finalPdfHash?: string | null;
 };
 
+export type PublicDocumentShape = {
+  type_label?: string;
+  title?: string;
+  code?: string;
+  company_name?: string | null;
+  site_name?: string | null;
+  document_date?: string | null;
+  emitted_at?: string | null;
+  valid_until?: string | null;
+  status_label?: string | null;
+  superseded_by?: string | null;
+  cancelled?: boolean;
+  file_hash?: string | null;
+  details?: Array<{ label: string; value: string }>;
+  approvals?: Array<{ title: string; name: string; at: string }>;
+  module?: string;
+};
+
 type PublicValidation = {
   valid?: boolean;
   code?: string;
-  document?: { module?: string; file_hash?: string | null } | null;
+  document?: PublicDocumentShape | null;
   final_document?: { has_final_pdf?: boolean; file_hash?: string | null };
+  validation_security?: unknown;
+  approval_timeline?: unknown;
 };
 
 /**
@@ -787,8 +808,13 @@ export async function validateFinalDocument(
   if (validation.valid !== true) {
     throw new Error(`${input.document}: public validation answered invalid`);
   }
+  await assertPublicDocumentIntegrity(kit, validation, {
+    code,
+    token,
+    document: input.document,
+  });
   const registeredHash =
-    validation.final_document?.file_hash ?? validation.document?.file_hash;
+    validation.document?.file_hash ?? validation.final_document?.file_hash;
   const expectedHash = hash ?? context.finalPdfHash;
   expectSameHash(
     registeredHash,
@@ -1199,12 +1225,111 @@ export async function expectRenderedPdf(pdf: Buffer): Promise<void> {
   }
 }
 
-function resolvePublicEndpointForCode(code: string): string {
-  const normalized = code.trim().toUpperCase();
-  if (normalized.startsWith('CHK-')) return '/public/checklists/validate';
-  if (normalized.startsWith('CAT-')) return '/public/cats/validate';
-  if (normalized.startsWith('DOS-')) return '/public/dossiers/validate';
-  if (normalized.startsWith('APR-')) return '/public/aprs/verify';
+function assertPublicDocumentShape(
+  validation: PublicValidation,
+  documentLabel: string,
+): NonNullable<PublicValidation['document']> {
+  const doc = validation.document;
+  if (!doc) {
+    throw new Error(
+      `${documentLabel}: /public/documents/validate não retornou o objeto document`,
+    );
+  }
+  if (!doc.type_label?.trim() || !doc.title?.trim() || !doc.code?.trim()) {
+    throw new Error(
+      `${documentLabel}: document sem type_label, title ou code (${JSON.stringify(doc)})`,
+    );
+  }
+  if (!doc.company_name?.trim() || !doc.document_date?.trim()) {
+    throw new Error(
+      `${documentLabel}: document sem company_name ou document_date (${JSON.stringify(doc)})`,
+    );
+  }
+  for (const forbidden of [
+    'id',
+    'module',
+    'original_name',
+    'updated_at',
+  ] as const) {
+    if (forbidden in doc) {
+      throw new Error(
+        `${documentLabel}: campo interno "${forbidden}" exposto no payload público`,
+      );
+    }
+  }
+  if (
+    'validation_security' in validation ||
+    'approval_timeline' in validation ||
+    'final_document' in validation
+  ) {
+    throw new Error(
+      `${documentLabel}: metadados internos/telemetria expostos em /public/documents/validate`,
+    );
+  }
+  return doc;
+}
+
+function resolveValidationCompanyId(kit: FlowKit, token: string): string {
+  const fallback = kit.tenant().companyId;
+  if (isShortValidationTokenShape(token)) {
+    return extractCompanyIdFromShortValidationToken(token) ?? fallback;
+  }
+  const decoded = jwt.decode(token) as { companyId?: string } | null;
+  return decoded?.companyId ?? fallback;
+}
+
+async function assertPublicDocumentIntegrity(
+  kit: FlowKit,
+  validation: PublicValidation,
+  input: { code: string; token: string; document: string },
+): Promise<void> {
+  const doc = assertPublicDocumentShape(validation, input.document);
+  const companyId = resolveValidationCompanyId(kit, input.token);
+  const normalizedCode = input.code.trim().toUpperCase();
+
+  const [entry, company] = await kit.runInTenant(
+    companyId,
+    async () => {
+      const ds = kit.getService(DataSource);
+      const foundEntry = await ds
+        .getRepository(DocumentRegistryEntry)
+        .createQueryBuilder('entry')
+        .where('UPPER(entry.document_code) = :code', { code: normalizedCode })
+        .andWhere('entry.company_id = :companyId', { companyId })
+        .getOne();
+      const foundCompany = await ds
+        .getRepository(Company)
+        .findOne({ where: { id: companyId } });
+      return [foundEntry, foundCompany] as const;
+    },
+    undefined,
+    { siteScope: 'all' },
+  );
+
+  if (company?.razao_social && doc.company_name !== company.razao_social) {
+    throw new Error(
+      `${input.document}: company_name divergente ("${doc.company_name}" vs "${company.razao_social}")`,
+    );
+  }
+  if (entry) {
+    const titleMatches =
+      doc.title === entry.title ||
+      entry.title.includes(doc.title) ||
+      doc.title.includes(entry.title);
+    if (!titleMatches) {
+      throw new Error(
+        `${input.document}: title divergente ("${doc.title}" vs "${entry.title}")`,
+      );
+    }
+    if (Number.isNaN(Date.parse(doc.document_date))) {
+      throw new Error(
+        `${input.document}: document_date inválido ("${doc.document_date}")`,
+      );
+    }
+  }
+}
+
+function resolvePublicEndpointForCode(_code: string): string {
   return '/public/documents/validate';
 }
 
@@ -1369,6 +1494,13 @@ export async function expectPrintedValidationUrlValid(
       `${input.document}: printed validation URL (${target.path} code=${target.code}) answered valid=${String(response.body.valid)}`,
     );
   }
+  if (target.path === '/public/documents/validate') {
+    await assertPublicDocumentIntegrity(kit, response.body, {
+      code: target.code,
+      token,
+      document: input.document,
+    });
+  }
   await expectQrOutlivesItsToken(kit, {
     path: target.path,
     code: target.code,
@@ -1460,13 +1592,18 @@ export function printedVerificationLink(
 ): { code: string; token: string } | null {
   const html = lastRenderedPdfHtml().replace(/&amp;/g, '&');
   const escaped = pathPrefix.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-  const match = new RegExp(`${escaped}\\?([^"'<>\\s]+)`).exec(html);
+  const match = new RegExp(`${escaped}([^"'<>\\s?]+)?\\?([^"'<>\\s]+)`).exec(
+    html,
+  );
   if (!match) {
     return null;
   }
-  const params = new URLSearchParams(match[1]);
-  const code = params.get('code') ?? '';
-  const token = params.get('token') ?? '';
+  const params = new URLSearchParams(match[2]);
+  const rawCode = match[1]
+    ? decodeURIComponent(match[1].replace(/\/+$/, ''))
+    : (params.get('code') ?? '');
+  const code = rawCode.trim();
+  const token = (params.get('token') ?? '').trim();
   return code && token ? { code, token } : null;
 }
 

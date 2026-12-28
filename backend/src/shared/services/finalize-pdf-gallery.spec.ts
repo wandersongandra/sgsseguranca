@@ -164,6 +164,38 @@ describe('finalize-pdf-gallery quality checks (5a, 5b, 5c)', () => {
       expect(result.ok).toBe(true);
       expect(result.violations).toEqual([]);
     });
+
+    it('ignora cauda em caixa alta de token= quebrado no fim da página sem anistiar título órfão real', () => {
+      const partialToken = `${'ab12C_'.repeat(6)}x9`;
+      const fullToken = `${'ab12C_'.repeat(7)}A`;
+      const wrappedTokenPage = makePage(1, [
+        { y: 60, text: 'VALIDAÇÃO E AUTENTICIDADE' },
+        {
+          y: 740,
+          text: `https://app.sgsseguranca.invalid/validar/RPT-2026-12-1D3CE848?token=${partialToken}`,
+        },
+        { y: 754, text: '8HD8A' },
+        { y: 815, text: 'Emitido pelo SGS Página 1 de 1' },
+      ]);
+
+      expect(finalizer.checkOrphanPageEndings([wrappedTokenPage])).toEqual({
+        ok: true,
+        violations: [],
+      });
+
+      const fakeOrphanAfterFullToken = makePage(1, [
+        {
+          y: 740,
+          text: `https://app.sgsseguranca.invalid/validar/RPT-2026-12-1D3CE848?token=${fullToken}`,
+        },
+        { y: 754, text: 'CONFORMIDADES' },
+        { y: 815, text: 'Emitido pelo SGS Página 1 de 1' },
+      ]);
+
+      expect(
+        finalizer.checkOrphanPageEndings([fakeOrphanAfterFullToken]).ok,
+      ).toBe(false);
+    });
   });
 
   describe('5b — URL de validação com token e código presente no texto do documento', () => {
@@ -295,7 +327,7 @@ describe('finalize-pdf-gallery quality checks (5a, 5b, 5c)', () => {
       expect(broken.violations.join(' ')).toContain('APR-2026-ERRADO99');
     });
 
-    it('aprova URLs oficiais quebradas em múltiplas linhas e URLs relativas da APR da API', () => {
+    it('aprova URLs oficiais quebradas em múltiplas linhas e reprova URL relativa, HTTP ou rota de API', () => {
       const wrappedXml = `
         <doc>
           <page width="595.28" height="841.89">
@@ -303,7 +335,7 @@ describe('finalize-pdf-gallery quality checks (5a, 5b, 5c)', () => {
             <word xMin="105" yMin="40" xMax="210" yMax="50">CAT-2026-A1B2C309</word>
             <word xMin="48" yMin="610" xMax="120" yMax="618">assinatura</word>
             <word xMin="340" yMin="600" xMax="540" yMax="608">https://sgs.test.invalid/validar/</word>
-            <word xMin="340" yMin="610" xMax="540" yMax="618">CAT-2026-A1B2C309?token=homolog-tok&amp;module=cat</word>
+            <word xMin="340" yMin="610" xMax="540" yMax="618">CAT-2026-A1B2C309?token=homolog-tok</word>
           </page>
         </doc>
       `;
@@ -332,11 +364,41 @@ describe('finalize-pdf-gallery quality checks (5a, 5b, 5c)', () => {
         finalizer.parseBboxPages(aprApiXml),
         'APR-A476698843',
       );
-      expect(aprRes.ok).toBe(true);
-      expect(aprRes.urls[0]).toMatchObject({
-        code: 'APR-A476698843',
-        hasToken: true,
-      });
+      expect(aprRes.ok).toBe(false);
+
+      const relativeValidar = finalizer.checkValidationUrls(
+        'pt-template-final.pdf',
+        [
+          makePage(1, [
+            { y: 40, text: 'Código: PT-2026-014' },
+            { y: 600, text: '/validar/PT-2026-014?token=tok-rel-123' },
+          ]),
+        ],
+        'Código: PT-2026-014',
+      );
+      expect(relativeValidar.ok).toBe(false);
+
+      const httpValidar = finalizer.checkValidationUrls(
+        'pt-template-final.pdf',
+        [
+          makePage(1, [
+            { y: 40, text: 'Código: PT-2026-014' },
+            {
+              y: 600,
+              text: 'http://sgs.test.invalid/validar/PT-2026-014?token=tok-http',
+            },
+          ]),
+        ],
+        'Código: PT-2026-014',
+      );
+      expect(httpValidar.ok).toBe(false);
+
+      const missingUrl = finalizer.checkValidationUrls(
+        'pt-template-final.pdf',
+        [makePage(1, [{ y: 40, text: 'Código: PT-2026-014' }])],
+        'Código: PT-2026-014',
+      );
+      expect(missingUrl.ok).toBe(false);
     });
   });
 

@@ -34,6 +34,7 @@ import {
   restoreRetainedNames,
 } from '../../users/document-people';
 import { PublicValidationGrantService } from '../../../shared/services/public-validation-grant.service';
+import { buildPublicValidationUrl } from '../../../shared/security/public-app-origin.util';
 import { AprWorkflowLockService } from './apr-workflow-lock.service';
 import { AprLog } from '../entities/apr-log.entity';
 import { AprRiskEvidence } from '../entities/apr-risk-evidence.entity';
@@ -847,46 +848,26 @@ export class AprsPdfService {
       authenticity,
     } = input;
     const riskItems = this.normalizeAprRiskItemsForPdf(apr);
-    const verificationCode =
-      authenticity?.verificationCode ?? apr.verification_code ?? null;
     const generatedAt = authenticity?.generatedAt ?? apr.pdf_generated_at;
-    let verificationUrl: string | null = null;
+    const verificationUrl = await this.buildVerificationUrl({
+      id: apr.id,
+      company_id: apr.company_id,
+      documentCode,
+    });
     let verificationQrDataUri: string | null = null;
-    if (verificationCode) {
-      try {
-        verificationUrl = await this.buildVerificationUrl({
-          id: apr.id,
-          company_id: apr.company_id,
-          verification_code: verificationCode,
-        });
-      } catch (error) {
-        this.logger.warn({
-          event: 'apr_pdf_public_validation_url_failed',
-          aprId: apr.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-      if (verificationUrl) {
-        try {
-          // Mesmo padrão já usado em NC/ARR/Relatório Fotográfico: o link
-          // de validação carrega um token JWT longo — impraticável de
-          // digitar manualmente num documento impresso. QR code degrada
-          // graciosamente (PDF ainda é emitido com o link em texto) se a
-          // geração falhar por qualquer motivo.
-          verificationQrDataUri = await QRCode.toDataURL(verificationUrl, {
-            errorCorrectionLevel: 'M',
-            margin: 1,
-            width: 220,
-            color: { dark: '#0f172a', light: '#ffffff' },
-          });
-        } catch (error) {
-          this.logger.warn({
-            event: 'apr_pdf_public_validation_qr_failed',
-            aprId: apr.id,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-      }
+    try {
+      verificationQrDataUri = await QRCode.toDataURL(verificationUrl, {
+        errorCorrectionLevel: 'M',
+        margin: 1,
+        width: 220,
+        color: { dark: '#0f172a', light: '#ffffff' },
+      });
+    } catch (error) {
+      this.logger.warn({
+        event: 'apr_pdf_public_validation_qr_failed',
+        aprId: apr.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
     const orderedSignatures = this.sortAprSignaturesChronologically(signatures);
     const signaturesWithData = await Promise.all(
@@ -1555,10 +1536,9 @@ export class AprsPdfService {
       <section class="section-card section-card--avoid-break">
         <div class="section-banner section-banner--brand">Validação e autenticidade</div>
         <div class="section-body">
-          <div class="kv-grid kv-grid--3">
-            <div class="kv-box"><div class="kv-label">Código de verificação</div><div class="kv-value kv-value--mono">${this.escapeHtml(verificationCode || '-')}</div></div>
-            <div class="kv-box"><div class="kv-label">Gerado em</div><div class="kv-value">${this.escapeHtml(this.formatAprDisplayDateTime(generatedAt, '-'))}</div></div>
+          <div class="kv-grid kv-grid--2">
             <div class="kv-box"><div class="kv-label">Código documental</div><div class="kv-value kv-value--mono">${this.escapeHtml(documentCode)}</div></div>
+            <div class="kv-box"><div class="kv-label">Gerado em</div><div class="kv-value">${this.escapeHtml(this.formatAprDisplayDateTime(generatedAt, '-'))}</div></div>
           </div>
           ${
             verificationUrl
@@ -1569,7 +1549,7 @@ export class AprsPdfService {
                       : ''
                   }
                   <div class="verification-copy">
-                    <div class="kv-label">Validação pública</div>
+                    <div class="kv-label">Verificação pública</div>
                     <div class="verification-url">${this.escapeHtml(verificationUrl)}</div>
                   </div>
                 </div>`
@@ -1852,6 +1832,7 @@ export class AprsPdfService {
               border-top: 0.5pt solid var(--line);
               border-left: 0.5pt solid var(--line);
             }
+            .kv-grid--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
             .kv-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
             .kv-grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
             .kv-box {
@@ -2648,12 +2629,15 @@ export class AprsPdfService {
   }
 
   private async buildVerificationUrl(
-    apr: Pick<Apr, 'id' | 'company_id' | 'verification_code'>,
+    apr: Pick<Apr, 'id' | 'company_id'> & {
+      documentCode?: string;
+      verification_code?: string | null;
+    },
   ): Promise<string> {
-    const code = apr.verification_code;
+    const code = apr.documentCode || apr.verification_code;
     if (!code) {
       throw new InternalServerErrorException(
-        'APR sem código de verificação para emissão de token público.',
+        'APR sem código documental para emissão de token público.',
       );
     }
 
@@ -2663,18 +2647,6 @@ export class AprsPdfService {
       documentId: apr.id,
       portal: APR_PUBLIC_VALIDATION_PORTAL,
     });
-    const baseUrl =
-      process.env.API_PUBLIC_URL ||
-      process.env.BACKEND_PUBLIC_URL ||
-      process.env.APP_URL ||
-      '';
-
-    const normalizedBase = baseUrl.replace(/\/+$/, '');
-    const params = new URLSearchParams({
-      code,
-      token,
-    });
-    const path = `/public/aprs/verify?${params.toString()}`;
-    return normalizedBase ? `${normalizedBase}${path}` : path;
+    return buildPublicValidationUrl(code, token);
   }
 }

@@ -58,6 +58,11 @@ describe("ptGenerator", () => {
     // O filename deve refletir o número da PT (não um hash gerado).
     expect(result.filename).toContain("PT");
     expect(result.filename.endsWith(".pdf")).toBe(true);
+
+    const pdfText = Buffer.from(result.base64, "base64").toString("latin1");
+    expect(pdfText).not.toContain("module=pt");
+    expect(pdfText).not.toContain("mode=code");
+    expect(pdfText).toContain("/validar/PT-2026-07-10-ECQ-001?token=pt-token");
   });
 
   it("busca o contexto de validação governado quando há id", async () => {

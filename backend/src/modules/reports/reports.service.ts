@@ -14,6 +14,10 @@ import { DocumentGovernanceService } from '../document-registry/document-governa
 import { DocumentRegistryService } from '../document-registry/document-registry.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import {
+  buildPublicValidationUrl,
+  resolvePublicAppOrigin,
+} from '../../shared/security/public-app-origin.util';
+import {
   extractCompanyCnpj,
   resolveCompanyNameWithoutCnpj,
 } from '../../shared/services/pdf-standard-jspdf';
@@ -193,72 +197,37 @@ export class ReportsService {
     return { documentCode, token };
   }
 
-  private resolveMonthlyReportPortalOrigin(): string | null {
-    for (const candidate of [
-      process.env.FRONTEND_URL,
-      process.env.NEXT_PUBLIC_APP_URL,
-      process.env.APP_URL,
-    ]) {
-      const value = String(candidate || '').trim();
-      if (!value) continue;
-
-      try {
-        const parsed = new URL(value);
-        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-          return parsed.origin;
-        }
-      } catch {
-        // Tenta a próxima origem configurada sem interpolar seu valor no PDF.
-      }
-    }
-
-    return null;
-  }
-
   private async buildMonthlyReportValidationMarkup(
     report: Pick<Report, 'id' | 'company_id' | 'ano' | 'mes'>,
   ): Promise<string> {
     const documentCode = this.buildMonthlyReportDocumentCode(report);
-    const portalOrigin = this.resolveMonthlyReportPortalOrigin();
+    resolvePublicAppOrigin();
     let qrMarkup = '';
     let validationUrlText = '';
 
-    if (portalOrigin) {
-      try {
-        const token = await this.publicValidationGrantService.issueToken({
-          code: documentCode,
-          companyId: report.company_id,
-          documentId: report.id,
-          portal: 'report_public_validation',
-          expiresInSeconds: MONTHLY_REPORT_VALIDATION_TTL_SECONDS,
-        });
-        const validationUrl = new URL(
-          `/validar/${encodeURIComponent(documentCode)}`,
-          portalOrigin,
-        );
-        validationUrl.searchParams.set('token', token);
-        // The printed URL is the same one the QR encodes: the public endpoint
-        // rejects a code without its token, so a URL without it never validates.
-        validationUrlText = validationUrl.toString();
-        const qrDataUri = await QRCode.toDataURL(validationUrl.toString(), {
-          errorCorrectionLevel: 'M',
-          margin: 1,
-          width: 256,
-          color: { dark: '#0F172A', light: '#FFFFFF' },
-        });
-        qrMarkup = `<img class="validation-qr" src="${this.escapeHtml(qrDataUri)}" alt="QR Code de validação pública" />`;
-      } catch (error) {
-        this.logger.warn({
-          event: 'report_pdf_public_validation_unavailable',
-          reportId: report.id,
-          errorName: error instanceof Error ? error.name : 'unknown_error',
-        });
-      }
-    } else {
+    try {
+      const token = await this.publicValidationGrantService.issueToken({
+        code: documentCode,
+        companyId: report.company_id,
+        documentId: report.id,
+        portal: 'report_public_validation',
+        expiresInSeconds: MONTHLY_REPORT_VALIDATION_TTL_SECONDS,
+      });
+      // The printed URL is the same one the QR encodes: the public endpoint
+      // rejects a code without its token, so a URL without it never validates.
+      validationUrlText = buildPublicValidationUrl(documentCode, token);
+      const qrDataUri = await QRCode.toDataURL(validationUrlText, {
+        errorCorrectionLevel: 'M',
+        margin: 1,
+        width: 256,
+        color: { dark: '#0F172A', light: '#FFFFFF' },
+      });
+      qrMarkup = `<img class="validation-qr" src="${this.escapeHtml(qrDataUri)}" alt="QR Code de validação pública" />`;
+    } catch (error) {
       this.logger.warn({
         event: 'report_pdf_public_validation_unavailable',
         reportId: report.id,
-        reason: 'public_portal_origin_not_configured',
+        errorName: error instanceof Error ? error.name : 'unknown_error',
       });
     }
 
