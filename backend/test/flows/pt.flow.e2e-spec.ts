@@ -1,9 +1,13 @@
+import { DataSource } from 'typeorm';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
+import { Pt } from '../../src/modules/pts/entities/pt.entity';
 import {
   attachFinalPdfAndValidate,
   describeFlows,
   isoIn,
+  publicValidationCall,
   useFlowKit,
+  type PublicDocumentShape,
 } from './flow-kit';
 
 type PtBody = { id: string; status: string; numero?: string };
@@ -157,6 +161,88 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
     await kit.actors.admin.get('/pts', { expect: 200 });
     await kit.actors.admin.get('/pts/export/excel', { expect: 200 });
     await kit.actors.admin.get('/pts/analytics/overview', { expect: 200 });
+  });
+
+  it('retorna Expirada na leitura para PT vencida sem alterar o banco', async () => {
+    const expiredCandidate = await kit.actors.tst.post<PtBody>('/pts', {
+      expect: 201,
+      kind: 'issue',
+      document: 'PT (expiração em leitura)',
+      body: {
+        ...basePt('PT-FLOW-EXP-001'),
+        data_hora_inicio: isoIn(-2),
+        data_hora_fim: isoIn(1),
+      },
+    });
+    const expPtId = expiredCandidate.body.id;
+    await kit.actors.tst.put(`/pts/${expPtId}/signatures`, {
+      expect: [200, 201],
+      kind: 'transition',
+      body: {
+        signatures: [
+          {
+            user_id: kit.user(Role.TRABALHADOR).id,
+            signature_data: `data:image/png;base64,${'A'.repeat(120)}`,
+            type: 'drawn',
+          },
+        ],
+      },
+    });
+    await kit.actors.admin.post(`/pts/${expPtId}/approve`, {
+      expect: [200, 201],
+      kind: 'transition',
+      body: {},
+    });
+    const { code } = await attachFinalPdfAndValidate(kit, kit.actors.tst, {
+      base: '/pts',
+      id: expPtId,
+      document: 'PT (expirada)',
+    });
+    const context = await kit.actors.tst.get<{
+      documentCode: string;
+      token: string;
+    }>(`/pts/${expPtId}/validation-context`, { expect: 200 });
+
+    const pastDeadline = new Date(Date.now() - 3_600_000);
+    await kit.runInTenant(
+      kit.tenant().companyId,
+      () =>
+        kit
+          .getService(DataSource)
+          .getRepository(Pt)
+          .update({ id: expPtId }, { data_hora_fim: pastDeadline }),
+      undefined,
+      { siteScope: 'all' },
+    );
+
+    await kit.resetSecurityCounters();
+    const res = await publicValidationCall<{
+      valid: boolean;
+      document: PublicDocumentShape;
+    }>(kit, {
+      path: '/public/documents/validate',
+      query: { code, token: context.body.token },
+      expect: [200],
+      kind: 'validate',
+      document: 'PT vencida em leitura',
+    });
+    expect(res.body.valid).toBe(true);
+    expect(res.body.document.status_label).toBe('Expirada');
+    expect(
+      new Date(String(res.body.document.valid_until)).getTime(),
+    ).toBeLessThan(Date.now());
+
+    const unchanged = await kit.runInTenant(
+      kit.tenant().companyId,
+      () =>
+        kit
+          .getService(DataSource)
+          .getRepository(Pt)
+          .findOneByOrFail({ id: expPtId }),
+      undefined,
+      { siteScope: 'all' },
+    );
+    expect(unchanged.status).toBe('Aprovada');
   });
 
   it('não registra erro de banco durante os fluxos de PT', () => {

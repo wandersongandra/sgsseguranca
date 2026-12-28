@@ -916,5 +916,25 @@ export async function buildPublicDocumentPayload(deps: {
         ]),
       };
     }
+
+    default:
+      return {
+        type_label,
+        title: entry.title,
+        code,
+        company_name: await resolveCompanyName(
+          undefined,
+          entry.company_id,
+          dataSource,
+        ),
+        site_name: null,
+        document_date: defaultDocDate,
+        emitted_at: defaultEmittedAt,
+        valid_until: null,
+        status_label: 'Emitido',
+        superseded_by: null,
+        cancelled: false,
+        file_hash,
+      };
   }
 }

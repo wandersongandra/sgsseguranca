@@ -15,10 +15,12 @@ import {
   SIGNATURE_DATA_URL,
   today,
   useFlowKit,
+  type PublicDocumentShape,
 } from './flow-kit';
 
 type AprBody = {
   id: string;
+  numero?: string;
   status: string;
   parent_apr_id?: string | null;
   versao?: number;
@@ -277,6 +279,22 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
     await expectPrintedValidationUrlValid(kit, supersededPdf, {
       document: 'APR (superseded)',
     });
+    const link = printedVerificationLink('/validar/');
+    expect(link).not.toBeNull();
+    const supersededRes = await publicValidationCall<{
+      valid: boolean;
+      document: PublicDocumentShape;
+    }>(kit, {
+      path: '/public/documents/validate',
+      query: { code: link!.code, token: link!.token },
+      expect: [200],
+      kind: 'validate',
+      document: 'APR (superseded_by)',
+    });
+    expect(supersededRes.body.valid).toBe(true);
+    expect(supersededRes.body.document.superseded_by).toBe(
+      `${version.body.numero}, versão 2`,
+    );
   });
 
   it('gera o PDF final da APR com texto longo sem truncamento', async () => {
