@@ -164,6 +164,36 @@ describe('finalize-pdf-gallery quality checks (5a, 5b, 5c)', () => {
       expect(result.ok).toBe(true);
       expect(result.violations).toEqual([]);
     });
+
+    it('ignora cauda em caixa alta de token= quebrado no fim da página sem anistiar título órfão real', () => {
+      const wrappedTokenPage = makePage(1, [
+        { y: 60, text: 'VALIDAÇÃO E AUTENTICIDADE' },
+        {
+          y: 740,
+          text: 'https://app.sgsseguranca.invalid/validar/RPT-2026-12-1D3CE848?token=vWbydQcMTKqcwwmyuud5DfWZO2nfDAWlCdT1Br',
+        },
+        { y: 754, text: '8HD8A' },
+        { y: 815, text: 'Emitido pelo SGS Página 1 de 1' },
+      ]);
+
+      expect(finalizer.checkOrphanPageEndings([wrappedTokenPage])).toEqual({
+        ok: true,
+        violations: [],
+      });
+
+      const fakeOrphanAfterFullToken = makePage(1, [
+        {
+          y: 740,
+          text: 'https://app.sgsseguranca.invalid/validar/RPT-2026-12-1D3CE848?token=6oPv_8dFRHyizvc6L6Uqd4Eop0oVf3Hsud382FHQCAA',
+        },
+        { y: 754, text: 'CONFORMIDADES' },
+        { y: 815, text: 'Emitido pelo SGS Página 1 de 1' },
+      ]);
+
+      expect(
+        finalizer.checkOrphanPageEndings([fakeOrphanAfterFullToken]).ok,
+      ).toBe(false);
+    });
   });
 
   describe('5b — URL de validação com token e código presente no texto do documento', () => {

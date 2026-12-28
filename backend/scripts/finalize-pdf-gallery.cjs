@@ -317,6 +317,23 @@ function isOrphanHeadingOrLabelLine(lineText) {
   return true;
 }
 
+function isWrappedValidationTokenContinuation(lineText, previousLineText) {
+  const candidate = String(lineText || '')
+    .normalize('NFC')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const prev = String(previousLineText || '').trim();
+  if (!candidate || !prev || !/^[A-Za-z0-9_-]{1,27}$/.test(candidate)) {
+    return false;
+  }
+  const tokenMatch = /(?:^|[?&])token=([A-Za-z0-9_-]{16,42})$/i.exec(prev);
+  if (!tokenMatch) {
+    return false;
+  }
+  const totalLength = tokenMatch[1].length + candidate.length;
+  return totalLength >= 42 && totalLength <= 44;
+}
+
 /**
  * Check 5a: nenhuma página termina com um título de seção ou rótulo de campo
  * sem conteúdo abaixo dele.
@@ -336,6 +353,16 @@ function checkOrphanPageEndings(pages) {
     if (bodyLines.length === 0) continue;
 
     const lastLine = bodyLines[bodyLines.length - 1];
+    const previousLine =
+      bodyLines.length >= 2 ? bodyLines[bodyLines.length - 2] : null;
+    if (
+      isWrappedValidationTokenContinuation(
+        lastLine.text,
+        previousLine ? previousLine.text : '',
+      )
+    ) {
+      continue;
+    }
     if (isOrphanHeadingOrLabelLine(lastLine.text)) {
       violations.push({
         page: page.pageNumber,
