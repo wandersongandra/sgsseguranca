@@ -7,7 +7,7 @@ describe('PublicDocumentRegistryController', () => {
   let controller: PublicDocumentRegistryController;
   let documentRegistryService: Pick<
     DocumentRegistryService,
-    'validatePublicCode'
+    'validatePublicCode' | 'validatePublicDocument'
   >;
   let publicValidationGrantService: Pick<
     PublicValidationGrantService,
@@ -17,6 +17,7 @@ describe('PublicDocumentRegistryController', () => {
   beforeEach(() => {
     documentRegistryService = {
       validatePublicCode: jest.fn(),
+      validatePublicDocument: jest.fn(),
     };
     publicValidationGrantService = {
       assertActiveToken: jest.fn(),
@@ -28,13 +29,35 @@ describe('PublicDocumentRegistryController', () => {
     );
   });
 
-  it('retorna o payload público do documento governado', async () => {
-    (documentRegistryService.validatePublicCode as jest.Mock).mockResolvedValue(
-      {
-        valid: true,
-        code: 'PT-2026-11-ABCD1234',
-      },
-    );
+  it('retorna apenas o contrato enxuto { valid, document } sem IDs internos nem telemetria', async () => {
+    const publicDocument = {
+      type_label: 'Permissão de Trabalho (PT)',
+      title: 'PT Trabalho em Altura',
+      code: 'PT-2026-11-ABCD1234',
+      company_name: 'Empresa Teste Ltda',
+      site_name: 'Obra Centro',
+      document_date: '2026-04-01T12:00:00.000Z',
+      emitted_at: '2026-04-01T13:00:00.000Z',
+      valid_until: '2026-04-02T18:00:00.000Z',
+      status_label: 'Aprovada',
+      superseded_by: null,
+      cancelled: false,
+      file_hash: 'a'.repeat(64),
+      details: [{ label: 'Responsável', value: 'Maria Técnica' }],
+      approvals: [
+        {
+          title: 'Aprovação',
+          name: 'Eng. Carlos',
+          at: '2026-04-01T12:30:00.000Z',
+        },
+      ],
+    };
+    (
+      documentRegistryService.validatePublicDocument as jest.Mock
+    ).mockResolvedValue({
+      valid: true,
+      document: publicDocument,
+    });
     (
       publicValidationGrantService.assertActiveToken as jest.Mock
     ).mockResolvedValue({
@@ -43,24 +66,47 @@ describe('PublicDocumentRegistryController', () => {
       companyId: 'tenant-1',
     });
 
-    await expect(
-      controller.validateByCode({
-        code: 'PT-2026-11-ABCD1234',
-        token: 'aaa.bbb.ccc',
-      }),
-    ).resolves.toEqual({
-      valid: true,
+    const response = await controller.validateByCode({
       code: 'PT-2026-11-ABCD1234',
+      token: 'aaa.bbb.ccc',
     });
+
+    expect(response).toEqual({
+      valid: true,
+      document: publicDocument,
+    });
+    expect(response).not.toHaveProperty('code');
+    expect(response).not.toHaveProperty('validation_security');
+    expect(response).not.toHaveProperty('approval_timeline');
+    expect(response).not.toHaveProperty('final_document');
+    expect(documentRegistryService.validatePublicDocument).toHaveBeenCalledWith(
+      {
+        code: 'PT-2026-11-ABCD1234',
+        companyId: 'tenant-1',
+      },
+    );
   });
 
   it('aceita o portal epi_public_validation na validação pública', async () => {
-    (documentRegistryService.validatePublicCode as jest.Mock).mockResolvedValue(
-      {
-        valid: true,
+    (
+      documentRegistryService.validatePublicDocument as jest.Mock
+    ).mockResolvedValue({
+      valid: true,
+      document: {
+        type_label: 'Ficha de Entrega de EPI',
+        title: 'Ficha EPI',
         code: 'EPI-1111111111111111',
+        company_name: 'Empresa Teste Ltda',
+        site_name: null,
+        document_date: '2026-04-01T12:00:00.000Z',
+        emitted_at: '2026-04-01T12:00:00.000Z',
+        valid_until: null,
+        status_label: 'Entregue',
+        superseded_by: null,
+        cancelled: false,
+        file_hash: 'b'.repeat(64),
       },
-    );
+    });
     (
       publicValidationGrantService.assertActiveToken as jest.Mock
     ).mockResolvedValue({
@@ -74,9 +120,11 @@ describe('PublicDocumentRegistryController', () => {
         code: 'EPI-1111111111111111',
         token: 'aaa.bbb.ccc',
       }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       valid: true,
-      code: 'EPI-1111111111111111',
+      document: {
+        code: 'EPI-1111111111111111',
+      },
     });
 
     expect(publicValidationGrantService.assertActiveToken).toHaveBeenCalledWith(
@@ -87,12 +135,25 @@ describe('PublicDocumentRegistryController', () => {
   });
 
   it('aceita o portal apr_public_validation na validação pública', async () => {
-    (documentRegistryService.validatePublicCode as jest.Mock).mockResolvedValue(
-      {
-        valid: true,
+    (
+      documentRegistryService.validatePublicDocument as jest.Mock
+    ).mockResolvedValue({
+      valid: true,
+      document: {
+        type_label: 'APR — Análise Preliminar de Riscos',
+        title: 'APR Altura',
         code: 'APR-2026-ABCD1234',
+        company_name: 'Empresa Teste Ltda',
+        site_name: 'Obra Sul',
+        document_date: '2026-04-01T12:00:00.000Z',
+        emitted_at: '2026-04-01T12:30:00.000Z',
+        valid_until: '2026-04-10T23:59:59.000-03:00',
+        status_label: 'Aprovada',
+        superseded_by: null,
+        cancelled: false,
+        file_hash: 'c'.repeat(64),
       },
-    );
+    });
     (
       publicValidationGrantService.assertActiveToken as jest.Mock
     ).mockResolvedValue({
@@ -106,9 +167,11 @@ describe('PublicDocumentRegistryController', () => {
         code: 'APR-2026-ABCD1234',
         token: 'aaa.bbb.ccc',
       }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       valid: true,
-      code: 'APR-2026-ABCD1234',
+      document: {
+        code: 'APR-2026-ABCD1234',
+      },
     });
 
     expect(publicValidationGrantService.assertActiveToken).toHaveBeenCalledWith(
@@ -124,7 +187,7 @@ describe('PublicDocumentRegistryController', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('retorna inválido quando o grant/token é rejeitado', async () => {
+  it('retorna inválido quando o grant/token é rejeitado sem expor código ou telemetria', async () => {
     (
       publicValidationGrantService.assertActiveToken as jest.Mock
     ).mockRejectedValue(new Error('invalid_token'));
@@ -136,7 +199,6 @@ describe('PublicDocumentRegistryController', () => {
       }),
     ).resolves.toEqual({
       valid: false,
-      code: 'PT-2026-11-ABCD1234',
       message: 'Código inválido ou expirado.',
     });
   });
@@ -159,12 +221,25 @@ describe('PublicDocumentRegistryController', () => {
       '11111111111141118111111111111111abcdef0123456789abcdef0123456789',
       'hex',
     ).toString('base64url');
-    (documentRegistryService.validatePublicCode as jest.Mock).mockResolvedValue(
-      {
-        valid: true,
+    (
+      documentRegistryService.validatePublicDocument as jest.Mock
+    ).mockResolvedValue({
+      valid: true,
+      document: {
+        type_label: 'Permissão de Trabalho (PT)',
+        title: 'PT Altura',
         code: 'PT-2026-11-ABCD1234',
+        company_name: 'Empresa Teste',
+        site_name: null,
+        document_date: '2026-04-01T12:00:00.000Z',
+        emitted_at: '2026-04-01T12:00:00.000Z',
+        valid_until: '2026-04-02T12:00:00.000Z',
+        status_label: 'Aprovada',
+        superseded_by: null,
+        cancelled: false,
+        file_hash: 'd'.repeat(64),
       },
-    );
+    });
     (
       publicValidationGrantService.assertActiveToken as jest.Mock
     ).mockResolvedValue({
@@ -178,9 +253,11 @@ describe('PublicDocumentRegistryController', () => {
         code: 'PT-2026-11-ABCD1234',
         token: shortToken,
       }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       valid: true,
-      code: 'PT-2026-11-ABCD1234',
+      document: {
+        code: 'PT-2026-11-ABCD1234',
+      },
     });
   });
 });

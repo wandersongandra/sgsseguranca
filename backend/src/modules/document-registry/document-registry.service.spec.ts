@@ -1,10 +1,40 @@
 /* eslint-disable @typescript-eslint/unbound-method */
 import { BadRequestException } from '@nestjs/common';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import { DocumentBundleService } from '../../shared/services/document-bundle.service';
 import { DocumentStorageService } from '../../shared/services/document-storage.service';
 import { TenantService } from '../../shared/tenant/tenant.service';
-import { DocumentRegistryEntry } from './entities/document-registry.entity';
+import { DocumentRetainedName } from '../../shared/entities/document-retained-name.entity';
+import { Apr, AprStatus } from '../aprs/entities/apr.entity';
+import { AprApprovalStepStatus } from '../aprs/entities/apr-approval-step.entity';
+import { Arr } from '../arrs/entities/arr.entity';
+import { Audit } from '../audits/entities/audit.entity';
+import { Cat } from '../cats/entities/cat.entity';
+import { Checklist } from '../checklists/entities/checklist.entity';
+import { Company } from '../companies/entities/company.entity';
+import {
+  DdsApprovalAction,
+  DdsApprovalRecord,
+} from '../dds/entities/dds-approval-record.entity';
+import { Dds, DdsStatus } from '../dds/entities/dds.entity';
+import { Did } from '../dids/entities/did.entity';
+import { EpiAssignment } from '../epi-assignments/entities/epi-assignment.entity';
+import { NonConformity } from '../nonconformities/entities/nonconformity.entity';
+import {
+  PhotographicReport,
+  PhotographicReportStatus,
+} from '../photographic-reports/entities/photographic-report.entity';
+import { Pt, PtStatus } from '../pts/entities/pt.entity';
+import { Rdo } from '../rdos/entities/rdo.entity';
+import { Report } from '../reports/entities/report.entity';
+import { Site } from '../sites/entities/site.entity';
+import { Training } from '../trainings/entities/training.entity';
+import { ERASED_PERSON_NAME } from '../users/document-people';
+import { DocumentUser } from '../users/entities/user.entity';
+import {
+  DocumentRegistryEntry,
+  DocumentRegistryStatus,
+} from './entities/document-registry.entity';
 import { DocumentRegistryVersionEntry } from './entities/document-registry-version.entity';
 import { DocumentRegistryService } from './document-registry.service';
 
@@ -248,5 +278,683 @@ describe('DocumentRegistryService', () => {
       url: null,
     });
     expect(documentStorageService.getSignedUrl).not.toHaveBeenCalled();
+  });
+
+  describe('validatePublicDocument', () => {
+    function createDataSourceHarness(
+      repos: Map<unknown, Record<string, jest.Mock>>,
+    ) {
+      const getRepo = jest.fn((entity: unknown) => {
+        const repo = repos.get(entity);
+        if (repo) return repo;
+        return {
+          findOne: jest.fn().mockResolvedValue(null),
+          find: jest.fn().mockResolvedValue([]),
+          createQueryBuilder: jest.fn(() => ({
+            leftJoin: jest.fn().mockReturnThis(),
+            select: jest.fn().mockReturnThis(),
+            where: jest.fn().mockReturnThis(),
+            andWhere: jest.fn().mockReturnThis(),
+            orderBy: jest.fn().mockReturnThis(),
+            getOne: jest.fn().mockResolvedValue(null),
+            getRawOne: jest.fn().mockResolvedValue(null),
+          })),
+        };
+      });
+      const manager = {
+        getRepository: getRepo,
+      } as unknown as EntityManager;
+      const dataSource = {
+        getRepository: getRepo,
+        manager,
+        transaction: jest.fn(),
+      } as unknown as DataSource;
+      return { dataSource, manager };
+    }
+
+    function makeEntry(
+      overrides: Partial<DocumentRegistryEntry>,
+    ): DocumentRegistryEntry {
+      return {
+        id: 'reg-1',
+        company_id: 'company-1',
+        module: 'pt',
+        entity_id: 'entity-1',
+        document_type: 'pdf',
+        title: 'Documento Teste',
+        document_date: new Date('2026-04-01T12:00:00.000Z'),
+        iso_year: 2026,
+        iso_week: 14,
+        file_key: 'documents/company-1/pt/entity-1/final.pdf',
+        folder_path: 'documents/company-1/pt/entity-1',
+        original_name: 'segredo-interno.pdf',
+        mime_type: 'application/pdf',
+        file_hash: 'f'.repeat(64),
+        document_code: 'PT-2026-14-ABCD1234',
+        status: DocumentRegistryStatus.ACTIVE,
+        expires_at: null,
+        finalized_at: new Date('2026-04-01T13:00:00.000Z'),
+        signed_at: null,
+        created_by: 'user-1',
+        created_at: new Date('2026-04-01T12:55:00.000Z'),
+        updated_at: new Date('2026-04-01T13:00:00.000Z'),
+        ...overrides,
+      } as DocumentRegistryEntry;
+    }
+
+    it('retorna valid_until para PT vencida e status Expirada sem gravar no banco', async () => {
+      const saveSpy = jest.fn();
+      const updateSpy = jest.fn();
+      const pt = {
+        id: 'pt-1',
+        company_id: 'company-1',
+        numero: 'PT-014',
+        titulo: 'PT Espaço Confinado',
+        data_hora_inicio: new Date('2025-01-10T08:00:00.000Z'),
+        data_hora_fim: new Date('2025-01-10T18:00:00.000Z'),
+        status: PtStatus.APROVADA,
+        company: { razao_social: 'Empresa Alfa Ltda' },
+        site: { nome: 'Obra Norte' },
+        responsavel: { nome: 'João Supervisor' },
+        aprovado_por: { nome: 'Eng. Maria' },
+        aprovado_em: new Date('2025-01-10T07:50:00.000Z'),
+        pdf_generated_at: new Date('2025-01-10T07:55:00.000Z'),
+      };
+      const { dataSource } = createDataSourceHarness(
+        new Map([
+          [
+            Pt,
+            {
+              findOne: jest.fn().mockResolvedValue(pt),
+              save: saveSpy,
+              update: updateSpy,
+            },
+          ],
+        ]),
+      );
+      const docService = new DocumentRegistryService(
+        registryRepository,
+        versionRepository,
+        dataSource,
+        tenantService as TenantService,
+        documentBundleService as DocumentBundleService,
+        documentStorageService as DocumentStorageService,
+      );
+      queryBuilder.getOne.mockResolvedValue(
+        makeEntry({
+          module: 'pt',
+          entity_id: 'pt-1',
+          document_code: 'PT-2026-014',
+        }),
+      );
+
+      const res = await docService.validatePublicDocument({
+        code: 'PT-2026-014',
+        companyId: 'company-1',
+      });
+
+      expect(saveSpy).not.toHaveBeenCalled();
+      expect(updateSpy).not.toHaveBeenCalled();
+      expect(res).toEqual({
+        valid: true,
+        document: {
+          type_label: 'Permissão de Trabalho (PT)',
+          title: 'PT Espaço Confinado',
+          code: 'PT-2026-014',
+          company_name: 'Empresa Alfa Ltda',
+          site_name: 'Obra Norte',
+          document_date: '2025-01-10T08:00:00.000Z',
+          emitted_at: '2025-01-10T07:55:00.000Z',
+          valid_until: '2025-01-10T18:00:00.000Z',
+          status_label: 'Expirada',
+          superseded_by: null,
+          cancelled: false,
+          file_hash: 'f'.repeat(64),
+          details: [{ label: 'Responsável', value: 'João Supervisor' }],
+          approvals: [
+            {
+              title: 'Aprovação',
+              name: 'Eng. Maria',
+              at: '2025-01-10T07:50:00.000Z',
+            },
+          ],
+        },
+      });
+      expect(JSON.stringify(res)).not.toContain('pt-1');
+      expect(JSON.stringify(res)).not.toContain('segredo-interno.pdf');
+    });
+
+    it('marca PT cancelada como cancelled: true e status_label Cancelada', async () => {
+      const { dataSource } = createDataSourceHarness(
+        new Map([
+          [
+            Pt,
+            {
+              findOne: jest.fn().mockResolvedValue({
+                id: 'pt-2',
+                company_id: 'company-1',
+                titulo: 'PT Cancelada',
+                data_hora_inicio: new Date('2025-01-10T08:00:00.000Z'),
+                data_hora_fim: new Date('2025-01-10T18:00:00.000Z'),
+                status: PtStatus.CANCELADA,
+                company: { razao_social: 'Empresa Alfa' },
+                site: { nome: 'Obra Sul' },
+              }),
+            },
+          ],
+        ]),
+      );
+      const docService = new DocumentRegistryService(
+        registryRepository,
+        versionRepository,
+        dataSource,
+        tenantService as TenantService,
+        documentBundleService as DocumentBundleService,
+        documentStorageService as DocumentStorageService,
+      );
+      queryBuilder.getOne.mockResolvedValue(
+        makeEntry({ module: 'pt', entity_id: 'pt-2', document_code: 'PT-2' }),
+      );
+
+      const res = await docService.validatePublicDocument({
+        code: 'PT-2',
+        companyId: 'company-1',
+      });
+
+      expect(res).toMatchObject({
+        valid: true,
+        document: {
+          cancelled: true,
+          status_label: 'Cancelada',
+        },
+      });
+    });
+
+    it('retorna superseded_by legível e valid_until para APR superada', async () => {
+      const supersedingQb = {
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue({
+          id: 'apr-v2',
+          numero: 'APR-2026-014-v2',
+          versao: 2,
+          status: AprStatus.APROVADA,
+        }),
+      };
+      const registryFindOne = jest.fn().mockResolvedValue({
+        document_code: 'APR-2026-014',
+      });
+      registryRepository.findOne = registryFindOne;
+      const apr = {
+        id: 'apr-v1',
+        company_id: 'company-1',
+        numero: 'APR-2026-014',
+        titulo: 'APR Içamento',
+        versao: 1,
+        parent_apr_id: null,
+        data_inicio: '2026-04-01',
+        data_fim: '2026-12-31',
+        status: AprStatus.APROVADA,
+        company: { razao_social: 'Construtora Beta' },
+        site: { nome: 'Canteiro Central' },
+        elaborador: { nome: 'Téc. Pedro' },
+        approval_steps: [
+          {
+            level_order: 1,
+            title: 'SST',
+            status: AprApprovalStepStatus.APPROVED,
+            approver_user: { nome: 'Eng. Ana' },
+            decided_at: new Date('2026-04-01T14:00:00.000Z'),
+          },
+        ],
+        pdf_generated_at: new Date('2026-04-01T14:05:00.000Z'),
+      };
+      const { dataSource } = createDataSourceHarness(
+        new Map([
+          [
+            Apr,
+            {
+              findOne: jest.fn().mockResolvedValue(apr),
+              createQueryBuilder: jest.fn(() => supersedingQb),
+            },
+          ],
+        ]),
+      );
+      const docService = new DocumentRegistryService(
+        registryRepository,
+        versionRepository,
+        dataSource,
+        tenantService as TenantService,
+        documentBundleService as DocumentBundleService,
+        documentStorageService as DocumentStorageService,
+      );
+      queryBuilder.getOne.mockResolvedValue(
+        makeEntry({
+          module: 'apr',
+          entity_id: 'apr-v1',
+          document_code: 'APR-2026-014-V1',
+        }),
+      );
+
+      const res = await docService.validatePublicDocument({
+        code: 'APR-2026-014-V1',
+        companyId: 'company-1',
+      });
+
+      expect(res).toMatchObject({
+        valid: true,
+        document: {
+          type_label: 'APR — Análise Preliminar de Riscos',
+          title: 'APR Içamento',
+          superseded_by: 'APR-2026-014, versão 2',
+          cancelled: false,
+          approvals: [
+            {
+              title: 'SST',
+              name: 'Eng. Ana',
+              at: '2026-04-01T14:00:00.000Z',
+            },
+          ],
+        },
+      });
+      if (res.valid) {
+        expect(res.document.valid_until).toMatch(/^2026-12-31T|^2027-01-01T/);
+      }
+    });
+
+    it('retorna Facilitador, Participantes e aprovações enxutas no DDS sem expor trilha técnica nem telemetria', async () => {
+      const facilitador = Object.assign(new DocumentUser(), {
+        id: 'u-fac',
+        nome: ERASED_PERSON_NAME,
+      });
+      const approver = Object.assign(new DocumentUser(), {
+        id: 'u-app',
+        nome: 'Carla Gestora',
+      });
+      const dds = {
+        id: 'dds-1',
+        company_id: 'company-1',
+        tema: 'Trabalho Seguro com Eletricidade',
+        data: '2026-04-02',
+        status: DdsStatus.AUDITADO,
+        company: { razao_social: 'Construtora Gama' },
+        site: { nome: 'Subestação Sul' },
+        facilitador,
+        pdf_generated_at: new Date('2026-04-02T11:00:00.000Z'),
+      };
+      const participantQb = {
+        leftJoin: jest.fn().mockReturnThis(),
+        select: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getRawOne: jest.fn().mockResolvedValue({ participant_count: '12' }),
+      };
+      const { dataSource } = createDataSourceHarness(
+        new Map<unknown, Record<string, jest.Mock>>([
+          [
+            Dds,
+            {
+              findOne: jest.fn().mockResolvedValue(dds),
+              createQueryBuilder: jest.fn(() => participantQb),
+            },
+          ],
+          [
+            DdsApprovalRecord,
+            {
+              find: jest.fn().mockResolvedValue([
+                {
+                  cycle: 1,
+                  level_order: 1,
+                  title: 'Aprovação SST',
+                  action: DdsApprovalAction.APPROVED,
+                  actor: approver,
+                  actor_user_id: 'u-app',
+                  actor_signature_hash: 'secret-sig-hash',
+                  event_hash: 'secret-event-hash',
+                  event_at: new Date('2026-04-02T10:30:00.000Z'),
+                },
+              ]),
+            },
+          ],
+        ]),
+      );
+      const docService = new DocumentRegistryService(
+        registryRepository,
+        versionRepository,
+        dataSource,
+        tenantService as TenantService,
+        documentBundleService as DocumentBundleService,
+        documentStorageService as DocumentStorageService,
+      );
+      queryBuilder.getOne.mockResolvedValue(
+        makeEntry({
+          module: 'dds',
+          entity_id: 'dds-1',
+          document_code: 'DDS-2026-14-ABCD1234',
+        }),
+      );
+
+      const res = await docService.validatePublicDocument({
+        code: 'DDS-2026-14-ABCD1234',
+        companyId: 'company-1',
+      });
+
+      expect(res).toMatchObject({
+        valid: true,
+        document: {
+          type_label: 'Diálogo Diário de Segurança (DDS)',
+          title: 'Trabalho Seguro com Eletricidade',
+          valid_until: null,
+          details: [
+            { label: 'Facilitador', value: ERASED_PERSON_NAME },
+            { label: 'Participantes', value: '12' },
+          ],
+          approvals: [
+            {
+              title: 'Aprovação SST',
+              name: 'Carla Gestora',
+              at: '2026-04-02T10:30:00.000Z',
+            },
+          ],
+        },
+      });
+      const serialized = JSON.stringify(res);
+      expect(serialized).not.toContain('secret-sig-hash');
+      expect(serialized).not.toContain('secret-event-hash');
+      expect(serialized).not.toContain('u-fac');
+      expect(serialized).not.toContain('u-app');
+      expect(serialized).not.toContain('dds-1');
+    });
+
+    it('restaura nomes retidos por LGPD em Training/PT/APR/ARR e usa valid_until em Training', async () => {
+      const erasedUser = Object.assign(new DocumentUser(), {
+        id: 'u-trainee',
+        nome: ERASED_PERSON_NAME,
+      });
+      const training = {
+        id: 'trn-1',
+        company_id: 'company-1',
+        nome: 'NR-35 Trabalho em Altura',
+        nr_codigo: 'NR-35',
+        data_conclusao: new Date('2026-03-01T12:00:00.000Z'),
+        data_vencimento: new Date('2028-03-01T12:00:00.000Z'),
+        company: { razao_social: 'Empresa Delta' },
+        user: erasedUser,
+        pdf_generated_at: new Date('2026-03-01T13:00:00.000Z'),
+      };
+      const { dataSource } = createDataSourceHarness(
+        new Map<unknown, Record<string, jest.Mock>>([
+          [Training, { findOne: jest.fn().mockResolvedValue(training) }],
+          [
+            DocumentRetainedName,
+            {
+              find: jest.fn().mockResolvedValue([
+                {
+                  module: 'training',
+                  document_id: 'trn-1',
+                  user_id: 'u-trainee',
+                  nome: 'Roberto Mantido',
+                },
+              ]),
+            },
+          ],
+        ]),
+      );
+      const docService = new DocumentRegistryService(
+        registryRepository,
+        versionRepository,
+        dataSource,
+        tenantService as TenantService,
+        documentBundleService as DocumentBundleService,
+        documentStorageService as DocumentStorageService,
+      );
+      queryBuilder.getOne.mockResolvedValue(
+        makeEntry({
+          module: 'training',
+          entity_id: 'trn-1',
+          document_code: 'TRN-2026-0001',
+        }),
+      );
+
+      const res = await docService.validatePublicDocument({
+        code: 'TRN-2026-0001',
+        companyId: 'company-1',
+      });
+
+      expect(res).toMatchObject({
+        valid: true,
+        document: {
+          type_label: 'Treinamento',
+          title: 'NR-35 Trabalho em Altura',
+          valid_until: '2028-03-01T12:00:00.000Z',
+        },
+      });
+      if (res.valid) {
+        expect(res.document.details).toContainEqual({
+          label: 'Trabalhador',
+          value: 'Roberto Mantido',
+        });
+      }
+    });
+
+    it('expõe valid_until null para os demais módulos e rejeita tenant divergente', async () => {
+      const moduleCases: Array<{
+        module:
+          | 'did'
+          | 'arr'
+          | 'epi'
+          | 'report'
+          | 'photographic_report'
+          | 'checklist'
+          | 'cat'
+          | 'dossier'
+          | 'audit'
+          | 'nonconformity'
+          | 'rdo';
+        entity: unknown;
+        row: Record<string, unknown>;
+        expectedType: string;
+      }> = [
+        {
+          module: 'did',
+          entity: Did,
+          row: {
+            id: 'd1',
+            titulo: 'DID Manhã',
+            data: '2026-04-01',
+            status: 'alinhado',
+            company: { razao_social: 'Co' },
+            site: { nome: 'Obra' },
+          },
+          expectedType: 'Diálogo de Início de Dia (DID)',
+        },
+        {
+          module: 'arr',
+          entity: Arr,
+          row: {
+            id: 'a1',
+            titulo: 'ARR Imediata',
+            data: '2026-04-01',
+            status: 'tratada',
+            nivel_risco: 'Médio',
+            company: { razao_social: 'Co' },
+            site: { nome: 'Obra' },
+          },
+          expectedType: 'Análise Rápida de Risco (ARR)',
+        },
+        {
+          module: 'epi',
+          entity: EpiAssignment,
+          row: {
+            id: 'e1',
+            entregue_em: new Date('2026-04-01T12:00:00.000Z'),
+            status: 'entregue',
+            nome_trabalhador: 'Marcos Retido',
+            epi: { nome: 'Capacete' },
+            company: { razao_social: 'Co' },
+          },
+          expectedType: 'Ficha de Entrega de EPI',
+        },
+        {
+          module: 'report',
+          entity: Report,
+          row: {
+            id: 'rep1',
+            titulo: 'Relatório Abril',
+            mes: 4,
+            ano: 2026,
+            company: { razao_social: 'Co' },
+          },
+          expectedType: 'Relatório Mensal',
+        },
+        {
+          module: 'photographic_report',
+          entity: PhotographicReport,
+          row: {
+            id: 'pr1',
+            project_name: 'Inspeção Galpão',
+            unit_name: 'Unidade 2',
+            start_date: '2026-04-01',
+            status: PhotographicReportStatus.FINALIZADO,
+            company: { razao_social: 'Co' },
+          },
+          expectedType: 'Relatório Fotográfico',
+        },
+        {
+          module: 'checklist',
+          entity: Checklist,
+          row: {
+            id: 'c1',
+            titulo: 'Checklist Andaime',
+            data: '2026-04-01',
+            status: 'Conforme',
+            company: { razao_social: 'Co' },
+            site: { nome: 'Obra' },
+          },
+          expectedType: 'Checklist',
+        },
+        {
+          module: 'cat',
+          entity: Cat,
+          row: {
+            id: 'cat1',
+            numero: 'CAT-01',
+            data_ocorrencia: new Date('2026-04-01T12:00:00.000Z'),
+            status: 'aberta',
+            tipo: 'tipico',
+            gravidade: 'leve',
+            company: { razao_social: 'Co' },
+          },
+          expectedType: 'CAT — Comunicação de Acidente de Trabalho',
+        },
+        {
+          module: 'dossier',
+          entity: Site,
+          row: { id: 'site-1', nome: 'Obra Dossiê' },
+          expectedType: 'Dossiê de Documentos',
+        },
+        {
+          module: 'audit',
+          entity: Audit,
+          row: {
+            id: 'aud1',
+            titulo: 'Auditoria NR-12',
+            data_auditoria: '2026-04-01',
+            tipo_auditoria: 'interna',
+            company: { razao_social: 'Co' },
+            site: { nome: 'Obra' },
+          },
+          expectedType: 'Auditoria',
+        },
+        {
+          module: 'nonconformity',
+          entity: NonConformity,
+          row: {
+            id: 'nc1',
+            codigo_nc: 'NC-2026-14-ABCD1234',
+            data_identificacao: '2026-04-01',
+            status: 'Aberta',
+            company: { razao_social: 'Co' },
+          },
+          expectedType: 'Não Conformidade',
+        },
+        {
+          module: 'rdo',
+          entity: Rdo,
+          row: {
+            id: 'rdo1',
+            numero: 'RDO-01',
+            data: '2026-04-01',
+            status: 'aprovado',
+            company: { razao_social: 'Co' },
+            site: { nome: 'Obra' },
+          },
+          expectedType: 'RDO — Relatório Diário de Obra',
+        },
+      ];
+
+      for (const item of moduleCases) {
+        const repos = new Map<unknown, Record<string, jest.Mock>>([
+          [item.entity, { findOne: jest.fn().mockResolvedValue(item.row) }],
+          [
+            Company,
+            {
+              findOne: jest.fn().mockResolvedValue({ razao_social: 'Co' }),
+            },
+          ],
+        ]);
+        const { dataSource } = createDataSourceHarness(repos);
+        const docService = new DocumentRegistryService(
+          registryRepository,
+          versionRepository,
+          dataSource,
+          tenantService as TenantService,
+          documentBundleService as DocumentBundleService,
+          documentStorageService as DocumentStorageService,
+        );
+        queryBuilder.getOne.mockResolvedValue(
+          makeEntry({
+            module: item.module,
+            entity_id: String(item.row.id),
+            document_type: item.module === 'dossier' ? 'dossier-site' : 'pdf',
+            document_code: `CODE-${item.module.toUpperCase()}`,
+          }),
+        );
+
+        const res = await docService.validatePublicDocument({
+          code: `CODE-${item.module.toUpperCase()}`,
+          companyId: 'company-1',
+        });
+
+        expect(res).toMatchObject({
+          valid: true,
+          document: {
+            type_label: item.expectedType,
+            valid_until: null,
+          },
+        });
+      }
+
+      queryBuilder.getOne.mockResolvedValueOnce(null);
+      const { dataSource } = createDataSourceHarness(new Map());
+      const docService = new DocumentRegistryService(
+        registryRepository,
+        versionRepository,
+        dataSource,
+        tenantService as TenantService,
+        documentBundleService as DocumentBundleService,
+        documentStorageService as DocumentStorageService,
+      );
+      await expect(
+        docService.validatePublicDocument({
+          code: 'PT-OUTRO-TENANT',
+          companyId: 'company-2',
+        }),
+      ).resolves.toEqual({
+        valid: false,
+        message: 'Documento inválido ou não encontrado.',
+      });
+    });
   });
 });

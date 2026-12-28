@@ -24,6 +24,10 @@ import {
   DdsApprovalRecord,
 } from '../dds/entities/dds-approval-record.entity';
 import { Dds } from '../dds/entities/dds.entity';
+import {
+  buildPublicDocumentPayload,
+  type PublicDocumentValidationResponse,
+} from './public-document-validation.builder';
 
 type RegistryModule =
   | 'apr'
@@ -435,6 +439,43 @@ export class DocumentRegistryService {
           approval_summary: ddsArtifacts?.approvalSummary || null,
           dds: ddsArtifacts?.dds || null,
           approval_timeline: ddsArtifacts?.approvalTimeline || null,
+        };
+      },
+    );
+  }
+
+  async validatePublicDocument(input: {
+    code: string;
+    companyId: string;
+  }): Promise<PublicDocumentValidationResponse> {
+    return this.tenantService.run(
+      {
+        companyId: input.companyId,
+        isSuperAdmin: false,
+        siteScope: 'all',
+      },
+      async () => {
+        const normalizedCode = String(input.code || '')
+          .trim()
+          .toUpperCase();
+        const entry = await this.findByCode(normalizedCode, input.companyId);
+
+        if (!entry) {
+          return {
+            valid: false,
+            message: 'Documento inválido ou não encontrado.',
+          };
+        }
+
+        const document = await buildPublicDocumentPayload({
+          entry,
+          dataSource: this.dataSource,
+          registryRepository: this.registryRepository,
+        });
+
+        return {
+          valid: true,
+          document,
         };
       },
     );

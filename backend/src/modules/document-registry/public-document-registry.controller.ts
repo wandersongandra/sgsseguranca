@@ -62,14 +62,13 @@ export class PublicDocumentRegistryController {
         DOCUMENT_REGISTRY_VALIDATION_PORTALS,
       );
 
-      return this.documentRegistryService.validatePublicCode({
+      return this.documentRegistryService.validatePublicDocument({
         code: normalizedCode,
         companyId: payload.companyId,
       });
     } catch {
       return {
         valid: false,
-        code: normalizedCode,
         message: 'Código inválido ou expirado.',
       };
     }
