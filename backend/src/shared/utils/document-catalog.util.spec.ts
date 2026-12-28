@@ -17,7 +17,12 @@ describe('document-catalog.util', () => {
     };
 
     await expect(
-      assertActiveCatalogEntityId(repo, 'company-1', 'site-removed', 'Obra/setor'),
+      assertActiveCatalogEntityId(
+        repo,
+        'company-1',
+        'site-removed',
+        'Obra/setor',
+      ),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 

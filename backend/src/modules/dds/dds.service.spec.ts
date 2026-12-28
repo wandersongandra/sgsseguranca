@@ -2231,6 +2231,7 @@ describe('DdsService', () => {
   });
 
   it('update: mantém a obra já vinculada após remoção no catálogo, e rejeita nova obra removida com 400', async () => {
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([]);
     repository.findOne.mockResolvedValue({
       id: 'dds-1',
       company_id: 'company-1',

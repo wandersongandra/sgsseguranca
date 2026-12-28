@@ -80,8 +80,10 @@ describe('RdoEditorModal — obra removida', () => {
         addServico={jest.fn()}
         removeServico={jest.fn()}
         updateServico={jest.fn()}
-        pendingActivityPhotos={[]}
-        setPendingActivityPhotos={jest.fn()}
+        getPendingActivityPhotos={jest.fn(() => [])}
+        onAddActivityPhotos={jest.fn()}
+        onRemoveActivityPhoto={jest.fn()}
+        resolveActivityPhotoSrc={jest.fn((photo) => photo)}
         addOcorrencia={jest.fn()}
         removeOcorrencia={jest.fn()}
         updateOcorrencia={jest.fn()}
@@ -126,8 +128,10 @@ describe('RdoEditorModal — obra removida', () => {
         addServico={jest.fn()}
         removeServico={jest.fn()}
         updateServico={jest.fn()}
-        pendingActivityPhotos={[]}
-        setPendingActivityPhotos={jest.fn()}
+        getPendingActivityPhotos={jest.fn(() => [])}
+        onAddActivityPhotos={jest.fn()}
+        onRemoveActivityPhoto={jest.fn()}
+        resolveActivityPhotoSrc={jest.fn((photo) => photo)}
         addOcorrencia={jest.fn()}
         removeOcorrencia={jest.fn()}
         updateOcorrencia={jest.fn()}

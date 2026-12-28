@@ -117,12 +117,19 @@ export function mergeSelectedRemovedList<
       Boolean(stored.deleted_at) || (catalogLoaded && !inActive);
 
     if (!includedIds.has(stored.id)) {
-      result.push(isRemoved ? { ...stored, isRemoved: true } : stored);
+      result.push(
+        isRemoved
+          ? ({ ...stored, isRemoved: true } as SelectableCatalogOption<T>)
+          : stored,
+      );
       includedIds.add(stored.id);
     } else if (isRemoved) {
       const idx = result.findIndex((entry) => entry.id === stored.id);
       if (idx >= 0) {
-        result[idx] = { ...result[idx], isRemoved: true };
+        result[idx] = {
+          ...result[idx],
+          isRemoved: true,
+        } as SelectableCatalogOption<T>;
       }
     }
   }

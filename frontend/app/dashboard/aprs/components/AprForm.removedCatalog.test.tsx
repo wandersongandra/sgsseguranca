@@ -107,6 +107,7 @@ jest.mock('@/services/aprsService', () => ({
     getLogs: jest.fn().mockResolvedValue([]),
     getVersionHistory: jest.fn().mockResolvedValue([]),
     listAprEvidences: jest.fn().mockResolvedValue([]),
+    listActivityTemplates: jest.fn().mockResolvedValue([]),
     getPdfAccess: jest.fn().mockResolvedValue({ hasFinalPdf: false }),
   },
 }));

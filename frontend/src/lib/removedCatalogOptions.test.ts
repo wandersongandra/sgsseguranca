@@ -1,4 +1,5 @@
 import { renderHook } from '@testing-library/react';
+import type { UseFormGetValues, UseFormSetValue } from 'react-hook-form';
 import {
   formatCatalogOptionLabel,
   mergeSelectedRemovedList,
@@ -24,15 +25,29 @@ describe('removedCatalogOptions', () => {
   });
 
   it('não exibe "(removido)" antes do catálogo terminar de carregar quando deleted_at não veio preenchido', () => {
+    const emptyActive: Array<{
+      id: string;
+      nome: string;
+      company_id: string;
+      deleted_at?: string | null;
+    }> = [];
     const stored = { id: 'site-1', nome: 'Obra A', company_id: 'c1' };
 
-    const loading = mergeSelectedRemovedOption([], stored, 'site-1', false);
+    const loading = mergeSelectedRemovedOption(emptyActive, stored, 'site-1', false);
     expect(loading).toHaveLength(1);
-    expect(loading[0].isRemoved).toBeFalsy();
-    expect(formatCatalogOptionLabel(loading[0].nome, loading[0].isRemoved)).toBe('Obra A');
+    const first = loading[0];
+    expect(first).toBeDefined();
+    expect(first?.isRemoved).toBeFalsy();
+    expect(formatCatalogOptionLabel(first?.nome, first?.isRemoved)).toBe('Obra A');
   });
 
   it('marca imediatamente como removido quando deleted_at está preenchido', () => {
+    const emptyActive: Array<{
+      id: string;
+      nome: string;
+      company_id: string;
+      deleted_at?: string | null;
+    }> = [];
     const stored = {
       id: 'site-old',
       nome: 'Obra Deletada',
@@ -40,9 +55,11 @@ describe('removedCatalogOptions', () => {
       deleted_at: '2026-01-01T00:00:00.000Z',
     };
 
-    const result = mergeSelectedRemovedOption([], stored, 'site-old', false);
-    expect(result[0].isRemoved).toBe(true);
-    expect(formatCatalogOptionLabel(result[0].nome, result[0].isRemoved)).toBe(
+    const result = mergeSelectedRemovedOption(emptyActive, stored, 'site-old', false);
+    const first = result[0];
+    expect(first).toBeDefined();
+    expect(first?.isRemoved).toBe(true);
+    expect(formatCatalogOptionLabel(first?.nome, first?.isRemoved)).toBe(
       'Obra Deletada (removido)',
     );
   });
@@ -71,8 +88,10 @@ describe('removedCatalogOptions', () => {
   });
 
   it('reconcilia valor de select nativo no RHF quando opções carregam depois do reset', () => {
-    const setValue = jest.fn();
-    const getValues = jest.fn(() => 'site-late');
+    const setValueMock = jest.fn();
+    const getValuesMock = jest.fn(() => 'site-late');
+    const setValue = setValueMock as unknown as UseFormSetValue<{ site_id: string }>;
+    const getValues = getValuesMock as unknown as UseFormGetValues<{ site_id: string }>;
     const options: Array<{ id: string }> = [];
 
     const { rerender } = renderHook(
@@ -80,11 +99,11 @@ describe('removedCatalogOptions', () => {
       { initialProps: { items: options } },
     );
 
-    expect(setValue).not.toHaveBeenCalled();
+    expect(setValueMock).not.toHaveBeenCalled();
 
     rerender({ items: [{ id: 'site-late' }] });
 
-    expect(setValue).toHaveBeenCalledWith('site_id', 'site-late', {
+    expect(setValueMock).toHaveBeenCalledWith('site_id', 'site-late', {
       shouldDirty: false,
       shouldTouch: false,
       shouldValidate: false,

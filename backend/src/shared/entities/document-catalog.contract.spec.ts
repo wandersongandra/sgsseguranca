@@ -9,9 +9,20 @@ const SRC = join(__dirname, '..', '..');
  */
 const SITE_TARGET_ALLOWED = [
   'modules/companies/entities/company.entity.ts',
-  'modules/users/entities/user.entity.ts',
   'modules/users/entities/user-site.entity.ts',
+  'modules/users/entities/user.entity.ts',
 ];
+
+const TARGET_MATCHERS = {
+  Site: /\(\s*\)\s*=>\s*Site\b/,
+  Risk: /\(\s*\)\s*=>\s*Risk\b/,
+  Epi: /\(\s*\)\s*=>\s*Epi\b/,
+  Tool: /\(\s*\)\s*=>\s*Tool\b/,
+  Machine: /\(\s*\)\s*=>\s*Machine\b/,
+  Activity: /\(\s*\)\s*=>\s*Activity\b/,
+} as const;
+
+type CatalogTargetName = keyof typeof TARGET_MATCHERS;
 
 function listEntityFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -23,8 +34,8 @@ function listEntityFiles(directory: string): string[] {
   });
 }
 
-function findEntitiesTargeting(targetName: string): string[] {
-  const matcher = new RegExp(`\\(\\s*\\)\\s*=>\\s*${targetName}\\b`);
+function findEntitiesTargeting(targetName: CatalogTargetName): string[] {
+  const matcher = TARGET_MATCHERS[targetName];
   return listEntityFiles(SRC)
     .filter((filePath) => matcher.test(readFileSync(filePath, 'utf8')))
     .map((filePath) => relative(SRC, filePath).split(sep).join('/'))
@@ -36,7 +47,7 @@ describe('itens de catálogo em documentos', () => {
     expect(findEntitiesTargeting('Site')).toEqual(SITE_TARGET_ALLOWED);
   });
 
-  it.each(['Risk', 'Epi', 'Tool', 'Machine', 'Activity'])(
+  it.each<CatalogTargetName>(['Risk', 'Epi', 'Tool', 'Machine', 'Activity'])(
     'nenhuma entidade aponta diretamente para %s (deve usar Document%s)',
     (entityName) => {
       expect(findEntitiesTargeting(entityName)).toEqual([]);
@@ -49,40 +60,52 @@ describe('itens de catálogo em documentos', () => {
       docClass: 'DocumentSite',
       activeClass: 'Site',
       table: 'sites',
+      deletedAtPattern:
+        /class DocumentSite[\s\S]*?@Column\(\{[\s\S]*?deleted_at[\s\S]*?\}\)/,
     },
     {
       path: 'modules/risks/entities/risk.entity.ts',
       docClass: 'DocumentRisk',
       activeClass: 'Risk',
       table: 'risks',
+      deletedAtPattern:
+        /class DocumentRisk[\s\S]*?@Column\(\{[\s\S]*?deleted_at[\s\S]*?\}\)/,
     },
     {
       path: 'modules/epis/entities/epi.entity.ts',
       docClass: 'DocumentEpi',
       activeClass: 'Epi',
       table: 'epis',
+      deletedAtPattern:
+        /class DocumentEpi[\s\S]*?@Column\(\{[\s\S]*?deleted_at[\s\S]*?\}\)/,
     },
     {
       path: 'modules/tools/entities/tool.entity.ts',
       docClass: 'DocumentTool',
       activeClass: 'Tool',
       table: 'tools',
+      deletedAtPattern:
+        /class DocumentTool[\s\S]*?@Column\(\{[\s\S]*?deleted_at[\s\S]*?\}\)/,
     },
     {
       path: 'modules/machines/entities/machine.entity.ts',
       docClass: 'DocumentMachine',
       activeClass: 'Machine',
       table: 'machines',
+      deletedAtPattern:
+        /class DocumentMachine[\s\S]*?@Column\(\{[\s\S]*?deleted_at[\s\S]*?\}\)/,
     },
     {
       path: 'modules/activities/entities/activity.entity.ts',
       docClass: 'DocumentActivity',
       activeClass: 'Activity',
       table: 'activities',
+      deletedAtPattern:
+        /class DocumentActivity[\s\S]*?@Column\(\{[\s\S]*?deleted_at[\s\S]*?\}\)/,
     },
   ])(
     '$docClass é declarada antes de $activeClass com synchronize: false em $path',
-    ({ path, docClass, activeClass, table }) => {
+    ({ path, docClass, activeClass, table, deletedAtPattern }) => {
       const content = readFileSync(join(SRC, path), 'utf8');
       const docDecorator = `@Entity('${table}', { synchronize: false })`;
       const docIndex = content.indexOf(`export class ${docClass}`);
@@ -91,11 +114,7 @@ describe('itens de catálogo em documentos', () => {
       expect(content).toContain(docDecorator);
       expect(docIndex).toBeGreaterThan(-1);
       expect(activeIndex).toBeGreaterThan(docIndex);
-      expect(content).toMatch(
-        new RegExp(
-          `class ${docClass}[\\s\\S]*?@Column\\(\\{[\\s\\S]*?deleted_at[\\s\\S]*?\\}\\)`,
-        ),
-      );
+      expect(content).toMatch(deletedAtPattern);
     },
   );
 

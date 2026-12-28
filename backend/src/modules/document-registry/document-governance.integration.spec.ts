@@ -14,7 +14,10 @@ import { Apr, AprStatus } from '../aprs/entities/apr.entity';
 import { AprLog } from '../aprs/entities/apr-log.entity';
 import { AprRiskEvidence } from '../aprs/entities/apr-risk-evidence.entity';
 import { AprRiskItem } from '../aprs/entities/apr-risk-item.entity';
-import { Activity, DocumentActivity } from '../activities/entities/activity.entity';
+import {
+  Activity,
+  DocumentActivity,
+} from '../activities/entities/activity.entity';
 import type { AuditService } from '../audit-trail/audit.service';
 import { AuditLog } from '../audit-trail/entities/audit-log.entity';
 import { Audit } from '../audits/entities/audit.entity';

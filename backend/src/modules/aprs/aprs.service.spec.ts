@@ -2281,10 +2281,16 @@ describe('AprsService', () => {
         participants: [],
         row_version: 2,
       };
-      aprRepository.findOne.mockResolvedValue(existingApr);
+      aprRepository.findOne.mockResolvedValue(
+        existingApr as unknown as ConfiguredApr,
+      );
       aprRepository.manager.query.mockResolvedValue([]);
 
-      const originalTransaction = aprRepository.manager.transaction;
+      const originalTransaction =
+        aprRepository.manager.transaction.getMockImplementation();
+      if (!originalTransaction) {
+        throw new Error('Mock padrão de transaction não encontrado.');
+      }
       const mockEntityRepo = (entity: unknown) => {
         if (entity === User) {
           return {
@@ -2309,12 +2315,13 @@ describe('AprsService', () => {
           return {
             exist: jest.fn().mockResolvedValue(false),
             count: jest.fn().mockResolvedValue(0),
-            findOne: jest.fn(({ withDeleted }: { withDeleted?: boolean } = {}) =>
-              Promise.resolve(
-                withDeleted
-                  ? { id: 'removed-extra', deleted_at: new Date() }
-                  : null,
-              ),
+            findOne: jest.fn(
+              ({ withDeleted }: { withDeleted?: boolean } = {}) =>
+                Promise.resolve(
+                  withDeleted
+                    ? { id: 'removed-extra', deleted_at: new Date() }
+                    : null,
+                ),
             ),
             find: jest.fn(({ withDeleted }: { withDeleted?: boolean } = {}) =>
               Promise.resolve(
@@ -2329,7 +2336,9 @@ describe('AprsService', () => {
       };
 
       aprRepository.manager.transaction.mockImplementation(
-        async (callback: (manager: TransactionManagerMock) => Promise<unknown>) =>
+        async (
+          callback: (manager: TransactionManagerMock) => Promise<unknown>,
+        ) =>
           originalTransaction(async (baseManager) => {
             const wrappedManager: TransactionManagerMock = {
               query: baseManager.query,
@@ -2345,33 +2354,39 @@ describe('AprsService', () => {
           }),
       );
 
-      await expect(
-        service.update(
-          'apr-1',
-          {
-            titulo: 'APR editada mantendo removidos',
-            site_id: 'site-removed',
-            activities: ['act-removed'],
-            risks: ['risk-removed'],
-            epis: ['epi-removed'],
-            tools: ['tool-removed'],
-            machines: ['mach-removed'],
-          },
-          'user-1',
-        ),
-      ).resolves.toBeTruthy();
+      try {
+        await expect(
+          service.update(
+            'apr-1',
+            {
+              titulo: 'APR editada mantendo removidos',
+              site_id: 'site-removed',
+              activities: ['act-removed'],
+              risks: ['risk-removed'],
+              epis: ['epi-removed'],
+              tools: ['tool-removed'],
+              machines: ['mach-removed'],
+            },
+            'user-1',
+          ),
+        ).resolves.toBeTruthy();
 
-      await expect(
-        service.update(
-          'apr-1',
-          { risks: ['risk-removed', 'risk-removed-extra'] },
-          'user-1',
-        ),
-      ).rejects.toBeInstanceOf(BadRequestException);
+        await expect(
+          service.update(
+            'apr-1',
+            { risks: ['risk-removed', 'risk-removed-extra'] },
+            'user-1',
+          ),
+        ).rejects.toBeInstanceOf(BadRequestException);
 
-      await expect(
-        service.update('apr-1', { site_id: 'site-removed-extra' }, 'user-1'),
-      ).rejects.toBeInstanceOf(BadRequestException);
+        await expect(
+          service.update('apr-1', { site_id: 'site-removed-extra' }, 'user-1'),
+        ).rejects.toBeInstanceOf(BadRequestException);
+      } finally {
+        aprRepository.manager.transaction.mockImplementation(
+          originalTransaction,
+        );
+      }
     });
   });
 });

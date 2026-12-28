@@ -37,7 +37,11 @@ export async function assertActiveCatalogEntityId<
     return null;
   }
 
-  if (hasMethod(repo, 'exist') && !options?.checkStatus && !options?.loadEntity) {
+  if (
+    hasMethod(repo, 'exist') &&
+    !options?.checkStatus &&
+    !options?.loadEntity
+  ) {
     const exists = await repo.exist({
       where: { id, company_id: companyId } as never,
     });

@@ -365,8 +365,7 @@ export class DidsService {
     await this.assertRelationsBelongToCompany({
       companyId: did.company_id,
       siteId: rest.site_id ?? did.site_id,
-      skipSiteCheck:
-        rest.site_id === undefined || rest.site_id === did.site_id,
+      skipSiteCheck: rest.site_id === undefined || rest.site_id === did.site_id,
       responsavelId: rest.responsavel_id ?? did.responsavel_id,
       participantIds,
       alreadyInDocument: [did.responsavel_id, ...this.getParticipantIds(did)],

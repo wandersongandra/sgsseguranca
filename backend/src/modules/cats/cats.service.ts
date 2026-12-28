@@ -1316,7 +1316,9 @@ export class CatsService {
         scope.companyId,
         payload.site_id,
         'Obra/setor',
-        { missingMessage: 'Obra/setor informado não pertence à empresa atual.' },
+        {
+          missingMessage: 'Obra/setor informado não pertence à empresa atual.',
+        },
       );
     }
 
