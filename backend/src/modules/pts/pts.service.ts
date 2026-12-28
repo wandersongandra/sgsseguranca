@@ -64,6 +64,7 @@ import {
   OffsetPage,
   toOffsetPage,
 } from '../../shared/utils/offset-pagination.util';
+import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
 import { DocumentBundleService } from '../../shared/services/document-bundle.service';
 import {
   CursorPaginatedResponse,
@@ -584,11 +585,18 @@ export class PtsService {
       return;
     }
 
-    const exists = await (manager ?? this.ptsRepository.manager)
-      .getRepository(entity)
-      .exist({
-        where: { id, company_id: companyId } as never,
+    const repo = (manager ?? this.ptsRepository.manager).getRepository(entity);
+    if (entity === (Site as unknown)) {
+      await assertActiveCatalogEntityId(repo, companyId, id, 'Obra/setor', {
+        missingError: 'not_found',
+        missingMessage: 'Referência não encontrada.',
       });
+      return;
+    }
+
+    const exists = await repo.exist({
+      where: { id, company_id: companyId } as never,
+    });
 
     if (!exists) {
       throw new NotFoundException('Referência não encontrada.');
@@ -692,6 +700,7 @@ export class PtsService {
     input: {
       companyId: string;
       siteId?: string | null;
+      skipSiteCheck?: boolean;
       aprId?: string | null;
       responsavelId?: string | null;
       auditadoPorId?: string | null;
@@ -701,12 +710,14 @@ export class PtsService {
     manager?: EntityManager,
   ): Promise<void> {
     await Promise.all([
-      this.assertCompanyScopedEntityId(
-        Site,
-        input.companyId,
-        input.siteId,
-        manager,
-      ),
+      input.skipSiteCheck
+        ? Promise.resolve()
+        : this.assertCompanyScopedEntityId(
+            Site,
+            input.companyId,
+            input.siteId,
+            manager,
+          ),
       this.assertCompanyScopedEntityId(
         Apr,
         input.companyId,
@@ -1343,6 +1354,9 @@ export class PtsService {
     return {
       companyId: pt.company_id,
       siteId: updateFields.site_id ?? pt.site_id,
+      skipSiteCheck:
+        updateFields.site_id === undefined ||
+        updateFields.site_id === pt.site_id,
       aprId:
         updateFields.apr_id !== undefined ? updateFields.apr_id : pt.apr_id,
       responsavelId: keepIfRemoved(

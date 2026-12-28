@@ -1,10 +1,11 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { QueryFailedError, Repository } from 'typeorm';
 import { ServiceOrdersService } from './service-orders.service';
 import { ServiceOrder } from './entities/service-order.entity';
 import { StaleEntityVersionException } from '../../shared/database/row-version.util';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { User } from '../users/entities/user.entity';
+import { Site } from '../sites/entities/site.entity';
 import * as documentNumberRetry from '../../shared/utils/document-number-retry.util';
 
 describe('ServiceOrdersService', () => {
@@ -610,5 +611,76 @@ describe('ServiceOrdersService', () => {
 
     expect(repository.softDelete).toHaveBeenCalledWith('os-1');
     expect(repository.remove).not.toHaveBeenCalled();
+  });
+
+  describe('preservação de obra removida do catálogo', () => {
+    it('update() mantém a obra removida já vinculada à OS sem revalidar o catálogo', async () => {
+      const sitesRepository = {
+        exist: jest.fn(),
+        findOne: jest.fn(),
+      };
+      const scopedTenant = {
+        getTenantId: jest.fn(() => 'company-1'),
+        getContext: jest.fn(() => ({
+          companyId: 'company-1',
+          siteScope: 'all',
+          isSuperAdmin: true,
+        })),
+        run: jest.fn((_ctx: unknown, cb: () => unknown) => cb()),
+      } as unknown as TenantService;
+      const svc = new ServiceOrdersService(
+        repository as unknown as Repository<ServiceOrder>,
+        scopedTenant,
+        sitesRepository as unknown as Repository<Site>,
+      );
+
+      repository.findOne.mockResolvedValueOnce({
+        id: 'os-1',
+        company_id: 'company-1',
+        site_id: 'site-removed',
+        row_version: 1,
+      });
+      lockRepository.findOne.mockResolvedValueOnce({
+        id: 'os-1',
+        row_version: 1,
+      });
+
+      const updated = await svc.update('os-1', {
+        site_id: 'site-removed',
+        titulo: 'OS mantida',
+      });
+
+      expect(updated.site_id).toBe('site-removed');
+      expect(sitesRepository.exist).not.toHaveBeenCalled();
+    });
+
+    it('create() rejeita com 400 quando a obra informada foi removida do catálogo', async () => {
+      const sitesRepository = {
+        exist: jest.fn().mockResolvedValueOnce(false),
+        findOne: jest.fn().mockResolvedValueOnce({
+          id: 'site-removed',
+          company_id: 'company-1',
+          deleted_at: new Date('2026-01-01T00:00:00.000Z'),
+        }),
+      };
+      const scopedTenant = {
+        getTenantId: jest.fn(() => 'company-1'),
+        getContext: jest.fn(() => ({
+          companyId: 'company-1',
+          siteScope: 'all',
+          isSuperAdmin: true,
+        })),
+        run: jest.fn((_ctx: unknown, cb: () => unknown) => cb()),
+      } as unknown as TenantService;
+      const svc = new ServiceOrdersService(
+        repository as unknown as Repository<ServiceOrder>,
+        scopedTenant,
+        sitesRepository as unknown as Repository<Site>,
+      );
+
+      await expect(
+        svc.create({ ...baseDto, site_id: 'site-removed' }),
+      ).rejects.toThrow(BadRequestException);
+    });
   });
 });

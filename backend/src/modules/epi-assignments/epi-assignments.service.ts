@@ -27,6 +27,7 @@ import {
   normalizeOffsetPagination,
   toOffsetPage,
 } from '../../shared/utils/offset-pagination.util';
+import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
 import { Epi } from '../epis/entities/epi.entity';
 import { Site } from '../sites/entities/site.entity';
 import { User } from '../users/entities/user.entity';
@@ -99,18 +100,30 @@ export class EpiAssignmentsService {
     // actors bypass the site-scope check above but must still not reference
     // sites from other tenants).
     if (effectiveSiteId) {
-      const site = await this.sitesRepository.findOne({
-        where: { id: effectiveSiteId, company_id: companyId },
-      });
-      if (!site) {
-        throw new NotFoundException('Obra não encontrada para esta empresa.');
-      }
+      await assertActiveCatalogEntityId(
+        this.sitesRepository,
+        companyId,
+        effectiveSiteId,
+        'Obra/setor',
+        {
+          missingError: 'not_found',
+          missingMessage: 'Obra não encontrada para esta empresa.',
+        },
+      );
     }
 
     const [epi, user] = await Promise.all([
-      this.episRepository.findOne({
-        where: { id: dto.epi_id, company_id: companyId },
-      }),
+      assertActiveCatalogEntityId(
+        this.episRepository,
+        companyId,
+        dto.epi_id,
+        'EPI',
+        {
+          loadEntity: true,
+          missingError: 'not_found',
+          missingMessage: 'EPI não encontrado para esta empresa.',
+        },
+      ),
       assertTenantOwnedUserReference(this.usersRepository, dto.user_id, scope),
     ]);
 

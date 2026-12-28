@@ -21,6 +21,7 @@ import { DocumentStorageService } from '../../shared/services/document-storage.s
 import { cleanupUploadedFile } from '../../shared/storage/storage-compensation.util';
 import { aoaToExcelBuffer } from '../../shared/utils/excel.util';
 import { Site } from '../sites/entities/site.entity';
+import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
 import { User } from '../users/entities/user.entity';
 import { CreateExpenseAdvanceDto } from './dto/create-expense-advance.dto';
 import { CreateExpenseItemDto } from './dto/create-expense-item.dto';
@@ -222,7 +223,9 @@ export class ExpensesService {
 
     if (dto.site_id) {
       this.assertRequestedSiteAllowed(dto.site_id, tenant);
-      await this.assertSiteBelongsToCompany(dto.site_id, report.company_id);
+      if (dto.site_id !== report.site_id) {
+        await this.assertSiteBelongsToCompany(dto.site_id, report.company_id);
+      }
       report.site_id = dto.site_id;
     }
 
@@ -753,12 +756,13 @@ export class ExpensesService {
     siteId: string,
     companyId: string,
   ): Promise<void> {
-    const exists = await this.sitesRepository.exist({
-      where: { id: siteId, company_id: companyId },
-    });
-    if (!exists) {
-      throw new BadRequestException('Obra não pertence ao tenant atual.');
-    }
+    await assertActiveCatalogEntityId(
+      this.sitesRepository,
+      companyId,
+      siteId,
+      'Obra',
+      { missingMessage: 'Obra não pertence ao tenant atual.' },
+    );
   }
 
   private assertValidPeriod(start: string, end: string): void {

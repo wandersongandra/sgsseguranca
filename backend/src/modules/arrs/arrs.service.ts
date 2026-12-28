@@ -32,6 +32,7 @@ import {
   findRemovedPeople,
   restoreRetainedNames,
 } from '../users/document-people';
+import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
 import { UserSite } from '../users/entities/user-site.entity';
 import {
   cleanupUploadedFile,
@@ -330,6 +331,8 @@ export class ArrsService {
         await this.assertRelationsBelongToCompany({
           companyId: locked.company_id,
           siteId: rest.site_id ?? locked.site_id,
+          skipSiteCheck:
+            rest.site_id === undefined || rest.site_id === locked.site_id,
           responsavelId: rest.responsavel_id ?? locked.responsavel_id,
           participantIds,
           alreadyInDocument: [locked.responsavel_id, ...currentParticipantIds],
@@ -792,6 +795,7 @@ export class ArrsService {
   private async assertRelationsBelongToCompany(input: {
     companyId: string;
     siteId: string;
+    skipSiteCheck?: boolean;
     responsavelId: string;
     participantIds: string[];
     /** Pessoas que já estão no documento: ficam nele depois de sair do cadastro. */
@@ -804,7 +808,9 @@ export class ArrsService {
     const toCheck = (ids: string[]) =>
       ids.filter((id) => !removedPeople.has(id));
 
-    await this.assertSiteBelongsToCompany(input.siteId, input.companyId);
+    if (!input.skipSiteCheck) {
+      await this.assertSiteBelongsToCompany(input.siteId, input.companyId);
+    }
     await this.assertUsersBelongToCompany(
       toCheck([input.responsavelId]),
       input.companyId,
@@ -823,16 +829,16 @@ export class ArrsService {
     siteId: string,
     companyId: string,
   ): Promise<void> {
-    const site = await this.arrRepository.manager.getRepository(Site).findOne({
-      where: { id: siteId, company_id: companyId },
-      select: ['id'],
-    });
-
-    if (!site) {
-      throw new BadRequestException(
-        'O site informado não pertence à empresa atual do documento.',
-      );
-    }
+    await assertActiveCatalogEntityId(
+      this.arrRepository.manager.getRepository(Site),
+      companyId,
+      siteId,
+      'Obra/setor',
+      {
+        missingMessage:
+          'O site informado não pertence à empresa atual do documento.',
+      },
+    );
   }
 
   private async assertUsersBelongToCompany(

@@ -3843,6 +3843,7 @@ export class DashboardDocumentPendenciesService {
     const sites = await this.sitesRepository.find({
       where: { id: In(siteIds) },
       select: ['id', 'nome'],
+      withDeleted: true,
     });
     return new Map(sites.map((site) => [site.id, site.nome]));
   }

@@ -52,6 +52,10 @@ import {
   OffsetPage,
   toOffsetPage,
 } from '../../shared/utils/offset-pagination.util';
+import {
+  assertActiveCatalogEntityId,
+  assertActiveCatalogEntityIds,
+} from '../../shared/utils/document-catalog.util';
 import { DocumentBundleService } from '../../shared/services/document-bundle.service';
 import { plainToClass } from 'class-transformer';
 import { AprListItemDto } from './dto/apr-list-item.dto';
@@ -1000,6 +1004,16 @@ export class AprsService {
       return;
     }
 
+    if (entity !== (User as unknown)) {
+      await assertActiveCatalogEntityId(
+        manager.getRepository(entity),
+        companyId,
+        id,
+        label,
+      );
+      return;
+    }
+
     const exists = await manager.getRepository(entity).exist({
       where: { id, company_id: companyId } as never,
     });
@@ -1022,6 +1036,16 @@ export class AprsService {
   ): Promise<void> {
     const uniqueIds = Array.from(new Set((ids || []).filter(Boolean)));
     if (uniqueIds.length === 0) {
+      return;
+    }
+
+    if (entity !== (User as unknown)) {
+      await assertActiveCatalogEntityIds(
+        manager.getRepository(entity),
+        companyId,
+        uniqueIds,
+        label,
+      );
       return;
     }
 
@@ -1096,6 +1120,7 @@ export class AprsService {
     manager?: EntityManager;
     companyId: string;
     siteId?: string | null;
+    skipSiteCheck?: boolean;
     elaboradorId?: string | null;
     auditadoPorId?: string | null;
     activities?: string[];
@@ -1106,13 +1131,15 @@ export class AprsService {
     participants?: string[];
   }): Promise<void> {
     const manager = input.manager ?? this.aprsRepository.manager;
-    await this.assertCompanyScopedEntityId(
-      manager,
-      Site,
-      input.companyId,
-      input.siteId,
-      'Site',
-    );
+    if (!input.skipSiteCheck) {
+      await this.assertCompanyScopedEntityId(
+        manager,
+        Site,
+        input.companyId,
+        input.siteId,
+        'Site',
+      );
+    }
     await this.assertCompanyScopedEntityId(
       manager,
       User,
@@ -1966,21 +1993,29 @@ export class AprsService {
             );
         }
 
+        const existingIds = (items: Array<{ id: string }> | undefined) =>
+          new Set((items ?? []).map((item) => item.id));
+        const onlyNewIds = (
+          requested: string[] | undefined,
+          existing: Set<string>,
+        ) => requested?.filter((itemId) => !existing.has(itemId));
+
         await this.validateRelatedEntityScope({
           manager,
           companyId: apr.company_id,
           siteId: effectiveSiteId,
+          skipSiteCheck: effectiveSiteId === apr.site_id,
           elaboradorId: keepIfRemoved(next.elaborador_id ?? apr.elaborador_id),
           auditadoPorId: keepIfRemoved(
             next.auditado_por_id !== undefined
               ? next.auditado_por_id
               : apr.auditado_por_id,
           ),
-          activities,
-          risks,
-          epis,
-          tools,
-          machines,
+          activities: onlyNewIds(activities, existingIds(apr.activities)),
+          risks: onlyNewIds(risks, existingIds(apr.risks)),
+          epis: onlyNewIds(epis, existingIds(apr.epis)),
+          tools: onlyNewIds(tools, existingIds(apr.tools)),
+          machines: onlyNewIds(machines, existingIds(apr.machines)),
           participants: participantsForScopeCheck,
         });
 

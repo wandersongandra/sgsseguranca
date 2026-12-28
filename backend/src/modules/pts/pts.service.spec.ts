@@ -3353,4 +3353,76 @@ describe('PtsService', () => {
       );
     });
   });
+
+  describe('preservação de obra removida do catálogo', () => {
+    it('update() mantém a obra removida já vinculada à PT sem revalidar o catálogo', async () => {
+      const siteRepo = {
+        exist: jest.fn().mockResolvedValue(false),
+        findOne: jest.fn().mockResolvedValue({
+          id: 'site-removed',
+          company_id: 'company-1',
+          deleted_at: new Date('2026-01-01T00:00:00.000Z'),
+        }),
+      };
+      const prevImpl = getRepositoryMock.getMockImplementation();
+      getRepositoryMock.mockImplementation((entity: unknown) =>
+        entity === Site ? siteRepo : prevImpl?.(entity),
+      );
+      ptsRepository.findOne.mockResolvedValue({
+        id: 'pt-1',
+        company_id: 'company-1',
+        site_id: 'site-removed',
+        status: PtStatus.PENDENTE,
+        pdf_file_key: null,
+        probability: 2,
+        severity: 2,
+        exposure: 2,
+        residual_risk: 'LOW',
+        control_evidence: false,
+        executantes: [],
+      } as unknown as Pt);
+
+      const saved = await service.update('pt-1', {
+        titulo: 'PT atualizada com obra removida',
+        site_id: 'site-removed',
+      });
+
+      expect(saved.site_id).toBe('site-removed');
+      expect(siteRepo.exist).not.toHaveBeenCalled();
+    });
+
+    it('update() rejeita com 400 ao tentar mover a PT para obra removida do catálogo', async () => {
+      const siteRepo = {
+        exist: jest.fn().mockResolvedValue(false),
+        findOne: jest.fn().mockResolvedValue({
+          id: 'site-other-removed',
+          company_id: 'company-1',
+          deleted_at: new Date('2026-01-01T00:00:00.000Z'),
+        }),
+      };
+      const prevImpl = getRepositoryMock.getMockImplementation();
+      getRepositoryMock.mockImplementation((entity: unknown) =>
+        entity === Site ? siteRepo : prevImpl?.(entity),
+      );
+      ptsRepository.findOne.mockResolvedValue({
+        id: 'pt-1',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        status: PtStatus.PENDENTE,
+        pdf_file_key: null,
+        probability: 2,
+        severity: 2,
+        exposure: 2,
+        residual_risk: 'LOW',
+        control_evidence: false,
+        executantes: [],
+      } as unknown as Pt);
+
+      await expect(
+        service.update('pt-1', {
+          site_id: 'site-other-removed',
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
 });

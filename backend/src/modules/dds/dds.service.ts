@@ -70,6 +70,7 @@ import { FORENSIC_EVENT_TYPES } from '../forensic-trail/forensic-trail.constants
 import { MetricsService } from '../../shared/observability/metrics.service';
 import { Counter } from '@opentelemetry/api';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
+import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
 
 export const DDS_DOMAIN_METRICS = 'DDS_DOMAIN_METRICS';
 
@@ -1425,6 +1426,7 @@ export class DdsService {
     await this.assertRelationsBelongToCompany({
       companyId: dds.company_id,
       siteId,
+      skipSiteCheck: siteId === dds.site_id,
       facilitatorId: requestedFields.facilitador_id ?? dds.facilitador_id,
       participantIds,
       auditorId: dds.auditado_por_id ?? undefined,
@@ -2042,6 +2044,7 @@ export class DdsService {
   private async assertRelationsBelongToCompany(input: {
     companyId: string;
     siteId: string;
+    skipSiteCheck?: boolean;
     facilitatorId: string;
     participantIds: string[];
     auditorId?: string;
@@ -2056,7 +2059,9 @@ export class DdsService {
       ids.filter((id) => !removedPeople.has(id));
 
     const checks: Promise<void>[] = [
-      this.assertSiteBelongsToCompany(input.siteId, input.companyId),
+      input.skipSiteCheck
+        ? Promise.resolve()
+        : this.assertSiteBelongsToCompany(input.siteId, input.companyId),
       this.assertUsersBelongToCompany(
         toCheck([input.facilitatorId]),
         input.companyId,
@@ -2094,13 +2099,13 @@ export class DdsService {
     siteId: string,
     companyId: string,
   ): Promise<void> {
-    const site = await this.ddsRepository.manager.getRepository(Site).findOne({
-      where: { id: siteId, company_id: companyId },
-      select: ['id'],
-    });
-    if (!site) {
-      throw new NotFoundException('Referência não encontrada.');
-    }
+    await assertActiveCatalogEntityId(
+      this.ddsRepository.manager.getRepository(Site),
+      companyId,
+      siteId,
+      'Obra/setor',
+      { missingError: 'not_found' },
+    );
   }
 
   private resolveRequiredSiteId(

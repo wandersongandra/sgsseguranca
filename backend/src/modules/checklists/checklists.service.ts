@@ -112,6 +112,8 @@ import {
 } from '../../shared/dto/governed-pdf-access-response.dto';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { findRemovedPeople } from '../users/document-people';
+import { Site } from '../sites/entities/site.entity';
+import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
 
 type ChecklistPdfAccessAvailability = GovernedPdfAccessAvailability;
 type ChecklistPdfAccessResponse = GovernedPdfAccessResponseDto;
@@ -1944,6 +1946,7 @@ export class ChecklistsService {
     },
     /** Pessoas que já estavam no checklist e saíram do cadastro. */
     removedPeople: Set<string> = new Set(),
+    options?: { skipSiteCheck?: boolean },
   ) {
     if (!checklist.company_id) {
       throw new BadRequestException(
@@ -1954,8 +1957,33 @@ export class ChecklistsService {
     const findPerson = (id?: string | null) =>
       id && !removedPeople.has(id) ? this.usersService.findOne(id) : null;
 
+    const validateSite = async () => {
+      if (options?.skipSiteCheck || !checklist.site_id) {
+        return null;
+      }
+      try {
+        return await this.sitesService.findOne(checklist.site_id);
+      } catch (error) {
+        const siteRepo =
+          typeof this.checklistsRepository?.manager?.getRepository ===
+          'function'
+            ? this.checklistsRepository.manager.getRepository(Site)
+            : null;
+        if (siteRepo && typeof siteRepo.findOne === 'function') {
+          await assertActiveCatalogEntityId(
+            siteRepo,
+            checklist.company_id!,
+            checklist.site_id,
+            'Obra/setor',
+            { missingError: 'not_found' },
+          );
+        }
+        throw error;
+      }
+    };
+
     await Promise.all([
-      checklist.site_id ? this.sitesService.findOne(checklist.site_id) : null,
+      validateSite(),
       findPerson(checklist.inspetor_id),
       findPerson(checklist.auditado_por_id),
     ]);
@@ -2567,6 +2595,7 @@ export class ChecklistsService {
       this.getGovernedChecklistPhotoEntries(checklist);
     const previousMaterialSnapshot =
       this.buildChecklistMaterialSnapshot(checklist);
+    const previousSiteId = checklist.site_id;
 
     if (updateChecklistDto.titulo !== undefined) {
       checklist.titulo = updateChecklistDto.titulo
@@ -2664,7 +2693,11 @@ export class ChecklistsService {
       status: updateChecklistDto.status ?? checklist.status,
     });
     this.assertChecklistExecutionRequirements(checklist);
-    await this.validateChecklistRelations(checklist, removedPeople);
+    await this.validateChecklistRelations(checklist, removedPeople, {
+      skipSiteCheck:
+        updateChecklistDto.site_id === undefined ||
+        updateChecklistDto.site_id === previousSiteId,
+    });
     // Sem a conferência, o `save` da linha inteira reverteria colunas gravadas
     // por outra requisição entre a leitura e esta gravação (PDF final, fotos
     // anexadas, status).

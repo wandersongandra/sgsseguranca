@@ -30,6 +30,7 @@ function makeService(overrides: {
   tenantId?: string;
   assignmentsRepository?: Partial<Repository<EpiAssignment>>;
   episRepository?: Partial<Repository<Epi>>;
+  sitesRepository?: { findOne: jest.Mock };
   usersRepository?: Partial<Repository<User>>;
   auditService?: AuditService;
 }) {
@@ -97,7 +98,7 @@ function makeService(overrides: {
   return new EpiAssignmentsService(
     assignmentsRepository,
     episRepository,
-    {} as never, // sitesRepository — not needed for these unit tests
+    (overrides.sitesRepository ?? {}) as never,
     usersRepository,
     tenantService,
     signatureTimestampService,
@@ -129,6 +130,64 @@ describe('EpiAssignmentsService', () => {
       ).rejects.toThrow(NotFoundException);
     });
 
+    it('throws BadRequestException (400) when EPI was removed from catalog', async () => {
+      const service = makeService({
+        episRepository: {
+          findOne: jest.fn(({ withDeleted }: { withDeleted?: boolean } = {}) =>
+            Promise.resolve(
+              withDeleted
+                ? ({ id: 'epi-removed', deleted_at: new Date() } as Epi)
+                : null,
+            ),
+          ),
+        },
+        usersRepository: { findOne: jest.fn().mockResolvedValue({ id: 'u1' }) },
+      });
+
+      await expect(
+        service.create({
+          epi_id: 'epi-removed',
+          user_id: 'u1',
+          assinatura_entrega: {
+            signature_data: 'data',
+            signer_name: 'Test',
+            signature_type: 'drawn',
+          },
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('throws BadRequestException (400) when site was removed from catalog', async () => {
+      const service = makeService({
+        sitesRepository: {
+          findOne: jest.fn(({ withDeleted }: { withDeleted?: boolean } = {}) =>
+            Promise.resolve(
+              withDeleted
+                ? { id: 'site-removed', deleted_at: new Date() }
+                : null,
+            ),
+          ),
+        },
+        episRepository: {
+          findOne: jest.fn().mockResolvedValue({ id: 'epi-1', status: true }),
+        },
+        usersRepository: { findOne: jest.fn().mockResolvedValue({ id: 'u1' }) },
+      });
+
+      await expect(
+        service.create({
+          epi_id: 'epi-1',
+          user_id: 'u1',
+          site_id: 'site-removed',
+          assinatura_entrega: {
+            signature_data: 'data',
+            signer_name: 'Test',
+            signature_type: 'drawn',
+          },
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
     it('throws NotFoundException when user does not belong to the company', async () => {
       const mockEpi = { id: 'epi-1', ca: 'CA-001', validade_ca: null };
       const service = makeService({
@@ -147,6 +206,64 @@ describe('EpiAssignmentsService', () => {
           },
         }),
       ).rejects.toThrow(NotFoundException);
+    });
+
+    it('throws BadRequestException (400) when EPI was removed from catalog', async () => {
+      const service = makeService({
+        episRepository: {
+          findOne: jest.fn(({ withDeleted }: { withDeleted?: boolean } = {}) =>
+            Promise.resolve(
+              withDeleted
+                ? ({ id: 'epi-removed', deleted_at: new Date() } as Epi)
+                : null,
+            ),
+          ),
+        },
+        usersRepository: { findOne: jest.fn().mockResolvedValue({ id: 'u1' }) },
+      });
+
+      await expect(
+        service.create({
+          epi_id: 'epi-removed',
+          user_id: 'u1',
+          assinatura_entrega: {
+            signature_data: 'data',
+            signer_name: 'Test',
+            signature_type: 'drawn',
+          },
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('throws BadRequestException (400) when site was removed from catalog', async () => {
+      const service = makeService({
+        sitesRepository: {
+          findOne: jest.fn(({ withDeleted }: { withDeleted?: boolean } = {}) =>
+            Promise.resolve(
+              withDeleted
+                ? { id: 'site-removed', deleted_at: new Date() }
+                : null,
+            ),
+          ),
+        },
+        episRepository: {
+          findOne: jest.fn().mockResolvedValue({ id: 'epi-1', status: true }),
+        },
+        usersRepository: { findOne: jest.fn().mockResolvedValue({ id: 'u1' }) },
+      });
+
+      await expect(
+        service.create({
+          epi_id: 'epi-1',
+          user_id: 'u1',
+          site_id: 'site-removed',
+          assinatura_entrega: {
+            signature_data: 'data',
+            signer_name: 'Test',
+            signature_type: 'drawn',
+          },
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('creates assignment with status entregue and sets entregue_em', async () => {

@@ -15,6 +15,8 @@ import { lockAndAssertRowVersion } from '../../shared/database/row-version.util'
 import { CreateAuditDto } from './dto/create-audit.dto';
 import { UpdateAuditDto } from './dto/create-audit.dto';
 import { User } from '../users/entities/user.entity';
+import { Site } from '../sites/entities/site.entity';
+import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
 import {
   normalizeOffsetPagination,
   OffsetPage,
@@ -92,6 +94,9 @@ export class AuditsService {
     @Inject(forwardRef(() => SignaturesService))
     private readonly signaturesService: SignaturesService,
     @Optional() private readonly tenantService?: TenantService,
+    @Optional()
+    @InjectRepository(Site)
+    private readonly sitesRepository?: Repository<Site>,
   ) {
     this.tenantRepo = tenantRepositoryFactory.wrap(this.auditsRepository);
   }
@@ -433,6 +438,14 @@ export class AuditsService {
     this.assertCompanyScope(companyId, scope);
     const normalizedAudit = this.normalizeAuditPayload(createAuditDto);
     this.assertSiteAllowed(normalizedAudit.site_id, scope);
+    if (this.sitesRepository) {
+      await assertActiveCatalogEntityId(
+        this.sitesRepository,
+        scope.companyId,
+        normalizedAudit.site_id,
+        'Obra/setor',
+      );
+    }
     await this.assertAuditorAllowed(
       normalizedAudit.auditor_id,
       normalizedAudit.site_id,
@@ -581,6 +594,14 @@ export class AuditsService {
     const scope = this.getSiteAccessScopeOrThrow();
     const normalizedAudit = this.normalizeAuditPayload(updateAuditDto);
     this.assertSiteAllowed(normalizedAudit.site_id, scope);
+    if (this.sitesRepository && normalizedAudit.site_id !== audit.site_id) {
+      await assertActiveCatalogEntityId(
+        this.sitesRepository,
+        audit.company_id,
+        normalizedAudit.site_id,
+        'Obra/setor',
+      );
+    }
     if (audit.pdf_file_key) {
       throw new BadRequestException(
         'Auditoria com PDF final anexado. Edição bloqueada. Gere uma nova auditoria para alterar o documento.',

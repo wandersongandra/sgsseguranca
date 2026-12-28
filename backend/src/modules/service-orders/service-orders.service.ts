@@ -4,6 +4,7 @@ import {
   NotFoundException,
   BadRequestException,
   ForbiddenException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import {
@@ -15,6 +16,8 @@ import { QueryFailedError, Repository } from 'typeorm';
 import { jsonToExcelBuffer } from '../../shared/utils/excel.util';
 import { ServiceOrder } from './entities/service-order.entity';
 import { User } from '../users/entities/user.entity';
+import { Site } from '../sites/entities/site.entity';
+import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
 import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
 import { CreateServiceOrderDto } from './dto/create-service-order.dto';
 import { UpdateServiceOrderDto } from './dto/update-service-order.dto';
@@ -52,6 +55,9 @@ export class ServiceOrdersService {
     @InjectRepository(ServiceOrder)
     private readonly serviceOrdersRepository: Repository<ServiceOrder>,
     private readonly tenantService: TenantService,
+    @Optional()
+    @InjectRepository(Site)
+    private readonly sitesRepository?: Repository<Site>,
   ) {}
 
   private getTenantIdOrThrow(): string {
@@ -159,6 +165,14 @@ export class ServiceOrdersService {
       );
     }
     const siteId = this.resolveWritableSiteId(dto.site_id, scope);
+    if (siteId && this.sitesRepository) {
+      await assertActiveCatalogEntityId(
+        this.sitesRepository,
+        companyId,
+        siteId,
+        'Obra/setor',
+      );
+    }
     await assertTenantOwnedUserReference(
       this.serviceOrdersRepository.manager.getRepository(User),
       dto.responsavel_id,
@@ -304,6 +318,14 @@ export class ServiceOrdersService {
       scope.hasCompanyWideAccess ? dto.site_id : dto.site_id || order.site_id,
       scope,
     );
+    if (siteId && siteId !== order.site_id && this.sitesRepository) {
+      await assertActiveCatalogEntityId(
+        this.sitesRepository,
+        order.company_id,
+        siteId,
+        'Obra/setor',
+      );
+    }
     await this.assertNewResponsavel(order, dto.responsavel_id, scope);
     Object.assign(order, {
       ...(dto.titulo !== undefined ? { titulo: dto.titulo } : {}),

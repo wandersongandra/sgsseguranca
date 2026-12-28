@@ -22,7 +22,7 @@ import {
 import { Pt, PtStatus } from '../pts/entities/pt.entity';
 import { Rdo } from '../rdos/entities/rdo.entity';
 import { Report } from '../reports/entities/report.entity';
-import { Site } from '../sites/entities/site.entity';
+import { DocumentSite } from '../sites/entities/site.entity';
 import { Training } from '../trainings/entities/training.entity';
 import {
   ERASED_PERSON_NAME,
@@ -931,7 +931,7 @@ async function buildDossierPayload(
   let subjectDetail: { label: string; value: string | null } | null = null;
 
   if (isSite) {
-    const site = await dataSource.getRepository(Site).findOne({
+    const site = await dataSource.getRepository(DocumentSite).findOne({
       where: { id: entry.entity_id, company_id: entry.company_id },
     });
     siteName = site?.nome?.trim() || null;

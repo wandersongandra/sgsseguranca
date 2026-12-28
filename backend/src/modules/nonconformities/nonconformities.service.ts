@@ -45,6 +45,7 @@ import { AuditService } from '../audit-trail/audit.service';
 import { AuditAction } from '../audit-trail/enums/audit-action.enum';
 import { RequestContext } from '../../shared/middleware/request-context.middleware';
 import { Site } from '../sites/entities/site.entity';
+import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
 import {
   normalizeOffsetPagination,
   OffsetPage,
@@ -1182,22 +1183,22 @@ export class NonConformitiesService {
   private async validateLinkedRecords(
     payload: Partial<NonConformity>,
     tenantId: string,
+    options?: { skipSiteCheck?: boolean },
   ): Promise<void> {
-    if (!payload.site_id) {
+    if (!payload.site_id || options?.skipSiteCheck) {
       return;
     }
 
-    const site = await this.sitesRepository.findOne({
-      where: {
-        id: payload.site_id,
-        company_id: tenantId,
-        status: true,
+    await assertActiveCatalogEntityId(
+      this.sitesRepository,
+      tenantId,
+      payload.site_id,
+      'Obra/setor',
+      {
+        missingError: 'not_found',
+        checkStatus: true,
       },
-    });
-
-    if (!site) {
-      throw new NotFoundException('Referência não encontrada.');
-    }
+    );
   }
 
   private async validateChecklistLink(
@@ -1523,7 +1524,11 @@ export class NonConformitiesService {
         'Não conformidade não pode ser movida para uma obra não autorizada.',
       );
     }
-    await this.validateLinkedRecords(payload, nonConformity.company_id);
+    await this.validateLinkedRecords(payload, nonConformity.company_id, {
+      skipSiteCheck:
+        payload.site_id === undefined ||
+        payload.site_id === nonConformity.site_id,
+    });
     await this.validateChecklistLink(
       payload.checklist_id ?? nonConformity.checklist_id,
       payload.site_id ?? nonConformity.site_id,

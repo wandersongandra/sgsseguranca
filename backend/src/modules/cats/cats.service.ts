@@ -47,6 +47,7 @@ import {
   toOffsetPage,
 } from '../../shared/utils/offset-pagination.util';
 import { Site } from '../sites/entities/site.entity';
+import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
 import { User } from '../users/entities/user.entity';
 import { CloseCatDto } from './dto/close-cat.dto';
 import { CreateCatDto } from './dto/create-cat.dto';
@@ -374,8 +375,9 @@ export class CatsService {
     await this.assertCatHasNoActiveSignatures(cat);
 
     await this.validateScopedRelations(scope, {
-      site_id: updateDto.site_id,
-      // O trabalhador que já está na CAT continua nela depois de sair.
+      // A obra e o trabalhador que já estão na CAT continuam nela depois de sair.
+      site_id:
+        updateDto.site_id === cat.site_id ? undefined : updateDto.site_id,
       worker_id:
         updateDto.worker_id === cat.worker_id ? undefined : updateDto.worker_id,
     });
@@ -1309,18 +1311,13 @@ export class CatsService {
     },
   ): Promise<void> {
     if (payload.site_id) {
-      const siteExists = await this.sitesRepository.exist({
-        where: {
-          id: payload.site_id,
-          company_id: scope.companyId,
-        },
-      });
-
-      if (!siteExists) {
-        throw new BadRequestException(
-          'Obra/setor informado não pertence à empresa atual.',
-        );
-      }
+      await assertActiveCatalogEntityId(
+        this.sitesRepository,
+        scope.companyId,
+        payload.site_id,
+        'Obra/setor',
+        { missingMessage: 'Obra/setor informado não pertence à empresa atual.' },
+      );
     }
 
     if (payload.worker_id) {

@@ -1298,4 +1298,41 @@ describe('CatsService', () => {
       });
     });
   });
+
+  describe('preservação de obra removida do catálogo', () => {
+    it('update() mantém a obra removida já vinculada à CAT sem revalidar o catálogo', async () => {
+      catsRepository.findOne.mockResolvedValue(
+        makeCat({ site_id: 'site-removed', row_version: 4 }),
+      );
+      _rowVersionLockRead = { id: CAT_ID, row_version: 4 };
+
+      const updated = await service.update(
+        CAT_ID,
+        { site_id: 'site-removed', descricao: 'Descrição revisada' },
+        'user-1',
+      );
+
+      expect(updated.site_id).toBe('site-removed');
+      expect(sitesRepository.exist).not.toHaveBeenCalled();
+    });
+
+    it('update() rejeita com 400 ao tentar mover a CAT para obra removida do catálogo', async () => {
+      catsRepository.findOne.mockResolvedValue(
+        makeCat({ site_id: 'site-1', row_version: 4 }),
+      );
+      _rowVersionLockRead = { id: CAT_ID, row_version: 4 };
+      sitesRepository.exist.mockResolvedValueOnce(false);
+      (sitesRepository as unknown as { findOne?: jest.Mock }).findOne = jest
+        .fn()
+        .mockResolvedValueOnce({
+          id: 'site-removed',
+          company_id: COMPANY_ID,
+          deleted_at: new Date('2026-01-01T00:00:00.000Z'),
+        });
+
+      await expect(
+        service.update(CAT_ID, { site_id: 'site-removed' }, 'user-1'),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
 });
