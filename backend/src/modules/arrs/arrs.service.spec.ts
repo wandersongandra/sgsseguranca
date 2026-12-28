@@ -29,8 +29,14 @@ describe('ArrsService', () => {
   >;
   let documentGovernanceService: Partial<DocumentGovernanceService>;
   let signaturesService: { findByDocument: jest.Mock };
+  const originalFrontendUrl = process.env.FRONTEND_URL;
+  const originalNextPublicAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+  const originalAppUrl = process.env.APP_URL;
 
   beforeEach(() => {
+    process.env.FRONTEND_URL = 'https://app.sgs.example';
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    delete process.env.APP_URL;
     arrRepository = {
       findOne: jest.fn(),
       find: jest.fn(),
@@ -102,6 +108,16 @@ describe('ArrsService', () => {
       } as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
       signaturesService as unknown as SignaturesService,
     );
+  });
+
+  afterAll(() => {
+    if (originalFrontendUrl === undefined) delete process.env.FRONTEND_URL;
+    else process.env.FRONTEND_URL = originalFrontendUrl;
+    if (originalNextPublicAppUrl === undefined)
+      delete process.env.NEXT_PUBLIC_APP_URL;
+    else process.env.NEXT_PUBLIC_APP_URL = originalNextPublicAppUrl;
+    if (originalAppUrl === undefined) delete process.env.APP_URL;
+    else process.env.APP_URL = originalAppUrl;
   });
 
   it('rejeita company_id forjado no payload ao criar ARR', async () => {
@@ -634,5 +650,51 @@ describe('ArrsService', () => {
       'application/pdf',
     );
     expect(documentGovernanceService.registerFinalDocument).toHaveBeenCalled();
+
+    const pdfText = uploadedBuffer.toString('latin1');
+    expect(pdfText).not.toContain('app.sgsseguranca.com.br');
+    expect(pdfText).not.toContain('module=arr');
+    expect(pdfText).toContain('https://app.sgs.example/validar/ARR-2026-');
+  });
+
+  it('falha antes de armazenar o PDF oficial quando a origem pública está ausente', async () => {
+    delete process.env.FRONTEND_URL;
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    delete process.env.APP_URL;
+
+    const arr = {
+      id: 'arr-no-origin',
+      titulo: 'ARR Sem Origem',
+      data: new Date('2026-04-15'),
+      atividade_principal: 'Trabalho em altura',
+      condicao_observada: 'Condição observada',
+      risco_identificado: 'Queda',
+      nivel_risco: 'alto',
+      probabilidade: 'media',
+      severidade: 'grave',
+      controles_imediatos: 'Isolamento',
+      company_id: 'company-1',
+      site_id: 'site-1',
+      responsavel_id: 'user-1',
+      status: ArrStatus.TRATADA,
+      participants: [{ id: 'participant-1', nome: 'Participante' }],
+      pdf_file_key: null,
+      pdf_folder_path: null,
+      pdf_original_name: null,
+      created_at: new Date('2026-04-15T07:00:00.000Z'),
+    } as unknown as Arr;
+
+    jest.spyOn(service, 'findOne').mockResolvedValue(arr);
+
+    await expect(
+      service.generateFinalPdf('arr-no-origin', 'user-1'),
+    ).rejects.toThrow(/origem pública/i);
+
+    expect(
+      documentStorageService.uploadFileWithCapability,
+    ).not.toHaveBeenCalled();
+    expect(
+      documentGovernanceService.registerFinalDocument,
+    ).not.toHaveBeenCalled();
   });
 });

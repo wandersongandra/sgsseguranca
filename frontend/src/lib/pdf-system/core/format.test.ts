@@ -46,16 +46,19 @@ describe('buildValidationUrl', () => {
     process.env.NEXT_PUBLIC_APP_URL = originalAppUrl;
   });
 
-  it('inclui token publico assinado quando informado', () => {
+  it('inclui token publico assinado sem module nem mode na URL', () => {
     process.env.NEXT_PUBLIC_APP_URL = 'https://app.example.com/base';
 
     expect(
-      buildValidationUrl('DDS-2026-DDS1', 'token-123', {
-        module: 'dds',
-        mode: 'code',
-      }),
+      buildValidationUrl('DDS-2026-DDS1', 'token-123'),
     ).toBe(
-      'http://localhost/validar/DDS-2026-DDS1?token=token-123&module=dds&mode=code',
+      'http://localhost/validar/DDS-2026-DDS1?token=token-123',
+    );
+    expect(buildValidationUrl('DDS-2026-DDS1', 'token-123')).not.toContain(
+      'module=',
+    );
+    expect(buildValidationUrl('DDS-2026-DDS1', 'token-123')).not.toContain(
+      'mode=',
     );
   });
 });

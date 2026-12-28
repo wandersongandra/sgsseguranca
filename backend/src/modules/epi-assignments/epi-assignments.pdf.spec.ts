@@ -21,6 +21,26 @@ const VALID_PNG_DATA_URI =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADIAAAAKCAIAAAB5dJomAAAAI0lEQVR4nGP4PygBw0A7ADsYdRYpYNRZpIBRZ5ECRp1FCgAAlEvWcDfvsVIAAAAASUVORK5CYII=';
 
 describe('EpiAssignmentsService governed PDF', () => {
+  const originalFrontendUrl = process.env.FRONTEND_URL;
+  const originalNextPublicAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+  const originalAppUrl = process.env.APP_URL;
+
+  beforeEach(() => {
+    process.env.FRONTEND_URL = 'https://app.sgs.example';
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    delete process.env.APP_URL;
+  });
+
+  afterEach(() => {
+    if (originalFrontendUrl === undefined) delete process.env.FRONTEND_URL;
+    else process.env.FRONTEND_URL = originalFrontendUrl;
+    if (originalNextPublicAppUrl === undefined)
+      delete process.env.NEXT_PUBLIC_APP_URL;
+    else process.env.NEXT_PUBLIC_APP_URL = originalNextPublicAppUrl;
+    if (originalAppUrl === undefined) delete process.env.APP_URL;
+    else process.env.APP_URL = originalAppUrl;
+  });
+
   it('gera o snapshot uma vez, escapa HTML, aplica rodapé unificado e reutiliza o PDF já armazenado', async () => {
     const assignment: EpiAssignment = {
       id: '11111111-1111-4111-8111-111111111111',
@@ -212,6 +232,78 @@ describe('EpiAssignmentsService governed PDF', () => {
     expect(generateFromHtmlMock).toHaveBeenCalledTimes(1);
     expect(storage.uploadFileWithCapability).toHaveBeenCalledTimes(1);
     expect(registerFinalDocumentMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('falha antes de armazenar o PDF oficial quando a origem pública está ausente', async () => {
+    delete process.env.FRONTEND_URL;
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    delete process.env.APP_URL;
+
+    const assignment = {
+      id: '33333333-3333-4333-8333-333333333333',
+      company_id: 'company-1',
+      epi_id: 'epi-1',
+      user_id: 'user-1',
+      site_id: 'site-1',
+      ca: 'CA-123',
+      status: 'entregue',
+      entregue_em: new Date('2026-08-16T12:00:00.000Z'),
+      assinatura_entrega: {
+        signer_name: 'Colaborador',
+        signature_data: VALID_PNG_DATA_URI,
+        signature_type: 'drawn',
+        signature_hash: 'signature-hash',
+        timestamp_issued_at: '2026-08-16T12:00:00.000Z',
+      },
+      company: {
+        id: 'company-1',
+        razao_social: 'Empresa Teste Ltda',
+        cnpj: '12345678000199',
+      },
+      epi: { id: 'epi-1', nome: 'Capacete' },
+      user: { id: 'user-1', nome: 'Pessoa Teste' },
+      site: { id: 'site-1', nome: 'Obra A' },
+    } as unknown as EpiAssignment;
+
+    const storage = {
+      generateDocumentKey: jest.fn(),
+      referenceForExistingObject: jest.fn(),
+      uploadFile: jest.fn(),
+      uploadFileWithCapability: jest.fn(),
+      deleteFile: jest.fn(),
+      getSignedUrl: jest.fn(),
+    };
+    const pdfService = {
+      generateFromHtml: jest.fn(),
+    };
+    const governance = {
+      registerFinalDocument: jest.fn(),
+    };
+    const grantService = {
+      issueToken: jest.fn().mockResolvedValue('tok-epi-1'),
+    };
+
+    const service = new EpiAssignmentsService(
+      {} as Repository<EpiAssignment>,
+      {} as Repository<Epi>,
+      {} as never,
+      {} as Repository<User>,
+      {} as TenantService,
+      {} as SignatureTimestampService,
+      {} as AuditService,
+      storage as unknown as DocumentStorageService,
+      pdfService as unknown as PdfService,
+      governance as unknown as DocumentGovernanceService,
+      grantService as never,
+    );
+    jest.spyOn(service, 'findOne').mockResolvedValueOnce(assignment);
+
+    await expect(
+      service.generateFinalPdf(assignment.id, 'actor-1'),
+    ).rejects.toThrow(/origem pública/i);
+    expect(pdfService.generateFromHtml).not.toHaveBeenCalled();
+    expect(storage.uploadFileWithCapability).not.toHaveBeenCalled();
+    expect(governance.registerFinalDocument).not.toHaveBeenCalled();
   });
 
   it('PR 5 seção 5: cabeçalho #1F4E79 sem caixa interna, assinatura inline 70x15 mm, PIN e proteção LGPD', () => {

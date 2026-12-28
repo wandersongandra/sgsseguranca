@@ -253,10 +253,6 @@ export function buildDocumentCode(
 export function buildValidationUrl(
   code: string,
   token?: string | null,
-  options?: {
-    module?: string | null;
-    mode?: string | null;
-  },
 ): string {
   if (typeof window !== "undefined") {
     const url = new URL(
@@ -265,12 +261,6 @@ export function buildValidationUrl(
     );
     if (token?.trim()) {
       url.searchParams.set("token", token.trim());
-    }
-    if (options?.module?.trim()) {
-      url.searchParams.set("module", options.module.trim().toLowerCase());
-    }
-    if (options?.mode?.trim()) {
-      url.searchParams.set("mode", options.mode.trim().toLowerCase());
     }
     return url.toString();
   }
@@ -300,15 +290,6 @@ export function buildValidationUrl(
   );
   if (token?.trim()) {
     validationUrl.searchParams.set("token", token.trim());
-  }
-  if (options?.module?.trim()) {
-    validationUrl.searchParams.set(
-      "module",
-      options.module.trim().toLowerCase(),
-    );
-  }
-  if (options?.mode?.trim()) {
-    validationUrl.searchParams.set("mode", options.mode.trim().toLowerCase());
   }
   return validationUrl.toString();
 }

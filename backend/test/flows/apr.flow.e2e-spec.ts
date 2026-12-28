@@ -170,7 +170,7 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
       document: 'APR (PDF final)',
       body: {},
     });
-    const link = printedVerificationLink('/public/aprs/verify');
+    const link = printedVerificationLink('/validar/');
     const pdf = await downloadFinalPdf(kit, kit.actors.admin, {
       accessPath: `/aprs/${aprId}/pdf`,
       document: 'APR',
@@ -184,7 +184,7 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
     await expectPrintedValidationUrlValid(kit, pdf, { document: 'APR' });
     expect(link).not.toBeNull();
     const verified = await publicValidationCall<VerifyBody>(kit, {
-      path: '/public/aprs/verify',
+      path: '/public/documents/validate',
       query: { code: link!.code, token: link!.token },
       expect: [200],
       kind: 'validate',
@@ -192,7 +192,7 @@ describeFlows('Fluxos — APR (Análise Preliminar de Risco)', () => {
     });
     expect(verified.body.valid).toBe(true);
     const forged = await publicValidationCall<VerifyBody>(kit, {
-      path: '/public/aprs/verify',
+      path: '/public/documents/validate',
       query: { code: link!.code, token: `${link!.token.slice(0, -4)}AAAA` },
       expect: [200, 400, 403],
       kind: 'deny',

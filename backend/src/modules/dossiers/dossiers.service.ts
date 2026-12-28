@@ -18,6 +18,7 @@ import { Checklist } from '../checklists/entities/checklist.entity';
 import { cleanupUploadedFile } from '../../shared/storage/storage-compensation.util';
 import { DocumentStorageService } from '../../shared/services/document-storage.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
+import { buildPublicValidationUrl } from '../../shared/security/public-app-origin.util';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
 import { Dds } from '../dds/entities/dds.entity';
@@ -590,15 +591,7 @@ export class DossiersService {
     code: string,
     token: string | null,
   ): string {
-    const baseUrl =
-      process.env.NEXT_PUBLIC_APP_URL?.trim() ||
-      process.env.PUBLIC_APP_URL?.trim() ||
-      'https://app.sgsseguranca.com.br';
-    const url = new URL(`/validar/${encodeURIComponent(code)}`, baseUrl);
-    if (token) {
-      url.searchParams.set('token', token);
-    }
-    return url.toString();
+    return buildPublicValidationUrl(code, token);
   }
 
   private async resolveEmployeeCompanyLogo(

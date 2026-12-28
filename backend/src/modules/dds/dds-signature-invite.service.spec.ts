@@ -825,4 +825,39 @@ describe('DdsSignatureInviteService', () => {
       });
     });
   });
+
+  describe('resolvePublicSigningUrl', () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+
+    afterEach(() => {
+      process.env.NODE_ENV = originalNodeEnv;
+    });
+
+    it('rejeita origem http fora de dev/test e aceita https', () => {
+      process.env.NODE_ENV = 'production';
+      configService.get.mockImplementation((key: string) =>
+        key === 'FRONTEND_URL' ? 'http://app.sgs.example' : '',
+      );
+
+      expect(() =>
+        (
+          service as unknown as {
+            resolvePublicSigningUrl: (path: string) => string | null;
+          }
+        ).resolvePublicSigningUrl('/assinar/dds/tok-1'),
+      ).toThrow(/https/i);
+
+      configService.get.mockImplementation((key: string) =>
+        key === 'FRONTEND_URL' ? 'https://app.sgs.example/sub' : '',
+      );
+
+      expect(
+        (
+          service as unknown as {
+            resolvePublicSigningUrl: (path: string) => string | null;
+          }
+        ).resolvePublicSigningUrl('/assinar/dds/tok-1'),
+      ).toBe('https://app.sgs.example/assinar/dds/tok-1');
+    });
+  });
 });

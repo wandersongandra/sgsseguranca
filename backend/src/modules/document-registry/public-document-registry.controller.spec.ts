@@ -86,6 +86,38 @@ describe('PublicDocumentRegistryController', () => {
     );
   });
 
+  it('aceita o portal apr_public_validation na validação pública', async () => {
+    (documentRegistryService.validatePublicCode as jest.Mock).mockResolvedValue(
+      {
+        valid: true,
+        code: 'APR-2026-ABCD1234',
+      },
+    );
+    (
+      publicValidationGrantService.assertActiveToken as jest.Mock
+    ).mockResolvedValue({
+      jti: 'grant-apr-1',
+      code: 'APR-2026-ABCD1234',
+      companyId: 'tenant-1',
+    });
+
+    await expect(
+      controller.validateByCode({
+        code: 'APR-2026-ABCD1234',
+        token: 'aaa.bbb.ccc',
+      }),
+    ).resolves.toEqual({
+      valid: true,
+      code: 'APR-2026-ABCD1234',
+    });
+
+    expect(publicValidationGrantService.assertActiveToken).toHaveBeenCalledWith(
+      'aaa.bbb.ccc',
+      'APR-2026-ABCD1234',
+      expect.arrayContaining(['apr_public_validation']),
+    );
+  });
+
   it('rejeita chamada sem código', async () => {
     await expect(
       controller.validateByCode({ code: '   ', token: 'token' }),

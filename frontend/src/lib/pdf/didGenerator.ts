@@ -74,9 +74,7 @@ export async function generateDidPdf(
     code,
     ctx.isDraft
       ? ''
-      : buildValidationUrl(code, validationContext.token, {
-          module: 'did',
-        }),
+      : buildValidationUrl(code, validationContext.token),
   );
 
   applyFooterGovernance(ctx, {

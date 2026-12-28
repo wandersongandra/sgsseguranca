@@ -43,10 +43,7 @@ async function resolvePtValidationData(
     }
   }
   return {
-    validationUrl: buildValidationUrl(code, validationToken, {
-      module: "pt",
-      mode: "code",
-    }),
+    validationUrl: buildValidationUrl(code, validationToken),
     finalPdfHash,
   };
 }

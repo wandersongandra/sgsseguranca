@@ -46,7 +46,15 @@ describe('AprsPdfService', () => {
     'findByDocument' | 'resolveSignatureData'
   >;
 
+  let publicValidationGrantService: { issueToken: jest.Mock };
+  const originalFrontendUrl = process.env.FRONTEND_URL;
+  const originalNextPublicAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+  const originalAppUrl = process.env.APP_URL;
+
   beforeEach(() => {
+    process.env.FRONTEND_URL = 'https://app.sgs.example';
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    delete process.env.APP_URL;
     const update = jest.fn();
     const findEvidences = jest.fn().mockResolvedValue([]);
 
@@ -134,6 +142,9 @@ describe('AprsPdfService', () => {
       ),
     };
 
+    publicValidationGrantService = {
+      issueToken: jest.fn().mockResolvedValue('token-publico'),
+    };
     service = new AprsPdfService(
       aprRepository as unknown as Repository<Apr>,
       aprLogsRepository as unknown as Repository<AprLog>,
@@ -142,7 +153,7 @@ describe('AprsPdfService', () => {
       pdfService as PdfService,
       documentGovernanceService as DocumentGovernanceService,
       signaturesService as SignaturesService,
-      { issueToken: jest.fn().mockResolvedValue('token-publico') } as never,
+      publicValidationGrantService as never,
       {
         runExclusive: jest.fn(
           (
@@ -152,6 +163,16 @@ describe('AprsPdfService', () => {
         ),
       } as never,
     );
+  });
+
+  afterAll(() => {
+    if (originalFrontendUrl === undefined) delete process.env.FRONTEND_URL;
+    else process.env.FRONTEND_URL = originalFrontendUrl;
+    if (originalNextPublicAppUrl === undefined)
+      delete process.env.NEXT_PUBLIC_APP_URL;
+    else process.env.NEXT_PUBLIC_APP_URL = originalNextPublicAppUrl;
+    if (originalAppUrl === undefined) delete process.env.APP_URL;
+    else process.env.APP_URL = originalAppUrl;
   });
 
   it('storeFinalPdfBuffer salva no storage governado e persiste metadados na APR', async () => {
@@ -412,6 +433,26 @@ describe('AprsPdfService', () => {
       expect.any(Object),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'https://app.sgs.example/validar/APR-2026-APR1?token=token-publico',
+      ),
+      expect.any(Object),
+    );
+    expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
+      expect.not.stringContaining('/public/aprs/verify'),
+      expect.any(Object),
+    );
+    expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
+      expect.not.stringContaining('Código de verificação'),
+      expect.any(Object),
+    );
+    expect(publicValidationGrantService.issueToken).toHaveBeenCalledWith({
+      code: 'APR-2026-APR1',
+      companyId: 'company-1',
+      documentId: 'apr-1',
+      portal: 'apr_public_validation',
+    });
+    expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
       expect.not.stringContaining(
         'Documento técnico governado — emitido pela esteira oficial do SGS',
       ),
@@ -662,5 +703,49 @@ describe('AprsPdfService', () => {
       html.indexOf('Atividades previstas'),
     );
     expect(participantsSection).toContain('Assinatura eletrônica por PIN');
+  });
+
+  it('falha antes de armazenar o PDF oficial quando a origem pública não está configurada', async () => {
+    delete process.env.FRONTEND_URL;
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    delete process.env.APP_URL;
+
+    aprRepository.findOne
+      .mockResolvedValueOnce({
+        id: 'apr-no-origin',
+        company_id: 'company-1',
+        pdf_file_key: null,
+        pdf_folder_path: null,
+        pdf_original_name: null,
+      })
+      .mockResolvedValueOnce({
+        id: 'apr-no-origin',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        titulo: 'APR Sem Origem',
+        numero: 'APR-004',
+        status: AprStatus.APROVADA,
+        data_inicio: '2026-05-22',
+        data_fim: '2026-05-23',
+        pdf_file_key: null,
+        is_modelo: false,
+        participants: [{ id: 'user-1', nome: 'Maria' }],
+        company: { razao_social: 'Empresa Teste', cnpj: '11222333000181' },
+        site: { nome: 'Obra Centro' },
+        elaborador: { nome: 'Maria' },
+        risk_items: [],
+      })
+      .mockResolvedValueOnce(null);
+
+    await expect(
+      service.generateFinalPdf('apr-no-origin', 'user-1'),
+    ).rejects.toThrow(/origem pública/i);
+
+    expect(
+      documentStorageService.uploadFileWithCapability,
+    ).not.toHaveBeenCalled();
+    expect(
+      documentGovernanceService.registerFinalDocument,
+    ).not.toHaveBeenCalled();
   });
 });

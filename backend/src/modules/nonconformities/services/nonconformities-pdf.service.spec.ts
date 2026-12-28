@@ -604,7 +604,7 @@ describe('NonConformitiesPdfService', () => {
     );
   });
 
-  it('mantém fallback textual quando não há uma origem segura do portal público', async () => {
+  it('falha antes de armazenar o PDF oficial quando não há uma origem pública configurada', async () => {
     const environment = {
       frontend: process.env.FRONTEND_URL,
       nextPublic: process.env.NEXT_PUBLIC_APP_URL,
@@ -616,7 +616,9 @@ describe('NonConformitiesPdfService', () => {
     ncRepository.findOne.mockResolvedValue({ ...baseNc });
 
     try {
-      await service.generateFinalPdf('nc-1', 'user-1');
+      await expect(service.generateFinalPdf('nc-1', 'user-1')).rejects.toThrow(
+        /origem pública/i,
+      );
     } finally {
       if (environment.frontend === undefined) {
         delete process.env.FRONTEND_URL;
@@ -635,12 +637,13 @@ describe('NonConformitiesPdfService', () => {
       }
     }
 
-    const [html] = (pdfService.generateFromHtml as jest.Mock).mock.calls[0] as [
-      string,
-    ];
     expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
-    expect(html).toContain('class="validation-unavailable"');
-    expect(html).toContain('origem segura do portal não está configurada');
+    expect(
+      documentStorageService.uploadFileWithCapability,
+    ).not.toHaveBeenCalled();
+    expect(
+      documentGovernanceService.registerFinalDocument,
+    ).not.toHaveBeenCalled();
   });
 
   it('preserva a data civil, mostra timestamps no fuso operacional e usa a mesma semana na pasta e no código', async () => {

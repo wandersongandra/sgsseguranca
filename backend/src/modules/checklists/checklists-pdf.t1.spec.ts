@@ -38,6 +38,26 @@ function captureJsPdfTextCalls(): {
 }
 
 describe('ChecklistsService.generatePdf (Onda C1 Variante B — T1 e critérios de aceite)', () => {
+  const originalFrontendUrl = process.env.FRONTEND_URL;
+  const originalNextPublicAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+  const originalAppUrl = process.env.APP_URL;
+
+  beforeEach(() => {
+    process.env.FRONTEND_URL = 'https://app.sgs.example';
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    delete process.env.APP_URL;
+  });
+
+  afterEach(() => {
+    if (originalFrontendUrl === undefined) delete process.env.FRONTEND_URL;
+    else process.env.FRONTEND_URL = originalFrontendUrl;
+    if (originalNextPublicAppUrl === undefined)
+      delete process.env.NEXT_PUBLIC_APP_URL;
+    else process.env.NEXT_PUBLIC_APP_URL = originalNextPublicAppUrl;
+    if (originalAppUrl === undefined) delete process.env.APP_URL;
+    else process.env.APP_URL = originalAppUrl;
+  });
+
   it('renderiza 100% da fixture Checklist na Variante B, título Assinaturas único, URL completa e sem estouro', async () => {
     const service = Object.create(
       ChecklistsService.prototype,
@@ -130,8 +150,9 @@ describe('ChecklistsService.generatePdf (Onda C1 Variante B — T1 e critérios 
       expect(captured.map((s) => s.trim().toUpperCase())).not.toContain(
         'DRAWN',
       );
-      expect(compact).toContain('/validar/CHK-');
+      expect(compact).toContain('https://app.sgs.example/validar/CHK-');
       expect(compact).toContain('token=AAAA-BBBB-CCCC-DDDD');
+      expect(compact).not.toContain('app.sgsseguranca.com.br');
       expect(allText).not.toContain('...');
       expect(allText).not.toContain('…');
 
@@ -230,5 +251,40 @@ describe('ChecklistsService.generatePdf (Onda C1 Variante B — T1 e critérios 
     } finally {
       restore();
     }
+  });
+
+  it('falha com erro claro quando a origem pública não está configurada', async () => {
+    delete process.env.FRONTEND_URL;
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    delete process.env.APP_URL;
+
+    const service = Object.create(
+      ChecklistsService.prototype,
+    ) as ChecklistsService;
+    Object.assign(service, {
+      documentStorageService: {
+        downloadFileBuffer: jest.fn(),
+        referenceForExistingObject: jest.fn(),
+      },
+      publicValidationGrantService: {
+        issueToken: jest.fn().mockResolvedValue('tok-123'),
+      },
+      signaturesService: {
+        findByDocument: jest.fn().mockResolvedValue([]),
+      },
+      logger: { error: jest.fn(), warn: jest.fn() },
+    });
+
+    await expect(
+      service.generatePdf({
+        id: 'chk-no-origin',
+        titulo: 'Checklist Sem Origem',
+        data: new Date('2026-12-22T08:00:00.000Z'),
+        status: 'Conforme',
+        company_id: 'comp-1',
+        company: { razao_social: 'EMPRESA LTDA' },
+        itens: [],
+      } as unknown as Checklist),
+    ).rejects.toThrow(/origem pública/i);
   });
 });

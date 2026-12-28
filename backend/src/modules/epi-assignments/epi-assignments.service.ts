@@ -48,6 +48,10 @@ import {
   formatEpiInstantDateTime,
 } from './epi-assignment-pdf.template';
 import { buildInstitutionalPdfFooterTemplate } from '../../shared/services/pdf-institutional-template';
+import {
+  buildPublicValidationUrl,
+  resolvePublicAppOrigin,
+} from '../../shared/security/public-app-origin.util';
 
 const EPI_PDF_SIGNED_URL_EXPIRY_SECONDS = 900;
 const MAX_COMPANY_LOGO_BYTES = 2 * 1024 * 1024;
@@ -882,8 +886,8 @@ export class EpiAssignmentsService {
     assignment: Pick<EpiAssignment, 'id' | 'company_id'>,
     documentCode: string,
   ): Promise<{ url: string | null; qrDataUri: string | null }> {
-    const portalOrigin = this.resolvePublicValidationPortalOrigin();
-    if (!portalOrigin || !this.publicValidationGrantService) {
+    resolvePublicAppOrigin();
+    if (!this.publicValidationGrantService) {
       return { url: null, qrDataUri: null };
     }
 
@@ -895,12 +899,7 @@ export class EpiAssignmentsService {
         portal: 'epi_public_validation',
         expiresInSeconds: PUBLIC_VALIDATION_TOKEN_TTL_SECONDS,
       });
-      const validationUrl = new URL(
-        `/validar/${encodeURIComponent(documentCode)}`,
-        portalOrigin,
-      );
-      validationUrl.searchParams.set('token', token);
-      const url = validationUrl.toString();
+      const url = buildPublicValidationUrl(documentCode, token);
       const qrDataUri = await QRCode.toDataURL(url, {
         errorCorrectionLevel: 'M',
         margin: 1,
@@ -917,27 +916,6 @@ export class EpiAssignmentsService {
       });
       return { url: null, qrDataUri: null };
     }
-  }
-
-  private resolvePublicValidationPortalOrigin(): string | null {
-    const candidates = [
-      process.env.FRONTEND_URL,
-      process.env.NEXT_PUBLIC_APP_URL,
-      process.env.APP_URL,
-    ];
-    for (const candidate of candidates) {
-      const value = String(candidate || '').trim();
-      if (!value) continue;
-      try {
-        const parsed = new URL(value);
-        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-          return parsed.origin;
-        }
-      } catch {
-        // Ignore invalid origin and try next candidate
-      }
-    }
-    return null;
   }
 
   private buildDocumentCode(assignment: EpiAssignment): string {

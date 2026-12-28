@@ -9,6 +9,7 @@ import { assertValidPublicValidationToken } from '../../shared/security/signed-t
 
 const DOCUMENT_REGISTRY_VALIDATION_PORTALS = [
   'document_public_validation',
+  'apr_public_validation',
   'dds_public_validation',
   'cat_public_validation',
   'checklist_public_validation',

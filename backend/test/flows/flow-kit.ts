@@ -1204,7 +1204,6 @@ function resolvePublicEndpointForCode(code: string): string {
   if (normalized.startsWith('CHK-')) return '/public/checklists/validate';
   if (normalized.startsWith('CAT-')) return '/public/cats/validate';
   if (normalized.startsWith('DOS-')) return '/public/dossiers/validate';
-  if (normalized.startsWith('APR-')) return '/public/aprs/verify';
   return '/public/documents/validate';
 }
 
