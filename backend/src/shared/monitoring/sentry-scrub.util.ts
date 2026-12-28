@@ -16,7 +16,13 @@ const SENSITIVE_REQUEST_KEYS = new Set([
 
 function isSensitiveKey(key: string): boolean {
   const normalizedKey = key.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
-  return normalizedKey === 'ip' || SENSITIVE_KEY_PATTERN.test(normalizedKey);
+  return (
+    normalizedKey === 'ip' ||
+    normalizedKey === 'querystring' ||
+    normalizedKey === 'referer' ||
+    normalizedKey === 'referrer' ||
+    SENSITIVE_KEY_PATTERN.test(normalizedKey)
+  );
 }
 
 function scrubText(text: string): string {
@@ -24,6 +30,10 @@ function scrubText(text: string): string {
     text.length > MAX_TEXT_LENGTH ? text.slice(0, MAX_TEXT_LENGTH) : text;
 
   return bounded
+    .replace(
+      /((?:https?:\/\/[^\s"'<>?#]+|\/(?:validar|verify|assinar|public)\b[^\s"'<>?#]*))\?[^\s"'<>#]*/gi,
+      '$1',
+    )
     .replace(/\d{3}\.?\d{3}\.?\d{3}-?\d{2}/g, '[CPF]')
     .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[EMAIL]')
     .replace(/(?:\+55\s?)?\(?\d{2}\)?\s?\d{4,5}-?\d{4}/g, '[TELEFONE]')
@@ -50,8 +60,14 @@ function isSentryProtocolIdentifier(value: string, key: string): boolean {
 }
 
 function scrubUrl(value: string): string {
+  if (value.startsWith('/')) {
+    return value.split('?')[0]?.split('#')[0] || REDACTED;
+  }
   try {
     const url = new URL(value);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return REDACTED;
+    }
     return `${url.protocol}//${url.host}`;
   } catch {
     return REDACTED;
@@ -65,7 +81,12 @@ function scrubValue(
   depth: number,
 ): unknown {
   if (typeof value === 'string') {
-    if (key.toLowerCase() === 'url') {
+    if (
+      key
+        .replace(/[^a-zA-Z0-9]/g, '')
+        .toLowerCase()
+        .includes('url')
+    ) {
       return scrubUrl(value);
     }
     return isSentryProtocolIdentifier(value, key) ? value : scrubText(value);

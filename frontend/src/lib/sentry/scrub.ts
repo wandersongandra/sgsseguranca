@@ -17,6 +17,10 @@ export function scrubbedText(text: string): string {
   const bounded = text.length > MAX_TEXT_LENGTH ? text.slice(0, MAX_TEXT_LENGTH) : text;
 
   return bounded
+    .replace(
+      /((?:https?:\/\/[^\s"'<>?#]+|\/(?:validar|verify|assinar|public)\b[^\s"'<>?#]*))\?[^\s"'<>#]*/gi,
+      '$1',
+    )
     .replace(/\d{3}\.?\d{3}\.?\d{3}-?\d{2}/g, '[CPF]')
     .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[EMAIL]')
     .replace(/(\d{2}\.?\d{3}\.?\d{3}-?\d|\d{2}\.?\d{3}\.?\d{3})/g, '[RG]')
@@ -44,6 +48,9 @@ function isSensitiveKey(key: string): boolean {
   return (
     normalized === 'id' ||
     normalized === 'uuid' ||
+    normalized === 'querystring' ||
+    normalized === 'referer' ||
+    normalized === 'referrer' ||
     /(?:userid|tenantid|companyid|documentid|employeeid|personid|customerid|accountid|sessionid|requestid|resourceid|recordid|siteid|fileid|uploadid|participantid|patientid|workerid|professionalid|externalid)$/.test(
       normalized,
     ) ||
@@ -52,6 +59,9 @@ function isSensitiveKey(key: string): boolean {
 }
 
 function scrubUrl(value: string): string {
+  if (value.startsWith('/')) {
+    return value.split('?')[0]?.split('#')[0] || REDACTED;
+  }
   try {
     const url = new URL(value);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {

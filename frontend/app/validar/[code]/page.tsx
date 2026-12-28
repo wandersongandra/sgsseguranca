@@ -1,478 +1,255 @@
 "use client";
 
-import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { use, useEffect, useMemo, useState } from "react";
-import {
-  CheckCircle2,
-  ClipboardCheck,
-  FileCheck2,
-  ShieldAlert,
-  ShieldCheck,
-  Signature,
-} from "lucide-react";
-import { PageHeader } from "@/components/layout";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import Image from "next/image";
+import { useSearchParams } from "next/navigation";
+import { use, useCallback, useEffect, useState } from "react";
+import { CircleCheck, CircleX, Clock } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { buildApiUrl } from "@/lib/api";
-import {
-  buildDdsValidationApiPath,
-  buildGenericVerifyRedirect,
-  formatValidationSecurityReason,
-  isDdsValidationCode,
-} from "./validation-utils";
 
-type ValidarPageProps = {
-  params: Promise<{
-    code?: string;
-  }>;
-};
-
-type DdsValidationResponse = {
-  valid: boolean;
+type PublicDocument = {
+  type_label: string;
+  title: string;
   code: string;
-  message?: string;
-  document?: {
-    title: string;
-    document_type: string;
-    original_name: string | null;
-    file_hash: string | null;
-    updated_at: string;
-  };
-  final_document?: {
-    has_final_pdf: boolean;
-    document_code: string | null;
-    original_name: string | null;
-    file_hash: string | null;
-    emitted_at: string | null;
-  };
-  approval_summary?: {
-    status: "approved";
-    cycle: number | null;
-    event_hash: string | null;
-    approved_by: string | null;
-    approved_at: string | null;
-    signature_hash: string | null;
-    signature_signed_at: string | null;
-    timestamp_authority: string | null;
-  } | null;
-  dds?: {
-    id: string;
-    tema: string;
-    status: string;
-    data: string | null;
-    company_name: string | null;
-    site_name: string | null;
-    facilitator_name: string | null;
-    participant_count: number;
-    audit_result: string | null;
-    audited_at: string | null;
-    audited_by: string | null;
-    emitted_by: string | null;
-    emitted_at: string | null;
-    final_pdf_hash: string | null;
-  } | null;
-  approval_timeline?: Array<{
-    cycle: number;
-    level_order: number;
-    title: string;
-    approver_role: string;
-    action: string;
-    actor_name: string | null;
-    event_at: string | null;
-    event_hash: string | null;
-    signature_hash: string | null;
-    signature_signed_at: string | null;
-    timestamp_authority: string | null;
-  }> | null;
-  validation_security?: {
-    request_tracked: boolean;
-    token_protected: boolean;
-    suspicious_request: boolean;
-    suspicious_reasons: string[];
-    rate_limit: string;
-    portal: string;
-    blocked: boolean;
-  } | null;
+  company_name: string | null;
+  site_name: string | null;
+  document_date: string | null;
+  emitted_at: string | null;
+  valid_until: string | null;
+  status_label: string | null;
+  superseded_by: string | null;
+  cancelled: boolean;
+  file_hash: string | null;
+  details?: Array<{ label: string; value: string }>;
+  approvals?: Array<{ title: string; name: string; at: string }>;
 };
 
-function formatDateTime(value?: string | null) {
-  if (!value) return "-";
+type State =
+  | { kind: "loading" }
+  | { kind: "valid"; document: PublicDocument }
+  | { kind: "invalid" }
+  | { kind: "incomplete" }
+  | { kind: "busy" }
+  | { kind: "offline" };
+
+const DATE = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo" });
+const DATE_TIME = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: "America/Sao_Paulo",
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+function format(value: string | null, formatter: Intl.DateTimeFormat): string | null {
+  if (!value) return null;
   const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleString("pt-BR");
+  return Number.isNaN(parsed.getTime()) ? null : formatter.format(parsed).replace(",", "");
 }
 
-function formatDate(value?: string | null) {
-  if (!value) return "-";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleDateString("pt-BR");
+function isPast(value: string | null): boolean {
+  return Boolean(value) && new Date(value as string).getTime() < Date.now();
 }
 
-function actionLabel(action: string) {
-  switch (action) {
-    case "approved":
-      return "Aprovado";
-    case "rejected":
-      return "Reprovado";
-    case "reopened":
-      return "Reaberto";
-    case "canceled":
-      return "Cancelado";
-    default:
-      return action;
+function Row({ label, value }: { label: string; value: string | null | undefined }) {
+  if (!value) return null;
+  return (
+    <div className="flex flex-col gap-0.5 border-t border-[var(--ds-color-border-subtle)] py-2.5 sm:flex-row sm:gap-4">
+      <dt className="text-[13px] text-[var(--ds-color-text-muted)] sm:w-40 sm:shrink-0">{label}</dt>
+      <dd className="min-w-0 break-words text-[15px] font-medium text-[var(--ds-color-text-primary)]">{value}</dd>
+    </div>
+  );
+}
+
+const MESSAGES = {
+  invalid: {
+    title: "Documento não confirmado",
+    text: "Este endereço não corresponde a um documento emitido pelo SGS. Leia o QR Code de novo ou peça outra via a quem emitiu.",
+  },
+  incomplete: {
+    title: "Link incompleto",
+    text: "Leia o QR Code do documento ou abra o link inteiro que está impresso nele. Só o código não basta.",
+  },
+  busy: {
+    title: "Muitas consultas seguidas",
+    text: "Espere um minuto e tente de novo.",
+  },
+  offline: {
+    title: "Não foi possível consultar agora",
+    text: "Verifique a internet e tente de novo.",
+  },
+} as const;
+
+/** Um aviso só, e o mais grave manda: verde é só para documento que vale hoje. */
+function resolveStatus(document: PublicDocument) {
+  const warning = { tone: "warning", icon: Clock, color: "text-[var(--ds-color-warning)]" } as const;
+  if (document.cancelled) {
+    return {
+      tone: "danger",
+      icon: CircleX,
+      color: "text-[var(--ds-color-danger)]",
+      title: "Documento cancelado",
+      text: "Foi emitido pelo SGS, mas está cancelado e não vale mais.",
+    } as const;
   }
+  if (document.superseded_by) {
+    return {
+      ...warning,
+      title: "Versão antiga",
+      text: `Foi emitido pelo SGS, mas a versão que vale agora é ${document.superseded_by}.`,
+    };
+  }
+  if (isPast(document.valid_until)) {
+    return {
+      ...warning,
+      title: "Documento vencido",
+      text: `Foi emitido pelo SGS, mas valia até ${format(document.valid_until, DATE_TIME)}.`,
+    };
+  }
+  return {
+    tone: "success",
+    icon: CircleCheck,
+    color: "text-[var(--ds-color-success)]",
+    title: "Documento autêntico",
+    text: "Emitido pelo SGS. Confira se os dados abaixo são os mesmos do documento que você tem em mãos.",
+  } as const;
 }
 
-export default function ValidarPage({ params }: ValidarPageProps) {
-  const router = useRouter();
-  const searchParams = useSearchParams();
+function DocumentCard({ document }: { document: PublicDocument }) {
+  const status = resolveStatus(document);
+  const StatusIcon = status.icon;
+  return (
+    <>
+      <Card tone={status.tone} padding="md">
+        <div className="flex items-start gap-3">
+          <StatusIcon className={`mt-0.5 h-7 w-7 shrink-0 ${status.color}`} aria-hidden />
+          <div>
+            <h1 className="text-xl font-bold text-[var(--ds-color-text-primary)]">{status.title}</h1>
+            <p className="mt-1 text-[14px] text-[var(--ds-color-text-secondary)]">{status.text}</p>
+          </div>
+        </div>
+      </Card>
+
+      <Card padding="md">
+        <p className="text-[13px] font-semibold uppercase tracking-wide text-[var(--ds-color-text-muted)]">
+          {document.type_label}
+        </p>
+        <h2 className="mt-1 text-lg font-bold leading-snug text-[var(--ds-color-text-primary)]">{document.title}</h2>
+        <dl className="mt-3">
+          <Row label="Código" value={document.code} />
+          <Row label="Empresa" value={document.company_name} />
+          <Row label="Obra ou unidade" value={document.site_name} />
+          <Row label="Data do documento" value={format(document.document_date, DATE)} />
+          <Row label="Emitido em" value={format(document.emitted_at, DATE_TIME)} />
+          <Row label="Válido até" value={format(document.valid_until, DATE_TIME)} />
+          <Row label="Situação" value={document.status_label} />
+          {document.details?.map((detail) => (
+            <Row key={detail.label} label={detail.label} value={detail.value} />
+          ))}
+        </dl>
+      </Card>
+
+      {document.approvals?.length ? (
+        <Card padding="md">
+          <h2 className="text-[15px] font-bold text-[var(--ds-color-text-primary)]">Aprovações</h2>
+          <dl className="mt-2">
+            {document.approvals.map((approval) => (
+              <Row
+                key={approval.title}
+                label={approval.title}
+                value={`${approval.name}, ${format(approval.at, DATE_TIME) ?? "-"}`}
+              />
+            ))}
+          </dl>
+        </Card>
+      ) : null}
+
+      {document.file_hash ? (
+        <details className="rounded-[var(--ds-radius-lg)] border border-[var(--component-card-border)] bg-[color:var(--component-card-bg)] px-5 py-3">
+          <summary className="cursor-pointer text-[14px] font-medium text-[var(--ds-color-text-secondary)]">
+            Conferir o arquivo PDF
+          </summary>
+          <p className="mt-2 text-[13px] text-[var(--ds-color-text-secondary)]">
+            Código SHA-256 do arquivo original. Se o seu PDF tiver outro código, ele foi alterado.
+          </p>
+          <p className="mt-1 break-all font-mono text-[12px] text-[var(--ds-color-text-primary)]">
+            {document.file_hash}
+          </p>
+        </details>
+      ) : null}
+    </>
+  );
+}
+
+export default function ValidarPage({ params }: { params: Promise<{ code?: string }> }) {
   const { code: routeCode } = use(params);
   const code = decodeURIComponent(routeCode || "").trim();
-  const token = searchParams.get("token")?.trim() || null;
-  const moduleParam = searchParams.get("module");
-  const shouldRenderDds = useMemo(
-    () => isDdsValidationCode(code, moduleParam),
-    [code, moduleParam],
+  const token = useSearchParams().get("token")?.trim() || "";
+  const [state, setState] = useState<State>({ kind: "loading" });
+
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!code || !token) {
+        setState({ kind: "incomplete" });
+        return;
+      }
+      setState({ kind: "loading" });
+      try {
+        const url = buildApiUrl(`/public/documents/validate?${new URLSearchParams({ code, token })}`);
+        const response = await fetch(url || "", { cache: "no-store", signal });
+        if (response.status === 429) return setState({ kind: "busy" });
+        if (response.status >= 500) return setState({ kind: "offline" });
+        const data = (await response.json()) as { valid?: boolean; document?: PublicDocument };
+        setState(data.valid && data.document ? { kind: "valid", document: data.document } : { kind: "invalid" });
+      } catch {
+        if (!signal?.aborted) setState({ kind: "offline" });
+      }
+    },
+    [code, token],
   );
 
-  const [loading, setLoading] = useState(true);
-  const [result, setResult] = useState<DdsValidationResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
   useEffect(() => {
-    if (!code) {
-      router.replace("/verify");
-      return;
-    }
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
 
-    if (!shouldRenderDds) {
-      router.replace(buildGenericVerifyRedirect(code, token));
-      return;
-    }
-
-    const url = buildApiUrl(buildDdsValidationApiPath(code, token));
-    if (!url) {
-      setLoading(false);
-      setError(
-        "API pública não configurada para este ambiente. Defina NEXT_PUBLIC_API_URL.",
-      );
-      return;
-    }
-
-    let active = true;
-    setLoading(true);
-    setError(null);
-
-    fetch(url, { method: "GET", cache: "no-store" })
-      .then(async (response) => {
-        const data = (await response.json()) as DdsValidationResponse;
-        if (!active) return;
-        setResult(data);
-        if (!data.valid) {
-          setError(data.message || "DDS não localizado.");
-        }
-      })
-      .catch(() => {
-        if (!active) return;
-        setError("Falha ao consultar a validação pública do DDS.");
-      })
-      .finally(() => {
-        if (active) {
-          setLoading(false);
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [code, router, shouldRenderDds, token]);
-
-  if (!shouldRenderDds) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-[var(--ds-color-bg-subtle)] px-4">
-        <div className="rounded-2xl border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] p-6 shadow-[var(--ds-shadow-sm)]">
-          <p className="text-sm text-[var(--ds-color-text-secondary)]">
-            Redirecionando para validação do documento...
-          </p>
-        </div>
-      </main>
-    );
-  }
+  const message = state.kind === "valid" || state.kind === "loading" ? null : MESSAGES[state.kind];
+  const Icon = state.kind === "invalid" ? CircleX : Clock;
 
   return (
-    <main className="min-h-screen bg-[var(--ds-color-bg-subtle)] px-4 py-10">
-      <div className="mx-auto max-w-5xl space-y-6">
-        <PageHeader
-          eyebrow="Validação pública DDS"
-          title="Autenticidade e governança do DDS"
-          description="Consulte a integridade do documento, a aprovação rastreável e a assinatura vinculada ao fluxo."
-          icon={<ShieldCheck className="h-5 w-5" />}
-        />
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Código consultado</CardTitle>
-            <CardDescription>
-              Código público do DDS validado pelo QR Code ou link institucional.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="text-sm text-[var(--ds-color-text-secondary)]">
-            <p className="font-semibold text-[var(--ds-color-text-primary)]">
-              {code || "-"}
-            </p>
-          </CardContent>
-        </Card>
-
-        {loading ? (
-          <Card>
-            <CardContent className="flex items-center gap-3 py-6 text-sm text-[var(--ds-color-text-secondary)]">
-              <ClipboardCheck className="h-4 w-4 animate-pulse" />
-              Validando DDS governado...
-            </CardContent>
-          </Card>
-        ) : error ? (
-          <Card>
-            <CardContent className="flex items-start gap-3 py-6 text-sm text-[var(--ds-color-danger)]">
-              <ShieldAlert className="mt-0.5 h-5 w-5" />
-              <div className="space-y-2">
-                <p className="font-medium">{error}</p>
-                <Link
-                  href={buildGenericVerifyRedirect(code || "", token)}
-                  className="text-[var(--ds-color-action-primary)] underline"
-                >
-                  Abrir validação genérica
-                </Link>
+    <main className="min-h-screen bg-[var(--ds-color-bg-subtle)] px-4 py-6">
+      <div className="mx-auto max-w-xl space-y-4">
+        <header className="flex items-center gap-3 pb-1">
+          <Image src="/logo-sgs-mark.svg" alt="SGS" width={32} height={32} />
+          <p className="text-[15px] font-semibold text-[var(--ds-color-text-primary)]">Validação de documento</p>
+        </header>
+        <div aria-live="polite" className="space-y-4">
+          {state.kind === "loading" ? (
+            <Card padding="md">
+              <p className="text-[14px] text-[var(--ds-color-text-secondary)]">Consultando...</p>
+            </Card>
+          ) : null}
+          {state.kind === "valid" ? <DocumentCard document={state.document} /> : null}
+          {message ? (
+            <Card tone={state.kind === "invalid" ? "danger" : "warning"} padding="md">
+              <div className="flex items-start gap-3">
+                <Icon className="mt-0.5 h-7 w-7 shrink-0" aria-hidden />
+                <div>
+                  <h1 className="text-xl font-bold text-[var(--ds-color-text-primary)]">{message.title}</h1>
+                  <p className="mt-1 text-[14px] text-[var(--ds-color-text-secondary)]">{message.text}</p>
+                  {state.kind === "busy" || state.kind === "offline" ? (
+                    <Button className="mt-3" onClick={() => void load()}>
+                      Tentar de novo
+                    </Button>
+                  ) : null}
+                </div>
               </div>
-            </CardContent>
-          </Card>
-        ) : result?.valid ? (
-          <>
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <FileCheck2 className="h-4 w-4 text-[var(--ds-color-success)]" />
-                  Documento autenticado
-                </CardTitle>
-                <CardDescription>
-                  O DDS foi localizado no registry documental governado.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="grid gap-3 text-sm text-[var(--ds-color-text-secondary)] md:grid-cols-2">
-                <p>
-                  <strong className="text-[var(--ds-color-text-primary)]">Tema:</strong>{" "}
-                  {result.dds?.tema || result.document?.title || "-"}
-                </p>
-                <p>
-                  <strong className="text-[var(--ds-color-text-primary)]">Status:</strong>{" "}
-                  {result.dds?.status || "-"}
-                </p>
-                <p>
-                  <strong className="text-[var(--ds-color-text-primary)]">Empresa:</strong>{" "}
-                  {result.dds?.company_name || "-"}
-                </p>
-                <p>
-                  <strong className="text-[var(--ds-color-text-primary)]">Site:</strong>{" "}
-                  {result.dds?.site_name || "-"}
-                </p>
-                <p>
-                  <strong className="text-[var(--ds-color-text-primary)]">Facilitador:</strong>{" "}
-                  {result.dds?.facilitator_name || "-"}
-                </p>
-                <p>
-                  <strong className="text-[var(--ds-color-text-primary)]">Participantes:</strong>{" "}
-                  {result.dds?.participant_count ?? "-"}
-                </p>
-                <p>
-                  <strong className="text-[var(--ds-color-text-primary)]">Data do DDS:</strong>{" "}
-                  {formatDate(result.dds?.data)}
-                </p>
-                <p>
-                  <strong className="text-[var(--ds-color-text-primary)]">Última atualização:</strong>{" "}
-                  {formatDateTime(result.document?.updated_at)}
-                </p>
-              </CardContent>
             </Card>
-
-            <div className="grid gap-6 lg:grid-cols-2">
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-base">
-                    <ShieldCheck className="h-4 w-4 text-[var(--ds-color-success)]" />
-                    PDF final e emissão
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2 text-sm text-[var(--ds-color-text-secondary)]">
-                  <p>
-                    <strong className="text-[var(--ds-color-text-primary)]">PDF final governado:</strong>{" "}
-                    {result.final_document?.has_final_pdf ? "Sim" : "Não"}
-                  </p>
-                  <p>
-                    <strong className="text-[var(--ds-color-text-primary)]">Código documental:</strong>{" "}
-                    {result.final_document?.document_code || "-"}
-                  </p>
-                  <p>
-                    <strong className="text-[var(--ds-color-text-primary)]">Emitido em:</strong>{" "}
-                    {formatDateTime(result.dds?.emitted_at || result.final_document?.emitted_at)}
-                  </p>
-                  <p>
-                    <strong className="text-[var(--ds-color-text-primary)]">Emitido por:</strong>{" "}
-                    {result.dds?.emitted_by || "-"}
-                  </p>
-                  <p>
-                    <strong className="text-[var(--ds-color-text-primary)]">Hash final do PDF:</strong>{" "}
-                    {result.dds?.final_pdf_hash || result.final_document?.file_hash || "-"}
-                  </p>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-base">
-                    <Signature className="h-4 w-4 text-[var(--ds-color-action-primary)]" />
-                    Aprovação e assinatura
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2 text-sm text-[var(--ds-color-text-secondary)]">
-                  <p>
-                    <strong className="text-[var(--ds-color-text-primary)]">Resultado da auditoria:</strong>{" "}
-                    {result.dds?.audit_result || "-"}
-                  </p>
-                  <p>
-                    <strong className="text-[var(--ds-color-text-primary)]">Auditado em:</strong>{" "}
-                    {formatDateTime(result.dds?.audited_at)}
-                  </p>
-                  <p>
-                    <strong className="text-[var(--ds-color-text-primary)]">Auditado por:</strong>{" "}
-                    {result.dds?.audited_by || "-"}
-                  </p>
-                  <p>
-                    <strong className="text-[var(--ds-color-text-primary)]">Ciclo aprovado:</strong>{" "}
-                    {result.approval_summary?.cycle ?? "-"}
-                  </p>
-                  <p>
-                    <strong className="text-[var(--ds-color-text-primary)]">Aprovado por:</strong>{" "}
-                    {result.approval_summary?.approved_by || "-"}
-                  </p>
-                  <p>
-                    <strong className="text-[var(--ds-color-text-primary)]">Hash da assinatura:</strong>{" "}
-                    {result.approval_summary?.signature_hash || "-"}
-                  </p>
-                  <p>
-                    <strong className="text-[var(--ds-color-text-primary)]">Autoridade temporal:</strong>{" "}
-                    {result.approval_summary?.timestamp_authority || "-"}
-                  </p>
-                </CardContent>
-              </Card>
-            </div>
-
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <ShieldAlert
-                    className={`h-4 w-4 ${
-                      result.validation_security?.suspicious_request
-                        ? "text-[var(--ds-color-warning)]"
-                        : "text-[var(--ds-color-success)]"
-                    }`}
-                  />
-                  Proteção do portal
-                </CardTitle>
-                <CardDescription>
-                  Telemetria antifraude aplicada à consulta pública do DDS.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="grid gap-3 text-sm text-[var(--ds-color-text-secondary)] md:grid-cols-2">
-                <p>
-                  <strong className="text-[var(--ds-color-text-primary)]">Token obrigatório:</strong>{" "}
-                  {result.validation_security?.token_protected ? "Sim" : "Não"}
-                </p>
-                <p>
-                  <strong className="text-[var(--ds-color-text-primary)]">Telemetria de requisição:</strong>{" "}
-                  {result.validation_security?.request_tracked ? "Ativa" : "Inativa"}
-                </p>
-                <p>
-                  <strong className="text-[var(--ds-color-text-primary)]">Rate limit:</strong>{" "}
-                  {result.validation_security?.rate_limit || "-"}
-                </p>
-                <p>
-                  <strong className="text-[var(--ds-color-text-primary)]">Portal:</strong>{" "}
-                  {result.validation_security?.portal || "-"}
-                </p>
-                <p className="md:col-span-2">
-                  <strong className="text-[var(--ds-color-text-primary)]">Sinalização de risco:</strong>{" "}
-                  {result.validation_security?.suspicious_request
-                    ? "Consulta marcada como sensível para auditoria"
-                    : "Nenhum sinal anômalo identificado"}
-                </p>
-                {result.validation_security?.suspicious_reasons?.length ? (
-                  <p className="md:col-span-2">
-                    <strong className="text-[var(--ds-color-text-primary)]">Motivos:</strong>{" "}
-                    {result.validation_security.suspicious_reasons
-                      .map((reason) => formatValidationSecurityReason(reason))
-                      .join(" • ")}
-                  </p>
-                ) : null}
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <CheckCircle2 className="h-4 w-4 text-[var(--ds-color-success)]" />
-                  Trilha técnica de aprovação
-                </CardTitle>
-                <CardDescription>
-                  Eventos do ciclo mais recente de aprovação do DDS.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {result.approval_timeline?.length ? (
-                  result.approval_timeline.map((event) => (
-                    <div
-                      key={`${event.cycle}-${event.level_order}-${event.event_hash}`}
-                      className="rounded-xl border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] p-4 text-sm text-[var(--ds-color-text-secondary)]"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="font-semibold text-[var(--ds-color-text-primary)]">
-                          {event.level_order > 0
-                            ? `${event.level_order}. ${event.title}`
-                            : event.title}
-                        </p>
-                        <span className="rounded-full bg-[color:var(--ds-color-success)]/10 px-2.5 py-1 text-xs font-semibold text-[var(--ds-color-success)]">
-                          {actionLabel(event.action)}
-                        </span>
-                      </div>
-                      <div className="mt-2 grid gap-1 md:grid-cols-2">
-                        <p>Perfil: {event.approver_role}</p>
-                        <p>Ator: {event.actor_name || "-"}</p>
-                        <p>Data/hora: {formatDateTime(event.event_at)}</p>
-                        <p>Ciclo: {event.cycle}</p>
-                        <p>Hash do evento: {event.event_hash || "-"}</p>
-                        <p>Hash da assinatura: {event.signature_hash || "-"}</p>
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-sm text-[var(--ds-color-text-secondary)]">
-                    Nenhum evento público de aprovação disponível para este DDS.
-                  </p>
-                )}
-              </CardContent>
-            </Card>
-          </>
-        ) : null}
-
-        <p className="flex items-center gap-1 text-[11px] text-[var(--ds-color-text-muted)]">
-          <CheckCircle2 className="h-3.5 w-3.5" />
-          Validação premium do DDS com trilha de aprovação e assinatura rastreável.
-        </p>
+          ) : null}
+        </div>
       </div>
     </main>
   );

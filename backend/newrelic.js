@@ -78,6 +78,11 @@ exports.config = {
   },
 
   /**
+   * Captura de parâmetros de query string desativada para não vazar tokens/códigos.
+   */
+  capture_params: false,
+
+  /**
    * Atributos customizados: permite enviar company_id como atributo de request
    * via newrelic.addCustomAttribute() no middleware ou guards.
    */
@@ -87,6 +92,11 @@ exports.config = {
     exclude: [
       'request.headers.cookie',
       'request.headers.authorization',
+      'request.headers.referer',
+      'request.headers.referrer',
+      'request.headers.x-original-url',
+      'request.headers.x-forwarded-uri',
+      'request.parameters.*',
       'request.parameters.*password*',
       'request.parameters.*cpf*',
     ],

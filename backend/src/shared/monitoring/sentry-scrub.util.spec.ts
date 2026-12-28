@@ -134,4 +134,42 @@ describe('scrubSentryEvent', () => {
     });
     expect(sanitized.extra).toMatchObject({ detail: 'Contato [CPF]' });
   });
+
+  it('remove query strings de validação e assinatura no Sentry e configura New Relic sem query params', () => {
+    const sanitized = scrubSentryEvent({
+      transaction: 'GET /public/documents/validate?code=PT-1&token=sec-123',
+      request: {
+        url: '/validar/PT-1?token=sec-123',
+        headers: {
+          referer: 'https://app.sgs.invalid/validar/PT-1?token=sec-123',
+        },
+      },
+      breadcrumbs: [
+        {
+          message: 'GET /verify?code=APR-1&token=sec-123',
+          data: { url: '/assinar/dds/tok?token=sec-123' },
+        },
+      ],
+    });
+    const serialized = JSON.stringify(sanitized);
+    expect(serialized).not.toContain('sec-123');
+    expect(serialized).not.toContain('?code=');
+    expect(serialized).not.toContain('?token=');
+
+    // Verifica que New Relic exclui parâmetros de query string e referer.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const nrConfig = require('../../../newrelic') as {
+      config: {
+        capture_params?: boolean;
+        attributes?: { exclude?: string[] };
+      };
+    };
+    expect(nrConfig.config.capture_params).toBe(false);
+    expect(nrConfig.config.attributes?.exclude).toEqual(
+      expect.arrayContaining([
+        'request.parameters.*',
+        'request.headers.referer',
+      ]),
+    );
+  });
 });
