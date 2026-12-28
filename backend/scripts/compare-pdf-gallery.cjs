@@ -415,77 +415,92 @@ function isLikelyWrappedUrlTokenTail(candidate, headLength, immediateNextLine) {
   return candidate.length >= 4 && classCount >= 2;
 }
 
+const URL_START_RE =
+  /(?:https?:\/\/|\/(?:public|validar|verify)(?:\/|\?))[^\s)]+/gi;
+const ORPHAN_TOKEN_RE = /(?:[?&]|\b)token=([A-Za-z0-9_~%.-]{16,})/gi;
+const WHOLE_LINE_URL_CONTINUATION_RE =
+  /^(?:[?&=][A-Za-z0-9_~%&=+./?-]*|(?:validar|public|verify)\/[^\s)]+|[^\s)]*[/?&=][A-Za-z0-9_~%&=+./?-]*)$/;
+
+function extractShortTokenHead(segment) {
+  const tm = /(?:[?&]|^)token=([A-Za-z0-9_~%.-]{16,})/i.exec(segment);
+  if (!tm || tm[1].includes('.') || tm[1].length > 42) {
+    return null;
+  }
+  return tm[1];
+}
+
+function consumeWrappedUrlLines(lines, startIndex) {
+  let tokenHead = null;
+  let anchorIndex = startIndex;
+  for (let j = startIndex + 1; j < lines.length; j += 1) {
+    const nextTrimmed = lines[j].trim();
+    if (!nextTrimmed || !WHOLE_LINE_URL_CONTINUATION_RE.test(nextTrimmed)) {
+      break;
+    }
+    const found = extractShortTokenHead(nextTrimmed);
+    if (found) {
+      tokenHead = found;
+      anchorIndex = j;
+    }
+    lines[j] = '';
+  }
+  return { tokenHead, anchorIndex };
+}
+
+function clearSplitTokenTail(lines, tokenHead, anchorIndex) {
+  if (!tokenHead) return;
+  let nonEmptySeen = 0;
+  for (
+    let k = anchorIndex + 1;
+    k < Math.min(lines.length, anchorIndex + 7);
+    k += 1
+  ) {
+    const candidate = lines[k].trim();
+    if (!candidate) continue;
+    nonEmptySeen += 1;
+    if (
+      isLikelyWrappedUrlTokenTail(
+        candidate,
+        tokenHead.length,
+        nonEmptySeen === 1,
+      )
+    ) {
+      lines[k] = '';
+      break;
+    }
+  }
+}
+
 function stripPublicValidationUrlsAndTokens(rawText) {
   const lines = String(rawText || '').split(/\r?\n/);
-  const urlStartRe =
-    /(?:https?:\/\/|\/(?:public|validar|verify)(?:\/|\?))[^\s)]+/gi;
-  const orphanTokenRe = /(?:[?&]|\b)token=([A-Za-z0-9_~%.-]{16,})/gi;
-  const wholeLineUrlContinuationRe =
-    /^(?:[?&=][A-Za-z0-9_~%&=+./?-]*|(?:validar|public|verify)\/[^\s)]+|[^\s)]*[/?&=][A-Za-z0-9_~%&=+./?-]*)$/;
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     if (!line) continue;
 
-    let tokenHeadForTailSearch = null;
-    let tailSearchAnchor = i;
-    const urlMatches = [...line.matchAll(urlStartRe)];
+    let tokenHead = null;
+    let anchorIndex = i;
+    const urlMatches = [...line.matchAll(URL_START_RE)];
     if (urlMatches.length > 0) {
-      for (const m of urlMatches) {
-        const tm = /(?:[?&]|^)token=([A-Za-z0-9_~%.-]{16,})/i.exec(m[0]);
-        if (tm && !tm[1].includes('.') && tm[1].length <= 42) {
-          tokenHeadForTailSearch = tm[1];
-          tailSearchAnchor = i;
-        }
+      for (const match of urlMatches) {
+        tokenHead = extractShortTokenHead(match[0]) || tokenHead;
       }
-      lines[i] = lines[i].replace(urlStartRe, ' ');
-
-      // Consume immediate whole-line URL path/query continuations (without eating prose lines).
-      for (let j = i + 1; j < lines.length; j += 1) {
-        const nextTrimmed = lines[j].trim();
-        if (!nextTrimmed || !wholeLineUrlContinuationRe.test(nextTrimmed)) {
-          break;
-        }
-        const tm = /(?:[?&]|^)token=([A-Za-z0-9_~%.-]{16,})/i.exec(nextTrimmed);
-        if (tm && !tm[1].includes('.') && tm[1].length <= 42) {
-          tokenHeadForTailSearch = tm[1];
-          tailSearchAnchor = j;
-        }
-        lines[j] = '';
+      lines[i] = lines[i].replace(URL_START_RE, ' ');
+      const wrapped = consumeWrappedUrlLines(lines, i);
+      if (wrapped.tokenHead) {
+        tokenHead = wrapped.tokenHead;
+        anchorIndex = wrapped.anchorIndex;
       }
     }
 
-    // Also strip orphaned token=<...> lines separated by 2-column linearization.
-    for (const m of line.matchAll(orphanTokenRe)) {
-      if (!m[1].includes('.') && m[1].length <= 42) {
-        tokenHeadForTailSearch = m[1];
-        tailSearchAnchor = i;
+    for (const match of line.matchAll(ORPHAN_TOKEN_RE)) {
+      if (!match[1].includes('.') && match[1].length <= 42) {
+        tokenHead = match[1];
+        anchorIndex = i;
       }
     }
-    lines[i] = lines[i].replace(orphanTokenRe, ' ');
-
-    if (tokenHeadForTailSearch) {
-      let nonEmptySeen = 0;
-      for (
-        let k = tailSearchAnchor + 1;
-        k < Math.min(lines.length, tailSearchAnchor + 7);
-        k += 1
-      ) {
-        const candidate = lines[k].trim();
-        if (!candidate) continue;
-        nonEmptySeen += 1;
-        if (
-          isLikelyWrappedUrlTokenTail(
-            candidate,
-            tokenHeadForTailSearch.length,
-            nonEmptySeen === 1,
-          )
-        ) {
-          lines[k] = '';
-          break;
-        }
-      }
-    }
+    lines[i] = lines[i].replace(ORPHAN_TOKEN_RE, ' ');
+    clearSplitTokenTail(lines, tokenHead, anchorIndex);
   }
 
   return lines.join('\n');

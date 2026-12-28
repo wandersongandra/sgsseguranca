@@ -73,6 +73,48 @@ function scrubUrl(value: string): string {
   }
 }
 
+function scrubObjectValue(
+  value: object,
+  key: string,
+  seen: WeakSet<object>,
+  depth: number,
+): unknown {
+  if (depth >= MAX_DEPTH || seen.has(value)) {
+    return REDACTED;
+  }
+  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
+    return REDACTED;
+  }
+
+  seen.add(value);
+  if (Array.isArray(value)) {
+    return value.map((item) => scrubValue(item, key, seen, depth + 1));
+  }
+
+  const sanitized: Record<string, unknown> = {};
+  const parentIsRequest = normalizedKey(key) === 'request';
+  for (const [childKey, descriptor] of Object.entries(
+    Object.getOwnPropertyDescriptors(value),
+  )) {
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      continue;
+    }
+    if (
+      isSensitiveKey(childKey) ||
+      (parentIsRequest && SENSITIVE_REQUEST_KEYS.has(normalizedKey(childKey)))
+    ) {
+      continue;
+    }
+    Object.defineProperty(sanitized, childKey, {
+      value: scrubValue(descriptor.value, childKey, seen, depth + 1),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return sanitized;
+}
+
 function scrubValue(value: unknown, key: string, seen: WeakSet<object>, depth: number): unknown {
   if (typeof value === 'string') {
     if (isSentryProtocolIdentifier(key, value)) {
@@ -80,47 +122,10 @@ function scrubValue(value: unknown, key: string, seen: WeakSet<object>, depth: n
     }
     return normalizedKey(key).includes('url') ? scrubUrl(value) : scrubbedText(value);
   }
-
   if (typeof value !== 'object' || value === null) {
     return value;
   }
-
-  if (depth >= MAX_DEPTH || seen.has(value)) {
-    return REDACTED;
-  }
-
-  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
-    return REDACTED;
-  }
-
-  seen.add(value);
-
-  if (Array.isArray(value)) {
-    return value.map((item) => scrubValue(item, key, seen, depth + 1));
-  }
-
-  const sanitized: Record<string, unknown> = {};
-  const descriptors = Object.getOwnPropertyDescriptors(value);
-  for (const [childKey, descriptor] of Object.entries(descriptors)) {
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      continue;
-    }
-    const childValue = descriptor.value as unknown;
-    const normalizedChildKey = normalizedKey(childKey);
-    if (
-      isSensitiveKey(childKey) ||
-      (normalizedKey(key) === 'request' && SENSITIVE_REQUEST_KEYS.has(normalizedChildKey))
-    ) {
-      continue;
-    }
-    Object.defineProperty(sanitized, childKey, {
-      value: scrubValue(childValue, childKey, seen, depth + 1),
-      enumerable: true,
-      configurable: true,
-      writable: true,
-    });
-  }
-  return sanitized;
+  return scrubObjectValue(value, key, seen, depth);
 }
 
 export function scrubSentryEvent<T extends object>(event: T): T | null {

@@ -446,13 +446,16 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
   });
 
   it('strips wrapped URL query token fragments and PIN hash previews without masking real missing words', () => {
+    const token41 = `${'ab12C_'.repeat(6)}xY9Z_`;
+    const token43 = `${'cd34E_'.repeat(7)}A`;
+    const token33 = `${'ef56G_'.repeat(5)}hIj`;
     const checklistBefore = comparator.tokenizePdfText(
       [
         'PIN CONFIRMADO',
         'F88D60AF',
         'Confira este checklist pelo QR Code.',
         'https://app.sgsseguranca.invalid/validar/CHK-2026-C52EE106',
-        '?token=eP9WCXvaT5SQJFLLDy-2OZSU7BWVjQBwhiQWB2Bc6',
+        `?token=${token41}`,
         'YM',
         'Status: Documento final valido',
       ].join('\n'),
@@ -463,7 +466,7 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
         '9F734CD6',
         'Confira este checklist pelo QR Code.',
         'https://app.sgsseguranca.invalid/validar/CHK-2026-5D9B497D',
-        '?token=boc0sOCwSsWY3yxA93nzqyiDj66tCuPmG1mKcxvUqiI',
+        `?token=${token43}`,
         'Status: Documento final valido',
       ].join('\n'),
     );
@@ -477,7 +480,7 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
         'Validar no portal publico:',
         'https://app.sgsseguranca.invalid/',
         'validar/NONCONFORMITY-2026-52-731B86A2?',
-        'token=E_AWuLwcRdObKBE1sfXZKlQay1MB8CB5v',
+        `token=${token33}`,
         '',
         'Tecnico SST B',
         'Registrado no SGS',
@@ -492,7 +495,7 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
         'https://app.sgsseguranca.invalid/',
         'validar/NC-2026-53-3A75403E?',
         'Tecnico SST B',
-        'token=ZUZrNDUZRRGTFjIjtlw0yMAtrQul8_vrW',
+        `token=${token33}`,
         '8A3BrzKal0',
         'Registrado no SGS',
         'Documento oficial emitido pelo SGS',
@@ -508,7 +511,7 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
         'PIN CONFIRMADO',
         'F88D60AF',
         'https://app.sgsseguranca.invalid/validar/NC-2026-53-3A75403E',
-        '?token=E_AWuLwcRdObKBE1sfXZKlQay1MB8CB5v',
+        `?token=${token33}`,
         'Aprovada',
         'Referencia',
       ].join('\n'),
@@ -516,7 +519,7 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
     const realDropAfter = comparator.tokenizePdfText(
       [
         'https://app.sgsseguranca.invalid/validar/NC-2026-53-3A75403E',
-        '?token=6oPv_8dFRHyizvc6L6Uqd4Eop0oVf3Hsud382FHQCA',
+        `?token=${token43}`,
       ].join('\n'),
     );
     expect(

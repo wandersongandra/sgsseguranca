@@ -105,6 +105,174 @@ const MODE_LABELS: Record<VerifyMode, string> = {
   signature: "Assinatura PDF",
 };
 
+function EvidenceResultDetails({
+  evidence,
+  matchedIn,
+}: {
+  evidence: NonNullable<EvidenceVerifyResponse["evidence"]>;
+  matchedIn?: string;
+}) {
+  return (
+    <div className="rounded-lg border border-[var(--ds-color-success-border)] bg-[var(--ds-color-success-subtle)] p-3 text-[13px] text-[var(--ds-color-text-secondary)]">
+      <p>APR: {evidence.apr_numero || "-"}</p>
+      <p>Versão: {evidence.apr_versao ?? "-"}</p>
+      <p>
+        Item de risco:{" "}
+        {typeof evidence.risk_item_ordem === "number"
+          ? `#${evidence.risk_item_ordem + 1}`
+          : "-"}
+      </p>
+      <p>Enviada em: {formatInstant(evidence.uploaded_at)}</p>
+      <p>
+        Arquivo conferido:{" "}
+        {matchedIn ? (EVIDENCE_MATCH_LABEL[matchedIn] ?? matchedIn) : "-"}
+      </p>
+    </div>
+  );
+}
+
+function SignatureResultDetails({
+  signature,
+}: {
+  signature: NonNullable<SignatureVerifyResponse["signature"]>;
+}) {
+  return (
+    <div className="rounded-lg border border-[var(--ds-color-success-border)] bg-[var(--ds-color-success-subtle)] p-3 text-[13px] text-[var(--ds-color-text-secondary)]">
+      <p>Documento: {signature.document_type || "-"}</p>
+      <p>
+        Forma de assinatura:{" "}
+        {signature.type
+          ? (SIGNATURE_TYPE_LABEL[signature.type] ?? signature.type)
+          : "-"}
+      </p>
+      <p>Assinada em: {formatInstant(signature.signed_at)}</p>
+      <p>Registro de horário: {signature.timestamp_authority || "-"}</p>
+      <p>
+        Situação da verificação:{" "}
+        {signature.verification_mode
+          ? (SIGNATURE_VERIFICATION_MODE_LABEL[signature.verification_mode] ??
+            signature.verification_mode)
+          : "-"}
+      </p>
+      <p>
+        Abrangência:{" "}
+        {signature.proof_scope
+          ? (SIGNATURE_PROOF_SCOPE_LABEL[signature.proof_scope] ??
+            signature.proof_scope)
+          : "-"}
+      </p>
+      <p>
+        Validade jurídica:{" "}
+        {signature.legal_assurance
+          ? (SIGNATURE_LEGAL_ASSURANCE_LABEL[signature.legal_assurance] ??
+            signature.legal_assurance)
+          : "-"}
+      </p>
+      <p className="break-all">Código da assinatura: {signature.hash}</p>
+    </div>
+  );
+}
+
+function resolveNotFoundMessage(
+  mode: VerifyMode,
+  evidenceResult: EvidenceVerifyResponse | null,
+  signatureResult: SignatureVerifyResponse | null,
+): string {
+  if (mode === "evidence") {
+    return evidenceResult?.message || "Evidência não encontrada.";
+  }
+  return signatureResult?.message || "Assinatura não encontrada.";
+}
+
+function VerifyResultBody({
+  mode,
+  error,
+  evidenceResult,
+  signatureResult,
+}: {
+  mode: VerifyMode;
+  error: string | null;
+  evidenceResult: EvidenceVerifyResponse | null;
+  signatureResult: SignatureVerifyResponse | null;
+}) {
+  if (error) {
+    return (
+      <div className="flex items-start gap-2 text-[var(--ds-color-danger)]">
+        <ShieldAlert className="mt-0.5 h-5 w-5" />
+        <p className="text-[13px] font-medium">{error}</p>
+      </div>
+    );
+  }
+
+  const isValid =
+    mode === "evidence"
+      ? Boolean(evidenceResult?.verified)
+      : Boolean(signatureResult?.valid);
+
+  if (!isValid) {
+    return (
+      <div className="flex items-start gap-2 text-[var(--ds-color-warning)]">
+        <ShieldAlert className="mt-0.5 h-5 w-5" />
+        <p className="text-[13px] font-medium">
+          {resolveNotFoundMessage(mode, evidenceResult, signatureResult)}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-start gap-2 text-[var(--ds-color-success)]">
+        <ShieldCheck className="mt-0.5 h-5 w-5" />
+        <p className="text-[13px] font-semibold">
+          Registro confirmado no SGS.
+        </p>
+      </div>
+      {mode === "evidence" && evidenceResult?.evidence ? (
+        <EvidenceResultDetails
+          evidence={evidenceResult.evidence}
+          matchedIn={evidenceResult.matchedIn}
+        />
+      ) : null}
+      {mode === "signature" && signatureResult?.signature ? (
+        <SignatureResultDetails signature={signatureResult.signature} />
+      ) : null}
+    </div>
+  );
+}
+
+function VerifyResultCard({
+  mode,
+  error,
+  evidenceResult,
+  signatureResult,
+}: {
+  mode: VerifyMode;
+  error: string | null;
+  evidenceResult: EvidenceVerifyResponse | null;
+  signatureResult: SignatureVerifyResponse | null;
+}) {
+  if (!error && !evidenceResult && !signatureResult) {
+    return null;
+  }
+
+  return (
+    <Card aria-live="polite">
+      <CardHeader>
+        <CardTitle className="text-base">Resultado da consulta</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <VerifyResultBody
+          mode={mode}
+          error={error}
+          evidenceResult={evidenceResult}
+          signatureResult={signatureResult}
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function PublicHashVerifyPage() {
   const router = useRouter();
   const [mode, setMode] = useState<VerifyMode>("evidence");
@@ -116,61 +284,46 @@ export default function PublicHashVerifyPage() {
     useState<SignatureVerifyResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const resolvePublicUrl = useCallback((path: string) => {
-    const url = buildApiUrl(path);
-    if (!url) {
-      throw new Error(
-        "Serviço de consulta pública indisponível neste ambiente.",
-      );
-    }
-    return url;
-  }, []);
-
   const resetResults = () => {
     setEvidenceResult(null);
     setSignatureResult(null);
     setError(null);
   };
 
-  const runVerify = useCallback(
-    async (rawValue: string, targetMode: VerifyMode) => {
-      resetResults();
+  const runVerify = useCallback(async (rawValue: string, targetMode: VerifyMode) => {
+    resetResults();
 
-      const normalizedHash = rawValue.trim().toLowerCase();
-      if (!/^[a-f0-9]{64}$/.test(normalizedHash)) {
-        setError("Informe um código SHA-256 válido com 64 caracteres.");
-        return;
-      }
+    const normalizedHash = rawValue.trim().toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(normalizedHash)) {
+      setError("Informe um código SHA-256 válido com 64 caracteres.");
+      return;
+    }
 
-      try {
-        setLoading(true);
-        if (targetMode === "evidence") {
-          const response = await fetch(
-            resolvePublicUrl(
-              `/public/evidence/verify?hash=${encodeURIComponent(normalizedHash)}`,
-            ),
-            { method: "GET", cache: "no-store" },
-          );
-          const data = (await response.json()) as EvidenceVerifyResponse;
-          setEvidenceResult(data);
-        } else {
-          const response = await fetch(
-            resolvePublicUrl(
-              `/public/signature/verify?hash=${encodeURIComponent(normalizedHash)}`,
-            ),
-            { method: "GET", cache: "no-store" },
-          );
-          const data = (await response.json()) as SignatureVerifyResponse;
-          setSignatureResult(data);
-        }
-      } catch {
-        setError("Não foi possível consultar agora. Tente de novo.");
-      } finally {
-        setLoading(false);
+    const endpoint =
+      targetMode === "evidence"
+        ? `/public/evidence/verify?hash=${encodeURIComponent(normalizedHash)}`
+        : `/public/signature/verify?hash=${encodeURIComponent(normalizedHash)}`;
+    const url = buildApiUrl(endpoint);
+    if (!url) {
+      setError("Não foi possível consultar agora. Tente de novo.");
+      return;
+    }
+
+    try {
+      setLoading(true);
+      const response = await fetch(url, { method: "GET", cache: "no-store" });
+      const data = await response.json();
+      if (targetMode === "evidence") {
+        setEvidenceResult(data as EvidenceVerifyResponse);
+      } else {
+        setSignatureResult(data as SignatureVerifyResponse);
       }
-    },
-    [resolvePublicUrl],
-  );
+    } catch {
+      setError("Não foi possível consultar agora. Tente de novo.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -184,10 +337,11 @@ export default function PublicHashVerifyPage() {
 
     if (codeParam) {
       const encodedCode = encodeURIComponent(codeParam);
-      const target = tokenParam
-        ? `/validar/${encodedCode}?token=${encodeURIComponent(tokenParam)}`
-        : `/validar/${encodedCode}`;
-      router.replace(target);
+      router.replace(
+        tokenParam
+          ? `/validar/${encodedCode}?token=${encodeURIComponent(tokenParam)}`
+          : `/validar/${encodedCode}`,
+      );
       return;
     }
 
@@ -202,11 +356,6 @@ export default function PublicHashVerifyPage() {
       void runVerify(hashParam, requestedMode);
     }
   }, [router, runVerify]);
-
-  const isValid =
-    mode === "evidence"
-      ? Boolean(evidenceResult?.verified)
-      : Boolean(signatureResult?.valid);
 
   return (
     <main className="min-h-screen bg-[var(--ds-color-bg-subtle)] px-4 py-10">
@@ -278,117 +427,12 @@ export default function PublicHashVerifyPage() {
           </CardContent>
         </Card>
 
-        {error || evidenceResult || signatureResult ? (
-          <Card aria-live="polite">
-            <CardHeader>
-              <CardTitle className="text-base">Resultado da consulta</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {error ? (
-                <div className="flex items-start gap-2 text-[var(--ds-color-danger)]">
-                  <ShieldAlert className="mt-0.5 h-5 w-5" />
-                  <p className="text-[13px] font-medium">{error}</p>
-                </div>
-              ) : isValid ? (
-                <div className="space-y-3">
-                  <div className="flex items-start gap-2 text-[var(--ds-color-success)]">
-                    <ShieldCheck className="mt-0.5 h-5 w-5" />
-                    <p className="text-[13px] font-semibold">
-                      Registro confirmado no SGS.
-                    </p>
-                  </div>
-
-                  {mode === "evidence" && evidenceResult?.evidence ? (
-                    <div className="rounded-lg border border-[var(--ds-color-success-border)] bg-[var(--ds-color-success-subtle)] p-3 text-[13px] text-[var(--ds-color-text-secondary)]">
-                      <p>APR: {evidenceResult.evidence.apr_numero || "-"}</p>
-                      <p>Versão: {evidenceResult.evidence.apr_versao ?? "-"}</p>
-                      <p>
-                        Item de risco:{" "}
-                        {typeof evidenceResult.evidence.risk_item_ordem ===
-                        "number"
-                          ? `#${evidenceResult.evidence.risk_item_ordem + 1}`
-                          : "-"}
-                      </p>
-                      <p>
-                        Enviada em:{" "}
-                        {formatInstant(evidenceResult.evidence.uploaded_at)}
-                      </p>
-                      <p>
-                        Arquivo conferido:{" "}
-                        {evidenceResult.matchedIn
-                          ? (EVIDENCE_MATCH_LABEL[evidenceResult.matchedIn] ??
-                            evidenceResult.matchedIn)
-                          : "-"}
-                      </p>
-                    </div>
-                  ) : null}
-
-                  {mode === "signature" && signatureResult?.signature ? (
-                    <div className="rounded-lg border border-[var(--ds-color-success-border)] bg-[var(--ds-color-success-subtle)] p-3 text-[13px] text-[var(--ds-color-text-secondary)]">
-                      <p>
-                        Documento:{" "}
-                        {signatureResult.signature.document_type || "-"}
-                      </p>
-                      <p>
-                        Forma de assinatura:{" "}
-                        {signatureResult.signature.type
-                          ? (SIGNATURE_TYPE_LABEL[
-                              signatureResult.signature.type
-                            ] ?? signatureResult.signature.type)
-                          : "-"}
-                      </p>
-                      <p>
-                        Assinada em:{" "}
-                        {formatInstant(signatureResult.signature.signed_at)}
-                      </p>
-                      <p>
-                        Registro de horário:{" "}
-                        {signatureResult.signature.timestamp_authority || "-"}
-                      </p>
-                      <p>
-                        Situação da verificação:{" "}
-                        {signatureResult.signature.verification_mode
-                          ? (SIGNATURE_VERIFICATION_MODE_LABEL[
-                              signatureResult.signature.verification_mode
-                            ] ?? signatureResult.signature.verification_mode)
-                          : "-"}
-                      </p>
-                      <p>
-                        Abrangência:{" "}
-                        {signatureResult.signature.proof_scope
-                          ? (SIGNATURE_PROOF_SCOPE_LABEL[
-                              signatureResult.signature.proof_scope
-                            ] ?? signatureResult.signature.proof_scope)
-                          : "-"}
-                      </p>
-                      <p>
-                        Validade jurídica:{" "}
-                        {signatureResult.signature.legal_assurance
-                          ? (SIGNATURE_LEGAL_ASSURANCE_LABEL[
-                              signatureResult.signature.legal_assurance
-                            ] ?? signatureResult.signature.legal_assurance)
-                          : "-"}
-                      </p>
-                      <p className="break-all">
-                        Código da assinatura: {signatureResult.signature.hash}
-                      </p>
-                    </div>
-                  ) : null}
-                </div>
-              ) : (
-                <div className="flex items-start gap-2 text-[var(--ds-color-warning)]">
-                  <ShieldAlert className="mt-0.5 h-5 w-5" />
-                  <p className="text-[13px] font-medium">
-                    {mode === "evidence"
-                      ? evidenceResult?.message || "Evidência não encontrada."
-                      : signatureResult?.message ||
-                        "Assinatura não encontrada."}
-                  </p>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        ) : null}
+        <VerifyResultCard
+          mode={mode}
+          error={error}
+          evidenceResult={evidenceResult}
+          signatureResult={signatureResult}
+        />
 
         <p className="flex items-center gap-1 text-[11px] text-[var(--ds-color-text-muted)]">
           <CheckCircle2 className="h-3.5 w-3.5" />
