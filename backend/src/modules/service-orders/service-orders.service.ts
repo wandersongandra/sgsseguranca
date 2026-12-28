@@ -57,7 +57,7 @@ const SERVICE_ORDER_UPDATABLE_FIELDS = [
 function applyDefinedServiceOrderUpdates(
   order: ServiceOrder,
   dto: UpdateServiceOrderDto,
-  siteId?: string,
+  siteId?: string | null,
 ): void {
   const target = order as unknown as Record<string, unknown>;
   for (const field of SERVICE_ORDER_UPDATABLE_FIELDS) {
@@ -66,7 +66,7 @@ function applyDefinedServiceOrderUpdates(
     }
   }
   if (siteId !== undefined) {
-    order.site_id = siteId;
+    target.site_id = siteId;
   }
 }
 
@@ -334,7 +334,7 @@ export class ServiceOrdersService {
     order: ServiceOrder,
     dto: UpdateServiceOrderDto,
     scope: ResolvedSiteAccessScope,
-  ): Promise<string | undefined> {
+  ): Promise<string | null | undefined> {
     // Sem `site_id` no payload a OS fica na obra em que está: cair na obra
     // principal do usuário a moveria quando ele tem mais de uma.
     const rawSiteId = scope.hasCompanyWideAccess

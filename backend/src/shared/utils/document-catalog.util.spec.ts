@@ -1,4 +1,5 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { In } from 'typeorm';
 import {
   assertActiveCatalogEntityId,
   assertActiveCatalogEntityIds,
@@ -99,7 +100,7 @@ describe('document-catalog.util', () => {
     );
     expect(repo.find).toHaveBeenCalledWith({
       where: {
-        id: expect.anything(),
+        id: In(['risk-active', 'risk-removed']),
         company_id: 'company-1',
       },
       withDeleted: true,
