@@ -96,6 +96,7 @@ exports.config = {
       'request.headers.referrer',
       'request.headers.x-original-url',
       'request.headers.x-forwarded-uri',
+      'request.uri',
       'request.parameters.*',
       'request.parameters.*password*',
       'request.parameters.*cpf*',
