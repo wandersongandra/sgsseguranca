@@ -326,18 +326,21 @@ describe('MedicalExamsPage', () => {
 
     const rowOne = screen
       .getAllByText('Carlos Silva')
-      .map((el) => el.closest('tr'))
-      .find((tr): tr is HTMLTableRowElement => tr !== null);
+      .map((el) => el.closest('tr, article'))
+      .find((el): el is HTMLElement => el !== null);
     const rowTwo = screen
       .getAllByText('Maria Oliveira')
-      .map((el) => el.closest('tr'))
-      .find((tr): tr is HTMLTableRowElement => tr !== null);
+      .map((el) => el.closest('tr, article'))
+      .find((el): el is HTMLElement => el !== null);
     if (!rowOne || !rowTwo) {
       throw new Error('Linhas da tabela de exames não encontradas');
     }
 
-    fireEvent.click(within(rowOne).getByTitle('Detalhes do exame'));
-    fireEvent.click(within(rowTwo).getByTitle('Detalhes do exame'));
+    const detailsButtonOne = within(rowOne).getByTitle('Detalhes do exame');
+    const detailsButtonTwo = within(rowTwo).getByTitle('Detalhes do exame');
+
+    fireEvent.click(detailsButtonOne);
+    fireEvent.click(detailsButtonTwo);
 
     await act(async () => {
       resolveSecond(examTwo);
