@@ -261,9 +261,7 @@ export class NonConformitiesService {
 
     const calendar = getNonConformityCivilCalendar(civilDate);
     const week = String(calendar.isoWeek).padStart(2, '0');
-    return `NONCONFORMITY-${calendar.year}-${week}-${nc.id
-      .slice(0, 8)
-      .toUpperCase()}`;
+    return `NC-${calendar.year}-${week}-${nc.id.slice(0, 8).toUpperCase()}`;
   }
 
   private getTenantIdOrThrow(): string {

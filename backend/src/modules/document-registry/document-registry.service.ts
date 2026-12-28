@@ -46,6 +46,11 @@ type RegistryModule =
   | 'nonconformity'
   | 'rdo';
 
+const REGISTRY_MODULE_CODE_PREFIX: Partial<Record<RegistryModule, string>> = {
+  audit: 'AUD',
+  nonconformity: 'NC',
+};
+
 type UpsertRegistryInput = {
   companyId: string;
   module: RegistryModule;
@@ -141,7 +146,7 @@ export class DocumentRegistryService {
     entity.document_code =
       input.documentCode ||
       entity.document_code ||
-      `${input.module.toUpperCase()}-${String(entity.iso_year)}-${String(entity.iso_week).padStart(2, '0')}-${input.entityId.slice(0, 8).toUpperCase()}`;
+      `${REGISTRY_MODULE_CODE_PREFIX[input.module] ?? input.module.toUpperCase()}-${String(entity.iso_year)}-${String(entity.iso_week).padStart(2, '0')}-${input.entityId.slice(0, 8).toUpperCase()}`;
     entity.created_by = input.createdBy || entity.created_by || null;
     entity.status = DocumentRegistryStatus.ACTIVE;
     entity.finalized_at = entity.finalized_at || new Date();

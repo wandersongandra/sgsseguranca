@@ -422,7 +422,7 @@ export class NonConformitiesPdfService {
     const calendar = this.resolveNcDocumentCalendar(nc);
     const year = calendar.year;
     const week = String(calendar.isoWeek).padStart(2, '0');
-    return `NONCONFORMITY-${year}-${week}-${nc.id.slice(0, 8).toUpperCase()}`;
+    return `NC-${year}-${week}-${nc.id.slice(0, 8).toUpperCase()}`;
   }
 
   private resolveNcDocumentCalendar(

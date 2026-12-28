@@ -956,5 +956,128 @@ describe('DocumentRegistryService', () => {
         message: 'Documento inválido ou não encontrado.',
       });
     });
+
+    it('gera fallback NC- e AUD- no registry e mantém validação de códigos legados NONCONFORMITY- e AUDIT-', async () => {
+      const saveRegistry = jest.fn((entity: DocumentRegistryEntry) =>
+        Promise.resolve(entity),
+      );
+      const saveVersion = jest.fn((entity: DocumentRegistryVersionEntry) =>
+        Promise.resolve(entity),
+      );
+      const manager = {
+        getRepository: jest.fn((entity: unknown) => {
+          if (entity === DocumentRegistryEntry) {
+            return {
+              findOne: jest.fn().mockResolvedValue(null),
+              create: jest.fn(() => new DocumentRegistryEntry()),
+              save: saveRegistry,
+            };
+          }
+          if (entity === DocumentRegistryVersionEntry) {
+            return {
+              findOne: jest.fn().mockResolvedValue(null),
+              create: jest.fn(
+                (data: Partial<DocumentRegistryVersionEntry>) =>
+                  data as DocumentRegistryVersionEntry,
+              ),
+              save: saveVersion,
+            };
+          }
+          return {};
+        }),
+        query: jest.fn().mockResolvedValue([]),
+      } as unknown as EntityManager;
+
+      const auditEntry = await service.upsertWithManager(manager, {
+        companyId: 'company-1',
+        module: 'audit',
+        entityId: '11111111-2222-3333-4444-555555555555',
+        title: 'Auditoria Teste',
+        documentDate: new Date('2026-04-10T12:00:00.000Z'),
+        fileKey: 'documents/company-1/audit/1.pdf',
+        fileBuffer: Buffer.from('%PDF'),
+      });
+      const ncEntry = await service.upsertWithManager(manager, {
+        companyId: 'company-1',
+        module: 'nonconformity',
+        entityId: 'aaaa1111-2222-3333-4444-555555555555',
+        title: 'NC Teste',
+        documentDate: new Date('2026-04-10T12:00:00.000Z'),
+        fileKey: 'documents/company-1/nc/1.pdf',
+        fileBuffer: Buffer.from('%PDF'),
+      });
+
+      expect(auditEntry.document_code).toBe('AUD-2026-15-11111111');
+      expect(ncEntry.document_code).toBe('NC-2026-15-AAAA1111');
+
+      const legacyRepos = new Map<unknown, Record<string, jest.Mock>>([
+        [
+          Audit,
+          {
+            findOne: jest.fn().mockResolvedValue({
+              id: 'aud-leg',
+              titulo: 'Auditoria Legada',
+              data_auditoria: '2025-05-01',
+              company: { razao_social: 'Co' },
+            }),
+          },
+        ],
+        [
+          NonConformity,
+          {
+            findOne: jest.fn().mockResolvedValue({
+              id: 'nc-leg',
+              codigo_nc: 'NC-LEG-1',
+              data_identificacao: '2025-05-01',
+              status: 'Aberta',
+              company: { razao_social: 'Co' },
+            }),
+          },
+        ],
+      ]);
+      const { dataSource } = createDataSourceHarness(legacyRepos);
+      const docService = new DocumentRegistryService(
+        registryRepository,
+        versionRepository,
+        dataSource,
+        tenantService as TenantService,
+        documentBundleService as DocumentBundleService,
+        documentStorageService as DocumentStorageService,
+      );
+
+      queryBuilder.getOne.mockResolvedValueOnce(
+        makeEntry({
+          module: 'audit',
+          entity_id: 'aud-leg',
+          document_code: 'AUDIT-2025-18-11111111',
+        }),
+      );
+      await expect(
+        docService.validatePublicDocument({
+          code: 'AUDIT-2025-18-11111111',
+          companyId: 'company-1',
+        }),
+      ).resolves.toMatchObject({
+        valid: true,
+        document: { code: 'AUDIT-2025-18-11111111' },
+      });
+
+      queryBuilder.getOne.mockResolvedValueOnce(
+        makeEntry({
+          module: 'nonconformity',
+          entity_id: 'nc-leg',
+          document_code: 'NONCONFORMITY-2025-18-AAAA1111',
+        }),
+      );
+      await expect(
+        docService.validatePublicDocument({
+          code: 'NONCONFORMITY-2025-18-AAAA1111',
+          companyId: 'company-1',
+        }),
+      ).resolves.toMatchObject({
+        valid: true,
+        document: { code: 'NONCONFORMITY-2025-18-AAAA1111' },
+      });
+    });
   });
 });
