@@ -828,6 +828,69 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
         });
       }
     });
+
+    it('recomputa as linhas retidas de exames médicos ao corrigir a exposição após a exclusão pela LGPD', async () => {
+      await kit.resetSecurityCounters();
+      const worker = await createWorkerUser(
+        'Trabalhador Reclassificado NR7',
+        20261234,
+      );
+
+      const examOneId = await create('/medical-exams', {
+        tipo_exame: 'admissional',
+        resultado: 'apto',
+        data_realizacao: dateIn(-20),
+        data_vencimento: dateIn(345),
+        user_id: worker.id,
+        exposicao_anexo_v: 'nenhuma',
+      });
+      const examTwoId = await create('/medical-exams', {
+        tipo_exame: 'periodico',
+        resultado: 'apto',
+        data_realizacao: dateIn(-10),
+        data_vencimento: dateIn(355),
+        user_id: worker.id,
+        exposicao_anexo_v: 'nenhuma',
+      });
+
+      await inTenant(() => kit.getService(UsersService).gdprErasure(worker.id));
+
+      const readModules = async () => {
+        const rows = await inTenant(() =>
+          kit
+            .getService(DataSource)
+            .getRepository(DocumentRetainedName)
+            .find({
+              where: {
+                user_id: worker.id,
+                document_id: In([examOneId, examTwoId]),
+              },
+            }),
+        );
+        return rows.map((r) => r.module);
+      };
+
+      expect(await readModules()).toEqual(['medical_exam', 'medical_exam']);
+
+      await kit.actors.admin.patch(`/medical-exams/${examOneId}`, {
+        expect: 200,
+        kind: 'transition',
+        body: { exposicao_anexo_v: 'substancia_quimica_cancerigena' },
+      });
+
+      expect(await readModules()).toEqual([
+        'medical_exam_carcinogen',
+        'medical_exam_carcinogen',
+      ]);
+
+      await kit.actors.admin.patch(`/medical-exams/${examOneId}`, {
+        expect: 200,
+        kind: 'transition',
+        body: { exposicao_anexo_v: 'nenhuma' },
+      });
+
+      expect(await readModules()).toEqual(['medical_exam', 'medical_exam']);
+    });
   });
 
   describe('pessoas removidas ainda não anonimizadas (/users/removed)', () => {

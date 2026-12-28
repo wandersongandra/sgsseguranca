@@ -6,6 +6,7 @@ import { MedicalExam } from './entities/medical-exam.entity';
 import { UpdateMedicalExamDto } from './dto/update-medical-exam.dto';
 import { CreateMedicalExamDto } from './dto/create-medical-exam.dto';
 import type { TenantService } from '../../shared/tenant/tenant.service';
+import type { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 import { hashMedicalExamResult } from './medical-exam-security.util';
 import { DocumentUser } from '../users/entities/user.entity';
 import { DocumentRetainedName } from '../../shared/entities/document-retained-name.entity';
@@ -553,5 +554,111 @@ describe('MedicalExamsService', () => {
     expect(rowsAsText).toContain('Trabalhador Excluído Preservado');
     expect(rowsAsText).toContain('Exposição Anexo V (NR-7)');
     expect(rowsAsText).toContain('Radiação ionizante (guarda de 30 anos)');
+  });
+
+  it('recomputa os módulos retidos na conexão privilegiada ao editar exposição de trabalhador já anonimizado e aborta se falhar', async () => {
+    const queryMock = jest.fn().mockResolvedValue({ rows: [], rowCount: 2 });
+    const withRequiredPrivilegedClient = jest.fn(
+      async (
+        _op: string,
+        fn: (client: { query: jest.Mock }) => Promise<void>,
+      ) => {
+        await fn({ query: queryMock });
+      },
+    );
+    const privilegedDb = {
+      withRequiredPrivilegedClient,
+    } as unknown as PrivilegedDbService;
+
+    const txSave = jest.fn((input: MedicalExam) => Promise.resolve(input));
+    const txManager = {
+      getRepository: jest.fn((entity: unknown) =>
+        entity === MedicalExam ? { save: txSave } : usersRepository,
+      ),
+    };
+    const transaction = jest.fn(
+      (cb: (mgr: typeof txManager) => Promise<MedicalExam>) => cb(txManager),
+    );
+    (repository as unknown as { manager: unknown }).manager = {
+      getRepository: jest.fn(() => usersRepository),
+      transaction,
+    };
+
+    usersRepository.findOne.mockResolvedValue({
+      id: 'erased-user-1',
+      nome: ERASED_PERSON_NAME,
+    });
+
+    const svc = new MedicalExamsService(
+      repository as unknown as Repository<MedicalExam>,
+      tenantService as TenantService,
+      undefined,
+      privilegedDb,
+    );
+
+    repository.findOne.mockResolvedValueOnce(
+      makeExam({
+        id: EXAM_ID,
+        user_id: 'erased-user-1',
+        exposicao_anexo_v: 'nenhuma',
+      }),
+    );
+
+    const elevated = await svc.update(EXAM_ID, {
+      exposicao_anexo_v: 'substancia_quimica_cancerigena',
+    });
+    expect(elevated.exposicao_anexo_v).toBe('substancia_quimica_cancerigena');
+    expect(withRequiredPrivilegedClient).toHaveBeenCalledWith(
+      'recompute_medical_exam_retained_names',
+      expect.any(Function),
+    );
+    expect(queryMock).toHaveBeenCalledWith('BEGIN');
+    expect(queryMock).toHaveBeenCalledWith(
+      "SET LOCAL app.is_super_admin = 'true'",
+    );
+    expect(queryMock).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE document_retained_names'),
+      expect.arrayContaining([
+        COMPANY_ID,
+        'erased-user-1',
+        EXAM_ID,
+        'substancia_quimica_cancerigena',
+      ]),
+    );
+    expect(queryMock).toHaveBeenCalledWith('COMMIT');
+
+    // Corrige de volta para nenhuma
+    queryMock.mockClear();
+    withRequiredPrivilegedClient.mockClear();
+    repository.findOne.mockResolvedValueOnce(
+      makeExam({
+        id: EXAM_ID,
+        user_id: 'erased-user-1',
+        exposicao_anexo_v: 'substancia_quimica_cancerigena',
+      }),
+    );
+    const reverted = await svc.update(EXAM_ID, {
+      exposicao_anexo_v: 'nenhuma',
+    });
+    expect(reverted.exposicao_anexo_v).toBe('nenhuma');
+    expect(queryMock).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE document_retained_names'),
+      expect.arrayContaining([COMPANY_ID, 'erased-user-1', EXAM_ID, 'nenhuma']),
+    );
+
+    // Se a etapa privilegiada falhar, a edição falha
+    withRequiredPrivilegedClient.mockRejectedValueOnce(
+      new Error('Conexão privilegiada indisponível'),
+    );
+    repository.findOne.mockResolvedValueOnce(
+      makeExam({
+        id: EXAM_ID,
+        user_id: 'erased-user-1',
+        exposicao_anexo_v: 'nenhuma',
+      }),
+    );
+    await expect(
+      svc.update(EXAM_ID, { exposicao_anexo_v: 'radiacao_ionizante' }),
+    ).rejects.toThrow('Conexão privilegiada indisponível');
   });
 });
