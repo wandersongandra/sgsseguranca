@@ -156,6 +156,7 @@ describeFlows('Fluxos — DID, ARR e RDO', () => {
           controles_imediatos: 'Biombo metálico',
           site_id: kit.tenant('tenantB').siteId,
           responsavel_id: kit.user(Role.ADMIN_EMPRESA, 'tenantB').id,
+          participants: [kit.user(Role.ADMIN_EMPRESA, 'tenantB').id],
         },
       });
       const tenantBArrCtx = await kit.actors.adminB.get<{

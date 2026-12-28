@@ -1583,13 +1583,18 @@ export function printedVerificationLink(
 ): { code: string; token: string } | null {
   const html = lastRenderedPdfHtml().replace(/&amp;/g, '&');
   const escaped = pathPrefix.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-  const match = new RegExp(`${escaped}\\?([^"'<>\\s]+)`).exec(html);
+  const match = new RegExp(`${escaped}([^"'<>\\s?]+)?\\?([^"'<>\\s]+)`).exec(
+    html,
+  );
   if (!match) {
     return null;
   }
-  const params = new URLSearchParams(match[1]);
-  const code = params.get('code') ?? '';
-  const token = params.get('token') ?? '';
+  const params = new URLSearchParams(match[2]);
+  const rawCode = match[1]
+    ? decodeURIComponent(match[1].replace(/\/+$/, ''))
+    : (params.get('code') ?? '');
+  const code = rawCode.trim();
+  const token = (params.get('token') ?? '').trim();
   return code && token ? { code, token } : null;
 }
 

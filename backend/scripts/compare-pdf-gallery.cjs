@@ -388,13 +388,114 @@ function normalizeToken(token) {
   return token;
 }
 
+function isLikelyWrappedUrlTokenTail(candidate, headLength, immediateNextLine) {
+  if (!/^[A-Za-z0-9_-]{1,27}$/.test(candidate)) {
+    return false;
+  }
+  const combinedLength = headLength + candidate.length;
+  if (combinedLength < 42 || combinedLength > 44) {
+    return false;
+  }
+  const hasLower = /[a-z]/.test(candidate);
+  const hasUpper = /[A-Z]/.test(candidate);
+  const hasDigit = /[0-9]/.test(candidate);
+  const hasSymbol = /[_-]/.test(candidate);
+  const classCount = [hasLower, hasUpper, hasDigit, hasSymbol].filter(
+    Boolean,
+  ).length;
+  // Never strip normal lowercase/Titlecase prose words or bare numbers.
+  if (/^(?:[A-Z][a-z]+|[a-z]+|\d+)$/.test(candidate)) {
+    return false;
+  }
+  if (immediateNextLine) {
+    // Allow 1-4 uppercase/digit/symbol fragments like "YM" right under ?token=...
+    return candidate.length <= 4 || classCount >= 2;
+  }
+  // Across interleaved multi-column text, require mixed-entropy token fragment.
+  return candidate.length >= 4 && classCount >= 2;
+}
+
+function stripPublicValidationUrlsAndTokens(rawText) {
+  const lines = String(rawText || '').split(/\r?\n/);
+  const urlStartRe =
+    /(?:https?:\/\/|\/(?:public|validar|verify)(?:\/|\?))[^\s)]+/gi;
+  const orphanTokenRe = /(?:[?&]|\b)token=([A-Za-z0-9_~%.-]{16,})/gi;
+  const wholeLineUrlContinuationRe =
+    /^(?:[?&=][A-Za-z0-9_~%&=+./?-]*|(?:validar|public|verify)\/[^\s)]+|[^\s)]*[/?&=][A-Za-z0-9_~%&=+./?-]*)$/;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (!line) continue;
+
+    let tokenHeadForTailSearch = null;
+    let tailSearchAnchor = i;
+    const urlMatches = [...line.matchAll(urlStartRe)];
+    if (urlMatches.length > 0) {
+      for (const m of urlMatches) {
+        const tm = /(?:[?&]|^)token=([A-Za-z0-9_~%.-]{16,})/i.exec(m[0]);
+        if (tm && !tm[1].includes('.') && tm[1].length <= 42) {
+          tokenHeadForTailSearch = tm[1];
+          tailSearchAnchor = i;
+        }
+      }
+      lines[i] = lines[i].replace(urlStartRe, ' ');
+
+      // Consume immediate whole-line URL path/query continuations (without eating prose lines).
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const nextTrimmed = lines[j].trim();
+        if (!nextTrimmed || !wholeLineUrlContinuationRe.test(nextTrimmed)) {
+          break;
+        }
+        const tm = /(?:[?&]|^)token=([A-Za-z0-9_~%.-]{16,})/i.exec(nextTrimmed);
+        if (tm && !tm[1].includes('.') && tm[1].length <= 42) {
+          tokenHeadForTailSearch = tm[1];
+          tailSearchAnchor = j;
+        }
+        lines[j] = '';
+      }
+    }
+
+    // Also strip orphaned token=<...> lines separated by 2-column linearization.
+    for (const m of line.matchAll(orphanTokenRe)) {
+      if (!m[1].includes('.') && m[1].length <= 42) {
+        tokenHeadForTailSearch = m[1];
+        tailSearchAnchor = i;
+      }
+    }
+    lines[i] = lines[i].replace(orphanTokenRe, ' ');
+
+    if (tokenHeadForTailSearch) {
+      let nonEmptySeen = 0;
+      for (
+        let k = tailSearchAnchor + 1;
+        k < Math.min(lines.length, tailSearchAnchor + 7);
+        k += 1
+      ) {
+        const candidate = lines[k].trim();
+        if (!candidate) continue;
+        nonEmptySeen += 1;
+        if (
+          isLikelyWrappedUrlTokenTail(
+            candidate,
+            tokenHeadForTailSearch.length,
+            nonEmptySeen === 1,
+          )
+        ) {
+          lines[k] = '';
+          break;
+        }
+      }
+    }
+  }
+
+  return lines.join('\n');
+}
+
 function normalizePdfTextForDiff(rawText) {
-  let text = String(rawText || '');
-  // Strip multi-line wrapped verification/QR URLs (absolute or relative)
-  text = text.replace(
-    /(?:https?:\/\/|\/(?:public|validar)\/)[^\s)]+(?:\r?\n[ \t]*[A-Za-z0-9_~%&=+.\/?-]{3,})*/gi,
-    ' ',
-  );
+  // Strip multi-line wrapped verification/QR URLs and split token fragments first.
+  let text = stripPublicValidationUrlsAndTokens(rawText);
+  // Strip ephemeral 8-16 hex PIN hash previews while keeping "PIN CONFIRMADO".
+  text = text.replace(/(\bpin\s+confirmado\s+)[0-9a-f]{8,16}\b/gi, '$1 ');
   // Normalize ISO timestamps and ISO dates to dd/mm/yyyy (drops per-run time)
   text = text.replace(
     /\b(20\d{2})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b/gi,

@@ -1549,7 +1549,7 @@ export class AprsPdfService {
                       : ''
                   }
                   <div class="verification-copy">
-                    <div class="kv-label">Validação pública</div>
+                    <div class="kv-label">Verificação pública</div>
                     <div class="verification-url">${this.escapeHtml(verificationUrl)}</div>
                   </div>
                 </div>`

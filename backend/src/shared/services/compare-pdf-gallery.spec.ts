@@ -444,4 +444,84 @@ describe('compare-pdf-gallery data-loss version normalization', () => {
     expect(comparator.formatChangedPercent(12345, 1000000)).toBe('1.23%');
     expect(comparator.formatChangedPercent(1000000, 1000000)).toBe('100.00%');
   });
+
+  it('strips wrapped URL query token fragments and PIN hash previews without masking real missing words', () => {
+    const checklistBefore = comparator.tokenizePdfText(
+      [
+        'PIN CONFIRMADO',
+        'F88D60AF',
+        'Confira este checklist pelo QR Code.',
+        'https://app.sgsseguranca.invalid/validar/CHK-2026-C52EE106',
+        '?token=eP9WCXvaT5SQJFLLDy-2OZSU7BWVjQBwhiQWB2Bc6',
+        'YM',
+        'Status: Documento final valido',
+      ].join('\n'),
+    );
+    const checklistAfter = comparator.tokenizePdfText(
+      [
+        'PIN CONFIRMADO',
+        '9F734CD6',
+        'Confira este checklist pelo QR Code.',
+        'https://app.sgsseguranca.invalid/validar/CHK-2026-5D9B497D',
+        '?token=boc0sOCwSsWY3yxA93nzqyiDj66tCuPmG1mKcxvUqiI',
+        'Status: Documento final valido',
+      ].join('\n'),
+    );
+    expect(
+      comparator.diffDocumentTokens(checklistBefore, checklistAfter)
+        .unexpectedMissing,
+    ).toEqual([]);
+
+    const ncBefore = comparator.tokenizePdfText(
+      [
+        'Validar no portal publico:',
+        'https://app.sgsseguranca.invalid/',
+        'validar/NONCONFORMITY-2026-52-731B86A2?',
+        'token=E_AWuLwcRdObKBE1sfXZKlQay1MB8CB5v',
+        '',
+        'Tecnico SST B',
+        'Registrado no SGS',
+        '',
+        'xPF0ekVBLk',
+        'Documento oficial emitido pelo SGS',
+      ].join('\n'),
+    );
+    const ncAfter = comparator.tokenizePdfText(
+      [
+        'Validar no portal publico:',
+        'https://app.sgsseguranca.invalid/',
+        'validar/NC-2026-53-3A75403E?',
+        'Tecnico SST B',
+        'token=ZUZrNDUZRRGTFjIjtlw0yMAtrQul8_vrW',
+        '8A3BrzKal0',
+        'Registrado no SGS',
+        'Documento oficial emitido pelo SGS',
+      ].join('\n'),
+    );
+    expect(
+      comparator.diffDocumentTokens(ncBefore, ncAfter).unexpectedMissing,
+    ).toEqual([]);
+
+    // Real words on lines adjacent to a wrapped token must never be stripped.
+    const realDropBefore = comparator.tokenizePdfText(
+      [
+        'PIN CONFIRMADO',
+        'F88D60AF',
+        'https://app.sgsseguranca.invalid/validar/NC-2026-53-3A75403E',
+        '?token=E_AWuLwcRdObKBE1sfXZKlQay1MB8CB5v',
+        'Aprovada',
+        'Referencia',
+      ].join('\n'),
+    );
+    const realDropAfter = comparator.tokenizePdfText(
+      [
+        'https://app.sgsseguranca.invalid/validar/NC-2026-53-3A75403E',
+        '?token=6oPv_8dFRHyizvc6L6Uqd4Eop0oVf3Hsud382FHQCA',
+      ].join('\n'),
+    );
+    expect(
+      comparator.diffDocumentTokens(realDropBefore, realDropAfter)
+        .unexpectedMissing,
+    ).toEqual(['aprovada', 'confirmado', 'pin', 'referencia']);
+  });
 });

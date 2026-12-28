@@ -433,6 +433,10 @@ describe('AprsPdfService', () => {
       expect.any(Object),
     );
     expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
+      expect.stringContaining('Verificação pública'),
+      expect.any(Object),
+    );
+    expect(pdfService.generateFromHtml).toHaveBeenCalledWith(
       expect.stringContaining(
         'https://app.sgs.example/validar/APR-2026-APR1?token=token-publico',
       ),
