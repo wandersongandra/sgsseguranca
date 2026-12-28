@@ -7,6 +7,8 @@
 //   por 20 anos (IN INSS 128/2022, art. 284, § 9º).
 // - Treinamento: a NR-1 (1.7.3) manda arquivar o certificado sem fixar prazo;
 //   segue o da ficha de EPI.
+// - Exame médico (NR-7): 20 anos após o desligamento; Anexo V amplia para
+//   30 anos em radiação ionizante e 40 anos em substâncias cancerígenas.
 // - DDS e DID: nenhuma NR fixa prazo.
 export const DEFAULT_RETENTION_DAYS = {
   apr: 1825, // 5 anos
@@ -16,6 +18,9 @@ export const DEFAULT_RETENTION_DAYS = {
   pt: 1825, // 5 anos
   epi: 7300, // 20 anos
   training: 7300, // 20 anos
+  medical_exam: 7300, // 20 anos
+  medical_exam_radiation: 10950, // 30 anos
+  medical_exam_carcinogen: 14600, // 40 anos
   fallback: 1825, // padrão para módulos sem regra dedicada
 } as const;
 
@@ -55,6 +60,12 @@ export function resolveDefaultRetentionDaysForModule(
       return DEFAULT_RETENTION_DAYS.epi;
     case 'training':
       return DEFAULT_RETENTION_DAYS.training;
+    case 'medical_exam':
+      return DEFAULT_RETENTION_DAYS.medical_exam;
+    case 'medical_exam_radiation':
+      return DEFAULT_RETENTION_DAYS.medical_exam_radiation;
+    case 'medical_exam_carcinogen':
+      return DEFAULT_RETENTION_DAYS.medical_exam_carcinogen;
     default:
       return DEFAULT_RETENTION_DAYS.fallback;
   }

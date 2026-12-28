@@ -78,7 +78,7 @@ function findErasedPeople(value: unknown, depth = 0): DocumentUser[] {
  */
 export async function restoreRetainedNames(
   manager: EntityManager,
-  module: RetainedNameModule,
+  module: RetainedNameModule | readonly RetainedNameModule[],
   documents: Array<{ id: string }>,
 ): Promise<void> {
   const erased = documents.flatMap((document) =>
@@ -91,10 +91,16 @@ export async function restoreRetainedNames(
     return;
   }
 
+  const moduleFilter = Array.isArray(module)
+    ? module.length === 1
+      ? module[0]
+      : In([...module])
+    : module;
+
   const retained = await manager.getRepository(DocumentRetainedName).find({
     select: { id: true, document_id: true, user_id: true, nome: true },
     where: {
-      module,
+      module: moduleFilter,
       document_id: In([...new Set(erased.map((item) => item.documentId))]),
       user_id: In([...new Set(erased.map((item) => item.person.id))]),
     },

@@ -24,7 +24,7 @@ SGS é um SaaS multi-tenant de SST (Saúde e Segurança do Trabalho) para empres
 - Nunca usar URL com `-pooler` em `DATABASE_URL` (quebra RLS). `DATABASE_MIGRATION_URL` pode usar pooler.
 - Role runtime (`sgs_app`) sem `BYPASSRLS`. Role migrations (`owner`) com permissão DDL.
 - Índices: `CONCURRENTLY IF NOT EXISTS`. Migrations com `CREATE/DROP INDEX CONCURRENTLY` usam `transaction = false`.
-- Próximo timestamp de migration: `1709000000439` (confira antes a maior em `backend/src/infra/database/migrations/`).
+- Próximo timestamp de migration: `1709000000440` (confira antes a maior em `backend/src/infra/database/migrations/`).
 - Rota de admin em `/admin/queues` (Bull Board) com Basic Auth.
 
 ## Regras Absolutas — Frontend
@@ -82,12 +82,14 @@ raiz/
 ## Domínios e Módulos
 
 ### IDENTITY
+
 - **Auth** — Login, logout, refresh, MFA (TOTP), brute force, sessões, token revocation, Pwned Password, Turnstile CAPTCHA
 - **Users** — CRUD de usuários, CPF criptografado, module access keys
 - **Profiles** — Perfis de usuário (role templates)
 - **RBAC** — Permissões granulares, cache de permissões
 
 ### TENANT
+
 - **Companies** — Empresas (tenants)
 - **Sites** — Obras/unidades operacionais
 - **TenantPolicies** — Políticas por tenant
@@ -95,6 +97,7 @@ raiz/
 - **TenantLifecycle** — Ciclo de vida do tenant
 
 ### OPERATIONS
+
 - **APRs** — Análise Preliminar de Risco
 - **PTSs** — Permissão de Trabalho (PT)
 - **DDSs** — Diálogo Diário de Segurança (com temas/palestras)
@@ -112,6 +115,7 @@ raiz/
 - **Activities** — Registro de atividades
 
 ### COMPLIANCE
+
 - **Audits** — Auditorias de segurança
 - **Checklists** — Checklists de inspeção
 - **NonConformities** — Não conformidades
@@ -121,18 +125,21 @@ raiz/
 - **Reports** — Relatórios PDF
 
 ### PRIVACY (LGPD)
+
 - **Consents** — Consentimentos event-sourced (`consent_versions`, `user_consents`)
 - **PrivacyRequests** — Requisições de privacidade
 - **PrivacyGovernance** — Governança de dados
 - **Admin** — Administração de privacidade
 
 ### COMMUNICATION
+
 - **Mail** — Email (SMTP ou Resend), filas BullMQ
 - **Push** — Notificações push
 - **Signatures** — Assinaturas digitais
 - **Tasks** — Tarefas agendadas
 
 ### INFRASTRUCTURE
+
 - **Common** — Módulo comum compartilhado
 - **Redis** — 3 conexões lógicas: auth (sessões), cache, queue
 - **AI / Sophie** — Assistente IA (Anthropic/OpenAI), knowledge base
@@ -161,6 +168,7 @@ raiz/
 - **Idempotency:** Idempotency-key suportada
 
 ### Pipeline de Middleware Global
+
 1. Compression + Helmet + Cookie-parser
 2. Request Context Middleware
 3. CSRF Middleware
@@ -184,6 +192,7 @@ raiz/
 - **Índices:** `CONCURRENTLY IF NOT EXISTS`. Particionamento por `created_at` em tabelas grandes (`ai_interactions`, `mail_logs`, `audit_logs`)
 
 ### Conexões
+
 - `DATABASE_URL` — Runtime (role `sgs_app`, sem BYPASSRLS, sslmode=require)
 - `DATABASE_MIGRATION_URL` — Migrations (role owner/DDL)
 - `DATABASE_REPLICA_URL` — Read replica (opcional)
@@ -194,11 +203,13 @@ raiz/
 ## Redis
 
 Três conexões lógicas configuradas via variáveis separadas:
+
 - `REDIS_AUTH_URL` — Sessões, refresh tokens, blacklist
 - `REDIS_CACHE_URL` — Cache de dashboard, RBAC, queries
 - `REDIS_QUEUE_URL` — BullMQ job queues
 
 ### Filas BullMQ
+
 - **mail** — Envio de emails
 - **pdf-generation** — Geração de PDFs (Puppeteer)
 - **document-import** — Importação de documentos
@@ -227,27 +238,29 @@ Heartbeat do worker em Redis (`WORKER_HEARTBEAT_KEY`) para health check. Com `WO
 
 ## Deploy
 
-| Componente | Plataforma |
-|---|---|
-| Frontend (Next.js standalone) | VPS · Docker Compose |
-| API (NestJS) | VPS · Docker Compose |
-| Worker | VPS · Docker Compose |
-| DB | PostgreSQL 17 no Compose, TLS interno, pgBackRest |
-| Redis | Redis 7 no Compose, ACL `sgs_app`, rede interna |
-| Antivírus | ClamAV no Compose |
-| Entrada | Cloudflare Tunnel → Caddy (nenhuma porta publicada) |
-| Storage | S3 compatível (Backblaze B2); backups em bucket separado |
-| DR Storage | Bucket réplica do backup em modo manifesto (GitHub Actions) |
+| Componente                    | Plataforma                                                  |
+| ----------------------------- | ----------------------------------------------------------- |
+| Frontend (Next.js standalone) | VPS · Docker Compose                                        |
+| API (NestJS)                  | VPS · Docker Compose                                        |
+| Worker                        | VPS · Docker Compose                                        |
+| DB                            | PostgreSQL 17 no Compose, TLS interno, pgBackRest           |
+| Redis                         | Redis 7 no Compose, ACL `sgs_app`, rede interna             |
+| Antivírus                     | ClamAV no Compose                                           |
+| Entrada                       | Cloudflare Tunnel → Caddy (nenhuma porta publicada)         |
+| Storage                       | S3 compatível (Backblaze B2); backups em bucket separado    |
+| DR Storage                    | Bucket réplica do backup em modo manifesto (GitHub Actions) |
 
 **Estado atual (dez/2026):** não há produção no ar. A VPS anterior (Hostinger + Coolify, com Neon e Vercel) foi apagada. O caminho de produção é o pacote `deploy/` (Hostinger KVM 4 em produção, KVM 2 em staging), validado de ponta a ponta pelo workflow `Disposable Deployment Validation`. Passo a passo e variáveis obrigatórias: `deploy/README.md`.
 
 ### Docker
+
 - `backend/Dockerfile` e `backend/Dockerfile.worker` — imagens da API e do worker usadas pelo `deploy/`
 - `frontend/Dockerfile` — frontend Next.js standalone
 - `ops/test/compose/docker-compose.e2e.yml` — PG 16 + Redis 7 + ClamAV (testes)
 - `backend/docker-compose.observability.yml` — Jaeger + Prometheus + Grafana (dev)
 
 ### CI/CD (GitHub Actions)
+
 - `ci.yml` — Lint, type-check, test, build, migration validation, E2E, DR E2E, frontend
 - `security-scan.yml` — Varredura de segurança
 - `secret-guard.yml` — Prevenção de vazamento de secrets
@@ -259,6 +272,7 @@ Heartbeat do worker em Redis (`WORKER_HEARTBEAT_KEY`) para health check. Com `WO
 - `required-checks.yml` — Quality gates
 
 ### Runbooks
+
 - `deploy/README.md` — Deploy na VPS (Compose, TLS do banco, roles, variáveis obrigatórias) — **fonte da verdade**
 - `docs/architecture/SGS-FLUXOGRAMA-COMPLETO.md` — Fluxogramas do sistema (topologia, pipeline, MFA, filas, DR, CI/CD, deploy)
 - `docs/DR-BACKUP-GITHUB-ACTIONS-RUNBOOK.md` — Backup e restore do DR
@@ -272,6 +286,7 @@ Heartbeat do worker em Redis (`WORKER_HEARTBEAT_KEY`) para health check. Com `WO
 ## Como Adicionar Novo Módulo
 
 ### Backend
+
 ```
 backend/src/modules/<meu-modulo>/
 ├── dto/
@@ -285,10 +300,12 @@ backend/src/modules/<meu-modulo>/
 ├── meu-modulo.service.ts
 └── meu-modulo.service.spec.ts
 ```
+
 Criar migration: `backend/src/infra/database/migrations/<timestamp>-create-meu-modulo.ts`
 Registrar em: `backend/src/infra/config/modules.config.ts` (domínio correto)
 
 ### Frontend
+
 ```
 frontend/app/dashboard/<meu-modulo>/
 ├── page.tsx
@@ -302,6 +319,7 @@ frontend/app/dashboard/<meu-modulo>/
 └── hooks/
     └── useMeuModulo.ts
 ```
+
 Criar service em `frontend/src/services/meuModuloService.ts` e exportar no barrel `frontend/src/services/index.ts`.
 Se requer ADMIN_GERAL: prefixo em `ADMIN_ROUTES` no `route-config.ts`.
 Se requer permissão: adicionar em `PERMISSION_ROUTE_EXCEPTIONS` e em `frontend/src/lib/permissions.ts`.
@@ -344,69 +362,69 @@ Testes de carga em `backend/test/load/` com k6.
 
 ## Variáveis de Ambiente Críticas
 
-| Variável | Descrição |
-|---|---|
-| `DATABASE_URL` | Conexão direta (nunca pooler), TLS verificado em produção (`DATABASE_SSL=true`; CA interna via `NODE_EXTRA_CA_CERTS`) |
-| `JWT_SECRET` | Min 32 chars |
-| `JWT_REFRESH_SECRET` | Diferente do JWT_SECRET |
-| `FIELD_ENCRYPTION_KEY` | 32 bytes (hex/base64/UTF-8) |
-| `MFA_TOTP_ENCRYPTION_KEY` | 32 bytes MFA |
-| `REDIS_AUTH_URL` / `REDIS_CACHE_URL` / `REDIS_QUEUE_URL` | 3 conexões Redis |
-| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | Backblaze B2 |
-| `CORS_ALLOWED_ORIGINS` | Origens permitidas |
-| `NEXT_PUBLIC_API_URL` | URL da API (frontend) |
-| `CSRF_TOKEN_SECRET` | Min 32 chars |
-| `VALIDATION_TOKEN_SECRET` | Min 32 chars |
-| `PASSWORD_ARGON2_MEMORY_COST_KIB` | 19456 (produção) |
-| `THROTTLER_AUTH_LIMIT` | 5/min (login) |
-| `SENTRY_DSN` | Sentry (opcional) |
-| `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile (opcional) |
-| `RESEND_API_KEY` | Resend (email, opcional) |
-| `MAIL_HOST/USER/PASS` | SMTP alternativo |
+| Variável                                                 | Descrição                                                                                                             |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                           | Conexão direta (nunca pooler), TLS verificado em produção (`DATABASE_SSL=true`; CA interna via `NODE_EXTRA_CA_CERTS`) |
+| `JWT_SECRET`                                             | Min 32 chars                                                                                                          |
+| `JWT_REFRESH_SECRET`                                     | Diferente do JWT_SECRET                                                                                               |
+| `FIELD_ENCRYPTION_KEY`                                   | 32 bytes (hex/base64/UTF-8)                                                                                           |
+| `MFA_TOTP_ENCRYPTION_KEY`                                | 32 bytes MFA                                                                                                          |
+| `REDIS_AUTH_URL` / `REDIS_CACHE_URL` / `REDIS_QUEUE_URL` | 3 conexões Redis                                                                                                      |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`            | Backblaze B2                                                                                                          |
+| `CORS_ALLOWED_ORIGINS`                                   | Origens permitidas                                                                                                    |
+| `NEXT_PUBLIC_API_URL`                                    | URL da API (frontend)                                                                                                 |
+| `CSRF_TOKEN_SECRET`                                      | Min 32 chars                                                                                                          |
+| `VALIDATION_TOKEN_SECRET`                                | Min 32 chars                                                                                                          |
+| `PASSWORD_ARGON2_MEMORY_COST_KIB`                        | 19456 (produção)                                                                                                      |
+| `THROTTLER_AUTH_LIMIT`                                   | 5/min (login)                                                                                                         |
+| `SENTRY_DSN`                                             | Sentry (opcional)                                                                                                     |
+| `TURNSTILE_SECRET_KEY`                                   | Cloudflare Turnstile (opcional)                                                                                       |
+| `RESEND_API_KEY`                                         | Resend (email, opcional)                                                                                              |
+| `MAIL_HOST/USER/PASS`                                    | SMTP alternativo                                                                                                      |
 
 ---
 
 ## Scripts Úteis
 
-| Script | Descrição |
-|---|---|
-| `npm run migration:run` | Rodar migrations pendentes |
-| `npm run release:migrate` | Alias para migration:run |
-| `npm run dr:backup` | Backup DR |
-| `npm run dr:restore` | Restore DR |
-| `npm run dr:scan` | Integridade DR |
-| `npm run privacy:cpf:verify` | Verificar chave de criptografia |
-| `npm run privacy:cpf:backfill:apply` | Backfill CPF criptografado |
-| `npm run registry:reconcile` | Reconciliar document registry |
-| `npm run openapi:export` | Exportar OpenAPI/Swagger |
-| `npm run storage:bucket-cutover` | Migração de buckets |
+| Script                               | Descrição                       |
+| ------------------------------------ | ------------------------------- |
+| `npm run migration:run`              | Rodar migrations pendentes      |
+| `npm run release:migrate`            | Alias para migration:run        |
+| `npm run dr:backup`                  | Backup DR                       |
+| `npm run dr:restore`                 | Restore DR                      |
+| `npm run dr:scan`                    | Integridade DR                  |
+| `npm run privacy:cpf:verify`         | Verificar chave de criptografia |
+| `npm run privacy:cpf:backfill:apply` | Backfill CPF criptografado      |
+| `npm run registry:reconcile`         | Reconciliar document registry   |
+| `npm run openapi:export`             | Exportar OpenAPI/Swagger        |
+| `npm run storage:bucket-cutover`     | Migração de buckets             |
 
 ---
 
 ## Documentação de Referência
 
-| Arquivo | Conteúdo |
-|---|---|
-| `CLAUDE.md` | Este arquivo — instruções operacionais e visão geral |
-| `AGENTES.md` | Constituição de segurança (1841 linhas) — LEIA OBRIGATORIAMENTE |
-| `AGENTS.md` | Template de workspace + notas de performance |
-| `MEMORY.md` | Memória curada do projeto — aprendizados acumulados |
-| `docs/api-reference.md` | Referência completa de todos os endpoints REST |
-| `docs/database-schema.md` | Schema completo do banco (todas as tabelas, colunas, tipos, relacionamentos) |
-| `docs/troubleshooting.md` | Guia de problemas comuns e soluções |
-| `docs/component-library.md` | Catálogo completo de componentes React (55+) |
-| `docs/frontend-cache-strategy.md` | Quando usar useCachedFetch vs fetchAllPages vs offline-cache vs localStorage |
-| `docs/state-machines.md` | Máquinas de estado de todas as entidades (APR, DDS, PT, etc.) |
-| `docs/env-reference.md` | Referência rápida das 400+ variáveis de ambiente |
-| `docs/test-patterns.md` | Padrões de teste: unit, E2E, load, mocks, factories |
-| `docs/sophie-ai.md` | Arquitetura completa do assistente Sophie AI |
-| `.claude/agents/sgs-security-engineer.md` | Agente especialista em segurança |
-| `.claude/agents/sgs-uix-engineer.md` | Agente especialista em UI/UX |
-| `.claude/agents/sgs-software-engineer.md` | Agente full-stack geral |
-| `.claude/agents/sgs-database-engineer.md` | Agente especialista em banco de dados |
-| `.claude/agents/backend-performance-engineer.md` | Agente especialista em performance backend |
-| `.agents/skills/avaliador-qualidade/SKILL.md` | Skill de code review |
-| `.agents/skills/auditoria-seguranca/SKILL.md` | Skill de auditoria de segurança |
-| `.agents/skills/criar-modulo-sgs/SKILL.md` | Skill de criação de módulos |
-| `.agents/skills/deploy-sgs/SKILL.md` | Skill de deploy e operações |
-| `.agents/skills/neon-postgres/SKILL.md` | Skill de Neon PostgreSQL |
+| Arquivo                                          | Conteúdo                                                                     |
+| ------------------------------------------------ | ---------------------------------------------------------------------------- |
+| `CLAUDE.md`                                      | Este arquivo — instruções operacionais e visão geral                         |
+| `AGENTES.md`                                     | Constituição de segurança (1841 linhas) — LEIA OBRIGATORIAMENTE              |
+| `AGENTS.md`                                      | Template de workspace + notas de performance                                 |
+| `MEMORY.md`                                      | Memória curada do projeto — aprendizados acumulados                          |
+| `docs/api-reference.md`                          | Referência completa de todos os endpoints REST                               |
+| `docs/database-schema.md`                        | Schema completo do banco (todas as tabelas, colunas, tipos, relacionamentos) |
+| `docs/troubleshooting.md`                        | Guia de problemas comuns e soluções                                          |
+| `docs/component-library.md`                      | Catálogo completo de componentes React (55+)                                 |
+| `docs/frontend-cache-strategy.md`                | Quando usar useCachedFetch vs fetchAllPages vs offline-cache vs localStorage |
+| `docs/state-machines.md`                         | Máquinas de estado de todas as entidades (APR, DDS, PT, etc.)                |
+| `docs/env-reference.md`                          | Referência rápida das 400+ variáveis de ambiente                             |
+| `docs/test-patterns.md`                          | Padrões de teste: unit, E2E, load, mocks, factories                          |
+| `docs/sophie-ai.md`                              | Arquitetura completa do assistente Sophie AI                                 |
+| `.claude/agents/sgs-security-engineer.md`        | Agente especialista em segurança                                             |
+| `.claude/agents/sgs-uix-engineer.md`             | Agente especialista em UI/UX                                                 |
+| `.claude/agents/sgs-software-engineer.md`        | Agente full-stack geral                                                      |
+| `.claude/agents/sgs-database-engineer.md`        | Agente especialista em banco de dados                                        |
+| `.claude/agents/backend-performance-engineer.md` | Agente especialista em performance backend                                   |
+| `.agents/skills/avaliador-qualidade/SKILL.md`    | Skill de code review                                                         |
+| `.agents/skills/auditoria-seguranca/SKILL.md`    | Skill de auditoria de segurança                                              |
+| `.agents/skills/criar-modulo-sgs/SKILL.md`       | Skill de criação de módulos                                                  |
+| `.agents/skills/deploy-sgs/SKILL.md`             | Skill de deploy e operações                                                  |
+| `.agents/skills/neon-postgres/SKILL.md`          | Skill de Neon PostgreSQL                                                     |

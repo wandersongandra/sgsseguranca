@@ -329,7 +329,15 @@ describe('GDPRDeletionService', () => {
             yearsAgo(date),
           ]),
         ),
-      ).toEqual({ training: 20, apr: 5, pt: 5, arr: 5 });
+      ).toEqual({
+        training: 20,
+        apr: 5,
+        pt: 5,
+        arr: 5,
+        medical_exam: 20,
+        medical_exam_radiation: 30,
+        medical_exam_carcinogen: 40,
+      });
     });
 
     it('executa cleanup TTL com sucesso', async () => {

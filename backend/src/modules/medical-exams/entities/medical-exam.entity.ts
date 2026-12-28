@@ -19,6 +19,11 @@ import { encryptedTextTransformer } from '../../../shared/security/encrypted-col
     where: 'deleted_at IS NULL',
   },
 )
+export type MedicalExamAnnexVExposure =
+  | 'nenhuma'
+  | 'substancia_quimica_cancerigena'
+  | 'radiacao_ionizante';
+
 @Entity('medical_exams')
 export class MedicalExam extends BaseAuditEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -29,6 +34,9 @@ export class MedicalExam extends BaseAuditEntity {
 
   @Column({ transformer: encryptedTextTransformer })
   resultado: string; // apto | inapto | apto_com_restricoes
+
+  @Column({ type: 'varchar', length: 40, default: 'nenhuma' })
+  exposicao_anexo_v: MedicalExamAnnexVExposure;
 
   @Column({ type: 'varchar', length: 64, nullable: true, select: false })
   resultado_hash?: string | null;

@@ -1,4 +1,4 @@
-import { DataSource } from 'typeorm';
+import { DataSource, In } from 'typeorm';
 import { GDPRDeletionService } from '../../src/modules/admin/services/gdpr-deletion.service';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import { ERASED_PERSON_NAME } from '../../src/modules/users/document-people';
@@ -554,6 +554,276 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
       ).resolves.toMatchObject({
         responsavel_tecnico: { nome: techLead.nome },
       });
+    });
+  });
+
+  describe('retenção NR-7 em exames médicos na exclusão pela LGPD', () => {
+    type ExamResponse = {
+      id: string;
+      exposicao_anexo_v?: string;
+      user?: { id: string; nome: string } | null;
+    };
+
+    const setUserDeletedAt = (userId: string, deletedAtIso: string) =>
+      kit
+        .getService(ProvisioningDataSourceService)
+        .requiredTransaction('flow_set_user_deleted_at', (manager) =>
+          manager.query('UPDATE users SET deleted_at = $1 WHERE id = $2', [
+            deletedAtIso,
+            userId,
+          ]),
+        );
+
+    const ageMedicalRetainedNames = (userIds: string[], years: number) =>
+      kit
+        .getService(ProvisioningDataSourceService)
+        .requiredTransaction('flow_age_medical_retained_names', (manager) => {
+          const date = new Date();
+          date.setFullYear(date.getFullYear() - years);
+          date.setDate(date.getDate() - 1);
+          return manager.query(
+            'UPDATE document_retained_names SET document_date = $1 WHERE user_id = ANY($2::uuid[])',
+            [date.toISOString().slice(0, 10), userIds],
+          );
+        });
+
+    const createWorkerUser = async (nome: string, cpfSeed: number) => {
+      const tst = await inTenant(() =>
+        users().findOneByOrFail({
+          where: { id: author.id },
+          withDeleted: true,
+        }),
+      );
+      const res = await kit.actors.admin.post<Person>('/users', {
+        expect: 201,
+        kind: 'setup',
+        body: {
+          nome,
+          cpf: syntheticCpf(cpfSeed),
+          identity_type: 'employee_signer',
+          profile_id: tst.profile_id,
+          site_id: siteId(),
+        },
+      });
+      return res.body;
+    };
+
+    it('mantém nomes em exames por 20, 30 e 40 anos a partir da saída, segue a maior exposição e limpa no prazo certo sem gravar rótulo LGPD', async () => {
+      const normalWorker = await createWorkerUser(
+        'Trabalhador Normal NR7',
+        20261231,
+      );
+      const radiationWorker = await createWorkerUser(
+        'Trabalhador Radiação NR7',
+        20261232,
+      );
+      const carcinogenWorker = await createWorkerUser(
+        'Trabalhador Cancerígeno NR7',
+        20261233,
+      );
+
+      const normalExamId = await create('/medical-exams', {
+        tipo_exame: 'periodico',
+        resultado: 'apto',
+        data_realizacao: dateIn(-30),
+        data_vencimento: dateIn(335),
+        user_id: normalWorker.id,
+      });
+
+      const radiationNormalExamId = await create('/medical-exams', {
+        tipo_exame: 'admissional',
+        resultado: 'apto',
+        data_realizacao: dateIn(-60),
+        data_vencimento: dateIn(305),
+        user_id: radiationWorker.id,
+        exposicao_anexo_v: 'nenhuma',
+      });
+      const radiationExposureExamId = await create('/medical-exams', {
+        tipo_exame: 'periodico',
+        resultado: 'apto',
+        data_realizacao: dateIn(-10),
+        data_vencimento: dateIn(355),
+        user_id: radiationWorker.id,
+        exposicao_anexo_v: 'radiacao_ionizante',
+      });
+
+      const carcinogenNormalExamId = await create('/medical-exams', {
+        tipo_exame: 'admissional',
+        resultado: 'apto',
+        data_realizacao: dateIn(-90),
+        data_vencimento: dateIn(275),
+        user_id: carcinogenWorker.id,
+      });
+      const carcinogenRadiationExamId = await create('/medical-exams', {
+        tipo_exame: 'periodico',
+        resultado: 'apto',
+        data_realizacao: dateIn(-45),
+        data_vencimento: dateIn(320),
+        user_id: carcinogenWorker.id,
+        exposicao_anexo_v: 'radiacao_ionizante',
+      });
+      const carcinogenExposureExamId = await create('/medical-exams', {
+        tipo_exame: 'retorno',
+        resultado: 'apto',
+        data_realizacao: dateIn(-5),
+        data_vencimento: dateIn(360),
+        user_id: carcinogenWorker.id,
+        exposicao_anexo_v: 'substancia_quimica_cancerigena',
+      });
+
+      // Normal e radiação saíram antes da exclusão (document_date = deleted_at);
+      // cancerígeno ainda estava ativo no pedido LGPD (document_date = hoje).
+      await inTenant(() => users().softDelete(normalWorker.id));
+      await setUserDeletedAt(normalWorker.id, '2026-01-15T12:00:00.000Z');
+      await inTenant(() => users().softDelete(radiationWorker.id));
+      await setUserDeletedAt(radiationWorker.id, '2026-02-20T12:00:00.000Z');
+
+      await inTenant(() =>
+        kit.getService(UsersService).gdprErasure(normalWorker.id),
+      );
+      await inTenant(() =>
+        kit.getService(UsersService).gdprErasure(radiationWorker.id),
+      );
+      await inTenant(() =>
+        kit.getService(UsersService).gdprErasure(carcinogenWorker.id),
+      );
+
+      const expectedToday = new Date().toISOString().slice(0, 10);
+      const medicalIds = [
+        normalWorker.id,
+        radiationWorker.id,
+        carcinogenWorker.id,
+      ];
+      const retainedRows = await inTenant(() =>
+        kit
+          .getService(DataSource)
+          .getRepository(DocumentRetainedName)
+          .find({
+            where: { user_id: In(medicalIds) },
+            order: { document_id: 'ASC' },
+          }),
+      );
+      expect(retainedRows).toHaveLength(6);
+      expect(
+        retainedRows
+          .filter((row) => row.user_id === normalWorker.id)
+          .map((row) => [row.module, row.document_date, row.nome]),
+      ).toEqual([['medical_exam', '2026-01-15', normalWorker.nome]]);
+      expect(
+        retainedRows
+          .filter((row) => row.user_id === radiationWorker.id)
+          .map((row) => [row.module, row.document_date, row.nome]),
+      ).toEqual([
+        ['medical_exam_radiation', '2026-02-20', radiationWorker.nome],
+        ['medical_exam_radiation', '2026-02-20', radiationWorker.nome],
+      ]);
+      expect(
+        retainedRows
+          .filter((row) => row.user_id === carcinogenWorker.id)
+          .map((row) => [row.module, row.document_date, row.nome]),
+      ).toEqual([
+        ['medical_exam_carcinogen', expectedToday, carcinogenWorker.nome],
+        ['medical_exam_carcinogen', expectedToday, carcinogenWorker.nome],
+        ['medical_exam_carcinogen', expectedToday, carcinogenWorker.nome],
+      ]);
+
+      // Leituras do exame (detalhe, listagem e export) restauram todos os nomes.
+      await expect(
+        read(`/medical-exams/${normalExamId}`),
+      ).resolves.toMatchObject({
+        exposicao_anexo_v: 'nenhuma',
+        user: { nome: normalWorker.nome },
+      });
+      await expect(
+        read(`/medical-exams/${radiationNormalExamId}`),
+      ).resolves.toMatchObject({
+        user: { nome: radiationWorker.nome },
+      });
+      await expect(
+        read(`/medical-exams/${carcinogenExposureExamId}`),
+      ).resolves.toMatchObject({
+        exposicao_anexo_v: 'substancia_quimica_cancerigena',
+        user: { nome: carcinogenWorker.nome },
+      });
+
+      const exported = await kit.actors.admin.get<ExamResponse[]>(
+        '/medical-exams/export/all',
+        { expect: 200 },
+      );
+      const exportById = new Map(exported.body.map((e) => [e.id, e]));
+      expect(exportById.get(normalExamId)?.user?.nome).toBe(normalWorker.nome);
+      expect(exportById.get(radiationExposureExamId)?.user?.nome).toBe(
+        radiationWorker.nome,
+      );
+      expect(exportById.get(carcinogenRadiationExamId)?.user?.nome).toBe(
+        carcinogenWorker.nome,
+      );
+
+      // Após 20 anos: apenas normal expira; radiação e cancerígeno permanecem.
+      await ageMedicalRetainedNames(medicalIds, 20);
+      await kit.getService(GDPRDeletionService).deleteExpiredData();
+
+      await expect(
+        read(`/medical-exams/${normalExamId}`),
+      ).resolves.toMatchObject({
+        user: { nome: ERASED_PERSON_NAME },
+      });
+      await expect(
+        read(`/medical-exams/${radiationNormalExamId}`),
+      ).resolves.toMatchObject({
+        user: { nome: radiationWorker.nome },
+      });
+      await expect(
+        read(`/medical-exams/${carcinogenNormalExamId}`),
+      ).resolves.toMatchObject({
+        user: { nome: carcinogenWorker.nome },
+      });
+
+      // Repetir a exclusão depois que o nome foi removido nunca grava rótulo LGPD.
+      await inTenant(() =>
+        kit.getService(UsersService).gdprErasure(normalWorker.id),
+      );
+      const afterRepeat = await inTenant(() =>
+        kit
+          .getService(DataSource)
+          .getRepository(DocumentRetainedName)
+          .find({ where: { user_id: normalWorker.id } }),
+      );
+      expect(afterRepeat).toEqual([]);
+
+      // Após 30 anos: exames de radiação expiram; os 3 de cancerígeno permanecem.
+      await ageMedicalRetainedNames(medicalIds, 30);
+      await kit.getService(GDPRDeletionService).deleteExpiredData();
+
+      await expect(
+        read(`/medical-exams/${radiationNormalExamId}`),
+      ).resolves.toMatchObject({
+        user: { nome: ERASED_PERSON_NAME },
+      });
+      await expect(
+        read(`/medical-exams/${radiationExposureExamId}`),
+      ).resolves.toMatchObject({
+        user: { nome: ERASED_PERSON_NAME },
+      });
+      await expect(
+        read(`/medical-exams/${carcinogenExposureExamId}`),
+      ).resolves.toMatchObject({
+        user: { nome: carcinogenWorker.nome },
+      });
+
+      // Após 40 anos: todos os 3 exames de quem teve exposição cancerígena expiram.
+      await ageMedicalRetainedNames(medicalIds, 40);
+      await kit.getService(GDPRDeletionService).deleteExpiredData();
+
+      for (const id of [
+        carcinogenNormalExamId,
+        carcinogenRadiationExamId,
+        carcinogenExposureExamId,
+      ]) {
+        await expect(read(`/medical-exams/${id}`)).resolves.toMatchObject({
+          user: { nome: ERASED_PERSON_NAME },
+        });
+      }
     });
   });
 

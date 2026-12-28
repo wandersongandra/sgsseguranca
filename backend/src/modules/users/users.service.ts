@@ -1642,10 +1642,12 @@ export class UsersService {
         cpf_ciphertext: null,
         funcao: null,
         status: false,
-        deletedAt: new Date(),
+        deletedAt: user.deletedAt ?? new Date(),
       });
 
-      await userRepo.softDelete(user.id);
+      if (!user.deletedAt) {
+        await userRepo.softDelete(user.id);
+      }
 
       await auditRepo.save(
         auditRepo.create({

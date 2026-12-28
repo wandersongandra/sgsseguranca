@@ -33,5 +33,11 @@ describe('MedicalExam entity metadata', () => {
       columns.find((column) => column.propertyName === 'resultado_auditoria')
         ?.options.type,
     ).toBe('varchar');
+
+    const annexVColumn = columns.find(
+      (column) => column.propertyName === 'exposicao_anexo_v',
+    );
+    expect(annexVColumn?.options.type).toBe('varchar');
+    expect(annexVColumn?.options.default).toBe('nenhuma');
   });
 });

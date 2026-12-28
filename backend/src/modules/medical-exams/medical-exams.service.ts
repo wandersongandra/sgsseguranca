@@ -32,6 +32,8 @@ import {
   decryptSensitiveValue,
   encryptSensitiveValue,
 } from '../../shared/security/field-encryption.util';
+import { MEDICAL_EXAM_RETAINED_MODULES } from '../../shared/entities/document-retained-name.entity';
+import { restoreRetainedNames } from '../users/document-people';
 import { hashMedicalExamResult } from './medical-exam-security.util';
 
 const MEDICAL_EXAM_EXPIRY_SOON_DAYS = 30;
@@ -55,6 +57,13 @@ const RESULTADO_LABEL: Record<string, string> = {
   apto: 'Apto',
   inapto: 'Inapto',
   apto_com_restricoes: 'Apto c/ Restrições',
+};
+
+const EXPOSICAO_ANEXO_V_LABEL: Record<string, string> = {
+  nenhuma: 'Nenhuma',
+  substancia_quimica_cancerigena:
+    'Substância química cancerígena (guarda de 40 anos)',
+  radiacao_ionizante: 'Radiação ionizante (guarda de 30 anos)',
 };
 
 function getDateKey(value: Date | string | null | undefined): string | null {
@@ -161,6 +170,7 @@ export class MedicalExamsService {
     const allowedFields = [
       'tipo_exame',
       'resultado',
+      'exposicao_anexo_v',
       'data_realizacao',
       'data_vencimento',
       'medico_responsavel',
@@ -237,6 +247,7 @@ export class MedicalExamsService {
     const encryptedPayload = this.encryptExamSensitiveFields(dto, tenantId);
     const exam = this.medicalExamsRepository.create({
       ...encryptedPayload,
+      exposicao_anexo_v: encryptedPayload.exposicao_anexo_v ?? 'nenhuma',
       company_id: tenantId,
     });
     const saved = await this.medicalExamsRepository.save(exam);
@@ -245,6 +256,17 @@ export class MedicalExamsService {
       saved.tipo_exame,
     );
     return this.decryptExamSensitiveFields(saved);
+  }
+
+  private async restoreExamUserNames(exams: MedicalExam[]): Promise<void> {
+    if (!this.medicalExamsRepository.manager || exams.length === 0) {
+      return;
+    }
+    await restoreRetainedNames(
+      this.medicalExamsRepository.manager,
+      MEDICAL_EXAM_RETAINED_MODULES,
+      exams,
+    );
   }
 
   async findAll(opts?: {
@@ -272,6 +294,7 @@ export class MedicalExamsService {
 
     const [data, total] = await qb.getManyAndCount();
     data.forEach((item) => this.decryptExamSensitiveFields(item));
+    await this.restoreExamUserNames(data);
     return toOffsetPage(data, total, page, limit);
   }
 
@@ -287,6 +310,7 @@ export class MedicalExamsService {
         'exam.id',
         'exam.tipo_exame',
         'exam.resultado',
+        'exam.exposicao_anexo_v',
         'exam.data_realizacao',
         'exam.data_vencimento',
         'exam.medico_responsavel',
@@ -308,6 +332,7 @@ export class MedicalExamsService {
 
     const rows = await qb.getMany();
     rows.forEach((item) => this.decryptExamSensitiveFields(item));
+    await this.restoreExamUserNames(rows);
     return rows;
   }
 
@@ -348,6 +373,7 @@ export class MedicalExamsService {
 
     const [data, total] = await qb.getManyAndCount();
     data.forEach((item) => this.decryptExamSensitiveFields(item));
+    await this.restoreExamUserNames(data);
     return toOffsetPage(data, total, page, limit);
   }
 
@@ -407,6 +433,7 @@ export class MedicalExamsService {
 
     const rows = await qb.getMany();
     rows.forEach((item) => this.decryptExamSensitiveFields(item));
+    await this.restoreExamUserNames(rows);
     return toCursorPaginatedResponse({
       rows,
       limit,
@@ -424,7 +451,9 @@ export class MedicalExamsService {
       if (!exam) {
         throw new NotFoundException(`Exame médico com ID ${id} não encontrado`);
       }
-      return this.decryptExamSensitiveFields(exam);
+      this.decryptExamSensitiveFields(exam);
+      await this.restoreExamUserNames([exam]);
+      return exam;
     }
 
     const qb = this.medicalExamsRepository
@@ -441,7 +470,9 @@ export class MedicalExamsService {
     if (!exam) {
       throw new NotFoundException(`Exame médico com ID ${id} não encontrado`);
     }
-    return this.decryptExamSensitiveFields(exam);
+    this.decryptExamSensitiveFields(exam);
+    await this.restoreExamUserNames([exam]);
+    return exam;
   }
 
   async update(id: string, dto: UpdateMedicalExamDto): Promise<MedicalExam> {
@@ -470,7 +501,9 @@ export class MedicalExamsService {
     }
     Object.assign(exam, this.encryptExamSensitiveFields(dto, exam.company_id));
     const saved = await this.medicalExamsRepository.save(exam);
-    return this.decryptExamSensitiveFields(saved);
+    this.decryptExamSensitiveFields(saved);
+    await this.restoreExamUserNames([saved]);
+    return saved;
   }
 
   async remove(id: string): Promise<void> {
@@ -566,6 +599,7 @@ export class MedicalExamsService {
         'exam.id',
         'exam.tipo_exame',
         'exam.resultado',
+        'exam.exposicao_anexo_v',
         'exam.data_realizacao',
         'exam.data_vencimento',
         'exam.medico_responsavel',
@@ -584,6 +618,7 @@ export class MedicalExamsService {
     }
     const exams = await qb.getMany();
     exams.forEach((item) => this.decryptExamSensitiveFields(item));
+    await this.restoreExamUserNames(exams);
 
     const todayKey =
       getDateKey(new Date()) ?? new Date().toISOString().slice(0, 10);
@@ -604,6 +639,9 @@ export class MedicalExamsService {
         Funcionário: e.user?.nome ?? '',
         Tipo: TIPO_EXAME_LABEL[e.tipo_exame] ?? e.tipo_exame,
         Resultado: RESULTADO_LABEL[e.resultado] ?? e.resultado,
+        'Exposição Anexo V (NR-7)':
+          EXPOSICAO_ANEXO_V_LABEL[e.exposicao_anexo_v ?? 'nenhuma'] ??
+          'Nenhuma',
         'Data Realização': formatDateKeyToPtBr(e.data_realizacao),
         Vencimento: formatDateKeyToPtBr(e.data_vencimento),
         'Status Vencimento': statusVenc,

@@ -2,10 +2,16 @@ import api from '@/lib/api';
 import { fetchAllPages } from './pagination';
 import type { CursorPaginatedResponse, PaginatedResponse } from './pagination';
 
+export type MedicalExamAnnexVExposure =
+  | 'nenhuma'
+  | 'substancia_quimica_cancerigena'
+  | 'radiacao_ionizante';
+
 export interface MedicalExam {
   id: string;
   tipo_exame: string;
   resultado: string;
+  exposicao_anexo_v?: MedicalExamAnnexVExposure;
   data_realizacao: string;
   data_vencimento: string | null;
   medico_responsavel: string | null;
@@ -53,6 +59,13 @@ export const RESULTADO_LABEL: Record<string, string> = {
   apto: 'Apto',
   inapto: 'Inapto',
   apto_com_restricoes: 'Apto c/ Restrições',
+};
+
+export const EXPOSICAO_ANEXO_V_LABEL: Record<MedicalExamAnnexVExposure, string> = {
+  nenhuma: 'Nenhuma',
+  substancia_quimica_cancerigena:
+    'Substância química cancerígena (guarda de 40 anos)',
+  radiacao_ionizante: 'Radiação ionizante (guarda de 30 anos)',
 };
 
 export const RESULTADO_COLORS: Record<string, string> = {
