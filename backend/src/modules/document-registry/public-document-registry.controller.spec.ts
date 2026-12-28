@@ -1,4 +1,14 @@
-import { BadRequestException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import type { Request } from 'express';
+import { JsonWebTokenError, TokenExpiredError } from 'jsonwebtoken';
+import type { MetricsService } from '../../shared/observability/metrics.service';
+import type { SecurityAuditService } from '../../shared/security/security-audit.service';
+import type { ForensicTrailService } from '../forensic-trail/forensic-trail.service';
+import { DdsPublicValidationAuditService } from './dds-public-validation-audit.service';
 import { PublicDocumentRegistryController } from './public-document-registry.controller';
 import type { DocumentRegistryService } from './document-registry.service';
 import type { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
@@ -13,8 +23,18 @@ describe('PublicDocumentRegistryController', () => {
     PublicValidationGrantService,
     'assertActiveToken'
   >;
+  let securityAudit: Pick<SecurityAuditService, 'emit' | 'bruteForceBlocked'>;
+  let metricsService: Pick<
+    MetricsService,
+    'recordPublicValidation' | 'recordPublicValidationSuspicious'
+  >;
+  let forensicTrail: Pick<ForensicTrailService, 'append'>;
+  let ddsPublicValidationAuditService: DdsPublicValidationAuditService;
+  const previousBlockSuspiciousUa =
+    process.env.PUBLIC_VALIDATION_BLOCK_SUSPICIOUS_UA;
 
   beforeEach(() => {
+    process.env.PUBLIC_VALIDATION_BLOCK_SUSPICIOUS_UA = 'false';
     documentRegistryService = {
       validatePublicCode: jest.fn(),
       validatePublicDocument: jest.fn(),
@@ -22,12 +42,52 @@ describe('PublicDocumentRegistryController', () => {
     publicValidationGrantService = {
       assertActiveToken: jest.fn(),
     };
+    securityAudit = {
+      emit: jest.fn(),
+      bruteForceBlocked: jest.fn(),
+    };
+    metricsService = {
+      recordPublicValidation: jest.fn(),
+      recordPublicValidationSuspicious: jest.fn(),
+    };
+    forensicTrail = {
+      append: jest.fn().mockResolvedValue({}),
+    };
+    ddsPublicValidationAuditService = new DdsPublicValidationAuditService(
+      securityAudit as SecurityAuditService,
+      metricsService as MetricsService,
+      forensicTrail as ForensicTrailService,
+    );
 
     controller = new PublicDocumentRegistryController(
       documentRegistryService as DocumentRegistryService,
       publicValidationGrantService as PublicValidationGrantService,
+      ddsPublicValidationAuditService,
     );
   });
+
+  afterEach(() => {
+    if (previousBlockSuspiciousUa === undefined) {
+      delete process.env.PUBLIC_VALIDATION_BLOCK_SUSPICIOUS_UA;
+    } else {
+      process.env.PUBLIC_VALIDATION_BLOCK_SUSPICIOUS_UA =
+        previousBlockSuspiciousUa;
+    }
+  });
+
+  function makeRequest(overrides?: Partial<Request>): Request {
+    return {
+      method: 'GET',
+      url: '/public/documents/validate',
+      originalUrl: '/public/documents/validate?code=DDS-2026-ABCD1234',
+      ip: '127.0.0.1',
+      socket: { remoteAddress: '127.0.0.1' } as Request['socket'],
+      headers: {
+        'user-agent': 'Mozilla/5.0',
+      },
+      ...overrides,
+    } as Request;
+  }
 
   it('retorna apenas o contrato enxuto { valid, document } sem IDs internos nem telemetria', async () => {
     const publicDocument = {
@@ -190,7 +250,9 @@ describe('PublicDocumentRegistryController', () => {
   it('retorna inválido quando o grant/token é rejeitado sem expor código ou telemetria', async () => {
     (
       publicValidationGrantService.assertActiveToken as jest.Mock
-    ).mockRejectedValue(new Error('invalid_token'));
+    ).mockRejectedValue(
+      new ForbiddenException('Token de validação inválido ou expirado.'),
+    );
 
     await expect(
       controller.validateByCode({
@@ -201,6 +263,240 @@ describe('PublicDocumentRegistryController', () => {
       valid: false,
       message: 'Código inválido ou expirado.',
     });
+    expect(forensicTrail.append).not.toHaveBeenCalled();
+  });
+
+  it('retorna inválido para JWT expirado ou adulterado sem disparar 503', async () => {
+    (
+      publicValidationGrantService.assertActiveToken as jest.Mock
+    ).mockRejectedValueOnce(new TokenExpiredError('jwt expired', new Date()));
+
+    await expect(
+      controller.validateByCode({
+        code: 'PT-2026-11-ABCD1234',
+        token: 'aaa.bbb.ccc',
+      }),
+    ).resolves.toEqual({
+      valid: false,
+      message: 'Código inválido ou expirado.',
+    });
+
+    (
+      publicValidationGrantService.assertActiveToken as jest.Mock
+    ).mockRejectedValueOnce(new JsonWebTokenError('invalid signature'));
+
+    await expect(
+      controller.validateByCode({
+        code: 'PT-2026-11-ABCD1234',
+        token: 'aaa.bbb.ccc',
+      }),
+    ).resolves.toEqual({
+      valid: false,
+      message: 'Código inválido ou expirado.',
+    });
+  });
+
+  it('responde 503 quando o kill switch de validação pública está ativo', async () => {
+    (
+      publicValidationGrantService.assertActiveToken as jest.Mock
+    ).mockRejectedValue(
+      new ForbiddenException('Validação pública temporariamente desabilitada.'),
+    );
+
+    await expect(
+      controller.validateByCode(
+        {
+          code: 'DDS-2026-ABCD1234',
+          token: 'aaa.bbb.ccc',
+        },
+        makeRequest(),
+      ),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+    expect(forensicTrail.append).not.toHaveBeenCalled();
+  });
+
+  it('responde 503 quando ocorre erro de banco ao validar token ou documento', async () => {
+    (
+      publicValidationGrantService.assertActiveToken as jest.Mock
+    ).mockRejectedValueOnce(new Error('Connection terminated unexpectedly'));
+
+    await expect(
+      controller.validateByCode(
+        {
+          code: 'PT-2026-11-ABCD1234',
+          token: 'aaa.bbb.ccc',
+        },
+        makeRequest(),
+      ),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+    (
+      publicValidationGrantService.assertActiveToken as jest.Mock
+    ).mockResolvedValueOnce({
+      jti: 'grant-1',
+      code: 'DDS-2026-ABCD1234',
+      companyId: 'tenant-1',
+      portal: 'dds_public_validation',
+    });
+    (
+      documentRegistryService.validatePublicDocument as jest.Mock
+    ).mockRejectedValueOnce(new Error('QueryFailedError: connection reset'));
+
+    await expect(
+      controller.validateByCode(
+        {
+          code: 'DDS-2026-ABCD1234',
+          token: 'aaa.bbb.ccc',
+        },
+        makeRequest(),
+      ),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+    expect(forensicTrail.append).not.toHaveBeenCalled();
+  });
+
+  it('registra trilha forense, métricas e sinais de auditoria quando DDS válido é consultado via /public/documents/validate', async () => {
+    const publicDocument = {
+      type_label: 'DDS — Diálogo Diário de Segurança',
+      title: 'DDS Trabalho em Altura',
+      code: 'DDS-2026-ABCD1234',
+      company_name: 'Empresa Teste Ltda',
+      site_name: 'Obra Centro',
+      document_date: '2026-04-01T12:00:00.000Z',
+      emitted_at: '2026-04-01T13:00:00.000Z',
+      valid_until: null,
+      status_label: 'Auditado',
+      superseded_by: null,
+      cancelled: false,
+      file_hash: 'e'.repeat(64),
+    };
+    (
+      publicValidationGrantService.assertActiveToken as jest.Mock
+    ).mockResolvedValue({
+      jti: 'grant-dds-1',
+      code: 'DDS-2026-ABCD1234',
+      companyId: 'tenant-1',
+      portal: 'dds_public_validation',
+    });
+    (
+      documentRegistryService.validatePublicDocument as jest.Mock
+    ).mockResolvedValue({
+      valid: true,
+      document: publicDocument,
+    });
+
+    const response = await controller.validateByCode(
+      {
+        code: 'DDS-2026-ABCD1234',
+        token: 'aaa.bbb.ccc',
+      },
+      makeRequest(),
+    );
+
+    expect(response).toEqual({
+      valid: true,
+      document: publicDocument,
+    });
+    expect(metricsService.recordPublicValidation).toHaveBeenCalledWith(
+      'tenant-1',
+      'dds',
+      'success',
+    );
+    expect(forensicTrail.append).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'PUBLIC_VALIDATION_ATTEMPT',
+        module: 'dds_public_validation',
+        entityId: 'DDS-2026-ABCD1234',
+        companyId: 'tenant-1',
+        ip: '127.0.0.1',
+        userAgent: 'Mozilla/5.0',
+        metadata: expect.objectContaining({
+          document_ref: 'DDS-2026-ABCD1234',
+          outcome: 'success',
+          blocked: false,
+          token_protected: true,
+          source: 'public_documents_validate',
+        }),
+      }),
+    );
+  });
+
+  it('registra trilha forense e métricas de token inválido para DDS em /public/documents/validate', async () => {
+    (
+      publicValidationGrantService.assertActiveToken as jest.Mock
+    ).mockRejectedValue(
+      new ForbiddenException('Token de validação inválido ou expirado.'),
+    );
+
+    const response = await controller.validateByCode(
+      {
+        code: 'DDS-2026-ABCD1234',
+        token: 'aaa.bbb.ccc',
+      },
+      makeRequest({ headers: { 'user-agent': 'PostmanRuntime/7.0' } }),
+    );
+
+    expect(response).toEqual({
+      valid: false,
+      message: 'Código inválido ou expirado.',
+    });
+    expect(metricsService.recordPublicValidation).toHaveBeenCalledWith(
+      null,
+      'dds',
+      'invalid_token',
+    );
+    expect(
+      metricsService.recordPublicValidationSuspicious,
+    ).toHaveBeenCalledWith('dds', 'bot_user_agent', null);
+    expect(
+      metricsService.recordPublicValidationSuspicious,
+    ).toHaveBeenCalledWith('dds', 'invalid_token', null);
+    expect(securityAudit.emit).toHaveBeenCalled();
+    expect(forensicTrail.append).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'PUBLIC_VALIDATION_ATTEMPT',
+        module: 'dds_public_validation',
+        entityId: 'DDS-2026-ABCD1234',
+        metadata: expect.objectContaining({
+          outcome: 'invalid_token',
+          suspicious: true,
+          reasons: expect.arrayContaining(['bot_user_agent', 'invalid_token']),
+          source: 'public_documents_validate',
+        }),
+      }),
+    );
+  });
+
+  it('bloqueia bot suspeito de DDS em /public/documents/validate quando bloqueio está habilitado', async () => {
+    process.env.PUBLIC_VALIDATION_BLOCK_SUSPICIOUS_UA = 'true';
+
+    const response = await controller.validateByCode(
+      {
+        code: 'DDS-2026-ABCD1234',
+        token: 'aaa.bbb.ccc',
+      },
+      makeRequest({ headers: { 'user-agent': 'curl/7.0' } }),
+    );
+
+    expect(response).toEqual({
+      valid: false,
+      message: 'Validação indisponível para esta origem.',
+    });
+    expect(
+      publicValidationGrantService.assertActiveToken,
+    ).not.toHaveBeenCalled();
+    expect(securityAudit.bruteForceBlocked).toHaveBeenCalled();
+    expect(forensicTrail.append).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'PUBLIC_VALIDATION_ATTEMPT',
+        metadata: expect.objectContaining({
+          outcome: 'blocked',
+          blocked: true,
+          source: 'public_documents_validate',
+        }),
+      }),
+    );
   });
 
   it('rejeita token malformado antes de consultar grant', async () => {

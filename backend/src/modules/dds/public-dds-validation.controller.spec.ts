@@ -5,6 +5,7 @@ import type { SecurityAuditService } from '../../shared/security/security-audit.
 import type { ForensicTrailService } from '../forensic-trail/forensic-trail.service';
 import type { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import type { TenantService } from '../../shared/tenant/tenant.service';
+import { DdsPublicValidationAuditService } from '../document-registry/dds-public-validation-audit.service';
 import type { DocumentRegistryService } from '../document-registry/document-registry.service';
 import { PublicDdsValidationController } from './public-dds-validation.controller';
 
@@ -25,6 +26,7 @@ describe('PublicDdsValidationController', () => {
     'assertActiveToken'
   >;
   let tenantService: Pick<TenantService, 'run'>;
+  let ddsPublicValidationAuditService: DdsPublicValidationAuditService;
 
   beforeEach(() => {
     process.env.PUBLIC_VALIDATION_BLOCK_SUSPICIOUS_UA = 'false';
@@ -51,12 +53,15 @@ describe('PublicDdsValidationController', () => {
     tenantService = {
       run: jest.fn((_context, callback) => callback()),
     };
-
-    controller = new PublicDdsValidationController(
-      documentRegistryService as DocumentRegistryService,
+    ddsPublicValidationAuditService = new DdsPublicValidationAuditService(
       securityAudit as SecurityAuditService,
       metricsService as MetricsService,
       forensicTrail as ForensicTrailService,
+    );
+
+    controller = new PublicDdsValidationController(
+      documentRegistryService as DocumentRegistryService,
+      ddsPublicValidationAuditService,
       publicValidationGrantService as PublicValidationGrantService,
       tenantService as TenantService,
     );
@@ -179,9 +184,7 @@ describe('PublicDdsValidationController', () => {
     process.env.PUBLIC_VALIDATION_BLOCK_SUSPICIOUS_UA = 'true';
     const newController = new PublicDdsValidationController(
       documentRegistryService as DocumentRegistryService,
-      securityAudit as SecurityAuditService,
-      metricsService as MetricsService,
-      forensicTrail as ForensicTrailService,
+      ddsPublicValidationAuditService,
       publicValidationGrantService as PublicValidationGrantService,
       tenantService as TenantService,
     );
