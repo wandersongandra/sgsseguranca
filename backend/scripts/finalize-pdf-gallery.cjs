@@ -84,6 +84,13 @@ const OFFICIAL_TOKEN_EXEMPT_PDFS = new Set([
   'apr-template-texto-longo.pdf',
 ]);
 
+// Amostras consolidadas ou geradas sem link público próprio de validação.
+const OFFICIAL_VALIDATION_URL_OPTIONAL_PDFS = new Set([
+  'relatorio-fotografico-word-preview.pdf',
+  'pacote-semanal-bundle-api.pdf',
+  'relatorio-diario-template.pdf',
+]);
+
 const STANDALONE_UPPERCASE_DATA_VALUES = new Set([
   'SIM',
   'NÃO',
@@ -432,17 +439,36 @@ function parseValidationUrlDetails(rawUrl) {
   const cleaned = String(rawUrl || '').trim();
   let code = null;
   let token = null;
+  let parsed = null;
 
   try {
-    const parsed = new URL(cleaned, 'https://sgs.test.invalid');
+    // Sem URL base de fallback: link relativo (/validar/... ou /public/...)
+    // deve falhar na conversão e reprovar a amostra oficial.
+    parsed = new URL(cleaned);
+  } catch {
+    parsed = null;
+  }
+
+  const isAbsoluteHttps = parsed !== null && parsed.protocol === 'https:';
+  const validarPathMatch = parsed
+    ? /^\/validar\/([^/?#\s]+)$/i.exec(parsed.pathname)
+    : null;
+  const isApiVerifyPath = parsed
+    ? /\/public\/[^/?#\s]+\/verify/i.test(parsed.pathname)
+    : /\/public\/[^/?#\s]+\/verify/i.test(cleaned);
+  const hasLegacyQueryParams = Boolean(
+    parsed &&
+    (parsed.searchParams.has('module') || parsed.searchParams.has('mode')),
+  );
+
+  if (parsed) {
     token = parsed.searchParams.get('token');
-    const validarMatch = /\/validar\/([^/?#\s]+)/i.exec(parsed.pathname);
-    if (validarMatch) {
-      code = decodeURIComponent(validarMatch[1]);
+    if (validarPathMatch) {
+      code = decodeURIComponent(validarPathMatch[1]);
     } else if (/\/public\/[^/]+\/verify$/i.test(parsed.pathname)) {
       code = parsed.searchParams.get('code');
     }
-  } catch {
+  } else {
     const validarMatch = /\/validar\/([^/?#\s]+)/i.exec(cleaned);
     if (validarMatch) {
       code = validarMatch[1];
@@ -457,6 +483,10 @@ function parseValidationUrlDetails(rawUrl) {
     url: cleaned,
     code: code ? code.trim() : null,
     token: token ? token.trim() : null,
+    isAbsoluteHttps,
+    isValidPublicValidarPath: Boolean(validarPathMatch),
+    isApiVerifyPath,
+    hasLegacyQueryParams,
   };
 }
 
@@ -596,9 +626,36 @@ function checkValidationUrls(filename, pages, fullText) {
     violations.push(
       'URL de validação impressa, mas não reconhecida pela checagem',
     );
+  } else if (
+    urls.length === 0 &&
+    !OFFICIAL_VALIDATION_URL_OPTIONAL_PDFS.has(filename)
+  ) {
+    violations.push(
+      'amostra oficial sem URL absoluta https://.../validar/<code>',
+    );
   }
 
   for (const item of urls) {
+    if (item.isApiVerifyPath) {
+      violations.push(
+        `pág. ${item.page}: URL de validação aponta para rota de API em vez de /validar/ (${item.url})`,
+      );
+    } else if (!item.isAbsoluteHttps) {
+      violations.push(
+        `pág. ${item.page}: URL de validação oficial deve ser https:// absoluta (${item.url})`,
+      );
+    } else if (!item.isValidPublicValidarPath) {
+      violations.push(
+        `pág. ${item.page}: URL de validação oficial deve usar o caminho /validar/<code> (${item.url})`,
+      );
+    }
+
+    if (item.hasLegacyQueryParams) {
+      violations.push(
+        `pág. ${item.page}: URL de validação não pode conter module= ou mode= (${item.url})`,
+      );
+    }
+
     if (requireToken && !item.token) {
       violations.push(
         `pág. ${item.page}: URL de validação oficial sem parâmetro token= (${item.url})`,

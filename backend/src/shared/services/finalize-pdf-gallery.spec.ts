@@ -295,7 +295,7 @@ describe('finalize-pdf-gallery quality checks (5a, 5b, 5c)', () => {
       expect(broken.violations.join(' ')).toContain('APR-2026-ERRADO99');
     });
 
-    it('aprova URLs oficiais quebradas em múltiplas linhas e URLs relativas da APR da API', () => {
+    it('aprova URLs oficiais quebradas em múltiplas linhas e reprova URL relativa, HTTP ou rota de API', () => {
       const wrappedXml = `
         <doc>
           <page width="595.28" height="841.89">
@@ -303,7 +303,7 @@ describe('finalize-pdf-gallery quality checks (5a, 5b, 5c)', () => {
             <word xMin="105" yMin="40" xMax="210" yMax="50">CAT-2026-A1B2C309</word>
             <word xMin="48" yMin="610" xMax="120" yMax="618">assinatura</word>
             <word xMin="340" yMin="600" xMax="540" yMax="608">https://sgs.test.invalid/validar/</word>
-            <word xMin="340" yMin="610" xMax="540" yMax="618">CAT-2026-A1B2C309?token=homolog-tok&amp;module=cat</word>
+            <word xMin="340" yMin="610" xMax="540" yMax="618">CAT-2026-A1B2C309?token=homolog-tok</word>
           </page>
         </doc>
       `;
@@ -332,11 +332,41 @@ describe('finalize-pdf-gallery quality checks (5a, 5b, 5c)', () => {
         finalizer.parseBboxPages(aprApiXml),
         'APR-A476698843',
       );
-      expect(aprRes.ok).toBe(true);
-      expect(aprRes.urls[0]).toMatchObject({
-        code: 'APR-A476698843',
-        hasToken: true,
-      });
+      expect(aprRes.ok).toBe(false);
+
+      const relativeValidar = finalizer.checkValidationUrls(
+        'pt-template-final.pdf',
+        [
+          makePage(1, [
+            { y: 40, text: 'Código: PT-2026-014' },
+            { y: 600, text: '/validar/PT-2026-014?token=tok-rel-123' },
+          ]),
+        ],
+        'Código: PT-2026-014',
+      );
+      expect(relativeValidar.ok).toBe(false);
+
+      const httpValidar = finalizer.checkValidationUrls(
+        'pt-template-final.pdf',
+        [
+          makePage(1, [
+            { y: 40, text: 'Código: PT-2026-014' },
+            {
+              y: 600,
+              text: 'http://sgs.test.invalid/validar/PT-2026-014?token=tok-http',
+            },
+          ]),
+        ],
+        'Código: PT-2026-014',
+      );
+      expect(httpValidar.ok).toBe(false);
+
+      const missingUrl = finalizer.checkValidationUrls(
+        'pt-template-final.pdf',
+        [makePage(1, [{ y: 40, text: 'Código: PT-2026-014' }])],
+        'Código: PT-2026-014',
+      );
+      expect(missingUrl.ok).toBe(false);
     });
   });
 
