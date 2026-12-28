@@ -444,6 +444,7 @@ describeFlows(
         body: {
           tema: 'DDS atualizado com obra removida',
           site_id: removedSite.id,
+          confirm_signature_reset: true,
         },
       });
       const afterEdit = await kit.actors.admin.get<DdsBody>(`/dds/${ddsId}`, {
@@ -457,7 +458,7 @@ describeFlows(
       await kit.actors.admin.patch(`/dds/${ddsId}`, {
         expect: 400,
         kind: 'deny',
-        body: { site_id: extraSite.id },
+        body: { site_id: extraSite.id, confirm_signature_reset: true },
       });
       await kit.actors.admin.post('/dds', {
         expect: 400,
@@ -555,7 +556,7 @@ describeFlows(
 
       const epiList = await kit.actors.admin.get<PageBody<EpiAssignmentBody>>(
         '/epi-assignments',
-        { expect: 200, query: { limit: 100 } },
+        { expect: 200, query: { page: 1, limit: 100 } },
       );
       const listed = epiList.body.data.find((i) => i.id === epiAssignmentId);
       expect(listed?.site?.nome).toBe(removedSite.nome);

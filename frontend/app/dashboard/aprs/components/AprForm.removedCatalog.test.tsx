@@ -281,6 +281,7 @@ describe('AprForm — itens removidos do catálogo', () => {
       ).toBeInTheDocument();
     });
 
+    await screen.findByRole('option', { name: 'Obra Ativa APR' });
     fireEvent.change(siteSelect, { target: { value: ACTIVE_SITE_ID } });
 
     await waitFor(() => {

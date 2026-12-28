@@ -1993,8 +1993,36 @@ export class AprsService {
             );
         }
 
-        const existingIds = (items: Array<{ id: string }> | undefined) =>
-          new Set((items ?? []).map((item) => item.id));
+        const m2mInputs = {
+          activities,
+          risks,
+          epis,
+          tools,
+          machines,
+        } as const;
+        const relationsToLoad = (
+          ['activities', 'risks', 'epis', 'tools', 'machines'] as const
+        ).filter((relation) => {
+          const requested = m2mInputs[relation];
+          return (
+            Array.isArray(requested) &&
+            requested.length > 0 &&
+            !Array.isArray(apr[relation])
+          );
+        });
+        // findOneForWrite omite relações M2M; carrega apenas as listas enviadas
+        // para preservar itens já vinculados após remoção do catálogo.
+        const persistedM2m =
+          relationsToLoad.length > 0
+            ? await manager.getRepository(Apr).findOne({
+                where: { id: apr.id },
+                relations: relationsToLoad,
+              })
+            : null;
+        const existingIds = (relation: keyof typeof m2mInputs): Set<string> => {
+          const items = apr[relation] ?? persistedM2m?.[relation];
+          return new Set((items ?? []).map((item) => item.id));
+        };
         const onlyNewIds = (
           requested: string[] | undefined,
           existing: Set<string>,
@@ -2011,11 +2039,11 @@ export class AprsService {
               ? next.auditado_por_id
               : apr.auditado_por_id,
           ),
-          activities: onlyNewIds(activities, existingIds(apr.activities)),
-          risks: onlyNewIds(risks, existingIds(apr.risks)),
-          epis: onlyNewIds(epis, existingIds(apr.epis)),
-          tools: onlyNewIds(tools, existingIds(apr.tools)),
-          machines: onlyNewIds(machines, existingIds(apr.machines)),
+          activities: onlyNewIds(activities, existingIds('activities')),
+          risks: onlyNewIds(risks, existingIds('risks')),
+          epis: onlyNewIds(epis, existingIds('epis')),
+          tools: onlyNewIds(tools, existingIds('tools')),
+          machines: onlyNewIds(machines, existingIds('machines')),
           participants: participantsForScopeCheck,
         });
 
