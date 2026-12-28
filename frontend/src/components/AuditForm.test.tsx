@@ -13,7 +13,9 @@ jest.mock('next/navigation', () => ({
 
 jest.mock('next/image', () => ({
   __esModule: true,
-  default: (props: Record<string, unknown>) => <img alt={String(props.alt || '')} />,
+  default: (props: Record<string, unknown>) => (
+    <span role="img" aria-label={String(props.alt || '')} />
+  ),
 }));
 
 jest.mock('sonner', () => ({

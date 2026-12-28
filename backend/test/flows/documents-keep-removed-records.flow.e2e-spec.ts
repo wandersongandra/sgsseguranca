@@ -157,6 +157,7 @@ describeFlows(
         })
       ).body.id;
 
+      const flowTstPassword = 'Fluxo#Catalogo7Kq2';
       const tstCpf = syntheticCpf(20261229);
       const removedSiteTstId = (
         await kit.actors.admin.post<IdBody>('/users', {
@@ -166,7 +167,7 @@ describeFlows(
             nome: 'Técnico Obra Removida',
             cpf: tstCpf,
             email: 'tst-obra-removida-sintetico@example.com',
-            password: TestApp.defaultPassword,
+            password: flowTstPassword,
             profile_id: kit.user(Role.TST).profileId,
             site_id: removedSite.id,
           },
@@ -174,7 +175,7 @@ describeFlows(
       ).body.id;
       const tstLogin = await rawLogin(kit, {
         cpf: tstCpf,
-        password: TestApp.defaultPassword,
+        password: flowTstPassword,
         expect: [200, 201],
       });
       const removedSiteTstActor = actorFromToken(kit, 'tst-obra-removida', {

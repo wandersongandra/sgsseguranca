@@ -2260,12 +2260,14 @@ describe('DdsService', () => {
       service.update('dds-1', {
         tema: 'DDS atualizado mantendo obra removida',
         site_id: 'site-removed',
+        confirm_signature_reset: true,
       }),
     ).resolves.toBeTruthy();
 
     await expect(
       service.update('dds-1', {
         site_id: 'site-extra-removed',
+        confirm_signature_reset: true,
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
   });

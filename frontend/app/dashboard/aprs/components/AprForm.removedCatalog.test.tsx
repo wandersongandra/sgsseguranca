@@ -32,12 +32,22 @@ jest.mock('sonner', () => ({
   },
 }));
 
+const COMPANY_ID = '11111111-1111-4111-8111-111111111111';
+const USER_ID = '22222222-2222-4222-8222-222222222222';
+const ACTIVE_SITE_ID = '33333333-3333-4333-8333-333333333333';
+const REMOVED_SITE_ID = '44444444-4444-4444-8444-444444444444';
+const ACTIVE_EPI_ID = '55555555-5555-4555-8555-555555555555';
+const REMOVED_EPI_ID = '66666666-6666-4666-8666-666666666666';
+const REMOVED_ACTIVITY_ID = '77777777-7777-4777-8777-777777777777';
+const REMOVED_RISK_ID = '88888888-8888-4888-8888-888888888888';
+const APR_ID = '99999999-9999-4999-8999-999999999999';
+
 jest.mock('@/context/AuthContext', () => ({
   useAuth: () => ({
     user: {
-      id: 'user-1',
+      id: USER_ID,
       nome: 'Admin',
-      company_id: 'company-1',
+      company_id: COMPANY_ID,
       profile: { nome: 'Administrador Geral' },
     },
     hasPermission: () => true,
@@ -57,7 +67,7 @@ jest.mock('@/lib/siteStore', () => ({
 
 jest.mock('@/lib/selectedTenantStore', () => ({
   selectedTenantStore: {
-    get: () => ({ companyId: 'company-1', companyName: 'Empresa Teste' }),
+    get: () => ({ companyId: COMPANY_ID, companyName: 'Empresa Teste' }),
     subscribe: () => () => {},
   },
 }));
@@ -178,32 +188,32 @@ describe('AprForm — itens removidos do catálogo', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     findCompaniesAllMock.mockResolvedValue([
-      { id: 'company-1', razao_social: 'Empresa Teste' },
+      { id: COMPANY_ID, razao_social: 'Empresa Teste' },
     ]);
     findCompaniesPaginatedMock.mockResolvedValue({
-      data: [{ id: 'company-1', razao_social: 'Empresa Teste' }],
+      data: [{ id: COMPANY_ID, razao_social: 'Empresa Teste' }],
       lastPage: 1,
     });
     findCompanyOneMock.mockResolvedValue({
-      id: 'company-1',
+      id: COMPANY_ID,
       razao_social: 'Empresa Teste',
     });
     findUsersAllMock.mockResolvedValue([
-      { id: 'user-1', nome: 'Elaborador Teste', company_id: 'company-1' },
+      { id: USER_ID, nome: 'Elaborador Teste', company_id: COMPANY_ID },
     ]);
     findSitesAllMock.mockResolvedValue([
-      { id: 'site-1', nome: 'Obra Ativa APR', company_id: 'company-1' },
+      { id: ACTIVE_SITE_ID, nome: 'Obra Ativa APR', company_id: COMPANY_ID },
     ]);
     findActivitiesAllMock.mockResolvedValue([]);
     findRisksAllMock.mockResolvedValue([]);
     findEpisAllMock.mockResolvedValue([
-      { id: 'epi-active', nome: 'Capacete Ativo', ca: '9999', company_id: 'company-1' },
+      { id: ACTIVE_EPI_ID, nome: 'Capacete Ativo', ca: '9999', company_id: COMPANY_ID },
     ]);
     findToolsAllMock.mockResolvedValue([]);
     findMachinesAllMock.mockResolvedValue([]);
 
     findAprOneMock.mockResolvedValue({
-      id: 'apr-1',
+      id: APR_ID,
       numero: 'APR-2026-001',
       titulo: 'APR Obra Arquivada',
       descricao: 'Escavação',
@@ -211,43 +221,43 @@ describe('AprForm — itens removidos do catálogo', () => {
       data_fim: '2026-06-10',
       status: 'Pendente',
       is_modelo: false,
-      company_id: 'company-1',
-      site_id: 'site-removed',
-      elaborador_id: 'user-1',
+      company_id: COMPANY_ID,
+      site_id: REMOVED_SITE_ID,
+      elaborador_id: USER_ID,
       site: {
-        id: 'site-removed',
+        id: REMOVED_SITE_ID,
         nome: 'Obra Encerrada APR',
-        company_id: 'company-1',
+        company_id: COMPANY_ID,
         deleted_at: '2026-01-01T00:00:00.000Z',
       },
       activities: [
         {
-          id: 'act-removed',
+          id: REMOVED_ACTIVITY_ID,
           nome: 'Atividade Antiga',
-          company_id: 'company-1',
+          company_id: COMPANY_ID,
           deleted_at: '2026-01-01T00:00:00.000Z',
         },
       ],
       risks: [
         {
-          id: 'risk-removed',
+          id: REMOVED_RISK_ID,
           nome: 'Risco Antigo',
-          company_id: 'company-1',
+          company_id: COMPANY_ID,
           deleted_at: '2026-01-01T00:00:00.000Z',
         },
       ],
       epis: [
         {
-          id: 'epi-removed',
+          id: REMOVED_EPI_ID,
           nome: 'Luva Descontinuada',
           ca: '1234',
-          company_id: 'company-1',
+          company_id: COMPANY_ID,
           deleted_at: '2026-01-01T00:00:00.000Z',
         },
       ],
       tools: [],
       machines: [],
-      participants: [{ id: 'user-1', nome: 'Elaborador Teste' }],
+      participants: [{ id: USER_ID, nome: 'Elaborador Teste' }],
       risk_items: [],
       itens_risco: [],
       approval_steps: [],
@@ -255,14 +265,14 @@ describe('AprForm — itens removidos do catálogo', () => {
   });
 
   it('exibe "(removido)" para obra e EPI excluídos na APR e oculta a obra removida após desselecionar', async () => {
-    render(<AprForm id="apr-1" />);
+    render(<AprForm id={APR_ID} />);
 
     const siteSelect = (await screen.findByLabelText(
       /Site\/Obra/i,
     )) as HTMLSelectElement;
 
     await waitFor(() => {
-      expect(siteSelect.value).toBe('site-removed');
+      expect(siteSelect.value).toBe(REMOVED_SITE_ID);
       expect(
         screen.getByRole('option', { name: 'Obra Encerrada APR (removido)' }),
       ).toBeInTheDocument();
@@ -271,10 +281,10 @@ describe('AprForm — itens removidos do catálogo', () => {
       ).toBeInTheDocument();
     });
 
-    fireEvent.change(siteSelect, { target: { value: 'site-1' } });
+    fireEvent.change(siteSelect, { target: { value: ACTIVE_SITE_ID } });
 
     await waitFor(() => {
-      expect(siteSelect.value).toBe('site-1');
+      expect(siteSelect.value).toBe(ACTIVE_SITE_ID);
       expect(
         screen.queryByRole('option', { name: 'Obra Encerrada APR (removido)' }),
       ).not.toBeInTheDocument();
