@@ -848,8 +848,8 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
 
     it('lista removidos sem ativos ou anonimizados, sem CPF/e-mail, isolada por tenant e anonimiza só com step-up', async () => {
       await kit.resetSecurityCounters();
-      const adminProfile = await inTenant(() =>
-        users().findOneByOrFail({ id: kit.user(Role.ADMIN_EMPRESA).id }),
+      const workerProfile = await inTenant(() =>
+        users().findOneByOrFail({ id: kit.user(Role.TRABALHADOR).id }),
       );
       const createTestUser = async (input: {
         nome: string;
@@ -866,7 +866,7 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
             ...(input.email ? { email: input.email } : {}),
             funcao: input.funcao,
             identity_type: 'employee_signer',
-            profile_id: adminProfile.profile_id,
+            profile_id: workerProfile.profile_id,
             site_id: siteId(),
           },
         });
