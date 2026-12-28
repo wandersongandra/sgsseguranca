@@ -1020,9 +1020,10 @@ export class UsersService {
         erasedName: ERASED_PERSON_NAME,
       })
       .andWhere(
-        "(user.email IS NULL OR user.email NOT LIKE 'deleted_%@anon.invalid')",
+        '("user"."email" IS NULL OR "user"."email" NOT LIKE :anonEmail)',
+        { anonEmail: 'deleted_%@anon.invalid' },
       )
-      .orderBy('user.deleted_at', 'DESC')
+      .orderBy('user.deletedAt', 'DESC')
       .addOrderBy('user.nome', 'ASC')
       .skip(skip)
       .take(limit);

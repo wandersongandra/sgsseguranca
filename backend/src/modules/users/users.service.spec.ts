@@ -1791,6 +1791,7 @@ describe('UsersService.findRemovedPaginated', () => {
 
     expect(qb.withDeleted).toHaveBeenCalled();
     expect(qb.where).toHaveBeenCalledWith('user.deleted_at IS NOT NULL');
+    expect(qb.orderBy).toHaveBeenCalledWith('user.deletedAt', 'DESC');
     expect(qb.andWhere).toHaveBeenCalledWith('user.nome <> :erasedName', {
       erasedName: 'Titular excluído (LGPD)',
     });

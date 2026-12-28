@@ -610,6 +610,7 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
     };
 
     it('mantém nomes em exames por 20, 30 e 40 anos a partir da saída, segue a maior exposição e limpa no prazo certo sem gravar rótulo LGPD', async () => {
+      await kit.resetSecurityCounters();
       const normalWorker = await createWorkerUser(
         'Trabalhador Normal NR7',
         20261231,
@@ -761,6 +762,7 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
       );
 
       // Após 20 anos: apenas normal expira; radiação e cancerígeno permanecem.
+      await kit.resetSecurityCounters();
       await ageMedicalRetainedNames(medicalIds, 20);
       await kit.getService(GDPRDeletionService).deleteExpiredData();
 
@@ -845,6 +847,7 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
     };
 
     it('lista removidos sem ativos ou anonimizados, sem CPF/e-mail, isolada por tenant e anonimiza só com step-up', async () => {
+      await kit.resetSecurityCounters();
       const adminProfile = await inTenant(() =>
         users().findOneByOrFail({ id: kit.user(Role.ADMIN_EMPRESA).id }),
       );
