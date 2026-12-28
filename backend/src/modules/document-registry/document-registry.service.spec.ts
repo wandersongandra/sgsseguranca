@@ -470,21 +470,33 @@ describe('DocumentRegistryService', () => {
       });
     });
 
-    it('retorna superseded_by legível e valid_until para APR superada', async () => {
+    it('retorna superseded_by legível e valid_until para APR superada somente quando a versão mais nova tem registro ACTIVE emitido', async () => {
       const supersedingQb = {
         where: jest.fn().mockReturnThis(),
         andWhere: jest.fn().mockReturnThis(),
         orderBy: jest.fn().mockReturnThis(),
-        getOne: jest.fn().mockResolvedValue({
-          id: 'apr-v2',
-          numero: 'APR-2026-014-v2',
-          versao: 2,
-          status: AprStatus.APROVADA,
-        }),
+        getMany: jest.fn().mockResolvedValue([
+          {
+            id: 'apr-v3-pendente',
+            numero: 'APR-2026-014-v3',
+            verification_code: 'APR-VER-V3',
+            versao: 3,
+            status: AprStatus.PENDENTE,
+          },
+          {
+            id: 'apr-v2',
+            numero: 'APR-2026-014-v2',
+            verification_code: 'APR-VER-V2',
+            versao: 2,
+            status: AprStatus.APROVADA,
+          },
+        ]),
       };
-      const registryFindOne = jest.fn().mockResolvedValue({
-        document_code: 'APR-2026-014',
-      });
+      const registryFindOne = jest.fn(({ where }) =>
+        where?.entity_id === 'apr-v2'
+          ? Promise.resolve({ document_code: 'APR-2026-14-V2DOC' })
+          : Promise.resolve(null),
+      );
       registryRepository.findOne = registryFindOne;
       const apr = {
         id: 'apr-v1',
@@ -547,7 +559,7 @@ describe('DocumentRegistryService', () => {
         document: {
           type_label: 'APR — Análise Preliminar de Riscos',
           title: 'APR Içamento',
-          superseded_by: 'APR-2026-014, versão 2',
+          superseded_by: 'APR-2026-14-V2DOC, versão 2',
           cancelled: false,
           approvals: [
             {
@@ -561,6 +573,20 @@ describe('DocumentRegistryService', () => {
       if (res.valid) {
         expect(res.document.valid_until).toMatch(/^2026-12-31T|^2027-01-01T/);
       }
+
+      // Se nenhuma versão mais nova tem entrada ACTIVE no registry,
+      // superseded_by permanece null (sem fallback para numero nem verification_code).
+      registryFindOne.mockResolvedValue(null);
+      const pendingOnlyRes = await docService.validatePublicDocument({
+        code: 'APR-2026-014-V1',
+        companyId: 'company-1',
+      });
+      expect(pendingOnlyRes).toMatchObject({
+        valid: true,
+        document: {
+          superseded_by: null,
+        },
+      });
     });
 
     it('retorna Facilitador, Participantes e aprovações enxutas no DDS sem expor trilha técnica nem telemetria', async () => {
@@ -727,7 +753,7 @@ describe('DocumentRegistryService', () => {
         document: {
           type_label: 'Treinamento',
           title: 'NR-35 Trabalho em Altura',
-          valid_until: '2028-03-01T12:00:00.000Z',
+          valid_until: '2028-03-02T02:59:59.000Z',
         },
       });
       if (res.valid) {
@@ -735,6 +761,310 @@ describe('DocumentRegistryService', () => {
           label: 'Trabalhador',
           value: 'Roberto Mantido',
         });
+      }
+    });
+
+    it('calcula valid_until do treinamento como fim do dia em America/Sao_Paulo para string somente-data e objeto Date', async () => {
+      for (const dataVencimento of [
+        '2028-12-27',
+        new Date('2028-12-27T03:00:00.000Z'),
+        new Date('2028-12-27T00:00:00.000Z'),
+      ]) {
+        const training = {
+          id: 'trn-valid-until',
+          company_id: 'company-1',
+          nome: 'NR-10 Básico',
+          nr_codigo: 'NR-10',
+          data_conclusao: new Date('2026-12-27T12:00:00.000Z'),
+          data_vencimento: dataVencimento,
+          company: { razao_social: 'Empresa Delta' },
+        };
+        const { dataSource } = createDataSourceHarness(
+          new Map<unknown, Record<string, jest.Mock>>([
+            [Training, { findOne: jest.fn().mockResolvedValue(training) }],
+          ]),
+        );
+        const docService = new DocumentRegistryService(
+          registryRepository,
+          versionRepository,
+          dataSource,
+          tenantService as TenantService,
+          documentBundleService as DocumentBundleService,
+          documentStorageService as DocumentStorageService,
+        );
+        queryBuilder.getOne.mockResolvedValueOnce(
+          makeEntry({
+            module: 'training',
+            entity_id: 'trn-valid-until',
+            document_code: 'TRN-2026-DEC27',
+          }),
+        );
+
+        const res = await docService.validatePublicDocument({
+          code: 'TRN-2026-DEC27',
+          companyId: 'company-1',
+        });
+
+        expect(res).toMatchObject({
+          valid: true,
+          document: {
+            // 27/12/2028 23:59:59 em America/Sao_Paulo (-03:00)
+            valid_until: '2028-12-28T02:59:59.000Z',
+          },
+        });
+      }
+    });
+
+    it('omite detalhes sensíveis ou redundantes da CAT (Tipo, Gravidade e Número)', async () => {
+      const cat = {
+        id: 'cat-privacy-1',
+        numero: 'CAT-2026-009',
+        data_ocorrencia: new Date('2026-04-01T12:00:00.000Z'),
+        status: 'investigacao',
+        tipo: 'tipico',
+        gravidade: 'leve',
+        company: { razao_social: 'Construtora Ômega' },
+        site: { nome: 'Obra Norte' },
+      };
+      const { dataSource } = createDataSourceHarness(
+        new Map<unknown, Record<string, jest.Mock>>([
+          [Cat, { findOne: jest.fn().mockResolvedValue(cat) }],
+        ]),
+      );
+      const docService = new DocumentRegistryService(
+        registryRepository,
+        versionRepository,
+        dataSource,
+        tenantService as TenantService,
+        documentBundleService as DocumentBundleService,
+        documentStorageService as DocumentStorageService,
+      );
+      queryBuilder.getOne.mockResolvedValueOnce(
+        makeEntry({
+          module: 'cat',
+          entity_id: 'cat-privacy-1',
+          title: 'CAT #CAT-2026-009 — João',
+          document_code: 'CAT-2026-009',
+        }),
+      );
+
+      const res = await docService.validatePublicDocument({
+        code: 'CAT-2026-009',
+        companyId: 'company-1',
+      });
+
+      expect(res.valid).toBe(true);
+      if (res.valid) {
+        expect(res.document.status_label).toBe('Em Investigação');
+        expect(res.document.details).toBeUndefined();
+        const serialized = JSON.stringify(res.document);
+        expect(serialized).not.toContain('tipico');
+        expect(serialized).not.toContain('leve');
+      }
+    });
+
+    it('mapeia status e detalhes para português legível sem enums em CAIXA ALTA, underscores nem códigos brutos', async () => {
+      const storedCodes = new Set([
+        'ABERTA',
+        'EM_ANDAMENTO',
+        'AGUARDANDO_VALIDACAO',
+        'ENCERRADA',
+        'medio',
+        'baixo',
+        'alto',
+        'critico',
+        'tipico',
+        'leve',
+        'manha',
+        'tarde',
+        'noite',
+        'integral',
+        'rascunho',
+        'alinhado',
+        'executado',
+        'tratada',
+        'analisada',
+        'arquivado',
+        'arquivada',
+        'entregue',
+        'devolvido',
+        'substituido',
+        'aberta',
+        'investigacao',
+        'fechada',
+        'enviado',
+        'aprovado',
+        'cancelado',
+        'interna',
+        'externa',
+      ]);
+
+      const cases: Array<{
+        module:
+          'nonconformity' | 'arr' | 'did' | 'cat' | 'audit' | 'rdo' | 'epi';
+        entity: unknown;
+        row: Record<string, unknown>;
+        expectedStatus: string;
+        expectedDetail?: { label: string; value: string };
+      }> = [
+        {
+          module: 'nonconformity',
+          entity: NonConformity,
+          row: {
+            id: 'nc-pt',
+            codigo_nc: 'NC-1',
+            status: 'ENCERRADA',
+            risco_nivel: 'medio',
+            local_setor_area: 'Almoxarifado',
+            data_identificacao: '2026-04-01',
+            company: { razao_social: 'Co' },
+          },
+          expectedStatus: 'Encerrada',
+          expectedDetail: { label: 'Classificação', value: 'Médio' },
+        },
+        {
+          module: 'nonconformity',
+          entity: NonConformity,
+          row: {
+            id: 'nc-aguardando',
+            codigo_nc: 'NC-2',
+            status: 'AGUARDANDO_VALIDACAO',
+            risco_nivel: 'CRITICO',
+            local_setor_area: 'Área Elétrica',
+            data_identificacao: '2026-04-01',
+            company: { razao_social: 'Co' },
+          },
+          expectedStatus: 'Aguardando Validação',
+          expectedDetail: { label: 'Classificação', value: 'Crítico' },
+        },
+        {
+          module: 'arr',
+          entity: Arr,
+          row: {
+            id: 'arr-pt',
+            titulo: 'ARR Montagem',
+            status: 'tratada',
+            nivel_risco: 'medio',
+            data: '2026-04-01',
+            company: { razao_social: 'Co' },
+          },
+          expectedStatus: 'Tratada',
+          expectedDetail: { label: 'Nível de risco', value: 'Médio' },
+        },
+        {
+          module: 'did',
+          entity: Did,
+          row: {
+            id: 'did-pt',
+            titulo: 'DID Campo',
+            status: 'alinhado',
+            turno: 'manha',
+            data: '2026-04-01',
+            company: { razao_social: 'Co' },
+          },
+          expectedStatus: 'Alinhado',
+          expectedDetail: { label: 'Turno', value: 'Manhã' },
+        },
+        {
+          module: 'cat',
+          entity: Cat,
+          row: {
+            id: 'cat-pt',
+            numero: 'CAT-9',
+            status: 'aberta',
+            tipo: 'tipico',
+            gravidade: 'leve',
+            data_ocorrencia: '2026-04-01',
+            company: { razao_social: 'Co' },
+          },
+          expectedStatus: 'Aberta',
+        },
+        {
+          module: 'audit',
+          entity: Audit,
+          row: {
+            id: 'aud-pt',
+            titulo: 'Auditoria Interna',
+            tipo_auditoria: 'interna',
+            data_auditoria: '2026-04-01',
+            company: { razao_social: 'Co' },
+          },
+          expectedStatus: 'Emitido',
+          expectedDetail: { label: 'Tipo', value: 'Interna' },
+        },
+        {
+          module: 'rdo',
+          entity: Rdo,
+          row: {
+            id: 'rdo-pt',
+            numero: 'Rdo 1',
+            status: 'aprovado',
+            data: '2026-04-01',
+            company: { razao_social: 'Co' },
+          },
+          expectedStatus: 'Aprovado',
+        },
+        {
+          module: 'epi',
+          entity: EpiAssignment,
+          row: {
+            id: 'epi-pt',
+            status: 'substituido',
+            entregue_em: '2026-04-01',
+            nome_trabalhador: 'Carlos Silva',
+            company: { razao_social: 'Co' },
+          },
+          expectedStatus: 'Substituído',
+        },
+      ];
+
+      for (const c of cases) {
+        const { dataSource } = createDataSourceHarness(
+          new Map<unknown, Record<string, jest.Mock>>([
+            [c.entity, { findOne: jest.fn().mockResolvedValue(c.row) }],
+          ]),
+        );
+        const docService = new DocumentRegistryService(
+          registryRepository,
+          versionRepository,
+          dataSource,
+          tenantService as TenantService,
+          documentBundleService as DocumentBundleService,
+          documentStorageService as DocumentStorageService,
+        );
+        queryBuilder.getOne.mockResolvedValueOnce(
+          makeEntry({
+            module: c.module,
+            entity_id: String(c.row.id),
+            document_code: `DOC-${String(c.row.id)}`,
+          }),
+        );
+
+        const res = await docService.validatePublicDocument({
+          code: `DOC-${String(c.row.id)}`,
+          companyId: 'company-1',
+        });
+
+        expect(res.valid).toBe(true);
+        if (!res.valid) continue;
+
+        expect(res.document.status_label).toBe(c.expectedStatus);
+        if (c.expectedDetail) {
+          expect(res.document.details).toContainEqual(c.expectedDetail);
+        }
+
+        const valuesToCheck = [
+          res.document.status_label,
+          ...(res.document.details ?? []).map((d) => d.value),
+        ].filter((v): v is string => Boolean(v));
+
+        for (const value of valuesToCheck) {
+          expect(value).not.toContain('_');
+          expect(storedCodes.has(value)).toBe(false);
+          if (/[A-Za-zÀ-ÿ]{2,}/.test(value)) {
+            expect(value).not.toBe(value.toUpperCase());
+          }
+        }
       }
     });
 

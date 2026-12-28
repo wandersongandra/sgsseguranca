@@ -100,14 +100,49 @@ function toIsoDate(value?: Date | string | null): string | null {
   return Number.isNaN(value.getTime()) ? null : value.toISOString();
 }
 
+function formatDateKeyInSaoPaulo(date: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+function toIsoEndOfDaySaoPaulo(value?: Date | string | null): string | null {
+  if (!value) return null;
+  let dayKey: string | null = null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (DATE_ONLY_RE.test(trimmed)) {
+      dayKey = trimmed;
+    } else {
+      const parsed = new Date(trimmed);
+      if (Number.isNaN(parsed.getTime())) return null;
+      const iso = parsed.toISOString();
+      dayKey = iso.endsWith('T00:00:00.000Z')
+        ? iso.slice(0, 10)
+        : formatDateKeyInSaoPaulo(parsed);
+    }
+  } else {
+    if (Number.isNaN(value.getTime())) return null;
+    const iso = value.toISOString();
+    dayKey = iso.endsWith('T00:00:00.000Z')
+      ? iso.slice(0, 10)
+      : formatDateKeyInSaoPaulo(value);
+  }
+  const endOfDay = new Date(`${dayKey}T23:59:59.000-03:00`);
+  return Number.isNaN(endOfDay.getTime()) ? null : endOfDay.toISOString();
+}
+
 function toIsoValidUntil(value?: Date | string | null): string | null {
   if (!value) return null;
   if (typeof value === 'string') {
     const trimmed = value.trim();
     if (!trimmed) return null;
     if (DATE_ONLY_RE.test(trimmed)) {
-      const endOfDay = new Date(`${trimmed}T23:59:59.000-03:00`);
-      return Number.isNaN(endOfDay.getTime()) ? null : endOfDay.toISOString();
+      return toIsoEndOfDaySaoPaulo(trimmed);
     }
     const parsed = new Date(trimmed);
     return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
@@ -120,31 +155,119 @@ function isCancelledStatus(status?: string | null): boolean {
   return /^cancelad[ao]$/i.test(status.trim());
 }
 
-function formatStatusLabel(status?: string | null): string | null {
-  if (!status) return null;
-  const trimmed = status.trim();
+function normalizeLookupKey(value?: string | null): string {
+  return String(value || '')
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+}
+
+const STATUS_LABELS: Record<string, string> = {
+  pendente: 'Pendente',
+  aprovada: 'Aprovada',
+  cancelada: 'Cancelada',
+  encerrada: 'Encerrada',
+  expirada: 'Expirada',
+  rascunho: 'Rascunho',
+  publicado: 'Publicado',
+  auditado: 'Auditado',
+  arquivado: 'Arquivado',
+  arquivada: 'Arquivada',
+  alinhado: 'Alinhado',
+  executado: 'Executado',
+  analisada: 'Analisada',
+  tratada: 'Tratada',
+  entregue: 'Entregue',
+  devolvido: 'Devolvido',
+  substituido: 'Substituído',
+  aberta: 'Aberta',
+  investigacao: 'Em Investigação',
+  em_investigacao: 'Em Investigação',
+  fechada: 'Fechada',
+  enviado: 'Enviado',
+  aprovado: 'Aprovado',
+  cancelado: 'Cancelado',
+  em_andamento: 'Em Andamento',
+  em_tratamento: 'Em Andamento',
+  aguardando_validacao: 'Aguardando Validação',
+  aguardando_validacao_final: 'Aguardando Validação',
+  finalizada: 'Encerrada',
+  concluida: 'Encerrada',
+  conforme: 'Conforme',
+  nao_conforme: 'Não Conforme',
+  aguardando_fotos: 'Aguardando fotos',
+  aguardando_analise: 'Aguardando análise',
+  analisado: 'Analisado',
+  em_edicao: 'Em edição',
+  finalizado: 'Finalizado',
+  exportado: 'Exportado',
+};
+
+const RISK_LEVEL_LABELS: Record<string, string> = {
+  baixo: 'Baixo',
+  low: 'Baixo',
+  medio: 'Médio',
+  medium: 'Médio',
+  alto: 'Alto',
+  high: 'Alto',
+  critico: 'Crítico',
+  critical: 'Crítico',
+};
+
+const SHIFT_LABELS: Record<string, string> = {
+  manha: 'Manhã',
+  tarde: 'Tarde',
+  noite: 'Noite',
+  integral: 'Integral',
+  diurno: 'Diurno',
+  noturno: 'Noturno',
+};
+
+const AUDIT_TYPE_LABELS: Record<string, string> = {
+  interna: 'Interna',
+  externa: 'Externa',
+  cliente: 'Cliente',
+  legal: 'Legal',
+  sistema_gestao: 'Sistema de gestão',
+  sistema_de_gestao: 'Sistema de gestão',
+};
+
+function formatMappedOrHumanLabel(
+  raw: string | null | undefined,
+  dictionary: Record<string, string>,
+): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
   if (!trimmed) return null;
-  const map: Record<string, string> = {
-    rascunho: 'Rascunho',
-    publicado: 'Publicado',
-    auditado: 'Auditado',
-    arquivado: 'Arquivado',
-    arquivada: 'Arquivada',
-    alinhado: 'Alinhado',
-    executado: 'Executado',
-    analisada: 'Analisada',
-    tratada: 'Tratada',
-    entregue: 'Entregue',
-    devolvido: 'Devolvido',
-    substituido: 'Substituído',
-    aberta: 'Aberta',
-    investigacao: 'Em investigação',
-    fechada: 'Fechada',
-    enviado: 'Enviado',
-    aprovado: 'Aprovado',
-    cancelado: 'Cancelado',
-  };
-  return map[trimmed.toLowerCase()] ?? trimmed;
+  const mapped = dictionary[normalizeLookupKey(trimmed)];
+  if (mapped) return mapped;
+  if (
+    trimmed.includes('_') ||
+    trimmed === trimmed.toLowerCase() ||
+    (/[A-ZÀ-Ý]{2,}/.test(trimmed) && trimmed === trimmed.toUpperCase())
+  ) {
+    const cleaned = trimmed.replace(/_/g, ' ').toLowerCase();
+    return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+  }
+  return trimmed;
+}
+
+function formatStatusLabel(status?: string | null): string | null {
+  return formatMappedOrHumanLabel(status, STATUS_LABELS);
+}
+
+function formatRiskLevelLabel(level?: string | null): string | null {
+  return formatMappedOrHumanLabel(level, RISK_LEVEL_LABELS);
+}
+
+function formatShiftLabel(shift?: string | null): string | null {
+  return formatMappedOrHumanLabel(shift, SHIFT_LABELS);
+}
+
+function formatAuditTypeLabel(auditType?: string | null): string | null {
+  return formatMappedOrHumanLabel(auditType, AUDIT_TYPE_LABELS);
 }
 
 function sanitizeDetails(
@@ -287,7 +410,7 @@ async function resolveSupersedingApr(
   try {
     const rootId = apr.parent_apr_id ?? apr.id;
     const currentVersion = Number(apr.versao ?? 1);
-    const superseder = await dataSource
+    const candidates = await dataSource
       .getRepository(Apr)
       .createQueryBuilder('apr')
       .where('apr.company_id = :companyId', { companyId })
@@ -297,22 +420,19 @@ async function resolveSupersedingApr(
         cancelledStatus: AprStatus.CANCELADA,
       })
       .orderBy('apr.versao', 'DESC')
-      .getOne();
+      .getMany();
 
-    if (!superseder) return null;
-
-    const publicCode = await resolveSupersederPublicCode(
-      registryRepository,
-      companyId,
-      superseder.id,
-    );
-    const codeLabel =
-      publicCode ||
-      superseder.verification_code?.trim() ||
-      superseder.numero?.trim();
-    if (!codeLabel) return null;
-
-    return `${codeLabel}, versão ${superseder.versao ?? currentVersion + 1}`;
+    for (const candidate of candidates) {
+      const publicCode = await resolveSupersederPublicCode(
+        registryRepository,
+        companyId,
+        candidate.id,
+      );
+      if (publicCode) {
+        return `${publicCode}, versão ${candidate.versao ?? currentVersion + 1}`;
+      }
+    }
+    return null;
   } catch {
     return null;
   }
@@ -452,7 +572,7 @@ async function buildTrainingPayload(
     ),
     document_date: toIsoDate(training?.data_conclusao),
     emitted_at: toIsoDate(training?.pdf_generated_at),
-    valid_until: toIsoValidUntil(training?.data_vencimento),
+    valid_until: toIsoEndOfDaySaoPaulo(training?.data_vencimento),
     details: sanitizeDetails([
       {
         label: 'Trabalhador',
@@ -610,7 +730,10 @@ async function buildArrPayload(
           Boolean(arr?.responsavel_id),
         ),
       },
-      { label: 'Nível de risco', value: arr?.nivel_risco },
+      {
+        label: 'Nível de risco',
+        value: formatRiskLevelLabel(arr?.nivel_risco),
+      },
     ]),
   });
 }
@@ -642,7 +765,7 @@ async function buildDidPayload(
           Boolean(did?.responsavel_id),
         ),
       },
-      { label: 'Turno', value: did?.turno },
+      { label: 'Turno', value: formatShiftLabel(did?.turno) },
     ]),
   });
 }
@@ -796,11 +919,6 @@ async function buildCatPayload(
     document_date: toIsoDate(cat?.data_ocorrencia),
     emitted_at: toIsoDate(cat?.pdf_generated_at),
     status_label: formatStatusLabel(cat?.status),
-    details: sanitizeDetails([
-      { label: 'Número', value: cat?.numero },
-      { label: 'Tipo', value: cat?.tipo },
-      { label: 'Gravidade', value: cat?.gravidade },
-    ]),
   });
 }
 
@@ -860,7 +978,7 @@ async function buildAuditPayload(
     emitted_at: toIsoDate(audit?.pdf_generated_at),
     status_label: 'Emitido',
     details: sanitizeDetails([
-      { label: 'Tipo', value: audit?.tipo_auditoria },
+      { label: 'Tipo', value: formatAuditTypeLabel(audit?.tipo_auditoria) },
       {
         label: 'Auditor',
         value: resolvePersonDisplay(audit?.auditor, Boolean(audit?.auditor_id)),
@@ -891,7 +1009,7 @@ async function buildNonConformityPayload(
     cancelled: isCancelledStatus(nc?.status),
     details: sanitizeDetails([
       { label: 'Local / Setor', value: nc?.local_setor_area },
-      { label: 'Classificação', value: nc?.risco_nivel },
+      { label: 'Classificação', value: formatRiskLevelLabel(nc?.risco_nivel) },
     ]),
   });
 }
