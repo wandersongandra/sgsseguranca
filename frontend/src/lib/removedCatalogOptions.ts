@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type {
   FieldValues,
   Path,
@@ -13,6 +13,12 @@ export type SelectableCatalogOption<T extends { id: string }> = T & {
   isRemoved?: boolean;
 };
 
+type CatalogEntryConstraint = {
+  id: string;
+  company_id?: string | null;
+  deleted_at?: string | Date | null;
+};
+
 type PartialCatalogCandidate<T> = Partial<T> & {
   id?: string;
   nome?: string;
@@ -20,17 +26,43 @@ type PartialCatalogCandidate<T> = Partial<T> & {
   deleted_at?: string | Date | null;
 };
 
+function isOptionRemoved(
+  deletedAt: string | Date | null | undefined,
+  inActive: boolean,
+  catalogLoaded: boolean,
+): boolean {
+  if (deletedAt) {
+    return true;
+  }
+  return catalogLoaded && !inActive;
+}
+
+function resolveSelectedOptionId<T>(
+  storedItem: PartialCatalogCandidate<T> | null | undefined,
+  selectedId: string | null | undefined,
+  options?: { companyId?: string | null; fallbackId?: string | null },
+): string | undefined {
+  const normalizedSelectedId = selectedId?.trim();
+  if (!normalizedSelectedId || !storedItem) {
+    return undefined;
+  }
+  const matchesOtherCompany =
+    Boolean(options?.companyId) &&
+    Boolean(storedItem.company_id) &&
+    storedItem.company_id !== options?.companyId;
+  if (matchesOtherCompany) {
+    return undefined;
+  }
+  const resolvedId = storedItem.id || options?.fallbackId || undefined;
+  return resolvedId === normalizedSelectedId ? resolvedId : undefined;
+}
+
 /**
  * Mantém visível no seletor o item salvo no documento quando ele já foi removido
  * do catálogo ativo, enquanto permanecer selecionado. Após desselecionar, sai da lista.
  */
 export function mergeSelectedRemovedOption<
-  T extends {
-    id: string;
-    nome?: string;
-    company_id?: string | null;
-    deleted_at?: string | Date | null;
-  },
+  T extends CatalogEntryConstraint & { nome?: string },
 >(
   activeOptions: T[],
   storedItem: PartialCatalogCandidate<T> | null | undefined,
@@ -41,96 +73,90 @@ export function mergeSelectedRemovedOption<
     fallbackId?: string | null;
   },
 ): Array<SelectableCatalogOption<T>> {
-  const normalizedSelectedId = selectedId?.trim();
-  if (!normalizedSelectedId || !storedItem) {
+  const resolvedId = resolveSelectedOptionId(storedItem, selectedId, options);
+  if (!resolvedId || !storedItem) {
     return activeOptions;
   }
 
-  if (
-    options?.companyId &&
-    storedItem.company_id &&
-    storedItem.company_id !== options.companyId
-  ) {
-    return activeOptions;
-  }
+  const inActive = activeOptions.some((item) => item.id === resolvedId);
+  const removed = isOptionRemoved(
+    storedItem.deleted_at,
+    inActive,
+    catalogLoaded,
+  );
 
-  const resolvedId = storedItem.id || options?.fallbackId || undefined;
-  if (!resolvedId || resolvedId !== normalizedSelectedId) {
-    return activeOptions;
-  }
-
-  const activeIds = new Set(activeOptions.map((item) => item.id));
-  const isRemoved =
-    Boolean(storedItem.deleted_at) ||
-    (catalogLoaded && !activeIds.has(resolvedId));
-
-  if (!activeIds.has(resolvedId)) {
-    const fallbackOption = {
+  if (!inActive) {
+    const appended = {
       ...storedItem,
       id: resolvedId,
-      ...(isRemoved ? { isRemoved: true } : {}),
+      ...(removed ? { isRemoved: true } : {}),
     } as SelectableCatalogOption<T>;
-    return [...activeOptions, fallbackOption];
+    return [...activeOptions, appended];
   }
 
-  if (isRemoved) {
-    return activeOptions.map((item) =>
-      item.id === resolvedId ? { ...item, isRemoved: true } : item,
+  if (!removed) {
+    return activeOptions;
+  }
+
+  return activeOptions.map((item) =>
+    item.id === resolvedId ? { ...item, isRemoved: true } : item,
+  );
+}
+
+function mergeStoredItemIntoList<T extends CatalogEntryConstraint>(
+  result: Array<SelectableCatalogOption<T>>,
+  includedIndexById: Map<string, number>,
+  stored: T,
+  inActive: boolean,
+  catalogLoaded: boolean,
+): void {
+  const removed = isOptionRemoved(stored.deleted_at, inActive, catalogLoaded);
+  const existingIndex = includedIndexById.get(stored.id);
+
+  if (existingIndex === undefined) {
+    includedIndexById.set(stored.id, result.length);
+    result.push(
+      removed
+        ? ({ ...stored, isRemoved: true } as SelectableCatalogOption<T>)
+        : stored,
     );
+    return;
   }
 
-  return activeOptions;
+  if (removed) {
+    result[existingIndex] = {
+      ...result[existingIndex],
+      isRemoved: true,
+    } as SelectableCatalogOption<T>;
+  }
 }
 
 /**
  * Mantém itens removidos selecionados em coleções múltiplas (ex.: EPIs, riscos,
  * atividades, ferramentas e máquinas da APR) enquanto continuarem selecionados.
  */
-export function mergeSelectedRemovedList<
-  T extends {
-    id: string;
-    company_id?: string | null;
-    deleted_at?: string | Date | null;
-  },
->(
+export function mergeSelectedRemovedList<T extends CatalogEntryConstraint>(
   activeOptions: T[],
   storedItems: T[] | null | undefined,
   selectedIds: string[] | null | undefined,
   catalogLoaded = true,
 ): Array<SelectableCatalogOption<T>> {
   const selectedSet = new Set((selectedIds ?? []).filter(Boolean));
-  const activeMap = new Map(activeOptions.map((item) => [item.id, item]));
-  const result: Array<SelectableCatalogOption<T>> = [];
-  const includedIds = new Set<string>();
-
-  for (const item of activeOptions) {
-    result.push(item);
-    includedIds.add(item.id);
-  }
+  const activeIds = new Set(activeOptions.map((item) => item.id));
+  const result: Array<SelectableCatalogOption<T>> = [...activeOptions];
+  const includedIndexById = new Map(
+    activeOptions.map((item, idx) => [item.id, idx]),
+  );
 
   for (const stored of storedItems ?? []) {
-    if (!stored?.id || !selectedSet.has(stored.id)) {
-      continue;
-    }
-    const inActive = activeMap.has(stored.id);
-    const isRemoved =
-      Boolean(stored.deleted_at) || (catalogLoaded && !inActive);
-
-    if (!includedIds.has(stored.id)) {
-      result.push(
-        isRemoved
-          ? ({ ...stored, isRemoved: true } as SelectableCatalogOption<T>)
-          : stored,
+    if (stored?.id && selectedSet.has(stored.id)) {
+      mergeStoredItemIntoList(
+        result,
+        includedIndexById,
+        stored,
+        activeIds.has(stored.id),
+        catalogLoaded,
       );
-      includedIds.add(stored.id);
-    } else if (isRemoved) {
-      const idx = result.findIndex((entry) => entry.id === stored.id);
-      if (idx >= 0) {
-        result[idx] = {
-          ...result[idx],
-          isRemoved: true,
-        } as SelectableCatalogOption<T>;
-      }
     }
   }
 
@@ -156,17 +182,25 @@ export function useRhfSelectReconciliation<TFieldValues extends FieldValues>(
   setValue: UseFormSetValue<TFieldValues>,
   ready = true,
 ): void {
+  const getValuesRef = useRef(getValues);
+  const setValueRef = useRef(setValue);
+  getValuesRef.current = getValues;
+  setValueRef.current = setValue;
+
+  const uniqueOptionIds = Array.from(new Set(options.map((item) => item.id))).sort();
+  const optionIdsKey = uniqueOptionIds.join('\0');
+
   useEffect(() => {
-    if (!ready) {
+    if (!ready || !optionIdsKey) {
       return;
     }
-    const currentValue = getValues(fieldName);
+    const currentValue = getValuesRef.current(fieldName);
     if (
       typeof currentValue === 'string' &&
       currentValue.length > 0 &&
-      options.some((item) => item.id === currentValue)
+      optionIdsKey.split('\0').includes(currentValue)
     ) {
-      setValue(
+      setValueRef.current(
         fieldName,
         currentValue as PathValue<TFieldValues, Path<TFieldValues>>,
         {
@@ -176,5 +210,5 @@ export function useRhfSelectReconciliation<TFieldValues extends FieldValues>(
         },
       );
     }
-  }, [fieldName, getValues, options, ready, setValue]);
+  }, [fieldName, optionIdsKey, ready]);
 }

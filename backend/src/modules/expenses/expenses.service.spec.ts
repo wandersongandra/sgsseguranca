@@ -149,7 +149,7 @@ describe('ExpensesService', () => {
     reportsRepository.create.mockImplementation(
       (value) => value as ExpenseReport,
     );
-    sitesRepository.exist.mockResolvedValue(true);
+    sitesRepository.findOne.mockResolvedValue({ id: siteId } as Site);
     usersRepository.exist.mockResolvedValue(true);
     usersRepository.findOne.mockResolvedValue({ id: userId } as User);
     reportsRepository.save.mockImplementation((value) =>

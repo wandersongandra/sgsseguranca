@@ -307,16 +307,30 @@ describe('APR lock (http integration)', () => {
 
       return Promise.resolve([clone(apr)] as Array<T>);
     },
-    getRepository: (_entity: unknown) => ({
-      exist: jest.fn(() => Promise.resolve(true)),
-      count: jest.fn(() => Promise.resolve(0)),
-      find: jest.fn(() => Promise.resolve([])),
-      findOne: jest.fn(() => Promise.resolve(null)),
-      save: jest.fn((input: unknown) => Promise.resolve(input)),
-      create: jest.fn((input: unknown) => input as Record<string, unknown>),
-      update: jest.fn(() => Promise.resolve({ affected: 0 })),
-      delete: jest.fn(() => Promise.resolve({ affected: 0 })),
-    }),
+    getRepository: (entity: unknown) => {
+      const entityName =
+        typeof entity === 'function' ? entity.name : String(entity);
+      const isCatalog = [
+        'Site',
+        'Activity',
+        'Risk',
+        'Epi',
+        'Tool',
+        'Machine',
+      ].includes(entityName);
+      return {
+        exist: jest.fn(() => Promise.resolve(true)),
+        count: jest.fn(() => Promise.resolve(0)),
+        find: jest.fn(() => Promise.resolve([])),
+        findOne: jest.fn(() =>
+          Promise.resolve(isCatalog ? { id: 'catalog-1' } : null),
+        ),
+        save: jest.fn((input: unknown) => Promise.resolve(input)),
+        create: jest.fn((input: unknown) => input as Record<string, unknown>),
+        update: jest.fn(() => Promise.resolve({ affected: 0 })),
+        delete: jest.fn(() => Promise.resolve({ affected: 0 })),
+      };
+    },
   };
 
   const nextId = () => buildUuid(sequence++);
@@ -767,11 +781,23 @@ describe('APR lock (http integration)', () => {
     if (entity === Signature) {
       return signaturesRepository;
     }
+    const entityName =
+      typeof entity === 'function' ? entity.name : String(entity);
+    const isCatalog = [
+      'Site',
+      'Activity',
+      'Risk',
+      'Epi',
+      'Tool',
+      'Machine',
+    ].includes(entityName);
     return {
       exist: jest.fn(() => Promise.resolve(true)),
       count: jest.fn(() => Promise.resolve(0)),
       find: jest.fn(() => Promise.resolve([])),
-      findOne: jest.fn(() => Promise.resolve(null)),
+      findOne: jest.fn(() =>
+        Promise.resolve(isCatalog ? { id: 'catalog-1' } : null),
+      ),
       save: jest.fn((input: unknown) => Promise.resolve(input)),
       create: jest.fn((input: unknown) => input as Record<string, unknown>),
       update: jest.fn(() => Promise.resolve({ affected: 0 })),

@@ -614,8 +614,9 @@ export function AprForm({ id }: AprFormProps) {
     currentStep,
     getValues: () => getValues(),
   });
-  const activeCompanySites = sites.filter(
-    (site) => site.company_id === selectedCompanyId,
+  const activeCompanySites = useMemo(
+    () => sites.filter((site) => site.company_id === selectedCompanyId),
+    [selectedCompanyId, sites],
   );
   const filteredSites = useMemo(
     () =>

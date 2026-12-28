@@ -631,8 +631,9 @@ export function PtForm({ id }: PtFormProps) {
   const workHot = watch('trabalho_quente');
   const workConfined = watch('espaco_confinado');
   const workExcavation = watch('escavacao');
-  const activeCompanySites = sites.filter(
-    (site) => site.company_id === selectedCompanyId,
+  const activeCompanySites = useMemo(
+    () => sites.filter((site) => site.company_id === selectedCompanyId),
+    [selectedCompanyId, sites],
   );
   const filteredSites = useMemo(
     () =>

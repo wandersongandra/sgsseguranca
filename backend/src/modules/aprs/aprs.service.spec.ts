@@ -621,6 +621,8 @@ describe('AprsService', () => {
     const scopedRepository = {
       exist: jest.fn().mockResolvedValue(true),
       count: jest.fn().mockResolvedValue(0),
+      findOne: jest.fn().mockResolvedValue({ id: 'site-1' }),
+      find: jest.fn().mockResolvedValue([]),
     };
     const manager = {
       getRepository: jest.fn((entity: RepositoryEntityName) =>
@@ -658,6 +660,8 @@ describe('AprsService', () => {
     const scopedRepository = {
       exist: jest.fn().mockResolvedValue(true),
       count: jest.fn().mockResolvedValue(0),
+      findOne: jest.fn().mockResolvedValue({ id: 'site-1' }),
+      find: jest.fn().mockResolvedValue([]),
     };
     const manager = {
       getRepository: jest.fn((entity: RepositoryEntityName) =>
@@ -2313,8 +2317,6 @@ describe('AprsService', () => {
           entity === Machine
         ) {
           return {
-            exist: jest.fn().mockResolvedValue(false),
-            count: jest.fn().mockResolvedValue(0),
             findOne: jest.fn(
               ({ withDeleted }: { withDeleted?: boolean } = {}) =>
                 Promise.resolve(

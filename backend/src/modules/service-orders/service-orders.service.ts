@@ -41,6 +41,35 @@ const ALLOWED_STATUS_TRANSITIONS: Record<string, string[]> = {
   cancelado: [],
 };
 
+const SERVICE_ORDER_UPDATABLE_FIELDS = [
+  'titulo',
+  'descricao_atividades',
+  'riscos_identificados',
+  'epis_necessarios',
+  'responsabilidades',
+  'status',
+  'data_emissao',
+  'data_inicio',
+  'data_fim_previsto',
+  'responsavel_id',
+] as const;
+
+function applyDefinedServiceOrderUpdates(
+  order: ServiceOrder,
+  dto: UpdateServiceOrderDto,
+  siteId?: string,
+): void {
+  const target = order as unknown as Record<string, unknown>;
+  for (const field of SERVICE_ORDER_UPDATABLE_FIELDS) {
+    if (dto[field] !== undefined) {
+      target[field] = dto[field];
+    }
+  }
+  if (siteId !== undefined) {
+    order.site_id = siteId;
+  }
+}
+
 const STATUS_LABEL: Record<string, string> = {
   ativo: 'Ativo',
   concluido: 'Concluído',
@@ -301,23 +330,17 @@ export class ServiceOrdersService {
     );
   }
 
-  async update(id: string, dto: UpdateServiceOrderDto): Promise<ServiceOrder> {
-    const order = await this.findOne(id);
-    if (dto.company_id !== undefined) {
-      throw new BadRequestException(
-        'company_id não é permitido no payload. O tenant autenticado define a empresa.',
-      );
-    }
-    // Capturada ANTES do `Object.assign`: é a versão sobre a qual esta edição
-    // foi feita.
-    const loadedVersion = order.row_version;
-    const scope = this.getSiteAccessScopeOrThrow();
+  private async resolveSiteForUpdate(
+    order: ServiceOrder,
+    dto: UpdateServiceOrderDto,
+    scope: ResolvedSiteAccessScope,
+  ): Promise<string | undefined> {
     // Sem `site_id` no payload a OS fica na obra em que está: cair na obra
     // principal do usuário a moveria quando ele tem mais de uma.
-    const siteId = this.resolveWritableSiteId(
-      scope.hasCompanyWideAccess ? dto.site_id : dto.site_id || order.site_id,
-      scope,
-    );
+    const rawSiteId = scope.hasCompanyWideAccess
+      ? dto.site_id
+      : dto.site_id || order.site_id;
+    const siteId = this.resolveWritableSiteId(rawSiteId, scope);
     if (siteId && siteId !== order.site_id && this.sitesRepository) {
       await assertActiveCatalogEntityId(
         this.sitesRepository,
@@ -326,36 +349,22 @@ export class ServiceOrdersService {
         'Obra/setor',
       );
     }
+    return siteId;
+  }
+
+  async update(id: string, dto: UpdateServiceOrderDto): Promise<ServiceOrder> {
+    if (dto.company_id !== undefined) {
+      throw new BadRequestException(
+        'company_id não é permitido no payload. O tenant autenticado define a empresa.',
+      );
+    }
+    const order = await this.findOne(id);
+    // Capturada ANTES do preenchimento dos campos: é a versão sobre a qual esta edição foi feita.
+    const loadedVersion = order.row_version;
+    const scope = this.getSiteAccessScopeOrThrow();
+    const siteId = await this.resolveSiteForUpdate(order, dto, scope);
     await this.assertNewResponsavel(order, dto.responsavel_id, scope);
-    Object.assign(order, {
-      ...(dto.titulo !== undefined ? { titulo: dto.titulo } : {}),
-      ...(dto.descricao_atividades !== undefined
-        ? { descricao_atividades: dto.descricao_atividades }
-        : {}),
-      ...(dto.riscos_identificados !== undefined
-        ? { riscos_identificados: dto.riscos_identificados }
-        : {}),
-      ...(dto.epis_necessarios !== undefined
-        ? { epis_necessarios: dto.epis_necessarios }
-        : {}),
-      ...(dto.responsabilidades !== undefined
-        ? { responsabilidades: dto.responsabilidades }
-        : {}),
-      ...(dto.status !== undefined ? { status: dto.status } : {}),
-      ...(dto.data_emissao !== undefined
-        ? { data_emissao: dto.data_emissao }
-        : {}),
-      ...(dto.data_inicio !== undefined
-        ? { data_inicio: dto.data_inicio }
-        : {}),
-      ...(dto.data_fim_previsto !== undefined
-        ? { data_fim_previsto: dto.data_fim_previsto }
-        : {}),
-      ...(dto.responsavel_id !== undefined
-        ? { responsavel_id: dto.responsavel_id }
-        : {}),
-      ...(siteId !== undefined ? { site_id: siteId } : {}),
-    });
+    applyDefinedServiceOrderUpdates(order, dto, siteId);
     return this.saveWithRowVersionCheck(order, loadedVersion);
   }
 

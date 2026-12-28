@@ -8,98 +8,68 @@ type CompanyScopedCatalogEntity = {
   deleted_at?: Date | null;
 };
 
-type CatalogRepositoryLike<T extends CompanyScopedCatalogEntity> = Partial<
-  Pick<Repository<T>, 'findOne' | 'exist' | 'find' | 'count'>
->;
+type AssertCatalogEntityOptions = {
+  missingError?: 'bad_request' | 'not_found';
+  missingMessage?: string;
+  checkStatus?: boolean;
+  loadEntity?: boolean;
+};
 
-function hasMethod<T extends object, K extends keyof T>(
-  obj: T,
-  key: K,
-): obj is T & Record<K, (...args: never[]) => unknown> {
-  return typeof obj[key] === 'function';
+function throwCatalogMissingError(
+  label: string,
+  options?: Pick<AssertCatalogEntityOptions, 'missingError' | 'missingMessage'>,
+): never {
+  if (options?.missingError === 'not_found') {
+    throw new NotFoundException(
+      options.missingMessage ?? 'Referência não encontrada.',
+    );
+  }
+  throw new BadRequestException(
+    options?.missingMessage ?? `${label} inválido para a empresa/tenant atual.`,
+  );
 }
 
 export async function assertActiveCatalogEntityId<
   T extends CompanyScopedCatalogEntity,
 >(
-  repo: CatalogRepositoryLike<T>,
+  repo: Pick<Repository<T>, 'findOne'>,
   companyId: string,
   id: string | null | undefined,
   label: string,
-  options?: {
-    missingError?: 'bad_request' | 'not_found';
-    missingMessage?: string;
-    checkStatus?: boolean;
-    loadEntity?: boolean;
-  },
+  options?: AssertCatalogEntityOptions,
 ): Promise<T | null> {
   if (!id) {
     return null;
   }
 
-  if (
-    hasMethod(repo, 'exist') &&
-    !options?.checkStatus &&
-    !options?.loadEntity
-  ) {
-    const exists = await repo.exist({
-      where: { id, company_id: companyId } as never,
-    });
-    if (exists) {
-      return null;
-    }
+  const entity = await repo.findOne({
+    where: { id, company_id: companyId } as never,
+    withDeleted: true,
+  });
 
-    if (hasMethod(repo, 'findOne')) {
-      const withDeleted = await repo.findOne({
-        where: { id, company_id: companyId } as never,
-        withDeleted: true,
-      });
-      if (withDeleted?.deleted_at) {
-        throw new BadRequestException(
-          `${label} removido(a) do catálogo não pode ser adicionado(a) ao documento.`,
-        );
-      }
-    }
-  } else if (hasMethod(repo, 'findOne')) {
-    const active = await repo.findOne({
-      where: { id, company_id: companyId } as never,
-    });
-    if (active) {
-      if (options?.checkStatus && active.status === false) {
-        throw new BadRequestException(
-          `${label} inativo(a) no catálogo não pode ser adicionado(a) ao documento.`,
-        );
-      }
-      return active;
-    }
-
-    const withDeleted = await repo.findOne({
-      where: { id, company_id: companyId } as never,
-      withDeleted: true,
-    });
-    if (withDeleted?.deleted_at) {
-      throw new BadRequestException(
-        `${label} removido(a) do catálogo não pode ser adicionado(a) ao documento.`,
-      );
-    }
+  if (!entity) {
+    throwCatalogMissingError(label, options);
   }
 
-  const missingMessage =
-    options?.missingMessage ??
-    (options?.missingError === 'not_found'
-      ? 'Referência não encontrada.'
-      : `${label} inválido para a empresa/tenant atual.`);
-
-  if (options?.missingError === 'not_found') {
-    throw new NotFoundException(missingMessage);
+  if (entity.deleted_at) {
+    throw new BadRequestException(
+      `${label} removido(a) do catálogo não pode ser adicionado(a) ao documento.`,
+    );
   }
-  throw new BadRequestException(missingMessage);
+
+  if (options?.checkStatus && entity.status === false) {
+    throw new BadRequestException(
+      `${label} inativo(a) no catálogo não pode ser adicionado(a) ao documento.`,
+    );
+  }
+
+  return options?.loadEntity ? entity : null;
 }
 
 export async function assertActiveCatalogEntityIds<
   T extends CompanyScopedCatalogEntity,
 >(
-  repo: CatalogRepositoryLike<T>,
+  repo: Pick<Repository<T>, 'find'>,
   companyId: string,
   ids: string[] | undefined,
   label: string,
@@ -109,50 +79,20 @@ export async function assertActiveCatalogEntityIds<
     return;
   }
 
-  if (hasMethod(repo, 'count')) {
-    const count = await repo.count({
-      where: { id: In(uniqueIds), company_id: companyId } as never,
-    });
-    if (count === uniqueIds.length) {
-      return;
-    }
+  const rows = await repo.find({
+    where: { id: In(uniqueIds), company_id: companyId } as never,
+    withDeleted: true,
+  });
 
-    if (hasMethod(repo, 'find')) {
-      const withDeleted = await repo.find({
-        where: { id: In(uniqueIds), company_id: companyId } as never,
-        withDeleted: true,
-      });
-      if (withDeleted.some((row) => Boolean(row.deleted_at))) {
-        throw new BadRequestException(
-          `${label} contém item(ns) removido(s) do catálogo e não pode(m) ser adicionado(s).`,
-        );
-      }
-    }
-  } else if (hasMethod(repo, 'find')) {
-    const active = await repo.find({
-      where: { id: In(uniqueIds), company_id: companyId } as never,
-    });
-    if (active.length === uniqueIds.length) {
-      if (active.some((row) => row.status === false)) {
-        throw new BadRequestException(
-          `${label} contém item(ns) inativo(s) no catálogo e não pode(m) ser adicionado(s).`,
-        );
-      }
-      return;
-    }
-
-    const withDeleted = await repo.find({
-      where: { id: In(uniqueIds), company_id: companyId } as never,
-      withDeleted: true,
-    });
-    if (withDeleted.some((row) => Boolean(row.deleted_at))) {
-      throw new BadRequestException(
-        `${label} contém item(ns) removido(s) do catálogo e não pode(m) ser adicionado(s).`,
-      );
-    }
+  if (rows.some((row) => Boolean(row.deleted_at))) {
+    throw new BadRequestException(
+      `${label} contém item(ns) removido(s) do catálogo e não pode(m) ser adicionado(s).`,
+    );
   }
 
-  throw new BadRequestException(
-    `${label} contém vínculo(s) inválido(s) para a empresa/tenant atual.`,
-  );
+  if (rows.length !== uniqueIds.length) {
+    throw new BadRequestException(
+      `${label} contém vínculo(s) inválido(s) para a empresa/tenant atual.`,
+    );
+  }
 }

@@ -998,7 +998,6 @@ describe('AuditsService', () => {
   describe('preservação de obra removida do catálogo', () => {
     const createServiceWithSitesRepo = () => {
       const sitesRepository = {
-        exist: jest.fn(),
         findOne: jest.fn(),
       };
       const scopedService = new AuditsService(
@@ -1060,12 +1059,11 @@ describe('AuditsService', () => {
       );
 
       expect(saved.site_id).toBe('site-removed');
-      expect(sitesRepository.exist).not.toHaveBeenCalled();
+      expect(sitesRepository.findOne).not.toHaveBeenCalled();
     });
 
     it('rejeita com 400 ao criar auditoria com obra removida do catálogo', async () => {
       const { scopedService, sitesRepository } = createServiceWithSitesRepo();
-      sitesRepository.exist.mockResolvedValueOnce(false);
       sitesRepository.findOne.mockResolvedValueOnce({
         id: 'site-removed',
         company_id: 'company-1',

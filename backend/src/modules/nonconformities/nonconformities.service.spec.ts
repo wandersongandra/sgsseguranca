@@ -1558,14 +1558,12 @@ describe('NonConformitiesService', () => {
         row_version: 1,
       } as unknown as NonConformity;
       jest.spyOn(service, 'findOneEntity').mockResolvedValue(entity);
-      sitesRepository.findOne
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({
-          id: 'site-other-removed',
-          company_id: 'company-1',
-          status: true,
-          deleted_at: new Date('2026-01-01T00:00:00.000Z'),
-        });
+      sitesRepository.findOne.mockResolvedValueOnce({
+        id: 'site-other-removed',
+        company_id: 'company-1',
+        status: true,
+        deleted_at: new Date('2026-01-01T00:00:00.000Z'),
+      });
 
       await expect(
         service.update('nc-1', { site_id: 'site-other-removed' }),

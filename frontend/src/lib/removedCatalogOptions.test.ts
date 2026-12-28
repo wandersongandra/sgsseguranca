@@ -1,5 +1,6 @@
-import { renderHook } from '@testing-library/react';
-import type { UseFormGetValues, UseFormSetValue } from 'react-hook-form';
+import React from 'react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { useForm, type UseFormGetValues, type UseFormSetValue } from 'react-hook-form';
 import {
   formatCatalogOptionLabel,
   mergeSelectedRemovedList,
@@ -101,12 +102,98 @@ describe('removedCatalogOptions', () => {
 
     expect(setValueMock).not.toHaveBeenCalled();
 
-    rerender({ items: [{ id: 'site-late' }] });
+    rerender({ items: [{ id: 'site-late' }, { id: 'site-other' }] });
 
+    expect(setValueMock).toHaveBeenCalledTimes(1);
     expect(setValueMock).toHaveBeenCalledWith('site_id', 'site-late', {
       shouldDirty: false,
       shouldTouch: false,
       shouldValidate: false,
     });
+
+    // Nova referência de array com o mesmo conjunto de IDs (em outra ordem) não dispara setValue novamente.
+    rerender({ items: [{ id: 'site-other' }, { id: 'site-late' }] });
+
+    expect(setValueMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('mantém contagem de renderizações estável em idle com react-hook-form e filtro novo por render', async () => {
+    let renderCount = 0;
+
+    function SelectReconciliationHarness({
+      sites,
+    }: {
+      sites: Array<{ id: string; nome: string; company_id: string }>;
+    }) {
+      renderCount += 1;
+      const { register, watch, getValues, setValue } = useForm<{
+        company_id: string;
+        site_id: string;
+      }>({
+        defaultValues: { company_id: 'c1', site_id: 'site-1' },
+      });
+      const selectedCompanyId = watch('company_id');
+      const activeCompanySites = sites.filter(
+        (site) => site.company_id === selectedCompanyId,
+      );
+      useRhfSelectReconciliation(
+        'site_id',
+        activeCompanySites,
+        getValues,
+        setValue,
+      );
+
+      return React.createElement(
+        'select',
+        { 'aria-label': 'Obra', ...register('site_id') },
+        React.createElement('option', { value: '' }, 'Selecione...'),
+        activeCompanySites.map((site) =>
+          React.createElement(
+            'option',
+            { key: site.id, value: site.id },
+            site.nome,
+          ),
+        ),
+      );
+    }
+
+    const { rerender } = render(
+      React.createElement(SelectReconciliationHarness, { sites: [] }),
+    );
+    const loadedSites = [
+      { id: 'site-1', nome: 'Obra 1', company_id: 'c1' },
+      { id: 'site-2', nome: 'Obra 2', company_id: 'c1' },
+    ];
+    rerender(
+      React.createElement(SelectReconciliationHarness, { sites: loadedSites }),
+    );
+
+    const select = screen.getByLabelText('Obra') as HTMLSelectElement;
+    await waitFor(() => {
+      expect(select.value).toBe('site-1');
+    });
+
+    const stableRenderCount = renderCount;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+
+    expect(renderCount).toBe(stableRenderCount);
+
+    // Re-render com nova referência contendo o mesmo conjunto de IDs não dispara loop extra.
+    rerender(
+      React.createElement(SelectReconciliationHarness, {
+        sites: [
+          { id: 'site-2', nome: 'Obra 2', company_id: 'c1' },
+          { id: 'site-1', nome: 'Obra 1', company_id: 'c1' },
+        ],
+      }),
+    );
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+
+    expect(renderCount).toBe(stableRenderCount + 1);
   });
 });

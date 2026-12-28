@@ -616,7 +616,6 @@ describe('ServiceOrdersService', () => {
   describe('preservação de obra removida do catálogo', () => {
     it('update() mantém a obra removida já vinculada à OS sem revalidar o catálogo', async () => {
       const sitesRepository = {
-        exist: jest.fn(),
         findOne: jest.fn(),
       };
       const scopedTenant = {
@@ -651,12 +650,11 @@ describe('ServiceOrdersService', () => {
       });
 
       expect(updated.site_id).toBe('site-removed');
-      expect(sitesRepository.exist).not.toHaveBeenCalled();
+      expect(sitesRepository.findOne).not.toHaveBeenCalled();
     });
 
     it('create() rejeita com 400 quando a obra informada foi removida do catálogo', async () => {
       const sitesRepository = {
-        exist: jest.fn().mockResolvedValueOnce(false),
         findOne: jest.fn().mockResolvedValueOnce({
           id: 'site-removed',
           company_id: 'company-1',

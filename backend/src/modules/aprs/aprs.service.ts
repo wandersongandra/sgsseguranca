@@ -1848,6 +1848,92 @@ export class AprsService {
     return apr;
   }
 
+  private async resolveExistingM2mIds(
+    manager: EntityManager,
+    apr: Apr,
+    m2mInputs: Record<
+      'activities' | 'risks' | 'epis' | 'tools' | 'machines',
+      string[] | undefined
+    >,
+  ): Promise<Record<keyof typeof m2mInputs, Set<string>>> {
+    const keys: Array<keyof typeof m2mInputs> = [
+      'activities',
+      'risks',
+      'epis',
+      'tools',
+      'machines',
+    ];
+    const relationsToLoad = keys.filter((relation) => {
+      const requested = m2mInputs[relation];
+      return (
+        Array.isArray(requested) &&
+        requested.length > 0 &&
+        !Array.isArray(apr[relation])
+      );
+    });
+    // findOneForWrite omite relações M2M; carrega apenas as listas enviadas
+    // para preservar itens já vinculados após remoção do catálogo.
+    const persisted =
+      relationsToLoad.length > 0
+        ? await manager.getRepository(Apr).findOne({
+            where: { id: apr.id },
+            relations: relationsToLoad,
+          })
+        : null;
+    const toIdSet = (items: Array<{ id: string }> | undefined) =>
+      new Set((items ?? []).map((item) => item.id));
+    return {
+      activities: toIdSet(apr.activities ?? persisted?.activities),
+      risks: toIdSet(apr.risks ?? persisted?.risks),
+      epis: toIdSet(apr.epis ?? persisted?.epis),
+      tools: toIdSet(apr.tools ?? persisted?.tools),
+      machines: toIdSet(apr.machines ?? persisted?.machines),
+    };
+  }
+
+  private async validateUpdateRelations(
+    manager: EntityManager,
+    apr: Apr,
+    input: {
+      siteId: string | null | undefined;
+      elaboradorId: string | null | undefined;
+      auditadoPorId: string | null | undefined;
+      participants: string[] | undefined;
+      activities: string[] | undefined;
+      risks: string[] | undefined;
+      epis: string[] | undefined;
+      tools: string[] | undefined;
+      machines: string[] | undefined;
+    },
+  ): Promise<void> {
+    const existingByRelation = await this.resolveExistingM2mIds(manager, apr, {
+      activities: input.activities,
+      risks: input.risks,
+      epis: input.epis,
+      tools: input.tools,
+      machines: input.machines,
+    });
+    const onlyNewIds = (
+      requested: string[] | undefined,
+      existing: Set<string>,
+    ) => requested?.filter((itemId) => !existing.has(itemId));
+
+    await this.validateRelatedEntityScope({
+      manager,
+      companyId: apr.company_id,
+      siteId: input.siteId,
+      skipSiteCheck: input.siteId === apr.site_id,
+      elaboradorId: input.elaboradorId,
+      auditadoPorId: input.auditadoPorId,
+      activities: onlyNewIds(input.activities, existingByRelation.activities),
+      risks: onlyNewIds(input.risks, existingByRelation.risks),
+      epis: onlyNewIds(input.epis, existingByRelation.epis),
+      tools: onlyNewIds(input.tools, existingByRelation.tools),
+      machines: onlyNewIds(input.machines, existingByRelation.machines),
+      participants: input.participants,
+    });
+  }
+
   async update(
     id: string,
     updateAprDto: UpdateAprDto,
@@ -1993,58 +2079,20 @@ export class AprsService {
             );
         }
 
-        const m2mInputs = {
-          activities,
-          risks,
-          epis,
-          tools,
-          machines,
-        } as const;
-        const relationsToLoad = (
-          ['activities', 'risks', 'epis', 'tools', 'machines'] as const
-        ).filter((relation) => {
-          const requested = m2mInputs[relation];
-          return (
-            Array.isArray(requested) &&
-            requested.length > 0 &&
-            !Array.isArray(apr[relation])
-          );
-        });
-        // findOneForWrite omite relações M2M; carrega apenas as listas enviadas
-        // para preservar itens já vinculados após remoção do catálogo.
-        const persistedM2m =
-          relationsToLoad.length > 0
-            ? await manager.getRepository(Apr).findOne({
-                where: { id: apr.id },
-                relations: relationsToLoad,
-              })
-            : null;
-        const existingIds = (relation: keyof typeof m2mInputs): Set<string> => {
-          const items = apr[relation] ?? persistedM2m?.[relation];
-          return new Set((items ?? []).map((item) => item.id));
-        };
-        const onlyNewIds = (
-          requested: string[] | undefined,
-          existing: Set<string>,
-        ) => requested?.filter((itemId) => !existing.has(itemId));
-
-        await this.validateRelatedEntityScope({
-          manager,
-          companyId: apr.company_id,
+        await this.validateUpdateRelations(manager, apr, {
           siteId: effectiveSiteId,
-          skipSiteCheck: effectiveSiteId === apr.site_id,
           elaboradorId: keepIfRemoved(next.elaborador_id ?? apr.elaborador_id),
           auditadoPorId: keepIfRemoved(
             next.auditado_por_id !== undefined
               ? next.auditado_por_id
               : apr.auditado_por_id,
           ),
-          activities: onlyNewIds(activities, existingIds('activities')),
-          risks: onlyNewIds(risks, existingIds('risks')),
-          epis: onlyNewIds(epis, existingIds('epis')),
-          tools: onlyNewIds(tools, existingIds('tools')),
-          machines: onlyNewIds(machines, existingIds('machines')),
           participants: participantsForScopeCheck,
+          activities,
+          risks,
+          epis,
+          tools,
+          machines,
         });
 
         Object.assign(apr, {
