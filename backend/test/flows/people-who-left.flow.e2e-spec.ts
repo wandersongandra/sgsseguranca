@@ -1,6 +1,7 @@
 import { DataSource, In } from 'typeorm';
 import { GDPRDeletionService } from '../../src/modules/admin/services/gdpr-deletion.service';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
+import { generateTotpCode } from '../../src/modules/auth/utils/totp.util';
 import { ERASED_PERSON_NAME } from '../../src/modules/users/document-people';
 import { User } from '../../src/modules/users/entities/user.entity';
 import { UsersService } from '../../src/modules/users/users.service';
@@ -589,7 +590,7 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
 
     const createWorkerUser = async (nome: string, cpfSeed: number) => {
       const tst = await inTenant(() =>
-        users().findOneByOrFail({
+        users().findOneOrFail({
           where: { id: author.id },
           withDeleted: true,
         }),
@@ -824,6 +825,157 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
           user: { nome: ERASED_PERSON_NAME },
         });
       }
+    });
+  });
+
+  describe('pessoas removidas ainda não anonimizadas (/users/removed)', () => {
+    type RemovedRow = {
+      id: string;
+      nome: string;
+      funcao: string | null;
+      site?: { id: string; nome: string } | null;
+      deleted_at: string;
+      cpf?: unknown;
+      email?: unknown;
+    };
+
+    type RemovedPage = {
+      data: RemovedRow[];
+      total: number;
+    };
+
+    it('lista removidos sem ativos ou anonimizados, sem CPF/e-mail, isolada por tenant e anonimiza só com step-up', async () => {
+      const adminProfile = await inTenant(() =>
+        users().findOneByOrFail({ id: kit.user(Role.ADMIN_EMPRESA).id }),
+      );
+      const createTestUser = async (input: {
+        nome: string;
+        cpfSeed: number;
+        email?: string;
+        funcao: string;
+      }) => {
+        const res = await kit.actors.admin.post<Person>('/users', {
+          expect: 201,
+          kind: 'setup',
+          body: {
+            nome: input.nome,
+            cpf: syntheticCpf(input.cpfSeed),
+            ...(input.email ? { email: input.email } : {}),
+            funcao: input.funcao,
+            identity_type: 'employee_signer',
+            profile_id: adminProfile.profile_id,
+            site_id: siteId(),
+          },
+        });
+        return res.body;
+      };
+
+      const activePerson = await createTestUser({
+        nome: 'Pessoa Ativa Lista',
+        cpfSeed: 20261241,
+        funcao: 'Supervisor',
+      });
+      const leftPerson = await createTestUser({
+        nome: 'Pessoa Removida Pendente',
+        cpfSeed: 20261242,
+        funcao: 'Soldador',
+      });
+      const erasedPerson = await createTestUser({
+        nome: 'Pessoa Já Anonimizada',
+        cpfSeed: 20261243,
+        funcao: 'Ajudante',
+      });
+
+      await inTenant(() => users().softDelete(leftPerson.id));
+      await inTenant(() => users().softDelete(erasedPerson.id));
+      await inTenant(() =>
+        kit.getService(UsersService).gdprErasure(erasedPerson.id),
+      );
+
+      // Usuário sem permissão can_manage_users não acessa a listagem.
+      await kit.actors.worker.get('/users/removed', {
+        expect: 403,
+        kind: 'deny',
+      });
+
+      const listResponse = await kit.actors.admin.get<RemovedPage>(
+        '/users/removed',
+        { expect: 200 },
+      );
+      const idsReturned = listResponse.body.data.map((u) => u.id);
+      expect(idsReturned).toContain(leftPerson.id);
+      expect(idsReturned).not.toContain(activePerson.id);
+      expect(idsReturned).not.toContain(erasedPerson.id);
+
+      const leftRow = listResponse.body.data.find(
+        (u) => u.id === leftPerson.id,
+      );
+      expect(leftRow).toMatchObject({
+        id: leftPerson.id,
+        nome: 'Pessoa Removida Pendente',
+        funcao: 'Soldador',
+        site: expect.objectContaining({ id: siteId() }),
+      });
+      expect(leftRow?.deleted_at).toBeTruthy();
+      expect(leftRow).not.toHaveProperty('cpf');
+      expect(leftRow).not.toHaveProperty('email');
+
+      // Isolamento multi-tenant: Empresa B não vê quem saiu da Empresa A.
+      const tenantBResponse = await kit.actors.adminB.get<RemovedPage>(
+        '/users/removed',
+        { expect: 200 },
+      );
+      expect(tenantBResponse.body.data.map((u) => u.id)).not.toContain(
+        leftPerson.id,
+      );
+
+      // Sem step-up, a anonimização é recusada.
+      await kit.actors.admin.patch(`/users/${leftPerson.id}/gdpr-erasure`, {
+        expect: 403,
+        kind: 'deny',
+      });
+
+      const enrollment = await kit.actors.admin.post<{
+        manualEntryKey?: string;
+      }>('/auth/mfa/enroll', {
+        expect: [200, 201],
+        kind: 'setup',
+        body: {},
+      });
+      const secret = String(enrollment.body.manualEntryKey ?? '');
+      expect(secret).toBeTruthy();
+      await kit.actors.admin.post('/auth/mfa/activate', {
+        expect: [200, 201],
+        kind: 'transition',
+        body: { code: generateTotpCode({ secret }) },
+      });
+      const stepUp = await kit.actors.admin.post<{ stepUpToken?: string }>(
+        '/auth/step-up/verify',
+        {
+          expect: [200, 201],
+          kind: 'transition',
+          body: {
+            reason: 'user_gdpr_erasure',
+            code: generateTotpCode({
+              secret,
+              time: new Date(Date.now() + 30_000),
+            }),
+          },
+        },
+      );
+      await kit.actors.admin.patch(`/users/${leftPerson.id}/gdpr-erasure`, {
+        expect: [200, 204],
+        kind: 'transition',
+        headers: { 'x-step-up-token': String(stepUp.body.stepUpToken ?? '') },
+      });
+
+      const afterErasure = await kit.actors.admin.get<RemovedPage>(
+        '/users/removed',
+        { expect: 200 },
+      );
+      expect(afterErasure.body.data.map((u) => u.id)).not.toContain(
+        leftPerson.id,
+      );
     });
   });
 

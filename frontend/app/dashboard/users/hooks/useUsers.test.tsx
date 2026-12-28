@@ -35,6 +35,7 @@ jest.mock('@/services/authService', () => ({
 jest.mock('@/services/usersService', () => ({
   usersService: {
     findPaginated: jest.fn(),
+    findRemovedPaginated: jest.fn(),
     delete: jest.fn(),
     gdprErasure: jest.fn(),
   },
@@ -50,6 +51,7 @@ import { authService } from '@/services/authService';
 import type { User as UserType } from '@/services/usersService';
 
 const findPaginatedMock = usersService.findPaginated as jest.Mock;
+const findRemovedPaginatedMock = usersService.findRemovedPaginated as jest.Mock;
 const hardDeleteMock = usersService.delete as jest.Mock;
 const gdprErasureMock = usersService.gdprErasure as jest.Mock;
 const verifyStepUpMock = authService.verifyStepUp as jest.Mock;
@@ -80,6 +82,11 @@ beforeEach(() => {
     lastPage: 1,
   });
   verifyStepUpMock.mockResolvedValue({ stepUpToken: 'token-123' });
+  findRemovedPaginatedMock.mockResolvedValue({
+    data: [],
+    total: 0,
+    lastPage: 1,
+  });
   (UserIdentityType.SYSTEM_USER as string);
 });
 
@@ -230,5 +237,60 @@ describe('useUsers', () => {
     expect(toast.error).toHaveBeenCalledWith(
       'Informe o código MFA (6 a 8 dígitos) ou um código de recuperação.',
     );
+  });
+
+  it('alterna para removidos, carrega lista sem CPF/e-mail e remove linha após anonimização com step-up', async () => {
+    findRemovedPaginatedMock.mockResolvedValue({
+      data: [
+        {
+          id: 'rem-1',
+          nome: 'Ex Trabalhador',
+          funcao: 'Armador',
+          site_id: 'site-1',
+          site: { id: 'site-1', nome: 'Obra Beta' },
+          deleted_at: '2026-04-02T15:00:00.000Z',
+        },
+      ],
+      total: 1,
+      lastPage: 1,
+    });
+    gdprErasureMock.mockResolvedValue(undefined);
+
+    const { result } = renderHook(() => useUsers());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    act(() => {
+      result.current.setStatusFilter('removed');
+    });
+
+    await waitFor(() =>
+      expect(result.current.removedUsers.map((u) => u.id)).toEqual(['rem-1']),
+    );
+    expect(findRemovedPaginatedMock).toHaveBeenCalledWith({
+      page: 1,
+      limit: 20,
+      companyId: 'company-x',
+    });
+
+    act(() => {
+      result.current.requestGdprErase('rem-1');
+    });
+    act(() => {
+      result.current.setStepUpValue('SenhaSegura#1');
+    });
+    await act(async () => {
+      await result.current.confirmDelete();
+    });
+
+    expect(verifyStepUpMock).toHaveBeenCalledWith({
+      reason: 'user_gdpr_erasure',
+      password: 'SenhaSegura#1',
+    });
+    expect(gdprErasureMock).toHaveBeenCalledWith(
+      'rem-1',
+      'token-123',
+      'company-x',
+    );
+    expect(result.current.removedUsers).toEqual([]);
   });
 });

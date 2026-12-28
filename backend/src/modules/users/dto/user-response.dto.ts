@@ -86,3 +86,32 @@ export class UserResponseDto {
   @Expose()
   must_change_password?: boolean;
 }
+
+@Exclude()
+export class RemovedUserResponseDto {
+  @Expose()
+  id: string;
+
+  @Expose()
+  nome: string;
+
+  @Expose()
+  funcao: string | null;
+
+  @Expose()
+  site_id: string | null;
+
+  @Expose()
+  site_ids?: string[];
+
+  @Expose()
+  @Type(() => UserSiteSummaryDto)
+  sites?: UserSiteSummaryDto[];
+
+  @Expose()
+  @Type(() => UserSiteSummaryDto)
+  site?: UserSiteSummaryDto;
+
+  @Expose()
+  deleted_at: Date;
+}

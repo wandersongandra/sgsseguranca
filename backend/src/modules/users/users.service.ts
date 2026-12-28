@@ -30,7 +30,10 @@ import { PwnedPasswordService } from '../auth/services/pwned-password.service';
 import { MailService } from '../../infra/mail/mail.service';
 import { CpfUtil } from '../../shared/utils/cpf.util';
 import { USER_WITH_PASSWORD_FIELDS } from './constants/user-fields.constant';
-import { UserResponseDto } from './dto/user-response.dto';
+import {
+  RemovedUserResponseDto,
+  UserResponseDto,
+} from './dto/user-response.dto';
 import { ExportMyDataResponseDto } from './dto/export-my-data-response.dto';
 import { AuditService } from '../audit-trail/audit.service';
 import { AuditAction } from '../audit-trail/enums/audit-action.enum';
@@ -972,6 +975,109 @@ export class UsersService {
 
   async findAll(page = 1, limit = 20): Promise<OffsetPage<UserResponseDto>> {
     return this.findPaginated({ page, limit });
+  }
+
+  async findRemovedPaginated(opts?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    siteId?: string;
+  }): Promise<OffsetPage<RemovedUserResponseDto>> {
+    const scope = resolveSiteAccessScopeFromTenantService(
+      this.tenantService,
+      'usuarios',
+      { allowMissingSiteScope: true },
+    );
+    const tenantId = scope.companyId;
+    if (!tenantId && !scope.isSuperAdmin) {
+      throw new ForbiddenException(
+        'Contexto de empresa não identificado para listar usuários removidos.',
+      );
+    }
+
+    const requestedSiteId = opts?.siteId?.trim() || undefined;
+    if (
+      requestedSiteId &&
+      !scope.hasCompanyWideAccess &&
+      !scope.siteIds.includes(requestedSiteId)
+    ) {
+      throw new ForbiddenException('Obra fora do escopo do usuário atual.');
+    }
+
+    const { page, limit, skip } = normalizeOffsetPagination(opts, {
+      defaultLimit: 20,
+      maxLimit: 100,
+    });
+
+    const qb = this.usersRepository
+      .createQueryBuilder('user')
+      .withDeleted()
+      .leftJoinAndSelect('user.site', 'site')
+      .leftJoinAndSelect('user.site_links', 'siteLinks')
+      .leftJoinAndSelect('siteLinks.site', 'linkedSite')
+      .where('user.deleted_at IS NOT NULL')
+      .andWhere('user.nome <> :erasedName', {
+        erasedName: ERASED_PERSON_NAME,
+      })
+      .andWhere(
+        "(user.email IS NULL OR user.email NOT LIKE 'deleted_%@anon.invalid')",
+      )
+      .orderBy('user.deleted_at', 'DESC')
+      .addOrderBy('user.nome', 'ASC')
+      .skip(skip)
+      .take(limit);
+
+    if (tenantId) {
+      qb.andWhere('user.company_id = :tenantId', { tenantId });
+    }
+
+    if (scope.hasCompanyWideAccess && requestedSiteId) {
+      qb.andWhere(
+        '(user.site_id = :siteId OR siteLinks.site_id = :siteId OR user.site_id IS NULL)',
+        { siteId: requestedSiteId },
+      );
+    } else if (!scope.hasCompanyWideAccess && requestedSiteId) {
+      qb.andWhere('(user.site_id = :siteId OR siteLinks.site_id = :siteId)', {
+        siteId: requestedSiteId,
+      });
+    } else if (!scope.hasCompanyWideAccess && scope.siteIds.length > 0) {
+      qb.andWhere(
+        '(user.site_id IN (:...scopeSiteIds) OR siteLinks.site_id IN (:...scopeSiteIds))',
+        { scopeSiteIds: scope.siteIds },
+      );
+    } else if (!scope.hasCompanyWideAccess) {
+      qb.andWhere('1 = 0');
+    }
+
+    const search = normalizeOptionalSearchQuery(opts?.search);
+    if (search) {
+      qb.andWhere("(user.nome ILIKE :search ESCAPE '\\')", {
+        search: `%${escapeLikePattern(search)}%`,
+      });
+    }
+
+    const [users, total] = await qb.getManyAndCount();
+    const data = users.map((user) => {
+      const siteIds = this.normalizeUserSiteIds(
+        user.site_links?.map((link) => link.site_id),
+        user.site_id,
+      );
+      this.attachUserSiteSummary(user, siteIds);
+      return plainToClass(RemovedUserResponseDto, {
+        id: user.id,
+        nome: user.nome,
+        funcao: user.funcao ?? null,
+        site_id: user.site_id ?? null,
+        site_ids: user.site_ids,
+        sites: user.sites,
+        site: user.site
+          ? { id: user.site.id, nome: user.site.nome }
+          : undefined,
+        deleted_at: user.deletedAt,
+      });
+    });
+
+    return toOffsetPage(data, total, page, limit);
   }
 
   /**

@@ -63,3 +63,30 @@ export class FindUsersQueryDto {
   @IsIn(USER_ACCESS_STATUSES)
   access_status?: UserAccessStatus;
 }
+
+export class FindRemovedUsersQueryDto {
+  @IsOptional()
+  @Transform(toOptionalInt)
+  @IsInt()
+  @Min(1)
+  @Max(10000)
+  page?: number;
+
+  @IsOptional()
+  @Transform(toOptionalInt)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+
+  @IsOptional()
+  @Transform(trimOptionalString)
+  @IsString()
+  @MaxLength(120)
+  search?: string;
+
+  @IsOptional()
+  @Transform(trimOptionalString)
+  @IsUUID('4')
+  site_id?: string;
+}

@@ -25,6 +25,7 @@ describe('UsersController (http)', () => {
 
   const usersService = {
     findPaginated: jest.fn(),
+    findRemovedPaginated: jest.fn(),
     listModuleAccessOptions: jest.fn(),
     updateModuleAccess: jest.fn(),
   };
@@ -32,6 +33,13 @@ describe('UsersController (http)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     usersService.findPaginated.mockResolvedValue({
+      data: [],
+      total: 0,
+      page: 1,
+      limit: 20,
+      lastPage: 0,
+    });
+    usersService.findRemovedPaginated.mockResolvedValue({
       data: [],
       total: 0,
       page: 1,
@@ -159,5 +167,50 @@ describe('UsersController (http)', () => {
       '123e4567-e89b-12d3-a456-426614174000',
       ['trainings'],
     );
+  });
+
+  it('lista removidos sem aceitar company_id na query', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+
+    await request(httpServer)
+      .get('/users/removed?company_id=tenant-forjado')
+      .expect(400);
+
+    expect(usersService.findRemovedPaginated).not.toHaveBeenCalled();
+
+    usersService.findRemovedPaginated.mockResolvedValueOnce({
+      data: [
+        {
+          id: 'removed-1',
+          nome: 'Ex-Trabalhador',
+          funcao: 'Soldador',
+          site_id: '11111111-1111-4111-8111-111111111111',
+          site: {
+            id: '11111111-1111-4111-8111-111111111111',
+            nome: 'Obra Sul',
+          },
+          deleted_at: '2026-04-01T12:00:00.000Z',
+        },
+      ],
+      total: 1,
+      page: 1,
+      limit: 20,
+      lastPage: 1,
+    });
+
+    const response = await request(httpServer)
+      .get(
+        '/users/removed?page=1&limit=20&search=Solda&site_id=11111111-1111-4111-8111-111111111111',
+      )
+      .expect(200);
+
+    expect(usersService.findRemovedPaginated).toHaveBeenCalledWith({
+      page: 1,
+      limit: 20,
+      search: 'Solda',
+      siteId: '11111111-1111-4111-8111-111111111111',
+    });
+    expect(response.body.data[0]).not.toHaveProperty('cpf');
+    expect(response.body.data[0]).not.toHaveProperty('email');
   });
 });
