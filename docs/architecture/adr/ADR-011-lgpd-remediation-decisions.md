@@ -140,6 +140,20 @@ Auditoria completa de privacidade identificou 25 achados (A1–A25) cobrindo aus
 
 ---
 
+## Decisão 12 — Nome em exames médicos conforme NR-7/Anexo V e triagem de removidos (2026-12)
+
+**Problema:** `gdpr_delete_user_data()` (migration 437) não copiava nomes para `document_retained_names` no módulo de exames médicos (`medical_exams`). Após a anonimização do titular, o exame exibia `"Titular excluído (LGPD)"` apesar da obrigatoriedade de guarda do prontuário médico pela NR-7. Além disso, administradores precisavam localizar colaboradores já desligados da empresa e ainda não anonimizados pela LGPD.
+
+**Decisão (migration 1709000000439):**
+
+- **Base legal:** cumprimento de obrigação legal e regulatória pelo controlador — NR-7 e Anexo V combinados com o art. 16, I, da LGPD.
+- **Classificação de exposição no exame:** adicionada a coluna `exposicao_anexo_v` em `medical_exams` (`'nenhuma'`, `'substancia_quimica_cancerigena'`, `'radiacao_ionizante'`, padrão `'nenhuma'`), exposta no formulário, detalhe e exportação do módulo com as mesmas permissões do exame.
+- **Contagem do prazo e regra do maior prazo:** a guarda conta a partir da data de desligamento (`users.deleted_at`, ou da data do pedido caso a pessoa ainda esteja ativa na exclusão): 20 anos como regra geral, 30 anos para radiação ionizante e 40 anos para substâncias químicas cancerígenas. Havendo múltiplos exames para o mesmo titular na mesma empresa, todo o conjunto de exames segue o maior prazo encontrado.
+- **Limpeza diária e leitura:** `gdpr_delete_user_data()` copia o nome para `document_retained_names` usando um módulo específico por prazo (`medical_exam` com retenção padrão de 7.300 dias, `medical_exam_radiation` com 10.950 dias e `medical_exam_carcinogen` com 14.600 dias) e `document_date = COALESCE(u.deleted_at, NOW())::date`. Repetir a operação nunca grava `ERASED_PERSON_NAME`. Todas as leituras e exportações que exibem o titular de `medical_exams` restauram o nome via `restoreRetainedNames()` até o término do respectivo prazo.
+- **Lista de removidos:** criado `GET /users/removed` e filtro `"Removidos"` na tela de usuários (restritos a `can_manage_users`), retornando apenas pessoas desligadas ainda não anonimizadas com nome, função, obra/unidade e data de remoção — sem CPF e sem e-mail, com isolamento por empresa e obra — e ação `"Anonimizar (LGPD)"` com confirmação step-up.
+
+---
+
 ## Consequências
 
 - **Positivas:** prova material de consentimento para ANPD; auditoria completa de deleção; ai_interactions cobertas pelo direito ao esquecimento; retenção de dados alinhada em código e política; modal garante que nenhum usuário acesse o dashboard sem ter sido exposto aos documentos legais vigentes.

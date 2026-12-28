@@ -136,6 +136,11 @@ describe('UsersPage', () => {
     expect(
       await screen.findByText('Anonimizar usuário (LGPD)'),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /exames médicos por 20 anos após o desligamento \(40 para substâncias químicas cancerígenas e 30 para radiação ionizante\), nas entregas de EPI e nos treinamentos \(20 anos\) e nas APRs, PTs e ARRs \(5 anos\)/i,
+      ),
+    ).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Senha atual'), {
       target: { value: 'SenhaForte#1' },
