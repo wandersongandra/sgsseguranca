@@ -127,12 +127,23 @@ export default function MedicalExamsPage() {
   const [showModal, setShowModal] = useState(false);
   const [detailExam, setDetailExam] = useState<MedicalExam | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const activeDetailRequestRef = useRef<{
+    requestId: number;
+    examId: string;
+  } | null>(null);
+  const detailRequestSeqRef = useRef(0);
   const [deleteTarget, setDeleteTarget] = useState<MedicalExam | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(INITIAL_FORM);
   const [saving, setSaving] = useState(false);
   const usersRequestRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      activeDetailRequestRef.current = null;
+    };
+  }, []);
   const [activeCompanyId, setActiveCompanyId] = useState<string | null>(() =>
     selectedTenantStore.get()?.companyId || sessionStore.get()?.companyId || null,
   );
@@ -278,19 +289,38 @@ export default function MedicalExamsPage() {
     setShowModal(true);
   };
 
+  const closeDetails = useCallback(() => {
+    activeDetailRequestRef.current = null;
+    setDetailLoading(false);
+    setDetailExam(null);
+  }, []);
+
   const openDetails = async (exam: MedicalExam) => {
+    const requestId = ++detailRequestSeqRef.current;
+    activeDetailRequestRef.current = { requestId, examId: exam.id };
     setDetailExam(exam);
     if (!activeCompanyId) {
+      setDetailLoading(false);
       return;
     }
     setDetailLoading(true);
     try {
       const fullExam = await medicalExamsService.findOne(exam.id, activeCompanyId);
+      const current = activeDetailRequestRef.current;
+      if (!current || current.requestId !== requestId || current.examId !== exam.id) {
+        return;
+      }
       setDetailExam(fullExam);
     } catch (error) {
-      logger.error('Erro ao carregar detalhes do exame medico:', error);
+      const current = activeDetailRequestRef.current;
+      if (current && current.requestId === requestId && current.examId === exam.id) {
+        logger.error('Erro ao carregar detalhes do exame medico:', error);
+      }
     } finally {
-      setDetailLoading(false);
+      const current = activeDetailRequestRef.current;
+      if (current && current.requestId === requestId && current.examId === exam.id) {
+        setDetailLoading(false);
+      }
     }
   };
 
@@ -907,13 +937,13 @@ export default function MedicalExamsPage() {
       </ModalFrame>
       <ModalFrame
         isOpen={Boolean(detailExam)}
-        onClose={() => setDetailExam(null)}
+        onClose={closeDetails}
         shellClassName="max-w-xl"
       >
         <ModalHeader
           title="Detalhes do exame médico"
           description={detailExam?.user?.nome ?? 'Colaborador'}
-          onClose={() => setDetailExam(null)}
+          onClose={closeDetails}
         />
         <ModalBody>
           {detailLoading ? (
@@ -971,7 +1001,7 @@ export default function MedicalExamsPage() {
           ) : null}
         </ModalBody>
         <ModalFooter>
-          <Button type="button" variant="outline" onClick={() => setDetailExam(null)}>
+          <Button type="button" variant="outline" onClick={closeDetails}>
             Fechar
           </Button>
         </ModalFooter>

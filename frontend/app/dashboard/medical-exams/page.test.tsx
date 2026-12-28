@@ -1,6 +1,16 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import MedicalExamsPage from './page';
-import { medicalExamsService } from '@/services/medicalExamsService';
+import {
+  medicalExamsService,
+  type MedicalExam,
+} from '@/services/medicalExamsService';
 import { sessionStore } from '@/lib/sessionStore';
 import { selectedTenantStore } from '@/lib/selectedTenantStore';
 
@@ -196,5 +206,155 @@ describe('MedicalExamsPage', () => {
         'company-1',
       );
     });
+  });
+
+  it('não reabre o modal de detalhes se a requisição terminar depois do fechamento', async () => {
+    let resolvePending!: (exam: MedicalExam) => void;
+    jest.mocked(medicalExamsService.findOne).mockImplementationOnce(
+      () =>
+        new Promise<MedicalExam>((resolve) => {
+          resolvePending = resolve;
+        }),
+    );
+
+    render(<MedicalExamsPage />);
+    expect(await screen.findAllByText('Carlos Silva')).not.toHaveLength(0);
+
+    const [detailsButton] = screen.getAllByTitle('Detalhes do exame');
+    if (!detailsButton) {
+      throw new Error('Botão de detalhes do exame não encontrado');
+    }
+    fireEvent.click(detailsButton);
+    expect(
+      await screen.findByText('Detalhes do exame médico'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar' }));
+    await waitFor(() => {
+      expect(
+        screen.queryByText('Detalhes do exame médico'),
+      ).not.toBeInTheDocument();
+    });
+
+    await act(async () => {
+      resolvePending({
+        id: 'exam-1',
+        tipo_exame: 'periodico',
+        resultado: 'apto',
+        exposicao_anexo_v: 'radiacao_ionizante',
+        data_realizacao: '2026-03-01',
+        data_vencimento: '2027-03-01',
+        medico_responsavel: 'Dra. Helena',
+        crm_medico: 'CRM/SP 1234',
+        observacoes: 'Resposta tardia após fechar',
+        user_id: 'worker-1',
+        company_id: 'company-1',
+        user: { id: 'worker-1', nome: 'Carlos Silva' },
+        created_at: '2026-03-01T00:00:00.000Z',
+        updated_at: '2026-03-01T00:00:00.000Z',
+      });
+    });
+
+    expect(
+      screen.queryByText('Detalhes do exame médico'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('ignora resposta obsoleta ao trocar de exame antes de a primeira requisição concluir', async () => {
+    const examOne: MedicalExam = {
+      id: 'exam-1',
+      tipo_exame: 'periodico',
+      resultado: 'apto',
+      exposicao_anexo_v: 'nenhuma',
+      data_realizacao: '2026-03-01',
+      data_vencimento: '2027-03-01',
+      medico_responsavel: 'Dra. Helena',
+      crm_medico: 'CRM/SP 1234',
+      observacoes: 'Observação obsoleta do Carlos',
+      user_id: 'worker-1',
+      company_id: 'company-1',
+      user: { id: 'worker-1', nome: 'Carlos Silva' },
+      created_at: '2026-03-01T00:00:00.000Z',
+      updated_at: '2026-03-01T00:00:00.000Z',
+    };
+    const examTwo: MedicalExam = {
+      id: 'exam-2',
+      tipo_exame: 'admissional',
+      resultado: 'apto',
+      exposicao_anexo_v: 'radiacao_ionizante',
+      data_realizacao: '2026-03-10',
+      data_vencimento: '2027-03-10',
+      medico_responsavel: 'Dr. Marcos',
+      crm_medico: 'CRM/SP 5678',
+      observacoes: 'Observação atual da Maria',
+      user_id: 'worker-2',
+      company_id: 'company-1',
+      user: { id: 'worker-2', nome: 'Maria Oliveira' },
+      created_at: '2026-03-10T00:00:00.000Z',
+      updated_at: '2026-03-10T00:00:00.000Z',
+    };
+
+    jest.mocked(medicalExamsService.findPaginated).mockResolvedValueOnce({
+      data: [
+        { ...examOne, observacoes: 'Resumo Carlos' },
+        { ...examTwo, observacoes: 'Resumo Maria' },
+      ],
+      total: 2,
+      page: 1,
+      lastPage: 1,
+    });
+
+    let resolveFirst!: (exam: MedicalExam) => void;
+    let resolveSecond!: (exam: MedicalExam) => void;
+    jest
+      .mocked(medicalExamsService.findOne)
+      .mockImplementationOnce(
+        () =>
+          new Promise<MedicalExam>((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<MedicalExam>((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+
+    render(<MedicalExamsPage />);
+    expect(await screen.findAllByText('Maria Oliveira')).not.toHaveLength(0);
+
+    const rowOne = screen
+      .getAllByText('Carlos Silva')
+      .map((el) => el.closest('tr'))
+      .find((tr): tr is HTMLTableRowElement => tr !== null);
+    const rowTwo = screen
+      .getAllByText('Maria Oliveira')
+      .map((el) => el.closest('tr'))
+      .find((tr): tr is HTMLTableRowElement => tr !== null);
+    if (!rowOne || !rowTwo) {
+      throw new Error('Linhas da tabela de exames não encontradas');
+    }
+
+    fireEvent.click(within(rowOne).getByTitle('Detalhes do exame'));
+    fireEvent.click(within(rowTwo).getByTitle('Detalhes do exame'));
+
+    await act(async () => {
+      resolveSecond(examTwo);
+    });
+    expect(
+      await screen.findByText('Observação atual da Maria'),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      resolveFirst(examOne);
+    });
+
+    expect(
+      screen.getByText('Observação atual da Maria'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('Observação obsoleta do Carlos'),
+    ).not.toBeInTheDocument();
   });
 });
