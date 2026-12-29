@@ -403,6 +403,7 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
       base: '/pts',
       id: lgpdPtId,
       document: 'PT (LGPD)',
+      mode: 'generate',
     });
   });
 

@@ -1,9 +1,29 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   CLOSED_PT_STATUSES,
   formatCountLabel,
   getPtReadinessDisplay,
   isClosedPtStatus,
 } from './pt-display';
+
+describe('pt-display parity', () => {
+  it('mantém paridade byte-a-byte com backend/src/modules/pts/pt-display.ts', () => {
+    const backendPath = join(
+      process.cwd(),
+      '..',
+      'backend',
+      'src',
+      'modules',
+      'pts',
+      'pt-display.ts',
+    );
+    const frontendPath = join(process.cwd(), 'src', 'lib', 'pt-display.ts');
+    const backendSource = readFileSync(backendPath, 'utf8').replace(/\r\n/g, '\n');
+    const frontendSource = readFileSync(frontendPath, 'utf8').replace(/\r\n/g, '\n');
+    expect(frontendSource).toBe(backendSource);
+  });
+});
 
 describe('formatCountLabel', () => {
   it('formata singular e plural corretamente para 0, 1 e 2', () => {

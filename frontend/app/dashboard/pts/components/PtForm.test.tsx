@@ -83,7 +83,23 @@ jest.mock('@/components/AuditSection', () => ({
 }));
 
 jest.mock('@/components/DocumentEmailModal', () => ({
-  DocumentEmailModal: () => null,
+  DocumentEmailModal: ({
+    isOpen,
+    onSend,
+  }: {
+    isOpen?: boolean;
+    onSend?: (email: string) => Promise<unknown>;
+  }) =>
+    isOpen ? (
+      <button
+        type="button"
+        onClick={() => {
+          void onSend?.('seguranca@empresa.test');
+        }}
+      >
+        Confirmar envio modal
+      </button>
+    ) : null,
 }));
 
 jest.mock('../../checklists/components/SignatureModal', () => ({
@@ -215,7 +231,8 @@ jest.mock('./PtReadinessPanel', () => ({
 
 const createPt = jest.fn();
 const updatePt = jest.fn();
-const attachPtFile = jest.fn();
+const generatePtFinalPdf = jest.fn();
+const downloadPtDraftPdf = jest.fn();
 const findPt = jest.fn();
 const getPtPdfAccess = jest.fn();
 const getPreApprovalHistory = jest.fn();
@@ -230,7 +247,6 @@ const findUser = jest.fn();
 const findSignatures = jest.fn();
 const createSignature = jest.fn();
 const replaceSignatures = jest.fn();
-const mockGeneratePtPdf = jest.fn();
 
 type Deferred<T> = {
   promise: Promise<T>;
@@ -276,7 +292,8 @@ jest.mock('@/services/ptsService', () => ({
   ptsService: {
     create: (...args: unknown[]) => createPt(...args),
     update: (...args: unknown[]) => updatePt(...args),
-    attachFile: (...args: unknown[]) => attachPtFile(...args),
+    generateFinalPdf: (...args: unknown[]) => generatePtFinalPdf(...args),
+    downloadDraftPdf: (...args: unknown[]) => downloadPtDraftPdf(...args),
     findOne: (...args: unknown[]) => findPt(...args),
     getPdfAccess: (...args: unknown[]) => getPtPdfAccess(...args),
     getPreApprovalHistory: (...args: unknown[]) => getPreApprovalHistory(...args),
@@ -319,9 +336,13 @@ jest.mock('@/services/signaturesService', () => ({
   },
 }));
 
+const mockSendStoredDocument = jest.fn();
+const mockSendUploadedDocument = jest.fn();
+
 jest.mock('@/services/mailService', () => ({
   mailService: {
-    sendStoredDocument: jest.fn(),
+    sendStoredDocument: (...args: unknown[]) => mockSendStoredDocument(...args),
+    sendUploadedDocument: (...args: unknown[]) => mockSendUploadedDocument(...args),
   },
 }));
 
@@ -331,22 +352,34 @@ jest.mock('@/services/aiService', () => ({
   },
 }));
 
-jest.mock('@/lib/pdf/ptGenerator', () => ({
-  generatePtPdf: (...args: unknown[]) => mockGeneratePtPdf(...args),
-}));
-
 describe('PtForm', () => {
   beforeEach(() => {
     localStorage.clear();
     mockToastError.mockClear();
     mockLoggerError.mockClear();
-    mockGeneratePtPdf.mockClear();
     getPtPdfAccess.mockReset();
+    downloadPtDraftPdf.mockReset();
+    mockSendStoredDocument.mockReset();
+    mockSendUploadedDocument.mockReset();
     searchParamsGet.mockImplementation(() => null);
 
     createPt.mockResolvedValue({ id: 'pt-1' });
     updatePt.mockResolvedValue({ id: 'pt-1' });
-    attachPtFile.mockResolvedValue(undefined);
+    generatePtFinalPdf.mockResolvedValue({
+      entityId: 'pt-1',
+      hasFinalPdf: true,
+      availability: 'ready',
+      message: 'PDF final disponível.',
+      fileKey: 'documents/company-1/pts/sites/site-1/pt-1/pt-final.pdf',
+      folderPath: 'documents/company-1/pts/sites/site-1/pt-1',
+      originalName: 'pt-final.pdf',
+      url: 'https://storage.sgs.invalid/pt-final.pdf',
+      generated: true,
+    });
+    downloadPtDraftPdf.mockResolvedValue({
+      blob: new Blob(['%PDF-draft'], { type: 'application/pdf' }),
+      filename: 'PT_PT-DRAFT.pdf',
+    });
     findPt.mockResolvedValue(null);
     getPtPdfAccess.mockResolvedValue({
       entityId: 'pt-a',
@@ -375,10 +408,6 @@ describe('PtForm', () => {
     findSignatures.mockResolvedValue([]);
     createSignature.mockResolvedValue(undefined);
     replaceSignatures.mockResolvedValue({ entityId: 'pt-1', replaced: 0 });
-    mockGeneratePtPdf.mockResolvedValue({
-      base64: 'JVBERi0xLjQ=',
-      filename: 'pt-final.pdf',
-    });
   });
 
   it('mantém o papel de botão nas etapas do wizard para navegação assistiva', async () => {
@@ -963,14 +992,24 @@ describe('PtForm', () => {
     expect(screen.getByText('Fotos atuais: 1')).toBeInTheDocument();
   });
 
-  it('bloqueia duplo clique síncrono na emissão do PDF final', async () => {
-    const attachment = deferred<void>();
+  it('bloqueia duplo clique síncrono na emissão do PDF final no servidor', async () => {
+    const generation = deferred<{
+      entityId: string;
+      hasFinalPdf: boolean;
+      availability: 'ready';
+      message: string;
+      fileKey: string;
+      folderPath: string;
+      originalName: string;
+      url: string;
+      generated: boolean;
+    }>();
     findPt.mockResolvedValue({
       ...makePtFixture('pt-a', 'company-1', 'site-a'),
       status: 'Aprovada',
       pdf_file_key: null,
     });
-    attachPtFile.mockReturnValue(attachment.promise);
+    generatePtFinalPdf.mockReturnValue(generation.promise);
 
     render(<PtForm id="pt-a" />);
     const emitButton = await screen.findByRole('button', { name: 'Emitir PDF final' });
@@ -980,11 +1019,22 @@ describe('PtForm', () => {
       fireEvent.click(emitButton);
     });
 
-    expect(attachPtFile).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(generatePtFinalPdf).toHaveBeenCalledTimes(1));
+    expect(generatePtFinalPdf).toHaveBeenCalledWith('pt-a');
 
     await act(async () => {
-      attachment.resolve();
-      await attachment.promise;
+      generation.resolve({
+        entityId: 'pt-a',
+        hasFinalPdf: true,
+        availability: 'ready',
+        message: 'PDF final disponível.',
+        fileKey: 'documents/company-1/pts/sites/site-a/pt-a/pt-final.pdf',
+        folderPath: 'documents/company-1/pts/sites/site-a/pt-a',
+        originalName: 'pt-final.pdf',
+        url: 'https://storage.sgs.invalid/pt-final.pdf',
+        generated: true,
+      });
+      await generation.promise;
     });
   });
 
@@ -1011,14 +1061,13 @@ describe('PtForm', () => {
     });
 
     await waitFor(() => expect(getPtPdfAccess).toHaveBeenCalledWith('pt-final-exists'));
-    expect(mockGeneratePtPdf).not.toHaveBeenCalled();
-    expect(attachPtFile).not.toHaveBeenCalled();
+    expect(generatePtFinalPdf).not.toHaveBeenCalled();
     expect(mockToastError).toHaveBeenCalledWith(
       'A emissão inicial exige uma PT aprovada e sem PDF final registrado.',
     );
   });
 
-  it('não abre o envio por e-mail de uma PT sem artefato final armazenado', async () => {
+  it('bloqueia envio por e-mail quando PT pendente não tem PDF final emitido', async () => {
     findPt.mockResolvedValue({
       ...makePtFixture('pt-draft-mail', 'company-1', 'site-a'),
       status: 'Pendente',
@@ -1026,15 +1075,79 @@ describe('PtForm', () => {
     });
 
     render(<PtForm id="pt-draft-mail" />);
+    await waitFor(() => expect(screen.queryByText('Carregando PT')).not.toBeInTheDocument());
+    const emailButton = await screen.findByRole('button', { name: 'Enviar por e-mail' });
+
+    expect(emailButton).toBeEnabled();
+    await act(async () => {
+      fireEvent.click(emailButton);
+    });
+
+    await waitFor(() => expect(getPtPdfAccess).toHaveBeenCalledWith('pt-draft-mail'));
+    expect(mockToastError).toHaveBeenCalledWith(
+      'Emita o PDF final governado antes de enviar esta PT por e-mail.',
+    );
+    expect(downloadPtDraftPdf).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Confirmar envio modal' })).not.toBeInTheDocument();
+    expect(mockSendUploadedDocument).not.toHaveBeenCalled();
+    expect(mockSendStoredDocument).not.toHaveBeenCalled();
+  });
+
+  it('envia o documento armazenado por e-mail quando a PT possui PDF final emitido', async () => {
+    findPt.mockResolvedValue({
+      ...makePtFixture('pt-final-mail', 'company-1', 'site-a'),
+      status: 'Encerrada',
+      pdf_file_key: 'documents/company-1/pts/sites/site-a/pt-final-mail/pt-final.pdf',
+    });
+    getPtPdfAccess.mockResolvedValue({
+      entityId: 'pt-final-mail',
+      hasFinalPdf: true,
+      availability: 'ready',
+      message: 'PDF final disponível.',
+      fileKey: 'documents/company-1/pts/sites/site-a/pt-final-mail/pt-final.pdf',
+      folderPath: 'documents/company-1/pts/sites/site-a/pt-final-mail',
+      originalName: 'pt-final.pdf',
+      url: 'https://storage.sgs.invalid/pt-final.pdf',
+    });
+
+    render(<PtForm id="pt-final-mail" />);
+    await waitFor(() => expect(screen.queryByText('Carregando PT')).not.toBeInTheDocument());
+    const emailButton = await screen.findByRole('button', { name: 'Enviar por e-mail' });
+
+    expect(emailButton).toBeEnabled();
+    await act(async () => {
+      fireEvent.click(emailButton);
+    });
+
+    const confirmButton = await screen.findByRole('button', { name: 'Confirmar envio modal' });
+    await act(async () => {
+      fireEvent.click(confirmButton);
+    });
+
+    expect(downloadPtDraftPdf).not.toHaveBeenCalled();
+    expect(mockSendStoredDocument).toHaveBeenCalledWith(
+      'pt-final-mail',
+      'PT',
+      'seguranca@empresa.test',
+    );
+    expect(mockSendUploadedDocument).not.toHaveBeenCalled();
+  });
+
+  it('desabilita o envio por e-mail quando a PT encerrada não possui artefato final armazenado', async () => {
+    findPt.mockResolvedValue({
+      ...makePtFixture('pt-closed-no-mail', 'company-1', 'site-a'),
+      status: 'Encerrada',
+      pdf_file_key: null,
+    });
+
+    render(<PtForm id="pt-closed-no-mail" />);
+    await waitFor(() => expect(screen.queryByText('Carregando PT')).not.toBeInTheDocument());
     const emailButton = await screen.findByRole('button', { name: 'Enviar por e-mail' });
 
     expect(emailButton).toBeDisabled();
-    expect(getPtPdfAccess).not.toHaveBeenCalled();
-    expect(mockGeneratePtPdf).not.toHaveBeenCalled();
-    expect(attachPtFile).not.toHaveBeenCalled();
-    expect(
-      screen.queryByText(/Enviar documento por e-mail/i),
-    ).not.toBeInTheDocument();
+    expect(downloadPtDraftPdf).not.toHaveBeenCalled();
+    expect(mockSendStoredDocument).not.toHaveBeenCalled();
+    expect(mockSendUploadedDocument).not.toHaveBeenCalled();
   });
 
   it('mantém obra removida disponível com "(removido)" até ser desselecionada', async () => {

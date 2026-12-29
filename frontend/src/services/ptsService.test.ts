@@ -1,4 +1,4 @@
-import api from '@/lib/api';
+import api, { TIMEOUT_PDF } from '@/lib/api';
 import {
   ptsService,
   isPtOfflineSignatureBlockedError,
@@ -298,20 +298,51 @@ describe('ptsService', () => {
     expect(result).toEqual(pdfAccess);
   });
 
-  // ---------- attachFile ----------
+  // ---------- generateFinalPdf & downloadDraftPdf ----------
 
-  it('envia arquivo como multipart para rota de evidência da PT', async () => {
-    (api.post as jest.Mock).mockResolvedValue({ data: { fileKey: 'key-1' } });
+  it('solicita a geração do PDF final oficial da PT no servidor', async () => {
+    const generated = {
+      entityId: 'pt-1',
+      hasFinalPdf: true,
+      availability: 'ready',
+      message: 'PDF final disponível.',
+      fileKey: 'documents/company-1/pts/sites/site-1/pt-1/pt-final.pdf',
+      folderPath: 'documents/company-1/pts/sites/site-1/pt-1',
+      originalName: 'pt-final.pdf',
+      url: 'https://cdn.example.com/pt-1.pdf',
+      generated: true,
+    };
+    (api.post as jest.Mock).mockResolvedValue({ data: generated });
 
-    const file = new File(['conteudo'], 'evidencia.jpg', { type: 'image/jpeg' });
-    const result = await ptsService.attachFile('pt-1', file);
+    const result = await ptsService.generateFinalPdf('pt-1');
 
     expect(api.post).toHaveBeenCalledWith(
-      '/pts/pt-1/file',
-      expect.any(FormData),
-      expect.objectContaining({ headers: { 'Content-Type': 'multipart/form-data' } }),
+      '/pts/pt-1/generate-final-pdf',
+      {},
+      { timeout: TIMEOUT_PDF },
     );
-    expect(result.fileKey).toBe('key-1');
+    expect(result).toEqual(generated);
+  });
+
+  it('baixa a prévia em rascunho da PT do servidor como blob', async () => {
+    const draftBlob = new Blob(['%PDF-1.4 draft'], { type: 'application/pdf' });
+    (api.get as jest.Mock).mockResolvedValue({
+      data: draftBlob,
+      headers: {
+        'content-disposition': 'inline; filename="PT_PT-1_10-07-2026.pdf"',
+      },
+    });
+
+    const result = await ptsService.downloadDraftPdf('pt-1');
+
+    expect(api.get).toHaveBeenCalledWith('/pts/pt-1/draft-pdf', {
+      responseType: 'blob',
+      timeout: TIMEOUT_PDF,
+    });
+    expect(result).toEqual({
+      blob: draftBlob,
+      filename: 'PT_PT-1_10-07-2026.pdf',
+    });
   });
 
   // ---------- analytics ----------

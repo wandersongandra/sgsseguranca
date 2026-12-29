@@ -18,7 +18,6 @@ import { toast } from 'sonner';
 import { handleApiError } from '@/lib/error-handler';
 import { openPdfForPrint, openUrlInNewTab } from '@/lib/print-utils';
 import { isAiEnabled } from '@/lib/featureFlags';
-import { base64ToPdfBlob } from '@/lib/pdf/pdfFile';
 import { fetchGovernedPdfBlob } from '@/lib/pdf/fetchGovernedPdfBlob';
 import {
   canIssueInitialPtFinalPdf,
@@ -33,10 +32,7 @@ import {
   type PtChecklistReadinessSummary,
 } from '@/lib/pt-checklist-rules';
 import { formatCountLabel } from '@/lib/pt-display';
-import {
-  PT_BLOCKER_KEY_TO_FOCUS,
-  type PtFocusTarget,
-} from '../components/pt-approval-focus';
+import { PT_BLOCKER_KEY_TO_FOCUS, type PtFocusTarget } from '../components/pt-approval-focus';
 import type {
   PtApprovalChecklistState,
   PtApprovalReview,
@@ -86,9 +82,7 @@ function buildBasicApprovalBlockers(
     const isRapidRisk = blocker.startsWith('Análise de Risco Rápida:');
     pushBlocker(
       blocker,
-      isRapidRisk
-        ? PT_BLOCKER_KEY_TO_FOCUS.rapid_risk
-        : PT_BLOCKER_KEY_TO_FOCUS.checklist_question,
+      isRapidRisk ? PT_BLOCKER_KEY_TO_FOCUS.rapid_risk : PT_BLOCKER_KEY_TO_FOCUS.checklist_question,
     );
   }
   if (selectedExecutantesCount === 0) {
@@ -119,10 +113,6 @@ function buildPreApprovalAuditPayload(
     stage,
     ...(checklist ? { checklist } : {}),
   };
-}
-
-async function loadPtPdfGenerator() {
-  return import('@/lib/pdf/ptGenerator');
 }
 
 function reportUnavailableFinalPtPdf(ptId: string, cause: string) {
@@ -637,19 +627,6 @@ export function usePts() {
     [acquireMutation, buildApprovalReview, dismissApprovalIssue, releaseMutation],
   );
 
-  const generatePtPdfPayload = useCallback(async (pt: Pt, draftWatermark: boolean) => {
-    const [fullPt, signatures] = await Promise.all([
-      ptsService.findOne(pt.id),
-      signaturesService.findByDocument(pt.id, 'PT'),
-    ]);
-    const { generatePtPdf } = await loadPtPdfGenerator();
-    return (await generatePtPdf(fullPt, signatures, {
-      save: false,
-      output: 'base64',
-      draftWatermark,
-    })) as { base64: string; filename: string } | undefined;
-  }, []);
-
   const handleEmitGovernedPdf = useCallback(
     async (id: string) => {
       const mutationKey = `emit-pdf:${id}`;
@@ -665,12 +642,12 @@ export function usePts() {
           return;
         }
 
-        const payload = await generatePtPdfPayload(pt, false);
-        if (!payload?.base64) throw new Error('Falha ao gerar PDF');
-        const blob = base64ToPdfBlob(payload.base64);
-        const file = new File([blob], payload.filename, { type: 'application/pdf' });
-        await ptsService.attachFile(pt.id, file);
-        toast.success('PDF final emitido e registrado com sucesso.');
+        const result = await ptsService.generateFinalPdf(pt.id);
+        toast.success(
+          result.generated
+            ? 'PDF final emitido e registrado com sucesso.'
+            : 'PDF final já estava emitido e registrado na PT.',
+        );
         await loadPts();
       } catch (error) {
         handleApiError(error, 'Emissão do PDF final da PT');
@@ -679,7 +656,7 @@ export function usePts() {
         setEmittingPdfId(null);
       }
     },
-    [acquireMutation, generatePtPdfPayload, loadPts, releaseMutation],
+    [acquireMutation, loadPts, releaseMutation],
   );
 
   const handleDownloadPdf = useCallback(
@@ -698,19 +675,16 @@ export function usePts() {
           return;
         }
 
-        toast.info('Gerando PDF...');
-        const result = await generatePtPdfPayload(pt, true);
-        if (!result?.base64) {
-          throw new Error('Falha ao gerar o PDF da PT.');
-        }
-        const fileURL = URL.createObjectURL(base64ToPdfBlob(result.base64));
+        toast.info('Gerando prévia do PDF...');
+        const { blob } = await ptsService.downloadDraftPdf(pt.id);
+        const fileURL = URL.createObjectURL(blob);
         openUrlInNewTab(fileURL);
         setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
       } catch (error) {
         handleApiError(error, 'PDF');
       }
     },
-    [generatePtPdfPayload, pts],
+    [pts],
   );
 
   const handleSendEmail = useCallback(
@@ -759,19 +733,17 @@ export function usePts() {
           return;
         }
 
-        const result = await generatePtPdfPayload(pt, true);
-        if (result?.base64) {
-          const fileURL = URL.createObjectURL(base64ToPdfBlob(result.base64));
-          openPdfForPrint(fileURL, () => {
-            toast.info('Pop-up bloqueado. Abrimos o PDF na mesma aba para impressão.');
-          });
-          setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
-        }
+        const { blob } = await ptsService.downloadDraftPdf(pt.id);
+        const fileURL = URL.createObjectURL(blob);
+        openPdfForPrint(fileURL, () => {
+          toast.info('Pop-up bloqueado. Abrimos o PDF na mesma aba para impressão.');
+        });
+        setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
       } catch (error) {
         handleApiError(error, 'Impressão');
       }
     },
-    [generatePtPdfPayload, pts],
+    [pts],
   );
 
   const handleApprove = useCallback(

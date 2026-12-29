@@ -1,4 +1,9 @@
-﻿import { BadRequestException, ConflictException } from '@nestjs/common';
+﻿import {
+  BadRequestException,
+  ConflictException,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { EntityManager, IsNull, QueryFailedError, Repository } from 'typeorm';
 import { PtsService } from './pts.service';
 import { Pt, PtStatus } from './entities/pt.entity';
@@ -3382,6 +3387,372 @@ describe('PtsService', () => {
         finalPdfHash: null,
         token: null,
       });
+    });
+  });
+
+  describe('geração oficial e prévia em rascunho no servidor', () => {
+    const originalFrontendUrl = process.env.FRONTEND_URL;
+    const originalNextPublicAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+
+    beforeEach(() => {
+      process.env.FRONTEND_URL = 'https://app.sgs.example';
+      delete process.env.NEXT_PUBLIC_APP_URL;
+      documentStorageService.getSignedUrl = jest
+        .fn()
+        .mockResolvedValue('https://storage.example/pt-final.pdf');
+      documentStorageService.downloadFileBuffer = jest
+        .fn()
+        .mockResolvedValue(Buffer.from('fake-image'));
+    });
+
+    afterEach(() => {
+      if (originalFrontendUrl === undefined) {
+        delete process.env.FRONTEND_URL;
+      } else {
+        process.env.FRONTEND_URL = originalFrontendUrl;
+      }
+      if (originalNextPublicAppUrl === undefined) {
+        delete process.env.NEXT_PUBLIC_APP_URL;
+      } else {
+        process.env.NEXT_PUBLIC_APP_URL = originalNextPublicAppUrl;
+      }
+    });
+
+    const makeReadyPt = (overrides: Partial<Pt> = {}): Pt =>
+      ({
+        id: 'pt-gen-1',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        numero: 'PT-2026-GEN-001',
+        titulo: 'PT gerada pelo servidor',
+        descricao: 'Manutenção em altura com ancoragem certificada',
+        status: PtStatus.APROVADA,
+        data_hora_inicio: new Date('2026-07-10T01:30:00.000Z'),
+        data_hora_fim: new Date('2026-07-10T11:30:00.000Z'),
+        created_at: new Date('2026-07-10T01:00:00.000Z'),
+        responsavel_id: 'user-resp-1',
+        responsavel: { nome: 'Responsável Teste' },
+        site: { nome: 'Obra Norte' },
+        executantes: [{ id: 'user-exec-1', nome: 'Executante Teste' }],
+        trabalho_altura: true,
+        probability: 2,
+        severity: 2,
+        exposure: 1,
+        residual_risk: 'LOW',
+        control_evidence: true,
+        ...overrides,
+      }) as unknown as Pt;
+
+    it('generateFinalPdf gera PDF no servidor na primeira chamada com generated=true, token e layout de storage preservado', async () => {
+      const pt = makeReadyPt();
+      documentStorageService.generateDocumentKey = jest.fn(
+        (
+          companyId: string,
+          moduleName: string,
+          entityId: string,
+          name: string,
+        ) =>
+          `documents/${companyId}/${moduleName}/sites/site-1/${entityId}/${name}`,
+      );
+      ptsRepository.findOne.mockImplementation(() =>
+        Promise.resolve({ ...pt }),
+      );
+      companiesRepository.findOne.mockResolvedValue({
+        id: 'company-1',
+        razao_social: 'Empresa Teste · CNPJ 12.345.678/0001-90',
+        cnpj: '12.345.678/0001-90',
+        logo_storage_key: null,
+      } as unknown as Company);
+
+      let persistedPdfKey = '';
+      const filenameFromKey = (key: string) =>
+        key.split('/').pop() || 'pt-final.pdf';
+      const update = jest.fn(
+        (_id: string, payload: { pdf_file_key?: string }) => {
+          if (payload.pdf_file_key) {
+            persistedPdfKey = payload.pdf_file_key;
+            pt.pdf_file_key = payload.pdf_file_key;
+            pt.pdf_folder_path =
+              'documents/company-1/pts/sites/site-1/pt-gen-1';
+            pt.pdf_original_name = filenameFromKey(payload.pdf_file_key);
+          }
+          return Promise.resolve({ affected: 1 });
+        },
+      );
+      const manager = {
+        getRepository: jest.fn(() => ({ update })),
+      } as unknown as EntityManager;
+      (
+        documentGovernanceService.registerFinalDocument as jest.Mock
+      ).mockImplementation(async (input: RegisterFinalDocumentInput) => {
+        await input.persistEntityMetadata?.(manager, 'sha256-generated');
+        return { hash: 'sha256-generated', registryEntry: { id: 'reg-1' } };
+      });
+
+      const first = await service.generateFinalPdf(pt.id, 'user-1');
+
+      expect(first.generated).toBe(true);
+      expect(first.hasFinalPdf).toBe(true);
+      expect(first.fileKey).toMatch(
+        /^documents\/company-1\/pts\/sites\/site-1\/pt-gen-1\/PT_.*\.pdf$/,
+      );
+      expect(documentStorageService.generateDocumentKey).toHaveBeenCalledWith(
+        'company-1',
+        'pts',
+        'pt-gen-1',
+        expect.stringMatching(/^PT_PT-2026-GEN-001_/),
+        { folderSegments: ['sites', 'site-1'] },
+      );
+      expect(persistedPdfKey).toBe(first.fileKey);
+      expect(publicValidationGrantService.issueToken).toHaveBeenCalledWith(
+        expect.objectContaining({
+          code: 'PT-2026-GEN-001',
+          companyId: 'company-1',
+          portal: 'pt_public_validation',
+          documentId: pt.id,
+        }),
+      );
+      const uploadCalls = (
+        documentStorageService.uploadFileWithCapability as jest.Mock
+      ).mock.calls as Array<[unknown, Buffer, string]>;
+      const uploadedBuffer = uploadCalls[0]?.[1];
+      expect(Buffer.isBuffer(uploadedBuffer)).toBe(true);
+      expect(uploadedBuffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+      const pdfLatin1 = uploadedBuffer.toString('latin1');
+      expect(pdfLatin1).toContain(
+        'https://app.sgs.example/validar/PT-2026-GEN-001?token=pt-validation-token',
+      );
+      expect(pdfLatin1).not.toContain('RASCUNHO');
+
+      const second = await service.generateFinalPdf(pt.id, 'user-1');
+      expect(second.generated).toBe(false);
+      expect(second.fileKey).toBe(first.fileKey);
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).toHaveBeenCalledTimes(1);
+      expect(
+        documentGovernanceService.registerFinalDocument,
+      ).toHaveBeenCalledTimes(1);
+    });
+
+    it('generateFinalPdf falha e não emite nada se o token público não puder ser obtido sem expor erro interno', async () => {
+      const pt = makeReadyPt();
+      ptsRepository.findOne.mockResolvedValue(pt);
+      publicValidationGrantService.issueToken.mockResolvedValueOnce(null);
+
+      await expect(service.generateFinalPdf(pt.id, 'user-1')).rejects.toThrow(
+        new ServiceUnavailableException(
+          'Não foi possível obter o token de validação pública para emitir o PDF final da PT.',
+        ),
+      );
+
+      const loggerErrorSpy = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      publicValidationGrantService.issueToken.mockRejectedValueOnce(
+        new Error('secret-grant-connection-refused'),
+      );
+      try {
+        let caught: unknown;
+        try {
+          await service.generateFinalPdf(pt.id, 'user-1');
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(ServiceUnavailableException);
+        const errorMessage =
+          caught instanceof Error ? caught.message : String(caught);
+        expect(errorMessage).toBe(
+          'Não foi possível obter o token de validação pública para emitir o PDF final da PT.',
+        );
+        expect(errorMessage).not.toContain('secret-grant-connection-refused');
+        expect(loggerErrorSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            event: 'pt_final_pdf_validation_token_error',
+            ptId: pt.id,
+            error: 'secret-grant-connection-refused',
+          }),
+        );
+      } finally {
+        loggerErrorSpy.mockRestore();
+      }
+
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).not.toHaveBeenCalled();
+      expect(
+        documentGovernanceService.registerFinalDocument,
+      ).not.toHaveBeenCalled();
+    });
+
+    const buildEvidencePhotoRef = (fileKey: string) =>
+      `gst:pt-photo:${Buffer.from(
+        JSON.stringify({
+          v: 1,
+          kind: 'governed-storage',
+          scope: 'evidence',
+          fileKey,
+          originalName: 'evidencia.png',
+          mimeType: 'image/png',
+          uploadedAt: '2026-07-10T01:10:00.000Z',
+          sizeBytes: 12,
+        }),
+        'utf8',
+      ).toString('base64url')}`;
+
+    it('generateFinalPdf recusa emissão antes do token quando foto de evidência falha no download, enquanto rascunho ainda renderiza', async () => {
+      const photoRef = buildEvidencePhotoRef(
+        'documents/company-1/pts/sites/site-1/pt-gen-1/evidence-0.png',
+      );
+      const ptWithPhoto = makeReadyPt({
+        fotos_evidencia: [
+          {
+            ref: photoRef,
+            fase: 'antes',
+            legenda: 'Área isolada',
+            uploaded_at: '2026-07-10T01:10:00.000Z',
+          },
+        ],
+      });
+      ptsRepository.findOne.mockResolvedValue(ptWithPhoto);
+      companiesRepository.findOne.mockResolvedValue({
+        id: 'company-1',
+        razao_social: 'Empresa Teste',
+        logo_storage_key: 'companies/company-1/logo.png',
+        logo_content_type: 'image/png',
+      } as unknown as Company);
+      documentStorageService.downloadFileBuffer = jest
+        .fn()
+        .mockRejectedValue(new Error('S3 download timeout'));
+
+      await expect(
+        service.generateFinalPdf(ptWithPhoto.id, 'user-1'),
+      ).rejects.toThrow(
+        'Não foi possível carregar as fotos de evidência da PT. Tente emitir o PDF final novamente.',
+      );
+
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).not.toHaveBeenCalled();
+      expect(
+        documentGovernanceService.registerFinalDocument,
+      ).not.toHaveBeenCalled();
+
+      const draft = await service.generateDraftPdf(ptWithPhoto.id);
+      expect(draft.buffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+    });
+
+    it('generateFinalPdf trata corrida concorrente quando attachPdf falha com 409 mas a PT já tem pdf_file_key', async () => {
+      const initialPt = makeReadyPt();
+      const storedKey =
+        'documents/company-1/pts/sites/site-1/pt-gen-1/PT_concorrente.pdf';
+      let persisted = false;
+      ptsRepository.findOne.mockImplementation(() =>
+        Promise.resolve(
+          persisted
+            ? makeReadyPt({
+                pdf_file_key: storedKey,
+                pdf_folder_path:
+                  'documents/company-1/pts/sites/site-1/pt-gen-1',
+                pdf_original_name: 'PT_concorrente.pdf',
+              })
+            : { ...initialPt },
+        ),
+      );
+      companiesRepository.findOne.mockResolvedValue({
+        id: 'company-1',
+        razao_social: 'Empresa Teste',
+        logo_storage_key: null,
+      } as unknown as Company);
+
+      const attachSpy = jest
+        .spyOn(service, 'attachPdf')
+        .mockImplementationOnce(() => {
+          persisted = true;
+          return Promise.reject(
+            new ConflictException(
+              'PT com PDF final anexado. Edição bloqueada. Gere uma nova PT para alterar o documento.',
+            ),
+          );
+        });
+
+      try {
+        const result = await service.generateFinalPdf(initialPt.id, 'user-1');
+        expect(result.generated).toBe(false);
+        expect(result.hasFinalPdf).toBe(true);
+        expect(result.fileKey).toBe(storedKey);
+      } finally {
+        attachSpy.mockRestore();
+      }
+    });
+
+    it('generateFinalPdf falha se origem pública não estiver configurada', async () => {
+      delete process.env.FRONTEND_URL;
+      delete process.env.NEXT_PUBLIC_APP_URL;
+      const pt = makeReadyPt();
+      ptsRepository.findOne.mockResolvedValue(pt);
+
+      await expect(service.generateFinalPdf(pt.id, 'user-1')).rejects.toThrow(
+        /FRONTEND_URL|Origem pública/i,
+      );
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('generateFinalPdf recusa PT Pendente ou sem obra vinculada', async () => {
+      ptsRepository.findOne.mockResolvedValueOnce(
+        makeReadyPt({ status: PtStatus.PENDENTE }),
+      );
+      await expect(
+        service.generateFinalPdf('pt-gen-1', 'user-1'),
+      ).rejects.toThrow(BadRequestException);
+
+      ptsRepository.findOne.mockResolvedValueOnce(
+        makeReadyPt({ site_id: undefined as unknown as string }),
+      );
+      await expect(
+        service.generateFinalPdf('pt-gen-1', 'user-1'),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('generateDraftPdf retorna PDF com watermark RASCUNHO e rodapé não oficial sem gravar nem emitir token', async () => {
+      const pt = makeReadyPt({ status: PtStatus.PENDENTE });
+      ptsRepository.findOne.mockResolvedValue(pt);
+      companiesRepository.findOne.mockResolvedValue({
+        id: 'company-1',
+        razao_social: 'Empresa Teste',
+      } as unknown as Company);
+
+      const result = await service.generateDraftPdf(pt.id);
+
+      expect(result.buffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+      expect(result.filename.endsWith('.pdf')).toBe(true);
+      const pdfLatin1 = result.buffer.toString('latin1');
+      expect(pdfLatin1).toContain('RASCUNHO');
+      expect(pdfLatin1).not.toContain('/validar/');
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).not.toHaveBeenCalled();
+      expect(
+        documentGovernanceService.registerFinalDocument,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('generateDraftPdf recusa PT que já possui PDF final emitido', async () => {
+      ptsRepository.findOne.mockResolvedValue(
+        makeReadyPt({
+          status: PtStatus.ENCERRADA,
+          pdf_file_key: 'documents/company-1/pts/sites/site-1/pt-1/final.pdf',
+        }),
+      );
+
+      await expect(service.generateDraftPdf('pt-gen-1')).rejects.toThrow(
+        ConflictException,
+      );
     });
   });
 

@@ -1862,9 +1862,8 @@ export function PtForm({ id }: PtFormProps) {
     pdfEmissionInFlightRef.current = true;
     setEmittingPdf(true);
     try {
-      const [fullPt, ptSignatures, access] = await Promise.all([
+      const [fullPt, access] = await Promise.all([
         ptsService.findOne(id),
-        signaturesService.findByDocument(id, 'PT'),
         ptsService.getPdfAccess(id),
       ]);
       if (!canIssueInitialPtFinalPdf(fullPt.status, fullPt.pdf_file_key, access)) {
@@ -1873,18 +1872,12 @@ export function PtForm({ id }: PtFormProps) {
         );
         return;
       }
-      const { generatePtPdf } = await import('@/lib/pdf/ptGenerator');
-      const result = (await generatePtPdf(fullPt, ptSignatures, {
-        save: false,
-        output: 'base64',
-        draftWatermark: false,
-      })) as { base64: string; filename: string } | undefined;
-      if (!result?.base64) throw new Error('Falha ao gerar PDF');
-      const { base64ToPdfBlob } = await import('@/lib/pdf/pdfFile');
-      const blob = base64ToPdfBlob(result.base64);
-      const file = new File([blob], result.filename, { type: 'application/pdf' });
-      await ptsService.attachFile(id, file);
-      toast.success('PDF final emitido e registrado com sucesso.');
+      const result = await ptsService.generateFinalPdf(id);
+      toast.success(
+        result.generated
+          ? 'PDF final emitido e registrado com sucesso.'
+          : 'PDF final já estava emitido e registrado na PT.',
+      );
       await refetchCurrentPt();
     } catch (err) {
       const msg = extractApiErrorMessage(err) || 'Falha ao emitir PDF final da PT.';
@@ -2524,11 +2517,12 @@ export function PtForm({ id }: PtFormProps) {
                 )}
               </div>
             )}
+          </fieldset>
 
-            <MobileActionBar
-              aria-label="Ações da Permissão de Trabalho"
-              className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
-            >
+          <MobileActionBar
+            aria-label="Ações da Permissão de Trabalho"
+            className="mt-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+          >
               <div className="flex gap-2">
                 {currentStep > 1 ? (
                   <Button type="button" variant="outline" onClick={prevStep}>
@@ -2610,7 +2604,6 @@ export function PtForm({ id }: PtFormProps) {
                 )}
               </div>
             </MobileActionBar>
-          </fieldset>
         </form>
       </FormProvider>
 

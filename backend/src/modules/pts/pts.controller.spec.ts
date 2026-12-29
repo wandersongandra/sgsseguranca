@@ -8,9 +8,14 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { Observable } from 'rxjs';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { PERMISSIONS_KEY } from '../auth/permissions.decorator';
 import { PermissionsGuard } from '../auth/permissions.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { TenantGuard } from '../../shared/guards/tenant.guard';
+import { REQUEST_TIMEOUT_KEY } from '../../shared/interceptors/timeout.interceptor';
+import { TenantThrottle } from '../../shared/decorators/tenant-throttle.decorator';
+import { TENANT_THROTTLE_KEY } from '../../shared/decorators/tenant-throttle.decorator';
+import { USER_THROTTLE_KEY } from '../../shared/decorators/user-throttle.decorator';
 import { TenantInterceptor } from '../../shared/tenant/tenant.interceptor';
 import { PdfRateLimitService } from '../auth/services/pdf-rate-limit.service';
 import { FileInspectionService } from '../../shared/security/file-inspection.service';
@@ -26,6 +31,8 @@ describe('PtsController (http)', () => {
 
   const ptsService = {
     attachPdf: jest.fn(),
+    generateFinalPdf: jest.fn(),
+    generateDraftPdf: jest.fn(),
     listStoredFiles: jest.fn(),
     getWeeklyBundle: jest.fn(),
     findOne: jest.fn(),
@@ -40,6 +47,8 @@ describe('PtsController (http)', () => {
   beforeEach(() => {
     currentUser = { userId: 'user-1' };
     ptsService.attachPdf.mockReset();
+    ptsService.generateFinalPdf.mockReset();
+    ptsService.generateDraftPdf.mockReset();
     ptsService.listStoredFiles.mockReset();
     ptsService.getWeeklyBundle.mockReset();
     ptsService.findOne.mockReset();
@@ -97,13 +106,8 @@ describe('PtsController (http)', () => {
     await app.close();
   });
 
-  it('anexa o PDF final quando a PT ja esta aprovada e encaminha userId explicitamente', async () => {
+  it('retorna 410 Gone no endpoint legado de upload /pts/:id/file', async () => {
     const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
-    ptsService.attachPdf.mockResolvedValue({
-      fileKey: 'documents/company-1/pts/pt-1/pt-final.pdf',
-      folderPath: 'pts/company-1',
-      originalName: 'pt-final.pdf',
-    });
 
     await request(httpServer)
       .post(`/pts/${ptId}/file`)
@@ -111,78 +115,154 @@ describe('PtsController (http)', () => {
         filename: 'pt-final.pdf',
         contentType: 'application/pdf',
       })
-      .expect(201)
+      .expect(410)
       .expect(({ body }) => {
-        expect(body).toEqual({
-          fileKey: 'documents/company-1/pts/pt-1/pt-final.pdf',
-          folderPath: 'pts/company-1',
-          originalName: 'pt-final.pdf',
-        });
+        const payload = body as { message?: string };
+        expect(payload.message).toBe(
+          'O anexo manual de PDF final da PT foi descontinuado. Gere o PDF final oficial pelo endpoint /pts/:id/generate-final-pdf.',
+        );
       });
 
-    expect(ptsService.attachPdf).toHaveBeenCalledWith(
-      ptId,
-      expect.objectContaining({
-        originalname: 'pt-final.pdf',
-        mimetype: 'application/pdf',
-      }),
-      'user-1',
-    );
+    expect(ptsService.attachPdf).not.toHaveBeenCalled();
   });
 
-  it('usa req.user.id como fallback explicito quando userId nao existir', async () => {
+  it('encaminha userId explícito para gerar o PDF final oficial da PT', async () => {
     const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
-    currentUser = { id: 'legacy-user-1' };
-    ptsService.attachPdf.mockResolvedValue({
-      fileKey: 'documents/company-1/pts/pt-1/pt-final.pdf',
-      folderPath: 'pts/company-1',
+    ptsService.generateFinalPdf.mockResolvedValue({
+      entityId: ptId,
+      generated: true,
+      hasFinalPdf: true,
+      availability: 'ready',
+      message: 'PDF final disponível.',
+      fileKey: 'documents/company-1/pts/sites/site-1/pt-1/pt-final.pdf',
+      folderPath: 'documents/company-1/pts/sites/site-1/pt-1',
       originalName: 'pt-final.pdf',
+      url: 'https://storage.example/pt-final.pdf',
     });
 
     await request(httpServer)
-      .post(`/pts/${ptId}/file`)
-      .attach('file', Buffer.from('%PDF-1.4 test'), {
-        filename: 'pt-final.pdf',
-        contentType: 'application/pdf',
-      })
+      .post(`/pts/${ptId}/generate-final-pdf`)
+      .expect(201)
+      .expect(({ body }) => {
+        const payload = body as { generated?: boolean; hasFinalPdf?: boolean };
+        expect(payload.generated).toBe(true);
+        expect(payload.hasFinalPdf).toBe(true);
+      });
+
+    expect(ptsService.generateFinalPdf).toHaveBeenCalledWith(ptId, 'user-1');
+  });
+
+  it('usa req.user.id como fallback explícito em /pts/:id/generate-final-pdf', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    currentUser = { id: 'legacy-user-1' };
+    ptsService.generateFinalPdf.mockResolvedValue({
+      entityId: ptId,
+      generated: false,
+      hasFinalPdf: true,
+      availability: 'ready',
+      message: 'PDF final disponível.',
+      fileKey: 'documents/company-1/pts/sites/site-1/pt-1/pt-final.pdf',
+      folderPath: 'documents/company-1/pts/sites/site-1/pt-1',
+      originalName: 'pt-final.pdf',
+      url: 'https://storage.example/pt-final.pdf',
+    });
+
+    await request(httpServer)
+      .post(`/pts/${ptId}/generate-final-pdf`)
       .expect(201);
 
-    expect(ptsService.attachPdf).toHaveBeenCalledWith(
+    expect(ptsService.generateFinalPdf).toHaveBeenCalledWith(
       ptId,
-      expect.objectContaining({
-        originalname: 'pt-final.pdf',
-      }),
       'legacy-user-1',
     );
   });
 
-  it('retorna 400 quando a PT ainda nao esta aprovada para anexo final', async () => {
+  it('retorna 400 quando a PT ainda nao esta aprovada para geracao do PDF final', async () => {
     const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
-    ptsService.attachPdf.mockRejectedValue(
+    ptsService.generateFinalPdf.mockRejectedValue(
       new BadRequestException(
-        'A PT precisa estar aprovada antes do anexo do PDF final.',
+        'A PT precisa estar aprovada, encerrada ou expirada antes da emissão do PDF final.',
       ),
     );
 
     await request(httpServer)
-      .post(`/pts/${ptId}/file`)
-      .attach('file', Buffer.from('%PDF-1.4 test'), {
-        filename: 'pt-final.pdf',
-        contentType: 'application/pdf',
-      })
+      .post(`/pts/${ptId}/generate-final-pdf`)
       .expect(400)
       .expect(({ body }) => {
         const payload = body as { message?: string };
         expect(payload.message).toBe(
-          'A PT precisa estar aprovada antes do anexo do PDF final.',
+          'A PT precisa estar aprovada, encerrada ou expirada antes da emissão do PDF final.',
         );
       });
 
-    expect(ptsService.attachPdf).toHaveBeenCalledWith(
-      ptId,
-      expect.any(Object),
-      'user-1',
+    expect(ptsService.generateFinalPdf).toHaveBeenCalledWith(ptId, 'user-1');
+  });
+
+  it('configura timeout, throttle e permissões em generate-final-pdf e draft-pdf', () => {
+    const generateHandler = Object.getOwnPropertyDescriptor(
+      PtsController.prototype,
+      'generateFinalPdf',
+    )?.value as object;
+    const draftHandler = Object.getOwnPropertyDescriptor(
+      PtsController.prototype,
+      'getDraftPdf',
+    )?.value as object;
+
+    const getThrottleRpm = (target: object, key: string) =>
+      (
+        Reflect.getMetadata(key, target) as
+          { requestsPerMinute?: unknown } | undefined
+      )?.requestsPerMinute;
+
+    expect(Reflect.getMetadata(REQUEST_TIMEOUT_KEY, generateHandler)).toBe(
+      180000,
     );
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, generateHandler)).toEqual([
+      'can_manage_pt',
+    ]);
+    expect(typeof getThrottleRpm(generateHandler, USER_THROTTLE_KEY)).toBe(
+      'number',
+    );
+    expect(typeof getThrottleRpm(generateHandler, TENANT_THROTTLE_KEY)).toBe(
+      'number',
+    );
+
+    expect(Reflect.getMetadata(REQUEST_TIMEOUT_KEY, draftHandler)).toBe(180000);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, draftHandler)).toEqual([
+      'can_view_pt',
+    ]);
+    expect(typeof getThrottleRpm(draftHandler, USER_THROTTLE_KEY)).toBe(
+      'number',
+    );
+    expect(typeof getThrottleRpm(draftHandler, TENANT_THROTTLE_KEY)).toBe(
+      'number',
+    );
+    void TenantThrottle;
+  });
+
+  it('retorna a prévia de rascunho da PT como application/pdf e consome rate limit de leitura', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    ptsService.generateDraftPdf.mockResolvedValue({
+      buffer: Buffer.from('%PDF-1.4 draft preview'),
+      filename: 'PT_PT-001_10-07-2026.pdf',
+    });
+
+    const response = await request(httpServer)
+      .get(`/pts/${ptId}/draft-pdf`)
+      .expect(200);
+
+    expect(response.headers['content-type']).toContain('application/pdf');
+    expect(response.headers['content-disposition']).toContain(
+      'PT_PT-001_10-07-2026.pdf',
+    );
+    expect(Buffer.from(response.body as Buffer).toString('latin1')).toContain(
+      '%PDF-1.4 draft preview',
+    );
+    expect(pdfRateLimitService.checkDownloadLimit).toHaveBeenCalledWith(
+      'user-1',
+      expect.any(String),
+    );
+    expect(ptsService.generateDraftPdf).toHaveBeenCalledWith(ptId);
   });
 
   it('nao consome o rate limit ao abrir os dados da PT', async () => {

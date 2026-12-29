@@ -130,7 +130,10 @@
 | POST | `/pts/:id/reject` | Rejeitar PT | Supervisor+ |
 | POST | `/pts/:id/pre-approval-review` | Revisão pré-aprovação (aceita apenas `{ stage, checklist? }` e retorna 400 se o cliente enviar campos computados como `readyForRelease` ou `blockers`; servidor recalcula prontidão, contadores, bloqueios e `workerStatuses`) | TST+ |
 | GET | `/pts/:id/pre-approval-history` | Histórico de pré-aprovações auditáveis | Autenticado |
-| POST | `/pts/:id/file` | Anexar PDF | TST+ |
+| GET | `/pts/:id/pdf` | Acesso ao PDF final governado armazenado (URL assinada) | Autenticado |
+| GET | `/pts/:id/draft-pdf` | Prévia em rascunho gerada pelo servidor (`RASCUNHO`, sem gravação nem QR) | Autenticado |
+| POST | `/pts/:id/generate-final-pdf` | Gerar e registrar PDF final oficial da PT no servidor (idempotente: retorna `generated: true/false`) | TST+ |
+| POST | `/pts/:id/file` | Descontinuado (`410 Gone`; usar `/pts/:id/generate-final-pdf`) | TST+ |
 | PATCH | `/pts/:id/approval-rules` | Regras de aprovação | Admin |
 
 ## ARRs (`/arrs`)

@@ -1,4 +1,4 @@
-import api from '@/lib/api';
+import api, { TIMEOUT_PDF } from '@/lib/api';
 import type { GovernedPdfAccessResponse } from '@/lib/api/generated/governed-contracts.client';
 import { AxiosError } from 'axios';
 import { User } from './usersService';
@@ -671,13 +671,26 @@ export const ptsService = {
     });
   },
 
-  attachFile: async (id: string, file: File) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const response = await api.post(`/pts/${id}/file`, formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
+  generateFinalPdf: async (id: string) => {
+    const response = await api.post<PtPdfAccessResponse & { generated: boolean }>(
+      `/pts/${id}/generate-final-pdf`,
+      {},
+      { timeout: TIMEOUT_PDF },
+    );
     return response.data;
+  },
+
+  downloadDraftPdf: async (id: string): Promise<{ blob: Blob; filename: string }> => {
+    const response = await api.get<Blob>(`/pts/${id}/draft-pdf`, {
+      responseType: 'blob',
+      timeout: TIMEOUT_PDF,
+    });
+    const disposition = String(response.headers?.['content-disposition'] || '');
+    const match = /filename\*?=(?:UTF-8'')?["']?([^"';\n]+)["']?/i.exec(disposition);
+    return {
+      blob: response.data,
+      filename: match?.[1]?.trim() || `PT_${id}.pdf`,
+    };
   },
 
   getPdfAccess: async (id: string) => {
