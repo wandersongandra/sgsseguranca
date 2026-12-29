@@ -1875,15 +1875,20 @@ export class PtsService {
   }> {
     const pt = await this.findOne(id);
     const documentCode = this.buildPtDocumentCode(pt);
-    let token: string | null;
+    const finalPdfHash = pt.final_pdf_hash_sha256 ?? null;
 
     try {
-      token = await this.publicValidationGrantService.issueToken({
+      const token = await this.publicValidationGrantService.issueToken({
         code: documentCode,
         companyId: pt.company_id,
         portal: 'pt_public_validation',
         documentId: pt.id,
       });
+      return {
+        documentCode,
+        finalPdfHash,
+        token,
+      };
     } catch (error) {
       this.logger.warn({
         event: 'pt_validation_token_unavailable',
@@ -1895,8 +1900,8 @@ export class PtsService {
 
     return {
       documentCode,
-      finalPdfHash: pt.final_pdf_hash_sha256 ?? null,
-      token,
+      finalPdfHash,
+      token: null,
     };
   }
 

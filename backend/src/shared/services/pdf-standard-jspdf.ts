@@ -748,12 +748,12 @@ export function applyStandardDraftWatermark(doc: jsPDF): void {
       pageWidth / 2 - (textWidth / 2) * cos45 + (capHeightMm / 2) * cos45;
     const startY =
       pageHeight / 2 + (textWidth / 2) * cos45 + (capHeightMm / 2) * cos45;
-    if (docWithGState.GState && docWithGState.setGState) {
-      docWithGState.setGState(new docWithGState.GState({ opacity: 0.15 }));
+    if (docWithGState.GState) {
+      docWithGState.setGState?.(new docWithGState.GState({ opacity: 0.15 }));
     }
     doc.text(watermarkText, startX, startY, { angle: 45 });
-    if (docWithGState.GState && docWithGState.setGState) {
-      docWithGState.setGState(new docWithGState.GState({ opacity: 1 }));
+    if (docWithGState.GState) {
+      docWithGState.setGState?.(new docWithGState.GState({ opacity: 1 }));
     }
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(7);
