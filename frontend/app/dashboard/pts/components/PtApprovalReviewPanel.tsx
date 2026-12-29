@@ -12,8 +12,9 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { PtApprovalRules } from '@/services/ptsService';
+import { isClosedPtStatus } from '@/lib/pt-display';
 import { PtReadinessPanel } from './PtReadinessPanel';
-import { buildPtEditFocusHref } from './pt-approval-focus';
+import { buildPtEditFocusHref, type PtFocusTarget } from './pt-approval-focus';
 
 export type PtApprovalWorkerReview = {
   userId: string;
@@ -27,6 +28,7 @@ export type PtApprovalWorkerReview = {
 export type PtApprovalReview = {
   readyForRelease: boolean;
   blockers: string[];
+  blockerTargets?: Record<string, PtFocusTarget>;
   unansweredChecklistItems: number;
   adverseChecklistItems: number;
   pendingSignatures: number;
@@ -44,6 +46,7 @@ export type PtApprovalChecklistState = {
 
 type PtApprovalReviewPanelProps = {
   ptId: string;
+  ptStatus?: string | null;
   review: PtApprovalReview;
   checklist: PtApprovalChecklistState;
   confirming: boolean;
@@ -78,6 +81,7 @@ const approvalChecklistLabels: Array<{
 
 export function PtApprovalReviewPanel({
   ptId,
+  ptStatus,
   review,
   checklist,
   confirming,
@@ -85,6 +89,7 @@ export function PtApprovalReviewPanel({
   onConfirm,
   onDismiss,
 }: PtApprovalReviewPanelProps) {
+  const isClosed = isClosedPtStatus(ptStatus);
   const activeRules = review.rules
     ? Object.entries(review.rules).filter(([, enabled]) => Boolean(enabled))
     : [];
@@ -107,6 +112,7 @@ export function PtApprovalReviewPanel({
       <CardContent className="mt-0 space-y-4">
         <PtReadinessPanel
           readyForRelease={review.readyForRelease}
+          status={ptStatus}
           blockers={review.blockers}
           unansweredChecklistItems={review.unansweredChecklistItems}
           adverseChecklistItems={review.adverseChecklistItems}
@@ -114,7 +120,7 @@ export function PtApprovalReviewPanel({
           hasRapidRiskBlocker={review.hasRapidRiskBlocker}
         />
 
-        {review.blockers.length > 0 ? (
+        {!isClosed && review.blockers.length > 0 ? (
           <div className="space-y-3">
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--ds-color-text-secondary)]">
               Corrigir bloqueios na PT
@@ -123,7 +129,11 @@ export function PtApprovalReviewPanel({
               {review.blockers.map((blocker) => (
                 <Link
                   key={blocker}
-                  href={buildPtEditFocusHref(ptId, blocker)}
+                  href={buildPtEditFocusHref(
+                    ptId,
+                    blocker,
+                    review.blockerTargets?.[blocker],
+                  )}
                   className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-default)] bg-[color:var(--ds-color-surface-muted)]/40 px-3 py-3 text-sm text-[var(--ds-color-text-primary)] motion-safe:transition-all hover:border-[var(--ds-color-action-primary)]/40 hover:bg-[color:var(--ds-color-surface-muted)]/60"
                 >
                   <span className="block font-medium">{blocker}</span>

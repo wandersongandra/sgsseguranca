@@ -847,4 +847,87 @@ describe('usePts mutation safety', () => {
       reasons: ['1 executante sem assinatura'],
     });
   });
+
+  it('usa singular e plural corretos para assinaturas pendentes na prévia de aprovação', async () => {
+    const { PT_CHECKLIST_CATALOG, PT_CHECKLIST_FIELDS } = await import('@/lib/pt-checklist-rules');
+    const { usersService } = await import('@/services/usersService');
+    (usersService.getWorkerTimelineById as jest.Mock).mockResolvedValue({
+      status: { blocked: false, reasons: [] },
+    });
+
+    const checklists = Object.fromEntries(
+      PT_CHECKLIST_FIELDS.map((field) => [
+        field,
+        PT_CHECKLIST_CATALOG[field].map((def) => ({
+          id: def.id,
+          pergunta: def.pergunta,
+          ...(def.section ? { section: def.section } : {}),
+          ...(def.secao ? { secao: def.secao } : {}),
+          resposta:
+            field === 'recomendacoes_gerais_checklist'
+              ? 'Ciente'
+              : def.kind === 'hazard' || def.requiresCategoryOnYes
+                ? 'Não'
+                : def.dependsOn
+                  ? 'Não aplicável'
+                  : 'Sim',
+        })),
+      ]),
+    );
+
+    mockFindByDocument.mockResolvedValue([]);
+    mockFindOne.mockResolvedValueOnce({
+      id: 'pt-sig-1',
+      numero: 'PT-SIG-1',
+      titulo: 'PT com 1 pendente',
+      status: 'Pendente',
+      company_id: 'company-a',
+      site_id: 'site-a',
+      responsavel_id: 'resp-1',
+      executantes: [{ id: 'exec-1', nome: 'Executor 1' }],
+      trabalho_altura: false,
+      eletricidade: false,
+      trabalho_quente: false,
+      espaco_confinado: false,
+      escavacao: false,
+      ...checklists,
+    });
+
+    const { result } = renderHook(() => usePts());
+    await waitFor(() => expect(mockFindPaginated).toHaveBeenCalled());
+
+    await act(async () => {
+      await result.current.handlePrepareApproval('pt-sig-1');
+    });
+    expect(result.current.approvalReviewById['pt-sig-1']?.blockers).toContain(
+      '1 assinatura pendente.',
+    );
+
+    mockFindOne.mockResolvedValueOnce({
+      id: 'pt-sig-2',
+      numero: 'PT-SIG-2',
+      titulo: 'PT com 2 pendentes',
+      status: 'Pendente',
+      company_id: 'company-a',
+      site_id: 'site-a',
+      responsavel_id: 'resp-1',
+      executantes: [
+        { id: 'exec-1', nome: 'Executor 1' },
+        { id: 'exec-2', nome: 'Executor 2' },
+      ],
+      trabalho_altura: false,
+      eletricidade: false,
+      trabalho_quente: false,
+      espaco_confinado: false,
+      escavacao: false,
+      ...checklists,
+    });
+
+    await act(async () => {
+      await result.current.handlePrepareApproval('pt-sig-2');
+    });
+    expect(result.current.approvalReviewById['pt-sig-2']?.blockers).toContain(
+      '2 assinaturas pendentes.',
+    );
+  });
 });

@@ -36,6 +36,12 @@ import {
 import { PublicValidationGrantService } from '../../../shared/services/public-validation-grant.service';
 import { buildPublicValidationUrl } from '../../../shared/security/public-app-origin.util';
 import { AprWorkflowLockService } from './apr-workflow-lock.service';
+import {
+  formatAprActivityTypeLabel,
+  formatAprControlHierarchyLabel,
+  formatAprResidualRiskLabel,
+  formatAprRoleLabel,
+} from './apr-pdf-labels';
 import { AprLog } from '../entities/apr-log.entity';
 import { AprRiskEvidence } from '../entities/apr-risk-evidence.entity';
 import { Apr, AprStatus } from '../entities/apr.entity';
@@ -722,7 +728,7 @@ export class AprsPdfService {
       ['EPI', item.epi],
       ['Permissão', item.permissao_trabalho],
       ['NRs / normas', item.normas_relacionadas],
-      ['Hierarquia', item.hierarquia_controle],
+      ['Hierarquia', formatAprControlHierarchyLabel(item.hierarquia_controle)],
       ['Responsável', item.responsavel],
       ['Prazo', item.prazo ? this.formatAprDisplayDate(item.prazo, '-') : null],
       ['Status', item.status_acao],
@@ -1129,7 +1135,10 @@ export class AprsPdfService {
         value: apr.is_modelo_padrao ? 'Sim' : null,
       },
       { label: 'APR anterior', value: apr.parent_apr_id },
-      { label: 'Tipo de atividade', value: apr.tipo_atividade },
+      {
+        label: 'Tipo de atividade',
+        value: formatAprActivityTypeLabel(apr.tipo_atividade),
+      },
       { label: 'Frente de trabalho', value: apr.frente_trabalho },
       { label: 'Área de risco', value: apr.area_risco },
       { label: 'Turno', value: apr.turno },
@@ -1143,7 +1152,10 @@ export class AprsPdfService {
       { label: 'Severidade global', value: apr.severity },
       { label: 'Exposição global', value: apr.exposure },
       { label: 'Risco inicial', value: apr.initial_risk },
-      { label: 'Risco residual', value: apr.residual_risk },
+      {
+        label: 'Risco residual',
+        value: formatAprResidualRiskLabel(apr.residual_risk),
+      },
       { label: 'Descrição de controle', value: apr.control_description },
       {
         label: 'Evidência de controle',
@@ -1437,7 +1449,7 @@ export class AprsPdfService {
                       <tr>
                         <td>${this.escapeHtml(step.level_order)}</td>
                         <td>${this.escapeHtml(step.title)}</td>
-                        <td>${this.escapeHtml(step.approver_role)}</td>
+                        <td>${this.escapeHtml(formatAprRoleLabel(step.approver_role))}</td>
                         <td>
                           <span class="status-tag status-tag--${stepStatus.tone}">${this.escapeHtml(stepStatus.label)}</span>
                         </td>

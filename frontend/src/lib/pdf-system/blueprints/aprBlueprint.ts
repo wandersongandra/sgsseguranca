@@ -2,7 +2,14 @@ import type { Apr } from "@/services/aprsService";
 import type { Signature } from "@/services/signaturesService";
 import type { CellHookData, HookData } from "jspdf-autotable";
 import type { AutoTableFn, PdfContext } from "../core/types";
-import { formatDate, sanitize } from "../core/format";
+import {
+  formatAprActivityTypeLabel,
+  formatControlHierarchyLabel,
+  formatDate,
+  formatResidualRiskLabel,
+  formatRoleLabel,
+  sanitize,
+} from "../core/format";
 import { decorateCurrentPage, ensureSpace, moveY } from "../core/grid";
 import { drawEvidenceGallery, drawGovernanceClosingBlock } from "../components";
 import { drawRiskTable } from "../tables";
@@ -124,6 +131,10 @@ function autoTableHeadStyles() {
   };
 }
 
+function optionalText(value?: string | null) {
+  return value || undefined;
+}
+
 function normalizeRiskLabel(value: unknown): string {
   return String(value || "")
     .normalize("NFD")
@@ -132,31 +143,14 @@ function normalizeRiskLabel(value: unknown): string {
     .trim();
 }
 
-function formatResidualRiskLabel(value?: string | null): string {
-  const key = normalizeRiskLabel(value);
-  const labels: Record<string, string> = {
-    low: "Baixo",
-    baixo: "Baixo",
-    medium: "Médio",
-    medio: "Médio",
-    high: "Alto",
-    alto: "Alto",
-    critical: "Crítico",
-    critico: "Crítico",
-    aceitavel: "Aceitável",
-    atencao: "Atenção",
-    substancial: "Substancial",
-  };
-  return labels[key] ?? sanitize(value);
-}
-
-function optionalText(value?: string | null) {
-  return value || undefined;
-}
-
 function buildAprExtraOperationalPairs(apr: Apr): [string, string][] {
   const candidates: Array<[string, string | null | undefined]> = [
-    ["Tipo de atividade:", apr.tipo_atividade],
+    [
+      "Tipo de atividade:",
+      apr.tipo_atividade
+        ? formatAprActivityTypeLabel(apr.tipo_atividade)
+        : undefined,
+    ],
     ["Frente de trabalho:", apr.frente_trabalho],
     ["Área de risco:", apr.area_risco],
     ["Turno:", apr.turno],
@@ -945,7 +939,7 @@ function drawAprApprovalStepsHistory(
     body: sortedSteps.map((step) => [
       String(step.level_order ?? ""),
       sanitize(step.title),
-      sanitize(step.approver_role),
+      formatRoleLabel(step.approver_role),
       APR_STEP_STATUS_LABEL[step.status ?? ""] ?? sanitize(step.status),
       step.decided_at ? formatBrDateTimeForPdf(step.decided_at) : "-",
       sanitize(resolveSafeDisplayNameForPdf(step.approver_user?.nome, "-")),
@@ -1103,7 +1097,7 @@ export function resolveAprRiskRows(apr: Apr) {
         control: [
           item.medidas_prevencao ? `Medidas: ${item.medidas_prevencao}` : "",
           item.hierarquia_controle
-            ? `Hierarquia: ${item.hierarquia_controle}`
+            ? `Hierarquia: ${formatControlHierarchyLabel(item.hierarquia_controle)}`
             : "",
           item.epc ? `EPC: ${item.epc}` : "",
           item.epi ? `EPI: ${item.epi}` : "",

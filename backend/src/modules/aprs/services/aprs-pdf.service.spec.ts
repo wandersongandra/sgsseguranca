@@ -752,4 +752,82 @@ describe('AprsPdfService', () => {
       documentGovernanceService.registerFinalDocument,
     ).not.toHaveBeenCalled();
   });
+
+  it('traduz residual_risk, tipo_atividade, hierarquia_controle e approver_role no HTML do PDF da APR', async () => {
+    for (const [code, label] of [
+      ['LOW', 'Baixo'],
+      ['MEDIUM', 'Médio'],
+      ['HIGH', 'Alto'],
+      ['CRITICAL', 'Crítico'],
+    ] as const) {
+      (pdfService.generateFromHtml as jest.Mock).mockClear();
+
+      aprRepository.findOne
+        .mockResolvedValueOnce({
+          id: `apr-${code}`,
+          company_id: 'company-1',
+          pdf_file_key: null,
+          pdf_folder_path: null,
+          pdf_original_name: null,
+        })
+        .mockResolvedValueOnce({
+          id: `apr-${code}`,
+          company_id: 'company-1',
+          site_id: 'site-1',
+          titulo: `APR ${code}`,
+          numero: `APR-${code}`,
+          status: AprStatus.APROVADA,
+          data_inicio: '2026-05-22',
+          data_fim: '2026-05-23',
+          tipo_atividade: 'trabalho_altura',
+          residual_risk: code,
+          pdf_file_key: null,
+          is_modelo: false,
+          participants: [{ id: 'user-1', nome: 'Maria' }],
+          company: { razao_social: 'Empresa Teste', cnpj: '11222333000181' },
+          site: { nome: 'Obra Centro' },
+          elaborador: { nome: 'Maria' },
+          risk_items: [
+            {
+              id: 'ri-1',
+              atividade: 'Montagem',
+              agente_ambiental: 'Altura',
+              condicao_perigosa: 'Borda desprotegida',
+              hierarquia_controle: 'epc',
+            },
+          ],
+          approval_steps: [
+            {
+              level_order: 1,
+              title: 'Aprovação executiva',
+              approver_role: 'SUPER_ADMIN',
+              status: 'approved',
+              decided_at: '2026-05-22T14:00:00.000Z',
+            },
+          ],
+        })
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: `apr-${code}`,
+          company_id: 'company-1',
+          site_id: 'site-1',
+          pdf_file_key: `documents/company-1/aprs/apr-${code}/apr-final.pdf`,
+          pdf_folder_path: 'aprs/company-1',
+          pdf_original_name: `APR-${code}_v1.pdf`,
+        });
+
+      await service.generateFinalPdf(`apr-${code}`, 'user-1');
+
+      const [html] = (pdfService.generateFromHtml as jest.Mock).mock
+        .calls[0] as [string];
+      expect(html).toContain('Risco residual');
+      expect(html).toContain(label);
+      expect(html).not.toContain(`>${code}<`);
+      expect(html).toContain('Trabalho em Altura');
+      expect(html).not.toContain('trabalho_altura');
+      expect(html).toContain('Controle de engenharia (EPC)');
+      expect(html).toContain('Super Administrador');
+      expect(html).not.toContain('SUPER_ADMIN');
+    }
+  });
 });

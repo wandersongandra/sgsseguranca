@@ -1,8 +1,14 @@
 import {
   buildDocumentCode,
   buildValidationUrl,
+  formatAprActivityTypeLabel,
+  formatCatAttachmentCategoryLabel,
+  formatCatTipoLabel,
+  formatControlHierarchyLabel,
   formatDate,
   formatDateTime,
+  formatResidualRiskLabel,
+  formatRoleLabel,
   normalizeWinAnsiText,
   sanitize,
 } from './format';
@@ -128,5 +134,36 @@ describe('T5 WinAnsi glyph fallback (normalizeWinAnsiText)', () => {
       'Checklist OK -> aprovado',
     );
     expect(storedRecord).toEqual(snapshot);
+  });
+});
+
+describe('Portuguese enum/code label formatters', () => {
+  it('traduz risco residual e preserva fallback', () => {
+    expect(formatResidualRiskLabel('LOW')).toBe('Baixo');
+    expect(formatResidualRiskLabel('MEDIUM')).toBe('Médio');
+    expect(formatResidualRiskLabel('HIGH')).toBe('Alto');
+    expect(formatResidualRiskLabel('CRITICAL')).toBe('Crítico');
+    expect(formatResidualRiskLabel(null)).toBe('-');
+    expect(formatResidualRiskLabel('Customizado')).toBe('Customizado');
+  });
+
+  it('traduz tipo de atividade, hierarquia de controle, CAT e papéis', () => {
+    expect(formatAprActivityTypeLabel('trabalho_altura')).toBe('Trabalho em Altura');
+    expect(formatAprActivityTypeLabel('eletrica')).toBe('Serviços Elétricos');
+    expect(formatAprActivityTypeLabel('manutencao_mecanica')).toBe(
+      'Manutenção Mecânica',
+    );
+    expect(formatControlHierarchyLabel('epc')).toBe('Controle de engenharia (EPC)');
+    expect(formatControlHierarchyLabel('administrativo')).toBe(
+      'Controle administrativo',
+    );
+    expect(formatCatTipoLabel('tipico')).toBe('Acidente típico');
+    expect(formatCatTipoLabel('trajeto')).toBe('Acidente de trajeto');
+    expect(formatCatAttachmentCategoryLabel('abertura')).toBe('Abertura');
+    expect(formatCatAttachmentCategoryLabel('investigacao')).toBe('Investigação');
+    expect(formatRoleLabel('SUPER_ADMIN')).toBe('Super Administrador');
+    expect(formatRoleLabel('Técnico de Segurança do Trabalho (TST)')).toBe(
+      'Técnico de Segurança do Trabalho (TST)',
+    );
   });
 });

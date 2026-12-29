@@ -8,6 +8,10 @@ import {
 } from '../test/flows/synthetic-identifiers';
 import { SYNTHETIC_SIGNATURE_DATA_URL } from '../test/flows/synthetic-signature';
 import { evaluateTrainingCertificateReadiness } from '../src/modules/trainings/training-certificate-readiness';
+import {
+  PT_CHECKLIST_CATALOG,
+  type PtChecklistFieldName,
+} from '../src/modules/pts/pt-checklist-rules';
 import type { Rdo } from '../../frontend/src/services/rdosService';
 
 // Relógio congelado para todas as amostras de navegador da galeria.
@@ -778,12 +782,44 @@ async function main() {
     ],
   };
 
+  type HomologChecklistOverride = {
+    resposta?: 'Sim' | 'Não' | 'Não aplicável' | 'Ciente';
+    justificativa?: string;
+  };
+
+  const buildHomologPtChecklist = (
+    field: PtChecklistFieldName,
+    overrides: Record<string, HomologChecklistOverride> = {},
+  ) => {
+    const defaultAnswer =
+      field === 'recomendacoes_gerais_checklist' ? 'Ciente' : 'Sim';
+    return PT_CHECKLIST_CATALOG[field].map((def) => {
+      const override = overrides[def.id];
+      const hasOverrideResposta = Boolean(override && 'resposta' in override);
+      const resposta = hasOverrideResposta
+        ? override?.resposta
+        : def.kind === 'hazard'
+          ? 'Não'
+          : defaultAnswer;
+      return {
+        id: def.id,
+        pergunta: def.pergunta,
+        ...(def.section ? { section: def.section } : {}),
+        ...(def.secao ? { secao: def.secao } : {}),
+        ...(resposta !== undefined ? { resposta } : {}),
+        ...(override?.justificativa
+          ? { justificativa: override.justificativa }
+          : {}),
+      };
+    });
+  };
+
   const pt = {
     id: 'pt-homolog-001',
     numero: 'PT-2026-014',
-    titulo: 'Liberacao de trabalho em altura',
+    titulo: 'Liberação de trabalho em altura',
     descricao:
-      'Permissao para troca de luminarias em area industrial com necessidade de acesso em altura e desligamento local.',
+      'Permissão para troca de luminárias em área industrial com necessidade de acesso em altura e desligamento local.',
     data_hora_inicio: FROZEN_CLOCK_ISO,
     data_hora_fim: isoOffset(6 * 3600000),
     status: 'Encerrada',
@@ -794,26 +830,34 @@ async function main() {
     },
     site_id: 'SITE-001',
     site: { nome: 'Unidade Sintética Norte' },
+    apr_id: apr.id,
+    apr: { numero: apr.numero, titulo: apr.titulo },
     responsavel_id: 'USR-002',
     responsavel: { nome: 'Responsável Sintético 01' },
     executantes: [
-      { nome: 'Pessoa Fictícia 03' },
-      { nome: 'Pessoa Fictícia 04' },
+      { id: 'USR-003', nome: 'Pessoa Fictícia 03' },
+      { id: 'USR-004', nome: 'Pessoa Fictícia 04' },
     ],
     trabalho_altura: true,
     espaco_confinado: true,
     trabalho_quente: false,
     eletricidade: true,
     escavacao: false,
+    probability: 3,
+    severity: 4,
+    exposure: 1,
+    initial_risk: 12,
+    residual_risk: 'HIGH',
+    control_evidence: true,
     contato_emergencia: 'Brigada interna — ramal sintético 000',
-    ponto_encontro: 'Portaria principal — area de concentracao',
+    ponto_encontro: 'Portaria principal — área de concentração',
     plano_resgate:
-      'Equipe de resgate propria treinada em NR-33, com tripé, guincho e conjunto autonomo de ar posicionados na entrada. Tempo de resposta estimado: 3 minutos.',
+      'Equipe de resgate própria treinada em NR-33, com tripé, guincho e conjunto autônomo de ar posicionados na entrada. Tempo de resposta estimado: 3 minutos.',
     vigia_nome: 'Pessoa Fictícia 05',
     epis_obrigatorios: [
       'Cinto paraquedista',
       'Capacete com jugular',
-      'Detector multigas portatil',
+      'Detector multigás portátil',
       'Luva isolante classe 0',
     ],
     medicoes_atmosfericas: [
@@ -851,13 +895,13 @@ async function main() {
     fotos_evidencia: [
       {
         ref: 'gst:pt-photo:homolog-antes',
-        legenda: 'Area isolada e sinalizada antes do inicio',
+        legenda: 'Área isolada e sinalizada antes do início',
         fase: 'antes',
         uploaded_at: isoOffset(-5 * 3600000),
       },
       {
         ref: 'gst:pt-photo:homolog-depois',
-        legenda: 'Area limpa e desmobilizada apos a atividade',
+        legenda: 'Área limpa e desmobilizada após a atividade',
         fase: 'depois',
         uploaded_at: FROZEN_CLOCK_ISO,
       },
@@ -866,441 +910,115 @@ async function main() {
     data_hora_real_fim: isoOffset(5 * 3600000),
     condicao_area_encerramento: 'Limpa e liberada',
     observacoes_encerramento:
-      'Bloqueios removidos, sistema reenergizado e area devolvida a operacao sem pendencias.',
-    trabalho_espaco_confinado_checklist: [
-      {
-        id: 'entrada',
-        section: 'Entrada',
-        pergunta: 'A entrada e permitida?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'entrada_sinalizada_controlada',
-        section: 'Entrada',
-        pergunta:
-          'A entrada do espaco confinado esta identificada, isolada e com sinalizacao visivel sobre a condicao de acesso?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'meios_acesso',
-        section: 'Entrada',
-        pergunta: 'Foram fornecidos meios de acesso (por exemplo, escadas)?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'pt_quente_emitida',
-        section: 'Entrada',
-        pergunta:
-          'Se trabalhos a quente foram realizados no espaco confinado, foi emitida Permissao para Trabalhos a Quente?',
-        resposta: 'Nao aplicavel',
-      },
-      {
-        id: 'instrumentos_calibrados',
-        section: 'Teste de atmosfera',
-        pergunta:
-          'Os instrumentos usados nos testes atmosfericos estao corretamente calibrados?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'atmosfera_testada_antes',
-        section: 'Teste de atmosfera',
-        pergunta:
-          'A atmosfera no espaco confinado foi testada antes da entrada?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'testador_autorizado',
-        section: 'Teste de atmosfera',
-        pergunta:
-          'Os testes de gas sao realizados por testador de gas autorizado?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'oxigenio_faixa',
-        section: 'Teste de atmosfera',
-        pergunta:
-          'O oxigenio estava pelo menos a 19,5% e nao ultrapassou 23,5%?',
-        resposta: 'Sim',
-        justificativa: 'Medido com detector calibrado',
-      },
-      {
-        id: 'gases_limites',
-        section: 'Teste de atmosfera',
-        pergunta:
-          'Os gases toxicos, inflamaveis ou asfixiantes estavam dentro dos limites exigidos?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'monitoramento_durante',
-        section: 'Monitoramento',
-        pergunta:
-          'A atmosfera no espaco sera monitorada enquanto o trabalho estiver em andamento?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'monitoramento_continuo',
-        section: 'Monitoramento',
-        pergunta: 'Monitoramento continuo?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'monitoramento_periodico',
-        section: 'Monitoramento',
-        pergunta: 'Monitoramento periodico?',
-        resposta: 'Nao aplicavel',
-      },
-      {
-        id: 'espaco_limpo',
-        section: 'Limpeza / Ventilacao',
-        pergunta: 'O espaco foi limpo antes da entrada?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'espaco_vaporizado',
-        section: 'Limpeza / Ventilacao',
-        pergunta: 'O espaco foi vaporizado? Se sim, foi permitido esfriar?',
-        resposta: 'Nao aplicavel',
-      },
-      {
-        id: 'espaco_ventilado',
-        section: 'Limpeza / Ventilacao',
-        pergunta: 'O espaco foi ventilado antes da entrada?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'ventilacao_continua',
-        section: 'Limpeza / Ventilacao',
-        pergunta:
-          'A ventilacao sera continua durante a ocupacao do espaco confinado?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'entrada_ar_segura',
-        section: 'Limpeza / Ventilacao',
-        pergunta:
-          'A entrada de ar para ventilacao esta em area livre de substancias perigosas?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'reteste_antes_entrada',
-        section: 'Limpeza / Ventilacao',
-        pergunta:
-          'Se a atmosfera era inaceitavel e ventilada, foi feito RETESTE antes da entrada?',
-        resposta: 'Nao aplicavel',
-      },
-      {
-        id: 'isolamento_sistemas',
-        section: 'Isolamento',
-        pergunta:
-          'O espaco esta isolado de outros sistemas e/ou fontes de energia?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'bloqueio_eletrico',
-        section: 'Isolamento',
-        pergunta: 'Os equipamentos eletricos estao bloqueados?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'desconexoes_quando_possivel',
-        section: 'Isolamento',
-        pergunta: 'Sao usadas desconexoes quando possivel?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'bloqueio_mecanico',
-        section: 'Isolamento',
-        pergunta:
-          'Equipamentos mecanicos estao bloqueados/obstruidos/desconectados quando necessario?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'linhas_tampadas_drenadas',
-        section: 'Isolamento',
-        pergunta: 'As linhas sob pressao sao tampadas e drenadas?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'epi_especial',
-        section: 'Equipamento / Protecao respiratoria',
-        pergunta:
-          'Sao permitidas roupas/EPIs especiais (botas, uniformes quimicos, oculos etc.)?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'ferramentas_especiais',
-        section: 'Equipamento / Protecao respiratoria',
-        pergunta:
-          'Sao necessarias ferramentas especiais (a prova de faisca, baixa tensao)?',
-        resposta: 'Nao',
-      },
-      {
-        id: 'protecao_respiratoria_disponivel',
-        section: 'Equipamento / Protecao respiratoria',
-        pergunta:
-          'A protecao respiratoria necessaria esta disponivel conforme avaliacao de riscos?',
-        resposta: 'Nao aplicavel',
-      },
-      {
-        id: 'protecao_respiratoria_adequada',
-        section: 'Equipamento / Protecao respiratoria',
-        pergunta: 'A protecao respiratoria disponivel e adequada?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'treinamento_entrada',
-        section: 'Capacitacao',
-        pergunta:
-          'Colaboradores designados para entrar no espaco confinado foram treinados adequadamente?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'treinamento_respiratoria',
-        section: 'Capacitacao',
-        pergunta:
-          'Colaboradores foram treinados no uso da protecao respiratoria necessaria?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'primeiros_socorros_rcp',
-        section: 'Capacitacao',
-        pergunta:
-          'A quantidade de pessoas treinadas em primeiros socorros/RCP e adequada?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'pessoal_reserva_suficiente',
-        section: 'Stand-by / Resgate',
-        pergunta:
-          'Ha vigia/stand-by designado em numero suficiente e sem atividade concorrente durante a entrada?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'reserva_treinada',
-        section: 'Stand-by / Resgate',
-        pergunta: 'Os colaboradores de reserva foram treinados adequadamente?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'registro_entrada_saida',
-        section: 'Stand-by / Resgate',
-        pergunta:
-          'A folha de registro de entrada/saida esta disponivel e atualizada?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'comunicacao_constante',
-        section: 'Stand-by / Resgate',
-        pergunta:
-          'Colaboradores de reserva manterao comunicacao visual/auditiva constante com quem esta dentro?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'procedimentos_resgate_disponiveis',
-        section: 'Stand-by / Resgate',
-        pergunta:
-          'Procedimentos de resgate estao disponiveis e podem ser seguidos em emergencia?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'equipamento_resgate_proximo',
-        section: 'Stand-by / Resgate',
-        pergunta:
-          'Equipamento/veiculo de resgate esta disponivel nas proximidades e acessivel?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'responsaveis_resgate_treinados',
-        section: 'Stand-by / Resgate',
-        pergunta: 'Responsaveis pelo resgate sao treinados adequadamente?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'resgate_informado',
-        section: 'Stand-by / Resgate',
-        pergunta:
-          'Responsaveis pelo resgate foram informados sobre a atividade antes do inicio?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'meios_comunicacao_apoio_externo',
-        section: 'Stand-by / Resgate',
-        pergunta:
-          'Estao disponiveis meios de comunicacao e numeros de apoio externo para emergencia?',
-        resposta: 'Sim',
-      },
-    ],
-    trabalho_altura_checklist: [
-      {
-        id: 'parte_solo',
-        pergunta: 'Parte do trabalho pode ser realizada ao nivel do solo?',
-        resposta: 'Nao',
-      },
-      {
-        id: 'colaboradores_aptos',
-        pergunta:
-          'Todos os envolvidos sao aptos, autorizados e treinados para trabalho em altura?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'checklist_telhado',
-        pergunta:
-          'Para atividade em telhados e coberturas, foi executado o CHECKLIST (HSE-FORM-006)?',
-        resposta: 'Nao aplicavel',
-      },
-      {
-        id: 'checklist_escadas',
-        pergunta:
-          'Foi preenchido checklist de seguranca para uso de escadas fixas/portateis ou plataforma elevatoria conforme HSE-PRO-007?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'protecao_area',
-        pergunta:
-          'As protecoes coletivas da area (guarda-corpo, rodape e protecao inferior, quando aplicavel) estao instaladas, integras e eficazes?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'distancia_borda',
-        pergunta:
-          'As pessoas na atividade serao mantidas a mais de 2m de borda nao protegida?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'linha_vida',
-        pergunta:
-          'A linha de vida ou sistema equivalente esta instalado, identificado e com laudo/inspecao vigente disponivel?',
-        resposta: 'Sim',
-        justificativa: 'Conferida antes da tarefa',
-      },
-      {
-        id: 'rotas_sinalizadas',
-        pergunta:
-          'As passarelas e rotas de saida/emergencia estao devidamente sinalizadas?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'retirada_risco',
-        pergunta: 'As pessoas podem ser retiradas da area de risco de queda?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'isolamento_sinalizacao',
-        pergunta:
-          'E obrigatorio o uso de area de isolamento/barreiras e sinalizacao?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'controle_acesso',
-        pergunta:
-          'Todos os riscos de queda e areas restritas foram identificados e controlados para evitar circulacao nao autorizada?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'equipamentos_secundarios',
-        pergunta:
-          'Os elementos do sistema de protecao contra quedas (cinto, talabarte, trava-quedas, mosquetoes etc.) sao adequados a tarefa?',
-        resposta: 'Sim',
-        justificativa: 'Sem avarias visiveis',
-      },
-      {
-        id: 'risco_queda_objetos',
-        pergunta: 'Existe risco de queda de materiais/objetos de altura?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'proximidade_energia',
-        pergunta:
-          'Atividade em altura esta proxima a linhas/equipamentos energizados e foi realizado desligamento conforme NR-10 por profissionais autorizados?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'ferramentas_presilhas',
-        pergunta:
-          'As ferramentas estao presas com cordas/bolsa de seguranca para evitar queda?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'restricao_prevencao_parada',
-        pergunta:
-          'As diferencas entre restricao/prevencao de queda e parada de queda foram identificadas e os equipamentos adequados selecionados?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'requisitos_equipamentos',
-        pergunta:
-          'Os equipamentos para trabalho em altura foram inspecionados antes do uso, estao sem avarias e com certificacao aplicavel?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'cabos_retrateis',
-        pergunta:
-          'Se necessarios cabos retrateis, os pontos de fixacao estao corretamente localizados e seguros?',
-        resposta: 'Nao aplicavel',
-      },
-      {
-        id: 'ancoragem',
-        pergunta:
-          'Os pontos de ancoragem sao adequados, funcionais, em bom estado e com laudos vigentes?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'plano_resgate',
-        pergunta:
-          'Existe plano de resgate compativel com a atividade, equipe e tempo de resposta?',
-        resposta: 'Sim',
-      },
-      {
-        id: 'condicoes_climaticas',
-        pergunta:
-          'Nao ha condicoes impeditivas para a atividade em altura (chuva, ventos fortes, baixa visibilidade, superficies escorregadias, descargas atmosfericas etc.)?',
-        resposta: 'Sim',
-      },
-    ],
-    trabalho_eletrico_checklist: [
-      {
-        id: '1',
-        pergunta: 'Ausencia de tensao confirmada',
-        resposta: 'Sim',
-        justificativa: 'Instrumento aferido',
-      },
-    ],
-    recomendacoes_gerais_checklist: [
-      {
-        id: '1',
-        pergunta:
-          'Estou ciente de que devo interromper a atividade diante de risco grave e iminente.',
-        resposta: 'Ciente',
-      },
-      {
-        id: '2',
-        pergunta:
-          'Mudanca de escopo exige reavaliacao e nova PT antes do reinicio.',
-        resposta: 'Ciente',
-      },
-    ],
-    analise_risco_rapida_checklist: [
-      {
-        id: '1',
-        pergunta: 'Estou ciente dos perigos e riscos desta tarefa?',
-        secao: 'basica',
-        resposta: 'Sim',
-      },
-      {
-        id: '2',
-        pergunta: 'Tenho as competencias e treinamento necessarios?',
-        secao: 'basica',
-        resposta: 'Sim',
-      },
-      {
-        id: '3',
-        pergunta: 'Este trabalho requer permissao especifica adicional?',
-        secao: 'adicional',
-        resposta: 'Nao',
-      },
-    ],
+      'Bloqueios removidos, sistema reenergizado e área devolvida à operação sem pendências.',
+    trabalho_espaco_confinado_checklist: buildHomologPtChecklist(
+      'trabalho_espaco_confinado_checklist',
+      {
+        pt_quente_emitida: {
+          resposta: 'Não aplicável',
+          justificativa: 'Sem serviço a quente previsto neste acesso.',
+        },
+        oxigenio_faixa: {
+          resposta: 'Sim',
+          justificativa: 'O2 medido em 20,9% com detector calibrado.',
+        },
+        monitoramento_periodico: {
+          resposta: 'Não aplicável',
+          justificativa:
+            'Adotado monitoramento contínuo com detector multigás.',
+        },
+        espaco_vaporizado: {
+          resposta: 'Não aplicável',
+          justificativa: 'Linha limpa e purgada com ar comprimido.',
+        },
+        reteste_antes_entrada: {
+          resposta: 'Não aplicável',
+          justificativa:
+            'Atmosfera inicial dentro dos limites desde a primeira leitura.',
+        },
+        ferramentas_especiais: { resposta: 'Não' },
+        protecao_respiratoria_disponivel: {
+          resposta: 'Não aplicável',
+          justificativa: 'Atmosfera normal e ventilação contínua comprovadas.',
+        },
+      },
+    ),
+    trabalho_altura_checklist: buildHomologPtChecklist(
+      'trabalho_altura_checklist',
+      {
+        parte_solo: { resposta: 'Não' },
+        checklist_telhado: {
+          resposta: 'Não aplicável',
+          justificativa:
+            'Atividade executada em plataforma elevatória, sem acesso a telhado.',
+        },
+        checklist_escadas: {
+          resposta: 'Sim',
+          justificativa:
+            'Checklist pré-uso HSE-PRO-007 preenchido para a plataforma.',
+        },
+        linha_vida: {
+          resposta: 'Sim',
+          justificativa: 'Conferida antes da tarefa.',
+        },
+        retirada_risco: { resposta: 'Não' },
+        isolamento_sinalizacao: { resposta: 'Sim' },
+        equipamentos_secundarios: {
+          resposta: 'Sim',
+          justificativa: 'Inspecionados antes do uso e sem avarias.',
+        },
+        risco_queda_objetos: {
+          resposta: 'Sim',
+          justificativa:
+            'Área isolada abaixo da frente de trabalho e ferramentas amarradas.',
+        },
+        proximidade_energia_presente: {
+          resposta: 'Sim',
+          justificativa:
+            'Circuito de iluminação desligado, bloqueado e sinalizado.',
+        },
+        desligamento_nr10_realizado: {
+          resposta: 'Sim',
+          justificativa:
+            'Bloqueio e confirmação de ausência de tensão conforme NR-10.',
+        },
+        cabos_retrateis: {
+          resposta: 'Não aplicável',
+          justificativa:
+            'Utilizado talabarte duplo conectado ao ponto da plataforma.',
+        },
+      },
+    ),
+    trabalho_eletrico_checklist: buildHomologPtChecklist(
+      'trabalho_eletrico_checklist',
+      {
+        nr10_verificacoes: {
+          resposta: 'Sim',
+          justificativa: 'Instrumento aferido e LOTO aplicado.',
+        },
+        instrucoes_especiais: { resposta: 'Não' },
+      },
+    ),
+    recomendacoes_gerais_checklist: buildHomologPtChecklist(
+      'recomendacoes_gerais_checklist',
+    ),
+    analise_risco_rapida_checklist: buildHomologPtChecklist(
+      'analise_risco_rapida_checklist',
+      {
+        controle_prevencao_incendio: {
+          resposta: 'Não aplicável',
+          justificativa: 'Sem uso de chama aberta ou geração de centelhas.',
+        },
+        controle_prevencao_derramamento: {
+          resposta: 'Não aplicável',
+          justificativa:
+            'Sem manuseio de líquidos inflamáveis ou produtos químicos.',
+        },
+        requer_permissao_especifica: { resposta: 'Sim' },
+      },
+    ),
     analise_risco_rapida_observacoes:
-      'Nenhuma condicao incomum identificada no momento da liberacao.',
+      'Nenhuma condição incomum identificada no momento da liberação.',
   };
 
   const ptSignatures = [
@@ -1310,6 +1028,28 @@ async function main() {
       user: {
         nome: pt.responsavel.nome,
         funcao: 'Engenheiro de Segurança do Trabalho',
+      },
+      created_at: FROZEN_CLOCK_ISO,
+      signed_at: FROZEN_CLOCK_ISO,
+      signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
+    },
+    {
+      type: 'drawn',
+      user_id: 'USR-003',
+      user: {
+        nome: 'Pessoa Fictícia 03',
+        funcao: 'Eletricista',
+      },
+      created_at: FROZEN_CLOCK_ISO,
+      signed_at: FROZEN_CLOCK_ISO,
+      signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
+    },
+    {
+      type: 'drawn',
+      user_id: 'USR-004',
+      user: {
+        nome: 'Pessoa Fictícia 04',
+        funcao: 'Montador',
       },
       created_at: FROZEN_CLOCK_ISO,
       signed_at: FROZEN_CLOCK_ISO,
@@ -2328,7 +2068,46 @@ async function main() {
 
   // --- Variantes de rascunho e sem logo ---
   currentDocument = 'pt-template-rascunho.pdf';
-  const ptDraft = { ...pt, status: 'Pendente' };
+  const ptDraft = {
+    ...pt,
+    status: 'Pendente',
+    encerrado_por: undefined,
+    data_hora_real_fim: undefined,
+    condicao_area_encerramento: undefined,
+    observacoes_encerramento: undefined,
+    trabalho_altura_checklist: buildHomologPtChecklist(
+      'trabalho_altura_checklist',
+      {
+        parte_solo: { resposta: 'Não' },
+        checklist_telhado: {
+          resposta: 'Não aplicável',
+          justificativa:
+            'Atividade executada em plataforma elevatória, sem acesso a telhado.',
+        },
+        checklist_escadas: {
+          resposta: 'Sim',
+          justificativa:
+            'Checklist pré-uso HSE-PRO-007 preenchido para a plataforma.',
+        },
+        linha_vida: { resposta: 'Não' },
+        retirada_risco: { resposta: 'Não' },
+        isolamento_sinalizacao: { resposta: 'Sim' },
+        equipamentos_secundarios: { resposta: undefined },
+        risco_queda_objetos: { resposta: 'Não' },
+        proximidade_energia_presente: { resposta: 'Não' },
+        desligamento_nr10_realizado: {
+          resposta: 'Não aplicável',
+          justificativa: 'Circuito desenergizado fora da área de influência.',
+        },
+        cabos_retrateis: {
+          resposta: 'Não aplicável',
+          justificativa:
+            'Utilizado talabarte duplo conectado ao ponto da plataforma.',
+        },
+        ancoragem: { resposta: undefined },
+      },
+    ),
+  };
   await emitFromGenerator('pt-template-rascunho.pdf', () =>
     generatePtPdf(ptDraft as any, [], {
       save: false,

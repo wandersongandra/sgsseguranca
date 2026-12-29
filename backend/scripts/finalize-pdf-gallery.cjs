@@ -847,10 +847,10 @@ const expectedPageCounts = new Map([
   ['rdo-template-rascunho.pdf', 2],
   ['rdo-template-sem-logo.pdf', 2],
   ['rdo-template-texto-longo.pdf', 3],
-  ['pt-template-final.pdf', 7],
-  ['pt-template-rascunho.pdf', 7],
-  ['pt-template-sem-logo.pdf', 7],
-  ['pt-template-texto-longo.pdf', 7],
+  ['pt-template-final.pdf', 8],
+  ['pt-template-rascunho.pdf', 8],
+  ['pt-template-sem-logo.pdf', 8],
+  ['pt-template-texto-longo.pdf', 9],
   ['apr-template-rascunho.pdf', 3],
 ]);
 

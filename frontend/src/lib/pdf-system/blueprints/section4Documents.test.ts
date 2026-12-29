@@ -263,6 +263,10 @@ describe("PR 5 seção 4 — demais documentos do navegador", () => {
     const text = joinText(draws);
     expect(text).toContain("INVESTIGAÇÃO INICIADA EM");
     expect(text).not.toContain("EM INVESTIGAÇÃO EM");
+    expect(text).toContain("Acidente típico");
+    expect(text).not.toContain("tipico");
+    expect(text).toContain("Abertura");
+    expect(text).toContain("Investigação");
     expect(text).toContain("Imagem");
     expect(text).toContain("PDF");
     expect(text).toContain("Vídeo");
@@ -412,18 +416,41 @@ describe("PR 5 seção 4 — demais documentos do navegador", () => {
       status: "Pendente",
       data_inicio: "2026-12-20",
       data_fim: "2026-12-21",
+      tipo_atividade: "trabalho_altura",
       residual_risk: "MEDIUM",
       company: { razao_social: "Empresa Teste", cnpj: "12.345.678/0001-90" },
       site: { nome: "Obra Norte" },
       elaborador: { nome: "Técnico" },
       participants: [],
-      risk_items: [],
+      risk_items: [
+        {
+          id: "ri-1",
+          atividade_processo: "Montagem",
+          agente_ambiental: "Altura",
+          condicao_perigosa: "Borda desprotegida",
+          hierarquia_controle: "epc",
+        },
+      ],
+      approval_steps: [
+        {
+          level_order: 1,
+          title: "Liberação especial",
+          approver_role: "SUPER_ADMIN",
+          status: "approved",
+          decided_at: "2026-12-20T14:00:00.000Z",
+        },
+      ],
     } as unknown as Apr;
 
     await drawAprBlueprint(ctx, autoTable, apr, [], "APR-01", "");
     const text = joinText(draws);
     expect(text).toContain("Risco residual: Médio");
     expect(text).not.toContain("Risco residual: MEDIUM");
+    expect(text).toContain("Trabalho em Altura");
+    expect(text).toContain("Controle de engenharia (EPC)");
+    expect(text).toContain("Super Administrador");
+    expect(text).not.toContain("trabalho_altura");
+    expect(text).not.toContain("SUPER_ADMIN");
   });
 
   it("4.6/4.7 Relatório diário: cabeçalho 'Relatório gerencial', 'Pontuação' em vez de 'Score', resumo sem (s)/(es)", async () => {

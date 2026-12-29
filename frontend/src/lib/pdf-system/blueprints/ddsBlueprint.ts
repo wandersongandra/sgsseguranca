@@ -13,6 +13,7 @@ import {
   extractCompanyCnpj,
   formatDate,
   formatDateTime,
+  formatRoleLabel,
   resolveCompanyNameWithoutCnpj,
   resolveSafeDisplayName,
   sanitize,
@@ -310,7 +311,7 @@ function drawApprovalsTable(
       const decidedAt = decisionEvent?.event_at || step.decided_at;
       return [
         sanitize(step.title),
-        sanitize(step.approver_role),
+        formatRoleLabel(step.approver_role),
         approvalStatusLabel(step.status),
         decisionEvent ? approvalActorLabel(decisionEvent) : "-",
         decidedAt ? formatDateTime(decidedAt) : "-",

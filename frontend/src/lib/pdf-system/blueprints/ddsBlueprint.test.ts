@@ -510,4 +510,38 @@ describe("drawDdsBlueprint (PR 5 seção 3)", () => {
 
     expect(doc.getNumberOfPages()).toBe(2);
   });
+
+  it("traduz códigos de perfil aprovador (SUPER_ADMIN) no fluxo do DDS", async () => {
+    const { doc, spyAutoTable, tableCalls } = createTestDoc();
+    const ctx = createPdfContext(doc, "operational");
+    const flow = buildApprovalFlow();
+    flow.steps[0] = {
+      ...flow.steps[0]!,
+      approver_role: "SUPER_ADMIN",
+    };
+
+    const dds = {
+      id: "dds-role",
+      tema: "DDS Perfil",
+      conteudo: "Conteúdo",
+      data: "2026-03-16T08:00:00.000Z",
+      status: "auditado",
+      company_id: "company-1",
+      site_id: "site-1",
+      facilitador_id: "fac-1",
+      company: { razao_social: "Empresa Teste" },
+      site: { nome: "Obra Centro" },
+      facilitador: { nome: "Maria" },
+      participants: [],
+      approval_flow: flow,
+    } as unknown as Dds;
+
+    await drawDdsBlueprint(ctx, spyAutoTable as never, dds, [], [], "DDS-ROLE", "");
+
+    const approvalTable = tableCalls.find(
+      (call: RecordedAutoTableCall) =>
+        Array.isArray(call.head?.[0]) && call.head[0].includes("Perfil"),
+    );
+    expect(approvalTable?.body?.[0]?.[1]).toBe("Super Administrador");
+  });
 });

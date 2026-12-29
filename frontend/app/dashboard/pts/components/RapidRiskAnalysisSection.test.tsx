@@ -41,7 +41,18 @@ describe('RapidRiskAnalysisSection', () => {
       target: { value: 'Texto na observação geral' },
     });
     expect(
-      screen.getByText(/Há resposta\(s\) bloqueante\(s\) na análise rápida/i),
+      screen.getByText(/Há 1 resposta bloqueante na análise rápida/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/resposta\(s\) bloqueante\(s\)/i)).not.toBeInTheDocument();
+
+    const firstControlQuestion = initialChecklists.analise_risco_rapida_checklist[0]!;
+    const controlGroup = screen.getByRole('group', {
+      name: firstControlQuestion.pergunta,
+    });
+    fireEvent.click(within(controlGroup).getByLabelText('Não'));
+
+    expect(
+      screen.getByText(/Há 2 respostas bloqueantes na análise rápida/i),
     ).toBeInTheDocument();
   });
 

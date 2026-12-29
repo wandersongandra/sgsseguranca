@@ -353,3 +353,101 @@ export function extractCompanyCnpj(
   const extracted = suffix?.[1]?.trim();
   return extracted || undefined;
 }
+
+function normalizeLookupKey(value?: string | null): string {
+  return String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function lookupLabel(
+  table: Record<string, string>,
+  value: string | number | null | undefined,
+  fallback = "-",
+): string {
+  if (value === undefined || value === null || value === "") return fallback;
+  const raw = String(value).trim();
+  if (!raw) return fallback;
+  return table[normalizeLookupKey(raw)] ?? sanitize(raw);
+}
+
+const RESIDUAL_RISK_LABELS: Record<string, string> = {
+  low: "Baixo",
+  baixo: "Baixo",
+  medium: "Médio",
+  medio: "Médio",
+  high: "Alto",
+  alto: "Alto",
+  critical: "Crítico",
+  critico: "Crítico",
+  aceitavel: "Aceitável",
+  atencao: "Atenção",
+  substancial: "Substancial",
+};
+
+const APR_ACTIVITY_TYPE_LABELS: Record<string, string> = {
+  trabalho_altura: "Trabalho em Altura",
+  eletrica: "Serviços Elétricos",
+  espaco_confinado: "Espaço Confinado",
+  icamento: "Içamento de Cargas",
+  manutencao_mecanica: "Manutenção Mecânica",
+  caldeiraria: "Caldeiraria e Soldagem",
+  mineracao: "Mineração",
+  outros: "Outros / Atividade Genérica",
+};
+
+const CONTROL_HIERARCHY_LABELS: Record<string, string> = {
+  eliminacao: "Eliminação",
+  substituicao: "Substituição",
+  epc: "Controle de engenharia (EPC)",
+  administrativo: "Controle administrativo",
+  epi: "EPI",
+  combinado: "Combinado",
+};
+
+const CAT_TIPO_LABELS: Record<string, string> = {
+  tipico: "Acidente típico",
+  trajeto: "Acidente de trajeto",
+  doenca_ocupacional: "Doença ocupacional",
+  outros: "Outros",
+};
+
+const CAT_ATTACHMENT_CATEGORY_LABELS: Record<string, string> = {
+  abertura: "Abertura",
+  investigacao: "Investigação",
+  fechamento: "Fechamento",
+  geral: "Geral",
+};
+
+const ROLE_LABELS: Record<string, string> = {
+  super_admin: "Super Administrador",
+};
+
+export function formatResidualRiskLabel(
+  value?: string | number | null,
+  fallback = "-",
+): string {
+  return lookupLabel(RESIDUAL_RISK_LABELS, value, fallback);
+}
+
+export function formatAprActivityTypeLabel(value?: string | null): string {
+  return lookupLabel(APR_ACTIVITY_TYPE_LABELS, value);
+}
+
+export function formatControlHierarchyLabel(value?: string | null): string {
+  return lookupLabel(CONTROL_HIERARCHY_LABELS, value);
+}
+
+export function formatCatTipoLabel(value?: string | null): string {
+  return lookupLabel(CAT_TIPO_LABELS, value);
+}
+
+export function formatCatAttachmentCategoryLabel(value?: string | null): string {
+  return lookupLabel(CAT_ATTACHMENT_CATEGORY_LABELS, value);
+}
+
+export function formatRoleLabel(value?: string | null): string {
+  return lookupLabel(ROLE_LABELS, value);
+}

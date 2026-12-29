@@ -113,7 +113,7 @@ export function PtMobileCard({
         </div>
       </dl>
 
-      {approvalIssue ? (
+      {pending && approvalIssue ? (
         <div className="mt-3 space-y-3 rounded-md bg-[color:var(--ds-color-warning)]/10 p-3 text-sm">
           <p>
             <strong>Aprovação bloqueada:</strong> {approvalIssue.message}
@@ -263,6 +263,7 @@ export function PtMobileCard({
         <div className="mt-4">
           <PtApprovalReviewPanel
             ptId={pt.id}
+            ptStatus={pt.status}
             review={approvalReview}
             checklist={approvalChecklist}
             confirming={approving}
