@@ -1593,9 +1593,7 @@ export class ChecklistsService {
             return aOrder - bOrder;
           });
           const classifiedItems = sortedItems.map((item) =>
-            this.classifyChecklistItemAssessment(
-              item as Record<string, unknown>,
-            ),
+            this.classifyChecklistItemAssessment(item),
           );
           const controlesRompidos = classifiedItems.filter(
             (status) => status === 'rompido',
