@@ -526,22 +526,26 @@ describe('DocumentRegistryService', () => {
           status_label: 'Encerrada',
         },
       });
-      expect(res.document?.details).toEqual(
-        expect.arrayContaining([
-          {
-            label: 'Espaço confinado',
-            value: 'Reator R-02 - Boca de visita',
-          },
-          {
-            label: 'Objetivo da entrada',
-            value: 'Inspeção de solda interna',
-          },
-          {
-            label: 'Motivo do encerramento',
-            value: 'Atividades concluídas',
-          },
-        ]),
-      );
+      if ('document' in res && res.document) {
+        expect(res.document.details).toEqual(
+          expect.arrayContaining([
+            {
+              label: 'Espaço confinado',
+              value: 'Reator R-02 - Boca de visita',
+            },
+            {
+              label: 'Objetivo da entrada',
+              value: 'Inspeção de solda interna',
+            },
+            {
+              label: 'Motivo do encerramento',
+              value: 'Atividades concluídas',
+            },
+          ]),
+        );
+      } else {
+        throw new Error('Esperado documento válido na resposta da PET');
+      }
     });
 
     it('retorna superseded_by legível e valid_until para APR superada somente quando a versão mais nova tem registro ACTIVE emitido', async () => {

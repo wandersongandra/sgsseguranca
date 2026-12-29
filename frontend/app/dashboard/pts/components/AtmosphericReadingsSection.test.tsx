@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FormProvider, useForm } from 'react-hook-form';
 import AtmosphericReadingsSection from './AtmosphericReadingsSection';
 import type { PtFormData } from './pt-schema-and-data';
@@ -192,15 +192,22 @@ describe('AtmosphericReadingsSection', () => {
       screen.queryByRole('button', { name: '+ Adicionar medição' }),
     ).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Hora'), { target: { value: '09:10' } });
-    fireEvent.change(screen.getByLabelText('O2 (%)'), { target: { value: '20.9' } });
-    fireEvent.change(screen.getByLabelText('LEL (%)'), { target: { value: '0' } });
-    fireEvent.change(screen.getByLabelText('CO (ppm)'), { target: { value: '0' } });
-    fireEvent.change(screen.getByLabelText('H2S (ppm)'), { target: { value: '0' } });
-    fireEvent.change(screen.getByLabelText('Instrumento'), { target: { value: 'MX6-02' } });
-    fireEvent.change(screen.getByLabelText('Calibração até'), { target: { value: '2026-12-31' } });
+    const appendSection = screen
+      .getByText('Registrar nova medição (somente acréscimo)')
+      .closest('div')?.parentElement;
+    if (!appendSection) {
+      throw new Error('Seção de acréscimo de medição não encontrada');
+    }
+    const scoped = within(appendSection);
+    fireEvent.change(scoped.getByLabelText('Hora'), { target: { value: '09:10' } });
+    fireEvent.change(scoped.getByLabelText('O2 (%)'), { target: { value: '20.9' } });
+    fireEvent.change(scoped.getByLabelText('LEL (%)'), { target: { value: '0' } });
+    fireEvent.change(scoped.getByLabelText('CO (ppm)'), { target: { value: '0' } });
+    fireEvent.change(scoped.getByLabelText('H2S (ppm)'), { target: { value: '0' } });
+    fireEvent.change(scoped.getByLabelText('Instrumento'), { target: { value: 'MX6-02' } });
+    fireEvent.change(scoped.getByLabelText('Calibração até'), { target: { value: '2026-12-31' } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Registrar medição' }));
+    fireEvent.click(scoped.getByRole('button', { name: 'Registrar medição' }));
 
     await waitFor(() =>
       expect(appendAtmosphericReading).toHaveBeenCalledWith(

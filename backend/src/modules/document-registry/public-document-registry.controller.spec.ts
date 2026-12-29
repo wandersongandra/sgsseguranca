@@ -636,12 +636,16 @@ describe('PublicDocumentRegistryController', () => {
         status_label: 'Encerrada',
       },
     });
-    expect(petValidation.document?.details).toEqual(
-      expect.arrayContaining([
-        { label: 'Espaço confinado', value: 'Tanque TQ-01' },
-        { label: 'Objetivo da entrada', value: 'Limpeza técnica' },
-        { label: 'Motivo do encerramento', value: 'Atividades concluídas' },
-      ]),
-    );
+    if ('document' in petValidation && petValidation.document) {
+      expect(petValidation.document.details).toEqual(
+        expect.arrayContaining([
+          { label: 'Espaço confinado', value: 'Tanque TQ-01' },
+          { label: 'Objetivo da entrada', value: 'Limpeza técnica' },
+          { label: 'Motivo do encerramento', value: 'Atividades concluídas' },
+        ]),
+      );
+    } else {
+      throw new Error('Esperado documento válido na validação da PET');
+    }
   });
 });

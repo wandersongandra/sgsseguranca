@@ -682,7 +682,7 @@ export function PtForm({ id }: PtFormProps) {
     } catch (error) {
       logger.error('Erro ao atualizar PT após mutação de evidência:', error);
     }
-  }, [id]);
+  }, [id, setValue]);
   const canManageMail = hasPermission(Permission.CAN_MANAGE_MAIL);
   const rapidRiskChecklist =
     watch('analise_risco_rapida_checklist') ?? initialChecklists.analise_risco_rapida_checklist;
@@ -2606,7 +2606,12 @@ export function PtForm({ id }: PtFormProps) {
                       ptId={id}
                       readOnly={isPtReadOnly}
                       canAppendReadings={canAppendReadings}
-                      hasPersistedSignatures={signatures.length > 0}
+                      hasPersistedSignatures={
+                        Object.values(persistedSignatures).some((s) =>
+                          Boolean(s?.data),
+                        ) ||
+                        Object.values(signatures).some((s) => Boolean(s?.data))
+                      }
                       currentUserName={user?.nome || ''}
                       approvalRules={approvalRules}
                       onReadingAppended={() => void refetchCurrentPt()}

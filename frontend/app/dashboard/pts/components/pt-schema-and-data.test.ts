@@ -106,18 +106,25 @@ describe('ptSchema — campos normativos NR-33/NR-35', () => {
         const def = PT_CHECKLIST_CATALOG.trabalho_espaco_confinado_checklist.find(
           (q) => q.id === item.id,
         );
+        const resposta =
+          item.id === 'espaco_vaporizado_ocorreu'
+            ? 'Não'
+            : def?.dependsOn
+              ? 'Não aplicável'
+              : def?.kind === 'hazard'
+                ? 'Não'
+                : 'Sim';
         return {
           ...item,
-          resposta: (def?.dependsOn ? 'Não aplicável' : def?.kind === 'hazard' ? 'Não' : 'Sim') as
-            | 'Sim'
-            | 'Não'
-            | 'Não aplicável',
+          resposta: resposta as 'Sim' | 'Não' | 'Não aplicável',
           ...(def?.dependsOn ? { justificativa: 'Não aplicável' } : {}),
         };
       });
 
     const okResult = ptSchema.safeParse({
       ...buildValidBase(),
+      data_hora_inicio: '2026-06-16T08:00',
+      data_hora_fim: '2026-06-16T16:00',
       espaco_confinado: true,
       identificacao_espaco_confinado: 'Tanque TQ-01',
       objetivo_entrada: 'Inspeção interna',
@@ -132,6 +139,8 @@ describe('ptSchema — campos normativos NR-33/NR-35', () => {
 
     const overlapResult = ptSchema.safeParse({
       ...buildValidBase(),
+      data_hora_inicio: '2026-06-16T08:00',
+      data_hora_fim: '2026-06-16T16:00',
       espaco_confinado: true,
       identificacao_espaco_confinado: 'Tanque TQ-01',
       objetivo_entrada: 'Inspeção interna',

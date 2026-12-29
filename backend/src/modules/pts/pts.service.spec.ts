@@ -4443,9 +4443,11 @@ describe('PtsService', () => {
           id: def.id,
           pergunta: def.pergunta,
           resposta:
-            def.id === 'espaco_vaporizado_resfriado'
-              ? ('Não aplicável' as const)
-              : ('Sim' as const),
+            def.id === 'espaco_vaporizado_ocorreu'
+              ? ('Não' as const)
+              : def.id === 'espaco_vaporizado_resfriado'
+                ? ('Não aplicável' as const)
+                : ('Sim' as const),
           ...(def.id === 'espaco_vaporizado_resfriado'
             ? { justificativa: 'Não foi vaporizado' }
             : {}),
@@ -4518,6 +4520,7 @@ describe('PtsService', () => {
       trainings?: Array<{
         user_id: string;
         nr_codigo: string;
+        data_conclusao?: Date;
         data_vencimento: Date;
       }>;
       signatures?: Array<{ user_id: string }>;

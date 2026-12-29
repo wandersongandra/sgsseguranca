@@ -790,7 +790,7 @@ describe('drawPtBlueprint (server generator)', () => {
       expect.any(Array),
     );
     expect(
-      findAutoTableCall('Perigos e medidas de controle (APR vinculada)'),
+      findAutoTableCall('Perigos identificados e medidas de controle (NR-33)'),
     ).toBeDefined();
     expect(findAutoTableCall('Prorrogações da PET')).toBeDefined();
     expect(drawStandardClosingBlock).toHaveBeenCalledWith(

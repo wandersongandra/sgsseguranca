@@ -4156,6 +4156,7 @@ export class PtsService {
           ...persisted,
           calibracao_valida_ate: persisted.calibracao_valida_ate ?? undefined,
           medido_por_id: persisted.medido_por_id ?? undefined,
+          registrado_em: persisted.registrado_em ?? undefined,
         });
         continue;
       }
@@ -4169,6 +4170,7 @@ export class PtsService {
         ...stamped,
         calibracao_valida_ate: stamped.calibracao_valida_ate ?? undefined,
         medido_por_id: stamped.medido_por_id ?? undefined,
+        registrado_em: stamped.registrado_em ?? undefined,
       });
     }
     return result;
@@ -4322,6 +4324,7 @@ export class PtsService {
       }
       return {
         ...reading,
+        id: reading.id?.trim() || randomUUID(),
         responsavel: reading.responsavel?.trim() || 'Não informado',
       };
     }
@@ -4639,7 +4642,7 @@ export class PtsService {
       rawStatuses instanceof Map
         ? Array.from(rawStatuses.values())
         : Array.isArray(rawStatuses)
-          ? (rawStatuses as WorkerOperationalStatus[])
+          ? rawStatuses
           : [];
     const statusMap = new Map<string, WorkerOperationalStatus>();
     for (const status of statusList) {
