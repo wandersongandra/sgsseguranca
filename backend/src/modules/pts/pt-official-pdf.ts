@@ -18,6 +18,7 @@ import {
   formatBrDateTime,
   PT_PDF_LAYOUT,
   resolveCompanyNameWithoutCnpj,
+  resolveStandardPdfLayout,
   type StandardHeaderOptions,
   type StandardMetadataField,
   type StandardPdfContext,
@@ -732,7 +733,7 @@ function renderAtmosphericSection(
   const readings = pt.medicoes_atmosfericas;
   const firstReading = readings[0];
   const lastReading = readings[readings.length - 1];
-  const tableWidth = PT_PDF_LAYOUT.contentWidth;
+  const { contentWidth: tableWidth } = resolveStandardPdfLayout(ctx);
 
   drawStandardMetadataGrid(
     ctx,
@@ -1005,6 +1006,7 @@ function renderIdentificationAndReadinessSections(
   );
 
   if (!readinessDisplay.suppressBlockers && readiness.blockers.length) {
+    const { contentWidth } = resolveStandardPdfLayout(ctx);
     drawStandardAutoTable(ctx, autoTableFn, {
       title: 'Bloqueios antes da liberação',
       head: [['Pendência', 'Ação requerida']],
@@ -1014,11 +1016,11 @@ function renderIdentificationAndReadinessSections(
       ]),
       semanticColumns: false,
       overrides: {
-        tableWidth: PT_PDF_LAYOUT.contentWidth,
+        tableWidth: contentWidth,
         styles: { fontSize: 7.6, cellPadding: 2.1 },
         columnStyles: {
-          0: { cellWidth: PT_PDF_LAYOUT.contentWidth * 0.36 },
-          1: { cellWidth: PT_PDF_LAYOUT.contentWidth * 0.64 },
+          0: { cellWidth: contentWidth * 0.36 },
+          1: { cellWidth: contentWidth * 0.64 },
         },
       },
     });
@@ -1222,6 +1224,7 @@ export async function generateOfficialPtPdf(
 
   const ctx = createStandardPdfContext(doc, PT_PDF_LAYOUT);
   ctx.isDraft = resolved.isDraft;
+  const ctxLayout = resolveStandardPdfLayout(ctx);
 
   const headerOptions: StandardHeaderOptions = {
     title: 'PERMISSÃO DE TRABALHO',
@@ -1233,8 +1236,8 @@ export async function generateOfficialPtPdf(
     companyName: resolved.companyName,
     logoBase64: options?.logoDataUrl ?? null,
     isDraft: ctx.isDraft,
-    margin: PT_PDF_LAYOUT.margin,
-    contentWidth: PT_PDF_LAYOUT.contentWidth,
+    margin: ctxLayout.margin,
+    contentWidth: ctxLayout.contentWidth,
     variant: 'pt',
   };
   ctx.y = applyStandardInstitutionalHeader(ctx, headerOptions);

@@ -91,13 +91,35 @@ export function createStandardPdfContext(
   doc: jsPDF,
   layout?: Partial<StandardPdfLayout>,
 ): StandardPdfContext {
-  const contentTopY = layout?.contentTopY ?? STANDARD_PDF.contentTopY;
+  const isPt = layout?.variant === 'pt';
+  const margin = layout?.margin ?? STANDARD_PDF.margin;
+  const hasPageSize =
+    'internal' in doc &&
+    Boolean(doc.internal?.pageSize) &&
+    'getWidth' in doc.internal.pageSize &&
+    'getHeight' in doc.internal.pageSize;
+  let resolvedLayout = layout;
+  if (isPt && layout && hasPageSize) {
+    const docPageWidth = doc.internal.pageSize.getWidth();
+    const docPageHeight = doc.internal.pageSize.getHeight();
+    resolvedLayout = {
+      ...layout,
+      pageWidth: docPageWidth,
+      pageHeight: docPageHeight,
+      contentWidth: docPageWidth - margin * 2,
+      safeBottomY:
+        layout.safeBottomY === PT_PDF_LAYOUT.safeBottomY
+          ? docPageHeight - 24
+          : layout.safeBottomY,
+    };
+  }
+  const contentTopY = resolvedLayout?.contentTopY ?? STANDARD_PDF.contentTopY;
   return {
     doc,
     y: contentTopY,
     pageTop: contentTopY,
     isDraft: false,
-    layout,
+    layout: resolvedLayout,
   };
 }
 
@@ -653,7 +675,8 @@ export function drawStandardHeader(
   const isPt = options.variant === 'pt';
   const margin = options.margin ?? STANDARD_PDF.margin;
   const contentWidth = options.contentWidth ?? STANDARD_PDF.contentWidth;
-  const { pageWidth, headerBottomY } = STANDARD_PDF;
+  const { headerBottomY } = STANDARD_PDF;
+  const pageWidth = isPt ? margin * 2 + contentWidth : STANDARD_PDF.pageWidth;
   const logoY = isPt ? 8 : 6;
 
   doc.setFillColor(...STANDARD_PDF.industrialBlue);
