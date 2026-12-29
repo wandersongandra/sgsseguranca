@@ -732,7 +732,6 @@ export function applyStandardDraftWatermark(doc: jsPDF): void {
     GState?: new (opts: { opacity: number }) => unknown;
     setGState?: (state: unknown) => unknown;
   };
-  const GStateClass = docWithGState.GState;
   const watermarkText = 'RASCUNHO';
   const capHeightMm = 90 * 0.3528 * 0.72;
   const cos45 = Math.SQRT1_2;
@@ -749,12 +748,12 @@ export function applyStandardDraftWatermark(doc: jsPDF): void {
       pageWidth / 2 - (textWidth / 2) * cos45 + (capHeightMm / 2) * cos45;
     const startY =
       pageHeight / 2 + (textWidth / 2) * cos45 + (capHeightMm / 2) * cos45;
-    if (GStateClass && docWithGState.setGState) {
-      docWithGState.setGState(new GStateClass({ opacity: 0.15 }));
+    if (docWithGState.GState && docWithGState.setGState) {
+      docWithGState.setGState(new docWithGState.GState({ opacity: 0.15 }));
     }
     doc.text(watermarkText, startX, startY, { angle: 45 });
-    if (GStateClass && docWithGState.setGState) {
-      docWithGState.setGState(new GStateClass({ opacity: 1 }));
+    if (docWithGState.GState && docWithGState.setGState) {
+      docWithGState.setGState(new docWithGState.GState({ opacity: 1 }));
     }
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(7);
@@ -3163,6 +3162,12 @@ export async function drawStandardClosingBlock(
   }
 }
 
+function isStandardPdfContext(
+  value: jsPDF | StandardPdfContext,
+): value is StandardPdfContext {
+  return 'doc' in value && !('getNumberOfPages' in value);
+}
+
 /**
  * Cabeçalho institucional e rodapé unificado idêntico ao navegador (item 6.2):
  * esquerda: "Emitido pelo SGS" / "Gerado em ..."; centro: "ID <code>";
@@ -3173,8 +3178,8 @@ export function applyStandardHeadersAndFooters(
   headerOptions: StandardHeaderOptions,
   footerOptions: StandardFooterOptions,
 ): void {
-  const ctx = 'doc' in ctxOrDoc ? ctxOrDoc : null;
-  const doc = ctx ? ctx.doc : ctxOrDoc;
+  const ctx = isStandardPdfContext(ctxOrDoc) ? ctxOrDoc : null;
+  const doc: jsPDF = isStandardPdfContext(ctxOrDoc) ? ctxOrDoc.doc : ctxOrDoc;
   const layout = resolveStandardPdfLayout(ctx);
   const margin = footerOptions.margin ?? layout.margin;
   const variant = footerOptions.variant ?? layout.variant;

@@ -116,7 +116,7 @@ function makeTestContext(
 }
 
 function makeAutoTableMock(): AutoTableFn {
-  return jest.fn() as unknown as AutoTableFn;
+  return jest.fn<ReturnType<AutoTableFn>, Parameters<AutoTableFn>>();
 }
 
 function findMetadataGridCall(title: string) {

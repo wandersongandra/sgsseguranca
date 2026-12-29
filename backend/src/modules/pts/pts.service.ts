@@ -1677,14 +1677,17 @@ export class PtsService {
     pt: Pt,
     documentCode: string,
   ): Promise<string> {
-    let token: string | null;
     try {
-      token = await this.publicValidationGrantService.issueToken({
+      const issued = await this.publicValidationGrantService.issueToken({
         code: documentCode,
         companyId: pt.company_id,
         portal: 'pt_public_validation',
         documentId: pt.id,
       });
+      const token = issued?.trim() ?? '';
+      if (token) {
+        return token;
+      }
     } catch (error) {
       throw new ServiceUnavailableException(
         `Não foi possível emitir o token de validação pública da PT: ${
@@ -1693,12 +1696,9 @@ export class PtsService {
       );
     }
 
-    if (!token || !token.trim()) {
-      throw new ServiceUnavailableException(
-        'Não foi possível obter o token de validação pública para emitir o PDF final da PT.',
-      );
-    }
-    return token.trim();
+    throw new ServiceUnavailableException(
+      'Não foi possível obter o token de validação pública para emitir o PDF final da PT.',
+    );
   }
 
   async generateFinalPdf(

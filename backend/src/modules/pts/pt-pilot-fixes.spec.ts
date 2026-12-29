@@ -106,10 +106,10 @@ async function renderPilotPt(pt: PtPdfSource, validationCode: string) {
   }) as jsPDF['text'];
 
   const baseRect = doc.rect.bind(doc) as (...args: unknown[]) => jsPDF;
-  doc.rect = ((x: number, y: number, w: number, h: number, style?: string) => {
+  doc.rect = (x: number, y: number, w: number, h: number, style?: string) => {
     rects.push({ page: currentPage(), x, y, w, h });
     return baseRect(x, y, w, h, style);
-  }) as jsPDF['rect'];
+  };
 
   const validationUrl = `https://sgs.test.invalid/validar/${validationCode}?token=pilot-token-123456`;
   await generateOfficialPtPdf(pt, pilotSignatures, {
