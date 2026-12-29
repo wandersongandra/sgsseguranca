@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Pt, PtExtensionPayload } from '@/services/ptsService';
 import { PET_MAX_VALIDADE_TOTAL_HORAS } from '@/lib/pt-display';
+import { formatLocalDateTimeInput } from './pt-schema-and-data';
 import { Button } from '@/components/ui/button';
 import { ModalBody, ModalFooter, ModalFrame, ModalHeader } from '@/components/ui/modal-frame';
 
@@ -11,11 +12,6 @@ type PtExtensionModalProps = {
   loading: boolean;
   onClose: () => void;
   onConfirm: (payload: PtExtensionPayload) => void;
-};
-
-const toLocalInput = (date: Date): string => {
-  const offsetMs = date.getTimezoneOffset() * 60_000;
-  return new Date(date.getTime() - offsetMs).toISOString().slice(0, 16);
 };
 
 const getTodayDateKey = (): string =>
@@ -158,7 +154,7 @@ export function PtExtensionModal({
         PET_MAX_VALIDADE_TOTAL_HORAS * 3_600_000,
     );
     const suggested = new Date(Math.min(baseEnd.getTime() + 4 * 3_600_000, maxEnd.getTime()));
-    setNovaFim(toLocalInput(suggested));
+    setNovaFim(formatLocalDateTimeInput(suggested));
     setIntervalos('');
     setContinuidade('');
     setMesmasAtividades(false);
@@ -187,7 +183,7 @@ export function PtExtensionModal({
       new Date(pt.data_hora_inicio).getTime() +
         PET_MAX_VALIDADE_TOTAL_HORAS * 3_600_000,
     );
-    return toLocalInput(max);
+    return formatLocalDateTimeInput(max);
   }, [pt?.data_hora_inicio]);
 
   if (!pt) return null;

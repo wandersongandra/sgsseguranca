@@ -680,7 +680,7 @@ describe('drawPtBlueprint (server generator)', () => {
             {
               atividade: 'Entrada no silo',
               agente_ambiental: 'Atmosfera IPVS',
-              categoria_risco: 'Químico',
+              fonte_circunstancia: 'Vapores orgânicos',
               medidas_prevencao: 'Ventilação forçada contínua',
             },
           ],
@@ -759,8 +759,14 @@ describe('drawPtBlueprint (server generator)', () => {
           label: 'Objetivo da entrada',
           value: 'Remoção de incrustações e inspeção',
         }),
+      ]),
+    );
+    const closureFields =
+      findMetadataGridCall('Encerramento e devolução da área')?.[2] ?? [];
+    expect(closureFields).toEqual(
+      expect.arrayContaining([
         expect.objectContaining({
-          label: 'Motivo do encerramento',
+          label: 'Motivo do encerramento (NR-33)',
           value: 'Atividades concluídas',
         }),
       ]),

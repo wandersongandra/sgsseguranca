@@ -57,10 +57,10 @@ export class HeightChecklistItemDto {
 }
 
 export class PtAtmosphericReadingDto {
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(100)
-  id: string;
+  id?: string;
 
   @IsOptional()
   @IsIn(['inicial', 'durante'])

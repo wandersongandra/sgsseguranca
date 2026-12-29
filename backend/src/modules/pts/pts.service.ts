@@ -12,6 +12,7 @@
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Readable } from 'node:stream';
+import { randomUUID } from 'node:crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   EntityManager,
@@ -958,13 +959,8 @@ export class PtsService {
         'company_id não é permitido no payload. O tenant autenticado define a empresa.',
       );
     }
-    const {
-      executantes,
-      supervisores_entrada,
-      vigias,
-      status,
-      ...rawRest
-    } = createPtDto;
+    const { executantes, supervisores_entrada, vigias, status, ...rawRest } =
+      createPtDto;
     const rest = this.normalizePtChecklistsOrThrow(rawRest, null, true);
     // PT recém-criada não pode ter anexos governados — descarta qualquer ref do cliente.
     for (const field of PT_CHECKLIST_ATTACHMENT_FIELDS) {
@@ -1398,18 +1394,17 @@ export class PtsService {
     manager: EntityManager,
     pt: Pt,
   ): Promise<void> {
+    type ExtensionActorHolder = {
+      id: string;
+      prorrogado_por: NonNullable<PtProrrogacao['prorrogado_por']>;
+    };
     const extensionActorHolders = (pt.prorrogacoes ?? [])
-      .map((item) =>
+      .map((item): ExtensionActorHolder | null =>
         item.prorrogado_por
           ? { id: pt.id, prorrogado_por: item.prorrogado_por }
           : null,
       )
-      .filter(
-        (
-          item,
-        ): item is { id: string; prorrogado_por: NonNullable<typeof item.prorrogado_por> } =>
-          item !== null,
-      );
+      .filter((item): item is ExtensionActorHolder => item !== null);
     await restoreRetainedNames(manager, 'pt', [pt, ...extensionActorHolders]);
   }
 
@@ -2451,6 +2446,13 @@ export class PtsService {
         );
         const limits = resolvePetLimits(rules);
         const now = new Date();
+        await this.assertPetTeamQualifiedForExtension({
+          pt,
+          companyId: pt.company_id,
+          targetEnd: newFim,
+          now,
+          manager,
+        });
         const usedReadingId = await this.resolveExtensionAtmosphericReading({
           pt,
           dto,
@@ -4124,10 +4126,12 @@ export class PtsService {
     companyId: string;
     actorUserId?: string;
     manager?: EntityManager;
-  }): Promise<PtAtmosphericReading[]> {
+  }): Promise<PtAtmosphericReadingDto[]> {
     const existingById = new Map(params.existing.map((r) => [r.id, r]));
     if (params.isPet) {
-      const incomingIds = new Set(params.incoming.map((r) => r.id));
+      const incomingIds = new Set(
+        params.incoming.map((r) => r.id).filter(Boolean),
+      );
       for (const persisted of params.existing) {
         if (!incomingIds.has(persisted.id)) {
           throw new BadRequestException(
@@ -4144,21 +4148,28 @@ export class PtsService {
       undefined,
       params.manager,
     );
-    const result: PtAtmosphericReading[] = [];
+    const result: PtAtmosphericReadingDto[] = [];
     for (const item of params.incoming) {
-      const persisted = existingById.get(item.id);
+      const persisted = item.id ? existingById.get(item.id) : undefined;
       if (persisted) {
-        result.push(persisted);
+        result.push({
+          ...persisted,
+          calibracao_valida_ate: persisted.calibracao_valida_ate ?? undefined,
+          medido_por_id: persisted.medido_por_id ?? undefined,
+        });
         continue;
       }
-      result.push(
-        this.stampNewAtmosphericReading({
-          item,
-          isPet: params.isPet,
-          actor,
-          now,
-        }),
-      );
+      const stamped = this.stampNewAtmosphericReading({
+        item,
+        isPet: params.isPet,
+        actor,
+        now,
+      });
+      result.push({
+        ...stamped,
+        calibracao_valida_ate: stamped.calibracao_valida_ate ?? undefined,
+        medido_por_id: stamped.medido_por_id ?? undefined,
+      });
     }
     return result;
   }
@@ -4185,7 +4196,7 @@ export class PtsService {
       }
     }
     return {
-      id: item.id,
+      id: item.id?.trim() || randomUUID(),
       ...(tipo ? { tipo } : {}),
       hora: item.hora,
       oxigenio: item.oxigenio,
@@ -4198,14 +4209,15 @@ export class PtsService {
         : {}),
       medido_por_id: actor.id,
       registrado_em: now.toISOString(),
-      responsavel: isPet
-        ? actor.nome
-        : item.responsavel?.trim() || actor.nome,
+      responsavel: isPet ? actor.nome : item.responsavel?.trim() || actor.nome,
     };
   }
 
   private async validateAndPreparePetCreateFields(params: {
-    rest: Omit<CreatePtDto, 'executantes' | 'supervisores_entrada' | 'vigias' | 'status'>;
+    rest: Omit<
+      CreatePtDto,
+      'executantes' | 'supervisores_entrada' | 'vigias' | 'status'
+    >;
     executantes?: string[];
     vigias?: string[];
     companyRules: NonNullable<Company['pt_approval_rules']>;
@@ -4240,7 +4252,10 @@ export class PtsService {
   private async validateAndPreparePetUpdateFields(params: {
     pt: Pt;
     rest: Partial<
-      Omit<UpdatePtDto, 'executantes' | 'supervisores_entrada' | 'vigias' | 'status'>
+      Omit<
+        UpdatePtDto,
+        'executantes' | 'supervisores_entrada' | 'vigias' | 'status'
+      >
     >;
     executantes?: string[];
     vigias?: string[];
@@ -4395,10 +4410,7 @@ export class PtsService {
     }
   }
 
-  private assertPtExtendableByActor(
-    pt: Pt,
-    actorUserId: string,
-  ): Set<string> {
+  private assertPtExtendableByActor(pt: Pt, actorUserId: string): Set<string> {
     if (!pt.espaco_confinado) {
       throw new BadRequestException(
         'Somente PETs (Espaço Confinado) podem ser prorrogadas por este fluxo.',
@@ -4597,6 +4609,65 @@ export class PtsService {
       throw new BadRequestException(
         `Prorrogação recusada: medição atmosférica fora dos limites NR-33 (${violations.join('; ')}).`,
       );
+    }
+  }
+
+  private async assertPetTeamQualifiedForExtension(params: {
+    pt: Pt;
+    companyId: string;
+    targetEnd: Date;
+    now: Date;
+    manager: EntityManager;
+  }): Promise<void> {
+    const { pt, companyId, targetEnd, now, manager } = params;
+    const petPeopleIds = Array.from(
+      new Set(
+        [
+          ...(pt.supervisores_entrada ?? []).map((u) => u.id),
+          ...(pt.vigias ?? []).map((u) => u.id),
+          ...(pt.executantes ?? []).map((u) => u.id),
+        ].filter(Boolean),
+      ),
+    );
+    if (petPeopleIds.length === 0) {
+      return;
+    }
+
+    const rawStatuses =
+      await this.workerOperationalStatusService.getByUserIds(petPeopleIds);
+    const statusList: WorkerOperationalStatus[] =
+      rawStatuses instanceof Map
+        ? Array.from(rawStatuses.values())
+        : Array.isArray(rawStatuses)
+          ? (rawStatuses as WorkerOperationalStatus[])
+          : [];
+    const statusMap = new Map<string, WorkerOperationalStatus>();
+    for (const status of statusList) {
+      if (status.user?.id) {
+        statusMap.set(status.user.id, status);
+      }
+    }
+
+    const trainingsByUser = await this.loadNr33TrainingsByUser(
+      petPeopleIds,
+      companyId,
+      manager,
+    );
+    const reasons: string[] = [];
+    collectPetHealthAndTrainingBlockers({
+      pt: { ...pt, data_hora_fim: targetEnd } as Pt,
+      petPeopleIds,
+      statusMap,
+      trainingsByUser,
+      now,
+      reasons,
+    });
+    if (reasons.length > 0) {
+      throw new BadRequestException({
+        error: 'PT_EXTENSION_BLOCKED',
+        message: `Prorrogação recusada: ${reasons.join('; ')}.`,
+        details: { reasons },
+      });
     }
   }
 

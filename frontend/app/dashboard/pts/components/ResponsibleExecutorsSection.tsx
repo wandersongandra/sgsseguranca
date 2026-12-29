@@ -131,9 +131,21 @@ export function ResponsibleExecutorsSection({
     watch,
     formState: { errors },
   } = useFormContext();
-  const selectedExecutanteIds: string[] = watch('executantes') || [];
-  const selectedSupervisorIds: string[] = watch('supervisores_entrada') || [];
-  const selectedVigiaIds: string[] = watch('vigias') || [];
+  const watchedExecutantes = watch('executantes') as string[] | undefined;
+  const watchedSupervisores = watch('supervisores_entrada') as string[] | undefined;
+  const watchedVigias = watch('vigias') as string[] | undefined;
+  const selectedExecutanteIds = useMemo(
+    () => watchedExecutantes || [],
+    [watchedExecutantes],
+  );
+  const selectedSupervisorIds = useMemo(
+    () => watchedSupervisores || [],
+    [watchedSupervisores],
+  );
+  const selectedVigiaIds = useMemo(
+    () => watchedVigias || [],
+    [watchedVigias],
+  );
   const watchedConfined = Boolean(espacoConfinado || watch('espaco_confinado'));
 
   const usersList = useMemo(() => filteredUsers || [], [filteredUsers]);

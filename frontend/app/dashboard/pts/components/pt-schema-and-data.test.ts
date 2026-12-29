@@ -1,7 +1,9 @@
+import { PT_CHECKLIST_CATALOG } from '@/lib/pt-checklist-rules';
 import {
   confinadoQuestions,
   eletricoQuestions,
   escavacaoQuestions,
+  formatLocalDateTimeInput,
   initialChecklists,
   ptSchema,
   recomendacoesQuestions,
@@ -100,14 +102,19 @@ describe('ptSchema — campos normativos NR-33/NR-35', () => {
 
   it('aceita PET com identificação, objetivo, supervisor, vigia distinto do executante e recusa vigia acumular função', () => {
     const checklistOk =
-      initialChecklists.trabalho_espaco_confinado_checklist.map((item) => ({
-        ...item,
-        resposta: (item.dependsOn ? 'Não aplicável' : item.kind === 'hazard' ? 'Não' : 'Sim') as
-          | 'Sim'
-          | 'Não'
-          | 'Não aplicável',
-        ...(item.dependsOn ? { justificativa: 'Não aplicável' } : {}),
-      }));
+      initialChecklists.trabalho_espaco_confinado_checklist.map((item) => {
+        const def = PT_CHECKLIST_CATALOG.trabalho_espaco_confinado_checklist.find(
+          (q) => q.id === item.id,
+        );
+        return {
+          ...item,
+          resposta: (def?.dependsOn ? 'Não aplicável' : def?.kind === 'hazard' ? 'Não' : 'Sim') as
+            | 'Sim'
+            | 'Não'
+            | 'Não aplicável',
+          ...(def?.dependsOn ? { justificativa: 'Não aplicável' } : {}),
+        };
+      });
 
     const okResult = ptSchema.safeParse({
       ...buildValidBase(),
@@ -356,5 +363,11 @@ describe('ptSchema — campos normativos NR-33/NR-35', () => {
         'Este item não permite "Não aplicável".',
       );
     }
+  });
+
+  it('formatLocalDateTimeInput preserva hora local sem deslocar pelo fuso ao ajustar vigência da PET', () => {
+    const inicio = new Date(2026, 6, 1, 8, 0, 0, 0);
+    const oitoHorasDepois = new Date(inicio.getTime() + 8 * 3_600_000);
+    expect(formatLocalDateTimeInput(oitoHorasDepois)).toBe('2026-07-01T16:00');
   });
 });

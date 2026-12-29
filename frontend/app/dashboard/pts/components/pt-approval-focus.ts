@@ -143,6 +143,12 @@ export function inferPtFocusTarget(reasonOrKey: string): PtFocusTarget {
   if (PET_RISK_ANALYSIS_PATTERNS.some((token) => normalized.includes(token))) {
     return 'risk-analysis';
   }
+  if (
+    normalized.includes('leitura atmosferica') ||
+    normalized.includes('medicao atmosferica')
+  ) {
+    return 'checklists';
+  }
   if (TEAM_PATTERNS.some((token) => normalized.includes(token))) {
     return 'team';
   }

@@ -44,8 +44,9 @@ describe('PtExtensionModal', () => {
     }
 
     const textareas = screen.getAllByRole('textbox');
-    fireEvent.change(textareas[0], { target: { value: 'Parada 12h00-13h00' } });
-    fireEvent.change(textareas[1], { target: { value: 'Mesmos trabalhadores' } });
+    expect(textareas.length).toBeGreaterThanOrEqual(2);
+    fireEvent.change(textareas[0]!, { target: { value: 'Parada 12h00-13h00' } });
+    fireEvent.change(textareas[1]!, { target: { value: 'Mesmos trabalhadores' } });
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar prorrogação' }));
     expect(onConfirm).toHaveBeenCalledTimes(1);

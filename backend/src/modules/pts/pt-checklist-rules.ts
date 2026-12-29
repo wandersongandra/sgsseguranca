@@ -144,7 +144,8 @@ export const LEGACY_PT_QUESTIONS: Readonly<
   trabalho_espaco_confinado_checklist: {
     pt_quente_emitida:
       'Se trabalhos a quente foram realizados no espaço confinado, foi emitida Permissão para Trabalhos a Quente?',
-    espaco_vaporizado: 'O espaço foi vaporizado? Se sim, foi permitido esfriar?',
+    espaco_vaporizado:
+      'O espaço foi vaporizado? Se sim, foi permitido esfriar?',
     epi_especial:
       'São permitidas roupas/EPIs especiais (botas, uniformes químicos, óculos etc.)?',
   },

@@ -524,22 +524,24 @@ describe('DocumentRegistryService', () => {
         document: {
           type_label: 'Permissão de Entrada e Trabalho (PET)',
           status_label: 'Encerrada',
-          details: expect.arrayContaining([
-            {
-              label: 'Espaço confinado',
-              value: 'Reator R-02 - Boca de visita',
-            },
-            {
-              label: 'Objetivo da entrada',
-              value: 'Inspeção de solda interna',
-            },
-            {
-              label: 'Motivo do encerramento',
-              value: 'Atividades concluídas',
-            },
-          ]),
         },
       });
+      expect(res.document?.details).toEqual(
+        expect.arrayContaining([
+          {
+            label: 'Espaço confinado',
+            value: 'Reator R-02 - Boca de visita',
+          },
+          {
+            label: 'Objetivo da entrada',
+            value: 'Inspeção de solda interna',
+          },
+          {
+            label: 'Motivo do encerramento',
+            value: 'Atividades concluídas',
+          },
+        ]),
+      );
     });
 
     it('retorna superseded_by legível e valid_until para APR superada somente quando a versão mais nova tem registro ACTIVE emitido', async () => {

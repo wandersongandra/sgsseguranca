@@ -23,6 +23,7 @@ type AtmosphericReadingsSectionProps = {
   readOnly: boolean;
   /** true quando ainda é possível registrar medições (Pendente/Aprovada, sem PDF final). */
   canAppendReadings: boolean;
+  hasPersistedSignatures?: boolean;
   currentUserName?: string;
   approvalRules?: PtApprovalRules | null;
   onReadingAppended?: () => void;
@@ -146,6 +147,7 @@ export const AtmosphericReadingsSection = ({
   ptId,
   readOnly,
   canAppendReadings,
+  hasPersistedSignatures = false,
   currentUserName = '',
   approvalRules,
   onReadingAppended,
@@ -294,7 +296,7 @@ export const AtmosphericReadingsSection = ({
         Limites aceitos: {formatPetAirLimitsSummary(limits)}
       </p>
 
-      {!readOnly ? (
+      {(!readOnly || fields.length > 0) && (
         <div className="space-y-3">
           <ResponsiveDataList
             items={fields}
@@ -322,12 +324,13 @@ export const AtmosphericReadingsSection = ({
                   <tbody>
                     {fields.map((field, index) => {
                       const persisted = Boolean(watchedReadings[index]?.registrado_em);
+                      const rowLocked = readOnly || persisted || hasPersistedSignatures;
                       const rowReading = watchedReadings[index] ?? {};
                       return (
                         <tr key={field.id}>
                           {READING_COLUMNS.map((column) => (
                             <td key={column.key} className="px-2 py-1.5 align-top">
-                              {renderFormFieldCell(column, index, persisted)}
+                              {renderFormFieldCell(column, index, rowLocked)}
                               {getCellError(index, column.key) && (
                                 <p className="mt-1 text-[10px] text-[var(--ds-color-danger)]">
                                   {getCellError(index, column.key)}
@@ -339,7 +342,7 @@ export const AtmosphericReadingsSection = ({
                             <ReadingStatusPill reading={rowReading} limits={limits} />
                           </td>
                           <td className="px-2 py-1.5 align-top">
-                            {!persisted ? (
+                            {!rowLocked ? (
                               <button
                                 type="button"
                                 onClick={() => remove(index)}
@@ -359,6 +362,7 @@ export const AtmosphericReadingsSection = ({
             )}
             mobile={(field, index) => {
               const persisted = Boolean(watchedReadings[index]?.registrado_em);
+              const rowLocked = readOnly || persisted || hasPersistedSignatures;
               const rowReading = watchedReadings[index] ?? {};
               return (
                 <article
@@ -384,7 +388,7 @@ export const AtmosphericReadingsSection = ({
                         )}
                       >
                         <span className="mb-1 block">{column.label}</span>
-                        {renderFormFieldCell(column, index, persisted)}
+                        {renderFormFieldCell(column, index, rowLocked)}
                         {getCellError(index, column.key) ? (
                           <span className="mt-1 block text-[10px] text-[var(--ds-color-danger)]">
                             {getCellError(index, column.key)}
@@ -393,7 +397,7 @@ export const AtmosphericReadingsSection = ({
                       </div>
                     ))}
                   </div>
-                  {!persisted ? (
+                  {!rowLocked ? (
                     <button
                       type="button"
                       onClick={() => remove(index)}
@@ -411,16 +415,20 @@ export const AtmosphericReadingsSection = ({
               Nenhuma medição registrada até o momento.
             </p>
           )}
-          <button
-            type="button"
-            onClick={() => append(buildEmptyReading('inicial', currentUserName))}
-            className="rounded-lg border border-[var(--ds-color-border-default)] px-4 py-2 text-sm font-semibold text-[var(--ds-color-text-primary)] hover:bg-[color:var(--ds-color-surface-muted)]/40"
-          >
-            + Adicionar medição
-          </button>
+          {!ptId && !readOnly && !hasPersistedSignatures && (
+            <button
+              type="button"
+              onClick={() => append(buildEmptyReading('inicial', currentUserName))}
+              className="rounded-lg border border-[var(--ds-color-border-default)] px-4 py-2 text-sm font-semibold text-[var(--ds-color-text-primary)] hover:bg-[color:var(--ds-color-surface-muted)]/40"
+            >
+              + Adicionar medição
+            </button>
+          )}
         </div>
-      ) : canAppendReadings && ptId ? (
-        <div className="rounded-lg border border-[var(--ds-color-border-default)] bg-[color:var(--ds-color-surface-muted)]/14 p-4">
+      )}
+
+      {canAppendReadings && ptId ? (
+        <div className="mt-4 rounded-lg border border-[var(--ds-color-border-default)] bg-[color:var(--ds-color-surface-muted)]/14 p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm font-semibold text-[var(--ds-color-text-primary)]">
               Registrar nova medição (somente acréscimo)
@@ -509,11 +517,11 @@ export const AtmosphericReadingsSection = ({
             {appending ? 'Registrando...' : 'Registrar medição'}
           </button>
         </div>
-      ) : (
-        <p className="text-sm text-[var(--ds-color-text-muted)]">
+      ) : readOnly ? (
+        <p className="mt-3 text-sm text-[var(--ds-color-text-muted)]">
           As medições desta PT não aceitam mais alterações.
         </p>
-      )}
+      ) : null}
     </div>
   );
 };

@@ -88,8 +88,14 @@ describe('pet-nr33.rules', () => {
       const looserCases = [
         { ...defaultLimits, jornadaHoras: 0 },
         { ...defaultLimits, jornadaHoras: 25 },
-        { ...defaultLimits, o2MinPercent: PET_AIR_LIMITS_NR33.o2MinPercent - 0.1 },
-        { ...defaultLimits, o2MaxPercent: PET_AIR_LIMITS_NR33.o2MaxPercent + 0.1 },
+        {
+          ...defaultLimits,
+          o2MinPercent: PET_AIR_LIMITS_NR33.o2MinPercent - 0.1,
+        },
+        {
+          ...defaultLimits,
+          o2MaxPercent: PET_AIR_LIMITS_NR33.o2MaxPercent + 0.1,
+        },
         { ...defaultLimits, o2MinPercent: 21.5, o2MaxPercent: 21.0 },
         { ...defaultLimits, maxLelPercent: 11 },
         { ...defaultLimits, maxCoPpm: 40 },
@@ -152,8 +158,12 @@ describe('pet-nr33.rules', () => {
   describe('calibração e medição inicial na aprovação', () => {
     it('aceita calibração válida na data da leitura em São Paulo e recusa calibração vencida', () => {
       const readingMoment = '2026-06-02T01:30:00.000Z'; // 2026-06-01 22:30 BRT
-      expect(isCalibrationValidOnReadingDate('2026-06-01', readingMoment)).toBe(true);
-      expect(isCalibrationValidOnReadingDate('2026-05-31', readingMoment)).toBe(false);
+      expect(isCalibrationValidOnReadingDate('2026-06-01', readingMoment)).toBe(
+        true,
+      );
+      expect(isCalibrationValidOnReadingDate('2026-05-31', readingMoment)).toBe(
+        false,
+      );
     });
 
     it('bloqueia quando medição inicial não foi feita por supervisor, expirou (> N min) ou última leitura está fora do limite', () => {
@@ -186,7 +196,9 @@ describe('pet-nr33.rules', () => {
         now,
         badActorReasons,
       );
-      expect(badActorReasons.some((r) => r.includes('supervisor de entrada'))).toBe(true);
+      expect(
+        badActorReasons.some((r) => r.includes('supervisor de entrada')),
+      ).toBe(true);
 
       const expiredReasons: string[] = [];
       collectPetAtmosphericBlockers(
@@ -254,9 +266,9 @@ describe('pet-nr33.rules', () => {
         now,
         latestBadReasons,
       );
-      expect(latestBadReasons.some((r) => r.includes('fora dos limites NR-33'))).toBe(
-        true,
-      );
+      expect(
+        latestBadReasons.some((r) => r.includes('fora dos limites NR-33')),
+      ).toBe(true);
     });
   });
 
@@ -274,7 +286,7 @@ describe('pet-nr33.rules', () => {
           dataHoraFim: '2026-06-01T12:00:00.000Z',
           jornadaHoras: 8,
         }),
-      ).toThrow('executante autorizado');
+      ).toThrow('trabalhador autorizado (executante)');
 
       expect(() =>
         validatePetWriteFieldsOrThrow({
@@ -338,6 +350,7 @@ describe('pet-nr33.rules', () => {
               id: 't1',
               user_id: 'sup-1',
               nr_codigo: 'NR-33',
+              data_conclusao: new Date('2025-12-01T00:00:00.000Z'),
               data_vencimento: new Date('2026-06-01T00:00:00.000Z'),
             } as Training,
           ],
@@ -349,6 +362,7 @@ describe('pet-nr33.rules', () => {
               id: 't2',
               user_id: 'vig-1',
               nr_codigo: 'NR-33',
+              data_conclusao: new Date('2025-12-01T00:00:00.000Z'),
               // Vence em 31/05, antes do fim da PET em 01/06
               data_vencimento: new Date('2026-05-31T00:00:00.000Z'),
             } as Training,
@@ -368,7 +382,9 @@ describe('pet-nr33.rules', () => {
       const joined = reasons.join(' | ');
       expect(joined).toContain('1 vigia sem assinatura');
       expect(joined).toContain('1 executante sem assinatura');
-      expect(joined).toContain('2 pessoas na PET sem ASO válido com resultado "apto"');
+      expect(joined).toContain(
+        '2 pessoas na PET sem ASO válido com resultado "apto"',
+      );
       expect(joined).toContain(
         '2 pessoas na PET sem treinamento NR-33 válido até o término da permissão',
       );
@@ -386,6 +402,7 @@ describe('pet-nr33.rules', () => {
             {
               id: 't-ok',
               nr_codigo: 'NR-33',
+              data_conclusao: new Date('2026-01-10T00:00:00.000Z'),
               data_vencimento: new Date('2026-06-01T00:00:00.000Z'),
             } as Training,
           ],
@@ -397,8 +414,23 @@ describe('pet-nr33.rules', () => {
         hasValidNr33Training(
           [
             {
+              id: 't-future',
+              nr_codigo: 'NR-33',
+              data_conclusao: new Date('2026-06-15T00:00:00.000Z'),
+              data_vencimento: new Date('2027-06-15T00:00:00.000Z'),
+            } as Training,
+          ],
+          ptEnd,
+          now,
+        ),
+      ).toBe(false);
+      expect(
+        hasValidNr33Training(
+          [
+            {
               id: 't-wrong-nr',
               nr_codigo: 'NR-35',
+              data_conclusao: new Date('2026-01-10T00:00:00.000Z'),
               data_vencimento: new Date('2027-06-01T00:00:00.000Z'),
             } as Training,
           ],

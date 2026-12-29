@@ -2,6 +2,7 @@
 
 import { ShieldCheck, ShieldAlert } from 'lucide-react';
 import { PtApprovalRules } from '@/services/ptsService';
+import { formatPetAirLimitsSummary, resolvePetLimits } from '@/lib/pt-display';
 import { Badge } from '@/components/ui/badge';
 import {
   Card,
@@ -52,6 +53,7 @@ export function PtApprovalRulesPanel({
   loading = false,
 }: PtApprovalRulesPanelProps) {
   const enabledRules = approvalRuleItems.filter((rule) => rules?.[rule.key]);
+  const petLimits = resolvePetLimits(rules);
 
   return (
     <Card tone="muted" padding="md" className="border-[color:var(--ds-color-info)]/20 bg-[color:var(--ds-color-info-subtle)]/25">

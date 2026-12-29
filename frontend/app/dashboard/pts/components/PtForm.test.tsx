@@ -236,6 +236,7 @@ const downloadPtDraftPdf = jest.fn();
 const findPt = jest.fn();
 const getPtPdfAccess = jest.fn();
 const getPreApprovalHistory = jest.fn();
+const getApprovalRules = jest.fn().mockResolvedValue(null);
 const findCompaniesPaginated = jest.fn();
 const findCompany = jest.fn();
 const findAprsPaginated = jest.fn();
@@ -297,6 +298,7 @@ jest.mock('@/services/ptsService', () => ({
     findOne: (...args: unknown[]) => findPt(...args),
     getPdfAccess: (...args: unknown[]) => getPtPdfAccess(...args),
     getPreApprovalHistory: (...args: unknown[]) => getPreApprovalHistory(...args),
+    getApprovalRules: (...args: unknown[]) => getApprovalRules(...args),
     replaceSignatures: (...args: unknown[]) => replaceSignatures(...args),
   },
 }));

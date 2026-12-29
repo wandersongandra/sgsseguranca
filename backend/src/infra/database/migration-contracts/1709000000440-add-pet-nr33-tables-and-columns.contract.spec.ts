@@ -37,7 +37,9 @@ describe('0440 PET NR-33 tables and columns migration contract', () => {
       'ADD COLUMN IF NOT EXISTS "motivo_encerramento" varchar(100)',
     );
     expect(sql).toContain('CHK_pts_motivo_encerramento_pet');
-    expect(sql).toContain('Substituição de vigia por outro não relacionado na PET');
+    expect(sql).toContain(
+      'Substituição de vigia por outro não relacionado na PET',
+    );
   });
 
   it('cria pt_supervisores_entrada, pt_vigias e pt_prorrogacoes com RLS forçado, índices CONCURRENTLY e backup policy', async () => {

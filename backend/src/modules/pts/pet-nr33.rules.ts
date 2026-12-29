@@ -313,7 +313,8 @@ function collectPetValidityWindowBlockers(
     new Date(pt.data_hora_fim).getTime() -
     new Date(pt.data_hora_inicio).getTime();
   if (Number.isNaN(durationMs)) return;
-  const hasExtensions = Array.isArray(pt.prorrogacoes) && pt.prorrogacoes.length > 0;
+  const hasExtensions =
+    Array.isArray(pt.prorrogacoes) && pt.prorrogacoes.length > 0;
   if (!hasExtensions && durationMs > limits.jornadaHoras * HOUR_MS) {
     reasons.push(
       `A validade inicial da PET excede a jornada de ${limits.jornadaHoras}h configurada pela empresa (NR-33).`,
@@ -343,7 +344,9 @@ export function collectPetPeopleAndSignatureBlockers(
     );
   }
   if (vigias.length === 0) {
-    reasons.push('PET exige ao menos um vigia vinculado (NR-33 item 33.5.6, f).');
+    reasons.push(
+      'PET exige ao menos um vigia vinculado (NR-33 item 33.5.6, f).',
+    );
   }
   if (executantes.length === 0) {
     reasons.push(
@@ -469,7 +472,9 @@ function collectInitialReadingBlockers(
     );
     return;
   }
-  if (!isCalibrationValidOnReadingDate(latestInitial.calibracao_valida_ate, ts)) {
+  if (
+    !isCalibrationValidOnReadingDate(latestInitial.calibracao_valida_ate, ts)
+  ) {
     reasons.push(
       'Medição atmosférica inicial com calibração do instrumento vencida ou não informada.',
     );
@@ -498,7 +503,9 @@ export function isValidInitialReadingForApproval(
   if (ageMs < 0 || ageMs > limits.validadeMedicaoInicialMinutos * MINUTE_MS) {
     return false;
   }
-  if (!isCalibrationValidOnReadingDate(reading.calibracao_valida_ate, recordedAt)) {
+  if (
+    !isCalibrationValidOnReadingDate(reading.calibracao_valida_ate, recordedAt)
+  ) {
     return false;
   }
   return getAtmosphericReadingViolations(reading, limits).length === 0;
@@ -518,6 +525,16 @@ export function hasValidNr33Training(
   const active = excludeSupersededTrainings(userTrainings, userTrainings, now);
   return active.some((training) => {
     if (normalizeNrCodigo(training.nr_codigo) !== 'NR-33') return false;
+    const concluido = training.data_conclusao
+      ? new Date(training.data_conclusao)
+      : null;
+    if (
+      !concluido ||
+      Number.isNaN(concluido.getTime()) ||
+      concluido.getTime() > now.getTime()
+    ) {
+      return false;
+    }
     const expiry = resolveTrainingExpirationEndOfDay(training.data_vencimento);
     return expiry !== null && expiry.getTime() >= ptEnd.getTime();
   });
@@ -556,7 +573,7 @@ export function collectPetHealthAndTrainingBlockers(params: {
   }
 
   if (asoMissingCount > 0) {
-    reasons.push(
+    params.reasons.push(
       formatCountLabel(
         asoMissingCount,
         'pessoa na PET sem ASO válido com resultado "apto"',
@@ -565,7 +582,7 @@ export function collectPetHealthAndTrainingBlockers(params: {
     );
   }
   if (nr33MissingCount > 0) {
-    reasons.push(
+    params.reasons.push(
       formatCountLabel(
         nr33MissingCount,
         'pessoa na PET sem treinamento NR-33 válido até o término da permissão',

@@ -445,10 +445,7 @@ describe('pt-checklist-rules', () => {
         'epi_especial',
       ]) {
         expect(
-          isLegacyPtQuestionId(
-            'trabalho_espaco_confinado_checklist',
-            legacyId,
-          ),
+          isLegacyPtQuestionId('trabalho_espaco_confinado_checklist', legacyId),
         ).toBe(true);
         const evaluated = classifyPtChecklistItem(
           'trabalho_espaco_confinado_checklist',

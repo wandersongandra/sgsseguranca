@@ -70,6 +70,7 @@ import {
 } from '@/lib/pt-display';
 import type { PtTeamRoleField } from './ResponsibleExecutorsSection';
 import {
+  formatLocalDateTimeInput,
   ptSchema,
   PtFormData,
   initialChecklists,
@@ -641,7 +642,7 @@ export function PtForm({ id }: PtFormProps) {
     if (!inicio || Number.isNaN(inicio.getTime())) return;
     const maxFimMs = inicio.getTime() + petLimits.jornadaHoras * 3_600_000;
     if (!fim || Number.isNaN(fim.getTime()) || fim.getTime() > maxFimMs) {
-      setValue('data_hora_fim', new Date(maxFimMs).toISOString().slice(0, 16), {
+      setValue('data_hora_fim', formatLocalDateTimeInput(new Date(maxFimMs)), {
         shouldValidate: true,
       });
     }
@@ -675,6 +676,9 @@ export function PtForm({ id }: PtFormProps) {
       const fresh = await ptsService.findOne(id);
       if (requestGeneration !== currentPtRefreshGenerationRef.current) return;
       setCurrentPt(fresh);
+      setValue('medicoes_atmosfericas', fresh.medicoes_atmosfericas || [], {
+        shouldDirty: false,
+      });
     } catch (error) {
       logger.error('Erro ao atualizar PT após mutação de evidência:', error);
     }
@@ -2602,6 +2606,7 @@ export function PtForm({ id }: PtFormProps) {
                       ptId={id}
                       readOnly={isPtReadOnly}
                       canAppendReadings={canAppendReadings}
+                      hasPersistedSignatures={signatures.length > 0}
                       currentUserName={user?.nome || ''}
                       approvalRules={approvalRules}
                       onReadingAppended={() => void refetchCurrentPt()}

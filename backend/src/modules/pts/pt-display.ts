@@ -264,4 +264,3 @@ export function formatPetAirLimitsSummary(
     limits.maxLelPercent <= 0 ? '0%' : `< ${limits.maxLelPercent}%`;
   return `O₂ ${limits.o2MinPercent}%–${limits.o2MaxPercent}% | Inflamáveis ${lelText} LIE | CO ≤ ${limits.maxCoPpm} ppm | H₂S ≤ ${limits.maxH2sPpm} ppm`;
 }
-

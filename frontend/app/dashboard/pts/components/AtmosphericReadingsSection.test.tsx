@@ -150,4 +150,66 @@ describe('AtmosphericReadingsSection', () => {
     await waitFor(() => expect(appendAtmosphericReading).toHaveBeenCalledTimes(1));
     resolveRequest();
   });
+
+  it('usa o endpoint append-only para nova medição em PET pendente persistida e assinada', async () => {
+    appendAtmosphericReading.mockResolvedValue({});
+
+    const Wrapper = () => {
+      const methods = useForm<PtFormData>({
+        defaultValues: {
+          medicoes_atmosfericas: [
+            {
+              id: 'm-init-1',
+              tipo: 'inicial',
+              hora: '07:50',
+              oxigenio: 20.9,
+              inflamaveis_lel: 0,
+              co: 0,
+              h2s: 0,
+              instrumento: 'Detector MX6',
+              calibracao_valida_ate: '2026-12-31',
+              responsavel: 'Carlos Supervisor',
+              registrado_em: '2026-07-01T07:50:00.000Z',
+            },
+          ],
+        },
+      });
+      return (
+        <FormProvider {...methods}>
+          <AtmosphericReadingsSection
+            ptId="pet-signed-1"
+            readOnly={false}
+            canAppendReadings
+            hasPersistedSignatures
+            currentUserName="Carlos Supervisor"
+          />
+        </FormProvider>
+      );
+    };
+
+    render(<Wrapper />);
+    expect(
+      screen.queryByRole('button', { name: '+ Adicionar medição' }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Hora'), { target: { value: '09:10' } });
+    fireEvent.change(screen.getByLabelText('O2 (%)'), { target: { value: '20.9' } });
+    fireEvent.change(screen.getByLabelText('LEL (%)'), { target: { value: '0' } });
+    fireEvent.change(screen.getByLabelText('CO (ppm)'), { target: { value: '0' } });
+    fireEvent.change(screen.getByLabelText('H2S (ppm)'), { target: { value: '0' } });
+    fireEvent.change(screen.getByLabelText('Instrumento'), { target: { value: 'MX6-02' } });
+    fireEvent.change(screen.getByLabelText('Calibração até'), { target: { value: '2026-12-31' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar medição' }));
+
+    await waitFor(() =>
+      expect(appendAtmosphericReading).toHaveBeenCalledWith(
+        'pet-signed-1',
+        expect.objectContaining({
+          hora: '09:10',
+          instrumento: 'MX6-02',
+        }),
+      ),
+    );
+  });
 });

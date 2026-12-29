@@ -2564,7 +2564,9 @@ describe('PtsService', () => {
           cb({
             query: jest
               .fn()
-              .mockResolvedValue([{ ...baseConfinedPt, espaco_confinado: false }]),
+              .mockResolvedValue([
+                { ...baseConfinedPt, espaco_confinado: false },
+              ]),
             getRepository: jest.fn(() => ({ update: jest.fn() })),
           }),
         ),
@@ -4471,11 +4473,16 @@ describe('PtsService', () => {
         data_hora_inicio: inicio,
         data_hora_fim: fim,
         residual_risk: 'MEDIUM',
-        control_description: 'Ventilação forçada contínua e bloqueio de energia',
+        control_description:
+          'Ventilação forçada contínua e bloqueio de energia',
         plano_resgate: 'Equipe com tripé e resgatador',
         contato_emergencia: 'Brigada ramal 193',
         supervisores_entrada: [
-          { id: 'sup-1', nome: 'Carlos Supervisor', funcao: 'Supervisor NR-33' },
+          {
+            id: 'sup-1',
+            nome: 'Carlos Supervisor',
+            funcao: 'Supervisor NR-33',
+          },
         ],
         vigias: [{ id: 'vig-1', nome: 'Bruno Vigia', funcao: 'Vigia' }],
         executantes: [
@@ -4508,7 +4515,11 @@ describe('PtsService', () => {
     const setupPetDependencies = (params?: {
       companyRules?: Record<string, unknown>;
       workerStatuses?: Array<Record<string, unknown>>;
-      trainings?: Array<{ user_id: string; nr_codigo: string; data_vencimento: Date }>;
+      trainings?: Array<{
+        user_id: string;
+        nr_codigo: string;
+        data_vencimento: Date;
+      }>;
       signatures?: Array<{ user_id: string }>;
     }) => {
       (companiesRepository.findOne as jest.Mock).mockResolvedValue({
@@ -4518,7 +4529,9 @@ describe('PtsService', () => {
           ...(params?.companyRules ?? {}),
         },
       });
-      (workerOperationalStatusService.getByUserIds as jest.Mock).mockResolvedValue(
+      (
+        workerOperationalStatusService.getByUserIds as jest.Mock
+      ).mockResolvedValue(
         params?.workerStatuses ?? [
           {
             userId: 'sup-1',
@@ -4547,24 +4560,26 @@ describe('PtsService', () => {
           { user_id: 'exec-1' },
         ],
       );
-      const trainingList =
-        params?.trainings ?? [
-          {
-            user_id: 'sup-1',
-            nr_codigo: 'NR-33',
-            data_vencimento: new Date('2099-01-01T00:00:00.000Z'),
-          },
-          {
-            user_id: 'vig-1',
-            nr_codigo: 'NR-33',
-            data_vencimento: new Date('2099-01-01T00:00:00.000Z'),
-          },
-          {
-            user_id: 'exec-1',
-            nr_codigo: 'NR-33',
-            data_vencimento: new Date('2099-01-01T00:00:00.000Z'),
-          },
-        ];
+      const trainingList = params?.trainings ?? [
+        {
+          user_id: 'sup-1',
+          nr_codigo: 'NR-33',
+          data_conclusao: new Date('2025-12-01T00:00:00.000Z'),
+          data_vencimento: new Date('2099-01-01T00:00:00.000Z'),
+        },
+        {
+          user_id: 'vig-1',
+          nr_codigo: 'NR-33',
+          data_conclusao: new Date('2025-12-01T00:00:00.000Z'),
+          data_vencimento: new Date('2099-01-01T00:00:00.000Z'),
+        },
+        {
+          user_id: 'exec-1',
+          nr_codigo: 'NR-33',
+          data_conclusao: new Date('2025-12-01T00:00:00.000Z'),
+          data_vencimento: new Date('2099-01-01T00:00:00.000Z'),
+        },
+      ];
       getRepositoryMock.mockImplementation((entity: unknown) => {
         if (entity === Company) return companiesRepository;
         if (entity === Training) {
@@ -4607,7 +4622,7 @@ describe('PtsService', () => {
         service.updateApprovalRules({ petO2MaxPercent: 24 }),
       ).rejects.toThrow(BadRequestException);
       await expect(
-        service.updateApprovalRules({ petMaxLelPercent: 10 }),
+        service.updateApprovalRules({ petMaxLelPercent: 12 }),
       ).rejects.toThrow(BadRequestException);
       await expect(
         service.updateApprovalRules({ petMaxCoPpm: 45 }),
@@ -4839,11 +4854,13 @@ describe('PtsService', () => {
           {
             user_id: 'sup-1',
             nr_codigo: 'NR-33',
+            data_conclusao: new Date('2025-12-01T00:00:00.000Z'),
             data_vencimento: new Date('2099-01-01T00:00:00.000Z'),
           },
           {
             user_id: 'vig-1',
             nr_codigo: 'NR-33',
+            data_conclusao: new Date('2025-12-01T00:00:00.000Z'),
             data_vencimento: new Date(Date.now() - 48 * 3_600_000),
           },
         ],
@@ -4855,7 +4872,9 @@ describe('PtsService', () => {
       ptsRepository.findOne.mockResolvedValue(buildValidPetEntity());
       await expectApproveBlockedContaining('1 vigia sem assinatura');
 
-      setupPetDependencies({ companyRules: { petValidadeMedicaoInicialMinutos: 10 } });
+      setupPetDependencies({
+        companyRules: { petValidadeMedicaoInicialMinutos: 10 },
+      });
       ptsRepository.findOne.mockResolvedValue(
         buildValidPetEntity({
           medicoes_atmosfericas: [
@@ -4933,6 +4952,33 @@ describe('PtsService', () => {
       expect(extended.data_hora_fim).toEqual(
         new Date(baseExtendDto.nova_data_hora_fim),
       );
+
+      // Recusa prorrogação se algum membro tiver NR-33 vencendo entre o fim atual e o novo fim.
+      setupPetDependencies({
+        trainings: [
+          {
+            user_id: 'sup-1',
+            nr_codigo: 'NR-33',
+            data_conclusao: new Date('2025-12-01T00:00:00.000Z'),
+            data_vencimento: new Date('2099-01-01T00:00:00.000Z'),
+          },
+          {
+            user_id: 'vig-1',
+            nr_codigo: 'NR-33',
+            data_conclusao: new Date('2025-12-01T00:00:00.000Z'),
+            data_vencimento: new Date(Date.now() - 24 * 3_600_000),
+          },
+          {
+            user_id: 'exec-1',
+            nr_codigo: 'NR-33',
+            data_conclusao: new Date('2025-12-01T00:00:00.000Z'),
+            data_vencimento: new Date('2099-01-01T00:00:00.000Z'),
+          },
+        ],
+      });
+      await expect(
+        service.extend('pet-1', 'sup-1', baseExtendDto),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('exige supervisor e motivo NR-33 ao encerrar PET e restringe PDF final até Encerrada', async () => {
@@ -4942,14 +4988,14 @@ describe('PtsService', () => {
 
       await expect(
         service.finalize('pet-1', 'vig-1', {
-          condicao_area: 'Limpa',
+          condicao_area: 'Limpa e liberada',
           motivo_encerramento: 'Atividades concluídas',
         }),
       ).rejects.toThrow(ForbiddenException);
 
       await expect(
         service.finalize('pet-1', 'sup-1', {
-          condicao_area: 'Limpa',
+          condicao_area: 'Limpa e liberada',
         }),
       ).rejects.toThrow(BadRequestException);
 
@@ -4961,11 +5007,13 @@ describe('PtsService', () => {
         buildValidPetEntity({ status: PtStatus.EXPIRADA }),
       );
       const finalizedExpired = await service.finalize('pet-1', 'sup-1', {
-        condicao_area: 'Isolada para nova entrada',
+        condicao_area: 'Isolada com pendências',
         motivo_encerramento: 'Condição não prevista',
       });
       expect(finalizedExpired.status).toBe(PtStatus.ENCERRADA);
-      expect(finalizedExpired.motivo_encerramento).toBe('Condição não prevista');
+      expect(finalizedExpired.motivo_encerramento).toBe(
+        'Condição não prevista',
+      );
     });
   });
 });

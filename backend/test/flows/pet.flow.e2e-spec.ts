@@ -1,6 +1,7 @@
-import { DataSource } from 'typeorm';
+import { DataSource, In } from 'typeorm';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import { Pt } from '../../src/modules/pts/entities/pt.entity';
+import { User } from '../../src/modules/users/entities/user.entity';
 import {
   PT_CHECKLIST_CATALOG,
   type PtChecklistFieldName,
@@ -87,7 +88,7 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
     await kit.actors.admin.patch('/pts/approval-rules', {
       expect: 400,
       kind: 'deny',
-      body: { petMaxLelPercent: 10 },
+      body: { petMaxLelPercent: 12 },
     });
     await kit.actors.admin.patch('/pts/approval-rules', {
       expect: 400,
@@ -119,9 +120,22 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
     const vigia = kit.user(Role.TRABALHADOR);
     const executor = kit.user(Role.ADMIN_EMPRESA);
     const siteId = kit.tenant().siteId;
-    const participantNames = [supervisor.nome, vigia.nome, executor.nome].filter(
-      Boolean,
+    const participantUsers = await kit.runInTenant(
+      kit.tenant().companyId,
+      () =>
+        kit
+          .getService(DataSource)
+          .getRepository(User)
+          .findBy({ id: In([supervisor.id, vigia.id, executor.id]) }),
+      undefined,
+      { siteScope: 'all' },
     );
+    const participantNames = participantUsers
+      .map((u) => u.nome)
+      .filter((n): n is string => Boolean(n));
+    const supervisorNome =
+      participantUsers.find((u) => u.id === supervisor.id)?.nome ||
+      'Supervisor';
 
     const basePetPayload = (numero: string) => ({
       numero,
@@ -139,7 +153,8 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
       objetivo_entrada: 'Inspeção de solda interna e remoção de resíduos',
       residual_risk: 'MEDIUM',
       control_description: 'Ventilação forçada contínua, bloqueio e isolamento',
-      plano_resgate: 'Equipe própria com tripé, guincho e equipe de pronto atendimento',
+      plano_resgate:
+        'Equipe própria com tripé, guincho e equipe de pronto atendimento',
       contato_emergencia: 'Brigada interna ramal 193',
       ...checklists,
     });
@@ -315,9 +330,9 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
       body: {},
     });
     expect(blockedApprove.body.error?.code).toBe('PT_APPROVAL_BLOCKED');
-    const reasonsText = (blockedApprove.body.error?.details?.reasons ?? []).join(
-      ' | ',
-    );
+    const reasonsText = (
+      blockedApprove.body.error?.details?.reasons ?? []
+    ).join(' | ');
     expect(reasonsText).toContain('1 vigia sem assinatura');
     expect(reasonsText).toContain('fora dos limites NR-33');
     expect(reasonsText).toContain('sem ASO válido com resultado "apto"');
@@ -397,7 +412,7 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
             instrumento: 'MX6',
             calibracao_valida_ate: isoDay(30),
             medido_por_id: supervisor.id,
-            responsavel: supervisor.nome || 'Supervisor',
+            responsavel: supervisorNome,
             registrado_em: isoHours(-2),
           },
         ];
@@ -434,11 +449,14 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
         calibracao_valida_ate: isoDay(30),
       },
     });
-    const approved = await kit.actors.admin.post<PtBody>(`/pts/${petId}/approve`, {
-      expect: [200, 201],
-      kind: 'transition',
-      body: { reason: 'Condições NR-33 validadas' },
-    });
+    const approved = await kit.actors.admin.post<PtBody>(
+      `/pts/${petId}/approve`,
+      {
+        expect: [200, 201],
+        kind: 'transition',
+        body: { reason: 'Condições NR-33 validadas' },
+      },
+    );
     expect(approved.body.status).toBe('Aprovada');
 
     // 7. Equipe congelada após aprovação + medições durante o trabalho
@@ -467,7 +485,9 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
         },
       },
     );
-    expect((duringReading.body.medicoes_atmosfericas ?? []).length).toBeGreaterThanOrEqual(3);
+    expect(
+      (duringReading.body.medicoes_atmosfericas ?? []).length,
+    ).toBeGreaterThanOrEqual(3);
 
     // Executante fora da função de supervisor/vigia é barrado (403)
     await kit.actors.admin.post(`/pts/${petId}/atmospheric-readings`, {
@@ -568,24 +588,27 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
       expect: 403,
       kind: 'deny',
       body: {
-        condicao_area: 'Limpa',
+        condicao_area: 'Limpa e liberada',
         motivo_encerramento: 'Atividades concluídas',
       },
     });
     await kit.actors.tst.post(`/pts/${petId}/finalize`, {
       expect: 400,
       kind: 'deny',
-      body: { condicao_area: 'Limpa' },
+      body: { condicao_area: 'Limpa e liberada' },
     });
-    const finalized = await kit.actors.tst.post<PtBody>(`/pts/${petId}/finalize`, {
-      expect: [200, 201],
-      kind: 'transition',
-      body: {
-        condicao_area: 'Reator isolado, desconectado e liberado sem pendências',
-        motivo_encerramento: 'Atividades concluídas',
-        observacoes: 'Todos os colaboradores saíram do espaço confinado.',
+    const finalized = await kit.actors.tst.post<PtBody>(
+      `/pts/${petId}/finalize`,
+      {
+        expect: [200, 201],
+        kind: 'transition',
+        body: {
+          condicao_area: 'Limpa e liberada',
+          motivo_encerramento: 'Atividades concluídas',
+          observacoes: 'Todos os colaboradores saíram do espaço confinado.',
+        },
       },
-    });
+    );
     expect(finalized.body.status).toBe('Encerrada');
 
     const { code } = await attachFinalPdfAndValidate(kit, kit.actors.tst, {

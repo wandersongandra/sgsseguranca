@@ -625,22 +625,23 @@ describe('PublicDocumentRegistryController', () => {
       companyId: 'tenant-1',
     });
 
-    await expect(
-      controller.validateByCode({
-        code: 'PT-2026-099',
-        token: shortToken,
-      }),
-    ).resolves.toMatchObject({
+    const petValidation = await controller.validateByCode({
+      code: 'PT-2026-099',
+      token: shortToken,
+    });
+    expect(petValidation).toMatchObject({
       valid: true,
       document: {
         type_label: 'Permissão de Entrada e Trabalho (PET)',
         status_label: 'Encerrada',
-        details: expect.arrayContaining([
-          { label: 'Espaço confinado', value: 'Tanque TQ-01' },
-          { label: 'Objetivo da entrada', value: 'Limpeza técnica' },
-          { label: 'Motivo do encerramento', value: 'Atividades concluídas' },
-        ]),
       },
     });
+    expect(petValidation.document?.details).toEqual(
+      expect.arrayContaining([
+        { label: 'Espaço confinado', value: 'Tanque TQ-01' },
+        { label: 'Objetivo da entrada', value: 'Limpeza técnica' },
+        { label: 'Motivo do encerramento', value: 'Atividades concluídas' },
+      ]),
+    );
   });
 });

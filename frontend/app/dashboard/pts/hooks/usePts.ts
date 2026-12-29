@@ -127,7 +127,7 @@ function reportUnavailableFinalPtPdf(ptId: string, cause: string) {
 }
 
 async function getPtPdfActionAccessOrReport(
-  pt: Pick<Pt, 'id' | 'status' | 'pdf_file_key'>,
+  pt: Pick<Pt, 'id' | 'status' | 'pdf_file_key' | 'espaco_confinado'>,
 ): Promise<{ mode: 'stored'; access: ReadyPtPdfAccess } | { mode: 'draft' } | null> {
   let access: Awaited<ReturnType<typeof ptsService.getPdfAccess>>;
   try {

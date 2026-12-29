@@ -33,7 +33,6 @@ import {
 import {
   formatCountLabel,
   formatPetAirLimitsSummary,
-  getPetReadingTypeLabel,
   getPtReadinessDisplay,
   isClosedPtStatus,
   resolvePetLimits,
@@ -430,7 +429,8 @@ function countSignatureProgress(
 ): { required: number; signed: number; pending: number } {
   const hasPetRoles =
     Boolean(pt.espaco_confinado) &&
-    ((pt.supervisores_entrada?.length ?? 0) > 0 || (pt.vigias?.length ?? 0) > 0);
+    ((pt.supervisores_entrada?.length ?? 0) > 0 ||
+      (pt.vigias?.length ?? 0) > 0);
   const workerIds = (
     hasPetRoles
       ? [
@@ -919,7 +919,13 @@ function renderPetHazardsSection(
   if (riskItems.length > 0) {
     drawStandardAutoTable(ctx, autoTableFn, {
       title: 'Perigos identificados e medidas de controle (NR-33)',
-      head: [['Perigo / Condição', 'Risco / Lesão', 'Medidas de controle / EPI / EPC']],
+      head: [
+        [
+          'Perigo / Condição',
+          'Risco / Lesão',
+          'Medidas de controle / EPI / EPC',
+        ],
+      ],
       body: riskItems.map((item) => [
         cleanWinAnsi(
           [item.etapa, item.agente_ambiental, item.condicao_perigosa]

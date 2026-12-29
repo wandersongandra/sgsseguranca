@@ -25,13 +25,35 @@ function renderSection() {
 }
 
 describe('EmergencyRescueSection', () => {
-  it('associa cada rótulo de resgate e vigia ao seu campo', () => {
+  it('associa campos de resgate e exibe aviso NR-33 sem vigia por texto livre em PET', () => {
     renderSection();
 
     expect(screen.getByLabelText(/Contato de emergência/)).toBeInTheDocument();
     expect(screen.getByLabelText('Ponto de encontro')).toBeInTheDocument();
     expect(screen.getByLabelText(/Plano de resgate/)).toBeInTheDocument();
-    expect(screen.getByLabelText('Usuário do sistema')).toBeInTheDocument();
-    expect(screen.getByLabelText('Ou nome do vigia (externo)')).toBeInTheDocument();
+    expect(
+      screen.getByText('Supervisores de entrada e vigias (NR-33)'),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText('Ou nome do vigia (externo)')).not.toBeInTheDocument();
+  });
+
+  it('mantém leitura de vigia legado quando já salvo em registro anterior', () => {
+    const Wrapper = () => {
+      const methods = useForm<PtFormData>({
+        defaultValues: {
+          espaco_confinado: true,
+          epis_obrigatorios: [],
+          vigia_user_id: '',
+          vigia_nome: 'Vigia Legado',
+        },
+      });
+      return (
+        <FormProvider {...methods}>
+          <EmergencyRescueSection users={[]} />
+        </FormProvider>
+      );
+    };
+    render(<Wrapper />);
+    expect(screen.getByText(/Vigia Legado/)).toBeInTheDocument();
   });
 });

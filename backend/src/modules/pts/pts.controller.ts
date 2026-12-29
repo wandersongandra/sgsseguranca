@@ -466,7 +466,7 @@ export class PtsController {
   @Post(':id/extend')
   @Roles(Role.ADMIN_GERAL, Role.ADMIN_EMPRESA, Role.TST, Role.SUPERVISOR)
   @Authorize('can_approve_pt')
-  @ForensicAuditAction('extend', 'pt')
+  @ForensicAuditAction('update', 'pt')
   extend(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() body: ExtendPtDto,
