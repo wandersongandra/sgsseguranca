@@ -55,7 +55,10 @@ import { AuditService } from '../audit-trail/audit.service';
 import { AuditAction } from '../audit-trail/enums/audit-action.enum';
 import { AuditLog } from '../audit-trail/entities/audit-log.entity';
 import { RequestContext } from '../../shared/middleware/request-context.middleware';
-import { WorkerOperationalStatusService } from '../users/worker-operational-status.service';
+import {
+  WorkerOperationalStatusService,
+  type WorkerOperationalStatus,
+} from '../users/worker-operational-status.service';
 import { UpdatePtApprovalRulesDto } from './dto/update-pt-approval-rules.dto';
 import { ReplacePtSignaturesDto } from './dto/replace-pt-signatures.dto';
 import { CreatePtSignatureDto } from './dto/create-pt-signature.dto';
@@ -3115,10 +3118,16 @@ export class PtsService {
     }
 
     const workerIds = Array.from(roleMap.keys());
-    const workerStatusesRaw =
+    const rawWorkerStatuses =
       await this.workerOperationalStatusService.getByUserIds(workerIds);
+    const workerStatusesList: WorkerOperationalStatus[] =
+      rawWorkerStatuses instanceof Map
+        ? Array.from(rawWorkerStatuses.values())
+        : Array.isArray(rawWorkerStatuses)
+          ? (rawWorkerStatuses as WorkerOperationalStatus[])
+          : [];
 
-    return workerStatusesRaw.map((status, index) => {
+    return workerStatusesList.map((status, index) => {
       const userId = status.user?.id || workerIds[index] || '';
       const fallback = roleMap.get(userId);
       const nome = status.user?.nome || fallback?.nome || 'Trabalhador';
@@ -3149,59 +3158,68 @@ export class PtsService {
     });
   }
 
-  private collectNr33AndEvidenceBlockers(
+  private collectNr33Blockers(
     pt: Pt,
     rules: NonNullable<Company['pt_approval_rules']>,
     reasons: string[],
     warnings: string[],
   ): void {
-    if (pt.espaco_confinado) {
-      const atmosphericReadings = Array.isArray(pt.medicoes_atmosfericas)
-        ? pt.medicoes_atmosfericas
-        : [];
-      const hasWatch = Boolean(
-        pt.vigia_user_id || String(pt.vigia_nome ?? '').trim() || pt.vigia?.id,
-      );
-      const hasRescuePlan = Boolean(
-        String(pt.plano_resgate ?? '').trim() &&
-        String(pt.contato_emergencia ?? '').trim(),
-      );
-
-      if (atmosphericReadings.length === 0) {
-        if (rules.blockConfinedSpaceWithoutAtmosphericReadings) {
-          reasons.push(
-            'espaço confinado sem leitura atmosférica registrada (NR-33)',
-          );
-        } else {
-          warnings.push(
-            'Espaço confinado sem medição atmosférica registrada (NR-33). Registre a leitura inicial antes da entrada.',
-          );
-        }
-      }
-      if (rules.blockConfinedSpaceWithoutWatch && !hasWatch) {
-        reasons.push('espaço confinado sem vigia designado (NR-33)');
-      }
-      if (rules.blockConfinedSpaceWithoutRescuePlan && !hasRescuePlan) {
-        reasons.push(
-          'espaço confinado sem plano de resgate e contato de emergência (NR-33)',
-        );
-      }
+    if (!pt.espaco_confinado) {
+      return;
     }
+    const atmosphericReadings = Array.isArray(pt.medicoes_atmosfericas)
+      ? pt.medicoes_atmosfericas
+      : [];
+    const hasWatch = Boolean(
+      pt.vigia_user_id || String(pt.vigia_nome ?? '').trim() || pt.vigia?.id,
+    );
+    const hasRescuePlan = Boolean(
+      String(pt.plano_resgate ?? '').trim() &&
+      String(pt.contato_emergencia ?? '').trim(),
+    );
 
-    const beforeEvidenceCount = Array.isArray(pt.fotos_evidencia)
-      ? pt.fotos_evidencia.filter((photo) => photo?.fase === 'antes').length
-      : 0;
-    if (beforeEvidenceCount === 0) {
-      if (rules.blockWithoutBeforeEvidence) {
+    if (atmosphericReadings.length === 0) {
+      if (rules.blockConfinedSpaceWithoutAtmosphericReadings) {
         reasons.push(
-          'sem evidência fotográfica da condição inicial (fase "antes")',
+          'espaço confinado sem leitura atmosférica registrada (NR-33)',
         );
       } else {
         warnings.push(
-          'Nenhuma foto "antes da atividade" anexada como evidência da área.',
+          'Espaço confinado sem medição atmosférica registrada (NR-33). Registre a leitura inicial antes da entrada.',
         );
       }
     }
+    if (rules.blockConfinedSpaceWithoutWatch && !hasWatch) {
+      reasons.push('espaço confinado sem vigia designado (NR-33)');
+    }
+    if (rules.blockConfinedSpaceWithoutRescuePlan && !hasRescuePlan) {
+      reasons.push(
+        'espaço confinado sem plano de resgate e contato de emergência (NR-33)',
+      );
+    }
+  }
+
+  private collectBeforeEvidenceBlockers(
+    pt: Pt,
+    rules: NonNullable<Company['pt_approval_rules']>,
+    reasons: string[],
+    warnings: string[],
+  ): void {
+    const beforeEvidenceCount = Array.isArray(pt.fotos_evidencia)
+      ? pt.fotos_evidencia.filter((photo) => photo?.fase === 'antes').length
+      : 0;
+    if (beforeEvidenceCount > 0) {
+      return;
+    }
+    if (rules.blockWithoutBeforeEvidence) {
+      reasons.push(
+        'sem evidência fotográfica da condição inicial (fase "antes")',
+      );
+      return;
+    }
+    warnings.push(
+      'Nenhuma foto "antes da atividade" anexada como evidência da área.',
+    );
   }
 
   private async computePtApprovalReadiness(
@@ -3241,7 +3259,8 @@ export class PtsService {
       reasons,
     );
     const workerStatuses = await this.collectWorkerBlockers(pt, rules, reasons);
-    this.collectNr33AndEvidenceBlockers(pt, rules, reasons, warnings);
+    this.collectNr33Blockers(pt, rules, reasons, warnings);
+    this.collectBeforeEvidenceBlockers(pt, rules, reasons, warnings);
 
     return {
       readyForRelease: reasons.length === 0,

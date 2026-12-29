@@ -110,6 +110,119 @@ function resolveJustificationFieldConfig(
   return { visible: false, required: false, label: '', placeholder: '' };
 }
 
+function ChecklistJustificationField({
+  index,
+  config,
+  value,
+  error,
+  onChange,
+}: {
+  index: number;
+  config: JustificationFieldConfig;
+  value: string;
+  error: string | null;
+  onChange: (value: string) => void;
+}) {
+  if (!config.visible) return null;
+  return (
+    <div className="mt-3">
+      <label
+        htmlFor={`pt-checklist-just-${index}`}
+        className="mb-1 block text-xs font-medium text-[var(--color-text-secondary)]"
+      >
+        {config.label}
+        {config.required ? <span className="text-[var(--color-danger)]"> *</span> : null}
+      </label>
+      <textarea
+        id={`pt-checklist-just-${index}`}
+        aria-required={config.required}
+        aria-invalid={Boolean(error)}
+        aria-describedby={error ? `pt-checklist-just-error-${index}` : undefined}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        rows={3}
+        maxLength={2000}
+        className={cn(
+          'block w-full rounded-[var(--ds-radius-md)] border bg-[var(--ds-color-surface-base)] px-3 py-2 text-xs text-[var(--ds-color-text-primary)] motion-safe:transition-all focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]',
+          error
+            ? 'border-[color:var(--ds-color-danger-border)] bg-[color:var(--ds-color-danger-subtle)]/40'
+            : 'border-[var(--ds-color-border-default)]',
+        )}
+        placeholder={config.placeholder}
+      />
+      {error && (
+        <p id={`pt-checklist-just-error-${index}`} role="alert" className="mt-2 text-xs text-[var(--color-danger)]">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ChecklistAttachmentControl({
+  index,
+  ptId,
+  uploading,
+  anexoNome,
+  anexoRef,
+  onUpload,
+  onOpen,
+}: {
+  index: number;
+  ptId?: string;
+  uploading: boolean;
+  anexoNome?: string;
+  anexoRef?: string;
+  onUpload: (file: File) => void;
+  onOpen: () => void;
+}) {
+  const statusText = !ptId
+    ? 'Anexos disponíveis após salvar a PT.'
+    : uploading
+      ? 'Enviando anexo...'
+      : anexoNome
+        ? `Arquivo: ${anexoNome}`
+        : 'Nenhum arquivo — PDF, JPG, PNG ou WebP até 10 MB';
+
+  return (
+    <div className="mt-3">
+      <label
+        htmlFor={`pt-checklist-anexo-${index}`}
+        className="mb-1 block text-xs font-medium text-[var(--color-text-secondary)]"
+      >
+        Anexo (opcional)
+      </label>
+      <input
+        id={`pt-checklist-anexo-${index}`}
+        type="file"
+        accept=".pdf,.jpg,.jpeg,.png,.webp"
+        disabled={!ptId || uploading}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) onUpload(file);
+        }}
+        className="block w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-xs text-[var(--ds-color-text-primary)] disabled:cursor-not-allowed disabled:opacity-60"
+      />
+      <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+        {statusText}
+        {ptId && anexoRef && !uploading ? (
+          <>
+            {' '}
+            <button
+              type="button"
+              onClick={onOpen}
+              className="font-semibold text-[var(--ds-color-info)] hover:underline"
+            >
+              Ver anexo
+            </button>
+          </>
+        ) : null}
+      </p>
+    </div>
+  );
+}
+
 const ChecklistSection: React.FC<ChecklistSectionProps> = ({
   name,
   title,
@@ -412,99 +525,30 @@ const ChecklistSection: React.FC<ChecklistSectionProps> = ({
             </p>
           )}
 
-          {justificationConfig.visible && (
-            <div className="mt-3">
-              <label
-                htmlFor={`pt-checklist-just-${index}`}
-                className="mb-1 block text-xs font-medium text-[var(--color-text-secondary)]"
-              >
-                {justificationConfig.label}
-                {justificationConfig.required ? (
-                  <span className="text-[var(--color-danger)]"> *</span>
-                ) : null}
-              </label>
-              <textarea
-                id={`pt-checklist-just-${index}`}
-                aria-required={justificationConfig.required}
-                aria-invalid={Boolean(justificationError)}
-                aria-describedby={
-                  justificationError
-                    ? `pt-checklist-just-error-${index}`
-                    : undefined
-                }
-                value={field.justificativa || ''}
-                onChange={(e) =>
-                  setValue(
-                    `${name}.${index}.justificativa` as Path<PtFormData>,
-                    e.target.value as never,
-                    { shouldValidate: true },
-                  )
-                }
-                rows={3}
-                maxLength={2000}
-                className={cn(
-                  'block w-full rounded-[var(--ds-radius-md)] border bg-[var(--ds-color-surface-base)] px-3 py-2 text-xs text-[var(--ds-color-text-primary)] motion-safe:transition-all focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]',
-                  justificationError
-                    ? 'border-[color:var(--ds-color-danger-border)] bg-[color:var(--ds-color-danger-subtle)]/40'
-                    : 'border-[var(--ds-color-border-default)]',
-                )}
-                placeholder={justificationConfig.placeholder}
-              />
-              {justificationError && (
-                <p
-                  id={`pt-checklist-just-error-${index}`}
-                  role="alert"
-                  className="mt-2 text-xs text-[var(--color-danger)]"
-                >
-                  {justificationError}
-                </p>
-              )}
-            </div>
-          )}
+          <ChecklistJustificationField
+            index={index}
+            config={justificationConfig}
+            value={field.justificativa || ''}
+            error={justificationError}
+            onChange={(value) =>
+              setValue(
+                `${name}.${index}.justificativa` as Path<PtFormData>,
+                value as never,
+                { shouldValidate: true },
+              )
+            }
+          />
 
           {hasAttachmentField(name) && (
-            <div className="mt-3">
-              <label
-                htmlFor={`pt-checklist-anexo-${index}`}
-                className="mb-1 block text-xs font-medium text-[var(--color-text-secondary)]"
-              >
-                Anexo (opcional)
-              </label>
-              <input
-                id={`pt-checklist-anexo-${index}`}
-                type="file"
-                accept=".pdf,.jpg,.jpeg,.png,.webp"
-                disabled={!ptId || uploadingIndex !== null}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (!file) return;
-                  void handleAttachmentUpload(index, file);
-                }}
-                className="block w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-xs text-[var(--ds-color-text-primary)] disabled:cursor-not-allowed disabled:opacity-60"
-              />
-              <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
-                {!ptId
-                  ? 'Anexos disponíveis após salvar a PT.'
-                  : uploadingIndex === index
-                    ? 'Enviando anexo...'
-                    : field.anexo_nome
-                      ? `Arquivo: ${field.anexo_nome}`
-                      : 'Nenhum arquivo — PDF, JPG, PNG ou WebP até 10 MB'}
-                {ptId && field.anexo_ref && uploadingIndex !== index && (
-                  <>
-                    {' '}
-                    <button
-                      type="button"
-                      onClick={() => void handleOpenAttachment(index)}
-                      className="font-semibold text-[var(--ds-color-info)] hover:underline"
-                    >
-                      Ver anexo
-                    </button>
-                  </>
-                )}
-              </p>
-            </div>
+            <ChecklistAttachmentControl
+              index={index}
+              ptId={ptId}
+              uploading={uploadingIndex === index}
+              anexoNome={field.anexo_nome}
+              anexoRef={field.anexo_ref}
+              onUpload={(file) => void handleAttachmentUpload(index, file)}
+              onOpen={() => void handleOpenAttachment(index)}
+            />
           )}
         </fieldset>
       </div>

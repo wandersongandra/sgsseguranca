@@ -1094,16 +1094,30 @@ describe('PtForm', () => {
     expect(
       screen.getByText(/as respostas do checklist ficam em branco para preenchimento em campo/i),
     ).toBeInTheDocument();
+    expect(screen.getByText(/41 respostas pendentes/i)).toBeInTheDocument();
 
-    const savedRaw = localStorage.getItem('gst.pt.wizard.draft.company-1.user-1');
-    expect(savedRaw).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar rascunho' }));
+    const savedDraft = JSON.parse(
+      localStorage.getItem('gst.pt.wizard.draft.company-1.user-1') || '{}',
+    ) as {
+      values?: {
+        analise_risco_rapida_observacoes?: string;
+        recomendacoes_gerais_checklist?: Array<{ resposta?: string }>;
+        trabalho_altura_checklist?: Array<{ resposta?: string; justificativa?: string }>;
+      };
+    };
 
-    fireEvent.click(screen.getByRole('button', { name: 'Etapa anterior' }));
+    expect(savedDraft.values?.analise_risco_rapida_observacoes || '').toBe('');
+    expect(
+      savedDraft.values?.recomendacoes_gerais_checklist?.every((item) => !item.resposta),
+    ).toBe(true);
+    expect(
+      savedDraft.values?.trabalho_altura_checklist?.every(
+        (item) => !item.resposta && !item.justificativa,
+      ),
+    ).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar' }));
     await waitFor(() => expect(screen.getByText('Etapa 1 de 3')).toBeInTheDocument());
-
-    // Na etapa 2, todos os 4 itens de recomendações gerais + 22 itens de altura devem contar como sem resposta.
-    fireEvent.click(screen.getByRole('button', { name: 'Próxima etapa' }));
-    await waitFor(() => expect(screen.getByText('Etapa 2 de 3')).toBeInTheDocument());
-    expect(screen.getByText(/26 respostas pendentes/i)).toBeInTheDocument();
   });
 });

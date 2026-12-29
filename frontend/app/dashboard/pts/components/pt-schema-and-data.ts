@@ -186,6 +186,72 @@ const ptRapidRiskChecklistItemSchema = z.object({
   justificativa: z.string().max(2000).optional(),
 });
 
+function isNotApplicableReasonMissing(
+  item: PtChecklistItemLike,
+  def: ReturnType<typeof findPtQuestionDefinition>,
+  itemsById: Map<string, PtChecklistItemLike>,
+): boolean {
+  if (normalizePtAnswerText(item.resposta) !== 'nao aplicavel') return false;
+  if (def?.kind === 'informative') return false;
+  if (
+    def?.dependsOn &&
+    normalizePtAnswerText(itemsById.get(def.dependsOn.questionId)?.resposta) ===
+      normalizePtAnswerText(def.dependsOn.notApplicableWhenAnswer)
+  ) {
+    return false;
+  }
+  return !item.justificativa?.trim();
+}
+
+function validateChecklistItemForForm(
+  field: PtChecklistFieldName,
+  item: PtChecklistItemLike,
+  index: number,
+  itemsById: Map<string, PtChecklistItemLike>,
+  data: Record<string, unknown>,
+  ctx: z.RefinementCtx,
+): void {
+  const def = findPtQuestionDefinition(field, item.id);
+  const required = isPtQuestionRequired(field, def, itemsById);
+
+  if (!item.resposta) {
+    if (required) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Selecione uma resposta.',
+        path: [field, index, 'resposta'],
+      });
+    }
+    return;
+  }
+
+  const evaluation = classifyPtChecklistItem(field, item, {
+    pt: data,
+    itemsById,
+    allowUnknownAsControl: true,
+  });
+
+  if (
+    normalizePtAnswerText(item.resposta) === 'sim' &&
+    evaluation.requiresControlMeasure &&
+    !item.justificativa?.trim()
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `Informe ${evaluation.controlMeasureLabel || 'a medida de controle'} para esta resposta.`,
+      path: [field, index, 'justificativa'],
+    });
+  }
+
+  if (isNotApplicableReasonMissing(item, def, itemsById)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Informe o motivo para "Não aplicável".',
+      path: [field, index, 'justificativa'],
+    });
+  }
+}
+
 function validateChecklistArrayForForm(
   field: PtChecklistFieldName,
   items: PtChecklistItemLike[],
@@ -197,57 +263,9 @@ function validateChecklistArrayForForm(
     if (item.id) itemsById.set(item.id, item);
   }
 
-  items.forEach((item, index) => {
-    const def = findPtQuestionDefinition(field, item.id);
-    const required = isPtQuestionRequired(field, def, itemsById);
-
-    if (!item.resposta) {
-      if (required) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: 'Selecione uma resposta.',
-          path: [field, index, 'resposta'],
-        });
-      }
-      return;
-    }
-
-    const evaluation = classifyPtChecklistItem(field, item, {
-      pt: data,
-      itemsById,
-      allowUnknownAsControl: true,
-    });
-    const answer = normalizePtAnswerText(item.resposta);
-
-    if (
-      answer === 'sim' &&
-      evaluation.requiresControlMeasure &&
-      !item.justificativa?.trim()
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: `Informe ${evaluation.controlMeasureLabel || 'a medida de controle'} para esta resposta.`,
-        path: [field, index, 'justificativa'],
-      });
-    }
-
-    if (
-      answer === 'nao aplicavel' &&
-      def?.kind !== 'informative' &&
-      !(
-        def?.dependsOn &&
-        normalizePtAnswerText(itemsById.get(def.dependsOn.questionId)?.resposta) ===
-          normalizePtAnswerText(def.dependsOn.notApplicableWhenAnswer)
-      ) &&
-      !item.justificativa?.trim()
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Informe o motivo para "Não aplicável".',
-        path: [field, index, 'justificativa'],
-      });
-    }
-  });
+  items.forEach((item, index) =>
+    validateChecklistItemForForm(field, item, index, itemsById, data, ctx),
+  );
 }
 
 export const ptSchema = z.object({

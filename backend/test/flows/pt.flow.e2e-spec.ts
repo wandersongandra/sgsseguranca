@@ -191,8 +191,8 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
 
   it('recusa aprovação quando há resposta bloqueante no checklist e registra pré-liberação computada pelo servidor', async () => {
     const validLists = buildValidChecklists();
-    const badHeight = (validLists.trabalho_altura_checklist ?? []).map((item) =>
-      item.id === 'ancoragem' ? { ...item, resposta: 'Não' } : item,
+    const badHeight = (validLists.trabalho_altura_checklist ?? []).map(
+      (item) => (item.id === 'ancoragem' ? { ...item, resposta: 'Não' } : item),
     );
     const badHot = (validLists.trabalho_quente_checklist ?? []).map((item) =>
       item.id === 'servico_quente_espaco_confinado'
@@ -227,21 +227,24 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
       },
     });
 
-    await kit.actors.admin.post(`/pts/${createdBad.body.id}/pre-approval-review`, {
-      expect: [200, 201],
-      kind: 'read',
-      body: {
-        stage: 'preview',
-        readyForRelease: true,
-        blockers: [],
-        unansweredChecklistItems: 0,
-        adverseChecklistItems: 0,
-        pendingSignatures: 0,
-        hasRapidRiskBlocker: false,
-        workerStatuses: [],
-        warnings: [],
+    await kit.actors.admin.post(
+      `/pts/${createdBad.body.id}/pre-approval-review`,
+      {
+        expect: [200, 201],
+        kind: 'read',
+        body: {
+          stage: 'preview',
+          readyForRelease: true,
+          blockers: [],
+          unansweredChecklistItems: 0,
+          adverseChecklistItems: 0,
+          pendingSignatures: 0,
+          hasRapidRiskBlocker: false,
+          workerStatuses: [],
+          warnings: [],
+        },
       },
-    });
+    );
 
     const history = await kit.actors.admin.get<
       Array<{

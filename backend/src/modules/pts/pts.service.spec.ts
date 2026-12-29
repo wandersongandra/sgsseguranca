@@ -26,35 +26,76 @@ import { findRemovedPeople } from '../users/document-people';
 import {
   HOT_WORK_CONFINED_SPACE_CATEGORY_ERROR,
   PT_CHECKLIST_CATALOG,
-  PT_CHECKLIST_FIELDS,
   type PtChecklistFieldName,
-  type PtChecklistItemLike,
 } from './pt-checklist-rules';
 
-const buildValidPtChecklists = () => {
-  const result: Partial<Record<PtChecklistFieldName, PtChecklistItemLike[]>> =
-    {};
-  for (const field of PT_CHECKLIST_FIELDS) {
-    result[field] = PT_CHECKLIST_CATALOG[field].map((def) => {
-      let resposta = 'Sim';
-      if (field === 'recomendacoes_gerais_checklist') {
-        resposta = 'Ciente';
-      } else if (def.kind === 'hazard' || def.requiresCategoryOnYes) {
-        resposta = 'Não';
-      } else if (def.dependsOn) {
-        resposta = 'Não aplicável';
-      }
-      return {
-        id: def.id,
-        pergunta: def.pergunta,
-        ...(def.section ? { section: def.section } : {}),
-        ...(def.secao ? { secao: def.secao } : {}),
-        resposta,
-      };
-    });
-  }
-  return result;
+type SpecializedItem = NonNullable<Pt['trabalho_altura_checklist']>[number];
+type RecommendationItem = NonNullable<
+  Pt['recomendacoes_gerais_checklist']
+>[number];
+type RapidRiskItem = NonNullable<Pt['analise_risco_rapida_checklist']>[number];
+
+type BuiltValidChecklists = {
+  analise_risco_rapida_checklist: RapidRiskItem[];
+  recomendacoes_gerais_checklist: RecommendationItem[];
+  trabalho_altura_checklist: SpecializedItem[];
+  trabalho_eletrico_checklist: SpecializedItem[];
+  trabalho_quente_checklist: SpecializedItem[];
+  trabalho_espaco_confinado_checklist: SpecializedItem[];
+  trabalho_escavacao_checklist: SpecializedItem[];
 };
+
+const buildSpecializedChecklist = (
+  field: Exclude<
+    PtChecklistFieldName,
+    'analise_risco_rapida_checklist' | 'recomendacoes_gerais_checklist'
+  >,
+): SpecializedItem[] =>
+  PT_CHECKLIST_CATALOG[field].map((def) => {
+    let resposta: SpecializedItem['resposta'] = 'Sim';
+    if (def.kind === 'hazard' || def.requiresCategoryOnYes) {
+      resposta = 'Não';
+    } else if (def.dependsOn) {
+      resposta = 'Não aplicável';
+    }
+    return {
+      id: def.id,
+      pergunta: def.pergunta,
+      ...(def.section ? { section: def.section } : {}),
+      resposta,
+    };
+  });
+
+const buildValidPtChecklists = (): BuiltValidChecklists => ({
+  analise_risco_rapida_checklist:
+    PT_CHECKLIST_CATALOG.analise_risco_rapida_checklist.map((def) => ({
+      id: def.id,
+      pergunta: def.pergunta,
+      secao: def.secao || 'basica',
+      resposta: def.kind === 'hazard' ? 'Não' : 'Sim',
+    })),
+  recomendacoes_gerais_checklist:
+    PT_CHECKLIST_CATALOG.recomendacoes_gerais_checklist.map((def) => ({
+      id: def.id,
+      pergunta: def.pergunta,
+      resposta: 'Ciente',
+    })),
+  trabalho_altura_checklist: buildSpecializedChecklist(
+    'trabalho_altura_checklist',
+  ),
+  trabalho_eletrico_checklist: buildSpecializedChecklist(
+    'trabalho_eletrico_checklist',
+  ),
+  trabalho_quente_checklist: buildSpecializedChecklist(
+    'trabalho_quente_checklist',
+  ),
+  trabalho_espaco_confinado_checklist: buildSpecializedChecklist(
+    'trabalho_espaco_confinado_checklist',
+  ),
+  trabalho_escavacao_checklist: buildSpecializedChecklist(
+    'trabalho_escavacao_checklist',
+  ),
+});
 
 jest.mock('../users/document-people', () => ({
   ...jest.requireActual<typeof import('../users/document-people')>(
@@ -409,9 +450,7 @@ describe('PtsService', () => {
     const validChecklists = buildValidPtChecklists();
     validChecklists.analise_risco_rapida_checklist = (
       validChecklists.analise_risco_rapida_checklist ?? []
-    ).map((item, idx) =>
-      idx === 0 ? { ...item, resposta: 'Não' } : item,
-    );
+    ).map((item, idx) => (idx === 0 ? { ...item, resposta: 'Não' } : item));
     validChecklists.trabalho_altura_checklist = (
       validChecklists.trabalho_altura_checklist ?? []
     ).filter((item) => item.id !== 'ancoragem');
@@ -455,9 +494,11 @@ describe('PtsService', () => {
       ]),
     );
 
-    const auditCall = (auditService.log as jest.Mock).mock.calls.at(-1)?.[0] as {
-      changes?: { after?: { review?: Record<string, unknown> } };
-    };
+    const auditLogMock = auditService.log as jest.Mock;
+    const rawAuditCalls = auditLogMock.mock.calls as Array<
+      [{ changes?: { after?: { review?: Record<string, unknown> } } }]
+    >;
+    const auditCall = rawAuditCalls[rawAuditCalls.length - 1]?.[0];
     expect(auditCall?.changes?.after?.review?.readyForRelease).toBe(false);
     expect(auditCall?.changes?.after?.review?.unansweredChecklistItems).toBe(1);
     expect(auditCall?.changes?.after?.review?.adverseChecklistItems).toBe(1);
@@ -2666,6 +2707,15 @@ describe('PtsService', () => {
     });
 
     it('create e update ignoram texto enviado pelo navegador e rejeitam ids desconhecidos ou legados não armazenados', async () => {
+      getRepositoryMock.mockImplementation((entity: unknown) => {
+        if (entity === User) {
+          return {
+            exist: jest.fn().mockResolvedValue(true),
+            count: jest.fn().mockResolvedValue(1),
+          };
+        }
+        return defaultScopedRepository;
+      });
       useCreateTransaction();
       const created = await service.create({
         numero: 'PT-NORM-1',

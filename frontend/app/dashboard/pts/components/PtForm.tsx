@@ -181,6 +181,14 @@ const PT_STEPS = [
   },
 ] as const;
 
+const PT_CHECKLIST_FLAG_FIELD_MAP = {
+  trabalho_altura_checklist: 'trabalho_altura',
+  trabalho_eletrico_checklist: 'eletricidade',
+  trabalho_quente_checklist: 'trabalho_quente',
+  trabalho_espaco_confinado_checklist: 'espaco_confinado',
+  trabalho_escavacao_checklist: 'escavacao',
+} as const;
+
 const SOPHIE_PT_CRITICAL_CHECKPOINTS = {
   trabalho_altura_checklist: ['protecao_area', 'linha_vida', 'ancoragem', 'plano_resgate'],
   trabalho_eletrico_checklist: ['profissionais_autorizados_nr10', 'nr10_verificacoes', 'loto', 'plano_emergencia'],

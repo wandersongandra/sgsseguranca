@@ -13,26 +13,13 @@ import {
 } from './pt-checklist-rules';
 
 export function buildAllValidChecklists(
-  overrides: Partial<
-    Record<PtChecklistFieldName, PtChecklistItemLike[]>
-  > = {},
-): Required<
-  Pick<
-    PtChecklistSubjectLike,
-    | 'analise_risco_rapida_checklist'
-    | 'recomendacoes_gerais_checklist'
-    | 'trabalho_altura_checklist'
-    | 'trabalho_eletrico_checklist'
-    | 'trabalho_quente_checklist'
-    | 'trabalho_espaco_confinado_checklist'
-    | 'trabalho_escavacao_checklist'
-  >
-> {
+  overrides: Partial<Record<PtChecklistFieldName, PtChecklistItemLike[]>> = {},
+): Record<PtChecklistFieldName, PtChecklistItemLike[]> {
   const result = {} as Record<PtChecklistFieldName, PtChecklistItemLike[]>;
 
   for (const field of PT_CHECKLIST_FIELDS) {
     result[field] = PT_CHECKLIST_CATALOG[field].map((def) => {
-      let resposta: string = 'Sim';
+      let resposta = 'Sim';
       if (field === 'recomendacoes_gerais_checklist') {
         resposta = 'Ciente';
       } else if (def.kind === 'hazard') {
@@ -55,7 +42,7 @@ export function buildAllValidChecklists(
   return {
     ...result,
     ...overrides,
-  } as ReturnType<typeof buildAllValidChecklists>;
+  };
 }
 
 describe('pt-checklist-rules', () => {
@@ -158,7 +145,8 @@ describe('pt-checklist-rules', () => {
       const yesControlled = classifyPtChecklistItem(checklist, {
         ...item,
         resposta: 'Sim',
-        justificativa: 'Monitoramento contínuo de LEL 0% e exaustão localizada.',
+        justificativa:
+          'Monitoramento contínuo de LEL 0% e exaustão localizada.',
       });
       expect(yesControlled.status).toBe('released');
 

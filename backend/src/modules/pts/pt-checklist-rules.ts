@@ -15,10 +15,7 @@ export type PtCategoryFlagField =
   | 'escavacao';
 
 export type PtQuestionKind =
-  | 'control'
-  | 'hazard'
-  | 'informative'
-  | 'conditional';
+  'control' | 'hazard' | 'informative' | 'conditional';
 
 export type PtQuestionEvaluationStatus = 'released' | 'blocked' | 'unanswered';
 
@@ -365,8 +362,7 @@ export const PT_CHECKLIST_CATALOG: Record<
       checklist: 'trabalho_altura_checklist',
       id: 'retirada_risco',
       kind: 'control',
-      pergunta:
-        'As pessoas podem ser retiradas da área de risco de queda?',
+      pergunta: 'As pessoas podem ser retiradas da área de risco de queda?',
     },
     {
       checklist: 'trabalho_altura_checklist',
@@ -598,16 +594,14 @@ export const PT_CHECKLIST_CATALOG: Record<
       id: 'atmosfera_explosiva_possivel',
       kind: 'hazard',
       controlMeasureLabel: 'Medição e medida de controle',
-      pergunta:
-        'Há possibilidade de atmosfera explosiva no local do serviço?',
+      pergunta: 'Há possibilidade de atmosfera explosiva no local do serviço?',
     },
     {
       checklist: 'trabalho_quente_checklist',
       id: 'servico_quente_espaco_confinado',
       kind: 'conditional',
       requiresCategoryOnYes: 'espaco_confinado',
-      pergunta:
-        'O serviço a quente será feito dentro de espaço confinado?',
+      pergunta: 'O serviço a quente será feito dentro de espaço confinado?',
     },
     {
       checklist: 'trabalho_quente_checklist',
@@ -691,8 +685,7 @@ export const PT_CHECKLIST_CATALOG: Record<
       id: 'epi_adequado',
       kind: 'conditional',
       allowNA: true,
-      pergunta:
-        'O pessoal está usando EPI adequado para a atividade e riscos?',
+      pergunta: 'O pessoal está usando EPI adequado para a atividade e riscos?',
     },
     {
       checklist: 'trabalho_quente_checklist',
@@ -760,15 +753,15 @@ export const PT_CHECKLIST_CATALOG: Record<
       id: 'testador_autorizado',
       section: 'Teste de atmosfera',
       kind: 'control',
-      pergunta: 'Os testes de gás são realizados por testador de gás autorizado?',
+      pergunta:
+        'Os testes de gás são realizados por testador de gás autorizado?',
     },
     {
       checklist: 'trabalho_espaco_confinado_checklist',
       id: 'oxigenio_faixa',
       section: 'Teste de atmosfera',
       kind: 'control',
-      pergunta:
-        'O oxigênio estava pelo menos a 19,5% e não ultrapassou 23,5%?',
+      pergunta: 'O oxigênio estava pelo menos a 19,5% e não ultrapassou 23,5%?',
     },
     {
       checklist: 'trabalho_espaco_confinado_checklist',
@@ -1356,8 +1349,7 @@ function evaluateHazardAnswer(
 ): PtQuestionEvaluationResult {
   const title = PT_CHECKLIST_TITLES[checklist];
   const answer = normalizePtAnswerText(item?.resposta);
-  const measureLabel =
-    definition?.controlMeasureLabel ?? 'Medida de controle';
+  const measureLabel = definition?.controlMeasureLabel ?? 'Medida de controle';
 
   if (answer === 'nao') {
     return { status: 'released', kind: 'hazard', countsInSummary: true };
@@ -1715,7 +1707,7 @@ function normalizeChecklistItemForWrite(
     return {
       ...incomingItem,
       id,
-      pergunta: existingItem.pergunta || LEGACY_PT_QUESTIONS[field]![id]!,
+      pergunta: existingItem.pergunta || LEGACY_PT_QUESTIONS[field]?.[id] || '',
     };
   }
 
