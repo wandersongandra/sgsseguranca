@@ -13,6 +13,7 @@ import {
   isoIn,
   publicValidationCall,
   useFlowKit,
+  validateFinalDocument,
   type PublicDocumentShape,
 } from './flow-kit';
 
@@ -73,6 +74,25 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
     });
     expect(created.body.status).toBe('Pendente');
     ptId = created.body.id;
+  });
+
+  it('gera prévia em rascunho no servidor com watermark RASCUNHO e isola outro tenant', async () => {
+    const draft = await kit.actors.tst.get<Buffer>(`/pts/${ptId}/draft-pdf`, {
+      expect: 200,
+      kind: 'read',
+    });
+    const draftBuffer = Buffer.isBuffer(draft.body)
+      ? draft.body
+      : Buffer.from(String(draft.body ?? ''), 'latin1');
+    const draftText = draftBuffer.toString('latin1');
+    expect(draftText.startsWith('%PDF-')).toBe(true);
+    expect(draftText).toContain('RASCUNHO');
+    expect(draftText).not.toContain('/validar/');
+
+    await kit.actors.adminB.get(`/pts/${ptId}/draft-pdf`, {
+      expect: [403, 404],
+      kind: 'deny',
+    });
   });
 
   it('nega leitura da PT a outra empresa e aprovação ao trabalhador', async () => {
@@ -151,7 +171,52 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
     expect(finalized.body.status).toBe('Encerrada');
   });
 
-  it('emite o PDF final e valida no portal público', async () => {
+  it('recusa upload legado (/file -> 410), gera PDF final no servidor idempotentemente e valida no portal público', async () => {
+    await kit.actors.tst.post(`/pts/${ptId}/file`, {
+      expect: 410,
+      kind: 'deny',
+      attach: [
+        {
+          field: 'file',
+          buffer: Buffer.from('%PDF-1.4\n%%EOF'),
+          filename: 'legado.pdf',
+          contentType: 'application/pdf',
+        },
+      ],
+    });
+
+    const first = await kit.actors.tst.post<{
+      generated?: boolean;
+      hasFinalPdf?: boolean;
+      fileKey?: string;
+    }>(`/pts/${ptId}/generate-final-pdf`, {
+      expect: [200, 201],
+      kind: 'issue',
+      document: 'PT (PDF final)',
+      body: {},
+    });
+    expect(first.body.generated).toBe(true);
+    expect(first.body.hasFinalPdf).toBe(true);
+    expect(first.body.fileKey).toContain(`/pts/sites/`);
+
+    const second = await kit.actors.tst.post<{
+      generated?: boolean;
+      hasFinalPdf?: boolean;
+      fileKey?: string;
+    }>(`/pts/${ptId}/generate-final-pdf`, {
+      expect: [200, 201],
+      kind: 'read',
+      body: {},
+    });
+    expect(second.body.generated).toBe(false);
+    expect(second.body.hasFinalPdf).toBe(true);
+    expect(second.body.fileKey).toBe(first.body.fileKey);
+
+    await kit.actors.tst.get(`/pts/${ptId}/draft-pdf`, {
+      expect: 409,
+      kind: 'deny',
+    });
+
     const context = await kit.actors.tst.get<{
       documentCode: string;
       token: string | null;
@@ -159,10 +224,11 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
     expect(context.body.token).toHaveLength(43);
     expect(context.body.token).not.toContain('.');
 
-    await attachFinalPdfAndValidate(kit, kit.actors.tst, {
+    await validateFinalDocument(kit, kit.actors.tst, {
       base: '/pts',
       id: ptId,
       document: 'PT',
+      rendered: true,
     });
   });
 
@@ -405,6 +471,7 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
       base: '/pts',
       id: expPtId,
       document: 'PT (expirada)',
+      mode: 'generate',
     });
     const context = await kit.actors.tst.get<{
       documentCode: string;

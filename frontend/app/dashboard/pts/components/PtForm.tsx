@@ -82,6 +82,7 @@ import { isUserVisibleForSite } from '@/lib/site-scoped-user-visibility';
 import {
   canIssueInitialPtFinalPdf,
   hasStoredPtFinalPdf,
+  resolvePtPdfActionAccess,
 } from '@/lib/pdf/ptGovernedPdfAccess';
 import {
   getSensitiveDraftExpiresAt,
@@ -382,6 +383,10 @@ export function PtForm({ id }: PtFormProps) {
 
   // Email modal
   const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
+  const [draftEmailPdf, setDraftEmailPdf] = useState<{
+    blob: Blob;
+    filename: string;
+  } | null>(null);
 
   // Signature States
   const [isSignatureModalOpen, setIsSignatureModalOpen] = useState(false);
@@ -1845,11 +1850,25 @@ export function PtForm({ id }: PtFormProps) {
     if (!id) return;
     try {
       const access = await ptsService.getPdfAccess(id);
-      if (!hasStoredPtFinalPdf(access)) {
-        toast.error('Emita o PDF final governado antes de enviar esta PT por e-mail.');
+      if (hasStoredPtFinalPdf(access)) {
+        setDraftEmailPdf(null);
+        setIsEmailModalOpen(true);
         return;
       }
-      setIsEmailModalOpen(true);
+
+      const resolution = resolvePtPdfActionAccess(
+        currentPt?.status || '',
+        currentPt?.pdf_file_key,
+        access,
+      );
+      if (resolution.mode === 'draft') {
+        const draftPdf = await ptsService.downloadDraftPdf(id);
+        setDraftEmailPdf(draftPdf);
+        setIsEmailModalOpen(true);
+        return;
+      }
+
+      toast.error('Emita o PDF final governado antes de enviar esta PT por e-mail.');
     } catch (error) {
       toast.error(
         extractApiErrorMessage(error) || 'Falha ao confirmar o PDF final da PT.',
@@ -1862,9 +1881,8 @@ export function PtForm({ id }: PtFormProps) {
     pdfEmissionInFlightRef.current = true;
     setEmittingPdf(true);
     try {
-      const [fullPt, ptSignatures, access] = await Promise.all([
+      const [fullPt, access] = await Promise.all([
         ptsService.findOne(id),
-        signaturesService.findByDocument(id, 'PT'),
         ptsService.getPdfAccess(id),
       ]);
       if (!canIssueInitialPtFinalPdf(fullPt.status, fullPt.pdf_file_key, access)) {
@@ -1873,18 +1891,12 @@ export function PtForm({ id }: PtFormProps) {
         );
         return;
       }
-      const { generatePtPdf } = await import('@/lib/pdf/ptGenerator');
-      const result = (await generatePtPdf(fullPt, ptSignatures, {
-        save: false,
-        output: 'base64',
-        draftWatermark: false,
-      })) as { base64: string; filename: string } | undefined;
-      if (!result?.base64) throw new Error('Falha ao gerar PDF');
-      const { base64ToPdfBlob } = await import('@/lib/pdf/pdfFile');
-      const blob = base64ToPdfBlob(result.base64);
-      const file = new File([blob], result.filename, { type: 'application/pdf' });
-      await ptsService.attachFile(id, file);
-      toast.success('PDF final emitido e registrado com sucesso.');
+      const result = await ptsService.generateFinalPdf(id);
+      toast.success(
+        result.generated
+          ? 'PDF final emitido e registrado com sucesso.'
+          : 'PDF final já estava emitido e registrado na PT.',
+      );
       await refetchCurrentPt();
     } catch (err) {
       const msg = extractApiErrorMessage(err) || 'Falha ao emitir PDF final da PT.';
@@ -1897,6 +1909,14 @@ export function PtForm({ id }: PtFormProps) {
 
   const handleConfirmSendEmail = async (email: string) => {
     if (!id || !email.trim()) return;
+    if (draftEmailPdf) {
+      return await mailService.sendUploadedDocument(
+        draftEmailPdf.blob,
+        draftEmailPdf.filename,
+        email.trim(),
+        selectedTitle || 'Permissão de Trabalho',
+      );
+    }
     return await mailService.sendStoredDocument(id, 'PT', email.trim());
   };
 
@@ -2616,8 +2636,16 @@ export function PtForm({ id }: PtFormProps) {
 
       <DocumentEmailModal
         isOpen={isEmailModalOpen}
-        onClose={() => setIsEmailModalOpen(false)}
+        onClose={() => {
+          setIsEmailModalOpen(false);
+          setDraftEmailPdf(null);
+        }}
         documentName={selectedTitle || 'Permissão de Trabalho'}
+        description={
+          draftEmailPdf
+            ? 'O envio usará a prévia em rascunho gerada pelo servidor para esta PT.'
+            : undefined
+        }
         onSend={handleConfirmSendEmail}
       />
 

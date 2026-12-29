@@ -7,8 +7,11 @@
   Logger,
   NotFoundException,
   Optional,
+  ServiceUnavailableException,
   forwardRef,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Readable } from 'node:stream';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   EntityManager,
@@ -89,6 +92,12 @@ import {
   evaluatePtChecklistReadiness,
   normalizeAndValidatePtChecklistsForWrite,
 } from './pt-checklist-rules';
+import { buildPublicValidationUrl } from '../../shared/security/public-app-origin.util';
+import {
+  buildPtDocumentCode as resolveCanonicalPtDocumentCode,
+  generateOfficialPtPdf,
+  type PtPdfSource,
+} from './pt-official-pdf';
 
 export const PTS_DOMAIN_METRICS = 'PTS_DOMAIN_METRICS';
 
@@ -270,6 +279,7 @@ export class PtsService {
     @Optional()
     @Inject(PTS_DOMAIN_METRICS)
     private readonly domainMetrics?: Record<string, Counter>,
+    @Optional() private readonly configService?: ConfigService,
   ) {}
 
   private assertPtDocumentMutable(pt: Pick<Pt, 'pdf_file_key'>) {
@@ -454,25 +464,7 @@ export class PtsService {
       'id' | 'numero' | 'titulo' | 'data_hora_inicio' | 'created_at'
     >,
   ): string {
-    const numero = String(pt.numero ?? '').trim();
-    if (numero) {
-      return numero;
-    }
-
-    const candidateDate = pt.data_hora_inicio
-      ? new Date(pt.data_hora_inicio)
-      : pt.created_at
-        ? new Date(pt.created_at)
-        : new Date();
-    const year = Number.isNaN(candidateDate.getTime())
-      ? new Date().getFullYear()
-      : candidateDate.getFullYear();
-    const reference = String(pt.id || pt.titulo || 'PT')
-      .replace(/[^a-zA-Z0-9]/g, '')
-      .slice(-8)
-      .toUpperCase();
-
-    return `PT-${year}-${reference || String(Date.now()).slice(-6)}`;
+    return resolveCanonicalPtDocumentCode(pt);
   }
 
   private isMissingFinalPdfMetadataColumnsError(error: unknown): boolean {
@@ -1606,6 +1598,217 @@ export class PtsService {
       folderPath: folder,
       originalName: file.originalname,
     };
+  }
+
+  private async resolvePtCompanyLogoDataUrl(
+    company: Company | null | undefined,
+    companyId: string,
+  ): Promise<string | null> {
+    if (!company?.logo_storage_key) {
+      return null;
+    }
+    try {
+      const logoBuffer = await this.documentStorageService.downloadFileBuffer(
+        this.documentStorageService.referenceForExistingObject(
+          company.logo_storage_key,
+          { resourceType: 'company', resourceId: companyId },
+          'p1-document-storage-downloadFileBuffer',
+        ),
+      );
+      const mimeType = company.logo_content_type?.includes('png')
+        ? 'image/png'
+        : 'image/jpeg';
+      return `data:${mimeType};base64,${logoBuffer.toString('base64')}`;
+    } catch {
+      return null;
+    }
+  }
+
+  private createPtEvidencePhotoResolver(pt: Pt) {
+    return async (photoIndex: number): Promise<string | null> => {
+      const photo = pt.fotos_evidencia?.[photoIndex];
+      if (!photo) {
+        return null;
+      }
+      const payload = this.parseGovernedPtFileReference(photo.ref, 'evidence');
+      if (!payload) {
+        return null;
+      }
+      try {
+        const buffer = await this.documentStorageService.downloadFileBuffer(
+          this.documentStorageService.referenceForExistingObject(
+            payload.fileKey,
+            { resourceType: 'pt-photo', resourceId: pt.id },
+            'p1-document-storage-downloadFileBuffer',
+          ),
+        );
+        const mimeType = payload.mimeType?.startsWith('image/')
+          ? payload.mimeType
+          : 'image/png';
+        return `data:${mimeType};base64,${buffer.toString('base64')}`;
+      } catch {
+        return null;
+      }
+    };
+  }
+
+  private async loadPtPdfRenderInputs(pt: Pt) {
+    const [company, signatures] = await Promise.all([
+      this.companiesRepository.findOne({ where: { id: pt.company_id } }),
+      this.signaturesService.findByDocument(pt.id, 'PT'),
+    ]);
+    const logoDataUrl = await this.resolvePtCompanyLogoDataUrl(
+      company ?? pt.company,
+      pt.company_id,
+    );
+    const ptSource: PtPdfSource = {
+      ...(pt as unknown as PtPdfSource),
+      company: company ?? pt.company ?? null,
+    };
+    return {
+      ptSource,
+      signatures,
+      logoDataUrl,
+      resolveEvidencePhotoDataUrl: this.createPtEvidencePhotoResolver(pt),
+    };
+  }
+
+  private async issuePtFinalValidationTokenOrThrow(
+    pt: Pt,
+    documentCode: string,
+  ): Promise<string> {
+    let token: string | null = null;
+    try {
+      token = await this.publicValidationGrantService.issueToken({
+        code: documentCode,
+        companyId: pt.company_id,
+        portal: 'pt_public_validation',
+        documentId: pt.id,
+      });
+    } catch (error) {
+      throw new ServiceUnavailableException(
+        `Não foi possível emitir o token de validação pública da PT: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+
+    if (!token || !token.trim()) {
+      throw new ServiceUnavailableException(
+        'Não foi possível obter o token de validação pública para emitir o PDF final da PT.',
+      );
+    }
+    return token.trim();
+  }
+
+  async generateFinalPdf(
+    id: string,
+    userId?: string,
+  ): Promise<{
+    entityId: string;
+    hasFinalPdf: boolean;
+    availability: PtPdfAccessAvailability;
+    message: string;
+    fileKey: string | null;
+    folderPath: string | null;
+    originalName: string | null;
+    url: string | null;
+    generated: boolean;
+  }> {
+    const pt = await this.findOne(id);
+    if (pt.pdf_file_key) {
+      return {
+        ...(await this.getPdfAccess(id)),
+        generated: false,
+      };
+    }
+
+    this.assertPtReadyForFinalPdf(pt);
+    if (!pt.site_id) {
+      throw new BadRequestException(
+        'PT sem obra/setor vinculado não pode receber PDF final.',
+      );
+    }
+
+    const documentCode = this.buildPtDocumentCode(pt);
+    const token = await this.issuePtFinalValidationTokenOrThrow(
+      pt,
+      documentCode,
+    );
+    const validationUrl = buildPublicValidationUrl(
+      documentCode,
+      token,
+      this.configService,
+    );
+
+    const {
+      ptSource,
+      signatures,
+      logoDataUrl,
+      resolveEvidencePhotoDataUrl,
+    } = await this.loadPtPdfRenderInputs(pt);
+
+    const { buffer, filename } = await generateOfficialPtPdf(
+      ptSource,
+      signatures,
+      {
+        code: documentCode,
+        validationCode: documentCode,
+        validationUrl,
+        isDraft: false,
+        logoDataUrl,
+        resolveEvidencePhotoDataUrl,
+        generatedAt: new Date(),
+      },
+    );
+
+    const generatedFile = {
+      fieldname: 'file',
+      originalname: filename,
+      encoding: '7bit',
+      mimetype: 'application/pdf',
+      size: buffer.length,
+      destination: '',
+      filename,
+      path: '',
+      buffer,
+      stream: Readable.from(buffer),
+    } as Express.Multer.File;
+
+    await this.attachPdf(id, generatedFile, userId);
+    return {
+      ...(await this.getPdfAccess(id)),
+      generated: true,
+    };
+  }
+
+  async generateDraftPdf(
+    id: string,
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const pt = await this.findOne(id);
+    if (pt.pdf_file_key) {
+      throw new ConflictException(
+        'PT já possui PDF final emitido. Baixe o documento oficial.',
+      );
+    }
+
+    const documentCode = this.buildPtDocumentCode(pt);
+    const {
+      ptSource,
+      signatures,
+      logoDataUrl,
+      resolveEvidencePhotoDataUrl,
+    } = await this.loadPtPdfRenderInputs(pt);
+
+    return generateOfficialPtPdf(ptSource, signatures, {
+      code: documentCode,
+      validationCode: documentCode,
+      validationUrl: '',
+      isDraft: true,
+      logoDataUrl,
+      resolveEvidencePhotoDataUrl,
+      generatedAt: new Date(),
+    });
   }
 
   async getPdfAccess(id: string): Promise<{

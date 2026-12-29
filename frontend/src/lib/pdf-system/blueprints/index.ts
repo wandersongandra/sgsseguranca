@@ -1,5 +1,4 @@
 export * from "./aprBlueprint";
-export * from "./ptBlueprint";
 export * from "./checklistBlueprint";
 export * from "./ddsBlueprint";
 export * from "./didBlueprint";

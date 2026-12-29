@@ -17,6 +17,8 @@ import {
   Header,
   StreamableFile,
   BadRequestException,
+  GoneException,
+  Logger,
   UploadedFile,
   HttpException,
 } from '@nestjs/common';
@@ -44,9 +46,7 @@ import { PdfRateLimitService } from '../auth/services/pdf-rate-limit.service';
 import { Authorize } from '../auth/authorize.decorator';
 import { AuditAction as ForensicAuditAction } from '../../shared/decorators/audit-action.decorator';
 import {
-  assertUploadedPdf,
   cleanupUploadedTempFile,
-  createGovernedPdfUploadOptions,
   createTemporaryUploadOptions,
   inspectUploadedFileBuffer,
   readUploadedFileBuffer,
@@ -56,6 +56,36 @@ import { FileInspectionService } from '../../shared/security/file-inspection.ser
 import { getRequestIp } from '../../shared/utils/request-ip.util';
 import { UserThrottle } from '../../shared/decorators/user-throttle.decorator';
 import { TenantThrottle } from '../../shared/decorators/tenant-throttle.decorator';
+import { RequestTimeout } from '../../shared/decorators/request-timeout.decorator';
+import { parseRateLimit } from '../../shared/rate-limit/rate-limit-config.util';
+
+const PT_PDF_USER_THROTTLE_LIMIT = parseRateLimit(
+  process.env.PT_PDF_USER_THROTTLE_LIMIT,
+  10,
+);
+const PT_PDF_TENANT_THROTTLE_LIMIT = parseRateLimit(
+  process.env.PT_PDF_TENANT_THROTTLE_LIMIT,
+  30,
+);
+const PT_PDF_TENANT_THROTTLE_HOUR_LIMIT = parseRateLimit(
+  process.env.PT_PDF_TENANT_THROTTLE_HOUR_LIMIT,
+  120,
+);
+
+const resolvePtFinalPdfRequestTimeoutMs = (): number => {
+  const raw = process.env.PT_FINAL_PDF_REQUEST_TIMEOUT_MS;
+  const configured = Number(raw);
+  if (Number.isFinite(configured) && configured > 0) {
+    return configured;
+  }
+  if (raw !== undefined && raw !== '') {
+    Logger.warn(
+      `PT_FINAL_PDF_REQUEST_TIMEOUT_MS="${raw}" rejeitado (deve ser número positivo); usando default 180000ms`,
+      'PtsController',
+    );
+  }
+  return 180_000;
+};
 
 const parseOptionalNumberParam = (
   value: string | undefined,
@@ -363,6 +393,43 @@ export class PtsController {
     return this.ptsService.getPdfAccess(id);
   }
 
+  /** Prévia em rascunho gerada pelo servidor (sem gravação nem QR oficial). */
+  @Get(':id/draft-pdf')
+  @Authorize('can_view_pt')
+  @UserThrottle({ requestsPerMinute: PT_PDF_USER_THROTTLE_LIMIT })
+  @TenantThrottle({
+    requestsPerMinute: PT_PDF_TENANT_THROTTLE_LIMIT,
+    requestsPerHour: PT_PDF_TENANT_THROTTLE_HOUR_LIMIT,
+  })
+  async getDraftPdf(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Req()
+    req: Request & {
+      user?: { id?: string; userId?: string; sub?: string };
+    },
+  ): Promise<StreamableFile> {
+    try {
+      const userId = this.getRequestUserId(req);
+      if (userId) {
+        await this.pdfRateLimitService.checkDownloadLimit(
+          userId,
+          this.getRequestIp(req),
+        );
+      }
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+      throw new UnauthorizedException(this.getRequestErrorMessage(error));
+    }
+
+    const { buffer, filename } = await this.ptsService.generateDraftPdf(id);
+    return new StreamableFile(buffer, {
+      disposition: `inline; filename="${filename}"`,
+      type: 'application/pdf',
+    });
+  }
+
   @Get(':id/validation-context')
   @Authorize('can_view_pt')
   getValidationContext(@Param('id', new ParseUUIDPipe()) id: string) {
@@ -550,7 +617,7 @@ export class PtsController {
       .then(toPtResponseDto);
   }
 
-  /** Anexa PDF a uma PT existente */
+  /** Fluxo descontinuado: PDF final oficial da PT é gerado somente pelo servidor. */
   @Post(':id/file')
   @Roles(
     Role.ADMIN_GERAL,
@@ -560,29 +627,37 @@ export class PtsController {
     Role.COLABORADOR,
   )
   @Authorize('can_manage_pt')
-  @UseInterceptors(FileInterceptor('file', createGovernedPdfUploadOptions()))
-  async attachFile(
+  attachFile(@Param('id', new ParseUUIDPipe()) _id: string) {
+    void _id;
+    throw new GoneException(
+      'O anexo manual de PDF final da PT foi descontinuado. Gere o PDF final oficial pelo endpoint /pts/:id/generate-final-pdf.',
+    );
+  }
+
+  /** Gera o PDF final oficial da PT no servidor com QR/token e registro governado. */
+  @Post(':id/generate-final-pdf')
+  @Roles(
+    Role.ADMIN_GERAL,
+    Role.ADMIN_EMPRESA,
+    Role.TST,
+    Role.SUPERVISOR,
+    Role.COLABORADOR,
+  )
+  @Authorize('can_manage_pt')
+  @RequestTimeout(resolvePtFinalPdfRequestTimeoutMs())
+  @UserThrottle({ requestsPerMinute: PT_PDF_USER_THROTTLE_LIMIT })
+  @TenantThrottle({
+    requestsPerMinute: PT_PDF_TENANT_THROTTLE_LIMIT,
+    requestsPerHour: PT_PDF_TENANT_THROTTLE_HOUR_LIMIT,
+  })
+  async generateFinalPdf(
     @Param('id', new ParseUUIDPipe()) id: string,
-    @UploadedFile() file: Express.Multer.File,
     @Req()
     req: Request & {
       user?: { id?: string; userId?: string; sub?: string };
     },
   ) {
-    const pdfFile = await assertUploadedPdf(
-      file,
-      undefined,
-      this.fileInspectionService,
-    );
-    try {
-      return await this.ptsService.attachPdf(
-        id,
-        pdfFile,
-        this.getRequestUserId(req),
-      );
-    } finally {
-      await cleanupUploadedTempFile(pdfFile);
-    }
+    return this.ptsService.generateFinalPdf(id, this.getRequestUserId(req));
   }
 
   @Get(':id')

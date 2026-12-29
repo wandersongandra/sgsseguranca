@@ -117,7 +117,7 @@ const galleryTemplateMetadata: Record<
   'pt-template-final.pdf': {
     document: 'PT · final',
     endpoint:
-      'frontend/src/lib/pdf/ptGenerator.ts (gerador de modelo; sem HTTP)',
+      'backend/src/modules/pts/pt-official-pdf.ts (gerador oficial do servidor; sem HTTP)',
   },
   'checklist-template-final-assinado.pdf': {
     document: 'Checklist · final assinado',
@@ -192,7 +192,7 @@ const galleryTemplateMetadata: Record<
   'pt-template-rascunho.pdf': {
     document: 'PT · rascunho',
     endpoint:
-      'frontend/src/lib/pdf/ptGenerator.ts (gerador de modelo; rascunho sem HTTP)',
+      'backend/src/modules/pts/pt-official-pdf.ts (gerador oficial do servidor; rascunho sem HTTP)',
   },
   'checklist-template-rascunho.pdf': {
     document: 'Checklist · rascunho',
@@ -227,7 +227,7 @@ const galleryTemplateMetadata: Record<
   'pt-template-sem-logo.pdf': {
     document: 'Permissão de Trabalho · modelo (fallback sem logo)',
     endpoint:
-      'frontend/src/lib/pdf/ptGenerator.ts (gerador de modelo sem logo; fallback textual)',
+      'backend/src/modules/pts/pt-official-pdf.ts (gerador oficial do servidor sem logo; fallback textual)',
   },
   'rdo-template-sem-logo.pdf': {
     document: 'RDO · final assinado (sem logo)',
@@ -237,7 +237,7 @@ const galleryTemplateMetadata: Record<
   'pt-template-texto-longo.pdf': {
     document: 'PT · final (texto longo)',
     endpoint:
-      'frontend/src/lib/pdf/ptGenerator.ts (gerador de modelo; texto longo sem truncamento)',
+      'backend/src/modules/pts/pt-official-pdf.ts (gerador oficial do servidor; texto longo sem truncamento)',
   },
   'rdo-template-texto-longo.pdf': {
     document: 'RDO · final (texto longo)',
@@ -416,12 +416,12 @@ async function main() {
   // Importa pdf-system, o cliente de API e os geradores reais após congelar o
   // relógio e definir NEXT_PUBLIC_API_URL / NEXT_PUBLIC_APP_URL.
   const [
-    { formatDateTime },
+    { formatDateTime, buildValidationUrl },
     { default: api },
     { clearCompanyLogoCache, resolveCompanyLogoDataUrl },
     { ddsService },
     { generateAprPdf },
-    { generatePtPdf },
+    { generateOfficialPtPdf, buildPtDocumentCode },
     { generateChecklistPdf },
     { generateAuditPdf },
     { generateDdsPdf },
@@ -439,7 +439,7 @@ async function main() {
     import('../../frontend/src/lib/pdf/companyLogo'),
     import('../../frontend/src/services/ddsService'),
     import('../../frontend/src/lib/pdf/aprGenerator'),
-    import('../../frontend/src/lib/pdf/ptGenerator'),
+    import('../src/modules/pts/pt-official-pdf'),
     import('../../frontend/src/lib/pdf/checklistGenerator'),
     import('../../frontend/src/lib/pdf/auditGenerator'),
     import('../../frontend/src/lib/pdf/ddsGenerator'),
@@ -1890,12 +1890,71 @@ async function main() {
     }),
   );
 
-  // --- PT (gerador real: 4 variantes) ---
+  const generatePtPdf = async (
+    ptSource: any,
+    signaturesInput: any[],
+    options?: { draftWatermark?: boolean },
+  ) => {
+    const isDraft = options?.draftWatermark ?? false;
+    const code =
+      String(ptSource?.numero || '').trim() || buildPtDocumentCode(ptSource);
+    let validationUrl = '';
+    let finalPdfHash = ptSource?.final_pdf_hash_sha256 ?? null;
+
+    if (!isDraft && ptSource?.id) {
+      try {
+        const response = await api.get<{
+          documentCode?: string;
+          token?: string | null;
+          finalPdfHash?: string | null;
+        }>(`/pts/${ptSource.id}/validation-context`);
+        finalPdfHash = response.data?.finalPdfHash ?? finalPdfHash;
+        validationUrl = buildValidationUrl(code, response.data?.token ?? null);
+      } catch {
+        validationUrl = buildValidationUrl(code, null);
+      }
+    }
+
+    const logoDataUrl = await resolveCompanyLogoDataUrl(ptSource?.company);
+    const resolveEvidencePhotoDataUrl = async (
+      photoIndex: number,
+    ): Promise<string | null> => {
+      if (!ptSource?.id) return null;
+      try {
+        const response = await api.get<{ url?: string | null }>(
+          `/pts/${ptSource.id}/photos/${photoIndex}/access`,
+        );
+        return response.data?.url ?? null;
+      } catch {
+        return null;
+      }
+    };
+
+    const { buffer, filename } = await generateOfficialPtPdf(
+      ptSource,
+      signaturesInput,
+      {
+        code,
+        validationCode: code,
+        validationUrl,
+        finalPdfHash,
+        isDraft,
+        logoDataUrl,
+        resolveEvidencePhotoDataUrl,
+        generatedAt: FROZEN_CLOCK_ISO,
+      },
+    );
+
+    return {
+      base64: buffer.toString('base64'),
+      filename,
+    };
+  };
+
+  // --- PT (gerador oficial do servidor: 4 variantes) ---
   currentDocument = 'pt-template-final.pdf';
   await emitFromGenerator('pt-template-final.pdf', () =>
     generatePtPdf(pt as any, ptSignatures as any, {
-      save: false,
-      output: 'base64',
       draftWatermark: false,
     }),
   );
@@ -2110,8 +2169,6 @@ async function main() {
   };
   await emitFromGenerator('pt-template-rascunho.pdf', () =>
     generatePtPdf(ptDraft as any, [], {
-      save: false,
-      output: 'base64',
       draftWatermark: true,
     }),
   );
@@ -2120,8 +2177,6 @@ async function main() {
   await withoutCompanyLogo(() =>
     emitFromGenerator('pt-template-sem-logo.pdf', () =>
       generatePtPdf(pt as any, ptSignatures as any, {
-        save: false,
-        output: 'base64',
         draftWatermark: false,
       }),
     ),
@@ -2283,8 +2338,6 @@ async function main() {
   currentDocument = 'pt-template-texto-longo.pdf';
   const ptLongPdf = await emitFromGenerator('pt-template-texto-longo.pdf', () =>
     generatePtPdf(ptLong as any, ptSignatures as any, {
-      save: false,
-      output: 'base64',
       draftWatermark: false,
     }),
   );
