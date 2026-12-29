@@ -2517,11 +2517,12 @@ export function PtForm({ id }: PtFormProps) {
                 )}
               </div>
             )}
+          </fieldset>
 
-            <MobileActionBar
-              aria-label="Ações da Permissão de Trabalho"
-              className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
-            >
+          <MobileActionBar
+            aria-label="Ações da Permissão de Trabalho"
+            className="mt-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+          >
               <div className="flex gap-2">
                 {currentStep > 1 ? (
                   <Button type="button" variant="outline" onClick={prevStep}>
@@ -2603,7 +2604,6 @@ export function PtForm({ id }: PtFormProps) {
                 )}
               </div>
             </MobileActionBar>
-          </fieldset>
         </form>
       </FormProvider>
 
