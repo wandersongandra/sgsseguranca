@@ -48,14 +48,22 @@ function buildValidPetChecklists() {
   };
 
   for (const field of specializedFields) {
-    checklists[field] = PT_CHECKLIST_CATALOG[field].map((def) => ({
-      id: def.id,
-      pergunta: def.pergunta,
-      resposta: def.dependsOn ? 'Não aplicável' : 'Sim',
-      ...(def.dependsOn
-        ? { justificativa: 'Espaço não passou por vaporização' }
-        : {}),
-    }));
+    checklists[field] = PT_CHECKLIST_CATALOG[field].map((def) => {
+      let resposta = 'Sim';
+      if (def.id === 'espaco_vaporizado_ocorreu') {
+        resposta = 'Não';
+      } else if (def.dependsOn) {
+        resposta = 'Não aplicável';
+      }
+      return {
+        id: def.id,
+        pergunta: def.pergunta,
+        resposta,
+        ...(def.dependsOn
+          ? { justificativa: 'Espaço não passou por vaporização' }
+          : {}),
+      };
+    });
   }
 
   return checklists;

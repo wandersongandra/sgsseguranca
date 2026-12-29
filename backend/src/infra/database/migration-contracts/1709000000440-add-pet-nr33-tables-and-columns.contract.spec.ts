@@ -83,6 +83,12 @@ describe('0440 PET NR-33 tables and columns migration contract', () => {
       'CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_pt_prorrogacoes_company_pt"',
     );
     expect(sql).toContain(
+      'CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_pt_prorrogacoes_pt_company"',
+    );
+    expect(sql).toContain(
+      'CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_pt_prorrogacoes_prorrogado_por_company"',
+    );
+    expect(sql).toContain(
       'GRANT SELECT, INSERT ON TABLE "pt_prorrogacoes" TO sgs_app',
     );
   });

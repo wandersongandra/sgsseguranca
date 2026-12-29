@@ -117,8 +117,12 @@ export class AddPetNr33TablesAndColumns1709000000440 implements MigrationInterfa
       ON "pt_prorrogacoes" ("company_id", "pt_id")
     `);
     await queryRunner.query(`
-      CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_pt_prorrogacoes_prorrogado_por"
-      ON "pt_prorrogacoes" ("prorrogado_por_id")
+      CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_pt_prorrogacoes_pt_company"
+      ON "pt_prorrogacoes" ("pt_id", "company_id")
+    `);
+    await queryRunner.query(`
+      CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_pt_prorrogacoes_prorrogado_por_company"
+      ON "pt_prorrogacoes" ("prorrogado_por_id", "company_id")
     `);
 
     for (const table of ['pt_supervisores_entrada', 'pt_vigias']) {
