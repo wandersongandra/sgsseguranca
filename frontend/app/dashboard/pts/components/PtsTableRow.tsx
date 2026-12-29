@@ -61,7 +61,7 @@ interface PtsTableRowProps {
 }
 
 const approvalRuleLabels: Array<{
-  key: keyof PtApprovalBlockedPayload['rules'];
+  key: keyof NonNullable<PtApprovalBlockedPayload['rules']>;
   label: string;
 }> = [
   {

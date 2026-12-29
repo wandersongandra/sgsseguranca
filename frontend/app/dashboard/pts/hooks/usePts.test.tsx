@@ -56,10 +56,10 @@ jest.mock('@/services/ptsService', () => ({
     approve: (...args: unknown[]) => mockApprove(...args),
     reject: (...args: unknown[]) => mockReject(...args),
   },
-  getPtApprovalBlockedPayload: (...args: unknown[]) =>
+  getPtApprovalBlockedPayload: (error: unknown) =>
     (
       jest.requireActual('@/services/ptsService') as typeof import('@/services/ptsService')
-    ).getPtApprovalBlockedPayload(...args),
+    ).getPtApprovalBlockedPayload(error),
 }));
 
 jest.mock('@/services/aiService', () => ({
@@ -769,9 +769,9 @@ describe('usePts mutation safety', () => {
     });
 
     act(() => {
-      result.current.handleUpdateApprovalChecklist('pt-review-1', 'reviewedReadiness', true);
-      result.current.handleUpdateApprovalChecklist('pt-review-1', 'reviewedWorkers', true);
-      result.current.handleUpdateApprovalChecklist('pt-review-1', 'confirmedRelease', true);
+      result.current.updateApprovalChecklist('pt-review-1', 'reviewedReadiness', true);
+      result.current.updateApprovalChecklist('pt-review-1', 'reviewedWorkers', true);
+      result.current.updateApprovalChecklist('pt-review-1', 'confirmedRelease', true);
     });
 
     await act(async () => {

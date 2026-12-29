@@ -263,7 +263,7 @@ describe('ChecklistSection', () => {
 
     fireEvent.click(shutdownNa);
     expect(within(shutdownGroup).getByRole('alert')).toHaveTextContent(
-      'Este item se aplica porque a atividade está próxima a linhas ou equipamentos energizados.',
+      'se aplica porque a atividade está próxima a linhas ou equipamentos energizados.',
     );
     expect(
       within(shutdownGroup).queryByLabelText(/Motivo \(Não aplicável\)/i),

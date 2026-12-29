@@ -311,7 +311,7 @@ describe('ptSchema — campos normativos NR-33/NR-35', () => {
     const withDisallowedNA = ptSchema.safeParse({
       ...base,
       analise_risco_rapida_checklist: base.analise_risco_rapida_checklist.map((item) =>
-        item.id === 'sinalizacao_area'
+        item.id === 'condicoes_ambientais_seguras'
           ? {
               ...item,
               resposta: 'Não aplicável' as const,

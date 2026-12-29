@@ -2939,7 +2939,7 @@ describe('PtsService', () => {
           responsavel_id: 'user-1',
           analise_risco_rapida_checklist: [
             {
-              id: 'sinalizacao_area',
+              id: 'condicoes_ambientais_seguras',
               pergunta: 'Qualquer texto',
               secao: 'basica',
               resposta: 'Não aplicável',

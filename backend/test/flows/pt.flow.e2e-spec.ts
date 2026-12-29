@@ -244,7 +244,7 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
     const disallowedRapidRiskNa = (
       createdBadDetails.body.analise_risco_rapida_checklist ?? []
     ).map((item) =>
-      item.id === 'sinalizacao_area'
+      item.id === 'condicoes_ambientais_seguras'
         ? {
             ...item,
             resposta: 'Não aplicável',
