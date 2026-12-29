@@ -1,10 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import {
-  type Path,
-  useFieldArray,
-  useFormContext,
-  useWatch,
-} from 'react-hook-form';
+import { type Path, useFieldArray, useFormContext, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { safeExternalArtifactUrl } from '@/lib/security/safe-external-url';
@@ -19,16 +14,10 @@ import {
 } from '@/lib/pt-checklist-rules';
 import type { PtFormData } from './pt-schema-and-data';
 import { StatusPill } from '@/components/ui/status-pill';
-import {
-  ptsService,
-  type PtChecklistAttachmentField,
-} from '@/services/ptsService';
+import { ptsService, type PtChecklistAttachmentField } from '@/services/ptsService';
 
 type ChecklistResponse = 'Sim' | 'Não' | 'Não aplicável' | 'Ciente';
-type SectionChecklistFieldName = Exclude<
-  PtChecklistFieldName,
-  'analise_risco_rapida_checklist'
->;
+type SectionChecklistFieldName = Exclude<PtChecklistFieldName, 'analise_risco_rapida_checklist'>;
 type AttachableChecklistFieldName = Exclude<
   SectionChecklistFieldName,
   'recomendacoes_gerais_checklist'
@@ -68,17 +57,14 @@ function resolveJustificationFieldConfig(
   def: PtQuestionDefinition | undefined,
   answer: string | undefined,
   parentIsNA: boolean,
+  naBlockedByParent: boolean,
   showJustificationOn: readonly ('Não' | 'Não aplicável')[],
 ): JustificationFieldConfig {
   const normalized = normalizePtAnswerText(answer);
   if (!normalized || def?.kind === 'informative') {
     return { visible: false, required: false, label: '', placeholder: '' };
   }
-  if (
-    def?.kind === 'hazard' &&
-    !def.controlViaNextQuestionId &&
-    normalized === 'sim'
-  ) {
+  if (def?.kind === 'hazard' && !def.controlViaNextQuestionId && normalized === 'sim') {
     return {
       visible: true,
       required: true,
@@ -86,7 +72,7 @@ function resolveJustificationFieldConfig(
       placeholder: 'Descreva a medida de controle adotada.',
     };
   }
-  if (normalized === 'nao aplicavel' && !parentIsNA) {
+  if (normalized === 'nao aplicavel' && !parentIsNA && !naBlockedByParent) {
     return {
       visible: true,
       required: true,
@@ -151,7 +137,11 @@ function ChecklistJustificationField({
         placeholder={config.placeholder}
       />
       {error && (
-        <p id={`pt-checklist-just-error-${index}`} role="alert" className="mt-2 text-xs text-[var(--color-danger)]">
+        <p
+          id={`pt-checklist-just-error-${index}`}
+          role="alert"
+          className="mt-2 text-xs text-[var(--color-danger)]"
+        >
           {error}
         </p>
       )}
@@ -223,6 +213,60 @@ function ChecklistAttachmentControl({
   );
 }
 
+function resolveChecklistItemUiState(
+  name: SectionChecklistFieldName,
+  field: ChecklistItem,
+  questions: ChecklistItem[],
+  itemsById: Map<string, PtChecklistItemLike>,
+  workConfined: boolean,
+  showJustificationOn: readonly ('Não' | 'Não aplicável')[],
+) {
+  const questionInfo = questions.find((q) => q.id === field.id);
+  const def = findPtQuestionDefinition(name, field.id);
+  const prompt = questionInfo?.pergunta ?? field.pergunta;
+  const isRequired = isPtQuestionRequired(name, def, itemsById);
+  const parentAnswer = def?.dependsOn
+    ? normalizePtAnswerText(itemsById.get(def.dependsOn.questionId)?.resposta)
+    : '';
+  const parentIsNA = Boolean(
+    def?.dependsOn && parentAnswer === normalizePtAnswerText(def.dependsOn.notApplicableWhenAnswer),
+  );
+  const naBlockedByParent = Boolean(def?.dependsOn && parentAnswer === 'sim');
+  const classification = classifyPtChecklistItem(name, field, {
+    pt: { espaco_confinado: workConfined },
+    itemsById,
+    allowUnknownAsControl: true,
+  });
+  const justificationConfig = resolveJustificationFieldConfig(
+    def,
+    field.resposta,
+    parentIsNA,
+    naBlockedByParent,
+    showJustificationOn,
+  );
+  const showControlBlockedHint =
+    field.resposta === 'Não' &&
+    (def?.kind === 'control' || def?.kind === 'conditional') &&
+    !def?.requiresCategoryOnYes;
+  const showHotWorkConfinedAlert =
+    Boolean(def?.requiresCategoryOnYes) && field.resposta === 'Sim' && !workConfined;
+  const showDependencyNaAlert = Boolean(
+    naBlockedByParent &&
+    normalizePtAnswerText(field.resposta) === 'nao aplicavel' &&
+    classification.blockerReason,
+  );
+
+  return {
+    prompt,
+    isRequired,
+    classification,
+    justificationConfig,
+    showControlBlockedHint,
+    showHotWorkConfinedAlert,
+    showDependencyNaAlert,
+  };
+}
+
 const ChecklistSection: React.FC<ChecklistSectionProps> = ({
   name,
   title,
@@ -236,42 +280,41 @@ const ChecklistSection: React.FC<ChecklistSectionProps> = ({
   const {
     control,
     formState: { errors },
+    getValues,
     setValue,
   } = useFormContext<PtFormData>();
   const [uploadingIndex, setUploadingIndex] = useState<number | null>(null);
   const uploadLockRef = useRef(false);
   const { fields } = useFieldArray({ control, name });
-  const watchedItems = useWatch({ control, name }) as
-    | ChecklistItem[]
-    | undefined;
+  const watchedItems = useWatch({ control, name }) as ChecklistItem[] | undefined;
   const workConfined = useWatch({ control, name: 'espaco_confinado' });
+  const currentItems = useMemo(
+    () => watchedItems ?? (getValues(name) as ChecklistItem[] | undefined) ?? [],
+    [getValues, name, watchedItems],
+  );
 
   const itemsById = useMemo(() => {
     const map = new Map<string, PtChecklistItemLike>();
-    (watchedItems ?? (fields as unknown as ChecklistItem[])).forEach((entry) => {
+    currentItems.forEach((entry) => {
       if (entry?.id) map.set(entry.id, entry);
     });
     return map;
-  }, [fields, watchedItems]);
+  }, [currentItems]);
 
   const highlightedSet = useMemo(
     () => new Set(highlightedQuestionIds ?? []),
     [highlightedQuestionIds],
   );
 
-  const answeredCount = (watchedItems ?? []).filter((item) => item?.resposta)
-    .length;
-  const totalCount = fields.length;
+  const answeredCount = currentItems.filter((item) => item?.resposta).length;
+  const totalCount = currentItems.length || fields.length;
 
   type ChecklistItemError = {
     resposta?: { message?: unknown };
     justificativa?: { message?: unknown };
   };
 
-  const getError = (
-    index: number,
-    fieldName: 'resposta' | 'justificativa',
-  ) => {
+  const getError = (index: number, fieldName: 'resposta' | 'justificativa') => {
     const sectionErrors = errors[name] as unknown;
     if (!Array.isArray(sectionErrors)) return null;
     const itemError = sectionErrors[index];
@@ -282,8 +325,7 @@ const ChecklistSection: React.FC<ChecklistSectionProps> = ({
 
   const hasAttachmentField = (
     fieldName: SectionChecklistFieldName,
-  ): fieldName is AttachableChecklistFieldName =>
-    fieldName.startsWith('trabalho_');
+  ): fieldName is AttachableChecklistFieldName => fieldName.startsWith('trabalho_');
 
   const handleAttachmentUpload = async (index: number, file: File) => {
     if (!ptId || !hasAttachmentField(name)) return;
@@ -302,21 +344,17 @@ const ChecklistSection: React.FC<ChecklistSectionProps> = ({
         index,
         file,
       );
-      setValue(
-        `${name}.${index}.anexo_nome` as Path<PtFormData>,
-        result.anexoNome,
-        { shouldValidate: true },
-      );
-      setValue(
-        `${name}.${index}.anexo_ref` as Path<PtFormData>,
-        result.anexoReference,
-        { shouldValidate: true },
-      );
+      setValue(`${name}.${index}.anexo_nome` as Path<PtFormData>, result.anexoNome, {
+        shouldValidate: true,
+      });
+      setValue(`${name}.${index}.anexo_ref` as Path<PtFormData>, result.anexoReference, {
+        shouldValidate: true,
+      });
       toast.success('Anexo enviado.');
     } catch (error) {
       const message =
-        (error as { response?: { data?: { message?: string } } })?.response
-          ?.data?.message || 'Erro ao enviar o anexo.';
+        (error as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        'Erro ao enviar o anexo.';
       toast.error(message);
     } finally {
       uploadLockRef.current = false;
@@ -352,45 +390,32 @@ const ChecklistSection: React.FC<ChecklistSectionProps> = ({
     itemId: string,
     responseValue: ChecklistResponse,
   ) => {
-    setValue(
-      `${name}.${index}.resposta` as Path<PtFormData>,
-      responseValue as never,
-      { shouldValidate: true },
-    );
+    setValue(`${name}.${index}.resposta` as Path<PtFormData>, responseValue as never, {
+      shouldValidate: true,
+    });
     if (name !== 'trabalho_altura_checklist') return;
     if (itemId !== 'proximidade_energia_presente') return;
-    const depIndex = fields.findIndex(
-      (entry) => (entry as unknown as ChecklistItem).id === 'desligamento_nr10_realizado',
-    );
+    const domainItems = (getValues(name) as ChecklistItem[] | undefined) ?? [];
+    const depIndex = domainItems.findIndex((entry) => entry?.id === 'desligamento_nr10_realizado');
     if (depIndex < 0) return;
 
     if (responseValue === 'Não') {
-      setValue(
-        `${name}.${depIndex}.resposta` as Path<PtFormData>,
-        'Não aplicável' as never,
-        { shouldValidate: true },
-      );
+      setValue(`${name}.${depIndex}.resposta` as Path<PtFormData>, 'Não aplicável' as never, {
+        shouldValidate: true,
+      });
       return;
     }
 
-    const depItem = (watchedItems?.[depIndex] ?? fields[depIndex]) as
-      | ChecklistItem
-      | undefined;
-    if (
-      responseValue === 'Sim' &&
-      depItem?.resposta === 'Não aplicável' &&
-      !String(depItem?.justificativa ?? '').trim()
-    ) {
-      setValue(
-        `${name}.${depIndex}.resposta` as Path<PtFormData>,
-        undefined as never,
-        { shouldValidate: true },
-      );
+    const depItem = domainItems[depIndex];
+    if (responseValue === 'Sim' && depItem?.resposta === 'Não aplicável') {
+      setValue(`${name}.${depIndex}.resposta` as Path<PtFormData>, undefined as never, {
+        shouldValidate: true,
+      });
     }
   };
 
   const sectionOf = (index: number): string | undefined => {
-    const item = fields[index] as unknown as ChecklistItem | undefined;
+    const item = currentItems[index];
     if (!item) return undefined;
     const questionInfo = questions.find((q) => q.id === item.id);
     return questionInfo?.section ?? item.section;
@@ -410,38 +435,26 @@ const ChecklistSection: React.FC<ChecklistSectionProps> = ({
 
   const renderItem = (index: number) => {
     const baseField = fields[index];
-    if (!baseField) return null;
-    const field = (watchedItems?.[index] ?? baseField) as ChecklistItem;
-    const questionInfo = questions.find((q) => q.id === field.id);
-    const def = findPtQuestionDefinition(name, field.id);
-    const prompt = questionInfo?.pergunta ?? field.pergunta;
-    const isRequired = isPtQuestionRequired(name, def, itemsById);
-    const parentIsNA = Boolean(
-      def?.dependsOn &&
-        normalizePtAnswerText(itemsById.get(def.dependsOn.questionId)?.resposta) ===
-          normalizePtAnswerText(def.dependsOn.notApplicableWhenAnswer),
-    );
-    const classification = classifyPtChecklistItem(name, field, {
-      pt: { espaco_confinado: Boolean(workConfined) },
+    const field = currentItems[index];
+    if (!baseField || !field) return null;
+    const {
+      prompt,
+      isRequired,
+      classification,
+      justificationConfig,
+      showControlBlockedHint,
+      showHotWorkConfinedAlert,
+      showDependencyNaAlert,
+    } = resolveChecklistItemUiState(
+      name,
+      field,
+      questions,
       itemsById,
-      allowUnknownAsControl: true,
-    });
-    const justificationConfig = resolveJustificationFieldConfig(
-      def,
-      field.resposta,
-      parentIsNA,
+      Boolean(workConfined),
       showJustificationOn,
     );
     const responseError = getError(index, 'resposta');
     const justificationError = getError(index, 'justificativa');
-    const showControlBlockedHint =
-      field.resposta === 'Não' &&
-      (def?.kind === 'control' || def?.kind === 'conditional') &&
-      !def?.requiresCategoryOnYes;
-    const showHotWorkConfinedAlert =
-      Boolean(def?.requiresCategoryOnYes) &&
-      field.resposta === 'Sim' &&
-      !workConfined;
 
     return (
       <div
@@ -451,9 +464,7 @@ const ChecklistSection: React.FC<ChecklistSectionProps> = ({
         <fieldset
           className="min-w-0"
           aria-required={isRequired}
-          aria-describedby={
-            responseError ? `pt-checklist-error-${index}` : undefined
-          }
+          aria-describedby={responseError ? `pt-checklist-error-${index}` : undefined}
         >
           <legend className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[var(--ds-color-text-primary)]">
             <span>
@@ -481,12 +492,8 @@ const ChecklistSection: React.FC<ChecklistSectionProps> = ({
                   name={`${name}-${index}`}
                   checked={field.resposta === responseValue}
                   required={isRequired}
-                  aria-describedby={
-                    responseError ? `pt-checklist-error-${index}` : undefined
-                  }
-                  onChange={() =>
-                    handleResponseSelect(index, field.id, responseValue)
-                  }
+                  aria-describedby={responseError ? `pt-checklist-error-${index}` : undefined}
+                  onChange={() => handleResponseSelect(index, field.id, responseValue)}
                   className="h-4 w-4 text-[var(--color-primary)] focus:ring-[var(--color-primary)]"
                 />
                 <span>{responseValue}</span>
@@ -511,17 +518,21 @@ const ChecklistSection: React.FC<ChecklistSectionProps> = ({
           )}
 
           {showHotWorkConfinedAlert && (
-            <p
-              role="alert"
-              className="mt-2 text-xs font-medium text-[var(--color-danger)]"
-            >
+            <p role="alert" className="mt-2 text-xs font-medium text-[var(--color-danger)]">
+              {classification.blockerReason}
+            </p>
+          )}
+
+          {showDependencyNaAlert && (
+            <p role="alert" className="mt-2 text-xs font-medium text-[var(--color-danger)]">
               {classification.blockerReason}
             </p>
           )}
 
           {showControlBlockedHint && (
             <p className="mt-2 text-xs text-[var(--color-danger)]">
-              A resposta &quot;Não&quot; bloqueia a aprovação da PT. Se este item não se aplicar, marque &quot;Não aplicável&quot; e informe o motivo.
+              A resposta &quot;Não&quot; bloqueia a aprovação da PT. Se este item não se aplicar,
+              marque &quot;Não aplicável&quot; e informe o motivo.
             </p>
           )}
 
@@ -531,11 +542,9 @@ const ChecklistSection: React.FC<ChecklistSectionProps> = ({
             value={field.justificativa || ''}
             error={justificationError}
             onChange={(value) =>
-              setValue(
-                `${name}.${index}.justificativa` as Path<PtFormData>,
-                value as never,
-                { shouldValidate: true },
-              )
+              setValue(`${name}.${index}.justificativa` as Path<PtFormData>, value as never, {
+                shouldValidate: true,
+              })
             }
           />
 
@@ -558,16 +567,12 @@ const ChecklistSection: React.FC<ChecklistSectionProps> = ({
   return (
     <div className="ds-form-section">
       <div className="mb-2 flex items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold text-[var(--ds-color-text-primary)]">
-          {title}
-        </h2>
+        <h2 className="text-lg font-semibold text-[var(--ds-color-text-primary)]">{title}</h2>
         <StatusPill tone={answeredCount === totalCount ? 'success' : 'warning'}>
           {answeredCount}/{totalCount}
         </StatusPill>
       </div>
-      <p className="mb-6 text-sm text-[var(--ds-color-text-primary)]">
-        {description}
-      </p>
+      <p className="mb-6 text-sm text-[var(--ds-color-text-primary)]">{description}</p>
       {hasSections ? (
         <div className="space-y-6">
           {sectionOrder.map((section) => (
@@ -578,17 +583,13 @@ const ChecklistSection: React.FC<ChecklistSectionProps> = ({
                 </h3>
               )}
               <div className="space-y-4">
-                {indicesBySection
-                  .get(section)!
-                  .map((index) => renderItem(index))}
+                {indicesBySection.get(section)!.map((index) => renderItem(index))}
               </div>
             </div>
           ))}
         </div>
       ) : (
-        <div className="space-y-4">
-          {fields.map((_, index) => renderItem(index))}
-        </div>
+        <div className="space-y-4">{fields.map((_, index) => renderItem(index))}</div>
       )}
     </div>
   );

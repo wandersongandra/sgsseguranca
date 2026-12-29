@@ -61,6 +61,14 @@ describe('PtResponseDto', () => {
             resposta: 'Sim',
             justificativa: 'Área isolada',
           },
+          {
+            id: 'controle_prevencao_incendio',
+            pergunta:
+              'Há controle/equipamento de prevenção de incêndio no local?',
+            secao: 'adicional',
+            resposta: 'Não aplicável',
+            justificativa: 'Sem carga combustível',
+          },
         ],
       },
       { excludeExtraneousValues: true },
@@ -95,6 +103,13 @@ describe('PtResponseDto', () => {
         secao: 'adicional',
         resposta: 'Sim',
         justificativa: 'Área isolada',
+      },
+      {
+        id: 'controle_prevencao_incendio',
+        pergunta: 'Há controle/equipamento de prevenção de incêndio no local?',
+        secao: 'adicional',
+        resposta: 'Não aplicável',
+        justificativa: 'Sem carga combustível',
       },
     ]);
   });

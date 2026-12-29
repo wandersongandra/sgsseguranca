@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { FormProvider, useForm } from 'react-hook-form';
 import { initialChecklists, type PtFormData } from './pt-schema-and-data';
 import { RapidRiskAnalysisSection } from './RapidRiskAnalysisSection';
@@ -16,12 +16,9 @@ describe('RapidRiskAnalysisSection', () => {
   it('nomeia grupos de radios e associa o campo de observações', () => {
     render(<TestForm />);
 
-    const firstQuestion =
-      initialChecklists.analise_risco_rapida_checklist[0]?.pergunta;
+    const firstQuestion = initialChecklists.analise_risco_rapida_checklist[0]?.pergunta;
     expect(firstQuestion).toBeDefined();
-    expect(
-      screen.getByRole('group', { name: firstQuestion }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: firstQuestion })).toBeInTheDocument();
     expect(screen.getByLabelText('Observações e evidências')).toBeInTheDocument();
   });
 
@@ -46,5 +43,41 @@ describe('RapidRiskAnalysisSection', () => {
     expect(
       screen.getByText(/Há resposta\(s\) bloqueante\(s\) na análise rápida/i),
     ).toBeInTheDocument();
+  });
+
+  it('exibe Não aplicável e campo Motivo (Não aplicável) apenas em controle_prevencao_incendio e controle_prevencao_derramamento', () => {
+    render(<TestForm />);
+
+    const allowNaIds = new Set(['controle_prevencao_incendio', 'controle_prevencao_derramamento']);
+
+    for (const q of initialChecklists.analise_risco_rapida_checklist) {
+      const group = screen.getByRole('group', { name: q.pergunta });
+      const naRadio = within(group).queryByLabelText('Não aplicável');
+      if (allowNaIds.has(q.id)) {
+        expect(naRadio).toBeInTheDocument();
+      } else {
+        expect(naRadio).not.toBeInTheDocument();
+      }
+    }
+
+    const fireQuestion = initialChecklists.analise_risco_rapida_checklist.find(
+      (q) => q.id === 'controle_prevencao_incendio',
+    )!;
+    const spillQuestion = initialChecklists.analise_risco_rapida_checklist.find(
+      (q) => q.id === 'controle_prevencao_derramamento',
+    )!;
+
+    fireEvent.click(
+      within(screen.getByRole('group', { name: fireQuestion.pergunta })).getByLabelText(
+        'Não aplicável',
+      ),
+    );
+    fireEvent.click(
+      within(screen.getByRole('group', { name: spillQuestion.pergunta })).getByLabelText(
+        'Não aplicável',
+      ),
+    );
+
+    expect(screen.getAllByLabelText(/Motivo \(Não aplicável\)/i)).toHaveLength(2);
   });
 });

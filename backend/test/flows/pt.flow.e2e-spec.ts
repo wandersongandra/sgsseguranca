@@ -213,6 +213,76 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
       },
     });
 
+    const createdBadDetails = await kit.actors.admin.get<{
+      responsavel?: { nome?: string };
+      executantes?: Array<{ nome?: string }>;
+      analise_risco_rapida_checklist?: PtChecklistItemLike[];
+    }>(`/pts/${createdBad.body.id}`, { expect: 200 });
+    const workerNames = [
+      createdBadDetails.body.responsavel?.nome,
+      ...(createdBadDetails.body.executantes ?? []).map((item) => item.nome),
+    ].filter((name): name is string => Boolean(name && name.trim().length > 0));
+    expect(workerNames.length).toBeGreaterThan(0);
+
+    const allowedRapidRiskNa = (
+      createdBadDetails.body.analise_risco_rapida_checklist ?? []
+    ).map((item) =>
+      item.id === 'controle_prevencao_incendio'
+        ? {
+            ...item,
+            resposta: 'Não aplicável',
+            justificativa: 'Atividade sem potencial de ignição',
+          }
+        : item,
+    );
+    await kit.actors.tst.patch(`/pts/${createdBad.body.id}`, {
+      expect: 200,
+      kind: 'transition',
+      body: { analise_risco_rapida_checklist: allowedRapidRiskNa },
+    });
+
+    const disallowedRapidRiskNa = (
+      createdBadDetails.body.analise_risco_rapida_checklist ?? []
+    ).map((item) =>
+      item.id === 'sinalizacao_area'
+        ? {
+            ...item,
+            resposta: 'Não aplicável',
+            justificativa: 'Tentativa indevida em item básico',
+          }
+        : item,
+    );
+    await kit.actors.tst.patch(`/pts/${createdBad.body.id}`, {
+      expect: 400,
+      kind: 'deny',
+      body: { analise_risco_rapida_checklist: disallowedRapidRiskNa },
+    });
+
+    const refusedUnsigned = await kit.actors.admin.post<{
+      statusCode?: number;
+      message?: string;
+      error?: {
+        code?: string;
+        details?: { reasons?: string[] };
+      };
+    }>(`/pts/${createdBad.body.id}/approve`, {
+      expect: 400,
+      kind: 'deny',
+      body: {},
+    });
+    expect(refusedUnsigned.body.statusCode).toBe(400);
+    expect(refusedUnsigned.body.error?.code).toBe('PT_APPROVAL_BLOCKED');
+    expect(refusedUnsigned.body.error?.details?.reasons).toEqual(
+      expect.arrayContaining(['1 executante sem assinatura']),
+    );
+    const unsignedReasonsText = (
+      refusedUnsigned.body.error?.details?.reasons ?? []
+    ).join(' ');
+    for (const workerName of workerNames) {
+      expect(String(refusedUnsigned.body.message)).not.toContain(workerName);
+      expect(unsignedReasonsText).not.toContain(workerName);
+    }
+
     await kit.actors.tst.put(`/pts/${createdBad.body.id}/signatures`, {
       expect: [200, 201],
       kind: 'transition',
@@ -230,18 +300,27 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
     await kit.actors.admin.post(
       `/pts/${createdBad.body.id}/pre-approval-review`,
       {
+        expect: 400,
+        kind: 'deny',
+        body: {
+          stage: 'preview',
+          readyForRelease: true,
+        },
+      },
+    );
+
+    await kit.actors.admin.post(
+      `/pts/${createdBad.body.id}/pre-approval-review`,
+      {
         expect: [200, 201],
         kind: 'read',
         body: {
           stage: 'preview',
-          readyForRelease: true,
-          blockers: [],
-          unansweredChecklistItems: 0,
-          adverseChecklistItems: 0,
-          pendingSignatures: 0,
-          hasRapidRiskBlocker: false,
-          workerStatuses: [],
-          warnings: [],
+          checklist: {
+            reviewedReadiness: true,
+            reviewedWorkers: false,
+            confirmedRelease: false,
+          },
         },
       },
     );
@@ -264,15 +343,26 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
     const refused = await kit.actors.admin.post<{
       statusCode?: number;
       message?: string;
-      errorCode?: string;
+      error?: {
+        code?: string;
+        details?: { reasons?: string[] };
+      };
     }>(`/pts/${createdBad.body.id}/approve`, {
       expect: 400,
       kind: 'deny',
       body: {},
     });
     expect(refused.body.statusCode).toBe(400);
-    expect(String(refused.body.message)).toContain('pontos de ancoragem');
-    expect(String(refused.body.message)).toContain('NR-33');
+    expect(refused.body.error?.code).toBe('PT_APPROVAL_BLOCKED');
+    const refusedReasons = refused.body.error?.details?.reasons ?? [];
+    expect(refusedReasons.join(' ')).toContain('pontos de ancoragem');
+    expect(refusedReasons).toContain(
+      'Marque a categoria Espaço confinado: serviço a quente dentro de espaço confinado segue a NR-33.',
+    );
+    for (const workerName of workerNames) {
+      expect(String(refused.body.message)).not.toContain(workerName);
+      expect(refusedReasons.join(' ')).not.toContain(workerName);
+    }
   });
 
   it('lista, exporta e consulta indicadores de PT', async () => {

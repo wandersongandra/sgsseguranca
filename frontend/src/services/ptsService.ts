@@ -1,5 +1,5 @@
 import api from '@/lib/api';
-import type { GovernedPdfAccessResponse } from "@/lib/api/generated/governed-contracts.client";
+import type { GovernedPdfAccessResponse } from '@/lib/api/generated/governed-contracts.client';
 import { AxiosError } from 'axios';
 import { User } from './usersService';
 import { CursorPaginatedResponse, PaginatedResponse } from './pagination';
@@ -19,7 +19,9 @@ const PT_OFFLINE_SIGNATURE_MESSAGE =
   'Assinaturas da PT exigem conexão ativa. Salve como rascunho e sincronize online antes de concluir.';
 
 function createPtOfflineSignatureBlockedError(): AxiosError<PtOfflineSignatureErrorPayload> {
-  const error = new Error(PT_OFFLINE_SIGNATURE_MESSAGE) as AxiosError<PtOfflineSignatureErrorPayload>;
+  const error = new Error(
+    PT_OFFLINE_SIGNATURE_MESSAGE,
+  ) as AxiosError<PtOfflineSignatureErrorPayload>;
   error.name = 'AxiosError';
   Object.assign(error, {
     isAxiosError: true,
@@ -92,10 +94,7 @@ export const PT_EVIDENCE_FASE_LABELS: Record<PtEvidencePhotoFase, string> = {
   depois: 'Depois da atividade',
 };
 
-export type PtCondicaoArea =
-  | 'Limpa e liberada'
-  | 'Isolada com pendências'
-  | 'Outro';
+export type PtCondicaoArea = 'Limpa e liberada' | 'Isolada com pendências' | 'Outro';
 
 export const PT_CONDICOES_AREA: PtCondicaoArea[] = [
   'Limpa e liberada',
@@ -235,7 +234,7 @@ export interface Pt {
     id: string;
     pergunta: string;
     secao: 'basica' | 'adicional';
-    resposta?: 'Sim' | 'Não';
+    resposta?: 'Sim' | 'Não' | 'Não aplicável';
     justificativa?: string;
   }>;
   analise_risco_rapida_observacoes?: string;
@@ -304,7 +303,7 @@ export interface PtApprovalBlockedPayload {
   code: 'PT_APPROVAL_BLOCKED';
   message: string;
   reasons: string[];
-  rules: PtApprovalRules;
+  rules?: PtApprovalRules;
 }
 
 export interface PtPreApprovalWorkerReviewPayload {
@@ -324,15 +323,6 @@ export interface PtPreApprovalChecklistPayload {
 
 export interface PtPreApprovalReviewPayload {
   stage: 'preview' | 'approval_requested';
-  readyForRelease: boolean;
-  blockers: string[];
-  unansweredChecklistItems: number;
-  adverseChecklistItems: number;
-  pendingSignatures: number;
-  hasRapidRiskBlocker: boolean;
-  workerStatuses: PtPreApprovalWorkerReviewPayload[];
-  warnings: string[];
-  rules?: PtApprovalRules;
   checklist?: PtPreApprovalChecklistPayload;
 }
 
@@ -352,43 +342,68 @@ export interface PtPreApprovalHistoryEntry {
   checklist: PtPreApprovalChecklistPayload | null;
 }
 
-export function getPtApprovalBlockedPayload(
-  error: unknown,
-): PtApprovalBlockedPayload | null {
-  const axiosError = error as AxiosError<Partial<PtApprovalBlockedPayload>>;
-  const payload = axiosError.response?.data;
+type RawApprovalBlockedShape = {
+  message?: unknown;
+  code?: unknown;
+  reasons?: unknown;
+  rules?: Partial<PtApprovalRules>;
+  error?: {
+    code?: unknown;
+    message?: unknown;
+    details?: {
+      reasons?: unknown;
+      rules?: Partial<PtApprovalRules>;
+    };
+  };
+};
 
-  if (
-    payload?.code !== 'PT_APPROVAL_BLOCKED' ||
-    !Array.isArray(payload.reasons)
-  ) {
-    return null;
-  }
+function normalizeApprovalRulesOptional(
+  rules?: Partial<PtApprovalRules>,
+): PtApprovalRules | undefined {
+  if (!rules || typeof rules !== 'object') return undefined;
+  return {
+    blockCriticalRiskWithoutEvidence: rules.blockCriticalRiskWithoutEvidence ?? true,
+    blockWorkerWithoutValidMedicalExam: rules.blockWorkerWithoutValidMedicalExam ?? false,
+    blockWorkerWithExpiredBlockingTraining: rules.blockWorkerWithExpiredBlockingTraining ?? true,
+    requireAtLeastOneExecutante: rules.requireAtLeastOneExecutante ?? false,
+  };
+}
+
+export function getPtApprovalBlockedPayload(error: unknown): PtApprovalBlockedPayload | null {
+  const axiosError = error as AxiosError<RawApprovalBlockedShape>;
+  const data = axiosError.response?.data;
+  if (!data || typeof data !== 'object') return null;
+
+  const isNested = data.error?.code === 'PT_APPROVAL_BLOCKED';
+  const isLegacy = data.code === 'PT_APPROVAL_BLOCKED';
+  if (!isNested && !isLegacy) return null;
+
+  const rawReasons = isNested ? data.error?.details?.reasons : data.reasons;
+  if (!Array.isArray(rawReasons)) return null;
+
+  const rawMessage = isNested ? (data.message ?? data.error?.message) : data.message;
+  const rules = normalizeApprovalRulesOptional(isNested ? data.error?.details?.rules : data.rules);
 
   return {
     code: 'PT_APPROVAL_BLOCKED',
     message:
-      typeof payload.message === 'string'
-        ? payload.message
-        : 'PT bloqueada pelas regras de segurança da empresa.',
-    reasons: payload.reasons.filter(
+      typeof rawMessage === 'string' && rawMessage.trim().length > 0
+        ? rawMessage
+        : 'A PT não pode ser aprovada. Corrija as pendências listadas.',
+    reasons: rawReasons.filter(
       (reason): reason is string => typeof reason === 'string' && reason.trim().length > 0,
     ),
-    rules: {
-      blockCriticalRiskWithoutEvidence:
-        payload.rules?.blockCriticalRiskWithoutEvidence ?? true,
-      blockWorkerWithoutValidMedicalExam:
-        payload.rules?.blockWorkerWithoutValidMedicalExam ?? false,
-      blockWorkerWithExpiredBlockingTraining:
-        payload.rules?.blockWorkerWithExpiredBlockingTraining ?? true,
-      requireAtLeastOneExecutante:
-        payload.rules?.requireAtLeastOneExecutante ?? false,
-    },
+    ...(rules ? { rules } : {}),
   };
 }
 
 export const ptsService = {
-  findPaginated: async (opts?: { page?: number; limit?: number; search?: string; status?: string }) => {
+  findPaginated: async (opts?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    status?: string;
+  }) => {
     const params = {
       page: opts?.page ?? 1,
       limit: opts?.limit ?? 20,
@@ -541,21 +556,13 @@ export const ptsService = {
     return response.data;
   },
 
-  logPreApprovalReview: async (
-    id: string,
-    payload: PtPreApprovalReviewPayload,
-  ) => {
-    const response = await api.post<{ logged: true }>(
-      `/pts/${id}/pre-approval-review`,
-      payload,
-    );
+  logPreApprovalReview: async (id: string, payload: PtPreApprovalReviewPayload) => {
+    const response = await api.post<{ logged: true }>(`/pts/${id}/pre-approval-review`, payload);
     return response.data;
   },
 
   getPreApprovalHistory: async (id: string) => {
-    const response = await api.get<PtPreApprovalHistoryEntry[]>(
-      `/pts/${id}/pre-approval-history`,
-    );
+    const response = await api.get<PtPreApprovalHistoryEntry[]>(`/pts/${id}/pre-approval-history`);
     return response.data;
   },
 
@@ -657,15 +664,9 @@ export const ptsService = {
     return response.data;
   },
 
-  appendAtmosphericReading: async (
-    id: string,
-    reading: PtAtmosphericReading,
-  ) => {
+  appendAtmosphericReading: async (id: string, reading: PtAtmosphericReading) => {
     return rethrowOfflineUploadAware(async () => {
-      const response = await api.post<Pt>(
-        `/pts/${id}/atmospheric-readings`,
-        reading,
-      );
+      const response = await api.post<Pt>(`/pts/${id}/atmospheric-readings`, reading);
       return response.data;
     });
   },
@@ -685,33 +686,21 @@ export const ptsService = {
   },
 
   getValidationContext: async (id: string) => {
-    const response = await api.get<PtValidationContext>(
-      `/pts/${id}/validation-context`,
-    );
+    const response = await api.get<PtValidationContext>(`/pts/${id}/validation-context`);
     return response.data;
   },
 
   getAnalyticsOverview: async () => {
-    const response = await api.get<PtAnalyticsOverview>(
-      '/pts/analytics/overview',
-    );
+    const response = await api.get<PtAnalyticsOverview>('/pts/analytics/overview');
     return response.data;
   },
 
-  listStoredFiles: async (filters?: {
-    company_id?: string;
-    year?: number;
-    week?: number;
-  }) => {
+  listStoredFiles: async (filters?: { company_id?: string; year?: number; week?: number }) => {
     const response = await api.get('/pts/files/list', { params: filters });
     return response.data;
   },
 
-  downloadWeeklyBundle: async (filters: {
-    company_id?: string;
-    year: number;
-    week: number;
-  }) => {
+  downloadWeeklyBundle: async (filters: { company_id?: string; year: number; week: number }) => {
     const response = await api.get('/pts/files/weekly-bundle', {
       params: filters,
       responseType: 'blob',
@@ -729,10 +718,7 @@ export const ptsService = {
   },
 
   updateApprovalRules: async (payload: Partial<PtApprovalRules>) => {
-    const response = await api.patch<PtApprovalRules>(
-      '/pts/approval-rules',
-      payload,
-    );
+    const response = await api.patch<PtApprovalRules>('/pts/approval-rules', payload);
     return response.data;
   },
 };

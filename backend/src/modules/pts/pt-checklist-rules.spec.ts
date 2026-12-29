@@ -6,6 +6,7 @@ import {
   classifyPtChecklistItem,
   evaluatePtChecklistReadiness,
   findPtQuestionDefinition,
+  isLegacyPtQuestionId,
   normalizeAndValidatePtChecklistsForWrite,
   type PtChecklistFieldName,
   type PtChecklistItemLike,
@@ -187,7 +188,7 @@ describe('pt-checklist-rules', () => {
       ).toBe('released');
     });
 
-    it('informative: qualquer resposta libera; sem resposta bloqueia', () => {
+    it('informative: qualquer resposta libera; sem resposta bloqueia (inclui retirada_risco)', () => {
       expect(
         classifyPtChecklistItem('trabalho_altura_checklist', {
           id: 'parte_solo',
@@ -198,6 +199,12 @@ describe('pt-checklist-rules', () => {
         expect(
           classifyPtChecklistItem('trabalho_altura_checklist', {
             id: 'parte_solo',
+            resposta,
+          }).status,
+        ).toBe('released');
+        expect(
+          classifyPtChecklistItem('trabalho_altura_checklist', {
+            id: 'retirada_risco',
             resposta,
           }).status,
         ).toBe('released');
@@ -280,6 +287,21 @@ describe('pt-checklist-rules', () => {
           { itemsById },
         ).status,
       ).toBe('blocked');
+
+      itemsById.set('desligamento_nr10_realizado', {
+        id: 'desligamento_nr10_realizado',
+        resposta: 'Não aplicável',
+        justificativa: 'Motivo informado não deve liberar quando pai = Sim',
+      });
+      const naWhenParentSim = classifyPtChecklistItem(
+        'trabalho_altura_checklist',
+        itemsById.get('desligamento_nr10_realizado'),
+        { itemsById },
+      );
+      expect(naWhenParentSim.status).toBe('blocked');
+      expect(naWhenParentSim.blockerReason).toContain(
+        'próxima a linhas ou equipamentos energizados',
+      );
 
       itemsById.set('desligamento_nr10_realizado', {
         id: 'desligamento_nr10_realizado',
@@ -494,6 +516,87 @@ describe('pt-checklist-rules', () => {
                 id: 'atmosfera_explosiva',
                 pergunta: 'Antiga não armazenada antes',
                 resposta: 'Não',
+              },
+            ],
+          },
+        }),
+      ).toThrow(PtChecklistValidationError);
+    });
+
+    it('não confunde nomes de propriedade do protótipo como constructor com id legado', () => {
+      for (const protoKey of ['constructor', 'toString', '__proto__']) {
+        expect(
+          isLegacyPtQuestionId('trabalho_altura_checklist', protoKey),
+        ).toBe(false);
+        expect(
+          classifyPtChecklistItem('trabalho_altura_checklist', {
+            id: protoKey,
+            pergunta: 'Qualquer',
+            resposta: 'Sim',
+          }).isLegacy,
+        ).toBeUndefined();
+        expect(() =>
+          normalizeAndValidatePtChecklistsForWrite({
+            isCreate: true,
+            incoming: {
+              trabalho_altura_checklist: [
+                { id: protoKey, pergunta: 'Qualquer', resposta: 'Sim' },
+              ],
+            },
+          }),
+        ).toThrow(PtChecklistValidationError);
+      }
+    });
+
+    it('analise_risco_rapida_checklist aceita Não aplicável somente em prevenção de incêndio e derramamento', () => {
+      expect(
+        classifyPtChecklistItem('analise_risco_rapida_checklist', {
+          id: 'controle_prevencao_incendio',
+          resposta: 'Não aplicável',
+        }).status,
+      ).toBe('blocked');
+      expect(
+        classifyPtChecklistItem('analise_risco_rapida_checklist', {
+          id: 'controle_prevencao_incendio',
+          resposta: 'Não aplicável',
+          justificativa: 'Atividade sem risco ou fonte de ignição',
+        }).status,
+      ).toBe('released');
+      expect(
+        classifyPtChecklistItem('analise_risco_rapida_checklist', {
+          id: 'controle_prevencao_derramamento',
+          resposta: 'Não aplicável',
+          justificativa: 'Atividade a seco sem produtos químicos',
+        }).status,
+      ).toBe('released');
+
+      const accepted = normalizeAndValidatePtChecklistsForWrite({
+        isCreate: true,
+        incoming: {
+          analise_risco_rapida_checklist: [
+            {
+              id: 'controle_prevencao_incendio',
+              pergunta: 'Ignorada',
+              resposta: 'Não aplicável',
+              justificativa: 'Sem carga combustível',
+            },
+          ],
+        },
+      });
+      expect(accepted.analise_risco_rapida_checklist?.[0]?.resposta).toBe(
+        'Não aplicável',
+      );
+
+      expect(() =>
+        normalizeAndValidatePtChecklistsForWrite({
+          isCreate: true,
+          incoming: {
+            analise_risco_rapida_checklist: [
+              {
+                id: 'ciente_perigos_riscos',
+                pergunta: 'P1',
+                resposta: 'Não aplicável',
+                justificativa: 'Tentativa indevida',
               },
             ],
           },

@@ -58,9 +58,7 @@ function buildBasicApprovalBlockers(
   if (!pt.responsavel_id) blockers.push('Definir o responsável pela liberação.');
   if (!String(pt.titulo || '').trim()) blockers.push('Informar um título claro da atividade.');
   if (selectedRiskTypes.length === 0) {
-    blockers.push(
-      'Marcar pelo menos um tipo de trabalho crítico ou confirmar que a PT é geral.',
-    );
+    blockers.push('Marcar pelo menos um tipo de trabalho crítico ou confirmar que a PT é geral.');
   }
   blockers.push(...checklistReadiness.blockers);
   if (selectedExecutantesCount === 0) {
@@ -81,22 +79,12 @@ function createEmptyApprovalChecklist(): PtApprovalChecklistState {
 }
 
 function buildPreApprovalAuditPayload(
-  review: PtApprovalReview,
   stage: 'preview' | 'approval_requested',
   checklist?: PtApprovalChecklistState,
 ) {
   return {
     stage,
-    readyForRelease: review.readyForRelease,
-    blockers: review.blockers,
-    unansweredChecklistItems: review.unansweredChecklistItems,
-    adverseChecklistItems: review.adverseChecklistItems,
-    pendingSignatures: review.pendingSignatures,
-    hasRapidRiskBlocker: review.hasRapidRiskBlocker,
-    workerStatuses: review.workerStatuses,
-    warnings: review.warnings,
-    rules: review.rules || undefined,
-    checklist,
+    ...(checklist ? { checklist } : {}),
   };
 }
 
@@ -115,9 +103,7 @@ function reportUnavailableFinalPtPdf(ptId: string, cause: string) {
 
 async function getPtPdfActionAccessOrReport(
   pt: Pick<Pt, 'id' | 'status' | 'pdf_file_key'>,
-): Promise<
-  { mode: 'stored'; access: ReadyPtPdfAccess } | { mode: 'draft' } | null
-> {
+): Promise<{ mode: 'stored'; access: ReadyPtPdfAccess } | { mode: 'draft' } | null> {
   let access: Awaited<ReturnType<typeof ptsService.getPdfAccess>>;
   try {
     access = await ptsService.getPdfAccess(pt.id);
@@ -598,10 +584,7 @@ export function usePts() {
         }));
 
         try {
-          await ptsService.logPreApprovalReview(
-            id,
-            buildPreApprovalAuditPayload(review, 'preview'),
-          );
+          await ptsService.logPreApprovalReview(id, buildPreApprovalAuditPayload('preview'));
         } catch (auditError) {
           logger.error('Erro ao registrar pré-liberação da PT:', auditError);
           toast.warning(
@@ -783,7 +766,7 @@ export function usePts() {
       try {
         await ptsService.logPreApprovalReview(
           id,
-          buildPreApprovalAuditPayload(review, 'approval_requested', checklist),
+          buildPreApprovalAuditPayload('approval_requested', checklist),
         );
         await ptsService.approve(id);
         await loadPts();

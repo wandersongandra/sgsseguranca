@@ -15,7 +15,7 @@ import {
 
 type HeightChecklistAnswer = 'Sim' | 'Não' | 'Não aplicável';
 type GeneralRecommendationAnswer = 'Ciente' | 'Não';
-type RapidRiskChecklistAnswer = 'Sim' | 'Não';
+type RapidRiskChecklistAnswer = 'Sim' | 'Não' | 'Não aplicável';
 
 interface ChecklistQuestion {
   id: string;
@@ -36,6 +36,7 @@ interface RapidRiskChecklistQuestion {
   id: string;
   pergunta: string;
   secao: 'basica' | 'adicional';
+  allowNA?: boolean;
 }
 
 // =================================================================
@@ -95,6 +96,7 @@ export const riscoRapidoQuestions: RapidRiskChecklistQuestion[] =
     id: q.id,
     secao: q.secao || 'basica',
     pergunta: q.pergunta,
+    ...(q.allowNA ? { allowNA: true } : {}),
   }));
 
 // =================================================================
@@ -182,7 +184,7 @@ const ptRapidRiskChecklistItemSchema = z.object({
   id: z.string().max(100),
   pergunta: z.string().max(2000),
   secao: z.enum(['basica', 'adicional']),
-  resposta: z.enum(['Sim', 'Não']).optional(),
+  resposta: z.enum(['Sim', 'Não', 'Não aplicável']).optional(),
   justificativa: z.string().max(2000).optional(),
 });
 
@@ -201,6 +203,41 @@ function isNotApplicableReasonMissing(
     return false;
   }
   return !item.justificativa?.trim();
+}
+
+function validateSpecialNaAnswer(
+  field: PtChecklistFieldName,
+  item: PtChecklistItemLike,
+  index: number,
+  def: ReturnType<typeof findPtQuestionDefinition>,
+  itemsById: Map<string, PtChecklistItemLike>,
+  ctx: z.RefinementCtx,
+): boolean {
+  if (normalizePtAnswerText(item.resposta) !== 'nao aplicavel') return false;
+
+  if (field === 'analise_risco_rapida_checklist' && !def?.allowNA) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Este item não permite "Não aplicável".',
+      path: [field, index, 'resposta'],
+    });
+    return true;
+  }
+
+  if (
+    def?.dependsOn &&
+    normalizePtAnswerText(itemsById.get(def.dependsOn.questionId)?.resposta) === 'sim'
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message:
+        'Este item se aplica porque a atividade está próxima a linhas ou equipamentos energizados.',
+      path: [field, index, 'resposta'],
+    });
+    return true;
+  }
+
+  return false;
 }
 
 function validateChecklistItemForForm(
@@ -222,6 +259,10 @@ function validateChecklistItemForForm(
         path: [field, index, 'resposta'],
       });
     }
+    return;
+  }
+
+  if (validateSpecialNaAnswer(field, item, index, def, itemsById, ctx)) {
     return;
   }
 
@@ -268,153 +309,160 @@ function validateChecklistArrayForForm(
   );
 }
 
-export const ptSchema = z.object({
-  numero: z.string().min(1, 'O número é obrigatório').max(80, 'O número deve ter no máximo 80 caracteres'),
-  titulo: z.string().min(5, 'O título deve ter pelo menos 5 caracteres').max(200, 'O título deve ter no máximo 200 caracteres'),
-  descricao: z.string().max(5000, 'A descrição deve ter no máximo 5000 caracteres').optional(),
-  data_hora_inicio: z.string(),
-  data_hora_fim: z.string(),
-  status: z.enum(['Pendente', 'Aprovada', 'Cancelada', 'Encerrada', 'Expirada']),
-  company_id: z.string().min(1, 'Selecione uma empresa'),
-  site_id: z.string().min(1, 'Selecione um site'),
-  apr_id: z.string().optional(),
-  responsavel_id: z.string().min(1, 'Selecione um responsável'),
-  trabalho_altura: z.boolean(),
-  espaco_confinado: z.boolean(),
-  trabalho_quente: z.boolean(),
-  eletricidade: z.boolean(),
-  escavacao: z.boolean(),
-  analise_risco_rapida_checklist: z.array(ptRapidRiskChecklistItemSchema),
-  analise_risco_rapida_observacoes: z.string().max(5000, 'As observações devem ter no máximo 5000 caracteres').optional(),
-  recomendacoes_gerais_checklist: z.array(ptRecommendationChecklistItemSchema),
-  trabalho_altura_checklist: z.array(ptChecklistItemSchema),
-  trabalho_eletrico_checklist: z.array(ptChecklistItemSchema),
-  trabalho_quente_checklist: z.array(ptChecklistItemSchema),
-  trabalho_espaco_confinado_checklist: z.array(ptChecklistItemWithSectionSchema),
-  trabalho_escavacao_checklist: z.array(ptChecklistItemWithSectionSchema),
-  executantes: z.array(z.string()).min(1, 'Selecione pelo menos um executante').max(200, 'Máximo de 200 executantes'),
-  auditado_por_id: z.string().optional(),
-  data_auditoria: z.string().optional(),
-  resultado_auditoria: z.string().max(200).optional(),
-  notas_auditoria: z.string().max(2000).optional(),
-  contato_emergencia: z.string().max(200).optional(),
-  plano_resgate: z.string().max(2000).optional(),
-  ponto_encontro: z.string().max(300).optional(),
-  vigia_user_id: z.string().optional(),
-  vigia_nome: z.string().max(200).optional(),
-  epis_obrigatorios: z
-    .array(z.string().min(1).max(120))
-    .max(50)
-    .optional(),
-  medicoes_atmosfericas: z
-    .array(
-      z.object({
-        id: z.string(),
-        hora: z
-          .string()
-          .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Hora inválida (HH:mm)'),
-        oxigenio: z
-          .number({ message: 'Informe o valor de O2' })
-          .min(0, 'O2 mínimo 0%')
-          .max(25, 'O2 máximo 25%'),
-        inflamaveis_lel: z
-          .number({ message: 'Informe o LEL' })
-          .min(0, 'LEL mínimo 0%')
-          .max(100, 'LEL máximo 100%'),
-        co: z
-          .number({ message: 'Informe o CO' })
-          .min(0, 'CO mínimo 0 ppm')
-          .max(1000, 'CO máximo 1000 ppm'),
-        h2s: z
-          .number({ message: 'Informe o H2S' })
-          .min(0, 'H2S mínimo 0 ppm')
-          .max(500, 'H2S máximo 500 ppm'),
-        instrumento: z.string().min(1, 'Informe o instrumento').max(120),
-        responsavel: z.string().min(1, 'Informe o responsável').max(200),
-      }),
-    )
-    .max(50)
-    .optional(),
-}).superRefine((data, ctx) => {
-  if (data.espaco_confinado) {
-    if (!data.contato_emergencia?.trim()) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message:
-          'Informe o contato de emergência (obrigatório para espaço confinado).',
-        path: ['contato_emergencia'],
-      });
+export const ptSchema = z
+  .object({
+    numero: z
+      .string()
+      .min(1, 'O número é obrigatório')
+      .max(80, 'O número deve ter no máximo 80 caracteres'),
+    titulo: z
+      .string()
+      .min(5, 'O título deve ter pelo menos 5 caracteres')
+      .max(200, 'O título deve ter no máximo 200 caracteres'),
+    descricao: z.string().max(5000, 'A descrição deve ter no máximo 5000 caracteres').optional(),
+    data_hora_inicio: z.string(),
+    data_hora_fim: z.string(),
+    status: z.enum(['Pendente', 'Aprovada', 'Cancelada', 'Encerrada', 'Expirada']),
+    company_id: z.string().min(1, 'Selecione uma empresa'),
+    site_id: z.string().min(1, 'Selecione um site'),
+    apr_id: z.string().optional(),
+    responsavel_id: z.string().min(1, 'Selecione um responsável'),
+    trabalho_altura: z.boolean(),
+    espaco_confinado: z.boolean(),
+    trabalho_quente: z.boolean(),
+    eletricidade: z.boolean(),
+    escavacao: z.boolean(),
+    analise_risco_rapida_checklist: z.array(ptRapidRiskChecklistItemSchema),
+    analise_risco_rapida_observacoes: z
+      .string()
+      .max(5000, 'As observações devem ter no máximo 5000 caracteres')
+      .optional(),
+    recomendacoes_gerais_checklist: z.array(ptRecommendationChecklistItemSchema),
+    trabalho_altura_checklist: z.array(ptChecklistItemSchema),
+    trabalho_eletrico_checklist: z.array(ptChecklistItemSchema),
+    trabalho_quente_checklist: z.array(ptChecklistItemSchema),
+    trabalho_espaco_confinado_checklist: z.array(ptChecklistItemWithSectionSchema),
+    trabalho_escavacao_checklist: z.array(ptChecklistItemWithSectionSchema),
+    executantes: z
+      .array(z.string())
+      .min(1, 'Selecione pelo menos um executante')
+      .max(200, 'Máximo de 200 executantes'),
+    auditado_por_id: z.string().optional(),
+    data_auditoria: z.string().optional(),
+    resultado_auditoria: z.string().max(200).optional(),
+    notas_auditoria: z.string().max(2000).optional(),
+    contato_emergencia: z.string().max(200).optional(),
+    plano_resgate: z.string().max(2000).optional(),
+    ponto_encontro: z.string().max(300).optional(),
+    vigia_user_id: z.string().optional(),
+    vigia_nome: z.string().max(200).optional(),
+    epis_obrigatorios: z.array(z.string().min(1).max(120)).max(50).optional(),
+    medicoes_atmosfericas: z
+      .array(
+        z.object({
+          id: z.string(),
+          hora: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Hora inválida (HH:mm)'),
+          oxigenio: z
+            .number({ message: 'Informe o valor de O2' })
+            .min(0, 'O2 mínimo 0%')
+            .max(25, 'O2 máximo 25%'),
+          inflamaveis_lel: z
+            .number({ message: 'Informe o LEL' })
+            .min(0, 'LEL mínimo 0%')
+            .max(100, 'LEL máximo 100%'),
+          co: z
+            .number({ message: 'Informe o CO' })
+            .min(0, 'CO mínimo 0 ppm')
+            .max(1000, 'CO máximo 1000 ppm'),
+          h2s: z
+            .number({ message: 'Informe o H2S' })
+            .min(0, 'H2S mínimo 0 ppm')
+            .max(500, 'H2S máximo 500 ppm'),
+          instrumento: z.string().min(1, 'Informe o instrumento').max(120),
+          responsavel: z.string().min(1, 'Informe o responsável').max(200),
+        }),
+      )
+      .max(50)
+      .optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.espaco_confinado) {
+      if (!data.contato_emergencia?.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Informe o contato de emergência (obrigatório para espaço confinado).',
+          path: ['contato_emergencia'],
+        });
+      }
+      if (!data.plano_resgate?.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Descreva o plano de resgate (obrigatório para espaço confinado).',
+          path: ['plano_resgate'],
+        });
+      }
+      if (!data.vigia_user_id?.trim() && !data.vigia_nome?.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Designe o vigia (obrigatório para espaço confinado).',
+          path: ['vigia_nome'],
+        });
+      }
     }
-    if (!data.plano_resgate?.trim()) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message:
-          'Descreva o plano de resgate (obrigatório para espaço confinado).',
-        path: ['plano_resgate'],
-      });
-    }
-    if (!data.vigia_user_id?.trim() && !data.vigia_nome?.trim()) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Designe o vigia (obrigatório para espaço confinado).',
-        path: ['vigia_nome'],
-      });
-    }
-  }
 
-  validateChecklistArrayForForm(
-    'analise_risco_rapida_checklist',
-    data.analise_risco_rapida_checklist,
-    data,
-    ctx,
-  );
-  validateChecklistArrayForForm(
-    'recomendacoes_gerais_checklist',
-    data.recomendacoes_gerais_checklist,
-    data,
-    ctx,
-  );
+    validateChecklistArrayForForm(
+      'analise_risco_rapida_checklist',
+      data.analise_risco_rapida_checklist,
+      data,
+      ctx,
+    );
+    validateChecklistArrayForForm(
+      'recomendacoes_gerais_checklist',
+      data.recomendacoes_gerais_checklist,
+      data,
+      ctx,
+    );
 
-  if (data.trabalho_altura) {
-    validateChecklistArrayForForm(
-      'trabalho_altura_checklist',
-      data.trabalho_altura_checklist,
-      data,
-      ctx,
-    );
-  }
-  if (data.eletricidade) {
-    validateChecklistArrayForForm(
-      'trabalho_eletrico_checklist',
-      data.trabalho_eletrico_checklist,
-      data,
-      ctx,
-    );
-  }
-  if (data.trabalho_quente) {
-    validateChecklistArrayForForm(
-      'trabalho_quente_checklist',
-      data.trabalho_quente_checklist,
-      data,
-      ctx,
-    );
-  }
-  if (data.espaco_confinado) {
-    validateChecklistArrayForForm(
-      'trabalho_espaco_confinado_checklist',
-      data.trabalho_espaco_confinado_checklist,
-      data,
-      ctx,
-    );
-  }
-  if (data.escavacao) {
-    validateChecklistArrayForForm(
-      'trabalho_escavacao_checklist',
-      data.trabalho_escavacao_checklist,
-      data,
-      ctx,
-    );
-  }
-});
+    if (data.trabalho_altura) {
+      validateChecklistArrayForForm(
+        'trabalho_altura_checklist',
+        data.trabalho_altura_checklist,
+        data,
+        ctx,
+      );
+    }
+    if (data.eletricidade) {
+      validateChecklistArrayForForm(
+        'trabalho_eletrico_checklist',
+        data.trabalho_eletrico_checklist,
+        data,
+        ctx,
+      );
+    }
+    if (data.trabalho_quente) {
+      validateChecklistArrayForForm(
+        'trabalho_quente_checklist',
+        data.trabalho_quente_checklist,
+        data,
+        ctx,
+      );
+    }
+    if (data.espaco_confinado) {
+      validateChecklistArrayForForm(
+        'trabalho_espaco_confinado_checklist',
+        data.trabalho_espaco_confinado_checklist,
+        data,
+        ctx,
+      );
+    }
+    if (data.escavacao) {
+      validateChecklistArrayForForm(
+        'trabalho_escavacao_checklist',
+        data.trabalho_escavacao_checklist,
+        data,
+        ctx,
+      );
+    }
+  });
 
 export type PtFormData = z.infer<typeof ptSchema>;

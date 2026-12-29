@@ -126,9 +126,9 @@
 | GET | `/pts/:id` | Detalhes da PT | Autenticado |
 | PATCH | `/pts/:id` | Atualizar PT (normaliza textos oficiais; aceita id legado apenas se já persistido) | TST+ |
 | DELETE | `/pts/:id` | Remover PT | Admin |
-| POST | `/pts/:id/approve` | Aprovar PT (confere no servidor regras de checklist por categoria ativa + regras da empresa + assinaturas; retorna 400 `PT_APPROVAL_BLOCKED` com textos das pendências em pt-BR) | Supervisor+ |
+| POST | `/pts/:id/approve` | Aprovar PT (confere no servidor regras de checklist por categoria ativa + regras da empresa + assinaturas; retorna 400 com `error.code = PT_APPROVAL_BLOCKED` e `error.details.reasons` sem expor nomes de trabalhadores) | Supervisor+ |
 | POST | `/pts/:id/reject` | Rejeitar PT | Supervisor+ |
-| POST | `/pts/:id/pre-approval-review` | Revisão pré-aprovação (servidor recalcula `readyForRelease`, `blockers`, contadores e `workerStatuses` ignorando contagens enviadas pelo cliente) | TST+ |
+| POST | `/pts/:id/pre-approval-review` | Revisão pré-aprovação (aceita apenas `{ stage, checklist? }` e retorna 400 se o cliente enviar campos computados como `readyForRelease` ou `blockers`; servidor recalcula prontidão, contadores, bloqueios e `workerStatuses`) | TST+ |
 | GET | `/pts/:id/pre-approval-history` | Histórico de pré-aprovações auditáveis | Autenticado |
 | POST | `/pts/:id/file` | Anexar PDF | TST+ |
 | PATCH | `/pts/:id/approval-rules` | Regras de aprovação | Admin |

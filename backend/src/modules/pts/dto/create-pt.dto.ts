@@ -130,8 +130,8 @@ export class RapidRiskChecklistItemDto {
   secao: 'basica' | 'adicional';
 
   @IsOptional()
-  @IsEnum(['Sim', 'Não'])
-  resposta?: 'Sim' | 'Não';
+  @IsEnum(['Sim', 'Não', 'Não aplicável'])
+  resposta?: 'Sim' | 'Não' | 'Não aplicável';
 
   @IsOptional()
   @IsString()

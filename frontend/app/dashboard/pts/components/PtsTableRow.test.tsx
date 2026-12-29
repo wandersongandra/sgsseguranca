@@ -267,4 +267,57 @@ describe('PtsTableRow', () => {
     ).toBeDisabled();
     expect(screen.queryByRole('link', { name: 'Editar PT' })).not.toBeInTheDocument();
   });
+
+  it('renderiza bloqueio de aprovação vindo do AllExceptionsFilter mesmo sem o campo rules', () => {
+    const pt = {
+      id: 'pt-blocked-1',
+      numero: 'PT-BLK-1',
+      titulo: 'PT pendente bloqueada',
+      data_hora_inicio: '2026-07-01T08:00:00.000Z',
+      data_hora_fim: '2026-07-01T10:00:00.000Z',
+      status: 'Pendente',
+      company_id: 'company-1',
+    };
+
+    render(
+      <table>
+        <tbody>
+          <PtsTableRow
+            pt={pt as never}
+            onDelete={jest.fn()}
+            onPrint={jest.fn()}
+            onSendEmail={jest.fn()}
+            onDownloadPdf={jest.fn()}
+            onPrepareApproval={jest.fn()}
+            onApprove={jest.fn()}
+            onReject={jest.fn()}
+            onFinalize={jest.fn()}
+            approvingId={null}
+            rejectingId={null}
+            finalizingId={null}
+            approvalReviewLoadingId={null}
+            approvalIssue={{
+              code: 'PT_APPROVAL_BLOCKED',
+              message: 'A PT não pode ser aprovada. Corrija as pendências listadas.',
+              reasons: ['1 executante sem assinatura'],
+            }}
+            approvalChecklist={{
+              reviewedReadiness: true,
+              reviewedWorkers: true,
+              confirmedRelease: true,
+            }}
+            onDismissApprovalIssue={jest.fn()}
+            onDismissApprovalReview={jest.fn()}
+            onUpdateApprovalChecklist={jest.fn()}
+          />
+        </tbody>
+      </table>,
+    );
+
+    expect(screen.getByText('Aprovação bloqueada')).toBeInTheDocument();
+    expect(
+      screen.getByText('A PT não pode ser aprovada. Corrija as pendências listadas.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('1 executante sem assinatura')).toBeInTheDocument();
+  });
 });

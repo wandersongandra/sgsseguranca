@@ -3087,10 +3087,11 @@ export class PtsService {
       (executante) => !signedIds.has(executante.id),
     );
     if (pendingExecutantes.length > 0) {
+      const pendingCount = pendingExecutantes.length;
       reasons.push(
-        `assinaturas pendentes dos executantes (${pendingExecutantes
-          .map((executante) => executante.nome || 'Executante')
-          .join(', ')})`,
+        pendingCount === 1
+          ? '1 executante sem assinatura'
+          : `${pendingCount} executantes sem assinatura`,
       );
     }
     return pendingExecutantes.length;
@@ -3127,7 +3128,8 @@ export class PtsService {
           ? (rawWorkerStatuses as WorkerOperationalStatus[])
           : [];
 
-    return workerStatusesList.map((status, index) => {
+    let expiredWorkerCount = 0;
+    const workerStatuses = workerStatusesList.map((status, index) => {
       const userId = status.user?.id || workerIds[index] || '';
       const fallback = roleMap.get(userId);
       const nome = status.user?.nome || fallback?.nome || 'Trabalhador';
@@ -3137,15 +3139,12 @@ export class PtsService {
         rules.blockWorkerWithExpiredBlockingTraining &&
         status.trainings.expiredBlocking.length > 0
       ) {
+        expiredWorkerCount += 1;
         workerReasons.push(
           `${nome}: treinamentos vencidos (${status.trainings.expiredBlocking
             .map((item) => item.nome)
             .join(', ')}).`,
         );
-      }
-
-      if (workerReasons.length > 0) {
-        reasons.push(...workerReasons);
       }
 
       return {
@@ -3156,6 +3155,16 @@ export class PtsService {
         reasons: workerReasons,
       };
     });
+
+    if (expiredWorkerCount > 0) {
+      reasons.push(
+        expiredWorkerCount === 1
+          ? '1 trabalhador com treinamento obrigatório vencido'
+          : `${expiredWorkerCount} trabalhadores com treinamento obrigatório vencido`,
+      );
+    }
+
+    return workerStatuses;
   }
 
   private collectNr33Blockers(
@@ -3288,10 +3297,11 @@ export class PtsService {
 
     if (snapshot.reasons.length > 0) {
       throw new BadRequestException({
-        code: 'PT_APPROVAL_BLOCKED',
-        message: `A PT não pode ser aprovada. Pendências: ${snapshot.reasons.join('; ')}`,
-        reasons: snapshot.reasons,
-        rules: snapshot.rules,
+        error: 'PT_APPROVAL_BLOCKED',
+        message: 'A PT não pode ser aprovada. Corrija as pendências listadas.',
+        details: {
+          reasons: snapshot.reasons,
+        },
       });
     }
   }

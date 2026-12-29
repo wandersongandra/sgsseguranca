@@ -344,20 +344,6 @@ describe('PtsService', () => {
 
     await service.logPreApprovalReview('pt-1', 'user-1', {
       stage: 'preview',
-      readyForRelease: false,
-      blockers: ['Selecionar ao menos um executante.'],
-      unansweredChecklistItems: 2,
-      adverseChecklistItems: 1,
-      pendingSignatures: 1,
-      hasRapidRiskBlocker: false,
-      workerStatuses: [],
-      warnings: [],
-      rules: {
-        blockCriticalRiskWithoutEvidence: true,
-        blockWorkerWithoutValidMedicalExam: true,
-        blockWorkerWithExpiredBlockingTraining: true,
-        requireAtLeastOneExecutante: true,
-      },
     });
 
     expect(auditService.log).toHaveBeenCalledWith(
@@ -446,7 +432,7 @@ describe('PtsService', () => {
     ]);
   });
 
-  it('logPreApprovalReview calcula contadores e bloqueios no servidor ignorando números enviados pelo navegador', async () => {
+  it('logPreApprovalReview calcula contadores e bloqueios no servidor a partir do estado persistido da PT', async () => {
     const validChecklists = buildValidPtChecklists();
     validChecklists.analise_risco_rapida_checklist = (
       validChecklists.analise_risco_rapida_checklist ?? []
@@ -474,14 +460,11 @@ describe('PtsService', () => {
 
     const response = await service.logPreApprovalReview('pt-spoof', 'user-1', {
       stage: 'preview',
-      readyForRelease: true,
-      blockers: [],
-      unansweredChecklistItems: 0,
-      adverseChecklistItems: 0,
-      pendingSignatures: 0,
-      hasRapidRiskBlocker: false,
-      workerStatuses: [],
-      warnings: [],
+      checklist: {
+        reviewedReadiness: true,
+        reviewedWorkers: false,
+        confirmedRelease: false,
+      },
     });
 
     expect(response.review.readyForRelease).toBe(false);
@@ -2331,20 +2314,105 @@ describe('PtsService', () => {
     }
 
     const response = approvalError.getResponse() as {
-      code?: string;
-      reasons?: unknown;
+      error?: string;
+      message?: string;
+      details?: { reasons?: unknown };
     };
 
     if (
-      response.code !== 'PT_APPROVAL_BLOCKED' ||
-      !Array.isArray(response.reasons)
+      response.error !== 'PT_APPROVAL_BLOCKED' ||
+      !Array.isArray(response.details?.reasons)
     ) {
       throw new Error('Expected PT approval block response payload');
     }
 
-    expect(response.reasons).toEqual(
+    expect(response.message).toBe(
+      'A PT não pode ser aprovada. Corrija as pendências listadas.',
+    );
+    expect(response.details.reasons).toEqual([
+      '1 trabalhador com treinamento obrigatório vencido',
+    ]);
+    expect(response.details.reasons.join(' ')).not.toContain('Responsável');
+    expect(response.details.reasons.join(' ')).not.toContain(
+      'NR-35 Trabalho em Altura',
+    );
+  });
+
+  it('usa plural sem expor nomes ao bloquear por 2 trabalhadores com treinamento vencido e mantém detalhes em workerStatuses', async () => {
+    const pt = {
+      id: 'pt-1',
+      company_id: 'company-1',
+      status: PtStatus.PENDENTE,
+      pdf_file_key: null,
+      residual_risk: 'LOW',
+      control_evidence: true,
+      responsavel_id: 'resp-1',
+      executantes: [{ id: 'exec-1', nome: 'Maria Souza' }],
+      ...buildValidPtChecklists(),
+    } as unknown as Pt;
+    ptsRepository.findOne.mockResolvedValue(pt);
+    (companiesRepository.findOne as jest.Mock).mockResolvedValue({
+      id: 'company-1',
+      pt_approval_rules: {
+        blockCriticalRiskWithoutEvidence: false,
+        blockWorkerWithoutValidMedicalExam: false,
+        blockWorkerWithExpiredBlockingTraining: true,
+        requireAtLeastOneExecutante: false,
+      },
+    });
+    (
+      workerOperationalStatusService.getByUserIds as jest.Mock
+    ).mockResolvedValue([
+      {
+        user: { id: 'resp-1', nome: 'João Silva' },
+        medicalExam: { status: 'VALIDO' },
+        trainings: { expiredBlocking: [{ nome: 'NR-35 Trabalho em Altura' }] },
+      },
+      {
+        user: { id: 'exec-1', nome: 'Maria Souza' },
+        medicalExam: { status: 'VALIDO' },
+        trainings: { expiredBlocking: [{ nome: 'NR-10 Básico' }] },
+      },
+    ]);
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { user_id: 'exec-1' },
+    ]);
+
+    let approvalError: unknown;
+    try {
+      await service.approve('pt-1', 'approver-1');
+    } catch (error) {
+      approvalError = error;
+    }
+
+    expect(approvalError).toBeInstanceOf(BadRequestException);
+    const response = (approvalError as BadRequestException).getResponse() as {
+      error?: string;
+      message?: string;
+      details?: { reasons?: string[] };
+    };
+    expect(response.error).toBe('PT_APPROVAL_BLOCKED');
+    expect(response.details?.reasons).toEqual([
+      '2 trabalhadores com treinamento obrigatório vencido',
+    ]);
+    expect(response.details?.reasons?.join(' ')).not.toContain('João Silva');
+    expect(response.details?.reasons?.join(' ')).not.toContain('Maria Souza');
+
+    const reviewResult = await service.logPreApprovalReview('pt-1', 'user-1', {
+      stage: 'preview',
+    });
+    expect(reviewResult.review.workerStatuses).toEqual(
       expect.arrayContaining([
-        expect.stringContaining('NR-35 Trabalho em Altura'),
+        expect.objectContaining({
+          nome: 'João Silva',
+          blocked: true,
+          reasons: [expect.stringContaining('NR-35 Trabalho em Altura')],
+        }),
+        expect.objectContaining({
+          nome: 'Maria Souza',
+          blocked: true,
+          reasons: [expect.stringContaining('NR-10 Básico')],
+        }),
       ]),
     );
   });
@@ -2391,11 +2459,11 @@ describe('PtsService', () => {
       expect(error).toBeInstanceOf(BadRequestException);
       if (!(error instanceof BadRequestException)) return;
       const response = error.getResponse() as {
-        code?: string;
-        reasons?: string[];
+        error?: string;
+        details?: { reasons?: string[] };
       };
-      expect(response.code).toBe('PT_APPROVAL_BLOCKED');
-      expect(response.reasons).toEqual(
+      expect(response.error).toBe('PT_APPROVAL_BLOCKED');
+      expect(response.details?.reasons).toEqual(
         expect.arrayContaining([expect.stringContaining(match)]),
       );
     };
@@ -2469,8 +2537,10 @@ describe('PtsService', () => {
         await service.approve('pt-1', 'approver-1');
       } catch (error) {
         if (error instanceof BadRequestException) {
-          const response = error.getResponse() as { reasons?: string[] };
-          const reasons = response.reasons || [];
+          const response = error.getResponse() as {
+            details?: { reasons?: string[] };
+          };
+          const reasons = response.details?.reasons || [];
           blockedByNr33 = reasons.some(
             (r) => r.includes('NR-33') || r.includes('evidência fotográfica'),
           );
@@ -2527,8 +2597,53 @@ describe('PtsService', () => {
       { user_id: 'user-1' },
     ]);
 
-    await expect(service.approve('pt-1', 'approver-1')).rejects.toThrow(
-      BadRequestException,
+    let signatureError: unknown;
+    try {
+      await service.approve('pt-1', 'approver-1');
+    } catch (error) {
+      signatureError = error;
+    }
+
+    expect(signatureError).toBeInstanceOf(BadRequestException);
+    const singleResponse = (
+      signatureError as BadRequestException
+    ).getResponse() as {
+      error?: string;
+      message?: string;
+      details?: { reasons?: string[] };
+    };
+    expect(singleResponse.error).toBe('PT_APPROVAL_BLOCKED');
+    expect(singleResponse.details?.reasons).toContain(
+      '1 executante sem assinatura',
+    );
+    expect(singleResponse.details?.reasons?.join(' ')).not.toContain(
+      'Executor 2',
+    );
+
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([]);
+    let pluralSignatureError: unknown;
+    try {
+      await service.approve('pt-1', 'approver-1');
+    } catch (error) {
+      pluralSignatureError = error;
+    }
+
+    expect(pluralSignatureError).toBeInstanceOf(BadRequestException);
+    const pluralResponse = (
+      pluralSignatureError as BadRequestException
+    ).getResponse() as {
+      error?: string;
+      details?: { reasons?: string[] };
+    };
+    expect(pluralResponse.error).toBe('PT_APPROVAL_BLOCKED');
+    expect(pluralResponse.details?.reasons).toContain(
+      '2 executantes sem assinatura',
+    );
+    expect(pluralResponse.details?.reasons?.join(' ')).not.toContain(
+      'Executor 1',
+    );
+    expect(pluralResponse.details?.reasons?.join(' ')).not.toContain(
+      'Executor 2',
     );
   });
 
@@ -2573,15 +2688,21 @@ describe('PtsService', () => {
       }
       expect(caught).toBeInstanceOf(BadRequestException);
       const response = (caught as BadRequestException).getResponse() as {
-        code?: string;
+        error?: string;
         message?: string;
-        reasons?: string[];
+        details?: { reasons?: string[] };
       };
-      expect(response.code).toBe('PT_APPROVAL_BLOCKED');
-      expect(response.message).toContain(expectedSubstring);
-      expect(response.reasons?.join(' ')).toContain(expectedSubstring);
+      expect(response.error).toBe('PT_APPROVAL_BLOCKED');
+      expect(response.message).toBe(
+        'A PT não pode ser aprovada. Corrija as pendências listadas.',
+      );
+      expect(response.details?.reasons?.join(' ')).toContain(expectedSubstring);
       expect(response.message).not.toContain('SELECT ');
       expect(response.message).not.toContain('proximidade_energia_presente');
+      expect(response.details?.reasons?.join(' ')).not.toContain('SELECT ');
+      expect(response.details?.reasons?.join(' ')).not.toContain(
+        'proximidade_energia_presente',
+      );
     };
 
     it('recusa aprovação quando item de controle tem resposta Não', async () => {
@@ -2748,6 +2869,82 @@ describe('PtsService', () => {
           responsavel_id: 'user-1',
           trabalho_altura_checklist: [
             { id: 'desconhecido', pergunta: 'Fake', resposta: 'Sim' },
+          ],
+        } as never),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('recusa desligamento_nr10_realizado=Não aplicável quando proximidade_energia_presente é Sim', async () => {
+      const lists = buildValidPtChecklists();
+      lists.trabalho_altura_checklist = (
+        lists.trabalho_altura_checklist ?? []
+      ).map((item) => {
+        if (item.id === 'proximidade_energia_presente') {
+          return { ...item, resposta: 'Sim' };
+        }
+        if (item.id === 'desligamento_nr10_realizado') {
+          return {
+            ...item,
+            resposta: 'Não aplicável',
+            justificativa: 'Justificativa indevida para tentativa de bypass',
+          };
+        }
+        return item;
+      });
+      setupApprovalCompanyAndPt({ trabalho_altura: true, ...lists });
+      await expectApproveBlocked('desligamento conforme a NR-10');
+    });
+
+    it('create aceita Não aplicável apenas nos dois itens condicionais da análise rápida e rejeita nos demais', async () => {
+      getRepositoryMock.mockImplementation((entity: unknown) => {
+        if (entity === User) {
+          return {
+            exist: jest.fn().mockResolvedValue(true),
+            count: jest.fn().mockResolvedValue(1),
+          };
+        }
+        return defaultScopedRepository;
+      });
+      useCreateTransaction();
+
+      const accepted = await service.create({
+        numero: 'PT-RR-NA-OK',
+        titulo: 'PT análise rápida condicional',
+        data_hora_inicio: '2026-06-16T08:00:00.000Z',
+        data_hora_fim: '2026-06-16T18:00:00.000Z',
+        site_id: 'site-1',
+        responsavel_id: 'user-1',
+        analise_risco_rapida_checklist: [
+          {
+            id: 'controle_prevencao_incendio',
+            pergunta: 'Qualquer texto',
+            secao: 'adicional',
+            resposta: 'Não aplicável',
+            justificativa: 'Sem risco de incêndio',
+          },
+        ],
+      } as never);
+
+      expect(accepted.analise_risco_rapida_checklist?.[0]?.resposta).toBe(
+        'Não aplicável',
+      );
+
+      await expect(
+        service.create({
+          numero: 'PT-RR-NA-BAD',
+          titulo: 'PT análise rápida indevida',
+          data_hora_inicio: '2026-06-16T08:00:00.000Z',
+          data_hora_fim: '2026-06-16T18:00:00.000Z',
+          site_id: 'site-1',
+          responsavel_id: 'user-1',
+          analise_risco_rapida_checklist: [
+            {
+              id: 'sinalizacao_area',
+              pergunta: 'Qualquer texto',
+              secao: 'basica',
+              resposta: 'Não aplicável',
+              justificativa: 'Tentativa fora da lista permitida',
+            },
           ],
         } as never),
       ).rejects.toThrow(BadRequestException);

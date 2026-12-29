@@ -5,6 +5,7 @@ import {
   PT_CHECKLIST_CATALOG,
   classifyPtChecklistItem,
   evaluatePtChecklistReadiness,
+  isLegacyPtQuestionId,
 } from './pt-checklist-rules';
 
 describe('pt-checklist-rules (frontend mirror & parity)', () => {
@@ -18,21 +19,10 @@ describe('pt-checklist-rules (frontend mirror & parity)', () => {
       'pts',
       'pt-checklist-rules.ts',
     );
-    const frontendPath = join(
-      process.cwd(),
-      'src',
-      'lib',
-      'pt-checklist-rules.ts',
-    );
+    const frontendPath = join(process.cwd(), 'src', 'lib', 'pt-checklist-rules.ts');
 
-    const backendSource = readFileSync(backendPath, 'utf8').replace(
-      /\r\n/g,
-      '\n',
-    );
-    const frontendSource = readFileSync(frontendPath, 'utf8').replace(
-      /\r\n/g,
-      '\n',
-    );
+    const backendSource = readFileSync(backendPath, 'utf8').replace(/\r\n/g, '\n');
+    const frontendSource = readFileSync(frontendPath, 'utf8').replace(/\r\n/g, '\n');
 
     expect(frontendSource).toBe(backendSource);
   });
@@ -67,6 +57,21 @@ describe('pt-checklist-rules (frontend mirror & parity)', () => {
         { pt: { trabalho_quente: true, espaco_confinado: false } },
       ).blockerReason,
     ).toBe(HOT_WORK_CONFINED_SPACE_CATEGORY_ERROR);
+
+    expect(isLegacyPtQuestionId('trabalho_altura_checklist', 'constructor')).toBe(false);
+    expect(
+      classifyPtChecklistItem('trabalho_altura_checklist', {
+        id: 'retirada_risco',
+        resposta: 'Não',
+      }).status,
+    ).toBe('released');
+    expect(
+      classifyPtChecklistItem('analise_risco_rapida_checklist', {
+        id: 'controle_prevencao_incendio',
+        resposta: 'Não aplicável',
+        justificativa: 'Sem inflamáveis no local',
+      }).status,
+    ).toBe('released');
   });
 
   it('observações preenchidas não limpam bloqueio da análise de risco rápida', () => {

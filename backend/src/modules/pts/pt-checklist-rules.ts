@@ -142,6 +142,24 @@ export const LEGACY_PT_QUESTIONS: Readonly<
   },
 };
 
+const LEGACY_PT_QUESTIONS_MAP: ReadonlyMap<
+  PtChecklistFieldName,
+  ReadonlyMap<string, string>
+> = new Map(
+  (
+    Object.entries(LEGACY_PT_QUESTIONS) as Array<
+      [PtChecklistFieldName, Readonly<Record<string, string>> | undefined]
+    >
+  )
+    .filter(
+      (
+        entry,
+      ): entry is [PtChecklistFieldName, Readonly<Record<string, string>>] =>
+        Boolean(entry[1]),
+    )
+    .map(([field, questions]) => [field, new Map(Object.entries(questions))]),
+);
+
 export const PT_CHECKLIST_CATALOG: Record<
   PtChecklistFieldName,
   readonly PtQuestionDefinition[]
@@ -223,7 +241,8 @@ export const PT_CHECKLIST_CATALOG: Record<
       checklist: 'analise_risco_rapida_checklist',
       id: 'controle_prevencao_incendio',
       secao: 'basica',
-      kind: 'control',
+      kind: 'conditional',
+      allowNA: true,
       pergunta:
         'Quando houver potencial de incêndio, existem equipamentos e medidas para prevenção/combate e pessoas aptas para utilizá-los?',
     },
@@ -231,7 +250,8 @@ export const PT_CHECKLIST_CATALOG: Record<
       checklist: 'analise_risco_rapida_checklist',
       id: 'controle_prevencao_derramamento',
       secao: 'basica',
-      kind: 'control',
+      kind: 'conditional',
+      allowNA: true,
       pergunta:
         'Quando houver potencial de derramamento ou contaminação, existem medidas e recursos para prevenção e resposta?',
     },
@@ -361,7 +381,7 @@ export const PT_CHECKLIST_CATALOG: Record<
     {
       checklist: 'trabalho_altura_checklist',
       id: 'retirada_risco',
-      kind: 'control',
+      kind: 'informative',
       pergunta: 'As pessoas podem ser retiradas da área de risco de queda?',
     },
     {
@@ -1205,7 +1225,14 @@ export function isLegacyPtQuestionId(
   id?: string,
 ): boolean {
   if (!id) return false;
-  return Boolean(LEGACY_PT_QUESTIONS[checklist]?.[id]);
+  return Boolean(LEGACY_PT_QUESTIONS_MAP.get(checklist)?.has(id));
+}
+
+function getLegacyPtQuestionText(
+  checklist: PtChecklistFieldName,
+  id: string,
+): string | undefined {
+  return LEGACY_PT_QUESTIONS_MAP.get(checklist)?.get(id);
 }
 
 export function isPtChecklistEnabled(
@@ -1276,6 +1303,19 @@ function evaluateDependencyQuestion(
       status: 'unanswered',
       kind: definition.kind,
       blockerReason: `${title}: "${questionText}" ainda não foi respondida.`,
+      countsInSummary: true,
+    };
+  }
+
+  if (answer === 'sim') {
+    return { status: 'released', kind: definition.kind, countsInSummary: true };
+  }
+
+  if (answer === 'nao aplicavel') {
+    return {
+      status: 'blocked',
+      kind: definition.kind,
+      blockerReason: `${title}: "${questionText}" se aplica porque a atividade está próxima a linhas ou equipamentos energizados.`,
       countsInSummary: true,
     };
   }
@@ -1416,11 +1456,22 @@ function evaluateControlOrConditionalAnswer(
       countsInSummary: true,
     };
   }
-  if (
-    answer === 'nao aplicavel' &&
-    checklist !== 'recomendacoes_gerais_checklist' &&
-    checklist !== 'analise_risco_rapida_checklist'
-  ) {
+  const allowsNA =
+    checklist === 'recomendacoes_gerais_checklist'
+      ? false
+      : checklist === 'analise_risco_rapida_checklist'
+        ? Boolean(definition?.allowNA)
+        : true;
+
+  if (answer === 'nao aplicavel') {
+    if (!allowsNA) {
+      return {
+        status: 'blocked',
+        kind,
+        blockerReason: `${title}: "Não aplicável" não é permitido para "${questionText}".`,
+        countsInSummary: true,
+      };
+    }
     return hasNonEmptyText(item?.justificativa)
       ? { status: 'released', kind, countsInSummary: true }
       : {
@@ -1660,6 +1711,22 @@ export function evaluatePtChecklistReadiness(
   };
 }
 
+function assertAllowedAnswerForWrite(
+  field: PtChecklistFieldName,
+  incomingItem: PtChecklistItemLike,
+  definition: PtQuestionDefinition,
+): void {
+  if (
+    field === 'analise_risco_rapida_checklist' &&
+    normalizePtAnswerText(incomingItem.resposta) === 'nao aplicavel' &&
+    !definition.allowNA
+  ) {
+    throw new PtChecklistValidationError(
+      `${PT_CHECKLIST_TITLES[field]}: "Não aplicável" não é permitido para "${definition.pergunta}".`,
+    );
+  }
+}
+
 function normalizeChecklistItemForWrite(
   field: PtChecklistFieldName,
   incomingItem: PtChecklistItemLike,
@@ -1676,6 +1743,7 @@ function normalizeChecklistItemForWrite(
 
   const definition = findPtQuestionDefinition(field, id);
   if (definition) {
+    assertAllowedAnswerForWrite(field, incomingItem, definition);
     const normalized: PtChecklistItemLike = {
       id: definition.id,
       pergunta: definition.pergunta,
@@ -1707,7 +1775,8 @@ function normalizeChecklistItemForWrite(
     return {
       ...incomingItem,
       id,
-      pergunta: existingItem.pergunta || LEGACY_PT_QUESTIONS[field]?.[id] || '',
+      pergunta:
+        existingItem.pergunta || getLegacyPtQuestionText(field, id) || '',
     };
   }
 

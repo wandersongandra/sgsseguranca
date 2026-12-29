@@ -18,12 +18,18 @@ describe('pt checklist definitions', () => {
   });
 
   it('includes critical electrical, confined-space and excavation checks aligned with the latest review', () => {
-    expect(eletricoQuestions.some((item) => item.id === 'profissionais_autorizados_nr10')).toBe(true);
-    expect(confinadoQuestions.some((item) => item.id === 'entrada_sinalizada_controlada')).toBe(true);
-    expect(escavacaoQuestions.some((item) => item.id === 'responsavel_tecnico_escavacao')).toBe(true);
-    expect(
-      escavacaoQuestions.find((item) => item.id === 'escoramento_nr18')?.pergunta,
-    ).toContain('1,25m');
+    expect(eletricoQuestions.some((item) => item.id === 'profissionais_autorizados_nr10')).toBe(
+      true,
+    );
+    expect(confinadoQuestions.some((item) => item.id === 'entrada_sinalizada_controlada')).toBe(
+      true,
+    );
+    expect(escavacaoQuestions.some((item) => item.id === 'responsavel_tecnico_escavacao')).toBe(
+      true,
+    );
+    expect(escavacaoQuestions.find((item) => item.id === 'escoramento_nr18')?.pergunta).toContain(
+      '1,25m',
+    );
   });
 });
 
@@ -45,20 +51,21 @@ describe('ptSchema — campos normativos NR-33/NR-35', () => {
     eletricidade: false,
     escavacao: false,
     ...initialChecklists,
-    analise_risco_rapida_checklist:
-      initialChecklists.analise_risco_rapida_checklist.map((item) => ({
+    analise_risco_rapida_checklist: initialChecklists.analise_risco_rapida_checklist.map(
+      (item) => ({
         ...item,
         resposta:
-          item.id === 'condicao_incomum_detectada' ||
-          item.id === 'outra_autorizacao_especifica'
+          item.id === 'condicao_incomum_detectada' || item.id === 'outra_autorizacao_especifica'
             ? ('Não' as const)
             : ('Sim' as const),
-      })),
-    recomendacoes_gerais_checklist:
-      initialChecklists.recomendacoes_gerais_checklist.map((item) => ({
+      }),
+    ),
+    recomendacoes_gerais_checklist: initialChecklists.recomendacoes_gerais_checklist.map(
+      (item) => ({
         ...item,
         resposta: 'Ciente' as const,
-      })),
+      }),
+    ),
     executantes: ['user-1'],
     analise_risco_rapida_observacoes: '',
   });
@@ -117,9 +124,7 @@ describe('ptSchema — campos normativos NR-33/NR-35', () => {
       responsavel: 'Fabio',
     };
 
-    expect(
-      ptSchema.safeParse({ ...base, medicoes_atmosfericas: [reading] }).success,
-    ).toBe(true);
+    expect(ptSchema.safeParse({ ...base, medicoes_atmosfericas: [reading] }).success).toBe(true);
 
     const invalid = ptSchema.safeParse({
       ...base,
@@ -158,58 +163,52 @@ describe('ptSchema — campos normativos NR-33/NR-35', () => {
     const withUncontrolledHazard = ptSchema.safeParse({
       ...base,
       trabalho_altura: true,
-      trabalho_altura_checklist: initialChecklists.trabalho_altura_checklist.map(
-        (item) => {
-          if (item.id === 'risco_queda_objetos') {
-            return { ...item, resposta: 'Sim' as const, justificativa: '' };
-          }
-          if (item.id === 'desligamento_nr10_realizado') {
-            return { ...item, resposta: 'Não aplicável' as const };
-          }
-          if (item.id === 'proximidade_energia_presente') {
-            return { ...item, resposta: 'Não' as const };
-          }
-          return { ...item, resposta: 'Sim' as const };
-        },
-      ),
+      trabalho_altura_checklist: initialChecklists.trabalho_altura_checklist.map((item) => {
+        if (item.id === 'risco_queda_objetos') {
+          return { ...item, resposta: 'Sim' as const, justificativa: '' };
+        }
+        if (item.id === 'desligamento_nr10_realizado') {
+          return { ...item, resposta: 'Não aplicável' as const };
+        }
+        if (item.id === 'proximidade_energia_presente') {
+          return { ...item, resposta: 'Não' as const };
+        }
+        return { ...item, resposta: 'Sim' as const };
+      }),
     });
 
     expect(withUncontrolledHazard.success).toBe(false);
     if (!withUncontrolledHazard.success) {
-      const paths = withUncontrolledHazard.error.issues.map((i) =>
-        i.path.join('.'),
-      );
+      const paths = withUncontrolledHazard.error.issues.map((i) => i.path.join('.'));
       expect(paths).toContain('trabalho_altura_checklist.12.justificativa');
     }
 
     const withControlAndNA = ptSchema.safeParse({
       ...base,
       trabalho_altura: true,
-      trabalho_altura_checklist: initialChecklists.trabalho_altura_checklist.map(
-        (item) => {
-          if (item.id === 'risco_queda_objetos') {
-            return {
-              ...item,
-              resposta: 'Sim' as const,
-              justificativa: 'Tela de proteção e rodapé contínuo',
-            };
-          }
-          if (item.id === 'proximidade_energia_presente') {
-            return { ...item, resposta: 'Não' as const };
-          }
-          if (item.id === 'desligamento_nr10_realizado') {
-            return { ...item, resposta: 'Não aplicável' as const };
-          }
-          if (item.id === 'retirada_risco') {
-            return {
-              ...item,
-              resposta: 'Não aplicável' as const,
-              justificativa: 'Não há outras equipes sob o ponto de trabalho',
-            };
-          }
-          return { ...item, resposta: 'Sim' as const };
-        },
-      ),
+      trabalho_altura_checklist: initialChecklists.trabalho_altura_checklist.map((item) => {
+        if (item.id === 'risco_queda_objetos') {
+          return {
+            ...item,
+            resposta: 'Sim' as const,
+            justificativa: 'Tela de proteção e rodapé contínuo',
+          };
+        }
+        if (item.id === 'proximidade_energia_presente') {
+          return { ...item, resposta: 'Não' as const };
+        }
+        if (item.id === 'desligamento_nr10_realizado') {
+          return { ...item, resposta: 'Não aplicável' as const };
+        }
+        if (item.id === 'retirada_risco') {
+          return {
+            ...item,
+            resposta: 'Não aplicável' as const,
+            justificativa: 'Não há outras equipes sob o ponto de trabalho',
+          };
+        }
+        return { ...item, resposta: 'Sim' as const };
+      }),
     });
 
     expect(withControlAndNA.success).toBe(true);
@@ -219,12 +218,113 @@ describe('ptSchema — campos normativos NR-33/NR-35', () => {
     const base = buildValidBase();
     const result = ptSchema.safeParse({
       ...base,
-      analise_risco_rapida_checklist: base.analise_risco_rapida_checklist.map(
-        (item, index) => (index === 0 ? { ...item, resposta: 'Não' as const } : item),
+      analise_risco_rapida_checklist: base.analise_risco_rapida_checklist.map((item, index) =>
+        index === 0 ? { ...item, resposta: 'Não' as const } : item,
       ),
       analise_risco_rapida_observacoes: '',
     });
 
     expect(result.success).toBe(true);
+  });
+
+  it('trata retirada_risco como informativa e proíbe N/A em desligamento_nr10_realizado quando proximidade_energia_presente é Sim', () => {
+    const base = buildValidBase();
+    const retiradaAsNA = ptSchema.safeParse({
+      ...base,
+      trabalho_altura: true,
+      trabalho_altura_checklist: initialChecklists.trabalho_altura_checklist.map((item) => {
+        if (item.id === 'proximidade_energia_presente') {
+          return { ...item, resposta: 'Não' as const };
+        }
+        if (item.id === 'desligamento_nr10_realizado') {
+          return { ...item, resposta: 'Não aplicável' as const };
+        }
+        if (item.id === 'retirada_risco') {
+          return { ...item, resposta: 'Não aplicável' as const, justificativa: '' };
+        }
+        if (item.id === 'risco_queda_objetos') {
+          return { ...item, resposta: 'Não' as const };
+        }
+        return { ...item, resposta: 'Sim' as const };
+      }),
+    });
+    expect(retiradaAsNA.success).toBe(true);
+
+    const invalidDepNa = ptSchema.safeParse({
+      ...base,
+      trabalho_altura: true,
+      trabalho_altura_checklist: initialChecklists.trabalho_altura_checklist.map((item) => {
+        if (item.id === 'proximidade_energia_presente') {
+          return { ...item, resposta: 'Sim' as const };
+        }
+        if (item.id === 'desligamento_nr10_realizado') {
+          return {
+            ...item,
+            resposta: 'Não aplicável' as const,
+            justificativa: 'Motivo indevido',
+          };
+        }
+        if (item.id === 'risco_queda_objetos') {
+          return { ...item, resposta: 'Não' as const };
+        }
+        return { ...item, resposta: 'Sim' as const };
+      }),
+    });
+    expect(invalidDepNa.success).toBe(false);
+    if (!invalidDepNa.success) {
+      expect(invalidDepNa.error.issues.map((i) => i.message)).toContain(
+        'Este item se aplica porque a atividade está próxima a linhas ou equipamentos energizados.',
+      );
+    }
+  });
+
+  it('permite Não aplicável com motivo apenas em controle_prevencao_incendio e controle_prevencao_derramamento da análise rápida', () => {
+    const base = buildValidBase();
+    const withValidNA = ptSchema.safeParse({
+      ...base,
+      analise_risco_rapida_checklist: base.analise_risco_rapida_checklist.map((item) =>
+        item.id === 'controle_prevencao_incendio' || item.id === 'controle_prevencao_derramamento'
+          ? {
+              ...item,
+              resposta: 'Não aplicável' as const,
+              justificativa: 'Sem risco aplicável nesta atividade',
+            }
+          : item,
+      ),
+    });
+    expect(withValidNA.success).toBe(true);
+
+    const withNaWithoutReason = ptSchema.safeParse({
+      ...base,
+      analise_risco_rapida_checklist: base.analise_risco_rapida_checklist.map((item) =>
+        item.id === 'controle_prevencao_incendio'
+          ? {
+              ...item,
+              resposta: 'Não aplicável' as const,
+              justificativa: '',
+            }
+          : item,
+      ),
+    });
+    expect(withNaWithoutReason.success).toBe(false);
+
+    const withDisallowedNA = ptSchema.safeParse({
+      ...base,
+      analise_risco_rapida_checklist: base.analise_risco_rapida_checklist.map((item) =>
+        item.id === 'sinalizacao_area'
+          ? {
+              ...item,
+              resposta: 'Não aplicável' as const,
+              justificativa: 'Tentativa não permitida',
+            }
+          : item,
+      ),
+    });
+    expect(withDisallowedNA.success).toBe(false);
+    if (!withDisallowedNA.success) {
+      expect(withDisallowedNA.error.issues.map((i) => i.message)).toContain(
+        'Este item não permite "Não aplicável".',
+      );
+    }
   });
 });
