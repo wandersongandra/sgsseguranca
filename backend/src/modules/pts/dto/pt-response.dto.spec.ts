@@ -53,6 +53,15 @@ describe('PtResponseDto', () => {
             debugOnly: 'não deve sair',
           },
         ],
+        analise_risco_rapida_checklist: [
+          {
+            id: 'condicao_incomum_detectada',
+            pergunta: 'Houve mudança?',
+            secao: 'adicional',
+            resposta: 'Sim',
+            justificativa: 'Área isolada',
+          },
+        ],
       },
       { excludeExtraneousValues: true },
     );
@@ -77,6 +86,15 @@ describe('PtResponseDto', () => {
         resposta: 'Sim',
         justificativa: 'Equipe validada',
         anexo_nome: 'evidencia.png',
+      },
+    ]);
+    expect(dto.analise_risco_rapida_checklist).toEqual([
+      {
+        id: 'condicao_incomum_detectada',
+        pergunta: 'Houve mudança?',
+        secao: 'adicional',
+        resposta: 'Sim',
+        justificativa: 'Área isolada',
       },
     ]);
   });

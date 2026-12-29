@@ -81,6 +81,11 @@ import { ForensicTrailService } from '../forensic-trail/forensic-trail.service';
 import { FORENSIC_EVENT_TYPES } from '../forensic-trail/forensic-trail.constants';
 import { MetricsService } from '../../shared/observability/metrics.service';
 import { Counter } from '@opentelemetry/api';
+import {
+  PtChecklistValidationError,
+  evaluatePtChecklistReadiness,
+  normalizeAndValidatePtChecklistsForWrite,
+} from './pt-checklist-rules';
 
 export const PTS_DOMAIN_METRICS = 'PTS_DOMAIN_METRICS';
 
@@ -875,13 +880,42 @@ export class PtsService {
     return allowedIds;
   }
 
+  private normalizePtChecklistsOrThrow<
+    T extends Partial<
+      Pick<
+        CreatePtDto,
+        | 'analise_risco_rapida_checklist'
+        | 'recomendacoes_gerais_checklist'
+        | 'trabalho_altura_checklist'
+        | 'trabalho_eletrico_checklist'
+        | 'trabalho_quente_checklist'
+        | 'trabalho_espaco_confinado_checklist'
+        | 'trabalho_escavacao_checklist'
+      >
+    >,
+  >(input: T, existingPt: Pt | null, isCreate: boolean): T {
+    try {
+      return normalizeAndValidatePtChecklistsForWrite({
+        incoming: input,
+        existingPt,
+        isCreate,
+      });
+    } catch (error) {
+      if (error instanceof PtChecklistValidationError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
+  }
+
   async create(createPtDto: CreatePtDto): Promise<Pt> {
     if ('company_id' in createPtDto) {
       throw new BadRequestException(
         'company_id não é permitido no payload. O tenant autenticado define a empresa.',
       );
     }
-    const { executantes, status, ...rest } = createPtDto;
+    const { executantes, status, ...rawRest } = createPtDto;
+    const rest = this.normalizePtChecklistsOrThrow(rawRest, null, true);
     // PT recém-criada não pode ter anexos governados — descarta qualquer ref do cliente.
     for (const field of PT_CHECKLIST_ATTACHMENT_FIELDS) {
       rest[field]?.forEach((item) => delete item.anexo_ref);
@@ -1434,7 +1468,8 @@ export class PtsService {
         await this.assertPtContentMutable(pt);
         this.assertPtEditableStatus(pt.status);
         const { executantes, status, ...requestedFields } = updatePtDto;
-        const rest = pickPtMutableFields(requestedFields);
+        const picked = pickPtMutableFields(requestedFields);
+        const rest = this.normalizePtChecklistsOrThrow(picked, pt, false);
         this.preservePersistedChecklistAnexoRefs(pt, rest);
         this.assertPtUpdateSiteScope(pt, rest.site_id);
         this.assertPtUpdateDates(pt, rest);
@@ -2446,8 +2481,28 @@ export class PtsService {
     id: string,
     reviewedByUserId: string,
     payload: LogPreApprovalReviewDto,
-  ): Promise<{ logged: true }> {
+  ) {
     const pt = await this.findOne(id);
+    const snapshot = await this.computePtApprovalReadiness(
+      pt,
+      pt.company_id,
+      undefined,
+      { checkValidityWindow: true },
+    );
+
+    const serverReview = {
+      stage: payload.stage,
+      readyForRelease: snapshot.readyForRelease,
+      blockers: snapshot.reasons,
+      unansweredChecklistItems: snapshot.unansweredChecklistItems,
+      adverseChecklistItems: snapshot.adverseChecklistItems,
+      pendingSignatures: snapshot.pendingSignatures,
+      hasRapidRiskBlocker: snapshot.hasRapidRiskBlocker,
+      workerStatuses: snapshot.workerStatuses,
+      warnings: snapshot.warnings,
+      rules: snapshot.rules,
+      ...(payload.checklist ? { checklist: payload.checklist } : {}),
+    };
 
     await this.auditService.log({
       userId: reviewedByUserId,
@@ -2464,7 +2519,7 @@ export class PtsService {
             titulo: pt.titulo,
             status: pt.status,
           },
-          review: payload,
+          review: serverReview,
         },
       },
       ip: (RequestContext.get('ip') as string) || 'unknown',
@@ -2479,7 +2534,7 @@ export class PtsService {
       userId: reviewedByUserId,
     });
 
-    return { logged: true };
+    return { logged: true as const, review: serverReview };
   }
 
   async getPreApprovalHistory(id: string) {
@@ -3006,71 +3061,67 @@ export class PtsService {
     });
   }
 
-  private async assertCanApprove(
+  private async collectSignatureBlockers(
     pt: Pt,
-    companyId: string,
-    manager?: EntityManager,
-  ): Promise<void> {
-    const reasons: string[] = [];
-    const rules = await this.getApprovalRulesForCompany(companyId, manager);
-
-    if (
-      rules.blockCriticalRiskWithoutEvidence &&
-      pt.residual_risk === 'CRITICAL' &&
-      !pt.control_evidence
-    ) {
-      reasons.push('risco residual crítico sem evidência de controle');
-    }
-
-    if (
-      rules.requireAtLeastOneExecutante &&
-      (!pt.executantes || pt.executantes.length === 0)
-    ) {
+    rules: NonNullable<Company['pt_approval_rules']>,
+    reasons: string[],
+  ): Promise<number> {
+    const executantes = Array.isArray(pt.executantes) ? pt.executantes : [];
+    if (rules.requireAtLeastOneExecutante && executantes.length === 0) {
       reasons.push('PT exige ao menos um executante vinculado');
     }
+    if (executantes.length === 0) {
+      return 0;
+    }
 
-    const executantes = Array.isArray(pt.executantes) ? pt.executantes : [];
-    if (executantes.length > 0) {
-      const signatures = await this.signaturesService.findByDocument(
-        pt.id,
-        'PT',
+    const signatures = await this.signaturesService.findByDocument(pt.id, 'PT');
+    const signedIds = new Set(
+      signatures
+        .map((signature) => signature.user_id)
+        .filter((userId): userId is string => Boolean(userId)),
+    );
+    const pendingExecutantes = executantes.filter(
+      (executante) => !signedIds.has(executante.id),
+    );
+    if (pendingExecutantes.length > 0) {
+      reasons.push(
+        `assinaturas pendentes dos executantes (${pendingExecutantes
+          .map((executante) => executante.nome || 'Executante')
+          .join(', ')})`,
       );
-      const signedExecutanteIds = new Set(
-        signatures
-          .map((signature) => signature.user_id)
-          .filter(
-            (userId): userId is string =>
-              Boolean(userId) &&
-              executantes.some((executante) => executante.id === userId),
-          ),
-      );
-      const pendingExecutantes = executantes.filter(
-        (executante) => !signedExecutanteIds.has(executante.id),
-      );
+    }
+    return pendingExecutantes.length;
+  }
 
-      if (pendingExecutantes.length > 0) {
-        reasons.push(
-          `assinaturas pendentes dos executantes (${pendingExecutantes
-            .map((executante) => executante.nome || executante.id.slice(0, 8))
-            .join(', ')})`,
-        );
+  private async collectWorkerBlockers(
+    pt: Pt,
+    rules: NonNullable<Company['pt_approval_rules']>,
+    reasons: string[],
+  ) {
+    const roleMap = new Map<string, { roleLabel: string; nome: string }>();
+    if (pt.responsavel_id) {
+      roleMap.set(pt.responsavel_id, {
+        roleLabel: 'Responsável',
+        nome: pt.responsavel?.nome || 'Responsável',
+      });
+    }
+    for (const executante of pt.executantes || []) {
+      if (executante?.id && !roleMap.has(executante.id)) {
+        roleMap.set(executante.id, {
+          roleLabel: 'Executante',
+          nome: executante.nome || 'Executante',
+        });
       }
     }
 
-    const workerIds = [
-      pt.responsavel_id,
-      ...(Array.isArray(pt.executantes)
-        ? pt.executantes.map((executante) => executante.id)
-        : []),
-    ].filter(
-      (value, index, values): value is string =>
-        Boolean(value) && values.indexOf(value) === index,
-    );
-
-    const workerStatuses =
+    const workerIds = Array.from(roleMap.keys());
+    const workerStatusesRaw =
       await this.workerOperationalStatusService.getByUserIds(workerIds);
 
-    workerStatuses.forEach((status) => {
+    return workerStatusesRaw.map((status, index) => {
+      const userId = status.user?.id || workerIds[index] || '';
+      const fallback = roleMap.get(userId);
+      const nome = status.user?.nome || fallback?.nome || 'Trabalhador';
       const workerReasons: string[] = [];
 
       if (
@@ -3078,7 +3129,7 @@ export class PtsService {
         status.trainings.expiredBlocking.length > 0
       ) {
         workerReasons.push(
-          `${status.user.nome}: treinamentos vencidos (${status.trainings.expiredBlocking
+          `${nome}: treinamentos vencidos (${status.trainings.expiredBlocking
             .map((item) => item.nome)
             .join(', ')}).`,
         );
@@ -3087,9 +3138,23 @@ export class PtsService {
       if (workerReasons.length > 0) {
         reasons.push(...workerReasons);
       }
-    });
 
-    // Conformidade NR-33 (espaço confinado) — regras opt-in por empresa.
+      return {
+        userId,
+        nome,
+        roleLabel: fallback?.roleLabel || 'Executante',
+        blocked: workerReasons.length > 0,
+        reasons: workerReasons,
+      };
+    });
+  }
+
+  private collectNr33AndEvidenceBlockers(
+    pt: Pt,
+    rules: NonNullable<Company['pt_approval_rules']>,
+    reasons: string[],
+    warnings: string[],
+  ): void {
     if (pt.espaco_confinado) {
       const atmosphericReadings = Array.isArray(pt.medicoes_atmosfericas)
         ? pt.medicoes_atmosfericas
@@ -3102,13 +3167,16 @@ export class PtsService {
         String(pt.contato_emergencia ?? '').trim(),
       );
 
-      if (
-        rules.blockConfinedSpaceWithoutAtmosphericReadings &&
-        atmosphericReadings.length === 0
-      ) {
-        reasons.push(
-          'espaço confinado sem leitura atmosférica registrada (NR-33)',
-        );
+      if (atmosphericReadings.length === 0) {
+        if (rules.blockConfinedSpaceWithoutAtmosphericReadings) {
+          reasons.push(
+            'espaço confinado sem leitura atmosférica registrada (NR-33)',
+          );
+        } else {
+          warnings.push(
+            'Espaço confinado sem medição atmosférica registrada (NR-33). Registre a leitura inicial antes da entrada.',
+          );
+        }
       }
       if (rules.blockConfinedSpaceWithoutWatch && !hasWatch) {
         reasons.push('espaço confinado sem vigia designado (NR-33)');
@@ -3120,23 +3188,91 @@ export class PtsService {
       }
     }
 
-    if (rules.blockWithoutBeforeEvidence) {
-      const beforeEvidenceCount = Array.isArray(pt.fotos_evidencia)
-        ? pt.fotos_evidencia.filter((photo) => photo?.fase === 'antes').length
-        : 0;
-      if (beforeEvidenceCount === 0) {
+    const beforeEvidenceCount = Array.isArray(pt.fotos_evidencia)
+      ? pt.fotos_evidencia.filter((photo) => photo?.fase === 'antes').length
+      : 0;
+    if (beforeEvidenceCount === 0) {
+      if (rules.blockWithoutBeforeEvidence) {
         reasons.push(
           'sem evidência fotográfica da condição inicial (fase "antes")',
         );
+      } else {
+        warnings.push(
+          'Nenhuma foto "antes da atividade" anexada como evidência da área.',
+        );
       }
     }
+  }
 
-    if (reasons.length > 0) {
+  private async computePtApprovalReadiness(
+    pt: Pt,
+    companyId: string,
+    manager?: EntityManager,
+    options: { checkValidityWindow?: boolean } = {},
+  ) {
+    const reasons: string[] = [];
+    const warnings: string[] = [];
+    const rules = await this.getApprovalRulesForCompany(companyId, manager);
+
+    if (
+      options.checkValidityWindow &&
+      pt.data_hora_fim &&
+      new Date(pt.data_hora_fim) <= new Date()
+    ) {
+      reasons.push(
+        'PT com janela de validade encerrada não pode ser aprovada. Emita uma nova PT.',
+      );
+    }
+
+    const checklistSummary = evaluatePtChecklistReadiness(pt);
+    reasons.push(...checklistSummary.blockers);
+
+    if (
+      rules.blockCriticalRiskWithoutEvidence &&
+      pt.residual_risk === 'CRITICAL' &&
+      !pt.control_evidence
+    ) {
+      reasons.push('risco residual crítico sem evidência de controle');
+    }
+
+    const pendingSignatures = await this.collectSignatureBlockers(
+      pt,
+      rules,
+      reasons,
+    );
+    const workerStatuses = await this.collectWorkerBlockers(pt, rules, reasons);
+    this.collectNr33AndEvidenceBlockers(pt, rules, reasons, warnings);
+
+    return {
+      readyForRelease: reasons.length === 0,
+      reasons,
+      warnings,
+      rules,
+      unansweredChecklistItems: checklistSummary.unansweredChecklistItems,
+      adverseChecklistItems: checklistSummary.adverseChecklistItems,
+      hasRapidRiskBlocker: checklistSummary.hasRapidRiskBlocker,
+      pendingSignatures,
+      workerStatuses,
+    };
+  }
+
+  private async assertCanApprove(
+    pt: Pt,
+    companyId: string,
+    manager?: EntityManager,
+  ): Promise<void> {
+    const snapshot = await this.computePtApprovalReadiness(
+      pt,
+      companyId,
+      manager,
+    );
+
+    if (snapshot.reasons.length > 0) {
       throw new BadRequestException({
         code: 'PT_APPROVAL_BLOCKED',
-        message: 'PT bloqueada pelas regras de segurança da empresa.',
-        reasons,
-        rules,
+        message: `A PT não pode ser aprovada. Pendências: ${snapshot.reasons.join('; ')}`,
+        reasons: snapshot.reasons,
+        rules: snapshot.rules,
       });
     }
   }

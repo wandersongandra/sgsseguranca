@@ -104,6 +104,9 @@ class PtRapidRiskChecklistItemResponseDto {
 
   @Expose()
   resposta?: 'Sim' | 'Não';
+
+  @Expose()
+  justificativa?: string;
 }
 
 @Exclude()

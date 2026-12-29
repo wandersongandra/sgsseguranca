@@ -132,6 +132,11 @@ export class RapidRiskChecklistItemDto {
   @IsOptional()
   @IsEnum(['Sim', 'Não'])
   resposta?: 'Sim' | 'Não';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  justificativa?: string;
 }
 
 export class CreatePtDto {

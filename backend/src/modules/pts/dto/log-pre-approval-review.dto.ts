@@ -68,41 +68,49 @@ export class LogPreApprovalReviewDto {
   @IsIn(['preview', 'approval_requested'])
   stage: 'preview' | 'approval_requested';
 
+  @IsOptional()
   @IsBoolean()
-  readyForRelease: boolean;
+  readyForRelease?: boolean;
 
+  @IsOptional()
   @IsArray()
   @ArrayMaxSize(50)
   @IsString({ each: true })
   @MaxLength(500, { each: true })
-  blockers: string[];
+  blockers?: string[];
 
+  @IsOptional()
   @IsInt()
   @Min(0)
-  unansweredChecklistItems: number;
+  unansweredChecklistItems?: number;
 
+  @IsOptional()
   @IsInt()
   @Min(0)
-  adverseChecklistItems: number;
+  adverseChecklistItems?: number;
 
+  @IsOptional()
   @IsInt()
   @Min(0)
-  pendingSignatures: number;
+  pendingSignatures?: number;
 
+  @IsOptional()
   @IsBoolean()
-  hasRapidRiskBlocker: boolean;
+  hasRapidRiskBlocker?: boolean;
 
+  @IsOptional()
   @IsArray()
   @ArrayMaxSize(200)
   @ValidateNested({ each: true })
   @Type(() => PtPreApprovalWorkerStatusDto)
-  workerStatuses: PtPreApprovalWorkerStatusDto[];
+  workerStatuses?: PtPreApprovalWorkerStatusDto[];
 
+  @IsOptional()
   @IsArray()
   @ArrayMaxSize(50)
   @IsString({ each: true })
   @MaxLength(500, { each: true })
-  warnings: string[];
+  warnings?: string[];
 
   @ValidateNested()
   @Type(() => PtPreApprovalRulesDto)
