@@ -1,5 +1,11 @@
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import {
+  PT_CHECKLIST_CATALOG,
+  PT_CHECKLIST_FIELDS,
+  type PtChecklistFieldName,
+  type PtChecklistItemLike,
+} from '../../src/modules/pts/pt-checklist-rules';
+import {
   dateIn,
   describeFlows,
   envInteger,
@@ -30,6 +36,31 @@ describeFlows('Fluxos — volume e concorrência', () => {
     await restartWindows();
   });
 
+  const validPtChecklists = () => {
+    const result: Partial<Record<PtChecklistFieldName, PtChecklistItemLike[]>> =
+      {};
+    for (const field of PT_CHECKLIST_FIELDS) {
+      result[field] = PT_CHECKLIST_CATALOG[field].map((def) => {
+        let resposta = 'Sim';
+        if (field === 'recomendacoes_gerais_checklist') {
+          resposta = 'Ciente';
+        } else if (def.kind === 'hazard' || def.requiresCategoryOnYes) {
+          resposta = 'Não';
+        } else if (def.dependsOn) {
+          resposta = 'Não aplicável';
+        }
+        return {
+          id: def.id,
+          pergunta: def.pergunta,
+          ...(def.section ? { section: def.section } : {}),
+          ...(def.secao ? { secao: def.secao } : {}),
+          resposta,
+        };
+      });
+    }
+    return result;
+  };
+
   const ptPayload = (numero: string) => ({
     numero,
     titulo: `PT de volume ${numero}`,
@@ -44,6 +75,7 @@ describeFlows('Fluxos — volume e concorrência', () => {
     severity: 2,
     exposure: 1,
     residual_risk: 'LOW',
+    ...validPtChecklists(),
   });
 
   const aprPayload = (numero: string) => ({
