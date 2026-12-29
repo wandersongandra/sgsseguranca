@@ -365,7 +365,7 @@ describe('pt-checklist-rules', () => {
     it('marca hasRapidRiskBlocker quando item básico é Não, mesmo se houver texto em observações', () => {
       const valid = buildAllValidChecklists();
       valid.analise_risco_rapida_checklist[0] = {
-        ...valid.analise_risco_rapida_checklist[0]!,
+        ...valid.analise_risco_rapida_checklist[0],
         resposta: 'Não',
       };
 

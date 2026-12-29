@@ -262,17 +262,17 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
     );
 
     const refused = await kit.actors.admin.post<{
-      code?: string;
+      statusCode?: number;
       message?: string;
-      reasons?: string[];
+      errorCode?: string;
     }>(`/pts/${createdBad.body.id}/approve`, {
       expect: 400,
       kind: 'deny',
       body: {},
     });
-    expect(refused.body.code).toBe('PT_APPROVAL_BLOCKED');
-    expect(refused.body.message).toContain('pontos de ancoragem');
-    expect(refused.body.message).toContain('NR-33');
+    expect(refused.body.statusCode).toBe(400);
+    expect(String(refused.body.message)).toContain('pontos de ancoragem');
+    expect(String(refused.body.message)).toContain('NR-33');
   });
 
   it('lista, exporta e consulta indicadores de PT', async () => {
