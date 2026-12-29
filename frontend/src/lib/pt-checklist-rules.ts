@@ -23,6 +23,7 @@ export interface PtQuestionDependency {
   questionId: string;
   requiredWhenAnswer: string;
   notApplicableWhenAnswer: string;
+  notApplicableBlockedReason: string;
 }
 
 export interface PtQuestionDefinition {
@@ -139,6 +140,13 @@ export const LEGACY_PT_QUESTIONS: Readonly<
   trabalho_quente_checklist: {
     atmosfera_explosiva:
       'Existe possibilidade de atmosfera explosiva? O trabalho é realizado em espaço fechado?',
+  },
+  trabalho_espaco_confinado_checklist: {
+    pt_quente_emitida:
+      'Se trabalhos a quente foram realizados no espaço confinado, foi emitida Permissão para Trabalhos a Quente?',
+    espaco_vaporizado: 'O espaço foi vaporizado? Se sim, foi permitido esfriar?',
+    epi_especial:
+      'São permitidas roupas/EPIs especiais (botas, uniformes químicos, óculos etc.)?',
   },
 };
 
@@ -428,6 +436,8 @@ export const PT_CHECKLIST_CATALOG: Record<
         questionId: 'proximidade_energia_presente',
         requiredWhenAnswer: 'Sim',
         notApplicableWhenAnswer: 'Não',
+        notApplicableBlockedReason:
+          'se aplica porque a atividade está próxima a linhas ou equipamentos energizados.',
       },
       pergunta:
         'Foi feito o desligamento conforme a NR-10, por profissionais autorizados?',
@@ -747,14 +757,6 @@ export const PT_CHECKLIST_CATALOG: Record<
     },
     {
       checklist: 'trabalho_espaco_confinado_checklist',
-      id: 'pt_quente_emitida',
-      section: 'Entrada',
-      kind: 'conditional',
-      pergunta:
-        'Se trabalhos a quente foram realizados no espaço confinado, foi emitida Permissão para Trabalhos a Quente?',
-    },
-    {
-      checklist: 'trabalho_espaco_confinado_checklist',
       id: 'instrumentos_calibrados',
       section: 'Teste de atmosfera',
       kind: 'control',
@@ -824,10 +826,24 @@ export const PT_CHECKLIST_CATALOG: Record<
     },
     {
       checklist: 'trabalho_espaco_confinado_checklist',
-      id: 'espaco_vaporizado',
+      id: 'espaco_vaporizado_ocorreu',
       section: 'Limpeza / Ventilação',
-      kind: 'control',
-      pergunta: 'O espaço foi vaporizado? Se sim, foi permitido esfriar?',
+      kind: 'informative',
+      pergunta: 'O espaço foi vaporizado?',
+    },
+    {
+      checklist: 'trabalho_espaco_confinado_checklist',
+      id: 'espaco_vaporizado_resfriado',
+      section: 'Limpeza / Ventilação',
+      kind: 'conditional',
+      dependsOn: {
+        questionId: 'espaco_vaporizado_ocorreu',
+        requiredWhenAnswer: 'Sim',
+        notApplicableWhenAnswer: 'Não',
+        notApplicableBlockedReason:
+          'se aplica porque o espaço foi vaporizado antes da entrada.',
+      },
+      pergunta: 'O espaço vaporizado foi resfriado antes da entrada?',
     },
     {
       checklist: 'trabalho_espaco_confinado_checklist',
@@ -899,11 +915,11 @@ export const PT_CHECKLIST_CATALOG: Record<
     },
     {
       checklist: 'trabalho_espaco_confinado_checklist',
-      id: 'epi_especial',
+      id: 'epi_especial_disponivel',
       section: 'Equipamento / Proteção respiratória',
       kind: 'control',
       pergunta:
-        'São permitidas roupas/EPIs especiais (botas, uniformes químicos, óculos etc.)?',
+        'As roupas e EPIs especiais necessários (botas, uniforme químico, óculos etc.) estão disponíveis e em uso?',
     },
     {
       checklist: 'trabalho_espaco_confinado_checklist',
@@ -1315,7 +1331,7 @@ function evaluateDependencyQuestion(
     return {
       status: 'blocked',
       kind: definition.kind,
-      blockerReason: `${title}: "${questionText}" se aplica porque a atividade está próxima a linhas ou equipamentos energizados.`,
+      blockerReason: `${title}: "${questionText}" ${dep.notApplicableBlockedReason}`,
       countsInSummary: true,
     };
   }

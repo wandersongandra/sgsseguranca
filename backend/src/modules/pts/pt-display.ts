@@ -116,3 +116,152 @@ export function getPtReadinessDisplay(
       };
   }
 }
+
+export const PET_DEFAULT_JORNADA_HORAS = 8;
+export const PET_MAX_VALIDADE_TOTAL_HORAS = 24;
+export const PET_DEFAULT_VALIDADE_MEDICAO_INICIAL_MINUTOS = 30;
+
+export const PET_AIR_LIMITS_NR33 = {
+  o2MinPercent: 19.5,
+  o2MaxPercent: 23.0,
+  maxLelPercent: 10,
+  maxCoPpm: 39,
+  maxH2sPpm: 8,
+} as const;
+
+export const PET_MOTIVOS_ENCERRAMENTO = [
+  'Atividades concluídas',
+  'Condição não prevista',
+  'Saída de todos os trabalhadores do espaço confinado',
+  'Substituição de vigia por outro não relacionado na PET',
+] as const;
+
+export type PetLimitsInput = {
+  petJornadaHoras?: number | null;
+  petValidadeMedicaoInicialMinutos?: number | null;
+  petO2MinPercent?: number | null;
+  petO2MaxPercent?: number | null;
+  petMaxLelPercent?: number | null;
+  petMaxCoPpm?: number | null;
+  petMaxH2sPpm?: number | null;
+} | null;
+
+export type PetEffectiveLimits = {
+  jornadaHoras: number;
+  validadeMedicaoInicialMinutos: number;
+  o2MinPercent: number;
+  o2MaxPercent: number;
+  maxLelPercent: number;
+  maxCoPpm: number;
+  maxH2sPpm: number;
+};
+
+function pickFiniteNumber(
+  value: number | null | undefined,
+  fallback: number,
+): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+export function resolvePetLimits(rules?: PetLimitsInput): PetEffectiveLimits {
+  return {
+    jornadaHoras: pickFiniteNumber(
+      rules?.petJornadaHoras,
+      PET_DEFAULT_JORNADA_HORAS,
+    ),
+    validadeMedicaoInicialMinutos: pickFiniteNumber(
+      rules?.petValidadeMedicaoInicialMinutos,
+      PET_DEFAULT_VALIDADE_MEDICAO_INICIAL_MINUTOS,
+    ),
+    o2MinPercent: pickFiniteNumber(
+      rules?.petO2MinPercent,
+      PET_AIR_LIMITS_NR33.o2MinPercent,
+    ),
+    o2MaxPercent: pickFiniteNumber(
+      rules?.petO2MaxPercent,
+      PET_AIR_LIMITS_NR33.o2MaxPercent,
+    ),
+    maxLelPercent: pickFiniteNumber(
+      rules?.petMaxLelPercent,
+      PET_AIR_LIMITS_NR33.maxLelPercent,
+    ),
+    maxCoPpm: pickFiniteNumber(
+      rules?.petMaxCoPpm,
+      PET_AIR_LIMITS_NR33.maxCoPpm,
+    ),
+    maxH2sPpm: pickFiniteNumber(
+      rules?.petMaxH2sPpm,
+      PET_AIR_LIMITS_NR33.maxH2sPpm,
+    ),
+  };
+}
+
+export function getPetReadingTypeLabel(tipo?: string | null): string {
+  if (tipo === 'inicial') return 'Inicial (antes da entrada)';
+  if (tipo === 'durante') return 'Durante o trabalho';
+  return 'Registro legado';
+}
+
+export function getAtmosphericReadingViolations(
+  reading: {
+    oxigenio: number;
+    inflamaveis_lel: number;
+    co: number;
+    h2s: number;
+  },
+  limits: PetEffectiveLimits = resolvePetLimits(null),
+): string[] {
+  const violations: string[] = [];
+  if (
+    !Number.isFinite(reading.oxigenio) ||
+    reading.oxigenio < limits.o2MinPercent ||
+    reading.oxigenio > limits.o2MaxPercent
+  ) {
+    violations.push(
+      `O₂ (${reading.oxigenio}%) fora da faixa ${limits.o2MinPercent}%–${limits.o2MaxPercent}%`,
+    );
+  }
+  const lelExceeded =
+    limits.maxLelPercent <= 0
+      ? reading.inflamaveis_lel !== 0
+      : reading.inflamaveis_lel >= limits.maxLelPercent;
+  if (
+    !Number.isFinite(reading.inflamaveis_lel) ||
+    reading.inflamaveis_lel < 0 ||
+    lelExceeded
+  ) {
+    const lelLabel =
+      limits.maxLelPercent <= 0 ? '0% LIE' : `< ${limits.maxLelPercent}% LIE`;
+    violations.push(
+      `Inflamáveis (${reading.inflamaveis_lel}% LIE) acima do permitido (${lelLabel})`,
+    );
+  }
+  if (
+    !Number.isFinite(reading.co) ||
+    reading.co < 0 ||
+    reading.co > limits.maxCoPpm
+  ) {
+    violations.push(
+      `CO (${reading.co} ppm) acima do permitido (≤ ${limits.maxCoPpm} ppm)`,
+    );
+  }
+  if (
+    !Number.isFinite(reading.h2s) ||
+    reading.h2s < 0 ||
+    reading.h2s > limits.maxH2sPpm
+  ) {
+    violations.push(
+      `H₂S (${reading.h2s} ppm) acima do permitido (≤ ${limits.maxH2sPpm} ppm)`,
+    );
+  }
+  return violations;
+}
+
+export function formatPetAirLimitsSummary(
+  limits: PetEffectiveLimits = resolvePetLimits(null),
+): string {
+  const lelText =
+    limits.maxLelPercent <= 0 ? '0%' : `< ${limits.maxLelPercent}%`;
+  return `O₂ ${limits.o2MinPercent}%–${limits.o2MaxPercent}% | Inflamáveis ${lelText} LIE | CO ≤ ${limits.maxCoPpm} ppm | H₂S ≤ ${limits.maxH2sPpm} ppm`;
+}
+

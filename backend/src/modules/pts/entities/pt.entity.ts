@@ -7,6 +7,7 @@ import {
   JoinColumn,
   ManyToMany,
   JoinTable,
+  OneToMany,
 } from 'typeorm';
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 
@@ -37,6 +38,18 @@ export const PT_CONDICOES_AREA_ENCERRAMENTO = [
 export type PtCondicaoAreaEncerramento =
   (typeof PT_CONDICOES_AREA_ENCERRAMENTO)[number];
 
+export const PT_MOTIVOS_ENCERRAMENTO_PET = [
+  'Atividades concluídas',
+  'Condição não prevista',
+  'Saída de todos os trabalhadores do espaço confinado',
+  'Substituição de vigia por outro não relacionado na PET',
+] as const;
+
+export type PtMotivoEncerramentoPet =
+  (typeof PT_MOTIVOS_ENCERRAMENTO_PET)[number];
+
+export type PtAtmosphericReadingTipo = 'inicial' | 'durante';
+
 export type PtEvidencePhoto = {
   ref: string;
   legenda?: string;
@@ -48,17 +61,22 @@ export type PtEvidencePhoto = {
 export type PtAtmosphericReading = {
   id: string;
   hora: string;
+  tipo?: PtAtmosphericReadingTipo;
   oxigenio: number;
   inflamaveis_lel: number;
   co: number;
   h2s: number;
   instrumento: string;
+  calibracao_valida_ate?: string | null;
+  medido_por_id?: string | null;
+  registrado_em?: string | null;
   responsavel: string;
 };
 import { Company } from '../../companies/entities/company.entity';
 import { DocumentSite } from '../../sites/entities/site.entity';
 import { DocumentUser } from '../../users/entities/user.entity';
 import { Apr } from '../../aprs/entities/apr.entity';
+import { PtProrrogacao } from './pt-prorrogacao.entity';
 
 @Index('IDX_pts_company_created', ['company_id', 'created_at'])
 @Index('UQ_pts_company_numero', ['company_id', 'numero'], {
@@ -123,6 +141,31 @@ export class Pt extends BaseAuditEntity {
     inverseJoinColumn: { name: 'user_id', referencedColumnName: 'id' },
   })
   executantes: DocumentUser[];
+
+  @ManyToMany(() => DocumentUser)
+  @JoinTable({
+    name: 'pt_supervisores_entrada',
+    joinColumn: { name: 'pt_id', referencedColumnName: 'id' },
+    inverseJoinColumn: { name: 'user_id', referencedColumnName: 'id' },
+  })
+  supervisores_entrada: DocumentUser[];
+
+  @ManyToMany(() => DocumentUser)
+  @JoinTable({
+    name: 'pt_vigias',
+    joinColumn: { name: 'pt_id', referencedColumnName: 'id' },
+    inverseJoinColumn: { name: 'user_id', referencedColumnName: 'id' },
+  })
+  vigias: DocumentUser[];
+
+  @OneToMany(() => PtProrrogacao, (prorrogacao) => prorrogacao.pt)
+  prorrogacoes?: PtProrrogacao[];
+
+  @Column({ type: 'text', nullable: true })
+  identificacao_espaco_confinado?: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  objetivo_entrada?: string | null;
 
   @Column({ default: false })
   trabalho_altura: boolean;
@@ -282,6 +325,9 @@ export class Pt extends BaseAuditEntity {
 
   @Column({ type: 'varchar', nullable: true })
   condicao_area_encerramento?: PtCondicaoAreaEncerramento | null;
+
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  motivo_encerramento?: PtMotivoEncerramentoPet | null;
 
   @Column({ type: 'text', nullable: true })
   observacoes_encerramento?: string | null;

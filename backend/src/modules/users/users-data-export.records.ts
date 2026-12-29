@@ -189,7 +189,18 @@ export const EXPORT_RECORD_QUERIES: readonly ExportRecordQuery[] = [
              CASE
                WHEN pt.responsavel_id = $1 THEN 'responsavel'
                WHEN pt.aprovado_por_id = $1 THEN 'aprovador'
-               WHEN pt.vigia_user_id = $1 THEN 'vigia'
+               WHEN EXISTS (
+                 SELECT 1 FROM pt_supervisores_entrada sup
+                 WHERE sup.pt_id = pt.id AND sup.user_id = $1
+               ) THEN 'supervisor_entrada'
+               WHEN pt.vigia_user_id = $1 OR EXISTS (
+                 SELECT 1 FROM pt_vigias vig
+                 WHERE vig.pt_id = pt.id AND vig.user_id = $1
+               ) THEN 'vigia'
+               WHEN EXISTS (
+                 SELECT 1 FROM pt_prorrogacoes pror
+                 WHERE pror.pt_id = pt.id AND pror.prorrogado_por_id = $1
+               ) THEN 'prorrogacao'
                ELSE 'executante'
              END AS relation,
              pt.titulo AS title, pt.numero AS reference, pt.status::text AS status,
@@ -204,6 +215,18 @@ export const EXPORT_RECORD_QUERIES: readonly ExportRecordQuery[] = [
           OR EXISTS (
             SELECT 1 FROM pt_executantes executante
             WHERE executante.pt_id = pt.id AND executante.user_id = $1
+          )
+          OR EXISTS (
+            SELECT 1 FROM pt_supervisores_entrada sup
+            WHERE sup.pt_id = pt.id AND sup.user_id = $1
+          )
+          OR EXISTS (
+            SELECT 1 FROM pt_vigias vig
+            WHERE vig.pt_id = pt.id AND vig.user_id = $1
+          )
+          OR EXISTS (
+            SELECT 1 FROM pt_prorrogacoes pror
+            WHERE pror.pt_id = pt.id AND pror.prorrogado_por_id = $1
           )
         )
       ORDER BY pt.data_hora_inicio DESC NULLS LAST, pt.id
