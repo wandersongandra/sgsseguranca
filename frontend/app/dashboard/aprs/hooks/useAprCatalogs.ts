@@ -46,6 +46,8 @@ interface UseAprCatalogsOptions {
   companies: Pick<Company, "id">[];
   sites: Pick<Site, "id">[];
   users: Pick<User, "id">[];
+  onCoreCatalogsLoaded?: (companyId: string) => void;
+  onSiteCatalogLoaded?: (companyId: string) => void;
 }
 
 function mergeTenantCatalog<T extends { id: string; company_id: string }>(
@@ -86,7 +88,13 @@ export function useAprCatalogs({
   companies,
   sites,
   users,
+  onCoreCatalogsLoaded,
+  onSiteCatalogLoaded,
 }: UseAprCatalogsOptions) {
+  const onCoreCatalogsLoadedRef = useRef(onCoreCatalogsLoaded);
+  const onSiteCatalogLoadedRef = useRef(onSiteCatalogLoaded);
+  onCoreCatalogsLoadedRef.current = onCoreCatalogsLoaded;
+  onSiteCatalogLoadedRef.current = onSiteCatalogLoaded;
   // Achado real (auditoria): o estado `companies` no AprForm nunca era
   // populado em lugar nenhum do fluxo — o <select> "Empresa" ficava com
   // apenas o placeholder. Como um <select> nativo não consegue refletir um
@@ -180,6 +188,9 @@ export function useAprCatalogs({
           catalogFailures,
           setEpis,
         );
+        if (epiResult.status === "fulfilled") {
+          onCoreCatalogsLoadedRef.current?.(selectedCompanyId);
+        }
 
         if (catalogFailures.length > 0) {
           toast.error(
@@ -252,6 +263,9 @@ export function useAprCatalogs({
           catalogFailures,
           setSites,
         );
+        if (siteResult.status === "fulfilled") {
+          onSiteCatalogLoadedRef.current?.(selectedCompanyId);
+        }
         mergeTenantCatalog(
           selectedCompanyId,
           toolResult,

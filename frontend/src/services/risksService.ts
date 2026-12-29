@@ -25,6 +25,7 @@ export interface Risk {
   control_evidence?: boolean;
   company_id: string;
   status: boolean;
+  deleted_at?: string | null;
   created_at: string;
   updated_at: string;
 }

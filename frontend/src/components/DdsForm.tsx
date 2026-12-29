@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ddsService, type Dds, type DdsPerson } from "@/services/ddsService";
 import { sitesService, Site } from "@/services/sitesService";
@@ -33,6 +33,11 @@ import {
 } from "@/lib/error-handler";
 import { selectedTenantStore } from "@/lib/selectedTenantStore";
 import { sessionStore } from "@/lib/sessionStore";
+import {
+  formatCatalogOptionLabel,
+  mergeSelectedRemovedOption,
+  useRhfSelectReconciliation,
+} from "@/lib/removedCatalogOptions";
 import { siteStore } from "@/lib/siteStore";
 import { isAdminGeralAccount } from "@/lib/auth-session-state";
 import { usePermissions } from "@/hooks/usePermissions";
@@ -245,6 +250,7 @@ export function DdsForm({ id }: DdsFormProps) {
   const [companies, setCompanies] = useState<Company[]>([]);
   const companiesRef = useRef<Company[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
+  const [sitesLoadedCompanyId, setSitesLoadedCompanyId] = useState<string | null>(null);
   const [users, setUsers] = useState<DdsPerson[]>([]);
   const [currentDds, setCurrentDds] = useState<Dds | null>(null);
 
@@ -315,6 +321,7 @@ export function DdsForm({ id }: DdsFormProps) {
     handleSubmit,
     reset,
     setValue,
+    getValues,
     clearErrors,
     watch,
     setFocus,
@@ -336,8 +343,46 @@ export function DdsForm({ id }: DdsFormProps) {
 
   const selectedCompanyId = watch("company_id");
   const selectedSiteId = watch("site_id");
-  const filteredSites = sites.filter(
-    (site) => site.company_id === selectedCompanyId,
+  const activeCompanySites = useMemo(
+    () => sites.filter((site) => site.company_id === selectedCompanyId),
+    [selectedCompanyId, sites],
+  );
+  const filteredSites = useMemo(
+    () =>
+      mergeSelectedRemovedOption(
+        activeCompanySites,
+        currentDds?.site
+          ? {
+              ...currentDds.site,
+              id: currentDds.site.id || currentDds.site_id,
+              company_id: currentDds.site.company_id || currentDds.company_id,
+            }
+          : null,
+        selectedSiteId,
+        Boolean(
+          selectedCompanyId && sitesLoadedCompanyId === selectedCompanyId,
+        ),
+        {
+          companyId: selectedCompanyId,
+          fallbackId: currentDds?.site_id,
+        },
+      ),
+    [
+      activeCompanySites,
+      currentDds?.company_id,
+      currentDds?.site,
+      currentDds?.site_id,
+      selectedCompanyId,
+      selectedSiteId,
+      sitesLoadedCompanyId,
+    ],
+  );
+  useRhfSelectReconciliation(
+    "site_id",
+    filteredSites,
+    getValues,
+    setValue,
+    !fetching,
   );
   const filteredUsers = selectedCompanyId
     ? users.filter((user) => user.company_id === selectedCompanyId)
@@ -703,6 +748,7 @@ export function DdsForm({ id }: DdsFormProps) {
     async function loadCompanyScopedCatalogs() {
       if (!isUuidLike(selectedCompanyId)) {
         setSites([]);
+        setSitesLoadedCompanyId(null);
         setUsers([]);
         return;
       }
@@ -735,6 +781,7 @@ export function DdsForm({ id }: DdsFormProps) {
 
       if (siteResult.status === "fulfilled") {
         setSites(siteResult.value.data);
+        setSitesLoadedCompanyId(selectedCompanyId);
         if (siteResult.value.lastPage > 1) {
           toast.warning(
             "A lista de sites foi limitada aos primeiros 100 registros para manter performance.",
@@ -1566,7 +1613,7 @@ export function DdsForm({ id }: DdsFormProps) {
                   </option>
                   {filteredSites.map((site) => (
                     <option key={site.id} value={site.id}>
-                      {site.nome}
+                      {formatCatalogOptionLabel(site.nome, site.isRemoved)}
                     </option>
                   ))}
                 </select>

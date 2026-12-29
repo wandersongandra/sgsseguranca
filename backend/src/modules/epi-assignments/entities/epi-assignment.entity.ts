@@ -10,8 +10,8 @@
   Index,
 } from 'typeorm';
 import { Company } from '../../companies/entities/company.entity';
-import { Epi } from '../../epis/entities/epi.entity';
-import { Site } from '../../sites/entities/site.entity';
+import { DocumentEpi } from '../../epis/entities/epi.entity';
+import { DocumentSite } from '../../sites/entities/site.entity';
 import { DocumentUser } from '../../users/entities/user.entity';
 
 export type EpiAssignmentStatus = 'entregue' | 'devolvido' | 'substituido';
@@ -48,9 +48,9 @@ export class EpiAssignment {
   @Column()
   epi_id: string;
 
-  @ManyToOne(() => Epi)
+  @ManyToOne(() => DocumentEpi)
   @JoinColumn({ name: 'epi_id' })
-  epi: Epi;
+  epi: DocumentEpi;
 
   @Column()
   user_id: string;
@@ -66,9 +66,9 @@ export class EpiAssignment {
   @Column({ nullable: true })
   site_id?: string;
 
-  @ManyToOne(() => Site, { nullable: true })
+  @ManyToOne(() => DocumentSite, { nullable: true })
   @JoinColumn({ name: 'site_id' })
-  site?: Site;
+  site?: DocumentSite;
 
   @Column({ nullable: true })
   ca?: string;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import type { FieldErrors } from "react-hook-form";
@@ -17,6 +17,11 @@ import {
   parseGovernedNcAttachmentReference,
 } from "@/services/nonConformitiesService";
 import { sitesService, Site } from "@/services/sitesService";
+import {
+  formatCatalogOptionLabel,
+  mergeSelectedRemovedOption,
+  useRhfSelectReconciliation,
+} from "@/lib/removedCatalogOptions";
 import { getFormErrorMessage } from "@/lib/error-handler";
 import { logger } from "@/lib/logger";
 import { readSophieNcPreview, SophieNcPreview } from "@/lib/sophie-draft-storage";
@@ -266,6 +271,8 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
   const [online, setOnline] = useState(true);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [sites, setSites] = useState<Site[]>([]);
+  const [storedSite, setStoredSite] = useState<Site | null>(null);
+  const [sitesLoadedCompanyId, setSitesLoadedCompanyId] = useState<string | null>(null);
   const [activeCompanyId, setActiveCompanyId] = useState(
     () => selectedTenantStore.get()?.companyId || sessionStore.get()?.companyId || "",
   );
@@ -299,6 +306,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
     trigger,
     setFocus,
     setValue,
+    getValues,
     watch,
     formState: { errors, isValid, isSubmitting },
   } = useForm<NonConformityFormData>({
@@ -307,6 +315,28 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
     reValidateMode: "onBlur",
     defaultValues: createDefaultNonConformityFormValues(prefilledChecklistId),
   });
+
+  const watchedSiteId = watch("site_id");
+  const selectableSites = useMemo(
+    () =>
+      mergeSelectedRemovedOption(
+        sites,
+        storedSite,
+        watchedSiteId,
+        Boolean(
+          activeCompanyId && sitesLoadedCompanyId === activeCompanyId,
+        ),
+        { companyId: activeCompanyId },
+      ),
+    [activeCompanyId, sites, sitesLoadedCompanyId, storedSite, watchedSiteId],
+  );
+  useRhfSelectReconciliation(
+    "site_id",
+    selectableSites,
+    getValues,
+    setValue,
+    !fetching,
+  );
 
   const watchedAnexos = watch("anexos") || [];
   const isClosedNc = loadedStatus === NcStatus.ENCERRADA;
@@ -756,6 +786,8 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
       setActiveCompanyId(nextCompanyId);
       setFetching(true);
       setSites([]);
+      setStoredSite(null);
+      setSitesLoadedCompanyId(null);
       setSubmitError(null);
       setLoadedStatus(null);
       setSophiePreview(null);
@@ -796,6 +828,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
         }
 
         setSites(sitesPage.data);
+        setSitesLoadedCompanyId(tenantAtRequest);
         if (sitesPage.lastPage > 1) {
           toast.warning(
             "A lista de sites foi limitada aos primeiros 100 registros.",
@@ -803,6 +836,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
         }
 
         if (nonConformity) {
+          setStoredSite(nonConformity.site ?? null);
           const currentStatus = normalizeNcStatus(nonConformity.status);
           setLoadedStatus(currentStatus);
           pendingLegacyAttachmentRemovalsRef.current = new Set();
@@ -1359,9 +1393,9 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
               aria-label="Site ou unidade da não conformidade"
             >
               <option value="">Selecione o site</option>
-              {sites.map((site) => (
+              {selectableSites.map((site) => (
                 <option key={site.id} value={site.id}>
-                  {site.nome}
+                  {formatCatalogOptionLabel(site.nome, site.isRemoved)}
                 </option>
               ))}
             </Select>

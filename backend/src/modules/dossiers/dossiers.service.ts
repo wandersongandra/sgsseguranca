@@ -2439,6 +2439,7 @@ export class DossiersService {
         id: registryEntry.entity_id,
         company_id: registryEntry.company_id,
       },
+      withDeleted: true,
     });
     if (!site) {
       return null;
@@ -2575,11 +2576,11 @@ export class DossiersService {
   } | null> {
     const candidate = await this.sitesRepository
       .createQueryBuilder('site')
+      .withDeleted()
       .leftJoinAndSelect('site.company', 'company')
       .where('LOWER(site.id) LIKE :prefix', {
         prefix: `${prefix.toLowerCase()}%`,
       })
-      .andWhere('site.deleted_at IS NULL')
       .getOne();
     if (!candidate) {
       return null;

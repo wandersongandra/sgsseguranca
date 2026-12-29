@@ -2,15 +2,16 @@ import {
   Entity,
   PrimaryGeneratedColumn,
   Column,
+  CreateDateColumn,
+  UpdateDateColumn,
+  DeleteDateColumn,
   ManyToOne,
   JoinColumn,
   Index,
 } from 'typeorm';
-import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
 
-@Entity('risks')
-export class Risk extends BaseAuditEntity {
+export abstract class RiskColumns {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
@@ -72,4 +73,26 @@ export class Risk extends BaseAuditEntity {
   @Index('IDX_risk_company_id', ['company_id'])
   @Column()
   company_id: string;
+
+  @CreateDateColumn()
+  created_at: Date;
+
+  @UpdateDateColumn()
+  updated_at: Date;
+}
+
+/**
+ * Risco como aparece em um documento ou histórico (leitura apenas). Declarada
+ * antes de `Risk` para manter vínculos existentes após exclusão do catálogo.
+ */
+@Entity('risks', { synchronize: false })
+export class DocumentRisk extends RiskColumns {
+  @Column({ name: 'deleted_at', type: 'timestamp', nullable: true })
+  deleted_at?: Date | null;
+}
+
+@Entity('risks')
+export class Risk extends RiskColumns {
+  @DeleteDateColumn({ name: 'deleted_at', nullable: true })
+  deleted_at?: Date | null;
 }

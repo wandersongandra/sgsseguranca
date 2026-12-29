@@ -251,5 +251,25 @@ describe('useAprCatalogs', () => {
         expect(findAllUsersMock).toHaveBeenCalledWith(COMPANY_ID, SITE_ID),
       );
     });
+
+    it('notifica quando o catálogo de sites e os catálogos centrais terminam de carregar', async () => {
+      const COMPANY_ID = '11111111-1111-4111-8111-111111111111';
+      const onSiteCatalogLoaded = jest.fn();
+      const onCoreCatalogsLoaded = jest.fn();
+
+      renderHook(() =>
+        useAprCatalogs({
+          ...baseOptions(),
+          selectedCompanyId: COMPANY_ID,
+          onSiteCatalogLoaded,
+          onCoreCatalogsLoaded,
+        }),
+      );
+
+      await waitFor(() => {
+        expect(onCoreCatalogsLoaded).toHaveBeenCalledWith(COMPANY_ID);
+        expect(onSiteCatalogLoaded).toHaveBeenCalledWith(COMPANY_ID);
+      });
+    });
   });
 });

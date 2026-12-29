@@ -26,7 +26,7 @@ export interface ServiceOrder {
   site_id: string | null;
   company_id: string;
   responsavel?: { id: string; nome: string };
-  site?: { id: string; nome: string };
+  site?: { id: string; nome: string; deleted_at?: string | null };
   created_at: string;
   updated_at: string;
 }

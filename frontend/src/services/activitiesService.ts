@@ -7,6 +7,7 @@ export interface Activity {
   nome: string;
   descricao?: string;
   company_id: string;
+  deleted_at?: string | null;
   createdAt: string;
   updatedAt: string;
 }

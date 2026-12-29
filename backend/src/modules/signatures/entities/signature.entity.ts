@@ -9,7 +9,7 @@
   JoinColumn,
 } from 'typeorm';
 import { Company } from '../../companies/entities/company.entity';
-import { Site } from '../../sites/entities/site.entity';
+import { DocumentSite } from '../../sites/entities/site.entity';
 import { DocumentUser } from '../../users/entities/user.entity';
 
 @Entity('signatures')
@@ -28,9 +28,9 @@ export class Signature {
   @Column({ type: 'uuid' })
   company_id: string;
 
-  @ManyToOne(() => Site, { nullable: true, onDelete: 'SET NULL' })
+  @ManyToOne(() => DocumentSite, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'site_id' })
-  site?: Site | null;
+  site?: DocumentSite | null;
 
   @Column({ type: 'uuid', nullable: true })
   site_id: string | null;

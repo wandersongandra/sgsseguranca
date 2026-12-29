@@ -1524,4 +1524,50 @@ describe('NonConformitiesService', () => {
       );
     });
   });
+
+  describe('preservação de obra removida do catálogo', () => {
+    it('update() mantém obra removida já vinculada sem consultar o catálogo', async () => {
+      const entity = {
+        id: 'nc-1',
+        company_id: 'company-1',
+        site_id: 'site-removed',
+        status: NcStatus.ABERTA,
+        anexos: [],
+        row_version: 1,
+      } as unknown as NonConformity;
+      jest.spyOn(service, 'findOneEntity').mockResolvedValue(entity);
+      _lockedNcRow = entity as unknown as Record<string, unknown>;
+      sitesRepository.findOne.mockClear();
+
+      const updated = await service.update('nc-1', {
+        site_id: 'site-removed',
+        descricao: 'Atualização preservando obra removida',
+      });
+
+      expect(updated.site_id).toBe('site-removed');
+      expect(sitesRepository.findOne).not.toHaveBeenCalled();
+    });
+
+    it('update() rejeita com 400 ao tentar mover NC para obra removida do catálogo', async () => {
+      const entity = {
+        id: 'nc-1',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        status: NcStatus.ABERTA,
+        anexos: [],
+        row_version: 1,
+      } as unknown as NonConformity;
+      jest.spyOn(service, 'findOneEntity').mockResolvedValue(entity);
+      sitesRepository.findOne.mockResolvedValueOnce({
+        id: 'site-other-removed',
+        company_id: 'company-1',
+        status: true,
+        deleted_at: new Date('2026-01-01T00:00:00.000Z'),
+      });
+
+      await expect(
+        service.update('nc-1', { site_id: 'site-other-removed' }),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
 });

@@ -10,7 +10,7 @@ import {
 } from 'typeorm';
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
-import { Site } from '../../sites/entities/site.entity';
+import { DocumentSite } from '../../sites/entities/site.entity';
 import { DocumentUser } from '../../users/entities/user.entity';
 
 export enum ArrStatus {
@@ -96,9 +96,9 @@ export class Arr extends BaseAuditEntity {
   @Column()
   company_id: string;
 
-  @ManyToOne(() => Site)
+  @ManyToOne(() => DocumentSite)
   @JoinColumn({ name: 'site_id' })
-  site: Site;
+  site: DocumentSite;
 
   @Column()
   site_id: string;

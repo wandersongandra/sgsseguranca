@@ -11,7 +11,7 @@ import {
 } from 'typeorm';
 import { BaseAuditEntity } from '../../../shared/entities/base-audit.entity';
 import { Company } from '../../companies/entities/company.entity';
-import { Site } from '../../sites/entities/site.entity';
+import { DocumentSite } from '../../sites/entities/site.entity';
 import { DocumentUser } from '../../users/entities/user.entity';
 
 export enum DdsStatus {
@@ -65,9 +65,9 @@ export class Dds extends BaseAuditEntity {
   @Column()
   company_id: string;
 
-  @ManyToOne(() => Site, { nullable: false })
+  @ManyToOne(() => DocumentSite, { nullable: false })
   @JoinColumn({ name: 'site_id' })
-  site: Site;
+  site: DocumentSite;
 
   @Column({ type: 'uuid' })
   site_id: string;

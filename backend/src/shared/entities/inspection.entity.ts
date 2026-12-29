@@ -9,7 +9,7 @@ import {
   JoinColumn,
 } from 'typeorm';
 import { Company } from '../../modules/companies/entities/company.entity';
-import { Site } from '../../modules/sites/entities/site.entity';
+import { DocumentSite } from '../../modules/sites/entities/site.entity';
 import { DocumentUser } from '../../modules/users/entities/user.entity';
 
 @Entity('inspections')
@@ -25,9 +25,9 @@ export class Inspection {
   @Column()
   company_id: string;
 
-  @ManyToOne(() => Site)
+  @ManyToOne(() => DocumentSite)
   @JoinColumn({ name: 'site_id' })
-  site: Site;
+  site: DocumentSite;
 
   @Column()
   site_id: string;

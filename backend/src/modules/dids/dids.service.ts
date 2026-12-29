@@ -26,6 +26,7 @@ import {
 import { Site } from '../sites/entities/site.entity';
 import { User } from '../users/entities/user.entity';
 import { findRemovedPeople } from '../users/document-people';
+import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
 import { UserSite } from '../users/entities/user-site.entity';
 import { Did, DidStatus, DID_ALLOWED_TRANSITIONS } from './entities/did.entity';
 import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
@@ -364,6 +365,7 @@ export class DidsService {
     await this.assertRelationsBelongToCompany({
       companyId: did.company_id,
       siteId: rest.site_id ?? did.site_id,
+      skipSiteCheck: rest.site_id === undefined || rest.site_id === did.site_id,
       responsavelId: rest.responsavel_id ?? did.responsavel_id,
       participantIds,
       alreadyInDocument: [did.responsavel_id, ...this.getParticipantIds(did)],
@@ -685,6 +687,7 @@ export class DidsService {
   private async assertRelationsBelongToCompany(input: {
     companyId: string;
     siteId: string;
+    skipSiteCheck?: boolean;
     responsavelId: string;
     participantIds: string[];
     /** Pessoas que já estão no documento: ficam nele depois de sair do cadastro. */
@@ -697,7 +700,9 @@ export class DidsService {
     const toCheck = (ids: string[]) =>
       ids.filter((id) => !removedPeople.has(id));
 
-    await this.assertSiteBelongsToCompany(input.siteId, input.companyId);
+    if (!input.skipSiteCheck) {
+      await this.assertSiteBelongsToCompany(input.siteId, input.companyId);
+    }
     await this.assertUsersBelongToCompany(
       toCheck([input.responsavelId]),
       input.companyId,
@@ -716,16 +721,16 @@ export class DidsService {
     siteId: string,
     companyId: string,
   ): Promise<void> {
-    const site = await this.didRepository.manager.getRepository(Site).findOne({
-      where: { id: siteId, company_id: companyId },
-      select: ['id'],
-    });
-
-    if (!site) {
-      throw new BadRequestException(
-        'O site informado não pertence à empresa atual do documento.',
-      );
-    }
+    await assertActiveCatalogEntityId(
+      this.didRepository.manager.getRepository(Site),
+      companyId,
+      siteId,
+      'Obra/setor',
+      {
+        missingMessage:
+          'O site informado não pertence à empresa atual do documento.',
+      },
+    );
   }
 
   private async assertUsersBelongToCompany(

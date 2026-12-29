@@ -56,7 +56,7 @@ export type PtAtmosphericReading = {
   responsavel: string;
 };
 import { Company } from '../../companies/entities/company.entity';
-import { Site } from '../../sites/entities/site.entity';
+import { DocumentSite } from '../../sites/entities/site.entity';
 import { DocumentUser } from '../../users/entities/user.entity';
 import { Apr } from '../../aprs/entities/apr.entity';
 
@@ -95,9 +95,9 @@ export class Pt extends BaseAuditEntity {
   @Column()
   company_id: string;
 
-  @ManyToOne(() => Site)
+  @ManyToOne(() => DocumentSite)
   @JoinColumn({ name: 'site_id' })
-  site: Site;
+  site: DocumentSite;
 
   @Column()
   site_id: string;

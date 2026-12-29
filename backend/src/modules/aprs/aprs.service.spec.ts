@@ -28,6 +28,13 @@ import { AprsEvidenceService } from './services/aprs-evidence.service';
 import { AprsPdfService } from './services/aprs-pdf.service';
 import { AprWorkflowService } from './aprs-workflow.service';
 import { BadRequestException } from '@nestjs/common';
+import { Site } from '../sites/entities/site.entity';
+import { Activity } from '../activities/entities/activity.entity';
+import { Risk } from '../risks/entities/risk.entity';
+import { Epi } from '../epis/entities/epi.entity';
+import { Tool } from '../tools/entities/tool.entity';
+import { Machine } from '../machines/entities/machine.entity';
+import { User } from '../users/entities/user.entity';
 import { markAuthorizedStorageReference } from '../../shared/storage/storage-object-reference';
 
 type RegisterFinalDocumentInput = Parameters<
@@ -614,6 +621,8 @@ describe('AprsService', () => {
     const scopedRepository = {
       exist: jest.fn().mockResolvedValue(true),
       count: jest.fn().mockResolvedValue(0),
+      findOne: jest.fn().mockResolvedValue({ id: 'site-1' }),
+      find: jest.fn().mockResolvedValue([]),
     };
     const manager = {
       getRepository: jest.fn((entity: RepositoryEntityName) =>
@@ -651,6 +660,8 @@ describe('AprsService', () => {
     const scopedRepository = {
       exist: jest.fn().mockResolvedValue(true),
       count: jest.fn().mockResolvedValue(0),
+      findOne: jest.fn().mockResolvedValue({ id: 'site-1' }),
+      find: jest.fn().mockResolvedValue([]),
     };
     const manager = {
       getRepository: jest.fn((entity: RepositoryEntityName) =>
@@ -2252,5 +2263,132 @@ describe('AprsService', () => {
     // Rascunhos excluídos entram no MAX para o número não ser reutilizado.
     expect(versionQb.withDeleted).toHaveBeenCalled();
     expect(result.numero).toBe('APR-002-v4');
+  });
+
+  describe('itens de catálogo removidos na edição', () => {
+    it('mantém site e listas M2M já vinculados mesmo após remoção, e rejeita adição de item removido com 400', async () => {
+      const existingApr = {
+        id: 'apr-1',
+        company_id: 'company-1',
+        site_id: 'site-removed',
+        elaborador_id: 'user-1',
+        status: AprStatus.PENDENTE,
+        pdf_file_key: null,
+        updated_at: new Date('2026-01-01T10:00:00.000Z'),
+        activities: [{ id: 'act-removed' }],
+        risks: [{ id: 'risk-removed' }],
+        epis: [{ id: 'epi-removed' }],
+        tools: [{ id: 'tool-removed' }],
+        machines: [{ id: 'mach-removed' }],
+        risk_items: [],
+        itens_risco: [],
+        participants: [],
+        row_version: 2,
+      };
+      aprRepository.findOne.mockResolvedValue(
+        existingApr as unknown as ConfiguredApr,
+      );
+      aprRepository.manager.query.mockResolvedValue([]);
+
+      const originalTransaction =
+        aprRepository.manager.transaction.getMockImplementation();
+      if (!originalTransaction) {
+        throw new Error('Mock padrão de transaction não encontrado.');
+      }
+      const mockEntityRepo = (entity: unknown) => {
+        if (entity === User) {
+          return {
+            exist: jest.fn().mockResolvedValue(true),
+            count: jest.fn().mockResolvedValue(1),
+            createQueryBuilder: jest.fn(() => ({
+              leftJoin: jest.fn().mockReturnThis(),
+              where: jest.fn().mockReturnThis(),
+              andWhere: jest.fn().mockReturnThis(),
+              getCount: jest.fn().mockResolvedValue(1),
+            })),
+          };
+        }
+        if (
+          entity === Site ||
+          entity === Activity ||
+          entity === Risk ||
+          entity === Epi ||
+          entity === Tool ||
+          entity === Machine
+        ) {
+          return {
+            findOne: jest.fn(
+              ({ withDeleted }: { withDeleted?: boolean } = {}) =>
+                Promise.resolve(
+                  withDeleted
+                    ? { id: 'removed-extra', deleted_at: new Date() }
+                    : null,
+                ),
+            ),
+            find: jest.fn(({ withDeleted }: { withDeleted?: boolean } = {}) =>
+              Promise.resolve(
+                withDeleted
+                  ? [{ id: 'removed-extra', deleted_at: new Date() }]
+                  : [],
+              ),
+            ),
+          };
+        }
+        return null;
+      };
+
+      aprRepository.manager.transaction.mockImplementation(
+        async (
+          callback: (manager: TransactionManagerMock) => Promise<unknown>,
+        ) =>
+          originalTransaction(async (baseManager) => {
+            const wrappedManager: TransactionManagerMock = {
+              query: baseManager.query,
+              getRepository: jest.fn((entity: RepositoryEntityName) => {
+                const catalogRepo = mockEntityRepo(entity);
+                if (catalogRepo) {
+                  return catalogRepo;
+                }
+                return baseManager.getRepository(entity);
+              }),
+            };
+            return callback(wrappedManager);
+          }),
+      );
+
+      try {
+        await expect(
+          service.update(
+            'apr-1',
+            {
+              titulo: 'APR editada mantendo removidos',
+              site_id: 'site-removed',
+              activities: ['act-removed'],
+              risks: ['risk-removed'],
+              epis: ['epi-removed'],
+              tools: ['tool-removed'],
+              machines: ['mach-removed'],
+            },
+            'user-1',
+          ),
+        ).resolves.toBeTruthy();
+
+        await expect(
+          service.update(
+            'apr-1',
+            { risks: ['risk-removed', 'risk-removed-extra'] },
+            'user-1',
+          ),
+        ).rejects.toBeInstanceOf(BadRequestException);
+
+        await expect(
+          service.update('apr-1', { site_id: 'site-removed-extra' }, 'user-1'),
+        ).rejects.toBeInstanceOf(BadRequestException);
+      } finally {
+        aprRepository.manager.transaction.mockImplementation(
+          originalTransaction,
+        );
+      }
+    });
   });
 });

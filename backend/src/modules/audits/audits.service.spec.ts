@@ -2,6 +2,7 @@ import { Repository } from 'typeorm';
 import { BadRequestException } from '@nestjs/common';
 import { AuditsService } from './audits.service';
 import { Audit } from './entities/audit.entity';
+import { Site } from '../sites/entities/site.entity';
 import { StaleEntityVersionException } from '../../shared/database/row-version.util';
 import type { TenantRepositoryFactory } from '../../shared/tenant/tenant-repository';
 import type { DocumentBundleService } from '../../shared/services/document-bundle.service';
@@ -991,6 +992,96 @@ describe('AuditsService', () => {
     ).resolves.toEqual({
       documentCode: 'AUD-2026-15-AUDIT-12',
       token: 'token-mock',
+    });
+  });
+
+  describe('preservação de obra removida do catálogo', () => {
+    const createServiceWithSitesRepo = () => {
+      const sitesRepository = {
+        findOne: jest.fn(),
+      };
+      const scopedService = new AuditsService(
+        repository as unknown as Repository<Audit>,
+        usersRepository as never,
+        {
+          wrap: jest.fn(() => tenantRepo),
+        } as unknown as TenantRepositoryFactory,
+        documentStorageService as DocumentStorageService,
+        documentBundleService as DocumentBundleService,
+        documentGovernanceService as DocumentGovernanceService,
+        {
+          issueToken: jest.fn().mockResolvedValue('token-mock'),
+        } as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
+        signaturesService as unknown as SignaturesService,
+        {
+          getTenantId: jest.fn(() => 'company-1'),
+          getContext: jest.fn(() => ({
+            companyId: 'company-1',
+            isSuperAdmin: true,
+            siteScope: 'all',
+          })),
+        } as unknown as TenantService,
+        sitesRepository as unknown as Repository<Site>,
+      );
+      return { scopedService, sitesRepository };
+    };
+
+    it('mantém obra removida na edição da auditoria quando site_id não muda', async () => {
+      const { scopedService, sitesRepository } = createServiceWithSitesRepo();
+      tenantRepo.findOne.mockResolvedValue({
+        id: 'audit-1',
+        company_id: 'company-1',
+        site_id: 'site-removed',
+        titulo: 'Auditoria antiga',
+        pdf_file_key: null,
+        row_version: 2,
+      });
+      usersRepository.findOne.mockResolvedValue({
+        id: 'user-2',
+        company_id: 'company-1',
+        site_id: 'site-removed',
+      });
+      lockRepository.findOne.mockResolvedValue({
+        id: 'audit-1',
+        row_version: 2,
+      });
+
+      const saved = await scopedService.update(
+        'audit-1',
+        {
+          titulo: 'Auditoria atualizada',
+          data_auditoria: '2026-03-14',
+          tipo_auditoria: 'Interna',
+          site_id: 'site-removed',
+          auditor_id: 'user-2',
+        },
+        'company-1',
+      );
+
+      expect(saved.site_id).toBe('site-removed');
+      expect(sitesRepository.findOne).not.toHaveBeenCalled();
+    });
+
+    it('rejeita com 400 ao criar auditoria com obra removida do catálogo', async () => {
+      const { scopedService, sitesRepository } = createServiceWithSitesRepo();
+      sitesRepository.findOne.mockResolvedValueOnce({
+        id: 'site-removed',
+        company_id: 'company-1',
+        deleted_at: new Date('2026-01-01T00:00:00.000Z'),
+      });
+
+      await expect(
+        scopedService.create(
+          {
+            titulo: 'Nova auditoria',
+            data_auditoria: '2026-03-14',
+            tipo_auditoria: 'Interna',
+            site_id: 'site-removed',
+            auditor_id: 'user-2',
+          },
+          'company-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });

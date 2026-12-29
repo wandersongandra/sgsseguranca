@@ -72,6 +72,7 @@ describe('PtsService', () => {
   let defaultScopedRepository: {
     exist: jest.Mock;
     count: jest.Mock;
+    findOne: jest.Mock;
   };
 
   beforeEach(() => {
@@ -156,6 +157,7 @@ describe('PtsService', () => {
           const ids = opts?.where?.id;
           return Array.isArray(ids) ? ids.length : 0;
         }),
+      findOne: jest.fn().mockResolvedValue({ id: 'site-1' }),
     };
     getRepositoryMock = jest.fn((entity: unknown) =>
       entity === Company ? companiesRepository : defaultScopedRepository,
@@ -191,6 +193,7 @@ describe('PtsService', () => {
               return getRepositoryMock(entity) as {
                 exist?: jest.Mock;
                 count?: jest.Mock;
+                findOne?: jest.Mock;
               };
             }),
             query: jest.fn(async (_sql: string, params?: unknown[]) => {
@@ -827,7 +830,7 @@ describe('PtsService', () => {
     getRepositoryMock.mockImplementation((entity: unknown) => {
       if (entity === Site) {
         return {
-          exist: jest.fn().mockResolvedValue(false),
+          findOne: jest.fn().mockResolvedValue(null),
         };
       }
       return defaultScopedRepository;
@@ -1491,6 +1494,7 @@ describe('PtsService', () => {
       if (entity === Site || entity === Apr) {
         return {
           exist: jest.fn().mockResolvedValue(true),
+          findOne: jest.fn().mockResolvedValue({ id: 'site-1' }),
         };
       }
       return defaultScopedRepository;
@@ -1517,6 +1521,7 @@ describe('PtsService', () => {
       if (entity === Site || entity === Apr) {
         return {
           exist: jest.fn().mockResolvedValue(true),
+          findOne: jest.fn().mockResolvedValue({ id: 'site-1' }),
         };
       }
       return defaultScopedRepository;
@@ -1549,6 +1554,7 @@ describe('PtsService', () => {
       if (entity === Site || entity === Apr) {
         return {
           exist: jest.fn().mockResolvedValue(true),
+          findOne: jest.fn().mockResolvedValue({ id: 'site-1' }),
         };
       }
       return defaultScopedRepository;
@@ -1582,6 +1588,7 @@ describe('PtsService', () => {
       if (entity === Site || entity === Apr) {
         return {
           exist: jest.fn().mockResolvedValue(true),
+          findOne: jest.fn().mockResolvedValue({ id: 'site-1' }),
         };
       }
       return defaultScopedRepository;
@@ -2426,7 +2433,10 @@ describe('PtsService', () => {
           };
         }
         if (entity === Site || entity === Apr) {
-          return { exist: jest.fn().mockResolvedValue(true) };
+          return {
+            exist: jest.fn().mockResolvedValue(true),
+            findOne: jest.fn().mockResolvedValue({ id: 'site-1' }),
+          };
         }
         return defaultScopedRepository;
       });
@@ -2533,7 +2543,10 @@ describe('PtsService', () => {
           };
         }
         if (entity === Site || entity === Apr) {
-          return { exist: jest.fn().mockResolvedValue(true) };
+          return {
+            exist: jest.fn().mockResolvedValue(true),
+            findOne: jest.fn().mockResolvedValue({ id: 'site-1' }),
+          };
         }
         return defaultScopedRepository;
       });
@@ -3035,7 +3048,10 @@ describe('PtsService', () => {
           };
         }
         if (entity === Site || entity === Apr) {
-          return { exist: jest.fn().mockResolvedValue(true) };
+          return {
+            exist: jest.fn().mockResolvedValue(true),
+            findOne: jest.fn().mockResolvedValue({ id: 'site-1' }),
+          };
         }
         return defaultScopedRepository;
       });
@@ -3068,7 +3084,10 @@ describe('PtsService', () => {
           };
         }
         if (entity === Site || entity === Apr) {
-          return { exist: jest.fn().mockResolvedValue(true) };
+          return {
+            exist: jest.fn().mockResolvedValue(true),
+            findOne: jest.fn().mockResolvedValue({ id: 'site-1' }),
+          };
         }
         return defaultScopedRepository;
       });
@@ -3351,6 +3370,76 @@ describe('PtsService', () => {
         expect.objectContaining({ entity: 'PT', entityId: 'pt-1' }),
         { manager },
       );
+    });
+  });
+
+  describe('preservação de obra removida do catálogo', () => {
+    it('update() mantém a obra removida já vinculada à PT sem revalidar o catálogo', async () => {
+      const siteRepo = {
+        findOne: jest.fn().mockResolvedValue({
+          id: 'site-removed',
+          company_id: 'company-1',
+          deleted_at: new Date('2026-01-01T00:00:00.000Z'),
+        }),
+      };
+      const prevImpl = getRepositoryMock.getMockImplementation();
+      getRepositoryMock.mockImplementation((entity: unknown) =>
+        entity === Site ? siteRepo : prevImpl?.(entity),
+      );
+      ptsRepository.findOne.mockResolvedValue({
+        id: 'pt-1',
+        company_id: 'company-1',
+        site_id: 'site-removed',
+        status: PtStatus.PENDENTE,
+        pdf_file_key: null,
+        probability: 2,
+        severity: 2,
+        exposure: 2,
+        residual_risk: 'LOW',
+        control_evidence: false,
+        executantes: [],
+      } as unknown as Pt);
+
+      const saved = await service.update('pt-1', {
+        titulo: 'PT atualizada com obra removida',
+        site_id: 'site-removed',
+      });
+
+      expect(saved.site_id).toBe('site-removed');
+      expect(siteRepo.findOne).not.toHaveBeenCalled();
+    });
+
+    it('update() rejeita com 400 ao tentar mover a PT para obra removida do catálogo', async () => {
+      const siteRepo = {
+        findOne: jest.fn().mockResolvedValue({
+          id: 'site-other-removed',
+          company_id: 'company-1',
+          deleted_at: new Date('2026-01-01T00:00:00.000Z'),
+        }),
+      };
+      const prevImpl = getRepositoryMock.getMockImplementation();
+      getRepositoryMock.mockImplementation((entity: unknown) =>
+        entity === Site ? siteRepo : prevImpl?.(entity),
+      );
+      ptsRepository.findOne.mockResolvedValue({
+        id: 'pt-1',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        status: PtStatus.PENDENTE,
+        pdf_file_key: null,
+        probability: 2,
+        severity: 2,
+        exposure: 2,
+        residual_risk: 'LOW',
+        control_evidence: false,
+        executantes: [],
+      } as unknown as Pt);
+
+      await expect(
+        service.update('pt-1', {
+          site_id: 'site-other-removed',
+        }),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });

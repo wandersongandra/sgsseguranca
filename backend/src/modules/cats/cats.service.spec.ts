@@ -74,7 +74,7 @@ describe('CatsService', () => {
     getCount: jest.Mock;
   };
   let usersRepository: { exist: jest.Mock; findOne: jest.Mock };
-  let sitesRepository: { exist: jest.Mock };
+  let sitesRepository: { findOne: jest.Mock };
   /** Linha devolvida pela consulta com lock em cada teste. */
   let _lockedCatRow: Record<string, unknown> | null = null;
   /** Linha devolvida pela leitura com lock de `row_version` (o guard do F20). */
@@ -201,7 +201,7 @@ describe('CatsService', () => {
       findOne: jest.fn().mockResolvedValue({ id: 'worker-1' }),
     };
     sitesRepository = {
-      exist: jest.fn().mockResolvedValue(true),
+      findOne: jest.fn().mockResolvedValue({ id: 'site-1' }),
     };
     tenantService = {
       getContext: jest.fn(() => undefined),
@@ -279,7 +279,7 @@ describe('CatsService', () => {
   };
 
   it('bloqueia create quando o site nao pertence a empresa atual', async () => {
-    sitesRepository.exist.mockResolvedValue(false);
+    sitesRepository.findOne.mockResolvedValue(null);
 
     const dto: CreateCatDto = {
       numero: 'CAT-20260319-0007',
@@ -311,7 +311,7 @@ describe('CatsService', () => {
       ),
     ).rejects.toThrow(ForbiddenException);
 
-    expect(sitesRepository.exist).not.toHaveBeenCalled();
+    expect(sitesRepository.findOne).not.toHaveBeenCalled();
     expect(catsRepository.save).not.toHaveBeenCalled();
   });
 
@@ -1296,6 +1296,40 @@ describe('CatsService', () => {
       expect(auditCalls()[0]?.[0]).toMatchObject({
         changes: { event: 'cat_final_pdf_emitted', fileHash: 'hash-cat-pdf' },
       });
+    });
+  });
+
+  describe('preservação de obra removida do catálogo', () => {
+    it('update() mantém a obra removida já vinculada à CAT sem revalidar o catálogo', async () => {
+      catsRepository.findOne.mockResolvedValue(
+        makeCat({ site_id: 'site-removed', row_version: 4 }),
+      );
+      _rowVersionLockRead = { id: CAT_ID, row_version: 4 };
+
+      const updated = await service.update(
+        CAT_ID,
+        { site_id: 'site-removed', descricao: 'Descrição revisada' },
+        'user-1',
+      );
+
+      expect(updated.site_id).toBe('site-removed');
+      expect(sitesRepository.findOne).not.toHaveBeenCalled();
+    });
+
+    it('update() rejeita com 400 ao tentar mover a CAT para obra removida do catálogo', async () => {
+      catsRepository.findOne.mockResolvedValue(
+        makeCat({ site_id: 'site-1', row_version: 4 }),
+      );
+      _rowVersionLockRead = { id: CAT_ID, row_version: 4 };
+      sitesRepository.findOne.mockResolvedValueOnce({
+        id: 'site-removed',
+        company_id: COMPANY_ID,
+        deleted_at: new Date('2026-01-01T00:00:00.000Z'),
+      });
+
+      await expect(
+        service.update(CAT_ID, { site_id: 'site-removed' }, 'user-1'),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });

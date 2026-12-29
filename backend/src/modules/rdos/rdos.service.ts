@@ -33,6 +33,7 @@ import {
   ServicoItem,
 } from './entities/rdo.entity';
 import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
+import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
 import { CreateRdoDto } from './dto/create-rdo.dto';
 import { FindRdosQueryDto } from './dto/find-rdos-query.dto';
 import { UpdateRdoDto } from './dto/update-rdo.dto';
@@ -256,10 +257,19 @@ export class RdosService {
   private async validateRelatedEntityScope(input: {
     companyId: string;
     siteId?: string | null;
+    skipSiteCheck?: boolean;
     responsavelId?: string | null;
   }): Promise<void> {
     await Promise.all([
-      this.assertCompanyScopedEntityId(Site, input.companyId, input.siteId),
+      !input.skipSiteCheck && input.siteId
+        ? assertActiveCatalogEntityId(
+            this.rdosRepository.manager.getRepository(Site),
+            input.companyId,
+            input.siteId,
+            'Obra/setor',
+            { missingError: 'not_found' },
+          )
+        : Promise.resolve(),
       this.assertCompanyScopedEntityId(
         User,
         input.companyId,
@@ -1413,6 +1423,9 @@ export class RdosService {
         normalizedPayload.site_id !== undefined
           ? normalizedPayload.site_id
           : rdo.site_id,
+      skipSiteCheck:
+        normalizedPayload.site_id === undefined ||
+        normalizedPayload.site_id === rdo.site_id,
       responsavelId: responsavelLeft ? undefined : responsavelId,
     });
 

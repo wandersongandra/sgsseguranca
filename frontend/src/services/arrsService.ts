@@ -94,7 +94,7 @@ export interface Arr {
   created_at: string;
   updated_at: string;
   deleted_at?: string | null;
-  site?: { id?: string; nome: string };
+  site?: { id?: string; nome: string; company_id?: string; deleted_at?: string | null };
   responsavel?: { id?: string; nome: string };
   emitted_by?: { id?: string; nome: string };
   company?: { id?: string; razao_social: string; logo_url?: string | null };

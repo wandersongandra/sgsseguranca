@@ -45,6 +45,7 @@ import { useFormSubmit } from '@/hooks/useFormSubmit';
 import { toast } from 'sonner';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { isAiEnabled } from '@/lib/featureFlags';
+import { mergeSelectedRemovedOption } from '@/lib/removedCatalogOptions';
 import { cn } from '@/lib/utils';
 import { extractApiErrorMessage } from '@/lib/error-handler';
 import {
@@ -478,6 +479,7 @@ export function PtForm({ id }: PtFormProps) {
   
   const [aprs, setAprs] = useState<Apr[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
+  const [sitesLoadedCompanyId, setSitesLoadedCompanyId] = useState<string | null>(null);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [users, setUsers] = useState<User[]>([]);
 
@@ -629,7 +631,40 @@ export function PtForm({ id }: PtFormProps) {
   const workHot = watch('trabalho_quente');
   const workConfined = watch('espaco_confinado');
   const workExcavation = watch('escavacao');
-  const filteredSites = sites.filter(site => site.company_id === selectedCompanyId);
+  const activeCompanySites = useMemo(
+    () => sites.filter((site) => site.company_id === selectedCompanyId),
+    [selectedCompanyId, sites],
+  );
+  const filteredSites = useMemo(
+    () =>
+      mergeSelectedRemovedOption(
+        activeCompanySites,
+        currentPt?.site
+          ? {
+              ...currentPt.site,
+              id: currentPt.site.id || currentPt.site_id,
+              company_id: currentPt.company_id,
+            }
+          : null,
+        selectedSiteId,
+        Boolean(
+          selectedCompanyId && sitesLoadedCompanyId === selectedCompanyId,
+        ),
+        {
+          companyId: selectedCompanyId,
+          fallbackId: currentPt?.site_id,
+        },
+      ),
+    [
+      activeCompanySites,
+      currentPt?.company_id,
+      currentPt?.site,
+      currentPt?.site_id,
+      selectedCompanyId,
+      selectedSiteId,
+      sitesLoadedCompanyId,
+    ],
+  );
   const filteredAprs = aprs.filter(apr => apr.company_id === selectedCompanyId);
   const filteredUsers = users.filter(
     user => isUserVisibleForSite(user, selectedCompanyId, selectedSiteId),
@@ -1656,6 +1691,7 @@ export function PtForm({ id }: PtFormProps) {
         setSites((current) =>
           mergeTenantScopedEntities(requestCompanyId, current, nextSites),
         );
+        setSitesLoadedCompanyId(requestCompanyId);
       } catch (error) {
         if (!active || isAbortError(error)) return;
         logger.error('Erro ao carregar obras da PT:', error);

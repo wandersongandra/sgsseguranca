@@ -156,7 +156,7 @@ describe('RdosService', () => {
     DocumentVideosService,
     'listByDocument' | 'uploadForDocument' | 'getAccess' | 'removeFromDocument'
   >;
-  let siteScopedRepository: { exist: jest.Mock };
+  let siteScopedRepository: { findOne: jest.Mock };
   let userScopedRepository: { exist: jest.Mock };
 
   beforeEach(() => {
@@ -243,7 +243,7 @@ describe('RdosService', () => {
       },
     };
     siteScopedRepository = {
-      exist: jest.fn().mockResolvedValue(true),
+      findOne: jest.fn().mockResolvedValue({ id: 'site-1' }),
     };
     userScopedRepository = {
       exist: jest.fn().mockResolvedValue(true),
@@ -442,7 +442,7 @@ describe('RdosService', () => {
   });
 
   it('rejeita create quando o site nao pertence a empresa atual', async () => {
-    siteScopedRepository.exist.mockResolvedValue(false);
+    siteScopedRepository.findOne.mockResolvedValue(null);
 
     await expect(
       service.create({

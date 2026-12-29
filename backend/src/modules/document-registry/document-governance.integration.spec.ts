@@ -14,7 +14,10 @@ import { Apr, AprStatus } from '../aprs/entities/apr.entity';
 import { AprLog } from '../aprs/entities/apr-log.entity';
 import { AprRiskEvidence } from '../aprs/entities/apr-risk-evidence.entity';
 import { AprRiskItem } from '../aprs/entities/apr-risk-item.entity';
-import { Activity } from '../activities/entities/activity.entity';
+import {
+  Activity,
+  DocumentActivity,
+} from '../activities/entities/activity.entity';
 import type { AuditService } from '../audit-trail/audit.service';
 import { AuditLog } from '../audit-trail/entities/audit-log.entity';
 import { Audit } from '../audits/entities/audit.entity';
@@ -38,16 +41,16 @@ import { DocumentRegistryVersionEntry } from './entities/document-registry-versi
 import { DocumentRegistryService } from './document-registry.service';
 import { DocumentGovernanceService } from './document-governance.service';
 import type { ForensicTrailService } from '../forensic-trail/forensic-trail.service';
-import { Epi } from '../epis/entities/epi.entity';
-import { Machine } from '../machines/entities/machine.entity';
+import { DocumentEpi, Epi } from '../epis/entities/epi.entity';
+import { DocumentMachine, Machine } from '../machines/entities/machine.entity';
 import { Profile } from '../profiles/entities/profile.entity';
 import { Pt, PtStatus } from '../pts/entities/pt.entity';
 import { PtsService } from '../pts/pts.service';
-import { Risk } from '../risks/entities/risk.entity';
-import { Site } from '../sites/entities/site.entity';
+import { DocumentRisk, Risk } from '../risks/entities/risk.entity';
+import { DocumentSite, Site } from '../sites/entities/site.entity';
 import type { SignaturesService } from '../signatures/signatures.service';
-import { Tool } from '../tools/entities/tool.entity';
-import { User } from '../users/entities/user.entity';
+import { DocumentTool, Tool } from '../tools/entities/tool.entity';
+import { DocumentUser, User } from '../users/entities/user.entity';
 import type { WorkerOperationalStatusService } from '../users/worker-operational-status.service';
 
 bootstrapBackendTestEnvironment();
@@ -230,12 +233,19 @@ async function createIntegrationDataSource(schema: string) {
     entities: [
       Company,
       Profile,
+      DocumentSite,
       Site,
+      DocumentUser,
       User,
+      DocumentActivity,
       Activity,
+      DocumentRisk,
       Risk,
+      DocumentEpi,
       Epi,
+      DocumentTool,
       Tool,
+      DocumentMachine,
       Machine,
       Apr,
       AprLog,

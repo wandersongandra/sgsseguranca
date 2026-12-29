@@ -2229,4 +2229,46 @@ describe('DdsService', () => {
       expect.objectContaining({ companyId: 'company-1' }),
     );
   });
+
+  it('update: mantém a obra já vinculada após remoção no catálogo, e rejeita nova obra removida com 400', async () => {
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([]);
+    repository.findOne.mockResolvedValue({
+      id: 'dds-1',
+      company_id: 'company-1',
+      status: DdsStatus.RASCUNHO,
+      tema: 'DDS antigo',
+      conteudo: 'Conteudo inicial',
+      data: new Date('2026-03-14T08:00:00.000Z'),
+      site_id: 'site-removed',
+      facilitador_id: 'facilitador-1',
+      participants: [{ id: 'user-1' }],
+      is_modelo: false,
+    });
+    siteRepository.findOne.mockImplementation(
+      ({ withDeleted }: { withDeleted?: boolean } = {}) =>
+        Promise.resolve(
+          withDeleted
+            ? {
+                id: 'site-extra-removed',
+                deleted_at: new Date('2026-04-01T00:00:00.000Z'),
+              }
+            : null,
+        ),
+    );
+
+    await expect(
+      service.update('dds-1', {
+        tema: 'DDS atualizado mantendo obra removida',
+        site_id: 'site-removed',
+        confirm_signature_reset: true,
+      }),
+    ).resolves.toBeTruthy();
+
+    await expect(
+      service.update('dds-1', {
+        site_id: 'site-extra-removed',
+        confirm_signature_reset: true,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
 });

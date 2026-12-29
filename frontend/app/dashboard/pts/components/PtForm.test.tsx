@@ -108,7 +108,7 @@ jest.mock('./BasicInfoSection', () => ({
     onAprChange,
   }: {
     filteredAprs: Array<{ id: string }>;
-    filteredSites: Array<{ id: string }>;
+    filteredSites: Array<{ id: string; nome?: string; isRemoved?: boolean }>;
     filteredUsers: Array<{ id: string }>;
     onCompanyChange: (companyId: string) => void;
     onAprChange?: (aprId: string) => void;
@@ -125,6 +125,16 @@ jest.mock('./BasicInfoSection', () => ({
         <div>Altura atual: {String(Boolean(watch('trabalho_altura')))}</div>
         <div>APRs disponíveis: {filteredAprs.map((item) => item.id).join(',')}</div>
         <div>Obras disponíveis: {filteredSites.map((item) => item.id).join(',')}</div>
+        <div>
+          Obras rotuladas:{' '}
+          {filteredSites
+            .map((item) =>
+              item.isRemoved
+                ? `${item.nome || item.id} (removido)`
+                : item.nome || item.id,
+            )
+            .join(',')}
+        </div>
         <div>Usuários disponíveis: {filteredUsers.map((item) => item.id).join(',')}</div>
         <button
           type="button"
@@ -1025,5 +1035,35 @@ describe('PtForm', () => {
     expect(
       screen.queryByText(/Enviar documento por e-mail/i),
     ).not.toBeInTheDocument();
+  });
+
+  it('mantém obra removida disponível com "(removido)" até ser desselecionada', async () => {
+    findPt.mockResolvedValue({
+      ...makePtFixture('pt-removed-site', 'company-1', 'site-removed'),
+      site: {
+        id: 'site-removed',
+        nome: 'Obra Demolida',
+        company_id: 'company-1',
+        deleted_at: '2026-01-01T00:00:00.000Z',
+      },
+    });
+    findSitesPaginated.mockResolvedValue({
+      data: [{ id: 'site-b', nome: 'Obra Ativa B', company_id: 'company-1' }],
+    });
+    findSite.mockRejectedValue(new Error('Not Found'));
+
+    render(<PtForm id="pt-removed-site" />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Obra atual: site-removed')).toBeInTheDocument();
+      expect(screen.getByText(/Obra Demolida \(removido\)/)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Selecionar obra 2' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Obra atual: site-b')).toBeInTheDocument();
+      expect(screen.queryByText(/Obra Demolida \(removido\)/)).not.toBeInTheDocument();
+    });
   });
 });

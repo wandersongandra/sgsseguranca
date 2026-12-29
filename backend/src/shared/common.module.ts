@@ -26,6 +26,12 @@ import { DocumentRetainedName } from './entities/document-retained-name.entity';
 import { DocumentRegistryEntry } from '../modules/document-registry/entities/document-registry.entity';
 import { Company } from '../modules/companies/entities/company.entity';
 import { DocumentUser } from '../modules/users/entities/user.entity';
+import { DocumentSite } from '../modules/sites/entities/site.entity';
+import { DocumentRisk } from '../modules/risks/entities/risk.entity';
+import { DocumentEpi } from '../modules/epis/entities/epi.entity';
+import { DocumentTool } from '../modules/tools/entities/tool.entity';
+import { DocumentMachine } from '../modules/machines/entities/machine.entity';
+import { DocumentActivity } from '../modules/activities/entities/activity.entity';
 import { StorageModule as CommonStorageModule } from './storage/storage.module';
 import { ForensicTrailModule } from '../modules/forensic-trail/forensic-trail.module';
 import { ForensicAuditInterceptor } from './interceptors/forensic-audit.interceptor';
@@ -49,8 +55,14 @@ import { FileInspectionModule } from './security/file-inspection.module';
       PublicValidationGrant,
       DocumentRegistryEntry,
       Company,
-      // Alvo das relações de pessoa de todo documento, na API e no worker.
+      // Alvo das relações de pessoa e catálogo de todo documento, na API e no worker.
       DocumentUser,
+      DocumentSite,
+      DocumentRisk,
+      DocumentEpi,
+      DocumentTool,
+      DocumentMachine,
+      DocumentActivity,
       DocumentRetainedName,
     ]),
   ],
