@@ -129,61 +129,19 @@ export const EmergencyRescueSection = ({
       </div>
 
       {espacoConfinado && (
-        <div className="mt-4 rounded-lg border border-[var(--ds-color-warning-border)] bg-[color:var(--ds-color-warning-subtle)]/40 p-4">
-          <p className="mb-3 text-sm font-semibold text-[var(--ds-color-text-primary)]">
-            Vigia designado (NR-33)
-            <span className="text-[var(--ds-color-danger)]"> *</span>
+        <div className="mt-4 rounded-lg border border-[var(--ds-color-info-border)] bg-[color:var(--ds-color-info-subtle)]/35 p-4 text-xs text-[var(--ds-color-text-secondary)]">
+          <p className="font-semibold text-[var(--ds-color-text-primary)]">
+            Supervisores de entrada e vigias (NR-33)
           </p>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div>
-              <label htmlFor="pt-vigia_user_id" className="mb-1 block text-xs font-medium text-[var(--ds-color-text-secondary)]">
-                Usuário do sistema
-              </label>
-              <select
-                id="pt-vigia_user_id"
-                value={vigiaUserId}
-                onChange={(event) => {
-                  setValue('vigia_user_id', event.target.value, {
-                    shouldValidate: true,
-                  });
-                  if (event.target.value) {
-                    setValue('vigia_nome', '', { shouldValidate: true });
-                  }
-                }}
-                className={inputClassName(false)}
-              >
-                <option value="">Selecione o vigia...</option>
-                {users.map((user) => (
-                  <option key={user.id} value={user.id}>
-                    {user.nome}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="pt-vigia_nome" className="mb-1 block text-xs font-medium text-[var(--ds-color-text-secondary)]">
-                Ou nome do vigia (externo)
-              </label>
-              <input
-                id="pt-vigia_nome"
-                value={vigiaNome}
-                onChange={(event) => {
-                  setValue('vigia_nome', event.target.value, {
-                    shouldValidate: true,
-                  });
-                  if (event.target.value.trim()) {
-                    setValue('vigia_user_id', '', { shouldValidate: true });
-                  }
-                }}
-                maxLength={200}
-                placeholder="Nome completo do vigia"
-                className={inputClassName(Boolean(fieldError('vigia_nome')))}
-              />
-            </div>
-          </div>
-          {fieldError('vigia_nome') && (
-            <p className="mt-2 text-xs text-[var(--ds-color-danger)]">
-              {fieldError('vigia_nome')}
+          <p className="mt-1">
+            Para PETs em espaço confinado, os supervisores de entrada, vigias e trabalhadores autorizados devem ser vinculados no cadastro (sem nome livre) e assinar na etapa Equipe.
+          </p>
+          {(vigiaUserId || vigiaNome) && (
+            <p className="mt-2 font-medium text-[var(--ds-color-text-primary)]">
+              Vigia legado (registro anterior):{' '}
+              {vigiaNome ||
+                users.find((u) => u.id === vigiaUserId)?.nome ||
+                vigiaUserId}
             </p>
           )}
         </div>

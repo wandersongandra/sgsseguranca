@@ -42,9 +42,11 @@ interface PtsTableRowProps {
   onApprove: (id: string) => void;
   onReject: (id: string) => void;
   onFinalize: (id: string) => void;
+  onExtend?: (id: string) => void;
   approvingId: string | null;
   rejectingId: string | null;
   finalizingId: string | null;
+  extendingId?: string | null;
   approvalReviewLoadingId: string | null;
   approvalIssue?: PtApprovalBlockedPayload;
   approvalReview?: PtApprovalReview;
@@ -127,9 +129,11 @@ export const PtsTableRow = React.memo(
     onApprove,
     onReject,
     onFinalize,
+    onExtend,
     approvingId,
     rejectingId,
     finalizingId,
+    extendingId,
     approvalReviewLoadingId,
     approvalIssue,
     approvalReview,
@@ -145,6 +149,10 @@ export const PtsTableRow = React.memo(
     const isAwaitingApproval = pt.status === 'Pendente';
     const isFinalizable = pt.status === 'Aprovada' || pt.status === 'Expirada';
     const isEditable = pt.status === 'Pendente';
+    const canEmitGovernedPdf =
+      !pt.pdf_file_key &&
+      Boolean(onEmitGovernedPdf) &&
+      (pt.espaco_confinado ? pt.status === 'Encerrada' : isApproved);
     const canManagePt = hasPermission(Permission.CAN_MANAGE_PT);
     const canManageMail = hasPermission(Permission.CAN_MANAGE_MAIL);
 
@@ -153,6 +161,7 @@ export const PtsTableRow = React.memo(
     const isApproving = approvingId === pt.id;
     const isRejecting = rejectingId === pt.id;
     const isFinalizing = finalizingId === pt.id;
+    const isExtending = extendingId === pt.id;
     const isPreparingApproval = approvalReviewLoadingId === pt.id;
 
     return (
@@ -162,6 +171,7 @@ export const PtsTableRow = React.memo(
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="font-medium text-[var(--ds-color-text-primary)]">{pt.numero}</div>
+                {pt.espaco_confinado ? <Badge variant="info">PET</Badge> : null}
                 {isAwaitingApproval && approvalIssue ? (
                   <Badge variant="warning">Aprovação bloqueada</Badge>
                 ) : null}
@@ -238,17 +248,29 @@ export const PtsTableRow = React.memo(
               >
                 <Download className="h-4 w-4" aria-hidden="true" />
               </Button>
-              {isApproved && !pt.pdf_file_key && onEmitGovernedPdf ? (
+              {canEmitGovernedPdf ? (
                 <Button
                   type="button"
                   size="icon"
                   variant="ghost"
                   loading={emittingPdfId === pt.id}
-                  onClick={() => onEmitGovernedPdf(pt.id)}
+                  onClick={() => onEmitGovernedPdf?.(pt.id)}
                   aria-label="Emitir PDF final governado"
                   title="Emitir PDF final governado"
                 >
                   <FileText className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              ) : null}
+              {pt.espaco_confinado && isApproved && canApprovePt && onExtend ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  loading={isExtending}
+                  onClick={() => onExtend(pt.id)}
+                  title="Prorrogar validade da PET (NR-33)"
+                >
+                  Prorrogar
                 </Button>
               ) : null}
               {isAwaitingApproval && canApprovePt ? (

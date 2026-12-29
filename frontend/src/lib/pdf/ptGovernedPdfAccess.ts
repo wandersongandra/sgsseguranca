@@ -27,13 +27,18 @@ export function resolvePtPdfActionAccess(
   status: string,
   entityFileKey: string | null | undefined,
   access: PtPdfAccessResponse,
+  espacoConfinado = false,
 ): PtPdfActionResolution {
   if (isReadyPtPdfAccess(access)) {
     return { mode: 'stored', access };
   }
 
+  const canPreviewDraft =
+    status === 'Pendente' ||
+    (Boolean(espacoConfinado) && (status === 'Aprovada' || status === 'Expirada'));
+
   if (
-    status === 'Pendente' &&
+    canPreviewDraft &&
     !entityFileKey &&
     !access.hasFinalPdf &&
     access.availability === 'not_emitted' &&
@@ -57,9 +62,13 @@ export function canIssueInitialPtFinalPdf(
   status: string,
   entityFileKey: string | null | undefined,
   access: PtPdfAccessResponse,
+  espacoConfinado = false,
 ): boolean {
+  const allowedStatus = espacoConfinado
+    ? status === 'Encerrada'
+    : status === 'Aprovada';
   return (
-    status === 'Aprovada' &&
+    allowedStatus &&
     !entityFileKey &&
     !access.hasFinalPdf &&
     access.availability === 'not_emitted' &&

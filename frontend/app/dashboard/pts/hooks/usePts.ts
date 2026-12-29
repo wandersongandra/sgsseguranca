@@ -9,6 +9,8 @@ import {
   PtApprovalRules,
   PtAnalyticsOverview,
   PtCondicaoArea,
+  PtExtensionPayload,
+  PtMotivoEncerramentoPet,
   ptsService,
 } from '@/services/ptsService';
 import { aiService } from '@/services/aiService';
@@ -138,7 +140,12 @@ async function getPtPdfActionAccessOrReport(
     return null;
   }
 
-  const resolution = resolvePtPdfActionAccess(pt.status, pt.pdf_file_key, access);
+  const resolution = resolvePtPdfActionAccess(
+    pt.status,
+    pt.pdf_file_key,
+    access,
+    pt.espaco_confinado,
+  );
   if (resolution.mode === 'stored' || resolution.mode === 'draft') {
     return resolution;
   }
@@ -189,6 +196,8 @@ export function usePts() {
   const [approvalReviewLoadingId, setApprovalReviewLoadingId] = useState<string | null>(null);
   const [finalizingId, setFinalizingId] = useState<string | null>(null);
   const [closingPt, setClosingPt] = useState<Pt | null>(null);
+  const [extendingId, setExtendingId] = useState<string | null>(null);
+  const [extendingPt, setExtendingPt] = useState<Pt | null>(null);
   const [approvalReviewById, setApprovalReviewById] = useState<Record<string, PtApprovalReview>>(
     {},
   );
@@ -244,6 +253,8 @@ export function usePts() {
       setRejectTargetId(null);
       setFinalizingId(null);
       setClosingPt(null);
+      setExtendingId(null);
+      setExtendingPt(null);
       setConfirmDeleteId(null);
       setDeleteLoading(false);
       setEmittingPdfId(null);
@@ -456,6 +467,20 @@ export function usePts() {
               roleLabel: 'Responsável',
             }
           : null,
+        ...(Array.isArray(pt.supervisores_entrada)
+          ? pt.supervisores_entrada.map((sup) => ({
+              id: sup.id,
+              nome: sup.nome,
+              roleLabel: 'Supervisor de entrada',
+            }))
+          : []),
+        ...(Array.isArray(pt.vigias)
+          ? pt.vigias.map((vigia) => ({
+              id: vigia.id,
+              nome: vigia.nome,
+              roleLabel: 'Vigia',
+            }))
+          : []),
         ...(Array.isArray(pt.executantes)
           ? pt.executantes.map((executante) => ({
               id: executante.id,
@@ -532,16 +557,33 @@ export function usePts() {
             .map((executante) => executante.id)
             .filter((userId): userId is string => Boolean(userId))
         : [];
-      const signedExecutanteIds = new Set(
+      const selectedSupervisorIds = Array.isArray(pt.supervisores_entrada)
+        ? pt.supervisores_entrada
+            .map((u) => u.id)
+            .filter((userId): userId is string => Boolean(userId))
+        : [];
+      const selectedVigiaIds = Array.isArray(pt.vigias)
+        ? pt.vigias
+            .map((u) => u.id)
+            .filter((userId): userId is string => Boolean(userId))
+        : [];
+      const requiredSignerIds = pt.espaco_confinado
+        ? Array.from(
+            new Set([
+              ...selectedSupervisorIds,
+              ...selectedVigiaIds,
+              ...selectedExecutanteIds,
+            ]),
+          )
+        : selectedExecutanteIds;
+      const signedIds = new Set(
         signatures
           .map((signature) => signature.user_id)
-          .filter((userId): userId is string => Boolean(userId))
-          .filter((userId) => selectedExecutanteIds.includes(userId)),
+          .filter((userId): userId is string => Boolean(userId)),
       );
-      const pendingSignatures = Math.max(
-        0,
-        selectedExecutanteIds.length - signedExecutanteIds.size,
-      );
+      const pendingSignatures = requiredSignerIds.filter(
+        (userId) => !signedIds.has(userId),
+      ).length;
 
       const checklistReadiness = evaluatePtChecklistReadiness(pt);
       const { blockers, blockerTargets } = buildBasicApprovalBlockers(
@@ -562,12 +604,33 @@ export function usePts() {
           });
         });
 
-      // Avisos NR-33/registro fotográfico — não bloqueiam a aprovação porque a
-      // medição inicial e as fotos 'durante'/'depois' ocorrem após a liberação.
-      if (pt.espaco_confinado && !pt.medicoes_atmosfericas?.length) {
-        warnings.push(
-          'Espaço confinado sem medição atmosférica registrada (NR-33). Registre a leitura inicial antes da entrada.',
-        );
+      if (pt.espaco_confinado) {
+        if (!pt.identificacao_espaco_confinado?.trim()) {
+          const msg = 'PET exige identificação do espaço confinado (NR-33).';
+          blockers.push(msg);
+          blockerTargets[msg] = PT_BLOCKER_KEY_TO_FOCUS.site;
+        }
+        if (!pt.objetivo_entrada?.trim()) {
+          const msg = 'PET exige o objetivo da entrada (NR-33).';
+          blockers.push(msg);
+          blockerTargets[msg] = PT_BLOCKER_KEY_TO_FOCUS.title;
+        }
+        if (selectedSupervisorIds.length === 0) {
+          const msg = 'PET exige ao menos um supervisor de entrada vinculado (NR-33).';
+          blockers.push(msg);
+          blockerTargets[msg] = PT_BLOCKER_KEY_TO_FOCUS.executantes;
+        }
+        if (selectedVigiaIds.length === 0) {
+          const msg = 'PET exige ao menos um vigia vinculado (NR-33).';
+          blockers.push(msg);
+          blockerTargets[msg] = PT_BLOCKER_KEY_TO_FOCUS.executantes;
+        }
+        if (!pt.medicoes_atmosfericas?.length) {
+          const msg =
+            'PET sem medição atmosférica inicial registrada pelo supervisor de entrada (NR-33).';
+          blockers.push(msg);
+          blockerTargets[msg] = PT_BLOCKER_KEY_TO_FOCUS.nr33;
+        }
       }
       if (!pt.fotos_evidencia?.some((foto) => foto.fase === 'antes')) {
         warnings.push('Nenhuma foto "antes da atividade" anexada como evidência da área.');
@@ -635,9 +698,11 @@ export function usePts() {
       try {
         const pt = await ptsService.findOne(id);
         const access = await ptsService.getPdfAccess(pt.id);
-        if (!canIssueInitialPtFinalPdf(pt.status, pt.pdf_file_key, access)) {
+        if (!canIssueInitialPtFinalPdf(pt.status, pt.pdf_file_key, access, pt.espaco_confinado)) {
           toast.error(
-            `PT ${id}: a emissão inicial exige status Aprovada e confirmação de que não existe PDF final registrado.`,
+            pt.espaco_confinado
+              ? `PET ${id}: a emissão do PDF final exige status Encerrada.`
+              : `PT ${id}: a emissão inicial exige status Aprovada e confirmação de que não existe PDF final registrado.`,
           );
           return;
         }
@@ -866,6 +931,7 @@ export function usePts() {
   const confirmFinalize = useCallback(
     async (payload: {
       condicao_area: PtCondicaoArea;
+      motivo_encerramento?: PtMotivoEncerramentoPet;
       data_hora_real_fim?: string;
       observacoes?: string;
     }) => {
@@ -899,6 +965,41 @@ export function usePts() {
       loadPts,
       releaseMutation,
     ],
+  );
+
+  const handleExtend = useCallback(
+    async (id: string) => {
+      try {
+        const full = await ptsService.findOne(id);
+        setExtendingPt(full);
+      } catch (error) {
+        handleApiError(error, 'PET');
+      }
+    },
+    [],
+  );
+
+  const confirmExtend = useCallback(
+    async (payload: PtExtensionPayload) => {
+      const target = extendingPt;
+      if (!target) return;
+      const mutationKey = `extend:${target.id}`;
+      if (!acquireMutation(mutationKey)) return;
+      setExtendingId(target.id);
+      try {
+        await ptsService.extend(target.id, payload);
+        toast.success('PET prorrogada com sucesso.');
+        setExtendingPt(null);
+        await loadPts();
+        void loadOverview();
+      } catch (error) {
+        handleApiError(error, 'PET');
+      } finally {
+        releaseMutation(mutationKey);
+        setExtendingId((current) => (current === target.id ? null : current));
+      }
+    },
+    [acquireMutation, extendingPt, loadOverview, loadPts, releaseMutation],
   );
 
   // Filtering is now server-side — pts already contains the filtered page
@@ -956,6 +1057,11 @@ export function usePts() {
     closingPt,
     setClosingPt,
     confirmFinalize,
+    handleExtend,
+    extendingId,
+    extendingPt,
+    setExtendingPt,
+    confirmExtend,
     loadPts,
   };
 }

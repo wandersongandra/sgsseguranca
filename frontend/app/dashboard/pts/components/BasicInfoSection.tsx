@@ -8,6 +8,7 @@ import type { Site } from '@/services/sitesService';
 import type { Apr } from '@/services/aprsService';
 import type { User } from '@/services/usersService';
 import { cn } from '@/lib/utils';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { PtFormData } from './pt-schema-and-data';
 import { isAiEnabled } from '@/lib/featureFlags';
@@ -23,6 +24,7 @@ type BasicInfoSectionProps = {
   filteredAprs: Apr[];
   filteredUsers: User[];
   analyzing: boolean;
+  jornadaHoras?: number;
   onAiAnalysis: () => void;
   onCompanyChange?: (companyId: string) => void;
   onAprChange?: (aprId: string) => void;
@@ -34,6 +36,7 @@ export function BasicInfoSection({
   filteredAprs,
   filteredUsers,
   analyzing,
+  jornadaHoras = 8,
   onAiAnalysis,
   onCompanyChange,
   onAprChange,
@@ -48,6 +51,7 @@ export function BasicInfoSection({
 
   const companyId = watch('company_id');
   const siteId = watch('site_id');
+  const espacoConfinado = watch('espaco_confinado');
   useRhfSelectReconciliation('site_id', filteredSites, getValues, setValue);
   const currentStatus = watch('status') || 'Pendente';
   const statusOptions = useMemo(() => [currentStatus], [currentStatus]);
@@ -70,9 +74,12 @@ export function BasicInfoSection({
     <div className="ds-form-section">
       <div className="mb-6 flex items-start justify-between gap-4">
         <div>
-          <h2 className="flex items-center gap-2 text-lg font-semibold text-[var(--ds-color-text-primary)]">
-            Dados Básicos da PT
+          <h2 className="flex flex-wrap items-center gap-2 text-lg font-semibold text-[var(--ds-color-text-primary)]">
+            {espacoConfinado
+              ? 'Dados Básicos da PET (NR-33)'
+              : 'Dados Básicos da PT'}
             <span className="h-2 w-2 rounded-full bg-[var(--ds-color-action-primary)]"></span>
+            {espacoConfinado ? <Badge variant="info">PET</Badge> : null}
           </h2>
           <p className="mt-1 text-sm text-[var(--ds-color-text-primary)]">
             Preencha os dados principais para emissão da Permissão de Trabalho.
@@ -178,6 +185,66 @@ export function BasicInfoSection({
           )}
         </div>
 
+        {espacoConfinado && (
+          <>
+            <div>
+              <label
+                htmlFor="pt-identificacao-espaco-confinado"
+                className="block text-sm font-semibold text-[var(--ds-color-text-primary)] mb-1"
+              >
+                Identificação do espaço confinado{' '}
+                <span className="text-[var(--ds-color-danger)]">*</span>
+              </label>
+              <input
+                id="pt-identificacao-espaco-confinado"
+                {...register('identificacao_espaco_confinado')}
+                maxLength={500}
+                aria-invalid={errors.identificacao_espaco_confinado ? 'true' : undefined}
+                placeholder="Ex: Tanque TK-04 / Poço de visita PV-12"
+                className={cn(
+                  'w-full rounded-lg border px-3 py-2 text-sm motion-safe:transition-all focus:ring-2 focus:ring-[var(--ds-color-focus-ring)] focus:outline-none',
+                  errors.identificacao_espaco_confinado
+                    ? 'border-[var(--ds-color-danger)] bg-[color:var(--ds-color-danger-subtle)]'
+                    : 'border-[var(--ds-color-border-default)] focus:border-[var(--ds-color-focus)]',
+                )}
+              />
+              {errors.identificacao_espaco_confinado && (
+                <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
+                  {getErrorMessage('identificacao_espaco_confinado')}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="pt-objetivo-entrada"
+                className="block text-sm font-semibold text-[var(--ds-color-text-primary)] mb-1"
+              >
+                Objetivo da entrada{' '}
+                <span className="text-[var(--ds-color-danger)]">*</span>
+              </label>
+              <input
+                id="pt-objetivo-entrada"
+                {...register('objetivo_entrada')}
+                maxLength={1000}
+                aria-invalid={errors.objetivo_entrada ? 'true' : undefined}
+                placeholder="Ex: Inspeção interna, limpeza técnica e medição de espessura"
+                className={cn(
+                  'w-full rounded-lg border px-3 py-2 text-sm motion-safe:transition-all focus:ring-2 focus:ring-[var(--ds-color-focus-ring)] focus:outline-none',
+                  errors.objetivo_entrada
+                    ? 'border-[var(--ds-color-danger)] bg-[color:var(--ds-color-danger-subtle)]'
+                    : 'border-[var(--ds-color-border-default)] focus:border-[var(--ds-color-focus)]',
+                )}
+              />
+              {errors.objetivo_entrada && (
+                <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
+                  {getErrorMessage('objetivo_entrada')}
+                </p>
+              )}
+            </div>
+          </>
+        )}
+
         <div>
           <label htmlFor="pt-data-hora-inicio" className="block text-sm font-semibold text-[var(--ds-color-text-primary)] mb-1">
             Início <span className="text-[var(--ds-color-danger)]">*</span>
@@ -208,6 +275,11 @@ export function BasicInfoSection({
               errors.data_hora_fim ? 'border-[var(--ds-color-danger)] bg-[color:var(--ds-color-danger-subtle)]' : 'border-[var(--ds-color-border-default)] focus:border-[var(--ds-color-focus)]',
             )}
           />
+          {espacoConfinado && (
+            <p className="mt-1 text-[11px] text-[var(--ds-color-text-secondary)]">
+              Validade inicial limitada à jornada da empresa ({jornadaHoras}h). Prorrogações até 24h totais (NR-33).
+            </p>
+          )}
         </div>
 
         <div>

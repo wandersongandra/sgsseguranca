@@ -116,15 +116,62 @@ export interface PtSignatureInput {
   type: string;
 }
 
+export type PtAtmosphericReadingTipo = 'inicial' | 'durante';
+
+export const PT_MOTIVOS_ENCERRAMENTO_PET = [
+  'Atividades concluídas',
+  'Condição não prevista',
+  'Saída de todos os trabalhadores do espaço confinado',
+  'Substituição de vigia por outro não relacionado na PET',
+] as const;
+
+export type PtMotivoEncerramentoPet =
+  (typeof PT_MOTIVOS_ENCERRAMENTO_PET)[number];
+
 export interface PtAtmosphericReading {
   id: string;
+  tipo?: PtAtmosphericReadingTipo;
   hora: string;
   oxigenio: number;
   inflamaveis_lel: number;
   co: number;
   h2s: number;
   instrumento: string;
-  responsavel: string;
+  calibracao_valida_ate?: string | null;
+  medido_por_id?: string | null;
+  registrado_em?: string | null;
+  responsavel?: string;
+}
+
+export interface PtProrrogacao {
+  id: string;
+  pt_id: string;
+  prorrogado_por_id: string;
+  prorrogado_por?: User;
+  data_hora_fim_anterior: string;
+  nova_data_hora_fim: string;
+  mesmas_atividades_e_riscos: boolean;
+  intervalos_parada_retomada: string;
+  mesmos_trabalhadores_vigias_supervisores: boolean;
+  continuidade_e_substituicoes: string;
+  monitoramento_continuo_atmosfera: boolean;
+  presenca_continua_vigia: boolean;
+  medidas_prevencao_reavaliadas: boolean;
+  leitura_id?: string | null;
+  created_at: string;
+}
+
+export interface PtExtensionPayload {
+  nova_data_hora_fim: string;
+  mesmas_atividades_e_riscos: boolean;
+  intervalos_parada_retomada: string;
+  mesmos_trabalhadores_vigias_supervisores: boolean;
+  continuidade_e_substituicoes: string;
+  monitoramento_continuo_atmosfera: boolean;
+  presenca_continua_vigia: boolean;
+  medidas_prevencao_reavaliadas: boolean;
+  leitura_id?: string;
+  nova_leitura?: PtAtmosphericReading;
 }
 
 export type PtChecklistAttachmentField =
@@ -168,6 +215,11 @@ export interface Pt {
   apr_id?: string;
   responsavel_id: string;
   executantes: User[];
+  supervisores_entrada?: User[];
+  vigias?: User[];
+  prorrogacoes?: PtProrrogacao[];
+  identificacao_espaco_confinado?: string | null;
+  objetivo_entrada?: string | null;
   trabalho_altura: boolean;
   espaco_confinado: boolean;
   trabalho_quente: boolean;
@@ -251,6 +303,7 @@ export interface Pt {
   encerrado_por?: { nome: string };
   data_hora_real_fim?: string;
   condicao_area_encerramento?: PtCondicaoArea;
+  motivo_encerramento?: PtMotivoEncerramentoPet | null;
   observacoes_encerramento?: string;
   auditado_por_id?: string;
   data_auditoria?: string;
@@ -280,6 +333,13 @@ export interface PtApprovalRules {
   blockWorkerWithoutValidMedicalExam: boolean;
   blockWorkerWithExpiredBlockingTraining: boolean;
   requireAtLeastOneExecutante: boolean;
+  petJornadaHoras?: number;
+  petValidadeMedicaoInicialMinutos?: number;
+  petO2MinPercent?: number;
+  petO2MaxPercent?: number;
+  petMaxLelPercent?: number;
+  petMaxCoPpm?: number;
+  petMaxH2sPpm?: number;
 }
 
 export type PtPdfAccessResponse = GovernedPdfAccessResponse;
@@ -366,6 +426,23 @@ function normalizeApprovalRulesOptional(
     blockWorkerWithoutValidMedicalExam: rules.blockWorkerWithoutValidMedicalExam ?? false,
     blockWorkerWithExpiredBlockingTraining: rules.blockWorkerWithExpiredBlockingTraining ?? true,
     requireAtLeastOneExecutante: rules.requireAtLeastOneExecutante ?? false,
+    ...(typeof rules.petJornadaHoras === 'number'
+      ? { petJornadaHoras: rules.petJornadaHoras }
+      : {}),
+    ...(typeof rules.petValidadeMedicaoInicialMinutos === 'number'
+      ? { petValidadeMedicaoInicialMinutos: rules.petValidadeMedicaoInicialMinutos }
+      : {}),
+    ...(typeof rules.petO2MinPercent === 'number'
+      ? { petO2MinPercent: rules.petO2MinPercent }
+      : {}),
+    ...(typeof rules.petO2MaxPercent === 'number'
+      ? { petO2MaxPercent: rules.petO2MaxPercent }
+      : {}),
+    ...(typeof rules.petMaxLelPercent === 'number'
+      ? { petMaxLelPercent: rules.petMaxLelPercent }
+      : {}),
+    ...(typeof rules.petMaxCoPpm === 'number' ? { petMaxCoPpm: rules.petMaxCoPpm } : {}),
+    ...(typeof rules.petMaxH2sPpm === 'number' ? { petMaxH2sPpm: rules.petMaxH2sPpm } : {}),
   };
 }
 
@@ -444,7 +521,11 @@ export const ptsService = {
   },
 
   create: async (
-    data: Omit<Partial<Pt>, 'executantes'> & { executantes?: string[] },
+    data: Omit<Partial<Pt>, 'executantes' | 'supervisores_entrada' | 'vigias'> & {
+      executantes?: string[];
+      supervisores_entrada?: string[];
+      vigias?: string[];
+    },
     options?: { allowOfflineQueue?: boolean },
   ) => {
     const payload = omitCompanyId(data);
@@ -487,7 +568,11 @@ export const ptsService = {
 
   update: async (
     id: string,
-    data: Omit<Partial<Pt>, 'executantes'> & { executantes?: string[] },
+    data: Omit<Partial<Pt>, 'executantes' | 'supervisores_entrada' | 'vigias'> & {
+      executantes?: string[];
+      supervisores_entrada?: string[];
+      vigias?: string[];
+    },
     options?: { allowOfflineQueue?: boolean },
   ) => {
     const payload = omitCompanyId(data);
@@ -575,6 +660,7 @@ export const ptsService = {
     id: string,
     payload: {
       condicao_area: PtCondicaoArea;
+      motivo_encerramento?: PtMotivoEncerramentoPet;
       data_hora_real_fim?: string;
       observacoes?: string;
     },
@@ -583,6 +669,11 @@ export const ptsService = {
       const response = await api.post<Pt>(`/pts/${id}/finalize`, payload);
       return response.data;
     });
+  },
+
+  extend: async (id: string, payload: PtExtensionPayload) => {
+    const response = await api.post<Pt>(`/pts/${id}/extend`, payload);
+    return response.data;
   },
 
   attachEvidencePhoto: async (

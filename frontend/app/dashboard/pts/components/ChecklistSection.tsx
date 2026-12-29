@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { safeExternalArtifactUrl } from '@/lib/security/safe-external-url';
 import {
+  PT_CHECKLIST_CATALOG,
   classifyPtChecklistItem,
   findPtQuestionDefinition,
   isPtQuestionRequired,
@@ -231,7 +232,9 @@ function resolveChecklistItemUiState(
   const parentIsNA = Boolean(
     def?.dependsOn && parentAnswer === normalizePtAnswerText(def.dependsOn.notApplicableWhenAnswer),
   );
-  const naBlockedByParent = Boolean(def?.dependsOn && parentAnswer === 'sim');
+  const naBlockedByParent = Boolean(
+    def?.dependsOn && parentAnswer === normalizePtAnswerText(def.dependsOn.requiredWhenAnswer),
+  );
   const classification = classifyPtChecklistItem(name, field, {
     pt: { espaco_confinado: workConfined },
     itemsById,
@@ -393,13 +396,15 @@ const ChecklistSection: React.FC<ChecklistSectionProps> = ({
     setValue(`${name}.${index}.resposta` as Path<PtFormData>, responseValue as never, {
       shouldValidate: true,
     });
-    if (name !== 'trabalho_altura_checklist') return;
-    if (itemId !== 'proximidade_energia_presente') return;
+    const dependentDef = PT_CHECKLIST_CATALOG[name].find(
+      (candidate) => candidate.dependsOn?.questionId === itemId,
+    );
+    if (!dependentDef?.dependsOn) return;
     const domainItems = (getValues(name) as ChecklistItem[] | undefined) ?? [];
-    const depIndex = domainItems.findIndex((entry) => entry?.id === 'desligamento_nr10_realizado');
+    const depIndex = domainItems.findIndex((entry) => entry?.id === dependentDef.id);
     if (depIndex < 0) return;
 
-    if (responseValue === 'Não') {
+    if (responseValue === dependentDef.dependsOn.notApplicableWhenAnswer) {
       setValue(`${name}.${depIndex}.resposta` as Path<PtFormData>, 'Não aplicável' as never, {
         shouldValidate: true,
       });
@@ -407,7 +412,10 @@ const ChecklistSection: React.FC<ChecklistSectionProps> = ({
     }
 
     const depItem = domainItems[depIndex];
-    if (responseValue === 'Sim' && depItem?.resposta === 'Não aplicável') {
+    if (
+      responseValue === dependentDef.dependsOn.requiredWhenAnswer &&
+      depItem?.resposta === 'Não aplicável'
+    ) {
       setValue(`${name}.${depIndex}.resposta` as Path<PtFormData>, undefined as never, {
         shouldValidate: true,
       });

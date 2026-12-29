@@ -226,12 +226,12 @@ function validateSpecialNaAnswer(
 
   if (
     def?.dependsOn &&
-    normalizePtAnswerText(itemsById.get(def.dependsOn.questionId)?.resposta) === 'sim'
+    normalizePtAnswerText(itemsById.get(def.dependsOn.questionId)?.resposta) ===
+      normalizePtAnswerText(def.dependsOn.requiredWhenAnswer)
   ) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message:
-        'Este item se aplica porque a atividade está próxima a linhas ou equipamentos energizados.',
+      message: `Este item ${def.dependsOn.notApplicableBlockedReason}`,
       path: [field, index, 'resposta'],
     });
     return true;
@@ -309,6 +309,119 @@ function validateChecklistArrayForForm(
   );
 }
 
+function getTodaySaoPauloDateKey(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function validatePetFieldsForForm(
+  data: {
+    espaco_confinado: boolean;
+    identificacao_espaco_confinado?: string;
+    objetivo_entrada?: string;
+    contato_emergencia?: string;
+    plano_resgate?: string;
+    executantes?: string[];
+    supervisores_entrada?: string[];
+    vigias?: string[];
+    medicoes_atmosfericas?: Array<{
+      tipo?: 'inicial' | 'durante';
+      calibracao_valida_ate?: string | null;
+      registrado_em?: string | null;
+    }>;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  if (!data.espaco_confinado) {
+    return;
+  }
+  const requiredStrings: Array<[string | undefined, string, string]> = [
+    [
+      data.identificacao_espaco_confinado,
+      'identificacao_espaco_confinado',
+      'Informe a identificação do espaço confinado (NR-33).',
+    ],
+    [
+      data.objetivo_entrada,
+      'objetivo_entrada',
+      'Informe o objetivo da entrada no espaço confinado (NR-33).',
+    ],
+    [
+      data.contato_emergencia,
+      'contato_emergencia',
+      'Informe o contato de emergência (obrigatório para PET NR-33).',
+    ],
+    [
+      data.plano_resgate,
+      'plano_resgate',
+      'Descreva o plano de resgate (obrigatório para PET NR-33).',
+    ],
+  ];
+  for (const [value, path, message] of requiredStrings) {
+    if (!value?.trim()) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message, path: [path] });
+    }
+  }
+  if (!data.supervisores_entrada?.length) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Selecione ao menos um supervisor de entrada para a PET (NR-33).',
+      path: ['supervisores_entrada'],
+    });
+  }
+  if (!data.vigias?.length) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Selecione ao menos um vigia para a PET (NR-33).',
+      path: ['vigias'],
+    });
+  }
+  const executanteSet = new Set(data.executantes ?? []);
+  if ((data.vigias ?? []).some((id) => executanteSet.has(id))) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message:
+        'Um vigia não pode atuar simultaneamente como executante autorizado na PET (NR-33).',
+      path: ['vigias'],
+    });
+  }
+
+  validateNewPetReadingsForForm(data.medicoes_atmosfericas ?? [], ctx);
+}
+
+function validateNewPetReadingsForForm(
+  readings: Array<{
+    tipo?: 'inicial' | 'durante';
+    calibracao_valida_ate?: string | null;
+    registrado_em?: string | null;
+  }>,
+  ctx: z.RefinementCtx,
+): void {
+  const todayKey = getTodaySaoPauloDateKey();
+  readings.forEach((reading, index) => {
+    if (reading.registrado_em) return;
+    if (!reading.tipo) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Selecione o tipo da medição',
+        path: ['medicoes_atmosfericas', index, 'tipo'],
+      });
+    }
+    const calib = reading.calibracao_valida_ate?.trim() || '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(calib) || calib < todayKey) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Calibração vencida ou inválida',
+        path: ['medicoes_atmosfericas', index, 'calibracao_valida_ate'],
+      });
+    }
+  });
+}
+
 export const ptSchema = z
   .object({
     numero: z
@@ -347,6 +460,10 @@ export const ptSchema = z
       .array(z.string())
       .min(1, 'Selecione pelo menos um executante')
       .max(200, 'Máximo de 200 executantes'),
+    supervisores_entrada: z.array(z.string()).max(50).optional(),
+    vigias: z.array(z.string()).max(50).optional(),
+    identificacao_espaco_confinado: z.string().max(500).optional(),
+    objetivo_entrada: z.string().max(1000).optional(),
     auditado_por_id: z.string().optional(),
     data_auditoria: z.string().optional(),
     resultado_auditoria: z.string().max(200).optional(),
@@ -361,6 +478,7 @@ export const ptSchema = z
       .array(
         z.object({
           id: z.string(),
+          tipo: z.enum(['inicial', 'durante']).optional(),
           hora: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Hora inválida (HH:mm)'),
           oxigenio: z
             .number({ message: 'Informe o valor de O2' })
@@ -379,36 +497,17 @@ export const ptSchema = z
             .min(0, 'H2S mínimo 0 ppm')
             .max(500, 'H2S máximo 500 ppm'),
           instrumento: z.string().min(1, 'Informe o instrumento').max(120),
-          responsavel: z.string().min(1, 'Informe o responsável').max(200),
+          calibracao_valida_ate: z.string().optional().nullable(),
+          medido_por_id: z.string().optional().nullable(),
+          registrado_em: z.string().optional().nullable(),
+          responsavel: z.string().max(200).optional(),
         }),
       )
       .max(50)
       .optional(),
   })
   .superRefine((data, ctx) => {
-    if (data.espaco_confinado) {
-      if (!data.contato_emergencia?.trim()) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: 'Informe o contato de emergência (obrigatório para espaço confinado).',
-          path: ['contato_emergencia'],
-        });
-      }
-      if (!data.plano_resgate?.trim()) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: 'Descreva o plano de resgate (obrigatório para espaço confinado).',
-          path: ['plano_resgate'],
-        });
-      }
-      if (!data.vigia_user_id?.trim() && !data.vigia_nome?.trim()) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: 'Designe o vigia (obrigatório para espaço confinado).',
-          path: ['vigia_nome'],
-        });
-      }
-    }
+    validatePetFieldsForForm(data, ctx);
 
     validateChecklistArrayForForm(
       'analise_risco_rapida_checklist',

@@ -530,11 +530,11 @@ useEffect(() => {
 
   const handleApprovalRuleChange = (
     key: keyof PtApprovalRules,
-    checked: boolean,
+    value: boolean | number,
   ) => {
     setApprovalRules((current) => {
       if (!current) return current;
-      return { ...current, [key]: checked };
+      return { ...current, [key]: value };
     });
   };
 
@@ -547,7 +547,10 @@ useEffect(() => {
       toast.success('Regras de aprovação de PT atualizadas.');
     } catch (error) {
       logger.error('Erro ao salvar regras de aprovação de PT:', error);
-      toast.error('Não foi possível salvar as regras de aprovação de PT.');
+      const message =
+        (error as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message || 'Não foi possível salvar as regras de aprovação de PT.';
+      toast.error(message);
     } finally {
       setSavingApprovalRules(false);
     }
@@ -1705,6 +1708,127 @@ useEffect(() => {
                         }
                       />
                     </label>
+                    <div className="rounded-lg border border-[var(--ds-color-border-default)] bg-[color:var(--ds-color-surface-muted)]/20 p-3 space-y-3">
+                      <div>
+                        <p className="text-sm font-semibold text-[var(--ds-color-text-primary)]">
+                          PET (Espaço Confinado · NR-33)
+                        </p>
+                        <p className="text-xs text-[var(--ds-color-text-secondary)]">
+                          Leitura atmosférica, supervisores de entrada, vigias, plano de resgate, ASO apto e treinamento NR-33 são obrigatórios em toda PET e não podem ser desligados.
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <label className="text-xs font-medium text-[var(--ds-color-text-primary)]">
+                          Jornada da PET (horas, 1–24)
+                          <input
+                            type="number"
+                            min={1}
+                            max={24}
+                            step={1}
+                            value={approvalRules.petJornadaHoras ?? 8}
+                            onChange={(event) =>
+                              handleApprovalRuleChange(
+                                'petJornadaHoras',
+                                Number(event.target.value),
+                              )
+                            }
+                            className="mt-1 block w-full rounded-md border border-[var(--ds-color-border-default)] px-2.5 py-1.5 text-sm"
+                          />
+                        </label>
+                        <label className="text-xs font-medium text-[var(--ds-color-text-primary)]">
+                          Validade da medição inicial (minutos)
+                          <input
+                            type="number"
+                            min={1}
+                            max={1440}
+                            step={1}
+                            value={approvalRules.petValidadeMedicaoInicialMinutos ?? 30}
+                            onChange={(event) =>
+                              handleApprovalRuleChange(
+                                'petValidadeMedicaoInicialMinutos',
+                                Number(event.target.value),
+                              )
+                            }
+                            className="mt-1 block w-full rounded-md border border-[var(--ds-color-border-default)] px-2.5 py-1.5 text-sm"
+                          />
+                        </label>
+                        <label className="text-xs font-medium text-[var(--ds-color-text-primary)]">
+                          O₂ mínimo (% vol · mín. 19,5%)
+                          <input
+                            type="number"
+                            step={0.1}
+                            value={approvalRules.petO2MinPercent ?? 19.5}
+                            onChange={(event) =>
+                              handleApprovalRuleChange(
+                                'petO2MinPercent',
+                                Number(event.target.value),
+                              )
+                            }
+                            className="mt-1 block w-full rounded-md border border-[var(--ds-color-border-default)] px-2.5 py-1.5 text-sm"
+                          />
+                        </label>
+                        <label className="text-xs font-medium text-[var(--ds-color-text-primary)]">
+                          O₂ máximo (% vol · máx. 23,0%)
+                          <input
+                            type="number"
+                            step={0.1}
+                            value={approvalRules.petO2MaxPercent ?? 23.0}
+                            onChange={(event) =>
+                              handleApprovalRuleChange(
+                                'petO2MaxPercent',
+                                Number(event.target.value),
+                              )
+                            }
+                            className="mt-1 block w-full rounded-md border border-[var(--ds-color-border-default)] px-2.5 py-1.5 text-sm"
+                          />
+                        </label>
+                        <label className="text-xs font-medium text-[var(--ds-color-text-primary)]">
+                          Inflamáveis (% LIE · máx. &lt; 10%)
+                          <input
+                            type="number"
+                            step={0.5}
+                            value={approvalRules.petMaxLelPercent ?? 10}
+                            onChange={(event) =>
+                              handleApprovalRuleChange(
+                                'petMaxLelPercent',
+                                Number(event.target.value),
+                              )
+                            }
+                            className="mt-1 block w-full rounded-md border border-[var(--ds-color-border-default)] px-2.5 py-1.5 text-sm"
+                          />
+                        </label>
+                        <label className="text-xs font-medium text-[var(--ds-color-text-primary)]">
+                          CO máximo (ppm · máx. 39)
+                          <input
+                            type="number"
+                            step={1}
+                            value={approvalRules.petMaxCoPpm ?? 39}
+                            onChange={(event) =>
+                              handleApprovalRuleChange(
+                                'petMaxCoPpm',
+                                Number(event.target.value),
+                              )
+                            }
+                            className="mt-1 block w-full rounded-md border border-[var(--ds-color-border-default)] px-2.5 py-1.5 text-sm"
+                          />
+                        </label>
+                        <label className="text-xs font-medium text-[var(--ds-color-text-primary)]">
+                          H₂S máximo (ppm · máx. 8)
+                          <input
+                            type="number"
+                            step={0.5}
+                            value={approvalRules.petMaxH2sPpm ?? 8}
+                            onChange={(event) =>
+                              handleApprovalRuleChange(
+                                'petMaxH2sPpm',
+                                Number(event.target.value),
+                              )
+                            }
+                            className="mt-1 block w-full rounded-md border border-[var(--ds-color-border-default)] px-2.5 py-1.5 text-sm"
+                          />
+                        </label>
+                      </div>
+                    </div>
                     <button
                       type="button"
                       onClick={handleSaveApprovalRules}

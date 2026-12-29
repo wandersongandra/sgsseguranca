@@ -7,6 +7,7 @@ import { isPtOfflineSignatureBlockedError } from '@/services/ptsService';
 import type {
   PtPreApprovalHistoryEntry,
   Pt,
+  PtApprovalRules,
 } from '@/services/ptsService';
 import { ptsService } from '@/services/ptsService';
 import { aprsService } from '@/services/aprsService';
@@ -64,8 +65,10 @@ import {
 import {
   formatCountLabel,
   getPtReadinessDisplay,
+  resolvePetLimits,
   type PtReadinessTone,
 } from '@/lib/pt-display';
+import type { PtTeamRoleField } from './ResponsibleExecutorsSection';
 import {
   ptSchema,
   PtFormData,
@@ -198,7 +201,7 @@ const SOPHIE_PT_CRITICAL_CHECKPOINTS = {
   trabalho_altura_checklist: ['protecao_area', 'linha_vida', 'ancoragem', 'plano_resgate'],
   trabalho_eletrico_checklist: ['profissionais_autorizados_nr10', 'nr10_verificacoes', 'loto', 'plano_emergencia'],
   trabalho_quente_checklist: ['area_livre_combustiveis', 'riscos_incendio_15m', 'extintores_adequados', 'plano_resgate'],
-  trabalho_espaco_confinado_checklist: ['atmosfera_testada_antes', 'monitoramento_durante', 'isolamento_sistemas', 'procedimentos_resgate_disponiveis'],
+  trabalho_espaco_confinado_checklist: ['atmosfera_testada_antes', 'monitoramento_durante', 'isolamento_sistemas', 'epi_especial_disponivel', 'procedimentos_resgate_disponiveis'],
   trabalho_escavacao_checklist: ['servicos_publicos_notificados', 'responsavel_tecnico_escavacao', 'escoramento_nr18', 'riscos_espaco_confinado_considerados'],
 } as const;
 
@@ -245,10 +248,15 @@ function buildPtMutationPayload(values: PtFormData): PtMutationPayload {
     auditado_por_id: normalizeOptionalUuid(rest.auditado_por_id),
     data_auditoria: normalizeOptionalDate(rest.data_auditoria),
     vigia_user_id: normalizeOptionalUuid(rest.vigia_user_id),
+    identificacao_espaco_confinado:
+      rest.identificacao_espaco_confinado?.trim() || undefined,
+    objetivo_entrada: rest.objetivo_entrada?.trim() || undefined,
     contato_emergencia: rest.contato_emergencia?.trim() || undefined,
     plano_resgate: rest.plano_resgate?.trim() || undefined,
     ponto_encontro: rest.ponto_encontro?.trim() || undefined,
-    vigia_nome: rest.vigia_nome?.trim() || undefined,
+    vigia_nome: rest.espaco_confinado
+      ? undefined
+      : rest.vigia_nome?.trim() || undefined,
     epis_obrigatorios: rest.epis_obrigatorios?.length
       ? rest.epis_obrigatorios
       : undefined,
@@ -258,6 +266,14 @@ function buildPtMutationPayload(values: PtFormData): PtMutationPayload {
     executantes: (rest.executantes || []).filter((executanteId) =>
       Boolean(String(executanteId || '').trim()),
     ),
+    supervisores_entrada: rest.espaco_confinado
+      ? (rest.supervisores_entrada || []).filter((uid) =>
+          Boolean(String(uid || '').trim()),
+        )
+      : undefined,
+    vigias: rest.espaco_confinado
+      ? (rest.vigias || []).filter((uid) => Boolean(String(uid || '').trim()))
+      : undefined,
   };
 }
 
@@ -386,7 +402,11 @@ export function PtForm({ id }: PtFormProps) {
   // Signature States
   const [isSignatureModalOpen, setIsSignatureModalOpen] = useState(false);
   const [currentSigningUser, setCurrentSigningUser] = useState<User | null>(null);
+  const [currentSigningRoleField, setCurrentSigningRoleField] =
+    useState<PtTeamRoleField>('executantes');
   const [signatures, setSignatures] = useState<Record<string, { data: string; type: string }>>({});
+  const [approvalRules, setApprovalRules] = useState<PtApprovalRules | null>(null);
+  const prevWorkConfinedRef = useRef(false);
   const [persistedSignatures, setPersistedSignatures] = useState<
     Record<string, { id?: string; data: string; type: string }>
   >({});
@@ -436,6 +456,10 @@ export function PtForm({ id }: PtFormProps) {
       escavacao: false,
       ...initialChecklists,
       executantes: prefillResponsibleId ? [prefillResponsibleId] : [],
+      supervisores_entrada: [],
+      vigias: [],
+      identificacao_espaco_confinado: '',
+      objetivo_entrada: '',
       auditado_por_id: '',
       data_auditoria: '',
       resultado_auditoria: '',
@@ -571,6 +595,57 @@ export function PtForm({ id }: PtFormProps) {
     () => watchedExecutanteIds ?? [],
     [watchedExecutanteIds],
   );
+  const watchedSupervisorIds = watch('supervisores_entrada');
+  const selectedSupervisorIds = useMemo(
+    () => watchedSupervisorIds ?? [],
+    [watchedSupervisorIds],
+  );
+  const watchedVigiaIds = watch('vigias');
+  const selectedVigiaIds = useMemo(
+    () => watchedVigiaIds ?? [],
+    [watchedVigiaIds],
+  );
+  const selectedIdentificacaoConfined = watch('identificacao_espaco_confinado');
+  const selectedObjetivoEntrada = watch('objetivo_entrada');
+  const watchedReadings = watch('medicoes_atmosfericas');
+  const petLimits = useMemo(() => resolvePetLimits(approvalRules), [approvalRules]);
+
+  useEffect(() => {
+    if (!selectedCompanyId) {
+      setApprovalRules(null);
+      return;
+    }
+    let active = true;
+    ptsService
+      .getApprovalRules()
+      .then((rules) => {
+        if (active) setApprovalRules(rules);
+      })
+      .catch(() => {
+        if (active) setApprovalRules(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedCompanyId]);
+
+  useEffect(() => {
+    const wasConfined = prevWorkConfinedRef.current;
+    prevWorkConfinedRef.current = Boolean(workConfined);
+    if (id || !workConfined || wasConfined) return;
+
+    const inicioRaw = methods.getValues('data_hora_inicio');
+    const fimRaw = methods.getValues('data_hora_fim');
+    const inicio = inicioRaw ? new Date(inicioRaw) : null;
+    const fim = fimRaw ? new Date(fimRaw) : null;
+    if (!inicio || Number.isNaN(inicio.getTime())) return;
+    const maxFimMs = inicio.getTime() + petLimits.jornadaHoras * 3_600_000;
+    if (!fim || Number.isNaN(fim.getTime()) || fim.getTime() > maxFimMs) {
+      setValue('data_hora_fim', new Date(maxFimMs).toISOString().slice(0, 16), {
+        shouldValidate: true,
+      });
+    }
+  }, [id, methods, petLimits.jornadaHoras, setValue, workConfined]);
   const selectedCompany = companies.find((company) => company.id === selectedCompanyId);
   const selectedSite = filteredSites.find((site) => site.id === selectedSiteId);
   const selectedResponsavel = filteredUsers.find((responsavel) => responsavel.id === selectedResponsavelId);
@@ -634,8 +709,20 @@ export function PtForm({ id }: PtFormProps) {
     workConfined,
     workExcavation,
   ].filter(Boolean).length;
-  const completedSignatures = Object.keys(signatures).length;
-  const pendingSignatures = Math.max(0, selectedExecutanteIds.length - completedSignatures);
+  const requiredTeamIds = useMemo(() => {
+    if (!workConfined) return selectedExecutanteIds;
+    return Array.from(
+      new Set([
+        ...selectedSupervisorIds,
+        ...selectedVigiaIds,
+        ...selectedExecutanteIds,
+      ]),
+    );
+  }, [selectedExecutanteIds, selectedSupervisorIds, selectedVigiaIds, workConfined]);
+  const completedSignatures = requiredTeamIds.filter((uid) =>
+    Boolean(signatures[uid]?.data),
+  ).length;
+  const pendingSignatures = Math.max(0, requiredTeamIds.length - completedSignatures);
   const hasPendingSignatureChanges = useMemo(
     () => hasPtSignatureChanges(signatures, persistedSignatures),
     [persistedSignatures, signatures],
@@ -693,6 +780,23 @@ export function PtForm({ id }: PtFormProps) {
         `${formatCountLabel(adverseChecklistItems, 'resposta bloqueante exige revisão', 'respostas bloqueantes exigem revisão')} nos checklists.`,
       );
     }
+    if (workConfined) {
+      if (!String(selectedIdentificacaoConfined || '').trim()) {
+        blockers.push('Informar a identificação do espaço confinado (NR-33).');
+      }
+      if (!String(selectedObjetivoEntrada || '').trim()) {
+        blockers.push('Informar o objetivo da entrada no espaço confinado (NR-33).');
+      }
+      if (selectedSupervisorIds.length === 0) {
+        blockers.push('Selecionar ao menos um supervisor de entrada (NR-33).');
+      }
+      if (selectedVigiaIds.length === 0) {
+        blockers.push('Selecionar ao menos um vigia (NR-33).');
+      }
+      if (!watchedReadings?.length) {
+        blockers.push('Registrar a medição atmosférica inicial (NR-33).');
+      }
+    }
     if (selectedExecutanteIds.length === 0) {
       blockers.push('Selecionar ao menos um executante.');
     }
@@ -708,6 +812,12 @@ export function PtForm({ id }: PtFormProps) {
     pendingSignatures,
     selectedCompanyId,
     selectedExecutanteIds.length,
+    selectedIdentificacaoConfined,
+    selectedObjetivoEntrada,
+    selectedSupervisorIds.length,
+    selectedVigiaIds.length,
+    watchedReadings?.length,
+    workConfined,
     selectedResponsavelId,
     selectedRiskTypes.length,
     selectedSiteId,
@@ -1358,6 +1468,10 @@ export function PtForm({ id }: PtFormProps) {
             trabalho_espaco_confinado_checklist: pt.trabalho_espaco_confinado_checklist?.length ? pt.trabalho_espaco_confinado_checklist : initialChecklists.trabalho_espaco_confinado_checklist,
             trabalho_escavacao_checklist: pt.trabalho_escavacao_checklist?.length ? pt.trabalho_escavacao_checklist : initialChecklists.trabalho_escavacao_checklist,
             executantes: pt.executantes.map((e: User) => e.id),
+            supervisores_entrada: (pt.supervisores_entrada || []).map((u: User) => u.id),
+            vigias: (pt.vigias || []).map((u: User) => u.id),
+            identificacao_espaco_confinado: pt.identificacao_espaco_confinado || '',
+            objetivo_entrada: pt.objetivo_entrada || '',
             auditado_por_id: pt.auditado_por_id || '',
             data_auditoria: toInputDateValue(pt.data_auditoria),
             resultado_auditoria: pt.resultado_auditoria || '',
@@ -1643,6 +1757,8 @@ export function PtForm({ id }: PtFormProps) {
               selectedResponsavelId,
               selectedAuditadoPorId,
               ...selectedExecutanteIds,
+              ...selectedSupervisorIds,
+              ...selectedVigiaIds,
             ].filter(Boolean),
           ),
         ) as string[];
@@ -1694,6 +1810,8 @@ export function PtForm({ id }: PtFormProps) {
     selectedExecutanteIds,
     selectedResponsavelId,
     selectedSiteId,
+    selectedSupervisorIds,
+    selectedVigiaIds,
   ]);
 
   useEffect(() => {
@@ -1764,38 +1882,61 @@ export function PtForm({ id }: PtFormProps) {
     persistDraftSnapshot({ step: currentStep });
   }, [currentStep, draftStorageKey, fetching, id, persistDraftSnapshot]);
 
-  const toggleExecutante = useCallback((userId: string) => {
-    const selectedExecutanteIds = methods.getValues('executantes') || [];
-    const isSelected = selectedExecutanteIds.includes(userId);
+  const toggleRoleMember = useCallback(
+    (roleField: PtTeamRoleField, userId: string) => {
+      const currentIds = methods.getValues(roleField) || [];
+      const isSelected = currentIds.includes(userId);
 
-    if (isSelected) {
-      const updated = selectedExecutanteIds.filter(id => id !== userId);
-      setValue('executantes', updated, { shouldValidate: true });
-      const newSignatures = { ...signatures };
-      delete newSignatures[userId];
-      setSignatures(newSignatures);
-    } else {
-      const user = users.find(u => u.id === userId);
-      if (user) {
-        setCurrentSigningUser(user);
+      if (isSelected) {
+        const updated = currentIds.filter((memberId) => memberId !== userId);
+        setValue(roleField, updated, { shouldValidate: true });
+        const otherFields = (
+          ['executantes', 'supervisores_entrada', 'vigias'] as const
+        ).filter((f) => f !== roleField);
+        const stillInOtherRole = otherFields.some((f) =>
+          (methods.getValues(f) || []).includes(userId),
+        );
+        if (!stillInOtherRole) {
+          const nextSignatures = { ...signatures };
+          delete nextSignatures[userId];
+          setSignatures(nextSignatures);
+        }
+        return;
+      }
+
+      const foundUser = users.find((u) => u.id === userId);
+      if (foundUser) {
+        setCurrentSigningRoleField(roleField);
+        setCurrentSigningUser(foundUser);
         setIsSignatureModalOpen(true);
       }
-    }
-  }, [methods, setValue, signatures, users]);
+    },
+    [methods, setValue, signatures, users],
+  );
 
-  const handleSaveSignature = useCallback((signatureData: string, type: string) => {
-    if (currentSigningUser) {
-      setSignatures(prev => ({
+  const toggleExecutante = useCallback(
+    (userId: string) => toggleRoleMember('executantes', userId),
+    [toggleRoleMember],
+  );
+
+  const handleSaveSignature = useCallback(
+    (signatureData: string, type: string) => {
+      if (!currentSigningUser) return;
+      setSignatures((prev) => ({
         ...prev,
-        [currentSigningUser.id]: { data: signatureData, type }
+        [currentSigningUser.id]: { data: signatureData, type },
       }));
-      
-      const current = watch('executantes') || [];
-      const updated = [...current, currentSigningUser.id];
-      setValue('executantes', updated, { shouldValidate: true });
+
+      const current = methods.getValues(currentSigningRoleField) || [];
+      if (!current.includes(currentSigningUser.id)) {
+        setValue(currentSigningRoleField, [...current, currentSigningUser.id], {
+          shouldValidate: true,
+        });
+      }
       toast.success(`Assinatura de ${currentSigningUser.nome} capturada!`);
-    }
-  }, [currentSigningUser, setValue, watch]);
+    },
+    [currentSigningRoleField, currentSigningUser, methods, setValue],
+  );
 
   const handleAiAnalysis = async () => {
     if (!isAiEnabled()) {
@@ -1866,9 +2007,11 @@ export function PtForm({ id }: PtFormProps) {
         ptsService.findOne(id),
         ptsService.getPdfAccess(id),
       ]);
-      if (!canIssueInitialPtFinalPdf(fullPt.status, fullPt.pdf_file_key, access)) {
+      if (!canIssueInitialPtFinalPdf(fullPt.status, fullPt.pdf_file_key, access, fullPt.espaco_confinado)) {
         toast.error(
-          'A emissão inicial exige uma PT aprovada e sem PDF final registrado.',
+          fullPt.espaco_confinado
+            ? 'Para emitir o PDF final da PET, é obrigatório encerrá-la primeiro.'
+            : 'A emissão inicial exige uma PT aprovada e sem PDF final registrado.',
         );
         return;
       }
@@ -1898,7 +2041,12 @@ export function PtForm({ id }: PtFormProps) {
     if (currentStep === 1) {
       fields = ['numero', 'titulo', 'data_hora_inicio', 'data_hora_fim', 'company_id', 'site_id', 'apr_id', 'responsavel_id'];
       if (workConfined) {
-        fields.push('contato_emergencia', 'plano_resgate', 'vigia_nome');
+        fields.push(
+          'identificacao_espaco_confinado',
+          'objetivo_entrada',
+          'contato_emergencia',
+          'plano_resgate',
+        );
       }
     } else if (currentStep === 2) {
       fields = ['recomendacoes_gerais_checklist'];
@@ -1937,12 +2085,30 @@ export function PtForm({ id }: PtFormProps) {
       ) : null}
 
       <PageHeader
-        eyebrow={isFieldMode ? 'Modo campo' : 'Permissão de trabalho'}
-        title={id ? 'Editar PT' : isFieldMode ? 'Nova PT em campo' : 'Nova PT'}
+        eyebrow={
+          workConfined
+            ? 'PET · Espaço Confinado (NR-33)'
+            : isFieldMode
+              ? 'Modo campo'
+              : 'Permissão de trabalho'
+        }
+        title={
+          workConfined
+            ? id
+              ? 'Editar PET'
+              : 'Nova PET'
+            : id
+              ? 'Editar PT'
+              : isFieldMode
+                ? 'Nova PT em campo'
+                : 'Nova PT'
+        }
         description={
-          isFieldMode
-            ? 'Liberação operacional adaptada para obra, com rascunho automático e navegação reduzida para celular.'
-            : `Preencha os campos abaixo para ${id ? 'atualizar' : 'criar'} a Permissão de Trabalho.`
+          workConfined
+            ? `Preencha os campos da Permissão de Entrada e Trabalho (NR-33).`
+            : isFieldMode
+              ? 'Liberação operacional adaptada para obra, com rascunho automático e navegação reduzida para celular.'
+              : `Preencha os campos abaixo para ${id ? 'atualizar' : 'criar'} a Permissão de Trabalho.`
         }
         icon={<ShieldCheck className="h-5 w-5" />}
         actions={
@@ -1984,7 +2150,7 @@ export function PtForm({ id }: PtFormProps) {
       <FormProvider {...methods}>
         <form
           onSubmit={handleSubmit(onSubmit, (errors) => {
-            const step1Fields = ['numero', 'titulo', 'data_hora_inicio', 'data_hora_fim', 'company_id', 'site_id', 'responsavel_id', 'contato_emergencia', 'plano_resgate', 'ponto_encontro', 'vigia_user_id', 'vigia_nome', 'epis_obrigatorios'];
+            const step1Fields = ['numero', 'titulo', 'identificacao_espaco_confinado', 'objetivo_entrada', 'data_hora_inicio', 'data_hora_fim', 'company_id', 'site_id', 'responsavel_id', 'contato_emergencia', 'plano_resgate', 'ponto_encontro', 'vigia_user_id', 'vigia_nome', 'epis_obrigatorios'];
             const step2Fields = ['recomendacoes_gerais_checklist', 'trabalho_altura_checklist', 'trabalho_eletrico_checklist', 'trabalho_quente_checklist', 'trabalho_espaco_confinado_checklist', 'trabalho_escavacao_checklist', 'medicoes_atmosfericas'];
             const errorKeys = Object.keys(errors);
             if (errorKeys.some((k) => step1Fields.includes(k))) {
@@ -1993,9 +2159,17 @@ export function PtForm({ id }: PtFormProps) {
             } else if (errorKeys.some((k) => step2Fields.includes(k))) {
               setCurrentStep(2);
               toast.error('Há itens de checklist pendentes na etapa 2.');
-            } else if (errors.executantes) {
+            } else if (
+              errors.executantes ||
+              errors.supervisores_entrada ||
+              errors.vigias
+            ) {
               setCurrentStep(3);
-              toast.error('Adicione pelo menos um executante antes de salvar.');
+              toast.error(
+                workConfined
+                  ? 'Selecione e assine supervisores de entrada, vigias e executantes antes de salvar.'
+                  : 'Adicione pelo menos um executante antes de salvar.',
+              );
             }
             window.scrollTo({ top: 0, behavior: 'smooth' });
           })}
@@ -2330,6 +2504,7 @@ export function PtForm({ id }: PtFormProps) {
                     filteredAprs={filteredAprs}
                     filteredUsers={filteredUsers}
                     analyzing={analyzing}
+                    jornadaHoras={petLimits.jornadaHoras}
                     onAiAnalysis={handleAiAnalysis}
                     onCompanyChange={handleCompanyChange}
                     onAprChange={handleAprLinked}
@@ -2427,6 +2602,8 @@ export function PtForm({ id }: PtFormProps) {
                       ptId={id}
                       readOnly={isPtReadOnly}
                       canAppendReadings={canAppendReadings}
+                      currentUserName={user?.nome || ''}
+                      approvalRules={approvalRules}
                       onReadingAppended={() => void refetchCurrentPt()}
                     />
                   </>
@@ -2459,7 +2636,9 @@ export function PtForm({ id }: PtFormProps) {
                   filteredUsers={filteredUsers}
                   selectedCompanyId={selectedCompanyId}
                   signatures={signatures}
+                  espacoConfinado={Boolean(workConfined)}
                   onToggleExecutante={toggleExecutante}
+                  onToggleRoleMember={toggleRoleMember}
                 />
                 <PtEvidencePhotosSection
                   ptId={id}
@@ -2554,7 +2733,11 @@ export function PtForm({ id }: PtFormProps) {
                     Salvar rascunho
                   </Button>
                 ) : null}
-                {id && currentPt?.status === 'Aprovada' && !currentPt?.pdf_file_key ? (
+                {id &&
+                !currentPt?.pdf_file_key &&
+                (currentPt?.espaco_confinado
+                  ? currentPt?.status === 'Encerrada'
+                  : currentPt?.status === 'Aprovada') ? (
                   <Button
                     type="button"
                     variant="outline"
@@ -2594,8 +2777,19 @@ export function PtForm({ id }: PtFormProps) {
                   <Button
                     type="submit"
                     loading={loading}
-                    disabled={isPtReadOnly || (currentStep === 3 && selectedExecutanteIds.length === 0)}
-                    title={currentStep === 3 && selectedExecutanteIds.length === 0 ? 'Selecione e assine ao menos um executante antes de salvar' : undefined}
+                    disabled={
+                      isPtReadOnly ||
+                      (currentStep === 3 &&
+                        (selectedExecutanteIds.length === 0 ||
+                          (Boolean(workConfined) &&
+                            (selectedSupervisorIds.length === 0 ||
+                              selectedVigiaIds.length === 0))))
+                    }
+                    title={
+                      currentStep === 3 && selectedExecutanteIds.length === 0
+                        ? 'Selecione e assine a equipe obrigatória antes de salvar'
+                        : undefined
+                    }
                     leftIcon={!loading ? <Save className="h-4 w-4" /> : undefined}
                     className={cn(isFieldMode && "min-h-12")}
                   >
