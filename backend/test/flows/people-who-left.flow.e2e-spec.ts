@@ -8,6 +8,12 @@ import { UsersService } from '../../src/modules/users/users.service';
 import { DocumentRetainedName } from '../../src/shared/entities/document-retained-name.entity';
 import { ProvisioningDataSourceService } from '../../src/shared/database/provisioning-datasource.service';
 import {
+  PT_CHECKLIST_CATALOG,
+  PT_CHECKLIST_FIELDS,
+  type PtChecklistFieldName,
+  type PtChecklistItemLike,
+} from '../../src/modules/pts/pt-checklist-rules';
+import {
   dateIn,
   describeFlows,
   isoIn,
@@ -84,6 +90,26 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
     medidas_prevencao: 'Proteção do disco, óculos e protetor auricular',
     responsavel: 'Técnico SST',
   };
+  const validChecklists = Object.fromEntries(
+    PT_CHECKLIST_FIELDS.map((field: PtChecklistFieldName) => [
+      field,
+      PT_CHECKLIST_CATALOG[field].map((def): PtChecklistItemLike => ({
+        id: def.id,
+        pergunta: def.pergunta,
+        ...(def.section ? { section: def.section } : {}),
+        ...(def.secao ? { secao: def.secao } : {}),
+        resposta:
+          field === 'recomendacoes_gerais_checklist'
+            ? 'Ciente'
+            : def.kind === 'hazard' || def.requiresCategoryOnYes
+              ? 'Não'
+              : def.dependsOn
+                ? 'Não aplicável'
+                : 'Sim',
+      })),
+    ]),
+  );
+
   const permit = (numero: string, executantes: string[]) => ({
     numero,
     titulo: `PT sintética ${numero}`,
@@ -98,6 +124,7 @@ describeFlows('Fluxos — documentos de quem saiu da empresa', () => {
     severity: 2,
     exposure: 1,
     residual_risk: 'LOW',
+    ...validChecklists,
   });
   const signPermit = (id: string, userId: string) =>
     kit.actors.tst.put(`/pts/${id}/signatures`, {

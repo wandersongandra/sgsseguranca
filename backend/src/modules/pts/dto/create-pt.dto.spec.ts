@@ -112,4 +112,28 @@ describe('CreatePtDto — limite de executantes', () => {
       expect.arrayContaining(['evidence_photo', 'evidence_document']),
     );
   });
+
+  it('aceita resposta Não aplicável em itens da análise rápida no DTO', async () => {
+    const dto = plainToInstance(CreatePtDto, {
+      ...basePayload,
+      analise_risco_rapida_checklist: [
+        {
+          id: 'controle_prevencao_incendio',
+          pergunta:
+            'Há controle/equipamento de prevenção de incêndio no local?',
+          secao: 'adicional',
+          resposta: 'Não aplicável',
+          justificativa:
+            'Atividade sem risco de ignição nem material combustível',
+        },
+      ],
+    });
+
+    const errors = await validate(dto);
+    expect(
+      errors.filter(
+        (error) => error.property === 'analise_risco_rapida_checklist',
+      ),
+    ).toHaveLength(0);
+  });
 });

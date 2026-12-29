@@ -1066,4 +1066,58 @@ describe('PtForm', () => {
       expect(screen.queryByText(/Obra Demolida \(removido\)/)).not.toBeInTheDocument();
     });
   });
+
+  it('rascunho da SOPHIE em risco Crítico mantém respostas, justificativas e observações em branco', async () => {
+    localStorage.setItem(
+      'gst.pt.wizard.draft.company-1.user-1',
+      JSON.stringify({
+        step: 2,
+        values: {
+          company_id: 'company-1',
+          site_id: 'site-1',
+          responsavel_id: 'user-1',
+          titulo: 'Manutenção com risco crítico sugerido pela SOPHIE',
+          trabalho_altura: true,
+          executantes: ['user-1'],
+        },
+        metadata: {
+          suggestedRisks: [{ label: 'Trabalho em altura', category: 'Altura' }],
+          mandatoryChecklists: [{ id: 'altura', label: 'Altura', reason: 'Obrigatório', source: 'pt-group' }],
+          riskLevel: 'Crítico',
+        },
+      }),
+    );
+
+    render(<PtForm />);
+
+    expect(await screen.findByText('Etapa 2 de 3')).toBeInTheDocument();
+    expect(
+      screen.getByText(/as respostas do checklist ficam em branco para preenchimento em campo/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/41 respostas pendentes/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar rascunho' }));
+    const savedDraft = JSON.parse(
+      localStorage.getItem('gst.pt.wizard.draft.company-1.user-1') || '{}',
+    ) as {
+      values?: {
+        analise_risco_rapida_observacoes?: string;
+        recomendacoes_gerais_checklist?: Array<{ resposta?: string }>;
+        trabalho_altura_checklist?: Array<{ resposta?: string; justificativa?: string }>;
+      };
+    };
+
+    expect(savedDraft.values?.analise_risco_rapida_observacoes || '').toBe('');
+    expect(
+      savedDraft.values?.recomendacoes_gerais_checklist?.every((item) => !item.resposta),
+    ).toBe(true);
+    expect(
+      savedDraft.values?.trabalho_altura_checklist?.every(
+        (item) => !item.resposta && !item.justificativa,
+      ),
+    ).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar' }));
+    await waitFor(() => expect(screen.getByText('Etapa 1 de 3')).toBeInTheDocument());
+  });
 });

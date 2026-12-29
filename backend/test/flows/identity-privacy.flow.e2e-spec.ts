@@ -3,6 +3,12 @@ import { GDPRDeletionService } from '../../src/modules/admin/services/gdpr-delet
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import { generateTotpCode } from '../../src/modules/auth/utils/totp.util';
 import { EpiAssignment } from '../../src/modules/epi-assignments/entities/epi-assignment.entity';
+import {
+  PT_CHECKLIST_CATALOG,
+  PT_CHECKLIST_FIELDS,
+  type PtChecklistFieldName,
+  type PtChecklistItemLike,
+} from '../../src/modules/pts/pt-checklist-rules';
 import { User } from '../../src/modules/users/entities/user.entity';
 import {
   actorFromToken,
@@ -334,6 +340,26 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
       document: 'DDS (LGPD)',
     });
 
+    const validChecklists = Object.fromEntries(
+      PT_CHECKLIST_FIELDS.map((field: PtChecklistFieldName) => [
+        field,
+        PT_CHECKLIST_CATALOG[field].map((def): PtChecklistItemLike => ({
+          id: def.id,
+          pergunta: def.pergunta,
+          ...(def.section ? { section: def.section } : {}),
+          ...(def.secao ? { secao: def.secao } : {}),
+          resposta:
+            field === 'recomendacoes_gerais_checklist'
+              ? 'Ciente'
+              : def.kind === 'hazard' || def.requiresCategoryOnYes
+                ? 'Não'
+                : def.dependsOn
+                  ? 'Não aplicável'
+                  : 'Sim',
+        })),
+      ]),
+    );
+
     const createdPt = await newUser.post<{ id: string }>('/pts', {
       expect: 201,
       kind: 'issue',
@@ -351,6 +377,7 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
         severity: 1,
         exposure: 1,
         residual_risk: 'LOW',
+        ...validChecklists,
       },
     });
     lgpdPtId = createdPt.body.id;

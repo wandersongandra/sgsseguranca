@@ -61,7 +61,7 @@ interface PtsTableRowProps {
 }
 
 const approvalRuleLabels: Array<{
-  key: keyof PtApprovalBlockedPayload['rules'];
+  key: keyof NonNullable<PtApprovalBlockedPayload['rules']>;
   label: string;
 }> = [
   {
@@ -149,7 +149,7 @@ export const PtsTableRow = React.memo(
     const canManageMail = hasPermission(Permission.CAN_MANAGE_MAIL);
 
     const canApprovePt = hasPermission(Permission.CAN_APPROVE_PT);
-    const activeApprovalRules = approvalRuleLabels.filter(({ key }) => approvalIssue?.rules[key]);
+    const activeApprovalRules = approvalRuleLabels.filter(({ key }) => approvalIssue?.rules?.[key]);
     const isApproving = approvingId === pt.id;
     const isRejecting = rejectingId === pt.id;
     const isFinalizing = finalizingId === pt.id;
@@ -229,7 +229,9 @@ export const PtsTableRow = React.memo(
                 size="icon"
                 variant="ghost"
                 onClick={() => onDownloadPdf(pt.id)}
-                aria-label={pt.pdf_file_key || isApproved ? 'Abrir PDF final governado' : 'Baixar PDF'}
+                aria-label={
+                  pt.pdf_file_key || isApproved ? 'Abrir PDF final governado' : 'Baixar PDF'
+                }
                 title={pt.pdf_file_key || isApproved ? 'Abrir PDF final governado' : 'Baixar PDF'}
               >
                 <Download className="h-4 w-4" aria-hidden="true" />

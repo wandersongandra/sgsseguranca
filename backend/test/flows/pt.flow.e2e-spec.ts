@@ -2,6 +2,12 @@ import { DataSource } from 'typeorm';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import { Pt } from '../../src/modules/pts/entities/pt.entity';
 import {
+  PT_CHECKLIST_CATALOG,
+  PT_CHECKLIST_FIELDS,
+  type PtChecklistFieldName,
+  type PtChecklistItemLike,
+} from '../../src/modules/pts/pt-checklist-rules';
+import {
   attachFinalPdfAndValidate,
   describeFlows,
   isoIn,
@@ -15,6 +21,31 @@ type PtBody = { id: string; status: string; numero?: string };
 describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
   const kit = useFlowKit('pt');
   let ptId: string;
+
+  const buildValidChecklists = () => {
+    const result: Partial<Record<PtChecklistFieldName, PtChecklistItemLike[]>> =
+      {};
+    for (const field of PT_CHECKLIST_FIELDS) {
+      result[field] = PT_CHECKLIST_CATALOG[field].map((def) => {
+        let resposta = 'Sim';
+        if (field === 'recomendacoes_gerais_checklist') {
+          resposta = 'Ciente';
+        } else if (def.kind === 'hazard' || def.requiresCategoryOnYes) {
+          resposta = 'Não';
+        } else if (def.dependsOn) {
+          resposta = 'Não aplicável';
+        }
+        return {
+          id: def.id,
+          pergunta: def.pergunta,
+          ...(def.section ? { section: def.section } : {}),
+          ...(def.secao ? { secao: def.secao } : {}),
+          resposta,
+        };
+      });
+    }
+    return result;
+  };
 
   const basePt = (numero: string) => ({
     numero,
@@ -30,6 +61,7 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
     severity: 2,
     exposure: 1,
     residual_risk: 'LOW',
+    ...buildValidChecklists(),
   });
 
   it('emite a PT como Pendente', async () => {
@@ -155,6 +187,182 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
       },
     );
     expect(rejected.body.status).toBe('Cancelada');
+  });
+
+  it('recusa aprovação quando há resposta bloqueante no checklist e registra pré-liberação computada pelo servidor', async () => {
+    const validLists = buildValidChecklists();
+    const badHeight = (validLists.trabalho_altura_checklist ?? []).map(
+      (item) => (item.id === 'ancoragem' ? { ...item, resposta: 'Não' } : item),
+    );
+    const badHot = (validLists.trabalho_quente_checklist ?? []).map((item) =>
+      item.id === 'servico_quente_espaco_confinado'
+        ? { ...item, resposta: 'Sim' }
+        : item,
+    );
+
+    const createdBad = await kit.actors.tst.post<PtBody>('/pts', {
+      expect: 201,
+      kind: 'issue',
+      document: 'PT (checklist bloqueado)',
+      body: {
+        ...basePt('PT-FLOW-BAD-CHK-001'),
+        trabalho_quente: true,
+        espaco_confinado: false,
+        trabalho_altura_checklist: badHeight,
+        trabalho_quente_checklist: badHot,
+      },
+    });
+
+    const createdBadDetails = await kit.actors.admin.get<{
+      responsavel?: { nome?: string };
+      executantes?: Array<{ nome?: string }>;
+      analise_risco_rapida_checklist?: PtChecklistItemLike[];
+    }>(`/pts/${createdBad.body.id}`, { expect: 200 });
+    const workerNames = [
+      createdBadDetails.body.responsavel?.nome,
+      ...(createdBadDetails.body.executantes ?? []).map((item) => item.nome),
+    ].filter((name): name is string => Boolean(name && name.trim().length > 0));
+    expect(workerNames.length).toBeGreaterThan(0);
+
+    const allowedRapidRiskNa = (
+      createdBadDetails.body.analise_risco_rapida_checklist ?? []
+    ).map((item) =>
+      item.id === 'controle_prevencao_incendio'
+        ? {
+            ...item,
+            resposta: 'Não aplicável',
+            justificativa: 'Atividade sem potencial de ignição',
+          }
+        : item,
+    );
+    await kit.actors.tst.patch(`/pts/${createdBad.body.id}`, {
+      expect: 200,
+      kind: 'transition',
+      body: { analise_risco_rapida_checklist: allowedRapidRiskNa },
+    });
+
+    const disallowedRapidRiskNa = (
+      createdBadDetails.body.analise_risco_rapida_checklist ?? []
+    ).map((item) =>
+      item.id === 'condicoes_ambientais_seguras'
+        ? {
+            ...item,
+            resposta: 'Não aplicável',
+            justificativa: 'Tentativa indevida em item básico',
+          }
+        : item,
+    );
+    await kit.actors.tst.patch(`/pts/${createdBad.body.id}`, {
+      expect: 400,
+      kind: 'deny',
+      body: { analise_risco_rapida_checklist: disallowedRapidRiskNa },
+    });
+
+    const refusedUnsigned = await kit.actors.admin.post<{
+      statusCode?: number;
+      message?: string;
+      error?: {
+        code?: string;
+        details?: { reasons?: string[] };
+      };
+    }>(`/pts/${createdBad.body.id}/approve`, {
+      expect: 400,
+      kind: 'deny',
+      body: {},
+    });
+    expect(refusedUnsigned.body.statusCode).toBe(400);
+    expect(refusedUnsigned.body.error?.code).toBe('PT_APPROVAL_BLOCKED');
+    expect(refusedUnsigned.body.error?.details?.reasons).toEqual(
+      expect.arrayContaining(['1 executante sem assinatura']),
+    );
+    const unsignedReasonsText = (
+      refusedUnsigned.body.error?.details?.reasons ?? []
+    ).join(' ');
+    for (const workerName of workerNames) {
+      expect(String(refusedUnsigned.body.message)).not.toContain(workerName);
+      expect(unsignedReasonsText).not.toContain(workerName);
+    }
+
+    await kit.actors.tst.put(`/pts/${createdBad.body.id}/signatures`, {
+      expect: [200, 201],
+      kind: 'transition',
+      body: {
+        signatures: [
+          {
+            user_id: kit.user(Role.TRABALHADOR).id,
+            signature_data: `data:image/png;base64,${'A'.repeat(120)}`,
+            type: 'drawn',
+          },
+        ],
+      },
+    });
+
+    await kit.actors.admin.post(
+      `/pts/${createdBad.body.id}/pre-approval-review`,
+      {
+        expect: 400,
+        kind: 'deny',
+        body: {
+          stage: 'preview',
+          readyForRelease: true,
+        },
+      },
+    );
+
+    await kit.actors.admin.post(
+      `/pts/${createdBad.body.id}/pre-approval-review`,
+      {
+        expect: [200, 201],
+        kind: 'read',
+        body: {
+          stage: 'preview',
+          checklist: {
+            reviewedReadiness: true,
+            reviewedWorkers: false,
+            confirmedRelease: false,
+          },
+        },
+      },
+    );
+
+    const history = await kit.actors.admin.get<
+      Array<{
+        readyForRelease: boolean | null;
+        adverseChecklistItems: number;
+        blockers: string[];
+      }>
+    >(`/pts/${createdBad.body.id}/pre-approval-history`, { expect: 200 });
+    expect(history.body[0]?.readyForRelease).toBe(false);
+    expect(history.body[0]?.adverseChecklistItems).toBe(2);
+    expect(history.body[0]?.blockers).toEqual(
+      expect.arrayContaining([
+        'Marque a categoria Espaço confinado: serviço a quente dentro de espaço confinado segue a NR-33.',
+      ]),
+    );
+
+    const refused = await kit.actors.admin.post<{
+      statusCode?: number;
+      message?: string;
+      error?: {
+        code?: string;
+        details?: { reasons?: string[] };
+      };
+    }>(`/pts/${createdBad.body.id}/approve`, {
+      expect: 400,
+      kind: 'deny',
+      body: {},
+    });
+    expect(refused.body.statusCode).toBe(400);
+    expect(refused.body.error?.code).toBe('PT_APPROVAL_BLOCKED');
+    const refusedReasons = refused.body.error?.details?.reasons ?? [];
+    expect(refusedReasons.join(' ')).toContain('pontos de ancoragem');
+    expect(refusedReasons).toContain(
+      'Marque a categoria Espaço confinado: serviço a quente dentro de espaço confinado segue a NR-33.',
+    );
+    for (const workerName of workerNames) {
+      expect(String(refused.body.message)).not.toContain(workerName);
+      expect(refusedReasons.join(' ')).not.toContain(workerName);
+    }
   });
 
   it('lista, exporta e consulta indicadores de PT', async () => {

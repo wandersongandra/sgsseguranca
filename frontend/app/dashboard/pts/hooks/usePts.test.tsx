@@ -36,6 +36,8 @@ const mockFindPaginated = jest.fn();
 const mockGetAnalyticsOverview = jest.fn();
 const mockGetApprovalRules = jest.fn();
 const mockReject = jest.fn();
+const mockApprove = jest.fn();
+const mockLogPreApprovalReview = jest.fn();
 const mockFindOne = jest.fn();
 const mockGetPdfAccess = jest.fn();
 const mockAttachFile = jest.fn();
@@ -50,9 +52,14 @@ jest.mock('@/services/ptsService', () => ({
     findOne: (...args: unknown[]) => mockFindOne(...args),
     getPdfAccess: (...args: unknown[]) => mockGetPdfAccess(...args),
     attachFile: (...args: unknown[]) => mockAttachFile(...args),
+    logPreApprovalReview: (...args: unknown[]) => mockLogPreApprovalReview(...args),
+    approve: (...args: unknown[]) => mockApprove(...args),
     reject: (...args: unknown[]) => mockReject(...args),
   },
-  getPtApprovalBlockedPayload: jest.fn(() => null),
+  getPtApprovalBlockedPayload: (error: unknown) =>
+    (
+      jest.requireActual('@/services/ptsService') as typeof import('@/services/ptsService')
+    ).getPtApprovalBlockedPayload(error),
 }));
 
 jest.mock('@/services/aiService', () => ({
@@ -134,6 +141,9 @@ describe('usePts mutation safety', () => {
       requireAtLeastOneExecutante: true,
     });
     mockReject.mockReset();
+    mockApprove.mockReset();
+    mockLogPreApprovalReview.mockReset();
+    mockLogPreApprovalReview.mockResolvedValue({ logged: true });
     mockFindOne.mockReset();
     mockGetPdfAccess.mockReset();
     mockAttachFile.mockReset();
@@ -187,19 +197,27 @@ describe('usePts mutation safety', () => {
 
     const { result } = renderHook(() => usePts());
 
-    await waitFor(() => expect(mockFindPaginated).toHaveBeenCalledWith(expect.objectContaining({ page: 1 })));
+    await waitFor(() =>
+      expect(mockFindPaginated).toHaveBeenCalledWith(expect.objectContaining({ page: 1 })),
+    );
 
     act(() => result.current.setPage(2));
-    await waitFor(() => expect(mockFindPaginated).toHaveBeenCalledWith(expect.objectContaining({ page: 2 })));
+    await waitFor(() =>
+      expect(mockFindPaginated).toHaveBeenCalledWith(expect.objectContaining({ page: 2 })),
+    );
 
     act(() => result.current.setPage(3));
-    await waitFor(() => expect(mockFindPaginated).toHaveBeenCalledWith(expect.objectContaining({ page: 3 })));
+    await waitFor(() =>
+      expect(mockFindPaginated).toHaveBeenCalledWith(expect.objectContaining({ page: 3 })),
+    );
 
     await act(async () => {
       pageThree.resolve({ data: [{ id: 'pt-page-three' }], total: 1, lastPage: 3 });
       await pageThree.promise;
     });
-    await waitFor(() => expect(result.current.filteredPts.map((pt) => pt.id)).toEqual(['pt-page-three']));
+    await waitFor(() =>
+      expect(result.current.filteredPts.map((pt) => pt.id)).toEqual(['pt-page-three']),
+    );
 
     await act(async () => {
       pageTwo.resolve({ data: [{ id: 'pt-page-two' }], total: 1, lastPage: 3 });
@@ -224,7 +242,9 @@ describe('usePts mutation safety', () => {
 
     const { result } = renderHook(() => usePts());
 
-    await waitFor(() => expect(result.current.filteredPts.map((pt) => pt.id)).toEqual(['pt-company-a']));
+    await waitFor(() =>
+      expect(result.current.filteredPts.map((pt) => pt.id)).toEqual(['pt-company-a']),
+    );
 
     act(() => {
       currentTenant = { companyId: 'company-b', companyName: 'Empresa B' };
@@ -329,16 +349,10 @@ describe('usePts mutation safety', () => {
       expect(mockGeneratePtPdf).not.toHaveBeenCalled();
       expect(openUrlInNewTab).not.toHaveBeenCalled();
       expect(openPdfForPrint).not.toHaveBeenCalled();
+      expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('pt-final-123'));
+      expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Storage indisponível'));
       expect(toast.error).toHaveBeenCalledWith(
-        expect.stringContaining('pt-final-123'),
-      );
-      expect(toast.error).toHaveBeenCalledWith(
-        expect.stringContaining('Storage indisponível'),
-      );
-      expect(toast.error).toHaveBeenCalledWith(
-        expect.stringContaining(
-          'No canteiro, uma cópia gerada localmente não deve ser usada',
-        ),
+        expect.stringContaining('No canteiro, uma cópia gerada localmente não deve ser usada'),
       );
     },
   );
@@ -380,9 +394,7 @@ describe('usePts mutation safety', () => {
       expect(toast.error).toHaveBeenCalledWith(
         expect.stringContaining('A PT ainda não possui PDF final emitido.'),
       );
-      expect(toast.error).toHaveBeenCalledWith(
-        expect.stringContaining('pt-final-sem-arquivo'),
-      );
+      expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('pt-final-sem-arquivo'));
     },
   );
 
@@ -439,9 +451,7 @@ describe('usePts mutation safety', () => {
       };
 
       mockFindOne.mockResolvedValue(pt);
-      mockGetPdfAccess.mockRejectedValue(
-        new Error('Falha transitória do storage.'),
-      );
+      mockGetPdfAccess.mockRejectedValue(new Error('Falha transitória do storage.'));
 
       const { result } = renderHook(() => usePts());
       await waitFor(() => expect(mockFindPaginated).toHaveBeenCalled());
@@ -457,9 +467,7 @@ describe('usePts mutation safety', () => {
       expect(mockGeneratePtPdf).not.toHaveBeenCalled();
       expect(openUrlInNewTab).not.toHaveBeenCalled();
       expect(openPdfForPrint).not.toHaveBeenCalled();
-      expect(toast.error).toHaveBeenCalledWith(
-        expect.stringContaining('pt-final-erro'),
-      );
+      expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('pt-final-erro'));
       expect(toast.error).toHaveBeenCalledWith(
         expect.stringContaining('Falha transitória na consulta'),
       );
@@ -604,8 +612,7 @@ describe('usePts mutation safety', () => {
   it.each(['download', 'print'] as const)(
     'consome o PDF final autenticado pelo blob no fluxo de %s',
     async (action) => {
-      const signedUrl =
-        'https://storage.sgs.invalid/final.pdf?X-Amz-Signature=test';
+      const signedUrl = 'https://storage.sgs.invalid/final.pdf?X-Amz-Signature=test';
       const createObjectURL = jest.fn(() => 'blob:pt-final-stored');
       const revokeObjectURL = jest.fn();
       Object.defineProperty(URL, 'createObjectURL', {
@@ -669,4 +676,175 @@ describe('usePts mutation safety', () => {
       }
     },
   );
+
+  it('calcula prontidão de aprovação seguindo o conjunto unificado de regras de checklist', async () => {
+    const { PT_CHECKLIST_CATALOG, PT_CHECKLIST_FIELDS } = await import('@/lib/pt-checklist-rules');
+    const { usersService } = await import('@/services/usersService');
+    (usersService.getWorkerTimelineById as jest.Mock).mockResolvedValue({
+      status: { blocked: false, reasons: [] },
+    });
+
+    const checklists = Object.fromEntries(
+      PT_CHECKLIST_FIELDS.map((field) => [
+        field,
+        PT_CHECKLIST_CATALOG[field].map((def) => ({
+          id: def.id,
+          pergunta: def.pergunta,
+          ...(def.section ? { section: def.section } : {}),
+          ...(def.secao ? { secao: def.secao } : {}),
+          resposta:
+            field === 'recomendacoes_gerais_checklist'
+              ? 'Ciente'
+              : def.kind === 'hazard' || def.requiresCategoryOnYes
+                ? 'Não'
+                : def.dependsOn
+                  ? 'Não aplicável'
+                  : 'Sim',
+        })),
+      ]),
+    );
+    // Sim em servico_quente_espaco_confinado sem espaco_confinado=true deve bloquear;
+    // Não em item básico de análise rápida deve manter hasRapidRiskBlocker mesmo com observações.
+    checklists.trabalho_quente_checklist = checklists.trabalho_quente_checklist!.map((item) =>
+      item.id === 'servico_quente_espaco_confinado' ? { ...item, resposta: 'Sim' } : item,
+    );
+    checklists.analise_risco_rapida_checklist = checklists.analise_risco_rapida_checklist!.map(
+      (item, index) => (index === 0 ? { ...item, resposta: 'Não' } : item),
+    );
+
+    mockFindOne.mockResolvedValue({
+      id: 'pt-review-1',
+      numero: 'PT-REV-1',
+      titulo: 'Trabalho a quente',
+      status: 'Pendente',
+      company_id: 'company-a',
+      site_id: 'site-a',
+      responsavel_id: 'resp-1',
+      executantes: [{ id: 'exec-1', nome: 'Executor 1' }],
+      trabalho_altura: false,
+      eletricidade: false,
+      trabalho_quente: true,
+      espaco_confinado: false,
+      escavacao: false,
+      analise_risco_rapida_observacoes: 'Texto que não deve desbloquear resposta Não',
+      ...checklists,
+    });
+    mockFindByDocument.mockResolvedValue([{ user_id: 'exec-1' }]);
+
+    const { result } = renderHook(() => usePts());
+    await waitFor(() => expect(mockFindPaginated).toHaveBeenCalled());
+
+    await act(async () => {
+      await result.current.handlePrepareApproval('pt-review-1');
+    });
+
+    expect(mockLogPreApprovalReview).toHaveBeenCalledWith('pt-review-1', {
+      stage: 'preview',
+    });
+
+    const review = result.current.approvalReviewById['pt-review-1'];
+    expect(review).toBeDefined();
+    expect(review?.readyForRelease).toBe(false);
+    expect(review?.hasRapidRiskBlocker).toBe(true);
+    expect(review?.adverseChecklistItems).toBe(2);
+    expect(review?.blockers).toEqual(
+      expect.arrayContaining([
+        'Marque a categoria Espaço confinado: serviço a quente dentro de espaço confinado segue a NR-33.',
+      ]),
+    );
+  });
+
+  it('envia stage e checklist mínimos ao aprovar e popula approvalIssuesById a partir do erro AllExceptionsFilter', async () => {
+    const { PT_CHECKLIST_CATALOG, PT_CHECKLIST_FIELDS } = await import('@/lib/pt-checklist-rules');
+    const { usersService } = await import('@/services/usersService');
+    (usersService.getWorkerTimelineById as jest.Mock).mockResolvedValue({
+      status: { blocked: false, reasons: [] },
+    });
+
+    const checklists = Object.fromEntries(
+      PT_CHECKLIST_FIELDS.map((field) => [
+        field,
+        PT_CHECKLIST_CATALOG[field].map((def) => ({
+          id: def.id,
+          pergunta: def.pergunta,
+          ...(def.section ? { section: def.section } : {}),
+          ...(def.secao ? { secao: def.secao } : {}),
+          resposta:
+            field === 'recomendacoes_gerais_checklist'
+              ? 'Ciente'
+              : def.kind === 'hazard' || def.requiresCategoryOnYes
+                ? 'Não'
+                : def.dependsOn
+                  ? 'Não aplicável'
+                  : 'Sim',
+        })),
+      ]),
+    );
+
+    mockFindOne.mockResolvedValue({
+      id: 'pt-approve-blocked',
+      numero: 'PT-APR-1',
+      titulo: 'Trabalho a quente pronto na prévia',
+      status: 'Pendente',
+      company_id: 'company-a',
+      site_id: 'site-a',
+      responsavel_id: 'resp-1',
+      executantes: [{ id: 'exec-1', nome: 'Executor 1' }],
+      trabalho_altura: false,
+      eletricidade: false,
+      trabalho_quente: true,
+      espaco_confinado: false,
+      escavacao: false,
+      ...checklists,
+    });
+    mockFindByDocument.mockResolvedValue([{ user_id: 'exec-1' }]);
+    mockApprove.mockRejectedValueOnce({
+      response: {
+        status: 400,
+        data: {
+          message: 'A PT não pode ser aprovada. Corrija as pendências listadas.',
+          error: {
+            code: 'PT_APPROVAL_BLOCKED',
+            details: {
+              reasons: ['1 executante sem assinatura'],
+            },
+          },
+        },
+      },
+    });
+
+    const { result } = renderHook(() => usePts());
+    await waitFor(() => expect(mockFindPaginated).toHaveBeenCalled());
+
+    await act(async () => {
+      await result.current.handlePrepareApproval('pt-approve-blocked');
+    });
+
+    expect(result.current.approvalReviewById['pt-approve-blocked']?.readyForRelease).toBe(true);
+    mockLogPreApprovalReview.mockClear();
+
+    act(() => {
+      result.current.updateApprovalChecklist('pt-approve-blocked', 'reviewedReadiness', true);
+      result.current.updateApprovalChecklist('pt-approve-blocked', 'reviewedWorkers', true);
+      result.current.updateApprovalChecklist('pt-approve-blocked', 'confirmedRelease', true);
+    });
+
+    await act(async () => {
+      await result.current.handleApprove('pt-approve-blocked');
+    });
+
+    expect(mockLogPreApprovalReview).toHaveBeenCalledWith('pt-approve-blocked', {
+      stage: 'approval_requested',
+      checklist: {
+        reviewedReadiness: true,
+        reviewedWorkers: true,
+        confirmedRelease: true,
+      },
+    });
+    expect(result.current.approvalIssuesById['pt-approve-blocked']).toEqual({
+      code: 'PT_APPROVAL_BLOCKED',
+      message: 'A PT não pode ser aprovada. Corrija as pendências listadas.',
+      reasons: ['1 executante sem assinatura'],
+    });
+  });
 });

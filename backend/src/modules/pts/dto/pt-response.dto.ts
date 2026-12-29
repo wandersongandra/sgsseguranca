@@ -103,7 +103,10 @@ class PtRapidRiskChecklistItemResponseDto {
   secao: 'basica' | 'adicional';
 
   @Expose()
-  resposta?: 'Sim' | 'Não';
+  resposta?: 'Sim' | 'Não' | 'Não aplicável';
+
+  @Expose()
+  justificativa?: string;
 }
 
 @Exclude()

@@ -231,7 +231,8 @@ export class Pt extends BaseAuditEntity {
     id: string;
     pergunta: string;
     secao: 'basica' | 'adicional';
-    resposta?: 'Sim' | 'Não';
+    resposta?: 'Sim' | 'Não' | 'Não aplicável';
+    justificativa?: string;
   }>;
 
   @Column({ type: 'text', nullable: true })

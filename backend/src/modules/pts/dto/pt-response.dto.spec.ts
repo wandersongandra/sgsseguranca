@@ -53,6 +53,23 @@ describe('PtResponseDto', () => {
             debugOnly: 'não deve sair',
           },
         ],
+        analise_risco_rapida_checklist: [
+          {
+            id: 'condicao_incomum_detectada',
+            pergunta: 'Houve mudança?',
+            secao: 'adicional',
+            resposta: 'Sim',
+            justificativa: 'Área isolada',
+          },
+          {
+            id: 'controle_prevencao_incendio',
+            pergunta:
+              'Há controle/equipamento de prevenção de incêndio no local?',
+            secao: 'adicional',
+            resposta: 'Não aplicável',
+            justificativa: 'Sem carga combustível',
+          },
+        ],
       },
       { excludeExtraneousValues: true },
     );
@@ -77,6 +94,22 @@ describe('PtResponseDto', () => {
         resposta: 'Sim',
         justificativa: 'Equipe validada',
         anexo_nome: 'evidencia.png',
+      },
+    ]);
+    expect(dto.analise_risco_rapida_checklist).toEqual([
+      {
+        id: 'condicao_incomum_detectada',
+        pergunta: 'Houve mudança?',
+        secao: 'adicional',
+        resposta: 'Sim',
+        justificativa: 'Área isolada',
+      },
+      {
+        id: 'controle_prevencao_incendio',
+        pergunta: 'Há controle/equipamento de prevenção de incêndio no local?',
+        secao: 'adicional',
+        resposta: 'Não aplicável',
+        justificativa: 'Sem carga combustível',
       },
     ]);
   });

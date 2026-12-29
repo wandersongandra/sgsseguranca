@@ -102,7 +102,7 @@ Multi-ciclo com hash chain (`event_hash` + `previous_event_hash`).
 
 | Transição | Endpoint | Condições |
 |-----------|----------|-----------|
-| Pendente → Aprovada | `POST :id/approve` | Risco residual crítico exige evidência; ≥1 executante; assinaturas dos executantes; sem treinamentos vencidos bloqueantes; exames OK |
+| Pendente → Aprovada | `POST :id/approve` | Respostas obrigatórias de análise rápida, recomendações gerais e checklists das categorias ativas aprovadas pelo motor de regras no servidor (`control`/`conditional` com `Sim`/`Ciente` ou `Não aplicável` justificado, `hazard` com `Não` ou `Sim` com medida de controle no próprio item, `informative` respondido, sem itens legados do modelo anterior, trabalho a quente em espaço confinado com categoria marcada e desligamento NR-10 respondido quando há proximidade de energia); janela de validade aberta; risco residual crítico exige evidência; ≥1 executante (se exigido); assinaturas dos executantes; sem treinamentos vencidos bloqueantes; regras NR-33 opt-in |
 | Pendente → Cancelada | `POST :id/reject` | Motivo obrigatório |
 | Aprovada → Encerrada | `POST :id/finalize` | — |
 | Aprovada → Cancelada | `POST :id/reject` | — |

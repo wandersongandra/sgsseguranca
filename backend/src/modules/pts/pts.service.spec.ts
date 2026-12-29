@@ -23,6 +23,79 @@ import { FORENSIC_EVENT_TYPES } from '../forensic-trail/forensic-trail.constants
 import type { AppendForensicTrailEventInput } from '../forensic-trail/forensic-trail.service';
 import { markAuthorizedStorageReference } from '../../shared/storage/storage-object-reference';
 import { findRemovedPeople } from '../users/document-people';
+import {
+  HOT_WORK_CONFINED_SPACE_CATEGORY_ERROR,
+  PT_CHECKLIST_CATALOG,
+  type PtChecklistFieldName,
+} from './pt-checklist-rules';
+
+type SpecializedItem = NonNullable<Pt['trabalho_altura_checklist']>[number];
+type RecommendationItem = NonNullable<
+  Pt['recomendacoes_gerais_checklist']
+>[number];
+type RapidRiskItem = NonNullable<Pt['analise_risco_rapida_checklist']>[number];
+
+type BuiltValidChecklists = {
+  analise_risco_rapida_checklist: RapidRiskItem[];
+  recomendacoes_gerais_checklist: RecommendationItem[];
+  trabalho_altura_checklist: SpecializedItem[];
+  trabalho_eletrico_checklist: SpecializedItem[];
+  trabalho_quente_checklist: SpecializedItem[];
+  trabalho_espaco_confinado_checklist: SpecializedItem[];
+  trabalho_escavacao_checklist: SpecializedItem[];
+};
+
+const buildSpecializedChecklist = (
+  field: Exclude<
+    PtChecklistFieldName,
+    'analise_risco_rapida_checklist' | 'recomendacoes_gerais_checklist'
+  >,
+): SpecializedItem[] =>
+  PT_CHECKLIST_CATALOG[field].map((def) => {
+    let resposta: SpecializedItem['resposta'] = 'Sim';
+    if (def.kind === 'hazard' || def.requiresCategoryOnYes) {
+      resposta = 'Não';
+    } else if (def.dependsOn) {
+      resposta = 'Não aplicável';
+    }
+    return {
+      id: def.id,
+      pergunta: def.pergunta,
+      ...(def.section ? { section: def.section } : {}),
+      resposta,
+    };
+  });
+
+const buildValidPtChecklists = (): BuiltValidChecklists => ({
+  analise_risco_rapida_checklist:
+    PT_CHECKLIST_CATALOG.analise_risco_rapida_checklist.map((def) => ({
+      id: def.id,
+      pergunta: def.pergunta,
+      secao: def.secao || 'basica',
+      resposta: def.kind === 'hazard' ? 'Não' : 'Sim',
+    })),
+  recomendacoes_gerais_checklist:
+    PT_CHECKLIST_CATALOG.recomendacoes_gerais_checklist.map((def) => ({
+      id: def.id,
+      pergunta: def.pergunta,
+      resposta: 'Ciente',
+    })),
+  trabalho_altura_checklist: buildSpecializedChecklist(
+    'trabalho_altura_checklist',
+  ),
+  trabalho_eletrico_checklist: buildSpecializedChecklist(
+    'trabalho_eletrico_checklist',
+  ),
+  trabalho_quente_checklist: buildSpecializedChecklist(
+    'trabalho_quente_checklist',
+  ),
+  trabalho_espaco_confinado_checklist: buildSpecializedChecklist(
+    'trabalho_espaco_confinado_checklist',
+  ),
+  trabalho_escavacao_checklist: buildSpecializedChecklist(
+    'trabalho_escavacao_checklist',
+  ),
+});
 
 jest.mock('../users/document-people', () => ({
   ...jest.requireActual<typeof import('../users/document-people')>(
@@ -271,20 +344,6 @@ describe('PtsService', () => {
 
     await service.logPreApprovalReview('pt-1', 'user-1', {
       stage: 'preview',
-      readyForRelease: false,
-      blockers: ['Selecionar ao menos um executante.'],
-      unansweredChecklistItems: 2,
-      adverseChecklistItems: 1,
-      pendingSignatures: 1,
-      hasRapidRiskBlocker: false,
-      workerStatuses: [],
-      warnings: [],
-      rules: {
-        blockCriticalRiskWithoutEvidence: true,
-        blockWorkerWithoutValidMedicalExam: true,
-        blockWorkerWithExpiredBlockingTraining: true,
-        requireAtLeastOneExecutante: true,
-      },
     });
 
     expect(auditService.log).toHaveBeenCalledWith(
@@ -371,6 +430,62 @@ describe('PtsService', () => {
         },
       }),
     ]);
+  });
+
+  it('logPreApprovalReview calcula contadores e bloqueios no servidor a partir do estado persistido da PT', async () => {
+    const validChecklists = buildValidPtChecklists();
+    validChecklists.analise_risco_rapida_checklist = (
+      validChecklists.analise_risco_rapida_checklist ?? []
+    ).map((item, idx) => (idx === 0 ? { ...item, resposta: 'Não' } : item));
+    validChecklists.trabalho_altura_checklist = (
+      validChecklists.trabalho_altura_checklist ?? []
+    ).filter((item) => item.id !== 'ancoragem');
+
+    const pt = {
+      id: 'pt-spoof',
+      numero: 'PT-SPOOF-1',
+      titulo: 'PT Altura',
+      status: PtStatus.PENDENTE,
+      company_id: 'company-1',
+      site_id: 'site-1',
+      responsavel_id: 'resp-1',
+      executantes: [],
+      trabalho_altura: true,
+      analise_risco_rapida_observacoes:
+        'Texto longo nas observações não desbloqueia resposta Não.',
+      ...validChecklists,
+    } as unknown as Pt;
+
+    ptsRepository.findOne.mockResolvedValue(pt);
+
+    const response = await service.logPreApprovalReview('pt-spoof', 'user-1', {
+      stage: 'preview',
+      checklist: {
+        reviewedReadiness: true,
+        reviewedWorkers: false,
+        confirmedRelease: false,
+      },
+    });
+
+    expect(response.review.readyForRelease).toBe(false);
+    expect(response.review.unansweredChecklistItems).toBe(1);
+    expect(response.review.adverseChecklistItems).toBe(1);
+    expect(response.review.hasRapidRiskBlocker).toBe(true);
+    expect(response.review.blockers).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('Os pontos de ancoragem são adequados'),
+      ]),
+    );
+
+    const auditLogMock = auditService.log as jest.Mock;
+    const rawAuditCalls = auditLogMock.mock.calls as Array<
+      [{ changes?: { after?: { review?: Record<string, unknown> } } }]
+    >;
+    const auditCall = rawAuditCalls[rawAuditCalls.length - 1]?.[0];
+    expect(auditCall?.changes?.after?.review?.readyForRelease).toBe(false);
+    expect(auditCall?.changes?.after?.review?.unansweredChecklistItems).toBe(1);
+    expect(auditCall?.changes?.after?.review?.adverseChecklistItems).toBe(1);
+    expect(auditCall?.changes?.after?.review?.hasRapidRiskBlocker).toBe(true);
   });
 
   it('anexa o PDF final da PT pela esteira central quando a PT ja esta aprovada', async () => {
@@ -1929,6 +2044,7 @@ describe('PtsService', () => {
       executantes: [{ id: 'user-1' }],
       fotos_evidencia: [],
       medicoes_atmosfericas: [],
+      ...buildValidPtChecklists(),
     } as unknown as Pt;
     ptsRepository.findOne.mockResolvedValue(pt);
     (companiesRepository.findOne as jest.Mock).mockResolvedValue({
@@ -1992,6 +2108,7 @@ describe('PtsService', () => {
       responsavel_id: 'user-1',
       executantes: [],
       fotos_evidencia: [],
+      ...buildValidPtChecklists(),
     } as unknown as Pt;
     ptsRepository.findOne.mockResolvedValue(pt);
     (companiesRepository.findOne as jest.Mock).mockResolvedValue({
@@ -2061,6 +2178,7 @@ describe('PtsService', () => {
       responsavel_id: 'user-1',
       executantes: [],
       fotos_evidencia: [],
+      ...buildValidPtChecklists(),
     } as unknown as Pt;
     const lockedPt = {
       ...stalePt,
@@ -2130,6 +2248,7 @@ describe('PtsService', () => {
       control_evidence: false,
       responsavel_id: 'resp-1',
       executantes: [],
+      ...buildValidPtChecklists(),
     } as unknown as Pt);
     (companiesRepository.findOne as jest.Mock).mockResolvedValue({
       id: 'company-1',
@@ -2159,6 +2278,7 @@ describe('PtsService', () => {
       control_evidence: true,
       responsavel_id: 'resp-1',
       executantes: [],
+      ...buildValidPtChecklists(),
     } as unknown as Pt);
     (companiesRepository.findOne as jest.Mock).mockResolvedValue({
       id: 'company-1',
@@ -2194,20 +2314,105 @@ describe('PtsService', () => {
     }
 
     const response = approvalError.getResponse() as {
-      code?: string;
-      reasons?: unknown;
+      error?: string;
+      message?: string;
+      details?: { reasons?: unknown };
     };
 
     if (
-      response.code !== 'PT_APPROVAL_BLOCKED' ||
-      !Array.isArray(response.reasons)
+      response.error !== 'PT_APPROVAL_BLOCKED' ||
+      !Array.isArray(response.details?.reasons)
     ) {
       throw new Error('Expected PT approval block response payload');
     }
 
-    expect(response.reasons).toEqual(
+    expect(response.message).toBe(
+      'A PT não pode ser aprovada. Corrija as pendências listadas.',
+    );
+    expect(response.details.reasons).toEqual([
+      '1 trabalhador com treinamento obrigatório vencido',
+    ]);
+    expect(response.details.reasons.join(' ')).not.toContain('Responsável');
+    expect(response.details.reasons.join(' ')).not.toContain(
+      'NR-35 Trabalho em Altura',
+    );
+  });
+
+  it('usa plural sem expor nomes ao bloquear por 2 trabalhadores com treinamento vencido e mantém detalhes em workerStatuses', async () => {
+    const pt = {
+      id: 'pt-1',
+      company_id: 'company-1',
+      status: PtStatus.PENDENTE,
+      pdf_file_key: null,
+      residual_risk: 'LOW',
+      control_evidence: true,
+      responsavel_id: 'resp-1',
+      executantes: [{ id: 'exec-1', nome: 'Maria Souza' }],
+      ...buildValidPtChecklists(),
+    } as unknown as Pt;
+    ptsRepository.findOne.mockResolvedValue(pt);
+    (companiesRepository.findOne as jest.Mock).mockResolvedValue({
+      id: 'company-1',
+      pt_approval_rules: {
+        blockCriticalRiskWithoutEvidence: false,
+        blockWorkerWithoutValidMedicalExam: false,
+        blockWorkerWithExpiredBlockingTraining: true,
+        requireAtLeastOneExecutante: false,
+      },
+    });
+    (
+      workerOperationalStatusService.getByUserIds as jest.Mock
+    ).mockResolvedValue([
+      {
+        user: { id: 'resp-1', nome: 'João Silva' },
+        medicalExam: { status: 'VALIDO' },
+        trainings: { expiredBlocking: [{ nome: 'NR-35 Trabalho em Altura' }] },
+      },
+      {
+        user: { id: 'exec-1', nome: 'Maria Souza' },
+        medicalExam: { status: 'VALIDO' },
+        trainings: { expiredBlocking: [{ nome: 'NR-10 Básico' }] },
+      },
+    ]);
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+      { user_id: 'exec-1' },
+    ]);
+
+    let approvalError: unknown;
+    try {
+      await service.approve('pt-1', 'approver-1');
+    } catch (error) {
+      approvalError = error;
+    }
+
+    expect(approvalError).toBeInstanceOf(BadRequestException);
+    const response = (approvalError as BadRequestException).getResponse() as {
+      error?: string;
+      message?: string;
+      details?: { reasons?: string[] };
+    };
+    expect(response.error).toBe('PT_APPROVAL_BLOCKED');
+    expect(response.details?.reasons).toEqual([
+      '2 trabalhadores com treinamento obrigatório vencido',
+    ]);
+    expect(response.details?.reasons?.join(' ')).not.toContain('João Silva');
+    expect(response.details?.reasons?.join(' ')).not.toContain('Maria Souza');
+
+    const reviewResult = await service.logPreApprovalReview('pt-1', 'user-1', {
+      stage: 'preview',
+    });
+    expect(reviewResult.review.workerStatuses).toEqual(
       expect.arrayContaining([
-        expect.stringContaining('NR-35 Trabalho em Altura'),
+        expect.objectContaining({
+          nome: 'João Silva',
+          blocked: true,
+          reasons: [expect.stringContaining('NR-35 Trabalho em Altura')],
+        }),
+        expect.objectContaining({
+          nome: 'Maria Souza',
+          blocked: true,
+          reasons: [expect.stringContaining('NR-10 Básico')],
+        }),
       ]),
     );
   });
@@ -2223,6 +2428,7 @@ describe('PtsService', () => {
       responsavel_id: 'resp-1',
       executantes: [],
       espaco_confinado: true,
+      ...buildValidPtChecklists(),
     };
 
     const setupCompanyRules = (rules: Record<string, boolean>): void => {
@@ -2253,11 +2459,11 @@ describe('PtsService', () => {
       expect(error).toBeInstanceOf(BadRequestException);
       if (!(error instanceof BadRequestException)) return;
       const response = error.getResponse() as {
-        code?: string;
-        reasons?: string[];
+        error?: string;
+        details?: { reasons?: string[] };
       };
-      expect(response.code).toBe('PT_APPROVAL_BLOCKED');
-      expect(response.reasons).toEqual(
+      expect(response.error).toBe('PT_APPROVAL_BLOCKED');
+      expect(response.details?.reasons).toEqual(
         expect.arrayContaining([expect.stringContaining(match)]),
       );
     };
@@ -2331,8 +2537,10 @@ describe('PtsService', () => {
         await service.approve('pt-1', 'approver-1');
       } catch (error) {
         if (error instanceof BadRequestException) {
-          const response = error.getResponse() as { reasons?: string[] };
-          const reasons = response.reasons || [];
+          const response = error.getResponse() as {
+            details?: { reasons?: string[] };
+          };
+          const reasons = response.details?.reasons || [];
           blockedByNr33 = reasons.some(
             (r) => r.includes('NR-33') || r.includes('evidência fotográfica'),
           );
@@ -2389,9 +2597,358 @@ describe('PtsService', () => {
       { user_id: 'user-1' },
     ]);
 
-    await expect(service.approve('pt-1', 'approver-1')).rejects.toThrow(
-      BadRequestException,
+    let signatureError: unknown;
+    try {
+      await service.approve('pt-1', 'approver-1');
+    } catch (error) {
+      signatureError = error;
+    }
+
+    expect(signatureError).toBeInstanceOf(BadRequestException);
+    const singleResponse = (
+      signatureError as BadRequestException
+    ).getResponse() as {
+      error?: string;
+      message?: string;
+      details?: { reasons?: string[] };
+    };
+    expect(singleResponse.error).toBe('PT_APPROVAL_BLOCKED');
+    expect(singleResponse.details?.reasons).toContain(
+      '1 executante sem assinatura',
     );
+    expect(singleResponse.details?.reasons?.join(' ')).not.toContain(
+      'Executor 2',
+    );
+
+    (signaturesService.findByDocument as jest.Mock).mockResolvedValue([]);
+    let pluralSignatureError: unknown;
+    try {
+      await service.approve('pt-1', 'approver-1');
+    } catch (error) {
+      pluralSignatureError = error;
+    }
+
+    expect(pluralSignatureError).toBeInstanceOf(BadRequestException);
+    const pluralResponse = (
+      pluralSignatureError as BadRequestException
+    ).getResponse() as {
+      error?: string;
+      details?: { reasons?: string[] };
+    };
+    expect(pluralResponse.error).toBe('PT_APPROVAL_BLOCKED');
+    expect(pluralResponse.details?.reasons).toContain(
+      '2 executantes sem assinatura',
+    );
+    expect(pluralResponse.details?.reasons?.join(' ')).not.toContain(
+      'Executor 1',
+    );
+    expect(pluralResponse.details?.reasons?.join(' ')).not.toContain(
+      'Executor 2',
+    );
+  });
+
+  describe('aprovação conferida por respostas do checklist no servidor', () => {
+    const setupApprovalCompanyAndPt = (ptOverrides: Partial<Pt>) => {
+      const basePt = {
+        id: 'pt-check-1',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        status: PtStatus.PENDENTE,
+        data_hora_fim: new Date(Date.now() + 60_000),
+        pdf_file_key: null,
+        residual_risk: 'LOW',
+        control_evidence: true,
+        responsavel_id: 'resp-1',
+        executantes: [],
+        fotos_evidencia: [],
+        ...buildValidPtChecklists(),
+        ...ptOverrides,
+      } as unknown as Pt;
+
+      ptsRepository.findOne.mockResolvedValue(basePt);
+      (companiesRepository.findOne as jest.Mock).mockResolvedValue({
+        id: 'company-1',
+        pt_approval_rules: {
+          blockCriticalRiskWithoutEvidence: false,
+          blockWorkerWithExpiredBlockingTraining: false,
+          requireAtLeastOneExecutante: false,
+        },
+      });
+      (
+        workerOperationalStatusService.getByUserIds as jest.Mock
+      ).mockResolvedValue([]);
+    };
+
+    const expectApproveBlocked = async (expectedSubstring: string) => {
+      let caught: unknown;
+      try {
+        await service.approve('pt-check-1', 'approver-1');
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(BadRequestException);
+      const response = (caught as BadRequestException).getResponse() as {
+        error?: string;
+        message?: string;
+        details?: { reasons?: string[] };
+      };
+      expect(response.error).toBe('PT_APPROVAL_BLOCKED');
+      expect(response.message).toBe(
+        'A PT não pode ser aprovada. Corrija as pendências listadas.',
+      );
+      expect(response.details?.reasons?.join(' ')).toContain(expectedSubstring);
+      expect(response.message).not.toContain('SELECT ');
+      expect(response.message).not.toContain('proximidade_energia_presente');
+      expect(response.details?.reasons?.join(' ')).not.toContain('SELECT ');
+      expect(response.details?.reasons?.join(' ')).not.toContain(
+        'proximidade_energia_presente',
+      );
+    };
+
+    it('recusa aprovação quando item de controle tem resposta Não', async () => {
+      const lists = buildValidPtChecklists();
+      lists.trabalho_altura_checklist = (
+        lists.trabalho_altura_checklist ?? []
+      ).map((item) =>
+        item.id === 'ancoragem'
+          ? { ...item, resposta: 'Não', justificativa: 'Ainda assim bloqueia' }
+          : item,
+      );
+      setupApprovalCompanyAndPt({ trabalho_altura: true, ...lists });
+      await expectApproveBlocked(
+        'Os pontos de ancoragem são adequados, funcionais, em bom estado e com laudos vigentes?',
+      );
+    });
+
+    it('recusa aprovação quando item obrigatório não está respondido ou falta na lista', async () => {
+      const lists = buildValidPtChecklists();
+      lists.trabalho_altura_checklist = (
+        lists.trabalho_altura_checklist ?? []
+      ).map((item) =>
+        item.id === 'linha_vida' ? { ...item, resposta: undefined } : item,
+      );
+      setupApprovalCompanyAndPt({ trabalho_altura: true, ...lists });
+      await expectApproveBlocked(
+        'A linha de vida ou sistema equivalente está instalado',
+      );
+
+      lists.trabalho_altura_checklist = (
+        lists.trabalho_altura_checklist ?? []
+      ).filter((item) => item.id !== 'linha_vida');
+      setupApprovalCompanyAndPt({ trabalho_altura: true, ...lists });
+      await expectApproveBlocked(
+        'A linha de vida ou sistema equivalente está instalado',
+      );
+    });
+
+    it('recusa aprovação quando hazard tem resposta Sim sem medida de controle', async () => {
+      const lists = buildValidPtChecklists();
+      lists.trabalho_quente_checklist = (
+        lists.trabalho_quente_checklist ?? []
+      ).map((item) =>
+        item.id === 'atmosfera_explosiva_possivel'
+          ? { ...item, resposta: 'Sim', justificativa: '' }
+          : item,
+      );
+      setupApprovalCompanyAndPt({ trabalho_quente: true, ...lists });
+      await expectApproveBlocked(
+        'Há possibilidade de atmosfera explosiva no local do serviço?',
+      );
+    });
+
+    it('recusa aprovação quando Não aplicável não possui motivo', async () => {
+      const lists = buildValidPtChecklists();
+      lists.trabalho_quente_checklist = (
+        lists.trabalho_quente_checklist ?? []
+      ).map((item) =>
+        item.id === 'vigia_incendio_pos_servico'
+          ? { ...item, resposta: 'Não aplicável', justificativa: ' ' }
+          : item,
+      );
+      setupApprovalCompanyAndPt({ trabalho_quente: true, ...lists });
+      await expectApproveBlocked('observação/vigia de incêndio');
+    });
+
+    it('recusa servico_quente_espaco_confinado=Sim sem categoria Espaço confinado marcada', async () => {
+      const lists = buildValidPtChecklists();
+      lists.trabalho_quente_checklist = (
+        lists.trabalho_quente_checklist ?? []
+      ).map((item) =>
+        item.id === 'servico_quente_espaco_confinado'
+          ? { ...item, resposta: 'Sim' }
+          : item,
+      );
+      setupApprovalCompanyAndPt({
+        trabalho_quente: true,
+        espaco_confinado: false,
+        ...lists,
+      });
+      await expectApproveBlocked(HOT_WORK_CONFINED_SPACE_CATEGORY_ERROR);
+    });
+
+    it('recusa aprovação quando PT contém id legado em checklist ativo', async () => {
+      const lists = buildValidPtChecklists();
+      lists.trabalho_quente_checklist = [
+        ...(lists.trabalho_quente_checklist ?? []),
+        {
+          id: 'atmosfera_explosiva',
+          pergunta: 'Pergunta do modelo antigo',
+          resposta: 'Sim',
+        },
+      ];
+      setupApprovalCompanyAndPt({ trabalho_quente: true, ...lists });
+      await expectApproveBlocked('Emita uma nova PT');
+    });
+
+    it('aceita aprovação quando todas as respostas válidas estão preenchidas', async () => {
+      const lists = buildValidPtChecklists();
+      lists.trabalho_altura_checklist = (
+        lists.trabalho_altura_checklist ?? []
+      ).map((item) => {
+        if (item.id === 'proximidade_energia_presente') {
+          return { ...item, resposta: 'Sim' };
+        }
+        if (item.id === 'desligamento_nr10_realizado') {
+          return { ...item, resposta: 'Sim' };
+        }
+        if (item.id === 'risco_queda_objetos') {
+          return {
+            ...item,
+            resposta: 'Sim',
+            justificativa: 'Rede de proteção e isolamento inferior',
+          };
+        }
+        return item;
+      });
+      setupApprovalCompanyAndPt({ trabalho_altura: true, ...lists });
+
+      await expect(
+        service.approve('pt-check-1', 'approver-1'),
+      ).resolves.toMatchObject({ status: PtStatus.APROVADA });
+    });
+
+    it('create e update ignoram texto enviado pelo navegador e rejeitam ids desconhecidos ou legados não armazenados', async () => {
+      getRepositoryMock.mockImplementation((entity: unknown) => {
+        if (entity === User) {
+          return {
+            exist: jest.fn().mockResolvedValue(true),
+            count: jest.fn().mockResolvedValue(1),
+          };
+        }
+        return defaultScopedRepository;
+      });
+      useCreateTransaction();
+      const created = await service.create({
+        numero: 'PT-NORM-1',
+        titulo: 'PT normalizada',
+        data_hora_inicio: '2026-06-16T08:00:00.000Z',
+        data_hora_fim: '2026-06-16T18:00:00.000Z',
+        site_id: 'site-1',
+        responsavel_id: 'user-1',
+        trabalho_altura: true,
+        trabalho_altura_checklist: [
+          {
+            id: 'parte_solo',
+            pergunta: 'Pergunta alterada pelo navegador',
+            resposta: 'Não',
+          },
+        ],
+      } as never);
+
+      expect(created.trabalho_altura_checklist?.[0]?.pergunta).toBe(
+        'Parte do trabalho pode ser realizada ao nível do solo?',
+      );
+
+      await expect(
+        service.create({
+          numero: 'PT-BAD-ID',
+          titulo: 'PT id inválido',
+          data_hora_inicio: '2026-06-16T08:00:00.000Z',
+          data_hora_fim: '2026-06-16T18:00:00.000Z',
+          site_id: 'site-1',
+          responsavel_id: 'user-1',
+          trabalho_altura_checklist: [
+            { id: 'desconhecido', pergunta: 'Fake', resposta: 'Sim' },
+          ],
+        } as never),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('recusa desligamento_nr10_realizado=Não aplicável quando proximidade_energia_presente é Sim', async () => {
+      const lists = buildValidPtChecklists();
+      lists.trabalho_altura_checklist = (
+        lists.trabalho_altura_checklist ?? []
+      ).map((item) => {
+        if (item.id === 'proximidade_energia_presente') {
+          return { ...item, resposta: 'Sim' };
+        }
+        if (item.id === 'desligamento_nr10_realizado') {
+          return {
+            ...item,
+            resposta: 'Não aplicável',
+            justificativa: 'Justificativa indevida para tentativa de bypass',
+          };
+        }
+        return item;
+      });
+      setupApprovalCompanyAndPt({ trabalho_altura: true, ...lists });
+      await expectApproveBlocked('desligamento conforme a NR-10');
+    });
+
+    it('create aceita Não aplicável apenas nos dois itens condicionais da análise rápida e rejeita nos demais', async () => {
+      getRepositoryMock.mockImplementation((entity: unknown) => {
+        if (entity === User) {
+          return {
+            exist: jest.fn().mockResolvedValue(true),
+            count: jest.fn().mockResolvedValue(1),
+          };
+        }
+        return defaultScopedRepository;
+      });
+      useCreateTransaction();
+
+      const accepted = await service.create({
+        numero: 'PT-RR-NA-OK',
+        titulo: 'PT análise rápida condicional',
+        data_hora_inicio: '2026-06-16T08:00:00.000Z',
+        data_hora_fim: '2026-06-16T18:00:00.000Z',
+        site_id: 'site-1',
+        responsavel_id: 'user-1',
+        analise_risco_rapida_checklist: [
+          {
+            id: 'controle_prevencao_incendio',
+            pergunta: 'Qualquer texto',
+            secao: 'adicional',
+            resposta: 'Não aplicável',
+            justificativa: 'Sem risco de incêndio',
+          },
+        ],
+      } as never);
+
+      expect(accepted.analise_risco_rapida_checklist?.[0]?.resposta).toBe(
+        'Não aplicável',
+      );
+
+      await expect(
+        service.create({
+          numero: 'PT-RR-NA-BAD',
+          titulo: 'PT análise rápida indevida',
+          data_hora_inicio: '2026-06-16T08:00:00.000Z',
+          data_hora_fim: '2026-06-16T18:00:00.000Z',
+          site_id: 'site-1',
+          responsavel_id: 'user-1',
+          analise_risco_rapida_checklist: [
+            {
+              id: 'condicoes_ambientais_seguras',
+              pergunta: 'Qualquer texto',
+              secao: 'basica',
+              resposta: 'Não aplicável',
+              justificativa: 'Tentativa fora da lista permitida',
+            },
+          ],
+        } as never),
+      ).rejects.toThrow(BadRequestException);
+    });
   });
   describe('validação temporal — achado M1', () => {
     it('create: rejeita quando data_hora_fim é igual a data_hora_inicio', async () => {
@@ -3103,24 +3660,28 @@ describe('PtsService', () => {
         executantes: [],
         trabalho_altura_checklist: [
           {
-            id: 'item-1',
-            pergunta: 'Pergunta 1',
+            id: 'parte_solo',
+            pergunta: 'Parte do trabalho pode ser realizada ao nível do solo?',
             anexo_ref: 'gst:pt-checklist-anexo:legitimo',
           },
-          { id: 'item-2', pergunta: 'Pergunta 2' },
+          {
+            id: 'colaboradores_aptos',
+            pergunta:
+              'Todos os envolvidos são aptos, autorizados e treinados para trabalho em altura?',
+          },
         ],
       } as unknown as Pt);
 
       const saved = await service.update('pt-1', {
         trabalho_altura_checklist: [
           {
-            id: 'item-1',
-            pergunta: 'Pergunta 1',
+            id: 'parte_solo',
+            pergunta: 'Pergunta 1 adulterada',
             anexo_ref: 'gst:pt-checklist-anexo:FORJADO',
           },
           {
-            id: 'item-2',
-            pergunta: 'Pergunta 2',
+            id: 'colaboradores_aptos',
+            pergunta: 'Pergunta 2 adulterada',
             anexo_ref: 'gst:pt-checklist-anexo:FORJADO2',
           },
         ],
