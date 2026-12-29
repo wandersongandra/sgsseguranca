@@ -450,7 +450,7 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
 
     // 7. Equipe congelada após aprovação + medições durante o trabalho
     await kit.actors.tst.patch(`/pts/${petId}`, {
-      expect: 400,
+      expect: 409,
       kind: 'deny',
       body: { titulo: 'Tentativa após aprovação' },
     });
