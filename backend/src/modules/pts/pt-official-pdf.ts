@@ -814,7 +814,9 @@ function renderEmergencySection(
     [
       { label: 'Contato de emergência', value: pt.contato_emergencia },
       { label: 'Ponto de encontro', value: pt.ponto_encontro },
-      { label: 'Vigia NR-33', value: vigiaLabel },
+      ...(showLegacyVigiaField
+        ? [{ label: 'Vigia NR-33', value: vigiaLabel }]
+        : []),
       { label: 'Vigia de incêndio', value: fireWatchLabel },
       {
         label: 'EPIs obrigatórios',

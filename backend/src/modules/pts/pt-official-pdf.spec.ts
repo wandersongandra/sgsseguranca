@@ -871,7 +871,7 @@ describe('drawPtBlueprint (server generator)', () => {
     expect(closingCall?.subtitle).toBe(
       'Confira esta PET pelo QR Code ou pelo link.',
     );
-    expect(closingCall?.signatures.map((s) => s.role)).toEqual([
+    expect((closingCall?.signatures ?? []).map((s) => s.role)).toEqual([
       'Engenheiro de Segurança do Trabalho',
       'Técnico em Segurança',
       'Caldeireiro',
