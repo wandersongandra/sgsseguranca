@@ -1370,6 +1370,8 @@ export class PtsService {
         'prorrogacoes',
         'prorrogacoes.prorrogado_por',
         'auditado_por',
+        'aprovado_por',
+        'reprovado_por',
         'vigia',
         'encerrado_por',
       ],
@@ -1455,6 +1457,8 @@ export class PtsService {
         'prorrogacoes',
         'prorrogacoes.prorrogado_por',
         'auditado_por',
+        'aprovado_por',
+        'reprovado_por',
         'vigia',
         'encerrado_por',
       ],
@@ -2250,21 +2254,6 @@ export class PtsService {
     });
   }
 
-  private async savePtWithoutPruningProrrogacoes(
-    manager: EntityManager,
-    pt: Pt,
-    prorrogacoes: PtProrrogacao[] | undefined = pt.prorrogacoes,
-  ): Promise<Pt> {
-    // TypeORM compara a coleção @OneToMany contra o banco ao salvar o pai;
-    // omiti-la impede UPDATE pt_id = NULL sobre pt_prorrogacoes durante transições.
-    delete pt.prorrogacoes;
-    const persisted = await manager.getRepository(Pt).save(pt);
-    if (prorrogacoes !== undefined) {
-      persisted.prorrogacoes = prorrogacoes;
-    }
-    return persisted;
-  }
-
   async approve(
     id: string,
     approvedByUserId: string,
@@ -2298,10 +2287,7 @@ export class PtsService {
         pt.reprovado_por_id = null;
         pt.reprovado_em = undefined;
         pt.reprovado_motivo = undefined;
-        const persisted = await this.savePtWithoutPruningProrrogacoes(
-          manager,
-          pt,
-        );
+        const persisted = await manager.getRepository(Pt).save(pt);
         await this.logAudit({
           action: AuditAction.UPDATE,
           entityId: persisted.id,
@@ -2343,10 +2329,7 @@ export class PtsService {
         pt.reprovado_por_id = rejectedByUserId;
         pt.reprovado_em = new Date();
         pt.reprovado_motivo = reason;
-        const persisted = await this.savePtWithoutPruningProrrogacoes(
-          manager,
-          pt,
-        );
+        const persisted = await manager.getRepository(Pt).save(pt);
         await this.forensicTrailService.append(
           {
             eventType: FORENSIC_EVENT_TYPES.DOCUMENT_CANCELED,
@@ -2419,10 +2402,7 @@ export class PtsService {
         pt.condicao_area_encerramento = closure.condicao_area;
         pt.motivo_encerramento = closure.motivo_encerramento ?? null;
         pt.observacoes_encerramento = closure.observacoes?.trim() || null;
-        const persisted = await this.savePtWithoutPruningProrrogacoes(
-          manager,
-          pt,
-        );
+        const persisted = await manager.getRepository(Pt).save(pt);
         await this.logAudit({
           action: AuditAction.UPDATE,
           entityId: persisted.id,
@@ -2506,13 +2486,9 @@ export class PtsService {
           leitura_id: usedReadingId,
         });
         const savedProrrogacao = await prorrogacaoRepo.save(created);
-        const nextProrrogacoes = [...(pt.prorrogacoes ?? []), savedProrrogacao];
         pt.data_hora_fim = newFim;
-        const persisted = await this.savePtWithoutPruningProrrogacoes(
-          manager,
-          pt,
-          nextProrrogacoes,
-        );
+        const persisted = await manager.getRepository(Pt).save(pt);
+        persisted.prorrogacoes = [...(pt.prorrogacoes ?? []), savedProrrogacao];
         await this.logAudit({
           action: AuditAction.UPDATE,
           entityId: persisted.id,
@@ -2613,10 +2589,7 @@ export class PtsService {
             ...(lockedPt.fotos_evidencia ?? []),
             photo,
           ];
-          const persisted = await this.savePtWithoutPruningProrrogacoes(
-            manager,
-            lockedPt,
-          );
+          const persisted = await manager.getRepository(Pt).save(lockedPt);
           await this.logAudit({
             action: AuditAction.UPDATE,
             entityId: persisted.id,
@@ -2747,10 +2720,7 @@ export class PtsService {
         removedFileKey = payload?.fileKey;
 
         pt.fotos_evidencia = photos.filter((_, index) => index !== photoIndex);
-        const persisted = await this.savePtWithoutPruningProrrogacoes(
-          manager,
-          pt,
-        );
+        const persisted = await manager.getRepository(Pt).save(pt);
         await this.logAudit({
           action: AuditAction.UPDATE,
           entityId: persisted.id,
@@ -2890,10 +2860,7 @@ export class PtsService {
           item.anexo_ref = anexoReference;
           item.anexo_nome = originalName;
           lockedPt[checklistField] = [...items];
-          const persisted = await this.savePtWithoutPruningProrrogacoes(
-            manager,
-            lockedPt,
-          );
+          const persisted = await manager.getRepository(Pt).save(lockedPt);
           await this.logAudit({
             action: AuditAction.UPDATE,
             entityId: persisted.id,
@@ -3052,10 +3019,7 @@ export class PtsService {
           ...(pt.medicoes_atmosfericas ?? []),
           stamped,
         ];
-        const persisted = await this.savePtWithoutPruningProrrogacoes(
-          manager,
-          pt,
-        );
+        const persisted = await manager.getRepository(Pt).save(pt);
         await this.logAudit({
           action: AuditAction.UPDATE,
           entityId: persisted.id,
@@ -4355,7 +4319,7 @@ export class PtsService {
   ): Promise<PtAtmosphericReading> {
     if (!pt.espaco_confinado) {
       if (
-        Array.isArray(permissions) &&
+        !Array.isArray(permissions) ||
         !permissions.includes('can_manage_pt')
       ) {
         throw new ForbiddenException(

@@ -25,7 +25,10 @@ export class PtProrrogacao {
   @Column({ type: 'uuid' })
   company_id: string;
 
-  @ManyToOne(() => Pt, (pt) => pt.prorrogacoes, { onDelete: 'CASCADE' })
+  @ManyToOne(() => Pt, (pt) => pt.prorrogacoes, {
+    onDelete: 'CASCADE',
+    orphanedRowAction: 'disable',
+  })
   @JoinColumn({ name: 'pt_id' })
   pt: Pt;
 

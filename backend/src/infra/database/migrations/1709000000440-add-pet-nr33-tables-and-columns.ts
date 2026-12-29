@@ -331,6 +331,7 @@ export class AddPetNr33TablesAndColumns1709000000440 implements MigrationInterfa
         RETURN QUERY SELECT 'apr_risk_evidences'::text, v_count;
 
         -- Campos de texto livre de PTs: anonimizar motivos de aprovação/reprovação.
+        -- Restaurado: foi perdido pela migration 345.
         UPDATE pts
         SET
           aprovado_motivo = CASE
@@ -346,14 +347,20 @@ export class AddPetNr33TablesAndColumns1709000000440 implements MigrationInterfa
         GET DIAGNOSTICS v_count = ROW_COUNT;
         RETURN QUERY SELECT 'pts_text_fields'::text, v_count;
 
-        -- Entregas de EPI: retenção de 20 anos (LGPD, art. 16, I).
+        -- Entregas de EPI: a ficha é prova exigida por 20 anos (LGPD, art. 16, I),
+        -- então a entrega continua com a assinatura e recebe o nome do
+        -- trabalhador, que sai do cadastro logo abaixo. A limpeza diária apaga
+        -- os dois no fim do prazo (GDPRDeletionService.deleteExpiredData).
         UPDATE epi_assignments
         SET nome_trabalhador = (SELECT nome FROM users WHERE id = p_user_id)
         WHERE user_id = p_user_id AND nome_trabalhador IS NULL;
         GET DIAGNOSTICS v_count = ROW_COUNT;
         RETURN QUERY SELECT 'epi_assignments_retained'::text, v_count;
 
-        -- Treinamento, APR, PT/PET, ARR e Exames Médicos: retenção de nomes.
+        -- Treinamento, APR, PT e ARR: a norma manda arquivar quem participou
+        -- (LGPD, art. 16, I). O nome fica preso a cada documento e a limpeza
+        -- diária o apaga no fim do prazo dele. Quem saiu da APR ou da PT sem
+        -- assinar não participou, então não entra.
         INSERT INTO document_retained_names
           (company_id, module, document_id, user_id, nome, document_date)
         SELECT d.company_id, d.module, d.document_id, u.id, u.nome, d.document_date
@@ -405,6 +412,7 @@ export class AddPetNr33TablesAndColumns1709000000440 implements MigrationInterfa
                 p.responsavel_id, p.vigia_user_id, p.encerrado_por_id,
                 p.auditado_por_id, p.aprovado_por_id, p.reprovado_por_id
               )
+              -- Supervisores que registraram prorrogações NR-33 permanecem retidos com a PT.
               OR EXISTS (
                 SELECT 1 FROM pt_prorrogacoes pr
                 WHERE pr.pt_id = p.id
@@ -456,6 +464,7 @@ export class AddPetNr33TablesAndColumns1709000000440 implements MigrationInterfa
             AND m.deleted_at IS NULL
         ) d
         WHERE u.id = p_user_id
+          -- Repetir o pedido não pode guardar o rótulo no lugar do nome.
           AND u.nome <> 'Titular excluído (LGPD)'
         ON CONFLICT (module, document_id, user_id) DO NOTHING;
         GET DIAGNOSTICS v_count = ROW_COUNT;

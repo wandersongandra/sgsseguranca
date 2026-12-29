@@ -103,6 +103,13 @@ describe('0440 PET NR-33 tables and columns migration contract', () => {
     expect(fn).toBeDefined();
     expect(fn).toContain('FROM pt_prorrogacoes pr');
     expect(fn).toContain('pr.prorrogado_por_id = p_user_id');
+    expect(fn).toContain('Restaurado: foi perdido pela migration 345.');
+    expect(fn).toContain('GDPRDeletionService.deleteExpiredData');
+    expect(fn).toContain('Quem saiu da APR ou da PT sem');
+    expect(fn).toContain(
+      'Repetir o pedido não pode guardar o rótulo no lugar do nome.',
+    );
+    expect(fn).toContain('prorrogações NR-33');
     expect(fn).toContain("SET search_path TO 'public'");
     expect(allSql).toContain(
       'REVOKE EXECUTE ON FUNCTION public.gdpr_delete_user_data(uuid) FROM PUBLIC',

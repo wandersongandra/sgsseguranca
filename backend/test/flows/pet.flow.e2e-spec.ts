@@ -1,6 +1,7 @@
 import { DataSource, In } from 'typeorm';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import { Pt } from '../../src/modules/pts/entities/pt.entity';
+import { PtProrrogacao } from '../../src/modules/pts/entities/pt-prorrogacao.entity';
 import { User } from '../../src/modules/users/entities/user.entity';
 import {
   PT_CHECKLIST_CATALOG,
@@ -564,6 +565,26 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
       body: validExtensionBody,
     });
     expect(extended.body.prorrogacoes).toHaveLength(1);
+
+    // Salvar a PT com o array `prorrogacoes` desatualizado (`[]`) no TypeORM real
+    // não deve atualizar nem remover a linha append-only de `pt_prorrogacoes`.
+    await kit.runInTenant(
+      kit.tenant().companyId,
+      async () => {
+        const ds = kit.getService(DataSource);
+        const ptRepo = ds.getRepository(Pt);
+        const prorrogsRepo = ds.getRepository(PtProrrogacao);
+        const stalePt = await ptRepo.findOneByOrFail({ id: petId });
+        stalePt.prorrogacoes = [];
+        await ptRepo.save(stalePt);
+        const persistedCount = await prorrogsRepo.count({
+          where: { pt_id: petId },
+        });
+        expect(persistedCount).toBe(1);
+      },
+      undefined,
+      { siteScope: 'all' },
+    );
 
     // 9. PDF final recusado antes de encerrar
     await kit.actors.tst.post(`/pts/${petId}/generate-final-pdf`, {
