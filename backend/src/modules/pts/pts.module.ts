@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { PtsController } from './pts.controller';
 import { Pt } from './entities/pt.entity';
 import { PtProrrogacao } from './entities/pt-prorrogacao.entity';
+import { PtAccess } from './entities/pt-acesso.entity';
 import { CommonModule } from '../../shared/common.module';
 import { AuthModule } from '../auth/auth.module';
 import { Company } from '../companies/entities/company.entity';
@@ -18,7 +19,14 @@ import { PTS_DOMAIN_METRICS, PtsService } from './pts.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Pt, PtProrrogacao, Company, User, AuditLog]),
+    TypeOrmModule.forFeature([
+      Pt,
+      PtProrrogacao,
+      PtAccess,
+      Company,
+      User,
+      AuditLog,
+    ]),
     CommonModule,
     forwardRef(() => AuthModule),
     AuditModule,
