@@ -766,7 +766,13 @@ export class DashboardDocumentPendenciesService {
             pe.pt_id::text AS document_id,
             COUNT(DISTINCT pe.user_id)::int AS required_signatures,
             COUNT(DISTINCT s.user_id)::int AS signed_signatures
-          FROM pt_executantes pe
+          FROM (
+            SELECT pt_id, user_id FROM pt_executantes
+            UNION
+            SELECT pt_id, user_id FROM pt_supervisores_entrada
+            UNION
+            SELECT pt_id, user_id FROM pt_vigias
+          ) pe
           JOIN users u ON u.id = pe.user_id
           JOIN pts p
             ON p.id = pe.pt_id

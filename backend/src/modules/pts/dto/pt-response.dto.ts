@@ -5,6 +5,8 @@ import {
   Pt,
   PtCondicaoAreaEncerramento,
   PtEvidencePhotoFase,
+  PtMotivoEncerramentoPet,
+  PtAtmosphericReadingTipo,
 } from '../entities/pt.entity';
 
 @Exclude()
@@ -55,6 +57,9 @@ class PtAtmosphericReadingResponseDto {
   id: string;
 
   @Expose()
+  tipo?: PtAtmosphericReadingTipo;
+
+  @Expose()
   hora: string;
 
   @Expose()
@@ -73,7 +78,65 @@ class PtAtmosphericReadingResponseDto {
   instrumento: string;
 
   @Expose()
+  calibracao_valida_ate?: string | null;
+
+  @Expose()
+  medido_por_id?: string | null;
+
+  @Expose()
+  registrado_em?: string | null;
+
+  @Expose()
   responsavel: string;
+}
+
+@Exclude()
+class PtProrrogacaoResponseDto {
+  @Expose()
+  id: string;
+
+  @Expose()
+  pt_id: string;
+
+  @Expose()
+  prorrogado_por_id: string;
+
+  @Expose()
+  @Type(() => UserResponseDto)
+  prorrogado_por?: UserResponseDto;
+
+  @Expose()
+  data_hora_fim_anterior: Date;
+
+  @Expose()
+  nova_data_hora_fim: Date;
+
+  @Expose()
+  mesmas_atividades_e_riscos: boolean;
+
+  @Expose()
+  intervalos_parada_retomada: string;
+
+  @Expose()
+  mesmos_trabalhadores_vigias_supervisores: boolean;
+
+  @Expose()
+  continuidade_e_substituicoes: string;
+
+  @Expose()
+  monitoramento_continuo_atmosfera: boolean;
+
+  @Expose()
+  presenca_continua_vigia: boolean;
+
+  @Expose()
+  medidas_prevencao_reavaliadas: boolean;
+
+  @Expose()
+  leitura_id?: string | null;
+
+  @Expose()
+  created_at: Date;
 }
 
 @Exclude()
@@ -232,6 +295,10 @@ export class PtResponseDto {
   aprovado_por_id?: string | null;
 
   @Expose()
+  @Type(() => UserResponseDto)
+  aprovado_por?: UserResponseDto;
+
+  @Expose()
   aprovado_em?: Date | null;
 
   @Expose()
@@ -239,6 +306,10 @@ export class PtResponseDto {
 
   @Expose()
   reprovado_por_id?: string | null;
+
+  @Expose()
+  @Type(() => UserResponseDto)
+  reprovado_por?: UserResponseDto;
 
   @Expose()
   reprovado_em?: Date | null;
@@ -327,7 +398,16 @@ export class PtResponseDto {
   condicao_area_encerramento?: PtCondicaoAreaEncerramento | null;
 
   @Expose()
+  motivo_encerramento?: PtMotivoEncerramentoPet | null;
+
+  @Expose()
   observacoes_encerramento?: string | null;
+
+  @Expose()
+  identificacao_espaco_confinado?: string | null;
+
+  @Expose()
+  objetivo_entrada?: string | null;
 
   @Expose()
   @Type(() => SiteResponseDto)
@@ -348,6 +428,18 @@ export class PtResponseDto {
   @Expose()
   @Type(() => UserResponseDto)
   executantes: UserResponseDto[];
+
+  @Expose()
+  @Type(() => UserResponseDto)
+  supervisores_entrada?: UserResponseDto[];
+
+  @Expose()
+  @Type(() => UserResponseDto)
+  vigias?: UserResponseDto[];
+
+  @Expose()
+  @Type(() => PtProrrogacaoResponseDto)
+  prorrogacoes?: PtProrrogacaoResponseDto[];
 }
 
 export function toPtResponseDto(pt: Pt): PtResponseDto {

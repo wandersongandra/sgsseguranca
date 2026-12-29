@@ -442,6 +442,9 @@ export class UsersService {
           SELECT COUNT(DISTINCT pt.id)::int AS count
           FROM pts pt
           LEFT JOIN pt_executantes executante ON executante.pt_id = pt.id
+          LEFT JOIN pt_supervisores_entrada supervisor ON supervisor.pt_id = pt.id
+          LEFT JOIN pt_vigias vigia ON vigia.pt_id = pt.id
+          LEFT JOIN pt_prorrogacoes prorrogacao ON prorrogacao.pt_id = pt.id
           WHERE pt.company_id = $2
             AND pt.deleted_at IS NULL
             AND (
@@ -449,6 +452,9 @@ export class UsersService {
               OR pt.aprovado_por_id = $1
               OR pt.vigia_user_id = $1
               OR executante.user_id = $1
+              OR supervisor.user_id = $1
+              OR vigia.user_id = $1
+              OR prorrogacao.prorrogado_por_id = $1
             )
         `,
         params: [userId, tenantId],

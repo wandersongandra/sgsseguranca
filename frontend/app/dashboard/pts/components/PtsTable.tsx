@@ -20,9 +20,11 @@ interface PtsTableProps {
   onApprove: (id: string) => void;
   onReject: (id: string) => void;
   onFinalize: (id: string) => void;
+  onExtend?: (id: string) => void;
   approvingId: string | null;
   rejectingId: string | null;
   finalizingId: string | null;
+  extendingId?: string | null;
   approvalReviewLoadingId: string | null;
   approvalIssuesById: Record<string, PtApprovalBlockedPayload>;
   approvalReviewById: Record<string, PtApprovalReview>;
@@ -56,9 +58,11 @@ export const PtsTable = React.memo(
     onApprove,
     onReject,
     onFinalize,
+    onExtend,
     approvingId,
     rejectingId,
     finalizingId,
+    extendingId,
     approvalReviewLoadingId,
     approvalIssuesById,
     approvalReviewById,
@@ -81,9 +85,11 @@ export const PtsTable = React.memo(
         onApprove={onApprove}
         onReject={onReject}
         onFinalize={onFinalize}
+        onExtend={onExtend}
         approvingId={approvingId}
         rejectingId={rejectingId}
         finalizingId={finalizingId}
+        extendingId={extendingId}
         approvalReviewLoadingId={approvalReviewLoadingId}
         approvalIssue={approvalIssuesById[pt.id]}
         approvalReview={approvalReviewById[pt.id]}
@@ -147,10 +153,12 @@ export const PtsTable = React.memo(
             onApprove={onApprove}
             onReject={onReject}
             onFinalize={onFinalize}
+            onExtend={onExtend}
             preparing={approvalReviewLoadingId === pt.id}
             approving={approvingId === pt.id}
             rejecting={rejectingId === pt.id}
             finalizing={finalizingId === pt.id}
+            extending={extendingId === pt.id}
             approvalIssue={approvalIssuesById[pt.id]}
             approvalReview={approvalReviewById[pt.id]}
             approvalChecklist={approvalChecklistById[pt.id] || EMPTY_APPROVAL_CHECKLIST}

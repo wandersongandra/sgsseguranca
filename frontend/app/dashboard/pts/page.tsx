@@ -11,6 +11,7 @@ import { PtsTable } from './components/PtsTable';
 import { PtsInsights } from './components/PtsInsights';
 import { PtApprovalRulesPanel } from './components/PtApprovalRulesPanel';
 import { PtClosureModal } from './components/PtClosureModal';
+import { PtExtensionModal } from './components/PtExtensionModal';
 import { PtRejectModal } from './components/PtRejectModal';
 import { ptsService } from '@/services/ptsService';
 import { PaginationControls } from '@/components/PaginationControls';
@@ -87,6 +88,11 @@ export default function PtsPage() {
     closingPt,
     setClosingPt,
     confirmFinalize,
+    handleExtend,
+    extendingId,
+    extendingPt,
+    setExtendingPt,
+    confirmExtend,
     loadPts,
     handleEmitGovernedPdf,
     emittingPdfId,
@@ -262,9 +268,11 @@ export default function PtsPage() {
             onApprove={handleApprove}
             onReject={handleReject}
             onFinalize={handleFinalize}
+            onExtend={handleExtend}
             approvingId={approvingId}
             rejectingId={rejectingId}
             finalizingId={finalizingId}
+            extendingId={extendingId}
             approvalReviewLoadingId={approvalReviewLoadingId}
             approvalIssuesById={approvalIssuesById}
             approvalReviewById={approvalReviewById}
@@ -315,6 +323,13 @@ export default function PtsPage() {
         loading={Boolean(finalizingId)}
         onClose={() => setClosingPt(null)}
         onConfirm={(payload) => void confirmFinalize(payload)}
+      />
+
+      <PtExtensionModal
+        pt={extendingPt}
+        loading={Boolean(extendingId)}
+        onClose={() => setExtendingPt(null)}
+        onConfirm={(payload) => void confirmExtend(payload)}
       />
 
       <PtRejectModal

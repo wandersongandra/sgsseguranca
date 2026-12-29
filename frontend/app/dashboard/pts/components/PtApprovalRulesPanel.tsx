@@ -2,6 +2,7 @@
 
 import { ShieldCheck, ShieldAlert } from 'lucide-react';
 import { PtApprovalRules } from '@/services/ptsService';
+import { formatPetAirLimitsSummary, resolvePetLimits } from '@/lib/pt-display';
 import { Badge } from '@/components/ui/badge';
 import {
   Card,
@@ -52,6 +53,7 @@ export function PtApprovalRulesPanel({
   loading = false,
 }: PtApprovalRulesPanelProps) {
   const enabledRules = approvalRuleItems.filter((rule) => rules?.[rule.key]);
+  const petLimits = resolvePetLimits(rules);
 
   return (
     <Card tone="muted" padding="md" className="border-[color:var(--ds-color-info)]/20 bg-[color:var(--ds-color-info-subtle)]/25">
@@ -107,6 +109,17 @@ export function PtApprovalRulesPanel({
               ))}
             </div>
           </>
+        ) : null}
+
+        {!loading ? (
+          <div className="rounded-[var(--ds-radius-lg)] border border-[var(--ds-color-border-default)] bg-[color:var(--ds-color-surface-base)] px-4 py-3 text-xs text-[var(--ds-color-text-secondary)]">
+            <p className="font-semibold text-[var(--ds-color-text-primary)]">
+              Regras obrigatórias na PET (Espaço Confinado · NR-33 — não desativáveis)
+            </p>
+            <p className="mt-1">
+              Jornada máx. inicial: {petLimits.jornadaHoras}h • Medição inicial até {petLimits.validadeMedicaoInicialMinutos} min antes • {formatPetAirLimitsSummary(petLimits)} • ASO apto, treinamento NR-33, supervisores de entrada e vigias obrigatórios.
+            </p>
+          </div>
         ) : null}
       </CardContent>
     </Card>

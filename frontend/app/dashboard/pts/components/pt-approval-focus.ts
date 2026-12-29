@@ -75,7 +75,30 @@ export function isPtFocusTarget(value: string | null): value is PtFocusTarget {
   return value !== null && PT_FOCUS_TARGETS.includes(value as PtFocusTarget);
 }
 
-const TEAM_PATTERNS = ['executante', 'assinatura', 'aso', 'treinamento', 'trabalhador'] as const;
+const PET_BASIC_INFO_PATTERNS = [
+  'identificacao do espaco confinado',
+  'objetivo da entrada',
+  'validade inicial da pet',
+  'validade total da pet',
+  'jornada',
+  'janela de validade',
+] as const;
+const PET_RISK_ANALYSIS_PATTERNS = [
+  'perigos e medidas de controle',
+  'apr vinculada',
+] as const;
+const TEAM_PATTERNS = [
+  'executante',
+  'supervisor de entrada',
+  'supervisores de entrada',
+  'vigia',
+  'pessoa na pet',
+  'pessoas na pet',
+  'assinatura',
+  'aso',
+  'treinamento',
+  'trabalhador',
+] as const;
 const CHECKLIST_PATTERNS = [
   'checklist',
   'resposta',
@@ -83,6 +106,10 @@ const CHECKLIST_PATTERNS = [
   'linha de vida',
   'nr-10',
   'nr-33',
+  'leitura atmosferica',
+  'medicao atmosferica',
+  'plano de resgate',
+  'contato de emergencia',
   'espaco confinado',
   'escavacao',
   'trabalho em altura',
@@ -108,9 +135,19 @@ export function inferPtFocusTarget(reasonOrKey: string): PtFocusTarget {
   }
 
   if (
+    PET_BASIC_INFO_PATTERNS.some((token) => normalized.includes(token)) ||
     ['empresa', 'obra', 'site', 'responsavel', 'titulo'].some((token) => normalized.includes(token))
   ) {
     return 'basic-info';
+  }
+  if (PET_RISK_ANALYSIS_PATTERNS.some((token) => normalized.includes(token))) {
+    return 'risk-analysis';
+  }
+  if (
+    normalized.includes('leitura atmosferica') ||
+    normalized.includes('medicao atmosferica')
+  ) {
+    return 'checklists';
   }
   if (TEAM_PATTERNS.some((token) => normalized.includes(token))) {
     return 'team';

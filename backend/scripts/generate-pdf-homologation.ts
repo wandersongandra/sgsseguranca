@@ -119,6 +119,11 @@ const galleryTemplateMetadata: Record<
     endpoint:
       'backend/src/modules/pts/pt-official-pdf.ts (gerador oficial do servidor; sem HTTP)',
   },
+  'pet-template-final.pdf': {
+    document: 'PET (NR-33) · final',
+    endpoint:
+      'backend/src/modules/pts/pt-official-pdf.ts (gerador oficial do servidor para espaço confinado)',
+  },
   'checklist-template-final-assinado.pdf': {
     document: 'Checklist · final assinado',
     endpoint:
@@ -229,6 +234,11 @@ const galleryTemplateMetadata: Record<
     endpoint:
       'backend/src/modules/pts/pt-official-pdf.ts (gerador oficial do servidor sem logo; fallback textual)',
   },
+  'pet-template-rascunho.pdf': {
+    document: 'PET (NR-33) · rascunho',
+    endpoint:
+      'backend/src/modules/pts/pt-official-pdf.ts (gerador oficial do servidor em rascunho sem gravação)',
+  },
   'rdo-template-sem-logo.pdf': {
     document: 'RDO · final assinado (sem logo)',
     endpoint:
@@ -277,6 +287,10 @@ const VALIDATION_CONTEXT_FIXTURES: Record<
   'pts/pt-homolog-001': {
     documentCode: 'PT-2026-014',
     token: makeSyntheticShortToken(1),
+  },
+  'pts/pt-homolog-pet-001': {
+    documentCode: 'PT-2026-015',
+    token: makeSyntheticShortToken(17),
   },
   'pts/pt-homolog-long-001': {
     documentCode: 'PT-2026-LONG-001',
@@ -750,7 +764,7 @@ async function main() {
         categoria_risco: 'Alto',
         prioridade: 'Alta',
         medidas_prevencao:
-          'Linha de vida, isolamento da area e conferencia de ancoragem',
+          'Linha de vida, isolamento da área e conferência de ancoragem',
         responsavel: 'Líder de manutenção',
         prazo: isoOffset(86400000),
         status_acao: 'Em andamento',
@@ -761,8 +775,8 @@ async function main() {
       {
         id: '2',
         apr_id: 'apr-homolog-001',
-        atividade: 'Intervencao em painel',
-        agente_ambiental: 'Choque eletrico',
+        atividade: 'Intervenção em painel',
+        agente_ambiental: 'Choque elétrico',
         condicao_perigosa: 'Circuito energizado',
         fonte_circunstancia: 'Painel de comando',
         lesao: 'Queimaduras e parada cardiorrespiratória',
@@ -771,7 +785,7 @@ async function main() {
         score_risco: 10,
         categoria_risco: 'Alto',
         prioridade: 'Alta',
-        medidas_prevencao: 'Bloqueio, etiquetagem e ausencia de tensao',
+        medidas_prevencao: 'Bloqueio, etiquetagem e ausência de tensão',
         responsavel: 'Técnico eletricista',
         prazo: isoOffset(2 * 86400000),
         status_acao: 'Pendente validação',
@@ -835,11 +849,11 @@ async function main() {
     responsavel_id: 'USR-002',
     responsavel: { nome: 'Responsável Sintético 01' },
     executantes: [
-      { id: 'USR-003', nome: 'Pessoa Fictícia 03' },
-      { id: 'USR-004', nome: 'Pessoa Fictícia 04' },
+      { id: 'USR-003', nome: 'Pessoa Fictícia 03', funcao: 'Eletricista' },
+      { id: 'USR-004', nome: 'Pessoa Fictícia 04', funcao: 'Montador' },
     ],
     trabalho_altura: true,
-    espaco_confinado: true,
+    espaco_confinado: false,
     trabalho_quente: false,
     eletricidade: true,
     escavacao: false,
@@ -852,45 +866,11 @@ async function main() {
     contato_emergencia: 'Brigada interna — ramal sintético 000',
     ponto_encontro: 'Portaria principal — área de concentração',
     plano_resgate:
-      'Equipe de resgate própria treinada em NR-33, com tripé, guincho e conjunto autônomo de ar posicionados na entrada. Tempo de resposta estimado: 3 minutos.',
-    vigia_nome: 'Pessoa Fictícia 05',
+      'Equipe de resgate própria treinada em NR-35, com tripé e resgatador posicionados na frente de serviço. Tempo de resposta estimado: 3 minutos.',
     epis_obrigatorios: [
       'Cinto paraquedista',
       'Capacete com jugular',
-      'Detector multigás portátil',
       'Luva isolante classe 0',
-    ],
-    medicoes_atmosfericas: [
-      {
-        id: 'm1',
-        hora: '07:45',
-        oxigenio: 20.9,
-        inflamaveis_lel: 0,
-        co: 2,
-        h2s: 0,
-        instrumento: 'Detector sintético 01',
-        responsavel: 'Pessoa Fictícia 02',
-      },
-      {
-        id: 'm2',
-        hora: '09:30',
-        oxigenio: 20.8,
-        inflamaveis_lel: 0,
-        co: 1,
-        h2s: 0,
-        instrumento: 'Detector sintético 01',
-        responsavel: 'Pessoa Fictícia 02',
-      },
-      {
-        id: 'm3',
-        hora: '11:15',
-        oxigenio: 20.9,
-        inflamaveis_lel: 1,
-        co: 2,
-        h2s: 0,
-        instrumento: 'Detector sintético 01',
-        responsavel: 'Pessoa Fictícia 05',
-      },
     ],
     fotos_evidencia: [
       {
@@ -911,38 +891,6 @@ async function main() {
     condicao_area_encerramento: 'Limpa e liberada',
     observacoes_encerramento:
       'Bloqueios removidos, sistema reenergizado e área devolvida à operação sem pendências.',
-    trabalho_espaco_confinado_checklist: buildHomologPtChecklist(
-      'trabalho_espaco_confinado_checklist',
-      {
-        pt_quente_emitida: {
-          resposta: 'Não aplicável',
-          justificativa: 'Sem serviço a quente previsto neste acesso.',
-        },
-        oxigenio_faixa: {
-          resposta: 'Sim',
-          justificativa: 'O2 medido em 20,9% com detector calibrado.',
-        },
-        monitoramento_periodico: {
-          resposta: 'Não aplicável',
-          justificativa:
-            'Adotado monitoramento contínuo com detector multigás.',
-        },
-        espaco_vaporizado: {
-          resposta: 'Não aplicável',
-          justificativa: 'Linha limpa e purgada com ar comprimido.',
-        },
-        reteste_antes_entrada: {
-          resposta: 'Não aplicável',
-          justificativa:
-            'Atmosfera inicial dentro dos limites desde a primeira leitura.',
-        },
-        ferramentas_especiais: { resposta: 'Não' },
-        protecao_respiratoria_disponivel: {
-          resposta: 'Não aplicável',
-          justificativa: 'Atmosfera normal e ventilação contínua comprovadas.',
-        },
-      },
-    ),
     trabalho_altura_checklist: buildHomologPtChecklist(
       'trabalho_altura_checklist',
       {
@@ -1019,6 +967,203 @@ async function main() {
     ),
     analise_risco_rapida_observacoes:
       'Nenhuma condição incomum identificada no momento da liberação.',
+  };
+
+  const pet = {
+    id: 'pt-homolog-pet-001',
+    numero: 'PT-2026-015',
+    titulo: 'Entrada em tanque decantador para inspeção e soldagem',
+    descricao:
+      'Permissão de Entrada e Trabalho (NR-33) para inspeção interna de soldas, limpeza e trabalho a quente em tanque decantador.',
+    identificacao_espaco_confinado:
+      'Tanque decantador TQ-02 — boca de visita superior D=600mm',
+    objetivo_entrada:
+      'Inspeção visual de soldas internas e reparo pontual com bloqueio de energias.',
+    data_hora_inicio: FROZEN_CLOCK_ISO,
+    data_hora_fim: isoOffset(10 * 3600000),
+    aprovado_por_id: 'USR-002',
+    aprovado_por: { nome: 'Responsável Sintético 01' },
+    aprovado_em: isoOffset(-10 * 60000),
+    status: 'Encerrada',
+    company_id: 'EMP-001',
+    company: {
+      razao_social: syntheticCompanyName,
+      cnpj: formatCnpj(syntheticCnpjValue),
+    },
+    site_id: 'SITE-001',
+    site: { nome: 'Unidade Sintética Norte' },
+    apr_id: apr.id,
+    apr: {
+      numero: apr.numero,
+      titulo: apr.titulo,
+      risk_items: apr.risk_items,
+    },
+    responsavel_id: 'USR-002',
+    responsavel: { nome: 'Responsável Sintético 01' },
+    supervisores_entrada: [
+      {
+        id: 'USR-002',
+        nome: 'Responsável Sintético 01',
+        funcao: 'Engenheiro de Segurança do Trabalho',
+      },
+    ],
+    vigias: [
+      {
+        id: 'USR-005',
+        nome: 'Vigia Sintético 05',
+        funcao: 'Técnico em Segurança do Trabalho',
+      },
+    ],
+    executantes: [
+      { id: 'USR-003', nome: 'Pessoa Fictícia 03', funcao: 'Caldeireiro' },
+      { id: 'USR-004', nome: 'Pessoa Fictícia 04', funcao: 'Soldador' },
+    ],
+    trabalho_altura: false,
+    espaco_confinado: true,
+    trabalho_quente: true,
+    eletricidade: false,
+    escavacao: false,
+    probability: 3,
+    severity: 4,
+    exposure: 2,
+    initial_risk: 24,
+    residual_risk: 'MEDIUM',
+    control_evidence: true,
+    control_description:
+      'Bloqueio, etiquetagem e ventilação mecânica insufladora contínua mantidos durante toda a entrada.',
+    contato_emergencia: 'Brigada interna — ramal sintético 000',
+    ponto_encontro: 'Portaria principal — área de concentração',
+    plano_resgate:
+      'Equipe de resgate própria treinada em NR-33, com tripé, guincho e conjunto autônomo de ar posicionados na entrada. Tempo de resposta estimado: 3 minutos.',
+    epis_obrigatorios: [
+      'Cinto paraquedista com talabarte',
+      'Detector multigás portátil',
+      'Conjunto autônomo de resgate',
+    ],
+    medicoes_atmosfericas: [
+      {
+        id: 'pet-m1',
+        tipo: 'inicial',
+        hora: '08:40',
+        registrado_em: isoOffset(-20 * 60000),
+        oxigenio: 20.9,
+        inflamaveis_lel: 0,
+        co: 2,
+        h2s: 0,
+        instrumento: 'Detector sintético 01',
+        calibracao_valida_ate: '2027-06-01',
+        medido_por_id: 'USR-002',
+        responsavel: 'Responsável Sintético 01',
+      },
+      {
+        id: 'pet-m2',
+        tipo: 'durante',
+        hora: '14:30',
+        registrado_em: isoOffset(330 * 60000),
+        oxigenio: 20.8,
+        inflamaveis_lel: 1,
+        co: 1,
+        h2s: 0,
+        instrumento: 'Detector sintético 01',
+        calibracao_valida_ate: '2027-06-01',
+        medido_por_id: 'USR-002',
+        responsavel: 'Responsável Sintético 01',
+      },
+    ],
+    prorrogacoes: [
+      {
+        id: 'pror-homolog-1',
+        prorrogado_por_id: 'USR-002',
+        prorrogado_por: {
+          nome: 'Responsável Sintético 01',
+          funcao: 'Engenheiro de Segurança do Trabalho',
+        },
+        data_hora_fim_anterior: isoOffset(6 * 3600000),
+        nova_data_hora_fim: isoOffset(10 * 3600000),
+        mesmas_atividades_e_riscos: true,
+        intervalos_parada_retomada:
+          'Pausa 12h00–13h00 com evacuação total do espaço confinado.',
+        mesmos_trabalhadores_vigias_supervisores: true,
+        continuidade_e_substituicoes:
+          'Continuidade com os mesmos trabalhadores, vigia e supervisor.',
+        monitoramento_continuo_atmosfera: true,
+        presenca_continua_vigia: true,
+        medidas_prevencao_reavaliadas: true,
+        leitura_id: 'pet-m2',
+        created_at: isoOffset(330 * 60000),
+      },
+    ],
+    fotos_evidencia: [
+      {
+        ref: 'gst:pt-photo:homolog-antes',
+        legenda: 'Área isolada e sinalizada antes do início',
+        fase: 'antes',
+        uploaded_at: isoOffset(-15 * 60000),
+      },
+      {
+        ref: 'gst:pt-photo:homolog-depois',
+        legenda: 'Área limpa e desmobilizada após a atividade',
+        fase: 'depois',
+        uploaded_at: isoOffset(570 * 60000),
+      },
+    ],
+    encerrado_por: { nome: 'Responsável Sintético 01' },
+    data_hora_real_fim: isoOffset(585 * 60000),
+    condicao_area_encerramento: 'Limpa e liberada',
+    motivo_encerramento: 'Atividades concluídas',
+    observacoes_encerramento:
+      'Todos os trabalhadores saíram do espaço confinado, bloqueios removidos e PET encerrada.',
+    trabalho_espaco_confinado_checklist: buildHomologPtChecklist(
+      'trabalho_espaco_confinado_checklist',
+      {
+        oxigenio_faixa_nr33: {
+          resposta: 'Sim',
+          justificativa: 'O2 medido em 20,9% com detector calibrado.',
+        },
+        monitoramento_periodico: {
+          resposta: 'Não aplicável',
+          justificativa:
+            'Adotado monitoramento contínuo com detector multigás.',
+        },
+        espaco_vaporizado_ocorreu: { resposta: 'Não' },
+        espaco_vaporizado_resfriado: {
+          resposta: 'Não aplicável',
+          justificativa: 'Não houve vaporização prévia; linha purgada com ar.',
+        },
+        reteste_antes_entrada: {
+          resposta: 'Não aplicável',
+          justificativa:
+            'Atmosfera inicial dentro dos limites desde a primeira leitura.',
+        },
+        ferramentas_especiais: { resposta: 'Não' },
+        epi_especial_disponivel: { resposta: 'Sim' },
+        protecao_respiratoria_disponivel: {
+          resposta: 'Não aplicável',
+          justificativa: 'Atmosfera normal e ventilação contínua comprovadas.',
+        },
+      },
+    ),
+    trabalho_quente_checklist: buildHomologPtChecklist(
+      'trabalho_quente_checklist',
+      {
+        servico_quente_espaco_confinado: {
+          resposta: 'Sim',
+          justificativa:
+            'Trabalho a quente integrado nesta PET conforme NR-33.',
+        },
+      },
+    ),
+    recomendacoes_gerais_checklist: buildHomologPtChecklist(
+      'recomendacoes_gerais_checklist',
+    ),
+    analise_risco_rapida_checklist: buildHomologPtChecklist(
+      'analise_risco_rapida_checklist',
+      {
+        requer_permissao_especifica: { resposta: 'Sim' },
+      },
+    ),
+    analise_risco_rapida_observacoes:
+      'PET emitida com atendimento integral aos requisitos da NR-33.',
   };
 
   const ptSignatures = [
@@ -1951,10 +2096,64 @@ async function main() {
     };
   };
 
+  const petSignatures = [
+    {
+      type: 'drawn',
+      user_id: 'USR-002',
+      user: {
+        nome: 'Responsável Sintético 01',
+        funcao: 'Engenheiro de Segurança do Trabalho',
+      },
+      created_at: isoOffset(-25 * 60000),
+      signed_at: isoOffset(-25 * 60000),
+      signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
+    },
+    {
+      type: 'drawn',
+      user_id: 'USR-005',
+      user: {
+        nome: 'Vigia Sintético 05',
+        funcao: 'Técnico em Segurança do Trabalho',
+      },
+      created_at: isoOffset(-23 * 60000),
+      signed_at: isoOffset(-23 * 60000),
+      signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
+    },
+    {
+      type: 'drawn',
+      user_id: 'USR-003',
+      user: {
+        nome: 'Pessoa Fictícia 03',
+        funcao: 'Caldeireiro',
+      },
+      created_at: isoOffset(-21 * 60000),
+      signed_at: isoOffset(-21 * 60000),
+      signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
+    },
+    {
+      type: 'drawn',
+      user_id: 'USR-004',
+      user: {
+        nome: 'Pessoa Fictícia 04',
+        funcao: 'Soldador',
+      },
+      created_at: isoOffset(-18 * 60000),
+      signed_at: isoOffset(-18 * 60000),
+      signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
+    },
+  ];
+
   // --- PT (gerador oficial do servidor: 4 variantes) ---
   currentDocument = 'pt-template-final.pdf';
   await emitFromGenerator('pt-template-final.pdf', () =>
     generatePtPdf(pt as any, ptSignatures as any, {
+      draftWatermark: false,
+    }),
+  );
+
+  currentDocument = 'pet-template-final.pdf';
+  await emitFromGenerator('pet-template-final.pdf', () =>
+    generatePtPdf(pet as any, petSignatures as any, {
       draftWatermark: false,
     }),
   );
@@ -2169,6 +2368,29 @@ async function main() {
   };
   await emitFromGenerator('pt-template-rascunho.pdf', () =>
     generatePtPdf(ptDraft as any, [], {
+      draftWatermark: true,
+    }),
+  );
+
+  currentDocument = 'pet-template-rascunho.pdf';
+  const petDraft = {
+    ...pet,
+    status: 'Pendente',
+    data_hora_fim: isoOffset(6 * 3600000),
+    aprovado_por_id: undefined,
+    aprovado_por: undefined,
+    aprovado_em: undefined,
+    medicoes_atmosfericas: pet.medicoes_atmosfericas.slice(0, 1),
+    fotos_evidencia: pet.fotos_evidencia.slice(0, 1),
+    prorrogacoes: [],
+    encerrado_por: undefined,
+    data_hora_real_fim: undefined,
+    condicao_area_encerramento: undefined,
+    motivo_encerramento: undefined,
+    observacoes_encerramento: undefined,
+  };
+  await emitFromGenerator('pet-template-rascunho.pdf', () =>
+    generatePtPdf(petDraft as any, [], {
       draftWatermark: true,
     }),
   );

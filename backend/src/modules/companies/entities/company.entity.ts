@@ -96,6 +96,13 @@ export class Company {
     blockConfinedSpaceWithoutWatch?: boolean;
     blockConfinedSpaceWithoutRescuePlan?: boolean;
     blockWithoutBeforeEvidence?: boolean;
+    petJornadaHoras?: number;
+    petValidadeMedicaoInicialMinutos?: number;
+    petO2MinPercent?: number;
+    petO2MaxPercent?: number;
+    petMaxLelPercent?: number;
+    petMaxCoPpm?: number;
+    petMaxH2sPpm?: number;
   } | null;
 
   @Column({

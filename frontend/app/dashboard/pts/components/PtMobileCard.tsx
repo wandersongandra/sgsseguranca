@@ -6,6 +6,7 @@ import { ptBR } from 'date-fns/locale';
 import { Pt, PtApprovalBlockedPayload } from '@/services/ptsService';
 import { useAuth } from '@/context/AuthContext';
 import { Permission } from '@/lib/permissions';
+import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { safeFormatDate } from '@/lib/date/safeFormat';
@@ -27,10 +28,12 @@ type Props = {
   onApprove: (id: string) => void;
   onReject: (id: string) => void;
   onFinalize: (id: string) => void;
+  onExtend?: (id: string) => void;
   preparing: boolean;
   approving: boolean;
   rejecting: boolean;
   finalizing: boolean;
+  extending?: boolean;
   approvalIssue?: PtApprovalBlockedPayload;
   approvalReview?: PtApprovalReview;
   approvalChecklist: PtApprovalChecklistState;
@@ -63,10 +66,12 @@ export function PtMobileCard({
   onApprove,
   onReject,
   onFinalize,
+  onExtend,
   preparing,
   approving,
   rejecting,
   finalizing,
+  extending = false,
   approvalIssue,
   approvalReview,
   approvalChecklist,
@@ -82,6 +87,10 @@ export function PtMobileCard({
   const canApprove = hasPermission(Permission.CAN_APPROVE_PT);
   const pending = pt.status === 'Pendente';
   const finalizable = pt.status === 'Aprovada' || pt.status === 'Expirada';
+  const canEmitGovernedPdf =
+    !pt.pdf_file_key &&
+    Boolean(onEmitGovernedPdf) &&
+    (pt.espaco_confinado ? pt.status === 'Encerrada' : pt.status === 'Aprovada');
 
   return (
     <article
@@ -90,7 +99,10 @@ export function PtMobileCard({
     >
       <div className="flex min-w-0 items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-bold text-[var(--ds-color-action-primary)]">{pt.numero}</p>
+          <div className="flex items-center gap-2">
+            <p className="text-xs font-bold text-[var(--ds-color-action-primary)]">{pt.numero}</p>
+            {pt.espaco_confinado ? <Badge variant="info">PET</Badge> : null}
+          </div>
           <h3 className="mt-1 line-clamp-2 font-semibold">{pt.titulo}</h3>
         </div>
         <span
@@ -162,15 +174,26 @@ export function PtMobileCard({
         >
           <Download className="h-4 w-4" /> PDF
         </Button>
-        {pt.status === 'Aprovada' && !pt.pdf_file_key && onEmitGovernedPdf ? (
+        {canEmitGovernedPdf ? (
           <Button
             type="button"
             variant="outline"
             className="min-h-11"
             loading={emittingPdfId === pt.id}
-            onClick={() => onEmitGovernedPdf(pt.id)}
+            onClick={() => onEmitGovernedPdf?.(pt.id)}
           >
             <FileText className="h-4 w-4" /> Emitir PDF
+          </Button>
+        ) : null}
+        {pt.espaco_confinado && pt.status === 'Aprovada' && canApprove && onExtend ? (
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11"
+            loading={extending}
+            onClick={() => onExtend(pt.id)}
+          >
+            Prorrogar
           </Button>
         ) : null}
         {canMail ? (

@@ -12,6 +12,7 @@
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Readable } from 'node:stream';
+import { randomUUID } from 'node:crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   EntityManager,
@@ -30,9 +31,11 @@ import {
   Pt,
   PtStatus,
   PT_ALLOWED_TRANSITIONS,
+  PtAtmosphericReading,
   PtEvidencePhoto,
   PtEvidencePhotoFase,
 } from './entities/pt.entity';
+import { PtProrrogacao } from './entities/pt-prorrogacao.entity';
 import {
   cleanupUploadedFile,
   storageKeyFingerprint,
@@ -42,6 +45,7 @@ import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/sit
 import { CreatePtDto, PtAtmosphericReadingDto } from './dto/create-pt.dto';
 import { UpdatePtDto } from './dto/update-pt.dto';
 import { FinalizePtDto } from './dto/finalize-pt.dto';
+import { ExtendPtDto } from './dto/extend-pt.dto';
 import { LogPreApprovalReviewDto } from './dto/log-pre-approval-review.dto';
 import { DocumentUser, User } from '../users/entities/user.entity';
 import {
@@ -52,6 +56,7 @@ import {
 import { Company } from '../companies/entities/company.entity';
 import { Site } from '../sites/entities/site.entity';
 import { Apr } from '../aprs/entities/apr.entity';
+import { Training } from '../trainings/entities/training.entity';
 import { Signature } from '../signatures/entities/signature.entity';
 import { RiskCalculationService } from '../../shared/services/risk-calculation.service';
 import { AuditService } from '../audit-trail/audit.service';
@@ -98,6 +103,22 @@ import {
   generateOfficialPtPdf,
   type PtPdfSource,
 } from './pt-official-pdf';
+import {
+  getAtmosphericReadingViolations,
+  resolvePetLimits,
+  type PetEffectiveLimits,
+} from './pt-display';
+import {
+  assertPetExtensionWindow,
+  assertValidPetApprovalRuleSettings,
+  collectPetAtmosphericBlockers,
+  collectPetHealthAndTrainingBlockers,
+  collectPetIdentificationAndWindowBlockers,
+  collectPetPeopleAndSignatureBlockers,
+  findLatestAtmosphericReading,
+  isCalibrationValidOnReadingDate,
+  validatePetWriteFieldsOrThrow,
+} from './pet-nr33.rules';
 
 export const PTS_DOMAIN_METRICS = 'PTS_DOMAIN_METRICS';
 
@@ -197,6 +218,8 @@ const PT_MUTABLE_FIELDS = [
   'trabalho_quente',
   'eletricidade',
   'escavacao',
+  'identificacao_espaco_confinado',
+  'objetivo_entrada',
   'probability',
   'severity',
   'exposure',
@@ -315,8 +338,19 @@ export class PtsService {
     }
   }
 
-  private assertPtReadyForFinalPdf(pt: Pick<Pt, 'status' | 'pdf_file_key'>) {
+  private assertPtReadyForFinalPdf(
+    pt: Pick<Pt, 'status' | 'pdf_file_key' | 'espaco_confinado'>,
+  ) {
     this.assertPtDocumentMutable(pt);
+
+    if (pt.espaco_confinado) {
+      if ((pt.status as PtStatus) !== PtStatus.ENCERRADA) {
+        throw new BadRequestException(
+          'O PDF final da PET só pode ser emitido após o encerramento da permissão (NR-33).',
+        );
+      }
+      return;
+    }
 
     if (!PT_FINAL_PDF_ALLOWED_STATUSES.has(pt.status as PtStatus)) {
       throw new BadRequestException(
@@ -705,6 +739,8 @@ export class PtsService {
       responsavelId?: string | null;
       auditadoPorId?: string | null;
       executantes?: string[];
+      supervisoresEntrada?: string[];
+      vigias?: string[];
       vigiaUserId?: string | null;
     },
     manager?: EntityManager,
@@ -742,6 +778,18 @@ export class PtsService {
         input.executantes,
         manager,
       ),
+      this.assertCompanyScopedEntityIds(
+        User,
+        input.companyId,
+        input.supervisoresEntrada,
+        manager,
+      ),
+      this.assertCompanyScopedEntityIds(
+        User,
+        input.companyId,
+        input.vigias,
+        manager,
+      ),
       // Valida vigia designado contra o tenant — impede cross-tenant (SGS-PT-SEC-007).
       this.assertCompanyScopedEntityId(
         User,
@@ -765,6 +813,8 @@ export class PtsService {
         input.responsavelId,
         input.auditadoPorId,
         ...(input.executantes ?? []),
+        ...(input.supervisoresEntrada ?? []),
+        ...(input.vigias ?? []),
         input.vigiaUserId,
       ],
       manager,
@@ -903,13 +953,14 @@ export class PtsService {
     }
   }
 
-  async create(createPtDto: CreatePtDto): Promise<Pt> {
+  async create(createPtDto: CreatePtDto, actorUserId?: string): Promise<Pt> {
     if ('company_id' in createPtDto) {
       throw new BadRequestException(
         'company_id não é permitido no payload. O tenant autenticado define a empresa.',
       );
     }
-    const { executantes, status, ...rawRest } = createPtDto;
+    const { executantes, supervisores_entrada, vigias, status, ...rawRest } =
+      createPtDto;
     const rest = this.normalizePtChecklistsOrThrow(rawRest, null, true);
     // PT recém-criada não pode ter anexos governados — descarta qualquer ref do cliente.
     for (const field of PT_CHECKLIST_ATTACHMENT_FIELDS) {
@@ -936,6 +987,17 @@ export class PtsService {
     // A allow-list acima autoriza qualquer obra atribuída ao usuário; não
     // substitua a obra selecionada pela primeira obra do contexto.
     const effectiveSiteId = createPtDto.site_id;
+    const companyRules = await this.getApprovalRulesForCompany(companyId);
+    const resolvedActorId =
+      actorUserId || RequestContext.getUserId() || undefined;
+    await this.validateAndPreparePetCreateFields({
+      rest,
+      executantes,
+      vigias,
+      companyRules,
+      companyId,
+      actorUserId: resolvedActorId,
+    });
 
     await this.validateRelatedEntityScope({
       companyId,
@@ -944,6 +1006,8 @@ export class PtsService {
       responsavelId: createPtDto.responsavel_id,
       auditadoPorId: createPtDto.auditado_por_id ?? null,
       executantes,
+      supervisoresEntrada: supervisores_entrada,
+      vigias,
       vigiaUserId: createPtDto.vigia_user_id ?? null,
     });
 
@@ -966,6 +1030,10 @@ export class PtsService {
       company_id: companyId,
       site_id: effectiveSiteId,
       executantes: executantes?.map((id) => ({ id }) as unknown as User),
+      supervisores_entrada: supervisores_entrada?.map(
+        (id) => ({ id }) as unknown as DocumentUser,
+      ),
+      vigias: vigias?.map((id) => ({ id }) as unknown as DocumentUser),
     });
 
     let saved: Pt;
@@ -1036,6 +1104,7 @@ export class PtsService {
         'pt.data_hora_inicio',
         'pt.data_hora_fim',
         'pt.status',
+        'pt.espaco_confinado',
         'pt.company_id',
         'pt.site_id',
         'pt.apr_id',
@@ -1158,6 +1227,7 @@ export class PtsService {
         'pt.data_hora_inicio',
         'pt.data_hora_fim',
         'pt.status',
+        'pt.espaco_confinado',
         'pt.company_id',
         'pt.site_id',
         'pt.apr_id',
@@ -1228,6 +1298,7 @@ export class PtsService {
         'pt.data_hora_inicio',
         'pt.data_hora_fim',
         'pt.status',
+        'pt.espaco_confinado',
         'pt.company_id',
         'pt.site_id',
         'pt.apr_id',
@@ -1290,9 +1361,17 @@ export class PtsService {
       relations: [
         'site',
         'apr',
+        'apr.risk_items',
+        'apr.risks',
         'responsavel',
         'executantes',
+        'supervisores_entrada',
+        'vigias',
+        'prorrogacoes',
+        'prorrogacoes.prorrogado_por',
         'auditado_por',
+        'aprovado_por',
+        'reprovado_por',
         'vigia',
         'encerrado_por',
       ],
@@ -1303,14 +1382,59 @@ export class PtsService {
     if (!isSuperAdmin && siteScope !== 'all' && !siteIds.includes(pt.site_id)) {
       throw new NotFoundException(`PT com ID ${id} não encontrada`);
     }
-    await restoreRetainedNames(this.ptsRepository.manager, 'pt', [pt]);
+    if (Array.isArray(pt.prorrogacoes)) {
+      pt.prorrogacoes.sort(
+        (a, b) =>
+          new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+      );
+    }
+    await this.restorePtRetainedPeopleNames(this.ptsRepository.manager, pt);
     return this.withoutUnsignedRemovedExecutantes(pt);
   }
 
+  private async restorePtRetainedPeopleNames(
+    manager: EntityManager,
+    pt: Pt,
+  ): Promise<void> {
+    type ExtensionActorHolder = {
+      id: string;
+      prorrogado_por: NonNullable<PtProrrogacao['prorrogado_por']>;
+    };
+    const extensionActorHolders = (pt.prorrogacoes ?? [])
+      .map((item): ExtensionActorHolder | null =>
+        item.prorrogado_por
+          ? { id: pt.id, prorrogado_por: item.prorrogado_por }
+          : null,
+      )
+      .filter((item): item is ExtensionActorHolder => item !== null);
+    await restoreRetainedNames(manager, 'pt', [pt, ...extensionActorHolders]);
+  }
+
   private async withoutUnsignedRemovedExecutantes(pt: Pt): Promise<Pt> {
-    pt.executantes = await keepActiveOrSigned(pt.executantes, () =>
-      this.signaturesService.findSignerIds(pt.id, 'PT', pt.company_id),
-    );
+    const hasPeople =
+      (pt.executantes?.length ?? 0) > 0 ||
+      (pt.supervisores_entrada?.length ?? 0) > 0 ||
+      (pt.vigias?.length ?? 0) > 0;
+    if (!hasPeople) {
+      return pt;
+    }
+    const fetchSigners = () =>
+      this.signaturesService.findSignerIds(pt.id, 'PT', pt.company_id);
+    if (Array.isArray(pt.executantes) && pt.executantes.length > 0) {
+      pt.executantes = await keepActiveOrSigned(pt.executantes, fetchSigners);
+    }
+    if (
+      Array.isArray(pt.supervisores_entrada) &&
+      pt.supervisores_entrada.length > 0
+    ) {
+      pt.supervisores_entrada = await keepActiveOrSigned(
+        pt.supervisores_entrada,
+        fetchSigners,
+      );
+    }
+    if (Array.isArray(pt.vigias) && pt.vigias.length > 0) {
+      pt.vigias = await keepActiveOrSigned(pt.vigias, fetchSigners);
+    }
     return pt;
   }
 
@@ -1324,9 +1448,17 @@ export class PtsService {
       relations: [
         'site',
         'apr',
+        'apr.risk_items',
+        'apr.risks',
         'responsavel',
         'executantes',
+        'supervisores_entrada',
+        'vigias',
+        'prorrogacoes',
+        'prorrogacoes.prorrogado_por',
         'auditado_por',
+        'aprovado_por',
+        'reprovado_por',
         'vigia',
         'encerrado_por',
       ],
@@ -1373,8 +1505,13 @@ export class PtsService {
 
   private buildPtUpdateScope(
     pt: Pt,
-    updateFields: Omit<UpdatePtDto, 'executantes' | 'status'>,
+    updateFields: Omit<
+      UpdatePtDto,
+      'executantes' | 'supervisores_entrada' | 'vigias' | 'status'
+    >,
     executantes: string[] | undefined,
+    supervisoresEntrada: string[] | undefined,
+    vigias: string[] | undefined,
     removedPeople: Set<string>,
   ) {
     const keepIfRemoved = (id: string | null | undefined) =>
@@ -1401,6 +1538,14 @@ export class PtsService {
         (Array.isArray(pt.executantes)
           ? pt.executantes.map((executante) => executante.id)
           : []),
+      supervisoresEntrada:
+        supervisoresEntrada ??
+        (Array.isArray(pt.supervisores_entrada)
+          ? pt.supervisores_entrada.map((sup) => sup.id)
+          : []),
+      vigias:
+        vigias ??
+        (Array.isArray(pt.vigias) ? pt.vigias.map((vigia) => vigia.id) : []),
       vigiaUserId: keepIfRemoved(
         updateFields.vigia_user_id !== undefined
           ? updateFields.vigia_user_id
@@ -1411,9 +1556,14 @@ export class PtsService {
 
   private applyPtUpdateFields(
     pt: Pt,
-    updateFields: Omit<UpdatePtDto, 'executantes' | 'status'>,
+    updateFields: Omit<
+      UpdatePtDto,
+      'executantes' | 'supervisores_entrada' | 'vigias' | 'status'
+    >,
     requestedStatus: UpdatePtDto['status'],
     executantes?: string[],
+    supervisoresEntrada?: string[],
+    vigias?: string[],
   ): void {
     const initialRisk = this.riskCalculationService.calculateScore(
       updateFields.probability ?? pt.probability,
@@ -1442,9 +1592,23 @@ export class PtsService {
         (userId) => ({ id: userId }) as unknown as User,
       );
     }
+    if (supervisoresEntrada) {
+      pt.supervisores_entrada = supervisoresEntrada.map(
+        (userId) => ({ id: userId }) as unknown as DocumentUser,
+      );
+    }
+    if (vigias) {
+      pt.vigias = vigias.map(
+        (userId) => ({ id: userId }) as unknown as DocumentUser,
+      );
+    }
   }
 
-  async update(id: string, updatePtDto: UpdatePtDto): Promise<Pt> {
+  async update(
+    id: string,
+    updatePtDto: UpdatePtDto,
+    actorUserId?: string,
+  ): Promise<Pt> {
     if ('company_id' in updatePtDto) {
       throw new BadRequestException(
         'company_id não é permitido no payload. O tenant autenticado define a empresa.',
@@ -1462,24 +1626,59 @@ export class PtsService {
 
         await this.assertPtContentMutable(pt);
         this.assertPtEditableStatus(pt.status);
-        const { executantes, status, ...requestedFields } = updatePtDto;
+        const {
+          executantes,
+          supervisores_entrada,
+          vigias,
+          status,
+          ...requestedFields
+        } = updatePtDto;
         const picked = pickPtMutableFields(requestedFields);
         const rest = this.normalizePtChecklistsOrThrow(picked, pt, false);
         this.preservePersistedChecklistAnexoRefs(pt, rest);
         this.assertPtUpdateSiteScope(pt, rest.site_id);
         this.assertPtUpdateDates(pt, rest);
+
+        const resolvedActorId =
+          actorUserId || RequestContext.getUserId() || undefined;
+        await this.validateAndPreparePetUpdateFields({
+          pt,
+          rest,
+          executantes,
+          vigias,
+          companyId: pt.company_id,
+          actorUserId: resolvedActorId,
+          manager,
+        });
+
         const before = { ...pt };
 
         const removedPeople = await findRemovedPeople(manager, [
           pt.responsavel_id,
           pt.auditado_por_id,
           pt.vigia_user_id,
+          ...(pt.supervisores_entrada ?? []).map((u) => u.id),
+          ...(pt.vigias ?? []).map((u) => u.id),
         ]);
         await this.validateRelatedEntityScope(
-          this.buildPtUpdateScope(pt, rest, executantes, removedPeople),
+          this.buildPtUpdateScope(
+            pt,
+            rest,
+            executantes,
+            supervisores_entrada,
+            vigias,
+            removedPeople,
+          ),
           manager,
         );
-        this.applyPtUpdateFields(pt, rest, status, executantes);
+        this.applyPtUpdateFields(
+          pt,
+          rest,
+          status,
+          executantes,
+          supervisores_entrada,
+          vigias,
+        );
 
         const savedPt = await manager.getRepository(Pt).save(pt);
         await this.logAudit({
@@ -2002,26 +2201,22 @@ export class PtsService {
           }
 
           const pt = manager.getRepository(Pt).create({ ...rows[0] });
-          const executanteRows: unknown = await manager.query(
-            `SELECT e."user_id", u."nome", u."deleted_at"
-               FROM "pt_executantes" e
-               JOIN "users" u ON u."id" = e."user_id"
-              WHERE e."pt_id" = $1`,
-            [pt.id],
+          pt.executantes = await this.loadPtJunctionUsers(
+            manager,
+            'pt_executantes',
+            pt.id,
           );
-          pt.executantes = Array.isArray(executanteRows)
-            ? executanteRows.flatMap((row: unknown) =>
-                isRecord(row) && typeof row.user_id === 'string'
-                  ? [
-                      {
-                        id: row.user_id,
-                        nome: row.nome,
-                        deletedAt: row.deleted_at,
-                      } as DocumentUser,
-                    ]
-                  : [],
-              )
-            : [];
+          pt.supervisores_entrada = await this.loadPtJunctionUsers(
+            manager,
+            'pt_supervisores_entrada',
+            pt.id,
+          );
+          pt.vigias = await this.loadPtJunctionUsers(
+            manager,
+            'pt_vigias',
+            pt.id,
+          );
+          pt.prorrogacoes = await this.loadPtProrrogacoesLocked(manager, pt.id);
           await this.withoutUnsignedRemovedExecutantes(pt);
           return fn(pt, manager);
         });
@@ -2187,6 +2382,7 @@ export class PtsService {
         }
         // PDF final congelado não refletirá dados de encerramento — impedir (SGS-PT-INT-014).
         this.assertPtDocumentMutable(pt);
+        this.assertPetClosableByActorAndReason(pt, finalizedByUserId, closure);
 
         const realFim = closure.data_hora_real_fim
           ? new Date(closure.data_hora_real_fim)
@@ -2204,6 +2400,7 @@ export class PtsService {
         pt.encerrado_por_id = finalizedByUserId;
         pt.data_hora_real_fim = realFim;
         pt.condicao_area_encerramento = closure.condicao_area;
+        pt.motivo_encerramento = closure.motivo_encerramento ?? null;
         pt.observacoes_encerramento = closure.observacoes?.trim() || null;
         const persisted = await manager.getRepository(Pt).save(pt);
         await this.logAudit({
@@ -2223,6 +2420,96 @@ export class PtsService {
       companyId: saved.company_id,
       userId: finalizedByUserId,
       condicaoArea: saved.condicao_area_encerramento,
+    });
+    return saved;
+  }
+
+  async extend(
+    id: string,
+    extendedByUserId: string,
+    dto: ExtendPtDto,
+  ): Promise<Pt> {
+    const saved = await this.executePtWorkflowTransition(
+      id,
+      async (pt, manager) => {
+        const before = { ...pt };
+        this.assertPtDocumentMutable(pt);
+        const supervisorIds = this.assertPtExtendableByActor(
+          pt,
+          extendedByUserId,
+        );
+        this.assertExtensionConditionsConfirmed(dto);
+        const newFim = assertPetExtensionWindow(
+          pt.data_hora_inicio,
+          pt.data_hora_fim,
+          dto.nova_data_hora_fim,
+        );
+        const rules = await this.getApprovalRulesForCompany(
+          pt.company_id,
+          manager,
+        );
+        const limits = resolvePetLimits(rules);
+        const now = new Date();
+        await this.assertPetTeamQualifiedForExtension({
+          pt,
+          companyId: pt.company_id,
+          targetEnd: newFim,
+          now,
+          manager,
+        });
+        const usedReadingId = await this.resolveExtensionAtmosphericReading({
+          pt,
+          dto,
+          limits,
+          actorUserId: extendedByUserId,
+          supervisorIds,
+          now,
+          manager,
+        });
+
+        const prorrogacaoRepo = manager.getRepository(PtProrrogacao);
+        const created = prorrogacaoRepo.create({
+          company_id: pt.company_id,
+          pt_id: pt.id,
+          prorrogado_por_id: extendedByUserId,
+          data_hora_fim_anterior: new Date(pt.data_hora_fim),
+          nova_data_hora_fim: newFim,
+          mesmas_atividades_e_riscos: dto.mesmas_atividades_e_riscos,
+          intervalos_parada_retomada: dto.intervalos_parada_retomada.trim(),
+          mesmos_trabalhadores_vigias_supervisores:
+            dto.mesmos_trabalhadores_vigias_supervisores,
+          continuidade_e_substituicoes: dto.continuidade_e_substituicoes.trim(),
+          monitoramento_continuo_atmosfera:
+            dto.monitoramento_continuo_atmosfera,
+          presenca_continua_vigia: dto.presenca_continua_vigia,
+          medidas_prevencao_reavaliadas: dto.medidas_prevencao_reavaliadas,
+          leitura_id: usedReadingId,
+        });
+        const savedProrrogacao = await prorrogacaoRepo.save(created);
+        pt.data_hora_fim = newFim;
+        const persisted = await manager.getRepository(Pt).save(pt);
+        persisted.prorrogacoes = [...(pt.prorrogacoes ?? []), savedProrrogacao];
+        await this.logAudit({
+          action: AuditAction.UPDATE,
+          entityId: persisted.id,
+          before,
+          after: {
+            auditStage: 'pet_extension',
+            pt: persisted,
+            prorrogacao: savedProrrogacao,
+          },
+          fallbackUserId: extendedByUserId,
+          manager,
+        });
+        return persisted;
+      },
+    );
+    this.logger.log({
+      event: 'pt_extended',
+      ptId: saved.id,
+      companyId: saved.company_id,
+      userId: extendedByUserId,
+      novaDataHoraFim: saved.data_hora_fim,
     });
     return saved;
   }
@@ -2708,11 +2995,12 @@ export class PtsService {
     id: string,
     reading: PtAtmosphericReadingDto,
     userId?: string,
+    permissions?: string[],
   ): Promise<Pt> {
     const saved = await this.executePtWorkflowTransition(
       id,
       async (pt, manager) => {
-        await this.assertPtContentMutable(pt);
+        this.assertPtDocumentMutable(pt);
         const status = pt.status as PtStatus;
         if (status !== PtStatus.PENDENTE && status !== PtStatus.APROVADA) {
           throw new BadRequestException(
@@ -2720,9 +3008,16 @@ export class PtsService {
           );
         }
 
+        const stamped = await this.prepareAppendedAtmosphericReading(
+          pt,
+          reading,
+          userId,
+          permissions,
+          manager,
+        );
         pt.medicoes_atmosfericas = [
           ...(pt.medicoes_atmosfericas ?? []),
-          { ...reading },
+          stamped,
         ];
         const persisted = await manager.getRepository(Pt).save(pt);
         await this.logAudit({
@@ -2881,18 +3176,9 @@ export class PtsService {
       await this.executePtWorkflowTransition(id, async (pt, manager) => {
         this.assertPtDocumentMutable(pt);
 
-        const executanteRows: unknown = await manager.query(
-          'SELECT "user_id" FROM "pt_executantes" WHERE "pt_id" = $1',
-          [pt.id],
-        );
-        const allowedSignerIds = new Set(
-          Array.isArray(executanteRows)
-            ? executanteRows.flatMap((row: unknown) =>
-                isRecord(row) && typeof row.user_id === 'string'
-                  ? [row.user_id]
-                  : [],
-              )
-            : [],
+        const allowedSignerIds = await this.getAllowedPtSignerIds(
+          pt.id,
+          manager,
         );
         const signerIds = dto.signatures.map((signature) => signature.user_id);
         if (new Set(signerIds).size !== signerIds.length) {
@@ -2902,7 +3188,9 @@ export class PtsService {
         }
         if (signerIds.some((userId) => !allowedSignerIds.has(userId))) {
           throw new ForbiddenException(
-            'Somente executantes vinculados à PT podem assinar este documento.',
+            pt.espaco_confinado
+              ? 'Somente supervisores de entrada, vigias ou executantes vinculados à PET podem assinar este documento.'
+              : 'Somente executantes vinculados à PT podem assinar este documento.',
           );
         }
 
@@ -2990,19 +3278,15 @@ export class PtsService {
       await this.executePtWorkflowTransition(id, async (pt, manager) => {
         this.assertPtDocumentMutable(pt);
 
-        const executanteRows: unknown = await manager.query(
-          'SELECT "user_id" FROM "pt_executantes" WHERE "pt_id" = $1',
-          [pt.id],
+        const allowedSignerIds = await this.getAllowedPtSignerIds(
+          pt.id,
+          manager,
         );
-        const isExecutante =
-          Array.isArray(executanteRows) &&
-          executanteRows.some(
-            (row: unknown) =>
-              isRecord(row) && row.user_id === authenticatedUserId,
-          );
-        if (!isExecutante) {
+        if (!allowedSignerIds.has(authenticatedUserId)) {
           throw new ForbiddenException(
-            'Somente executantes vinculados à PT podem assiná-la.',
+            pt.espaco_confinado
+              ? 'Somente supervisores de entrada, vigias ou executantes vinculados à PET podem assiná-la.'
+              : 'Somente executantes vinculados à PT podem assiná-la.',
           );
         }
 
@@ -3322,6 +3606,7 @@ export class PtsService {
         ...(company.pt_approval_rules || {}),
         ...payload,
       });
+      assertValidPetApprovalRuleSettings(resolvePetLimits(merged));
       company.pt_approval_rules = merged;
       await companyRepository.save(company);
       return merged;
@@ -3366,22 +3651,7 @@ export class PtsService {
     rules: NonNullable<Company['pt_approval_rules']>,
     reasons: string[],
   ) {
-    const roleMap = new Map<string, { roleLabel: string; nome: string }>();
-    if (pt.responsavel_id) {
-      roleMap.set(pt.responsavel_id, {
-        roleLabel: 'Responsável',
-        nome: pt.responsavel?.nome || 'Responsável',
-      });
-    }
-    for (const executante of pt.executantes || []) {
-      if (executante?.id && !roleMap.has(executante.id)) {
-        roleMap.set(executante.id, {
-          roleLabel: 'Executante',
-          nome: executante.nome || 'Executante',
-        });
-      }
-    }
-
+    const roleMap = this.buildPtWorkerRoleMap(pt);
     const workerIds = Array.from(roleMap.keys());
     const rawWorkerStatuses =
       await this.workerOperationalStatusService.getByUserIds(workerIds);
@@ -3392,9 +3662,11 @@ export class PtsService {
           ? (rawWorkerStatuses as WorkerOperationalStatus[])
           : [];
 
+    const statusMap = new Map<string, WorkerOperationalStatus>();
     let expiredWorkerCount = 0;
     const workerStatuses = workerStatusesList.map((status, index) => {
       const userId = status.user?.id || workerIds[index] || '';
+      if (userId) statusMap.set(userId, status);
       const fallback = roleMap.get(userId);
       const nome = status.user?.nome || fallback?.nome || 'Trabalhador';
       const workerReasons: string[] = [];
@@ -3428,7 +3700,7 @@ export class PtsService {
       );
     }
 
-    return workerStatuses;
+    return { workerStatuses, statusMap };
   }
 
   private collectNr33Blockers(
@@ -3504,11 +3776,12 @@ export class PtsService {
     const reasons: string[] = [];
     const warnings: string[] = [];
     const rules = await this.getApprovalRulesForCompany(companyId, manager);
+    const now = new Date();
 
     if (
       options.checkValidityWindow &&
       pt.data_hora_fim &&
-      new Date(pt.data_hora_fim) <= new Date()
+      new Date(pt.data_hora_fim) <= now
     ) {
       reasons.push(
         'PT com janela de validade encerrada não pode ser aprovada. Emita uma nova PT.',
@@ -3526,13 +3799,23 @@ export class PtsService {
       reasons.push('risco residual crítico sem evidência de controle');
     }
 
-    const pendingSignatures = await this.collectSignatureBlockers(
+    const { workerStatuses, statusMap } = await this.collectWorkerBlockers(
       pt,
       rules,
       reasons,
     );
-    const workerStatuses = await this.collectWorkerBlockers(pt, rules, reasons);
-    this.collectNr33Blockers(pt, rules, reasons, warnings);
+    const pendingSignatures = pt.espaco_confinado
+      ? await this.collectPetApprovalReadinessBlockers({
+          pt,
+          companyId,
+          rules,
+          statusMap,
+          now,
+          reasons,
+          manager,
+        })
+      : await this.collectOrdinaryPtBlockers(pt, rules, reasons, warnings);
+
     this.collectBeforeEvidenceBlockers(pt, rules, reasons, warnings);
 
     return {
@@ -3546,6 +3829,74 @@ export class PtsService {
       pendingSignatures,
       workerStatuses,
     };
+  }
+
+  private async collectOrdinaryPtBlockers(
+    pt: Pt,
+    rules: NonNullable<Company['pt_approval_rules']>,
+    reasons: string[],
+    warnings: string[],
+  ): Promise<number> {
+    const pendingSignatures = await this.collectSignatureBlockers(
+      pt,
+      rules,
+      reasons,
+    );
+    this.collectNr33Blockers(pt, rules, reasons, warnings);
+    return pendingSignatures;
+  }
+
+  private async collectPetApprovalReadinessBlockers(params: {
+    pt: Pt;
+    companyId: string;
+    rules: NonNullable<Company['pt_approval_rules']>;
+    statusMap: Map<string, WorkerOperationalStatus>;
+    now: Date;
+    reasons: string[];
+    manager?: EntityManager;
+  }): Promise<number> {
+    const { pt, companyId, rules, statusMap, now, reasons, manager } = params;
+    const limits = resolvePetLimits(rules);
+    await this.ensurePtAprLoadedForPet(pt, companyId, manager);
+    collectPetIdentificationAndWindowBlockers(pt, limits, reasons);
+
+    const signatures = await this.signaturesService.findByDocument(pt.id, 'PT');
+    const signedIds = new Set(
+      signatures
+        .map((s) => s.user_id)
+        .filter((uid): uid is string => Boolean(uid)),
+    );
+    const pendingSignatures = collectPetPeopleAndSignatureBlockers(
+      pt,
+      signedIds,
+      reasons,
+    );
+
+    const supervisorIds = new Set(
+      (pt.supervisores_entrada ?? []).map((u) => u.id),
+    );
+    collectPetAtmosphericBlockers(pt, limits, supervisorIds, now, reasons);
+
+    const petPeopleIds = [
+      ...(pt.supervisores_entrada ?? []).map((u) => u.id),
+      ...(pt.vigias ?? []).map((u) => u.id),
+      ...(pt.executantes ?? []).map((u) => u.id),
+    ];
+    const trainingsByUser = await this.loadNr33TrainingsByUser(
+      petPeopleIds,
+      companyId,
+      manager,
+    );
+    collectPetHealthAndTrainingBlockers({
+      pt,
+      petPeopleIds,
+      statusMap,
+      trainingsByUser,
+      now,
+      reasons,
+    });
+
+    return pendingSignatures;
   }
 
   private async assertCanApprove(
@@ -3573,11 +3924,12 @@ export class PtsService {
   private normalizeApprovalRules(
     rules?: Partial<Company['pt_approval_rules']>,
   ): NonNullable<Company['pt_approval_rules']> {
+    const limits = resolvePetLimits(rules);
     return {
       blockCriticalRiskWithoutEvidence:
         rules?.blockCriticalRiskWithoutEvidence ??
         this.defaultApprovalRules.blockCriticalRiskWithoutEvidence,
-      // Regra descontinuada por decisão de produto: ASO não bloqueia emissão/aprovação de PT.
+      // Regra descontinuada para PT comum; em PET o ASO "apto" é sempre exigido.
       blockWorkerWithoutValidMedicalExam: false,
       blockWorkerWithExpiredBlockingTraining:
         rules?.blockWorkerWithExpiredBlockingTraining ??
@@ -3597,6 +3949,13 @@ export class PtsService {
       blockWithoutBeforeEvidence:
         rules?.blockWithoutBeforeEvidence ??
         this.defaultApprovalRules.blockWithoutBeforeEvidence,
+      petJornadaHoras: limits.jornadaHoras,
+      petValidadeMedicaoInicialMinutos: limits.validadeMedicaoInicialMinutos,
+      petO2MinPercent: limits.o2MinPercent,
+      petO2MaxPercent: limits.o2MaxPercent,
+      petMaxLelPercent: limits.maxLelPercent,
+      petMaxCoPpm: limits.maxCoPpm,
+      petMaxH2sPpm: limits.maxH2sPpm,
     };
   }
 
@@ -3630,6 +3989,744 @@ export class PtsService {
       ...(manager ? { lock: { mode: 'pessimistic_read' as const } } : {}),
     });
     return this.normalizeApprovalRules(company?.pt_approval_rules || undefined);
+  }
+
+  private buildPtWorkerRoleMap(
+    pt: Pt,
+  ): Map<string, { roleLabel: string; nome: string }> {
+    const roleMap = new Map<string, { roleLabel: string; nome: string }>();
+    if (pt.responsavel_id) {
+      roleMap.set(pt.responsavel_id, {
+        roleLabel: 'Responsável',
+        nome: pt.responsavel?.nome || 'Responsável',
+      });
+    }
+    const groups: Array<{
+      list?: DocumentUser[];
+      label: string;
+    }> = [
+      { list: pt.supervisores_entrada, label: 'Supervisor de entrada' },
+      { list: pt.vigias, label: 'Vigia' },
+      { list: pt.executantes, label: 'Executante' },
+    ];
+    for (const group of groups) {
+      for (const person of group.list || []) {
+        if (person?.id && !roleMap.has(person.id)) {
+          roleMap.set(person.id, {
+            roleLabel: group.label,
+            nome: person.nome || group.label,
+          });
+        }
+      }
+    }
+    return roleMap;
+  }
+
+  private async loadPtJunctionUsers(
+    manager: EntityManager,
+    tableName: 'pt_executantes' | 'pt_supervisores_entrada' | 'pt_vigias',
+    ptId: string,
+  ): Promise<DocumentUser[]> {
+    const rows: unknown = await manager.query(
+      `SELECT e."user_id", u."nome", u."funcao", u."deleted_at"
+         FROM "${tableName}" e
+         JOIN "users" u ON u."id" = e."user_id"
+        WHERE e."pt_id" = $1`,
+      [ptId],
+    );
+    if (!Array.isArray(rows)) return [];
+    return rows.flatMap((row: unknown) =>
+      isRecord(row) && typeof row.user_id === 'string'
+        ? [
+            {
+              id: row.user_id,
+              nome: row.nome,
+              funcao: row.funcao,
+              deletedAt: row.deleted_at,
+            } as DocumentUser,
+          ]
+        : [],
+    );
+  }
+
+  private async loadPtProrrogacoesLocked(
+    manager: EntityManager,
+    ptId: string,
+  ): Promise<PtProrrogacao[]> {
+    const rows: unknown = await manager.query(
+      `SELECT * FROM "pt_prorrogacoes" WHERE "pt_id" = $1 ORDER BY "created_at" ASC`,
+      [ptId],
+    );
+    if (!Array.isArray(rows)) return [];
+    return rows.flatMap((row: unknown) =>
+      isRecord(row) && 'nova_data_hora_fim' in row
+        ? [
+            manager
+              .getRepository(PtProrrogacao)
+              .create(row as Partial<PtProrrogacao>),
+          ]
+        : [],
+    );
+  }
+
+  private async getAllowedPtSignerIds(
+    ptId: string,
+    manager: EntityManager,
+  ): Promise<Set<string>> {
+    const tables = [
+      'pt_executantes',
+      'pt_supervisores_entrada',
+      'pt_vigias',
+    ] as const;
+    const queries = await Promise.all(
+      tables.map((table) =>
+        manager.query(`SELECT "user_id" FROM "${table}" WHERE "pt_id" = $1`, [
+          ptId,
+        ]),
+      ),
+    );
+    const allowed = new Set<string>();
+    for (const rows of queries) {
+      if (!Array.isArray(rows)) continue;
+      for (const row of rows) {
+        if (isRecord(row) && typeof row.user_id === 'string') {
+          allowed.add(row.user_id);
+        }
+      }
+    }
+    return allowed;
+  }
+
+  private async resolveActorDisplayName(
+    companyId: string,
+    userId?: string,
+    fallbackName?: string,
+    manager?: EntityManager,
+  ): Promise<{ id: string | null; nome: string }> {
+    if (!userId) {
+      return { id: null, nome: fallbackName?.trim() || 'Usuário autenticado' };
+    }
+    const userRepo = (manager ?? this.ptsRepository.manager).getRepository(
+      User,
+    );
+    const user =
+      typeof userRepo?.findOne === 'function'
+        ? await userRepo.findOne({
+            where: { id: userId, company_id: companyId },
+            select: { id: true, nome: true },
+          })
+        : null;
+    const nome =
+      typeof user?.nome === 'string' && user.nome.trim()
+        ? user.nome.trim()
+        : fallbackName?.trim() || 'Usuário autenticado';
+    return { id: userId, nome };
+  }
+
+  private async mergeAtmosphericReadingsForWrite(params: {
+    incoming: PtAtmosphericReadingDto[];
+    existing: PtAtmosphericReading[];
+    isPet: boolean;
+    companyId: string;
+    actorUserId?: string;
+    manager?: EntityManager;
+  }): Promise<PtAtmosphericReadingDto[]> {
+    const existingById = new Map(params.existing.map((r) => [r.id, r]));
+    if (params.isPet) {
+      const incomingIds = new Set(
+        params.incoming.map((r) => r.id).filter(Boolean),
+      );
+      for (const persisted of params.existing) {
+        if (!incomingIds.has(persisted.id)) {
+          throw new BadRequestException(
+            'Medições atmosféricas registradas em PET não podem ser removidas (somente acréscimo).',
+          );
+        }
+      }
+    }
+
+    const now = new Date();
+    const actor = await this.resolveActorDisplayName(
+      params.companyId,
+      params.actorUserId,
+      undefined,
+      params.manager,
+    );
+    const result: PtAtmosphericReadingDto[] = [];
+    for (const item of params.incoming) {
+      const persisted = item.id ? existingById.get(item.id) : undefined;
+      if (persisted) {
+        result.push({
+          ...persisted,
+          calibracao_valida_ate: persisted.calibracao_valida_ate ?? undefined,
+          medido_por_id: persisted.medido_por_id ?? undefined,
+          registrado_em: persisted.registrado_em ?? undefined,
+        });
+        continue;
+      }
+      const stamped = this.stampNewAtmosphericReading({
+        item,
+        isPet: params.isPet,
+        actor,
+        now,
+      });
+      result.push({
+        ...stamped,
+        calibracao_valida_ate: stamped.calibracao_valida_ate ?? undefined,
+        medido_por_id: stamped.medido_por_id ?? undefined,
+        registrado_em: stamped.registrado_em ?? undefined,
+      });
+    }
+    return result;
+  }
+
+  private stampNewAtmosphericReading(params: {
+    item: PtAtmosphericReadingDto;
+    isPet: boolean;
+    actor: { id: string | null; nome: string };
+    now: Date;
+    forcedTipo?: 'inicial' | 'durante';
+  }): PtAtmosphericReading {
+    const { item, isPet, actor, now, forcedTipo } = params;
+    const tipo = forcedTipo ?? item.tipo;
+    if (isPet) {
+      if (tipo !== 'inicial' && tipo !== 'durante') {
+        throw new BadRequestException(
+          'Informe o tipo da leitura atmosférica ("inicial" ou "durante").',
+        );
+      }
+      if (!isCalibrationValidOnReadingDate(item.calibracao_valida_ate, now)) {
+        throw new BadRequestException(
+          'A calibração do instrumento deve estar válida na data da leitura atmosférica.',
+        );
+      }
+    }
+    return {
+      id: item.id?.trim() || randomUUID(),
+      ...(tipo ? { tipo } : {}),
+      hora: item.hora,
+      oxigenio: item.oxigenio,
+      inflamaveis_lel: item.inflamaveis_lel,
+      co: item.co,
+      h2s: item.h2s,
+      instrumento: item.instrumento,
+      ...(item.calibracao_valida_ate
+        ? { calibracao_valida_ate: item.calibracao_valida_ate }
+        : {}),
+      medido_por_id: actor.id,
+      registrado_em: now.toISOString(),
+      responsavel: isPet ? actor.nome : item.responsavel?.trim() || actor.nome,
+    };
+  }
+
+  private async validateAndPreparePetCreateFields(params: {
+    rest: Omit<
+      CreatePtDto,
+      'executantes' | 'supervisores_entrada' | 'vigias' | 'status'
+    >;
+    executantes?: string[];
+    vigias?: string[];
+    companyRules: NonNullable<Company['pt_approval_rules']>;
+    companyId: string;
+    actorUserId?: string;
+  }): Promise<void> {
+    const petLimits = resolvePetLimits(params.companyRules);
+    const isPet = Boolean(params.rest.espaco_confinado);
+    validatePetWriteFieldsOrThrow({
+      espacoConfinado: isPet,
+      identificacao: params.rest.identificacao_espaco_confinado,
+      objetivo: params.rest.objetivo_entrada,
+      vigiaNome: params.rest.vigia_nome,
+      executantes: params.executantes,
+      vigias: params.vigias,
+      dataHoraInicio: params.rest.data_hora_inicio,
+      dataHoraFim: params.rest.data_hora_fim,
+      jornadaHoras: petLimits.jornadaHoras,
+    });
+    if (params.rest.medicoes_atmosfericas) {
+      params.rest.medicoes_atmosfericas =
+        await this.mergeAtmosphericReadingsForWrite({
+          incoming: params.rest.medicoes_atmosfericas,
+          existing: [],
+          isPet,
+          companyId: params.companyId,
+          actorUserId: params.actorUserId,
+        });
+    }
+  }
+
+  private async validateAndPreparePetUpdateFields(params: {
+    pt: Pt;
+    rest: Partial<
+      Omit<
+        UpdatePtDto,
+        'executantes' | 'supervisores_entrada' | 'vigias' | 'status'
+      >
+    >;
+    executantes?: string[];
+    vigias?: string[];
+    companyId: string;
+    actorUserId?: string;
+    manager: EntityManager;
+  }): Promise<void> {
+    const { pt, rest } = params;
+    const isPet =
+      rest.espaco_confinado !== undefined
+        ? Boolean(rest.espaco_confinado)
+        : Boolean(pt.espaco_confinado);
+    const rules = await this.getApprovalRulesForCompany(
+      params.companyId,
+      params.manager,
+    );
+    const petLimits = resolvePetLimits(rules);
+    const effectiveExecutantes =
+      params.executantes ??
+      (Array.isArray(pt.executantes) ? pt.executantes.map((u) => u.id) : []);
+    const effectiveVigias =
+      params.vigias ??
+      (Array.isArray(pt.vigias) ? pt.vigias.map((u) => u.id) : []);
+    validatePetWriteFieldsOrThrow({
+      espacoConfinado: isPet,
+      identificacao:
+        rest.identificacao_espaco_confinado ??
+        pt.identificacao_espaco_confinado,
+      objetivo: rest.objetivo_entrada ?? pt.objetivo_entrada,
+      vigiaNome: rest.vigia_nome ?? pt.vigia_nome,
+      executantes: effectiveExecutantes,
+      vigias: effectiveVigias,
+      dataHoraInicio: rest.data_hora_inicio ?? pt.data_hora_inicio,
+      dataHoraFim: rest.data_hora_fim ?? pt.data_hora_fim,
+      jornadaHoras: petLimits.jornadaHoras,
+    });
+    if (rest.medicoes_atmosfericas !== undefined) {
+      rest.medicoes_atmosfericas = await this.mergeAtmosphericReadingsForWrite({
+        incoming: rest.medicoes_atmosfericas,
+        existing: pt.medicoes_atmosfericas ?? [],
+        isPet,
+        companyId: params.companyId,
+        actorUserId: params.actorUserId,
+        manager: params.manager,
+      });
+    }
+  }
+
+  private async prepareAppendedAtmosphericReading(
+    pt: Pt,
+    reading: PtAtmosphericReadingDto,
+    userId: string | undefined,
+    permissions: string[] | undefined,
+    manager: EntityManager,
+  ): Promise<PtAtmosphericReading> {
+    if (!pt.espaco_confinado) {
+      if (
+        !Array.isArray(permissions) ||
+        !permissions.includes('can_manage_pt')
+      ) {
+        throw new ForbiddenException(
+          'Permissão insuficiente para registrar medição atmosférica nesta PT.',
+        );
+      }
+      return {
+        ...reading,
+        id: reading.id?.trim() || randomUUID(),
+        responsavel: reading.responsavel?.trim() || 'Não informado',
+      };
+    }
+
+    const tipo = this.assertPetAppendedReadingAccess(pt, reading.tipo, userId);
+    const actor = await this.resolveActorDisplayName(
+      pt.company_id,
+      userId,
+      undefined,
+      manager,
+    );
+    return this.stampNewAtmosphericReading({
+      item: reading,
+      isPet: true,
+      actor,
+      now: new Date(),
+      forcedTipo: tipo,
+    });
+  }
+
+  private assertPetAppendedReadingAccess(
+    pt: Pt,
+    rawTipo: PtAtmosphericReadingDto['tipo'],
+    userId: string | undefined,
+  ): 'inicial' | 'durante' {
+    if (!userId) {
+      throw new ForbiddenException(
+        'Usuário autenticado obrigatório para registrar medição atmosférica em PET.',
+      );
+    }
+    if (rawTipo !== 'inicial' && rawTipo !== 'durante') {
+      throw new BadRequestException(
+        'Informe o tipo da leitura atmosférica ("inicial" ou "durante").',
+      );
+    }
+    const supervisorIds = new Set(
+      (pt.supervisores_entrada ?? []).map((u) => u.id),
+    );
+    if (rawTipo === 'inicial') {
+      if ((pt.status as PtStatus) !== PtStatus.PENDENTE) {
+        throw new BadRequestException(
+          'Medição inicial só pode ser registrada enquanto a PET está Pendente; para leituras após aprovação use "durante".',
+        );
+      }
+      if (!supervisorIds.has(userId)) {
+        throw new ForbiddenException(
+          'Apenas um supervisor de entrada listado nesta PET pode registrar a medição inicial.',
+        );
+      }
+      return 'inicial';
+    }
+    if ((pt.status as PtStatus) !== PtStatus.APROVADA) {
+      throw new BadRequestException(
+        'Medições durante o trabalho só podem ser registradas com a PET Aprovada.',
+      );
+    }
+    const vigiaIds = new Set((pt.vigias ?? []).map((u) => u.id));
+    if (!supervisorIds.has(userId) && !vigiaIds.has(userId)) {
+      throw new ForbiddenException(
+        'Apenas um supervisor de entrada ou vigia listado nesta PET pode registrar medições durante o trabalho.',
+      );
+    }
+    return 'durante';
+  }
+
+  private assertPetClosableByActorAndReason(
+    pt: Pt,
+    actorUserId: string,
+    closure: FinalizePtDto,
+  ): void {
+    if (!pt.espaco_confinado) {
+      return;
+    }
+    const supervisorIds = new Set(
+      (pt.supervisores_entrada ?? []).map((u) => u.id),
+    );
+    if (!supervisorIds.has(actorUserId)) {
+      throw new ForbiddenException(
+        'Apenas um supervisor de entrada listado nesta PET pode encerrá-la.',
+      );
+    }
+    if (!closure.motivo_encerramento) {
+      throw new BadRequestException(
+        'O encerramento da PET exige o motivo previsto na NR-33.',
+      );
+    }
+  }
+
+  private assertPtExtendableByActor(pt: Pt, actorUserId: string): Set<string> {
+    if (!pt.espaco_confinado) {
+      throw new BadRequestException(
+        'Somente PETs (Espaço Confinado) podem ser prorrogadas por este fluxo.',
+      );
+    }
+    if ((pt.status as PtStatus) !== PtStatus.APROVADA) {
+      throw new BadRequestException(
+        'Somente PETs com status Aprovada podem ser prorrogadas.',
+      );
+    }
+    if (pt.data_hora_fim && new Date(pt.data_hora_fim) <= new Date()) {
+      throw new BadRequestException(
+        'PET com validade expirada não pode ser prorrogada. Encerre a PET com um motivo.',
+      );
+    }
+    const supervisorIds = new Set(
+      (pt.supervisores_entrada ?? []).map((u) => u.id),
+    );
+    if (!supervisorIds.has(actorUserId)) {
+      throw new ForbiddenException(
+        'Apenas um supervisor de entrada listado nesta PET pode prorrogá-la.',
+      );
+    }
+    return supervisorIds;
+  }
+
+  private assertExtensionConditionsConfirmed(dto: ExtendPtDto): void {
+    const requiredBooleans: Array<[boolean, string]> = [
+      [dto.mesmas_atividades_e_riscos, 'mesmas atividades e riscos (alínea a)'],
+      [
+        dto.mesmos_trabalhadores_vigias_supervisores,
+        'mesmos trabalhadores autorizados, vigias e supervisores (alínea c)',
+      ],
+      [
+        dto.monitoramento_continuo_atmosfera,
+        'monitoramento contínuo da atmosfera (alínea e)',
+      ],
+      [
+        dto.presenca_continua_vigia,
+        'presença contínua do vigia junto à entrada (alínea f)',
+      ],
+      [
+        dto.medidas_prevencao_reavaliadas,
+        'medidas de prevenção reavaliadas (alínea g)',
+      ],
+    ];
+    for (const [checked, label] of requiredBooleans) {
+      if (!checked) {
+        throw new BadRequestException(
+          `A prorrogação exige confirmação de: ${label}.`,
+        );
+      }
+    }
+    if (!dto.intervalos_parada_retomada?.trim()) {
+      throw new BadRequestException(
+        'Informe os intervalos de parada e retomada de todas as equipes (alínea b).',
+      );
+    }
+    if (!dto.continuidade_e_substituicoes?.trim()) {
+      throw new BadRequestException(
+        'Informe a continuidade da atividade e substituições da equipe (alínea d).',
+      );
+    }
+  }
+
+  private async resolveExtensionAtmosphericReading(params: {
+    pt: Pt;
+    dto: ExtendPtDto;
+    limits: PetEffectiveLimits;
+    actorUserId: string;
+    supervisorIds: Set<string>;
+    now: Date;
+    manager: EntityManager;
+  }): Promise<string> {
+    const { pt, dto, limits, actorUserId, supervisorIds, now, manager } =
+      params;
+    const readings = pt.medicoes_atmosfericas ?? [];
+
+    if (dto.nova_leitura) {
+      const actor = await this.resolveActorDisplayName(
+        pt.company_id,
+        actorUserId,
+        undefined,
+        manager,
+      );
+      const stamped = this.stampNewAtmosphericReading({
+        item: dto.nova_leitura,
+        isPet: true,
+        actor,
+        now,
+        forcedTipo: 'durante',
+      });
+      const violations = getAtmosphericReadingViolations(stamped, limits);
+      if (violations.length > 0) {
+        throw new BadRequestException(
+          `Prorrogação recusada: medição atmosférica fora dos limites NR-33 (${violations.join('; ')}).`,
+        );
+      }
+      pt.medicoes_atmosfericas = [...readings, stamped];
+      return stamped.id;
+    }
+
+    return this.validateExistingReadingForExtension({
+      pt,
+      leituraId: dto.leitura_id,
+      limits,
+      supervisorIds,
+      now,
+    });
+  }
+
+  private validateExistingReadingForExtension(params: {
+    pt: Pt;
+    leituraId?: string;
+    limits: PetEffectiveLimits;
+    supervisorIds: Set<string>;
+    now: Date;
+  }): string {
+    const { pt, leituraId, limits, supervisorIds, now } = params;
+    if (!leituraId) {
+      throw new BadRequestException(
+        'A prorrogação da PET exige uma nova leitura atmosférica dentro dos limites no momento da prorrogação.',
+      );
+    }
+    const readings = pt.medicoes_atmosfericas ?? [];
+    const latest = findLatestAtmosphericReading(readings);
+    const target = readings.find((r) => r.id === leituraId);
+    if (!target || latest?.id !== target.id) {
+      throw new BadRequestException(
+        'Informe a medição atmosférica mais recente registrada para a prorrogação.',
+      );
+    }
+    const alreadyUsed = (pt.prorrogacoes ?? []).some(
+      (p) => p.leitura_id === target.id,
+    );
+    if (alreadyUsed || target.tipo === 'inicial') {
+      throw new BadRequestException(
+        'A prorrogação exige uma nova leitura atmosférica realizada após a aprovação e ainda não utilizada.',
+      );
+    }
+    this.assertReadingEligibleForExtension({
+      pt,
+      target,
+      limits,
+      supervisorIds,
+      now,
+    });
+    return target.id;
+  }
+
+  private assertReadingEligibleForExtension(params: {
+    pt: Pt;
+    target: PtAtmosphericReading;
+    limits: PetEffectiveLimits;
+    supervisorIds: Set<string>;
+    now: Date;
+  }): void {
+    const { pt, target, limits, supervisorIds, now } = params;
+    const recordedAt = target.registrado_em
+      ? new Date(target.registrado_em)
+      : null;
+    const approvedAt = pt.aprovado_em ? new Date(pt.aprovado_em) : null;
+    if (
+      !recordedAt ||
+      Number.isNaN(recordedAt.getTime()) ||
+      (approvedAt && recordedAt.getTime() < approvedAt.getTime())
+    ) {
+      throw new BadRequestException(
+        'A medição informada deve ter sido registrada após a aprovação da PET.',
+      );
+    }
+    const allowedMeasurers = new Set([
+      ...supervisorIds,
+      ...(pt.vigias ?? []).map((u) => u.id),
+    ]);
+    if (!target.medido_por_id || !allowedMeasurers.has(target.medido_por_id)) {
+      throw new BadRequestException(
+        'A medição para prorrogação deve ser registrada por supervisor de entrada ou vigia da PET.',
+      );
+    }
+    if (
+      !isCalibrationValidOnReadingDate(target.calibracao_valida_ate, recordedAt)
+    ) {
+      throw new BadRequestException(
+        'A calibração do instrumento da medição de prorrogação está vencida ou ausente.',
+      );
+    }
+    const ageMs = now.getTime() - recordedAt.getTime();
+    if (ageMs < 0 || ageMs > limits.validadeMedicaoInicialMinutos * 60_000) {
+      throw new BadRequestException(
+        'Registre uma leitura atmosférica atual no momento da prorrogação.',
+      );
+    }
+    const violations = getAtmosphericReadingViolations(target, limits);
+    if (violations.length > 0) {
+      throw new BadRequestException(
+        `Prorrogação recusada: medição atmosférica fora dos limites NR-33 (${violations.join('; ')}).`,
+      );
+    }
+  }
+
+  private async assertPetTeamQualifiedForExtension(params: {
+    pt: Pt;
+    companyId: string;
+    targetEnd: Date;
+    now: Date;
+    manager: EntityManager;
+  }): Promise<void> {
+    const { pt, companyId, targetEnd, now, manager } = params;
+    const petPeopleIds = Array.from(
+      new Set(
+        [
+          ...(pt.supervisores_entrada ?? []).map((u) => u.id),
+          ...(pt.vigias ?? []).map((u) => u.id),
+          ...(pt.executantes ?? []).map((u) => u.id),
+        ].filter(Boolean),
+      ),
+    );
+    if (petPeopleIds.length === 0) {
+      return;
+    }
+
+    const rawStatuses =
+      await this.workerOperationalStatusService.getByUserIds(petPeopleIds);
+    const statusList: WorkerOperationalStatus[] =
+      rawStatuses instanceof Map
+        ? Array.from(rawStatuses.values())
+        : Array.isArray(rawStatuses)
+          ? rawStatuses
+          : [];
+    const statusMap = new Map<string, WorkerOperationalStatus>();
+    for (const status of statusList) {
+      if (status.user?.id) {
+        statusMap.set(status.user.id, status);
+      }
+    }
+
+    const trainingsByUser = await this.loadNr33TrainingsByUser(
+      petPeopleIds,
+      companyId,
+      manager,
+    );
+    const reasons: string[] = [];
+    collectPetHealthAndTrainingBlockers({
+      pt: { ...pt, data_hora_fim: targetEnd },
+      petPeopleIds,
+      statusMap,
+      trainingsByUser,
+      now,
+      reasons,
+    });
+    if (reasons.length > 0) {
+      throw new BadRequestException({
+        error: 'PT_EXTENSION_BLOCKED',
+        message: `Prorrogação recusada: ${reasons.join('; ')}.`,
+        details: { reasons },
+      });
+    }
+  }
+
+  private async ensurePtAprLoadedForPet(
+    pt: Pt,
+    companyId: string,
+    manager?: EntityManager,
+  ): Promise<void> {
+    if (!pt.apr_id || (pt.apr?.risk_items && pt.apr?.risks)) {
+      return;
+    }
+    const aprRepo = (manager ?? this.ptsRepository.manager).getRepository(Apr);
+    if (typeof aprRepo?.findOne !== 'function') {
+      return;
+    }
+    const apr = await aprRepo.findOne({
+      where: { id: pt.apr_id, company_id: companyId },
+      relations: ['risk_items', 'risks'],
+    });
+    if (apr) {
+      pt.apr = apr;
+    }
+  }
+
+  private async loadNr33TrainingsByUser(
+    userIds: string[],
+    companyId: string,
+    manager?: EntityManager,
+  ): Promise<Map<string, Training[]>> {
+    const map = new Map<string, Training[]>();
+    const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
+    if (uniqueIds.length === 0) return map;
+
+    const trainingRepo = (manager ?? this.ptsRepository.manager).getRepository(
+      Training,
+    );
+    if (typeof trainingRepo?.find !== 'function') {
+      return map;
+    }
+    const trainings = await trainingRepo.find({
+      where: {
+        user_id: In(uniqueIds),
+        company_id: companyId,
+      },
+      order: { data_vencimento: 'DESC' },
+    });
+    for (const training of trainings) {
+      const bucket = map.get(training.user_id) ?? [];
+      bucket.push(training);
+      map.set(training.user_id, bucket);
+    }
+    return map;
   }
 
   private async logAudit(params: {

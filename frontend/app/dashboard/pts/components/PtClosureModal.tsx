@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   PT_CONDICOES_AREA,
+  PT_MOTIVOS_ENCERRAMENTO_PET,
   type Pt,
   type PtCondicaoArea,
+  type PtMotivoEncerramentoPet,
 } from '@/services/ptsService';
 import { Button } from '@/components/ui/button';
 import { ModalBody, ModalFooter, ModalFrame, ModalHeader } from '@/components/ui/modal-frame';
@@ -13,6 +15,7 @@ type PtClosureModalProps = {
   onClose: () => void;
   onConfirm: (payload: {
     condicao_area: PtCondicaoArea;
+    motivo_encerramento?: PtMotivoEncerramentoPet;
     data_hora_real_fim?: string;
     observacoes?: string;
   }) => void;
@@ -30,6 +33,9 @@ export function PtClosureModal({
   onConfirm,
 }: PtClosureModalProps) {
   const [condicaoArea, setCondicaoArea] = useState<PtCondicaoArea | ''>('');
+  const [motivoEncerramento, setMotivoEncerramento] = useState<
+    PtMotivoEncerramentoPet | ''
+  >('');
   const [dataHoraRealFim, setDataHoraRealFim] = useState('');
   const [observacoes, setObservacoes] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -38,6 +44,7 @@ export function PtClosureModal({
   useEffect(() => {
     if (pt) {
       setCondicaoArea('');
+      setMotivoEncerramento('');
       setDataHoraRealFim(toLocalDateTimeInputValue(new Date()));
       setObservacoes('');
       setValidationError(null);
@@ -59,6 +66,10 @@ export function PtClosureModal({
       setValidationError('Selecione a condição da área na devolução.');
       return;
     }
+    if (pt.espaco_confinado && !motivoEncerramento) {
+      setValidationError('Selecione o motivo do encerramento da PET (NR-33).');
+      return;
+    }
     if (
       dataHoraRealFim &&
       pt.data_hora_inicio &&
@@ -72,6 +83,9 @@ export function PtClosureModal({
     setValidationError(null);
     onConfirm({
       condicao_area: condicaoArea,
+      ...(pt.espaco_confinado && motivoEncerramento
+        ? { motivo_encerramento: motivoEncerramento }
+        : {}),
       data_hora_real_fim: dataHoraRealFim
         ? new Date(dataHoraRealFim).toISOString()
         : undefined,
@@ -121,6 +135,37 @@ export function PtClosureModal({
               ))}
             </select>
           </div>
+
+          {pt.espaco_confinado ? (
+            <div>
+              <label
+                htmlFor="pt-closure-reason"
+                className="mb-1 block text-sm font-semibold text-[var(--ds-color-text-primary)]"
+              >
+                Motivo do encerramento (NR-33){' '}
+                <span className="text-[var(--ds-color-danger)]">*</span>
+              </label>
+              <select
+                id="pt-closure-reason"
+                value={motivoEncerramento}
+                required
+                aria-required="true"
+                onChange={(event) =>
+                  setMotivoEncerramento(
+                    event.target.value as PtMotivoEncerramentoPet | '',
+                  )
+                }
+                className="block w-full rounded-lg border border-[var(--ds-color-border-default)] px-3 py-2 text-sm focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]"
+              >
+                <option value="">Selecione...</option>
+                {PT_MOTIVOS_ENCERRAMENTO_PET.map((reason) => (
+                  <option key={reason} value={reason}>
+                    {reason}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
 
           <div>
             <label

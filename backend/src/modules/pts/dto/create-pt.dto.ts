@@ -6,6 +6,7 @@ import {
   IsUUID,
   IsArray,
   IsEnum,
+  IsIn,
   IsBoolean,
   IsInt,
   IsNumber,
@@ -56,10 +57,14 @@ export class HeightChecklistItemDto {
 }
 
 export class PtAtmosphericReadingDto {
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(100)
-  id: string;
+  id?: string;
+
+  @IsOptional()
+  @IsIn(['inicial', 'durante'])
+  tipo?: 'inicial' | 'durante';
 
   @IsString()
   @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, {
@@ -92,10 +97,27 @@ export class PtAtmosphericReadingDto {
   @MaxLength(120)
   instrumento: string;
 
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'calibracao_valida_ate deve estar no formato YYYY-MM-DD',
+  })
+  calibracao_valida_ate?: string;
+
+  // Aceitos apenas para preservar round-trip do form em edições; o servidor
+  // ignora estes campos para novas leituras e preserva o registro salvo.
+  @IsOptional()
+  @IsUUID()
+  medido_por_id?: string;
+
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
+  @MaxLength(60)
+  registrado_em?: string;
+
+  @IsString()
+  @IsOptional()
   @MaxLength(200)
-  responsavel: string;
+  responsavel?: string;
 }
 
 export class RecommendationChecklistItemDto {
@@ -186,6 +208,30 @@ export class CreatePtDto {
   @IsUUID(undefined, { each: true })
   @IsOptional()
   executantes?: string[];
+
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ArrayUnique()
+  @IsUUID(undefined, { each: true })
+  @IsOptional()
+  supervisores_entrada?: string[];
+
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ArrayUnique()
+  @IsUUID(undefined, { each: true })
+  @IsOptional()
+  vigias?: string[];
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(500)
+  identificacao_espaco_confinado?: string;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(1000)
+  objetivo_entrada?: string;
 
   @IsBoolean()
   @IsOptional()

@@ -122,19 +122,22 @@
 | Método | Rota | Descrição | Acesso |
 |--------|------|-----------|--------|
 | GET | `/pts` | Listar PTs | Autenticado |
-| POST | `/pts` | Criar PT (servidor normaliza textos das perguntas por `id` e rejeita ids desconhecidos ou legados) | TST+ |
-| GET | `/pts/:id` | Detalhes da PT | Autenticado |
-| PATCH | `/pts/:id` | Atualizar PT (normaliza textos oficiais; aceita id legado apenas se já persistido) | TST+ |
+| POST | `/pts` | Criar PT/PET (servidor normaliza textos das perguntas por `id` e rejeita ids desconhecidos ou legados; em PET exige `identificacao_espaco_confinado`, `objetivo_entrada`, jornada inicial ≤ configurada, veda `vigia_nome` livre e veda vigia como executante) | TST+ |
+| GET | `/pts/:id` | Detalhes da PT/PET (inclui `supervisores_entrada`, `vigias` e `prorrogacoes`) | Autenticado |
+| PATCH | `/pts/:id` | Atualizar PT/PET (normaliza textos oficiais; aceita id legado apenas se já persistido; medições atmosféricas de PET são somente acréscimo) | TST+ |
 | DELETE | `/pts/:id` | Remover PT | Admin |
-| POST | `/pts/:id/approve` | Aprovar PT (confere no servidor regras de checklist por categoria ativa + regras da empresa + assinaturas; retorna 400 com `error.code = PT_APPROVAL_BLOCKED` e `error.details.reasons` sem expor nomes de trabalhadores) | Supervisor+ |
+| POST | `/pts/:id/approve` | Aprovar PT/PET (confere no servidor checklists, regras NR-33 completas para PET, ASO `apto`, treinamento `NR-33`, leitura inicial vigente e assinaturas de supervisores/vigias/executantes; retorna 400 com `error.code = PT_APPROVAL_BLOCKED` e `error.details.reasons` sem nomes de trabalhadores) | Supervisor+ |
+| POST | `/pts/:id/extend` | Prorrogar PET `Aprovada` antes do vencimento (exclusivo para supervisor de entrada da PET; total ≤ 24h; exige condições `a–g` NR-33 e nova leitura atmosférica dentro dos limites) | Supervisor+ |
+| POST | `/pts/:id/finalize` | Encerrar PT/PET (`Aprovada` ou `Expirada` → `Encerrada`; em PET exige supervisor de entrada da PET e `motivo_encerramento` NR-33) | Supervisor+ |
+| POST | `/pts/:id/atmospheric-readings` | Registrar medição atmosférica append-only (`tipo` `'inicial'|'durante'` e `calibracao_valida_ate` obrigatórios em PET; `medido_por_id` e `responsavel` derivados do usuário autenticado; em PET aceita supervisor na leitura `'inicial'` em `Pendente` e supervisor ou vigia da PET na leitura `'durante'` em `Aprovada`) | Vínculo PET ou `can_manage_pt` |
 | POST | `/pts/:id/reject` | Rejeitar PT | Supervisor+ |
 | POST | `/pts/:id/pre-approval-review` | Revisão pré-aprovação (aceita apenas `{ stage, checklist? }` e retorna 400 se o cliente enviar campos computados como `readyForRelease` ou `blockers`; servidor recalcula prontidão, contadores, bloqueios e `workerStatuses`) | TST+ |
 | GET | `/pts/:id/pre-approval-history` | Histórico de pré-aprovações auditáveis | Autenticado |
 | GET | `/pts/:id/pdf` | Acesso ao PDF final governado armazenado (URL assinada) | Autenticado |
 | GET | `/pts/:id/draft-pdf` | Prévia em rascunho gerada pelo servidor (`RASCUNHO`, sem gravação nem QR) | Autenticado |
-| POST | `/pts/:id/generate-final-pdf` | Gerar e registrar PDF final oficial da PT no servidor (idempotente: retorna `generated: true/false`) | TST+ |
+| POST | `/pts/:id/generate-final-pdf` | Gerar e registrar PDF final oficial da PT/PET no servidor (idempotente: retorna `generated: true/false`; para PET exige status `Encerrada`) | TST+ |
 | POST | `/pts/:id/file` | Descontinuado (`410 Gone`; usar `/pts/:id/generate-final-pdf`) | TST+ |
-| PATCH | `/pts/:id/approval-rules` | Regras de aprovação | Admin |
+| PATCH | `/pts/approval-rules` | Regras de aprovação e parâmetros NR-33 (`petJornadaHoras`, `petValidadeMedicaoInicialMinutos` e limites mais restritivos de gases) | Admin |
 
 ## ARRs (`/arrs`)
 

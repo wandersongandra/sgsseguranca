@@ -587,4 +587,65 @@ describe('PublicDocumentRegistryController', () => {
       },
     });
   });
+
+  it('retorna type_label de PET e detalhes NR-33 quando o documento validado é uma PET', async () => {
+    const shortToken = Buffer.from(
+      '11111111111141118111111111111111abcdef0123456789abcdef0123456790',
+      'hex',
+    ).toString('base64url');
+    (
+      documentRegistryService.validatePublicDocument as jest.Mock
+    ).mockResolvedValue({
+      valid: true,
+      document: {
+        type_label: 'Permissão de Entrada e Trabalho (PET)',
+        title: 'Entrada em Tanque TQ-01',
+        code: 'PT-2026-099',
+        company_name: 'Empresa Teste',
+        site_name: 'Unidade Norte',
+        document_date: '2026-04-01T08:00:00.000Z',
+        emitted_at: '2026-04-01T18:00:00.000Z',
+        valid_until: '2026-04-01T16:00:00.000Z',
+        status_label: 'Encerrada',
+        superseded_by: null,
+        cancelled: false,
+        file_hash: 'e'.repeat(64),
+        details: [
+          { label: 'Espaço confinado', value: 'Tanque TQ-01' },
+          { label: 'Objetivo da entrada', value: 'Limpeza técnica' },
+          { label: 'Motivo do encerramento', value: 'Atividades concluídas' },
+        ],
+      },
+    });
+    (
+      publicValidationGrantService.assertActiveToken as jest.Mock
+    ).mockResolvedValue({
+      jti: 'grant-pet-1',
+      code: 'PT-2026-099',
+      companyId: 'tenant-1',
+    });
+
+    const petValidation = await controller.validateByCode({
+      code: 'PT-2026-099',
+      token: shortToken,
+    });
+    expect(petValidation).toMatchObject({
+      valid: true,
+      document: {
+        type_label: 'Permissão de Entrada e Trabalho (PET)',
+        status_label: 'Encerrada',
+      },
+    });
+    if ('document' in petValidation && petValidation.document) {
+      expect(petValidation.document.details).toEqual(
+        expect.arrayContaining([
+          { label: 'Espaço confinado', value: 'Tanque TQ-01' },
+          { label: 'Objetivo da entrada', value: 'Limpeza técnica' },
+          { label: 'Motivo do encerramento', value: 'Atividades concluídas' },
+        ]),
+      );
+    } else {
+      throw new Error('Esperado documento válido na validação da PET');
+    }
+  });
 });
