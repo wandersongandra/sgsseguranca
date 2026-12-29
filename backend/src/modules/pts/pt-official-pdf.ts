@@ -31,12 +31,17 @@ import {
   summarizePtChecklistSection,
 } from './pt-checklist-rules';
 import {
+  buildPetExtensionPrefill,
+  computePetAccessState,
   formatCountLabel,
   formatPetAirLimitsSummary,
+  getPetAccessTypeLabel,
   getPtReadinessDisplay,
   isClosedPtStatus,
   resolvePetLimits,
+  sortPetAccessesChronologically,
   type PetLimitsInput,
+  type PtAccessLike,
 } from './pt-display';
 
 type AutoTableFn = typeof autoTable;
@@ -187,6 +192,8 @@ export type PtPdfSignatureInput = {
   } | null;
 };
 
+export type PtPdfAccess = PtAccessLike;
+
 export type PtPdfSource = {
   id: string;
   numero?: string | null;
@@ -229,6 +236,7 @@ export type PtPdfSource = {
     funcao?: string | null;
   }> | null;
   prorrogacoes?: PtPdfProrrogacao[] | null;
+  acessos?: PtPdfAccess[] | null;
   identificacao_espaco_confinado?: string | null;
   objetivo_entrada?: string | null;
   motivo_encerramento?: string | null;
@@ -1087,6 +1095,107 @@ function renderPetExtensionsSection(
   });
 }
 
+function buildAccessLogRow(
+  item: PtPdfAccess,
+  byId: Map<string, PtPdfAccess>,
+  correctionByTargetId: Map<string, { motivo: string }>,
+): [string, string, string, string, string] {
+  const correction = correctionByTargetId.get(item.id);
+  const eventLabel = correction
+    ? `${getPetAccessTypeLabel(item.tipo)} [Corrigido]`
+    : getPetAccessTypeLabel(item.tipo);
+
+  let workerLabel = '-';
+  if (item.executante?.nome?.trim()) {
+    workerLabel = cleanWinAnsi(item.executante.nome);
+  } else if (item.tipo === 'correcao' && item.referencia_acesso_id) {
+    const target = byId.get(item.referencia_acesso_id);
+    workerLabel = target
+      ? `Ref.: ${getPetAccessTypeLabel(target.tipo)} (${formatPtDateTime(target.registrado_em)})`
+      : 'Ref.: registro anterior';
+  }
+
+  const recordedBy = cleanWinAnsi(item.registrado_por?.nome || '-');
+  const noteParts = [item.motivo, item.observacao].filter(Boolean) as string[];
+  if (correction?.motivo) {
+    noteParts.push(`[Corrigido: ${correction.motivo}]`);
+  }
+  const note = cleanWinAnsi(noteParts.join(' · ') || '-');
+
+  return [
+    formatPtDateTime(item.registrado_em),
+    eventLabel,
+    workerLabel,
+    recordedBy,
+    note,
+  ];
+}
+
+function renderPetAccessLogSection(
+  ctx: StandardPdfContext,
+  autoTableFn: AutoTableFn,
+  pt: PtPdfSource,
+): void {
+  if (!pt.espaco_confinado) return;
+  const ordered = sortPetAccessesChronologically(pt.acessos ?? []);
+  if (ordered.length === 0) {
+    if (pt.status === 'Encerrada') {
+      drawStandardNarrativeSection(
+        ctx,
+        'Controle de entradas e saídas (NR-33)',
+        'Nenhum evento de entrada ou saída registrado. Contagem final no espaço confinado: 0 trabalhadores.',
+      );
+    }
+    return;
+  }
+
+  const { contentWidth } = resolveStandardPdfLayout(ctx);
+  const summary = computePetAccessState(ordered, pt.executantes ?? []);
+  const prefill = buildPetExtensionPrefill(ordered, pt.executantes ?? []);
+  const byId = new Map(ordered.map((item) => [item.id, item]));
+
+  drawStandardAutoTable(ctx, autoTableFn, {
+    title: 'Controle de entradas e saídas (NR-33)',
+    head: [
+      [
+        'Data/Hora',
+        'Evento',
+        'Trabalhador',
+        'Registrado por',
+        'Motivo / Observação',
+      ],
+    ],
+    body: ordered.map((item) =>
+      buildAccessLogRow(item, byId, summary.correctionByTargetId),
+    ),
+    semanticColumns: false,
+    overrides: {
+      tableWidth: contentWidth,
+      styles: { fontSize: 7.2, cellPadding: 1.9 },
+      columnStyles: {
+        0: { cellWidth: 27 },
+        1: { cellWidth: 24, fontStyle: 'bold' },
+        2: { cellWidth: 34 },
+        3: { cellWidth: 32 },
+        4: { cellWidth: contentWidth - 117 },
+      },
+    },
+  });
+
+  const headcountText = formatCountLabel(
+    summary.headcount,
+    'trabalhador',
+    'trabalhadores',
+  );
+  const intervalsText =
+    prefill.intervalos_parada_retomada || 'Sem paradas registradas.';
+  drawStandardNarrativeSection(
+    ctx,
+    'Resumo de fechamento de acessos (NR-33)',
+    `Intervalos de parada e retomada: ${intervalsText}\nContagem final no espaço confinado: ${headcountText}.`,
+  );
+}
+
 function renderClosureDetails(ctx: StandardPdfContext, pt: PtPdfSource): void {
   if (pt.status !== 'Encerrada') return;
 
@@ -1502,6 +1611,7 @@ export async function drawPtBlueprint(
   renderChecklistGroups(ctx, autoTableFn, visibleChecklistGroups);
   renderAtmosphericSection(ctx, autoTableFn, pt, readiness.monitoringLabel);
   renderPetExtensionsSection(ctx, autoTableFn, pt);
+  renderPetAccessLogSection(ctx, autoTableFn, pt);
 
   const evidencePhotos = pt.fotos_evidencia ?? [];
   if (evidencePhotos.length) {

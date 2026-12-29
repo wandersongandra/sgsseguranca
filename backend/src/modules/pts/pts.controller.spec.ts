@@ -44,6 +44,8 @@ describe('PtsController (http)', () => {
     extend: jest.fn(),
     finalize: jest.fn(),
     appendAtmosphericReading: jest.fn(),
+    getAccessLog: jest.fn(),
+    recordAccessEvent: jest.fn(),
   };
   const pdfRateLimitService = {
     checkDownloadLimit: jest.fn(),
@@ -63,6 +65,8 @@ describe('PtsController (http)', () => {
     ptsService.extend.mockReset();
     ptsService.finalize.mockReset();
     ptsService.appendAtmosphericReading.mockReset();
+    ptsService.getAccessLog.mockReset();
+    ptsService.recordAccessEvent.mockReset();
     pdfRateLimitService.checkDownloadLimit.mockReset();
   });
 
@@ -526,5 +530,124 @@ describe('PtsController (http)', () => {
       'vigia-1',
       ['can_view_pt'],
     );
+  });
+
+  it('consulta log de acessos em GET /pts/:id/acessos', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    currentUser = { userId: 'vigia-1', permissions: ['can_view_pt'] };
+    ptsService.getAccessLog.mockResolvedValue({
+      pt: { id: ptId, numero: 'PET-001', espaco_confinado: true },
+      acessos: [],
+      resumo: {
+        operacao_status: 'aberta',
+        headcount: 0,
+        dentro: [],
+        intervalos_parada_retomada: [],
+        prefill_extension: {
+          intervalos_parada_retomada: '',
+          continuidade_e_substituicoes: '',
+        },
+      },
+    });
+
+    await request(httpServer).get(`/pts/${ptId}/acessos`).expect(200);
+    expect(ptsService.getAccessLog).toHaveBeenCalledWith(ptId);
+  });
+
+  it('registra evento de entrada pelo vigia em POST /pts/:id/acessos com usuário do token', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    currentUser = { userId: 'vigia-1', permissions: ['can_view_pt'] };
+    const executanteId = '22222222-2222-4222-8222-222222222222';
+    ptsService.recordAccessEvent.mockResolvedValue({
+      pt: { id: ptId, numero: 'PET-001', espaco_confinado: true },
+      acessos: [],
+      resumo: {
+        operacao_status: 'aberta',
+        headcount: 1,
+        dentro: [],
+        intervalos_parada_retomada: [],
+        prefill_extension: {
+          intervalos_parada_retomada: '',
+          continuidade_e_substituicoes: '',
+        },
+      },
+    });
+
+    await request(httpServer)
+      .post(`/pts/${ptId}/acessos`)
+      .send({
+        tipo: 'entrada',
+        executante_id: executanteId,
+        observacao: 'Com cinto e multigás',
+      })
+      .expect(201);
+
+    expect(ptsService.recordAccessEvent).toHaveBeenCalledWith(
+      ptId,
+      expect.objectContaining({
+        tipo: 'entrada',
+        executante_id: executanteId,
+        observacao: 'Com cinto e multigás',
+      }),
+      'vigia-1',
+    );
+  });
+
+  it('rejeita envio de timestamp/registrado_por do cliente em POST /pts/:id/acessos com ValidationPipe', async () => {
+    const moduleWithPipe = await Test.createTestingModule({
+      controllers: [PtsController],
+      providers: [
+        { provide: PtsService, useValue: ptsService },
+        { provide: PdfRateLimitService, useValue: pdfRateLimitService },
+        { provide: FileInspectionService, useValue: { inspect: jest.fn() } },
+      ],
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useValue({
+        canActivate: (context: ExecutionContext) => {
+          const req = context.switchToHttp().getRequest<{
+            user?: typeof currentUser;
+          }>();
+          req.user = currentUser;
+          return true;
+        },
+      })
+      .overrideGuard(TenantGuard)
+      .useValue({ canActivate: () => true })
+      .overrideGuard(RolesGuard)
+      .useValue({ canActivate: () => true })
+      .overrideGuard(PermissionsGuard)
+      .useValue({ canActivate: () => true })
+      .overrideInterceptor(TenantInterceptor)
+      .useValue({
+        intercept: (_context: ExecutionContext, next: CallHandler) =>
+          next.handle(),
+      })
+      .compile();
+
+    const strictApp = moduleWithPipe.createNestApplication();
+    const { ValidationPipe } = await import('@nestjs/common');
+    strictApp.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      }),
+    );
+    await strictApp.init();
+
+    try {
+      await request(strictApp.getHttpServer() as Parameters<typeof request>[0])
+        .post(`/pts/${ptId}/acessos`)
+        .send({
+          tipo: 'parada',
+          motivo: 'Pausa',
+          registrado_em: '2026-01-01T00:00:00.000Z',
+        })
+        .expect(400);
+      expect(ptsService.recordAccessEvent).not.toHaveBeenCalled();
+    } finally {
+      await strictApp.close();
+    }
   });
 });

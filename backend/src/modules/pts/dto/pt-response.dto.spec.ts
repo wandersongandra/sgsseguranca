@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
-import { PtResponseDto } from './pt-response.dto';
+import { PtAccessLogResponseDto, PtResponseDto } from './pt-response.dto';
 
 describe('PtResponseDto', () => {
   it('exposes typed nested relations and checklist collections', () => {
@@ -223,5 +223,91 @@ describe('PtResponseDto', () => {
       (dto.prorrogacoes?.[0] as unknown as Record<string, unknown>)
         ?.internalDebug,
     ).toBeUndefined();
+  });
+
+  it('expõe PtAccessLogResponseDto sanitizado sem vazar CPF, e-mail ou campos internos', () => {
+    const logDto = plainToInstance(
+      PtAccessLogResponseDto,
+      {
+        pt: {
+          id: 'pt-1',
+          numero: 'PET-001',
+          titulo: 'Tanque',
+          status: 'Aprovada',
+          espaco_confinado: true,
+          identificacao_espaco_confinado: 'TQ-01',
+          objetivo_entrada: 'Inspeção',
+          data_hora_inicio: '2026-12-29T12:00:00.000Z',
+          data_hora_fim: '2026-12-29T20:00:00.000Z',
+          supervisores_entrada: [
+            {
+              id: 'sup-1',
+              nome: 'Carlos',
+              funcao: 'Engenheiro',
+              cpf: '123',
+              email: 'x@y.z',
+            },
+          ],
+          vigias: [],
+          executantes: [],
+          medicoes_atmosfericas: [],
+        },
+        acessos: [
+          {
+            id: 'acc-1',
+            pt_id: 'pt-1',
+            tipo: 'entrada',
+            executante_id: 'exec-1',
+            executante: {
+              id: 'exec-1',
+              nome: 'Marcos',
+              funcao: 'Soldador',
+              cpf: '999',
+              email: 'm@y.z',
+            },
+            registrado_por_id: 'vig-1',
+            registrado_por: { id: 'vig-1', nome: 'Bruno', funcao: 'Vigia' },
+            registrado_em: '2026-12-29T12:10:00.000Z',
+            company_id: 'company-1',
+          },
+        ],
+        resumo: {
+          operacao_status: 'aberta',
+          headcount: 1,
+          dentro: [
+            {
+              executante_id: 'exec-1',
+              nome: 'Marcos',
+              funcao: 'Soldador',
+              entrada_em: '2026-12-29T12:10:00.000Z',
+              ultimo_acesso_id: 'acc-1',
+            },
+          ],
+          intervalos_parada_retomada: [],
+          prefill_extension: {
+            intervalos_parada_retomada: '',
+            continuidade_e_substituicoes: '',
+          },
+        },
+      },
+      { excludeExtraneousValues: true },
+    );
+
+    expect(
+      (
+        logDto.pt.supervisores_entrada?.[0] as unknown as Record<
+          string,
+          unknown
+        >
+      )?.cpf,
+    ).toBeUndefined();
+    expect(
+      (logDto.acessos[0]?.executante as unknown as Record<string, unknown>)
+        ?.email,
+    ).toBeUndefined();
+    expect(
+      (logDto.acessos[0] as unknown as Record<string, unknown>)?.company_id,
+    ).toBeUndefined();
+    expect(logDto.resumo.headcount).toBe(1);
   });
 });

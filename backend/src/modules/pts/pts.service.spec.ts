@@ -3,6 +3,7 @@
   ConflictException,
   ForbiddenException,
   Logger,
+  NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import {
@@ -15,6 +16,7 @@ import {
 import { PtsService } from './pts.service';
 import { Pt, PtStatus } from './entities/pt.entity';
 import { PtProrrogacao } from './entities/pt-prorrogacao.entity';
+import { PtAccess } from './entities/pt-acesso.entity';
 import { Training } from '../trainings/entities/training.entity';
 import { Signature } from '../signatures/entities/signature.entity';
 import { Company } from '../companies/entities/company.entity';
@@ -282,6 +284,23 @@ describe('PtsService', () => {
                   ),
                 };
               }
+              if (entity === PtAccess) {
+                const mockedRepo = getRepositoryMock(entity) as {
+                  create?: jest.Mock;
+                  save?: jest.Mock;
+                  find?: jest.Mock;
+                };
+                if (typeof mockedRepo?.save === 'function') {
+                  return mockedRepo;
+                }
+                return {
+                  create: jest.fn((input: unknown) => input),
+                  save: jest.fn((input: unknown) =>
+                    Promise.resolve({ id: 'acc-1', ...(input as object) }),
+                  ),
+                  find: jest.fn().mockResolvedValue([]),
+                };
+              }
               if (entity === Signature) {
                 return signaturesRepository;
               }
@@ -329,6 +348,9 @@ describe('PtsService', () => {
                 return Array.isArray(scopedPt?.prorrogacoes)
                   ? scopedPt.prorrogacoes
                   : [];
+              }
+              if (_sql.includes('pt_acessos')) {
+                return Array.isArray(scopedPt?.acessos) ? scopedPt.acessos : [];
               }
               return scopedPt ? [scopedPt] : [];
             }),
@@ -5103,6 +5125,222 @@ describe('PtsService', () => {
         motivo_encerramento: 'Atividades concluídas',
       });
       expect(finalized.status).toBe(PtStatus.ENCERRADA);
+    });
+
+    it('controla log de entradas e saídas do vigia (regras NR-33, correções, hora do servidor, fechamento e multi-tenant)', async () => {
+      setupPetDependencies();
+      const accessRows: PtAccess[] = [];
+      let accessSeq = 0;
+      const inicio = new Date(Date.now() - 3_600_000);
+      const fim = new Date(Date.now() + 5 * 3_600_000);
+      const baseApprovedPet = buildValidPetEntity({
+        status: PtStatus.APROVADA,
+        data_hora_inicio: inicio,
+        data_hora_fim: fim,
+      });
+
+      const accessRepoMock = {
+        find: jest.fn(async () =>
+          accessRows.map((row) => ({
+            ...row,
+            executante:
+              row.executante_id === 'exec-1'
+                ? { id: 'exec-1', nome: 'Marcos Executor', funcao: 'Soldador' }
+                : null,
+            registrado_por:
+              row.registrado_por_id === 'vig-1'
+                ? { id: 'vig-1', nome: 'Bruno Vigia', funcao: 'Vigia' }
+                : {
+                    id: 'sup-1',
+                    nome: 'Carlos Supervisor',
+                    funcao: 'Supervisor',
+                  },
+          })),
+        ),
+        create: jest.fn((input: Partial<PtAccess>) => input),
+        save: jest.fn(async (input: Partial<PtAccess>) => {
+          const persisted = {
+            ...(input as PtAccess),
+            id: `acesso-${++accessSeq}`,
+            registrado_em:
+              input.registrado_em instanceof Date
+                ? input.registrado_em
+                : new Date(),
+          } as PtAccess;
+          accessRows.push(persisted);
+          return persisted;
+        }),
+      };
+
+      const baseImpl = getRepositoryMock.getMockImplementation();
+      getRepositoryMock.mockImplementation((entity: unknown) => {
+        if (entity === PtAccess) return accessRepoMock;
+        return baseImpl ? baseImpl(entity) : defaultScopedRepository;
+      });
+      ptsRepository.findOne.mockImplementation(async (options?: unknown) => {
+        const where = (options as { where?: { company_id?: string } })?.where;
+        if (where?.company_id && where.company_id !== 'company-1') {
+          return null;
+        }
+        return {
+          ...baseApprovedPet,
+          acessos: [...accessRows],
+        } as Pt;
+      });
+
+      // Quem não é vigia nem supervisor da PET recebe 403
+      await expect(
+        service.recordAccessEvent(
+          'pet-1',
+          { tipo: 'entrada', executante_id: 'exec-1' },
+          'exec-1',
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Trabalhador fora da PET recebe 400
+      await expect(
+        service.recordAccessEvent(
+          'pet-1',
+          { tipo: 'entrada', executante_id: 'outro-worker' },
+          'vig-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // Saída quando está fora é recusada
+      await expect(
+        service.recordAccessEvent(
+          'pet-1',
+          { tipo: 'saida', executante_id: 'exec-1' },
+          'vig-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // Vigia registra entrada -> headcount = 1 e carimbo do servidor recente
+      const afterEntry = await service.recordAccessEvent(
+        'pet-1',
+        { tipo: 'entrada', executante_id: 'exec-1', observacao: 'Início' },
+        'vig-1',
+      );
+      expect(afterEntry.resumo.headcount).toBe(1);
+      expect(afterEntry.resumo.dentro).toHaveLength(1);
+      expect(afterEntry.acessos[0].registrado_por_id).toBe('vig-1');
+      expect(
+        Math.abs(
+          Date.now() - new Date(afterEntry.acessos[0].registrado_em).getTime(),
+        ),
+      ).toBeLessThan(15_000);
+
+      // Entrar duas vezes é recusado
+      await expect(
+        service.recordAccessEvent(
+          'pet-1',
+          { tipo: 'entrada', executante_id: 'exec-1' },
+          'vig-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // Encerrar enquanto há gente dentro é recusado sem expor nomes
+      let finalizeErr: unknown;
+      try {
+        await service.finalize('pet-1', 'sup-1', {
+          condicao_area: 'Limpa e liberada',
+          motivo_encerramento: 'Atividades concluídas',
+        });
+      } catch (err) {
+        finalizeErr = err;
+      }
+      expect(finalizeErr).toBeInstanceOf(BadRequestException);
+      expect((finalizeErr as Error).message).toContain(
+        '1 trabalhador dentro do espaço confinado',
+      );
+      expect((finalizeErr as Error).message).not.toContain('Marcos Executor');
+
+      // Parada e abandono bloqueiam entradas até retomada; saída continua permitida
+      await service.recordAccessEvent(
+        'pet-1',
+        { tipo: 'parada', motivo: 'Intervalo' },
+        'sup-1',
+      );
+      await service.recordAccessEvent('pet-1', { tipo: 'retomada' }, 'sup-1');
+      await service.recordAccessEvent(
+        'pet-1',
+        { tipo: 'abandono', motivo: 'Alarme' },
+        'vig-1',
+      );
+      await expect(
+        service.recordAccessEvent(
+          'pet-1',
+          { tipo: 'entrada', executante_id: 'exec-1' },
+          'vig-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // Saída durante abandono funciona e zera contagem
+      const afterExit = await service.recordAccessEvent(
+        'pet-1',
+        { tipo: 'saida', executante_id: 'exec-1' },
+        'vig-1',
+      );
+      expect(afterExit.resumo.headcount).toBe(0);
+
+      // Correção anula a saída (evento continua armazenado) e trabalhador volta para dentro
+      const corrSnapshot = await service.recordAccessEvent(
+        'pet-1',
+        {
+          tipo: 'correcao',
+          referencia_acesso_id: afterExit.acessos.at(-1)!.id,
+          motivo: 'Saída digitada antes da subida',
+        },
+        'vig-1',
+      );
+      expect(corrSnapshot.resumo.headcount).toBe(1);
+      expect(corrSnapshot.acessos.some((a) => a.tipo === 'correcao')).toBe(
+        true,
+      );
+
+      // Registra saída real e conclui fechamento
+      await service.recordAccessEvent('pet-1', { tipo: 'retomada' }, 'vig-1');
+      await service.recordAccessEvent(
+        'pet-1',
+        { tipo: 'saida', executante_id: 'exec-1' },
+        'vig-1',
+      );
+      const finalizedOk = await service.finalize('pet-1', 'sup-1', {
+        condicao_area: 'Limpa e liberada',
+        motivo_encerramento: 'Atividades concluídas',
+      });
+      expect(finalizedOk.status).toBe(PtStatus.ENCERRADA);
+
+      // Fora da janela de validade ou após expirar é recusado
+      baseApprovedPet.status = PtStatus.APROVADA;
+      baseApprovedPet.data_hora_fim = new Date(Date.now() - 60_000);
+      await expect(
+        service.recordAccessEvent(
+          'pet-1',
+          { tipo: 'parada', motivo: 'Fora do prazo' },
+          'vig-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // Outro tenant não vê nem registra acesso
+      tenantService.getTenantId.mockReturnValue('company-other');
+      await expect(service.getAccessLog('pet-1')).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(
+        service.recordAccessEvent(
+          'pet-1',
+          { tipo: 'parada', motivo: 'Outro tenant' },
+          'vig-1',
+        ),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('PtAccess protege pt contra remoção em cascata com orphanedRowAction disable', () => {
+      const relation = getMetadataArgsStorage().relations.find(
+        (rel) => rel.target === PtAccess && rel.propertyName === 'pt',
+      );
+      expect(relation?.options?.orphanedRowAction).toBe('disable');
     });
   });
 });

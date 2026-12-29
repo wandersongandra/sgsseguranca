@@ -960,4 +960,153 @@ describe('drawPtBlueprint (server generator)', () => {
       }
     }
   });
+
+  it('renderiza seção Controle de entradas e saídas (NR-33) com eventos, correções, intervalos e contagem final 0 apenas na PET', async () => {
+    await drawPtBlueprint(
+      makeTestContext(),
+      makeAutoTableMock(),
+      {
+        ...basePt,
+        espaco_confinado: true,
+        status: 'Encerrada',
+        identificacao_espaco_confinado: 'Tanque TQ-02',
+        objetivo_entrada: 'Inspeção interna',
+        supervisores_entrada: [{ id: 'sup-1', nome: 'Carlos Supervisor' }],
+        vigias: [{ id: 'vig-1', nome: 'Bruno Vigia' }],
+        executantes: [
+          { id: 'exec-1', nome: 'Marcos Silva', funcao: 'Soldador' },
+        ],
+        acessos: [
+          {
+            id: 'acc-1',
+            pt_id: basePt.id,
+            tipo: 'entrada',
+            executante_id: 'exec-1',
+            executante: {
+              id: 'exec-1',
+              nome: 'Marcos Silva',
+              funcao: 'Soldador',
+            },
+            registrado_por_id: 'vig-1',
+            registrado_por: {
+              id: 'vig-1',
+              nome: 'Bruno Vigia',
+              funcao: 'Vigia',
+            },
+            observacao: 'Com detector multigás',
+            registrado_em: '2026-06-15T12:05:00.000Z',
+          },
+          {
+            id: 'acc-2',
+            pt_id: basePt.id,
+            tipo: 'parada',
+            motivo: 'Intervalo de almoço',
+            registrado_por_id: 'vig-1',
+            registrado_por: {
+              id: 'vig-1',
+              nome: 'Bruno Vigia',
+              funcao: 'Vigia',
+            },
+            registrado_em: '2026-06-15T15:00:00.000Z',
+          },
+          {
+            id: 'acc-3',
+            pt_id: basePt.id,
+            tipo: 'correcao',
+            referencia_acesso_id: 'acc-2',
+            motivo: 'Horário real foi ajuste operacional',
+            registrado_por_id: 'sup-1',
+            registrado_por: {
+              id: 'sup-1',
+              nome: 'Carlos Supervisor',
+              funcao: 'Supervisor',
+            },
+            registrado_em: '2026-06-15T15:02:00.000Z',
+          },
+          {
+            id: 'acc-4',
+            pt_id: basePt.id,
+            tipo: 'parada',
+            motivo: 'Almoço oficial',
+            registrado_por_id: 'vig-1',
+            registrado_por: {
+              id: 'vig-1',
+              nome: 'Bruno Vigia',
+              funcao: 'Vigia',
+            },
+            registrado_em: '2026-06-15T15:10:00.000Z',
+          },
+          {
+            id: 'acc-5',
+            pt_id: basePt.id,
+            tipo: 'retomada',
+            observacao: 'Retorno autorizado',
+            registrado_por_id: 'sup-1',
+            registrado_por: {
+              id: 'sup-1',
+              nome: 'Carlos Supervisor',
+              funcao: 'Supervisor',
+            },
+            registrado_em: '2026-06-15T16:10:00.000Z',
+          },
+          {
+            id: 'acc-6',
+            pt_id: basePt.id,
+            tipo: 'saida',
+            executante_id: 'exec-1',
+            executante: {
+              id: 'exec-1',
+              nome: 'Marcos Silva',
+              funcao: 'Soldador',
+            },
+            registrado_por_id: 'vig-1',
+            registrado_por: {
+              id: 'vig-1',
+              nome: 'Bruno Vigia',
+              funcao: 'Vigia',
+            },
+            observacao: 'Saída final do turno',
+            registrado_em: '2026-06-15T20:00:00.000Z',
+          },
+        ],
+      },
+      [],
+      'PET-LOG-001',
+      'https://example.com/validar/PET-LOG-001?token=tok',
+    );
+
+    const accessTable = findAutoTableCall(
+      'Controle de entradas e saídas (NR-33)',
+    );
+    expect(accessTable).toBeDefined();
+    const joined = (accessTable?.body ?? [])
+      .flat()
+      .map((cell) => String(cell))
+      .join(' | ');
+    expect(joined).toContain('Marcos Silva');
+    expect(joined).toContain('Bruno Vigia');
+    expect(joined).toContain('Com detector multigás');
+    expect(joined).toContain('[Corrigido]');
+    expect(joined).toContain('Correção');
+
+    const narrativeMatch = drawStandardNarrativeSection.mock.calls.find(
+      (call) => call[1] === 'Resumo de fechamento de acessos (NR-33)',
+    );
+    expect(narrativeMatch?.[2]).toContain('0 trabalhadores');
+    expect(narrativeMatch?.[2]).toContain('Almoço oficial');
+
+    // PT comum não renderiza seção de acessos do vigia
+    jest.clearAllMocks();
+    await drawPtBlueprint(
+      makeTestContext(),
+      makeAutoTableMock(),
+      { ...basePt, espaco_confinado: false },
+      [],
+      'PT-COMUM-NO-ACCESS',
+      'https://example.com/validar/PT-COMUM?token=tok',
+    );
+    expect(
+      findAutoTableCall('Controle de entradas e saídas (NR-33)'),
+    ).toBeUndefined();
+  });
 });

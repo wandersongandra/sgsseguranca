@@ -1,9 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  buildPetExtensionPrefill,
   CLOSED_PT_STATUSES,
+  computePetAccessState,
   formatCountLabel,
   formatPetAirLimitsSummary,
+  getPetAccessTypeLabel,
   getPtReadinessDisplay,
   isClosedPtStatus,
   resolvePetLimits,
@@ -160,5 +163,46 @@ describe('formatPetAirLimitsSummary', () => {
         }),
       ),
     ).toBe('O₂ de 20,0% a 22,5% · inflamáveis abaixo de 5% do LIE · CO até 25 ppm · H₂S até 4 ppm');
+  });
+});
+
+describe('computePetAccessState & buildPetExtensionPrefill', () => {
+  it('computa contagem dentro/fora e pré-preenche b e d corretamente no espelho frontend', () => {
+    expect(getPetAccessTypeLabel('abandono')).toBe('Abandono');
+    const summary = computePetAccessState([
+      {
+        id: '1',
+        tipo: 'entrada',
+        executante_id: 'u1',
+        executante: { id: 'u1', nome: 'Operário A' },
+        registrado_em: '2026-12-29T12:00:00.000Z',
+      },
+      {
+        id: '2',
+        tipo: 'abandono',
+        motivo: 'Gás acima do limite',
+        registrado_em: '2026-12-29T13:00:00.000Z',
+      },
+    ]);
+    expect(summary.headcount).toBe(1);
+    expect(summary.operacaoStatus).toBe('abandono');
+    const prefill = buildPetExtensionPrefill([
+      {
+        id: '1',
+        tipo: 'entrada',
+        executante_id: 'u1',
+        executante: { id: 'u1', nome: 'Operário A' },
+        registrado_em: '2026-12-29T12:00:00.000Z',
+      },
+      {
+        id: '2',
+        tipo: 'abandono',
+        motivo: 'Gás acima do limite',
+        registrado_em: '2026-12-29T13:00:00.000Z',
+      },
+    ]);
+    expect(prefill.intervalos_parada_retomada).toContain('Abandono');
+    expect(prefill.intervalos_parada_retomada).toContain('Gás acima do limite');
+    expect(prefill.continuidade_e_substituicoes).toContain('Operário A');
   });
 });

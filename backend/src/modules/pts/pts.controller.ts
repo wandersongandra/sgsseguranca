@@ -35,6 +35,7 @@ import { CreatePtDto, PtAtmosphericReadingDto } from './dto/create-pt.dto';
 import { UpdatePtDto } from './dto/update-pt.dto';
 import { FinalizePtDto } from './dto/finalize-pt.dto';
 import { ExtendPtDto } from './dto/extend-pt.dto';
+import { CreatePtAccessDto } from './dto/create-pt-access.dto';
 import { AttachPtEvidencePhotoDto } from './dto/attach-pt-photo.dto';
 import { LogPreApprovalReviewDto } from './dto/log-pre-approval-review.dto';
 import { UpdatePtApprovalRulesDto } from './dto/update-pt-approval-rules.dto';
@@ -42,7 +43,12 @@ import { ReplacePtSignaturesDto } from './dto/replace-pt-signatures.dto';
 import { CreatePtSignatureDto } from './dto/create-pt-signature.dto';
 import { ApprovePtDto } from './dto/approve-pt.dto';
 import { RejectPtDto } from './dto/reject-pt.dto';
-import { PtResponseDto, toPtResponseDto } from './dto/pt-response.dto';
+import {
+  PtAccessLogResponseDto,
+  PtResponseDto,
+  toPtAccessLogResponseDto,
+  toPtResponseDto,
+} from './dto/pt-response.dto';
 import { PdfRateLimitService } from '../auth/services/pdf-rate-limit.service';
 import { Authorize } from '../auth/authorize.decorator';
 import { AuditAction as ForensicAuditAction } from '../../shared/decorators/audit-action.decorator';
@@ -287,6 +293,14 @@ export class PtsController {
   }
 
   @Get()
+  @Roles(
+    Role.ADMIN_GERAL,
+    Role.ADMIN_EMPRESA,
+    Role.TST,
+    Role.SUPERVISOR,
+    Role.COLABORADOR,
+    Role.TRABALHADOR,
+  )
   @Authorize('can_view_pt')
   findPaginated(
     @Query('page') page: number = 1,
@@ -357,12 +371,28 @@ export class PtsController {
   }
 
   @Get('approval-rules')
+  @Roles(
+    Role.ADMIN_GERAL,
+    Role.ADMIN_EMPRESA,
+    Role.TST,
+    Role.SUPERVISOR,
+    Role.COLABORADOR,
+    Role.TRABALHADOR,
+  )
   @Authorize('can_view_pt')
   getApprovalRules() {
     return this.ptsService.getApprovalRules();
   }
 
   @Get('analytics/overview')
+  @Roles(
+    Role.ADMIN_GERAL,
+    Role.ADMIN_EMPRESA,
+    Role.TST,
+    Role.SUPERVISOR,
+    Role.COLABORADOR,
+    Role.TRABALHADOR,
+  )
   @Authorize('can_view_pt')
   getAnalyticsOverview() {
     return this.ptsService.getAnalyticsOverview();
@@ -627,6 +657,56 @@ export class PtsController {
     );
   }
 
+  /** Leitura do log de entradas e saídas da PET (NR-33 item 33.3.4). */
+  @Get(':id/acessos')
+  @Roles(
+    Role.ADMIN_GERAL,
+    Role.ADMIN_EMPRESA,
+    Role.TST,
+    Role.SUPERVISOR,
+    Role.COLABORADOR,
+    Role.TRABALHADOR,
+  )
+  @Authorize('can_view_pt')
+  async getAccessLog(
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<PtAccessLogResponseDto> {
+    return toPtAccessLogResponseDto(await this.ptsService.getAccessLog(id));
+  }
+
+  /** Registro append-only de acesso do vigia/supervisor na PET (NR-33 item 33.3.4). */
+  @Post(':id/acessos')
+  @Roles(
+    Role.ADMIN_GERAL,
+    Role.ADMIN_EMPRESA,
+    Role.TST,
+    Role.SUPERVISOR,
+    Role.COLABORADOR,
+    Role.TRABALHADOR,
+  )
+  @Authorize('can_view_pt')
+  @ForensicAuditAction('update', 'pt')
+  async recordAccessEvent(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: CreatePtAccessDto,
+    @Req()
+    req: Request & {
+      user?: {
+        id?: string;
+        userId?: string;
+        sub?: string;
+      };
+    },
+  ): Promise<PtAccessLogResponseDto> {
+    return toPtAccessLogResponseDto(
+      await this.ptsService.recordAccessEvent(
+        id,
+        body,
+        this.getRequestUserId(req),
+      ),
+    );
+  }
+
   /** Registro append-only de medição atmosférica NR-33 (espaço confinado). */
   @Post(':id/atmospheric-readings')
   @Roles(
@@ -705,6 +785,14 @@ export class PtsController {
   }
 
   @Get(':id')
+  @Roles(
+    Role.ADMIN_GERAL,
+    Role.ADMIN_EMPRESA,
+    Role.TST,
+    Role.SUPERVISOR,
+    Role.COLABORADOR,
+    Role.TRABALHADOR,
+  )
   @Authorize('can_view_pt')
   async findOne(
     @Param('id', new ParseUUIDPipe()) id: string,
