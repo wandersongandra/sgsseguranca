@@ -75,7 +75,7 @@ describe('ptSchema — campos normativos NR-33/NR-35', () => {
     expect(result.success).toBe(true);
   });
 
-  it('exige contato de emergência, plano de resgate e vigia quando espaço confinado', () => {
+  it('exige identificação, objetivo, emergência, supervisor de entrada e vigia na PET (NR-33)', () => {
     const result = ptSchema.safeParse({
       ...buildValidBase(),
       espaco_confinado: true,
@@ -89,29 +89,59 @@ describe('ptSchema — campos normativos NR-33/NR-35', () => {
     expect(result.success).toBe(false);
     if (!result.success) {
       const paths = result.error.issues.map((issue) => issue.path.join('.'));
+      expect(paths).toContain('identificacao_espaco_confinado');
+      expect(paths).toContain('objetivo_entrada');
       expect(paths).toContain('contato_emergencia');
       expect(paths).toContain('plano_resgate');
-      expect(paths).toContain('vigia_nome');
+      expect(paths).toContain('supervisores_entrada');
+      expect(paths).toContain('vigias');
     }
   });
 
-  it('aceita espaço confinado com emergência preenchida e vigia por nome livre', () => {
-    const result = ptSchema.safeParse({
+  it('aceita PET com identificação, objetivo, supervisor, vigia distinto do executante e recusa vigia acumular função', () => {
+    const checklistOk =
+      initialChecklists.trabalho_espaco_confinado_checklist.map((item) => ({
+        ...item,
+        resposta: (item.dependsOn ? 'Não aplicável' : item.kind === 'hazard' ? 'Não' : 'Sim') as
+          | 'Sim'
+          | 'Não'
+          | 'Não aplicável',
+        ...(item.dependsOn ? { justificativa: 'Não aplicável' } : {}),
+      }));
+
+    const okResult = ptSchema.safeParse({
       ...buildValidBase(),
       espaco_confinado: true,
-      trabalho_espaco_confinado_checklist:
-        initialChecklists.trabalho_espaco_confinado_checklist.map((item) => ({
-          ...item,
-          resposta: 'Sim' as const,
-        })),
+      identificacao_espaco_confinado: 'Tanque TQ-01',
+      objetivo_entrada: 'Inspeção interna',
+      trabalho_espaco_confinado_checklist: checklistOk,
       contato_emergencia: 'Brigada (11) 99999-0000',
       plano_resgate: 'Equipe própria com tripé e guincho.',
-      vigia_nome: 'Pedro Lima',
+      supervisores_entrada: ['sup-1'],
+      vigias: ['vig-1'],
+      executantes: ['user-1'],
     });
-    expect(result.success).toBe(true);
+    expect(okResult.success).toBe(true);
+
+    const overlapResult = ptSchema.safeParse({
+      ...buildValidBase(),
+      espaco_confinado: true,
+      identificacao_espaco_confinado: 'Tanque TQ-01',
+      objetivo_entrada: 'Inspeção interna',
+      trabalho_espaco_confinado_checklist: checklistOk,
+      contato_emergencia: 'Brigada (11) 99999-0000',
+      plano_resgate: 'Equipe própria com tripé e guincho.',
+      supervisores_entrada: ['sup-1'],
+      vigias: ['user-1'],
+      executantes: ['user-1'],
+    });
+    expect(overlapResult.success).toBe(false);
+    if (!overlapResult.success) {
+      expect(overlapResult.error.issues.some((i) => i.path.includes('vigias'))).toBe(true);
+    }
   });
 
-  it('valida ranges das medições atmosféricas (O2 acima de 25% falha; 20.9 passa)', () => {
+  it('valida ranges das medições atmosféricas, tipo e calibração para novas leituras', () => {
     const base = buildValidBase();
     const reading = {
       id: 'm1',

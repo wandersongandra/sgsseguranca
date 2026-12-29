@@ -388,4 +388,78 @@ describe('PtsTableRow', () => {
       expect(screen.queryByText('Bloqueada')).not.toBeInTheDocument();
     },
   );
+
+  it('exibe badge PET, ação Prorrogar em PET aprovada e libera Emitir PDF final somente após Encerrada', () => {
+    const onExtend = jest.fn();
+    const onEmitGovernedPdf = jest.fn();
+    const commonProps = {
+      onDelete: jest.fn(),
+      onPrint: jest.fn(),
+      onSendEmail: jest.fn(),
+      onDownloadPdf: jest.fn(),
+      onPrepareApproval: jest.fn(),
+      onApprove: jest.fn(),
+      onReject: jest.fn(),
+      onFinalize: jest.fn(),
+      onExtend,
+      onEmitGovernedPdf,
+      approvingId: null,
+      rejectingId: null,
+      finalizingId: null,
+      approvalReviewLoadingId: null,
+      approvalChecklist: {
+        reviewedReadiness: false,
+        reviewedWorkers: false,
+        confirmedRelease: false,
+      },
+      onDismissApprovalIssue: jest.fn(),
+      onDismissApprovalReview: jest.fn(),
+      onUpdateApprovalChecklist: jest.fn(),
+    };
+
+    const approvedPet = {
+      id: 'pet-approved',
+      numero: 'PET-100',
+      titulo: 'Entrada em tanque TQ-01',
+      status: 'Aprovada',
+      espaco_confinado: true,
+      data_hora_inicio: '2026-07-01T08:00:00.000Z',
+      data_hora_fim: '2026-07-01T16:00:00.000Z',
+      company_id: 'company-1',
+    };
+
+    const { rerender } = render(
+      <table>
+        <tbody>
+          <PtsTableRow {...commonProps} pt={approvedPet as never} />
+        </tbody>
+      </table>,
+    );
+
+    expect(screen.getByText('PET')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Prorrogar/i }));
+    expect(onExtend).toHaveBeenCalledWith('pet-approved');
+    expect(
+      screen.queryByRole('button', { name: 'Emitir PDF final governado' }),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <table>
+        <tbody>
+          <PtsTableRow
+            {...commonProps}
+            pt={{ ...approvedPet, id: 'pet-closed', status: 'Encerrada' } as never}
+          />
+        </tbody>
+      </table>,
+    );
+
+    expect(
+      screen.queryByRole('button', { name: /Prorrogar/i }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Emitir PDF final governado' }),
+    );
+    expect(onEmitGovernedPdf).toHaveBeenCalledWith('pet-closed');
+  });
 });

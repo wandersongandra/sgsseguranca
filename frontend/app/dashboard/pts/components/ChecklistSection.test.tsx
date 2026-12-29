@@ -312,4 +312,70 @@ describe('ChecklistSection', () => {
     expect(expectedSection).toBeTruthy();
     expect(screen.getByText(expectedSection!)).toBeInTheDocument();
   });
+
+  it('alterna espaco_vaporizado_resfriado ao mudar espaco_vaporizado_ocorreu e exibe mensagem própria da dependência', () => {
+    const Wrapper = () => {
+      const methods = useForm<PtFormData>({
+        defaultValues: {
+          numero: 'PT-5',
+          titulo: 'Espaço confinado vaporizado',
+          descricao: '',
+          data_hora_inicio: '',
+          data_hora_fim: '',
+          status: 'Pendente',
+          company_id: 'company-1',
+          site_id: 'site-1',
+          apr_id: '',
+          responsavel_id: 'user-1',
+          trabalho_altura: false,
+          espaco_confinado: true,
+          trabalho_quente: false,
+          eletricidade: false,
+          escavacao: false,
+          ...initialChecklists,
+          executantes: ['user-1'],
+        },
+      });
+
+      return (
+        <FormProvider {...methods}>
+          <ChecklistSection
+            name="trabalho_espaco_confinado_checklist"
+            title="Espaço confinado"
+            description="Teste"
+            questions={confinadoQuestions}
+            baseResponses={['Sim', 'Não', 'Não aplicável']}
+          />
+        </FormProvider>
+      );
+    };
+
+    render(<Wrapper />);
+
+    const steamedQuestion = confinadoQuestions.find(
+      (q) => q.id === 'espaco_vaporizado_ocorreu',
+    )!;
+    const cooledQuestion = confinadoQuestions.find(
+      (q) => q.id === 'espaco_vaporizado_resfriado',
+    )!;
+
+    const steamedGroup = screen.getByRole('group', {
+      name: new RegExp(steamedQuestion.pergunta.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+    });
+    const cooledGroup = screen.getByRole('group', {
+      name: new RegExp(cooledQuestion.pergunta.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+    });
+
+    const cooledNa = within(cooledGroup).getByLabelText('Não aplicável') as HTMLInputElement;
+    fireEvent.click(within(steamedGroup).getByLabelText('Não'));
+    expect(cooledNa.checked).toBe(true);
+
+    fireEvent.click(within(steamedGroup).getByLabelText('Sim'));
+    expect(cooledNa.checked).toBe(false);
+
+    fireEvent.click(cooledNa);
+    const alert = within(cooledGroup).getByRole('alert');
+    expect(alert).toHaveTextContent('o espaço foi vaporizado antes da entrada.');
+    expect(alert).not.toHaveTextContent('NR-10');
+  });
 });

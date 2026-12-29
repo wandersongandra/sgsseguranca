@@ -76,6 +76,15 @@ describe('pt-checklist-rules', () => {
     expect(heightIds).not.toContain('proximidade_energia');
     expect(heightIds).toContain('proximidade_energia_presente');
     expect(heightIds).toContain('desligamento_nr10_realizado');
+
+    const confinedIds =
+      PT_CHECKLIST_CATALOG.trabalho_espaco_confinado_checklist.map((q) => q.id);
+    expect(confinedIds).not.toContain('pt_quente_emitida');
+    expect(confinedIds).not.toContain('espaco_vaporizado');
+    expect(confinedIds).not.toContain('epi_especial');
+    expect(confinedIds).toContain('espaco_vaporizado_ocorreu');
+    expect(confinedIds).toContain('espaco_vaporizado_resfriado');
+    expect(confinedIds).toContain('epi_especial_disponivel');
   });
 
   describe('classificação kind × resposta', () => {
@@ -361,6 +370,93 @@ describe('pt-checklist-rules', () => {
         { pt: { trabalho_quente: true, espaco_confinado: false } },
       );
       expect(noReleased.status).toBe('released');
+    });
+
+    it('espaco_vaporizado_ocorreu=Sim exige espaco_vaporizado_resfriado e carrega mensagem própria da dependência', () => {
+      const itemsById = new Map<string, PtChecklistItemLike>([
+        [
+          'espaco_vaporizado_ocorreu',
+          { id: 'espaco_vaporizado_ocorreu', resposta: 'Sim' },
+        ],
+        ['espaco_vaporizado_resfriado', { id: 'espaco_vaporizado_resfriado' }],
+      ]);
+
+      expect(
+        classifyPtChecklistItem(
+          'trabalho_espaco_confinado_checklist',
+          itemsById.get('espaco_vaporizado_ocorreu'),
+          { itemsById },
+        ).status,
+      ).toBe('released');
+      expect(
+        classifyPtChecklistItem(
+          'trabalho_espaco_confinado_checklist',
+          itemsById.get('espaco_vaporizado_resfriado'),
+          { itemsById },
+        ).status,
+      ).toBe('unanswered');
+
+      itemsById.set('espaco_vaporizado_resfriado', {
+        id: 'espaco_vaporizado_resfriado',
+        resposta: 'Não aplicável',
+        justificativa: 'Tentativa sem esfriar',
+      });
+      const blockedNa = classifyPtChecklistItem(
+        'trabalho_espaco_confinado_checklist',
+        itemsById.get('espaco_vaporizado_resfriado'),
+        { itemsById },
+      );
+      expect(blockedNa.status).toBe('blocked');
+      expect(blockedNa.blockerReason).toContain(
+        'o espaço foi vaporizado antes da entrada',
+      );
+      expect(blockedNa.blockerReason).not.toContain('NR-10');
+
+      itemsById.set('espaco_vaporizado_ocorreu', {
+        id: 'espaco_vaporizado_ocorreu',
+        resposta: 'Não',
+      });
+      expect(
+        classifyPtChecklistItem(
+          'trabalho_espaco_confinado_checklist',
+          itemsById.get('espaco_vaporizado_resfriado'),
+          { itemsById },
+        ).status,
+      ).toBe('released');
+
+      expect(
+        classifyPtChecklistItem('trabalho_espaco_confinado_checklist', {
+          id: 'epi_especial_disponivel',
+          resposta: 'Sim',
+        }).status,
+      ).toBe('released');
+      expect(
+        classifyPtChecklistItem('trabalho_espaco_confinado_checklist', {
+          id: 'epi_especial_disponivel',
+          resposta: 'Não',
+        }).status,
+      ).toBe('blocked');
+    });
+
+    it('trata pt_quente_emitida, espaco_vaporizado e epi_especial como itens legados legíveis mas bloqueantes para nova aprovação', () => {
+      for (const legacyId of [
+        'pt_quente_emitida',
+        'espaco_vaporizado',
+        'epi_especial',
+      ]) {
+        expect(
+          isLegacyPtQuestionId(
+            'trabalho_espaco_confinado_checklist',
+            legacyId,
+          ),
+        ).toBe(true);
+        const evaluated = classifyPtChecklistItem(
+          'trabalho_espaco_confinado_checklist',
+          { id: legacyId, pergunta: 'Pergunta antiga', resposta: 'Sim' },
+        );
+        expect(evaluated.isLegacy).toBe(true);
+        expect(evaluated.status).toBe('blocked');
+      }
     });
   });
 

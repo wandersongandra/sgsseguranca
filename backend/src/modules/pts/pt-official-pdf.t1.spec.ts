@@ -5,7 +5,9 @@ import {
   type PtPdfSource,
 } from './pt-official-pdf';
 
-function createSyntheticPtFixture(): PtPdfSource {
+function createSyntheticPtFixture(
+  overrides: Partial<PtPdfSource> = {},
+): PtPdfSource {
   return {
     id: 'pt-pilot-t1-001',
     numero: 'PT-PILOT-T1-2026',
@@ -39,7 +41,7 @@ function createSyntheticPtFixture(): PtPdfSource {
       },
     ],
     trabalho_altura: true,
-    espaco_confinado: true,
+    espaco_confinado: false,
     trabalho_quente: false,
     eletricidade: true,
     escavacao: false,
@@ -98,12 +100,14 @@ function createSyntheticPtFixture(): PtPdfSource {
     medicoes_atmosfericas: [
       {
         id: 'med-1',
+        tipo: 'inicial',
         hora: '08:15',
         oxigenio: 20.9,
         inflamaveis_lel: 0,
         co: 1,
         h2s: 0,
         instrumento: 'Detector MX6-PILOT',
+        calibracao_valida_ate: '2027-06-01',
         responsavel: 'Téc. Segurança Pilot',
       },
     ],
@@ -117,6 +121,7 @@ function createSyntheticPtFixture(): PtPdfSource {
     data_auditoria: '2026-04-10',
     resultado_auditoria: 'Conforme',
     notas_auditoria: 'Documentação e sinalização atendem procedimento.',
+    ...overrides,
   };
 }
 
@@ -226,7 +231,6 @@ describe('T1 & T5 PT Pilot Fidelity (server generator)', () => {
       'Monitoramento contínuo O2 <= 23.5%.',
       'Ponto de ancoragem certificado?',
       'Laudo válido até 2027',
-      'Detector MX6-PILOT',
       'Área limpa, desenergização revertida e liberada.',
       'Atividade concluída sem desvios.',
       'Emitido pelo SGS',
@@ -239,6 +243,98 @@ describe('T1 & T5 PT Pilot Fidelity (server generator)', () => {
 
     const compactText = text.replace(/\s+/g, '');
     expect(compactText).toContain(validationUrl);
+  });
+
+  it('renderiza PET NR-33 completa com título PET, equipes, medições inicial/durante, prorrogação e motivo de encerramento', async () => {
+    const pet = createSyntheticPtFixture({
+      espaco_confinado: true,
+      identificacao_espaco_confinado: 'Tanque TQ-07 Subterrâneo',
+      objetivo_entrada: 'Inspeção de revestimento interno e válvulas',
+      aprovado_em: '2026-04-10T07:55:00.000Z',
+      motivo_encerramento: 'Atividades concluídas',
+      supervisores_entrada: [
+        {
+          id: 'user-resp-1',
+          nome: 'Eng. Carlos Alberto Pereira',
+          funcao: 'Supervisor de Entrada NR-33',
+        },
+      ],
+      vigias: [
+        {
+          id: 'vig-1',
+          nome: 'Lucas Henrique Dias',
+          funcao: 'Vigia NR-33',
+        },
+      ],
+      prorrogacoes: [
+        {
+          id: 'pror-1',
+          prorrogado_por_id: 'user-resp-1',
+          prorrogado_por: {
+            nome: 'Eng. Carlos Alberto Pereira',
+            funcao: 'Supervisor de Entrada NR-33',
+          },
+          data_hora_fim_anterior: '2026-04-10T16:00:00.000Z',
+          nova_data_hora_fim: '2026-04-10T17:00:00.000Z',
+          mesmas_atividades_e_riscos: true,
+          intervalos_parada_retomada: 'Intervalo 12h-13h com saída da equipe',
+          mesmos_trabalhadores_vigias_supervisores: true,
+          continuidade_e_substituicoes: 'Sem substituições na equipe nominal',
+          monitoramento_continuo_atmosfera: true,
+          presenca_continua_vigia: true,
+          medidas_prevencao_reavaliadas: true,
+          leitura_id: 'med-1',
+          created_at: '2026-04-10T15:30:00.000Z',
+        },
+      ],
+    });
+    const signatures: PtPdfSignatureInput[] = [
+      ...createSyntheticSignatures(),
+      {
+        id: 'sig-vigia',
+        user_id: 'vig-1',
+        type: 'drawn',
+        signature_data:
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+        signed_at: '2026-04-10T07:51:00.000Z',
+        user: { nome: 'Lucas Henrique Dias', funcao: 'Vigia NR-33' },
+      },
+    ];
+    const validationUrl =
+      'https://app.sgs.example/validar/PT-PILOT-T1-2026?token=PET-TOKEN-NR33';
+
+    const { text } = await renderPtAndCollectText(
+      pet,
+      signatures,
+      validationUrl,
+      false,
+    );
+
+    for (const expected of [
+      'PERMISSÃO DE ENTRADA E TRABALHO (PET)',
+      'Tanque TQ-07 Subterrâneo',
+      'Inspeção de revestimento interno e válvulas',
+      'Supervisores de entrada (1)',
+      'Vigias designados (1)',
+      'Lucas Henrique Dias',
+      'Detector MX6-PILOT',
+      'Prorrogações da PET (NR-33 item 33.5.12.1)',
+      'Intervalo 12h-13h com saída da equipe',
+      'Motivo do encerramento (NR-33)',
+      'Atividades concluídas',
+      'Confira esta PET pelo QR Code ou pelo link.',
+    ]) {
+      expect(text).toContain(expected);
+    }
+
+    const { text: draftPetText } = await renderPtAndCollectText(
+      { ...pet, status: 'Pendente' },
+      [],
+      validationUrl,
+      true,
+    );
+    expect(draftPetText).toContain('PERMISSÃO DE ENTRADA E TRABALHO (PET)');
+    expect(draftPetText).toContain('RASCUNHO');
   });
 
   it('renderiza marca d agua RASCUNHO e rodape nao oficial no modo rascunho sem URL nem QR', async () => {

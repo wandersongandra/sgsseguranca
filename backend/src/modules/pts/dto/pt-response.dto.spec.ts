@@ -113,4 +113,115 @@ describe('PtResponseDto', () => {
       },
     ]);
   });
+
+  it('expõe campos de PET NR-33, prorrogações e motivo de encerramento sem vazamento de campos extras', () => {
+    const dto = plainToInstance(
+      PtResponseDto,
+      {
+        id: 'pt-pet-1',
+        numero: 'PET-001',
+        titulo: 'Inspeção no tanque TQ-01',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        responsavel_id: 'user-1',
+        status: 'Encerrada',
+        trabalho_altura: false,
+        espaco_confinado: true,
+        trabalho_quente: false,
+        eletricidade: false,
+        escavacao: false,
+        identificacao_espaco_confinado: 'Tanque TQ-01',
+        objetivo_entrada: 'Inspeção visual',
+        motivo_encerramento: 'Atividades concluídas',
+        supervisores_entrada: [
+          {
+            id: 'sup-1',
+            nome: 'Carlos Supervisor',
+            funcao: 'Supervisor NR-33',
+            cpf: '99999999999',
+            company_id: 'company-1',
+            status: true,
+            secretField: 'ignorar',
+          },
+        ],
+        vigias: [
+          {
+            id: 'vig-1',
+            nome: 'Bruno Vigia',
+            funcao: 'Vigia de Entrada',
+            company_id: 'company-1',
+            status: true,
+          },
+        ],
+        medicoes_atmosfericas: [
+          {
+            id: 'med-1',
+            tipo: 'inicial',
+            hora: '08:00',
+            oxigenio: 20.9,
+            inflamaveis_lel: 0,
+            co: 0,
+            h2s: 0,
+            instrumento: 'Detector Multi-Gás',
+            calibracao_valida_ate: '2026-12-31',
+            medido_por_id: 'sup-1',
+            responsavel: 'Carlos Supervisor',
+            registrado_em: '2026-06-01T08:00:00.000Z',
+          },
+        ],
+        prorrogacoes: [
+          {
+            id: 'prorr-1',
+            pt_id: 'pt-pet-1',
+            prorrogado_por_id: 'sup-1',
+            data_hora_fim_anterior: '2026-06-01T16:00:00.000Z',
+            nova_data_hora_fim: '2026-06-01T18:00:00.000Z',
+            mesmas_atividades_e_riscos: true,
+            intervalos_parada_retomada: 'Sem intervalos',
+            mesmos_trabalhadores_vigias_supervisores: true,
+            continuidade_e_substituicoes: 'Mesma equipe',
+            monitoramento_continuo_atmosfera: true,
+            presenca_continua_vigia: true,
+            medidas_prevencao_reavaliadas: true,
+            leitura_id: 'med-2',
+            created_at: '2026-06-01T15:30:00.000Z',
+            internalDebug: 'nao-expor',
+          },
+        ],
+      },
+      { excludeExtraneousValues: true },
+    );
+
+    expect(dto.identificacao_espaco_confinado).toBe('Tanque TQ-01');
+    expect(dto.objetivo_entrada).toBe('Inspeção visual');
+    expect(dto.motivo_encerramento).toBe('Atividades concluídas');
+    expect(dto.supervisores_entrada?.[0]).toEqual(
+      expect.objectContaining({
+        id: 'sup-1',
+        nome: 'Carlos Supervisor',
+        funcao: 'Supervisor NR-33',
+      }),
+    );
+    expect(
+      (dto.supervisores_entrada?.[0] as unknown as Record<string, unknown>)
+        ?.secretField,
+    ).toBeUndefined();
+    expect(dto.vigias?.[0]?.nome).toBe('Bruno Vigia');
+    expect(dto.medicoes_atmosfericas?.[0]).toMatchObject({
+      tipo: 'inicial',
+      calibracao_valida_ate: '2026-12-31',
+      medido_por_id: 'sup-1',
+    });
+    expect(dto.prorrogacoes?.[0]).toEqual(
+      expect.objectContaining({
+        id: 'prorr-1',
+        leitura_id: 'med-2',
+        intervalos_parada_retomada: 'Sem intervalos',
+      }),
+    );
+    expect(
+      (dto.prorrogacoes?.[0] as unknown as Record<string, unknown>)
+        ?.internalDebug,
+    ).toBeUndefined();
+  });
 });

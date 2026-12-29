@@ -59,13 +59,58 @@ describe('AtmosphericReadingsSection', () => {
     appendAtmosphericReading.mockReset();
   });
 
-  it('associa os cabeçalhos da tabela aos campos de medição no desktop', () => {
+  it('associa os cabeçalhos da tabela aos campos NR-33 de medição no desktop', () => {
     renderDesktopReadings();
 
+    expect(screen.getByRole('combobox', { name: 'Tipo' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Hora' })).toBeInTheDocument();
     expect(screen.getByRole('spinbutton', { name: 'O2 (%)' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Instrumento' })).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Responsável' })).toBeInTheDocument();
+    const medidoPor = screen.getByRole('textbox', { name: 'Medido por' });
+    expect(medidoPor).toBeInTheDocument();
+    expect(medidoPor).toBeDisabled();
+    expect(screen.getByText('Conforme')).toBeInTheDocument();
+  });
+
+  it('destaca leitura fora dos limites NR-33 de oxigênio/gases', () => {
+    const Wrapper = () => {
+      const methods = useForm<PtFormData>({
+        defaultValues: {
+          medicoes_atmosfericas: [
+            {
+              id: 'reading-bad',
+              tipo: 'inicial',
+              hora: '08:40',
+              oxigenio: 18.8,
+              inflamaveis_lel: 0,
+              co: 2,
+              h2s: 0,
+              instrumento: 'Detector XYZ',
+              calibracao_valida_ate: '2026-12-31',
+              responsavel: 'Supervisor NR-33',
+            },
+          ],
+        },
+      });
+      return (
+        <FormProvider {...methods}>
+          <AtmosphericReadingsSection readOnly={false} canAppendReadings={false} />
+        </FormProvider>
+      );
+    };
+    window.matchMedia = jest.fn().mockImplementation((query: string) => ({
+      matches: query === '(min-width: 768px)',
+      media: query,
+      onchange: null,
+      addListener: jest.fn(),
+      removeListener: jest.fn(),
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+      dispatchEvent: jest.fn(),
+    }));
+
+    render(<Wrapper />);
+    expect(screen.getByText('Fora dos limites')).toBeInTheDocument();
   });
 
   it('ignora um segundo registro enquanto o primeiro ainda está pendente', async () => {
@@ -96,7 +141,7 @@ describe('AtmosphericReadingsSection', () => {
     fireEvent.change(screen.getByLabelText('CO (ppm)'), { target: { value: '0' } });
     fireEvent.change(screen.getByLabelText('H2S (ppm)'), { target: { value: '0' } });
     fireEvent.change(screen.getByLabelText('Instrumento'), { target: { value: 'Detector' } });
-    fireEvent.change(screen.getByLabelText('Responsável'), { target: { value: 'Técnico' } });
+    fireEvent.change(screen.getByLabelText('Calibração até'), { target: { value: '2026-12-31' } });
 
     const submit = screen.getByRole('button', { name: 'Registrar medição' });
     fireEvent.click(submit);

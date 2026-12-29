@@ -470,6 +470,78 @@ describe('DocumentRegistryService', () => {
       });
     });
 
+    it('retorna type_label de PET e detalhes NR-33 quando espaco_confinado é true', async () => {
+      const { dataSource } = createDataSourceHarness(
+        new Map([
+          [
+            Pt,
+            {
+              findOne: jest.fn().mockResolvedValue({
+                id: 'pt-pet-1',
+                company_id: 'company-1',
+                numero: 'PET-015',
+                titulo: 'Manutenção interna no reator R-02',
+                espaco_confinado: true,
+                identificacao_espaco_confinado: 'Reator R-02 - Boca de visita',
+                objetivo_entrada: 'Inspeção de solda interna',
+                motivo_encerramento: 'Atividades concluídas',
+                data_hora_inicio: new Date('2026-06-01T08:00:00.000Z'),
+                data_hora_fim: new Date('2026-06-01T16:00:00.000Z'),
+                status: PtStatus.ENCERRADA,
+                company: { razao_social: 'Empresa Alfa Ltda' },
+                site: { nome: 'Obra Norte' },
+                responsavel: { nome: 'Carlos Supervisor' },
+                aprovado_por: { nome: 'Eng. Marina' },
+                aprovado_em: new Date('2026-06-01T07:50:00.000Z'),
+              }),
+            },
+          ],
+        ]),
+      );
+      const docService = new DocumentRegistryService(
+        registryRepository,
+        versionRepository,
+        dataSource,
+        tenantService as TenantService,
+        documentBundleService as DocumentBundleService,
+        documentStorageService as DocumentStorageService,
+      );
+      queryBuilder.getOne.mockResolvedValue(
+        makeEntry({
+          module: 'pt',
+          entity_id: 'pt-pet-1',
+          document_code: 'PET-2026-015',
+        }),
+      );
+
+      const res = await docService.validatePublicDocument({
+        code: 'PET-2026-015',
+        companyId: 'company-1',
+      });
+
+      expect(res).toMatchObject({
+        valid: true,
+        document: {
+          type_label: 'Permissão de Entrada e Trabalho (PET)',
+          status_label: 'Encerrada',
+          details: expect.arrayContaining([
+            {
+              label: 'Espaço confinado',
+              value: 'Reator R-02 - Boca de visita',
+            },
+            {
+              label: 'Objetivo da entrada',
+              value: 'Inspeção de solda interna',
+            },
+            {
+              label: 'Motivo do encerramento',
+              value: 'Atividades concluídas',
+            },
+          ]),
+        },
+      });
+    });
+
     it('retorna superseded_by legível e valid_until para APR superada somente quando a versão mais nova tem registro ACTIVE emitido', async () => {
       const supersedingQb = {
         where: jest.fn().mockReturnThis(),

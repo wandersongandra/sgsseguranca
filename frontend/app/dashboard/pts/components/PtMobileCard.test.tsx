@@ -149,4 +149,40 @@ describe('PtMobileCard', () => {
       expect(screen.queryByText('Checklist final do aprovador')).not.toBeInTheDocument();
     },
   );
+
+  it('exibe selo PET e ação Prorrogar no card mobile quando espaço confinado está aprovado', () => {
+    const onExtend = jest.fn();
+    const approvedPet = {
+      id: 'pet-mob-1',
+      numero: 'PET-002',
+      titulo: 'Inspeção em galeria',
+      status: 'Aprovada',
+      espaco_confinado: true,
+      data_hora_inicio: '2026-07-01T08:00:00.000Z',
+      data_hora_fim: '2026-07-01T16:00:00.000Z',
+      company_id: 'company-1',
+    } as never;
+
+    const { rerender } = render(
+      <PtMobileCard {...baseProps} pt={approvedPet} onExtend={onExtend} onEmitGovernedPdf={jest.fn()} />,
+    );
+
+    expect(screen.getByText('PET')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Prorrogar/i }));
+    expect(onExtend).toHaveBeenCalledWith('pet-mob-1');
+    expect(screen.queryByRole('button', { name: /Emitir PDF/i })).not.toBeInTheDocument();
+
+    const onEmit = jest.fn();
+    rerender(
+      <PtMobileCard
+        {...baseProps}
+        pt={{ ...(approvedPet as object), id: 'pet-mob-2', status: 'Encerrada' } as never}
+        onExtend={onExtend}
+        onEmitGovernedPdf={onEmit}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Emitir PDF/i }));
+    expect(onEmit).toHaveBeenCalledWith('pet-mob-2');
+  });
 });

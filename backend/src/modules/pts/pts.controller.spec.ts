@@ -26,7 +26,9 @@ jest.setTimeout(15000);
 
 describe('PtsController (http)', () => {
   const ptId = '11111111-1111-4111-8111-111111111111';
-  let currentUser: { userId?: string; id?: string } = { userId: 'user-1' };
+  let currentUser: { userId?: string; id?: string; permissions?: string[] } = {
+    userId: 'user-1',
+  };
   let app: INestApplication;
 
   const ptsService = {
@@ -39,6 +41,9 @@ describe('PtsController (http)', () => {
     getPdfAccess: jest.fn(),
     replaceSignatures: jest.fn(),
     createSignature: jest.fn(),
+    extend: jest.fn(),
+    finalize: jest.fn(),
+    appendAtmosphericReading: jest.fn(),
   };
   const pdfRateLimitService = {
     checkDownloadLimit: jest.fn(),
@@ -55,6 +60,9 @@ describe('PtsController (http)', () => {
     ptsService.getPdfAccess.mockReset();
     ptsService.replaceSignatures.mockReset();
     ptsService.createSignature.mockReset();
+    ptsService.extend.mockReset();
+    ptsService.finalize.mockReset();
+    ptsService.appendAtmosphericReading.mockReset();
     pdfRateLimitService.checkDownloadLimit.mockReset();
   });
 
@@ -421,6 +429,102 @@ describe('PtsController (http)', () => {
         type: 'drawn',
       }),
       'user-1',
+    );
+  });
+
+  it('encaminha prorrogação da PET para ptsService.extend com userId explícito', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    ptsService.extend.mockResolvedValue({
+      id: ptId,
+      numero: 'PET-001',
+      espaco_confinado: true,
+      status: 'Aprovada',
+    });
+
+    const payload = {
+      nova_data_hora_fim: '2026-07-10T18:00:00.000Z',
+      mesmas_atividades_e_riscos: true,
+      intervalos_parada_retomada: '12:00 às 13:00',
+      mesmos_trabalhadores_vigias_supervisores: true,
+      continuidade_e_substituicoes: 'Sem substituições',
+      monitoramento_continuo_atmosfera: true,
+      presenca_continua_vigia: true,
+      medidas_prevencao_reavaliadas: true,
+    };
+
+    await request(httpServer)
+      .post(`/pts/${ptId}/extend`)
+      .send(payload)
+      .expect(201);
+
+    expect(ptsService.extend).toHaveBeenCalledWith(
+      ptId,
+      'user-1',
+      expect.objectContaining({
+        nova_data_hora_fim: '2026-07-10T18:00:00.000Z',
+        mesmas_atividades_e_riscos: true,
+      }),
+    );
+  });
+
+  it('encaminha motivo_encerramento ao encerrar PET em /pts/:id/finalize', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    ptsService.finalize.mockResolvedValue({
+      id: ptId,
+      numero: 'PET-001',
+      status: 'Encerrada',
+    });
+
+    await request(httpServer)
+      .post(`/pts/${ptId}/finalize`)
+      .send({
+        condicao_area: 'Limpa e liberada',
+        motivo_encerramento: 'Atividades concluídas',
+      })
+      .expect(201);
+
+    expect(ptsService.finalize).toHaveBeenCalledWith(
+      ptId,
+      'user-1',
+      expect.objectContaining({
+        condicao_area: 'Limpa e liberada',
+        motivo_encerramento: 'Atividades concluídas',
+      }),
+    );
+  });
+
+  it('encaminha usuário e permissões ao registrar medição atmosférica durante o trabalho', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    currentUser = { userId: 'vigia-1', permissions: ['can_view_pt'] };
+    ptsService.appendAtmosphericReading.mockResolvedValue({
+      id: ptId,
+      numero: 'PET-001',
+      status: 'Aprovada',
+    });
+
+    await request(httpServer)
+      .post(`/pts/${ptId}/atmospheric-readings`)
+      .send({
+        tipo: 'durante',
+        hora: '10:30',
+        oxigenio: 20.9,
+        inflamaveis_lel: 0,
+        co: 0,
+        h2s: 0,
+        instrumento: 'Detector MX6',
+        calibracao_valida_ate: '2026-12-31',
+      })
+      .expect(201);
+
+    expect(ptsService.appendAtmosphericReading).toHaveBeenCalledWith(
+      ptId,
+      expect.objectContaining({
+        tipo: 'durante',
+        hora: '10:30',
+        instrumento: 'Detector MX6',
+      }),
+      'vigia-1',
+      ['can_view_pt'],
     );
   });
 });

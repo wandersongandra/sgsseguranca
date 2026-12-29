@@ -438,7 +438,7 @@ describe('drawPtBlueprint (server generator)', () => {
       expect.anything(),
       expect.objectContaining({
         isDraft: true,
-        subtitle: 'Confira esta PT pelo QR Code ou pelo link.',
+        subtitle: 'Confira esta PET pelo QR Code ou pelo link.',
       }),
     );
 
@@ -635,5 +635,163 @@ describe('drawPtBlueprint (server generator)', () => {
         process.env.TZ = prevTz;
       }
     }
+  });
+
+  it('renderiza layout completo de PET NR-33 mantendo rascunho de PT comum inalterado', async () => {
+    await drawPtBlueprint(
+      makeTestContext({ isDraft: true }),
+      makeAutoTableMock(),
+      {
+        ...basePt,
+        espaco_confinado: false,
+      },
+      [],
+      'PT-ORD-1',
+      '',
+    );
+    expect(drawStandardClosingBlock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        subtitle: 'Confira esta PT pelo QR Code ou pelo link.',
+      }),
+    );
+
+    jest.clearAllMocks();
+
+    await drawPtBlueprint(
+      makeTestContext(),
+      makeAutoTableMock(),
+      {
+        ...basePt,
+        numero: 'PET-NR33-1',
+        titulo: 'Limpeza de silo GR-03',
+        status: 'Encerrada',
+        identificacao_espaco_confinado: 'Silo GR-03 - Acesso superior',
+        objetivo_entrada: 'Remoção de incrustações e inspeção',
+        aprovado_em: '2026-06-15T08:15:00.000Z',
+        motivo_encerramento: 'Atividades concluídas',
+        data_hora_real_fim: '2026-06-15T16:10:00.000Z',
+        condicao_area_encerramento: 'Silo bloqueado e sem pendências',
+        encerrado_por: { nome: 'Carlos Supervisor' },
+        apr: {
+          numero: 'APR-NR33-01',
+          titulo: 'APR Espaço Confinado',
+          risk_items: [
+            {
+              atividade: 'Entrada no silo',
+              agente_ambiental: 'Atmosfera IPVS',
+              categoria_risco: 'Químico',
+              medidas_prevencao: 'Ventilação forçada contínua',
+            },
+          ],
+        },
+        supervisores_entrada: [
+          {
+            id: 'sup-1',
+            nome: 'Carlos Supervisor',
+            funcao: 'Supervisor NR-33',
+          },
+        ],
+        vigias: [{ id: 'vig-1', nome: 'Bruno Vigia', funcao: 'Vigia' }],
+        executantes: [
+          { id: 'exec-1', nome: 'Marcos Silva', funcao: 'Caldeireiro' },
+        ],
+        medicoes_atmosfericas: [
+          {
+            id: 'm-init',
+            tipo: 'inicial',
+            hora: '08:05',
+            oxigenio: 20.9,
+            inflamaveis_lel: 0,
+            co: 0,
+            h2s: 0,
+            instrumento: 'Detector MultiGás',
+            calibracao_valida_ate: '2026-12-31',
+            medido_por_id: 'sup-1',
+            responsavel: 'Carlos Supervisor',
+          },
+        ],
+        prorrogacoes: [
+          {
+            prorrogado_por: { nome: 'Carlos Supervisor' },
+            data_hora_fim_anterior: '2026-06-15T16:00:00.000Z',
+            nova_data_hora_fim: '2026-06-15T18:00:00.000Z',
+            mesmas_atividades_e_riscos: true,
+            intervalos_parada_retomada: '12:00 às 13:00',
+            mesmos_trabalhadores_vigias_supervisores: true,
+            continuidade_e_substituicoes: 'Mesma equipe',
+            monitoramento_continuo_atmosfera: true,
+            presenca_continua_vigia: true,
+            medidas_prevencao_reavaliadas: true,
+          },
+        ],
+      },
+      [
+        {
+          user_id: 'sup-1',
+          type: 'drawn',
+          signed_at: '2026-06-15T08:00:00.000Z',
+        },
+        {
+          user_id: 'vig-1',
+          type: 'drawn',
+          signed_at: '2026-06-15T08:01:00.000Z',
+        },
+        {
+          user_id: 'exec-1',
+          type: 'drawn',
+          signed_at: '2026-06-15T08:02:00.000Z',
+        },
+      ],
+      'PET-2026-015',
+      'https://example.com/validar/PET-2026-015?token=tok-pet',
+    );
+
+    const identFields =
+      findMetadataGridCall('Identificação e liberação')?.[2] ?? [];
+    expect(identFields).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          label: 'Espaço confinado',
+          value: 'Silo GR-03 - Acesso superior',
+        }),
+        expect.objectContaining({
+          label: 'Objetivo da entrada',
+          value: 'Remoção de incrustações e inspeção',
+        }),
+        expect.objectContaining({
+          label: 'Motivo do encerramento',
+          value: 'Atividades concluídas',
+        }),
+      ]),
+    );
+    expect(drawStandardParticipantTable).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      'Supervisores de entrada (1)',
+      expect.any(Array),
+    );
+    expect(drawStandardParticipantTable).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      'Vigias designados (1)',
+      expect.any(Array),
+    );
+    expect(drawStandardParticipantTable).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      'Trabalhadores autorizados / Executantes (1)',
+      expect.any(Array),
+    );
+    expect(
+      findAutoTableCall('Perigos e medidas de controle (APR vinculada)'),
+    ).toBeDefined();
+    expect(findAutoTableCall('Prorrogações da PET')).toBeDefined();
+    expect(drawStandardClosingBlock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        subtitle: 'Confira esta PET pelo QR Code ou pelo link.',
+      }),
+    );
   });
 });

@@ -1,12 +1,15 @@
 ﻿import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { EntityManager, IsNull, QueryFailedError, Repository } from 'typeorm';
 import { PtsService } from './pts.service';
 import { Pt, PtStatus } from './entities/pt.entity';
+import { PtProrrogacao } from './entities/pt-prorrogacao.entity';
+import { Training } from '../trainings/entities/training.entity';
 import { Signature } from '../signatures/entities/signature.entity';
 import { Company } from '../companies/entities/company.entity';
 import { AuditLog } from '../audit-trail/entities/audit-log.entity';
@@ -265,6 +268,14 @@ describe('PtsService', () => {
                   save: jest.fn((input: Pt) => Promise.resolve(input)),
                 };
               }
+              if (entity === PtProrrogacao) {
+                return {
+                  create: jest.fn((input: unknown) => input),
+                  save: jest.fn((input: unknown) =>
+                    Promise.resolve({ id: 'prorr-1', ...(input as object) }),
+                  ),
+                };
+              }
               if (entity === Signature) {
                 return signaturesRepository;
               }
@@ -275,24 +286,45 @@ describe('PtsService', () => {
               };
             }),
             query: jest.fn(async (_sql: string, params?: unknown[]) => {
-              if (_sql.includes('pt_executantes')) {
-                const id = typeof params?.[0] === 'string' ? params[0] : '';
-                const tenantId =
-                  typeof params?.[1] === 'string' ? params[1] : undefined;
-                const scopedPt = await ptsRepository.findOne({
-                  where: tenantId ? { id, company_id: tenantId } : { id },
-                });
-                return Array.isArray(scopedPt?.executantes)
-                  ? scopedPt.executantes.map((user) => ({ user_id: user.id }))
-                  : [{ user_id: 'user-1' }];
-              }
               const id = typeof params?.[0] === 'string' ? params[0] : '';
               const tenantId =
                 typeof params?.[1] === 'string' ? params[1] : undefined;
-              const pt = await ptsRepository.findOne({
+              const scopedPt = await ptsRepository.findOne({
                 where: tenantId ? { id, company_id: tenantId } : { id },
               });
-              return pt ? [pt] : [];
+              if (_sql.includes('pt_executantes')) {
+                return Array.isArray(scopedPt?.executantes)
+                  ? scopedPt.executantes.map((user) => ({
+                      user_id: user.id,
+                      nome: user.nome,
+                      funcao: user.funcao,
+                    }))
+                  : [{ user_id: 'user-1' }];
+              }
+              if (_sql.includes('pt_supervisores_entrada')) {
+                return Array.isArray(scopedPt?.supervisores_entrada)
+                  ? scopedPt.supervisores_entrada.map((user) => ({
+                      user_id: user.id,
+                      nome: user.nome,
+                      funcao: user.funcao,
+                    }))
+                  : [];
+              }
+              if (_sql.includes('pt_vigias')) {
+                return Array.isArray(scopedPt?.vigias)
+                  ? scopedPt.vigias.map((user) => ({
+                      user_id: user.id,
+                      nome: user.nome,
+                      funcao: user.funcao,
+                    }))
+                  : [];
+              }
+              if (_sql.includes('pt_prorrogacoes')) {
+                return Array.isArray(scopedPt?.prorrogacoes)
+                  ? scopedPt.prorrogacoes
+                  : [];
+              }
+              return scopedPt ? [scopedPt] : [];
             }),
           }),
         ),
@@ -2515,28 +2547,28 @@ describe('PtsService', () => {
       await expectApprovalBlockedReason('evidência fotográfica');
     });
 
-    it('NÃO bloqueia quando as regras NR-33 estão desligadas (default)', async () => {
+    it('NÃO bloqueia PT comum (espaco_confinado=false) quando as regras opcionais estão desligadas (default)', async () => {
       ptsRepository.findOne.mockResolvedValue({
         ...baseConfinedPt,
+        espaco_confinado: false,
+        trabalho_espaco_confinado_checklist: [],
         medicoes_atmosfericas: [],
         vigia_nome: null,
         plano_resgate: '',
         contato_emergencia: '',
         fotos_evidencia: [],
       } as unknown as Pt);
-      // Todas as regras NR-33 ausentes → caem no default false.
       setupCompanyRules({});
-      // Mocka a transição atômica de status para permitir a aprovação seguir.
       (ptsRepository.manager as unknown as { transaction: jest.Mock }) = {
         transaction: jest.fn(async (cb: (m: unknown) => Promise<unknown>) =>
           cb({
-            query: jest.fn().mockResolvedValue([{ ...baseConfinedPt }]),
+            query: jest
+              .fn()
+              .mockResolvedValue([{ ...baseConfinedPt, espaco_confinado: false }]),
             getRepository: jest.fn(() => ({ update: jest.fn() })),
           }),
         ),
       };
-      // Não deve lançar PT_APPROVAL_BLOCKED por regras NR-33; qualquer erro
-      // posterior de infraestrutura da transição não é o alvo deste teste.
       let blockedByNr33 = false;
       try {
         await service.approve('pt-1', 'approver-1');
@@ -2552,6 +2584,19 @@ describe('PtsService', () => {
         }
       }
       expect(blockedByNr33).toBe(false);
+    });
+
+    it('bloqueia PET (espaco_confinado=true) por exigências obrigatórias da NR-33 mesmo com flags da empresa ausentes', async () => {
+      ptsRepository.findOne.mockResolvedValue({
+        ...baseConfinedPt,
+        medicoes_atmosfericas: [],
+        vigia_nome: null,
+        plano_resgate: '',
+        contato_emergencia: '',
+        fotos_evidencia: [],
+      } as unknown as Pt);
+      setupCompanyRules({});
+      await expectApprovalBlockedReason('NR-33');
     });
   });
 
@@ -4372,6 +4417,555 @@ describe('PtsService', () => {
           site_id: 'site-other-removed',
         }),
       ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('PET NR-33 (espaco_confinado = true)', () => {
+    const buildPetChecklists = () => ({
+      analise_risco_rapida_checklist:
+        PT_CHECKLIST_CATALOG.analise_risco_rapida_checklist.map((def) => ({
+          id: def.id,
+          pergunta: def.pergunta,
+          secao: def.secao,
+          resposta:
+            def.kind === 'hazard' || def.requiresCategoryOnYes ? 'Não' : 'Sim',
+        })),
+      recomendacoes_gerais_checklist:
+        PT_CHECKLIST_CATALOG.recomendacoes_gerais_checklist.map((def) => ({
+          id: def.id,
+          pergunta: def.pergunta,
+          resposta: 'Ciente' as const,
+        })),
+      trabalho_espaco_confinado_checklist:
+        PT_CHECKLIST_CATALOG.trabalho_espaco_confinado_checklist.map((def) => ({
+          id: def.id,
+          pergunta: def.pergunta,
+          resposta:
+            def.id === 'espaco_vaporizado_resfriado'
+              ? ('Não aplicável' as const)
+              : ('Sim' as const),
+          ...(def.id === 'espaco_vaporizado_resfriado'
+            ? { justificativa: 'Não foi vaporizado' }
+            : {}),
+        })),
+    });
+
+    const buildFutureDate = (hoursFromNow: number): string =>
+      new Date(Date.now() + hoursFromNow * 3_600_000).toISOString();
+
+    const buildValidPetEntity = (overrides: Partial<Pt> = {}): Pt => {
+      const now = new Date();
+      const inicio = new Date(now.getTime() - 10 * 60_000);
+      const fim = new Date(now.getTime() + 6 * 3_600_000);
+      return {
+        id: 'pet-1',
+        numero: 'PET-001',
+        titulo: 'Limpeza de tanque TQ-01',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        responsavel_id: 'sup-1',
+        status: PtStatus.PENDENTE,
+        espaco_confinado: true,
+        identificacao_espaco_confinado: 'Tanque TQ-01',
+        objetivo_entrada: 'Inspeção interna e limpeza',
+        data_hora_inicio: inicio,
+        data_hora_fim: fim,
+        residual_risk: 'MEDIUM',
+        control_description: 'Ventilação forçada contínua e bloqueio de energia',
+        plano_resgate: 'Equipe com tripé e resgatador',
+        contato_emergencia: 'Brigada ramal 193',
+        supervisores_entrada: [
+          { id: 'sup-1', nome: 'Carlos Supervisor', funcao: 'Supervisor NR-33' },
+        ],
+        vigias: [{ id: 'vig-1', nome: 'Bruno Vigia', funcao: 'Vigia' }],
+        executantes: [
+          { id: 'exec-1', nome: 'Marcos Executor', funcao: 'Caldeireiro' },
+        ],
+        medicoes_atmosfericas: [
+          {
+            id: 'med-init-1',
+            tipo: 'inicial',
+            hora: '08:00',
+            oxigenio: 20.9,
+            inflamaveis_lel: 0,
+            co: 0,
+            h2s: 0,
+            instrumento: 'Detector MX6',
+            calibracao_valida_ate: '2099-12-31',
+            medido_por_id: 'sup-1',
+            responsavel: 'Carlos Supervisor',
+            registrado_em: new Date(now.getTime() - 5 * 60_000).toISOString(),
+          },
+        ],
+        prorrogacoes: [],
+        fotos_evidencia: [],
+        pdf_file_key: null,
+        ...buildPetChecklists(),
+        ...overrides,
+      } as unknown as Pt;
+    };
+
+    const setupPetDependencies = (params?: {
+      companyRules?: Record<string, unknown>;
+      workerStatuses?: Array<Record<string, unknown>>;
+      trainings?: Array<{ user_id: string; nr_codigo: string; data_vencimento: Date }>;
+      signatures?: Array<{ user_id: string }>;
+    }) => {
+      (companiesRepository.findOne as jest.Mock).mockResolvedValue({
+        id: 'company-1',
+        pt_approval_rules: {
+          blockWorkerWithoutValidMedicalExam: false,
+          ...(params?.companyRules ?? {}),
+        },
+      });
+      (workerOperationalStatusService.getByUserIds as jest.Mock).mockResolvedValue(
+        params?.workerStatuses ?? [
+          {
+            userId: 'sup-1',
+            user: { id: 'sup-1', nome: 'Carlos Supervisor' },
+            medicalExam: { status: 'VALIDO', resultado: 'apto' },
+            trainings: { expiredBlocking: [] },
+          },
+          {
+            userId: 'vig-1',
+            user: { id: 'vig-1', nome: 'Bruno Vigia' },
+            medicalExam: { status: 'VALIDO', resultado: 'apto' },
+            trainings: { expiredBlocking: [] },
+          },
+          {
+            userId: 'exec-1',
+            user: { id: 'exec-1', nome: 'Marcos Executor' },
+            medicalExam: { status: 'VALIDO', resultado: 'apto' },
+            trainings: { expiredBlocking: [] },
+          },
+        ],
+      );
+      (signaturesService.findByDocument as jest.Mock).mockResolvedValue(
+        params?.signatures ?? [
+          { user_id: 'sup-1' },
+          { user_id: 'vig-1' },
+          { user_id: 'exec-1' },
+        ],
+      );
+      const trainingList =
+        params?.trainings ?? [
+          {
+            user_id: 'sup-1',
+            nr_codigo: 'NR-33',
+            data_vencimento: new Date('2099-01-01T00:00:00.000Z'),
+          },
+          {
+            user_id: 'vig-1',
+            nr_codigo: 'NR-33',
+            data_vencimento: new Date('2099-01-01T00:00:00.000Z'),
+          },
+          {
+            user_id: 'exec-1',
+            nr_codigo: 'NR-33',
+            data_vencimento: new Date('2099-01-01T00:00:00.000Z'),
+          },
+        ];
+      getRepositoryMock.mockImplementation((entity: unknown) => {
+        if (entity === Company) return companiesRepository;
+        if (entity === Training) {
+          return { find: jest.fn().mockResolvedValue(trainingList) };
+        }
+        if (entity === PtProrrogacao) {
+          return {
+            create: jest.fn((input: unknown) => input),
+            save: jest.fn((input: unknown) =>
+              Promise.resolve({ id: 'prorr-1', ...(input as object) }),
+            ),
+          };
+        }
+        if (entity === User) {
+          return {
+            ...defaultScopedRepository,
+            findOne: jest.fn().mockResolvedValue({
+              id: 'sup-1',
+              nome: 'Carlos Supervisor',
+            }),
+          };
+        }
+        return defaultScopedRepository;
+      });
+    };
+
+    it('rejeita afrouxamento dos limites NR-33 nas configurações da empresa e aceita valores mais restritivos', async () => {
+      (companiesRepository.findOne as jest.Mock).mockResolvedValue({
+        id: 'company-1',
+        pt_approval_rules: {},
+      });
+      (companiesRepository.save as jest.Mock) = jest.fn((c: unknown) =>
+        Promise.resolve(c),
+      );
+
+      await expect(
+        service.updateApprovalRules({ petO2MinPercent: 18 }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.updateApprovalRules({ petO2MaxPercent: 24 }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.updateApprovalRules({ petMaxLelPercent: 10 }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.updateApprovalRules({ petMaxCoPpm: 45 }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.updateApprovalRules({ petMaxH2sPpm: 10 }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.updateApprovalRules({ petJornadaHoras: 25 }),
+      ).rejects.toThrow(BadRequestException);
+
+      const saved = await service.updateApprovalRules({
+        petJornadaHoras: 6,
+        petValidadeMedicaoInicialMinutos: 15,
+        petO2MinPercent: 20,
+        petMaxCoPpm: 25,
+      });
+      expect(saved).toMatchObject({
+        petJornadaHoras: 6,
+        petValidadeMedicaoInicialMinutos: 15,
+        petO2MinPercent: 20,
+        petMaxCoPpm: 25,
+      });
+    });
+
+    it('recusa criar PET sem identificação/objetivo, com janela acima da jornada ou com vigia repetido como executante', async () => {
+      setupPetDependencies({ companyRules: { petJornadaHoras: 8 } });
+
+      await expect(
+        service.create({
+          numero: 'PET-ERR-1',
+          titulo: 'PET sem identificação',
+          espaco_confinado: true,
+          objetivo_entrada: 'Inspeção',
+          data_hora_inicio: '2026-07-01T08:00:00.000Z',
+          data_hora_fim: '2026-07-01T14:00:00.000Z',
+          site_id: 'site-1',
+          responsavel_id: 'sup-1',
+          supervisores_entrada: ['sup-1'],
+          vigias: ['vig-1'],
+          executantes: ['exec-1'],
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.create({
+          numero: 'PET-ERR-2',
+          titulo: 'PET janela 10h',
+          espaco_confinado: true,
+          identificacao_espaco_confinado: 'Tanque TQ-01',
+          objetivo_entrada: 'Inspeção',
+          data_hora_inicio: '2026-07-01T08:00:00.000Z',
+          data_hora_fim: '2026-07-01T18:00:00.000Z',
+          site_id: 'site-1',
+          responsavel_id: 'sup-1',
+          supervisores_entrada: ['sup-1'],
+          vigias: ['vig-1'],
+          executantes: ['exec-1'],
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.create({
+          numero: 'PET-ERR-3',
+          titulo: 'PET vigia executante',
+          espaco_confinado: true,
+          identificacao_espaco_confinado: 'Tanque TQ-01',
+          objetivo_entrada: 'Inspeção',
+          data_hora_inicio: '2026-07-01T08:00:00.000Z',
+          data_hora_fim: '2026-07-01T14:00:00.000Z',
+          site_id: 'site-1',
+          responsavel_id: 'sup-1',
+          supervisores_entrada: ['sup-1'],
+          vigias: ['vig-1'],
+          executantes: ['vig-1'],
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('controla acesso, carimbo de usuário e leituras fora do limite em appendAtmosphericReading', async () => {
+      setupPetDependencies();
+      ptsRepository.findOne.mockResolvedValue(
+        buildValidPetEntity({ medicoes_atmosfericas: [] }),
+      );
+
+      await expect(
+        service.appendAtmosphericReading(
+          'pet-1',
+          {
+            tipo: 'inicial',
+            hora: '08:00',
+            oxigenio: 20.9,
+            inflamaveis_lel: 0,
+            co: 0,
+            h2s: 0,
+            instrumento: 'MX6',
+            calibracao_valida_ate: '2099-12-31',
+          },
+          'vig-1',
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.appendAtmosphericReading(
+          'pet-1',
+          {
+            tipo: 'inicial',
+            hora: '08:00',
+            oxigenio: 20.9,
+            inflamaveis_lel: 0,
+            co: 0,
+            h2s: 0,
+            instrumento: 'MX6',
+            calibracao_valida_ate: '2020-01-01',
+          },
+          'sup-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      const savedInitial = await service.appendAtmosphericReading(
+        'pet-1',
+        {
+          tipo: 'inicial',
+          hora: '08:05',
+          oxigenio: 18.5,
+          inflamaveis_lel: 0,
+          co: 0,
+          h2s: 0,
+          instrumento: 'MX6',
+          calibracao_valida_ate: '2099-12-31',
+          responsavel: 'Nome Forjado',
+        },
+        'sup-1',
+      );
+      expect(savedInitial.medicoes_atmosfericas?.[0]).toMatchObject({
+        tipo: 'inicial',
+        oxigenio: 18.5,
+        medido_por_id: 'sup-1',
+        responsavel: 'Carlos Supervisor',
+      });
+
+      ptsRepository.findOne.mockResolvedValue(
+        buildValidPetEntity({ status: PtStatus.APROVADA }),
+      );
+      const savedDuringByVigia = await service.appendAtmosphericReading(
+        'pet-1',
+        {
+          tipo: 'durante',
+          hora: '10:00',
+          oxigenio: 20.9,
+          inflamaveis_lel: 0,
+          co: 0,
+          h2s: 0,
+          instrumento: 'MX6',
+          calibracao_valida_ate: '2099-12-31',
+        },
+        'vig-1',
+        ['can_view_pt'],
+      );
+      expect(savedDuringByVigia.medicoes_atmosfericas).toHaveLength(2);
+
+      await expect(
+        service.appendAtmosphericReading(
+          'pet-1',
+          {
+            tipo: 'durante',
+            hora: '10:10',
+            oxigenio: 20.9,
+            inflamaveis_lel: 0,
+            co: 0,
+            h2s: 0,
+            instrumento: 'MX6',
+            calibracao_valida_ate: '2099-12-31',
+          },
+          'exec-1',
+          ['can_view_pt'],
+        ),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('exige ASO apto, treinamento NR-33 válido, medição inicial dentro do prazo e assinaturas sem expor nomes na PET', async () => {
+      const expectApproveBlockedContaining = async (needle: string) => {
+        let caught: unknown;
+        try {
+          await service.approve('pet-1', 'sup-1');
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(BadRequestException);
+        const body = (caught as BadRequestException).getResponse() as {
+          error?: string;
+          details?: { reasons?: string[] };
+        };
+        expect(body.error).toBe('PT_APPROVAL_BLOCKED');
+        const joined = (body.details?.reasons ?? []).join(' | ');
+        expect(joined).toContain(needle);
+        expect(joined).not.toContain('Carlos Supervisor');
+        expect(joined).not.toContain('Bruno Vigia');
+        expect(joined).not.toContain('Marcos Executor');
+      };
+
+      setupPetDependencies({
+        workerStatuses: [
+          {
+            userId: 'sup-1',
+            user: { id: 'sup-1', nome: 'Carlos Supervisor' },
+            medicalExam: { status: 'VALIDO', resultado: 'inapto' },
+            trainings: { expiredBlocking: [] },
+          },
+          {
+            userId: 'vig-1',
+            user: { id: 'vig-1', nome: 'Bruno Vigia' },
+            medicalExam: { status: 'VALIDO', resultado: 'apto' },
+            trainings: { expiredBlocking: [] },
+          },
+          {
+            userId: 'exec-1',
+            user: { id: 'exec-1', nome: 'Marcos Executor' },
+            medicalExam: { status: 'VALIDO', resultado: 'apto' },
+            trainings: { expiredBlocking: [] },
+          },
+        ],
+      });
+      ptsRepository.findOne.mockResolvedValue(buildValidPetEntity());
+      await expectApproveBlockedContaining('ASO válido com resultado');
+
+      setupPetDependencies({
+        trainings: [
+          {
+            user_id: 'sup-1',
+            nr_codigo: 'NR-33',
+            data_vencimento: new Date('2099-01-01T00:00:00.000Z'),
+          },
+          {
+            user_id: 'vig-1',
+            nr_codigo: 'NR-33',
+            data_vencimento: new Date(Date.now() - 48 * 3_600_000),
+          },
+        ],
+      });
+      ptsRepository.findOne.mockResolvedValue(buildValidPetEntity());
+      await expectApproveBlockedContaining('treinamento NR-33 válido');
+
+      setupPetDependencies({ signatures: [{ user_id: 'sup-1' }] });
+      ptsRepository.findOne.mockResolvedValue(buildValidPetEntity());
+      await expectApproveBlockedContaining('1 vigia sem assinatura');
+
+      setupPetDependencies({ companyRules: { petValidadeMedicaoInicialMinutos: 10 } });
+      ptsRepository.findOne.mockResolvedValue(
+        buildValidPetEntity({
+          medicoes_atmosfericas: [
+            {
+              id: 'med-old',
+              tipo: 'inicial',
+              hora: '07:00',
+              oxigenio: 20.9,
+              inflamaveis_lel: 0,
+              co: 0,
+              h2s: 0,
+              instrumento: 'MX6',
+              calibracao_valida_ate: '2099-12-31',
+              medido_por_id: 'sup-1',
+              responsavel: 'Carlos Supervisor',
+              registrado_em: new Date(Date.now() - 45 * 60_000).toISOString(),
+            },
+          ],
+        }),
+      );
+      await expectApproveBlockedContaining('minutos antes da liberação');
+
+      setupPetDependencies();
+      ptsRepository.findOne.mockResolvedValue(buildValidPetEntity());
+      const approved = await service.approve('pet-1', 'sup-1', 'Liberada');
+      expect(approved.status).toBe(PtStatus.APROVADA);
+    });
+
+    it('prorroga PET aprovada apenas por supervisor com leitura recente e limite máximo de 24h', async () => {
+      setupPetDependencies();
+      const inicio = new Date(Date.now() - 3_600_000);
+      const fimAtual = new Date(inicio.getTime() + 6 * 3_600_000);
+      const approvedPet = buildValidPetEntity({
+        status: PtStatus.APROVADA,
+        data_hora_inicio: inicio,
+        data_hora_fim: fimAtual,
+      });
+      ptsRepository.findOne.mockResolvedValue(approvedPet);
+
+      const baseExtendDto = {
+        nova_data_hora_fim: new Date(
+          inicio.getTime() + 10 * 3_600_000,
+        ).toISOString(),
+        mesmas_atividades_e_riscos: true,
+        intervalos_parada_retomada: '12:00 às 13:00',
+        mesmos_trabalhadores_vigias_supervisores: true,
+        continuidade_e_substituicoes: 'Mesma equipe',
+        monitoramento_continuo_atmosfera: true,
+        presenca_continua_vigia: true,
+        medidas_prevencao_reavaliadas: true,
+        nova_leitura: {
+          hora: '14:00',
+          oxigenio: 20.9,
+          inflamaveis_lel: 0,
+          co: 0,
+          h2s: 0,
+          instrumento: 'MX6',
+          calibracao_valida_ate: '2099-12-31',
+        },
+      };
+
+      await expect(
+        service.extend('pet-1', 'vig-1', baseExtendDto),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.extend('pet-1', 'sup-1', {
+          ...baseExtendDto,
+          nova_data_hora_fim: buildFutureDate(30),
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      const extended = await service.extend('pet-1', 'sup-1', baseExtendDto);
+      expect(extended.prorrogacoes).toHaveLength(1);
+      expect(extended.data_hora_fim).toEqual(
+        new Date(baseExtendDto.nova_data_hora_fim),
+      );
+    });
+
+    it('exige supervisor e motivo NR-33 ao encerrar PET e restringe PDF final até Encerrada', async () => {
+      setupPetDependencies();
+      const approvedPet = buildValidPetEntity({ status: PtStatus.APROVADA });
+      ptsRepository.findOne.mockResolvedValue(approvedPet);
+
+      await expect(
+        service.finalize('pet-1', 'vig-1', {
+          condicao_area: 'Limpa',
+          motivo_encerramento: 'Atividades concluídas',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.finalize('pet-1', 'sup-1', {
+          condicao_area: 'Limpa',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(service.generateFinalPdf('pet-1', 'sup-1')).rejects.toThrow(
+        BadRequestException,
+      );
+
+      ptsRepository.findOne.mockResolvedValue(
+        buildValidPetEntity({ status: PtStatus.EXPIRADA }),
+      );
+      const finalizedExpired = await service.finalize('pet-1', 'sup-1', {
+        condicao_area: 'Isolada para nova entrada',
+        motivo_encerramento: 'Condição não prevista',
+      });
+      expect(finalizedExpired.status).toBe(PtStatus.ENCERRADA);
+      expect(finalizedExpired.motivo_encerramento).toBe('Condição não prevista');
     });
   });
 });
