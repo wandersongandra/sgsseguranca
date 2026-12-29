@@ -21,7 +21,6 @@ interface DocumentEmailModalProps {
   isOpen: boolean;
   onClose: () => void;
   documentName: string;
-  description?: string;
   onSend: (email: string) => Promise<DocumentMailDispatchResponse | void>;
 }
 
@@ -29,7 +28,6 @@ export function DocumentEmailModal({
   isOpen,
   onClose,
   documentName,
-  description,
   onSend,
 }: DocumentEmailModalProps) {
   const [email, setEmail] = useState('');
@@ -69,10 +67,7 @@ export function DocumentEmailModal({
       <form onSubmit={handleSend}>
         <ModalHeader
           title="Enviar documento"
-          description={
-            description ||
-            'O envio usará o PDF final governado emitido para este documento.'
-          }
+          description="O envio usará o PDF final governado emitido para este documento."
           icon={<Mail className="h-5 w-5" />}
           onClose={onClose}
         />

@@ -94,7 +94,6 @@ jest.mock('@/lib/pdf/fetchGovernedPdfBlob', () => ({
 
 jest.mock('@/lib/pdf/pdfFile', () => ({
   base64ToPdfBlob: jest.fn(() => new Blob(['synthetic pdf'], { type: 'application/pdf' })),
-  blobToDataUrl: jest.fn(async () => 'data:application/pdf;base64,draft-base64-payload'),
 }));
 
 jest.mock('sonner', () => ({
@@ -558,7 +557,7 @@ describe('usePts mutation safety', () => {
     );
   });
 
-  it('usa a prévia em rascunho do servidor para enviar e-mail de PT pendente sem PDF final', async () => {
+  it('bloqueia e-mail de PT pendente sem PDF final registrado e não baixa rascunho', async () => {
     const pt = {
       id: 'pt-draft-email',
       titulo: 'PT em rascunho',
@@ -566,7 +565,6 @@ describe('usePts mutation safety', () => {
       status: 'Pendente',
       pdf_file_key: null,
     };
-    const draftBlob = new Blob(['server draft pdf'], { type: 'application/pdf' });
     mockFindOne.mockResolvedValue(pt);
     mockGetPdfAccess.mockResolvedValue({
       entityId: pt.id,
@@ -576,23 +574,18 @@ describe('usePts mutation safety', () => {
       fileKey: null,
       url: null,
     });
-    mockDownloadDraftPdf.mockResolvedValue({
-      blob: draftBlob,
-      filename: 'PT_128_10-07-2026.pdf',
-    });
 
     const { result } = renderHook(() => usePts());
     await waitFor(() => expect(mockFindPaginated).toHaveBeenCalled());
 
     await act(async () => result.current.handleSendEmail(pt.id));
 
-    expect(mockDownloadDraftPdf).toHaveBeenCalledWith(pt.id);
-    expect(result.current.isMailModalOpen).toBe(true);
-    expect(result.current.selectedDoc).toEqual({
-      name: 'PT em rascunho',
-      filename: 'PT_128_10-07-2026.pdf',
-      base64: 'draft-base64-payload',
-    });
+    expect(mockDownloadDraftPdf).not.toHaveBeenCalled();
+    expect(result.current.isMailModalOpen).toBe(false);
+    expect(result.current.selectedDoc).toBeNull();
+    expect(toast.warning).toHaveBeenCalledWith(
+      'Emita o PDF final governado antes de enviar esta PT por e-mail.',
+    );
   });
 
   it('bloqueia e-mail de PT encerrada sem PDF final registrado', async () => {
@@ -621,7 +614,9 @@ describe('usePts mutation safety', () => {
     expect(mockDownloadDraftPdf).not.toHaveBeenCalled();
     expect(result.current.isMailModalOpen).toBe(false);
     expect(result.current.selectedDoc).toBeNull();
-    expect(toast.warning).toHaveBeenCalled();
+    expect(toast.warning).toHaveBeenCalledWith(
+      'Emita o PDF final governado antes de enviar esta PT por e-mail.',
+    );
   });
 
   it('só emite o PDF final no servidor após confirmar a primeira emissão', async () => {

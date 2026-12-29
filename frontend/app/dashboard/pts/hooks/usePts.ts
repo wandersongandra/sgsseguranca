@@ -18,7 +18,6 @@ import { toast } from 'sonner';
 import { handleApiError } from '@/lib/error-handler';
 import { openPdfForPrint, openUrlInNewTab } from '@/lib/print-utils';
 import { isAiEnabled } from '@/lib/featureFlags';
-import { blobToDataUrl } from '@/lib/pdf/pdfFile';
 import { fetchGovernedPdfBlob } from '@/lib/pdf/fetchGovernedPdfBlob';
 import {
   canIssueInitialPtFinalPdf,
@@ -116,12 +115,6 @@ function buildPreApprovalAuditPayload(
   };
 }
 
-async function blobToRawBase64(blob: Blob): Promise<string> {
-  const dataUrl = await blobToDataUrl(blob);
-  const commaIndex = dataUrl.indexOf(',');
-  return commaIndex >= 0 ? dataUrl.slice(commaIndex + 1) : dataUrl;
-}
-
 function reportUnavailableFinalPtPdf(ptId: string, cause: string) {
   const message = [
     `PT ${ptId}: ${cause}.`,
@@ -212,7 +205,6 @@ export function usePts() {
   const [selectedDoc, setSelectedDoc] = useState<{
     name: string;
     filename: string;
-    base64?: string;
     storedDocument?: {
       documentId: string;
       documentType: string;
@@ -701,37 +693,20 @@ export function usePts() {
         toast.info('Preparando documento...');
         const pt = pts.find((item) => item.id === id) || (await ptsService.findOne(id));
         const access = await ptsService.getPdfAccess(pt.id);
-        if (hasStoredPtFinalPdf(access)) {
-          setSelectedDoc({
-            name: pt.titulo,
-            filename: access.originalName || buildPtFilename(pt),
-            storedDocument: {
-              documentId: pt.id,
-              documentType: 'PT',
-            },
-          });
-          setIsMailModalOpen(true);
+        if (!hasStoredPtFinalPdf(access)) {
+          toast.warning('Emita o PDF final governado antes de enviar esta PT por e-mail.');
           return;
         }
 
-        const resolution = resolvePtPdfActionAccess(pt.status, pt.pdf_file_key, access);
-        if (resolution.mode === 'draft') {
-          const { blob, filename } = await ptsService.downloadDraftPdf(pt.id);
-          const base64 = await blobToRawBase64(blob);
-          setSelectedDoc({
-            name: pt.titulo,
-            filename: filename || buildPtFilename(pt),
-            base64,
-          });
-          setIsMailModalOpen(true);
-          return;
-        }
-
-        toast.warning(
-          resolution.mode === 'unavailable'
-            ? resolution.message
-            : 'Emita o PDF final governado antes de enviar esta PT por e-mail.',
-        );
+        setSelectedDoc({
+          name: pt.titulo,
+          filename: access.originalName || buildPtFilename(pt),
+          storedDocument: {
+            documentId: pt.id,
+            documentType: 'PT',
+          },
+        });
+        setIsMailModalOpen(true);
       } catch (error) {
         handleApiError(error, 'Email');
       }

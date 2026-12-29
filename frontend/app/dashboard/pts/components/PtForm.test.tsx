@@ -358,6 +358,7 @@ describe('PtForm', () => {
     mockToastError.mockClear();
     mockLoggerError.mockClear();
     getPtPdfAccess.mockReset();
+    downloadPtDraftPdf.mockReset();
     mockSendStoredDocument.mockReset();
     mockSendUploadedDocument.mockReset();
     searchParamsGet.mockImplementation(() => null);
@@ -1066,7 +1067,7 @@ describe('PtForm', () => {
     );
   });
 
-  it('envia prévia em rascunho do servidor por e-mail quando PT pendente não tem PDF final', async () => {
+  it('bloqueia envio por e-mail quando PT pendente não tem PDF final emitido', async () => {
     findPt.mockResolvedValue({
       ...makePtFixture('pt-draft-mail', 'company-1', 'site-a'),
       status: 'Pendente',
@@ -1082,13 +1083,54 @@ describe('PtForm', () => {
       fireEvent.click(emailButton);
     });
 
-    await waitFor(() => expect(downloadPtDraftPdf).toHaveBeenCalledWith('pt-draft-mail'));
+    await waitFor(() => expect(getPtPdfAccess).toHaveBeenCalledWith('pt-draft-mail'));
+    expect(mockToastError).toHaveBeenCalledWith(
+      'Emita o PDF final governado antes de enviar esta PT por e-mail.',
+    );
+    expect(downloadPtDraftPdf).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Confirmar envio modal' })).not.toBeInTheDocument();
+    expect(mockSendUploadedDocument).not.toHaveBeenCalled();
+    expect(mockSendStoredDocument).not.toHaveBeenCalled();
+  });
+
+  it('envia o documento armazenado por e-mail quando a PT possui PDF final emitido', async () => {
+    findPt.mockResolvedValue({
+      ...makePtFixture('pt-final-mail', 'company-1', 'site-a'),
+      status: 'Encerrada',
+      pdf_file_key: 'documents/company-1/pts/sites/site-a/pt-final-mail/pt-final.pdf',
+    });
+    getPtPdfAccess.mockResolvedValue({
+      entityId: 'pt-final-mail',
+      hasFinalPdf: true,
+      availability: 'ready',
+      message: 'PDF final disponível.',
+      fileKey: 'documents/company-1/pts/sites/site-a/pt-final-mail/pt-final.pdf',
+      folderPath: 'documents/company-1/pts/sites/site-a/pt-final-mail',
+      originalName: 'pt-final.pdf',
+      url: 'https://storage.sgs.invalid/pt-final.pdf',
+    });
+
+    render(<PtForm id="pt-final-mail" />);
+    await waitFor(() => expect(screen.queryByText('Carregando PT')).not.toBeInTheDocument());
+    const emailButton = await screen.findByRole('button', { name: 'Enviar por e-mail' });
+
+    expect(emailButton).toBeEnabled();
+    await act(async () => {
+      fireEvent.click(emailButton);
+    });
+
     const confirmButton = await screen.findByRole('button', { name: 'Confirmar envio modal' });
     await act(async () => {
       fireEvent.click(confirmButton);
     });
-    expect(mockSendUploadedDocument).toHaveBeenCalledTimes(1);
-    expect(mockSendStoredDocument).not.toHaveBeenCalled();
+
+    expect(downloadPtDraftPdf).not.toHaveBeenCalled();
+    expect(mockSendStoredDocument).toHaveBeenCalledWith(
+      'pt-final-mail',
+      'PT',
+      'seguranca@empresa.test',
+    );
+    expect(mockSendUploadedDocument).not.toHaveBeenCalled();
   });
 
   it('desabilita o envio por e-mail quando a PT encerrada não possui artefato final armazenado', async () => {
@@ -1104,6 +1146,8 @@ describe('PtForm', () => {
 
     expect(emailButton).toBeDisabled();
     expect(downloadPtDraftPdf).not.toHaveBeenCalled();
+    expect(mockSendStoredDocument).not.toHaveBeenCalled();
+    expect(mockSendUploadedDocument).not.toHaveBeenCalled();
   });
 
   it('mantém obra removida disponível com "(removido)" até ser desselecionada', async () => {
