@@ -764,7 +764,7 @@ async function main() {
         categoria_risco: 'Alto',
         prioridade: 'Alta',
         medidas_prevencao:
-          'Linha de vida, isolamento da area e conferencia de ancoragem',
+          'Linha de vida, isolamento da área e conferência de ancoragem',
         responsavel: 'Líder de manutenção',
         prazo: isoOffset(86400000),
         status_acao: 'Em andamento',
@@ -775,8 +775,8 @@ async function main() {
       {
         id: '2',
         apr_id: 'apr-homolog-001',
-        atividade: 'Intervencao em painel',
-        agente_ambiental: 'Choque eletrico',
+        atividade: 'Intervenção em painel',
+        agente_ambiental: 'Choque elétrico',
         condicao_perigosa: 'Circuito energizado',
         fonte_circunstancia: 'Painel de comando',
         lesao: 'Queimaduras e parada cardiorrespiratória',
@@ -785,7 +785,7 @@ async function main() {
         score_risco: 10,
         categoria_risco: 'Alto',
         prioridade: 'Alta',
-        medidas_prevencao: 'Bloqueio, etiquetagem e ausencia de tensao',
+        medidas_prevencao: 'Bloqueio, etiquetagem e ausência de tensão',
         responsavel: 'Técnico eletricista',
         prazo: isoOffset(2 * 86400000),
         status_acao: 'Pendente validação',
@@ -980,9 +980,10 @@ async function main() {
     objetivo_entrada:
       'Inspeção visual de soldas internas e reparo pontual com bloqueio de energias.',
     data_hora_inicio: FROZEN_CLOCK_ISO,
-    data_hora_fim: isoOffset(11 * 3600000),
+    data_hora_fim: isoOffset(10 * 3600000),
     aprovado_por_id: 'USR-002',
-    aprovado_em: isoOffset(-3 * 3600000),
+    aprovado_por: { nome: 'Responsável Sintético 01' },
+    aprovado_em: isoOffset(-10 * 60000),
     status: 'Encerrada',
     company_id: 'EMP-001',
     company: {
@@ -1003,14 +1004,14 @@ async function main() {
       {
         id: 'USR-002',
         nome: 'Responsável Sintético 01',
-        funcao: 'Supervisor de Entrada NR-33',
+        funcao: 'Engenheiro de Segurança do Trabalho',
       },
     ],
     vigias: [
       {
         id: 'USR-005',
         nome: 'Vigia Sintético 05',
-        funcao: 'Vigia NR-33',
+        funcao: 'Técnico em Segurança do Trabalho',
       },
     ],
     executantes: [
@@ -1043,7 +1044,8 @@ async function main() {
       {
         id: 'pet-m1',
         tipo: 'inicial',
-        hora: '07:45',
+        hora: '08:40',
+        registrado_em: isoOffset(-20 * 60000),
         oxigenio: 20.9,
         inflamaveis_lel: 0,
         co: 2,
@@ -1056,15 +1058,16 @@ async function main() {
       {
         id: 'pet-m2',
         tipo: 'durante',
-        hora: '11:30',
+        hora: '14:30',
+        registrado_em: isoOffset(330 * 60000),
         oxigenio: 20.8,
         inflamaveis_lel: 1,
         co: 1,
         h2s: 0,
         instrumento: 'Detector sintético 01',
         calibracao_valida_ate: '2027-06-01',
-        medido_por_id: 'USR-005',
-        responsavel: 'Vigia Sintético 05',
+        medido_por_id: 'USR-002',
+        responsavel: 'Responsável Sintético 01',
       },
     ],
     prorrogacoes: [
@@ -1073,24 +1076,39 @@ async function main() {
         prorrogado_por_id: 'USR-002',
         prorrogado_por: {
           nome: 'Responsável Sintético 01',
-          funcao: 'Supervisor de Entrada NR-33',
+          funcao: 'Engenheiro de Segurança do Trabalho',
         },
         data_hora_fim_anterior: isoOffset(6 * 3600000),
-        nova_data_hora_fim: isoOffset(11 * 3600000),
+        nova_data_hora_fim: isoOffset(10 * 3600000),
         mesmas_atividades_e_riscos: true,
-        intervalos_parada_retomada: 'Pausa 12h00–13h00 com evacuação total do espaço confinado.',
+        intervalos_parada_retomada:
+          'Pausa 12h00–13h00 com evacuação total do espaço confinado.',
         mesmos_trabalhadores_vigias_supervisores: true,
-        continuidade_e_substituicoes: 'Continuidade com os mesmos trabalhadores, vigia e supervisor.',
+        continuidade_e_substituicoes:
+          'Continuidade com os mesmos trabalhadores, vigia e supervisor.',
         monitoramento_continuo_atmosfera: true,
         presenca_continua_vigia: true,
         medidas_prevencao_reavaliadas: true,
         leitura_id: 'pet-m2',
-        created_at: isoOffset(5 * 3600000),
+        created_at: isoOffset(330 * 60000),
       },
     ],
-    fotos_evidencia: pt.fotos_evidencia,
+    fotos_evidencia: [
+      {
+        ref: 'gst:pt-photo:homolog-antes',
+        legenda: 'Área isolada e sinalizada antes do início',
+        fase: 'antes',
+        uploaded_at: isoOffset(-15 * 60000),
+      },
+      {
+        ref: 'gst:pt-photo:homolog-depois',
+        legenda: 'Área limpa e desmobilizada após a atividade',
+        fase: 'depois',
+        uploaded_at: isoOffset(570 * 60000),
+      },
+    ],
     encerrado_por: { nome: 'Responsável Sintético 01' },
-    data_hora_real_fim: isoOffset(10 * 3600000),
+    data_hora_real_fim: isoOffset(585 * 60000),
     condicao_area_encerramento: 'Limpa e liberada',
     motivo_encerramento: 'Atividades concluídas',
     observacoes_encerramento:
@@ -1098,7 +1116,7 @@ async function main() {
     trabalho_espaco_confinado_checklist: buildHomologPtChecklist(
       'trabalho_espaco_confinado_checklist',
       {
-        oxigenio_faixa: {
+        oxigenio_faixa_nr33: {
           resposta: 'Sim',
           justificativa: 'O2 medido em 20,9% com detector calibrado.',
         },
@@ -1130,7 +1148,8 @@ async function main() {
       {
         servico_quente_espaco_confinado: {
           resposta: 'Sim',
-          justificativa: 'Trabalho a quente integrado nesta PET conforme NR-33.',
+          justificativa:
+            'Trabalho a quente integrado nesta PET conforme NR-33.',
         },
       },
     ),
@@ -2078,16 +2097,48 @@ async function main() {
   };
 
   const petSignatures = [
-    ...ptSignatures,
+    {
+      type: 'drawn',
+      user_id: 'USR-002',
+      user: {
+        nome: 'Responsável Sintético 01',
+        funcao: 'Engenheiro de Segurança do Trabalho',
+      },
+      created_at: isoOffset(-25 * 60000),
+      signed_at: isoOffset(-25 * 60000),
+      signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
+    },
     {
       type: 'drawn',
       user_id: 'USR-005',
       user: {
         nome: 'Vigia Sintético 05',
-        funcao: 'Vigia NR-33',
+        funcao: 'Técnico em Segurança do Trabalho',
       },
-      created_at: FROZEN_CLOCK_ISO,
-      signed_at: FROZEN_CLOCK_ISO,
+      created_at: isoOffset(-23 * 60000),
+      signed_at: isoOffset(-23 * 60000),
+      signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
+    },
+    {
+      type: 'drawn',
+      user_id: 'USR-003',
+      user: {
+        nome: 'Pessoa Fictícia 03',
+        funcao: 'Caldeireiro',
+      },
+      created_at: isoOffset(-21 * 60000),
+      signed_at: isoOffset(-21 * 60000),
+      signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
+    },
+    {
+      type: 'drawn',
+      user_id: 'USR-004',
+      user: {
+        nome: 'Pessoa Fictícia 04',
+        funcao: 'Soldador',
+      },
+      created_at: isoOffset(-18 * 60000),
+      signed_at: isoOffset(-18 * 60000),
       signature_data: SYNTHETIC_SIGNATURE_DATA_URL,
     },
   ];
@@ -2325,8 +2376,12 @@ async function main() {
   const petDraft = {
     ...pet,
     status: 'Pendente',
+    data_hora_fim: isoOffset(6 * 3600000),
     aprovado_por_id: undefined,
+    aprovado_por: undefined,
     aprovado_em: undefined,
+    medicoes_atmosfericas: pet.medicoes_atmosfericas.slice(0, 1),
+    fotos_evidencia: pet.fotos_evidencia.slice(0, 1),
     prorrogacoes: [],
     encerrado_por: undefined,
     data_hora_real_fim: undefined,

@@ -295,6 +295,10 @@ export class PtResponseDto {
   aprovado_por_id?: string | null;
 
   @Expose()
+  @Type(() => UserResponseDto)
+  aprovado_por?: UserResponseDto;
+
+  @Expose()
   aprovado_em?: Date | null;
 
   @Expose()
@@ -302,6 +306,10 @@ export class PtResponseDto {
 
   @Expose()
   reprovado_por_id?: string | null;
+
+  @Expose()
+  @Type(() => UserResponseDto)
+  reprovado_por?: UserResponseDto;
 
   @Expose()
   reprovado_em?: Date | null;

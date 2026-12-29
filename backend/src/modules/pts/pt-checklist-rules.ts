@@ -148,6 +148,8 @@ export const LEGACY_PT_QUESTIONS: Readonly<
       'O espaço foi vaporizado? Se sim, foi permitido esfriar?',
     epi_especial:
       'São permitidas roupas/EPIs especiais (botas, uniformes químicos, óculos etc.)?',
+    oxigenio_faixa:
+      'O oxigênio estava pelo menos a 19,5% e não ultrapassou 23,5%?',
   },
 };
 
@@ -781,10 +783,10 @@ export const PT_CHECKLIST_CATALOG: Record<
     },
     {
       checklist: 'trabalho_espaco_confinado_checklist',
-      id: 'oxigenio_faixa',
+      id: 'oxigenio_faixa_nr33',
       section: 'Teste de atmosfera',
       kind: 'control',
-      pergunta: 'O oxigênio estava pelo menos a 19,5% e não ultrapassou 23,5%?',
+      pergunta: 'O oxigênio estava pelo menos a 19,5% e não ultrapassou 23,0%?',
     },
     {
       checklist: 'trabalho_espaco_confinado_checklist',

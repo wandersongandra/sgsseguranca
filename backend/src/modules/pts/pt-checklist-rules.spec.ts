@@ -82,9 +82,11 @@ describe('pt-checklist-rules', () => {
     expect(confinedIds).not.toContain('pt_quente_emitida');
     expect(confinedIds).not.toContain('espaco_vaporizado');
     expect(confinedIds).not.toContain('epi_especial');
+    expect(confinedIds).not.toContain('oxigenio_faixa');
     expect(confinedIds).toContain('espaco_vaporizado_ocorreu');
     expect(confinedIds).toContain('espaco_vaporizado_resfriado');
     expect(confinedIds).toContain('epi_especial_disponivel');
+    expect(confinedIds).toContain('oxigenio_faixa_nr33');
   });
 
   describe('classificação kind × resposta', () => {
@@ -438,11 +440,12 @@ describe('pt-checklist-rules', () => {
       ).toBe('blocked');
     });
 
-    it('trata pt_quente_emitida, espaco_vaporizado e epi_especial como itens legados legíveis mas bloqueantes para nova aprovação', () => {
+    it('trata pt_quente_emitida, espaco_vaporizado, epi_especial e oxigenio_faixa como itens legados legíveis mas bloqueantes para nova aprovação', () => {
       for (const legacyId of [
         'pt_quente_emitida',
         'espaco_vaporizado',
         'epi_especial',
+        'oxigenio_faixa',
       ]) {
         expect(
           isLegacyPtQuestionId('trabalho_espaco_confinado_checklist', legacyId),

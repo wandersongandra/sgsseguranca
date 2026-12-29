@@ -685,14 +685,18 @@ describe('drawPtBlueprint (server generator)', () => {
             },
           ],
         },
+        aprovado_por_id: 'sup-1',
+        aprovado_por: { nome: 'Carlos Supervisor' },
         supervisores_entrada: [
           {
             id: 'sup-1',
             nome: 'Carlos Supervisor',
-            funcao: 'Supervisor NR-33',
+            funcao: 'Engenheiro de Segurança do Trabalho',
           },
         ],
-        vigias: [{ id: 'vig-1', nome: 'Bruno Vigia', funcao: 'Vigia' }],
+        vigias: [
+          { id: 'vig-1', nome: 'Bruno Vigia', funcao: 'Técnico em Segurança' },
+        ],
         executantes: [
           { id: 'exec-1', nome: 'Marcos Silva', funcao: 'Caldeireiro' },
         ],
@@ -701,6 +705,7 @@ describe('drawPtBlueprint (server generator)', () => {
             id: 'm-init',
             tipo: 'inicial',
             hora: '08:05',
+            registrado_em: '2026-06-15T11:05:00.000Z',
             oxigenio: 20.9,
             inflamaveis_lel: 0,
             co: 0,
@@ -710,10 +715,28 @@ describe('drawPtBlueprint (server generator)', () => {
             medido_por_id: 'sup-1',
             responsavel: 'Carlos Supervisor',
           },
+          {
+            id: 'm-ext-1',
+            tipo: 'durante',
+            hora: '15:30',
+            registrado_em: '2026-06-15T18:30:00.000Z',
+            oxigenio: 20.8,
+            inflamaveis_lel: 0,
+            co: 1,
+            h2s: 0,
+            instrumento: 'Detector MultiGás',
+            calibracao_valida_ate: '2026-12-31',
+            medido_por_id: 'sup-1',
+            responsavel: 'Carlos Supervisor',
+          },
         ],
         prorrogacoes: [
           {
-            prorrogado_por: { nome: 'Carlos Supervisor' },
+            prorrogado_por_id: 'sup-1',
+            prorrogado_por: {
+              nome: 'Carlos Supervisor',
+              funcao: 'Engenheiro de Segurança do Trabalho',
+            },
             data_hora_fim_anterior: '2026-06-15T16:00:00.000Z',
             nova_data_hora_fim: '2026-06-15T18:00:00.000Z',
             mesmas_atividades_e_riscos: true,
@@ -723,6 +746,8 @@ describe('drawPtBlueprint (server generator)', () => {
             monitoramento_continuo_atmosfera: true,
             presenca_continua_vigia: true,
             medidas_prevencao_reavaliadas: true,
+            leitura_id: 'm-ext-1',
+            created_at: '2026-06-15T18:30:00.000Z',
           },
         ],
       },
@@ -731,16 +756,19 @@ describe('drawPtBlueprint (server generator)', () => {
           user_id: 'sup-1',
           type: 'drawn',
           signed_at: '2026-06-15T08:00:00.000Z',
+          user: { nome: 'Carlos Supervisor', funcao: 'Outro Cargo Divergente' },
         },
         {
           user_id: 'vig-1',
           type: 'drawn',
           signed_at: '2026-06-15T08:01:00.000Z',
+          user: { nome: 'Bruno Vigia', funcao: 'Técnico em Segurança' },
         },
         {
           user_id: 'exec-1',
           type: 'drawn',
           signed_at: '2026-06-15T08:02:00.000Z',
+          user: { nome: 'Marcos Silva', funcao: 'Eletricista' },
         },
       ],
       'PET-2026-015',
@@ -761,6 +789,40 @@ describe('drawPtBlueprint (server generator)', () => {
         }),
       ]),
     );
+    const emergencyFields =
+      findMetadataGridCall('Emergência, resgate e EPIs')?.[2] ?? [];
+    expect(emergencyFields.some((f) => f.label === 'Vigia NR-33')).toBe(false);
+
+    const approvalFields =
+      findMetadataGridCall('Cadeia de aprovação')?.[2] ?? [];
+    expect(approvalFields).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          label: 'Aprovado por',
+          value: 'Carlos Supervisor',
+        }),
+      ]),
+    );
+    expect(approvalFields.some((f) => String(f.label).includes('(ID)'))).toBe(
+      false,
+    );
+
+    const readingsGrid =
+      findMetadataGridCall('Controle atmosférico e monitoramento')?.[2] ?? [];
+    expect(readingsGrid).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          label: 'Limites NR-33 / NR-15',
+          value:
+            'O₂ de 19,5% a 23,0% · inflamáveis abaixo de 10% do LIE · CO até 39 ppm · H₂S até 8 ppm',
+        }),
+      ]),
+    );
+    const readingsTable = findAutoTableCall('Medições atmosféricas (NR-33)');
+    expect(readingsTable?.head[0]).toContain('Data / Hora');
+    expect(String(readingsTable?.body[0]?.[2])).toBe('15/06/2026 08:05');
+    expect(String(readingsTable?.body[0]?.[3])).toBe('20,9');
+
     const closureFields =
       findMetadataGridCall('Encerramento e devolução da área')?.[2] ?? [];
     expect(closureFields).toEqual(
@@ -792,14 +854,110 @@ describe('drawPtBlueprint (server generator)', () => {
     expect(
       findAutoTableCall('Perigos identificados e medidas de controle (NR-33)'),
     ).toBeDefined();
-    expect(
-      findAutoTableCall('Prorrogações da PET (NR-33 item 33.5.12.1)'),
-    ).toBeDefined();
-    expect(drawStandardClosingBlock).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        subtitle: 'Confira esta PET pelo QR Code ou pelo link.',
-      }),
+    const extensionsTable = findAutoTableCall(
+      'Prorrogações da PET (NR-33 item 33.5.12.1)',
     );
+    expect(extensionsTable).toBeDefined();
+    const extJoined = (extensionsTable?.body ?? [])
+      .flat()
+      .map((cell) => String(cell))
+      .join(' | ');
+    expect(extJoined).not.toContain('m-ext-1');
+    expect(extJoined).not.toContain('->');
+    expect(extJoined).toContain('de 15/06/2026 13:00 até 15/06/2026 15:00');
+    expect(extJoined).toContain('O₂ 20,8%');
+
+    const closingCall = drawStandardClosingBlock.mock.calls.at(-1)?.[1];
+    expect(closingCall?.subtitle).toBe(
+      'Confira esta PET pelo QR Code ou pelo link.',
+    );
+    expect(closingCall?.signatures.map((s) => s.role)).toEqual([
+      'Engenheiro de Segurança do Trabalho',
+      'Técnico em Segurança',
+      'Caldeireiro',
+    ]);
+  });
+
+  it('usa data de aprovação no cabeçalho da PET e nome do aprovador sem ID na PT comum', async () => {
+    const prevTz = process.env.TZ;
+    process.env.TZ = 'UTC';
+    try {
+      const petPdf = await generateOfficialPtPdf(
+        {
+          ...basePt,
+          espaco_confinado: true,
+          status: 'Encerrada',
+          data_hora_inicio: '2026-06-15T12:00:00.000Z',
+          aprovado_em: '2026-06-15T11:50:00.000Z',
+          aprovado_por_id: 'uuid-aprovador-1',
+          aprovado_por: { nome: 'Carlos Supervisor' },
+          identificacao_espaco_confinado: 'Tanque T-01',
+          objetivo_entrada: 'Inspeção',
+          supervisores_entrada: [{ id: 'sup-1', nome: 'Carlos Supervisor' }],
+          vigias: [{ id: 'vig-1', nome: 'Bruno Vigia' }],
+          executantes: [{ id: 'exec-1', nome: 'Marcos Silva' }],
+          medicoes_atmosfericas: [
+            {
+              id: 'm1',
+              tipo: 'inicial',
+              registrado_em: '2026-06-15T11:40:00.000Z',
+              oxigenio: 20.9,
+              inflamaveis_lel: 0,
+              co: 0,
+              h2s: 0,
+              instrumento: 'MX6',
+              responsavel: 'Carlos Supervisor',
+            },
+          ],
+        },
+        [],
+        {
+          code: 'PT-2026-015',
+          validationCode: 'PT-2026-015',
+          validationUrl:
+            'https://example.com/validar/PT-2026-015?token=tok-pet',
+          isDraft: false,
+        },
+      );
+      expect(petPdf.buffer.length).toBeGreaterThan(0);
+
+      jest.clearAllMocks();
+      await drawPtBlueprint(
+        makeTestContext(),
+        makeAutoTableMock(),
+        {
+          ...basePt,
+          espaco_confinado: false,
+          status: 'Aprovada',
+          aprovado_por_id: 'uuid-aprovador-raw',
+          aprovado_por: { nome: 'Eng. Paula Aprovadora' },
+          aprovado_em: '2026-06-15T11:50:00.000Z',
+        },
+        [],
+        'PT-ORD-APPROVER',
+        'https://example.com/validar/PT-ORD-APPROVER?token=tok-ord',
+      );
+      const ordApprovalFields =
+        findMetadataGridCall('Cadeia de aprovação')?.[2] ?? [];
+      expect(ordApprovalFields).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            label: 'Aprovado por',
+            value: 'Eng. Paula Aprovadora',
+          }),
+        ]),
+      );
+      expect(
+        ordApprovalFields.some((f) =>
+          String(f.value).includes('uuid-aprovador'),
+        ),
+      ).toBe(false);
+    } finally {
+      if (prevTz === undefined) {
+        delete process.env.TZ;
+      } else {
+        process.env.TZ = prevTz;
+      }
+    }
   });
 });

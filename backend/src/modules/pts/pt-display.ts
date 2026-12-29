@@ -257,10 +257,20 @@ export function getAtmosphericReadingViolations(
   return violations;
 }
 
+function formatBrDecimal(value: number, minOneDecimal = false): string {
+  const text =
+    minOneDecimal && Number.isInteger(value * 10)
+      ? value.toFixed(1)
+      : String(value);
+  return text.replace('.', ',');
+}
+
 export function formatPetAirLimitsSummary(
   limits: PetEffectiveLimits = resolvePetLimits(null),
 ): string {
   const lelText =
-    limits.maxLelPercent <= 0 ? '0%' : `< ${limits.maxLelPercent}%`;
-  return `O₂ ${limits.o2MinPercent}%–${limits.o2MaxPercent}% | Inflamáveis ${lelText} LIE | CO ≤ ${limits.maxCoPpm} ppm | H₂S ≤ ${limits.maxH2sPpm} ppm`;
+    limits.maxLelPercent <= 0
+      ? 'inflamáveis 0% do LIE'
+      : `inflamáveis abaixo de ${formatBrDecimal(limits.maxLelPercent)}% do LIE`;
+  return `O₂ de ${formatBrDecimal(limits.o2MinPercent, true)}% a ${formatBrDecimal(limits.o2MaxPercent, true)}% · ${lelText} · CO até ${formatBrDecimal(limits.maxCoPpm)} ppm · H₂S até ${formatBrDecimal(limits.maxH2sPpm)} ppm`;
 }

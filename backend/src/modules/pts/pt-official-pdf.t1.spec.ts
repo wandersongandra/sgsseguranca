@@ -250,20 +250,54 @@ describe('T1 & T5 PT Pilot Fidelity (server generator)', () => {
       espaco_confinado: true,
       identificacao_espaco_confinado: 'Tanque TQ-07 Subterrâneo',
       objetivo_entrada: 'Inspeção de revestimento interno e válvulas',
-      aprovado_em: '2026-04-10T07:55:00.000Z',
+      data_hora_inicio: '2026-04-10T12:00:00.000Z',
+      data_hora_fim: '2026-04-10T20:00:00.000Z',
+      aprovado_por_id: 'user-resp-1',
+      aprovado_por: { nome: 'Eng. Carlos Alberto Pereira' },
+      aprovado_em: '2026-04-10T11:50:00.000Z',
       motivo_encerramento: 'Atividades concluídas',
       supervisores_entrada: [
         {
           id: 'user-resp-1',
           nome: 'Eng. Carlos Alberto Pereira',
-          funcao: 'Supervisor de Entrada NR-33',
+          funcao: 'Engenheiro de Segurança do Trabalho',
         },
       ],
       vigias: [
         {
           id: 'vig-1',
           nome: 'Lucas Henrique Dias',
-          funcao: 'Vigia NR-33',
+          funcao: 'Técnico em Segurança',
+        },
+      ],
+      medicoes_atmosfericas: [
+        {
+          id: 'med-1',
+          tipo: 'inicial',
+          hora: '08:40',
+          registrado_em: '2026-04-10T11:40:00.000Z',
+          oxigenio: 20.9,
+          inflamaveis_lel: 0,
+          co: 1,
+          h2s: 0,
+          instrumento: 'Detector MX6-PILOT',
+          calibracao_valida_ate: '2027-06-01',
+          medido_por_id: 'user-resp-1',
+          responsavel: 'Eng. Carlos Alberto Pereira',
+        },
+        {
+          id: 'med-2',
+          tipo: 'durante',
+          hora: '15:30',
+          registrado_em: '2026-04-10T18:30:00.000Z',
+          oxigenio: 20.8,
+          inflamaveis_lel: 0,
+          co: 0,
+          h2s: 0,
+          instrumento: 'Detector MX6-PILOT',
+          calibracao_valida_ate: '2027-06-01',
+          medido_por_id: 'user-resp-1',
+          responsavel: 'Eng. Carlos Alberto Pereira',
         },
       ],
       prorrogacoes: [
@@ -272,10 +306,10 @@ describe('T1 & T5 PT Pilot Fidelity (server generator)', () => {
           prorrogado_por_id: 'user-resp-1',
           prorrogado_por: {
             nome: 'Eng. Carlos Alberto Pereira',
-            funcao: 'Supervisor de Entrada NR-33',
+            funcao: 'Engenheiro de Segurança do Trabalho',
           },
-          data_hora_fim_anterior: '2026-04-10T16:00:00.000Z',
-          nova_data_hora_fim: '2026-04-10T17:00:00.000Z',
+          data_hora_fim_anterior: '2026-04-10T20:00:00.000Z',
+          nova_data_hora_fim: '2026-04-10T22:00:00.000Z',
           mesmas_atividades_e_riscos: true,
           intervalos_parada_retomada: 'Intervalo 12h-13h com saída da equipe',
           mesmos_trabalhadores_vigias_supervisores: true,
@@ -283,8 +317,8 @@ describe('T1 & T5 PT Pilot Fidelity (server generator)', () => {
           monitoramento_continuo_atmosfera: true,
           presenca_continua_vigia: true,
           medidas_prevencao_reavaliadas: true,
-          leitura_id: 'med-1',
-          created_at: '2026-04-10T15:30:00.000Z',
+          leitura_id: 'med-2',
+          created_at: '2026-04-10T18:30:00.000Z',
         },
       ],
     });
@@ -296,8 +330,8 @@ describe('T1 & T5 PT Pilot Fidelity (server generator)', () => {
         type: 'drawn',
         signature_data:
           'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
-        signed_at: '2026-04-10T07:51:00.000Z',
-        user: { nome: 'Lucas Henrique Dias', funcao: 'Vigia NR-33' },
+        signed_at: '2026-04-10T11:45:00.000Z',
+        user: { nome: 'Lucas Henrique Dias', funcao: 'Técnico em Segurança' },
       },
     ];
     const validationUrl =
@@ -312,14 +346,22 @@ describe('T1 & T5 PT Pilot Fidelity (server generator)', () => {
 
     for (const expected of [
       'PERMISSÃO DE ENTRADA E TRABALHO (PET)',
+      'Emissão: 10/04/2026 08:50',
       'Tanque TQ-07 Subterrâneo',
       'Inspeção de revestimento interno e válvulas',
       'SUPERVISORES DE ENTRADA (1)',
       'VIGIAS DESIGNADOS (1)',
       'Lucas Henrique Dias',
       'Detector MX6-PILOT',
+      '10/04/2026 08:40',
+      '20,9',
+      'O2 de 19,5% a 23,0%',
+      'inflamáveis abaixo de 10% do LIE',
       'PRORROGAÇÕES DA PET (NR-33 ITEM 33.5.12.1)',
+      'de 10/04/2026 17:00 até 10/04/2026 19:00',
       'Intervalo 12h-13h com saída da equipe',
+      'APROVADO POR',
+      'Eng. Carlos Alberto Pereira',
       'MOTIVO DO ENCERRAMENTO (NR-33)',
       'Atividades concluídas',
       'Confira esta PET pelo QR Code ou pelo link.',
@@ -327,8 +369,20 @@ describe('T1 & T5 PT Pilot Fidelity (server generator)', () => {
       expect(text).toContain(expected);
     }
 
+    expect(text).not.toContain('VIGIA NR-33');
+    expect(text).not.toContain('APROVADO POR (ID)');
+    expect(text).not.toContain('user-resp-1');
+    expect(text).not.toContain('med-2');
+    expect(text).not.toContain('<= 39 ppm');
+
     const { text: draftPetText } = await renderPtAndCollectText(
-      { ...pet, status: 'Pendente' },
+      {
+        ...pet,
+        status: 'Pendente',
+        aprovado_em: undefined,
+        aprovado_por: undefined,
+        aprovado_por_id: undefined,
+      },
       [],
       validationUrl,
       true,

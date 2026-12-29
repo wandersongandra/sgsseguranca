@@ -73,6 +73,33 @@ function formatPtDateTime(value?: string | Date | null): string {
   return formatBrDateTime(value, { defaultMidnightForDateOnly: true });
 }
 
+function formatPtDecimal(value?: number | null): string {
+  if (value === undefined || value === null || !Number.isFinite(value)) {
+    return '-';
+  }
+  return String(value).replace('.', ',');
+}
+
+function formatPtReadingDateTime(
+  reading: PtPdfAtmosphericReading,
+  pt: PtPdfSource,
+): string {
+  if (reading.registrado_em) {
+    const parsed = new Date(reading.registrado_em);
+    if (!Number.isNaN(parsed.getTime())) {
+      return formatPtDateTime(parsed);
+    }
+  }
+  const timeText = cleanWinAnsi(reading.hora);
+  if (timeText !== '-' && pt.data_hora_inicio) {
+    const datePart = formatBrDate(pt.data_hora_inicio);
+    if (datePart !== '-') {
+      return `${datePart} ${timeText}`;
+    }
+  }
+  return timeText;
+}
+
 function slugifyPtPdfSegment(value: string): string {
   return value
     .normalize('NFD')
@@ -238,9 +265,11 @@ export type PtPdfSource = {
   condicao_area_encerramento?: string | null;
   observacoes_encerramento?: string | null;
   aprovado_por_id?: string | null;
+  aprovado_por?: { nome?: string | null } | null;
   aprovado_em?: string | Date | null;
   aprovado_motivo?: string | null;
   reprovado_por_id?: string | null;
+  reprovado_por?: { nome?: string | null } | null;
   reprovado_em?: string | Date | null;
   reprovado_motivo?: string | null;
   auditado_por_id?: string | null;
@@ -761,12 +790,10 @@ function renderEmergencySection(
   ctx: StandardPdfContext,
   pt: PtPdfSource,
 ): void {
-  const vigiaLabel = pt.vigias?.length
-    ? pt.vigias
-        .map((v) => v.nome)
-        .filter(Boolean)
-        .join(', ')
-    : pt.vigia?.nome || pt.vigia_nome;
+  const showLegacyVigiaField = !pt.espaco_confinado || !pt.vigias?.length;
+  const vigiaLabel = showLegacyVigiaField
+    ? pt.vigia?.nome || pt.vigia_nome
+    : undefined;
   const fireWatchLabel = pt.trabalho_quente
     ? 'Previsto pelo checklist de trabalho a quente'
     : undefined;
@@ -825,13 +852,13 @@ function renderAtmosphericSection(
       {
         label: 'Primeira leitura',
         value: firstReading
-          ? `${cleanWinAnsi(firstReading.hora)} • ${cleanWinAnsi(firstReading.responsavel)}`
+          ? `${formatPtReadingDateTime(firstReading, pt)} • ${cleanWinAnsi(firstReading.responsavel)}`
           : undefined,
       },
       {
         label: 'Última leitura',
         value: lastReading
-          ? `${cleanWinAnsi(lastReading.hora)} • ${cleanWinAnsi(lastReading.responsavel)}`
+          ? `${formatPtReadingDateTime(lastReading, pt)} • ${cleanWinAnsi(lastReading.responsavel)}`
           : undefined,
       },
       {
@@ -848,7 +875,7 @@ function renderAtmosphericSection(
       [
         '#',
         'Tipo',
-        'Hora',
+        'Data / Hora',
         'O2 (%)',
         'LEL (%)',
         'CO (ppm)',
@@ -873,11 +900,11 @@ function renderAtmosphericSection(
       return [
         index + 1,
         tipoShort,
-        cleanWinAnsi(reading.hora),
-        reading.oxigenio ?? '-',
-        reading.inflamaveis_lel ?? '-',
-        reading.co ?? '-',
-        reading.h2s ?? '-',
+        formatPtReadingDateTime(reading, pt),
+        formatPtDecimal(reading.oxigenio),
+        formatPtDecimal(reading.inflamaveis_lel),
+        formatPtDecimal(reading.co),
+        formatPtDecimal(reading.h2s),
         instrumentLabel,
         cleanWinAnsi(reading.responsavel),
       ];
@@ -885,17 +912,17 @@ function renderAtmosphericSection(
     semanticColumns: false,
     overrides: {
       tableWidth,
-      styles: { fontSize: 7.2, cellPadding: 1.9 },
+      styles: { fontSize: 7.0, cellPadding: 1.8 },
       columnStyles: {
         0: { cellWidth: 7 },
-        1: { cellWidth: 16 },
-        2: { cellWidth: 11 },
-        3: { cellWidth: 13 },
-        4: { cellWidth: 13 },
-        5: { cellWidth: 15 },
-        6: { cellWidth: 15 },
+        1: { cellWidth: 14 },
+        2: { cellWidth: 26 },
+        3: { cellWidth: 12 },
+        4: { cellWidth: 12 },
+        5: { cellWidth: 14 },
+        6: { cellWidth: 14 },
         7: { cellWidth: 42 },
-        8: { cellWidth: tableWidth - 132 },
+        8: { cellWidth: tableWidth - 141 },
       },
     },
   });
@@ -968,17 +995,36 @@ function renderPetHazardsSection(
   }
 }
 
-function formatPetExtensionRow(
+function formatExtensionReadingSummary(
+  pt: PtPdfSource,
+  item: PtPdfProrrogacao,
+): string {
+  const matched = item.leitura_id
+    ? (pt.medicoes_atmosfericas ?? []).find((r) => r.id === item.leitura_id)
+    : undefined;
+  if (!matched) {
+    return 'Leitura atmosférica registrada no ato da prorrogação';
+  }
+  return `${formatPtReadingDateTime(matched, pt)} · O₂ ${formatPtDecimal(matched.oxigenio)}% · LIE ${formatPtDecimal(matched.inflamaveis_lel)}% · CO ${formatPtDecimal(matched.co)} ppm · H₂S ${formatPtDecimal(matched.h2s)} ppm`;
+}
+
+function buildPetExtensionRows(
+  pt: PtPdfSource,
   item: PtPdfProrrogacao,
   idx: number,
-): Array<string | number> {
-  const supName = cleanWinAnsi(
-    item.prorrogado_por?.nome || item.prorrogado_por_id || '-',
+): Array<[string, string]> {
+  const supName = cleanWinAnsi(item.prorrogado_por?.nome || '-');
+  const supRole = resolvePtUserJobTitle(
+    item.prorrogado_por_id,
+    pt,
+    item.prorrogado_por?.funcao,
   );
-  const supRole = item.prorrogado_por?.funcao
-    ? ` (${cleanWinAnsi(item.prorrogado_por.funcao)})`
-    : '';
-  const when = item.created_at ? formatPtDateTime(item.created_at) : '-';
+  const registeredBy = supRole
+    ? `${supName} (${cleanWinAnsi(supRole)})`
+    : supName;
+  const registeredAt = item.created_at
+    ? formatPtDateTime(item.created_at)
+    : '-';
   const allConfirmed = Boolean(
     item.mesmas_atividades_e_riscos &&
     item.mesmos_trabalhadores_vigias_supervisores &&
@@ -986,15 +1032,29 @@ function formatPetExtensionRow(
     item.presenca_continua_vigia &&
     item.medidas_prevencao_reavaliadas,
   );
-  const readingText = item.leitura_id
-    ? `Leitura: ${cleanWinAnsi(item.leitura_id)}`
-    : 'Leitura no ato';
   return [
-    idx + 1,
-    `${supName}${supRole}\nEm: ${when}`,
-    `${formatPtDateTime(item.data_hora_fim_anterior)} -> ${formatPtDateTime(item.nova_data_hora_fim)}`,
-    `b) ${cleanWinAnsi(item.intervalos_parada_retomada)}\nd) ${cleanWinAnsi(item.continuidade_e_substituicoes)}`,
-    `${allConfirmed ? 'Todas confirmadas (a,c,e,f,g)' : 'Pendente'}\n${readingText}`,
+    ['Prorrogação', `#${idx + 1}`],
+    ['Registrada por', registeredBy],
+    ['Registrada em', registeredAt],
+    [
+      'Vigência',
+      `de ${formatPtDateTime(item.data_hora_fim_anterior)} até ${formatPtDateTime(item.nova_data_hora_fim)}`,
+    ],
+    ['b) Paradas e retomadas', cleanWinAnsi(item.intervalos_parada_retomada)],
+    [
+      'd) Continuidade e substituições',
+      cleanWinAnsi(item.continuidade_e_substituicoes),
+    ],
+    [
+      'Condições confirmadas',
+      allConfirmed
+        ? 'a) mesmas atividades e riscos; c) mesma equipe; e) monitoramento contínuo; f) vigia contínuo; g) medidas de prevenção reavaliadas'
+        : 'Pendência na confirmação das condições NR-33',
+    ],
+    [
+      'Leitura atmosférica na prorrogação',
+      formatExtensionReadingSummary(pt, item),
+    ],
   ];
 }
 
@@ -1009,26 +1069,17 @@ function renderPetExtensionsSection(
 
   drawStandardAutoTable(ctx, autoTableFn, {
     title: 'Prorrogações da PET (NR-33 item 33.5.12.1)',
-    head: [
-      [
-        '#',
-        'Supervisor / Registro',
-        'Nova vigência',
-        'Parada e retomada / Continuidade (b, d)',
-        'Condições a,c,e,f,g / Leitura',
-      ],
-    ],
-    body: prorrogacoes.map((item, idx) => formatPetExtensionRow(item, idx)),
+    head: [['Campo', 'Registro da prorrogação']],
+    body: prorrogacoes.flatMap((item, idx) =>
+      buildPetExtensionRows(pt, item, idx),
+    ),
     semanticColumns: false,
     overrides: {
       tableWidth: contentWidth,
-      styles: { fontSize: 7.2, cellPadding: 2 },
+      styles: { fontSize: 7.4, cellPadding: 2 },
       columnStyles: {
-        0: { cellWidth: 7 },
-        1: { cellWidth: 36 },
-        2: { cellWidth: 36 },
-        3: { cellWidth: contentWidth - 115 },
-        4: { cellWidth: 36 },
+        0: { cellWidth: 58, fontStyle: 'bold' },
+        1: { cellWidth: contentWidth - 58 },
       },
     },
   });
@@ -1076,13 +1127,11 @@ function renderApprovalChainSection(
   ctx: StandardPdfContext,
   pt: PtPdfSource,
 ): void {
-  if (!pt.aprovado_por_id && !pt.reprovado_por_id) return;
+  const approvedByName = pt.aprovado_por?.nome?.trim();
+  const rejectedByName = pt.reprovado_por?.nome?.trim();
 
   const entries: Array<[boolean, StandardMetadataField]> = [
-    [
-      Boolean(pt.aprovado_por_id),
-      { label: 'Aprovado por (ID)', value: pt.aprovado_por_id },
-    ],
+    [Boolean(approvedByName), { label: 'Aprovado por', value: approvedByName }],
     [
       Boolean(pt.aprovado_em),
       { label: 'Aprovado em', value: formatPtDateTime(pt.aprovado_em) },
@@ -1092,8 +1141,8 @@ function renderApprovalChainSection(
       { label: 'Motivo da aprovação', value: pt.aprovado_motivo },
     ],
     [
-      Boolean(pt.reprovado_por_id),
-      { label: 'Reprovado por (ID)', value: pt.reprovado_por_id },
+      Boolean(rejectedByName),
+      { label: 'Reprovado por', value: rejectedByName },
     ],
     [
       Boolean(pt.reprovado_em),
@@ -1154,22 +1203,27 @@ function renderClosureAndAuditSections(
   renderSecurityAuditSection(ctx, pt);
 }
 
-function resolveSignerPetRoles(
+function resolvePtUserJobTitle(
   userId: string | null | undefined,
   pt?: PtPdfSource,
-): string[] {
-  if (!userId || !pt?.espaco_confinado) return [];
-  const roles: string[] = [];
-  if (pt.supervisores_entrada?.some((u) => u.id === userId)) {
-    roles.push('Supervisor de entrada');
+  fallbackFuncao?: string | null,
+): string {
+  if (userId && pt) {
+    const lists = [
+      pt.supervisores_entrada ?? [],
+      pt.vigias ?? [],
+      pt.executantes ?? [],
+    ];
+    for (const list of lists) {
+      const found = list.find(
+        (person) => person.id === userId && person.funcao?.trim(),
+      );
+      if (found?.funcao?.trim()) {
+        return found.funcao.trim();
+      }
+    }
   }
-  if (pt.vigias?.some((u) => u.id === userId)) {
-    roles.push('Vigia');
-  }
-  if (pt.executantes?.some((u) => u.id === userId)) {
-    roles.push('Trabalhador autorizado');
-  }
-  return roles;
+  return String(fallbackFuncao || '').trim();
 }
 
 function mapSignatureEntries(
@@ -1177,15 +1231,15 @@ function mapSignatureEntries(
   pt?: PtPdfSource,
 ): StandardSignatureEntry[] {
   return signatures.map((signature) => {
-    const userFuncao = String(signature.user?.funcao || '').trim();
-    const petRoles = resolveSignerPetRoles(signature.user_id, pt);
-    const combinedRole = [petRoles.join(' / '), userFuncao]
-      .filter(Boolean)
-      .join(' • ');
+    const role = resolvePtUserJobTitle(
+      signature.user_id,
+      pt,
+      signature.user?.funcao,
+    );
     return {
       label: resolveServerSignatureTypeLabel(signature.type),
       name: cleanWinAnsi(signature.user?.nome || 'Signatário'),
-      role: combinedRole ? cleanWinAnsi(combinedRole) : '',
+      role: role ? cleanWinAnsi(role) : '',
       date: formatPtDateTime(signature.signed_at || signature.created_at),
       imageData: signature.signature_data ?? null,
       signatureType: signature.type ?? undefined,
@@ -1537,13 +1591,18 @@ export async function generateOfficialPtPdf(
   ctx.isDraft = resolved.isDraft;
   const ctxLayout = resolveStandardPdfLayout(ctx);
 
+  const headerDate =
+    pt.espaco_confinado && pt.aprovado_em
+      ? pt.aprovado_em
+      : pt.data_hora_inicio;
+
   const headerOptions: StandardHeaderOptions = {
     title: pt.espaco_confinado
       ? 'PERMISSÃO DE ENTRADA E TRABALHO (PET)'
       : 'PERMISSÃO DE TRABALHO',
     code: resolved.headerCode,
     isDocumentNumber: true,
-    date: formatPtDateTime(pt.data_hora_inicio),
+    date: formatPtDateTime(headerDate),
     status: cleanWinAnsi(pt.status),
     version: '1',
     companyName: resolved.companyName,
