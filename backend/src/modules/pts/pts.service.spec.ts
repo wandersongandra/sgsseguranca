@@ -5018,5 +5018,102 @@ describe('PtsService', () => {
         'Condição não prevista',
       );
     });
+
+    it('não envia a relação prorrogacoes ao save(pt) em extend e finalize para evitar UPDATE nulo sob RLS', async () => {
+      setupPetDependencies();
+      const inicio = new Date(Date.now() - 3_600_000);
+      const fimAtual = new Date(inicio.getTime() + 6 * 3_600_000);
+      const pet = buildValidPetEntity({
+        status: PtStatus.APROVADA,
+        data_hora_inicio: inicio,
+        data_hora_fim: fimAtual,
+        prorrogacoes: [],
+      });
+      ptsRepository.findOne.mockResolvedValue(pet);
+
+      const managerObj = ptsRepository.manager as unknown as {
+        transaction: (
+          cb: (manager: EntityManager) => Promise<unknown>,
+        ) => Promise<unknown>;
+      };
+      const originalTransaction = managerObj.transaction;
+      const saveSnapshots: Array<{ hasProrrogacoes: boolean }> = [];
+      managerObj.transaction = jest.fn((cb) =>
+        originalTransaction((innerManager) => {
+          const innerObj = innerManager as unknown as {
+            getRepository: (entity: unknown) => Record<string, unknown>;
+          };
+          const origGetRepo = innerObj.getRepository.bind(innerManager) as (
+            entity: unknown,
+          ) => Record<string, unknown>;
+          const wrappedManager = {
+            query: (sql: string, params?: unknown[]) =>
+              innerManager.query(sql, params),
+            getRepository: jest.fn((entity: unknown) => {
+              const repo = origGetRepo(entity);
+              if (entity === Pt && typeof repo.save === 'function') {
+                const origSave = repo.save as (arg: Pt) => Promise<Pt>;
+                return {
+                  ...repo,
+                  save: jest.fn((arg: Pt) => {
+                    saveSnapshots.push({
+                      hasProrrogacoes: arg.prorrogacoes !== undefined,
+                    });
+                    return origSave(arg);
+                  }),
+                };
+              }
+              return repo;
+            }),
+          } as unknown as EntityManager;
+          return cb(wrappedManager);
+        }),
+      );
+
+      try {
+        const extended = await service.extend('pet-1', 'sup-1', {
+          nova_data_hora_fim: new Date(
+            inicio.getTime() + 10 * 3_600_000,
+          ).toISOString(),
+          mesmas_atividades_e_riscos: true,
+          intervalos_parada_retomada: '12:00 às 13:00',
+          mesmos_trabalhadores_vigias_supervisores: true,
+          continuidade_e_substituicoes: 'Mesma equipe',
+          monitoramento_continuo_atmosfera: true,
+          presenca_continua_vigia: true,
+          medidas_prevencao_reavaliadas: true,
+          nova_leitura: {
+            hora: '14:00',
+            oxigenio: 20.9,
+            inflamaveis_lel: 0,
+            co: 0,
+            h2s: 0,
+            instrumento: 'MX6',
+            calibracao_valida_ate: '2099-12-31',
+          },
+        });
+        expect(extended.prorrogacoes).toHaveLength(1);
+
+        ptsRepository.findOne.mockResolvedValue(
+          buildValidPetEntity({
+            status: PtStatus.APROVADA,
+            data_hora_inicio: inicio,
+            data_hora_fim: extended.data_hora_fim,
+            prorrogacoes: extended.prorrogacoes,
+          }),
+        );
+        const finalized = await service.finalize('pet-1', 'sup-1', {
+          condicao_area: 'Limpa e liberada',
+          motivo_encerramento: 'Atividades concluídas',
+        });
+        expect(finalized.prorrogacoes).toHaveLength(1);
+        expect(saveSnapshots).toEqual([
+          { hasProrrogacoes: false },
+          { hasProrrogacoes: false },
+        ]);
+      } finally {
+        managerObj.transaction = originalTransaction;
+      }
+    });
   });
 });
