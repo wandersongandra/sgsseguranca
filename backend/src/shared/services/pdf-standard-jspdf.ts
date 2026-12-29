@@ -151,10 +151,15 @@ export type StandardEvidenceGalleryItem = {
   source?: string;
 };
 
-function resolveStandardFieldToneColor(tone?: StandardMetadataFieldTone): Rgb {
+function resolveStandardFieldToneColor(
+  tone?: StandardMetadataFieldTone,
+  variant: StandardPdfVariant = 'standard',
+): Rgb {
   if (tone === 'danger') return [185, 28, 28];
   if (tone === 'warning') return [180, 83, 9];
-  if (tone === 'success') return [21, 128, 61];
+  if (tone === 'success') {
+    return variant === 'pt' ? [22, 101, 52] : [21, 128, 61];
+  }
   if (tone === 'info') return STANDARD_PDF.industrialBlue;
   return STANDARD_PDF.inkDark;
 }
@@ -539,7 +544,7 @@ export function drawStandardSectionBand(
     | 'sectionBandHeight'
     | 'gridLineWidth'
     | 'variant'
-  >,
+  > & { strokeColor?: Rgb },
 ): number {
   const margin = layoutInput?.margin ?? STANDARD_PDF.margin;
   const contentWidth = layoutInput?.contentWidth ?? STANDARD_PDF.contentWidth;
@@ -550,7 +555,7 @@ export function drawStandardSectionBand(
   const isPt = layoutInput?.variant === 'pt';
   const { industrialBlue, white } = STANDARD_PDF;
   doc.setFillColor(...industrialBlue);
-  doc.setDrawColor(...industrialBlue);
+  doc.setDrawColor(...(layoutInput?.strokeColor ?? industrialBlue));
   doc.setLineWidth(gridLineWidth);
   doc.rect(margin, y, contentWidth, sectionBandHeight, 'FD');
   doc.setFont('helvetica', 'bold');
@@ -728,10 +733,6 @@ export function applyStandardInstitutionalHeader(
 
 export function applyStandardDraftWatermark(doc: jsPDF): void {
   const pages = doc.getNumberOfPages();
-  const docWithGState = doc as jsPDF & {
-    GState?: new (opts: { opacity: number }) => unknown;
-    setGState?: (state: unknown) => unknown;
-  };
   const watermarkText = 'RASCUNHO';
   const capHeightMm = 90 * 0.3528 * 0.72;
   const cos45 = Math.SQRT1_2;
@@ -748,12 +749,12 @@ export function applyStandardDraftWatermark(doc: jsPDF): void {
       pageWidth / 2 - (textWidth / 2) * cos45 + (capHeightMm / 2) * cos45;
     const startY =
       pageHeight / 2 + (textWidth / 2) * cos45 + (capHeightMm / 2) * cos45;
-    if (docWithGState.GState) {
-      docWithGState.setGState?.(new docWithGState.GState({ opacity: 0.15 }));
+    if ('setGState' in doc && 'GState' in doc) {
+      doc.setGState(doc.GState({ opacity: 0.15 }));
     }
     doc.text(watermarkText, startX, startY, { angle: 45 });
-    if (docWithGState.GState) {
-      docWithGState.setGState?.(new docWithGState.GState({ opacity: 1 }));
+    if ('setGState' in doc && 'GState' in doc) {
+      doc.setGState(doc.GState({ opacity: 1 }));
     }
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(7);
@@ -953,7 +954,7 @@ function renderPtMetadataCell(
     const tone = field.tone ?? 'default';
     doc.setFont('helvetica', tone !== 'default' ? 'bold' : 'normal');
     doc.setFontSize(9.4);
-    doc.setTextColor(...resolveStandardFieldToneColor(tone));
+    doc.setTextColor(...resolveStandardFieldToneColor(tone, 'pt'));
     const valueStart =
       data.labelLines.length > 0
         ? baseY + data.labelLines.length * PT_LABEL_LINE_HEIGHT + padding.gap
@@ -980,7 +981,10 @@ function renderPtMetadataChunk(
   doc.setDrawColor(...STANDARD_PDF.gridBorder);
   doc.setLineWidth(gridLineWidth);
   doc.rect(margin, ctx.y, contentWidth, totalHeight, 'FD');
-  drawStandardSectionBand(doc, ctx.y, title, layout);
+  drawStandardSectionBand(doc, ctx.y, title, {
+    ...layout,
+    strokeColor: STANDARD_PDF.gridBorder,
+  });
 
   let cursorY = ctx.y + sectionBandHeight;
   chunk.forEach((row, rowIndex) => {
@@ -1509,6 +1513,7 @@ function drawPtVariantNarrativeSection(
       sectionBandHeight,
       gridLineWidth,
       variant: 'pt',
+      strokeColor: STANDARD_PDF.gridBorder,
     });
 
     doc.setFont('helvetica', 'normal');
@@ -2475,6 +2480,7 @@ function drawStandardSignatureProof(
   signature: StandardSignatureEntry,
   proofX: number,
   proofY: number,
+  mutedColor: Rgb = STANDARD_PDF.inkMuted,
 ): void {
   const centerX = proofX + CLOSING_PROOF_W / 2;
   const centerY = proofY + CLOSING_PROOF_H / 2;
@@ -2519,7 +2525,7 @@ function drawStandardSignatureProof(
   if (signature.proofMode === 'recorded') {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7);
-    doc.setTextColor(...STANDARD_PDF.inkMuted);
+    doc.setTextColor(...mutedColor);
     doc.text('Registrado no SGS', centerX, centerY + 1, { align: 'center' });
     return;
   }
@@ -2530,7 +2536,7 @@ function drawStandardSignatureProof(
   ) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7);
-    doc.setTextColor(...STANDARD_PDF.inkMuted);
+    doc.setTextColor(...mutedColor);
     doc.text('Assinatura registrada', centerX, centerY + 1, {
       align: 'center',
     });
@@ -2542,7 +2548,7 @@ function drawStandardSignatureProof(
   doc.line(proofX, proofY + 6, proofX + CLOSING_PROOF_W, proofY + 6);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7);
-  doc.setTextColor(...STANDARD_PDF.inkMuted);
+  doc.setTextColor(...mutedColor);
   doc.text('assinatura', centerX, proofY + 9, { align: 'center' });
 }
 
@@ -2821,9 +2827,32 @@ function drawStandardSignaturePanel(
 
     const proofX = x + width - 3 - CLOSING_PROOF_W;
     const proofY = rowY + Math.max(1.2, (row.height - CLOSING_PROOF_H) / 2);
-    drawStandardSignatureProof(doc, row.signature, proofX, proofY);
+    drawStandardSignatureProof(
+      doc,
+      row.signature,
+      proofX,
+      proofY,
+      style.mutedColor,
+    );
 
     rowY += row.height;
+  });
+}
+
+function drawValidationCardTextLines(
+  doc: jsPDF,
+  lines: string[],
+  x: number,
+  y: number,
+  step: number,
+  isPt: boolean,
+): void {
+  if (isPt) {
+    doc.text(lines, x, y);
+    return;
+  }
+  lines.forEach((line, idx) => {
+    doc.text(line, x, y + idx * step);
   });
 }
 
@@ -2854,9 +2883,14 @@ async function drawStandardValidationCard(
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(...textSecondary);
-    layout.draftLines.forEach((line, idx) => {
-      doc.text(line, x + CLOSING_CARD_PAD, y + 10.5 + idx * 3.8);
-    });
+    drawValidationCardTextLines(
+      doc,
+      layout.draftLines,
+      x + CLOSING_CARD_PAD,
+      y + 10.5,
+      3.8,
+      style.isPt,
+    );
     return;
   }
 
@@ -2885,9 +2919,14 @@ async function drawStandardValidationCard(
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.6);
     doc.setTextColor(...textSecondary);
-    layout.subtitleLines.forEach((line, idx) => {
-      doc.text(line, rightX, y + layout.subtitleYOffset + idx * 3.4);
-    });
+    drawValidationCardTextLines(
+      doc,
+      layout.subtitleLines,
+      rightX,
+      y + layout.subtitleYOffset,
+      3.4,
+      style.isPt,
+    );
   }
 
   if (layout.codePrefix) {
@@ -2900,34 +2939,41 @@ async function drawStandardValidationCard(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(layout.codeFontSize);
   doc.setTextColor(...inkDark);
-  layout.codeLines.forEach((line, idx) => {
-    doc.text(line, rightX, y + layout.codeYOffset + idx * 3.5);
-  });
+  drawValidationCardTextLines(
+    doc,
+    layout.codeLines,
+    rightX,
+    y + layout.codeYOffset,
+    3.5,
+    style.isPt,
+  );
 
   if (layout.urlLines.length > 0) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(6.5);
     doc.setTextColor(...inkDark);
-    layout.urlLines.forEach((line, idx) => {
-      doc.text(
-        line,
-        x + layout.urlXOffset,
-        y + layout.urlYOffset + idx * urlStep,
-      );
-    });
+    drawValidationCardTextLines(
+      doc,
+      layout.urlLines,
+      x + layout.urlXOffset,
+      y + layout.urlYOffset,
+      urlStep,
+      style.isPt,
+    );
   }
 
   if (layout.hashLines.length > 0) {
     doc.setFont(style.hashFont, 'normal');
     doc.setFontSize(7);
     doc.setTextColor(...style.mutedColor);
-    layout.hashLines.forEach((line, idx) => {
-      doc.text(
-        line,
-        x + layout.hashXOffset,
-        y + layout.hashYOffset + idx * 3.2,
-      );
-    });
+    drawValidationCardTextLines(
+      doc,
+      layout.hashLines,
+      x + layout.hashXOffset,
+      y + layout.hashYOffset,
+      3.2,
+      style.isPt,
+    );
   }
 
   doc.setFont('helvetica', 'bold');
@@ -3214,7 +3260,7 @@ export function applyStandardHeadersAndFooters(
     doc.text('Emitido pelo SGS', margin, primaryY);
 
     doc.setFont('courier', 'normal');
-    doc.setFontSize(7);
+    doc.setFontSize(variant === 'pt' ? 7.1 : 7);
     doc.setTextColor(...mutedColor);
     doc.text(
       `ID ${cleanWinAnsi(footerOptions.code)}`,
