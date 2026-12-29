@@ -1,4 +1,4 @@
-import api from '@/lib/api';
+import api, { TIMEOUT_PDF } from '@/lib/api';
 import {
   ptsService,
   isPtOfflineSignatureBlockedError,
@@ -316,7 +316,11 @@ describe('ptsService', () => {
 
     const result = await ptsService.generateFinalPdf('pt-1');
 
-    expect(api.post).toHaveBeenCalledWith('/pts/pt-1/generate-final-pdf', {});
+    expect(api.post).toHaveBeenCalledWith(
+      '/pts/pt-1/generate-final-pdf',
+      {},
+      { timeout: TIMEOUT_PDF },
+    );
     expect(result).toEqual(generated);
   });
 
@@ -333,6 +337,7 @@ describe('ptsService', () => {
 
     expect(api.get).toHaveBeenCalledWith('/pts/pt-1/draft-pdf', {
       responseType: 'blob',
+      timeout: TIMEOUT_PDF,
     });
     expect(result).toEqual({
       blob: draftBlob,

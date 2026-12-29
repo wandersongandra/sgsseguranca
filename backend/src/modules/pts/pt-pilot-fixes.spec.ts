@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf';
-import { PT_PDF_CONSTANTS, PtPdfDocLike } from './pt-pdf-format';
+import { PT_PDF_LAYOUT } from '../../shared/services/pdf-standard-jspdf';
 import {
   generateOfficialPtPdf,
   type PtPdfSignatureInput,
@@ -43,7 +43,10 @@ function syntheticPt(overrides: Record<string, unknown> = {}): PtPdfSource {
     site: { nome: 'Unidade Sintética Norte' },
     responsavel_id: 'USR-002',
     responsavel: { nome: 'Responsável Sintético 01' },
-    executantes: [{ nome: 'Pessoa Fictícia 03' }, { nome: 'Pessoa Fictícia 04' }],
+    executantes: [
+      { nome: 'Pessoa Fictícia 03' },
+      { nome: 'Pessoa Fictícia 04' },
+    ],
     trabalho_altura: true,
     espaco_confinado: false,
     trabalho_quente: false,
@@ -51,7 +54,7 @@ function syntheticPt(overrides: Record<string, unknown> = {}): PtPdfSource {
     escavacao: false,
     created_at: '2026-12-20T03:00:00.000Z',
     ...overrides,
-  } as PtPdfSource;
+  };
 }
 
 const pilotSignatures: PtPdfSignatureInput[] = [
@@ -69,10 +72,11 @@ async function renderPilotPt(pt: PtPdfSource, validationCode: string) {
   const texts: TextDraw[] = [];
   const rects: RectDraw[] = [];
   const currentPage = () =>
-    (doc as unknown as { getCurrentPageInfo: () => { pageNumber: number } })
-      .getCurrentPageInfo().pageNumber;
+    (
+      doc as unknown as { getCurrentPageInfo: () => { pageNumber: number } }
+    ).getCurrentPageInfo().pageNumber;
 
-  const baseText = doc.text.bind(doc);
+  const baseText = doc.text.bind(doc) as (...args: unknown[]) => jsPDF;
   doc.text = ((
     text: string | string[],
     x: number,
@@ -98,19 +102,13 @@ async function renderPilotPt(pt: PtPdfSource, validationCode: string) {
         color,
       });
     });
-    return (baseText as (...args: unknown[]) => jsPDF)(
-      text,
-      x,
-      y,
-      options,
-      transform,
-    );
+    return baseText(text, x, y, options, transform);
   }) as jsPDF['text'];
 
-  const baseRect = doc.rect.bind(doc);
+  const baseRect = doc.rect.bind(doc) as (...args: unknown[]) => jsPDF;
   doc.rect = ((x: number, y: number, w: number, h: number, style?: string) => {
     rects.push({ page: currentPage(), x, y, w, h });
-    return (baseRect as (...args: unknown[]) => jsPDF)(x, y, w, h, style);
+    return baseRect(x, y, w, h, style);
   }) as jsPDF['rect'];
 
   const validationUrl = `https://sgs.test.invalid/validar/${validationCode}?token=pilot-token-123456`;
@@ -121,10 +119,10 @@ async function renderPilotPt(pt: PtPdfSource, validationCode: string) {
     isDraft: false,
     logoDataUrl: null,
     generatedAt: '2026-12-20T03:57:22.000Z',
-    docFactory: () => doc as unknown as PtPdfDocLike,
+    docFactory: () => doc,
   });
 
-  const margin = PT_PDF_CONSTANTS.pageMargin;
+  const margin = PT_PDF_LAYOUT.margin;
   const contentWidth = doc.internal.pageSize.getWidth() - margin * 2;
   return { doc, texts, rects, validationUrl, margin, contentWidth };
 }
@@ -143,7 +141,12 @@ describe('PT piloto Variante B — correções de revisão (server generator)', 
     );
     const headerNumbers = texts
       .filter((t) => t.text.startsWith('Nº '))
-      .map((t) => t.text.replace(/^Nº\s*/, '').split(' · ')[0]?.trim());
+      .map((t) =>
+        t.text
+          .replace(/^Nº\s*/, '')
+          .split(' · ')[0]
+          ?.trim(),
+      );
     expect(headerNumbers.length).toBe(doc.getNumberOfPages());
     for (const value of headerNumbers) {
       expect(value).toBe('PT-2026-014');
@@ -168,7 +171,10 @@ describe('PT piloto Variante B — correções de revisão (server generator)', 
         .sort((a, b) => a.y - b.y)[0];
       expect(value?.text).toBe(headerNumbers[0]);
     }
-    const joined = texts.map((t) => t.text).join(' ').replace(/\s+/g, '');
+    const joined = texts
+      .map((t) => t.text)
+      .join(' ')
+      .replace(/\s+/g, '');
     expect(joined.includes('Código:PT-2026-T2026014')).toBe(true);
   });
 
@@ -221,7 +227,7 @@ describe('PT piloto Variante B — correções de revisão (server generator)', 
         r.h > 20,
     );
     expect(boxes.length).toBeGreaterThan(0);
-    const box = boxes.sort((a, b) => a.w - b.w)[0]!;
+    const box = boxes.sort((a, b) => a.w - b.w)[0];
     const inside = texts.filter(
       (t) =>
         t.page === box.page &&
@@ -239,14 +245,18 @@ describe('PT piloto Variante B — correções de revisão (server generator)', 
     );
     expect(urlLines.length).toBeGreaterThan(0);
     for (const line of [...codeLines, ...urlLines]) {
-      expect(leftEdge(line) + line.width).toBeLessThanOrEqual(box.x + box.w - 1);
+      expect(leftEdge(line) + line.width).toBeLessThanOrEqual(
+        box.x + box.w - 1,
+      );
     }
     for (const line of urlLines) {
       expect(line.fontSize).toBeGreaterThanOrEqual(6.5);
     }
 
     const pdfSource = doc.output();
-    const darkInk = [...pdfSource.matchAll(/([\d.]+) ([\d.]+) ([\d.]+) rg/g)].some(
+    const darkInk = [
+      ...pdfSource.matchAll(/([\d.]+) ([\d.]+) ([\d.]+) rg/g),
+    ].some(
       (m) =>
         Math.abs(Number(m[1]) * 255 - 15) < 0.6 &&
         Math.abs(Number(m[2]) * 255 - 23) < 0.6 &&

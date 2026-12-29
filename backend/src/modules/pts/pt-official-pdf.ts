@@ -1,6 +1,30 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
+  applyStandardHeadersAndFooters,
+  applyStandardInstitutionalHeader,
+  applyStandardWinAnsiFallback,
+  cleanWinAnsi,
+  createStandardPdfContext,
+  drawStandardAutoTable,
+  drawStandardChecklistTable,
+  drawStandardClosingBlock,
+  drawStandardEvidenceGallery,
+  drawStandardMetadataGrid,
+  drawStandardNarrativeSection,
+  drawStandardParticipantTable,
+  extractCompanyCnpj,
+  formatBrDate,
+  formatBrDateTime,
+  PT_PDF_LAYOUT,
+  resolveCompanyNameWithoutCnpj,
+  type StandardHeaderOptions,
+  type StandardMetadataField,
+  type StandardPdfContext,
+  type StandardSignatureEntry,
+} from '../../shared/services/pdf-standard-jspdf';
+import { resolveServerSignatureTypeLabel } from '../../shared/services/pdf-signature-labels';
+import {
   PtChecklistFieldName,
   PtChecklistItemLike,
   summarizePtChecklistSection,
@@ -10,35 +34,58 @@ import {
   getPtReadinessDisplay,
   isClosedPtStatus,
 } from './pt-display';
-import {
-  applyPtWinAnsiFallbackToDoc,
-  buildPtPdfFilename,
-  extractPtCompanyCnpj,
-  formatPtPdfDate,
-  formatPtPdfDateTime,
-  formatPtResidualRiskLabel,
-  PtPdfDocLike,
-  resolvePtCompanyNameWithoutCnpj,
-  sanitizePtPdfText,
-} from './pt-pdf-format';
-import {
-  applyPtFooterAndWatermark,
-  applyPtInstitutionalHeader,
-  createPtPdfContext,
-  drawPtChecklistTable,
-  drawPtEvidenceGallery,
-  drawPtMetadataGrid,
-  drawPtNarrativeSection,
-  drawPtParticipantTable,
-  drawPtSemanticTable,
-  PtAutoTableFn,
-  PtMetadataField,
-  PtPdfContext,
-} from './pt-pdf-primitives';
-import {
-  drawPtGovernanceClosingBlock,
-  PtAuthoritySignature,
-} from './pt-pdf-closing';
+
+type AutoTableFn = typeof autoTable;
+
+const RESIDUAL_RISK_LABELS: Record<string, string> = {
+  low: 'Baixo',
+  baixo: 'Baixo',
+  medium: 'Médio',
+  medio: 'Médio',
+  high: 'Alto',
+  alto: 'Alto',
+  critical: 'Crítico',
+  critico: 'Crítico',
+  aceitavel: 'Aceitável',
+  atencao: 'Atenção',
+  substancial: 'Substancial',
+};
+
+function formatPtResidualRiskLabel(
+  value?: string | number | null,
+  fallback = '-',
+): string {
+  if (value === undefined || value === null || value === '') return fallback;
+  const raw = String(value).trim();
+  if (!raw) return fallback;
+  const key = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  return RESIDUAL_RISK_LABELS[key] ?? cleanWinAnsi(raw);
+}
+
+function formatPtDateTime(value?: string | Date | null): string {
+  return formatBrDateTime(value, { defaultMidnightForDateOnly: true });
+}
+
+function slugifyPtPdfSegment(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toUpperCase();
+}
+
+function buildPtPdfFilename(
+  title: string,
+  date?: string | Date | null,
+): string {
+  const safeTitle = slugifyPtPdfSegment(title || 'PT').slice(0, 44) || 'PT';
+  const safeDate = formatBrDate(date).replace(/\//g, '-');
+  return `PT_${safeTitle}_${safeDate}.pdf`;
+}
 
 export type PtPdfChecklistItem = PtChecklistItemLike & {
   secao?: 'basica' | 'adicional';
@@ -160,8 +207,8 @@ export type OfficialPtPdfOptions = PtBlueprintOptions & {
   isDraft?: boolean;
   logoDataUrl?: string | null;
   generatedAt?: Date | string;
-  docFactory?: () => PtPdfDocLike;
-  onDocCreated?: (doc: PtPdfDocLike) => void;
+  docFactory?: () => jsPDF;
+  onDocCreated?: (doc: jsPDF) => void;
 };
 
 type PtChecklistGroup = {
@@ -291,7 +338,9 @@ function normalizeAnswer(value?: string): string {
     .trim();
 }
 
-function resolveAtmosphericMonitoringLabel(items?: PtPdfChecklistItem[]): string {
+function resolveAtmosphericMonitoringLabel(
+  items?: PtPdfChecklistItem[],
+): string {
   const checklist = items || [];
   const findAnswer = (id: string) =>
     normalizeAnswer(checklist.find((item) => item.id === id)?.resposta);
@@ -312,7 +361,9 @@ function collectSelectedActivities(pt: PtPdfSource): string[] {
     [pt.eletricidade, 'Eletricidade'],
     [pt.escavacao, 'Escavação'],
   ];
-  return labels.filter(([enabled]) => Boolean(enabled)).map(([, label]) => label);
+  return labels
+    .filter(([enabled]) => Boolean(enabled))
+    .map(([, label]) => label);
 }
 
 function countSignatureProgress(
@@ -329,7 +380,9 @@ function countSignatureProgress(
       .map((signature) => signature.user_id)
       .filter((userId): userId is string => Boolean(userId)),
   );
-  const signed = uniqueWorkerIds.filter((userId) => signedIds.has(userId)).length;
+  const signed = uniqueWorkerIds.filter((userId) =>
+    signedIds.has(userId),
+  ).length;
   return {
     required: uniqueWorkerIds.length,
     signed,
@@ -408,7 +461,8 @@ function appendNr33AndChecklistBlockers(
       'Registrar medições antes da entrada e manter monitoramento durante a atividade.',
     ],
     [
-      Boolean(pt.espaco_confinado) && !String(pt.contato_emergencia || '').trim(),
+      Boolean(pt.espaco_confinado) &&
+        !String(pt.contato_emergencia || '').trim(),
       'Contato de emergência ausente para NR-33.',
       'Informar brigada, telefone ou ramal de acionamento.',
     ],
@@ -450,7 +504,10 @@ function buildReadinessSummary(
   signatures: PtPdfSignatureInput[],
 ): PtReadinessSummary {
   const selectedActivities = collectSelectedActivities(pt);
-  const summarize = (field: PtChecklistFieldName, items?: PtPdfChecklistItem[]) =>
+  const summarize = (
+    field: PtChecklistFieldName,
+    items?: PtPdfChecklistItem[],
+  ) =>
     summarizePtChecklistSection(field, items, pt, {
       includeMissingCatalogItems: false,
     });
@@ -516,8 +573,8 @@ function buildReadinessSummary(
 }
 
 function renderRapidRiskAndRecommendations(
-  ctx: PtPdfContext,
-  autoTableFn: PtAutoTableFn,
+  ctx: StandardPdfContext,
+  autoTableFn: AutoTableFn,
   pt: PtPdfSource,
 ): void {
   const rapidRiskItems = pt.analise_risco_rapida_checklist ?? [];
@@ -534,7 +591,7 @@ function renderRapidRiskAndRecommendations(
   for (const section of rapidRiskSections) {
     const items = rapidRiskItems.filter((item) => item.secao === section.secao);
     if (!items.length) continue;
-    drawPtChecklistTable(
+    drawStandardChecklistTable(
       ctx,
       autoTableFn,
       section.title,
@@ -546,15 +603,16 @@ function renderRapidRiskAndRecommendations(
     );
   }
   if (pt.analise_risco_rapida_observacoes) {
-    drawPtNarrativeSection(ctx, {
-      title: 'Análise de risco rápida — Observações',
-      content: pt.analise_risco_rapida_observacoes,
-    });
+    drawStandardNarrativeSection(
+      ctx,
+      'Análise de risco rápida — Observações',
+      pt.analise_risco_rapida_observacoes,
+    );
   }
 
   const recomendacoesItems = pt.recomendacoes_gerais_checklist ?? [];
   if (recomendacoesItems.length) {
-    drawPtChecklistTable(
+    drawStandardChecklistTable(
       ctx,
       autoTableFn,
       'Recomendações gerais',
@@ -568,8 +626,8 @@ function renderRapidRiskAndRecommendations(
 }
 
 function renderChecklistGroups(
-  ctx: PtPdfContext,
-  autoTableFn: PtAutoTableFn,
+  ctx: StandardPdfContext,
+  autoTableFn: AutoTableFn,
   visibleChecklistGroups: PtChecklistGroup[],
 ): void {
   for (const group of visibleChecklistGroups) {
@@ -579,7 +637,7 @@ function renderChecklistGroups(
     ) as string[];
 
     if (!sections.length) {
-      drawPtChecklistTable(
+      drawStandardChecklistTable(
         ctx,
         autoTableFn,
         group.title,
@@ -593,10 +651,10 @@ function renderChecklistGroups(
     }
 
     for (const section of sections) {
-      drawPtChecklistTable(
+      drawStandardChecklistTable(
         ctx,
         autoTableFn,
-        `${group.title} — ${sanitizePtPdfText(section)}`,
+        `${group.title} — ${cleanWinAnsi(section)}`,
         items
           .filter((item) => item.section === section)
           .map((item) => ({
@@ -609,7 +667,7 @@ function renderChecklistGroups(
 
     const unsectioned = items.filter((item) => !item.section);
     if (unsectioned.length) {
-      drawPtChecklistTable(
+      drawStandardChecklistTable(
         ctx,
         autoTableFn,
         group.title,
@@ -623,26 +681,29 @@ function renderChecklistGroups(
   }
 }
 
-function renderEmergencySection(ctx: PtPdfContext, pt: PtPdfSource): void {
+function renderEmergencySection(
+  ctx: StandardPdfContext,
+  pt: PtPdfSource,
+): void {
   const vigiaLabel = pt.vigia?.nome || pt.vigia_nome;
   const fireWatchLabel = pt.trabalho_quente
     ? 'Previsto pelo checklist de trabalho a quente'
     : undefined;
   const hasEmergencyInfo = Boolean(
     pt.trabalho_altura ||
-      pt.contato_emergencia ||
-      pt.ponto_encontro ||
-      vigiaLabel ||
-      fireWatchLabel ||
-      pt.epis_obrigatorios?.length ||
-      pt.plano_resgate,
+    pt.contato_emergencia ||
+    pt.ponto_encontro ||
+    vigiaLabel ||
+    fireWatchLabel ||
+    pt.epis_obrigatorios?.length ||
+    pt.plano_resgate,
   );
   if (!hasEmergencyInfo) return;
 
-  drawPtMetadataGrid(ctx, {
-    title: 'Emergência, resgate e EPIs',
-    columns: 2,
-    fields: [
+  drawStandardMetadataGrid(
+    ctx,
+    'Emergência, resgate e EPIs',
+    [
       { label: 'Contato de emergência', value: pt.contato_emergencia },
       { label: 'Ponto de encontro', value: pt.ponto_encontro },
       { label: 'Vigia NR-33', value: vigiaLabel },
@@ -654,18 +715,16 @@ function renderEmergencySection(ctx: PtPdfContext, pt: PtPdfSource): void {
           : undefined,
       },
     ],
-  });
+    2,
+  );
   if (pt.plano_resgate) {
-    drawPtNarrativeSection(ctx, {
-      title: 'Plano de resgate',
-      content: pt.plano_resgate,
-    });
+    drawStandardNarrativeSection(ctx, 'Plano de resgate', pt.plano_resgate);
   }
 }
 
 function renderAtmosphericSection(
-  ctx: PtPdfContext,
-  autoTableFn: PtAutoTableFn,
+  ctx: StandardPdfContext,
+  autoTableFn: AutoTableFn,
   pt: PtPdfSource,
   monitoringLabel: string,
 ): void {
@@ -673,32 +732,32 @@ function renderAtmosphericSection(
   const readings = pt.medicoes_atmosfericas;
   const firstReading = readings[0];
   const lastReading = readings[readings.length - 1];
-  const tableWidth = ctx.contentWidth;
+  const tableWidth = PT_PDF_LAYOUT.contentWidth;
 
-  drawPtMetadataGrid(ctx, {
-    title: 'Controle atmosférico e monitoramento',
-    columns: 2,
-    fields: [
+  drawStandardMetadataGrid(
+    ctx,
+    'Controle atmosférico e monitoramento',
+    [
       { label: 'Leituras registradas', value: readings.length },
       { label: 'Regime de monitoramento', value: monitoringLabel },
       {
         label: 'Primeira leitura',
         value: firstReading
-          ? `${sanitizePtPdfText(firstReading.hora)} • ${sanitizePtPdfText(firstReading.responsavel)}`
+          ? `${cleanWinAnsi(firstReading.hora)} • ${cleanWinAnsi(firstReading.responsavel)}`
           : undefined,
       },
       {
         label: 'Última leitura',
         value: lastReading
-          ? `${sanitizePtPdfText(lastReading.hora)} • ${sanitizePtPdfText(lastReading.responsavel)}`
+          ? `${cleanWinAnsi(lastReading.hora)} • ${cleanWinAnsi(lastReading.responsavel)}`
           : undefined,
       },
     ],
-  });
+    2,
+  );
 
-  drawPtSemanticTable(ctx, {
+  drawStandardAutoTable(ctx, autoTableFn, {
     title: 'Medições atmosféricas (NR-33)',
-    autoTable: autoTableFn,
     head: [
       [
         '#',
@@ -713,13 +772,13 @@ function renderAtmosphericSection(
     ],
     body: readings.map((reading, index) => [
       index + 1,
-      sanitizePtPdfText(reading.hora),
+      cleanWinAnsi(reading.hora),
       reading.oxigenio ?? '-',
       reading.inflamaveis_lel ?? '-',
       reading.co ?? '-',
       reading.h2s ?? '-',
-      sanitizePtPdfText(reading.instrumento),
-      sanitizePtPdfText(reading.responsavel),
+      cleanWinAnsi(reading.instrumento),
+      cleanWinAnsi(reading.responsavel),
     ]),
     semanticColumns: false,
     overrides: {
@@ -738,25 +797,25 @@ function renderAtmosphericSection(
     },
   });
 
-  drawPtNarrativeSection(ctx, {
-    title: 'Critério operacional de parada',
-    content:
-      'Qualquer alteração de atmosfera, perda de ventilação, falha de comunicação ou mudança relevante de cenário exige interrupção imediata, evacuação segura e revalidação da PT/APR antes do reinício.',
-  });
+  drawStandardNarrativeSection(
+    ctx,
+    'Critério operacional de parada',
+    'Qualquer alteração de atmosfera, perda de ventilação, falha de comunicação ou mudança relevante de cenário exige interrupção imediata, evacuação segura e revalidação da PT/APR antes do reinício.',
+  );
 }
 
-function renderClosureDetails(ctx: PtPdfContext, pt: PtPdfSource): void {
+function renderClosureDetails(ctx: StandardPdfContext, pt: PtPdfSource): void {
   if (pt.status !== 'Encerrada') return;
 
-  drawPtMetadataGrid(ctx, {
-    title: 'Encerramento e devolução da área',
-    columns: 2,
-    fields: [
+  drawStandardMetadataGrid(
+    ctx,
+    'Encerramento e devolução da área',
+    [
       { label: 'Encerrado por', value: pt.encerrado_por?.nome },
       {
         label: 'Término real',
         value: pt.data_hora_real_fim
-          ? formatPtPdfDateTime(pt.data_hora_real_fim)
+          ? formatPtDateTime(pt.data_hora_real_fim)
           : undefined,
       },
       {
@@ -764,29 +823,31 @@ function renderClosureDetails(ctx: PtPdfContext, pt: PtPdfSource): void {
         value: pt.condicao_area_encerramento,
       },
     ],
-  });
+    2,
+  );
   if (pt.observacoes_encerramento) {
-    drawPtNarrativeSection(ctx, {
-      title: 'Observações de encerramento',
-      content: pt.observacoes_encerramento,
-    });
+    drawStandardNarrativeSection(
+      ctx,
+      'Observações de encerramento',
+      pt.observacoes_encerramento,
+    );
   }
 }
 
 function renderApprovalChainSection(
-  ctx: PtPdfContext,
+  ctx: StandardPdfContext,
   pt: PtPdfSource,
 ): void {
   if (!pt.aprovado_por_id && !pt.reprovado_por_id) return;
 
-  const entries: Array<[boolean, PtMetadataField]> = [
+  const entries: Array<[boolean, StandardMetadataField]> = [
     [
       Boolean(pt.aprovado_por_id),
       { label: 'Aprovado por (ID)', value: pt.aprovado_por_id },
     ],
     [
       Boolean(pt.aprovado_em),
-      { label: 'Aprovado em', value: formatPtPdfDateTime(pt.aprovado_em) },
+      { label: 'Aprovado em', value: formatPtDateTime(pt.aprovado_em) },
     ],
     [
       Boolean(pt.aprovado_motivo),
@@ -798,7 +859,7 @@ function renderApprovalChainSection(
     ],
     [
       Boolean(pt.reprovado_em),
-      { label: 'Reprovado em', value: formatPtPdfDateTime(pt.reprovado_em) },
+      { label: 'Reprovado em', value: formatPtDateTime(pt.reprovado_em) },
     ],
     [
       Boolean(pt.reprovado_motivo),
@@ -811,23 +872,22 @@ function renderApprovalChainSection(
     .map(([, field]) => field);
 
   if (approvalFields.length) {
-    drawPtMetadataGrid(ctx, {
-      title: 'Cadeia de aprovação',
-      columns: 2,
-      fields: approvalFields,
-    });
+    drawStandardMetadataGrid(ctx, 'Cadeia de aprovação', approvalFields, 2);
   }
 }
 
-function renderSecurityAuditSection(ctx: PtPdfContext, pt: PtPdfSource): void {
+function renderSecurityAuditSection(
+  ctx: StandardPdfContext,
+  pt: PtPdfSource,
+): void {
   if (!pt.auditado_por_id && !pt.data_auditoria) return;
 
   const auditor = pt.auditado_por?.nome || pt.auditado_por_id;
-  const entries: Array<[boolean, PtMetadataField]> = [
+  const entries: Array<[boolean, StandardMetadataField]> = [
     [Boolean(auditor), { label: 'Auditado por', value: auditor }],
     [
       Boolean(pt.data_auditoria),
-      { label: 'Data da auditoria', value: formatPtPdfDate(pt.data_auditoria) },
+      { label: 'Data da auditoria', value: formatBrDate(pt.data_auditoria) },
     ],
     [
       Boolean(pt.resultado_auditoria),
@@ -840,22 +900,15 @@ function renderSecurityAuditSection(ctx: PtPdfContext, pt: PtPdfSource): void {
     .map(([, field]) => field);
 
   if (auditFields.length) {
-    drawPtMetadataGrid(ctx, {
-      title: 'Auditoria de segurança',
-      columns: 2,
-      fields: auditFields,
-    });
+    drawStandardMetadataGrid(ctx, 'Auditoria de segurança', auditFields, 2);
   }
   if (pt.notas_auditoria) {
-    drawPtNarrativeSection(ctx, {
-      title: 'Notas de auditoria',
-      content: pt.notas_auditoria,
-    });
+    drawStandardNarrativeSection(ctx, 'Notas de auditoria', pt.notas_auditoria);
   }
 }
 
 function renderClosureAndAuditSections(
-  ctx: PtPdfContext,
+  ctx: StandardPdfContext,
   pt: PtPdfSource,
 ): void {
   renderClosureDetails(ctx, pt);
@@ -865,30 +918,15 @@ function renderClosureAndAuditSections(
 
 function mapSignatureEntries(
   signatures: PtPdfSignatureInput[],
-): PtAuthoritySignature[] {
-  const typeLabels: Record<string, string> = {
-    hmac: 'Assinatura eletrônica por PIN',
-    drawn: 'Assinatura desenhada',
-    draw: 'Assinatura desenhada',
-    upload: 'Assinatura anexada',
-    acknowledgement: 'Aceite eletrônico',
-    simple: 'Aceite eletrônico',
-    facial: 'Registro facial',
-    digital: 'Assinatura eletrônica',
-    cpf_pin: 'Assinatura eletrônica',
-  };
-
+): StandardSignatureEntry[] {
   return signatures.map((signature) => {
-    const key = String(signature.type || '')
-      .trim()
-      .toLowerCase();
     const role = String(signature.user?.funcao || '').trim();
     return {
-      label: typeLabels[key] ?? 'Assinatura eletrônica',
-      name: sanitizePtPdfText(signature.user?.nome || 'Signatário'),
-      role: role ? sanitizePtPdfText(role) : '',
-      date: formatPtPdfDateTime(signature.signed_at || signature.created_at),
-      image: signature.signature_data ?? null,
+      label: resolveServerSignatureTypeLabel(signature.type),
+      name: cleanWinAnsi(signature.user?.nome || 'Signatário'),
+      role: role ? cleanWinAnsi(role) : '',
+      date: formatPtDateTime(signature.signed_at || signature.created_at),
+      imageData: signature.signature_data ?? null,
       signatureType: signature.type ?? undefined,
       signatureHash: signature.signature_hash ?? null,
     };
@@ -896,24 +934,24 @@ function mapSignatureEntries(
 }
 
 function renderIdentificationAndReadinessSections(
-  ctx: PtPdfContext,
-  autoTableFn: PtAutoTableFn,
+  ctx: StandardPdfContext,
+  autoTableFn: AutoTableFn,
   pt: PtPdfSource,
   readiness: PtReadinessSummary,
   checklistTotal: number,
 ): void {
   const isClosed = isClosedPtStatus(pt.status);
   const readinessDisplay = getPtReadinessDisplay(pt.status, readiness.ready);
-  const validityWindow = `${formatPtPdfDateTime(pt.data_hora_inicio)} até ${formatPtPdfDateTime(pt.data_hora_fim)}`;
+  const validityWindow = `${formatPtDateTime(pt.data_hora_inicio)} até ${formatPtDateTime(pt.data_hora_fim)}`;
 
-  drawPtMetadataGrid(ctx, {
-    title: 'Identificação e liberação',
-    columns: 2,
-    fields: [
+  drawStandardMetadataGrid(
+    ctx,
+    'Identificação e liberação',
+    [
       {
         label: 'Empresa',
         value:
-          resolvePtCompanyNameWithoutCnpj(
+          resolveCompanyNameWithoutCnpj(
             pt.company?.razao_social,
             pt.company?.cnpj,
           ) || '-',
@@ -921,8 +959,7 @@ function renderIdentificationAndReadinessSections(
       {
         label: 'CNPJ',
         value:
-          extractPtCompanyCnpj(pt.company?.razao_social, pt.company?.cnpj) ||
-          '-',
+          extractCompanyCnpj(pt.company?.razao_social, pt.company?.cnpj) || '-',
       },
       { label: 'Número', value: pt.numero },
       { label: 'Título', value: pt.titulo },
@@ -939,12 +976,13 @@ function renderIdentificationAndReadinessSections(
         value: `${readiness.signedCount}/${readiness.requiredSignatureCount || 0}`,
       },
     ],
-  });
+    2,
+  );
 
-  drawPtMetadataGrid(ctx, {
-    title: 'Prontidão operacional',
-    columns: 3,
-    fields: [
+  drawStandardMetadataGrid(
+    ctx,
+    'Prontidão operacional',
+    [
       {
         label: 'Atividades críticas',
         value: readiness.selectedActivities.length
@@ -957,31 +995,37 @@ function renderIdentificationAndReadinessSections(
       },
       { label: 'Respostas críticas', value: readiness.adverse },
       { label: 'Assinaturas pendentes', value: readiness.pendingSignatures },
-      { label: 'Evidências fase inicial', value: readiness.beforeEvidenceCount },
+      {
+        label: 'Evidências fase inicial',
+        value: readiness.beforeEvidenceCount,
+      },
       { label: 'Leituras NR-33', value: readiness.atmosphericReadingsCount },
     ],
-  });
+    3,
+  );
 
   if (!readinessDisplay.suppressBlockers && readiness.blockers.length) {
-    drawPtSemanticTable(ctx, {
+    drawStandardAutoTable(ctx, autoTableFn, {
       title: 'Bloqueios antes da liberação',
-      autoTable: autoTableFn,
       head: [['Pendência', 'Ação requerida']],
-      body: readiness.blockers.map((blocker) => [blocker.issue, blocker.action]),
+      body: readiness.blockers.map((blocker) => [
+        blocker.issue,
+        blocker.action,
+      ]),
       semanticColumns: false,
       overrides: {
-        tableWidth: ctx.contentWidth,
+        tableWidth: PT_PDF_LAYOUT.contentWidth,
         styles: { fontSize: 7.6, cellPadding: 2.1 },
         columnStyles: {
-          0: { cellWidth: ctx.contentWidth * 0.36 },
-          1: { cellWidth: ctx.contentWidth * 0.64 },
+          0: { cellWidth: PT_PDF_LAYOUT.contentWidth * 0.36 },
+          1: { cellWidth: PT_PDF_LAYOUT.contentWidth * 0.64 },
         },
       },
     });
   }
 }
 
-function renderCategoriesGrid(ctx: PtPdfContext, pt: PtPdfSource): void {
+function renderCategoriesGrid(ctx: StandardPdfContext, pt: PtPdfSource): void {
   const fields: Array<[string, boolean | undefined]> = [
     ['Trabalho em altura', pt.trabalho_altura],
     ['Espaço confinado', pt.espaco_confinado],
@@ -989,30 +1033,31 @@ function renderCategoriesGrid(ctx: PtPdfContext, pt: PtPdfSource): void {
     ['Eletricidade', pt.eletricidade],
     ['Escavação', pt.escavacao],
   ];
-  drawPtMetadataGrid(ctx, {
-    title: 'Categorias de trabalho autorizadas',
-    columns: 3,
-    fields: fields.map(([label, enabled]) => ({
+  drawStandardMetadataGrid(
+    ctx,
+    'Categorias de trabalho autorizadas',
+    fields.map(([label, enabled]) => ({
       label,
       value: enabled ? 'Sim' : 'Não',
     })),
-  });
+    3,
+  );
 }
 
 function renderRiskAndCategorySections(
-  ctx: PtPdfContext,
+  ctx: StandardPdfContext,
   pt: PtPdfSource,
 ): void {
-  const aprReference = sanitizePtPdfText(pt.apr?.numero || pt.apr_id);
+  const aprReference = cleanWinAnsi(pt.apr?.numero || pt.apr_id);
   const riskInitial =
     typeof pt.initial_risk === 'string'
       ? formatPtResidualRiskLabel(pt.initial_risk)
       : (pt.initial_risk ?? '-');
 
-  drawPtMetadataGrid(ctx, {
-    title: 'Risco, APR e controles',
-    columns: 2,
-    fields: [
+  drawStandardMetadataGrid(
+    ctx,
+    'Risco, APR e controles',
+    [
       { label: 'APR vinculada', value: aprReference },
       { label: 'Executantes', value: pt.executantes?.length || 0 },
       { label: 'Risco inicial', value: riskInitial },
@@ -1028,21 +1073,23 @@ function renderRiskAndCategorySections(
         value: pt.control_evidence ? 'Registrada' : 'Não registrada',
       },
     ],
-  });
+    2,
+  );
 
   if (pt.control_description) {
-    drawPtNarrativeSection(ctx, {
-      title: 'Controles críticos e condições de liberação',
-      content: pt.control_description,
-    });
+    drawStandardNarrativeSection(
+      ctx,
+      'Controles críticos e condições de liberação',
+      pt.control_description,
+    );
   }
 
   renderCategoriesGrid(ctx, pt);
 }
 
 export async function drawPtBlueprint(
-  ctx: PtPdfContext,
-  autoTableFn: PtAutoTableFn,
+  ctx: StandardPdfContext,
+  autoTableFn: AutoTableFn,
   pt: PtPdfSource,
   signatures: PtPdfSignatureInput[],
   code: string,
@@ -1069,13 +1116,14 @@ export async function drawPtBlueprint(
   );
   renderRiskAndCategorySections(ctx, pt);
   renderEmergencySection(ctx, pt);
-  drawPtNarrativeSection(ctx, {
-    title: 'Escopo da atividade autorizada',
-    content: pt.descricao,
-  });
+  drawStandardNarrativeSection(
+    ctx,
+    'Escopo da atividade autorizada',
+    pt.descricao,
+  );
   renderRapidRiskAndRecommendations(ctx, autoTableFn, pt);
 
-  drawPtParticipantTable(
+  drawStandardParticipantTable(
     ctx,
     autoTableFn,
     `Equipe executante (${pt.executantes?.length || 0})`,
@@ -1086,22 +1134,17 @@ export async function drawPtBlueprint(
   );
 
   renderChecklistGroups(ctx, autoTableFn, visibleChecklistGroups);
-  renderAtmosphericSection(
-    ctx,
-    autoTableFn,
-    pt,
-    readiness.monitoringLabel,
-  );
+  renderAtmosphericSection(ctx, autoTableFn, pt, readiness.monitoringLabel);
 
   const evidencePhotos = pt.fotos_evidencia ?? [];
   if (evidencePhotos.length) {
-    await drawPtEvidenceGallery(ctx, {
+    await drawStandardEvidenceGallery(ctx, {
       title: 'Evidências fotográficas da área',
       items: evidencePhotos.map((photo) => ({
         title: PT_EVIDENCE_FASE_LABELS[photo.fase] ?? photo.fase,
         description: photo.legenda,
         meta: photo.uploaded_at
-          ? formatPtPdfDateTime(photo.uploaded_at)
+          ? formatPtDateTime(photo.uploaded_at)
           : undefined,
       })),
       resolveImageDataUrl: options?.resolveEvidencePhotoDataUrl
@@ -1112,18 +1155,18 @@ export async function drawPtBlueprint(
 
   renderClosureAndAuditSections(ctx, pt);
 
-  await drawPtGovernanceClosingBlock(ctx, {
+  await drawStandardClosingBlock(ctx, {
     signatures: mapSignatureEntries(signatures),
     code,
     hash: options?.finalPdfHash ?? undefined,
-    url: validationUrl,
+    validationUrl,
     title: 'Autenticidade e assinaturas',
     subtitle: 'Confira esta PT pelo QR Code ou pelo link.',
-    draft: Boolean(ctx.isDraft),
+    isDraft: Boolean(ctx.isDraft),
   });
 }
 
-function createPtDoc(options?: OfficialPtPdfOptions): PtPdfDocLike {
+function createPtDoc(options?: OfficialPtPdfOptions): jsPDF {
   if (options?.docFactory) {
     return options.docFactory();
   }
@@ -1131,7 +1174,7 @@ function createPtDoc(options?: OfficialPtPdfOptions): PtPdfDocLike {
     orientation: 'portrait',
     unit: 'mm',
     format: 'a4',
-  }) as unknown as PtPdfDocLike;
+  });
 }
 
 function resolveOfficialPtParams(
@@ -1152,10 +1195,8 @@ function resolveOfficialPtParams(
   }
 
   const companyName =
-    resolvePtCompanyNameWithoutCnpj(
-      pt.company?.razao_social,
-      pt.company?.cnpj,
-    ) || 'Empresa';
+    resolveCompanyNameWithoutCnpj(pt.company?.razao_social, pt.company?.cnpj) ||
+    'Empresa';
 
   return {
     isDraft,
@@ -1177,25 +1218,30 @@ export async function generateOfficialPtPdf(
   const resolved = resolveOfficialPtParams(pt, options);
   const doc = createPtDoc(options);
   options?.onDocCreated?.(doc);
-  applyPtWinAnsiFallbackToDoc(doc);
+  applyStandardWinAnsiFallback(doc);
 
-  const ctx = createPtPdfContext(doc);
+  const ctx = createStandardPdfContext(doc, PT_PDF_LAYOUT);
   ctx.isDraft = resolved.isDraft;
 
-  ctx.y = applyPtInstitutionalHeader(ctx, {
+  const headerOptions: StandardHeaderOptions = {
     title: 'PERMISSÃO DE TRABALHO',
     code: resolved.headerCode,
-    codeLabel: 'Número da PT',
-    date: formatPtPdfDateTime(pt.data_hora_inicio),
-    status: sanitizePtPdfText(pt.status),
+    isDocumentNumber: true,
+    date: formatPtDateTime(pt.data_hora_inicio),
+    status: cleanWinAnsi(pt.status),
     version: '1',
-    company: resolved.companyName,
-    logoUrl: options?.logoDataUrl ?? null,
-  });
+    companyName: resolved.companyName,
+    logoBase64: options?.logoDataUrl ?? null,
+    isDraft: ctx.isDraft,
+    margin: PT_PDF_LAYOUT.margin,
+    contentWidth: PT_PDF_LAYOUT.contentWidth,
+    variant: 'pt',
+  };
+  ctx.y = applyStandardInstitutionalHeader(ctx, headerOptions);
 
   await drawPtBlueprint(
     ctx,
-    autoTable as unknown as PtAutoTableFn,
+    autoTable,
     pt,
     signatures,
     resolved.validationCode,
@@ -1206,16 +1252,18 @@ export async function generateOfficialPtPdf(
     },
   );
 
-  applyPtFooterAndWatermark(ctx, {
+  applyStandardHeadersAndFooters(ctx, headerOptions, {
     code: resolved.validationCode,
-    generatedAt: formatPtPdfDateTime(options?.generatedAt ?? new Date()),
-    draft: ctx.isDraft,
+    generatedAt: formatPtDateTime(options?.generatedAt ?? new Date()),
+    isDraft: ctx.isDraft,
+    skipHeader: true,
+    drawWatermark: ctx.isDraft,
   });
 
   const filename = buildPtPdfFilename(
-    sanitizePtPdfText(pt.numero || resolved.headerCode),
+    cleanWinAnsi(pt.numero || resolved.headerCode),
     pt.data_hora_inicio,
   );
-  const buffer = Buffer.from((doc as unknown as jsPDF).output('arraybuffer'));
+  const buffer = Buffer.from(doc.output('arraybuffer'));
   return { buffer, filename };
 }

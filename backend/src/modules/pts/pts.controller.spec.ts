@@ -208,28 +208,35 @@ describe('PtsController (http)', () => {
       'getDraftPdf',
     )?.value as object;
 
+    const getThrottleRpm = (target: object, key: string) =>
+      (
+        Reflect.getMetadata(key, target) as
+          { requestsPerMinute?: unknown } | undefined
+      )?.requestsPerMinute;
+
     expect(Reflect.getMetadata(REQUEST_TIMEOUT_KEY, generateHandler)).toBe(
       180000,
     );
-    expect(
-      Reflect.getMetadata(PERMISSIONS_KEY, generateHandler),
-    ).toEqual(['can_manage_pt']);
-    expect(
-      Reflect.getMetadata(USER_THROTTLE_KEY, generateHandler),
-    ).toEqual(expect.objectContaining({ requestsPerMinute: expect.any(Number) }));
-    expect(
-      Reflect.getMetadata(TENANT_THROTTLE_KEY, generateHandler),
-    ).toEqual(expect.objectContaining({ requestsPerMinute: expect.any(Number) }));
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, generateHandler)).toEqual([
+      'can_manage_pt',
+    ]);
+    expect(typeof getThrottleRpm(generateHandler, USER_THROTTLE_KEY)).toBe(
+      'number',
+    );
+    expect(typeof getThrottleRpm(generateHandler, TENANT_THROTTLE_KEY)).toBe(
+      'number',
+    );
 
-    expect(
-      Reflect.getMetadata(PERMISSIONS_KEY, draftHandler),
-    ).toEqual(['can_view_pt']);
-    expect(
-      Reflect.getMetadata(USER_THROTTLE_KEY, draftHandler),
-    ).toEqual(expect.objectContaining({ requestsPerMinute: expect.any(Number) }));
-    expect(
-      Reflect.getMetadata(TENANT_THROTTLE_KEY, draftHandler),
-    ).toEqual(expect.objectContaining({ requestsPerMinute: expect.any(Number) }));
+    expect(Reflect.getMetadata(REQUEST_TIMEOUT_KEY, draftHandler)).toBe(180000);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, draftHandler)).toEqual([
+      'can_view_pt',
+    ]);
+    expect(typeof getThrottleRpm(draftHandler, USER_THROTTLE_KEY)).toBe(
+      'number',
+    );
+    expect(typeof getThrottleRpm(draftHandler, TENANT_THROTTLE_KEY)).toBe(
+      'number',
+    );
     void TenantThrottle;
   });
 

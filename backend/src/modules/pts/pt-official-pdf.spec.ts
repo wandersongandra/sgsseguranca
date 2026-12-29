@@ -1,51 +1,168 @@
-const drawPtGovernanceClosingBlock = jest.fn().mockResolvedValue(undefined);
-const drawPtMetadataGrid = jest.fn();
-const drawPtNarrativeSection = jest.fn();
-const drawPtChecklistTable = jest.fn();
-const drawPtParticipantTable = jest.fn();
-const drawPtEvidenceGallery = jest.fn().mockResolvedValue(undefined);
-const drawPtSemanticTable = jest.fn();
+import type { jsPDF } from 'jspdf';
+import type autoTable from 'jspdf-autotable';
+import {
+  PT_PDF_LAYOUT,
+  type StandardAutoTableOptions,
+  type StandardChecklistRow,
+  type StandardClosingOptions,
+  type StandardEvidenceGalleryItem,
+  type StandardMetadataField,
+  type StandardPdfContext,
+} from '../../shared/services/pdf-standard-jspdf';
 
-jest.mock('./pt-pdf-closing', () => {
-  const actual =
-    jest.requireActual<typeof import('./pt-pdf-closing')>('./pt-pdf-closing');
+type AutoTableFn = typeof autoTable;
+type EvidenceGalleryOptions = {
+  title: string;
+  items: StandardEvidenceGalleryItem[];
+  resolveImageDataUrl?: (
+    item: StandardEvidenceGalleryItem,
+    index: number,
+  ) => Promise<string | null>;
+};
+
+const drawStandardClosingBlock = jest
+  .fn<Promise<void>, [StandardPdfContext, StandardClosingOptions]>()
+  .mockResolvedValue(undefined);
+const drawStandardMetadataGrid = jest.fn<
+  void,
+  [StandardPdfContext, string, StandardMetadataField[], number?]
+>();
+const drawStandardNarrativeSection = jest.fn<
+  void,
+  [StandardPdfContext, string, (string | null)?]
+>();
+const drawStandardChecklistTable = jest.fn<
+  void,
+  [StandardPdfContext, AutoTableFn, string, StandardChecklistRow[]]
+>();
+const drawStandardParticipantTable = jest.fn<
+  void,
+  [
+    StandardPdfContext,
+    AutoTableFn,
+    string,
+    Array<{ name?: string | null; role?: string | null }>,
+  ]
+>();
+const drawStandardEvidenceGallery = jest
+  .fn<Promise<void>, [StandardPdfContext, EvidenceGalleryOptions]>()
+  .mockResolvedValue(undefined);
+const drawStandardAutoTable = jest.fn<
+  void,
+  [StandardPdfContext, AutoTableFn, StandardAutoTableOptions]
+>();
+
+jest.mock('../../shared/services/pdf-standard-jspdf', () => {
+  const actual = jest.requireActual<
+    typeof import('../../shared/services/pdf-standard-jspdf')
+  >('../../shared/services/pdf-standard-jspdf');
   return {
     ...actual,
-    drawPtGovernanceClosingBlock: (...args: unknown[]) =>
-      drawPtGovernanceClosingBlock(...args),
+    drawStandardClosingBlock: (
+      ctx: StandardPdfContext,
+      options: StandardClosingOptions,
+    ) => drawStandardClosingBlock(ctx, options),
+    drawStandardMetadataGrid: (
+      ctx: StandardPdfContext,
+      title: string,
+      fields: StandardMetadataField[],
+      columns?: number,
+    ) => drawStandardMetadataGrid(ctx, title, fields, columns),
+    drawStandardNarrativeSection: (
+      ctx: StandardPdfContext,
+      title: string,
+      content?: string | null,
+    ) => drawStandardNarrativeSection(ctx, title, content),
+    drawStandardChecklistTable: (
+      ctx: StandardPdfContext,
+      autoTableFn: AutoTableFn,
+      title: string,
+      rows: StandardChecklistRow[],
+    ) => drawStandardChecklistTable(ctx, autoTableFn, title, rows),
+    drawStandardParticipantTable: (
+      ctx: StandardPdfContext,
+      autoTableFn: AutoTableFn,
+      title: string,
+      participants: Array<{ name?: string | null; role?: string | null }>,
+    ) => drawStandardParticipantTable(ctx, autoTableFn, title, participants),
+    drawStandardEvidenceGallery: (
+      ctx: StandardPdfContext,
+      options: EvidenceGalleryOptions,
+    ) => drawStandardEvidenceGallery(ctx, options),
+    drawStandardAutoTable: (
+      ctx: StandardPdfContext,
+      autoTableFn: AutoTableFn,
+      options: StandardAutoTableOptions,
+    ) => drawStandardAutoTable(ctx, autoTableFn, options),
   };
 });
 
-jest.mock('./pt-pdf-primitives', () => {
-  const actual = jest.requireActual<typeof import('./pt-pdf-primitives')>(
-    './pt-pdf-primitives',
+import { formatBrDateTime } from '../../shared/services/pdf-standard-jspdf';
+import {
+  drawPtBlueprint,
+  generateOfficialPtPdf,
+  type PtPdfSource,
+} from './pt-official-pdf';
+
+function makeTestContext(
+  overrides: Partial<StandardPdfContext> = {},
+): StandardPdfContext {
+  return {
+    doc: {} as jsPDF,
+    y: PT_PDF_LAYOUT.contentTopY,
+    layout: PT_PDF_LAYOUT,
+    ...overrides,
+  };
+}
+
+function makeAutoTableMock(): AutoTableFn {
+  return jest.fn() as unknown as AutoTableFn;
+}
+
+function findMetadataGridCall(title: string) {
+  return drawStandardMetadataGrid.mock.calls.find(
+    ([, gridTitle]) => gridTitle === title,
   );
-  return {
-    ...actual,
-    drawPtMetadataGrid: (...args: unknown[]) => drawPtMetadataGrid(...args),
-    drawPtNarrativeSection: (...args: unknown[]) =>
-      drawPtNarrativeSection(...args),
-    drawPtChecklistTable: (...args: unknown[]) => drawPtChecklistTable(...args),
-    drawPtParticipantTable: (...args: unknown[]) =>
-      drawPtParticipantTable(...args),
-    drawPtEvidenceGallery: (...args: unknown[]) =>
-      drawPtEvidenceGallery(...args),
-    drawPtSemanticTable: (...args: unknown[]) => drawPtSemanticTable(...args),
-  };
-});
+}
 
-import { drawPtBlueprint, generateOfficialPtPdf } from './pt-official-pdf';
-import { formatPtPdfDateTime } from './pt-pdf-format';
+function findAutoTableCall(title: string) {
+  return drawStandardAutoTable.mock.calls.find(
+    ([, , config]) => config.title === title,
+  )?.[2];
+}
 
 describe('drawPtBlueprint (server generator)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
 
+  const basePt: PtPdfSource = {
+    id: 'pt-nr',
+    numero: 'PT-NR-1',
+    titulo: 'PT normativa',
+    descricao: 'Atividade em espaço confinado',
+    data_hora_inicio: '2026-03-16T08:00:00.000Z',
+    data_hora_fim: '2026-03-16T12:00:00.000Z',
+    status: 'Aprovada',
+    company_id: 'company-1',
+    site_id: 'site-1',
+    responsavel_id: 'user-1',
+    executantes: [],
+    trabalho_altura: false,
+    espaco_confinado: true,
+    trabalho_quente: false,
+    eletricidade: false,
+    escavacao: false,
+    trabalho_espaco_confinado_checklist: [
+      { id: 'd', pergunta: 'Atmosfera', resposta: 'Sim' },
+    ],
+    created_at: '2026-03-16T08:00:00.000Z',
+  };
+
   it('renders only the checklist groups enabled for the PT activity flags', async () => {
     await drawPtBlueprint(
-      { contentWidth: 180 } as never,
-      jest.fn() as never,
+      makeTestContext(),
+      makeAutoTableMock(),
       {
         id: 'pt-1',
         numero: 'PT-001',
@@ -79,23 +196,22 @@ describe('drawPtBlueprint (server generator)', () => {
           { id: 'e', pergunta: 'Escoramento', resposta: 'Sim' },
         ],
         created_at: '2026-03-16T08:00:00.000Z',
-        updated_at: '2026-03-16T08:00:00.000Z',
         site: { nome: 'Obra Norte' },
         responsavel: { nome: 'Responsável' },
-      } as never,
+      },
       [],
       'PT-2026-001',
       'https://example.com/validar/PT-2026-001?token=tok-1',
     );
 
-    expect(drawPtChecklistTable).toHaveBeenCalledTimes(1);
-    expect(drawPtChecklistTable).toHaveBeenCalledWith(
+    expect(drawStandardChecklistTable).toHaveBeenCalledTimes(1);
+    expect(drawStandardChecklistTable).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       'Checklist trabalho em altura',
       expect.anything(),
     );
-    expect(drawPtParticipantTable).toHaveBeenCalledWith(
+    expect(drawStandardParticipantTable).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       'Equipe executante (1)',
@@ -110,8 +226,8 @@ describe('drawPtBlueprint (server generator)', () => {
 
   it('keeps rendering a legacy checklist group with meaningful answers when flags are absent', async () => {
     await drawPtBlueprint(
-      { contentWidth: 180 } as never,
-      jest.fn() as never,
+      makeTestContext(),
+      makeAutoTableMock(),
       {
         id: 'pt-legacy',
         numero: 'PT-LEG-1',
@@ -139,15 +255,14 @@ describe('drawPtBlueprint (server generator)', () => {
         ],
         trabalho_escavacao_checklist: [{ id: 'e', pergunta: 'Escoramento' }],
         created_at: '2026-03-16T08:00:00.000Z',
-        updated_at: '2026-03-16T08:00:00.000Z',
-      } as never,
+      },
       [],
       'PT-LEG-2026-001',
       'https://example.com/validar/PT-LEG-2026-001?token=tok-1',
     );
 
-    expect(drawPtChecklistTable).toHaveBeenCalledTimes(1);
-    expect(drawPtChecklistTable).toHaveBeenCalledWith(
+    expect(drawStandardChecklistTable).toHaveBeenCalledTimes(1);
+    expect(drawStandardChecklistTable).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       'Checklist trabalho elétrico',
@@ -155,34 +270,10 @@ describe('drawPtBlueprint (server generator)', () => {
     );
   });
 
-  const basePt = {
-    id: 'pt-nr',
-    numero: 'PT-NR-1',
-    titulo: 'PT normativa',
-    descricao: 'Atividade em espaço confinado',
-    data_hora_inicio: '2026-03-16T08:00:00.000Z',
-    data_hora_fim: '2026-03-16T12:00:00.000Z',
-    status: 'Aprovada',
-    company_id: 'company-1',
-    site_id: 'site-1',
-    responsavel_id: 'user-1',
-    executantes: [],
-    trabalho_altura: false,
-    espaco_confinado: true,
-    trabalho_quente: false,
-    eletricidade: false,
-    escavacao: false,
-    trabalho_espaco_confinado_checklist: [
-      { id: 'd', pergunta: 'Atmosfera', resposta: 'Sim' },
-    ],
-    created_at: '2026-03-16T08:00:00.000Z',
-    updated_at: '2026-03-16T08:00:00.000Z',
-  };
-
   it('renders emergency/rescue grid and medições table when data is present', async () => {
     await drawPtBlueprint(
-      { contentWidth: 180 } as never,
-      jest.fn() as never,
+      makeTestContext(),
+      makeAutoTableMock(),
       {
         ...basePt,
         contato_emergencia: 'Brigada (11) 99999-0000',
@@ -201,21 +292,25 @@ describe('drawPtBlueprint (server generator)', () => {
             responsavel: 'Fabio',
           },
         ],
-      } as never,
+      },
       [],
       'PT-NR-2026-001',
       'https://example.com/validar/PT-NR-2026-001?token=tok-1',
     );
 
-    expect(drawPtMetadataGrid).toHaveBeenCalledWith(
+    expect(drawStandardMetadataGrid).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ title: 'Emergência, resgate e EPIs' }),
-    );
-    expect(drawPtNarrativeSection).toHaveBeenCalledWith(
+      'Emergência, resgate e EPIs',
       expect.anything(),
-      expect.objectContaining({ title: 'Plano de resgate' }),
+      2,
     );
-    expect(drawPtSemanticTable).toHaveBeenCalledWith(
+    expect(drawStandardNarrativeSection).toHaveBeenCalledWith(
+      expect.anything(),
+      'Plano de resgate',
+      'Equipe própria com tripé',
+    );
+    expect(drawStandardAutoTable).toHaveBeenCalledWith(
+      expect.anything(),
       expect.anything(),
       expect.objectContaining({ title: 'Medições atmosféricas (NR-33)' }),
     );
@@ -223,27 +318,21 @@ describe('drawPtBlueprint (server generator)', () => {
 
   it('skips emergency grid, medições and gallery when data is absent', async () => {
     await drawPtBlueprint(
-      { contentWidth: 180 } as never,
-      jest.fn() as never,
+      makeTestContext(),
+      makeAutoTableMock(),
       {
         ...basePt,
         espaco_confinado: false,
         trabalho_espaco_confinado_checklist: [],
-      } as never,
+      },
       [],
       'PT-NR-2026-002',
       'https://example.com/validar/PT-NR-2026-002?token=tok-1',
     );
 
-    expect(drawPtMetadataGrid).not.toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ title: 'Emergência, resgate e EPIs' }),
-    );
-    expect(drawPtSemanticTable).not.toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ title: 'Medições atmosféricas (NR-33)' }),
-    );
-    expect(drawPtEvidenceGallery).not.toHaveBeenCalled();
+    expect(findMetadataGridCall('Emergência, resgate e EPIs')).toBeUndefined();
+    expect(findAutoTableCall('Medições atmosféricas (NR-33)')).toBeUndefined();
+    expect(drawStandardEvidenceGallery).not.toHaveBeenCalled();
   });
 
   it('renders evidence gallery with fase labels and closure block only for Encerrada', async () => {
@@ -252,8 +341,8 @@ describe('drawPtBlueprint (server generator)', () => {
       .mockResolvedValue('data:image/png;base64,abc');
 
     await drawPtBlueprint(
-      { contentWidth: 180 } as never,
-      jest.fn() as never,
+      makeTestContext(),
+      makeAutoTableMock(),
       {
         ...basePt,
         status: 'Encerrada',
@@ -269,14 +358,14 @@ describe('drawPtBlueprint (server generator)', () => {
         data_hora_real_fim: '2026-03-16T11:45:00.000Z',
         condicao_area_encerramento: 'Limpa e liberada',
         observacoes_encerramento: 'Sem pendências',
-      } as never,
+      },
       [],
       'PT-NR-2026-003',
       'https://example.com/validar/PT-NR-2026-003?token=tok-1',
       { resolveEvidencePhotoDataUrl },
     );
 
-    expect(drawPtEvidenceGallery).toHaveBeenCalledWith(
+    expect(drawStandardEvidenceGallery).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
         title: 'Evidências fotográficas da área',
@@ -288,40 +377,42 @@ describe('drawPtBlueprint (server generator)', () => {
         ],
       }),
     );
-    expect(drawPtMetadataGrid).toHaveBeenCalledWith(
+    expect(drawStandardMetadataGrid).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ title: 'Encerramento e devolução da área' }),
+      'Encerramento e devolução da área',
+      expect.anything(),
+      2,
     );
-    expect(drawPtNarrativeSection).toHaveBeenCalledWith(
+    expect(drawStandardNarrativeSection).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ title: 'Observações de encerramento' }),
+      'Observações de encerramento',
+      'Sem pendências',
     );
   });
 
   it('does not render closure block when PT is not Encerrada even with closure fields', async () => {
     await drawPtBlueprint(
-      { contentWidth: 180 } as never,
-      jest.fn() as never,
+      makeTestContext(),
+      makeAutoTableMock(),
       {
         ...basePt,
         status: 'Aprovada',
         condicao_area_encerramento: 'Limpa e liberada',
-      } as never,
+      },
       [],
       'PT-NR-2026-004',
       'https://example.com/validar/PT-NR-2026-004?token=tok-1',
     );
 
-    expect(drawPtMetadataGrid).not.toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ title: 'Encerramento e devolução da área' }),
-    );
+    expect(
+      findMetadataGridCall('Encerramento e devolução da área'),
+    ).toBeUndefined();
   });
 
   it('exposes readiness blockers and coerces governance copy in draft mode', async () => {
     await drawPtBlueprint(
-      { isDraft: true, contentWidth: 180 } as never,
-      jest.fn() as never,
+      makeTestContext({ isDraft: true }),
+      makeAutoTableMock(),
       {
         ...basePt,
         numero: 'PT-READY-1',
@@ -332,40 +423,38 @@ describe('drawPtBlueprint (server generator)', () => {
         vigia_nome: '',
         medicoes_atmosfericas: [],
         fotos_evidencia: [],
-      } as never,
+      },
       [],
       'PT-READY-1',
       '',
     );
 
-    expect(drawPtSemanticTable).toHaveBeenCalledWith(
+    expect(drawStandardAutoTable).toHaveBeenCalledWith(
+      expect.anything(),
       expect.anything(),
       expect.objectContaining({ title: 'Bloqueios antes da liberação' }),
     );
-    expect(drawPtGovernanceClosingBlock).toHaveBeenCalledWith(
+    expect(drawStandardClosingBlock).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        draft: true,
+        isDraft: true,
         subtitle: 'Confira esta PT pelo QR Code ou pelo link.',
       }),
     );
 
-    const identCall = drawPtMetadataGrid.mock.calls.find(
-      ([, config]) =>
-        (config as { title?: string })?.title === 'Identificação e liberação',
-    )?.[1] as { fields?: Array<{ label: string; value?: string }> };
-    const identLabels = identCall.fields?.map((f) => f.label) ?? [];
+    const identLabels =
+      findMetadataGridCall('Identificação e liberação')?.[2].map(
+        (f) => f.label,
+      ) ?? [];
     expect(identLabels).toContain('Vigência');
     expect(identLabels).toContain('Prontidão');
     expect(identLabels).not.toContain('Início');
     expect(identLabels).not.toContain('Fim');
     expect(identLabels).not.toContain('APR vinculada');
 
-    const riskCall = drawPtMetadataGrid.mock.calls.find(
-      ([, config]) =>
-        (config as { title?: string })?.title === 'Risco, APR e controles',
-    )?.[1] as { fields?: Array<{ label: string; value?: string }> };
-    const riskLabels = riskCall.fields?.map((f) => f.label) ?? [];
+    const riskLabels =
+      findMetadataGridCall('Risco, APR e controles')?.[2].map((f) => f.label) ??
+      [];
     expect(riskLabels).toContain('APR vinculada');
     expect(riskLabels).not.toContain('Status de liberação');
   });
@@ -374,8 +463,8 @@ describe('drawPtBlueprint (server generator)', () => {
     'omits blockers table and readiness status cells when PT is %s while keeping factual counts',
     async (status) => {
       await drawPtBlueprint(
-        { contentWidth: 180 } as never,
-        jest.fn() as never,
+        makeTestContext(),
+        makeAutoTableMock(),
         {
           ...basePt,
           status,
@@ -390,47 +479,34 @@ describe('drawPtBlueprint (server generator)', () => {
           trabalho_altura_checklist: [
             { id: 'colaboradores_aptos', pergunta: 'Aptos?', resposta: 'Não' },
           ],
-        } as never,
+        },
         [],
         `PT-CLOSED-${status}`,
         `https://example.com/validar/PT-CLOSED-${status}?token=tok-1`,
       );
 
-      expect(drawPtSemanticTable).not.toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ title: 'Bloqueios antes da liberação' }),
-      );
+      expect(findAutoTableCall('Bloqueios antes da liberação')).toBeUndefined();
 
-      const identCall = drawPtMetadataGrid.mock.calls.find(
-        ([, config]) =>
-          (config as { title?: string })?.title ===
-          'Identificação e liberação',
-      )?.[1] as { fields?: Array<{ label: string; value?: string }> };
-      const identLabels = identCall.fields?.map((f) => f.label) ?? [];
+      const identLabels =
+        findMetadataGridCall('Identificação e liberação')?.[2].map(
+          (f) => f.label,
+        ) ?? [];
       expect(identLabels).not.toContain('Prontidão');
       expect(identLabels).not.toContain('Início');
       expect(identLabels).not.toContain('Fim');
       expect(identLabels).not.toContain('APR vinculada');
 
-      const riskCall = drawPtMetadataGrid.mock.calls.find(
-        ([, config]) =>
-          (config as { title?: string })?.title === 'Risco, APR e controles',
-      )?.[1] as { fields?: Array<{ label: string; value?: string }> };
-      const riskLabels = riskCall.fields?.map((f) => f.label) ?? [];
+      const riskLabels =
+        findMetadataGridCall('Risco, APR e controles')?.[2].map(
+          (f) => f.label,
+        ) ?? [];
       expect(riskLabels).toContain('APR vinculada');
       expect(riskLabels).not.toContain('Status de liberação');
 
-      const opsCall = drawPtMetadataGrid.mock.calls.find(
-        ([, config]) =>
-          (config as { title?: string })?.title === 'Prontidão operacional',
-      )?.[1] as { fields?: Array<{ label: string; value?: string }> };
-      expect(opsCall).toBeDefined();
+      expect(findMetadataGridCall('Prontidão operacional')).toBeDefined();
 
-      const allValues = drawPtMetadataGrid.mock.calls.flatMap(
-        ([, config]) =>
-          (
-            config as { fields?: Array<{ value?: string | number }> }
-          )?.fields?.map((f) => String(f.value ?? '')) ?? [],
+      const allValues = drawStandardMetadataGrid.mock.calls.flatMap(
+        ([, , fields]) => fields.map((f) => String(f.value ?? '')),
       );
       for (const value of allValues) {
         expect(value).not.toMatch(/Bloqueada|Com pendências|Pronta/);
@@ -440,8 +516,8 @@ describe('drawPtBlueprint (server generator)', () => {
 
   it('formats singular/plural readiness messages and residual risk codes in Portuguese', async () => {
     await drawPtBlueprint(
-      { isDraft: true, contentWidth: 180 } as never,
-      jest.fn() as never,
+      makeTestContext({ isDraft: true }),
+      makeAutoTableMock(),
       {
         ...basePt,
         status: 'Pendente',
@@ -453,19 +529,15 @@ describe('drawPtBlueprint (server generator)', () => {
         ],
         executantes: [{ id: 'user-1', nome: 'Pessoa 1' }],
         residual_risk: 'CRITICAL',
-      } as never,
+      },
       [],
       'PT-PLURAL-1',
       '',
     );
 
-    const blockersTableSingular = drawPtSemanticTable.mock.calls.find(
-      ([, config]) =>
-        (config as { title?: string })?.title ===
-        'Bloqueios antes da liberação',
-    )?.[1] as { body?: string[][] };
-    const singularIssues = (blockersTableSingular?.body ?? []).map(
-      (row) => row[0] ?? '',
+    const blockersSingular = findAutoTableCall('Bloqueios antes da liberação');
+    const singularIssues = (blockersSingular?.body ?? []).map((row) =>
+      String(row[0] ?? ''),
     );
     expect(singularIssues).toContain('1 item de checklist sem resposta.');
     expect(singularIssues).toContain(
@@ -474,19 +546,15 @@ describe('drawPtBlueprint (server generator)', () => {
     expect(singularIssues).toContain('1 assinatura pendente.');
     expect(singularIssues.join(' ')).not.toMatch(/\(s\)|\(ns\)/);
 
-    const riskCall = drawPtMetadataGrid.mock.calls.find(
-      ([, config]) =>
-        (config as { title?: string })?.title === 'Risco, APR e controles',
-    )?.[1] as { fields?: Array<{ label: string; value?: string }> };
-    const residualField = riskCall.fields?.find(
-      (f) => f.label === 'Risco residual',
-    );
+    const residualField = findMetadataGridCall(
+      'Risco, APR e controles',
+    )?.[2].find((f) => f.label === 'Risco residual');
     expect(residualField?.value).toBe('Crítico');
 
     jest.clearAllMocks();
     await drawPtBlueprint(
-      { isDraft: true, contentWidth: 180 } as never,
-      jest.fn() as never,
+      makeTestContext({ isDraft: true }),
+      makeAutoTableMock(),
       {
         ...basePt,
         status: 'Pendente',
@@ -499,19 +567,15 @@ describe('drawPtBlueprint (server generator)', () => {
           { id: 'ancoragem', pergunta: 'Ancoragem', resposta: 'Não' },
         ],
         executantes: [{ id: 'u-2', nome: 'Pessoa 2' }],
-      } as never,
+      },
       [],
       'PT-PLURAL-2',
       '',
     );
 
-    const blockersTablePlural = drawPtSemanticTable.mock.calls.find(
-      ([, config]) =>
-        (config as { title?: string })?.title ===
-        'Bloqueios antes da liberação',
-    )?.[1] as { body?: string[][] };
-    const pluralIssues = (blockersTablePlural?.body ?? []).map(
-      (row) => row[0] ?? '',
+    const blockersPlural = findAutoTableCall('Bloqueios antes da liberação');
+    const pluralIssues = (blockersPlural?.body ?? []).map((row) =>
+      String(row[0] ?? ''),
     );
     expect(pluralIssues).toContain('2 itens de checklist sem resposta.');
     expect(pluralIssues).toContain(
@@ -528,40 +592,41 @@ describe('drawPtBlueprint (server generator)', () => {
     ] as const) {
       jest.clearAllMocks();
       await drawPtBlueprint(
-        { contentWidth: 180 } as never,
-        jest.fn() as never,
+        makeTestContext(),
+        makeAutoTableMock(),
         {
           ...basePt,
           status: 'Aprovada',
           residual_risk: code,
-        } as never,
+        },
         [],
         `PT-RISK-${code}`,
         `https://example.com/validar/PT-RISK-${code}?token=tok-1`,
       );
-      const grid = drawPtMetadataGrid.mock.calls.find(
-        ([, config]) =>
-          (config as { title?: string })?.title === 'Risco, APR e controles',
-      )?.[1] as { fields?: Array<{ label: string; value?: string }> };
-      expect(
-        grid.fields?.find((f) => f.label === 'Risco residual')?.value,
-      ).toBe(label);
+      const grid = findMetadataGridCall('Risco, APR e controles');
+      expect(grid?.[2].find((f) => f.label === 'Risco residual')?.value).toBe(
+        label,
+      );
     }
   });
 
   it('recusa gerar PDF oficial sem URL de validação pública e formata horários em America/Sao_Paulo independente do TZ UTC', async () => {
     await expect(
-      generateOfficialPtPdf(basePt as never, [], { isDraft: false }),
+      generateOfficialPtPdf(basePt, [], { isDraft: false }),
     ).rejects.toThrow(/URL de validação pública obrigatória/i);
 
     const prevTz = process.env.TZ;
     process.env.TZ = 'UTC';
     try {
-      expect(formatPtPdfDateTime('2026-07-10T01:30:00.000Z')).toBe(
-        '09/07/2026 22:30',
-      );
       expect(
-        formatPtPdfDateTime(new Date('2026-07-10T01:30:00.000Z')),
+        formatBrDateTime('2026-07-10T01:30:00.000Z', {
+          defaultMidnightForDateOnly: true,
+        }),
+      ).toBe('09/07/2026 22:30');
+      expect(
+        formatBrDateTime(new Date('2026-07-10T01:30:00.000Z'), {
+          defaultMidnightForDateOnly: true,
+        }),
       ).toBe('09/07/2026 22:30');
     } finally {
       if (prevTz === undefined) {

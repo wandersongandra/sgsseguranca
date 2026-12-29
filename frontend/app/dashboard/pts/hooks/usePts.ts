@@ -33,10 +33,7 @@ import {
   type PtChecklistReadinessSummary,
 } from '@/lib/pt-checklist-rules';
 import { formatCountLabel } from '@/lib/pt-display';
-import {
-  PT_BLOCKER_KEY_TO_FOCUS,
-  type PtFocusTarget,
-} from '../components/pt-approval-focus';
+import { PT_BLOCKER_KEY_TO_FOCUS, type PtFocusTarget } from '../components/pt-approval-focus';
 import type {
   PtApprovalChecklistState,
   PtApprovalReview,
@@ -86,9 +83,7 @@ function buildBasicApprovalBlockers(
     const isRapidRisk = blocker.startsWith('Análise de Risco Rápida:');
     pushBlocker(
       blocker,
-      isRapidRisk
-        ? PT_BLOCKER_KEY_TO_FOCUS.rapid_risk
-        : PT_BLOCKER_KEY_TO_FOCUS.checklist_question,
+      isRapidRisk ? PT_BLOCKER_KEY_TO_FOCUS.rapid_risk : PT_BLOCKER_KEY_TO_FOCUS.checklist_question,
     );
   }
   if (selectedExecutantesCount === 0) {
@@ -733,7 +728,9 @@ export function usePts() {
         }
 
         toast.warning(
-          resolution.message || 'Emita o PDF final governado antes de enviar esta PT por e-mail.',
+          resolution.mode === 'unavailable'
+            ? resolution.message
+            : 'Emita o PDF final governado antes de enviar esta PT por e-mail.',
         );
       } catch (error) {
         handleApiError(error, 'Email');

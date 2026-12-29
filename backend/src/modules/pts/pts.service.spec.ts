@@ -3440,7 +3440,18 @@ describe('PtsService', () => {
 
     it('generateFinalPdf gera PDF no servidor na primeira chamada com generated=true, token e layout de storage preservado', async () => {
       const pt = makeReadyPt();
-      ptsRepository.findOne.mockImplementation(async () => ({ ...pt }));
+      documentStorageService.generateDocumentKey = jest.fn(
+        (
+          companyId: string,
+          moduleName: string,
+          entityId: string,
+          name: string,
+        ) =>
+          `documents/${companyId}/${moduleName}/sites/site-1/${entityId}/${name}`,
+      );
+      ptsRepository.findOne.mockImplementation(() =>
+        Promise.resolve({ ...pt }),
+      );
       companiesRepository.findOne.mockResolvedValue({
         id: 'company-1',
         razao_social: 'Empresa Teste · CNPJ 12.345.678/0001-90',
@@ -3449,15 +3460,18 @@ describe('PtsService', () => {
       } as unknown as Company);
 
       let persistedPdfKey = '';
+      const filenameFromKey = (key: string) =>
+        key.split('/').pop() || 'pt-final.pdf';
       const update = jest.fn(
-        async (_id: string, payload: { pdf_file_key?: string }) => {
+        (_id: string, payload: { pdf_file_key?: string }) => {
           if (payload.pdf_file_key) {
             persistedPdfKey = payload.pdf_file_key;
             pt.pdf_file_key = payload.pdf_file_key;
-            pt.pdf_folder_path = 'documents/company-1/pts/sites/site-1/pt-gen-1';
-            pt.pdf_original_name = 'pt-final.pdf';
+            pt.pdf_folder_path =
+              'documents/company-1/pts/sites/site-1/pt-gen-1';
+            pt.pdf_original_name = filenameFromKey(payload.pdf_file_key);
           }
-          return { affected: 1 };
+          return Promise.resolve({ affected: 1 });
         },
       );
       const manager = {
@@ -3474,8 +3488,15 @@ describe('PtsService', () => {
 
       expect(first.generated).toBe(true);
       expect(first.hasFinalPdf).toBe(true);
-      expect(first.fileKey).toBe(
-        'documents/company-1/pts/sites/site-1/pt-gen-1/pt-final.pdf',
+      expect(first.fileKey).toMatch(
+        /^documents\/company-1\/pts\/sites\/site-1\/pt-gen-1\/PT_.*\.pdf$/,
+      );
+      expect(documentStorageService.generateDocumentKey).toHaveBeenCalledWith(
+        'company-1',
+        'pts',
+        'pt-gen-1',
+        expect.stringMatching(/^PT_PT-2026-GEN-001_/),
+        { folderSegments: ['sites', 'site-1'] },
       );
       expect(persistedPdfKey).toBe(first.fileKey);
       expect(publicValidationGrantService.issueToken).toHaveBeenCalledWith(

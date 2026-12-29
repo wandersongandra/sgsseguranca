@@ -396,6 +396,7 @@ export class PtsController {
   /** Prévia em rascunho gerada pelo servidor (sem gravação nem QR oficial). */
   @Get(':id/draft-pdf')
   @Authorize('can_view_pt')
+  @RequestTimeout(resolvePtFinalPdfRequestTimeoutMs())
   @UserThrottle({ requestsPerMinute: PT_PDF_USER_THROTTLE_LIMIT })
   @TenantThrottle({
     requestsPerMinute: PT_PDF_TENANT_THROTTLE_LIMIT,

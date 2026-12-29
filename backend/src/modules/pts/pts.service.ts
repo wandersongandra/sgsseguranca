@@ -1677,7 +1677,7 @@ export class PtsService {
     pt: Pt,
     documentCode: string,
   ): Promise<string> {
-    let token: string | null = null;
+    let token: string | null;
     try {
       token = await this.publicValidationGrantService.issueToken({
         code: documentCode,
@@ -1741,12 +1741,8 @@ export class PtsService {
       this.configService,
     );
 
-    const {
-      ptSource,
-      signatures,
-      logoDataUrl,
-      resolveEvidencePhotoDataUrl,
-    } = await this.loadPtPdfRenderInputs(pt);
+    const { ptSource, signatures, logoDataUrl, resolveEvidencePhotoDataUrl } =
+      await this.loadPtPdfRenderInputs(pt);
 
     const { buffer, filename } = await generateOfficialPtPdf(
       ptSource,
@@ -1762,7 +1758,7 @@ export class PtsService {
       },
     );
 
-    const generatedFile = {
+    const generatedFile: Express.Multer.File = {
       fieldname: 'file',
       originalname: filename,
       encoding: '7bit',
@@ -1773,7 +1769,7 @@ export class PtsService {
       path: '',
       buffer,
       stream: Readable.from(buffer),
-    } as Express.Multer.File;
+    };
 
     await this.attachPdf(id, generatedFile, userId);
     return {
@@ -1793,12 +1789,8 @@ export class PtsService {
     }
 
     const documentCode = this.buildPtDocumentCode(pt);
-    const {
-      ptSource,
-      signatures,
-      logoDataUrl,
-      resolveEvidencePhotoDataUrl,
-    } = await this.loadPtPdfRenderInputs(pt);
+    const { ptSource, signatures, logoDataUrl, resolveEvidencePhotoDataUrl } =
+      await this.loadPtPdfRenderInputs(pt);
 
     return generateOfficialPtPdf(ptSource, signatures, {
       code: documentCode,
@@ -1883,7 +1875,7 @@ export class PtsService {
   }> {
     const pt = await this.findOne(id);
     const documentCode = this.buildPtDocumentCode(pt);
-    let token: string | null = null;
+    let token: string | null;
 
     try {
       token = await this.publicValidationGrantService.issueToken({

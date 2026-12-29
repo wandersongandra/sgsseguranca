@@ -1,5 +1,4 @@
 import { jsPDF } from 'jspdf';
-import type { PtPdfDocLike } from './pt-pdf-format';
 import {
   generateOfficialPtPdf,
   type PtPdfSignatureInput,
@@ -151,14 +150,14 @@ async function renderPtAndCollectText(
     isDraft: draft,
     logoDataUrl: null,
     generatedAt: '2026-04-10T17:05:00.000Z',
-    onDocCreated: (doc: PtPdfDocLike) => {
+    onDocCreated: (doc: jsPDF) => {
       const baseText = doc.text.bind(doc) as (
         text: string | string[],
         x: number,
         y: number,
         options?: unknown,
         transform?: unknown,
-      ) => unknown;
+      ) => jsPDF;
       doc.text = ((
         text: string | string[],
         x: number,
@@ -169,11 +168,12 @@ async function renderPtAndCollectText(
         const items = Array.isArray(text) ? text : [String(text)];
         drawnChunks.push(...items.map((item) => String(item)));
         return baseText(text, x, y, options, transform);
-      }) as PtPdfDocLike['text'];
+      }) as jsPDF['text'];
 
-      const jsPdfRef = doc as unknown as jsPDF;
-      const originalOutput = jsPdfRef.output.bind(jsPdfRef);
-      jsPdfRef.output = ((...args: Parameters<jsPDF['output']>) => {
+      const originalOutput = doc.output.bind(doc) as (
+        ...args: Parameters<jsPDF['output']>
+      ) => ReturnType<jsPDF['output']>;
+      doc.output = ((...args: Parameters<jsPDF['output']>) => {
         pageCount = doc.getNumberOfPages();
         return originalOutput(...args);
       }) as jsPDF['output'];
