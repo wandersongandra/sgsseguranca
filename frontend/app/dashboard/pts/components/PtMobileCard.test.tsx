@@ -110,4 +110,43 @@ describe('PtMobileCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ver assinaturas' }));
     expect(await screen.findByText('Painel de assinaturas')).toBeInTheDocument();
   });
+
+  it.each(['Aprovada', 'Encerrada', 'Expirada', 'Cancelada'] as const)(
+    'exibe apenas status %s e oculta bloqueios no card mobile quando fechada',
+    (status) => {
+      const closedPt = {
+        id: `pt-${status}`,
+        numero: 'PT-009',
+        titulo: `PT ${status}`,
+        status,
+        data_hora_inicio: '2026-07-01T08:00:00.000Z',
+        data_hora_fim: '2026-07-01T10:00:00.000Z',
+        company_id: 'company-1',
+      } as never;
+
+      render(
+        <PtMobileCard
+          {...baseProps}
+          pt={closedPt}
+          approvalIssue={{
+            code: 'PT_APPROVAL_BLOCKED',
+            message: 'A PT não pode ser aprovada. Corrija as pendências listadas.',
+            reasons: ['1 executante sem assinatura'],
+          }}
+          approvalReview={{
+            ...readyReview,
+            readyForRelease: false,
+            blockers: ['2 assinaturas pendentes'],
+            pendingSignatures: 2,
+          }}
+        />,
+      );
+
+      expect(screen.getByText(status)).toBeInTheDocument();
+      expect(screen.queryByText('Aprovação bloqueada')).not.toBeInTheDocument();
+      expect(screen.queryByText('1 executante sem assinatura')).not.toBeInTheDocument();
+      expect(screen.queryByText('2 assinaturas pendentes')).not.toBeInTheDocument();
+      expect(screen.queryByText('Checklist final do aprovador')).not.toBeInTheDocument();
+    },
+  );
 });

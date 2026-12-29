@@ -62,6 +62,11 @@ import {
   evaluatePtChecklistReadiness,
 } from '@/lib/pt-checklist-rules';
 import {
+  formatCountLabel,
+  getPtReadinessDisplay,
+  type PtReadinessTone,
+} from '@/lib/pt-display';
+import {
   ptSchema,
   PtFormData,
   initialChecklists,
@@ -679,16 +684,22 @@ export function PtForm({ id }: PtFormProps) {
     if (!String(selectedTitle || '').trim()) blockers.push('Informar um título claro da atividade.');
     if (selectedRiskTypes.length === 0) blockers.push('Marcar pelo menos um tipo de trabalho crítico ou confirmar que a PT é geral.');
     if (unansweredChecklistItems > 0) {
-      blockers.push(`${unansweredChecklistItems} item(ns) de checklist ainda sem resposta.`);
+      blockers.push(
+        `${formatCountLabel(unansweredChecklistItems, 'item de checklist sem resposta', 'itens de checklist sem resposta')}.`,
+      );
     }
     if (adverseChecklistItems > 0) {
-      blockers.push(`${adverseChecklistItems} resposta(s) bloqueante(s) ou sem medida/motivo nos checklists.`);
+      blockers.push(
+        `${formatCountLabel(adverseChecklistItems, 'resposta bloqueante exige revisão', 'respostas bloqueantes exigem revisão')} nos checklists.`,
+      );
     }
     if (selectedExecutanteIds.length === 0) {
       blockers.push('Selecionar ao menos um executante.');
     }
     if (pendingSignatures > 0) {
-      blockers.push(`${pendingSignatures} assinatura(s) ainda pendente(s).`);
+      blockers.push(
+        `${formatCountLabel(pendingSignatures, 'assinatura pendente', 'assinaturas pendentes')}.`,
+      );
     }
 
     return blockers;
@@ -704,6 +715,17 @@ export function PtForm({ id }: PtFormProps) {
     unansweredChecklistItems,
   ]);
   const readyForRelease = readinessBlockers.length === 0;
+  const readinessDisplay = getPtReadinessDisplay(currentPt?.status, readyForRelease);
+  const supportingNoteByTone: Record<PtReadinessTone, string> = {
+    success:
+      'border-[color:var(--ds-color-success)]/20 bg-[color:var(--ds-color-success-subtle)] text-[color:var(--ds-color-success)]',
+    neutral:
+      'border-[var(--ds-color-border-default)] bg-[color:var(--ds-color-surface-muted)]/35 text-[color:var(--ds-color-text-secondary)]',
+    warning:
+      'border-[color:var(--ds-color-warning)]/20 bg-[color:var(--ds-color-warning-subtle)] text-[color:var(--ds-color-warning)]',
+    danger:
+      'border-[color:var(--ds-color-danger)]/22 bg-[color:var(--ds-color-danger-subtle)] text-[color:var(--ds-color-danger)]',
+  };
   const currentStepConfig = PT_STEPS.find((step) => step.id === currentStep) ?? PT_STEPS[0];
   const currentStepHighlights =
     currentStep === 1
@@ -746,14 +768,14 @@ export function PtForm({ id }: PtFormProps) {
         ? [
             { label: 'Tipos de trabalho', value: selectedRiskTypes.length > 0 ? `${selectedRiskTypes.length} ativos` : 'Nenhum marcado' },
             { label: 'Checklists', value: `${checklistGroupsEnabled} habilitados` },
-            { label: 'Pendências', value: `${unansweredChecklistItems} resposta(s)` },
-            { label: 'Respostas críticas', value: `${adverseChecklistItems} item(ns)` },
+            { label: 'Pendências', value: formatCountLabel(unansweredChecklistItems, 'resposta', 'respostas') },
+            { label: 'Respostas críticas', value: formatCountLabel(adverseChecklistItems, 'item', 'itens') },
           ]
         : [
             { label: 'Responsável', value: selectedResponsavel?.nome || 'Não definido' },
             { label: 'Executantes', value: `${selectedExecutanteIds.length} vinculados` },
             { label: 'Assinaturas', value: `${completedSignatures} registradas` },
-            { label: 'Situação', value: readyForRelease ? 'Liberável' : 'Com bloqueios' },
+            { label: 'Situação', value: readinessDisplay.releaseLabel },
           ];
   const sidebarMetrics =
     currentStep === 1
@@ -777,18 +799,14 @@ export function PtForm({ id }: PtFormProps) {
         ? adverseChecklistItems > 0 || unansweredChecklistItems > 0
           ? 'Respostas críticas ou pendentes precisam ser resolvidas antes do fechamento.'
           : 'Os checklists estão consistentes para seguir ao fechamento.'
-        : readyForRelease
-          ? 'A PT está consistente para salvamento final e emissão do documento.'
-          : 'Revise o painel de prontidão para remover os bloqueios antes de salvar.';
+        : readinessDisplay.description;
   const currentStepSupportingNoteToneClass =
     currentStep === 2
       ? adverseChecklistItems > 0 || unansweredChecklistItems > 0
         ? 'border-[color:var(--ds-color-warning)]/20 bg-[color:var(--ds-color-warning-subtle)] text-[color:var(--ds-color-warning)]'
         : 'border-[color:var(--ds-color-success)]/20 bg-[color:var(--ds-color-success-subtle)] text-[color:var(--ds-color-success)]'
       : currentStep === 3
-        ? readyForRelease
-          ? 'border-[color:var(--ds-color-success)]/20 bg-[color:var(--ds-color-success-subtle)] text-[color:var(--ds-color-success)]'
-          : 'border-[color:var(--ds-color-warning)]/20 bg-[color:var(--ds-color-warning-subtle)] text-[color:var(--ds-color-warning)]'
+        ? supportingNoteByTone[readinessDisplay.tone]
         : 'border-[color:var(--ds-color-info)]/18 bg-[color:var(--ds-color-info-subtle)] text-[color:var(--ds-color-info)]';
 
   const normalizeSuggestionText = useCallback(
@@ -2144,6 +2162,7 @@ export function PtForm({ id }: PtFormProps) {
             {currentStep === 3 ? (
               <PtReadinessPanel
                 readyForRelease={readyForRelease}
+                status={currentPt?.status}
                 blockers={readinessBlockers}
                 unansweredChecklistItems={unansweredChecklistItems}
                 adverseChecklistItems={adverseChecklistItems}
@@ -2175,8 +2194,11 @@ export function PtForm({ id }: PtFormProps) {
                     </p>
                   ) : null}
                 </div>
-                <StatusPill tone={currentStep === 3 ? (readyForRelease ? 'success' : 'warning') : 'neutral'} size="md">
-                  {currentStep === 3 ? (readyForRelease ? 'Pronta para liberar' : 'Há bloqueios de fechamento') : 'Fluxo em andamento'}
+                <StatusPill
+                  tone={currentStep === 3 ? readinessDisplay.tone : 'neutral'}
+                  size="md"
+                >
+                  {currentStep === 3 ? readinessDisplay.stepPillLabel : 'Fluxo em andamento'}
                 </StatusPill>
               </div>
 
@@ -2463,8 +2485,12 @@ export function PtForm({ id }: PtFormProps) {
                         Use o painel lateral para revisar bloqueios, assinaturas pendentes e confirmar se a PT já pode seguir para o salvamento final.
                       </p>
                     </div>
-                    <StatusPill tone={readyForRelease ? 'success' : 'warning'}>
-                      {readyForRelease ? 'Liberável' : `${readinessBlockers.length} bloqueio(s)`}
+                    <StatusPill tone={readinessDisplay.tone}>
+                      {readinessDisplay.isClosed
+                        ? readinessDisplay.statusLabel
+                        : readyForRelease
+                          ? 'Liberável'
+                          : formatCountLabel(readinessBlockers.length, 'bloqueio', 'bloqueios')}
                     </StatusPill>
                   </div>
                 </div>

@@ -32,6 +32,11 @@ import {
   evaluatePtChecklistReadiness,
   type PtChecklistReadinessSummary,
 } from '@/lib/pt-checklist-rules';
+import { formatCountLabel } from '@/lib/pt-display';
+import {
+  PT_BLOCKER_KEY_TO_FOCUS,
+  type PtFocusTarget,
+} from '../components/pt-approval-focus';
 import type {
   PtApprovalChecklistState,
   PtApprovalReview,
@@ -51,23 +56,51 @@ function buildBasicApprovalBlockers(
   checklistReadiness: PtChecklistReadinessSummary,
   selectedExecutantesCount: number,
   pendingSignatures: number,
-): string[] {
+): { blockers: string[]; blockerTargets: Record<string, PtFocusTarget> } {
   const blockers: string[] = [];
-  if (!pt.company_id) blockers.push('Selecionar a empresa da PT.');
-  if (!pt.site_id) blockers.push('Selecionar a obra/site da PT.');
-  if (!pt.responsavel_id) blockers.push('Definir o responsável pela liberação.');
-  if (!String(pt.titulo || '').trim()) blockers.push('Informar um título claro da atividade.');
-  if (selectedRiskTypes.length === 0) {
-    blockers.push('Marcar pelo menos um tipo de trabalho crítico ou confirmar que a PT é geral.');
+  const blockerTargets: Record<string, PtFocusTarget> = {};
+  const pushBlocker = (message: string, target: PtFocusTarget) => {
+    blockers.push(message);
+    blockerTargets[message] = target;
+  };
+
+  if (!pt.company_id) {
+    pushBlocker('Selecionar a empresa da PT.', PT_BLOCKER_KEY_TO_FOCUS.company);
   }
-  blockers.push(...checklistReadiness.blockers);
+  if (!pt.site_id) {
+    pushBlocker('Selecionar a obra/site da PT.', PT_BLOCKER_KEY_TO_FOCUS.site);
+  }
+  if (!pt.responsavel_id) {
+    pushBlocker('Definir o responsável pela liberação.', PT_BLOCKER_KEY_TO_FOCUS.responsavel);
+  }
+  if (!String(pt.titulo || '').trim()) {
+    pushBlocker('Informar um título claro da atividade.', PT_BLOCKER_KEY_TO_FOCUS.title);
+  }
+  if (selectedRiskTypes.length === 0) {
+    pushBlocker(
+      'Marcar pelo menos um tipo de trabalho crítico ou confirmar que a PT é geral.',
+      PT_BLOCKER_KEY_TO_FOCUS.risk_types,
+    );
+  }
+  for (const blocker of checklistReadiness.blockers) {
+    const isRapidRisk = blocker.startsWith('Análise de Risco Rápida:');
+    pushBlocker(
+      blocker,
+      isRapidRisk
+        ? PT_BLOCKER_KEY_TO_FOCUS.rapid_risk
+        : PT_BLOCKER_KEY_TO_FOCUS.checklist_question,
+    );
+  }
   if (selectedExecutantesCount === 0) {
-    blockers.push('Selecionar ao menos um executante.');
+    pushBlocker('Selecionar ao menos um executante.', PT_BLOCKER_KEY_TO_FOCUS.executantes);
   }
   if (pendingSignatures > 0) {
-    blockers.push(`${pendingSignatures} assinatura(s) ainda pendente(s).`);
+    pushBlocker(
+      `${formatCountLabel(pendingSignatures, 'assinatura pendente', 'assinaturas pendentes')}.`,
+      PT_BLOCKER_KEY_TO_FOCUS.pending_signatures,
+    );
   }
-  return blockers;
+  return { blockers, blockerTargets };
 }
 
 function createEmptyApprovalChecklist(): PtApprovalChecklistState {
@@ -521,7 +554,7 @@ export function usePts() {
       );
 
       const checklistReadiness = evaluatePtChecklistReadiness(pt);
-      const blockers = buildBasicApprovalBlockers(
+      const { blockers, blockerTargets } = buildBasicApprovalBlockers(
         pt,
         selectedRiskTypes,
         checklistReadiness,
@@ -532,9 +565,11 @@ export function usePts() {
       workers
         .filter((worker) => worker.blocked)
         .forEach((worker) => {
-          worker.reasons.forEach((reason) =>
-            blockers.push(`${worker.roleLabel} ${worker.nome}: ${reason}`),
-          );
+          worker.reasons.forEach((reason) => {
+            const msg = `${worker.roleLabel} ${worker.nome}: ${reason}`;
+            blockers.push(msg);
+            blockerTargets[msg] = PT_BLOCKER_KEY_TO_FOCUS.expired_training;
+          });
         });
 
       // Avisos NR-33/registro fotográfico — não bloqueiam a aprovação porque a
@@ -551,6 +586,7 @@ export function usePts() {
       return {
         readyForRelease: blockers.length === 0,
         blockers,
+        blockerTargets,
         unansweredChecklistItems: checklistReadiness.unansweredChecklistItems,
         adverseChecklistItems: checklistReadiness.adverseChecklistItems,
         pendingSignatures,

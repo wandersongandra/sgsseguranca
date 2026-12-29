@@ -2,6 +2,8 @@ import type { CatRecord } from "@/services/catsService";
 import type { AutoTableFn, PdfContext } from "../core/types";
 import {
   extractCompanyCnpj,
+  formatCatAttachmentCategoryLabel,
+  formatCatTipoLabel,
   formatDateTime,
   resolveCompanyNameWithoutCnpj,
   resolveSafeDisplayName,
@@ -128,7 +130,7 @@ function buildCatIdentificationFields(cat: CatRecord) {
     { label: "Obra/Setor", value: resolveSafeDisplayName(cat.site?.nome) },
     { label: "Colaborador", value: cat.worker?.nome || "-" },
     { label: "Local", value: cat.local_ocorrencia || "-" },
-    { label: "Tipo", value: cat.tipo },
+    { label: "Tipo", value: formatCatTipoLabel(cat.tipo) },
     { label: "Gravidade", value: gravidadeLabel, tone: criticality.tone },
     { label: "Aberta em", value: cat.opened_at ? formatDateTime(cat.opened_at) : "-" },
     {
@@ -200,7 +202,7 @@ export async function drawCatBlueprint(
       head: [["Arquivo", "Categoria", "Tipo", "Data de upload"]],
       body: (cat.attachments || []).map((item: CatAttachmentLike) => [
         sanitize(item.file_name),
-        sanitize(item.category),
+        formatCatAttachmentCategoryLabel(item.category),
         formatCatAttachmentType(item.file_type),
         formatDateTime(item.uploaded_at),
       ]),

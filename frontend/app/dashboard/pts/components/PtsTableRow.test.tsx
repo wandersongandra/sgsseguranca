@@ -320,4 +320,72 @@ describe('PtsTableRow', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('1 executante sem assinatura')).toBeInTheDocument();
   });
+
+  it.each(['Aprovada', 'Encerrada', 'Expirada', 'Cancelada'] as const)(
+    'exibe apenas o status %s e oculta painel de bloqueios em PT fechada',
+    (status) => {
+      const pt = {
+        id: `pt-${status}`,
+        numero: 'PT-CLOSED-1',
+        titulo: `PT ${status}`,
+        data_hora_inicio: '2026-07-01T08:00:00.000Z',
+        data_hora_fim: '2026-07-01T10:00:00.000Z',
+        status,
+        company_id: 'company-1',
+        pdf_file_key: null,
+      };
+
+      render(
+        <table>
+          <tbody>
+            <PtsTableRow
+              pt={pt as never}
+              onDelete={jest.fn()}
+              onPrint={jest.fn()}
+              onSendEmail={jest.fn()}
+              onDownloadPdf={jest.fn()}
+              onPrepareApproval={jest.fn()}
+              onApprove={jest.fn()}
+              onReject={jest.fn()}
+              onFinalize={jest.fn()}
+              approvingId={null}
+              rejectingId={null}
+              finalizingId={null}
+              approvalReviewLoadingId={null}
+              approvalIssue={{
+                code: 'PT_APPROVAL_BLOCKED',
+                message: 'A PT não pode ser aprovada. Corrija as pendências listadas.',
+                reasons: ['1 executante sem assinatura'],
+              }}
+              approvalReview={{
+                readyForRelease: false,
+                blockers: ['2 assinaturas pendentes'],
+                unansweredChecklistItems: 0,
+                adverseChecklistItems: 0,
+                pendingSignatures: 2,
+                hasRapidRiskBlocker: false,
+                workerStatuses: [],
+                warnings: [],
+                rules: null,
+              }}
+              approvalChecklist={{
+                reviewedReadiness: false,
+                reviewedWorkers: false,
+                confirmedRelease: false,
+              }}
+              onDismissApprovalIssue={jest.fn()}
+              onDismissApprovalReview={jest.fn()}
+              onUpdateApprovalChecklist={jest.fn()}
+            />
+          </tbody>
+        </table>,
+      );
+
+      expect(screen.getByText(status)).toBeInTheDocument();
+      expect(screen.queryByText('Aprovação bloqueada')).not.toBeInTheDocument();
+      expect(screen.queryByText('2 assinaturas pendentes')).not.toBeInTheDocument();
+      expect(screen.queryByText('1 executante sem assinatura')).not.toBeInTheDocument();
+      expect(screen.queryByText('Bloqueada')).not.toBeInTheDocument();
+    },
+  );
 });

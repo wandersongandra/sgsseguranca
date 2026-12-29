@@ -75,6 +75,13 @@ const MODULE_LABEL: Record<string, string> = {
   medical_exam: "Exame",
   training: "Treinamento",
   rdo: "RDO",
+  cat: "CAT",
+  arr: "ARR",
+  did: "DID",
+  epi: "EPI",
+  epi_assignment: "Entrega de EPI",
+  service_order: "Ordem de Serviço",
+  corrective_action: "Ação Corretiva",
 };
 
 function resolveActivityType(type?: string): string {

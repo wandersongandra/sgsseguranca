@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { useFormContext } from 'react-hook-form';
 import { cn } from '@/lib/utils';
 import { findPtQuestionDefinition, summarizePtChecklistSection } from '@/lib/pt-checklist-rules';
+import { formatCountLabel } from '@/lib/pt-display';
 import { initialChecklists, type PtFormData } from './pt-schema-and-data';
 
 type RapidRiskChecklistAnswer = 'Sim' | 'Não' | 'Não aplicável';
@@ -18,14 +19,14 @@ export const RapidRiskAnalysisSection = () => {
     watch('analise_risco_rapida_checklist') ?? initialChecklists.analise_risco_rapida_checklist;
   const rapidRiskObservacoes = watch('analise_risco_rapida_observacoes') ?? '';
 
-  const hasAnsweredRapidRiskBlocker = useMemo(() => {
+  const adverseRapidRiskCount = useMemo(() => {
     const summary = summarizePtChecklistSection(
       'analise_risco_rapida_checklist',
       rapidRiskChecklist,
       {},
       { includeMissingCatalogItems: false },
     );
-    return summary.adverse > 0;
+    return summary.adverse;
   }, [rapidRiskChecklist]);
 
   const setRapidRiskChecklistAnswer = (index: number, resposta: RapidRiskChecklistAnswer) => {
@@ -80,10 +81,9 @@ export const RapidRiskAnalysisSection = () => {
         observações para complementos da frente de serviço.
       </p>
 
-      {hasAnsweredRapidRiskBlocker && (
+      {adverseRapidRiskCount > 0 && (
         <div className="mb-4 rounded-lg border border-[color:var(--ds-color-danger)]/18 bg-[color:var(--ds-color-danger-subtle)] p-4 text-sm text-[var(--ds-color-danger)]">
-          Há resposta(s) bloqueante(s) na análise rápida. Corrija a condição básica para
-          &quot;Sim&quot; ou informe a medida de controle no próprio item antes da liberação.
+          {`Há ${formatCountLabel(adverseRapidRiskCount, 'resposta bloqueante', 'respostas bloqueantes')} na análise rápida. Corrija a condição básica para "Sim" ou informe a medida de controle no próprio item antes da liberação.`}
         </div>
       )}
 

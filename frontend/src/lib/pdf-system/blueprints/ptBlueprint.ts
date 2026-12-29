@@ -9,9 +9,15 @@ import {
   extractCompanyCnpj,
   formatDate,
   formatDateTime,
+  formatResidualRiskLabel,
   resolveCompanyNameWithoutCnpj,
   sanitize,
 } from "../core/format";
+import {
+  formatCountLabel,
+  getPtReadinessDisplay,
+  isClosedPtStatus,
+} from "@/lib/pt-display";
 import {
   drawEvidenceGallery,
   drawGovernanceClosingBlock,
@@ -264,7 +270,7 @@ function buildReadinessSummary(
   }
   if (pendingSignatures > 0) {
     blockers.push({
-      issue: `${pendingSignatures} assinatura(s) pendente(s).`,
+      issue: `${formatCountLabel(pendingSignatures, "assinatura pendente", "assinaturas pendentes")}.`,
       action: "Coletar todas as assinaturas obrigatórias da equipe e do responsável.",
     });
   }
@@ -306,13 +312,13 @@ function buildReadinessSummary(
   }
   if (unanswered > 0) {
     blockers.push({
-      issue: `${unanswered} item(ns) de checklist sem resposta.`,
+      issue: `${formatCountLabel(unanswered, "item de checklist sem resposta", "itens de checklist sem resposta")}.`,
       action: "Concluir os itens pendentes antes da liberação final.",
     });
   }
   if (adverse > 0) {
     blockers.push({
-      issue: `${adverse} resposta(s) bloqueante(s) exigem revisão, medida de controle ou motivo de N/A.`,
+      issue: `${formatCountLabel(adverse, "resposta bloqueante exige revisão", "respostas bloqueantes exigem revisão")} (medida de controle ou motivo de N/A).`,
       action: "Revisar os itens marcados com bloqueio, preencher a medida de controle ou justificar 'Não aplicável'.",
     });
   }
@@ -378,10 +384,15 @@ export async function drawPtBlueprint(
     0,
   );
   const readiness = buildReadinessSummary(pt, visibleChecklistGroups, signatures);
+  const isClosed = isClosedPtStatus(pt.status);
+  const readinessDisplay = getPtReadinessDisplay(pt.status, readiness.ready);
   const aprReference = sanitize(pt.apr?.numero || pt.apr_id);
   const validityWindow = `${formatDateTime(pt.data_hora_inicio)} até ${formatDateTime(pt.data_hora_fim)}`;
-  const riskInitial = pt.initial_risk ?? "-";
-  const riskResidual = sanitize(pt.residual_risk);
+  const riskInitial =
+    typeof pt.initial_risk === "string"
+      ? formatResidualRiskLabel(pt.initial_risk)
+      : (pt.initial_risk ?? "-");
+  const riskResidual = formatResidualRiskLabel(pt.residual_risk);
   const vigiaLabel = pt.vigia?.nome || pt.vigia_nome;
   const fireWatchLabel = pt.trabalho_quente
     ? "Previsto pelo checklist de trabalho a quente"
@@ -391,46 +402,49 @@ export async function drawPtBlueprint(
     pt as Pt & { company?: { razao_social?: string; cnpj?: string } }
   ).company;
 
+  const identificationFields: Array<{ label: string; value: string | number | undefined | null }> = [
+    {
+      label: "Empresa",
+      // Somente a razão social: o CNPJ tem célula própria e não é repetido aqui.
+      value:
+        resolveCompanyNameWithoutCnpj(
+          companyRecord?.razao_social,
+          companyRecord?.cnpj,
+        ) || "-",
+    },
+    {
+      label: "CNPJ",
+      value:
+        extractCompanyCnpj(
+          companyRecord?.razao_social,
+          companyRecord?.cnpj,
+        ) || "-",
+    },
+    { label: "Número", value: pt.numero },
+    { label: "Título", value: pt.titulo },
+    { label: "Site/Obra", value: pt.site?.nome },
+    { label: "Responsável", value: pt.responsavel?.nome },
+    { label: "Criticidade", value: buildCriticality(pt) },
+    { label: "Vigência", value: validityWindow },
+    { label: "Status", value: pt.status },
+    ...(isClosed
+      ? []
+      : [
+          {
+            label: "Prontidão",
+            value: readinessDisplay.statusLabel,
+          },
+        ]),
+    {
+      label: "Assinaturas",
+      value: `${readiness.signedCount}/${readiness.requiredSignatureCount || 0}`,
+    },
+  ];
+
   drawMetadataGrid(ctx, {
     title: "Identificação e liberação",
     columns: 2,
-    fields: [
-      {
-        label: "Empresa",
-        // Somente a razão social: o CNPJ tem célula própria e não é repetido aqui.
-        value:
-          resolveCompanyNameWithoutCnpj(
-            companyRecord?.razao_social,
-            companyRecord?.cnpj,
-          ) || "-",
-      },
-      {
-        label: "CNPJ",
-        value:
-          extractCompanyCnpj(
-            companyRecord?.razao_social,
-            companyRecord?.cnpj,
-          ) || "-",
-      },
-      { label: "Número", value: pt.numero },
-      { label: "Título", value: pt.titulo },
-      { label: "Site/Obra", value: pt.site?.nome },
-      { label: "Responsável", value: pt.responsavel?.nome },
-      { label: "APR vinculada", value: aprReference },
-      { label: "Criticidade", value: buildCriticality(pt) },
-      { label: "Vigência", value: validityWindow },
-      { label: "Início", value: formatDateTime(pt.data_hora_inicio) },
-      { label: "Fim", value: formatDateTime(pt.data_hora_fim) },
-      { label: "Status", value: pt.status },
-      {
-        label: "Prontidão",
-        value: readiness.ready ? "Pronta" : "Bloqueada",
-      },
-      {
-        label: "Assinaturas",
-        value: `${readiness.signedCount}/${readiness.requiredSignatureCount || 0}`,
-      },
-    ],
+    fields: identificationFields,
   });
 
   drawMetadataGrid(ctx, {
@@ -466,7 +480,7 @@ export async function drawPtBlueprint(
     ],
   });
 
-  if (readiness.blockers.length) {
+  if (!readinessDisplay.suppressBlockers && readiness.blockers.length) {
     drawSemanticTable(ctx, {
       title: "Bloqueios antes da liberação",
       autoTable,
@@ -501,10 +515,6 @@ export async function drawPtBlueprint(
       {
         label: "Evidência de controle",
         value: pt.control_evidence ? "Registrada" : "Não registrada",
-      },
-      {
-        label: "Status de liberação",
-        value: readiness.ready ? "Sem bloqueios críticos" : "Com pendências",
       },
     ],
   });

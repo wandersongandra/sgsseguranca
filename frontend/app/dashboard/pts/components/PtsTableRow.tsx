@@ -162,7 +162,9 @@ export const PtsTableRow = React.memo(
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="font-medium text-[var(--ds-color-text-primary)]">{pt.numero}</div>
-                {approvalIssue ? <Badge variant="warning">Aprovação bloqueada</Badge> : null}
+                {isAwaitingApproval && approvalIssue ? (
+                  <Badge variant="warning">Aprovação bloqueada</Badge>
+                ) : null}
               </div>
               <div className="text-[var(--ds-color-text-primary)]">{pt.titulo}</div>
             </div>
@@ -336,11 +338,12 @@ export const PtsTableRow = React.memo(
           </TableCell>
         </TableRow>
 
-        {approvalReview ? (
+        {isAwaitingApproval && approvalReview ? (
           <TableRow>
             <TableCell colSpan={5} className="bg-[color:var(--ds-color-action-primary)]/6">
               <PtApprovalReviewPanel
                 ptId={pt.id}
+                ptStatus={pt.status}
                 review={approvalReview}
                 checklist={approvalChecklist}
                 confirming={isApproving}
@@ -352,7 +355,7 @@ export const PtsTableRow = React.memo(
           </TableRow>
         ) : null}
 
-        {approvalIssue ? (
+        {isAwaitingApproval && approvalIssue ? (
           <TableRow>
             <TableCell colSpan={5} className="bg-[color:var(--ds-color-warning-subtle)]/20">
               <div className="rounded-[var(--ds-radius-lg)] border border-[color:var(--ds-color-warning)]/30 bg-[color:var(--ds-color-warning)]/10 p-4">

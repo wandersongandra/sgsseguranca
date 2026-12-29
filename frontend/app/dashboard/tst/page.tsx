@@ -40,6 +40,7 @@ import {
   isTemporarilyVisibleDashboardRoute,
 } from '@/lib/temporarilyHiddenModules';
 import { safeToLocaleDateString, safeToLocaleString } from '@/lib/date/safeFormat';
+import { formatResidualRiskLabel } from '@/lib/pdf-system/core/format';
 
 const fieldActionCards = [
   {
@@ -619,7 +620,9 @@ export default function TstFieldPage() {
               id: pt.id,
               title: `${pt.numero} - ${pt.titulo}`,
               subtitle: `${pt.site || 'Sem obra'} · ${pt.responsavel || 'Sem responsável'}`,
-              badge: pt.residual_risk || 'Sem risco',
+              badge: pt.residual_risk
+                ? formatResidualRiskLabel(pt.residual_risk)
+                : 'Sem risco',
             }))}
           />
 
