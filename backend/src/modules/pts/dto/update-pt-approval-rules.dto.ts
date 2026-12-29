@@ -1,4 +1,4 @@
-import { IsBoolean, IsOptional } from 'class-validator';
+import { IsBoolean, IsInt, IsNumber, IsOptional, Max, Min } from 'class-validator';
 
 export class UpdatePtApprovalRulesDto {
   @IsBoolean()
@@ -6,8 +6,7 @@ export class UpdatePtApprovalRulesDto {
   blockCriticalRiskWithoutEvidence?: boolean;
 
   // NOTE: blockWorkerWithoutValidMedicalExam is intentionally absent — the
-  // service normalizes it to false; accepting it in the DTO would return 200
-  // while silently discarding the value.
+  // service normalizes it to false for PTs comuns; PETs sempre exigem ASO apto.
 
   @IsBoolean()
   @IsOptional()
@@ -17,7 +16,8 @@ export class UpdatePtApprovalRulesDto {
   @IsOptional()
   requireAtLeastOneExecutante?: boolean;
 
-  // SGS-PT-BR-003: NR-33 compliance rules — previously unreachable via API
+  // SGS-PT-BR-003: NR-33 compliance rules — opt-in apenas para PTs sem Espaço Confinado
+  // (em PETs são sempre obrigatórias e não desativáveis).
   @IsBoolean()
   @IsOptional()
   blockConfinedSpaceWithoutAtmosphericReadings?: boolean;
@@ -33,4 +33,36 @@ export class UpdatePtApprovalRulesDto {
   @IsBoolean()
   @IsOptional()
   blockWithoutBeforeEvidence?: boolean;
+
+  @IsInt()
+  @Min(1)
+  @Max(24)
+  @IsOptional()
+  petJornadaHoras?: number;
+
+  @IsInt()
+  @Min(1)
+  @Max(1440)
+  @IsOptional()
+  petValidadeMedicaoInicialMinutos?: number;
+
+  @IsNumber()
+  @IsOptional()
+  petO2MinPercent?: number;
+
+  @IsNumber()
+  @IsOptional()
+  petO2MaxPercent?: number;
+
+  @IsNumber()
+  @IsOptional()
+  petMaxLelPercent?: number;
+
+  @IsNumber()
+  @IsOptional()
+  petMaxCoPpm?: number;
+
+  @IsNumber()
+  @IsOptional()
+  petMaxH2sPpm?: number;
 }

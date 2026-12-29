@@ -354,7 +354,7 @@ type BuilderContext = {
 
 type PayloadOverrides = Omit<
   Partial<PublicDocumentPayload>,
-  'type_label' | 'code' | 'file_hash'
+  'code' | 'file_hash'
 > & {
   title?: string;
 };
@@ -364,7 +364,7 @@ function createPayload(
   overrides: PayloadOverrides,
 ): PublicDocumentPayload {
   return {
-    type_label: ctx.type_label,
+    type_label: overrides.type_label ?? ctx.type_label,
     title: overrides.title || ctx.entry.title,
     code: ctx.code,
     company_name: overrides.company_name ?? null,
@@ -527,8 +527,12 @@ async function buildPtPayload(
 
   const validUntil = toIsoValidUntil(pt?.data_hora_fim);
   const status = resolvePtStatus(pt, validUntil);
+  const isPet = Boolean(pt?.espaco_confinado);
 
   return createPayload(ctx, {
+    type_label: isPet
+      ? 'Permissão de Entrada e Trabalho (PET)'
+      : ctx.type_label,
     title: pt?.titulo?.trim(),
     company_name: await resolveCompanyName(
       pt?.company,
@@ -548,6 +552,22 @@ async function buildPtPayload(
           Boolean(pt?.responsavel_id),
         ),
       },
+      ...(isPet
+        ? [
+            {
+              label: 'Espaço confinado',
+              value: pt?.identificacao_espaco_confinado?.trim() || null,
+            },
+            {
+              label: 'Objetivo da entrada',
+              value: pt?.objetivo_entrada?.trim() || null,
+            },
+            {
+              label: 'Motivo do encerramento',
+              value: pt?.motivo_encerramento?.trim() || null,
+            },
+          ]
+        : []),
     ]),
     approvals: resolvePtApprovals(pt),
   });

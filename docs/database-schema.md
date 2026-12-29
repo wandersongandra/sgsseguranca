@@ -236,16 +236,23 @@ Métricas de performance, feature flags por tenant, regras de compliance.
 |--------|------|-------|
 | id | uuid | PK |
 | numero, titulo, descricao | varchar/text | |
+| identificacao_espaco_confinado, objetivo_entrada | text | Obrigatórios em PET (`espaco_confinado = true`, NR-33) |
 | data_hora_inicio, data_hora_fim | timestamp | |
 | status | varchar | Default 'PENDENTE' |
 | company_id, site_id, apr_id, responsavel_id | uuid | FK |
 | trabalho_altura, espaco_confinado, trabalho_quente, eletricidade, escavacao | boolean | |
 | probability, severity, exposure, initial_risk, residual_risk | int/varchar | |
 | *checklists específicos* | jsonb | 6 tipos de checklist |
-| approval workflow cols | | aprovado/reprovado/auditado |
+| medicoes_atmosfericas | jsonb | Append-only em PET; inclui `tipo`, `calibracao_valida_ate`, `medido_por_id`, `registrado_em` |
+| approval workflow cols | | aprovado/reprovado/auditado/encerrado |
+| motivo_encerramento | varchar(100) | CHECK motivos NR-33 para encerramento de PET |
 | pdf cols | text | |
 
-**Relacionamentos:** M2M `executantes` (users)
+**Relacionamentos:**
+- M2M `executantes` (`pt_executantes`)
+- M2M `supervisores_entrada` (`pt_supervisores_entrada`, com RLS tenant + escopo)
+- M2M `vigias` (`pt_vigias`, com RLS tenant + escopo)
+- OneToMany `prorrogacoes` (`pt_prorrogacoes`, append-only NR-33 33.5.12.1 com `nova_data_hora_fim`, confirmações `a–g`, `leitura_id`, RLS tenant + escopo e grants `SELECT/INSERT` para `sgs_app`)
 
 ### `dds`
 | Coluna | Tipo | Notas |

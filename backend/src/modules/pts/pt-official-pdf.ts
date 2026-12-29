@@ -32,8 +32,12 @@ import {
 } from './pt-checklist-rules';
 import {
   formatCountLabel,
+  formatPetAirLimitsSummary,
+  getPetReadingTypeLabel,
   getPtReadinessDisplay,
   isClosedPtStatus,
+  resolvePetLimits,
+  type PetLimitsInput,
 } from './pt-display';
 
 type AutoTableFn = typeof autoTable;
@@ -101,13 +105,46 @@ export type PtPdfEvidencePhoto = {
 
 export type PtPdfAtmosphericReading = {
   id?: string;
+  tipo?: 'inicial' | 'durante' | null;
   hora?: string;
   oxigenio?: number;
   inflamaveis_lel?: number;
   co?: number;
   h2s?: number;
   instrumento?: string;
+  calibracao_valida_ate?: string | null;
+  medido_por_id?: string | null;
+  registrado_em?: string | null;
   responsavel?: string;
+};
+
+export type PtPdfProrrogacao = {
+  id?: string;
+  prorrogado_por_id?: string;
+  prorrogado_por?: { nome?: string | null; funcao?: string | null } | null;
+  data_hora_fim_anterior?: string | Date | null;
+  nova_data_hora_fim?: string | Date | null;
+  mesmas_atividades_e_riscos?: boolean;
+  intervalos_parada_retomada?: string | null;
+  mesmos_trabalhadores_vigias_supervisores?: boolean;
+  continuidade_e_substituicoes?: string | null;
+  monitoramento_continuo_atmosfera?: boolean;
+  presenca_continua_vigia?: boolean;
+  medidas_prevencao_reavaliadas?: boolean;
+  leitura_id?: string | null;
+  created_at?: string | Date | null;
+};
+
+export type PtPdfAprRiskItem = {
+  atividade?: string | null;
+  etapa?: string | null;
+  agente_ambiental?: string | null;
+  condicao_perigosa?: string | null;
+  fonte_circunstancia?: string | null;
+  lesao?: string | null;
+  medidas_prevencao?: string | null;
+  epc?: string | null;
+  epi?: string | null;
 };
 
 export type PtPdfSignatureInput = {
@@ -137,11 +174,17 @@ export type PtPdfSource = {
     razao_social?: string | null;
     cnpj?: string | null;
     logo_url?: string | null;
+    pt_approval_rules?: PetLimitsInput;
   } | null;
   site_id?: string | null;
   site?: { nome?: string | null } | null;
   apr_id?: string | null;
-  apr?: { numero?: string | null; titulo?: string | null } | null;
+  apr?: {
+    numero?: string | null;
+    titulo?: string | null;
+    risks?: Array<{ nome?: string | null }> | null;
+    risk_items?: PtPdfAprRiskItem[] | null;
+  } | null;
   responsavel_id?: string | null;
   responsavel?: { nome?: string | null } | null;
   executantes?: Array<{
@@ -149,6 +192,20 @@ export type PtPdfSource = {
     nome?: string | null;
     funcao?: string | null;
   }> | null;
+  supervisores_entrada?: Array<{
+    id?: string | null;
+    nome?: string | null;
+    funcao?: string | null;
+  }> | null;
+  vigias?: Array<{
+    id?: string | null;
+    nome?: string | null;
+    funcao?: string | null;
+  }> | null;
+  prorrogacoes?: PtPdfProrrogacao[] | null;
+  identificacao_espaco_confinado?: string | null;
+  objetivo_entrada?: string | null;
+  motivo_encerramento?: string | null;
   trabalho_altura?: boolean;
   espaco_confinado?: boolean;
   trabalho_quente?: boolean;
@@ -371,10 +428,21 @@ function countSignatureProgress(
   pt: PtPdfSource,
   signatures: PtPdfSignatureInput[],
 ): { required: number; signed: number; pending: number } {
-  const workerIds = [
-    pt.responsavel_id,
-    ...(pt.executantes || []).map((executante) => executante.id),
-  ].filter(Boolean) as string[];
+  const hasPetRoles =
+    Boolean(pt.espaco_confinado) &&
+    ((pt.supervisores_entrada?.length ?? 0) > 0 || (pt.vigias?.length ?? 0) > 0);
+  const workerIds = (
+    hasPetRoles
+      ? [
+          ...(pt.supervisores_entrada || []).map((u) => u.id),
+          ...(pt.vigias || []).map((u) => u.id),
+          ...(pt.executantes || []).map((executante) => executante.id),
+        ]
+      : [
+          pt.responsavel_id,
+          ...(pt.executantes || []).map((executante) => executante.id),
+        ]
+  ).filter(Boolean) as string[];
   const uniqueWorkerIds = Array.from(new Set(workerIds));
   const signedIds = new Set(
     signatures
@@ -454,7 +522,14 @@ function appendNr33AndChecklistBlockers(
   adverse: number,
   blockers: PtReadinessBlocker[],
 ): void {
-  const vigiaName = String(pt.vigia?.nome || pt.vigia_nome || '').trim();
+  const vigiaName = String(
+    pt.vigias?.length
+      ? pt.vigias
+          .map((v) => v.nome)
+          .filter(Boolean)
+          .join(', ')
+      : pt.vigia?.nome || pt.vigia_nome || '',
+  ).trim();
   const rules: Array<[boolean, string, string]> = [
     [
       Boolean(pt.espaco_confinado) && atmosphericReadingsCount === 0,
@@ -686,7 +761,12 @@ function renderEmergencySection(
   ctx: StandardPdfContext,
   pt: PtPdfSource,
 ): void {
-  const vigiaLabel = pt.vigia?.nome || pt.vigia_nome;
+  const vigiaLabel = pt.vigias?.length
+    ? pt.vigias
+        .map((v) => v.nome)
+        .filter(Boolean)
+        .join(', ')
+    : pt.vigia?.nome || pt.vigia_nome;
   const fireWatchLabel = pt.trabalho_quente
     ? 'Previsto pelo checklist de trabalho a quente'
     : undefined;
@@ -734,6 +814,7 @@ function renderAtmosphericSection(
   const firstReading = readings[0];
   const lastReading = readings[readings.length - 1];
   const { contentWidth: tableWidth } = resolveStandardPdfLayout(ctx);
+  const limits = resolvePetLimits(pt.company?.pt_approval_rules);
 
   drawStandardMetadataGrid(
     ctx,
@@ -753,6 +834,10 @@ function renderAtmosphericSection(
           ? `${cleanWinAnsi(lastReading.hora)} • ${cleanWinAnsi(lastReading.responsavel)}`
           : undefined,
       },
+      {
+        label: 'Limites NR-33 / NR-15',
+        value: formatPetAirLimitsSummary(limits),
+      },
     ],
     2,
   );
@@ -762,38 +847,55 @@ function renderAtmosphericSection(
     head: [
       [
         '#',
+        'Tipo',
         'Hora',
         'O2 (%)',
         'LEL (%)',
         'CO (ppm)',
         'H2S (ppm)',
-        'Instrumento',
-        'Responsável',
+        'Instrumento / Calibração',
+        'Medido por',
       ],
     ],
-    body: readings.map((reading, index) => [
-      index + 1,
-      cleanWinAnsi(reading.hora),
-      reading.oxigenio ?? '-',
-      reading.inflamaveis_lel ?? '-',
-      reading.co ?? '-',
-      reading.h2s ?? '-',
-      cleanWinAnsi(reading.instrumento),
-      cleanWinAnsi(reading.responsavel),
-    ]),
+    body: readings.map((reading, index) => {
+      const calib = reading.calibracao_valida_ate
+        ? `Val.: ${formatBrDate(reading.calibracao_valida_ate)}`
+        : '';
+      const instrumentLabel = calib
+        ? `${cleanWinAnsi(reading.instrumento)} (${calib})`
+        : cleanWinAnsi(reading.instrumento);
+      const tipoShort =
+        reading.tipo === 'inicial'
+          ? 'Inicial'
+          : reading.tipo === 'durante'
+            ? 'Durante'
+            : '-';
+      return [
+        index + 1,
+        tipoShort,
+        cleanWinAnsi(reading.hora),
+        reading.oxigenio ?? '-',
+        reading.inflamaveis_lel ?? '-',
+        reading.co ?? '-',
+        reading.h2s ?? '-',
+        instrumentLabel,
+        cleanWinAnsi(reading.responsavel),
+      ];
+    }),
     semanticColumns: false,
     overrides: {
       tableWidth,
-      styles: { fontSize: 7.4, cellPadding: 2 },
+      styles: { fontSize: 7.2, cellPadding: 1.9 },
       columnStyles: {
         0: { cellWidth: 7 },
-        1: { cellWidth: 13 },
-        2: { cellWidth: 14 },
-        3: { cellWidth: 14 },
-        4: { cellWidth: 18 },
-        5: { cellWidth: 18 },
-        6: { cellWidth: 43 },
-        7: { cellWidth: tableWidth - 127 },
+        1: { cellWidth: 16 },
+        2: { cellWidth: 11 },
+        3: { cellWidth: 13 },
+        4: { cellWidth: 13 },
+        5: { cellWidth: 15 },
+        6: { cellWidth: 15 },
+        7: { cellWidth: 42 },
+        8: { cellWidth: tableWidth - 132 },
       },
     },
   });
@@ -801,8 +903,129 @@ function renderAtmosphericSection(
   drawStandardNarrativeSection(
     ctx,
     'Critério operacional de parada',
-    'Qualquer alteração de atmosfera, perda de ventilação, falha de comunicação ou mudança relevante de cenário exige interrupção imediata, evacuação segura e revalidação da PT/APR antes do reinício.',
+    'Qualquer alteração de atmosfera, perda de ventilação, falha de comunicação ou mudança relevante de cenário exige interrupção imediata, evacuação segura e revalidação da PET/APR antes do reinício.',
   );
+}
+
+function renderPetHazardsSection(
+  ctx: StandardPdfContext,
+  autoTableFn: AutoTableFn,
+  pt: PtPdfSource,
+): void {
+  if (!pt.espaco_confinado) return;
+  const riskItems = pt.apr?.risk_items ?? [];
+  const { contentWidth } = resolveStandardPdfLayout(ctx);
+
+  if (riskItems.length > 0) {
+    drawStandardAutoTable(ctx, autoTableFn, {
+      title: 'Perigos identificados e medidas de controle (NR-33)',
+      head: [['Perigo / Condição', 'Risco / Lesão', 'Medidas de controle / EPI / EPC']],
+      body: riskItems.map((item) => [
+        cleanWinAnsi(
+          [item.etapa, item.agente_ambiental, item.condicao_perigosa]
+            .filter(Boolean)
+            .join(' • ') || '-',
+        ),
+        cleanWinAnsi(
+          [item.fonte_circunstancia, item.lesao].filter(Boolean).join(' • ') ||
+            '-',
+        ),
+        cleanWinAnsi(
+          [item.medidas_prevencao, item.epc, item.epi]
+            .filter(Boolean)
+            .join(' | ') || '-',
+        ),
+      ]),
+      semanticColumns: false,
+      overrides: {
+        tableWidth: contentWidth,
+        styles: { fontSize: 7.4, cellPadding: 2 },
+        columnStyles: {
+          0: { cellWidth: contentWidth * 0.32 },
+          1: { cellWidth: contentWidth * 0.28 },
+          2: { cellWidth: contentWidth * 0.4 },
+        },
+      },
+    });
+    return;
+  }
+
+  const catalogRisks = (pt.apr?.risks ?? [])
+    .map((risk) => cleanWinAnsi(risk.nome))
+    .filter(Boolean);
+  if (catalogRisks.length > 0) {
+    drawStandardNarrativeSection(
+      ctx,
+      'Perigos e riscos vinculados pela APR (NR-33)',
+      catalogRisks.join(' • '),
+    );
+  }
+}
+
+function formatPetExtensionRow(
+  item: PtPdfProrrogacao,
+  idx: number,
+): Array<string | number> {
+  const supName = cleanWinAnsi(
+    item.prorrogado_por?.nome || item.prorrogado_por_id || '-',
+  );
+  const supRole = item.prorrogado_por?.funcao
+    ? ` (${cleanWinAnsi(item.prorrogado_por.funcao)})`
+    : '';
+  const when = item.created_at ? formatPtDateTime(item.created_at) : '-';
+  const allConfirmed = Boolean(
+    item.mesmas_atividades_e_riscos &&
+    item.mesmos_trabalhadores_vigias_supervisores &&
+    item.monitoramento_continuo_atmosfera &&
+    item.presenca_continua_vigia &&
+    item.medidas_prevencao_reavaliadas,
+  );
+  const readingText = item.leitura_id
+    ? `Leitura: ${cleanWinAnsi(item.leitura_id)}`
+    : 'Leitura no ato';
+  return [
+    idx + 1,
+    `${supName}${supRole}\nEm: ${when}`,
+    `${formatPtDateTime(item.data_hora_fim_anterior)} -> ${formatPtDateTime(item.nova_data_hora_fim)}`,
+    `b) ${cleanWinAnsi(item.intervalos_parada_retomada)}\nd) ${cleanWinAnsi(item.continuidade_e_substituicoes)}`,
+    `${allConfirmed ? 'Todas confirmadas (a,c,e,f,g)' : 'Pendente'}\n${readingText}`,
+  ];
+}
+
+function renderPetExtensionsSection(
+  ctx: StandardPdfContext,
+  autoTableFn: AutoTableFn,
+  pt: PtPdfSource,
+): void {
+  const prorrogacoes = pt.prorrogacoes ?? [];
+  if (!pt.espaco_confinado || prorrogacoes.length === 0) return;
+  const { contentWidth } = resolveStandardPdfLayout(ctx);
+
+  drawStandardAutoTable(ctx, autoTableFn, {
+    title: 'Prorrogações da PET (NR-33 item 33.5.12.1)',
+    head: [
+      [
+        '#',
+        'Supervisor / Registro',
+        'Nova vigência',
+        'Parada e retomada / Continuidade (b, d)',
+        'Condições a,c,e,f,g / Leitura',
+      ],
+    ],
+    body: prorrogacoes.map((item, idx) => formatPetExtensionRow(item, idx)),
+    semanticColumns: false,
+    overrides: {
+      tableWidth: contentWidth,
+      styles: { fontSize: 7.2, cellPadding: 2 },
+      columnStyles: {
+        0: { cellWidth: 7 },
+        1: { cellWidth: 36 },
+        2: { cellWidth: 36 },
+        3: { cellWidth: contentWidth - 115 },
+        4: { cellWidth: 36 },
+      },
+    },
+  });
 }
 
 function renderClosureDetails(ctx: StandardPdfContext, pt: PtPdfSource): void {
@@ -823,6 +1046,14 @@ function renderClosureDetails(ctx: StandardPdfContext, pt: PtPdfSource): void {
         label: 'Condição da área',
         value: pt.condicao_area_encerramento,
       },
+      ...(pt.motivo_encerramento
+        ? [
+            {
+              label: 'Motivo do encerramento (NR-33)',
+              value: pt.motivo_encerramento,
+            },
+          ]
+        : []),
     ],
     2,
   );
@@ -917,15 +1148,38 @@ function renderClosureAndAuditSections(
   renderSecurityAuditSection(ctx, pt);
 }
 
+function resolveSignerPetRoles(
+  userId: string | null | undefined,
+  pt?: PtPdfSource,
+): string[] {
+  if (!userId || !pt?.espaco_confinado) return [];
+  const roles: string[] = [];
+  if (pt.supervisores_entrada?.some((u) => u.id === userId)) {
+    roles.push('Supervisor de entrada');
+  }
+  if (pt.vigias?.some((u) => u.id === userId)) {
+    roles.push('Vigia');
+  }
+  if (pt.executantes?.some((u) => u.id === userId)) {
+    roles.push('Trabalhador autorizado');
+  }
+  return roles;
+}
+
 function mapSignatureEntries(
   signatures: PtPdfSignatureInput[],
+  pt?: PtPdfSource,
 ): StandardSignatureEntry[] {
   return signatures.map((signature) => {
-    const role = String(signature.user?.funcao || '').trim();
+    const userFuncao = String(signature.user?.funcao || '').trim();
+    const petRoles = resolveSignerPetRoles(signature.user_id, pt);
+    const combinedRole = [petRoles.join(' / '), userFuncao]
+      .filter(Boolean)
+      .join(' • ');
     return {
       label: resolveServerSignatureTypeLabel(signature.type),
       name: cleanWinAnsi(signature.user?.nome || 'Signatário'),
-      role: role ? cleanWinAnsi(role) : '',
+      role: combinedRole ? cleanWinAnsi(combinedRole) : '',
       date: formatPtDateTime(signature.signed_at || signature.created_at),
       imageData: signature.signature_data ?? null,
       signatureType: signature.type ?? undefined,
@@ -966,6 +1220,23 @@ function renderIdentificationAndReadinessSections(
       { label: 'Título', value: pt.titulo },
       { label: 'Site/Obra', value: pt.site?.nome },
       { label: 'Responsável', value: pt.responsavel?.nome },
+      ...(pt.espaco_confinado
+        ? [
+            {
+              label: 'Espaço confinado',
+              value: pt.identificacao_espaco_confinado,
+            },
+            { label: 'Objetivo da entrada', value: pt.objetivo_entrada },
+            ...(pt.aprovado_em
+              ? [
+                  {
+                    label: 'Emissão / Aprovação',
+                    value: formatPtDateTime(pt.aprovado_em),
+                  },
+                ]
+              : []),
+          ]
+        : []),
       { label: 'Criticidade', value: buildCriticality(pt) },
       { label: 'Vigência', value: validityWindow },
       { label: 'Status', value: pt.status },
@@ -1117,6 +1388,7 @@ export async function drawPtBlueprint(
     checklistTotal,
   );
   renderRiskAndCategorySections(ctx, pt);
+  renderPetHazardsSection(ctx, autoTableFn, pt);
   renderEmergencySection(ctx, pt);
   drawStandardNarrativeSection(
     ctx,
@@ -1125,18 +1397,49 @@ export async function drawPtBlueprint(
   );
   renderRapidRiskAndRecommendations(ctx, autoTableFn, pt);
 
-  drawStandardParticipantTable(
-    ctx,
-    autoTableFn,
-    `Equipe executante (${pt.executantes?.length || 0})`,
-    (pt.executantes || []).map((executor) => ({
-      name: executor.nome,
-      role: executor.funcao,
-    })),
-  );
+  if (pt.espaco_confinado) {
+    drawStandardParticipantTable(
+      ctx,
+      autoTableFn,
+      `Supervisores de entrada (${pt.supervisores_entrada?.length || 0})`,
+      (pt.supervisores_entrada || []).map((sup) => ({
+        name: sup.nome,
+        role: sup.funcao,
+      })),
+    );
+    drawStandardParticipantTable(
+      ctx,
+      autoTableFn,
+      `Vigias designados (${pt.vigias?.length || 0})`,
+      (pt.vigias || []).map((vigia) => ({
+        name: vigia.nome,
+        role: vigia.funcao,
+      })),
+    );
+    drawStandardParticipantTable(
+      ctx,
+      autoTableFn,
+      `Trabalhadores autorizados / Executantes (${pt.executantes?.length || 0})`,
+      (pt.executantes || []).map((executor) => ({
+        name: executor.nome,
+        role: executor.funcao,
+      })),
+    );
+  } else {
+    drawStandardParticipantTable(
+      ctx,
+      autoTableFn,
+      `Equipe executante (${pt.executantes?.length || 0})`,
+      (pt.executantes || []).map((executor) => ({
+        name: executor.nome,
+        role: executor.funcao,
+      })),
+    );
+  }
 
   renderChecklistGroups(ctx, autoTableFn, visibleChecklistGroups);
   renderAtmosphericSection(ctx, autoTableFn, pt, readiness.monitoringLabel);
+  renderPetExtensionsSection(ctx, autoTableFn, pt);
 
   const evidencePhotos = pt.fotos_evidencia ?? [];
   if (evidencePhotos.length) {
@@ -1158,12 +1461,14 @@ export async function drawPtBlueprint(
   renderClosureAndAuditSections(ctx, pt);
 
   await drawStandardClosingBlock(ctx, {
-    signatures: mapSignatureEntries(signatures),
+    signatures: mapSignatureEntries(signatures, pt),
     code,
     hash: options?.finalPdfHash ?? undefined,
     validationUrl,
     title: 'Autenticidade e assinaturas',
-    subtitle: 'Confira esta PT pelo QR Code ou pelo link.',
+    subtitle: pt.espaco_confinado
+      ? 'Confira esta PET pelo QR Code ou pelo link.'
+      : 'Confira esta PT pelo QR Code ou pelo link.',
     isDraft: Boolean(ctx.isDraft),
   });
 }
@@ -1227,7 +1532,9 @@ export async function generateOfficialPtPdf(
   const ctxLayout = resolveStandardPdfLayout(ctx);
 
   const headerOptions: StandardHeaderOptions = {
-    title: 'PERMISSÃO DE TRABALHO',
+    title: pt.espaco_confinado
+      ? 'PERMISSÃO DE ENTRADA E TRABALHO (PET)'
+      : 'PERMISSÃO DE TRABALHO',
     code: resolved.headerCode,
     isDocumentNumber: true,
     date: formatPtDateTime(pt.data_hora_inicio),

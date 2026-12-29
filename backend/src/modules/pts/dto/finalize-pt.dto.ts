@@ -7,7 +7,9 @@ import {
 } from 'class-validator';
 import {
   PT_CONDICOES_AREA_ENCERRAMENTO,
+  PT_MOTIVOS_ENCERRAMENTO_PET,
   PtCondicaoAreaEncerramento,
+  PtMotivoEncerramentoPet,
 } from '../entities/pt.entity';
 
 /**
@@ -17,6 +19,10 @@ import {
 export class FinalizePtDto {
   @IsEnum(PT_CONDICOES_AREA_ENCERRAMENTO)
   condicao_area: PtCondicaoAreaEncerramento;
+
+  @IsOptional()
+  @IsEnum(PT_MOTIVOS_ENCERRAMENTO_PET)
+  motivo_encerramento?: PtMotivoEncerramentoPet;
 
   @IsOptional()
   @IsDateString()

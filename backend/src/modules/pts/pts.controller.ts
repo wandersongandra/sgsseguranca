@@ -34,6 +34,7 @@ import { TenantGuard } from '../../shared/guards/tenant.guard';
 import { CreatePtDto, PtAtmosphericReadingDto } from './dto/create-pt.dto';
 import { UpdatePtDto } from './dto/update-pt.dto';
 import { FinalizePtDto } from './dto/finalize-pt.dto';
+import { ExtendPtDto } from './dto/extend-pt.dto';
 import { AttachPtEvidencePhotoDto } from './dto/attach-pt-photo.dto';
 import { LogPreApprovalReviewDto } from './dto/log-pre-approval-review.dto';
 import { UpdatePtApprovalRulesDto } from './dto/update-pt-approval-rules.dto';
@@ -166,8 +167,16 @@ export class PtsController {
   )
   @Authorize('can_manage_pt')
   @ForensicAuditAction('create', 'pt')
-  create(@Body() createPtDto: CreatePtDto): Promise<PtResponseDto> {
-    return this.ptsService.create(createPtDto).then(toPtResponseDto);
+  create(
+    @Body() createPtDto: CreatePtDto,
+    @Req()
+    req?: Request & {
+      user?: { id?: string; userId?: string; sub?: string };
+    },
+  ): Promise<PtResponseDto> {
+    return this.ptsService
+      .create(createPtDto, req ? this.getRequestUserId(req) : undefined)
+      .then(toPtResponseDto);
   }
 
   @Post(':id/approve')
@@ -453,6 +462,26 @@ export class PtsController {
     return this.ptsService.finalize(id, userId, body).then(toPtResponseDto);
   }
 
+  /** Prorrogação da PET conforme NR-33 item 33.5.12.1. */
+  @Post(':id/extend')
+  @Roles(Role.ADMIN_GERAL, Role.ADMIN_EMPRESA, Role.TST, Role.SUPERVISOR)
+  @Authorize('can_approve_pt')
+  @ForensicAuditAction('extend', 'pt')
+  extend(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: ExtendPtDto,
+    @Req()
+    req: Request & {
+      user?: { id?: string; userId?: string; sub?: string };
+    },
+  ): Promise<PtResponseDto> {
+    const userId = this.getRequestUserId(req);
+    if (!userId) {
+      throw new BadRequestException('Usuário autenticado inválido');
+    }
+    return this.ptsService.extend(id, userId, body).then(toPtResponseDto);
+  }
+
   /** Evidência fotográfica governada da área (antes/durante/depois). */
   @Post(':id/photos')
   @Roles(
@@ -606,15 +635,29 @@ export class PtsController {
     Role.TST,
     Role.SUPERVISOR,
     Role.COLABORADOR,
+    Role.TRABALHADOR,
   )
-  @Authorize('can_manage_pt')
+  @Authorize('can_view_pt')
   appendAtmosphericReading(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() body: PtAtmosphericReadingDto,
-    @Req() req: { user?: { userId?: string } },
+    @Req()
+    req: Request & {
+      user?: {
+        id?: string;
+        userId?: string;
+        sub?: string;
+        permissions?: string[];
+      };
+    },
   ): Promise<PtResponseDto> {
     return this.ptsService
-      .appendAtmosphericReading(id, body, req.user?.userId)
+      .appendAtmosphericReading(
+        id,
+        body,
+        this.getRequestUserId(req),
+        req.user?.permissions,
+      )
       .then(toPtResponseDto);
   }
 
@@ -682,8 +725,14 @@ export class PtsController {
   update(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() updatePtDto: UpdatePtDto,
+    @Req()
+    req?: Request & {
+      user?: { id?: string; userId?: string; sub?: string };
+    },
   ): Promise<PtResponseDto> {
-    return this.ptsService.update(id, updatePtDto).then(toPtResponseDto);
+    return this.ptsService
+      .update(id, updatePtDto, req ? this.getRequestUserId(req) : undefined)
+      .then(toPtResponseDto);
   }
 
   @Delete(':id')
