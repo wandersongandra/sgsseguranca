@@ -1,4 +1,9 @@
-﻿import { BadRequestException, ConflictException } from '@nestjs/common';
+﻿import {
+  BadRequestException,
+  ConflictException,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { EntityManager, IsNull, QueryFailedError, Repository } from 'typeorm';
 import { PtsService } from './pts.service';
 import { Pt, PtStatus } from './entities/pt.entity';
@@ -3530,21 +3535,47 @@ describe('PtsService', () => {
       ).toHaveBeenCalledTimes(1);
     });
 
-    it('generateFinalPdf falha e não emite nada se o token público não puder ser obtido', async () => {
+    it('generateFinalPdf falha e não emite nada se o token público não puder ser obtido sem expor erro interno', async () => {
       const pt = makeReadyPt();
       ptsRepository.findOne.mockResolvedValue(pt);
       publicValidationGrantService.issueToken.mockResolvedValueOnce(null);
 
       await expect(service.generateFinalPdf(pt.id, 'user-1')).rejects.toThrow(
-        /token/i,
+        new ServiceUnavailableException(
+          'Não foi possível obter o token de validação pública para emitir o PDF final da PT.',
+        ),
       );
 
+      const loggerErrorSpy = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
       publicValidationGrantService.issueToken.mockRejectedValueOnce(
-        new Error('grant unavailable'),
+        new Error('secret-grant-connection-refused'),
       );
-      await expect(service.generateFinalPdf(pt.id, 'user-1')).rejects.toThrow(
-        /token/i,
-      );
+      try {
+        let caught: unknown;
+        try {
+          await service.generateFinalPdf(pt.id, 'user-1');
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(ServiceUnavailableException);
+        const errorMessage =
+          caught instanceof Error ? caught.message : String(caught);
+        expect(errorMessage).toBe(
+          'Não foi possível obter o token de validação pública para emitir o PDF final da PT.',
+        );
+        expect(errorMessage).not.toContain('secret-grant-connection-refused');
+        expect(loggerErrorSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            event: 'pt_final_pdf_validation_token_error',
+            ptId: pt.id,
+            error: 'secret-grant-connection-refused',
+          }),
+        );
+      } finally {
+        loggerErrorSpy.mockRestore();
+      }
 
       expect(
         documentStorageService.uploadFileWithCapability,
@@ -3552,6 +3583,109 @@ describe('PtsService', () => {
       expect(
         documentGovernanceService.registerFinalDocument,
       ).not.toHaveBeenCalled();
+    });
+
+    const buildEvidencePhotoRef = (fileKey: string) =>
+      `gst:pt-photo:${Buffer.from(
+        JSON.stringify({
+          v: 1,
+          kind: 'governed-storage',
+          scope: 'evidence',
+          fileKey,
+          originalName: 'evidencia.png',
+          mimeType: 'image/png',
+          uploadedAt: '2026-07-10T01:10:00.000Z',
+          sizeBytes: 12,
+        }),
+        'utf8',
+      ).toString('base64url')}`;
+
+    it('generateFinalPdf recusa emissão antes do token quando foto de evidência falha no download, enquanto rascunho ainda renderiza', async () => {
+      const photoRef = buildEvidencePhotoRef(
+        'documents/company-1/pts/sites/site-1/pt-gen-1/evidence-0.png',
+      );
+      const ptWithPhoto = makeReadyPt({
+        fotos_evidencia: [
+          {
+            ref: photoRef,
+            fase: 'antes',
+            legenda: 'Área isolada',
+            uploaded_at: '2026-07-10T01:10:00.000Z',
+          },
+        ],
+      });
+      ptsRepository.findOne.mockResolvedValue(ptWithPhoto);
+      companiesRepository.findOne.mockResolvedValue({
+        id: 'company-1',
+        razao_social: 'Empresa Teste',
+        logo_storage_key: 'companies/company-1/logo.png',
+        logo_content_type: 'image/png',
+      } as unknown as Company);
+      documentStorageService.downloadFileBuffer = jest
+        .fn()
+        .mockRejectedValue(new Error('S3 download timeout'));
+
+      await expect(
+        service.generateFinalPdf(ptWithPhoto.id, 'user-1'),
+      ).rejects.toThrow(
+        'Não foi possível carregar as fotos de evidência da PT. Tente emitir o PDF final novamente.',
+      );
+
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).not.toHaveBeenCalled();
+      expect(
+        documentGovernanceService.registerFinalDocument,
+      ).not.toHaveBeenCalled();
+
+      const draft = await service.generateDraftPdf(ptWithPhoto.id);
+      expect(draft.buffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+    });
+
+    it('generateFinalPdf trata corrida concorrente quando attachPdf falha com 409 mas a PT já tem pdf_file_key', async () => {
+      const initialPt = makeReadyPt();
+      const storedKey =
+        'documents/company-1/pts/sites/site-1/pt-gen-1/PT_concorrente.pdf';
+      let persisted = false;
+      ptsRepository.findOne.mockImplementation(() =>
+        Promise.resolve(
+          persisted
+            ? makeReadyPt({
+                pdf_file_key: storedKey,
+                pdf_folder_path:
+                  'documents/company-1/pts/sites/site-1/pt-gen-1',
+                pdf_original_name: 'PT_concorrente.pdf',
+              })
+            : { ...initialPt },
+        ),
+      );
+      companiesRepository.findOne.mockResolvedValue({
+        id: 'company-1',
+        razao_social: 'Empresa Teste',
+        logo_storage_key: null,
+      } as unknown as Company);
+
+      const attachSpy = jest
+        .spyOn(service, 'attachPdf')
+        .mockImplementationOnce(() => {
+          persisted = true;
+          return Promise.reject(
+            new ConflictException(
+              'PT com PDF final anexado. Edição bloqueada. Gere uma nova PT para alterar o documento.',
+            ),
+          );
+        });
+
+      try {
+        const result = await service.generateFinalPdf(initialPt.id, 'user-1');
+        expect(result.generated).toBe(false);
+        expect(result.hasFinalPdf).toBe(true);
+        expect(result.fileKey).toBe(storedKey);
+      } finally {
+        attachSpy.mockRestore();
+      }
     });
 
     it('generateFinalPdf falha se origem pública não estiver configurada', async () => {

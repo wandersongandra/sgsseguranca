@@ -1624,38 +1624,88 @@ export class PtsService {
     }
   }
 
-  private createPtEvidencePhotoResolver(pt: Pt) {
-    return async (photoIndex: number): Promise<string | null> => {
-      const photo = pt.fotos_evidencia?.[photoIndex];
-      if (!photo) {
-        return null;
-      }
-      const payload = this.parseGovernedPtFileReference(photo.ref, 'evidence');
+  private parseEvidencePhotoReferenceForRender(
+    rawRef: string,
+    strictEvidence: boolean,
+  ): GovernedPtFileReferencePayload | null {
+    const payload = this.parseGovernedPtFileReference(rawRef, 'evidence');
+    if (!payload && strictEvidence && rawRef) {
+      throw new Error('Referência de foto de evidência inválida.');
+    }
+    return payload;
+  }
+
+  private async loadPtEvidencePhotoDataUrl(
+    ptId: string,
+    photoIndex: number,
+    photo: PtEvidencePhoto | undefined,
+    strictEvidence: boolean,
+  ): Promise<string | null> {
+    if (!photo) {
+      return null;
+    }
+    const rawRef = typeof photo.ref === 'string' ? photo.ref.trim() : '';
+    try {
+      const payload = this.parseEvidencePhotoReferenceForRender(
+        rawRef,
+        strictEvidence,
+      );
       if (!payload) {
         return null;
       }
-      try {
-        const buffer = await this.documentStorageService.downloadFileBuffer(
-          this.documentStorageService.referenceForExistingObject(
-            payload.fileKey,
-            { resourceType: 'pt-photo', resourceId: pt.id },
-            'p1-document-storage-downloadFileBuffer',
-          ),
-        );
-        const mimeType = payload.mimeType?.startsWith('image/')
-          ? payload.mimeType
-          : 'image/png';
-        return `data:${mimeType};base64,${buffer.toString('base64')}`;
-      } catch {
+      const buffer = await this.documentStorageService.downloadFileBuffer(
+        this.documentStorageService.referenceForExistingObject(
+          payload.fileKey,
+          { resourceType: 'pt-photo', resourceId: ptId },
+          'p1-document-storage-downloadFileBuffer',
+        ),
+      );
+      if (!buffer?.length) {
+        throw new Error('Arquivo da foto de evidência vazio.');
+      }
+      const mimeType = payload.mimeType?.startsWith('image/')
+        ? payload.mimeType
+        : 'image/png';
+      return `data:${mimeType};base64,${buffer.toString('base64')}`;
+    } catch (error) {
+      if (!strictEvidence) {
         return null;
       }
-    };
+      this.logger.warn({
+        event: 'pt_final_pdf_evidence_load_failed',
+        ptId,
+        photoIndex,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new ServiceUnavailableException(
+        'Não foi possível carregar as fotos de evidência da PT. Tente emitir o PDF final novamente.',
+      );
+    }
   }
 
-  private async loadPtPdfRenderInputs(pt: Pt) {
-    const [company, signatures] = await Promise.all([
+  private async preloadPtEvidencePhotos(
+    pt: Pt,
+    strictEvidence: boolean,
+  ): Promise<Array<string | null>> {
+    const photos = pt.fotos_evidencia ?? [];
+    if (!photos.length) {
+      return [];
+    }
+    return Promise.all(
+      photos.map((photo, index) =>
+        this.loadPtEvidencePhotoDataUrl(pt.id, index, photo, strictEvidence),
+      ),
+    );
+  }
+
+  private async loadPtPdfRenderInputs(
+    pt: Pt,
+    options: { strictEvidence: boolean },
+  ) {
+    const [company, signatures, preloadedPhotos] = await Promise.all([
       this.companiesRepository.findOne({ where: { id: pt.company_id } }),
       this.signaturesService.findByDocument(pt.id, 'PT'),
+      this.preloadPtEvidencePhotos(pt, options.strictEvidence),
     ]);
     const logoDataUrl = await this.resolvePtCompanyLogoDataUrl(
       company ?? pt.company,
@@ -1669,7 +1719,8 @@ export class PtsService {
       ptSource,
       signatures,
       logoDataUrl,
-      resolveEvidencePhotoDataUrl: this.createPtEvidencePhotoResolver(pt),
+      resolveEvidencePhotoDataUrl: async (photoIndex: number) =>
+        Promise.resolve(preloadedPhotos[photoIndex] ?? null),
     };
   }
 
@@ -1689,11 +1740,13 @@ export class PtsService {
         return token;
       }
     } catch (error) {
-      throw new ServiceUnavailableException(
-        `Não foi possível emitir o token de validação pública da PT: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
+      this.logger.error({
+        event: 'pt_final_pdf_validation_token_error',
+        ptId: pt.id,
+        companyId: pt.company_id,
+        documentCode,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
 
     throw new ServiceUnavailableException(
@@ -1730,6 +1783,9 @@ export class PtsService {
       );
     }
 
+    const { ptSource, signatures, logoDataUrl, resolveEvidencePhotoDataUrl } =
+      await this.loadPtPdfRenderInputs(pt, { strictEvidence: true });
+
     const documentCode = this.buildPtDocumentCode(pt);
     const token = await this.issuePtFinalValidationTokenOrThrow(
       pt,
@@ -1740,9 +1796,6 @@ export class PtsService {
       token,
       this.configService,
     );
-
-    const { ptSource, signatures, logoDataUrl, resolveEvidencePhotoDataUrl } =
-      await this.loadPtPdfRenderInputs(pt);
 
     const { buffer, filename } = await generateOfficialPtPdf(
       ptSource,
@@ -1771,11 +1824,22 @@ export class PtsService {
       stream: Readable.from(buffer),
     };
 
-    await this.attachPdf(id, generatedFile, userId);
-    return {
-      ...(await this.getPdfAccess(id)),
-      generated: true,
-    };
+    try {
+      await this.attachPdf(id, generatedFile, userId);
+      return {
+        ...(await this.getPdfAccess(id)),
+        generated: true,
+      };
+    } catch (error) {
+      const latestPt = await this.findOne(id).catch(() => null);
+      if (latestPt?.pdf_file_key) {
+        return {
+          ...(await this.getPdfAccess(id)),
+          generated: false,
+        };
+      }
+      throw error;
+    }
   }
 
   async generateDraftPdf(
@@ -1790,7 +1854,7 @@ export class PtsService {
 
     const documentCode = this.buildPtDocumentCode(pt);
     const { ptSource, signatures, logoDataUrl, resolveEvidencePhotoDataUrl } =
-      await this.loadPtPdfRenderInputs(pt);
+      await this.loadPtPdfRenderInputs(pt, { strictEvidence: false });
 
     return generateOfficialPtPdf(ptSource, signatures, {
       code: documentCode,
