@@ -1014,7 +1014,7 @@ async function main() {
           justificativa:
             'Sem manuseio de líquidos inflamáveis ou produtos químicos.',
         },
-        requer_permissao_especifica: { resposta: 'Não' },
+        requer_permissao_especifica: { resposta: 'Sim' },
       },
     ),
     analise_risco_rapida_observacoes:

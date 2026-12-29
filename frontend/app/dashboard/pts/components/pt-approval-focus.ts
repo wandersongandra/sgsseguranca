@@ -1,8 +1,35 @@
-export type PtFocusTarget =
-  | 'basic-info'
-  | 'risk-analysis'
-  | 'checklists'
-  | 'team';
+import { PT_CHECKLIST_TITLES, type PtChecklistFieldName } from '@/lib/pt-checklist-rules';
+
+export type PtFocusTarget = 'basic-info' | 'risk-analysis' | 'checklists' | 'team';
+
+function normalizeFocusText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+const CHECKLIST_TITLE_PREFIX_TARGETS: ReadonlyArray<{
+  prefix: string;
+  target: PtFocusTarget;
+}> = (Object.entries(PT_CHECKLIST_TITLES) as Array<[PtChecklistFieldName, string]>).map(
+  ([field, title]) => ({
+    prefix: `${normalizeFocusText(title)}:`,
+    target: field === 'analise_risco_rapida_checklist' ? 'risk-analysis' : 'checklists',
+  }),
+);
+
+function matchExplicitPrefixTarget(normalized: string): PtFocusTarget | null {
+  for (const entry of CHECKLIST_TITLE_PREFIX_TARGETS) {
+    if (normalized.startsWith(entry.prefix)) {
+      return entry.target;
+    }
+  }
+  if (normalized.startsWith('marque a categoria ')) {
+    return 'risk-analysis';
+  }
+  return null;
+}
 
 export type PtBlockerFocusKey =
   | 'company'
@@ -48,13 +75,7 @@ export function isPtFocusTarget(value: string | null): value is PtFocusTarget {
   return value !== null && PT_FOCUS_TARGETS.includes(value as PtFocusTarget);
 }
 
-const TEAM_PATTERNS = [
-  'executante',
-  'assinatura',
-  'aso',
-  'treinamento',
-  'trabalhador',
-] as const;
+const TEAM_PATTERNS = ['executante', 'assinatura', 'aso', 'treinamento', 'trabalhador'] as const;
 const CHECKLIST_PATTERNS = [
   'checklist',
   'resposta',
@@ -69,42 +90,32 @@ const CHECKLIST_PATTERNS = [
   'trabalho a quente',
   'recomendacoes gerais',
 ] as const;
-const RISK_PATTERNS = [
-  'risco',
-  'evidencia',
-  'controle',
-  'acoes corretivas',
-  'analise',
-] as const;
+const RISK_PATTERNS = ['risco', 'evidencia', 'controle', 'acoes corretivas', 'analise'] as const;
 
 export function inferPtFocusTarget(reasonOrKey: string): PtFocusTarget {
   const raw = String(reasonOrKey || '').trim();
   if (isPtFocusTarget(raw)) {
     return raw;
   }
-  if (raw in PT_BLOCKER_KEY_TO_FOCUS) {
+  if (Object.prototype.hasOwnProperty.call(PT_BLOCKER_KEY_TO_FOCUS, raw)) {
     return PT_BLOCKER_KEY_TO_FOCUS[raw as PtBlockerFocusKey];
   }
 
-  const normalized = raw
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
+  const normalized = normalizeFocusText(raw);
+  const explicitPrefixTarget = matchExplicitPrefixTarget(normalized);
+  if (explicitPrefixTarget) {
+    return explicitPrefixTarget;
+  }
 
   if (
-    ['empresa', 'obra', 'site', 'responsavel', 'titulo'].some((token) =>
-      normalized.includes(token),
-    )
+    ['empresa', 'obra', 'site', 'responsavel', 'titulo'].some((token) => normalized.includes(token))
   ) {
     return 'basic-info';
   }
   if (TEAM_PATTERNS.some((token) => normalized.includes(token))) {
     return 'team';
   }
-  if (
-    normalized.includes('analise de risco') ||
-    normalized.includes('analise rapida')
-  ) {
+  if (normalized.includes('analise de risco') || normalized.includes('analise rapida')) {
     return 'risk-analysis';
   }
   if (CHECKLIST_PATTERNS.some((token) => normalized.includes(token))) {
