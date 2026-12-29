@@ -900,7 +900,7 @@ describe('usePts mutation safety', () => {
       await result.current.handlePrepareApproval('pt-sig-1');
     });
     expect(result.current.approvalReviewById['pt-sig-1']?.blockers).toContain(
-      '1 assinatura pendente dos executantes selecionados.',
+      '1 assinatura pendente.',
     );
 
     mockFindOne.mockResolvedValueOnce({
@@ -927,7 +927,7 @@ describe('usePts mutation safety', () => {
       await result.current.handlePrepareApproval('pt-sig-2');
     });
     expect(result.current.approvalReviewById['pt-sig-2']?.blockers).toContain(
-      '2 assinaturas pendentes dos executantes selecionados.',
+      '2 assinaturas pendentes.',
     );
   });
 });

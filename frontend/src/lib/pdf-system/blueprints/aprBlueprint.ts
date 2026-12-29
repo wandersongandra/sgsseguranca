@@ -135,6 +135,14 @@ function optionalText(value?: string | null) {
   return value || undefined;
 }
 
+function normalizeRiskLabel(value: unknown): string {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
 function buildAprExtraOperationalPairs(apr: Apr): [string, string][] {
   const candidates: Array<[string, string | null | undefined]> = [
     [

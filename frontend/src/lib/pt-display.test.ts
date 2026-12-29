@@ -51,9 +51,10 @@ describe('getPtReadinessDisplay', () => {
       isClosed: false,
       ready: false,
       tone: 'warning',
-      releaseLabel: 'Bloqueada',
-      tableLabel: 'Com bloqueios',
-      headline: 'Há bloqueios de fechamento',
+      statusLabel: 'Bloqueada',
+      releaseLabel: 'Com bloqueios',
+      stepPillLabel: 'Há bloqueios de fechamento',
+      headline: 'Pendências antes da liberação',
       suppressBlockers: false,
     });
 
@@ -62,9 +63,10 @@ describe('getPtReadinessDisplay', () => {
       isClosed: false,
       ready: true,
       tone: 'success',
-      releaseLabel: 'Pronta',
-      tableLabel: 'Liberável',
-      headline: 'Pronta para liberar',
+      statusLabel: 'Pronta',
+      releaseLabel: 'Liberável',
+      stepPillLabel: 'Pronta para liberar',
+      headline: 'PT pronta para revisão final',
       suppressBlockers: false,
     });
   });
@@ -75,8 +77,9 @@ describe('getPtReadinessDisplay', () => {
       isClosed: true,
       ready: true,
       tone: 'success',
+      statusLabel: 'Aprovada',
       releaseLabel: 'Aprovada',
-      tableLabel: 'Aprovada',
+      stepPillLabel: 'Aprovada',
       headline: 'PT aprovada',
       suppressBlockers: true,
     });
@@ -86,8 +89,9 @@ describe('getPtReadinessDisplay', () => {
       isClosed: true,
       ready: false,
       tone: 'neutral',
+      statusLabel: 'Encerrada',
       releaseLabel: 'Encerrada',
-      tableLabel: 'Encerrada',
+      stepPillLabel: 'Encerrada',
       headline: 'PT encerrada',
       suppressBlockers: true,
     });
@@ -99,6 +103,7 @@ describe('getPtReadinessDisplay', () => {
       expect(display.ready).toBe(false);
       expect(display.tone).toBe('warning');
       expect(display.tone).not.toBe('success');
+      expect(display.statusLabel).toBe('Expirada');
       expect(display.releaseLabel).toBe('Expirada');
       expect(display.suppressBlockers).toBe(true);
     }
@@ -110,6 +115,7 @@ describe('getPtReadinessDisplay', () => {
       expect(display.ready).toBe(false);
       expect(display.tone).toBe('danger');
       expect(display.tone).not.toBe('success');
+      expect(display.statusLabel).toBe('Cancelada');
       expect(display.releaseLabel).toBe('Cancelada');
       expect(display.suppressBlockers).toBe(true);
     }

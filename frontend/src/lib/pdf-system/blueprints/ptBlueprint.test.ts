@@ -405,9 +405,9 @@ describe("drawPtBlueprint", () => {
 
       const allValues = drawMetadataGrid.mock.calls.flatMap(
         ([, config]) =>
-          (config as { fields?: Array<{ value?: string }> })?.fields?.map(
-            (f) => f.value ?? "",
-          ) ?? [],
+          (
+            config as { fields?: Array<{ value?: string | number }> }
+          )?.fields?.map((f) => String(f.value ?? "")) ?? [],
       );
       for (const value of allValues) {
         expect(value).not.toMatch(/Bloqueada|Com pendências|Pronta/);
@@ -428,7 +428,7 @@ describe("drawPtBlueprint", () => {
           { id: "colaboradores_aptos", pergunta: "Aptos?" },
           { id: "linha_vida", pergunta: "Linha de vida", resposta: "Não" },
         ],
-        executantes: [{ id: "u-1", nome: "Pessoa 1" }],
+        executantes: [{ id: "user-1", nome: "Pessoa 1" }],
         residual_risk: "CRITICAL",
       } as never,
       [],
@@ -436,18 +436,18 @@ describe("drawPtBlueprint", () => {
       "https://example.com/verify/PT-PLURAL-1",
     );
 
-    const blockersTable = drawSemanticTable.mock.calls.find(
+    const blockersTableSingular = drawSemanticTable.mock.calls.find(
       ([, config]) => config?.title === "Bloqueios antes da liberação",
     )?.[1] as { body?: string[][] };
-    const blockerTexts = (blockersTable?.body ?? []).map((row) => row[1] ?? "");
-    expect(blockerTexts).toContain("1 item de checklist sem resposta.");
-    expect(blockerTexts).toContain(
-      "1 resposta bloqueante exige revisão ou justificativa.",
+    const singularIssues = (blockersTableSingular?.body ?? []).map(
+      (row) => row[0] ?? "",
     );
-    expect(blockerTexts).toContain(
-      "1 assinatura pendente dos executantes selecionados.",
+    expect(singularIssues).toContain("1 item de checklist sem resposta.");
+    expect(singularIssues).toContain(
+      "1 resposta bloqueante exige revisão (medida de controle ou motivo de N/A).",
     );
-    expect(blockerTexts.join(" ")).not.toMatch(/\(s\)|\(ns\)/);
+    expect(singularIssues).toContain("1 assinatura pendente.");
+    expect(singularIssues.join(" ")).not.toMatch(/\(s\)|\(ns\)/);
 
     const riskCall = drawMetadataGrid.mock.calls.find(
       ([, config]) => config?.title === "Risco, APR e controles",
@@ -456,6 +456,41 @@ describe("drawPtBlueprint", () => {
       (f) => f.label === "Risco residual",
     );
     expect(residualField?.value).toBe("Crítico");
+
+    jest.clearAllMocks();
+    await drawPtBlueprint(
+      { isDraft: true } as never,
+      jest.fn() as never,
+      {
+        ...basePt,
+        status: "Pendente",
+        espaco_confinado: false,
+        trabalho_altura: true,
+        trabalho_altura_checklist: [
+          { id: "colaboradores_aptos", pergunta: "Aptos?" },
+          { id: "protecao_area", pergunta: "Proteção?" },
+          { id: "linha_vida", pergunta: "Linha de vida", resposta: "Não" },
+          { id: "ancoragem", pergunta: "Ancoragem", resposta: "Não" },
+        ],
+        executantes: [{ id: "u-2", nome: "Pessoa 2" }],
+      } as never,
+      [],
+      "PT-PLURAL-2",
+      "https://example.com/verify/PT-PLURAL-2",
+    );
+
+    const blockersTablePlural = drawSemanticTable.mock.calls.find(
+      ([, config]) => config?.title === "Bloqueios antes da liberação",
+    )?.[1] as { body?: string[][] };
+    const pluralIssues = (blockersTablePlural?.body ?? []).map(
+      (row) => row[0] ?? "",
+    );
+    expect(pluralIssues).toContain("2 itens de checklist sem resposta.");
+    expect(pluralIssues).toContain(
+      "2 respostas bloqueantes exigem revisão (medida de controle ou motivo de N/A).",
+    );
+    expect(pluralIssues).toContain("2 assinaturas pendentes.");
+    expect(pluralIssues.join(" ")).not.toMatch(/\(s\)|\(ns\)/);
 
     for (const [code, label] of [
       ["LOW", "Baixo"],

@@ -15,7 +15,7 @@ describe('PtReadinessPanel', () => {
       />,
     );
 
-    expect(screen.getByText('Há bloqueios de fechamento')).toBeInTheDocument();
+    expect(screen.getByText('Pendências antes da liberação')).toBeInTheDocument();
     expect(screen.getByText('2 itens de checklist sem resposta')).toBeInTheDocument();
     expect(screen.getByText('1 assinatura pendente')).toBeInTheDocument();
     expect(
@@ -34,7 +34,7 @@ describe('PtReadinessPanel', () => {
       />,
     );
 
-    expect(screen.getByText('Pronta para liberar')).toBeInTheDocument();
+    expect(screen.getByText('PT pronta para revisão final')).toBeInTheDocument();
     expect(
       screen.getByText(/Nenhuma pendência crítica detectada neste momento/i),
     ).toBeInTheDocument();
@@ -61,8 +61,8 @@ describe('PtReadinessPanel', () => {
       );
 
       expect(screen.getByText(headline)).toBeInTheDocument();
-      expect(screen.queryByText('Há bloqueios de fechamento')).not.toBeInTheDocument();
-      expect(screen.queryByText('Pronta para liberar')).not.toBeInTheDocument();
+      expect(screen.queryByText('Pendências antes da liberação')).not.toBeInTheDocument();
+      expect(screen.queryByText('PT pronta para revisão final')).not.toBeInTheDocument();
       expect(screen.queryByText('Bloqueada')).not.toBeInTheDocument();
       expect(screen.queryByText('1 assinatura pendente')).not.toBeInTheDocument();
       expect(

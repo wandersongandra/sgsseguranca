@@ -512,11 +512,11 @@ describe("drawDdsBlueprint (PR 5 seção 3)", () => {
   });
 
   it("traduz códigos de perfil aprovador (SUPER_ADMIN) no fluxo do DDS", async () => {
-    const { doc, spyAutoTable, tableCalls } = createRecordingDoc();
+    const { doc, spyAutoTable, tableCalls } = createTestDoc();
     const ctx = createPdfContext(doc, "operational");
     const flow = buildApprovalFlow();
     flow.steps[0] = {
-      ...flow.steps[0],
+      ...flow.steps[0]!,
       approver_role: "SUPER_ADMIN",
     };
 
@@ -539,7 +539,8 @@ describe("drawDdsBlueprint (PR 5 seção 3)", () => {
     await drawDdsBlueprint(ctx, spyAutoTable as never, dds, [], [], "DDS-ROLE", "");
 
     const approvalTable = tableCalls.find(
-      (call) => Array.isArray(call.head?.[0]) && call.head[0].includes("Perfil"),
+      (call: RecordedAutoTableCall) =>
+        Array.isArray(call.head?.[0]) && call.head[0].includes("Perfil"),
     );
     expect(approvalTable?.body?.[0]?.[1]).toBe("Super Administrador");
   });
