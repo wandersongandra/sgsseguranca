@@ -62,6 +62,15 @@ describe('0440 PET NR-33 tables and columns migration contract', () => {
     }
 
     expect(sql).toContain(
+      'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "UQ_pts_id_company_id"',
+    );
+    expect(sql).toContain(
+      'FOREIGN KEY ("pt_id", "company_id") REFERENCES "pts"("id", "company_id")',
+    );
+    expect(sql).toContain(
+      'FOREIGN KEY ("prorrogado_por_id", "company_id") REFERENCES "users"("id", "company_id")',
+    );
+    expect(sql).toContain(
       'CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_pt_supervisores_entrada_user_id"',
     );
     expect(sql).toContain(

@@ -792,7 +792,9 @@ describe('drawPtBlueprint (server generator)', () => {
     expect(
       findAutoTableCall('Perigos identificados e medidas de controle (NR-33)'),
     ).toBeDefined();
-    expect(findAutoTableCall('Prorrogações da PET')).toBeDefined();
+    expect(
+      findAutoTableCall('Prorrogações da PET (NR-33 item 33.5.12.1)'),
+    ).toBeDefined();
     expect(drawStandardClosingBlock).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({

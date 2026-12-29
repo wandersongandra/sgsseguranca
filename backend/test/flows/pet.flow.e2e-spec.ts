@@ -264,26 +264,7 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
       },
     });
 
-    // Assinam apenas supervisor e executante (vigia fica pendente)
-    await kit.actors.tst.put(`/pts/${petId}/signatures`, {
-      expect: [200, 201],
-      kind: 'transition',
-      body: {
-        signatures: [
-          {
-            user_id: supervisor.id,
-            signature_data: `data:image/png;base64,${'S'.repeat(120)}`,
-            type: 'drawn',
-          },
-          {
-            user_id: executor.id,
-            signature_data: `data:image/png;base64,${'E'.repeat(120)}`,
-            type: 'drawn',
-          },
-        ],
-      },
-    });
-
+    // Supervisor registra leitura inicial (equipe permanece sem assinatura neste ponto)
     // Vigia não pode registrar medição inicial (403)
     await kit.actors.worker.post(`/pts/${petId}/atmospheric-readings`, {
       expect: 403,

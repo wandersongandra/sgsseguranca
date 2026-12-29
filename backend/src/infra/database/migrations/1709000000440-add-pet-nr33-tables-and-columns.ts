@@ -71,6 +71,11 @@ export class AddPetNr33TablesAndColumns1709000000440 implements MigrationInterfa
     `);
 
     await queryRunner.query(`
+      CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "UQ_pts_id_company_id"
+      ON "pts" ("id", "company_id")
+    `);
+
+    await queryRunner.query(`
       CREATE TABLE IF NOT EXISTS "pt_prorrogacoes" (
         "id" uuid NOT NULL DEFAULT gen_random_uuid(),
         "company_id" uuid NOT NULL,
@@ -89,8 +94,8 @@ export class AddPetNr33TablesAndColumns1709000000440 implements MigrationInterfa
         "created_at" timestamptz NOT NULL DEFAULT now(),
         CONSTRAINT "PK_pt_prorrogacoes" PRIMARY KEY ("id"),
         CONSTRAINT "FK_pt_prorrogacoes_company_id" FOREIGN KEY ("company_id") REFERENCES "companies"("id") ON DELETE CASCADE,
-        CONSTRAINT "FK_pt_prorrogacoes_pt_id" FOREIGN KEY ("pt_id") REFERENCES "pts"("id") ON DELETE CASCADE,
-        CONSTRAINT "FK_pt_prorrogacoes_prorrogado_por_id" FOREIGN KEY ("prorrogado_por_id") REFERENCES "users"("id") ON DELETE RESTRICT,
+        CONSTRAINT "FK_pt_prorrogacoes_pt_id" FOREIGN KEY ("pt_id", "company_id") REFERENCES "pts"("id", "company_id") ON DELETE CASCADE,
+        CONSTRAINT "FK_pt_prorrogacoes_prorrogado_por_id" FOREIGN KEY ("prorrogado_por_id", "company_id") REFERENCES "users"("id", "company_id") ON DELETE RESTRICT,
         CONSTRAINT "CHK_pt_prorrogacoes_nova_fim_maior" CHECK ("nova_data_hora_fim" > "data_hora_fim_anterior")
       )
     `);
@@ -500,6 +505,7 @@ export class AddPetNr33TablesAndColumns1709000000440 implements MigrationInterfa
     }
 
     await queryRunner.query(`DROP TABLE IF EXISTS "pt_prorrogacoes"`);
+    await queryRunner.query(`DROP INDEX IF EXISTS "UQ_pts_id_company_id"`);
     await queryRunner.query(`DROP TABLE IF EXISTS "pt_vigias"`);
     await queryRunner.query(`DROP TABLE IF EXISTS "pt_supervisores_entrada"`);
     await queryRunner.query(`

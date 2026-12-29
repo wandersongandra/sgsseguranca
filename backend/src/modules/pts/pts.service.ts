@@ -4658,7 +4658,7 @@ export class PtsService {
     );
     const reasons: string[] = [];
     collectPetHealthAndTrainingBlockers({
-      pt: { ...pt, data_hora_fim: targetEnd } as Pt,
+      pt: { ...pt, data_hora_fim: targetEnd },
       petPeopleIds,
       statusMap,
       trainingsByUser,
