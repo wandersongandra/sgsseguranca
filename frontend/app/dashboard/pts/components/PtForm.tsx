@@ -59,6 +59,9 @@ import type {
   SophieWizardDraft,
 } from '@/lib/sophie-draft-storage';
 import {
+  evaluatePtChecklistReadiness,
+} from '@/lib/pt-checklist-rules';
+import {
   ptSchema,
   PtFormData,
   initialChecklists,
@@ -178,21 +181,6 @@ const PT_STEPS = [
   },
 ] as const;
 
-const PT_CHECKLIST_FLAG_FIELD_MAP = {
-  trabalho_altura_checklist: 'trabalho_altura',
-  trabalho_eletrico_checklist: 'eletricidade',
-  trabalho_quente_checklist: 'trabalho_quente',
-  trabalho_espaco_confinado_checklist: 'espaco_confinado',
-  trabalho_escavacao_checklist: 'escavacao',
-} as const;
-
-const PT_FOCUS_STEP_MAP: Record<PtFocusTarget, number> = {
-  'basic-info': 1,
-  'risk-analysis': 1,
-  checklists: 2,
-  team: 3,
-};
-
 const SOPHIE_PT_CRITICAL_CHECKPOINTS = {
   trabalho_altura_checklist: ['protecao_area', 'linha_vida', 'ancoragem', 'plano_resgate'],
   trabalho_eletrico_checklist: ['profissionais_autorizados_nr10', 'nr10_verificacoes', 'loto', 'plano_emergencia'],
@@ -201,101 +189,11 @@ const SOPHIE_PT_CRITICAL_CHECKPOINTS = {
   trabalho_escavacao_checklist: ['servicos_publicos_notificados', 'responsavel_tecnico_escavacao', 'escoramento_nr18', 'riscos_espaco_confinado_considerados'],
 } as const;
 
-const OPTIONAL_EXCAVATION_QUESTION_IDS = new Set(
-  escavacaoQuestions.filter((question) => question.optional).map((question) => question.id),
-);
-
-function buildCriticalChecklistJustification(
-  _label: string,
-  riskLevel: string,
-  title?: string,
-) {
-  const activityLabel = title?.trim() || 'atividade';
-  return `Validação crítica pendente para ${activityLabel}. A SOPHIE marcou este item como barreira obrigatória antes da liberação devido ao risco ${riskLevel.toLowerCase()}.`;
-}
-
 function applySophieCriticalPtDefaults(
   values: Partial<PtFormData>,
-  metadata?: SophieWizardDraft['metadata'],
-) {
-  const riskLevel = String(metadata?.riskLevel || '').trim();
-  if (riskLevel !== 'Alto' && riskLevel !== 'Crítico') {
-    return values;
-  }
-
-  const nextValues: Partial<PtFormData> = {
-    ...values,
-  };
-
-  const title = String(values.titulo || '').trim();
-  const hasSpecificPermit =
-    Boolean(values.trabalho_altura) ||
-    Boolean(values.eletricidade) ||
-    Boolean(values.trabalho_quente) ||
-    Boolean(values.espaco_confinado) ||
-    Boolean(values.escavacao);
-
-  nextValues.recomendacoes_gerais_checklist = (
-    values.recomendacoes_gerais_checklist || initialChecklists.recomendacoes_gerais_checklist
-  ).map((item) => ({
-    ...item,
-    resposta: item.resposta || 'Ciente',
-  }));
-
-  nextValues.analise_risco_rapida_checklist = (
-    values.analise_risco_rapida_checklist || initialChecklists.analise_risco_rapida_checklist
-  ).map((item) => {
-    if (item.id === 'requer_permissao_especifica') {
-      return { ...item, resposta: hasSpecificPermit ? 'Sim' : item.resposta || 'Não' };
-    }
-    if (item.id === 'condicao_incomum_detectada') {
-      return { ...item, resposta: 'Sim' };
-    }
-    if (item.id === 'outra_autorizacao_especifica') {
-      return { ...item, resposta: riskLevel === 'Crítico' ? 'Sim' : item.resposta };
-    }
-    return { ...item, resposta: item.resposta || 'Sim' };
-  });
-
-  nextValues.analise_risco_rapida_observacoes =
-    values.analise_risco_rapida_observacoes?.trim() ||
-    [
-      `SOPHIE classificou esta PT como risco ${riskLevel.toLowerCase()}.`,
-      'Realizar dupla checagem dos bloqueios críticos, confirmar permissões específicas e registrar evidências antes da liberação.',
-    ].join(' ');
-
-  (
-    Object.keys(SOPHIE_PT_CRITICAL_CHECKPOINTS) as Array<
-      keyof typeof SOPHIE_PT_CRITICAL_CHECKPOINTS
-    >
-  ).forEach((fieldName) => {
-    const relatedFlag = PT_CHECKLIST_FLAG_FIELD_MAP[fieldName];
-    if (!values[relatedFlag]) {
-      return;
-    }
-
-    const checklistItems = (
-      values[fieldName] || initialChecklists[fieldName]
-    ).map((item) => {
-      const criticalIds = SOPHIE_PT_CRITICAL_CHECKPOINTS[fieldName] as readonly string[];
-      if (!criticalIds.includes(item.id)) {
-        return item;
-      }
-
-      const response = item.resposta || 'Não';
-      return {
-        ...item,
-        resposta: response,
-        justificativa:
-          item.justificativa ||
-          buildCriticalChecklistJustification(item.pergunta, riskLevel, title),
-      };
-    });
-
-    nextValues[fieldName] = checklistItems as PtFormData[typeof fieldName];
-  });
-
-  return nextValues;
+  _metadata?: SophieWizardDraft['metadata'],
+): Partial<PtFormData> {
+  return values;
 }
 
 type PtMutationPayload = Parameters<typeof ptsService.create>[0];
@@ -416,26 +314,12 @@ function mergeTenantScopedEntities<T extends { id: string; company_id: string }>
   ]);
 }
 
-function summarizeChecklistAnswers<T extends { id?: string; resposta?: string }>(
-  items: T[],
-  optionalIds: ReadonlySet<string> = new Set<string>(),
-) {
-  return items.reduce(
-    (acc, item) => {
-      const isOptional = item.id ? optionalIds.has(item.id) : false;
-      if (!item.resposta) {
-        if (isOptional) {
-          return acc;
-        }
-        acc.unanswered += 1;
-      } else if (item.resposta === 'Não' || item.resposta === 'Não aplicável') {
-        acc.adverse += 1;
-      }
-      return acc;
-    },
-    { unanswered: 0, adverse: 0 },
-  );
-}
+const PT_FOCUS_STEP_MAP: Record<PtFocusTarget, number> = {
+  'basic-info': 1,
+  'risk-analysis': 1,
+  checklists: 2,
+  team: 3,
+};
 
 function hasPtSignatureChanges(
   current: Record<string, { data: string; type: string }>,
@@ -710,7 +594,6 @@ export function PtForm({ id }: PtFormProps) {
   const canManageMail = hasPermission(Permission.CAN_MANAGE_MAIL);
   const rapidRiskChecklist =
     watch('analise_risco_rapida_checklist') ?? initialChecklists.analise_risco_rapida_checklist;
-  const rapidRiskObservacoes = watch('analise_risco_rapida_observacoes') ?? '';
   const generalChecklist =
     watch('recomendacoes_gerais_checklist') ?? initialChecklists.recomendacoes_gerais_checklist;
   const workAtHeightChecklist =
@@ -745,47 +628,40 @@ export function PtForm({ id }: PtFormProps) {
     [persistedSignatures, signatures],
   );
 
-  const generalChecklistSummary = useMemo(
-    () => summarizeChecklistAnswers(generalChecklist),
-    [generalChecklist],
+  const checklistReadiness = useMemo(
+    () =>
+      evaluatePtChecklistReadiness({
+        trabalho_altura: workAtHeight,
+        eletricidade: workElectric,
+        trabalho_quente: workHot,
+        espaco_confinado: workConfined,
+        escavacao: workExcavation,
+        analise_risco_rapida_checklist: rapidRiskChecklist,
+        recomendacoes_gerais_checklist: generalChecklist,
+        trabalho_altura_checklist: workAtHeightChecklist,
+        trabalho_eletrico_checklist: workElectricChecklist,
+        trabalho_quente_checklist: workHotChecklist,
+        trabalho_espaco_confinado_checklist: workConfinedChecklist,
+        trabalho_escavacao_checklist: workExcavationChecklist,
+      }),
+    [
+      generalChecklist,
+      rapidRiskChecklist,
+      workAtHeight,
+      workAtHeightChecklist,
+      workConfined,
+      workConfinedChecklist,
+      workElectric,
+      workElectricChecklist,
+      workExcavation,
+      workExcavationChecklist,
+      workHot,
+      workHotChecklist,
+    ],
   );
-  const workAtHeightSummary = useMemo(
-    () => summarizeChecklistAnswers(workAtHeightChecklist),
-    [workAtHeightChecklist],
-  );
-  const workElectricSummary = useMemo(
-    () => summarizeChecklistAnswers(workElectricChecklist),
-    [workElectricChecklist],
-  );
-  const workHotSummary = useMemo(
-    () => summarizeChecklistAnswers(workHotChecklist),
-    [workHotChecklist],
-  );
-  const workConfinedSummary = useMemo(
-    () => summarizeChecklistAnswers(workConfinedChecklist),
-    [workConfinedChecklist],
-  );
-  const workExcavationSummary = useMemo(
-    () => summarizeChecklistAnswers(workExcavationChecklist, OPTIONAL_EXCAVATION_QUESTION_IDS),
-    [workExcavationChecklist],
-  );
-  const unansweredChecklistItems =
-    generalChecklistSummary.unanswered +
-    (workAtHeight ? workAtHeightSummary.unanswered : 0) +
-    (workElectric ? workElectricSummary.unanswered : 0) +
-    (workHot ? workHotSummary.unanswered : 0) +
-    (workConfined ? workConfinedSummary.unanswered : 0) +
-    (workExcavation ? workExcavationSummary.unanswered : 0);
-  const adverseChecklistItems =
-    generalChecklistSummary.adverse +
-    (workAtHeight ? workAtHeightSummary.adverse : 0) +
-    (workElectric ? workElectricSummary.adverse : 0) +
-    (workHot ? workHotSummary.adverse : 0) +
-    (workConfined ? workConfinedSummary.adverse : 0) +
-    (workExcavation ? workExcavationSummary.adverse : 0);
-  const hasRapidRiskBasicNo = rapidRiskChecklist.some(
-    (item) => item.secao === 'basica' && item.resposta === 'Não',
-  );
+  const unansweredChecklistItems = checklistReadiness.unansweredChecklistItems;
+  const adverseChecklistItems = checklistReadiness.adverseChecklistItems;
+  const hasRapidRiskBlocker = checklistReadiness.hasRapidRiskBlocker;
   const readinessBlockers = useMemo(() => {
     const blockers: string[] = [];
 
@@ -794,11 +670,11 @@ export function PtForm({ id }: PtFormProps) {
     if (!selectedResponsavelId) blockers.push('Definir o responsável pela liberação.');
     if (!String(selectedTitle || '').trim()) blockers.push('Informar um título claro da atividade.');
     if (selectedRiskTypes.length === 0) blockers.push('Marcar pelo menos um tipo de trabalho crítico ou confirmar que a PT é geral.');
-    if (hasRapidRiskBasicNo && !String(rapidRiskObservacoes || '').trim()) {
-      blockers.push('Registrar ações corretivas na análise de risco rápida.');
-    }
     if (unansweredChecklistItems > 0) {
       blockers.push(`${unansweredChecklistItems} item(ns) de checklist ainda sem resposta.`);
+    }
+    if (adverseChecklistItems > 0) {
+      blockers.push(`${adverseChecklistItems} resposta(s) bloqueante(s) ou sem medida/motivo nos checklists.`);
     }
     if (selectedExecutanteIds.length === 0) {
       blockers.push('Selecionar ao menos um executante.');
@@ -809,9 +685,8 @@ export function PtForm({ id }: PtFormProps) {
 
     return blockers;
   }, [
-    hasRapidRiskBasicNo,
+    adverseChecklistItems,
     pendingSignatures,
-    rapidRiskObservacoes,
     selectedCompanyId,
     selectedExecutanteIds.length,
     selectedResponsavelId,
@@ -2265,7 +2140,7 @@ export function PtForm({ id }: PtFormProps) {
                 unansweredChecklistItems={unansweredChecklistItems}
                 adverseChecklistItems={adverseChecklistItems}
                 pendingSignatures={pendingSignatures}
-                hasRapidRiskBlocker={hasRapidRiskBasicNo}
+                hasRapidRiskBlocker={hasRapidRiskBlocker}
               />
             ) : null}
           </aside>
@@ -2327,7 +2202,7 @@ export function PtForm({ id }: PtFormProps) {
                     </p>
                     {sophieRiskLevel === 'Alto' || sophieRiskLevel === 'Crítico' ? (
                       <p className="mt-2 text-xs font-semibold uppercase tracking-[0.12em] text-[var(--ds-color-warning)]">
-                        SOPHIE já pré-preencheu observações e checkpoints críticos porque o risco sugerido foi {sophieRiskLevel}.
+                        SOPHIE sugeriu categorias de risco ({sophieRiskLevel}) e destacou pontos críticos para conferência; as respostas do checklist ficam em branco para preenchimento em campo.
                       </p>
                     ) : null}
                   </div>
@@ -2465,10 +2340,15 @@ export function PtForm({ id }: PtFormProps) {
                   <ChecklistSection
                     name="trabalho_altura_checklist"
                     title="Trabalhos em Altura - Verificação das Condições"
-                    description="Todos os itens devem ser verificados e devidamente organizados. Caso não aplicável, marque como N/A antes da emissão desta PT."
+                    description="Todos os itens devem ser verificados e devidamente organizados. Caso não aplicável, marque N/A com o motivo antes da emissão desta PT."
                     questions={alturaQuestions}
                     baseResponses={['Sim', 'Não', 'Não aplicável']}
-                    showJustificationOn={['Não', 'Não aplicável']}
+                    showJustificationOn={['Não aplicável']}
+                    highlightedQuestionIds={
+                      sophieRiskLevel === 'Alto' || sophieRiskLevel === 'Crítico'
+                        ? SOPHIE_PT_CRITICAL_CHECKPOINTS.trabalho_altura_checklist
+                        : undefined
+                    }
                     ptId={id}
                   />
                 )}
@@ -2479,7 +2359,12 @@ export function PtForm({ id }: PtFormProps) {
                     description="Todos os itens devem ser verificados antes da emissão da PT."
                     questions={eletricoQuestions}
                     baseResponses={['Sim', 'Não', 'Não aplicável']}
-                    showJustificationOn={['Não']}
+                    showJustificationOn={['Não aplicável']}
+                    highlightedQuestionIds={
+                      sophieRiskLevel === 'Alto' || sophieRiskLevel === 'Crítico'
+                        ? SOPHIE_PT_CRITICAL_CHECKPOINTS.trabalho_eletrico_checklist
+                        : undefined
+                    }
                     ptId={id}
                   />
                 )}
@@ -2490,7 +2375,12 @@ export function PtForm({ id }: PtFormProps) {
                     description="Todos os itens devem ser verificados antes da emissão da PT."
                     questions={quenteQuestions}
                     baseResponses={['Sim', 'Não', 'Não aplicável']}
-                    showJustificationOn={['Não']}
+                    showJustificationOn={['Não aplicável']}
+                    highlightedQuestionIds={
+                      sophieRiskLevel === 'Alto' || sophieRiskLevel === 'Crítico'
+                        ? SOPHIE_PT_CRITICAL_CHECKPOINTS.trabalho_quente_checklist
+                        : undefined
+                    }
                     ptId={id}
                   />
                 )}
@@ -2502,7 +2392,12 @@ export function PtForm({ id }: PtFormProps) {
                       description="Todos os itens devem ser verificados antes da emissão da PT."
                       questions={confinadoQuestions}
                       baseResponses={['Sim', 'Não', 'Não aplicável']}
-                      showJustificationOn={['Não']}
+                      showJustificationOn={['Não aplicável']}
+                      highlightedQuestionIds={
+                        sophieRiskLevel === 'Alto' || sophieRiskLevel === 'Crítico'
+                          ? SOPHIE_PT_CRITICAL_CHECKPOINTS.trabalho_espaco_confinado_checklist
+                          : undefined
+                      }
                       ptId={id}
                     />
                     <AtmosphericReadingsSection
@@ -2520,7 +2415,12 @@ export function PtForm({ id }: PtFormProps) {
                     description="Todos os itens devem ser verificados antes da emissão da PT."
                     questions={escavacaoQuestions}
                     baseResponses={['Sim', 'Não', 'Não aplicável']}
-                    showJustificationOn={['Não']}
+                    showJustificationOn={['Não aplicável']}
+                    highlightedQuestionIds={
+                      sophieRiskLevel === 'Alto' || sophieRiskLevel === 'Crítico'
+                        ? SOPHIE_PT_CRITICAL_CHECKPOINTS.trabalho_escavacao_checklist
+                        : undefined
+                    }
                     ptId={id}
                   />
                 )}

@@ -236,6 +236,7 @@ export interface Pt {
     pergunta: string;
     secao: 'basica' | 'adicional';
     resposta?: 'Sim' | 'Não';
+    justificativa?: string;
   }>;
   analise_risco_rapida_observacoes?: string;
   fotos_evidencia?: PtEvidencePhoto[];

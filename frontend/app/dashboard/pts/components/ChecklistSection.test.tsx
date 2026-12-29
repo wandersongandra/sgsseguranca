@@ -127,4 +127,71 @@ describe('ChecklistSection', () => {
     await waitFor(() => expect(attachChecklistItemFile).toHaveBeenCalledTimes(1));
     resolveUpload({ anexoNome: 'evidencia.pdf', anexoReference: 'ref-1' });
   });
+
+  it('exibe Medição e medida de controle ao marcar Sim em atmosfera_explosiva_possivel e exibe marcador crítico sem preencher resposta', () => {
+    const Wrapper = () => {
+      const methods = useForm<PtFormData>({
+        defaultValues: {
+          numero: 'PT-2',
+          titulo: 'Trabalho a quente',
+          descricao: '',
+          data_hora_inicio: '',
+          data_hora_fim: '',
+          status: 'Pendente',
+          company_id: 'company-1',
+          site_id: 'site-1',
+          apr_id: '',
+          responsavel_id: 'user-1',
+          trabalho_altura: false,
+          espaco_confinado: false,
+          trabalho_quente: true,
+          eletricidade: false,
+          escavacao: false,
+          analise_risco_rapida_checklist: [],
+          analise_risco_rapida_observacoes: '',
+          recomendacoes_gerais_checklist: [],
+          trabalho_altura_checklist: [],
+          trabalho_eletrico_checklist: [],
+          trabalho_quente_checklist: [
+            {
+              id: 'atmosfera_explosiva_possivel',
+              pergunta: 'Há possibilidade de atmosfera explosiva no local do serviço?',
+              justificativa: '',
+              anexo_nome: '',
+            },
+          ],
+          trabalho_espaco_confinado_checklist: [],
+          trabalho_escavacao_checklist: [],
+          executantes: ['user-1'],
+        },
+      });
+
+      return (
+        <FormProvider {...methods}>
+          <ChecklistSection
+            name="trabalho_quente_checklist"
+            title="Quente"
+            description="Teste"
+            questions={[
+              {
+                id: 'atmosfera_explosiva_possivel',
+                pergunta: 'Há possibilidade de atmosfera explosiva no local do serviço?',
+              },
+            ]}
+            baseResponses={['Sim', 'Não', 'Não aplicável']}
+            highlightedQuestionIds={['atmosfera_explosiva_possivel']}
+          />
+        </FormProvider>
+      );
+    };
+
+    render(<Wrapper />);
+
+    expect(screen.getByText('Ponto crítico')).toBeInTheDocument();
+    const simRadio = screen.getByLabelText('Sim') as HTMLInputElement;
+    expect(simRadio.checked).toBe(false);
+
+    fireEvent.click(simRadio);
+    expect(screen.getByLabelText(/Medição e medida de controle/i)).toBeInTheDocument();
+  });
 });

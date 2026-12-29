@@ -48,7 +48,11 @@ describe('ptSchema — campos normativos NR-33/NR-35', () => {
     analise_risco_rapida_checklist:
       initialChecklists.analise_risco_rapida_checklist.map((item) => ({
         ...item,
-        resposta: 'Sim' as const,
+        resposta:
+          item.id === 'condicao_incomum_detectada' ||
+          item.id === 'outra_autorizacao_especifica'
+            ? ('Não' as const)
+            : ('Sim' as const),
       })),
     recomendacoes_gerais_checklist:
       initialChecklists.recomendacoes_gerais_checklist.map((item) => ({
@@ -147,5 +151,80 @@ describe('ptSchema — campos normativos NR-33/NR-35', () => {
         expect.arrayContaining(['numero', 'titulo', 'descricao', 'executantes']),
       );
     }
+  });
+
+  it('exige medida de controle em hazard quando Sim e aceita N/A com motivo em item de controle', () => {
+    const base = buildValidBase();
+    const withUncontrolledHazard = ptSchema.safeParse({
+      ...base,
+      trabalho_altura: true,
+      trabalho_altura_checklist: initialChecklists.trabalho_altura_checklist.map(
+        (item) => {
+          if (item.id === 'risco_queda_objetos') {
+            return { ...item, resposta: 'Sim' as const, justificativa: '' };
+          }
+          if (item.id === 'desligamento_nr10_realizado') {
+            return { ...item, resposta: 'Não aplicável' as const };
+          }
+          if (item.id === 'proximidade_energia_presente') {
+            return { ...item, resposta: 'Não' as const };
+          }
+          return { ...item, resposta: 'Sim' as const };
+        },
+      ),
+    });
+
+    expect(withUncontrolledHazard.success).toBe(false);
+    if (!withUncontrolledHazard.success) {
+      const paths = withUncontrolledHazard.error.issues.map((i) =>
+        i.path.join('.'),
+      );
+      expect(paths).toContain('trabalho_altura_checklist.12.justificativa');
+    }
+
+    const withControlAndNA = ptSchema.safeParse({
+      ...base,
+      trabalho_altura: true,
+      trabalho_altura_checklist: initialChecklists.trabalho_altura_checklist.map(
+        (item) => {
+          if (item.id === 'risco_queda_objetos') {
+            return {
+              ...item,
+              resposta: 'Sim' as const,
+              justificativa: 'Tela de proteção e rodapé contínuo',
+            };
+          }
+          if (item.id === 'proximidade_energia_presente') {
+            return { ...item, resposta: 'Não' as const };
+          }
+          if (item.id === 'desligamento_nr10_realizado') {
+            return { ...item, resposta: 'Não aplicável' as const };
+          }
+          if (item.id === 'retirada_risco') {
+            return {
+              ...item,
+              resposta: 'Não aplicável' as const,
+              justificativa: 'Não há outras equipes sob o ponto de trabalho',
+            };
+          }
+          return { ...item, resposta: 'Sim' as const };
+        },
+      ),
+    });
+
+    expect(withControlAndNA.success).toBe(true);
+  });
+
+  it('não exige observações na análise rápida apenas porque item básico está Não', () => {
+    const base = buildValidBase();
+    const result = ptSchema.safeParse({
+      ...base,
+      analise_risco_rapida_checklist: base.analise_risco_rapida_checklist.map(
+        (item, index) => (index === 0 ? { ...item, resposta: 'Não' as const } : item),
+      ),
+      analise_risco_rapida_observacoes: '',
+    });
+
+    expect(result.success).toBe(true);
   });
 });

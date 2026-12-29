@@ -1066,4 +1066,44 @@ describe('PtForm', () => {
       expect(screen.queryByText(/Obra Demolida \(removido\)/)).not.toBeInTheDocument();
     });
   });
+
+  it('rascunho da SOPHIE em risco Crítico mantém respostas, justificativas e observações em branco', async () => {
+    localStorage.setItem(
+      'gst.pt.wizard.draft.company-1.user-1',
+      JSON.stringify({
+        step: 2,
+        values: {
+          company_id: 'company-1',
+          site_id: 'site-1',
+          responsavel_id: 'user-1',
+          titulo: 'Manutenção com risco crítico sugerido pela SOPHIE',
+          trabalho_altura: true,
+          executantes: ['user-1'],
+        },
+        metadata: {
+          suggestedRisks: [{ label: 'Trabalho em altura', category: 'Altura' }],
+          mandatoryChecklists: [{ id: 'altura', label: 'Altura', reason: 'Obrigatório', source: 'pt-group' }],
+          riskLevel: 'Crítico',
+        },
+      }),
+    );
+
+    render(<PtForm />);
+
+    expect(await screen.findByText('Etapa 2 de 3')).toBeInTheDocument();
+    expect(
+      screen.getByText(/as respostas do checklist ficam em branco para preenchimento em campo/i),
+    ).toBeInTheDocument();
+
+    const savedRaw = localStorage.getItem('gst.pt.wizard.draft.company-1.user-1');
+    expect(savedRaw).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Etapa anterior' }));
+    await waitFor(() => expect(screen.getByText('Etapa 1 de 3')).toBeInTheDocument());
+
+    // Na etapa 2, todos os 4 itens de recomendações gerais + 22 itens de altura devem contar como sem resposta.
+    fireEvent.click(screen.getByRole('button', { name: 'Próxima etapa' }));
+    await waitFor(() => expect(screen.getByText('Etapa 2 de 3')).toBeInTheDocument());
+    expect(screen.getByText(/26 respostas pendentes/i)).toBeInTheDocument();
+  });
 });

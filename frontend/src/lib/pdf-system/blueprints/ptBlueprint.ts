@@ -1,5 +1,9 @@
 import type { Pt } from "@/services/ptsService";
 import type { Signature } from "@/services/signaturesService";
+import {
+  summarizePtChecklistSection,
+  type PtChecklistFieldName,
+} from "@/lib/pt-checklist-rules";
 import type { AutoTableFn, PdfContext } from "../core/types";
 import {
   extractCompanyCnpj,
@@ -37,9 +41,11 @@ type PtChecklistGroup = {
 };
 
 type RapidRiskChecklistItem = {
+  id?: string;
   pergunta?: string;
   secao?: "basica" | "adicional";
   resposta?: string;
+  justificativa?: string;
 };
 
 type PtExecutorLike = { nome?: string; funcao?: string | null };
@@ -126,46 +132,14 @@ function normalizeAnswer(value?: string) {
     .trim();
 }
 
-function isAdverseAnswer(value?: string) {
-  const answer = normalizeAnswer(value);
-  return answer === "nao" || answer === "nao aplicavel";
-}
-
-function summarizeChecklistAnswers(items?: ChecklistItem[]) {
-  return (items || []).reduce(
-    (summary, item) => {
-      if (!item.resposta) {
-        summary.unanswered += 1;
-        return summary;
-      }
-
-      if (isAdverseAnswer(item.resposta)) {
-        summary.adverse += 1;
-      }
-
-      return summary;
-    },
-    { unanswered: 0, adverse: 0 },
-  );
-}
-
-function summarizeRapidRiskAnswers(items?: RapidRiskChecklistItem[]) {
-  return (items || []).reduce(
-    (summary, item) => {
-      const answer = normalizeAnswer(item.resposta);
-      if (!answer) {
-        summary.unanswered += 1;
-        return summary;
-      }
-
-      if (answer === "nao") {
-        summary.adverse += 1;
-      }
-
-      return summary;
-    },
-    { unanswered: 0, adverse: 0 },
-  );
+function summarizeChecklistSectionForPdf(
+  field: PtChecklistFieldName,
+  items: ChecklistItem[] | RapidRiskChecklistItem[] | undefined,
+  pt: Pt,
+) {
+  return summarizePtChecklistSection(field, items, pt, {
+    includeMissingCatalogItems: false,
+  });
 }
 
 function resolveAtmosphericMonitoringLabel(items?: ChecklistItem[]) {
@@ -198,14 +172,31 @@ function buildReadinessSummary(
     pt.escavacao ? "Escavação" : null,
   ].filter(Boolean) as string[];
 
+  const checklistFieldMap: Array<[string, PtChecklistFieldName]> = [
+    ["Checklist trabalho em altura", "trabalho_altura_checklist"],
+    ["Checklist trabalho elétrico", "trabalho_eletrico_checklist"],
+    ["Checklist trabalho a quente", "trabalho_quente_checklist"],
+    ["Checklist espaço confinado", "trabalho_espaco_confinado_checklist"],
+    ["Checklist escavação", "trabalho_escavacao_checklist"],
+  ];
+  const fieldByGroupTitle = new Map(checklistFieldMap);
+
   const checklistSummaries = visibleChecklistGroups.map((group) =>
-    summarizeChecklistAnswers(group.items),
+    summarizeChecklistSectionForPdf(
+      fieldByGroupTitle.get(group.title) ?? "trabalho_altura_checklist",
+      group.items,
+      pt,
+    ),
   );
-  const rapidRiskSummary = summarizeRapidRiskAnswers(
+  const rapidRiskSummary = summarizeChecklistSectionForPdf(
+    "analise_risco_rapida_checklist",
     (pt.analise_risco_rapida_checklist ?? []) as RapidRiskChecklistItem[],
+    pt,
   );
-  const recommendationSummary = summarizeChecklistAnswers(
+  const recommendationSummary = summarizeChecklistSectionForPdf(
+    "recomendacoes_gerais_checklist",
     (pt.recomendacoes_gerais_checklist ?? []) as ChecklistItem[],
+    pt,
   );
 
   const unanswered =
@@ -307,10 +298,10 @@ function buildReadinessSummary(
       action: "Definir vigia dedicado sem atividade concorrente.",
     });
   }
-  if (rapidRiskSummary.adverse > 0 && !String(pt.analise_risco_rapida_observacoes || "").trim()) {
+  if (rapidRiskSummary.adverse > 0 || rapidRiskSummary.unanswered > 0) {
     blockers.push({
-      issue: "Há respostas críticas na análise rápida sem plano corretivo.",
-      action: "Registrar observações com a medida de controle aplicável.",
+      issue: "Há pendências ou respostas bloqueantes na análise rápida.",
+      action: "Corrigir os itens impeditivos ou registrar a medida de controle no próprio item.",
     });
   }
   if (unanswered > 0) {
@@ -321,8 +312,8 @@ function buildReadinessSummary(
   }
   if (adverse > 0) {
     blockers.push({
-      issue: `${adverse} resposta(s) adversa(s) exigem justificativa ou bloqueio.`,
-      action: "Revisar as respostas 'Não/Não aplicável' e anexar justificativas técnicas.",
+      issue: `${adverse} resposta(s) bloqueante(s) exigem revisão, medida de controle ou motivo de N/A.`,
+      action: "Revisar os itens marcados com bloqueio, preencher a medida de controle ou justificar 'Não aplicável'.",
     });
   }
 
@@ -603,6 +594,7 @@ export async function drawPtBlueprint(
       items.map((item) => ({
         question: item.pergunta,
         answer: item.resposta,
+        justification: item.justificativa,
       })),
       { semanticRules: { profile: "pt", columns: [1] } },
     );

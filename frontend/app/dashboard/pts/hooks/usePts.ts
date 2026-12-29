@@ -28,6 +28,10 @@ import {
 } from '@/lib/pdf/ptGovernedPdfAccess';
 import { selectedTenantStore } from '@/lib/selectedTenantStore';
 import { siteStore } from '@/lib/siteStore';
+import {
+  evaluatePtChecklistReadiness,
+  type PtChecklistReadinessSummary,
+} from '@/lib/pt-checklist-rules';
 import type {
   PtApprovalChecklistState,
   PtApprovalReview,
@@ -41,18 +45,31 @@ interface Insight {
   action: string;
 }
 
-function summarizeChecklistAnswers<T extends { resposta?: string }>(items: T[]) {
-  return items.reduce(
-    (acc, item) => {
-      if (!item.resposta) {
-        acc.unanswered += 1;
-      } else if (item.resposta === 'Não' || item.resposta === 'Não aplicável') {
-        acc.adverse += 1;
-      }
-      return acc;
-    },
-    { unanswered: 0, adverse: 0 },
-  );
+function buildBasicApprovalBlockers(
+  pt: Pt,
+  selectedRiskTypes: string[],
+  checklistReadiness: PtChecklistReadinessSummary,
+  selectedExecutantesCount: number,
+  pendingSignatures: number,
+): string[] {
+  const blockers: string[] = [];
+  if (!pt.company_id) blockers.push('Selecionar a empresa da PT.');
+  if (!pt.site_id) blockers.push('Selecionar a obra/site da PT.');
+  if (!pt.responsavel_id) blockers.push('Definir o responsável pela liberação.');
+  if (!String(pt.titulo || '').trim()) blockers.push('Informar um título claro da atividade.');
+  if (selectedRiskTypes.length === 0) {
+    blockers.push(
+      'Marcar pelo menos um tipo de trabalho crítico ou confirmar que a PT é geral.',
+    );
+  }
+  blockers.push(...checklistReadiness.blockers);
+  if (selectedExecutantesCount === 0) {
+    blockers.push('Selecionar ao menos um executante.');
+  }
+  if (pendingSignatures > 0) {
+    blockers.push(`${pendingSignatures} assinatura(s) ainda pendente(s).`);
+  }
+  return blockers;
 }
 
 function createEmptyApprovalChecklist(): PtApprovalChecklistState {
@@ -494,13 +511,6 @@ export function usePts() {
       ]);
       const { workers, warnings } = workerReview;
 
-      const generalChecklist = pt.recomendacoes_gerais_checklist ?? [];
-      const workAtHeightChecklist = pt.trabalho_altura_checklist ?? [];
-      const workElectricChecklist = pt.trabalho_eletrico_checklist ?? [];
-      const workHotChecklist = pt.trabalho_quente_checklist ?? [];
-      const workConfinedChecklist = pt.trabalho_espaco_confinado_checklist ?? [];
-      const workExcavationChecklist = pt.trabalho_escavacao_checklist ?? [];
-      const rapidRiskChecklist = pt.analise_risco_rapida_checklist ?? [];
       const selectedRiskTypes = [
         pt.trabalho_altura && 'Altura',
         pt.eletricidade && 'Eletricidade',
@@ -524,56 +534,14 @@ export function usePts() {
         selectedExecutanteIds.length - signedExecutanteIds.size,
       );
 
-      const generalChecklistSummary = summarizeChecklistAnswers(generalChecklist);
-      const workAtHeightSummary = summarizeChecklistAnswers(workAtHeightChecklist);
-      const workElectricSummary = summarizeChecklistAnswers(workElectricChecklist);
-      const workHotSummary = summarizeChecklistAnswers(workHotChecklist);
-      const workConfinedSummary = summarizeChecklistAnswers(workConfinedChecklist);
-      const workExcavationSummary = summarizeChecklistAnswers(workExcavationChecklist);
-
-      const unansweredChecklistItems =
-        generalChecklistSummary.unanswered +
-        (pt.trabalho_altura ? workAtHeightSummary.unanswered : 0) +
-        (pt.eletricidade ? workElectricSummary.unanswered : 0) +
-        (pt.trabalho_quente ? workHotSummary.unanswered : 0) +
-        (pt.espaco_confinado ? workConfinedSummary.unanswered : 0) +
-        (pt.escavacao ? workExcavationSummary.unanswered : 0);
-
-      const adverseChecklistItems =
-        generalChecklistSummary.adverse +
-        (pt.trabalho_altura ? workAtHeightSummary.adverse : 0) +
-        (pt.eletricidade ? workElectricSummary.adverse : 0) +
-        (pt.trabalho_quente ? workHotSummary.adverse : 0) +
-        (pt.espaco_confinado ? workConfinedSummary.adverse : 0) +
-        (pt.escavacao ? workExcavationSummary.adverse : 0);
-
-      const hasRapidRiskBlocker = rapidRiskChecklist.some(
-        (item) => item.secao === 'basica' && item.resposta === 'Não',
+      const checklistReadiness = evaluatePtChecklistReadiness(pt);
+      const blockers = buildBasicApprovalBlockers(
+        pt,
+        selectedRiskTypes,
+        checklistReadiness,
+        selectedExecutanteIds.length,
+        pendingSignatures,
       );
-
-      const blockers: string[] = [];
-
-      if (!pt.company_id) blockers.push('Selecionar a empresa da PT.');
-      if (!pt.site_id) blockers.push('Selecionar a obra/site da PT.');
-      if (!pt.responsavel_id) blockers.push('Definir o responsável pela liberação.');
-      if (!String(pt.titulo || '').trim()) blockers.push('Informar um título claro da atividade.');
-      if (selectedRiskTypes.length === 0) {
-        blockers.push(
-          'Marcar pelo menos um tipo de trabalho crítico ou confirmar que a PT é geral.',
-        );
-      }
-      if (hasRapidRiskBlocker && !String(pt.analise_risco_rapida_observacoes || '').trim()) {
-        blockers.push('Registrar ações corretivas na análise de risco rápida.');
-      }
-      if (unansweredChecklistItems > 0) {
-        blockers.push(`${unansweredChecklistItems} item(ns) de checklist ainda sem resposta.`);
-      }
-      if (selectedExecutanteIds.length === 0) {
-        blockers.push('Selecionar ao menos um executante.');
-      }
-      if (pendingSignatures > 0) {
-        blockers.push(`${pendingSignatures} assinatura(s) ainda pendente(s).`);
-      }
 
       workers
         .filter((worker) => worker.blocked)
@@ -597,10 +565,10 @@ export function usePts() {
       return {
         readyForRelease: blockers.length === 0,
         blockers,
-        unansweredChecklistItems,
-        adverseChecklistItems,
+        unansweredChecklistItems: checklistReadiness.unansweredChecklistItems,
+        adverseChecklistItems: checklistReadiness.adverseChecklistItems,
         pendingSignatures,
-        hasRapidRiskBlocker,
+        hasRapidRiskBlocker: checklistReadiness.hasRapidRiskBlocker,
         workerStatuses: workers,
         warnings,
         rules: approvalRules,

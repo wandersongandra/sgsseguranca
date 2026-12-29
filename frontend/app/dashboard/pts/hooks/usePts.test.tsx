@@ -36,6 +36,7 @@ const mockFindPaginated = jest.fn();
 const mockGetAnalyticsOverview = jest.fn();
 const mockGetApprovalRules = jest.fn();
 const mockReject = jest.fn();
+const mockLogPreApprovalReview = jest.fn();
 const mockFindOne = jest.fn();
 const mockGetPdfAccess = jest.fn();
 const mockAttachFile = jest.fn();
@@ -50,6 +51,7 @@ jest.mock('@/services/ptsService', () => ({
     findOne: (...args: unknown[]) => mockFindOne(...args),
     getPdfAccess: (...args: unknown[]) => mockGetPdfAccess(...args),
     attachFile: (...args: unknown[]) => mockAttachFile(...args),
+    logPreApprovalReview: (...args: unknown[]) => mockLogPreApprovalReview(...args),
     reject: (...args: unknown[]) => mockReject(...args),
   },
   getPtApprovalBlockedPayload: jest.fn(() => null),
@@ -134,6 +136,8 @@ describe('usePts mutation safety', () => {
       requireAtLeastOneExecutante: true,
     });
     mockReject.mockReset();
+    mockLogPreApprovalReview.mockReset();
+    mockLogPreApprovalReview.mockResolvedValue({ logged: true });
     mockFindOne.mockReset();
     mockGetPdfAccess.mockReset();
     mockAttachFile.mockReset();
@@ -669,4 +673,81 @@ describe('usePts mutation safety', () => {
       }
     },
   );
+
+  it('calcula prontidão de aprovação seguindo o conjunto unificado de regras de checklist', async () => {
+    const { PT_CHECKLIST_CATALOG, PT_CHECKLIST_FIELDS } = await import(
+      '@/lib/pt-checklist-rules'
+    );
+    const { usersService } = await import('@/services/usersService');
+    (usersService.getWorkerTimelineById as jest.Mock).mockResolvedValue({
+      status: { blocked: false, reasons: [] },
+    });
+
+    const checklists = Object.fromEntries(
+      PT_CHECKLIST_FIELDS.map((field) => [
+        field,
+        PT_CHECKLIST_CATALOG[field].map((def) => ({
+          id: def.id,
+          pergunta: def.pergunta,
+          ...(def.section ? { section: def.section } : {}),
+          ...(def.secao ? { secao: def.secao } : {}),
+          resposta:
+            field === 'recomendacoes_gerais_checklist'
+              ? 'Ciente'
+              : def.kind === 'hazard' || def.requiresCategoryOnYes
+                ? 'Não'
+                : def.dependsOn
+                  ? 'Não aplicável'
+                  : 'Sim',
+        })),
+      ]),
+    );
+    // Sim em servico_quente_espaco_confinado sem espaco_confinado=true deve bloquear;
+    // Não em item básico de análise rápida deve manter hasRapidRiskBlocker mesmo com observações.
+    checklists.trabalho_quente_checklist = checklists.trabalho_quente_checklist!.map((item) =>
+      item.id === 'servico_quente_espaco_confinado'
+        ? { ...item, resposta: 'Sim' }
+        : item,
+    );
+    checklists.analise_risco_rapida_checklist = checklists.analise_risco_rapida_checklist!.map(
+      (item, index) => (index === 0 ? { ...item, resposta: 'Não' } : item),
+    );
+
+    mockFindOne.mockResolvedValue({
+      id: 'pt-review-1',
+      numero: 'PT-REV-1',
+      titulo: 'Trabalho a quente',
+      status: 'Pendente',
+      company_id: 'company-a',
+      site_id: 'site-a',
+      responsavel_id: 'resp-1',
+      executantes: [{ id: 'exec-1', nome: 'Executor 1' }],
+      trabalho_altura: false,
+      eletricidade: false,
+      trabalho_quente: true,
+      espaco_confinado: false,
+      escavacao: false,
+      analise_risco_rapida_observacoes: 'Texto que não deve desbloquear resposta Não',
+      ...checklists,
+    });
+    mockFindByDocument.mockResolvedValue([{ user_id: 'exec-1' }]);
+
+    const { result } = renderHook(() => usePts());
+    await waitFor(() => expect(mockFindPaginated).toHaveBeenCalled());
+
+    await act(async () => {
+      await result.current.handlePrepareApproval('pt-review-1');
+    });
+
+    const review = result.current.approvalReviewById['pt-review-1'];
+    expect(review).toBeDefined();
+    expect(review?.readyForRelease).toBe(false);
+    expect(review?.hasRapidRiskBlocker).toBe(true);
+    expect(review?.adverseChecklistItems).toBe(2);
+    expect(review?.blockers).toEqual(
+      expect.arrayContaining([
+        'Marque a categoria Espaço confinado: serviço a quente dentro de espaço confinado segue a NR-33.',
+      ]),
+    );
+  });
 });
