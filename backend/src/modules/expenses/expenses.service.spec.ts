@@ -475,7 +475,7 @@ describe('ExpensesService', () => {
         );
 
         await expect(
-          service.addItem(reportId, itemDto as never, file, userId),
+          service.addItem(reportId, itemDto, file, userId),
         ).rejects.toBeInstanceOf(BadRequestException);
 
         expect(itemsRepository.save).not.toHaveBeenCalled();
