@@ -73,6 +73,7 @@ describe('route-config — rota /dashboard/dds (achado I1)', () => {
       { route: '/dashboard/checklists', permission: Permission.CAN_VIEW_CHECKLISTS },
       { route: '/dashboard/checklist-models', permission: Permission.CAN_VIEW_CHECKLISTS },
       { route: '/dashboard/nonconformities', permission: Permission.CAN_VIEW_NC },
+      { route: '/dashboard/pts', permission: Permission.CAN_VIEW_PT },
     ];
 
     test.each(expectedExceptions)(
@@ -81,5 +82,17 @@ describe('route-config — rota /dashboard/dds (achado I1)', () => {
         expect(getRoutePermissionException(route)).toBe(permission);
       },
     );
+  });
+
+  describe('rota /dashboard/pts e tela do vigia', () => {
+    it('protege /dashboard/pts e /dashboard/pts/[id]/vigia via Permission.CAN_VIEW_PT', () => {
+      expect(ADMIN_ROUTES).toContain('/dashboard/pts');
+      expect(isAdminRoute('/dashboard/pts')).toBe(true);
+      expect(isAdminRoute('/dashboard/pts/pet-1/vigia')).toBe(true);
+      expect(isAdminRoute('/dashboard/pts-extras')).toBe(false);
+      expect(getRoutePermissionException('/dashboard/pts')).toBe(Permission.CAN_VIEW_PT);
+      expect(getRoutePermissionException('/dashboard/pts/pet-1/vigia')).toBe(Permission.CAN_VIEW_PT);
+      expect(getRoutePermissionException('/dashboard/pts-extras')).toBeUndefined();
+    });
   });
 });

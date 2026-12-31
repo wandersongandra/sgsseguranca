@@ -128,7 +128,9 @@
 | DELETE | `/pts/:id` | Remover PT | Admin |
 | POST | `/pts/:id/approve` | Aprovar PT/PET (confere no servidor checklists, regras NR-33 completas para PET, ASO `apto`, treinamento `NR-33`, leitura inicial vigente e assinaturas de supervisores/vigias/executantes; retorna 400 com `error.code = PT_APPROVAL_BLOCKED` e `error.details.reasons` sem nomes de trabalhadores) | Supervisor+ |
 | POST | `/pts/:id/extend` | Prorrogar PET `Aprovada` antes do vencimento (exclusivo para supervisor de entrada da PET; total ≤ 24h; exige condições `a–g` NR-33 e nova leitura atmosférica dentro dos limites) | Supervisor+ |
-| POST | `/pts/:id/finalize` | Encerrar PT/PET (`Aprovada` ou `Expirada` → `Encerrada`; em PET exige supervisor de entrada da PET e `motivo_encerramento` NR-33) | Supervisor+ |
+| GET | `/pts/:id/acessos` | Log append-only de entradas/saídas do vigia e headcount atual da PET (NR-33 item 33.3.4) | `can_view_pt` |
+| POST | `/pts/:id/acessos` | Registrar evento do vigia (`entrada`, `saida`, `parada`, `retomada`, `abandono` ou `correcao`) enquanto PET `Aprovada` está na vigência (exclusivo de vigias e supervisores de entrada da PET; timestamp sempre do servidor) | Vínculo PET |
+| POST | `/pts/:id/finalize` | Encerrar PT/PET (`Aprovada` ou `Expirada` → `Encerrada`; em PET exige supervisor de entrada da PET, ausência de trabalhadores dentro do espaço confinado e `motivo_encerramento` NR-33) | Supervisor+ |
 | POST | `/pts/:id/atmospheric-readings` | Registrar medição atmosférica append-only (`tipo` `'inicial'|'durante'` e `calibracao_valida_ate` obrigatórios em PET; `medido_por_id` e `responsavel` derivados do usuário autenticado; em PET aceita supervisor na leitura `'inicial'` em `Pendente` e supervisor ou vigia da PET na leitura `'durante'` em `Aprovada`) | Vínculo PET ou `can_manage_pt` |
 | POST | `/pts/:id/reject` | Rejeitar PT | Supervisor+ |
 | POST | `/pts/:id/pre-approval-review` | Revisão pré-aprovação (aceita apenas `{ stage, checklist? }` e retorna 400 se o cliente enviar campos computados como `readyForRelease` ou `blockers`; servidor recalcula prontidão, contadores, bloqueios e `workerStatuses`) | TST+ |

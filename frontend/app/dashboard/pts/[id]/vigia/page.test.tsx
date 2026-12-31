@@ -1,0 +1,243 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import PetVigiaPage from './page';
+import { Permission } from '@/lib/permissions';
+import { ptsService } from '@/services/ptsService';
+import { toast } from 'sonner';
+
+const mockUseParams = jest.fn(() => ({ id: 'pet-1' }));
+const mockUseAuth = jest.fn();
+
+jest.mock('next/navigation', () => ({
+  useParams: () => mockUseParams(),
+}));
+
+jest.mock('next/link', () => ({
+  __esModule: true,
+  default: ({ href, children, ...props }: { href: string; children: React.ReactNode }) => (
+    <a href={href} {...props}>
+      {children}
+    </a>
+  ),
+}));
+
+jest.mock('@/context/AuthContext', () => ({
+  useAuth: () => mockUseAuth(),
+}));
+
+jest.mock('@/services/ptsService', () => ({
+  ptsService: {
+    getAccessLog: jest.fn(),
+    getApprovalRules: jest.fn(),
+    recordAccess: jest.fn(),
+    appendAtmosphericReading: jest.fn(),
+  },
+}));
+
+jest.mock('sonner', () => ({
+  toast: {
+    success: jest.fn(),
+    error: jest.fn(),
+    info: jest.fn(),
+    warning: jest.fn(),
+  },
+}));
+
+function buildSnapshot(overrides?: {
+  headcount?: number;
+  operacao_status?: 'aberta' | 'parada' | 'abandono';
+  acessos?: unknown[];
+}) {
+  const headcount = overrides?.headcount ?? 1;
+  const operacao_status = overrides?.operacao_status ?? 'aberta';
+  return {
+    pt: {
+      id: 'pet-1',
+      numero: 'PET-2026-015',
+      titulo: 'Inspeção no tanque TQ-02',
+      status: 'Aprovada',
+      espaco_confinado: true,
+      identificacao_espaco_confinado: 'Tanque decantador TQ-02',
+      objetivo_entrada: 'Inspeção interna',
+      data_hora_inicio: '2026-12-29T12:00:00.000Z',
+      data_hora_fim: '2026-12-29T20:00:00.000Z',
+      pdf_file_key: null,
+      supervisores_entrada: [
+        { id: 'sup-1', nome: 'Carlos Supervisor', funcao: 'Engenheiro SST' },
+      ],
+      vigias: [{ id: 'vig-1', nome: 'Bruno Vigia', funcao: 'TST' }],
+      executantes: [
+        { id: 'exec-1', nome: 'João Caldeireiro', funcao: 'Caldeireiro' },
+        { id: 'exec-2', nome: 'Maria Soldadora', funcao: 'Soldadora' },
+      ],
+      medicoes_atmosfericas: [
+        {
+          id: 'm1',
+          tipo: 'inicial',
+          hora: '08:40',
+          oxigenio: 20.9,
+          inflamaveis_lel: 0,
+          co: 0,
+          h2s: 0,
+          instrumento: 'MX6',
+          calibracao_valida_ate: '2027-06-01',
+          responsavel: 'Carlos Supervisor',
+          registrado_em: '2026-12-29T11:40:00.000Z',
+        },
+      ],
+    },
+    acessos: overrides?.acessos ?? [
+      {
+        id: 'acc-1',
+        pt_id: 'pet-1',
+        tipo: 'entrada',
+        executante_id: 'exec-1',
+        executante: { id: 'exec-1', nome: 'João Caldeireiro', funcao: 'Caldeireiro' },
+        registrado_por_id: 'vig-1',
+        registrado_por: { id: 'vig-1', nome: 'Bruno Vigia', funcao: 'TST' },
+        observacao: 'Com multigás',
+        registrado_em: '2026-12-29T12:05:00.000Z',
+      },
+    ],
+    resumo: {
+      operacao_status,
+      headcount,
+      dentro:
+        headcount > 0
+          ? [
+              {
+                executante_id: 'exec-1',
+                nome: 'João Caldeireiro',
+                funcao: 'Caldeireiro',
+                entrada_em: '2026-12-29T12:05:00.000Z',
+                ultimo_acesso_id: 'acc-1',
+              },
+            ]
+          : [],
+      intervalos_parada_retomada: [],
+      prefill_extension: {
+        intervalos_parada_retomada: '',
+        continuidade_e_substituicoes: '',
+      },
+    },
+  };
+}
+
+describe('PetVigiaPage (/dashboard/pts/[id]/vigia)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockUseParams.mockReturnValue({ id: 'pet-1' });
+    mockUseAuth.mockReturnValue({
+      user: { id: 'vig-1', nome: 'Bruno Vigia' },
+      hasPermission: (perm: string) => perm === Permission.CAN_VIEW_PT,
+    });
+    (ptsService.getApprovalRules as jest.Mock).mockResolvedValue({
+      petJornadaHoras: 8,
+      petValidadeMedicaoInicialMinutos: 30,
+      petO2MinPercent: 19.5,
+      petO2MaxPercent: 23,
+      petMaxLelPercent: 10,
+      petMaxCoPpm: 39,
+      petMaxH2sPpm: 8,
+    });
+  });
+
+  it('bloqueia acesso quando usuário não tem Permission.CAN_VIEW_PT', () => {
+    mockUseAuth.mockReturnValue({
+      user: { id: 'vig-1', nome: 'Bruno Vigia' },
+      hasPermission: () => false,
+    });
+
+    render(<PetVigiaPage />);
+    expect(screen.getByText(/Acesso restrito/i)).toBeInTheDocument();
+    expect(ptsService.getAccessLog).not.toHaveBeenCalled();
+  });
+
+  it('exibe resumo da PET, contagem de trabalhadores dentro e dispara entrada/saída online', async () => {
+    (ptsService.getAccessLog as jest.Mock).mockResolvedValue(buildSnapshot({ headcount: 1 }));
+    (ptsService.recordAccess as jest.Mock).mockResolvedValue(
+      buildSnapshot({
+        headcount: 0,
+        acessos: [
+          {
+            id: 'acc-1',
+            pt_id: 'pet-1',
+            tipo: 'entrada',
+            executante_id: 'exec-1',
+            executante: { id: 'exec-1', nome: 'João Caldeireiro', funcao: 'Caldeireiro' },
+            registrado_por_id: 'vig-1',
+            registrado_por: { id: 'vig-1', nome: 'Bruno Vigia', funcao: 'TST' },
+            registrado_em: '2026-12-29T12:05:00.000Z',
+          },
+          {
+            id: 'acc-2',
+            pt_id: 'pet-1',
+            tipo: 'saida',
+            executante_id: 'exec-1',
+            executante: { id: 'exec-1', nome: 'João Caldeireiro', funcao: 'Caldeireiro' },
+            registrado_por_id: 'vig-1',
+            registrado_por: { id: 'vig-1', nome: 'Bruno Vigia', funcao: 'TST' },
+            registrado_em: '2026-12-29T14:00:00.000Z',
+          },
+        ],
+      }),
+    );
+
+    render(<PetVigiaPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/PET-2026-015/)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Tanque decantador TQ-02/)).toBeInTheDocument();
+    expect(screen.getByTestId('pet-vigia-headcount')).toHaveTextContent('1');
+
+    // João está dentro -> botão Registrar saída; Maria está fora -> botão Registrar entrada
+    fireEvent.click(
+      screen.getByRole('button', { name: /Registrar saída de João Caldeireiro/i }),
+    );
+    await waitFor(() => {
+      expect(ptsService.recordAccess).toHaveBeenCalledWith('pet-1', {
+        tipo: 'saida',
+        executante_id: 'exec-1',
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('pet-vigia-headcount')).toHaveTextContent('0');
+    });
+  });
+
+  it('exige confirmação com motivo para parada/abandono e exibe erro claro sem gravar localmente quando offline', async () => {
+    (ptsService.getAccessLog as jest.Mock).mockResolvedValue(buildSnapshot({ headcount: 1 }));
+    (ptsService.recordAccess as jest.Mock).mockRejectedValue({
+      code: 'ERR_NETWORK',
+      message: 'Sem conexão com o servidor.',
+    });
+
+    render(<PetVigiaPage />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Registrar parada' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar parada' }));
+    // Tenta confirmar sem motivo
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar registro' }));
+    expect(ptsService.recordAccess).not.toHaveBeenCalled();
+
+    const reasonInput = screen.getByLabelText(/Motivo/i);
+    fireEvent.change(reasonInput, { target: { value: 'Intervalo de almoço' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar registro' }));
+
+    await waitFor(() => {
+      expect(ptsService.recordAccess).toHaveBeenCalledWith('pet-1', {
+        tipo: 'parada',
+        motivo: 'Intervalo de almoço',
+      });
+    });
+    expect(toast.error).toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /conexão|Falha ao registrar/i,
+    );
+    // Headcount não é alterado localmente quando falha
+    expect(screen.getByTestId('pet-vigia-headcount')).toHaveTextContent('1');
+  });
+});

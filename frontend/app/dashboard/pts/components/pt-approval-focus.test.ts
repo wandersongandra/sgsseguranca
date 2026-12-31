@@ -147,5 +147,15 @@ describe('pt-approval-focus', () => {
     expect(
       inferPtFocusTarget('PET em espaço confinado exige plano de resgate e contato de emergência (NR-33).'),
     ).toBe('checklists');
+    expect(
+      inferPtFocusTarget(
+        'Não é possível encerrar a PET enquanto houver 2 trabalhadores dentro do espaço confinado.',
+      ),
+    ).toBe('team');
+    expect(
+      inferPtFocusTarget(
+        'Apenas vigias ou supervisores de entrada listados nesta PET podem registrar entradas, saídas e ocorrências.',
+      ),
+    ).toBe('team');
   });
 });

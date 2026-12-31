@@ -462,4 +462,71 @@ describe('PtsTableRow', () => {
     );
     expect(onEmitGovernedPdf).toHaveBeenCalledWith('pet-closed');
   });
+
+  it('exibe link Controle do vigia apenas para vigias ou supervisores listados na PET', () => {
+    const commonProps = {
+      onDelete: jest.fn(),
+      onPrint: jest.fn(),
+      onSendEmail: jest.fn(),
+      onDownloadPdf: jest.fn(),
+      onPrepareApproval: jest.fn(),
+      onApprove: jest.fn(),
+      onReject: jest.fn(),
+      onFinalize: jest.fn(),
+      approvingId: null,
+      rejectingId: null,
+      finalizingId: null,
+      approvalReviewLoadingId: null,
+      approvalChecklist: {
+        reviewedReadiness: false,
+        reviewedWorkers: false,
+        confirmedRelease: false,
+      },
+      onDismissApprovalIssue: jest.fn(),
+      onDismissApprovalReview: jest.fn(),
+      onUpdateApprovalChecklist: jest.fn(),
+    };
+
+    const petWithUserAsVigia = {
+      id: 'pet-vigia-link',
+      numero: 'PET-201',
+      titulo: 'Limpeza de silo',
+      status: 'Aprovada',
+      espaco_confinado: true,
+      data_hora_inicio: '2026-07-01T08:00:00.000Z',
+      data_hora_fim: '2026-07-01T16:00:00.000Z',
+      company_id: 'company-1',
+      supervisores_entrada: [{ id: 'sup-99', nome: 'Outro Supervisor' }],
+      vigias: [{ id: 'user-1', nome: 'Vigia Logado' }],
+    };
+
+    const { rerender } = render(
+      <table>
+        <tbody>
+          <PtsTableRow {...commonProps} pt={petWithUserAsVigia as never} />
+        </tbody>
+      </table>,
+    );
+
+    const vigiaLink = screen.getByRole('link', { name: /Controle do vigia/i });
+    expect(vigiaLink).toHaveAttribute('href', '/dashboard/pts/pet-vigia-link/vigia');
+
+    // Usuário não listado não vê o botão
+    rerender(
+      <table>
+        <tbody>
+          <PtsTableRow
+            {...commonProps}
+            pt={{
+              ...petWithUserAsVigia,
+              vigias: [{ id: 'vig-99', nome: 'Outro Vigia' }],
+            } as never}
+          />
+        </tbody>
+      </table>,
+    );
+    expect(
+      screen.queryByRole('link', { name: /Controle do vigia/i }),
+    ).not.toBeInTheDocument();
+  });
 });

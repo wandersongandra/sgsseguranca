@@ -14,6 +14,7 @@ import {
   Pencil,
   Printer,
   Trash2,
+  Users,
 } from 'lucide-react';
 import Link from 'next/link';
 import { cn } from '@/lib/utils';
@@ -29,6 +30,7 @@ import {
   PtApprovalReviewPanel,
 } from './PtApprovalReviewPanel';
 import { buildPtEditFocusHref } from './pt-approval-focus';
+import { canOpenPetVigiaLog } from './pet-vigia-helpers';
 import { safeFormatDate } from '@/lib/date/safeFormat';
 import { PtSignatureActions } from './PtSignatureActions';
 
@@ -144,8 +146,9 @@ export const PtsTableRow = React.memo(
     onEmitGovernedPdf,
     emittingPdfId,
   }: PtsTableRowProps) => {
-    const { hasPermission } = useAuth();
+    const { user, hasPermission } = useAuth();
     const isApproved = pt.status === 'Aprovada';
+    const showVigiaLink = canOpenPetVigiaLog(pt, user?.id);
     const isAwaitingApproval = pt.status === 'Pendente';
     const isFinalizable = pt.status === 'Aprovada' || pt.status === 'Expirada';
     const isEditable = pt.status === 'Pendente';
@@ -272,6 +275,16 @@ export const PtsTableRow = React.memo(
                 >
                   Prorrogar
                 </Button>
+              ) : null}
+              {showVigiaLink ? (
+                <Link
+                  href={`/dashboard/pts/${pt.id}/vigia`}
+                  className={cn(buttonVariants({ size: 'sm', variant: 'outline' }), 'inline-flex items-center')}
+                  title="Abrir controle de entradas e saídas do vigia (NR-33)"
+                >
+                  <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                  Controle do vigia
+                </Link>
               ) : null}
               {isAwaitingApproval && canApprovePt ? (
                 <>

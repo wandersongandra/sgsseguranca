@@ -66,4 +66,57 @@ describe('PtExtensionModal', () => {
       }),
     );
   });
+
+  it('pré-preenche as alíneas b) e d) a partir do log de acessos do vigia e mantém os campos editáveis', () => {
+    const onConfirm = jest.fn();
+    const petWithAccessLog = {
+      ...(basePet as object),
+      executantes: [
+        { id: 'exec-1', nome: 'Marcos Silva', funcao: 'Soldador' },
+      ],
+      acessos: [
+        {
+          id: 'a1',
+          pt_id: 'pet-1',
+          tipo: 'entrada',
+          executante_id: 'exec-1',
+          executante: { id: 'exec-1', nome: 'Marcos Silva', funcao: 'Soldador' },
+          registrado_em: '2026-07-01T12:05:00.000Z',
+        },
+        {
+          id: 'a2',
+          pt_id: 'pet-1',
+          tipo: 'parada',
+          motivo: 'Pausa técnica programada',
+          registrado_em: '2026-07-01T15:00:00.000Z',
+        },
+        {
+          id: 'a3',
+          pt_id: 'pet-1',
+          tipo: 'retomada',
+          registrado_em: '2026-07-01T15:30:00.000Z',
+        },
+      ],
+    } as never;
+
+    render(
+      <PtExtensionModal
+        pt={petWithAccessLog}
+        loading={false}
+        onClose={jest.fn()}
+        onConfirm={onConfirm}
+      />,
+    );
+
+    const textareas = screen.getAllByRole('textbox') as HTMLTextAreaElement[];
+    expect(textareas[0]?.value).toContain('Pausa técnica programada');
+    expect(textareas[1]?.value).toContain('Marcos Silva');
+    expect(textareas[1]?.value).toContain('1 entrada');
+
+    // Campos continuam editáveis
+    fireEvent.change(textareas[0]!, {
+      target: { value: 'Pausa ajustada manualmente 12h00–12h30' },
+    });
+    expect(textareas[0]?.value).toBe('Pausa ajustada manualmente 12h00–12h30');
+  });
 });

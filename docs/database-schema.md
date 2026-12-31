@@ -253,6 +253,7 @@ Métricas de performance, feature flags por tenant, regras de compliance.
 - M2M `supervisores_entrada` (`pt_supervisores_entrada`, com RLS tenant + escopo)
 - M2M `vigias` (`pt_vigias`, com RLS tenant + escopo)
 - OneToMany `prorrogacoes` (`pt_prorrogacoes`, append-only NR-33 33.5.12.1 com `nova_data_hora_fim`, confirmações `a–g`, `leitura_id`, RLS tenant + escopo e grants `SELECT/INSERT` para `sgs_app`)
+- OneToMany `acessos` (`pt_acessos`, append-only NR-33 33.3.4 com eventos `entrada`/`saida`/`parada`/`retomada`/`abandono`/`correcao`, `registrado_em` do servidor, FKs compostas tenant-safe, RLS tenant + escopo e grants `SELECT/INSERT` para `sgs_app`)
 
 ### `dds`
 | Coluna | Tipo | Notas |

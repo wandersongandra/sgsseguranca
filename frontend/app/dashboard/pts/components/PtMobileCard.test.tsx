@@ -185,4 +185,23 @@ describe('PtMobileCard', () => {
     fireEvent.click(screen.getByRole('button', { name: /Emitir PDF/i }));
     expect(onEmit).toHaveBeenCalledWith('pet-mob-2');
   });
+
+  it('exibe link Controle do vigia no card mobile apenas para vigia/supervisor listado na PET', () => {
+    const petAsSupervisor = {
+      id: 'pet-mob-vigia',
+      numero: 'PET-003',
+      titulo: 'Inspeção em duto',
+      status: 'Aprovada',
+      espaco_confinado: true,
+      data_hora_inicio: '2026-07-01T08:00:00.000Z',
+      data_hora_fim: '2026-07-01T16:00:00.000Z',
+      company_id: 'company-1',
+      supervisores_entrada: [{ id: 'user-1', nome: 'Supervisor Logado' }],
+      vigias: [{ id: 'vig-2', nome: 'Vigia Dois' }],
+    } as never;
+
+    render(<PtMobileCard {...baseProps} pt={petAsSupervisor} />);
+    const link = screen.getByRole('link', { name: /Controle do vigia/i });
+    expect(link).toHaveAttribute('href', '/dashboard/pts/pet-mob-vigia/vigia');
+  });
 });

@@ -2,7 +2,10 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Pt, PtExtensionPayload } from '@/services/ptsService';
-import { PET_MAX_VALIDADE_TOTAL_HORAS } from '@/lib/pt-display';
+import {
+  buildPetExtensionPrefill,
+  PET_MAX_VALIDADE_TOTAL_HORAS,
+} from '@/lib/pt-display';
 import { formatLocalDateTimeInput } from './pt-schema-and-data';
 import { Button } from '@/components/ui/button';
 import { ModalBody, ModalFooter, ModalFrame, ModalHeader } from '@/components/ui/modal-frame';
@@ -154,9 +157,10 @@ export function PtExtensionModal({
         PET_MAX_VALIDADE_TOTAL_HORAS * 3_600_000,
     );
     const suggested = new Date(Math.min(baseEnd.getTime() + 4 * 3_600_000, maxEnd.getTime()));
+    const prefill = buildPetExtensionPrefill(pt.acessos ?? [], pt.executantes ?? []);
     setNovaFim(formatLocalDateTimeInput(suggested));
-    setIntervalos('');
-    setContinuidade('');
+    setIntervalos(prefill.intervalos_parada_retomada);
+    setContinuidade(prefill.continuidade_e_substituicoes);
     setMesmasAtividades(false);
     setMesmaEquipe(false);
     setMonitoramentoContinuo(false);

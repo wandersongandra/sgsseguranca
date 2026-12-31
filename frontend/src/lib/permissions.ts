@@ -38,6 +38,7 @@ export const Permission = {
   CAN_VIEW_DDS: 'can_view_dds',
   CAN_VIEW_CALENDAR: 'can_view_calendar',
   CAN_VIEW_APR: 'can_view_apr',
+  CAN_VIEW_PT: 'can_view_pt',
   CAN_VIEW_CATS: 'can_view_cats',
 
   // Gestão
