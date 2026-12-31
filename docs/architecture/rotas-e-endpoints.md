@@ -415,12 +415,15 @@ Observacao:
 |-- GET    /checklists/files/weekly-bundle
 |-- GET    /checklists/:id
 |-- GET    /checklists/:id/pdf
+|-- GET    /checklists/:id/draft-pdf
 |-- GET    /checklists/:id/equipment-photo/access
 |-- GET    /checklists/:id/items/:itemIndex/photos/:photoIndex/access
 |-- PATCH  /checklists/:id
 |-- POST   /checklists/:id/send-email
 |-- POST   /checklists/fill-from-template/:templateId
-|-- POST   /checklists/:id/save-pdf
+|-- POST   /checklists/:id/generate-final-pdf
+|-- POST   /checklists/:id/file (410 Gone)
+|-- POST   /checklists/:id/save-pdf (410 Gone)
 |-- POST   /checklists/:id/equipment-photo
 |-- POST   /checklists/:id/items/:itemIndex/photos
 `-- DELETE /checklists/:id

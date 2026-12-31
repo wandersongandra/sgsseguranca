@@ -185,6 +185,12 @@
 | GET | `/checklists/:id` | Detalhes | Autenticado |
 | PATCH | `/checklists/:id` | Atualizar | TST+ |
 | DELETE | `/checklists/:id` | Remover | Admin |
+| GET | `/checklists/:id/pdf` | Acesso ao PDF final governado | Autenticado |
+| GET | `/checklists/:id/draft-pdf` | Prévia em rascunho gerada pelo servidor (sem gravação nem QR oficial, `Cache-Control: no-store`; `409` se já houver PDF final) | Autenticado |
+| POST | `/checklists/:id/generate-final-pdf` | Gerar PDF final oficial no servidor (idempotente; carrega fotos/assinaturas antes do token; `503` se faltar evidência) | Supervisor+ |
+| POST | `/checklists/:id/send-email` | Enviar PDF final oficial por e-mail | Supervisor+ |
+| POST | `/checklists/:id/file` | Desativado (`410 Gone`) — usar `POST /checklists/:id/generate-final-pdf` | Supervisor+ |
+| POST | `/checklists/:id/save-pdf` | Desativado (`410 Gone`) — usar `POST /checklists/:id/generate-final-pdf` | Supervisor+ |
 
 ## NonConformities (`/nonconformities`)
 

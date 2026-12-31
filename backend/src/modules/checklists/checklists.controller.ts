@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  Header,
   Post,
   Body,
   Patch,
@@ -36,9 +37,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ApiStandardResponses } from '../../shared/swagger/api-standard-responses.decorator';
 import { AuditAction as ForensicAuditAction } from '../../shared/decorators/audit-action.decorator';
 import {
-  assertUploadedPdf,
   cleanupUploadedTempFile,
-  createGovernedPdfUploadOptions,
   createTemporaryUploadOptions,
   inspectUploadedFileBuffer,
   readUploadedFileBuffer,
@@ -200,6 +199,22 @@ export class ChecklistsController {
     return this.checklistsService.getPdfAccess(id);
   }
 
+  /** Prévia em rascunho gerada pelo servidor (sem gravação nem QR oficial). */
+  @Get(':id/draft-pdf')
+  @Authorize('can_view_checklists')
+  @Header('Cache-Control', 'no-store')
+  async getDraftPdf(
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<StreamableFile> {
+    const { buffer, filename } =
+      await this.checklistsService.generateDraftPdf(id);
+    const safeFilename = filename.replace(/["\\\r\n]/g, '_');
+    return new StreamableFile(buffer, {
+      disposition: `inline; filename="${safeFilename}"`,
+      type: 'application/pdf',
+    });
+  }
+
   @Get(':id/validation-context')
   @Authorize('can_view_checklists')
   getValidationContext(@Param('id', new ParseUUIDPipe()) id: string) {
@@ -272,39 +287,39 @@ export class ChecklistsController {
   @Authorize('can_manage_checklists')
   savePdf(@Param('id', new ParseUUIDPipe()) id: string) {
     throw new GoneException(
-      `O endpoint legado de PDF do checklist (${id}) foi descontinuado. Use POST /checklists/${id}/file com o PDF oficial gerado no cliente.`,
+      `O endpoint legado de PDF do checklist (${id}) foi descontinuado. Gere o PDF final oficial pelo endpoint POST /checklists/${id}/generate-final-pdf.`,
     );
   }
 
-  @Post(':id/file')
+  /** Gera o PDF final oficial do checklist no servidor com QR/token e registro governado. */
+  @Post(':id/generate-final-pdf')
   @Roles(Role.ADMIN_GERAL, Role.ADMIN_EMPRESA, Role.TST, Role.SUPERVISOR)
   @Authorize('can_manage_checklists')
   @ForensicAuditAction('finalize', 'checklist')
   @UserThrottle({ requestsPerMinute: 5 })
   @TenantThrottle({ requestsPerMinute: 20, requestsPerHour: 100 })
-  @UseInterceptors(FileInterceptor('file', createGovernedPdfUploadOptions()))
-  async attachFile(
+  generateFinalPdf(
     @Param('id', new ParseUUIDPipe()) id: string,
-    @UploadedFile() file: Express.Multer.File,
     @Req()
     req: Request & {
       user?: { id?: string; userId?: string; sub?: string };
     },
   ) {
-    const pdfFile = await assertUploadedPdf(
-      file,
-      'PDF do checklist não enviado.',
-      this.fileInspectionService,
+    return this.checklistsService.generateFinalPdf(
+      id,
+      this.getRequestUserId(req),
     );
-    try {
-      return await this.checklistsService.attachPdf(
-        id,
-        pdfFile,
-        this.getRequestUserId(req),
-      );
-    } finally {
-      await cleanupUploadedTempFile(pdfFile);
-    }
+  }
+
+  /** Endpoint legado de anexo manual de PDF final do checklist (descontinuado). */
+  @Post(':id/file')
+  @Roles(Role.ADMIN_GERAL, Role.ADMIN_EMPRESA, Role.TST, Role.SUPERVISOR)
+  @Authorize('can_manage_checklists')
+  attachFile(@Param('id', new ParseUUIDPipe()) _id: string) {
+    void _id;
+    throw new GoneException(
+      'O anexo manual de PDF final do checklist foi descontinuado. Gere o PDF final oficial pelo endpoint POST /checklists/:id/generate-final-pdf.',
+    );
   }
 
   @Post(':id/equipment-photo')

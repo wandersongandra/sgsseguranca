@@ -1,6 +1,5 @@
 import { useState, useRef, useEffect, useMemo, useCallback, useDeferredValue } from 'react';
 import { checklistsService, Checklist } from '@/services/checklistsService';
-import { signaturesService } from '@/services/signaturesService';
 import { aiService } from '@/services/aiService';
 import { handleApiError } from '@/lib/error-handler';
 import { toast } from 'sonner';
@@ -12,7 +11,6 @@ import { isAiEnabled } from '@/lib/featureFlags';
 import { fetchGovernedPdfBlob } from '@/lib/pdf/fetchGovernedPdfBlob';
 import { resolveGovernedPdfConsumption } from '@/lib/governedPdfFallback';
 import { safeFormatDate } from '@/lib/date/safeFormat';
-import { base64ToPdfBlob } from '@/lib/pdf/pdfFile';
 import type { ChecklistRecordsArea } from '@/lib/checklist-modules';
 import {
   ChecklistColumnKey,
@@ -20,9 +18,6 @@ import {
   defaultChecklistColumns,
   getChecklistColumnValue,
 } from '../columns';
-
-const loadChecklistPdfGenerator = async () =>
-  import('@/lib/pdf/checklistGenerator');
 
 export interface ExportCsvOptions {
   ids?: string[];
@@ -108,15 +103,11 @@ useEffect(() => {
     loadChecklists();
   }, [loadChecklists]);
 
-  const generateDraftChecklistPdfPayload = useCallback(async (checklist: Checklist) => {
-    const signatures = await signaturesService.findByChecklist(checklist.id);
-    const { generateChecklistPdf } = await loadChecklistPdfGenerator();
-    return (await generateChecklistPdf(checklist, signatures, {
-      save: false,
-      output: 'base64',
-      draftWatermark: true,
-    })) as { base64: string; filename: string } | undefined;
-  }, []);
+  const generateDraftChecklistPdfPayload = useCallback(
+    async (checklist: Checklist) =>
+      checklistsService.downloadDraftPdf(checklist.id),
+    [],
+  );
 
   const openGovernedChecklistPdf = useCallback(
     async (url: string, action: 'download' | 'print') => {
@@ -156,10 +147,7 @@ useEffect(() => {
       }
       toast.info(resolution.message);
       const result = await generateDraftChecklistPdfPayload(checklist);
-      if (!result?.base64) {
-        throw new Error('Falha ao gerar o PDF do checklist.');
-      }
-      const fileURL = URL.createObjectURL(base64ToPdfBlob(result.base64));
+      const fileURL = URL.createObjectURL(result.blob);
       openUrlInNewTab(fileURL);
       setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
       toast.success('PDF aberto com sucesso!');
@@ -220,13 +208,11 @@ useEffect(() => {
       }
       toast.info(resolution.message);
       const result = await generateDraftChecklistPdfPayload(checklist);
-      if (result?.base64) {
-        const fileURL = URL.createObjectURL(base64ToPdfBlob(result.base64));
-        openPdfForPrint(fileURL, () => {
-          toast.info('Pop-up bloqueado. Abrimos o PDF na mesma aba para impressão.');
-        });
-        setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
-      }
+      const fileURL = URL.createObjectURL(result.blob);
+      openPdfForPrint(fileURL, () => {
+        toast.info('Pop-up bloqueado. Abrimos o PDF na mesma aba para impressão.');
+      });
+      setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
     } catch (error) {
       handleApiError(error, 'Imprimir');
     } finally {
