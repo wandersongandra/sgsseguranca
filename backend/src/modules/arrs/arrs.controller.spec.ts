@@ -1,4 +1,4 @@
-import { GoneException } from '@nestjs/common';
+import { BadRequestException, GoneException } from '@nestjs/common';
 import { ArrsController } from './arrs.controller';
 import { ArrStatus } from './entities/arr.entity';
 

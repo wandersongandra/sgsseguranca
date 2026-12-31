@@ -991,7 +991,7 @@ export class DdsService {
   }
 
   private async resolveDdsCompanyLogoDataUrl(
-    company: Company | Dds['company'] | null | undefined,
+    company: Dds['company'] | null | undefined,
     companyId: string,
   ): Promise<string | null> {
     if (!company?.logo_storage_key) {
@@ -1042,7 +1042,10 @@ export class DdsService {
         parsed.storageKey ??
         parsed.imageData ??
         parsed.image_data;
-      if (typeof candidate === 'string' && this.isStorageKeyReference(candidate)) {
+      if (
+        typeof candidate === 'string' &&
+        this.isStorageKeyReference(candidate)
+      ) {
         return candidate.trim().replace(/^storage:/i, '');
       }
     } catch {
@@ -1069,11 +1072,12 @@ export class DdsService {
         throw new Error('Arquivo de imagem/assinatura vazio.');
       }
       const lower = normalizedKey.toLowerCase();
-      const mimeType = lower.endsWith('.jpg') || lower.endsWith('.jpeg')
-        ? 'image/jpeg'
-        : lower.endsWith('.webp')
-          ? 'image/webp'
-          : 'image/png';
+      const mimeType =
+        lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+          ? 'image/jpeg'
+          : lower.endsWith('.webp')
+            ? 'image/webp'
+            : 'image/png';
       return `data:${mimeType};base64,${buffer.toString('base64')}`;
     } catch (error) {
       if (!strictEvidence) {
@@ -1090,19 +1094,73 @@ export class DdsService {
     }
   }
 
+  private extractTeamPhotoStorageKey(
+    parsed: Record<string, unknown>,
+    imageValue: string,
+  ): string | null {
+    if (typeof parsed.fileKey === 'string' && parsed.fileKey.trim()) {
+      return parsed.fileKey.trim();
+    }
+    if (typeof parsed.storageKey === 'string' && parsed.storageKey.trim()) {
+      return parsed.storageKey.trim();
+    }
+    return this.isStorageKeyReference(imageValue) ? imageValue : null;
+  }
+
+  private throwTeamPhotoEvidenceUnavailable(): never {
+    throw new ServiceUnavailableException(
+      'Não foi possível carregar as imagens/assinaturas do DDS. Tente emitir o PDF final novamente.',
+    );
+  }
+
+  private async resolveTeamPhotoJsonPayload(
+    ddsId: string,
+    signature: Signature,
+    raw: string,
+    strictEvidence: boolean,
+  ): Promise<DdsPdfSignatureInput> {
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const rawImageValue = parsed.imageData ?? parsed.image_data;
+      const imageValue =
+        typeof rawImageValue === 'string' ? rawImageValue.trim() : '';
+      const storageKey = this.extractTeamPhotoStorageKey(parsed, imageValue);
+      if (storageKey) {
+        const dataUrl = await this.downloadDdsMediaDataUrl(
+          ddsId,
+          storageKey,
+          strictEvidence,
+        );
+        return {
+          ...signature,
+          signature_data: dataUrl
+            ? JSON.stringify({ ...parsed, imageData: dataUrl })
+            : null,
+        };
+      }
+      if (!imageValue && strictEvidence) {
+        this.throwTeamPhotoEvidenceUnavailable();
+      }
+      return signature;
+    } catch (error) {
+      if (error instanceof ServiceUnavailableException) {
+        throw error;
+      }
+      if (strictEvidence) {
+        this.throwTeamPhotoEvidenceUnavailable();
+      }
+      return signature;
+    }
+  }
+
   private async resolveTeamPhotoSignatureForPdf(
     ddsId: string,
     signature: Signature,
     strictEvidence: boolean,
   ): Promise<DdsPdfSignatureInput> {
     const raw = String(signature.signature_data || '').trim();
-    const failStrict = () => {
-      throw new ServiceUnavailableException(
-        'Não foi possível carregar as imagens/assinaturas do DDS. Tente emitir o PDF final novamente.',
-      );
-    };
     if (!raw) {
-      if (strictEvidence) failStrict();
+      if (strictEvidence) this.throwTeamPhotoEvidenceUnavailable();
       return signature;
     }
     if (raw.startsWith('data:image/')) {
@@ -1119,44 +1177,12 @@ export class DdsService {
         signature_data: dataUrl ? JSON.stringify({ imageData: dataUrl }) : null,
       };
     }
-    try {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      const imageValue = String(
-        parsed.imageData ?? parsed.image_data ?? '',
-      ).trim();
-      const storageKey =
-        typeof parsed.fileKey === 'string' && parsed.fileKey.trim()
-          ? parsed.fileKey.trim()
-          : typeof parsed.storageKey === 'string' && parsed.storageKey.trim()
-            ? parsed.storageKey.trim()
-            : this.isStorageKeyReference(imageValue)
-              ? imageValue
-              : null;
-      if (storageKey) {
-        const dataUrl = await this.downloadDdsMediaDataUrl(
-          ddsId,
-          storageKey,
-          strictEvidence,
-        );
-        return {
-          ...signature,
-          signature_data: dataUrl
-            ? JSON.stringify({ ...parsed, imageData: dataUrl })
-            : null,
-        };
-      }
-      if (!imageValue) {
-        if (strictEvidence) failStrict();
-        return signature;
-      }
-      return signature;
-    } catch (error) {
-      if (error instanceof ServiceUnavailableException) {
-        throw error;
-      }
-      if (strictEvidence) failStrict();
-      return signature;
-    }
+    return this.resolveTeamPhotoJsonPayload(
+      ddsId,
+      signature,
+      raw,
+      strictEvidence,
+    );
   }
 
   private async resolveDdsSignatureForPdf(

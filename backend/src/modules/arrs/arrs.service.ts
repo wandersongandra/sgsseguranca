@@ -494,9 +494,7 @@ export class ArrsService {
               },
             );
             if (updateResult.affected !== 1) {
-              throw new ConflictException(
-                'A ARR já possui PDF final emitido.',
-              );
+              throw new ConflictException('A ARR já possui PDF final emitido.');
             }
           },
         });

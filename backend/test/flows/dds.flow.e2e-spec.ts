@@ -252,10 +252,13 @@ describeFlows('Fluxos — DDS (Diálogo Diário de Segurança)', () => {
         facilitador_id: kit.user(Role.TST).id,
       },
     });
-    const draftPdf = await kit.actors.tst.get(`/dds/${draft.body.id}/draft-pdf`, {
-      expect: 200,
-      kind: 'read',
-    });
+    const draftPdf = await kit.actors.tst.get(
+      `/dds/${draft.body.id}/draft-pdf`,
+      {
+        expect: 200,
+        kind: 'read',
+      },
+    );
     expect(String(draftPdf.headers['content-type'] || '')).toMatch(
       /application\/pdf/i,
     );

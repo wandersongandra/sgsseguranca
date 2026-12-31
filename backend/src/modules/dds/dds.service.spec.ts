@@ -89,6 +89,7 @@ describe('DdsService', () => {
     | 'uploadFile'
     | 'uploadFileWithCapability'
     | 'deleteFile'
+    | 'downloadFileBuffer'
     | 'getSignedUrl'
   >;
   let documentBundleService: Pick<
@@ -288,6 +289,7 @@ describe('DdsService', () => {
         Promise.resolve(markAuthorizedStorageReference(reference)),
       ),
       deleteFile: jest.fn(() => Promise.resolve()),
+      downloadFileBuffer: jest.fn(() => Promise.resolve(Buffer.alloc(0))),
       getSignedUrl: jest.fn(() =>
         Promise.resolve('https://example.com/dds.pdf'),
       ),
@@ -2307,21 +2309,27 @@ describe('DdsService', () => {
       facilitador: { nome: 'Facilitador 1' },
     };
 
+    const spyApprovalFlowStatus = () =>
+      jest.spyOn(
+        service as unknown as {
+          getApprovalFlowStatus: () => Promise<string>;
+        },
+        'getApprovalFlowStatus',
+      );
+
     it('gera o PDF final no servidor, armazena e retorna generated:true', async () => {
       const savedDds = {
         ...baseAuditadoDds,
-        pdf_file_key: 'documents/company-1/dds/sites/site-1/dds-gen-1/final.pdf',
+        pdf_file_key:
+          'documents/company-1/dds/sites/site-1/dds-gen-1/final.pdf',
         pdf_folder_path: 'documents/company-1/dds/sites/site-1/dds-gen-1',
         pdf_original_name: 'DDS_OFFICIAL.pdf',
       };
       jest
         .spyOn(service, 'findOne')
         .mockResolvedValueOnce(baseAuditadoDds as unknown as Dds)
-        .mockResolvedValueOnce(baseAuditadoDds as unknown as Dds)
         .mockResolvedValueOnce(savedDds as unknown as Dds);
-      jest
-        .spyOn(service as unknown as { getApprovalFlowStatus: () => Promise<string> }, 'getApprovalFlowStatus')
-        .mockResolvedValue('approved');
+      spyApprovalFlowStatus().mockResolvedValue('approved');
       (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
         {
           id: 'sig-1',
@@ -2337,14 +2345,16 @@ describe('DdsService', () => {
       (publicValidationGrantService.issueToken as jest.Mock).mockResolvedValue(
         'tok-dds-1',
       );
-      jest.spyOn(service, 'attachPdf').mockResolvedValueOnce({
-        fileKey: savedDds.pdf_file_key,
-        folderPath: savedDds.pdf_folder_path,
-        originalName: savedDds.pdf_original_name,
-        storageMode: 's3',
-        degraded: false,
-        message: 'PDF final do DDS emitido e registrado com sucesso.',
-      });
+      const attachPdfSpy = jest
+        .spyOn(service, 'attachPdf')
+        .mockResolvedValueOnce({
+          fileKey: savedDds.pdf_file_key,
+          folderPath: savedDds.pdf_folder_path,
+          originalName: savedDds.pdf_original_name,
+          storageMode: 's3',
+          degraded: false,
+          message: 'PDF final do DDS emitido e registrado com sucesso.',
+        });
       (documentStorageService.getSignedUrl as jest.Mock).mockResolvedValueOnce(
         'https://storage.example/dds-final.pdf',
       );
@@ -2356,7 +2366,7 @@ describe('DdsService', () => {
       expect(result.generated).toBe(true);
       expect(result.hasFinalPdf).toBe(true);
       expect(publicValidationGrantService.issueToken).toHaveBeenCalledTimes(1);
-      expect(service.attachPdf).toHaveBeenCalledTimes(1);
+      expect(attachPdfSpy).toHaveBeenCalledTimes(1);
     });
 
     it('é idempotente quando o PDF final já existe (generated:false, sem novo token)', async () => {
@@ -2397,9 +2407,7 @@ describe('DdsService', () => {
         .mockResolvedValueOnce(baseAuditadoDds as unknown as Dds)
         .mockResolvedValueOnce(savedDds as unknown as Dds)
         .mockResolvedValueOnce(savedDds as unknown as Dds);
-      jest
-        .spyOn(service as unknown as { getApprovalFlowStatus: () => Promise<string> }, 'getApprovalFlowStatus')
-        .mockResolvedValue('approved');
+      spyApprovalFlowStatus().mockResolvedValue('approved');
       (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
         {
           id: 'sig-1',
@@ -2434,9 +2442,7 @@ describe('DdsService', () => {
       jest
         .spyOn(service, 'findOne')
         .mockResolvedValue(baseAuditadoDds as unknown as Dds);
-      jest
-        .spyOn(service as unknown as { getApprovalFlowStatus: () => Promise<string> }, 'getApprovalFlowStatus')
-        .mockResolvedValue('approved');
+      spyApprovalFlowStatus().mockResolvedValue('approved');
       (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
         {
           id: 'sig-1',

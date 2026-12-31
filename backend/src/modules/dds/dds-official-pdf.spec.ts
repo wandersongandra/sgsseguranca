@@ -38,7 +38,7 @@ function createTestDoc() {
   const images: Array<{ x: number; y: number; w: number; h: number }> = [];
   const tableCalls: RecordedAutoTableCall[] = [];
 
-  const origText = doc.text.bind(doc);
+  const origText: jsPDF['text'] = doc.text;
   doc.text = ((
     text: string | string[],
     x: number,
@@ -52,29 +52,23 @@ function createTestDoc() {
       text: joined,
       color: doc.getTextColor(),
     });
-    return (origText as (...args: unknown[]) => jsPDF)(
-      text,
-      x,
-      y,
-      options,
-      transform,
-    );
+    return origText.call(doc, text, x, y, options as never, transform as never);
   }) as jsPDF['text'];
 
-  const origAddImage = doc.addImage.bind(doc);
-  doc.addImage = ((...args: unknown[]) => {
+  const origAddImage: jsPDF['addImage'] = doc.addImage;
+  doc.addImage = ((...args: Parameters<jsPDF['addImage']>) => {
     const x = Number(args[2] ?? 0);
     const y = Number(args[3] ?? 0);
     const w = Number(args[4] ?? 0);
     const h = Number(args[5] ?? 0);
     images.push({ x, y, w, h });
-    return (origAddImage as (...a: unknown[]) => jsPDF)(...args);
+    return origAddImage.apply(doc, args);
   }) as jsPDF['addImage'];
 
-  const spyAutoTable = ((d: jsPDF, opts: Record<string, unknown>) => {
-    tableCalls.push(opts as RecordedAutoTableCall);
-    return autoTable(d, opts as never);
-  }) as typeof autoTable;
+  const spyAutoTable: typeof autoTable = (d, opts) => {
+    tableCalls.push(opts as unknown as RecordedAutoTableCall);
+    return autoTable(d, opts);
+  };
 
   return { doc, texts, images, tableCalls, spyAutoTable };
 }
@@ -591,10 +585,11 @@ describe('dds-official-pdf (servidor)', () => {
         isDraft: true,
         generatedAt: '2026-08-16T12:00:00.000Z',
         onDocCreated: (doc) => {
-          const orig = doc.text.bind(doc);
-          doc.text = ((text: string | string[], ...rest: unknown[]) => {
+          const orig: jsPDF['text'] = doc.text;
+          doc.text = ((...args: Parameters<jsPDF['text']>) => {
+            const text = args[0];
             texts.push(Array.isArray(text) ? text.join(' ') : String(text));
-            return (orig as (...args: unknown[]) => jsPDF)(text, ...rest);
+            return orig.apply(doc, args);
           }) as jsPDF['text'];
         },
       },
@@ -612,5 +607,120 @@ describe('dds-official-pdf (servidor)', () => {
         { isDraft: false, validationUrl: '' },
       ),
     ).rejects.toThrow(/URL de validação pública obrigatória/i);
+  });
+
+  it('Onda C1 Variante B — DDS: renderiza 100% da fixture, sem reticências, código consistente e URL legível dentro da caixa', async () => {
+    type RecordedDraw = {
+      lines: string[];
+      x: number;
+      y: number;
+      fontSize: number;
+    };
+    const draws: RecordedDraw[] = [];
+    let recordedDoc: jsPDF | null = null;
+
+    const code = 'DDS-2026-C1-AAAA-BBBB-CCCC';
+    const url = `https://sgsseguranca.example.com/validar/${code}?module=dds`;
+    const dds: DdsPdfSource = {
+      id: 'dds-c1-001',
+      tema: 'Bloqueio LOTO e trabalho em altura >= 2m -> verificação ✓',
+      conteudo:
+        'Conferência de linha de vida e bloqueio elétrico antes do turno.',
+      data: '2026-06-10',
+      status: 'auditado',
+      company_id: 'comp-1',
+      site_id: 'site-1',
+      facilitador_id: 'user-1',
+      version: 2,
+      company: {
+        razao_social:
+          'INDUSTRIA SINTETICA ALPHA LTDA · CNPJ 12.345.678/0001-90',
+        cnpj: '12.345.678/0001-90',
+      },
+      site: { nome: 'Unidade Sintética Norte' },
+      facilitador: { nome: 'Eng. Marina Alves' },
+      participants: [
+        { id: 'p1', nome: 'Carlos Eduardo Silva', funcao: 'Eletricista' },
+        { id: 'p2', nome: 'Fernanda Costa', funcao: 'Técnica de Campo' },
+      ],
+      final_pdf_hash_sha256: 'a'.repeat(64),
+      pdf_generated_at: '2026-06-10T10:00:00.000Z',
+    };
+    const sigs: DdsPdfSignatureInput[] = [
+      {
+        user_id: 'p1',
+        type: 'digital',
+        signature_data: null,
+        user: { nome: 'Carlos Eduardo Silva', funcao: 'Eletricista' },
+        signed_at: '2026-06-10T08:15:00.000Z',
+      },
+    ];
+
+    await generateOfficialDdsPdf(dds, sigs, [], {
+      code,
+      validationUrl: url,
+      finalPdfHash: 'a'.repeat(64),
+      generatedAt: '2026-06-10T10:00:00.000Z',
+      onDocCreated: (doc) => {
+        recordedDoc = doc;
+        const origText: jsPDF['text'] = doc.text;
+        doc.text = ((...args: Parameters<jsPDF['text']>) => {
+          const text = args[0];
+          const x = Number(args[1] ?? 0);
+          const y = Number(args[2] ?? 0);
+          const lines = Array.isArray(text) ? text.map(String) : [String(text)];
+          draws.push({
+            lines,
+            x,
+            y,
+            fontSize: doc.getFontSize(),
+          });
+          return origText.apply(doc, args);
+        }) as jsPDF['text'];
+      },
+    });
+
+    expect(recordedDoc).not.toBeNull();
+    const doc = recordedDoc!;
+    const layout = resolveStandardPdfLayout(
+      createStandardPdfContext(doc, PT_PDF_LAYOUT),
+    );
+    const boxRightEdge = layout.margin + layout.contentWidth;
+
+    const text = draws
+      .flatMap((d) => d.lines)
+      .join(' ')
+      .replace(/\s+/g, ' ');
+    expect(text).toContain(`Código: ${code}`);
+    expect(text).not.toContain(`Nº ${code}`);
+    expect(text).toContain('INDUSTRIA SINTETICA ALPHA LTDA');
+    expect(text).not.toContain('INDUSTRIA SINTETICA ALPHA LTDA · CNPJ');
+    expect(text).toContain('Eng. Marina Alves');
+    expect(text).toContain('Carlos Eduardo Silva');
+    expect(text).toContain('Fernanda Costa');
+    expect(text.replace(/\s+/g, '')).toContain('a'.repeat(64));
+    expect(text).not.toContain('...');
+    expect(text).not.toContain('…');
+
+    expect(text).toContain(code);
+    const compactUrl = url.replace(/\s+/g, '');
+    expect(text.replace(/\s+/g, '')).toContain(compactUrl);
+
+    const verificationDraws = draws.filter((d) =>
+      d.lines.some((line) => line.includes(code) || line.includes('https://')),
+    );
+    expect(verificationDraws.length).toBeGreaterThan(0);
+
+    for (const d of verificationDraws) {
+      if (d.x > 150) continue; // right-aligned footer/header
+      doc.setFontSize(d.fontSize);
+      for (const line of d.lines) {
+        if (line.includes('https://')) {
+          expect(d.fontSize).toBeGreaterThanOrEqual(6.5);
+        }
+        const w = doc.getTextWidth(line);
+        expect(d.x + w).toBeLessThanOrEqual(boxRightEdge + 0.5);
+      }
+    }
   });
 });

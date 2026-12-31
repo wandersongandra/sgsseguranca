@@ -264,7 +264,9 @@ function scaleColumnWidths(base: number[], contentWidth: number): number[] {
   return scaled;
 }
 
-function toColumnStyles(widths: number[]): Record<number, { cellWidth: number }> {
+function toColumnStyles(
+  widths: number[],
+): Record<number, { cellWidth: number }> {
   const styles: Record<number, { cellWidth: number }> = {};
   widths.forEach((cellWidth, idx) => {
     styles[idx] = { cellWidth };
@@ -274,6 +276,20 @@ function toColumnStyles(widths: number[]): Record<number, { cellWidth: number }>
 
 function isTeamPhotoSignature(type?: string | null): boolean {
   return Boolean(type && TEAM_PHOTO_SIGNATURE_PATTERN.test(type));
+}
+
+function parseTeamPhotoMetadata(
+  metadata: TeamPhotoEvidence['metadata'],
+): TeamPhotoEvidence['metadata'] | undefined {
+  if (!metadata) return undefined;
+  return {
+    latitude:
+      typeof metadata.latitude === 'number' ? metadata.latitude : undefined,
+    longitude:
+      typeof metadata.longitude === 'number' ? metadata.longitude : undefined,
+    accuracy:
+      typeof metadata.accuracy === 'number' ? metadata.accuracy : undefined,
+  };
 }
 
 function parseTeamPhoto(
@@ -290,31 +306,17 @@ function parseTeamPhoto(
       parsed.imageData || parsed.image_data || '',
     ).trim();
     if (!imageData) return null;
+    const capturedAt =
+      typeof parsed.capturedAt === 'string'
+        ? parsed.capturedAt
+        : typeof parsed.captured_at === 'string'
+          ? parsed.captured_at
+          : signature.created_at;
     return {
       imageData,
-      capturedAt:
-        typeof parsed.capturedAt === 'string'
-          ? parsed.capturedAt
-          : typeof parsed.captured_at === 'string'
-            ? parsed.captured_at
-            : signature.created_at,
+      capturedAt,
       hash: typeof parsed.hash === 'string' ? parsed.hash : undefined,
-      metadata: parsed.metadata
-        ? {
-            latitude:
-              typeof parsed.metadata.latitude === 'number'
-                ? parsed.metadata.latitude
-                : undefined,
-            longitude:
-              typeof parsed.metadata.longitude === 'number'
-                ? parsed.metadata.longitude
-                : undefined,
-            accuracy:
-              typeof parsed.metadata.accuracy === 'number'
-                ? parsed.metadata.accuracy
-                : undefined,
-          }
-        : undefined,
+      metadata: parseTeamPhotoMetadata(parsed.metadata),
     };
   } catch {
     if (payload.startsWith('data:image/')) {
@@ -658,6 +660,127 @@ function buildTeamPhotoGalleryItems(teamPhotos: TeamPhotoEvidence[]) {
   });
 }
 
+function buildDdsMetadataRows(
+  dds: DdsPdfSource,
+  code: string,
+  teamPhotosCount: number,
+  participantCount: number,
+) {
+  const companyCnpj = extractCompanyCnpj(
+    dds.company?.razao_social,
+    dds.company?.cnpj,
+  );
+  const companyName = resolveCompanyNameWithoutCnpj(
+    dds.company?.razao_social,
+    companyCnpj,
+  );
+  const statusLabel =
+    DDS_STATUS_LABELS[String(dds.status || '')] ?? cleanWinAnsi(dds.status);
+  return [
+    { label: 'Código', value: code },
+    { label: 'Status', value: statusLabel },
+    { label: 'Empresa', value: companyName || '-' },
+    { label: 'CNPJ', value: companyCnpj || '-' },
+    { label: 'Data do DDS', value: formatBrDate(dds.data) },
+    { label: 'Site / Obra', value: resolveSafeDisplayName(dds.site?.nome) },
+    { label: 'Facilitador', value: dds.facilitador?.nome },
+    { label: 'Participantes', value: participantCount },
+    { label: 'Fotos registradas', value: teamPhotosCount },
+    { label: 'Revisão', value: `v${dds.version ?? 1}` },
+  ];
+}
+
+function drawDdsAuditSection(ctx: StandardPdfContext, dds: DdsPdfSource): void {
+  const hasAuditDetails = Boolean(
+    dds.resultado_auditoria || dds.data_auditoria || dds.auditado_por,
+  );
+  if (dds.status !== 'auditado' || !hasAuditDetails) return;
+  drawStandardMetadataGrid(ctx, 'Resultado da auditoria', [
+    { label: 'Auditado por', value: dds.auditado_por?.nome },
+    { label: 'Data da auditoria', value: formatBrDate(dds.data_auditoria) },
+    {
+      label: 'Resultado',
+      value:
+        AUDIT_RESULT_LABELS[String(dds.resultado_auditoria || '')] ??
+        cleanWinAnsi(dds.resultado_auditoria),
+    },
+  ]);
+  if (dds.notas_auditoria) {
+    drawStandardNarrativeSection(
+      ctx,
+      'Notas da auditoria',
+      dds.notas_auditoria,
+    );
+  }
+}
+
+function drawDdsVideosTable(
+  ctx: StandardPdfContext,
+  autoTableFn: AutoTableFn,
+  videoAttachments: DdsPdfVideoInput[],
+): void {
+  const availableVideos = (videoAttachments ?? []).filter(
+    (video) =>
+      video.availability === 'stored' ||
+      video.availability === 'registered_without_signed_url',
+  );
+  if (availableVideos.length === 0) return;
+  const layout = resolveStandardPdfLayout(ctx);
+  drawStandardAutoTable(ctx, autoTableFn, {
+    title: `Vídeos governados (${availableVideos.length})`,
+    head: [['Arquivo', 'Tipo', 'Tamanho', 'Enviado em', 'Hash']],
+    body: availableVideos.map((video) => [
+      cleanWinAnsi(video.original_name || 'video'),
+      cleanWinAnsi(video.mime_type || '-'),
+      formatVideoBytes(video.size_bytes),
+      formatDdsDateTime(video.uploaded_at || video.created_at),
+      video.file_hash ? cleanWinAnsi(video.file_hash) : '-',
+    ]),
+    overrides: {
+      tableWidth: layout.contentWidth,
+      columnStyles: {
+        0: { cellWidth: 50 },
+        1: { cellWidth: 24 },
+        2: { cellWidth: 22 },
+        3: { cellWidth: 38 },
+        4: { cellWidth: layout.contentWidth - 134 },
+      },
+    },
+  });
+}
+
+async function drawDdsClosingSection(
+  ctx: StandardPdfContext,
+  dds: DdsPdfSource,
+  participantSignatures: DdsPdfSignatureInput[],
+  participantUserIds: Set<string>,
+  code: string,
+  validationUrl: string,
+): Promise<void> {
+  const closingSignatures = participantSignatures.filter(
+    (signature) =>
+      !(signature.user_id && participantUserIds.has(signature.user_id)),
+  );
+  await drawStandardClosingBlock(ctx, {
+    signatures: closingSignatures.map((signature) => ({
+      label: resolveClosingSignerLabel(dds, signature),
+      name: cleanWinAnsi(signature.user?.nome || '-'),
+      role: cleanWinAnsi(signature.user?.funcao || ''),
+      date: formatDdsDateTime(signature.signed_at || signature.created_at),
+      imageData: signature.signature_data ?? null,
+      signatureType: signature.type,
+      signatureHash: signature.signature_hash ?? null,
+    })),
+    code,
+    validationUrl,
+    hash: dds.final_pdf_hash_sha256 || undefined,
+    title: 'Autenticidade e verificação',
+    subtitle: 'Confira este DDS pelo QR Code ou pelo link.',
+    accentColor: DDS_TONE_BRAND,
+    isDraft: Boolean(ctx.isDraft),
+  });
+}
+
 export async function drawDdsBlueprint(
   ctx: StandardPdfContext,
   autoTableFn: AutoTableFn,
@@ -667,7 +790,6 @@ export async function drawDdsBlueprint(
   code: string,
   validationUrl: string,
 ): Promise<void> {
-  const layout = resolveStandardPdfLayout(ctx);
   const participants = dds.participants ?? [];
   const participantCount = dds.participant_count ?? participants.length;
   const teamPhotos = signatures
@@ -680,63 +802,18 @@ export async function drawDdsBlueprint(
       signature.type !== TEAM_PHOTO_REUSE_JUSTIFICATION_TYPE,
   );
 
-  const companyCnpj = extractCompanyCnpj(
-    dds.company?.razao_social,
-    dds.company?.cnpj,
-  );
-  const companyName = resolveCompanyNameWithoutCnpj(
-    dds.company?.razao_social,
-    companyCnpj,
-  );
-
   drawStandardNarrativeSection(ctx, 'Tema', dds.tema);
   drawStandardNarrativeSection(ctx, 'Conteúdo', dds.conteudo);
-
-  drawStandardMetadataGrid(ctx, 'Identificação', [
-    { label: 'Código', value: code },
-    {
-      label: 'Status',
-      value:
-        DDS_STATUS_LABELS[String(dds.status || '')] ??
-        cleanWinAnsi(dds.status),
-    },
-    { label: 'Empresa', value: companyName || '-' },
-    { label: 'CNPJ', value: companyCnpj || '-' },
-    { label: 'Data do DDS', value: formatBrDate(dds.data) },
-    { label: 'Site / Obra', value: resolveSafeDisplayName(dds.site?.nome) },
-    { label: 'Facilitador', value: dds.facilitador?.nome },
-    { label: 'Participantes', value: participantCount },
-    { label: 'Fotos registradas', value: teamPhotos.length },
-    { label: 'Revisão', value: `v${dds.version ?? 1}` },
-  ]);
-
-  if (
-    dds.status === 'auditado' &&
-    (dds.resultado_auditoria || dds.data_auditoria || dds.auditado_por)
-  ) {
-    drawStandardMetadataGrid(ctx, 'Resultado da auditoria', [
-      { label: 'Auditado por', value: dds.auditado_por?.nome },
-      { label: 'Data da auditoria', value: formatBrDate(dds.data_auditoria) },
-      {
-        label: 'Resultado',
-        value:
-          AUDIT_RESULT_LABELS[String(dds.resultado_auditoria || '')] ??
-          cleanWinAnsi(dds.resultado_auditoria),
-      },
-    ]);
-    if (dds.notas_auditoria) {
-      drawStandardNarrativeSection(
-        ctx,
-        'Notas da auditoria',
-        dds.notas_auditoria,
-      );
-    }
-  }
+  drawStandardMetadataGrid(
+    ctx,
+    'Identificação',
+    buildDdsMetadataRows(dds, code, teamPhotos.length, participantCount),
+  );
+  drawDdsAuditSection(ctx, dds);
 
   if (dds.approval_flow) {
     drawApprovalsTable(ctx, autoTableFn, dds.approval_flow);
   }
-
   if (dds.photo_reuse_justification) {
     drawStandardNarrativeSection(
       ctx,
@@ -765,64 +842,20 @@ export async function drawDdsBlueprint(
     signatureByUserId,
   );
 
-  await drawStandardEvidenceGallery(
+  await drawStandardEvidenceGallery(ctx, {
+    title: 'Registro fotográfico da equipe',
+    items: buildTeamPhotoGalleryItems(teamPhotos),
+  });
+
+  drawDdsVideosTable(ctx, autoTableFn, videoAttachments);
+  await drawDdsClosingSection(
     ctx,
-    'Registro fotográfico da equipe',
-    buildTeamPhotoGalleryItems(teamPhotos),
-  );
-
-  const availableVideos = (videoAttachments ?? []).filter(
-    (video) =>
-      video.availability === 'stored' ||
-      video.availability === 'registered_without_signed_url',
-  );
-  if (availableVideos.length > 0) {
-    drawStandardAutoTable(ctx, autoTableFn, {
-      title: `Vídeos governados (${availableVideos.length})`,
-      head: [['Arquivo', 'Tipo', 'Tamanho', 'Enviado em', 'Hash']],
-      body: availableVideos.map((video) => [
-        cleanWinAnsi(video.original_name || 'video'),
-        cleanWinAnsi(video.mime_type || '-'),
-        formatVideoBytes(video.size_bytes),
-        formatDdsDateTime(video.uploaded_at || video.created_at),
-        video.file_hash ? cleanWinAnsi(video.file_hash) : '-',
-      ]),
-      overrides: {
-        tableWidth: layout.contentWidth,
-        columnStyles: {
-          0: { cellWidth: 50 },
-          1: { cellWidth: 24 },
-          2: { cellWidth: 22 },
-          3: { cellWidth: 38 },
-          4: { cellWidth: layout.contentWidth - 134 },
-        },
-      },
-    });
-  }
-
-  const closingSignatures = participantSignatures.filter(
-    (signature) =>
-      !(signature.user_id && participantUserIds.has(signature.user_id)),
-  );
-
-  await drawStandardClosingBlock(ctx, {
-    signatures: closingSignatures.map((signature) => ({
-      label: resolveClosingSignerLabel(dds, signature),
-      name: cleanWinAnsi(signature.user?.nome || '-'),
-      role: cleanWinAnsi(signature.user?.funcao || ''),
-      date: formatDdsDateTime(signature.signed_at || signature.created_at),
-      imageData: signature.signature_data ?? null,
-      signatureType: signature.type,
-      signatureHash: signature.signature_hash ?? null,
-    })),
+    dds,
+    participantSignatures,
+    participantUserIds,
     code,
     validationUrl,
-    hash: dds.final_pdf_hash_sha256 || undefined,
-    title: 'Autenticidade e verificação',
-    subtitle: 'Confira este DDS pelo QR Code ou pelo link.',
-    accentColor: DDS_TONE_BRAND,
-    isDraft: Boolean(ctx.isDraft),
-  });
+  );
 }
 
 export async function generateOfficialDdsPdf(
