@@ -913,6 +913,55 @@ describe('DidsService', () => {
       expect(documentStorageService.deleteFile).toHaveBeenCalledTimes(1);
     });
 
+    it('recusa com StaleEntityVersionException sem subir arquivo quando row_version muda antes de attachPdf', async () => {
+      const rendered = readyDid({ row_version: 2 });
+      const updated = readyDid({ row_version: 3 });
+      didRepository.findOne
+        .mockResolvedValueOnce(rendered)
+        .mockResolvedValueOnce(updated)
+        .mockResolvedValueOnce(updated);
+
+      await expect(
+        service.generateFinalPdf('did-gen-1', { userId: 'user-1' }),
+      ).rejects.toBeInstanceOf(StaleEntityVersionException);
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).not.toHaveBeenCalled();
+      expect(
+        documentGovernanceService.registerFinalDocument,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('recusa com StaleEntityVersionException e limpa arquivo enviado quando row_version muda antes da transação', async () => {
+      const rendered = readyDid({ row_version: 2 });
+      const updated = readyDid({ row_version: 3 });
+      didRepository.findOne
+        .mockResolvedValueOnce(rendered)
+        .mockResolvedValueOnce(rendered)
+        .mockResolvedValueOnce(updated);
+      const update = jest.fn().mockResolvedValue({ affected: 1 });
+      const findOne = jest
+        .fn()
+        .mockResolvedValue({ id: 'did-gen-1', row_version: 3 });
+      (
+        documentGovernanceService.registerFinalDocument as jest.Mock
+      ).mockImplementationOnce(async (input: RegisterFinalDocumentInput) => {
+        await input.persistEntityMetadata?.(
+          {
+            getRepository: () => ({ update, findOne }),
+          } as unknown as EntityManager,
+          'hash',
+        );
+        return { hash: 'hash', registryEntry: { id: 'reg-1' } };
+      });
+
+      await expect(
+        service.generateFinalPdf('did-gen-1', { userId: 'user-1' }),
+      ).rejects.toBeInstanceOf(StaleEntityVersionException);
+      expect(update).not.toHaveBeenCalled();
+      expect(documentStorageService.deleteFile).toHaveBeenCalledTimes(1);
+    });
+
     it('retorna 503 antes de emitir o token quando o logo do storage falha', async () => {
       didRepository.findOne.mockResolvedValue(
         readyDid({

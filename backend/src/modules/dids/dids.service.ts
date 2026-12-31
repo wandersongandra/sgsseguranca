@@ -31,7 +31,10 @@ import { findRemovedPeople } from '../users/document-people';
 import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
 import { UserSite } from '../users/entities/user-site.entity';
 import { Did, DidStatus, DID_ALLOWED_TRANSITIONS } from './entities/did.entity';
-import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
+import {
+  lockAndAssertRowVersion,
+  StaleEntityVersionException,
+} from '../../shared/database/row-version.util';
 import { CreateDidDto } from './dto/create-did.dto';
 import { UpdateDidDto } from './dto/update-did.dto';
 import {
@@ -53,6 +56,7 @@ const DID_PDF_SIGNED_URL_EXPIRY_SECONDS = parseInt(
 
 type DidPdfEmissionContext = {
   userId?: string;
+  expectedRowVersion?: number;
 };
 
 type DidPeopleListItem = {
@@ -519,6 +523,7 @@ export class DidsService {
     GovernedPdfAccessResponseDto & { degraded: boolean; generated: boolean }
   > {
     const did = await this.findOne(id);
+    const renderedVersion = did.row_version;
     if (did.pdf_file_key) {
       return {
         ...(await this.getPdfAccess(id)),
@@ -567,7 +572,10 @@ export class DidsService {
     };
 
     try {
-      await this.attachPdf(id, generatedFile, context);
+      await this.attachPdf(id, generatedFile, {
+        ...context,
+        expectedRowVersion: renderedVersion,
+      });
       return {
         ...(await this.getPdfAccess(id)),
         generated: true,
@@ -615,7 +623,13 @@ export class DidsService {
     message: string;
   }> {
     const did = await this.findOne(id);
-    const loadedVersion = did.row_version;
+    const expectedVersion = context.expectedRowVersion ?? did.row_version;
+    if (
+      typeof context.expectedRowVersion === 'number' &&
+      did.row_version !== context.expectedRowVersion
+    ) {
+      throw new StaleEntityVersionException('O DID');
+    }
     this.assertReadyForFinalDocument(did);
     if (!did.site_id) {
       throw new BadRequestException(
@@ -663,7 +677,7 @@ export class DidsService {
             manager,
             Did,
             did.id,
-            loadedVersion,
+            expectedVersion,
             'O DID',
           );
           const updateResult = await manager.getRepository(Did).update(
