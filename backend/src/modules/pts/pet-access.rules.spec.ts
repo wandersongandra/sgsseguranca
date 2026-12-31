@@ -383,7 +383,11 @@ describe('pet-access.rules', () => {
         assertPetNoWorkersInsideOnCancel(basePet, [entrada, abandono]),
       ).toThrow(/1 trabalhador dentro do espaço confinado.*antes de cancelar/);
       expect(() =>
-        assertPetNoWorkersInsideOnCancel(basePet, [entrada, abandono, saidaEvacuacao as PtAccess]),
+        assertPetNoWorkersInsideOnCancel(basePet, [
+          entrada,
+          abandono,
+          saidaEvacuacao as PtAccess,
+        ]),
       ).not.toThrow();
 
       // Encerramento após abandono exige motivo "Condição não prevista"

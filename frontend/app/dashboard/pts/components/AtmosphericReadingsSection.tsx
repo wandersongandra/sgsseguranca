@@ -363,7 +363,11 @@ export const AtmosphericReadingsSection = ({
     control,
     name: 'medicoes_atmosfericas',
   });
-  const watchedReadings = watch('medicoes_atmosfericas') || [];
+  const rawWatchedReadings = watch('medicoes_atmosfericas');
+  const watchedReadings = useMemo(
+    () => rawWatchedReadings || [],
+    [rawWatchedReadings],
+  );
   const ptStatus = watch('status');
   const limits = useMemo(() => resolvePetLimits(approvalRules), [approvalRules]);
 

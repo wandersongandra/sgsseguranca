@@ -257,7 +257,8 @@ export function getAtmosphericReadingViolations(
   return violations;
 }
 
-function formatBrDecimal(value: number, minOneDecimal = false): string {
+export function formatBrDecimal(value: number, minOneDecimal = false): string {
+  if (!Number.isFinite(value)) return '-';
   const text =
     minOneDecimal && Number.isInteger(value * 10)
       ? value.toFixed(1)

@@ -1128,7 +1128,9 @@ describe('drawPtBlueprint (server generator)', () => {
         objetivo_entrada: 'Inspeção interna',
         supervisores_entrada: [{ id: 'sup-1', nome: 'Carlos Supervisor' }],
         vigias: [{ id: 'vig-1', nome: 'Bruno Vigia' }],
-        executantes: [{ id: 'exec-1', nome: 'Marcos Silva', funcao: 'Soldador' }],
+        executantes: [
+          { id: 'exec-1', nome: 'Marcos Silva', funcao: 'Soldador' },
+        ],
         medicoes_atmosfericas: [
           {
             tipo: 'inicial',
@@ -1191,7 +1193,9 @@ describe('drawPtBlueprint (server generator)', () => {
         objetivo_entrada: 'Inspeção interna',
         supervisores_entrada: [{ id: 'sup-1', nome: 'Carlos Supervisor' }],
         vigias: [{ id: 'vig-1', nome: 'Bruno Vigia' }],
-        executantes: [{ id: 'exec-1', nome: 'Marcos Silva', funcao: 'Soldador' }],
+        executantes: [
+          { id: 'exec-1', nome: 'Marcos Silva', funcao: 'Soldador' },
+        ],
         acessos: [
           {
             id: 'a-1',

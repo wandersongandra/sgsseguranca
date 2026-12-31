@@ -160,6 +160,7 @@ describe('PtsService', () => {
   };
   let defaultScopedRepository: {
     exist: jest.Mock;
+    find: jest.Mock;
     count: jest.Mock;
     findOne: jest.Mock;
   };
@@ -657,10 +658,14 @@ describe('PtsService', () => {
               ? Promise.resolve([{ user_id: 'user-1' }])
               : Promise.resolve([pt]),
           ),
-          getRepository: jest.fn(() => ({
-            create: jest.fn((input: Pt) => ({ ...input })),
-            save: jest.fn((input: Pt) => Promise.resolve(input)),
-          })),
+          getRepository: jest.fn((entity: unknown) =>
+            entity === PtAccess
+              ? { find: jest.fn().mockResolvedValue([]) }
+              : {
+                  create: jest.fn((input: Pt) => ({ ...input })),
+                  save: jest.fn((input: Pt) => Promise.resolve(input)),
+                },
+          ),
         } as unknown as EntityManager;
         return callback(lockedManager);
       },
@@ -5415,7 +5420,7 @@ describe('PtsService', () => {
       setupPetDependencies();
       const baseImpl = getRepositoryMock.getMockImplementation();
       getRepositoryMock.mockImplementation((entity: unknown) => {
-        if (entity === PtAccess) return {} as never;
+        if (entity === PtAccess) return {};
         return baseImpl ? baseImpl(entity) : defaultScopedRepository;
       });
       ptsRepository.findOne.mockResolvedValue(

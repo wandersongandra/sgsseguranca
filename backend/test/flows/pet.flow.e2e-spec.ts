@@ -823,7 +823,7 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
     expect(finalPdfText).toContain('Alarme preventivo no setor');
     expect(finalPdfText).toContain('Saída definitiva do espaço confinado');
     expect(finalPdfText).toContain('Contagem final no espaço confinado: 0');
-    expect(finalPdfText).toContain('LIE (%)');
+    expect(finalPdfText).toMatch(/LIE\s*\(%\)/);
 
     const idempotent = await kit.actors.tst.post<{ generated?: boolean }>(
       `/pts/${petId}/generate-final-pdf`,
