@@ -32,11 +32,6 @@ const CHECKLIST_TONE_WARNING: Rgb = [180, 83, 9];
 const CHECKLIST_TONE_DANGER: Rgb = [185, 28, 28];
 const CHECKLIST_TONE_MUTED: Rgb = [100, 116, 139];
 
-const CHECKLIST_FILL_DANGER: Rgb = [254, 242, 242];
-const CHECKLIST_FILL_WARNING: Rgb = [255, 247, 237];
-const CHECKLIST_FILL_SUCCESS: Rgb = [240, 253, 244];
-const CHECKLIST_FILL_MUTED: Rgb = [248, 250, 252];
-
 const CHECKLIST_DOCUMENT_STATUS_MAP: Record<string, string> = {
   'nao conforme': 'Não Conforme',
   nao_conforme: 'Não Conforme',
@@ -178,7 +173,6 @@ type CellHookLike = {
     raw?: unknown;
     styles: {
       textColor?: Rgb;
-      fillColor?: Rgb;
       fontStyle?: string;
     };
   };
@@ -307,7 +301,6 @@ function groupChecklistItems(
 
 function resolveChecklistSemanticCellStyle(rawValue: string): {
   textColor: Rgb;
-  fillColor: Rgb;
   fontStyle: 'bold' | 'normal';
 } | null {
   const token = normalizeLookupKey(rawValue);
@@ -316,7 +309,6 @@ function resolveChecklistSemanticCellStyle(rawValue: string): {
   ) {
     return {
       textColor: CHECKLIST_TONE_DANGER,
-      fillColor: CHECKLIST_FILL_DANGER,
       fontStyle: 'bold',
     };
   }
@@ -325,7 +317,6 @@ function resolveChecklistSemanticCellStyle(rawValue: string): {
   ) {
     return {
       textColor: CHECKLIST_TONE_WARNING,
-      fillColor: CHECKLIST_FILL_WARNING,
       fontStyle: 'bold',
     };
   }
@@ -334,14 +325,12 @@ function resolveChecklistSemanticCellStyle(rawValue: string): {
   ) {
     return {
       textColor: CHECKLIST_TONE_SUCCESS,
-      fillColor: CHECKLIST_FILL_SUCCESS,
       fontStyle: 'bold',
     };
   }
   if (token === 'n/a' || token === 'na' || token === '-') {
     return {
       textColor: CHECKLIST_TONE_MUTED,
-      fillColor: CHECKLIST_FILL_MUTED,
       fontStyle: 'normal',
     };
   }
@@ -469,7 +458,6 @@ function drawChecklistTopicTables(
           const style = resolveChecklistSemanticCellStyle(raw);
           if (!style) return;
           data.cell.styles.textColor = style.textColor;
-          data.cell.styles.fillColor = style.fillColor;
           data.cell.styles.fontStyle = style.fontStyle;
         },
       },
