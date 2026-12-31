@@ -110,7 +110,7 @@ import { GovernedPdfAccessAvailability } from '../../shared/dto/governed-pdf-acc
 import { buildPublicValidationUrl } from '../../shared/security/public-app-origin.util';
 import { extractInlineLogoDataUrl } from '../../shared/services/pdf-standard-jspdf';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
-import { generateOfficialRdoPdf, type RdoPdfSource } from './rdo-official-pdf';
+import { generateOfficialRdoPdf } from './rdo-official-pdf';
 
 type RdoPdfAccessAvailability = GovernedPdfAccessAvailability;
 
@@ -2522,20 +2522,17 @@ export class RdosService {
       documentCode,
     );
     const validationUrl = buildPublicValidationUrl(documentCode, token);
-    const { buffer, filename } = await generateOfficialRdoPdf(
-      rdo as unknown as RdoPdfSource,
-      {
-        code: documentCode,
-        validationUrl,
-        isDraft: false,
-        logoDataUrl,
-        resolveActivityPhotoDataUrl: (activityIndex, photoIndex) =>
-          Promise.resolve(
-            photoDataUrls.get(`${activityIndex}:${photoIndex}`) ?? null,
-          ),
-        generatedAt: new Date(),
-      },
-    );
+    const { buffer, filename } = await generateOfficialRdoPdf(rdo, {
+      code: documentCode,
+      validationUrl,
+      isDraft: false,
+      logoDataUrl,
+      resolveActivityPhotoDataUrl: (activityIndex, photoIndex) =>
+        Promise.resolve(
+          photoDataUrls.get(`${activityIndex}:${photoIndex}`) ?? null,
+        ),
+      generatedAt: new Date(),
+    });
 
     const generatedFile: Express.Multer.File = {
       fieldname: 'file',
@@ -2586,7 +2583,7 @@ export class RdosService {
       rdo,
       { strictEvidence: false },
     );
-    return generateOfficialRdoPdf(rdo as unknown as RdoPdfSource, {
+    return generateOfficialRdoPdf(rdo, {
       code: this.buildValidationCode(rdo),
       isDraft: true,
       logoDataUrl,

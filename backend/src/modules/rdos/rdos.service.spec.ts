@@ -2231,6 +2231,20 @@ describe('RdosService', () => {
   // ─── generateFinalPdf / generateDraftPdf ────────────────────────────────────
 
   describe('generateFinalPdf', () => {
+    const previousFrontendUrl = process.env.FRONTEND_URL;
+
+    beforeEach(() => {
+      process.env.FRONTEND_URL = 'https://sgs.test.invalid';
+    });
+
+    afterEach(() => {
+      if (previousFrontendUrl === undefined) {
+        delete process.env.FRONTEND_URL;
+      } else {
+        process.env.FRONTEND_URL = previousFrontendUrl;
+      }
+    });
+
     const approvedSignedRdo = (overrides: Partial<Rdo> = {}) =>
       makeRdo({
         status: 'aprovado',

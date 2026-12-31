@@ -128,18 +128,23 @@ export type RdoPdfSource = {
   assinatura_responsavel?: string | null;
   assinatura_engenheiro?: string | null;
   company?: {
+    id?: string;
     razao_social?: string | null;
     cnpj?: string | null;
     logo_url?: string | null;
   } | null;
   site?: {
+    id?: string;
     nome?: string | null;
     cidade?: string | null;
     estado?: string | null;
   } | null;
   responsavel?: {
+    id?: string;
     nome?: string | null;
   } | null;
+  created_at?: string | Date | null;
+  updated_at?: string | Date | null;
 };
 
 export type RdoActivityPhotoResolver = (
