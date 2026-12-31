@@ -44,7 +44,6 @@ import {
 import Link from "next/link";
 import { ptBR } from "date-fns/locale";
 import { toast } from "sonner";
-import { base64ToPdfBlob, base64ToPdfFile } from "@/lib/pdf/pdfFile";
 import { buildPdfFilename } from "@/lib/pdf-system/core/format";
 import { openPdfForPrint, openUrlInNewTab } from "@/lib/print-utils";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -74,7 +73,6 @@ import { cn } from "@/lib/utils";
 import { extractApiErrorMessage, getFormErrorMessage } from "@/lib/error-handler";
 import { usePermissions } from "@/hooks/usePermissions";
 import { Permission } from '@/lib/permissions';
-import { resolveDdsPdfSource } from "@/lib/ddsPdfSource";
 import { safeFormatDate } from "@/lib/date/safeFormat";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { ResponsiveDataList } from "@/components/ui/responsive-data-list";
@@ -85,7 +83,6 @@ const SendMailModal = dynamic(
     import("@/components/SendMailModal").then((module) => module.SendMailModal),
   { ssr: false },
 );
-const loadDdsPdfGenerator = async () => import("@/lib/pdf/ddsGenerator");
 
 type StoredFile = {
   ddsId: string;
@@ -547,52 +544,15 @@ useEffect(() => {
   const buildDdsFilename = (dds: Dds) =>
     buildPdfFilename("DDS", dds.tema || "dds", dds.data);
 
-  const generateLocalDdsPdfBase64 = async (
-    dds: Dds,
-    options?: { requireApprovedFlow?: boolean },
-  ) => {
-    const approvalFlow = await ddsService
-      .getApprovalFlow(dds.id)
-      .catch((error) => {
-        if (options?.requireApprovedFlow) {
-          throw error;
-        }
-        logger.error(
-          "Erro ao carregar fluxo de aprovação DDS para PDF:",
-          error,
-        );
-        return null;
-      });
-    if (options?.requireApprovedFlow && approvalFlow?.status !== "approved") {
-      throw new Error(
-        "O PDF final exige fluxo de aprovação DDS concluído e rastreável.",
-      );
+  const blobToBase64 = async (blob: Blob): Promise<string> => {
+    const buffer = await blob.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
     }
-    const signatures = await ddsService.listSignatures(dds.id);
-    const videos = await ddsService.listVideoAttachments(dds.id);
-    const { generateDdsPdf } = await loadDdsPdfGenerator();
-    // Marca d'água aparece apenas quando o DDS ainda é rascunho (preview).
-    // PDFs gerados para emissão/impressão de documentos publicados ou auditados
-    // saem limpos, sem watermark.
-    const base64 = await generateDdsPdf(
-      {
-        ...dds,
-        approval_flow: approvalFlow,
-      },
-      signatures,
-      videos,
-      {
-        save: false,
-        output: "base64",
-        draftWatermark: dds.status === "rascunho",
-      },
-    );
-
-    if (!base64) {
-      throw new Error("Falha ao gerar o PDF do DDS.");
-    }
-
-    return String(base64);
+    return btoa(binary);
   };
 
   const syncDdsInList = useCallback((latest: Dds) => {
@@ -603,12 +563,12 @@ useEffect(() => {
     );
   }, []);
 
-  const resolveLatestDdsForPdf = useCallback(
-    async (dds: Dds) =>
-      resolveDdsPdfSource(dds, {
-        fetchLatest: (id) => ddsService.findOne(id),
-        syncCached: syncDdsInList,
-      }),
+  const fetchLatestDdsForPreview = useCallback(
+    async (dds: Dds) => {
+      const latest = await ddsService.findOne(dds.id);
+      syncDdsInList(latest);
+      return latest;
+    },
     [syncDdsInList],
   );
 
@@ -623,34 +583,18 @@ useEffect(() => {
       return existingAccess;
     }
 
-    const latestDds = await resolveLatestDdsForPdf(dds);
-    if (latestDds.status !== "auditado") {
-      throw new Error(
-        "Conclua o fluxo de aprovação do DDS antes de emitir o PDF final governado.",
-      );
-    }
-    const validationContext = await ddsService.getValidationContext(
-      latestDds.id,
-    );
-    const ddsForPdf: Dds = {
-      ...latestDds,
-      document_code: validationContext.documentCode,
-      validation_token: validationContext.token,
-    };
-    const base64 = await generateLocalDdsPdfBase64(ddsForPdf, {
-      requireApprovedFlow: true,
-    });
-    const file = base64ToPdfFile(base64, buildDdsFilename(ddsForPdf));
-    const attachResult = await ddsService.attachFile(dds.id, file);
+    const result = await ddsService.generateFinalPdf(dds.id);
     await loadDds();
     void loadStoredFiles();
     void loadObservabilityOverview();
-    if (attachResult.degraded) {
-      toast.warning(attachResult.message);
+    if (result.degraded) {
+      toast.warning(result.message);
     } else {
-      toast.success(attachResult.message);
+      toast.success(
+        result.message || "PDF final do DDS emitido e registrado com sucesso.",
+      );
     }
-    return ddsService.getPdfAccess(dds.id);
+    return result;
   };
 
   const handlePrint = async (dds: Dds) => {
@@ -668,13 +612,13 @@ useEffect(() => {
         return;
       }
 
-      const latestDds = await resolveLatestDdsForPdf(dds);
+      const latestDds = await fetchLatestDdsForPreview(dds);
       if (latestDds.status !== "rascunho") {
         toast.error("O DDS deixou de ser rascunho; o PDF final exige o artefato governado.");
         return;
       }
-      const base64 = await generateLocalDdsPdfBase64(latestDds);
-      const fileURL = URL.createObjectURL(base64ToPdfBlob(base64));
+      const draftBlob = await ddsService.downloadDraftPdf(latestDds.id);
+      const fileURL = URL.createObjectURL(draftBlob);
 
       openPdfForPrint(fileURL, () => {
         toast.info(
@@ -705,11 +649,6 @@ useEffect(() => {
               documentType: "DDS",
             },
           });
-          if (access.availability !== "ready" && access.message) {
-            toast.warning(
-              `${access.message} O envio oficial continuará usando o PDF final governado do DDS.`,
-            );
-          }
           setIsMailModalOpen(true);
           return;
         }
@@ -719,12 +658,13 @@ useEffect(() => {
         return;
       }
 
-      const latestDds = await resolveLatestDdsForPdf(dds);
+      const latestDds = await fetchLatestDdsForPreview(dds);
       if (latestDds.status !== "rascunho") {
         toast.error("O envio de DDS final exige o artefato oficial armazenado.");
         return;
       }
-      const base64 = await generateLocalDdsPdfBase64(latestDds);
+      const draftBlob = await ddsService.downloadDraftPdf(latestDds.id);
+      const base64 = await blobToBase64(draftBlob);
 
       setSelectedDoc({
         name: `DDS - ${latestDds.tema}`,

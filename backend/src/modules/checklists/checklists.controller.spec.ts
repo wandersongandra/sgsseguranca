@@ -27,6 +27,8 @@ describe('ChecklistsController (http)', () => {
     listStoredFiles: jest.fn(),
     getWeeklyBundle: jest.fn(),
     savePdfToStorage: jest.fn(),
+    generateFinalPdf: jest.fn(),
+    generateDraftPdf: jest.fn(),
     getPdfAccess: jest.fn(),
     getEquipmentPhotoAccess: jest.fn(),
     getItemPhotoAccess: jest.fn(),
@@ -39,6 +41,8 @@ describe('ChecklistsController (http)', () => {
     checklistsService.listStoredFiles.mockReset();
     checklistsService.getWeeklyBundle.mockReset();
     checklistsService.savePdfToStorage.mockReset();
+    checklistsService.generateFinalPdf.mockReset();
+    checklistsService.generateDraftPdf.mockReset();
     checklistsService.getPdfAccess.mockReset();
     checklistsService.getEquipmentPhotoAccess.mockReset();
     checklistsService.getItemPhotoAccess.mockReset();
@@ -174,14 +178,70 @@ describe('ChecklistsController (http)', () => {
     ).toBeUndefined();
   });
 
-  it('retorna 410 para o endpoint legado save-pdf do checklist', async () => {
+  it('retorna 410 para o endpoint legado save-pdf do checklist apontando para generate-final-pdf', async () => {
     const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
 
-    await request(httpServer)
+    const res = await request(httpServer)
       .post('/checklists/11111111-1111-4111-8111-111111111111/save-pdf')
       .expect(410);
 
+    expect(String((res.body as { message?: string }).message || '')).toMatch(
+      /generate-final-pdf/,
+    );
     expect(checklistsService.savePdfToStorage).not.toHaveBeenCalled();
+  });
+
+  it('retorna 410 para o anexo manual POST /checklists/:id/file apontando para generate-final-pdf', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+
+    const res = await request(httpServer)
+      .post('/checklists/11111111-1111-4111-8111-111111111111/file')
+      .expect(410);
+
+    expect(String((res.body as { message?: string }).message || '')).toMatch(
+      /generate-final-pdf/,
+    );
+  });
+
+  it('encaminha generate-final-pdf para o service com id', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    const checklistId = '11111111-1111-4111-8111-111111111111';
+    checklistsService.generateFinalPdf.mockResolvedValue({
+      entityId: checklistId,
+      hasFinalPdf: true,
+      availability: 'ready',
+      generated: true,
+    });
+
+    await request(httpServer)
+      .post(`/checklists/${checklistId}/generate-final-pdf`)
+      .expect(201);
+
+    expect(checklistsService.generateFinalPdf).toHaveBeenCalledWith(
+      checklistId,
+      undefined,
+    );
+  });
+
+  it('retorna PDF de rascunho em GET /checklists/:id/draft-pdf com Cache-Control no-store', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    const checklistId = '11111111-1111-4111-8111-111111111111';
+    checklistsService.generateDraftPdf.mockResolvedValue({
+      buffer: Buffer.from('%PDF-draft'),
+      filename: 'CHECKLIST_RASCUNHO.pdf',
+    });
+
+    const res = await request(httpServer)
+      .get(`/checklists/${checklistId}/draft-pdf`)
+      .expect(200);
+
+    expect(String(res.headers['content-type'] || '')).toMatch(
+      /application\/pdf/i,
+    );
+    expect(String(res.headers['cache-control'] || '')).toMatch(/no-store/i);
+    expect(checklistsService.generateDraftPdf).toHaveBeenCalledWith(
+      checklistId,
+    );
   });
 
   it('encaminha a consulta de acesso do PDF final para o service', async () => {

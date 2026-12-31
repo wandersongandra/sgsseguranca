@@ -1,10 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { Checklist, ChecklistPdfAccess } from '@/services/checklistsService';
 import { checklistsService } from '@/services/checklistsService';
-import { signaturesService } from '@/services/signaturesService';
 import { fetchGovernedPdfBlob } from '@/lib/pdf/fetchGovernedPdfBlob';
-import * as checklistGenerator from '@/lib/pdf/checklistGenerator';
-import { base64ToPdfBlob } from '@/lib/pdf/pdfFile';
 import { openPdfForPrint, openUrlInNewTab } from '@/lib/print-utils';
 import { useChecklists } from './useChecklists';
 
@@ -12,11 +9,8 @@ jest.mock('@/services/checklistsService', () => ({
   checklistsService: {
     findPaginated: jest.fn(),
     getPdfAccess: jest.fn(),
+    downloadDraftPdf: jest.fn(),
   },
-}));
-
-jest.mock('@/services/signaturesService', () => ({
-  signaturesService: { findByChecklist: jest.fn() },
 }));
 
 jest.mock('@/services/aiService', () => ({ aiService: {} }));
@@ -35,10 +29,6 @@ jest.mock('@/lib/print-utils', () => ({
 }));
 jest.mock('@/lib/pdf/fetchGovernedPdfBlob', () => ({
   fetchGovernedPdfBlob: jest.fn(),
-}));
-jest.mock('@/lib/pdf/pdfFile', () => ({ base64ToPdfBlob: jest.fn() }));
-jest.mock('@/lib/pdf/checklistGenerator', () => ({
-  generateChecklistPdf: jest.fn(),
 }));
 
 const checklist = {
@@ -119,14 +109,12 @@ describe('useChecklists governed PDF consumption', () => {
       page: 1,
       lastPage: 1,
     });
-    jest.mocked(signaturesService.findByChecklist).mockResolvedValue([]);
     jest.mocked(fetchGovernedPdfBlob).mockResolvedValue({
       blob: new Blob(['stored-pdf']),
       filename: 'stored.pdf',
     });
-    jest.mocked(base64ToPdfBlob).mockReturnValue(new Blob(['draft-pdf']));
-    jest.mocked(checklistGenerator.generateChecklistPdf).mockResolvedValue({
-      base64: 'synthetic-base64',
+    jest.mocked(checklistsService.downloadDraftPdf).mockResolvedValue({
+      blob: new Blob(['draft-pdf']),
       filename: 'draft.pdf',
     });
   });
@@ -158,7 +146,7 @@ describe('useChecklists governed PDF consumption', () => {
       );
 
       expect(fetchGovernedPdfBlob).not.toHaveBeenCalled();
-      expect(checklistGenerator.generateChecklistPdf).not.toHaveBeenCalled();
+      expect(checklistsService.downloadDraftPdf).not.toHaveBeenCalled();
       expect(openUrlInNewTab).not.toHaveBeenCalled();
       expect(openPdfForPrint).not.toHaveBeenCalled();
     },
@@ -179,7 +167,7 @@ describe('useChecklists governed PDF consumption', () => {
       expect(fetchGovernedPdfBlob).toHaveBeenCalledWith(
         '/storage/download/synthetic-token',
       );
-      expect(checklistGenerator.generateChecklistPdf).not.toHaveBeenCalled();
+      expect(checklistsService.downloadDraftPdf).not.toHaveBeenCalled();
       if (action === 'print') {
         expect(openPdfForPrint).toHaveBeenCalledWith(
           'blob:synthetic-pdf',
@@ -192,14 +180,12 @@ describe('useChecklists governed PDF consumption', () => {
   );
 
   it.each(['download', 'print'] as const)(
-    'generates only a watermarked draft preview during %s',
+    'downloads only the server watermarked draft preview during %s',
     async (action) => {
       await runAction(action, createAccess({ hasFinalPdf: false }));
 
-      expect(checklistGenerator.generateChecklistPdf).toHaveBeenCalledWith(
-        checklist,
-        [],
-        expect.objectContaining({ draftWatermark: true }),
+      expect(checklistsService.downloadDraftPdf).toHaveBeenCalledWith(
+        checklist.id,
       );
       expect(fetchGovernedPdfBlob).not.toHaveBeenCalled();
       if (action === 'print') {

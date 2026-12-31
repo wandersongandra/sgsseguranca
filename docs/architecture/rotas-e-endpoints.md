@@ -355,17 +355,19 @@ Observacao:
 ```text
 /dds
 |-- POST   /dds
-|-- POST   /dds/with-file
+|-- POST   /dds/with-file (410 Gone)
 |-- GET    /dds
 |-- GET    /dds/historical-photo-hashes
 |-- GET    /dds/files/list
 |-- GET    /dds/files/weekly-bundle
 |-- GET    /dds/:id
 |-- GET    /dds/:id/pdf
+|-- GET    /dds/:id/draft-pdf
 |-- GET    /dds/:id/videos
 |-- GET    /dds/:id/videos/:attachmentId/access
 |-- PUT    /dds/:id/signatures
-|-- POST   /dds/:id/file
+|-- POST   /dds/:id/generate-final-pdf
+|-- POST   /dds/:id/file (410 Gone)
 |-- POST   /dds/:id/videos
 |-- DELETE /dds/:id/videos/:attachmentId
 |-- PATCH  /dds/:id/status
@@ -413,12 +415,15 @@ Observacao:
 |-- GET    /checklists/files/weekly-bundle
 |-- GET    /checklists/:id
 |-- GET    /checklists/:id/pdf
+|-- GET    /checklists/:id/draft-pdf
 |-- GET    /checklists/:id/equipment-photo/access
 |-- GET    /checklists/:id/items/:itemIndex/photos/:photoIndex/access
 |-- PATCH  /checklists/:id
 |-- POST   /checklists/:id/send-email
 |-- POST   /checklists/fill-from-template/:templateId
-|-- POST   /checklists/:id/save-pdf
+|-- POST   /checklists/:id/generate-final-pdf
+|-- POST   /checklists/:id/file (410 Gone)
+|-- POST   /checklists/:id/save-pdf (410 Gone)
 |-- POST   /checklists/:id/equipment-photo
 |-- POST   /checklists/:id/items/:itemIndex/photos
 `-- DELETE /checklists/:id

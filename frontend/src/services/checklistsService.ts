@@ -129,11 +129,9 @@ export interface Checklist {
 
 export type ChecklistPdfAccess = GovernedPdfAccessResponse;
 
-export interface ChecklistAttachFileResult {
-  fileKey: string;
-  folderPath: string;
-  originalName: string;
-}
+export type ChecklistGenerateFinalPdfResult = ChecklistPdfAccess & {
+  generated: boolean;
+};
 
 export interface ChecklistPhotoAccess {
   entityId: string;
@@ -475,22 +473,29 @@ export const checklistsService = {
     }
   },
 
-  attachFile: async (
+  generateFinalPdf: async (
     id: string,
-    file: File,
-  ): Promise<ChecklistAttachFileResult> => {
-    const formData = new FormData();
-    formData.append("file", file);
-    const response = await api.post<ChecklistAttachFileResult>(
-      `/checklists/${id}/file`,
-      formData,
-      {
-        headers: {
-          "Content-Type": "multipart/form-data",
-        },
-      },
+  ): Promise<ChecklistGenerateFinalPdfResult> => {
+    const response = await api.post<ChecklistGenerateFinalPdfResult>(
+      `/checklists/${id}/generate-final-pdf`,
     );
     return response.data;
+  },
+
+  downloadDraftPdf: async (
+    id: string,
+  ): Promise<{ blob: Blob; filename: string }> => {
+    const response = await api.get<Blob>(`/checklists/${id}/draft-pdf`, {
+      responseType: "blob",
+    });
+    const disposition = String(
+      (response.headers as Record<string, unknown> | undefined)?.[
+        "content-disposition"
+      ] ?? "",
+    );
+    const match = /filename="?([^";\r\n]+)"?/i.exec(disposition);
+    const filename = match?.[1]?.trim() || `checklist-${id}-rascunho.pdf`;
+    return { blob: response.data, filename };
   },
 
   attachEquipmentPhoto: async (

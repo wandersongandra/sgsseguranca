@@ -140,10 +140,25 @@ describeFlows('Fluxos — checklist, relatório fotográfico e assinaturas', () 
         filename: 'checklist-backend-api.pdf',
         elapsedMs: Date.now() - backendPdfStartedAt,
       });
+      const draftPdf = await kit.actors.admin.get(
+        `/checklists/${checklistId}/draft-pdf`,
+        {
+          expect: 200,
+          kind: 'read',
+        },
+      );
+      expect(String(draftPdf.headers['content-type'] || '')).toMatch(
+        /application\/pdf/i,
+      );
+      await kit.actors.admin.post(`/checklists/${checklistId}/file`, {
+        expect: 410,
+        kind: 'deny',
+      });
       await attachFinalPdfAndValidate(kit, kit.actors.admin, {
         base: '/checklists',
         id: checklistId,
         document: 'Checklist',
+        mode: 'generate',
       });
       await expectPrintedValidationUrlValid(kit, backendChecklistPdf, {
         document: 'Checklist (backend jsPDF)',
@@ -229,6 +244,7 @@ describeFlows('Fluxos — checklist, relatório fotográfico e assinaturas', () 
         base: '/checklists',
         id: pinChecklistId,
         document: 'Checklist (PIN)',
+        mode: 'generate',
       });
       await expectPrintedValidationUrlValid(kit, pinChecklistPdf, {
         document: 'Checklist PIN (backend jsPDF)',

@@ -158,6 +158,7 @@ export type StandardMetadataField = {
   label: string;
   value?: string | number | null;
   tone?: StandardMetadataFieldTone;
+  textColor?: Rgb;
 };
 
 export type StandardChecklistRow = {
@@ -209,6 +210,7 @@ export type StandardClosingOptions = {
   title?: string;
   subtitle?: string;
   isDraft?: boolean;
+  accentColor?: Rgb;
 };
 
 type AutoTableDoc = jsPDF & { lastAutoTable?: { finalY?: number } };
@@ -977,7 +979,9 @@ function renderPtMetadataCell(
     const tone = field.tone ?? 'default';
     doc.setFont('helvetica', tone !== 'default' ? 'bold' : 'normal');
     doc.setFontSize(9.4);
-    doc.setTextColor(...resolveStandardFieldToneColor(tone, 'pt'));
+    doc.setTextColor(
+      ...(field.textColor ?? resolveStandardFieldToneColor(tone, 'pt')),
+    );
     const valueStart =
       data.labelLines.length > 0
         ? baseY + data.labelLines.length * PT_LABEL_LINE_HEIGHT + padding.gap
@@ -2360,11 +2364,13 @@ type StandardClosingStyle = {
   hashFont: 'courier' | 'helvetica';
   codePrefixFontSize: number;
   codePrefixColor: Rgb;
+  accentColor: Rgb;
   contPanelHeading: string;
 };
 
 function resolveStandardClosingStyle(
   ctx: StandardPdfContext,
+  accentColor?: Rgb,
 ): StandardClosingStyle {
   const layout = resolveStandardPdfLayout(ctx);
   const isPt = layout.variant === 'pt';
@@ -2379,6 +2385,7 @@ function resolveStandardClosingStyle(
     hashFont: isPt ? 'courier' : 'helvetica',
     codePrefixFontSize: isPt ? 7 : 7.6,
     codePrefixColor: isPt ? STANDARD_PDF.ptTextMuted : STANDARD_PDF.inkDark,
+    accentColor: accentColor ?? STANDARD_PDF.industrialBlue,
     contPanelHeading: isPt
       ? 'RESPONSABILIDADES E ASSINATURAS (CONT.)'
       : 'RESPONSABILIDADES E ASSINATURAS (CONTINUAÇÃO)',
@@ -2504,6 +2511,7 @@ function drawStandardSignatureProof(
   proofX: number,
   proofY: number,
   mutedColor: Rgb = STANDARD_PDF.inkMuted,
+  accentColor: Rgb = STANDARD_PDF.industrialBlue,
 ): void {
   const centerX = proofX + CLOSING_PROOF_W / 2;
   const centerY = proofY + CLOSING_PROOF_H / 2;
@@ -2513,12 +2521,12 @@ function drawStandardSignatureProof(
     const preview = rawHash.trim()
       ? rawHash.trim().slice(0, 8).toUpperCase()
       : '--------';
-    doc.setDrawColor(...STANDARD_PDF.industrialBlue);
+    doc.setDrawColor(...accentColor);
     doc.setLineWidth(0.2);
     doc.rect(proofX, proofY, CLOSING_PROOF_W, CLOSING_PROOF_H, 'S');
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7);
-    doc.setTextColor(...STANDARD_PDF.industrialBlue);
+    doc.setTextColor(...accentColor);
     doc.text('PIN CONFIRMADO', centerX, proofY + 3.9, { align: 'center' });
     doc.setFont('courier', 'normal');
     doc.setFontSize(7);
@@ -2540,7 +2548,7 @@ function drawStandardSignatureProof(
   ) {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7);
-    doc.setTextColor(...STANDARD_PDF.industrialBlue);
+    doc.setTextColor(...accentColor);
     doc.text('Aceite eletrônico', centerX, centerY + 1, { align: 'center' });
     return;
   }
@@ -2856,6 +2864,7 @@ function drawStandardSignaturePanel(
       proofX,
       proofY,
       style.mutedColor,
+      style.accentColor,
     );
 
     rowY += row.height;
@@ -3164,7 +3173,7 @@ export async function drawStandardClosingBlock(
   options: StandardClosingOptions,
 ): Promise<void> {
   const { doc } = ctx;
-  const style = resolveStandardClosingStyle(ctx);
+  const style = resolveStandardClosingStyle(ctx, options.accentColor);
   const { margin, contentWidth, sectionGap } = style.layout;
   const title = options.title || 'Validação e autenticidade';
   const subtitle = cleanWinAnsi(options.subtitle || CLOSING_DEFAULT_SUBTITLE);

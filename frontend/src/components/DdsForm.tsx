@@ -64,9 +64,6 @@ import {
   processMobileImages,
 } from "@/lib/images/process-mobile-image";
 
-// Importação dinâmica do gerador de PDF — evita incluir jsPDF no bundle inicial
-const loadDdsPdfGenerator = () => import("@/lib/pdf/ddsGenerator");
-
 interface DdsFormProps {
   id?: string;
 }
@@ -275,7 +272,7 @@ export function DdsForm({ id }: DdsFormProps) {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
 
-  /** Gera uma prévia em PDF do DDS salvo e abre em nova aba. */
+  /** Abre o PDF final governado ou gera prévia em rascunho no servidor. */
   const handlePreviewPdf = async () => {
     if (!currentDds?.id) {
       toast.error("Salve o DDS antes de gerar a prévia em PDF.");
@@ -283,22 +280,18 @@ export function DdsForm({ id }: DdsFormProps) {
     }
     try {
       setPreviewLoading(true);
-      const [signatures, videos] = await Promise.all([
-        ddsService.listSignatures(currentDds.id),
-        ddsService.listVideoAttachments(currentDds.id),
-      ]);
-      const { generateDdsPdf } = await loadDdsPdfGenerator();
-      const base64 = await generateDdsPdf(
-        currentDds,
-        signatures,
-        videos,
-        { save: false, output: "base64", draftWatermark: true },
-      );
-      if (!base64) throw new Error("Falha ao gerar a prévia do PDF.");
-      const blob = new Blob(
-        [Uint8Array.from(atob(String(base64)), (c) => c.charCodeAt(0))],
-        { type: "application/pdf" },
-      );
+      if (currentDds.pdf_file_key) {
+        const access = await ddsService.getPdfAccess(currentDds.id);
+        if (access.hasFinalPdf && access.availability === "ready" && access.url) {
+          window.open(access.url, "_blank", "noopener,noreferrer");
+          return;
+        }
+        toast.warning(
+          access.message || "O PDF final governado não está disponível no momento.",
+        );
+        return;
+      }
+      const blob = await ddsService.downloadDraftPdf(currentDds.id);
       const url = URL.createObjectURL(blob);
       window.open(url, "_blank", "noopener,noreferrer");
       setTimeout(() => URL.revokeObjectURL(url), 60_000);

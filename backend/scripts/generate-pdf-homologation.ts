@@ -127,7 +127,7 @@ const galleryTemplateMetadata: Record<
   'checklist-template-final-assinado.pdf': {
     document: 'Checklist · final assinado',
     endpoint:
-      'frontend/src/lib/pdf/checklistGenerator.ts (gerador de modelo; sem HTTP)',
+      'backend/src/modules/checklists/checklist-official-pdf.ts (gerador oficial do servidor; sem HTTP)',
   },
   'auditoria-template-final.pdf': {
     document: 'Auditoria · final',
@@ -137,12 +137,12 @@ const galleryTemplateMetadata: Record<
   'dds-template-final-assinado.pdf': {
     document: 'DDS · final assinado',
     endpoint:
-      'frontend/src/lib/pdf/ddsGenerator.ts (gerador de modelo; sem HTTP)',
+      'backend/src/modules/dds/dds-official-pdf.ts (gerador oficial do servidor; sem HTTP)',
   },
   'dds-template-equipe-grande.pdf': {
     document: 'DDS · equipe grande (25 participantes e aprovações)',
     endpoint:
-      'frontend/src/lib/pdf/ddsGenerator.ts (gerador de modelo; sem HTTP)',
+      'backend/src/modules/dds/dds-official-pdf.ts (gerador oficial do servidor; sem HTTP)',
   },
   'certificado-treinamento-template.pdf': {
     document: 'Certificado de treinamento (NR-1 completa)',
@@ -202,12 +202,12 @@ const galleryTemplateMetadata: Record<
   'checklist-template-rascunho.pdf': {
     document: 'Checklist · rascunho',
     endpoint:
-      'frontend/src/lib/pdf/checklistGenerator.ts (gerador de modelo; rascunho sem HTTP)',
+      'backend/src/modules/checklists/checklist-official-pdf.ts (gerador oficial do servidor; rascunho sem HTTP)',
   },
   'dds-template-rascunho.pdf': {
     document: 'DDS · rascunho',
     endpoint:
-      'frontend/src/lib/pdf/ddsGenerator.ts (gerador de modelo; rascunho sem HTTP)',
+      'backend/src/modules/dds/dds-official-pdf.ts (gerador oficial do servidor; rascunho sem HTTP)',
   },
   'rdo-template-rascunho.pdf': {
     document: 'RDO · rascunho',
@@ -257,7 +257,7 @@ const galleryTemplateMetadata: Record<
   'checklist-template-texto-longo.pdf': {
     document: 'Checklist · final (texto longo)',
     endpoint:
-      'frontend/src/lib/pdf/checklistGenerator.ts (gerador de modelo; texto longo sem truncamento)',
+      'backend/src/modules/checklists/checklist-official-pdf.ts (gerador oficial do servidor; texto longo sem truncamento)',
   },
   'apr-template-texto-longo.pdf': {
     document: 'APR · final (texto longo)',
@@ -436,9 +436,9 @@ async function main() {
     { ddsService },
     { generateAprPdf },
     { generateOfficialPtPdf, buildPtDocumentCode },
-    { generateChecklistPdf },
+    { generateOfficialChecklistPdf, buildChecklistDocumentCode },
     { generateAuditPdf },
-    { generateDdsPdf },
+    { generateOfficialDdsPdf, buildDdsDocumentCode },
     { generateTrainingPdf },
     { generateRdoPdf },
     { generateArrPdf },
@@ -454,9 +454,9 @@ async function main() {
     import('../../frontend/src/services/ddsService'),
     import('../../frontend/src/lib/pdf/aprGenerator'),
     import('../src/modules/pts/pt-official-pdf'),
-    import('../../frontend/src/lib/pdf/checklistGenerator'),
+    import('../src/modules/checklists/checklist-official-pdf'),
     import('../../frontend/src/lib/pdf/auditGenerator'),
-    import('../../frontend/src/lib/pdf/ddsGenerator'),
+    import('../src/modules/dds/dds-official-pdf'),
     import('../../frontend/src/lib/pdf/trainingGenerator'),
     import('../../frontend/src/lib/pdf/rdoGenerator'),
     import('../../frontend/src/lib/pdf/arrGenerator'),
@@ -2336,12 +2336,53 @@ async function main() {
     }),
   );
 
-  // --- Checklist (gerador real) ---
+  // --- Checklist (gerador oficial do servidor com validation-context como na tela) ---
+  const generateChecklistPdf = async (
+    checklistSource: any,
+    signaturesInput: any,
+    options?: { draftWatermark?: boolean },
+  ) => {
+    const isDraft = options?.draftWatermark === true;
+    let code = buildChecklistDocumentCode({
+      id: checklistSource?.id,
+      titulo: checklistSource?.titulo,
+      data: checklistSource?.data,
+    });
+    let validationUrl = '';
+    if (!isDraft && checklistSource?.id) {
+      try {
+        const response = await api.get<{
+          documentCode?: string | null;
+          token?: string | null;
+        }>(`/checklists/${checklistSource.id}/validation-context`);
+        if (response.data?.documentCode) {
+          code = response.data.documentCode;
+        }
+        validationUrl = buildValidationUrl(code, response.data?.token ?? null);
+      } catch {
+        validationUrl = buildValidationUrl(code, null);
+      }
+    }
+    const logoDataUrl = await resolveCompanyLogoDataUrl(
+      checklistSource?.company,
+    );
+    const { buffer } = await generateOfficialChecklistPdf(
+      checklistSource,
+      signaturesInput,
+      {
+        code,
+        validationUrl,
+        isDraft,
+        logoDataUrl,
+        generatedAt: FROZEN_CLOCK_ISO,
+      },
+    );
+    return buffer.toString('base64');
+  };
+
   currentDocument = 'checklist-template-final-assinado.pdf';
   await emitFromGenerator('checklist-template-final-assinado.pdf', () =>
     generateChecklistPdf(checklist as any, signatures as any, {
-      save: false,
-      output: 'base64',
       draftWatermark: false,
     }),
   );
@@ -2356,7 +2397,40 @@ async function main() {
     }),
   );
 
-  // --- DDS (gerador real com validation-context como na tela) ---
+  // --- DDS (gerador oficial do servidor com validation-context como na tela) ---
+  const generateDdsPdf = async (
+    ddsSource: any,
+    signaturesInput: any,
+    videoAttachments: any[] = [],
+    options?: { draftWatermark?: boolean },
+  ) => {
+    const isDraft = options?.draftWatermark === true;
+    const code =
+      ddsSource?.document_code ||
+      buildDdsDocumentCode({
+        id: ddsSource?.id,
+        tema: ddsSource?.tema,
+        data: ddsSource?.data,
+      });
+    const validationUrl = isDraft
+      ? ''
+      : buildValidationUrl(code, ddsSource?.validation_token);
+    const logoDataUrl = await resolveCompanyLogoDataUrl(ddsSource?.company);
+    const { buffer } = await generateOfficialDdsPdf(
+      ddsSource,
+      signaturesInput,
+      videoAttachments,
+      {
+        code,
+        validationUrl,
+        isDraft,
+        logoDataUrl,
+        generatedAt: FROZEN_CLOCK_ISO,
+      },
+    );
+    return buffer.toString('base64');
+  };
+
   currentDocument = 'dds-template-final-assinado.pdf';
   await emitFromGenerator('dds-template-final-assinado.pdf', async () => {
     const validationContext = await ddsService.getValidationContext(dds.id);
@@ -2369,8 +2443,6 @@ async function main() {
       ddsSignatures as any,
       [],
       {
-        save: false,
-        output: 'base64',
         draftWatermark: false,
       },
     );
@@ -2390,8 +2462,6 @@ async function main() {
       largeDdsSignatures as any,
       [],
       {
-        save: false,
-        output: 'base64',
         draftWatermark: false,
       },
     );
@@ -2587,8 +2657,6 @@ async function main() {
   const checklistDraft = { ...checklist, status: 'Pendente' };
   await emitFromGenerator('checklist-template-rascunho.pdf', () =>
     generateChecklistPdf(checklistDraft as any, [], {
-      save: false,
-      output: 'base64',
       draftWatermark: true,
     }),
   );
@@ -2597,8 +2665,6 @@ async function main() {
   const ddsDraft = { ...dds, status: 'rascunho' };
   await emitFromGenerator('dds-template-rascunho.pdf', () =>
     generateDdsPdf(ddsDraft as any, [], [], {
-      save: false,
-      output: 'base64',
       draftWatermark: true,
     }),
   );
@@ -2789,8 +2855,6 @@ async function main() {
     'checklist-template-texto-longo.pdf',
     () =>
       generateChecklistPdf(checklistLong as any, signatures as any, {
-        save: false,
-        output: 'base64',
         draftWatermark: false,
       }),
   );

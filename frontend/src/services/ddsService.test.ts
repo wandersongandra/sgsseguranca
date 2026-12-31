@@ -586,4 +586,22 @@ describe("ddsService", () => {
       pin: "1234",
     });
   });
+
+  it("emite PDF final e baixa rascunho pelas rotas do servidor", async () => {
+    const draftBlob = new Blob(["%PDF-1.4 draft"], { type: "application/pdf" });
+    (api.post as jest.Mock).mockResolvedValueOnce({
+      data: { ddsId: "dds-1", hasFinalPdf: true, generated: true },
+    });
+    (api.get as jest.Mock).mockResolvedValueOnce({ data: draftBlob });
+
+    const finalRes = await ddsService.generateFinalPdf("dds-1");
+    const draftRes = await ddsService.downloadDraftPdf("dds-1");
+
+    expect(api.post).toHaveBeenCalledWith("/dds/dds-1/generate-final-pdf");
+    expect(finalRes).toMatchObject({ hasFinalPdf: true, generated: true });
+    expect(api.get).toHaveBeenCalledWith("/dds/dds-1/draft-pdf", {
+      responseType: "blob",
+    });
+    expect(draftRes).toBe(draftBlob);
+  });
 });

@@ -31,6 +31,8 @@ jest.mock("@/services/ddsService", () => ({
     rejectApprovalStep: jest.fn(),
     reopenApprovalFlow: jest.fn(),
     getHistoricalPhotoHashes: jest.fn(),
+    getPdfAccess: jest.fn(),
+    downloadDraftPdf: jest.fn(),
   },
   DDS_STATUS_LABEL: {
     rascunho: "Rascunho",
@@ -459,4 +461,52 @@ describe("DdsForm", () => {
     });
   });
 
+  it("usa GET /dds/:id/draft-pdf para prévia em rascunho e getPdfAccess quando já há PDF final", async () => {
+    const openSpy = jest.spyOn(window, "open").mockImplementation(() => null);
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = jest.fn(() => "blob:dds-draft");
+    URL.revokeObjectURL = jest.fn();
+
+    try {
+      (ddsService.downloadDraftPdf as jest.Mock).mockResolvedValueOnce(
+        new Blob(["%PDF-1.4 draft"], { type: "application/pdf" }),
+      );
+      const { unmount } = render(<DdsForm id={mockDds.id} />);
+      fireEvent.click(await screen.findByRole("button", { name: /Prévia/i }));
+      await waitFor(() => {
+        expect(ddsService.downloadDraftPdf).toHaveBeenCalledWith(mockDds.id);
+      });
+      expect(openSpy).toHaveBeenCalledWith(
+        "blob:dds-draft",
+        "_blank",
+        "noopener,noreferrer",
+      );
+      unmount();
+
+      (ddsService.findOne as jest.Mock).mockResolvedValueOnce({
+        ...mockDds,
+        pdf_file_key: "companies/c1/dds/final.pdf",
+      });
+      (ddsService.getPdfAccess as jest.Mock).mockResolvedValueOnce({
+        hasFinalPdf: true,
+        availability: "ready",
+        url: "https://storage.invalid/dds-final.pdf",
+      });
+      render(<DdsForm id={mockDds.id} />);
+      fireEvent.click(await screen.findByRole("button", { name: /Prévia/i }));
+      await waitFor(() => {
+        expect(ddsService.getPdfAccess).toHaveBeenCalledWith(mockDds.id);
+      });
+      expect(openSpy).toHaveBeenCalledWith(
+        "https://storage.invalid/dds-final.pdf",
+        "_blank",
+        "noopener,noreferrer",
+      );
+    } finally {
+      openSpy.mockRestore();
+      URL.createObjectURL = originalCreateObjectURL;
+      URL.revokeObjectURL = originalRevokeObjectURL;
+    }
+  });
 });
