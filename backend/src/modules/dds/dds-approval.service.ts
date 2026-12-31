@@ -87,6 +87,7 @@ export class DdsApprovalService {
     private readonly approvalRepository: Repository<DdsApprovalRecord>,
     @InjectRepository(Dds)
     private readonly ddsRepository: Repository<Dds>,
+    @Inject(forwardRef(() => DdsService))
     private readonly ddsService: DdsService,
     @Inject(forwardRef(() => SignaturesService))
     private readonly signaturesService: SignaturesService,

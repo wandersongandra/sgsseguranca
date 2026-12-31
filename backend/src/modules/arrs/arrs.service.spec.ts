@@ -697,4 +697,53 @@ describe('ArrsService', () => {
       documentGovernanceService.registerFinalDocument,
     ).not.toHaveBeenCalled();
   });
+
+  it('generateFinalPdf retorna generated:false quando outra requisição concorrente já gravou o PDF', async () => {
+    const baseArr = {
+      id: 'arr-race',
+      titulo: 'ARR Concorrente',
+      data: new Date('2026-04-15'),
+      atividade_principal: 'Trabalho em altura',
+      condicao_observada: 'Condição observada',
+      risco_identificado: 'Queda',
+      nivel_risco: 'alto',
+      probabilidade: 'media',
+      severidade: 'grave',
+      controles_imediatos: 'Isolamento',
+      company_id: 'company-1',
+      site_id: 'site-1',
+      responsavel_id: 'user-1',
+      status: ArrStatus.TRATADA,
+      participants: [{ id: 'participant-1', nome: 'Participante' }],
+      pdf_file_key: null,
+      pdf_folder_path: null,
+      pdf_original_name: null,
+      created_at: new Date('2026-04-15T07:00:00.000Z'),
+    } as unknown as Arr;
+    const savedArr = {
+      ...baseArr,
+      pdf_file_key: 'documents/company-1/arr/sites/site-1/arr-race/final.pdf',
+      pdf_folder_path: 'documents/company-1/arr/sites/site-1/arr-race',
+      pdf_original_name: 'arr-final.pdf',
+    } as unknown as Arr;
+
+    jest
+      .spyOn(service, 'findOne')
+      .mockResolvedValueOnce(baseArr)
+      .mockResolvedValueOnce(baseArr)
+      .mockResolvedValueOnce(savedArr)
+      .mockResolvedValueOnce(savedArr);
+    jest
+      .spyOn(service, 'attachPdf')
+      .mockRejectedValueOnce(new ConflictException('Já possui PDF final.'));
+    (documentStorageService.getSignedUrl as jest.Mock).mockResolvedValueOnce(
+      'https://storage.example/arr-final.pdf',
+    );
+
+    const result = await service.generateFinalPdf('arr-race', 'user-1');
+
+    expect(result.generated).toBe(false);
+    expect(result.hasFinalPdf).toBe(true);
+    expect(result.url).toBe('https://storage.example/arr-final.pdf');
+  });
 });
