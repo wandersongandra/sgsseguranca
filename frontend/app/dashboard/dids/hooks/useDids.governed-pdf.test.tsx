@@ -5,8 +5,8 @@ import { useDids } from './useDids';
 const mockFindPaginated = jest.fn();
 const mockFindOne = jest.fn();
 const mockGetPdfAccess = jest.fn();
-const mockAttachFile = jest.fn();
-const mockGenerateDidPdf = jest.fn();
+const mockGenerateFinalPdf = jest.fn();
+const mockDownloadDraftPdf = jest.fn();
 const mockFetchGovernedPdfBlob = jest.fn();
 const mockOpenPdfForPrint = jest.fn();
 const mockOpenUrlInNewTab = jest.fn();
@@ -30,22 +30,14 @@ jest.mock('@/services/didsService', () => ({
     findPaginated: (...args: unknown[]) => mockFindPaginated(...args),
     findOne: (...args: unknown[]) => mockFindOne(...args),
     getPdfAccess: (...args: unknown[]) => mockGetPdfAccess(...args),
-    attachFile: (...args: unknown[]) => mockAttachFile(...args),
+    generateFinalPdf: (...args: unknown[]) => mockGenerateFinalPdf(...args),
+    downloadDraftPdf: (...args: unknown[]) => mockDownloadDraftPdf(...args),
   },
-}));
-
-jest.mock('@/lib/pdf/didGenerator', () => ({
-  generateDidPdf: (...args: unknown[]) => mockGenerateDidPdf(...args),
 }));
 
 jest.mock('@/lib/pdf/fetchGovernedPdfBlob', () => ({
   fetchGovernedPdfBlob: (...args: unknown[]) =>
     mockFetchGovernedPdfBlob(...args),
-}));
-
-jest.mock('@/lib/pdf/pdfFile', () => ({
-  base64ToPdfBlob: jest.fn(() => new Blob(['pdf'], { type: 'application/pdf' })),
-  base64ToPdfFile: jest.fn(),
 }));
 
 jest.mock('@/lib/print-utils', () => ({
@@ -114,8 +106,18 @@ describe('useDids governança do PDF', () => {
     mockFindPaginated.mockResolvedValue({ data: [did], total: 1, lastPage: 1 });
     mockFindOne.mockResolvedValue(did);
     mockGetPdfAccess.mockResolvedValue(makeAccess());
-    mockAttachFile.mockResolvedValue({ degraded: false });
-    mockGenerateDidPdf.mockResolvedValue('synthetic-base64');
+    mockGenerateFinalPdf.mockResolvedValue({
+      ...makeAccess({
+        hasFinalPdf: true,
+        availability: 'ready',
+        fileKey: 'stored-key',
+        url: '/storage/download/one-time-token',
+      }),
+      generated: true,
+    });
+    mockDownloadDraftPdf.mockResolvedValue(
+      new Blob(['%PDF-draft'], { type: 'application/pdf' }),
+    );
     mockFetchGovernedPdfBlob.mockResolvedValue({
       blob: new Blob(['stored-pdf'], { type: 'application/pdf' }),
       filename: 'DID-final.pdf',
@@ -150,7 +152,7 @@ describe('useDids governança do PDF', () => {
       await result.current.handleOpenGovernedPdf(did);
     });
 
-    expect(mockGenerateDidPdf).not.toHaveBeenCalled();
+    expect(mockGenerateFinalPdf).not.toHaveBeenCalled();
     expect(mockFetchGovernedPdfBlob).not.toHaveBeenCalled();
     expect(mockOpenUrlInNewTab).not.toHaveBeenCalled();
     expect(mockToastError).toHaveBeenCalled();
@@ -179,7 +181,7 @@ describe('useDids governança do PDF', () => {
       '/storage/download/one-time-token',
     );
     expect(mockOpenUrlInNewTab).toHaveBeenCalledWith('blob:did-pdf');
-    expect(mockGenerateDidPdf).not.toHaveBeenCalled();
+    expect(mockGenerateFinalPdf).not.toHaveBeenCalled();
   });
 
   it('não substitui um PDF final sem URL por uma prévia ao imprimir', async () => {
@@ -201,7 +203,7 @@ describe('useDids governança do PDF', () => {
       await result.current.handlePrint(did);
     });
 
-    expect(mockGenerateDidPdf).not.toHaveBeenCalled();
+    expect(mockGenerateFinalPdf).not.toHaveBeenCalled();
     expect(mockFetchGovernedPdfBlob).not.toHaveBeenCalled();
     expect(mockOpenPdfForPrint).not.toHaveBeenCalled();
     expect(mockToastError).toHaveBeenCalled();
@@ -233,10 +235,10 @@ describe('useDids governança do PDF', () => {
       'blob:did-pdf',
       expect.any(Function),
     );
-    expect(mockGenerateDidPdf).not.toHaveBeenCalled();
+    expect(mockGenerateFinalPdf).not.toHaveBeenCalled();
   });
 
-  it('gera apenas prévia com marca d’água para um DID ainda em rascunho', async () => {
+  it('baixa prévia com marca d’água no servidor para um DID ainda em rascunho', async () => {
     const { result } = renderHook(() => useDids({ canManageDids: true }));
     await waitFor(() => expect(result.current.dids).toHaveLength(1));
 
@@ -244,13 +246,29 @@ describe('useDids governança do PDF', () => {
       await result.current.handlePrint(did);
     });
 
-    expect(mockGenerateDidPdf).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'did-1' }),
-      expect.objectContaining({ draftWatermark: true }),
-    );
+    expect(mockDownloadDraftPdf).toHaveBeenCalledWith('did-1');
+    expect(mockGenerateFinalPdf).not.toHaveBeenCalled();
     expect(mockOpenPdfForPrint).toHaveBeenCalledWith(
       'blob:did-pdf',
       expect.any(Function),
+    );
+  });
+
+  it('emite PDF final no servidor ao abrir DID alinhado sem PDF emitido', async () => {
+    did = makeDid({ status: 'alinhado', pdf_file_key: null });
+    mockFindPaginated.mockResolvedValue({ data: [did], total: 1, lastPage: 1 });
+    mockGetPdfAccess.mockResolvedValue(makeAccess());
+
+    const { result } = renderHook(() => useDids({ canManageDids: true }));
+    await waitFor(() => expect(result.current.dids).toHaveLength(1));
+
+    await act(async () => {
+      await result.current.handleOpenGovernedPdf(did);
+    });
+
+    expect(mockGenerateFinalPdf).toHaveBeenCalledWith('did-1');
+    expect(mockFetchGovernedPdfBlob).toHaveBeenCalledWith(
+      '/storage/download/one-time-token',
     );
   });
 
@@ -262,8 +280,7 @@ describe('useDids governança do PDF', () => {
       await result.current.handleEmail(did);
     });
 
-    expect(mockGenerateDidPdf).not.toHaveBeenCalled();
-    expect(mockAttachFile).not.toHaveBeenCalled();
+    expect(mockGenerateFinalPdf).not.toHaveBeenCalled();
     expect(result.current.isMailModalOpen).toBe(false);
     expect(mockToastWarning).toHaveBeenCalled();
   });
@@ -293,6 +310,6 @@ describe('useDids governança do PDF', () => {
       filename: 'DID-final.pdf',
       storedDocument: { documentId: 'did-1', documentType: 'DID' },
     });
-    expect(mockGenerateDidPdf).not.toHaveBeenCalled();
+    expect(mockGenerateFinalPdf).not.toHaveBeenCalled();
   });
 });

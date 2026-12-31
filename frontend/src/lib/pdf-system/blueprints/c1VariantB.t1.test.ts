@@ -1,6 +1,5 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import type { Did } from "@/services/didsService";
 import type { Arr } from "@/services/arrsService";
 import {
   applyFooterGovernance,
@@ -8,7 +7,7 @@ import {
   applyWinAnsiFallbackToDoc,
   createPdfContext,
   drawArrBlueprint,
-  drawDidBlueprint,
+  drawRdoBlueprint,
   extractCompanyCnpj,
   formatDateTime,
   wrapUrlToWidth,
@@ -86,64 +85,7 @@ describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DID, ARR
 
   // DDS T1 test moved to backend/src/modules/dds/dds-official-pdf.spec.ts
 
-  it("DID: renderiza 100% da fixture, sem reticências, código consistente e URL legível dentro da caixa", async () => {
-    const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-    applyWinAnsiFallbackToDoc(doc);
-    const draws = attachDrawRecorder(doc);
-    const ctx = createPdfContext(doc, "operational");
-
-    const code = "DID-2026-C1-AAAA-BBBB-CCCC";
-    const url = `${validationBase}/${code}?module=did`;
-    const did = {
-      id: "did-c1-001",
-      titulo: "Alinhamento Turno Manhã — Montagem Estrutural",
-      descricao: "Briefing operacional de abertura de frente.",
-      data: "2026-06-11",
-      turno: "manha",
-      frente_trabalho: "Galpão Logístico 03",
-      atividade_principal: "Içamento de vigas metálicas",
-      atividades_planejadas: "Inspeção de cintas e posicionamento de guindaste.",
-      riscos_operacionais: "Carga suspensa e prensamento.",
-      controles_planejados: "Isolamento perimetral e sinaleiro dedicado.",
-      epi_epc_aplicaveis: "Capacete, luva de vaqueta, cones e cerquite.",
-      observacoes: "Paralisar em caso de vento >= 40 km/h.",
-      status: "executado",
-      company_id: "comp-1",
-      site_id: "site-1",
-      responsavel_id: "user-1",
-      created_at: "2026-06-11T07:00:00.000Z",
-      updated_at: "2026-06-11T07:15:00.000Z",
-      company: { razao_social: "CONSTRUTORA SINTETICA BETA LTDA" },
-      site: { nome: "Obra Leste" },
-      responsavel: { nome: "João Pedro Martins" },
-      participants: [{ id: "u1", nome: "Lucas Ferreira", funcao: "Rigger" }],
-    } as unknown as Did;
-
-    ctx.y = applyInstitutionalDocumentHeader(ctx, {
-      title: "DIÁLOGO DO INÍCIO DO DIA",
-      subtitle: "",
-      code,
-      codeLabel: "Código",
-      date: formatDateTime(did.data),
-      status: did.status,
-      version: "1",
-      company: did.company?.razao_social,
-      site: did.site?.nome,
-      logoUrl: null,
-    });
-    await drawDidBlueprint(ctx, autoTable, did, code, url);
-    applyFooterGovernance(ctx, { code, generatedAt: "11/06/2026 07:30" });
-
-    const text = joinedText(draws);
-    expect(text).toContain(`Código: ${code}`);
-    expect(text).not.toContain(`Nº ${code}`);
-    expect(text).toContain("CONSTRUTORA SINTETICA BETA LTDA");
-    expect(text).toContain("Içamento de vigas metálicas");
-    expect(text).toContain("Lucas Ferreira");
-    expect(text).not.toContain("...");
-    expect(text).not.toContain("…");
-    assertVerificationFitsAndHasUrl(doc, draws, code, url, ctx.margin + ctx.contentWidth);
-  });
+  // DID T1 test moved to backend/src/modules/dids/did-official-pdf.spec.ts
 
   it("ARR frontend: renderiza 100% da fixture, hash completo sem reticências e URL legível dentro da caixa", async () => {
     const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });

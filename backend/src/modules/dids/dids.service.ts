@@ -5,7 +5,9 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import { Readable } from 'node:stream';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import { TenantService } from '../../shared/tenant/tenant.service';
@@ -37,7 +39,10 @@ import {
   storageKeyFingerprint,
 } from '../../shared/storage/storage-compensation.util';
 import { FORENSIC_EVENT_TYPES } from '../forensic-trail/forensic-trail.constants';
+import { buildPublicValidationUrl } from '../../shared/security/public-app-origin.util';
+import { extractInlineLogoDataUrl } from '../../shared/services/pdf-standard-jspdf';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
+import { generateOfficialDidPdf } from './did-official-pdf';
 
 export type DidPdfAccessAvailability = GovernedPdfAccessAvailability;
 
@@ -439,6 +444,164 @@ export class DidsService {
     return saved;
   }
 
+  private async resolveDidCompanyLogoDataUrl(
+    did: Did,
+    strictMedia: boolean,
+  ): Promise<string | null> {
+    const logoKey = did.company?.logo_storage_key;
+    if (logoKey) {
+      try {
+        const buffer = await this.documentStorageService.downloadFileBuffer(
+          this.documentStorageService.referenceForExistingObject(
+            logoKey,
+            { resourceType: 'company', resourceId: did.company_id },
+            'p1-document-storage-downloadFileBuffer',
+          ),
+        );
+        if (!buffer?.length) {
+          throw new Error('Logo da empresa vazio.');
+        }
+        const mimeType = did.company?.logo_content_type?.includes('png')
+          ? 'image/png'
+          : 'image/jpeg';
+        return `data:${mimeType};base64,${buffer.toString('base64')}`;
+      } catch (error) {
+        if (strictMedia) {
+          this.logger.warn({
+            event: 'did_final_pdf_logo_load_failed',
+            didId: did.id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          throw new ServiceUnavailableException(
+            'Não foi possível carregar as imagens do DID. Tente emitir o PDF final novamente.',
+          );
+        }
+      }
+    }
+    const inline = extractInlineLogoDataUrl(did.company?.logo_url);
+    if (!inline) return null;
+    const mimeType = inline.format === 'PNG' ? 'image/png' : 'image/jpeg';
+    return `data:${mimeType};base64,${inline.base64}`;
+  }
+
+  private async issueDidFinalValidationTokenOrThrow(
+    did: Did,
+    documentCode: string,
+  ): Promise<string> {
+    try {
+      const issued = await this.publicValidationGrantService.issueToken({
+        code: documentCode,
+        companyId: did.company_id,
+        portal: 'did_public_validation',
+        documentId: did.id,
+      });
+      if (!issued) {
+        throw new Error('Token vazio');
+      }
+      return issued;
+    } catch (error) {
+      this.logger.warn({
+        event: 'did_final_pdf_validation_token_failed',
+        didId: did.id,
+        companyId: did.company_id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new ServiceUnavailableException(
+        'Não foi possível emitir o token de validação pública do DID. Tente novamente.',
+      );
+    }
+  }
+
+  async generateFinalPdf(
+    id: string,
+    context: DidPdfEmissionContext = {},
+  ): Promise<
+    GovernedPdfAccessResponseDto & { degraded: boolean; generated: boolean }
+  > {
+    const did = await this.findOne(id);
+    if (did.pdf_file_key) {
+      return {
+        ...(await this.getPdfAccess(id)),
+        generated: false,
+      };
+    }
+
+    this.assertReadyForFinalDocument(did);
+    if (!did.site_id) {
+      throw new BadRequestException(
+        'DID sem obra/setor vinculado não pode receber PDF final.',
+      );
+    }
+
+    const logoDataUrl = await this.resolveDidCompanyLogoDataUrl(did, true);
+    const documentCode = this.buildDidDocumentCode(did);
+    const token = await this.issueDidFinalValidationTokenOrThrow(
+      did,
+      documentCode,
+    );
+    const validationUrl = buildPublicValidationUrl(documentCode, token);
+    const didForPdf = {
+      ...did,
+      status:
+        did.status === DidStatus.ALINHADO ? DidStatus.EXECUTADO : did.status,
+    };
+    const { buffer, filename } = await generateOfficialDidPdf(didForPdf, {
+      code: documentCode,
+      validationUrl,
+      isDraft: false,
+      logoDataUrl,
+      generatedAt: new Date(),
+    });
+
+    const generatedFile: Express.Multer.File = {
+      fieldname: 'file',
+      originalname: filename,
+      encoding: '7bit',
+      mimetype: 'application/pdf',
+      size: buffer.length,
+      destination: '',
+      filename,
+      path: '',
+      buffer,
+      stream: Readable.from(buffer),
+    };
+
+    try {
+      await this.attachPdf(id, generatedFile, context);
+      return {
+        ...(await this.getPdfAccess(id)),
+        generated: true,
+      };
+    } catch (error) {
+      const latest = await this.findOne(id).catch(() => null);
+      if (latest?.pdf_file_key) {
+        return {
+          ...(await this.getPdfAccess(id)),
+          generated: false,
+        };
+      }
+      throw error;
+    }
+  }
+
+  async generateDraftPdf(
+    id: string,
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const did = await this.findOne(id);
+    if (did.pdf_file_key) {
+      throw new ConflictException(
+        'O DID já possui PDF final emitido. Acesse o documento oficial em vez de gerar rascunho.',
+      );
+    }
+    const logoDataUrl = await this.resolveDidCompanyLogoDataUrl(did, false);
+    return generateOfficialDidPdf(did, {
+      code: this.buildDidDocumentCode(did),
+      isDraft: true,
+      logoDataUrl,
+      generatedAt: new Date(),
+    });
+  }
+
   async attachPdf(
     id: string,
     file: Express.Multer.File,
@@ -452,6 +615,7 @@ export class DidsService {
     message: string;
   }> {
     const did = await this.findOne(id);
+    const loadedVersion = did.row_version;
     this.assertReadyForFinalDocument(did);
     if (!did.site_id) {
       throw new BadRequestException(
@@ -495,15 +659,28 @@ export class DidsService {
         createdBy: context.userId,
         fileBuffer: file.buffer,
         persistEntityMetadata: async (manager) => {
-          await manager.getRepository(Did).update(id, {
-            pdf_file_key: key,
-            pdf_folder_path: folder,
-            pdf_original_name: file.originalname,
-            status:
-              did.status === DidStatus.ALINHADO
-                ? DidStatus.EXECUTADO
-                : did.status,
-          });
+          await lockAndAssertRowVersion(
+            manager,
+            Did,
+            did.id,
+            loadedVersion,
+            'O DID',
+          );
+          const updateResult = await manager.getRepository(Did).update(
+            { id, pdf_file_key: IsNull() },
+            {
+              pdf_file_key: key,
+              pdf_folder_path: folder,
+              pdf_original_name: file.originalname,
+              status:
+                did.status === DidStatus.ALINHADO
+                  ? DidStatus.EXECUTADO
+                  : did.status,
+            },
+          );
+          if (updateResult.affected !== 1) {
+            throw new ConflictException('O DID já possui PDF final anexado.');
+          }
         },
       });
     } catch (error) {

@@ -93,19 +93,14 @@ export type DidMutationInput = {
   participants: string[];
 };
 
-export interface DidAttachFileResult {
-  fileKey: string;
-  folderPath: string;
-  originalName: string;
-  storageMode: 's3';
-  degraded: boolean;
-  message: string;
-}
-
 export interface DidPdfAccess
   extends Omit<GovernedPdfAccessResponse, 'entityId'> {
   didId: string;
   degraded: boolean;
+}
+
+export interface DidGenerateFinalPdfResult extends DidPdfAccess {
+  generated: boolean;
 }
 
 function normalizeOptionalString(value?: string | null) {
@@ -260,17 +255,29 @@ export const didsService = {
     return response.data;
   },
 
-  attachFile: async (id: string, file: File): Promise<DidAttachFileResult> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const response = await api.post<DidAttachFileResult>(
-      `/dids/${id}/file`,
-      formData,
-      {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      },
-    );
-    return response.data;
+  generateFinalPdf: async (id: string): Promise<DidGenerateFinalPdfResult> => {
+    const response = await api.post<
+      GovernedPdfAccessResponse & { degraded: boolean; generated: boolean }
+    >(`/dids/${id}/generate-final-pdf`);
+    return {
+      didId: response.data.entityId,
+      hasFinalPdf: response.data.hasFinalPdf,
+      availability: response.data.availability,
+      message: response.data.message,
+      fileKey: response.data.fileKey,
+      folderPath: response.data.folderPath,
+      originalName: response.data.originalName,
+      url: response.data.url,
+      degraded: response.data.degraded,
+      generated: response.data.generated,
+    };
+  },
+
+  downloadDraftPdf: async (id: string): Promise<Blob> => {
+    const response = await api.get(`/dids/${id}/draft-pdf`, {
+      responseType: 'blob',
+    });
+    return response.data as Blob;
   },
 
   getPdfAccess: async (id: string): Promise<DidPdfAccess> => {

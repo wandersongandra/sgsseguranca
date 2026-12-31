@@ -64,14 +64,17 @@ const listDidPeopleMock = jest.fn();
 const findCompaniesPaginatedMock = jest.fn();
 const findSitesPaginatedMock = jest.fn();
 
+const getPdfAccessMock = jest.fn();
+const generateFinalPdfMock = jest.fn();
+
 jest.mock('@/services/didsService', () => ({
   didsService: {
     findOne: (...args: unknown[]) => findDidOneMock(...args),
     listAllPeople: (...args: unknown[]) => listDidPeopleMock(...args),
     create: jest.fn(),
     update: jest.fn(),
-    getPdfAccess: jest.fn(),
-    attachFile: jest.fn(),
+    getPdfAccess: (...args: unknown[]) => getPdfAccessMock(...args),
+    generateFinalPdf: (...args: unknown[]) => generateFinalPdfMock(...args),
   },
   DID_STATUS_LABEL: {
     rascunho: 'Rascunho',
@@ -209,6 +212,54 @@ describe('DidForm — obra removida e carregamento tardio', () => {
       expect(
         screen.queryByRole('option', { name: 'Frente Desativada (removido)' }),
       ).not.toBeInTheDocument();
+    });
+  });
+
+  it('emite PDF final de DID arquivado via servidor ao imprimir, sem fallback local quando URL indisponível', async () => {
+    findSitesPaginatedMock.mockResolvedValue({
+      data: [{ id: 'site-1', nome: 'Frente Ativa', company_id: 'company-1' }],
+      lastPage: 1,
+    });
+    findDidOneMock.mockResolvedValue({
+      ...makeDidPayload('site-1', 'Frente Ativa'),
+      status: 'arquivado',
+      pdf_file_key: null,
+    });
+    getPdfAccessMock.mockResolvedValueOnce({
+      didId: 'did-1',
+      hasFinalPdf: false,
+      availability: 'not_emitted',
+      message: null,
+      fileKey: null,
+      folderPath: null,
+      originalName: null,
+      url: null,
+      degraded: false,
+    });
+    generateFinalPdfMock.mockResolvedValueOnce({
+      didId: 'did-1',
+      hasFinalPdf: true,
+      availability: 'registered_without_signed_url',
+      message: 'URL indisponível.',
+      fileKey: 'documents/c1/did/did-1/final.pdf',
+      folderPath: 'documents/c1/did/did-1',
+      originalName: 'final.pdf',
+      url: null,
+      degraded: true,
+      generated: true,
+    });
+
+    render(<DidForm id="did-1" />);
+
+    const printButton = await screen.findByRole('button', {
+      name: /Imprimir PDF/i,
+    });
+    await act(async () => {
+      fireEvent.click(printButton);
+    });
+
+    await waitFor(() => {
+      expect(generateFinalPdfMock).toHaveBeenCalledWith('did-1');
     });
   });
 });

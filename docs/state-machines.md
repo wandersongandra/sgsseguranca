@@ -138,6 +138,8 @@ RASCUNHO → ALINHADO → EXECUTADO → ARQUIVADO
     └─────────┴───────────┘
 ```
 
+A emissão do PDF final oficial exige status `ALINHADO`, `EXECUTADO` ou `ARQUIVADO` e ao menos um participante, sendo feita exclusivamente no servidor por `POST /dids/:id/generate-final-pdf` (idempotente; carrega o logo antes de emitir o token; promove `ALINHADO` para `EXECUTADO` ao emitir). Prévia em rascunho com marca d'água: `GET /dids/:id/draft-pdf`. A rota legada `POST /dids/:id/file` retorna `410 Gone`.
+
 ---
 
 ## RDO — Relatório Diário de Obras

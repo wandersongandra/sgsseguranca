@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { FileSearch, Save } from 'lucide-react';
+import { Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DidContextSection,
@@ -9,9 +9,6 @@ import {
   DidOperationalSection,
   DidParticipantsSection,
 } from '../../dashboard/dids/components/DidFormSections';
-import { base64ToPdfBlob } from '@/lib/pdf/pdfFile';
-import { generateDidPdf } from '@/lib/pdf/didGenerator';
-import type { Did } from '@/services/didsService';
 import type { User } from '@/services/usersService';
 
 type DidPreviewState = {
@@ -112,7 +109,6 @@ const initialState: DidPreviewState = {
 export function DidPreviewHarness() {
   const [values, setValues] = useState<DidPreviewState>(initialState);
   const [readOnly, setReadOnly] = useState(false);
-  const [openingPdf, setOpeningPdf] = useState(false);
 
   const filteredSites = useMemo(
     () => allSites.filter((site) => site.company_id === values.company_id),
@@ -132,50 +128,6 @@ export function DidPreviewHarness() {
     (company) => company.id === values.company_id,
   );
   const selectedSite = filteredSites.find((site) => site.id === values.site_id);
-  const selectedResponsible =
-    filteredUsers.find((user) => user.id === values.responsavel_id) || null;
-  const selectedParticipants = filteredUsers.filter((user) =>
-    values.participants.includes(user.id),
-  );
-
-  const previewDid = useMemo<Did>(
-    () => ({
-      id: 'preview-did',
-      titulo: values.titulo,
-      descricao: values.descricao,
-      data: values.data,
-      turno: values.turno,
-      frente_trabalho: values.frente_trabalho,
-      atividade_principal: values.atividade_principal,
-      atividades_planejadas: values.atividades_planejadas,
-      riscos_operacionais: values.riscos_operacionais,
-      controles_planejados: values.controles_planejados,
-      epi_epc_aplicaveis: values.epi_epc_aplicaveis,
-      observacoes: values.observacoes,
-      company_id: values.company_id,
-      site_id: values.site_id,
-      responsavel_id: values.responsavel_id,
-      participants: selectedParticipants,
-      status: readOnly ? 'arquivado' : 'executado',
-      created_at: '2026-04-15T07:15:00.000Z',
-      updated_at: '2026-04-15T07:45:00.000Z',
-      company: selectedCompany
-        ? { id: selectedCompany.id, razao_social: selectedCompany.razao_social }
-        : undefined,
-      site: selectedSite ? { id: selectedSite.id, nome: selectedSite.nome } : undefined,
-      responsavel: selectedResponsible
-        ? { id: selectedResponsible.id, nome: selectedResponsible.nome }
-        : undefined,
-    }),
-    [
-      readOnly,
-      selectedCompany,
-      selectedParticipants,
-      selectedResponsible,
-      selectedSite,
-      values,
-    ],
-  );
 
   const register = (name: string) => ({
     name,
@@ -207,27 +159,6 @@ export function DidPreviewHarness() {
     }));
   };
 
-  const handleOpenPdfPreview = async () => {
-    try {
-      setOpeningPdf(true);
-      const base64 = await generateDidPdf(previewDid, {
-        save: false,
-        output: 'base64',
-        draftWatermark: false,
-      });
-
-      if (!base64) {
-        return;
-      }
-
-      const fileUrl = URL.createObjectURL(base64ToPdfBlob(String(base64)));
-      window.open(fileUrl, '_blank', 'noopener,noreferrer');
-      setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000);
-    } finally {
-      setOpeningPdf(false);
-    }
-  };
-
   return (
     <div className="min-h-screen bg-[var(--component-shell-backdrop)] px-4 py-6 md:px-6">
       <div className="mx-auto mb-4 flex max-w-6xl items-center gap-3">
@@ -237,15 +168,6 @@ export function DidPreviewHarness() {
           onClick={() => setReadOnly((current) => !current)}
         >
           {readOnly ? 'Desbloquear visual' : 'Simular somente leitura'}
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          loading={openingPdf}
-          onClick={() => void handleOpenPdfPreview()}
-        >
-          {!openingPdf ? <FileSearch className="h-4 w-4" /> : null}
-          Abrir PDF de amostra
         </Button>
       </div>
 

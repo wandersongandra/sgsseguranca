@@ -28,6 +28,7 @@ const BACKEND_PDF_INVENTORY: readonly string[] = [
   'backend/src/shared/services/pdf-standard-jspdf.ts',
   'backend/src/modules/arrs/arr-official-pdf.ts',
   'backend/src/modules/dds/dds-official-pdf.ts',
+  'backend/src/modules/dids/did-official-pdf.ts',
   'backend/src/modules/pts/pt-official-pdf.ts',
   'backend/src/modules/checklists/checklist-official-pdf.ts',
   'backend/src/modules/checklists/checklists.service.ts',
