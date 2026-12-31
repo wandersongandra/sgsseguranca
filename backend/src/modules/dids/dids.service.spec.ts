@@ -583,6 +583,7 @@ describe('DidsService', () => {
         pdf_file_key: null,
         pdf_folder_path: null,
         pdf_original_name: null,
+        row_version: 0,
       } as unknown as Did;
     });
 
@@ -698,6 +699,7 @@ describe('DidsService', () => {
       pdf_file_key: null,
       pdf_folder_path: null,
       pdf_original_name: null,
+      row_version: 0,
     } as unknown as Did);
 
     const updateMetadata = jest.fn().mockResolvedValue({ affected: 1 });
@@ -926,9 +928,9 @@ describe('DidsService', () => {
         documentStorageService.downloadFileBuffer as jest.Mock
       ).mockRejectedValueOnce(new Error('NoSuchKey'));
 
-      await expect(service.generateFinalPdf('did-gen-1')).rejects.toBeInstanceOf(
-        ServiceUnavailableException,
-      );
+      await expect(
+        service.generateFinalPdf('did-gen-1'),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
       expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
     });
 
@@ -938,9 +940,9 @@ describe('DidsService', () => {
         new Error('grant unavailable'),
       );
 
-      await expect(service.generateFinalPdf('did-gen-1')).rejects.toBeInstanceOf(
-        ServiceUnavailableException,
-      );
+      await expect(
+        service.generateFinalPdf('did-gen-1'),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
       expect(
         documentStorageService.uploadFileWithCapability,
       ).not.toHaveBeenCalled();
@@ -950,16 +952,16 @@ describe('DidsService', () => {
       didRepository.findOne.mockResolvedValueOnce(
         readyDid({ status: DidStatus.RASCUNHO }),
       );
-      await expect(service.generateFinalPdf('did-gen-1')).rejects.toBeInstanceOf(
-        BadRequestException,
-      );
+      await expect(
+        service.generateFinalPdf('did-gen-1'),
+      ).rejects.toBeInstanceOf(BadRequestException);
 
       didRepository.findOne.mockResolvedValueOnce(
         readyDid({ participants: [] }),
       );
-      await expect(service.generateFinalPdf('did-gen-1')).rejects.toBeInstanceOf(
-        BadRequestException,
-      );
+      await expect(
+        service.generateFinalPdf('did-gen-1'),
+      ).rejects.toBeInstanceOf(BadRequestException);
       expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
     });
   });
@@ -1000,9 +1002,9 @@ describe('DidsService', () => {
         pdf_file_key: 'documents/company-1/did/did-final/did.pdf',
       } as unknown as Did);
 
-      await expect(service.generateDraftPdf('did-final')).rejects.toBeInstanceOf(
-        ConflictException,
-      );
+      await expect(
+        service.generateDraftPdf('did-final'),
+      ).rejects.toBeInstanceOf(ConflictException);
     });
   });
 });

@@ -76,10 +76,7 @@ describe('Compliance flows smoke', () => {
       }),
       getPdfAccess: jest.fn().mockResolvedValue(readyAccess),
     };
-    const controller = new DidsController(
-      didsService as never,
-      fileInspectionService as never,
-    );
+    const controller = new DidsController(didsService as never);
 
     const document = await controller.findOne(DOCUMENT_ID);
     const access = await controller.getPdfAccess(DOCUMENT_ID);
