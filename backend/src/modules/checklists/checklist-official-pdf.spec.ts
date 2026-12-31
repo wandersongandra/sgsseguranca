@@ -89,7 +89,11 @@ function assertVerificationFitsAndHasUrl(
 
 describe('checklist-official-pdf (servidor)', () => {
   it('mantém o tipo Sim / Não / N/A legível na coluna correspondente (cellWidth 30)', async () => {
-    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const doc = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: 'a4',
+    });
     applyStandardWinAnsiFallback(doc);
     const ctx = createStandardPdfContext(doc, PT_PDF_LAYOUT);
     const tableCalls: RecordedAutoTableCall[] = [];
@@ -341,9 +345,10 @@ describe('checklist-official-pdf (servidor)', () => {
     expect(text).toContain('Não Conforme');
     expect(text).not.toContain('Nao Conforme');
 
-    // Espelho exato de operationalTheme: danger [185,28,28] -> #b81c1c, success [27,94,62] -> #1b5e3e
+    // Espelho exato de operationalTheme (jsPDF arredonda RGB para 3 casas):
+    // danger [185,28,28] -> #b81c1c, success [27,94,62] -> #1b5e3d
     const colors = draws.map((d) => d.color.toLowerCase());
     expect(colors).toContain('#b81c1c');
-    expect(colors).toContain('#1b5e3e');
+    expect(colors).toContain('#1b5e3d');
   });
 });

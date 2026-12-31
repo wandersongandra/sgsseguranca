@@ -537,8 +537,7 @@ export async function generateOfficialChecklistPdf(
   options?: OfficialChecklistPdfOptions,
 ): Promise<{ buffer: Buffer; filename: string }> {
   const isDraft = options?.isDraft === true;
-  const code =
-    options?.code?.trim() || buildChecklistDocumentCode(checklist);
+  const code = options?.code?.trim() || buildChecklistDocumentCode(checklist);
   const validationUrl = isDraft
     ? ''
     : String(options?.validationUrl ?? '').trim();

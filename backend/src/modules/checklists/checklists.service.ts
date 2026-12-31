@@ -3855,7 +3855,7 @@ export class ChecklistsService {
       rawSignatures.map((sig) =>
         this.resolveChecklistSignatureForPdf(
           checklist.id,
-          sig as unknown as ChecklistPdfSignatureInput,
+          sig,
           options.strictEvidence,
         ),
       ),
