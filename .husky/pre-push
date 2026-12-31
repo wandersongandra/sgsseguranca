@@ -50,7 +50,7 @@ if echo "$CHANGED_FILES" | grep -E "^backend/src/dds/" >/dev/null 2>&1; then
   RUN_BACKEND_DDS=1
 fi
 
-if echo "$CHANGED_FILES" | grep -E "^frontend/(app/dashboard/dds/|components/DdsForm.tsx|services/ddsService.ts|lib/pdf-system/blueprints/ddsBlueprint(\\.test)?\\.ts)" >/dev/null 2>&1; then
+if echo "$CHANGED_FILES" | grep -E "^frontend/(app/dashboard/dds/|src/components/DdsForm.tsx|src/services/ddsService.ts)" >/dev/null 2>&1; then
   RUN_FRONTEND_DDS=1
 fi
 
@@ -61,7 +61,7 @@ fi
 
 if [ "$RUN_FRONTEND_DDS" -eq 1 ]; then
   echo "pre-push: executando smoke test DDS frontend..."
-  npm --prefix frontend test -- --runTestsByPath src/lib/pdf-system/blueprints/ddsBlueprint.test.ts
+  npm --prefix frontend test -- --runTestsByPath app/dashboard/dds/page.govPdf.test.tsx
 fi
 
 echo "pre-push: validacoes concluidas."
