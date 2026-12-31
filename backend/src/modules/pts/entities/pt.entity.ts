@@ -77,6 +77,7 @@ import { DocumentSite } from '../../sites/entities/site.entity';
 import { DocumentUser } from '../../users/entities/user.entity';
 import { Apr } from '../../aprs/entities/apr.entity';
 import { PtProrrogacao } from './pt-prorrogacao.entity';
+import { PtAccess } from './pt-acesso.entity';
 
 @Index('IDX_pts_company_created', ['company_id', 'created_at'])
 @Index('UQ_pts_company_numero', ['company_id', 'numero'], {
@@ -160,6 +161,9 @@ export class Pt extends BaseAuditEntity {
 
   @OneToMany(() => PtProrrogacao, (prorrogacao) => prorrogacao.pt)
   prorrogacoes?: PtProrrogacao[];
+
+  @OneToMany(() => PtAccess, (acesso) => acesso.pt)
+  acessos?: PtAccess[];
 
   @Column({ type: 'text', nullable: true })
   identificacao_espaco_confinado?: string | null;

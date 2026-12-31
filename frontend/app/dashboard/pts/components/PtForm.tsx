@@ -31,6 +31,7 @@ import {
   ClipboardCheck,
   FileText,
   ShieldCheck,
+  Users,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -54,6 +55,7 @@ import {
   isPtFocusTarget,
   type PtFocusTarget,
 } from './pt-approval-focus';
+import { canOpenPetVigiaLog } from './pet-vigia-helpers';
 import type {
   SophieDraftChecklistSuggestion,
   SophieDraftRiskSuggestion,
@@ -2116,13 +2118,24 @@ export function PtForm({ id }: PtFormProps) {
         }
         icon={<ShieldCheck className="h-5 w-5" />}
         actions={
-          <Link
-            href="/dashboard/pts"
-            className={cn(buttonVariants({ variant: 'outline' }), 'inline-flex items-center')}
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Voltar
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            {id && canOpenPetVigiaLog(currentPt, user?.id) ? (
+              <Link
+                href={`/dashboard/pts/${id}/vigia`}
+                className={cn(buttonVariants({ variant: 'outline' }), 'inline-flex items-center')}
+              >
+                <Users className="h-4 w-4" />
+                Controle do vigia
+              </Link>
+            ) : null}
+            <Link
+              href="/dashboard/pts"
+              className={cn(buttonVariants({ variant: 'outline' }), 'inline-flex items-center')}
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Voltar
+            </Link>
+          </div>
         }
       />
 

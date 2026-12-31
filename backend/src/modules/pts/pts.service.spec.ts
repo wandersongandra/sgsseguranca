@@ -3,6 +3,7 @@
   ConflictException,
   ForbiddenException,
   Logger,
+  NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import {
@@ -15,6 +16,7 @@ import {
 import { PtsService } from './pts.service';
 import { Pt, PtStatus } from './entities/pt.entity';
 import { PtProrrogacao } from './entities/pt-prorrogacao.entity';
+import { PtAccess } from './entities/pt-acesso.entity';
 import { Training } from '../trainings/entities/training.entity';
 import { Signature } from '../signatures/entities/signature.entity';
 import { Company } from '../companies/entities/company.entity';
@@ -158,6 +160,7 @@ describe('PtsService', () => {
   };
   let defaultScopedRepository: {
     exist: jest.Mock;
+    find: jest.Mock;
     count: jest.Mock;
     findOne: jest.Mock;
   };
@@ -238,6 +241,7 @@ describe('PtsService', () => {
     };
     defaultScopedRepository = {
       exist: jest.fn().mockResolvedValue(true),
+      find: jest.fn().mockResolvedValue([]),
       count: jest
         .fn()
         .mockImplementation((opts?: { where?: { id?: string[] } }) => {
@@ -280,6 +284,23 @@ describe('PtsService', () => {
                   save: jest.fn((input: unknown) =>
                     Promise.resolve({ id: 'prorr-1', ...(input as object) }),
                   ),
+                };
+              }
+              if (entity === PtAccess) {
+                const mockedRepo = getRepositoryMock(entity) as {
+                  create?: jest.Mock;
+                  save?: jest.Mock;
+                  find?: jest.Mock;
+                };
+                if (typeof mockedRepo?.save === 'function') {
+                  return mockedRepo;
+                }
+                return {
+                  create: jest.fn((input: unknown) => input),
+                  save: jest.fn((input: unknown) =>
+                    Promise.resolve({ id: 'acc-1', ...(input as object) }),
+                  ),
+                  find: jest.fn().mockResolvedValue([]),
                 };
               }
               if (entity === Signature) {
@@ -329,6 +350,9 @@ describe('PtsService', () => {
                 return Array.isArray(scopedPt?.prorrogacoes)
                   ? scopedPt.prorrogacoes
                   : [];
+              }
+              if (_sql.includes('pt_acessos')) {
+                return Array.isArray(scopedPt?.acessos) ? scopedPt.acessos : [];
               }
               return scopedPt ? [scopedPt] : [];
             }),
@@ -634,10 +658,14 @@ describe('PtsService', () => {
               ? Promise.resolve([{ user_id: 'user-1' }])
               : Promise.resolve([pt]),
           ),
-          getRepository: jest.fn(() => ({
-            create: jest.fn((input: Pt) => ({ ...input })),
-            save: jest.fn((input: Pt) => Promise.resolve(input)),
-          })),
+          getRepository: jest.fn((entity: unknown) =>
+            entity === PtAccess
+              ? { find: jest.fn().mockResolvedValue([]) }
+              : {
+                  create: jest.fn((input: Pt) => ({ ...input })),
+                  save: jest.fn((input: Pt) => Promise.resolve(input)),
+                },
+          ),
         } as unknown as EntityManager;
         return callback(lockedManager);
       },
@@ -3220,10 +3248,14 @@ describe('PtsService', () => {
         query: jest.fn((sql: string) =>
           Promise.resolve(sql.includes('pt_executantes') ? [] : [lockedPt]),
         ),
-        getRepository: jest.fn(() => ({
-          create: jest.fn((input: Pt) => input),
-          save,
-        })),
+        getRepository: jest.fn((entity: unknown) =>
+          entity === PtAccess
+            ? { find: jest.fn().mockResolvedValue([]) }
+            : {
+                create: jest.fn((input: Pt) => input),
+                save,
+              },
+        ),
       };
       (
         ptsRepository as unknown as {
@@ -3294,10 +3326,14 @@ describe('PtsService', () => {
         query: jest.fn((sql: string) =>
           Promise.resolve(sql.includes('pt_executantes') ? [] : [pt]),
         ),
-        getRepository: jest.fn(() => ({
-          create: jest.fn((input: Pt) => input),
-          save: jest.fn().mockRejectedValue(new Error('db down')),
-        })),
+        getRepository: jest.fn((entity: unknown) =>
+          entity === PtAccess
+            ? { find: jest.fn().mockResolvedValue([]) }
+            : {
+                create: jest.fn((input: Pt) => input),
+                save: jest.fn().mockRejectedValue(new Error('db down')),
+              },
+        ),
       };
       (
         ptsRepository as unknown as {
@@ -4192,10 +4228,14 @@ describe('PtsService', () => {
         query: jest.fn((sql: string) =>
           Promise.resolve(sql.includes('pt_executantes') ? [] : [lockedPt]),
         ),
-        getRepository: jest.fn(() => ({
-          create: jest.fn((input: Pt) => input),
-          save,
-        })),
+        getRepository: jest.fn((entity: unknown) =>
+          entity === PtAccess
+            ? { find: jest.fn().mockResolvedValue([]) }
+            : {
+                create: jest.fn((input: Pt) => input),
+                save,
+              },
+        ),
       };
       (
         ptsRepository as unknown as {
@@ -4262,10 +4302,14 @@ describe('PtsService', () => {
         async (callback: (manager: unknown) => Promise<unknown>) =>
           callback({
             query: jest.fn().mockResolvedValue([pt]),
-            getRepository: jest.fn(() => ({
-              create: jest.fn((input: Pt) => input),
-              save: managerSave,
-            })),
+            getRepository: jest.fn((entity: unknown) =>
+              entity === PtAccess
+                ? { find: jest.fn().mockResolvedValue([]) }
+                : {
+                    create: jest.fn((input: Pt) => input),
+                    save: managerSave,
+                  },
+            ),
           }),
       );
 
@@ -4324,10 +4368,14 @@ describe('PtsService', () => {
         async (callback: (manager: unknown) => Promise<unknown>) =>
           callback({
             query: jest.fn().mockResolvedValue([pt]),
-            getRepository: jest.fn(() => ({
-              create: jest.fn((input: Pt) => input),
-              save: managerSave,
-            })),
+            getRepository: jest.fn((entity: unknown) =>
+              entity === PtAccess
+                ? { find: jest.fn().mockResolvedValue([]) }
+                : {
+                    create: jest.fn((input: Pt) => input),
+                    save: managerSave,
+                  },
+            ),
           }),
       );
 
@@ -4357,10 +4405,14 @@ describe('PtsService', () => {
       } as unknown as Pt;
       const manager = {
         query: jest.fn().mockResolvedValue([pt]),
-        getRepository: jest.fn(() => ({
-          create: jest.fn((input: Pt) => input),
-          save: jest.fn((input: Pt) => Promise.resolve(input)),
-        })),
+        getRepository: jest.fn((entity: unknown) =>
+          entity === PtAccess
+            ? { find: jest.fn().mockResolvedValue([]) }
+            : {
+                create: jest.fn((input: Pt) => input),
+                save: jest.fn((input: Pt) => Promise.resolve(input)),
+              },
+        ),
       };
       ptsRepository.findOne.mockResolvedValue(pt);
       (
@@ -5103,6 +5155,322 @@ describe('PtsService', () => {
         motivo_encerramento: 'Atividades concluídas',
       });
       expect(finalized.status).toBe(PtStatus.ENCERRADA);
+    });
+
+    it('controla log de entradas e saídas do vigia (regras NR-33, correções, hora do servidor, fechamento e multi-tenant)', async () => {
+      setupPetDependencies();
+      const accessRows: PtAccess[] = [];
+      let accessSeq = 0;
+      const inicio = new Date(Date.now() - 3_600_000);
+      const fim = new Date(Date.now() + 5 * 3_600_000);
+      const baseApprovedPet = buildValidPetEntity({
+        status: PtStatus.APROVADA,
+        data_hora_inicio: inicio,
+        data_hora_fim: fim,
+      });
+
+      const accessRepoMock = {
+        find: jest.fn(() =>
+          Promise.resolve(
+            accessRows.map((row) => ({
+              ...row,
+              executante:
+                row.executante_id === 'exec-1'
+                  ? {
+                      id: 'exec-1',
+                      nome: 'Marcos Executor',
+                      funcao: 'Soldador',
+                    }
+                  : null,
+              registrado_por:
+                row.registrado_por_id === 'vig-1'
+                  ? { id: 'vig-1', nome: 'Bruno Vigia', funcao: 'Vigia' }
+                  : {
+                      id: 'sup-1',
+                      nome: 'Carlos Supervisor',
+                      funcao: 'Supervisor',
+                    },
+            })),
+          ),
+        ),
+        create: jest.fn((input: Partial<PtAccess>) => input),
+        save: jest.fn((input: Partial<PtAccess>) => {
+          const persisted = {
+            ...input,
+            id: `acesso-${++accessSeq}`,
+            registrado_em:
+              input.registrado_em instanceof Date
+                ? input.registrado_em
+                : new Date(),
+          } as PtAccess;
+          accessRows.push(persisted);
+          return Promise.resolve(persisted);
+        }),
+      };
+
+      const baseImpl = getRepositoryMock.getMockImplementation();
+      getRepositoryMock.mockImplementation((entity: unknown) => {
+        if (entity === PtAccess) return accessRepoMock;
+        return baseImpl ? baseImpl(entity) : defaultScopedRepository;
+      });
+      ptsRepository.findOne.mockImplementation((options?: unknown) => {
+        const where = (options as { where?: { company_id?: string } })?.where;
+        if (where?.company_id && where.company_id !== 'company-1') {
+          return Promise.resolve(null);
+        }
+        return Promise.resolve({
+          ...baseApprovedPet,
+          acessos: [...accessRows],
+        });
+      });
+
+      // Quem não é vigia nem supervisor da PET recebe 403
+      await expect(
+        service.recordAccessEvent(
+          'pet-1',
+          { tipo: 'entrada', executante_id: 'exec-1' },
+          'exec-1',
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Trabalhador fora da PET recebe 400
+      await expect(
+        service.recordAccessEvent(
+          'pet-1',
+          { tipo: 'entrada', executante_id: 'outro-worker' },
+          'vig-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // Saída quando está fora é recusada
+      await expect(
+        service.recordAccessEvent(
+          'pet-1',
+          { tipo: 'saida', executante_id: 'exec-1' },
+          'vig-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // Vigia registra entrada -> headcount = 1 e carimbo do servidor recente
+      const afterEntry = await service.recordAccessEvent(
+        'pet-1',
+        { tipo: 'entrada', executante_id: 'exec-1', observacao: 'Início' },
+        'vig-1',
+      );
+      expect(afterEntry.resumo.headcount).toBe(1);
+      expect(afterEntry.resumo.dentro).toHaveLength(1);
+      expect(afterEntry.acessos[0].registrado_por_id).toBe('vig-1');
+      expect(
+        Math.abs(
+          Date.now() - new Date(afterEntry.acessos[0].registrado_em).getTime(),
+        ),
+      ).toBeLessThan(15_000);
+
+      // Entrar duas vezes é recusado
+      await expect(
+        service.recordAccessEvent(
+          'pet-1',
+          { tipo: 'entrada', executante_id: 'exec-1' },
+          'vig-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // Encerrar enquanto há gente dentro é recusado sem expor nomes
+      let finalizeErr: unknown;
+      try {
+        await service.finalize('pet-1', 'sup-1', {
+          condicao_area: 'Limpa e liberada',
+          motivo_encerramento: 'Atividades concluídas',
+        });
+      } catch (err) {
+        finalizeErr = err;
+      }
+      expect(finalizeErr).toBeInstanceOf(BadRequestException);
+      expect((finalizeErr as Error).message).toContain(
+        '1 trabalhador dentro do espaço confinado',
+      );
+      expect((finalizeErr as Error).message).not.toContain('Marcos Executor');
+
+      // Supervisor não listado como vigia recebe 403 com orientação NR-33 33.3.3 g
+      await expect(
+        service.recordAccessEvent(
+          'pet-1',
+          { tipo: 'parada', motivo: 'Supervisor tentando registrar' },
+          'sup-1',
+        ),
+      ).rejects.toThrow(/NR-33 33\.3\.3 g/);
+
+      // Parada e retomada pelo vigia; abandono bloqueia retomada, anulação e cancelamento/encerramento com trabalhador dentro
+      await service.recordAccessEvent(
+        'pet-1',
+        { tipo: 'parada', motivo: 'Intervalo' },
+        'vig-1',
+      );
+      await service.recordAccessEvent('pet-1', { tipo: 'retomada' }, 'vig-1');
+      await service.recordAccessEvent(
+        'pet-1',
+        { tipo: 'abandono', motivo: 'Alarme' },
+        'vig-1',
+      );
+      await expect(
+        service.recordAccessEvent(
+          'pet-1',
+          { tipo: 'entrada', executante_id: 'exec-1' },
+          'vig-1',
+        ),
+      ).rejects.toThrow(/nova PET/i);
+      await expect(
+        service.recordAccessEvent('pet-1', { tipo: 'retomada' }, 'vig-1'),
+      ).rejects.toThrow(/não pode ser retomada/i);
+
+      // Cancelar (reject) com trabalhador dentro é recusado sem expor nomes
+      let cancelErr: unknown;
+      try {
+        await service.reject('pet-1', 'sup-1', 'Cancelar emergência');
+      } catch (err) {
+        cancelErr = err;
+      }
+      expect(cancelErr).toBeInstanceOf(BadRequestException);
+      expect((cancelErr as Error).message).toContain(
+        '1 trabalhador dentro do espaço confinado',
+      );
+      expect((cancelErr as Error).message).toContain('antes de cancelar');
+      expect((cancelErr as Error).message).not.toContain('Marcos Executor');
+
+      // Saída durante abandono funciona e zera contagem
+      const afterExit = await service.recordAccessEvent(
+        'pet-1',
+        { tipo: 'saida', executante_id: 'exec-1' },
+        'vig-1',
+      );
+      expect(afterExit.resumo.headcount).toBe(0);
+
+      // Correção anula a saída (evento continua armazenado) e trabalhador volta para dentro
+      const corrSnapshot = await service.recordAccessEvent(
+        'pet-1',
+        {
+          tipo: 'correcao',
+          referencia_acesso_id: afterExit.acessos.at(-1)!.id,
+          motivo: 'Saída digitada antes da subida',
+        },
+        'vig-1',
+      );
+      expect(corrSnapshot.resumo.headcount).toBe(1);
+      expect(corrSnapshot.acessos.some((a) => a.tipo === 'correcao')).toBe(
+        true,
+      );
+
+      // Registra saída real; encerramento após abandono recusa outro motivo e aceita "Condição não prevista"
+      await service.recordAccessEvent(
+        'pet-1',
+        { tipo: 'saida', executante_id: 'exec-1' },
+        'vig-1',
+      );
+      await expect(
+        service.finalize('pet-1', 'sup-1', {
+          condicao_area: 'Limpa e liberada',
+          motivo_encerramento: 'Atividades concluídas',
+        }),
+      ).rejects.toThrow(/Condição não prevista/);
+
+      const finalizedOk = await service.finalize('pet-1', 'sup-1', {
+        condicao_area: 'Limpa e liberada',
+        motivo_encerramento: 'Condição não prevista',
+      });
+      expect(finalizedOk.status).toBe(PtStatus.ENCERRADA);
+
+      // Fora da janela de validade ou após expirar recusa novas entradas/paradas
+      baseApprovedPet.status = PtStatus.EXPIRADA;
+      baseApprovedPet.data_hora_fim = new Date(Date.now() - 60_000);
+      await expect(
+        service.recordAccessEvent(
+          'pet-1',
+          { tipo: 'parada', motivo: 'Fora do prazo' },
+          'vig-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.recordAccessEvent(
+          'pet-1',
+          { tipo: 'entrada', executante_id: 'exec-1' },
+          'vig-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // Outro tenant não vê nem registra acesso
+      (tenantService.getTenantId as jest.Mock).mockReturnValue('company-other');
+      (tenantService.getContext as jest.Mock).mockReturnValue({
+        companyId: 'company-other',
+        siteScope: 'all',
+        isSuperAdmin: false,
+      });
+      await expect(service.getAccessLog('pet-1')).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(
+        service.recordAccessEvent(
+          'pet-1',
+          { tipo: 'parada', motivo: 'Outro tenant' },
+          'vig-1',
+        ),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('falha ruidosamente quando o repositório PtAccess não está disponível (sem fallback vazio)', async () => {
+      setupPetDependencies();
+      const baseImpl = getRepositoryMock.getMockImplementation();
+      getRepositoryMock.mockImplementation((entity: unknown) => {
+        if (entity === PtAccess) return {};
+        return baseImpl ? baseImpl(entity) : defaultScopedRepository;
+      });
+      ptsRepository.findOne.mockResolvedValue(
+        buildValidPetEntity({ status: PtStatus.APROVADA }),
+      );
+      await expect(service.findOne('pet-1')).rejects.toThrow();
+    });
+
+    it('permite cancelar PET com 0 trabalhadores dentro e PT comum permanece inalterada', async () => {
+      setupPetDependencies();
+      const emptyPet = buildValidPetEntity({
+        status: PtStatus.APROVADA,
+        data_hora_inicio: new Date(Date.now() - 3_600_000),
+        data_hora_fim: new Date(Date.now() + 3_600_000),
+      });
+      ptsRepository.findOne.mockResolvedValue(emptyPet);
+      const baseImpl = getRepositoryMock.getMockImplementation();
+      getRepositoryMock.mockImplementation((entity: unknown) => {
+        if (entity === PtAccess) {
+          return { find: jest.fn().mockResolvedValue([]) };
+        }
+        return baseImpl ? baseImpl(entity) : defaultScopedRepository;
+      });
+
+      const canceledPet = await service.reject(
+        'pet-1',
+        'sup-1',
+        'Cancelada sem ninguém dentro',
+      );
+      expect(canceledPet.status).toBe(PtStatus.CANCELADA);
+
+      const ordinaryPt = {
+        ...emptyPet,
+        id: 'pt-comum-1',
+        espaco_confinado: false,
+      };
+      ptsRepository.findOne.mockResolvedValue(ordinaryPt);
+      const canceledOrdinary = await service.reject(
+        'pt-comum-1',
+        'sup-1',
+        'Cancelamento comum',
+      );
+      expect(canceledOrdinary.status).toBe(PtStatus.CANCELADA);
+    });
+
+    it('PtAccess protege pt contra remoção em cascata com orphanedRowAction disable', () => {
+      const relation = getMetadataArgsStorage().relations.find(
+        (rel) => rel.target === PtAccess && rel.propertyName === 'pt',
+      );
+      expect(relation?.options?.orphanedRowAction).toBe('disable');
     });
   });
 });

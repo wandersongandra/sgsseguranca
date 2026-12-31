@@ -201,6 +201,7 @@ export const navigationItems: readonly NavigationItem[] = [
     href: '/dashboard/pts',
     icon: FileLock2,
     section: 'operacao',
+    permission: Permission.CAN_VIEW_PT,
     surfaces: all,
     priority: 4,
     description: 'Permissões de trabalho e bloqueios',

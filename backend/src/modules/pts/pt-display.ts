@@ -257,7 +257,8 @@ export function getAtmosphericReadingViolations(
   return violations;
 }
 
-function formatBrDecimal(value: number, minOneDecimal = false): string {
+export function formatBrDecimal(value: number, minOneDecimal = false): string {
+  if (!Number.isFinite(value)) return '-';
   const text =
     minOneDecimal && Number.isInteger(value * 10)
       ? value.toFixed(1)
@@ -273,4 +274,374 @@ export function formatPetAirLimitsSummary(
       ? 'inflamáveis 0% do LIE'
       : `inflamáveis abaixo de ${formatBrDecimal(limits.maxLelPercent)}% do LIE`;
   return `O₂ de ${formatBrDecimal(limits.o2MinPercent, true)}% a ${formatBrDecimal(limits.o2MaxPercent, true)}% · ${lelText} · CO até ${formatBrDecimal(limits.maxCoPpm)} ppm · H₂S até ${formatBrDecimal(limits.maxH2sPpm)} ppm`;
+}
+
+export type PtAccessTipoLike =
+  'entrada' | 'saida' | 'parada' | 'retomada' | 'abandono' | 'correcao';
+
+export type PtAccessPersonLike = {
+  id: string;
+  nome?: string | null;
+  funcao?: string | null;
+};
+
+export type PtAccessLike = {
+  id: string;
+  pt_id?: string | null;
+  tipo: PtAccessTipoLike;
+  executante_id?: string | null;
+  executante?: PtAccessPersonLike | null;
+  registrado_por_id?: string | null;
+  registrado_por?: PtAccessPersonLike | null;
+  referencia_acesso_id?: string | null;
+  motivo?: string | null;
+  observacao?: string | null;
+  registrado_em: Date | string;
+};
+
+export type PetAccessInsideWorker = {
+  executante_id: string;
+  nome: string;
+  funcao: string | null;
+  entrada_em: string;
+  ultimo_acesso_id: string;
+};
+
+export type PetAccessStopInterval = {
+  tipo: 'parada' | 'abandono';
+  inicio_em: string;
+  fim_em: string | null;
+  motivo: string;
+  duracao_minutos: number | null;
+};
+
+export type PetAccessCorrectionInfo = {
+  id: string;
+  motivo: string;
+  registrado_em: string;
+  registrado_por_nome: string;
+};
+
+export type PetExtensionPrefill = {
+  intervalos_parada_retomada: string;
+  continuidade_e_substituicoes: string;
+};
+
+export type PetAccessComputedState = {
+  operacaoStatus: 'aberta' | 'parada' | 'abandono';
+  hasAbandono: boolean;
+  dentro: PetAccessInsideWorker[];
+  headcount: number;
+  intervalosParadaRetomada: PetAccessStopInterval[];
+  correctionByTargetId: Map<string, PetAccessCorrectionInfo>;
+  entriesByWorkerId: Map<string, number>;
+  exitsByWorkerId: Map<string, number>;
+  entradasTotal: number;
+  saidasTotal: number;
+  activeCount: number;
+  totalEvents: number;
+};
+
+export function getPetAccessTypeLabel(tipo?: string | null): string {
+  switch (tipo) {
+    case 'entrada':
+      return 'Entrada';
+    case 'saida':
+      return 'Saída';
+    case 'parada':
+      return 'Parada';
+    case 'retomada':
+      return 'Retomada';
+    case 'abandono':
+      return 'Abandono';
+    case 'correcao':
+      return 'Correção';
+    default:
+      return 'Registro';
+  }
+}
+
+function toTimestampIso(value: Date | string): string {
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? '' : value.toISOString();
+  }
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toISOString();
+}
+
+function toTimestampMs(value: Date | string): number {
+  const parsed = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(parsed.getTime()) ? 0 : parsed.getTime();
+}
+
+export function sortPetAccessesChronologically<T extends PtAccessLike>(
+  acessos: readonly T[],
+): T[] {
+  return [...acessos].sort((a, b) => {
+    const diff =
+      toTimestampMs(a.registrado_em) - toTimestampMs(b.registrado_em);
+    return diff !== 0 ? diff : a.id.localeCompare(b.id);
+  });
+}
+
+function buildCorrectionMap(
+  ordered: readonly PtAccessLike[],
+): Map<string, PetAccessCorrectionInfo> {
+  const map = new Map<string, PetAccessCorrectionInfo>();
+  for (const event of ordered) {
+    if (event.tipo !== 'correcao' || !event.referencia_acesso_id) continue;
+    map.set(event.referencia_acesso_id, {
+      id: event.id,
+      motivo: (event.motivo || '').trim(),
+      registrado_em: toTimestampIso(event.registrado_em),
+      registrado_por_nome:
+        event.registrado_por?.nome?.trim() || 'Não identificado',
+    });
+  }
+  return map;
+}
+
+type MutableAccessState = {
+  operacaoStatus: 'aberta' | 'parada' | 'abandono';
+  hasAbandono: boolean;
+  insideMap: Map<string, PetAccessInsideWorker>;
+  intervalos: PetAccessStopInterval[];
+  openStop: PetAccessStopInterval | null;
+  entriesByWorkerId: Map<string, number>;
+  exitsByWorkerId: Map<string, number>;
+  entradasTotal: number;
+  saidasTotal: number;
+  activeCount: number;
+};
+
+function closeOpenStopInterval(
+  state: MutableAccessState,
+  endIso: string,
+): void {
+  if (!state.openStop) return;
+  const startMs = toTimestampMs(state.openStop.inicio_em);
+  const endMs = toTimestampMs(endIso);
+  state.openStop.fim_em = endIso;
+  state.openStop.duracao_minutos =
+    endMs >= startMs ? Math.round((endMs - startMs) / 60_000) : 0;
+  state.intervalos.push(state.openStop);
+  state.openStop = null;
+}
+
+function applyEntryEvent(
+  state: MutableAccessState,
+  event: PtAccessLike,
+  workerMap: Map<string, PtAccessPersonLike>,
+): void {
+  if (!event.executante_id) return;
+  const worker = workerMap.get(event.executante_id) ?? event.executante;
+  state.insideMap.set(event.executante_id, {
+    executante_id: event.executante_id,
+    nome: worker?.nome?.trim() || 'Trabalhador autorizado',
+    funcao: worker?.funcao?.trim() || null,
+    entrada_em: toTimestampIso(event.registrado_em),
+    ultimo_acesso_id: event.id,
+  });
+  state.entradasTotal += 1;
+  state.entriesByWorkerId.set(
+    event.executante_id,
+    (state.entriesByWorkerId.get(event.executante_id) ?? 0) + 1,
+  );
+}
+
+function applyExitEvent(state: MutableAccessState, event: PtAccessLike): void {
+  if (!event.executante_id) return;
+  state.insideMap.delete(event.executante_id);
+  state.saidasTotal += 1;
+  state.exitsByWorkerId.set(
+    event.executante_id,
+    (state.exitsByWorkerId.get(event.executante_id) ?? 0) + 1,
+  );
+}
+
+function applyActiveEvent(
+  state: MutableAccessState,
+  event: PtAccessLike,
+  workerMap: Map<string, PtAccessPersonLike>,
+): void {
+  state.activeCount += 1;
+  const eventIso = toTimestampIso(event.registrado_em);
+  if (event.tipo === 'entrada') {
+    applyEntryEvent(state, event, workerMap);
+  } else if (event.tipo === 'saida') {
+    applyExitEvent(state, event);
+  } else if (event.tipo === 'parada' || event.tipo === 'abandono') {
+    closeOpenStopInterval(state, eventIso);
+    state.openStop = {
+      tipo: event.tipo,
+      inicio_em: eventIso,
+      fim_em: null,
+      motivo: (event.motivo || '').trim() || 'Não informado',
+      duracao_minutos: null,
+    };
+    state.operacaoStatus = event.tipo;
+    if (event.tipo === 'abandono') {
+      state.hasAbandono = true;
+    }
+  } else if (event.tipo === 'retomada') {
+    if (state.operacaoStatus === 'abandono') {
+      return;
+    }
+    closeOpenStopInterval(state, eventIso);
+    state.operacaoStatus = 'aberta';
+  }
+}
+
+export function computePetAccessState(
+  acessos: readonly PtAccessLike[],
+  workers: readonly PtAccessPersonLike[] = [],
+): PetAccessComputedState {
+  const ordered = sortPetAccessesChronologically(acessos);
+  const correctionByTargetId = buildCorrectionMap(ordered);
+  const workerMap = new Map(workers.map((w) => [w.id, w]));
+
+  const state: MutableAccessState = {
+    operacaoStatus: 'aberta',
+    hasAbandono: false,
+    insideMap: new Map(),
+    intervalos: [],
+    openStop: null,
+    entriesByWorkerId: new Map(),
+    exitsByWorkerId: new Map(),
+    entradasTotal: 0,
+    saidasTotal: 0,
+    activeCount: 0,
+  };
+
+  for (const event of ordered) {
+    if (event.tipo === 'correcao' || correctionByTargetId.has(event.id)) {
+      continue;
+    }
+    applyActiveEvent(state, event, workerMap);
+  }
+
+  const intervalosParadaRetomada = state.openStop
+    ? [...state.intervalos, state.openStop]
+    : state.intervalos;
+
+  return {
+    operacaoStatus: state.operacaoStatus,
+    hasAbandono: state.hasAbandono,
+    dentro: Array.from(state.insideMap.values()),
+    headcount: state.insideMap.size,
+    intervalosParadaRetomada,
+    correctionByTargetId,
+    entriesByWorkerId: state.entriesByWorkerId,
+    exitsByWorkerId: state.exitsByWorkerId,
+    entradasTotal: state.entradasTotal,
+    saidasTotal: state.saidasTotal,
+    activeCount: state.activeCount,
+    totalEvents: ordered.length,
+  };
+}
+
+function formatSaoPauloTimeShort(value: string): string {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(parsed);
+}
+
+function formatSaoPauloDateTimeShort(value: string): string {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+    .format(parsed)
+    .replace(',', '');
+}
+
+export function buildPetExtensionPrefill(
+  acessos: readonly PtAccessLike[],
+  workers: readonly PtAccessPersonLike[] = [],
+): PetExtensionPrefill {
+  if (acessos.length === 0) {
+    return {
+      intervalos_parada_retomada: '',
+      continuidade_e_substituicoes: '',
+    };
+  }
+
+  const summary = computePetAccessState(acessos, workers);
+  const intervalosText =
+    summary.intervalosParadaRetomada.length > 0
+      ? summary.intervalosParadaRetomada
+          .map((item) => {
+            const inicio = formatSaoPauloDateTimeShort(item.inicio_em);
+            if (item.tipo === 'abandono' && !item.fim_em) {
+              return `Abandono ${inicio} (${item.motivo})`;
+            }
+            const label = item.tipo === 'abandono' ? 'Abandono' : 'Parada';
+            const fim = item.fim_em
+              ? formatSaoPauloTimeShort(item.fim_em)
+              : 'em aberto';
+            return `${label} ${inicio}–${fim} (${item.motivo})`;
+          })
+          .join('; ')
+      : 'Nenhuma parada ou abandono registrado até o momento.';
+
+  const workerNames = resolveWorkerNamesFromEvents(acessos, workers);
+  const perWorker = Array.from(summary.entriesByWorkerId.entries()).map(
+    ([workerId, entries]) => {
+      const exits = summary.exitsByWorkerId.get(workerId) ?? 0;
+      const name = workerNames.get(workerId) || 'Trabalhador autorizado';
+      return `${name} (${formatCountLabel(entries, 'entrada', 'entradas')}, ${formatCountLabel(exits, 'saída', 'saídas')})`;
+    },
+  );
+  const movementSummary = [
+    formatCountLabel(
+      summary.entradasTotal,
+      'entrada registrada',
+      'entradas registradas',
+    ),
+    formatCountLabel(
+      summary.saidasTotal,
+      'saída registrada',
+      'saídas registradas',
+    ),
+    formatCountLabel(
+      summary.headcount,
+      'trabalhador dentro no momento',
+      'trabalhadores dentro no momento',
+    ),
+  ].join(', ');
+
+  const continuidadeText =
+    perWorker.length > 0
+      ? `${movementSummary}. Movimentação nominal: ${perWorker.join('; ')}.`
+      : `${movementSummary}.`;
+
+  return {
+    intervalos_parada_retomada: intervalosText,
+    continuidade_e_substituicoes: continuidadeText,
+  };
+}
+
+function resolveWorkerNamesFromEvents(
+  acessos: readonly PtAccessLike[],
+  workers: readonly PtAccessPersonLike[],
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const w of workers) {
+    if (w.id && w.nome?.trim()) map.set(w.id, w.nome.trim());
+  }
+  for (const item of acessos) {
+    if (item.executante_id && item.executante?.nome?.trim()) {
+      map.set(item.executante_id, item.executante.nome.trim());
+    }
+  }
+  return map;
 }

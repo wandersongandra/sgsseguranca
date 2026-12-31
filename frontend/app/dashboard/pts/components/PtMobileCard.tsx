@@ -1,11 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowRight, Download, FileText, Mail, Pencil, Printer, Trash2 } from 'lucide-react';
+import { ArrowRight, Download, FileText, Mail, Pencil, Printer, Trash2, Users } from 'lucide-react';
 import { ptBR } from 'date-fns/locale';
 import { Pt, PtApprovalBlockedPayload } from '@/services/ptsService';
 import { useAuth } from '@/context/AuthContext';
 import { Permission } from '@/lib/permissions';
+import { canOpenPetVigiaLog } from './pet-vigia-helpers';
 import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -81,10 +82,11 @@ export function PtMobileCard({
   onEmitGovernedPdf,
   emittingPdfId,
 }: Props) {
-  const { hasPermission } = useAuth();
+  const { user, hasPermission } = useAuth();
   const canManage = hasPermission(Permission.CAN_MANAGE_PT);
   const canMail = hasPermission(Permission.CAN_MANAGE_MAIL);
   const canApprove = hasPermission(Permission.CAN_APPROVE_PT);
+  const showVigiaLink = canOpenPetVigiaLog(pt, user?.id);
   const pending = pt.status === 'Pendente';
   const finalizable = pt.status === 'Aprovada' || pt.status === 'Expirada';
   const canEmitGovernedPdf =
@@ -195,6 +197,14 @@ export function PtMobileCard({
           >
             Prorrogar
           </Button>
+        ) : null}
+        {showVigiaLink ? (
+          <Link
+            href={`/dashboard/pts/${pt.id}/vigia`}
+            className={cn(buttonVariants({ variant: 'outline' }), 'min-h-11')}
+          >
+            <Users className="h-4 w-4" /> Controle do vigia
+          </Link>
         ) : null}
         {canMail ? (
           <Button

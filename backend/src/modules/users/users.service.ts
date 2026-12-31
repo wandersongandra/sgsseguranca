@@ -445,6 +445,7 @@ export class UsersService {
           LEFT JOIN pt_supervisores_entrada supervisor ON supervisor.pt_id = pt.id
           LEFT JOIN pt_vigias vigia ON vigia.pt_id = pt.id
           LEFT JOIN pt_prorrogacoes prorrogacao ON prorrogacao.pt_id = pt.id
+          LEFT JOIN pt_acessos acesso ON acesso.pt_id = pt.id
           WHERE pt.company_id = $2
             AND pt.deleted_at IS NULL
             AND (
@@ -455,6 +456,8 @@ export class UsersService {
               OR supervisor.user_id = $1
               OR vigia.user_id = $1
               OR prorrogacao.prorrogado_por_id = $1
+              OR acesso.registrado_por_id = $1
+              OR acesso.executante_id = $1
             )
         `,
         params: [userId, tenantId],

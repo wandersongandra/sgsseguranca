@@ -917,13 +917,22 @@ export function usePts() {
   );
 
   const handleFinalize = useCallback(
-    (id: string) => {
+    async (id: string) => {
       const target = pts.find((pt) => pt.id === id) ?? null;
       if (!target) {
         toast.error('PT não encontrada para encerramento.');
         return;
       }
-      setClosingPt(target);
+      if (!target.espaco_confinado) {
+        setClosingPt(target);
+        return;
+      }
+      try {
+        const full = await ptsService.findOne(id);
+        setClosingPt(full);
+      } catch (error) {
+        handleApiError(error, 'PET');
+      }
     },
     [pts],
   );

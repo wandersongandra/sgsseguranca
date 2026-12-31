@@ -36,6 +36,8 @@ import {
   PtEvidencePhotoFase,
 } from './entities/pt.entity';
 import { PtProrrogacao } from './entities/pt-prorrogacao.entity';
+import { PtAccess } from './entities/pt-acesso.entity';
+import { CreatePtAccessDto } from './dto/create-pt-access.dto';
 import {
   cleanupUploadedFile,
   storageKeyFingerprint,
@@ -104,10 +106,20 @@ import {
   type PtPdfSource,
 } from './pt-official-pdf';
 import {
+  buildPetExtensionPrefill,
+  computePetAccessState,
   getAtmosphericReadingViolations,
   resolvePetLimits,
+  sortPetAccessesChronologically,
   type PetEffectiveLimits,
 } from './pt-display';
+import {
+  assertPetAccessRecordingAllowed,
+  assertPetCloseReasonAfterAbandono,
+  assertPetNoWorkersInsideOnCancel,
+  assertPetNoWorkersInsideOnClose,
+  validateAndBuildPetAccessRecord,
+} from './pet-access.rules';
 import {
   assertPetExtensionWindow,
   assertValidPetApprovalRuleSettings,
@@ -1126,6 +1138,7 @@ export class PtsService {
     }
 
     const [data, total] = await qb.getManyAndCount();
+    await this.hydratePetTeamIdsForListings(data);
     return toOffsetPage(data, total, page, limit);
   }
 
@@ -1258,6 +1271,7 @@ export class PtsService {
     }
 
     const [data, total] = await qb.getManyAndCount();
+    await this.hydratePetTeamIdsForListings(data);
     return toOffsetPage(data, total, page, limit);
   }
 
@@ -1340,6 +1354,7 @@ export class PtsService {
     }
 
     const rows = await qb.getMany();
+    await this.hydratePetTeamIdsForListings(rows);
     return toCursorPaginatedResponse({
       rows,
       limit,
@@ -1388,8 +1403,69 @@ export class PtsService {
           new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
       );
     }
+    pt.acessos = await this.loadPtAcessos(
+      this.ptsRepository.manager,
+      pt.id,
+      pt.company_id,
+    );
     await this.restorePtRetainedPeopleNames(this.ptsRepository.manager, pt);
     return this.withoutUnsignedRemovedExecutantes(pt);
+  }
+
+  private async hydratePetTeamIdsForListings(pts: Pt[]): Promise<void> {
+    const petIds = pts
+      .filter((pt) => Boolean(pt.espaco_confinado) && Boolean(pt.id))
+      .map((pt) => pt.id);
+    if (petIds.length === 0) return;
+
+    const manager = this.ptsRepository?.manager;
+    if (typeof manager?.query !== 'function') return;
+
+    try {
+      const [supRows, vigiaRows] = (await Promise.all([
+        manager.query(
+          `SELECT "pt_id", "user_id" FROM "pt_supervisores_entrada" WHERE "pt_id" = ANY($1::uuid[])`,
+          [petIds],
+        ),
+        manager.query(
+          `SELECT "pt_id", "user_id" FROM "pt_vigias" WHERE "pt_id" = ANY($1::uuid[])`,
+          [petIds],
+        ),
+      ])) as [
+        Array<{ pt_id: string; user_id: string }>,
+        Array<{ pt_id: string; user_id: string }>,
+      ];
+      const supMap = this.groupUserIdsByPt(supRows);
+      const vigiaMap = this.groupUserIdsByPt(vigiaRows);
+      for (const pt of pts) {
+        if (!pt.espaco_confinado) continue;
+        pt.supervisores_entrada = (supMap.get(pt.id) ?? []).map(
+          (uid) => ({ id: uid }) as DocumentUser,
+        );
+        pt.vigias = (vigiaMap.get(pt.id) ?? []).map(
+          (uid) => ({ id: uid }) as DocumentUser,
+        );
+      }
+    } catch {
+      // Fallback silencioso caso mock de query builder não use Postgres real.
+    }
+  }
+
+  private groupUserIdsByPt(rows: unknown): Map<string, string[]> {
+    const grouped = new Map<string, string[]>();
+    if (!Array.isArray(rows)) return grouped;
+    for (const row of rows) {
+      if (
+        isRecord(row) &&
+        typeof row.pt_id === 'string' &&
+        typeof row.user_id === 'string'
+      ) {
+        const list = grouped.get(row.pt_id) ?? [];
+        list.push(row.user_id);
+        grouped.set(row.pt_id, list);
+      }
+    }
+    return grouped;
   }
 
   private async restorePtRetainedPeopleNames(
@@ -1407,7 +1483,21 @@ export class PtsService {
           : null,
       )
       .filter((item): item is ExtensionActorHolder => item !== null);
-    await restoreRetainedNames(manager, 'pt', [pt, ...extensionActorHolders]);
+    const accessPeopleHolders = (pt.acessos ?? []).flatMap((item) => {
+      const holders: Array<{ id: string; user: DocumentUser }> = [];
+      if (item.executante) {
+        holders.push({ id: pt.id, user: item.executante });
+      }
+      if (item.registrado_por) {
+        holders.push({ id: pt.id, user: item.registrado_por });
+      }
+      return holders;
+    });
+    await restoreRetainedNames(manager, 'pt', [
+      pt,
+      ...extensionActorHolders,
+      ...accessPeopleHolders,
+    ]);
   }
 
   private async withoutUnsignedRemovedExecutantes(pt: Pt): Promise<Pt> {
@@ -2217,6 +2307,7 @@ export class PtsService {
             pt.id,
           );
           pt.prorrogacoes = await this.loadPtProrrogacoesLocked(manager, pt.id);
+          pt.acessos = await this.loadPtAcessos(manager, pt.id, pt.company_id);
           await this.withoutUnsignedRemovedExecutantes(pt);
           return fn(pt, manager);
         });
@@ -2324,6 +2415,14 @@ export class PtsService {
             `Transição inválida: ${pt.status} → Cancelada. Permitidas: ${allowed?.join(', ') || 'nenhuma'}`,
           );
         }
+        if (pt.espaco_confinado) {
+          const acessos = await this.loadPtAcessos(
+            manager,
+            pt.id,
+            pt.company_id,
+          );
+          assertPetNoWorkersInsideOnCancel(pt, acessos);
+        }
         const previousStatus = pt.status;
         pt.status = PtStatus.CANCELADA;
         pt.reprovado_por_id = rejectedByUserId;
@@ -2383,6 +2482,15 @@ export class PtsService {
         // PDF final congelado não refletirá dados de encerramento — impedir (SGS-PT-INT-014).
         this.assertPtDocumentMutable(pt);
         this.assertPetClosableByActorAndReason(pt, finalizedByUserId, closure);
+        const acessos = pt.espaco_confinado
+          ? await this.loadPtAcessos(manager, pt.id, pt.company_id)
+          : [];
+        assertPetNoWorkersInsideOnClose(pt, acessos);
+        assertPetCloseReasonAfterAbandono(
+          pt,
+          acessos,
+          closure.motivo_encerramento,
+        );
 
         const realFim = closure.data_hora_real_fim
           ? new Date(closure.data_hora_real_fim)
@@ -2438,6 +2546,12 @@ export class PtsService {
           pt,
           extendedByUserId,
         );
+        const acessos = await this.loadPtAcessos(manager, pt.id, pt.company_id);
+        if (computePetAccessState(acessos, pt.executantes ?? []).hasAbandono) {
+          throw new BadRequestException(
+            'Após ordem de abandono a PET não pode ser prorrogada. Registre a saída de todos e encerre a PET; para voltar ao espaço confinado, emita uma nova PET.',
+          );
+        }
         this.assertExtensionConditionsConfirmed(dto);
         const newFim = assertPetExtensionWindow(
           pt.data_hora_inicio,
@@ -3037,6 +3151,118 @@ export class PtsService {
       userId,
     });
     return saved;
+  }
+
+  async getAccessLog(id: string) {
+    const pt = await this.findOne(id);
+    if (!pt.espaco_confinado) {
+      throw new BadRequestException(
+        'Controle de entradas e saídas está disponível apenas para PET (espaço confinado).',
+      );
+    }
+    return this.buildAccessLogSnapshot(pt, pt.acessos ?? []);
+  }
+
+  async recordAccessEvent(
+    id: string,
+    dto: CreatePtAccessDto,
+    actorUserId?: string,
+  ) {
+    if (!actorUserId) {
+      throw new ForbiddenException(
+        'Usuário autenticado obrigatório para registrar evento do vigia.',
+      );
+    }
+
+    let snapshot!: ReturnType<PtsService['buildAccessLogSnapshot']>;
+    await this.executePtWorkflowTransition(id, async (pt, manager) => {
+      const now = new Date();
+      const existingAcessos = await this.loadPtAcessos(
+        manager,
+        pt.id,
+        pt.company_id,
+      );
+      const hasWorkersInside =
+        computePetAccessState(existingAcessos, pt.executantes ?? []).headcount >
+        0;
+      assertPetAccessRecordingAllowed(
+        pt,
+        actorUserId,
+        now,
+        dto.tipo,
+        hasWorkersInside,
+      );
+      const payload = validateAndBuildPetAccessRecord({
+        pt,
+        existingAcessos,
+        dto,
+        actorUserId,
+        now,
+      });
+
+      const accessRepo = manager.getRepository(PtAccess);
+      const created = accessRepo.create(payload);
+      await accessRepo.save(created);
+
+      const updatedAcessos = await this.loadPtAcessos(
+        manager,
+        pt.id,
+        pt.company_id,
+      );
+      pt.acessos = updatedAcessos;
+      await this.restorePtRetainedPeopleNames(manager, pt);
+
+      await this.logAudit({
+        action: AuditAction.UPDATE,
+        entityId: pt.id,
+        after: {
+          auditStage: 'pet_vigia_access',
+          tipo: payload.tipo,
+          executante_id: payload.executante_id ?? null,
+          referencia_acesso_id: payload.referencia_acesso_id ?? null,
+        },
+        fallbackUserId: actorUserId,
+        manager,
+      });
+
+      snapshot = this.buildAccessLogSnapshot(pt, pt.acessos);
+      return pt;
+    });
+
+    this.logger.log({
+      event: 'pet_access_event_recorded',
+      ptId: id,
+      tipo: dto.tipo,
+      userId: actorUserId,
+    });
+    return snapshot;
+  }
+
+  private buildAccessLogSnapshot(pt: Pt, acessos: PtAccess[]) {
+    const ordered = sortPetAccessesChronologically(acessos);
+    const workers = pt.executantes ?? [];
+    const computed = computePetAccessState(ordered, workers);
+    const prefill = buildPetExtensionPrefill(ordered, workers);
+    const annotated = ordered.map((item) => {
+      const correction = computed.correctionByTargetId.get(item.id);
+      return {
+        ...item,
+        corrigido_por_id: correction?.id ?? null,
+        corrigido_motivo: correction?.motivo ?? null,
+      };
+    });
+
+    return {
+      pt,
+      acessos: annotated,
+      resumo: {
+        operacao_status: computed.operacaoStatus,
+        headcount: computed.headcount,
+        dentro: computed.dentro,
+        intervalos_parada_retomada: computed.intervalosParadaRetomada,
+        prefill_extension: prefill,
+      },
+    };
   }
 
   async logPreApprovalReview(
@@ -4067,6 +4293,20 @@ export class PtsService {
           ]
         : [],
     );
+  }
+
+  private async loadPtAcessos(
+    manager: EntityManager,
+    ptId: string,
+    companyId: string,
+  ): Promise<PtAccess[]> {
+    const accessRepo = manager.getRepository(PtAccess);
+    const found = await accessRepo.find({
+      where: { pt_id: ptId, company_id: companyId },
+      relations: ['executante', 'registrado_por'],
+      order: { registrado_em: 'ASC', id: 'ASC' },
+    });
+    return sortPetAccessesChronologically(found);
   }
 
   private async getAllowedPtSignerIds(

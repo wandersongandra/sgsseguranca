@@ -1,4 +1,5 @@
 import { DataSource, In } from 'typeorm';
+import { PDFParse } from 'pdf-parse';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import { Pt } from '../../src/modules/pts/entities/pt.entity';
 import { PtProrrogacao } from '../../src/modules/pts/entities/pt-prorrogacao.entity';
@@ -9,6 +10,7 @@ import {
 } from '../../src/modules/pts/pt-checklist-rules';
 import {
   attachFinalPdfAndValidate,
+  downloadFinalPdf,
   publicValidationCall,
   useFlowKit,
   type PublicDocumentShape,
@@ -526,7 +528,97 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
       },
     );
 
-    // 8. Prorrogação da PET (> 24h recusada; não-supervisor recusado; válida aceita)
+    // 7.5. Controle de entradas e saídas pelo vigia (NR-33 item 33.3.4)
+    const executorNome =
+      participantUsers.find((u) => u.id === executor.id)?.nome || 'Executante';
+    const initialLog = await kit.actors.worker.get<{
+      resumo: { headcount: number; operacao_status: string };
+    }>(`/pts/${petId}/acessos`, { expect: 200 });
+    expect(initialLog.body.resumo.headcount).toBe(0);
+    expect(initialLog.body.resumo.operacao_status).toBe('aberta');
+
+    // Executante fora do papel de vigia/supervisor é bloqueado (403)
+    await kit.actors.admin.post(`/pts/${petId}/acessos`, {
+      expect: 403,
+      kind: 'deny',
+      body: { tipo: 'entrada', executante_id: executor.id },
+    });
+
+    // Cliente tentando enviar carimbo de tempo falso recebe 400
+    await kit.actors.worker.post(`/pts/${petId}/acessos`, {
+      expect: 400,
+      kind: 'deny',
+      body: {
+        tipo: 'parada',
+        motivo: 'Forjando timestamp',
+        registrado_em: '2025-01-01T00:00:00.000Z',
+      },
+    });
+
+    // Vigia registra entrada do executante autorizado
+    const entryRes = await kit.actors.worker.post<{
+      acessos: Array<{ id: string; tipo: string }>;
+      resumo: {
+        headcount: number;
+        dentro: Array<{ executante_id: string }>;
+      };
+    }>(`/pts/${petId}/acessos`, {
+      expect: 201,
+      kind: 'issue',
+      document: 'Entrada registrada pelo vigia na PET',
+      body: {
+        tipo: 'entrada',
+        executante_id: executor.id,
+        observacao: 'Equipado com detector MX6',
+      },
+    });
+    expect(entryRes.body.resumo.headcount).toBe(1);
+    expect(entryRes.body.resumo.dentro[0]?.executante_id).toBe(executor.id);
+
+    // Entrar duas vezes -> 400
+    await kit.actors.worker.post(`/pts/${petId}/acessos`, {
+      expect: 400,
+      kind: 'deny',
+      body: { tipo: 'entrada', executante_id: executor.id },
+    });
+
+    // Encerramento recusado enquanto há alguém dentro (mensagem com contagem, sem nome)
+    const blockedCloseInside = await kit.actors.tst.post<{ message?: string }>(
+      `/pts/${petId}/finalize`,
+      {
+        expect: 400,
+        kind: 'deny',
+        body: {
+          condicao_area: 'Limpa e liberada',
+          motivo_encerramento: 'Atividades concluídas',
+        },
+      },
+    );
+    expect(String(blockedCloseInside.body.message)).toContain(
+      '1 trabalhador dentro do espaço confinado',
+    );
+    expect(String(blockedCloseInside.body.message)).not.toContain(executorNome);
+
+    // Supervisor não listado como vigia é bloqueado (403) com orientação NR-33 33.3.3 g
+    await kit.actors.tst.post(`/pts/${petId}/acessos`, {
+      expect: 403,
+      kind: 'deny',
+      body: { tipo: 'parada', motivo: 'Supervisor sem papel de vigia' },
+    });
+
+    // Parada e retomada pelo vigia
+    await kit.actors.worker.post(`/pts/${petId}/acessos`, {
+      expect: 201,
+      kind: 'transition',
+      body: { tipo: 'parada', motivo: 'Almoço da equipe' },
+    });
+    await kit.actors.worker.post(`/pts/${petId}/acessos`, {
+      expect: 201,
+      kind: 'transition',
+      body: { tipo: 'retomada', observacao: 'Retorno após pausa' },
+    });
+
+    // 8. Prorrogação da PET (> 24h recusada; não-supervisor recusado; válida aceita) antes de eventual abandono
     const validExtensionBody = {
       nova_data_hora_fim: isoHours(9),
       mesmas_atividades_e_riscos: true,
@@ -566,6 +658,86 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
     });
     expect(extended.body.prorrogacoes).toHaveLength(1);
 
+    // Ordem de abandono pelo vigia: impede retomada, anulação e cancelamento/fechamento com gente dentro
+    const abandonoRes = await kit.actors.worker.post<{
+      acessos: Array<{ id: string; tipo: string }>;
+    }>(`/pts/${petId}/acessos`, {
+      expect: 201,
+      kind: 'transition',
+      body: { tipo: 'abandono', motivo: 'Alarme preventivo no setor' },
+    });
+    const abandonoId = abandonoRes.body.acessos.at(-1)!.id;
+
+    await kit.actors.worker.post(`/pts/${petId}/acessos`, {
+      expect: 400,
+      kind: 'deny',
+      body: { tipo: 'retomada' },
+    });
+    await kit.actors.worker.post(`/pts/${petId}/acessos`, {
+      expect: 400,
+      kind: 'deny',
+      body: {
+        tipo: 'correcao',
+        referencia_acesso_id: abandonoId,
+        motivo: 'Tentativa indevida de anular abandono',
+      },
+    });
+    await kit.actors.tst.post(`/pts/${petId}/reject`, {
+      expect: 400,
+      kind: 'deny',
+      body: { reason: 'Tentativa de cancelar com trabalhador dentro' },
+    });
+
+    // Saída do trabalhador durante evacuação + correção da saída + saída definitiva
+    const saidaDuranteAbandono = await kit.actors.worker.post<{
+      acessos: Array<{ id: string; tipo: string }>;
+      resumo: { headcount: number };
+    }>(`/pts/${petId}/acessos`, {
+      expect: 201,
+      kind: 'transition',
+      body: {
+        tipo: 'saida',
+        executante_id: executor.id,
+        observacao: 'Evacuação completa',
+      },
+    });
+    expect(saidaDuranteAbandono.body.resumo.headcount).toBe(0);
+
+    const saidaId = saidaDuranteAbandono.body.acessos.at(-1)!.id;
+    await kit.actors.worker.post(`/pts/${petId}/acessos`, {
+      expect: 201,
+      kind: 'transition',
+      body: {
+        tipo: 'correcao',
+        referencia_acesso_id: saidaId,
+        motivo: 'Conferência final de ferramentas pendente',
+      },
+    });
+    const finalExit = await kit.actors.worker.post<{
+      resumo: {
+        headcount: number;
+        prefill_extension: {
+          intervalos_parada_retomada: string;
+          continuidade_e_substituicoes: string;
+        };
+      };
+    }>(`/pts/${petId}/acessos`, {
+      expect: 201,
+      kind: 'transition',
+      body: {
+        tipo: 'saida',
+        executante_id: executor.id,
+        observacao: 'Saída definitiva do espaço confinado',
+      },
+    });
+    expect(finalExit.body.resumo.headcount).toBe(0);
+    expect(
+      finalExit.body.resumo.prefill_extension.intervalos_parada_retomada,
+    ).toContain('Almoço da equipe');
+    expect(
+      finalExit.body.resumo.prefill_extension.intervalos_parada_retomada,
+    ).toContain('Alarme preventivo no setor');
+
     // Salvar a PT com o array `prorrogacoes` desatualizado (`[]`) no TypeORM real
     // não deve atualizar nem remover a linha append-only de `pt_prorrogacoes`.
     await kit.runInTenant(
@@ -593,19 +765,27 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
       body: {},
     });
 
-    // 10. Encerramento com motivo NR-33 + emissão do PDF final + validação pública
+    // 10. Encerramento após abandono exige motivo "Condição não prevista"
     await kit.actors.admin.post(`/pts/${petId}/finalize`, {
       expect: 403,
       kind: 'deny',
       body: {
         condicao_area: 'Limpa e liberada',
-        motivo_encerramento: 'Atividades concluídas',
+        motivo_encerramento: 'Condição não prevista',
       },
     });
     await kit.actors.tst.post(`/pts/${petId}/finalize`, {
       expect: 400,
       kind: 'deny',
       body: { condicao_area: 'Limpa e liberada' },
+    });
+    await kit.actors.tst.post(`/pts/${petId}/finalize`, {
+      expect: 400,
+      kind: 'deny',
+      body: {
+        condicao_area: 'Limpa e liberada',
+        motivo_encerramento: 'Atividades concluídas',
+      },
     });
     const finalized = await kit.actors.tst.post<PtBody>(
       `/pts/${petId}/finalize`,
@@ -614,7 +794,7 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
         kind: 'transition',
         body: {
           condicao_area: 'Limpa e liberada',
-          motivo_encerramento: 'Atividades concluídas',
+          motivo_encerramento: 'Condição não prevista',
           observacoes: 'Todos os colaboradores saíram do espaço confinado.',
         },
       },
@@ -627,6 +807,23 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
       document: 'PET (NR-33)',
       mode: 'generate',
     });
+
+    const downloadedPdf = await downloadFinalPdf(kit, kit.actors.tst, {
+      accessPath: `/pts/${petId}/pdf`,
+      document: 'PET (NR-33)',
+    });
+    const parser = new PDFParse({ data: downloadedPdf });
+    let finalPdfText: string;
+    try {
+      finalPdfText = (await parser.getText()).text;
+    } finally {
+      await parser.destroy();
+    }
+    expect(finalPdfText).toContain('CONTROLE DE ENTRADAS E SAÍDAS (NR-33)');
+    expect(finalPdfText).toContain('Alarme preventivo no setor');
+    expect(finalPdfText).toContain('Saída definitiva do espaço confinado');
+    expect(finalPdfText).toContain('Contagem final no espaço confinado: 0');
+    expect(finalPdfText).toMatch(/LIE\s*\(%\)/);
 
     const idempotent = await kit.actors.tst.post<{ generated?: boolean }>(
       `/pts/${petId}/generate-final-pdf`,
@@ -667,7 +864,7 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
         },
         {
           label: 'Motivo do encerramento',
-          value: 'Atividades concluídas',
+          value: 'Condição não prevista',
         },
       ]),
     );

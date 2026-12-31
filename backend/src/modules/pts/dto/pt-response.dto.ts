@@ -8,6 +8,13 @@ import {
   PtMotivoEncerramentoPet,
   PtAtmosphericReadingTipo,
 } from '../entities/pt.entity';
+import type { PtAccessTipo } from '../entities/pt-acesso.entity';
+import type {
+  PetAccessComputedState,
+  PetAccessInsideWorker,
+  PetAccessStopInterval,
+  PetExtensionPrefill,
+} from '../pt-display';
 
 @Exclude()
 class PtChecklistItemResponseDto {
@@ -173,7 +180,199 @@ class PtRapidRiskChecklistItemResponseDto {
 }
 
 @Exclude()
-class PtAprSummaryResponseDto {
+export class PtAccessPersonDto {
+  @Expose()
+  id: string;
+
+  @Expose()
+  nome: string;
+
+  @Expose()
+  funcao?: string | null;
+}
+
+@Exclude()
+export class PtAccessResponseDto {
+  @Expose()
+  id: string;
+
+  @Expose()
+  pt_id: string;
+
+  @Expose()
+  executante_id?: string | null;
+
+  @Expose()
+  @Type(() => PtAccessPersonDto)
+  executante?: PtAccessPersonDto | null;
+
+  @Expose()
+  registrado_por_id: string;
+
+  @Expose()
+  @Type(() => PtAccessPersonDto)
+  registrado_por?: PtAccessPersonDto;
+
+  @Expose()
+  tipo: PtAccessTipo;
+
+  @Expose()
+  referencia_acesso_id?: string | null;
+
+  @Expose()
+  motivo?: string | null;
+
+  @Expose()
+  observacao?: string | null;
+
+  @Expose()
+  registrado_em: Date | string;
+
+  @Expose()
+  corrigido_por_id?: string | null;
+
+  @Expose()
+  corrigido_motivo?: string | null;
+}
+
+@Exclude()
+export class PtAccessInsideWorkerDto {
+  @Expose()
+  executante_id: string;
+
+  @Expose()
+  nome: string;
+
+  @Expose()
+  funcao?: string | null;
+
+  @Expose()
+  entrada_em: string;
+
+  @Expose()
+  ultimo_acesso_id: string;
+}
+
+@Exclude()
+export class PtAccessStopIntervalDto {
+  @Expose()
+  tipo: 'parada' | 'abandono';
+
+  @Expose()
+  inicio_em: string;
+
+  @Expose()
+  fim_em: string | null;
+
+  @Expose()
+  motivo: string;
+
+  @Expose()
+  duracao_minutos: number | null;
+}
+
+@Exclude()
+export class PtExtensionPrefillDto {
+  @Expose()
+  intervalos_parada_retomada: string;
+
+  @Expose()
+  continuidade_e_substituicoes: string;
+}
+
+@Exclude()
+export class PtAccessSummaryDto {
+  @Expose()
+  operacao_status: 'aberta' | 'parada' | 'abandono';
+
+  @Expose()
+  headcount: number;
+
+  @Expose()
+  @Type(() => PtAccessInsideWorkerDto)
+  dentro: PetAccessInsideWorker[];
+
+  @Expose()
+  @Type(() => PtAccessStopIntervalDto)
+  intervalos_parada_retomada: PetAccessStopInterval[];
+
+  @Expose()
+  @Type(() => PtExtensionPrefillDto)
+  prefill_extension: PetExtensionPrefill;
+}
+
+@Exclude()
+export class PtAccessLogPtSummaryDto {
+  @Expose()
+  id: string;
+
+  @Expose()
+  numero: string;
+
+  @Expose()
+  titulo: string;
+
+  @Expose()
+  status: string;
+
+  @Expose()
+  espaco_confinado: boolean;
+
+  @Expose()
+  identificacao_espaco_confinado?: string | null;
+
+  @Expose()
+  objetivo_entrada?: string | null;
+
+  @Expose()
+  data_hora_inicio: Date | string;
+
+  @Expose()
+  data_hora_fim: Date | string;
+
+  @Expose()
+  pdf_file_key?: string | null;
+
+  @Expose()
+  @Type(() => PtAccessPersonDto)
+  supervisores_entrada?: PtAccessPersonDto[];
+
+  @Expose()
+  @Type(() => PtAccessPersonDto)
+  vigias?: PtAccessPersonDto[];
+
+  @Expose()
+  @Type(() => PtAccessPersonDto)
+  executantes?: PtAccessPersonDto[];
+
+  @Expose()
+  @Type(() => PtAtmosphericReadingResponseDto)
+  medicoes_atmosfericas?: PtAtmosphericReadingResponseDto[];
+}
+
+@Exclude()
+export class PtAccessLogResponseDto {
+  @Expose()
+  @Type(() => PtAccessLogPtSummaryDto)
+  pt: PtAccessLogPtSummaryDto;
+
+  @Expose()
+  @Type(() => PtAccessResponseDto)
+  acessos: PtAccessResponseDto[];
+
+  @Expose()
+  @Type(() => PtAccessSummaryDto)
+  resumo: {
+    operacao_status: PetAccessComputedState['operacaoStatus'];
+    headcount: number;
+    dentro: PetAccessInsideWorker[];
+    intervalos_parada_retomada: PetAccessStopInterval[];
+    prefill_extension: PetExtensionPrefill;
+  };
+}
+
+@Exclude()
+export class PtAprSummaryResponseDto {
   @Expose()
   id: string;
 
@@ -440,10 +639,35 @@ export class PtResponseDto {
   @Expose()
   @Type(() => PtProrrogacaoResponseDto)
   prorrogacoes?: PtProrrogacaoResponseDto[];
+
+  @Expose()
+  @Type(() => PtAccessResponseDto)
+  acessos?: PtAccessResponseDto[];
 }
 
 export function toPtResponseDto(pt: Pt): PtResponseDto {
   return plainToInstance(PtResponseDto, pt, {
+    excludeExtraneousValues: true,
+  });
+}
+
+export function toPtAccessLogResponseDto(payload: {
+  pt: Pt;
+  acessos: Array<
+    Record<string, unknown> & {
+      corrigido_por_id?: string | null;
+      corrigido_motivo?: string | null;
+    }
+  >;
+  resumo: {
+    operacao_status: PetAccessComputedState['operacaoStatus'];
+    headcount: number;
+    dentro: PetAccessInsideWorker[];
+    intervalos_parada_retomada: PetAccessStopInterval[];
+    prefill_extension: PetExtensionPrefill;
+  };
+}): PtAccessLogResponseDto {
+  return plainToInstance(PtAccessLogResponseDto, payload, {
     excludeExtraneousValues: true,
   });
 }

@@ -607,4 +607,41 @@ describe('ptsService', () => {
     expect(api.get).toHaveBeenCalledWith('/pts/export/all');
     expect(result).toEqual(pts);
   });
+
+  // ---------- acessos do vigia (online only) ----------
+
+  it('consulta log de acessos em GET /pts/:id/acessos', async () => {
+    const payload = { pt: { id: 'pet-1' }, acessos: [], resumo: { headcount: 0 } };
+    (api.get as jest.Mock).mockResolvedValue({ data: payload });
+
+    const result = await ptsService.getAccessLog('pet-1');
+
+    expect(api.get).toHaveBeenCalledWith('/pts/pet-1/acessos');
+    expect(result).toEqual(payload);
+  });
+
+  it('registra acesso em POST /pts/:id/acessos exclusivamente online (sem enfileirar offline)', async () => {
+    const networkError = Object.assign(new Error('Network Error'), {
+      isAxiosError: true,
+      code: 'ERR_NETWORK',
+    });
+    (api.post as jest.Mock).mockRejectedValueOnce(networkError);
+
+    await expect(
+      ptsService.recordAccess('pet-1', { tipo: 'entrada', executante_id: 'exec-1' }),
+    ).rejects.toMatchObject({ code: 'ERR_NETWORK' });
+
+    const okResponse = { pt: { id: 'pet-1' }, acessos: [], resumo: { headcount: 1 } };
+    (api.post as jest.Mock).mockResolvedValueOnce({ data: okResponse });
+
+    const saved = await ptsService.recordAccess('pet-1', {
+      tipo: 'entrada',
+      executante_id: 'exec-1',
+    });
+    expect(api.post).toHaveBeenLastCalledWith('/pts/pet-1/acessos', {
+      tipo: 'entrada',
+      executante_id: 'exec-1',
+    });
+    expect(saved).toEqual(okResponse);
+  });
 });

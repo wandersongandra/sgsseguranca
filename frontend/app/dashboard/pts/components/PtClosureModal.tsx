@@ -8,6 +8,7 @@ import {
 } from '@/services/ptsService';
 import { Button } from '@/components/ui/button';
 import { ModalBody, ModalFooter, ModalFrame, ModalHeader } from '@/components/ui/modal-frame';
+import { petHasAbandono } from './pet-vigia-helpers';
 
 type PtClosureModalProps = {
   pt: Pt | null;
@@ -41,10 +42,16 @@ export function PtClosureModal({
   const [validationError, setValidationError] = useState<string | null>(null);
   const conditionRef = useRef<HTMLSelectElement>(null);
 
+  const hasAbandono = Boolean(pt?.espaco_confinado && petHasAbandono(pt.acessos));
+
   useEffect(() => {
     if (pt) {
       setCondicaoArea('');
-      setMotivoEncerramento('');
+      setMotivoEncerramento(
+        pt.espaco_confinado && petHasAbandono(pt.acessos)
+          ? 'Condição não prevista'
+          : '',
+      );
       setDataHoraRealFim(toLocalDateTimeInputValue(new Date()));
       setObservacoes('');
       setValidationError(null);
@@ -164,6 +171,11 @@ export function PtClosureModal({
                   </option>
                 ))}
               </select>
+              {hasAbandono ? (
+                <p className="mt-1 text-xs text-[var(--ds-color-warning)]">
+                  Ordem de abandono registrada: o encerramento exige o motivo &quot;Condição não prevista&quot; (NR-33 item 33.5.11, b).
+                </p>
+              ) : null}
             </div>
           ) : null}
 

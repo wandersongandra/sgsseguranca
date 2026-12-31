@@ -201,6 +201,11 @@ export const EXPORT_RECORD_QUERIES: readonly ExportRecordQuery[] = [
                  SELECT 1 FROM pt_prorrogacoes pror
                  WHERE pror.pt_id = pt.id AND pror.prorrogado_por_id = $1
                ) THEN 'prorrogacao'
+               WHEN EXISTS (
+                 SELECT 1 FROM pt_acessos pa
+                 WHERE pa.pt_id = pt.id
+                   AND $1 IN (pa.registrado_por_id, pa.executante_id)
+               ) THEN 'acesso_pet'
                ELSE 'executante'
              END AS relation,
              pt.titulo AS title, pt.numero AS reference, pt.status::text AS status,
@@ -227,6 +232,11 @@ export const EXPORT_RECORD_QUERIES: readonly ExportRecordQuery[] = [
           OR EXISTS (
             SELECT 1 FROM pt_prorrogacoes pror
             WHERE pror.pt_id = pt.id AND pror.prorrogado_por_id = $1
+          )
+          OR EXISTS (
+            SELECT 1 FROM pt_acessos pa
+            WHERE pa.pt_id = pt.id
+              AND $1 IN (pa.registrado_por_id, pa.executante_id)
           )
         )
       ORDER BY pt.data_hora_inicio DESC NULLS LAST, pt.id

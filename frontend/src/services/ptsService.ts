@@ -161,6 +161,90 @@ export interface PtProrrogacao {
   created_at: string;
 }
 
+export type PtAccessTipo =
+  | 'entrada'
+  | 'saida'
+  | 'parada'
+  | 'retomada'
+  | 'abandono'
+  | 'correcao';
+
+export interface PtAccessPerson {
+  id: string;
+  nome: string;
+  funcao?: string | null;
+}
+
+export interface PtAccessEvent {
+  id: string;
+  pt_id: string;
+  executante_id?: string | null;
+  executante?: PtAccessPerson | null;
+  registrado_por_id: string;
+  registrado_por?: PtAccessPerson;
+  tipo: PtAccessTipo;
+  referencia_acesso_id?: string | null;
+  motivo?: string | null;
+  observacao?: string | null;
+  registrado_em: string;
+  corrigido_por_id?: string | null;
+  corrigido_motivo?: string | null;
+}
+
+export interface PtAccessInsideWorker {
+  executante_id: string;
+  nome: string;
+  funcao?: string | null;
+  entrada_em: string;
+  ultimo_acesso_id: string;
+}
+
+export interface PtAccessStopInterval {
+  tipo: 'parada' | 'abandono';
+  inicio_em: string;
+  fim_em: string | null;
+  motivo: string;
+  duracao_minutos: number | null;
+}
+
+export interface PtAccessLogResponse {
+  pt: {
+    id: string;
+    numero: string;
+    titulo: string;
+    status: Pt['status'];
+    espaco_confinado: boolean;
+    identificacao_espaco_confinado?: string | null;
+    objetivo_entrada?: string | null;
+    data_hora_inicio: string;
+    data_hora_fim: string;
+    pdf_file_key?: string | null;
+    supervisores_entrada?: PtAccessPerson[];
+    vigias?: PtAccessPerson[];
+    executantes?: PtAccessPerson[];
+    medicoes_atmosfericas?: PtAtmosphericReading[];
+  };
+  acessos: PtAccessEvent[];
+  resumo: {
+    operacao_status: 'aberta' | 'parada' | 'abandono';
+    headcount: number;
+    dentro: PtAccessInsideWorker[];
+    intervalos_parada_retomada: PtAccessStopInterval[];
+    prefill_extension: {
+      intervalos_parada_retomada: string;
+      continuidade_e_substituicoes: string;
+    };
+  };
+}
+
+export interface PtAccessCreatePayload {
+  tipo: PtAccessTipo;
+  executante_id?: string;
+  referencia_acesso_id?: string;
+  motivo?: string;
+  observacao?: string;
+}
+
 export interface PtExtensionPayload {
   nova_data_hora_fim: string;
   mesmas_atividades_e_riscos: boolean;
@@ -218,6 +302,7 @@ export interface Pt {
   supervisores_entrada?: User[];
   vigias?: User[];
   prorrogacoes?: PtProrrogacao[];
+  acessos?: PtAccessEvent[];
   identificacao_espaco_confinado?: string | null;
   objetivo_entrada?: string | null;
   trabalho_altura: boolean;
@@ -760,6 +845,19 @@ export const ptsService = {
       const response = await api.post<Pt>(`/pts/${id}/atmospheric-readings`, reading);
       return response.data;
     });
+  },
+
+  getAccessLog: async (id: string): Promise<PtAccessLogResponse> => {
+    const response = await api.get<PtAccessLogResponse>(`/pts/${id}/acessos`);
+    return response.data;
+  },
+
+  recordAccess: async (
+    id: string,
+    payload: PtAccessCreatePayload,
+  ): Promise<PtAccessLogResponse> => {
+    const response = await api.post<PtAccessLogResponse>(`/pts/${id}/acessos`, payload);
+    return response.data;
   },
 
   generateFinalPdf: async (id: string) => {

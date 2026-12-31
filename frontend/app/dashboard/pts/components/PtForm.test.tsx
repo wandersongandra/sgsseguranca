@@ -107,10 +107,19 @@ jest.mock('../../checklists/components/SignatureModal', () => ({
 }));
 
 jest.mock('@/components/layout', () => ({
-  PageHeader: ({ title, description }: { title: string; description: string }) => (
+  PageHeader: ({
+    title,
+    description,
+    actions,
+  }: {
+    title: string;
+    description: string;
+    actions?: React.ReactNode;
+  }) => (
     <div>
       <h1>{title}</h1>
       <p>{description}</p>
+      {actions}
     </div>
   ),
 }));
@@ -1234,5 +1243,22 @@ describe('PtForm', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Voltar' }));
     await waitFor(() => expect(screen.getByText('Etapa 1 de 3')).toBeInTheDocument());
+  });
+
+  it('exibe link Controle do vigia no cabeçalho de edição quando PET Aprovada lista o usuário como vigia', async () => {
+    findPt.mockResolvedValue({
+      ...makePtFixture('pet-aprovada-1', 'company-1', 'site-1'),
+      status: 'Aprovada',
+      espaco_confinado: true,
+      identificacao_espaco_confinado: 'TQ-01',
+      objetivo_entrada: 'Inspeção',
+      vigias: [{ id: 'user-1', nome: 'Tecnico' }],
+      supervisores_entrada: [{ id: 'sup-2', nome: 'Outro' }],
+    });
+
+    render(<PtForm id="pet-aprovada-1" />);
+
+    const link = await screen.findByRole('link', { name: /Controle do vigia/i });
+    expect(link).toHaveAttribute('href', '/dashboard/pts/pet-aprovada-1/vigia');
   });
 });
