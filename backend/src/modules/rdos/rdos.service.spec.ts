@@ -2296,6 +2296,7 @@ describe('RdosService', () => {
       });
       (documentRegistryService.findByDocument as jest.Mock)
         .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
         .mockResolvedValueOnce({
           file_key: 'documents/company-1/rdos/rdo-1/final.pdf',
           folder_path: 'documents/company-1/rdos/rdo-1',
@@ -2386,6 +2387,7 @@ describe('RdosService', () => {
         .mockResolvedValueOnce(finished)
         .mockResolvedValueOnce(finished);
       (documentRegistryService.findByDocument as jest.Mock)
+        .mockResolvedValueOnce(null)
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce({
           file_key: 'documents/company-1/rdos/rdo-1/final.pdf',
