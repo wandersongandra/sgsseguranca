@@ -437,14 +437,8 @@ function drawChecklistTopicTables(
       overrides: {
         tableWidth: layout.contentWidth,
         styles: {
-          font: 'helvetica',
           fontSize: 7.7,
-          textColor: [15, 23, 42] as Rgb,
-          lineColor: [203, 213, 225] as Rgb,
-          lineWidth: 0.18,
           cellPadding: 2.1,
-          overflow: 'linebreak',
-          valign: 'top',
         },
         columnStyles: {
           0: { cellWidth: col0 },
