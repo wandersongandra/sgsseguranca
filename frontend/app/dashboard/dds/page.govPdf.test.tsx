@@ -12,7 +12,8 @@ jest.mock('@/services/ddsService', () => ({
     getApprovalFlow: jest.fn(),
     listSignatures: jest.fn(),
     listVideoAttachments: jest.fn(),
-    attachFile: jest.fn(),
+    generateFinalPdf: jest.fn(),
+    downloadDraftPdf: jest.fn(),
   },
   DDS_STATUS_LABEL: {
     rascunho: 'Rascunho',

@@ -38,7 +38,7 @@ function createTestDoc() {
   const images: Array<{ x: number; y: number; w: number; h: number }> = [];
   const tableCalls: RecordedAutoTableCall[] = [];
 
-  const origText: jsPDF['text'] = doc.text;
+  const origText = doc.text.bind(doc) as (...args: unknown[]) => jsPDF;
   doc.text = ((
     text: string | string[],
     x: number,
@@ -52,17 +52,17 @@ function createTestDoc() {
       text: joined,
       color: doc.getTextColor(),
     });
-    return origText.call(doc, text, x, y, options as never, transform as never);
+    return origText(text, x, y, options, transform);
   }) as jsPDF['text'];
 
-  const origAddImage: jsPDF['addImage'] = doc.addImage;
-  doc.addImage = ((...args: Parameters<jsPDF['addImage']>) => {
+  const origAddImage = doc.addImage.bind(doc) as (...args: unknown[]) => jsPDF;
+  doc.addImage = ((...args: unknown[]) => {
     const x = Number(args[2] ?? 0);
     const y = Number(args[3] ?? 0);
     const w = Number(args[4] ?? 0);
     const h = Number(args[5] ?? 0);
     images.push({ x, y, w, h });
-    return origAddImage.apply(doc, args);
+    return origAddImage(...args);
   }) as jsPDF['addImage'];
 
   const spyAutoTable: typeof autoTable = (d, opts) => {
@@ -338,7 +338,8 @@ describe('dds-official-pdf (servidor)', () => {
 
     const notSignedDraw = texts.find((t) => t.text.includes('Não assinou'));
     expect(notSignedDraw).toBeDefined();
-    expect(notSignedDraw?.color.toLowerCase()).toBe('#b91c1c');
+    // jsPDF serializa [185, 28, 28] como #b81c1c (arredondamento de 3 casas decimais)
+    expect(notSignedDraw?.color.toLowerCase()).toBe('#b81c1c');
 
     const allText = texts.map((t) => t.text).join('\n');
     expect(allText).toContain('LISTA DE PRESENÇA (5)');
@@ -585,11 +586,11 @@ describe('dds-official-pdf (servidor)', () => {
         isDraft: true,
         generatedAt: '2026-08-16T12:00:00.000Z',
         onDocCreated: (doc) => {
-          const orig: jsPDF['text'] = doc.text;
-          doc.text = ((...args: Parameters<jsPDF['text']>) => {
-            const text = args[0];
+          const orig = doc.text.bind(doc) as (...args: unknown[]) => jsPDF;
+          doc.text = ((...args: unknown[]) => {
+            const text = args[0] as string | string[];
             texts.push(Array.isArray(text) ? text.join(' ') : String(text));
-            return orig.apply(doc, args);
+            return orig(...args);
           }) as jsPDF['text'];
         },
       },
@@ -663,9 +664,9 @@ describe('dds-official-pdf (servidor)', () => {
       generatedAt: '2026-06-10T10:00:00.000Z',
       onDocCreated: (doc) => {
         recordedDoc = doc;
-        const origText: jsPDF['text'] = doc.text;
-        doc.text = ((...args: Parameters<jsPDF['text']>) => {
-          const text = args[0];
+        const origText = doc.text.bind(doc) as (...args: unknown[]) => jsPDF;
+        doc.text = ((...args: unknown[]) => {
+          const text = args[0] as string | string[];
           const x = Number(args[1] ?? 0);
           const y = Number(args[2] ?? 0);
           const lines = Array.isArray(text) ? text.map(String) : [String(text)];
@@ -675,7 +676,7 @@ describe('dds-official-pdf (servidor)', () => {
             y,
             fontSize: doc.getFontSize(),
           });
-          return origText.apply(doc, args);
+          return origText(...args);
         }) as jsPDF['text'];
       },
     });
