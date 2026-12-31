@@ -5146,7 +5146,11 @@ describe('PtsService', () => {
               ...row,
               executante:
                 row.executante_id === 'exec-1'
-                  ? { id: 'exec-1', nome: 'Marcos Executor', funcao: 'Soldador' }
+                  ? {
+                      id: 'exec-1',
+                      nome: 'Marcos Executor',
+                      funcao: 'Soldador',
+                    }
                   : null,
               registrado_por:
                 row.registrado_por_id === 'vig-1'

@@ -111,12 +111,7 @@ describe('pet-access.rules', () => {
         assertPetAccessRecordingAllowed(basePet, 'vig-1', afterEnd, 'saida'),
       ).not.toThrow();
       expect(() =>
-        assertPetAccessRecordingAllowed(
-          basePet,
-          'sup-1',
-          afterEnd,
-          'correcao',
-        ),
+        assertPetAccessRecordingAllowed(basePet, 'sup-1', afterEnd, 'correcao'),
       ).not.toThrow();
       expect(() =>
         assertPetAccessRecordingAllowed(expiredPet, 'vig-1', afterEnd, 'saida'),

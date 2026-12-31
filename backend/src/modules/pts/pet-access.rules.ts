@@ -74,7 +74,10 @@ function assertStatusAndWindowForAccess(
       'Registros de entrada e saída só são permitidos dentro da janela de validade da PET.',
     );
   }
-  if (!allowExitReconciliation && (isExpiredStatus || isAfterValidityEnd(pt, now))) {
+  if (
+    !allowExitReconciliation &&
+    (isExpiredStatus || isAfterValidityEnd(pt, now))
+  ) {
     throw new BadRequestException(
       'Registros de entrada e saída só são permitidos dentro da janela de validade da PET.',
     );

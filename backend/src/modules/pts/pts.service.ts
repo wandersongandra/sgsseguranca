@@ -1420,7 +1420,7 @@ export class PtsService {
     if (typeof manager?.query !== 'function') return;
 
     try {
-      const [supRows, vigiaRows] = await Promise.all([
+      const [supRows, vigiaRows] = (await Promise.all([
         manager.query(
           `SELECT "pt_id", "user_id" FROM "pt_supervisores_entrada" WHERE "pt_id" = ANY($1::uuid[])`,
           [petIds],
@@ -1429,7 +1429,10 @@ export class PtsService {
           `SELECT "pt_id", "user_id" FROM "pt_vigias" WHERE "pt_id" = ANY($1::uuid[])`,
           [petIds],
         ),
-      ]);
+      ])) as [
+        Array<{ pt_id: string; user_id: string }>,
+        Array<{ pt_id: string; user_id: string }>,
+      ];
       const supMap = this.groupUserIdsByPt(supRows);
       const vigiaMap = this.groupUserIdsByPt(vigiaRows);
       for (const pt of pts) {

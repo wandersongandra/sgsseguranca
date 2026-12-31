@@ -776,7 +776,7 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
       document: 'PET (NR-33)',
     });
     const parser = new PDFParse({ data: downloadedPdf });
-    let finalPdfText = '';
+    let finalPdfText: string;
     try {
       finalPdfText = (await parser.getText()).text;
     } finally {
