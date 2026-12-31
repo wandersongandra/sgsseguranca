@@ -1976,31 +1976,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
 
     try {
       setFinalizingPdf(true);
-      const latestChecklist =
-        await checklistsService.findOne(resolvedChecklistId);
-      const signatures =
-        await signaturesService.findByChecklist(resolvedChecklistId);
-      const [{ generateChecklistPdf }, { base64ToPdfFile }] = await Promise.all([
-        import("@/lib/pdf/checklistGenerator"),
-        import("@/lib/pdf/pdfFile"),
-      ]);
-      const generatedPdf = (await generateChecklistPdf(
-        latestChecklist,
-        signatures,
-        {
-          save: false,
-          output: "base64",
-          draftWatermark: false,
-        },
-      )) as { base64: string; filename: string } | undefined;
-      if (!generatedPdf?.base64) {
-        throw new Error("Falha ao gerar o PDF oficial do checklist.");
-      }
-      const pdfFile = base64ToPdfFile(
-        generatedPdf.base64,
-        generatedPdf.filename || `checklist-${resolvedChecklistId}.pdf`,
-      );
-      await checklistsService.attachFile(resolvedChecklistId, pdfFile);
+      await checklistsService.generateFinalPdf(resolvedChecklistId);
       const refreshedChecklist =
         await checklistsService.findOne(resolvedChecklistId);
       setCurrentChecklist(refreshedChecklist);

@@ -9,8 +9,10 @@ import {
   GoneException,
   HttpException,
   InternalServerErrorException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { createHash } from 'crypto';
+import { Readable } from 'stream';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   Repository,
@@ -47,7 +49,15 @@ import autoTable from 'jspdf-autotable';
 import { UsersService } from '../users/users.service';
 import { SitesService } from '../sites/sites.service';
 import { FORENSIC_EVENT_TYPES } from '../forensic-trail/forensic-trail.constants';
-import { resolveServerSignatureTypeLabel } from '../../shared/services/pdf-signature-labels';
+import {
+  isLgpdErasedPersonName,
+  resolveServerSignatureTypeLabel,
+} from '../../shared/services/pdf-signature-labels';
+import {
+  generateOfficialChecklistPdf,
+  type ChecklistPdfSignatureInput,
+  type ChecklistPdfSource,
+} from './checklist-official-pdf';
 import {
   applyStandardHeadersAndFooters,
   cleanWinAnsi,
@@ -3686,8 +3696,291 @@ export class ChecklistsService {
   }> {
     return Promise.reject(
       new GoneException(
-        `O fluxo legado savePdfToStorage do checklist (${id}) foi descontinuado. Use attachPdf com o PDF oficial governado.`,
+        `O fluxo legado savePdfToStorage do checklist (${id}) foi descontinuado. Use POST /checklists/${id}/generate-final-pdf.`,
       ),
+    );
+  }
+
+  private isStorageKeyReference(value: string): boolean {
+    return /^(companies\/|s3:\/\/|storage:)/i.test(value.trim());
+  }
+
+  private async resolveChecklistCompanyLogoDataUrl(
+    checklist: Checklist,
+  ): Promise<string | null> {
+    const { logoBase64, logoFormat } =
+      await this.resolveChecklistCompanyLogo(checklist);
+    if (!logoBase64) return null;
+    const mimeType = logoFormat === 'PNG' ? 'image/png' : 'image/jpeg';
+    return `data:${mimeType};base64,${logoBase64}`;
+  }
+
+  private throwChecklistEvidenceUnavailable(): never {
+    throw new ServiceUnavailableException(
+      'Não foi possível carregar as imagens/assinaturas do checklist. Tente emitir o PDF final novamente.',
+    );
+  }
+
+  private async downloadChecklistEvidenceBuffer(
+    checklistId: string,
+    rawRef: string,
+    strictEvidence: boolean,
+  ): Promise<{ buffer: Buffer; mimeType: string } | null> {
+    try {
+      const governedPhoto = this.parseGovernedChecklistPhotoReference(rawRef);
+      const fileKey = governedPhoto
+        ? governedPhoto.fileKey
+        : rawRef.trim().replace(/^storage:/i, '');
+      const resourceType = governedPhoto ? 'checklist-photo' : 'checklist';
+      const buffer = await this.documentStorageService.downloadFileBuffer(
+        this.documentStorageService.referenceForExistingObject(
+          fileKey,
+          { resourceType, resourceId: checklistId },
+          'p1-document-storage-downloadFileBuffer',
+        ),
+      );
+      if (!buffer?.length) {
+        throw new Error('Arquivo de evidência vazio.');
+      }
+      const lower = fileKey.toLowerCase();
+      const mimeType = governedPhoto?.mimeType
+        ? governedPhoto.mimeType
+        : lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+          ? 'image/jpeg'
+          : lower.endsWith('.webp')
+            ? 'image/webp'
+            : 'image/png';
+      return { buffer, mimeType };
+    } catch (error) {
+      if (!strictEvidence) return null;
+      this.logger.warn({
+        event: 'checklist_final_pdf_media_load_failed',
+        checklistId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      this.throwChecklistEvidenceUnavailable();
+    }
+  }
+
+  private isExternalEvidenceRef(raw: string): boolean {
+    const trimmed = raw.trim();
+    return (
+      trimmed.startsWith(GOVERNED_CHECKLIST_PHOTO_REF_PREFIX) ||
+      this.isStorageKeyReference(trimmed)
+    );
+  }
+
+  private async verifyChecklistGovernedPhotosForPdf(
+    checklist: Checklist,
+    strictEvidence: boolean,
+  ): Promise<void> {
+    const refs: string[] = [];
+    if (
+      typeof checklist.foto_equipamento === 'string' &&
+      this.isExternalEvidenceRef(checklist.foto_equipamento)
+    ) {
+      refs.push(checklist.foto_equipamento);
+    }
+    const items = Array.isArray(checklist.itens) ? checklist.itens : [];
+    for (const item of items) {
+      const fotos = Array.isArray(item.fotos) ? item.fotos : [];
+      for (const foto of fotos) {
+        if (typeof foto === 'string' && this.isExternalEvidenceRef(foto)) {
+          refs.push(foto);
+        }
+      }
+    }
+    await Promise.all(
+      refs.map((ref) =>
+        this.downloadChecklistEvidenceBuffer(checklist.id, ref, strictEvidence),
+      ),
+    );
+  }
+
+  private async resolveChecklistSignatureForPdf(
+    checklistId: string,
+    signature: ChecklistPdfSignatureInput,
+    strictEvidence: boolean,
+  ): Promise<ChecklistPdfSignatureInput> {
+    const raw = String(signature.signature_data || '').trim();
+    if (raw && this.isExternalEvidenceRef(raw)) {
+      const downloaded = await this.downloadChecklistEvidenceBuffer(
+        checklistId,
+        raw,
+        strictEvidence,
+      );
+      if (!downloaded) {
+        return { ...signature, signature_data: null };
+      }
+      return {
+        ...signature,
+        signature_data: `data:${downloaded.mimeType};base64,${downloaded.buffer.toString('base64')}`,
+      };
+    }
+    const normalizedType = String(signature.type || '')
+      .trim()
+      .toLowerCase();
+    const expectsImage =
+      normalizedType === 'drawn' ||
+      normalizedType === 'draw' ||
+      normalizedType === 'upload';
+    if (
+      strictEvidence &&
+      expectsImage &&
+      !raw &&
+      !isLgpdErasedPersonName(signature.user?.nome)
+    ) {
+      this.throwChecklistEvidenceUnavailable();
+    }
+    return signature;
+  }
+
+  private async loadChecklistPdfRenderInputs(
+    checklist: Checklist,
+    options: { strictEvidence: boolean },
+  ): Promise<{
+    checklistSource: ChecklistPdfSource;
+    signatures: ChecklistPdfSignatureInput[];
+    logoDataUrl: string | null;
+  }> {
+    const [rawSignatures, logoDataUrl] = await Promise.all([
+      this.signaturesService.findByDocument(checklist.id, 'CHECKLIST'),
+      this.resolveChecklistCompanyLogoDataUrl(checklist),
+      this.verifyChecklistGovernedPhotosForPdf(
+        checklist,
+        options.strictEvidence,
+      ),
+    ]);
+    const signatures = await Promise.all(
+      rawSignatures.map((sig) =>
+        this.resolveChecklistSignatureForPdf(
+          checklist.id,
+          sig,
+          options.strictEvidence,
+        ),
+      ),
+    );
+    return {
+      checklistSource: checklist as unknown as ChecklistPdfSource,
+      signatures,
+      logoDataUrl,
+    };
+  }
+
+  private async issueChecklistFinalValidationTokenOrThrow(
+    checklist: Checklist,
+    documentCode: string,
+  ): Promise<string> {
+    try {
+      const issued = await this.publicValidationGrantService.issueToken({
+        code: documentCode,
+        companyId: checklist.company_id,
+        portal: 'checklist_public_validation',
+        documentId: checklist.id,
+      });
+      if (!issued) {
+        throw new Error('Token vazio');
+      }
+      return issued;
+    } catch (error) {
+      this.logger.warn({
+        event: 'checklist_final_pdf_validation_token_failed',
+        checklistId: checklist.id,
+        companyId: checklist.company_id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new ServiceUnavailableException(
+        'Não foi possível emitir o token de validação pública do checklist. Tente novamente.',
+      );
+    }
+  }
+
+  async generateFinalPdf(
+    id: string,
+    userId?: string,
+  ): Promise<ChecklistPdfAccessResponse & { generated: boolean }> {
+    const checklist = await this.findOneEntity(id);
+    if (checklist.pdf_file_key) {
+      return {
+        ...(await this.getPdfAccess(id)),
+        generated: false,
+      };
+    }
+
+    await this.assertChecklistReadyForFinalPdf(checklist);
+    const renderInputs = await this.loadChecklistPdfRenderInputs(checklist, {
+      strictEvidence: true,
+    });
+    const documentCode = this.buildChecklistDocumentCode(checklist);
+    const token = await this.issueChecklistFinalValidationTokenOrThrow(
+      checklist,
+      documentCode,
+    );
+    const validationUrl = buildPublicValidationUrl(documentCode, token);
+    const { buffer, filename } = await generateOfficialChecklistPdf(
+      renderInputs.checklistSource,
+      renderInputs.signatures,
+      {
+        code: documentCode,
+        validationUrl,
+        isDraft: false,
+        logoDataUrl: renderInputs.logoDataUrl,
+        generatedAt: new Date(),
+      },
+    );
+
+    const generatedFile: Express.Multer.File = {
+      fieldname: 'file',
+      originalname: filename,
+      encoding: '7bit',
+      mimetype: 'application/pdf',
+      size: buffer.length,
+      destination: '',
+      filename,
+      path: '',
+      buffer,
+      stream: Readable.from(buffer),
+    };
+
+    try {
+      await this.attachPdf(id, generatedFile, userId);
+      return {
+        ...(await this.getPdfAccess(id)),
+        generated: true,
+      };
+    } catch (error) {
+      const latest = await this.findOneEntity(id).catch(() => null);
+      if (latest?.pdf_file_key) {
+        return {
+          ...(await this.getPdfAccess(id)),
+          generated: false,
+        };
+      }
+      throw error;
+    }
+  }
+
+  async generateDraftPdf(
+    id: string,
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const checklist = await this.findOneEntity(id);
+    if (checklist.pdf_file_key) {
+      throw new ConflictException(
+        'O checklist já possui PDF final emitido. Acesse o documento oficial em vez de gerar rascunho.',
+      );
+    }
+    const renderInputs = await this.loadChecklistPdfRenderInputs(checklist, {
+      strictEvidence: false,
+    });
+    return generateOfficialChecklistPdf(
+      renderInputs.checklistSource,
+      renderInputs.signatures,
+      {
+        code: this.buildChecklistDocumentCode(checklist),
+        isDraft: true,
+        logoDataUrl: renderInputs.logoDataUrl,
+        generatedAt: new Date(),
+      },
     );
   }
 

@@ -225,7 +225,7 @@ describeE2E('E2E Critical - Checklist lifecycle', () => {
 
     expect(signatureRes.status).toBe(201);
 
-    const finalizeRes = await testApp
+    const legacyAttachRes = await testApp
       .request()
       .post(`/checklists/${checklistId}/file`)
       .set(testApp.authHeaders(adminSession))
@@ -234,6 +234,13 @@ describeE2E('E2E Critical - Checklist lifecycle', () => {
         filename: 'checklist-final.pdf',
         contentType: 'application/pdf',
       });
+    expect(legacyAttachRes.status).toBe(410);
+
+    const finalizeRes = await testApp
+      .request()
+      .post(`/checklists/${checklistId}/generate-final-pdf`)
+      .set(testApp.authHeaders(adminSession))
+      .set(csrfHeaders);
 
     expect(finalizeRes.status).toBe(201);
     const finalizeBody = finalizeRes.body as ChecklistBody;
@@ -264,7 +271,7 @@ describeE2E('E2E Critical - Checklist lifecycle', () => {
         );
         expect(
           String(pdfDownloadRes.headers['content-disposition'] || ''),
-        ).toContain('checklist-final.pdf');
+        ).toMatch(/CHECKLIST_.*\.pdf/i);
       } else {
         expect([400, 404]).toContain(pdfDownloadRes.status);
       }
@@ -457,6 +464,13 @@ describeE2E('E2E Critical - Checklist lifecycle', () => {
         contentType: 'application/pdf',
       });
     expect(attachByWorker.status).toBe(403);
+
+    const generateByWorker = await testApp
+      .request()
+      .post(`/checklists/${checklistId}/generate-final-pdf`)
+      .set(testApp.authHeaders(workerSession))
+      .set(csrfHeaders);
+    expect(generateByWorker.status).toBe(403);
   });
 
   it('ordem de upload: permite fotos antes de assinaturas/PDF, bloqueia PDF sem assinatura', async () => {
@@ -492,13 +506,9 @@ describeE2E('E2E Critical - Checklist lifecycle', () => {
     // PDF sem sig deve falhar
     const pdfNoSig = await testApp
       .request()
-      .post(`/checklists/${id}/file`)
+      .post(`/checklists/${id}/generate-final-pdf`)
       .set(testApp.authHeaders(adminSession))
-      .set(csrfHeaders)
-      .attach('file', PDF_BUFFER, {
-        filename: 'no-sig.pdf',
-        contentType: 'application/pdf',
-      });
+      .set(csrfHeaders);
     expect(pdfNoSig.status).toBe(400);
     expect((pdfNoSig.body as { message?: string }).message ?? '').toContain(
       'assinatura',
@@ -519,13 +529,9 @@ describeE2E('E2E Critical - Checklist lifecycle', () => {
 
     const pdfOk = await testApp
       .request()
-      .post(`/checklists/${id}/file`)
+      .post(`/checklists/${id}/generate-final-pdf`)
       .set(testApp.authHeaders(adminSession))
-      .set(csrfHeaders)
-      .attach('file', PDF_BUFFER, {
-        filename: 'final.pdf',
-        contentType: 'application/pdf',
-      });
+      .set(csrfHeaders);
     expect(pdfOk.status).toBe(201);
   });
 
@@ -562,13 +568,9 @@ describeE2E('E2E Critical - Checklist lifecycle', () => {
       });
     await testApp
       .request()
-      .post(`/checklists/${cid}/file`)
+      .post(`/checklists/${cid}/generate-final-pdf`)
       .set(testApp.authHeaders(adminSession))
-      .set(csrfHeaders)
-      .attach('file', PDF_BUFFER, {
-        filename: 'd.pdf',
-        contentType: 'application/pdf',
-      });
+      .set(csrfHeaders);
 
     // cria NC linkando o checklist (se suportado no payload)
     const ncCreate = await testApp

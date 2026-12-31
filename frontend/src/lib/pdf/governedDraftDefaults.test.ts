@@ -1,7 +1,6 @@
 import { generateAprPdf } from './aprGenerator';
 import { generateAuditPdf } from './auditGenerator';
 import { generateCatPdf } from './catGenerator';
-import { generateChecklistPdf } from './checklistGenerator';
 import { generateDossierPdf } from './dossierGenerator';
 
 const mockApplyFooterGovernance = (
@@ -47,10 +46,8 @@ jest.mock('@/lib/pdf-system', () => ({
   drawAprBlueprint: jest.fn(async () => undefined),
   drawAuditBlueprint: jest.fn(async () => undefined),
   drawCatBlueprint: jest.fn(async () => undefined),
-  drawChecklistBlueprint: jest.fn(async () => undefined),
   drawDossierBlueprint: jest.fn(async () => undefined),
   extractCompanyCnpj: jest.fn(() => ''),
-  formatChecklistDocumentStatus: jest.fn((value: unknown) => String(value ?? '')),
   formatDate: jest.fn(() => '05/05/2026'),
   formatDateTime: jest.fn(() => '05/05/2026 10:00'),
   resolveCompanyNameWithoutCnpj: jest.fn((value: unknown) => String(value ?? '')),
@@ -125,25 +122,7 @@ describe('governed pdf draft defaults', () => {
     );
   });
 
-  it('gera Checklist sem watermark de rascunho por default', async () => {
-    await generateChecklistPdf(
-      {
-        id: 'checklist-1',
-        titulo: 'Checklist Diário',
-        data: '2026-05-05',
-        status: 'Concluído',
-        company: { id: 'company-1', razao_social: 'Empresa Demo', logo_url: null },
-        site: { id: 'site-1', nome: 'Obra Central' },
-      } as never,
-      [],
-      { output: 'base64' },
-    );
-
-    expect(mockApplyFooterGovernance).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ draft: false }),
-    );
-  });
+  // Checklist draft default test moved to backend/src/modules/checklists/checklist-official-pdf.spec.ts
 
   it('gera Dossiê sem watermark de rascunho por default', async () => {
     await generateDossierPdf(
