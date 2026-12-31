@@ -290,11 +290,11 @@ export class PtAccessSummaryDto {
 
   @Expose()
   @Type(() => PtAccessInsideWorkerDto)
-  dentro: PtAccessInsideWorker[];
+  dentro: PetAccessInsideWorker[];
 
   @Expose()
   @Type(() => PtAccessStopIntervalDto)
-  intervalos_parada_retomada: PtAccessStopInterval[];
+  intervalos_parada_retomada: PetAccessStopInterval[];
 
   @Expose()
   @Type(() => PtExtensionPrefillDto)

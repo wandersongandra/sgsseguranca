@@ -3157,7 +3157,7 @@ export class PtsService {
     let snapshot!: ReturnType<PtsService['buildAccessLogSnapshot']>;
     await this.executePtWorkflowTransition(id, async (pt, manager) => {
       const now = new Date();
-      assertPetAccessRecordingAllowed(pt, actorUserId, now);
+      assertPetAccessRecordingAllowed(pt, actorUserId, now, dto.tipo);
       const existingAcessos = await this.loadPtAcessosLocked(
         manager,
         pt.id,

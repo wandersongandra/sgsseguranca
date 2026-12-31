@@ -1150,8 +1150,11 @@ function renderPetAccessLogSection(
   }
 
   const { contentWidth } = resolveStandardPdfLayout(ctx);
-  const summary = computePetAccessState(ordered, pt.executantes ?? []);
-  const prefill = buildPetExtensionPrefill(ordered, pt.executantes ?? []);
+  const accessWorkers = (pt.executantes ?? []).flatMap((w) =>
+    w?.id ? [{ id: w.id, nome: w.nome, funcao: w.funcao }] : [],
+  );
+  const summary = computePetAccessState(ordered, accessWorkers);
+  const prefill = buildPetExtensionPrefill(ordered, accessWorkers);
   const byId = new Map(ordered.map((item) => [item.id, item]));
 
   drawStandardAutoTable(ctx, autoTableFn, {

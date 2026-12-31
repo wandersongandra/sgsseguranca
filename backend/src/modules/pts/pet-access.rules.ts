@@ -18,6 +18,7 @@ export function assertPetAccessRecordingAllowed(
   pt: Pt,
   actorUserId: string | undefined,
   now: Date,
+  tipo?: PtAccessTipo,
 ): void {
   if (!pt.espaco_confinado) {
     throw new BadRequestException(
@@ -29,12 +30,8 @@ export function assertPetAccessRecordingAllowed(
       'PET com PDF final emitido. Controle de acessos encerrado.',
     );
   }
-  if (pt.status !== 'Aprovada') {
-    throw new BadRequestException(
-      'Registros de entrada e saída só podem ser feitos enquanto a PET está Aprovada.',
-    );
-  }
-  assertInsideValidityWindow(pt, now);
+  const allowExitReconciliation = tipo === 'saida' || tipo === 'correcao';
+  assertStatusAndWindowForAccess(pt, now, allowExitReconciliation);
   if (!isListedSupervisorOrVigia(pt, actorUserId)) {
     throw new ForbiddenException(
       'Apenas vigias ou supervisores de entrada listados nesta PET podem registrar entradas, saídas e ocorrências.',
@@ -42,17 +39,42 @@ export function assertPetAccessRecordingAllowed(
   }
 }
 
-function assertInsideValidityWindow(pt: Pt, now: Date): void {
+function isBeforeValidityStart(pt: Pt, now: Date): boolean {
   const inicio = pt.data_hora_inicio ? new Date(pt.data_hora_inicio) : null;
-  const fim = pt.data_hora_fim ? new Date(pt.data_hora_fim) : null;
-  const nowMs = now.getTime();
-  const beforeStart =
+  return (
     inicio !== null &&
     !Number.isNaN(inicio.getTime()) &&
-    nowMs < inicio.getTime();
-  const afterEnd =
-    fim !== null && !Number.isNaN(fim.getTime()) && nowMs > fim.getTime();
-  if (beforeStart || afterEnd) {
+    now.getTime() < inicio.getTime()
+  );
+}
+
+function isAfterValidityEnd(pt: Pt, now: Date): boolean {
+  const fim = pt.data_hora_fim ? new Date(pt.data_hora_fim) : null;
+  return (
+    fim !== null &&
+    !Number.isNaN(fim.getTime()) &&
+    now.getTime() > fim.getTime()
+  );
+}
+
+function assertStatusAndWindowForAccess(
+  pt: Pt,
+  now: Date,
+  allowExitReconciliation: boolean,
+): void {
+  const isApproved = pt.status === 'Aprovada';
+  const isExpiredStatus = pt.status === 'Expirada';
+  if (!isApproved && !(isExpiredStatus && allowExitReconciliation)) {
+    throw new BadRequestException(
+      'Registros de entrada e saída só podem ser feitos enquanto a PET está Aprovada.',
+    );
+  }
+  if (isBeforeValidityStart(pt, now)) {
+    throw new BadRequestException(
+      'Registros de entrada e saída só são permitidos dentro da janela de validade da PET.',
+    );
+  }
+  if (!allowExitReconciliation && (isExpiredStatus || isAfterValidityEnd(pt, now))) {
     throw new BadRequestException(
       'Registros de entrada e saída só são permitidos dentro da janela de validade da PET.',
     );

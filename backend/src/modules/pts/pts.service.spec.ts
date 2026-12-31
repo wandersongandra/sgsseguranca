@@ -5140,27 +5140,29 @@ describe('PtsService', () => {
       });
 
       const accessRepoMock = {
-        find: jest.fn(async () =>
-          accessRows.map((row) => ({
-            ...row,
-            executante:
-              row.executante_id === 'exec-1'
-                ? { id: 'exec-1', nome: 'Marcos Executor', funcao: 'Soldador' }
-                : null,
-            registrado_por:
-              row.registrado_por_id === 'vig-1'
-                ? { id: 'vig-1', nome: 'Bruno Vigia', funcao: 'Vigia' }
-                : {
-                    id: 'sup-1',
-                    nome: 'Carlos Supervisor',
-                    funcao: 'Supervisor',
-                  },
-          })),
+        find: jest.fn(() =>
+          Promise.resolve(
+            accessRows.map((row) => ({
+              ...row,
+              executante:
+                row.executante_id === 'exec-1'
+                  ? { id: 'exec-1', nome: 'Marcos Executor', funcao: 'Soldador' }
+                  : null,
+              registrado_por:
+                row.registrado_por_id === 'vig-1'
+                  ? { id: 'vig-1', nome: 'Bruno Vigia', funcao: 'Vigia' }
+                  : {
+                      id: 'sup-1',
+                      nome: 'Carlos Supervisor',
+                      funcao: 'Supervisor',
+                    },
+            })),
+          ),
         ),
         create: jest.fn((input: Partial<PtAccess>) => input),
-        save: jest.fn(async (input: Partial<PtAccess>) => {
+        save: jest.fn((input: Partial<PtAccess>) => {
           const persisted = {
-            ...(input as PtAccess),
+            ...input,
             id: `acesso-${++accessSeq}`,
             registrado_em:
               input.registrado_em instanceof Date
@@ -5168,7 +5170,7 @@ describe('PtsService', () => {
                 : new Date(),
           } as PtAccess;
           accessRows.push(persisted);
-          return persisted;
+          return Promise.resolve(persisted);
         }),
       };
 
@@ -5177,15 +5179,15 @@ describe('PtsService', () => {
         if (entity === PtAccess) return accessRepoMock;
         return baseImpl ? baseImpl(entity) : defaultScopedRepository;
       });
-      ptsRepository.findOne.mockImplementation(async (options?: unknown) => {
+      ptsRepository.findOne.mockImplementation((options?: unknown) => {
         const where = (options as { where?: { company_id?: string } })?.where;
         if (where?.company_id && where.company_id !== 'company-1') {
-          return null;
+          return Promise.resolve(null);
         }
-        return {
+        return Promise.resolve({
           ...baseApprovedPet,
           acessos: [...accessRows],
-        } as Pt;
+        });
       });
 
       // Quem não é vigia nem supervisor da PET recebe 403
@@ -5311,8 +5313,8 @@ describe('PtsService', () => {
       });
       expect(finalizedOk.status).toBe(PtStatus.ENCERRADA);
 
-      // Fora da janela de validade ou após expirar é recusado
-      baseApprovedPet.status = PtStatus.APROVADA;
+      // Fora da janela de validade ou após expirar recusa novas entradas/paradas, mas permite saída reconciliadora
+      baseApprovedPet.status = PtStatus.EXPIRADA;
       baseApprovedPet.data_hora_fim = new Date(Date.now() - 60_000);
       await expect(
         service.recordAccessEvent(
@@ -5321,9 +5323,21 @@ describe('PtsService', () => {
           'vig-1',
         ),
       ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.recordAccessEvent(
+          'pet-1',
+          { tipo: 'entrada', executante_id: 'exec-1' },
+          'vig-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
 
       // Outro tenant não vê nem registra acesso
-      tenantService.getTenantId.mockReturnValue('company-other');
+      (tenantService.getTenantId as jest.Mock).mockReturnValue('company-other');
+      (tenantService.getContext as jest.Mock).mockReturnValue({
+        companyId: 'company-other',
+        siteScope: 'all',
+        isSuperAdmin: false,
+      });
       await expect(service.getAccessLog('pet-1')).rejects.toThrow(
         NotFoundException,
       );

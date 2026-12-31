@@ -107,10 +107,19 @@ jest.mock('../../checklists/components/SignatureModal', () => ({
 }));
 
 jest.mock('@/components/layout', () => ({
-  PageHeader: ({ title, description }: { title: string; description: string }) => (
+  PageHeader: ({
+    title,
+    description,
+    actions,
+  }: {
+    title: string;
+    description: string;
+    actions?: React.ReactNode;
+  }) => (
     <div>
       <h1>{title}</h1>
       <p>{description}</p>
+      {actions}
     </div>
   ),
 }));

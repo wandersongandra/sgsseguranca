@@ -64,7 +64,7 @@ describe('pet-access.rules', () => {
     it('recusa PT comum ou PET fora de Aprovada, com PDF final ou fora da janela de validade', () => {
       expect(() =>
         assertPetAccessRecordingAllowed(
-          { ...basePet, espaco_confinado: false } as Pt,
+          { ...basePet, espaco_confinado: false },
           'vig-1',
           insideWindow,
         ),
@@ -72,7 +72,7 @@ describe('pet-access.rules', () => {
 
       expect(() =>
         assertPetAccessRecordingAllowed(
-          { ...basePet, status: 'Pendente' } as Pt,
+          { ...basePet, status: 'Pendente' },
           'vig-1',
           insideWindow,
         ),
@@ -80,7 +80,7 @@ describe('pet-access.rules', () => {
 
       expect(() =>
         assertPetAccessRecordingAllowed(
-          { ...basePet, pdf_file_key: 'keys/final.pdf' } as Pt,
+          { ...basePet, pdf_file_key: 'keys/final.pdf' },
           'vig-1',
           insideWindow,
         ),
@@ -101,6 +101,70 @@ describe('pet-access.rules', () => {
           new Date('2026-12-29T17:00:01-03:00'),
         ),
       ).toThrow(BadRequestException);
+    });
+
+    it('permite reconciliação de saída/correção após o vencimento ou status Expirada, bloqueando novas entradas e paradas', () => {
+      const afterEnd = new Date('2026-12-29T17:30:00-03:00');
+      const expiredPet = { ...basePet, status: 'Expirada' };
+
+      expect(() =>
+        assertPetAccessRecordingAllowed(basePet, 'vig-1', afterEnd, 'saida'),
+      ).not.toThrow();
+      expect(() =>
+        assertPetAccessRecordingAllowed(
+          basePet,
+          'sup-1',
+          afterEnd,
+          'correcao',
+        ),
+      ).not.toThrow();
+      expect(() =>
+        assertPetAccessRecordingAllowed(expiredPet, 'vig-1', afterEnd, 'saida'),
+      ).not.toThrow();
+      expect(() =>
+        assertPetAccessRecordingAllowed(
+          expiredPet,
+          'sup-1',
+          afterEnd,
+          'correcao',
+        ),
+      ).not.toThrow();
+
+      expect(() =>
+        assertPetAccessRecordingAllowed(basePet, 'vig-1', afterEnd, 'entrada'),
+      ).toThrow(BadRequestException);
+      expect(() =>
+        assertPetAccessRecordingAllowed(
+          expiredPet,
+          'vig-1',
+          afterEnd,
+          'entrada',
+        ),
+      ).toThrow(BadRequestException);
+      expect(() =>
+        assertPetAccessRecordingAllowed(
+          expiredPet,
+          'vig-1',
+          afterEnd,
+          'parada',
+        ),
+      ).toThrow(BadRequestException);
+      expect(() =>
+        assertPetAccessRecordingAllowed(
+          basePet,
+          'vig-1',
+          new Date('2026-12-29T08:59:59-03:00'),
+          'saida',
+        ),
+      ).toThrow(BadRequestException);
+      expect(() =>
+        assertPetAccessRecordingAllowed(
+          { ...expiredPet, pdf_file_key: 'keys/final.pdf' },
+          'vig-1',
+          afterEnd,
+          'saida',
+        ),
+      ).toThrow(ConflictException);
     });
   });
 

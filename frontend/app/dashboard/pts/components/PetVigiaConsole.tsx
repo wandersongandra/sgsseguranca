@@ -42,9 +42,11 @@ import {
 } from '@/services/ptsService';
 import { AtmosphericReadingsSection } from './AtmosphericReadingsSection';
 import {
+  canReconcilePetExitNow,
   canRecordPetAccessNow,
   extractOnlineAccessErrorMessage,
   formatAccessDateTimeBr,
+  isAccessConflictError,
   isListedPetRecorder,
 } from './pet-vigia-helpers';
 import type { PtFormData } from './pt-schema-and-data';
@@ -135,14 +137,38 @@ function PetVigiaReadingsPanel({
   );
 }
 
+function buildAccessActionPayload(
+  dialog: NonNullable<ActionDialogState>,
+  reason: string,
+  note: string,
+): PtAccessCreatePayload {
+  const trimmedReason = reason.trim();
+  const trimmedNote = note.trim();
+  if (dialog.kind === 'correcao') {
+    return {
+      tipo: 'correcao',
+      referencia_acesso_id: dialog.target.id,
+      motivo: trimmedReason,
+      ...(trimmedNote ? { observacao: trimmedNote } : {}),
+    };
+  }
+  return {
+    tipo: dialog.kind,
+    ...(trimmedReason ? { motivo: trimmedReason } : {}),
+    ...(trimmedNote ? { observacao: trimmedNote } : {}),
+  };
+}
+
 function PetVigiaActionModal({
   dialog,
   loading,
+  submitError,
   onClose,
   onSubmit,
 }: {
   dialog: ActionDialogState;
   loading: boolean;
+  submitError?: string | null;
   onClose: () => void;
   onSubmit: (payload: PtAccessCreatePayload) => void;
 }) {
@@ -160,6 +186,7 @@ function PetVigiaActionModal({
   if (!dialog) return null;
 
   const requiresReason = dialog.kind !== 'retomada';
+  const displayedError = validationError || submitError;
 
   const handleConfirm = () => {
     if (requiresReason && !reason.trim()) {
@@ -167,21 +194,7 @@ function PetVigiaActionModal({
       return;
     }
     setValidationError(null);
-    const trimmedNote = note.trim();
-    if (dialog.kind === 'correcao') {
-      onSubmit({
-        tipo: 'correcao',
-        referencia_acesso_id: dialog.target.id,
-        motivo: reason.trim(),
-        ...(trimmedNote ? { observacao: trimmedNote } : {}),
-      });
-      return;
-    }
-    onSubmit({
-      tipo: dialog.kind,
-      ...(reason.trim() ? { motivo: reason.trim() } : {}),
-      ...(trimmedNote ? { observacao: trimmedNote } : {}),
-    });
+    onSubmit(buildAccessActionPayload(dialog, reason, note));
   };
 
   return (
@@ -230,9 +243,9 @@ function PetVigiaActionModal({
             />
           </div>
 
-          {validationError ? (
+          {displayedError ? (
             <p role="alert" className="text-sm text-[var(--ds-color-danger)]">
-              {validationError}
+              {displayedError}
             </p>
           ) : null}
         </div>
@@ -347,14 +360,14 @@ function PetVigiaSummaryGrid({
 function PetVigiaWorkerCard({
   worker,
   insideEntry,
-  canRecordNow,
+  canReconcileExit,
   entriesBlocked,
   submitting,
   onTrigger,
 }: {
   worker: PtAccessPerson;
   insideEntry?: PtAccessInsideWorker;
-  canRecordNow: boolean;
+  canReconcileExit: boolean;
   entriesBlocked: boolean;
   submitting: boolean;
   onTrigger: (tipo: 'entrada' | 'saida', workerId: string) => void;
@@ -387,7 +400,7 @@ function PetVigiaWorkerCard({
           type="button"
           variant="outline"
           className="min-h-12 w-full text-sm font-semibold"
-          disabled={!canRecordNow || submitting}
+          disabled={!canReconcileExit || submitting}
           aria-label={`Registrar saída de ${worker.nome}`}
           onClick={() => onTrigger('saida', worker.id)}
         >
@@ -413,6 +426,7 @@ function PetVigiaWorkersSection({
   snapshot,
   insideByWorkerId,
   canRecordNow,
+  canReconcileExit,
   submitting,
   workerNote,
   onWorkerNoteChange,
@@ -422,6 +436,7 @@ function PetVigiaWorkersSection({
   snapshot: PtAccessLogResponse;
   insideByWorkerId: Map<string, PtAccessInsideWorker>;
   canRecordNow: boolean;
+  canReconcileExit: boolean;
   submitting: boolean;
   workerNote: string;
   onWorkerNoteChange: (next: string) => void;
@@ -473,7 +488,7 @@ function PetVigiaWorkersSection({
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
-        {canRecordNow ? (
+        {canReconcileExit ? (
           <div>
             <label
               htmlFor="pet-vigia-worker-note"
@@ -498,7 +513,7 @@ function PetVigiaWorkersSection({
               key={worker.id}
               worker={worker}
               insideEntry={insideByWorkerId.get(worker.id)}
-              canRecordNow={canRecordNow}
+              canReconcileExit={canReconcileExit}
               entriesBlocked={entriesBlocked}
               submitting={submitting}
               onTrigger={onRecordWorkerEvent}
@@ -622,9 +637,11 @@ function PetVigiaBanners({
 
       {!canRecordNow ? (
         <div className="rounded-lg border border-[var(--ds-color-border-default)] bg-[color:var(--ds-color-surface-muted)]/20 px-4 py-3 text-sm text-[var(--ds-color-text-secondary)]">
-          {isListedRecorder
-            ? `Modo leitura: a PET está com status ${snapshot.pt.status}. Novos registros exigem status Aprovada dentro da vigência.`
-            : 'Modo leitura: apenas vigias e supervisores de entrada vinculados a esta PET podem registrar movimentos.'}
+          {!isListedRecorder
+            ? 'Modo leitura: apenas vigias e supervisores de entrada vinculados a esta PET podem registrar movimentos.'
+            : snapshot.pt.status === 'Expirada' && !snapshot.pt.pdf_file_key
+              ? 'PET expirada: novas entradas, paradas e retomadas estão bloqueadas. Apenas saídas e correções de reconciliação permanecem liberadas.'
+              : `Modo leitura: a PET está com status ${snapshot.pt.status}. Novos registros exigem status Aprovada dentro da vigência.`}
         </div>
       ) : null}
     </>
@@ -683,6 +700,33 @@ function PetVigiaHistoryCard({
   );
 }
 
+const VIGIA_REFRESH_INTERVAL_MS = 15_000;
+
+function usePetVigiaPolling(
+  enabled: boolean,
+  onRefresh: () => Promise<void>,
+) {
+  useEffect(() => {
+    if (!enabled) return;
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void onRefresh();
+      }
+    };
+    const timer = window.setInterval(
+      handleVisibilityOrFocus,
+      VIGIA_REFRESH_INTERVAL_MS,
+    );
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [enabled, onRefresh]);
+}
+
 function usePetVigiaLog(ptId: string, canViewPt: boolean) {
   const [snapshot, setSnapshot] = useState<PtAccessLogResponse | null>(null);
   const [approvalRules, setApprovalRules] = useState<PtApprovalRules | null>(null);
@@ -714,9 +758,21 @@ function usePetVigiaLog(ptId: string, canViewPt: boolean) {
     }
   }, [canViewPt, ptId]);
 
+  const refreshAccessLogSilent = useCallback(async () => {
+    if (!canViewPt || !ptId) return;
+    try {
+      const latest = await ptsService.getAccessLog(ptId);
+      setSnapshot(latest);
+    } catch {
+      // Silencioso: mantém o último snapshot visível até a próxima tentativa.
+    }
+  }, [canViewPt, ptId]);
+
   useEffect(() => {
     void loadAccessLog();
   }, [loadAccessLog]);
+
+  usePetVigiaPolling(canViewPt && Boolean(ptId) && !submitting, refreshAccessLogSilent);
 
   const submitAccessPayload = useCallback(
     async (payload: PtAccessCreatePayload, onSuccess?: () => void) => {
@@ -732,11 +788,14 @@ function usePetVigiaLog(ptId: string, canViewPt: boolean) {
         const message = extractOnlineAccessErrorMessage(error);
         setMutationError(message);
         toast.error(message);
+        if (isAccessConflictError(error)) {
+          void refreshAccessLogSilent();
+        }
       } finally {
         setSubmitting(false);
       }
     },
-    [ptId, submitting],
+    [ptId, refreshAccessLogSilent, submitting],
   );
 
   return {
@@ -745,6 +804,7 @@ function usePetVigiaLog(ptId: string, canViewPt: boolean) {
     loading,
     loadError,
     mutationError,
+    setMutationError,
     submitting,
     loadAccessLog,
     submitAccessPayload,
@@ -787,12 +847,18 @@ export function PetVigiaConsole({ ptId }: { ptId: string }) {
     loading,
     loadError,
     mutationError,
+    setMutationError,
     submitting,
     loadAccessLog,
     submitAccessPayload,
   } = usePetVigiaLog(ptId, canViewPt);
   const [workerNote, setWorkerNote] = useState('');
   const [actionDialog, setActionDialog] = useState<ActionDialogState>(null);
+
+  const openActionDialog = (next: ActionDialogState) => {
+    setMutationError(null);
+    setActionDialog(next);
+  };
 
   const insideByWorkerId = useMemo(
     () =>
@@ -808,6 +874,7 @@ export function PetVigiaConsole({ ptId }: { ptId: string }) {
   );
 
   const canRecordNow = canRecordPetAccessNow(snapshot, isListedRecorder);
+  const canReconcileExit = canReconcilePetExitNow(snapshot, isListedRecorder);
 
   const handleWorkerEvent = (tipo: 'entrada' | 'saida', executante_id: string) => {
     const trimmed = workerNote.trim();
@@ -874,10 +941,11 @@ export function PetVigiaConsole({ ptId }: { ptId: string }) {
         snapshot={snapshot}
         insideByWorkerId={insideByWorkerId}
         canRecordNow={canRecordNow}
+        canReconcileExit={canReconcileExit}
         submitting={submitting}
         workerNote={workerNote}
         onWorkerNoteChange={setWorkerNote}
-        onOpenDialog={setActionDialog}
+        onOpenDialog={openActionDialog}
         onRecordWorkerEvent={handleWorkerEvent}
       />
 
@@ -891,19 +959,26 @@ export function PetVigiaConsole({ ptId }: { ptId: string }) {
 
       <PetVigiaHistoryCard
         snapshot={snapshot}
-        canRecordNow={canRecordNow}
+        canRecordNow={canReconcileExit}
         submitting={submitting}
-        onCorrect={(target) => setActionDialog({ kind: 'correcao', target })}
+        onCorrect={(target) => openActionDialog({ kind: 'correcao', target })}
       />
 
       <PetVigiaActionModal
         dialog={actionDialog}
         loading={submitting}
+        submitError={mutationError}
         onClose={() => {
-          if (!submitting) setActionDialog(null);
+          if (!submitting) {
+            setMutationError(null);
+            setActionDialog(null);
+          }
         }}
         onSubmit={(payload) =>
-          void submitAccessPayload(payload, () => setActionDialog(null))
+          void submitAccessPayload(payload, () => {
+            setMutationError(null);
+            setActionDialog(null);
+          })
         }
       />
     </div>

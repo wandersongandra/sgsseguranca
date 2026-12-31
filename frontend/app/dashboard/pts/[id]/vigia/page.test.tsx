@@ -240,4 +240,38 @@ describe('PetVigiaPage (/dashboard/pts/[id]/vigia)', () => {
     // Headcount não é alterado localmente quando falha
     expect(screen.getByTestId('pet-vigia-headcount')).toHaveTextContent('1');
   });
+
+  it('recarrega automaticamente o snapshot quando o servidor retorna conflito (409/400) por ação de outro registrador', async () => {
+    (ptsService.getAccessLog as jest.Mock)
+      .mockResolvedValueOnce(buildSnapshot({ headcount: 0 }))
+      .mockResolvedValueOnce(buildSnapshot({ headcount: 1 }));
+    (ptsService.recordAccess as jest.Mock).mockRejectedValueOnce({
+      response: {
+        status: 400,
+        data: {
+          message:
+            'Este trabalhador autorizado já possui entrada registrada e ainda não saiu.',
+        },
+      },
+    });
+
+    render(<PetVigiaPage />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Registrar entrada de João Caldeireiro/i }),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Registrar entrada de João Caldeireiro/i }),
+    );
+
+    await waitFor(() => {
+      expect(ptsService.getAccessLog).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('pet-vigia-headcount')).toHaveTextContent('1');
+    });
+  });
 });

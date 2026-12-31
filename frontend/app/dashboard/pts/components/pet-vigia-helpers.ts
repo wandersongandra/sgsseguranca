@@ -46,6 +46,24 @@ export function canRecordPetAccessNow(
   return snapshot.pt.status === 'Aprovada' && !snapshot.pt.pdf_file_key;
 }
 
+export function canReconcilePetExitNow(
+  snapshot: PtAccessLogResponse | null,
+  isListedRecorder: boolean,
+): boolean {
+  if (!snapshot || !isListedRecorder || snapshot.pt.pdf_file_key) {
+    return false;
+  }
+  return (
+    snapshot.pt.status === 'Aprovada' || snapshot.pt.status === 'Expirada'
+  );
+}
+
+export function isAccessConflictError(error: unknown): boolean {
+  const status = (error as { response?: { status?: number } })?.response
+    ?.status;
+  return status === 400 || status === 403 || status === 409;
+}
+
 const BRT_DATE_TIME = new Intl.DateTimeFormat('pt-BR', {
   timeZone: 'America/Sao_Paulo',
   day: '2-digit',
