@@ -355,17 +355,19 @@ Observacao:
 ```text
 /dds
 |-- POST   /dds
-|-- POST   /dds/with-file
+|-- POST   /dds/with-file (410 Gone)
 |-- GET    /dds
 |-- GET    /dds/historical-photo-hashes
 |-- GET    /dds/files/list
 |-- GET    /dds/files/weekly-bundle
 |-- GET    /dds/:id
 |-- GET    /dds/:id/pdf
+|-- GET    /dds/:id/draft-pdf
 |-- GET    /dds/:id/videos
 |-- GET    /dds/:id/videos/:attachmentId/access
 |-- PUT    /dds/:id/signatures
-|-- POST   /dds/:id/file
+|-- POST   /dds/:id/generate-final-pdf
+|-- POST   /dds/:id/file (410 Gone)
 |-- POST   /dds/:id/videos
 |-- DELETE /dds/:id/videos/:attachmentId
 |-- PATCH  /dds/:id/status

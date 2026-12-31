@@ -1,11 +1,9 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import type { Dds } from "@/services/ddsService";
 import type { Did } from "@/services/didsService";
 import type { Arr } from "@/services/arrsService";
 import type { Rdo } from "@/services/rdosService";
 import type { Checklist } from "@/services/checklistsService";
-import type { Signature } from "@/services/signaturesService";
 import {
   applyFooterGovernance,
   applyInstitutionalDocumentHeader,
@@ -13,14 +11,12 @@ import {
   createPdfContext,
   drawArrBlueprint,
   drawChecklistBlueprint,
-  drawDdsBlueprint,
   drawDidBlueprint,
   drawRdoBlueprint,
   extractCompanyCnpj,
   formatChecklistDocumentStatus,
   formatDate,
   formatDateTime,
-  resolveCompanyNameWithoutCnpj,
   wrapUrlToWidth,
 } from "../index";
 
@@ -90,83 +86,11 @@ function assertVerificationFitsAndHasUrl(
   }
 }
 
-describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DDS, DID, ARR, RDO, Checklist)", () => {
+describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DID, ARR, RDO, Checklist)", () => {
   const validationBase =
     "https://sgsseguranca.example.com/validar";
 
-  it("DDS: renderiza 100% da fixture, sem reticências, código consistente e URL legível dentro da caixa", async () => {
-    const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-    applyWinAnsiFallbackToDoc(doc);
-    const draws = attachDrawRecorder(doc);
-    const ctx = createPdfContext(doc, "operational");
-
-    const code = "DDS-2026-C1-AAAA-BBBB-CCCC";
-    const url = `${validationBase}/${code}?module=dds`;
-    const dds = {
-      id: "dds-c1-001",
-      tema: "Bloqueio LOTO e trabalho em altura >= 2m -> verificação ✓",
-      conteudo: "Conferência de linha de vida e bloqueio elétrico antes do turno.",
-      data: "2026-06-10",
-      status: "auditado",
-      company_id: "comp-1",
-      site_id: "site-1",
-      facilitador_id: "user-1",
-      version: 2,
-      company: {
-        razao_social: "INDUSTRIA SINTETICA ALPHA LTDA · CNPJ 12.345.678/0001-90",
-        cnpj: "12.345.678/0001-90",
-      },
-      site: { nome: "Unidade Sintética Norte" },
-      facilitador: { nome: "Eng. Marina Alves" },
-      participants: [
-        { id: "p1", nome: "Carlos Eduardo Silva", funcao: "Eletricista" },
-        { id: "p2", nome: "Fernanda Costa", funcao: "Técnica de Campo" },
-      ],
-      final_pdf_hash_sha256: "a".repeat(64),
-      pdf_generated_at: "2026-06-10T10:00:00.000Z",
-      emitted_by: { nome: "Eng. Marina Alves" },
-    } as unknown as Dds;
-    const sigs = [
-      {
-        user_id: "p1",
-        type: "digital",
-        signature_data: null,
-        user: { nome: "Carlos Eduardo Silva", funcao: "Eletricista" },
-        signed_at: "2026-06-10T08:15:00.000Z",
-      },
-    ] as unknown as Signature[];
-
-    ctx.y = applyInstitutionalDocumentHeader(ctx, {
-      title: "DIÁLOGO DIÁRIO DE SEGURANÇA",
-      subtitle: "",
-      code,
-      codeLabel: "Código",
-      date: formatDateTime(dds.data),
-      status: dds.status,
-      version: "2",
-      company: resolveCompanyNameWithoutCnpj(
-        dds.company?.razao_social,
-        "12.345.678/0001-90",
-      ),
-      site: dds.site?.nome,
-      logoUrl: null,
-    });
-    await drawDdsBlueprint(ctx, autoTable, dds, sigs, [], code, url);
-    applyFooterGovernance(ctx, { code, generatedAt: "10/06/2026 10:00" });
-
-    const text = joinedText(draws);
-    expect(text).toContain(`Código: ${code}`);
-    expect(text).not.toContain(`Nº ${code}`);
-    expect(text).toContain("INDUSTRIA SINTETICA ALPHA LTDA");
-    expect(text).not.toContain("INDUSTRIA SINTETICA ALPHA LTDA · CNPJ");
-    expect(text).toContain("Eng. Marina Alves");
-    expect(text).toContain("Carlos Eduardo Silva");
-    expect(text).toContain("Fernanda Costa");
-    expect(text.replace(/\s+/g, "")).toContain("a".repeat(64));
-    expect(text).not.toContain("...");
-    expect(text).not.toContain("…");
-    assertVerificationFitsAndHasUrl(doc, draws, code, url, ctx.margin + ctx.contentWidth);
-  });
+  // DDS T1 test moved to backend/src/modules/dds/dds-official-pdf.spec.ts
 
   it("DID: renderiza 100% da fixture, sem reticências, código consistente e URL legível dentro da caixa", async () => {
     const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });

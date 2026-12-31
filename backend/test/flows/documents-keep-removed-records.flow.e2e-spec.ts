@@ -522,6 +522,7 @@ describeFlows(
         base: '/dds',
         id: ddsId,
         document: 'DDS (obra removida)',
+        mode: 'generate',
       });
       const ctx = await kit.actors.admin.get<{
         documentCode: string;

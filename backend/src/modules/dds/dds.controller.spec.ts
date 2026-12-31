@@ -35,6 +35,8 @@ describe('DdsController (http)', () => {
   const ddsService = {
     create: jest.fn(),
     getPdfAccess: jest.fn(),
+    generateFinalPdf: jest.fn(),
+    generateDraftPdf: jest.fn(),
     getHistoricalPhotoHashes: jest.fn(),
     listSignatures: jest.fn(),
     listStoredFiles: jest.fn(),
@@ -145,7 +147,7 @@ describe('DdsController (http)', () => {
       .expect(410)
       .expect(({ body }) => {
         expect((body as { message?: string }).message).toBe(
-          'O endpoint legado /dds/with-file foi removido. Use POST /dds para criar, PUT /dds/:id/signatures para assinaturas/fotos e POST /dds/:id/file para o PDF final.',
+          'O endpoint legado /dds/with-file foi removido. Use POST /dds para criar, PUT /dds/:id/signatures para assinaturas/fotos e POST /dds/:id/generate-final-pdf para o PDF final.',
         );
       });
 
@@ -198,7 +200,7 @@ describe('DdsController (http)', () => {
       .expect(410)
       .expect(({ body }) => {
         expect((body as { message?: string }).message).toBe(
-          'O endpoint legado /dds/with-file foi removido. Use POST /dds para criar, PUT /dds/:id/signatures para assinaturas/fotos e POST /dds/:id/file para o PDF final.',
+          'O endpoint legado /dds/with-file foi removido. Use POST /dds para criar, PUT /dds/:id/signatures para assinaturas/fotos e POST /dds/:id/generate-final-pdf para o PDF final.',
         );
       });
 
@@ -232,6 +234,68 @@ describe('DdsController (http)', () => {
       expect.any(String),
     );
     expect(ddsService.getPdfAccess).toHaveBeenCalledWith(ddsId);
+  });
+
+  it('gera o PDF final oficial do DDS via POST /dds/:id/generate-final-pdf', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    ddsService.generateFinalPdf.mockResolvedValue({
+      ddsId,
+      hasFinalPdf: true,
+      availability: 'ready',
+      message: 'PDF final do DDS emitido e registrado com sucesso.',
+      degraded: false,
+      fileKey: 'documents/company-1/dds/dds-1/dds-final.pdf',
+      folderPath: 'documents/company-1/dds/dds-1',
+      originalName: 'dds-final.pdf',
+      url: 'https://example.com/dds-final.pdf',
+      generated: true,
+    });
+
+    await request(httpServer)
+      .post(`/dds/${ddsId}/generate-final-pdf`)
+      .expect(201)
+      .expect(({ body }) => {
+        expect((body as { generated?: boolean }).generated).toBe(true);
+        expect((body as { hasFinalPdf?: boolean }).hasFinalPdf).toBe(true);
+      });
+
+    expect(ddsService.generateFinalPdf).toHaveBeenCalledWith(
+      ddsId,
+      expect.objectContaining({ userId: 'user-1' }),
+    );
+  });
+
+  it('retorna prévia em rascunho em GET /dds/:id/draft-pdf com rate limit', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    ddsService.generateDraftPdf.mockResolvedValue({
+      buffer: Buffer.from('%PDF-1.4 draft'),
+      filename: 'DDS_TESTE_16-03-2026.pdf',
+    });
+
+    await request(httpServer)
+      .get(`/dds/${ddsId}/draft-pdf`)
+      .expect(200)
+      .expect('content-type', /application\/pdf/)
+      .expect('cache-control', 'no-store');
+
+    expect(pdfRateLimitService.checkDownloadLimit).toHaveBeenCalledWith(
+      'user-1',
+      expect.any(String),
+    );
+    expect(ddsService.generateDraftPdf).toHaveBeenCalledWith(ddsId);
+  });
+
+  it('retorna 410 em POST /dds/:id/file apontando para generate-final-pdf', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+
+    await request(httpServer)
+      .post(`/dds/${ddsId}/file`)
+      .expect(410)
+      .expect(({ body }) => {
+        expect((body as { message?: string }).message).toContain(
+          'POST /dds/:id/generate-final-pdf',
+        );
+      });
   });
 
   it('expõe o overview interno de observabilidade DDS', async () => {

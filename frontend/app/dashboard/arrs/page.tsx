@@ -46,7 +46,7 @@ import {
   type ArrStatus,
 } from '@/services/arrsService';
 const loadArrPdfGenerator = () => import('@/lib/pdf/arrGenerator');
-import { base64ToPdfBlob, base64ToPdfFile } from '@/lib/pdf/pdfFile';
+import { base64ToPdfBlob } from '@/lib/pdf/pdfFile';
 import { fetchGovernedPdfBlob } from '@/lib/pdf/fetchGovernedPdfBlob';
 import { canPreviewArrPdf, resolveArrPdfAccess } from './governedPdfAccess';
 import { openPdfForPrint, openUrlInNewTab } from '@/lib/print-utils';
@@ -183,29 +183,13 @@ useEffect(() => {
   const buildArrFilename = (arr: Arr) =>
     buildPdfFilename('ARR', arr.titulo || 'arr', arr.data);
 
-  const buildArrForFinalPdf = (arr: Arr): Arr => ({
-    ...arr,
-    status:
-      arr.status === 'arquivada'
-        ? 'arquivada'
-        : arr.status === 'rascunho'
-          ? 'analisada'
-          : 'tratada',
-  });
-
-  const generateLocalArrPdfBase64 = async (
-    arr: Arr,
-    options?: { draftWatermark?: boolean; finalMode?: boolean },
-  ) => {
+  const generateLocalDraftArrPdfBase64 = async (arr: Arr) => {
     const freshArr = await arrsService.findOne(arr.id);
-    const arrForPdf = options?.finalMode
-      ? buildArrForFinalPdf(freshArr)
-      : freshArr;
     const { generateArrPdf } = await loadArrPdfGenerator();
-    const base64 = await generateArrPdf(arrForPdf, {
+    const base64 = await generateArrPdf(freshArr, {
       save: false,
       output: 'base64',
-      draftWatermark: options?.draftWatermark ?? false,
+      draftWatermark: true,
     });
 
     if (!base64) {
@@ -227,21 +211,18 @@ useEffect(() => {
       );
     }
 
-    const base64 = await generateLocalArrPdfBase64(arr, {
-      draftWatermark: false,
-      finalMode: true,
-    });
-    const file = base64ToPdfFile(base64, buildArrFilename(arr));
-    const attachResult = await arrsService.attachFile(arr.id, file);
+    const result = await arrsService.generateFinalPdf(arr.id);
     await loadArrs();
 
-    if (attachResult.degraded) {
-      toast.warning(attachResult.message);
+    if (result.degraded) {
+      toast.warning(result.message);
     } else {
-      toast.success(attachResult.message);
+      toast.success(
+        result.message || 'PDF final governado emitido e registrado com sucesso.',
+      );
     }
 
-    return arrsService.getPdfAccess(arr.id);
+    return result;
   };
 
   const handleOpenGovernedPdf = async (arr: Arr) => {
@@ -300,7 +281,7 @@ useEffect(() => {
         throw new Error(resolution.message);
       }
 
-      const base64 = await generateLocalArrPdfBase64(arr, { draftWatermark: true });
+      const base64 = await generateLocalDraftArrPdfBase64(arr);
       const fileUrl = URL.createObjectURL(base64ToPdfBlob(base64));
       openPdfForPrint(fileUrl, () => {
         toast.info('Pop-up bloqueado. O PDF foi aberto na mesma aba.');
