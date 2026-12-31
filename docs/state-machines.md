@@ -149,6 +149,7 @@ RASCUNHO → ENVIADO → APROVADO
 ```
 
 Cancelável de qualquer estado (rascunho, enviado, aprovado → cancelado).
+A emissão do PDF final oficial exige `APROVADO` e assinaturas completas (`responsavel` e `engenheiro`), sendo feita exclusivamente no servidor por `POST /rdos/:id/generate-final-pdf` (idempotente; carrega imagens antes de emitir o token de validação). RDO em `rascunho`/`enviado` sem PDF final pode gerar prévia com marca d'água via `GET /rdos/:id/draft-pdf`. As rotas legadas `POST /rdos/:id/file` e `POST /rdos/:id/save-pdf` retornam `410 Gone`.
 
 ---
 

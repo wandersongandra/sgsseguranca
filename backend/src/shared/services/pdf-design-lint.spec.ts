@@ -31,6 +31,7 @@ const BACKEND_PDF_INVENTORY: readonly string[] = [
   'backend/src/modules/pts/pt-official-pdf.ts',
   'backend/src/modules/checklists/checklist-official-pdf.ts',
   'backend/src/modules/checklists/checklists.service.ts',
+  'backend/src/modules/rdos/rdo-official-pdf.ts',
   'backend/src/modules/dossiers/dossiers.service.ts',
   'backend/src/shared/services/document-bundle.service.ts',
 ];

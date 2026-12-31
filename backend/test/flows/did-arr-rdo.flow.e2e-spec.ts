@@ -409,11 +409,21 @@ describeFlows('Fluxos — DID, ARR e RDO', () => {
       expect(approved.body.status).toBe('aprovado');
     });
 
-    it('emite o PDF final do RDO e valida no portal público', async () => {
+    it('gera o PDF final do RDO no servidor, recusa upload legado (410) e valida no portal público', async () => {
+      await kit.actors.tst.post(`/rdos/${rdoId}/file`, {
+        expect: 410,
+        kind: 'deny',
+        document: 'RDO (upload legado)',
+      });
       await attachFinalPdfAndValidate(kit, kit.actors.tst, {
         base: '/rdos',
         id: rdoId,
         document: 'RDO',
+        mode: 'generate',
+        gallery: {
+          filename: 'rdo-final-api.pdf',
+          endpoint: 'POST /rdos/:id/generate-final-pdf → GET /rdos/:id/pdf',
+        },
       });
       const download = await kit.actors.admin.get<Buffer>(
         `/rdos/${rdoId}/pdf/download`,

@@ -387,14 +387,18 @@ Observacao:
 |-- GET    /rdos/analytics/overview
 |-- GET    /rdos/:id
 |-- GET    /rdos/:id/pdf
+|-- GET    /rdos/:id/pdf/download
+|-- GET    /rdos/:id/draft-pdf
+|-- GET    /rdos/:id/validation-context
 |-- GET    /rdos/:id/videos
 |-- GET    /rdos/:id/videos/:attachmentId/access
 |-- PATCH  /rdos/:id
 |-- PATCH  /rdos/:id/status
 |-- PATCH  /rdos/:id/sign
 |-- POST   /rdos/:id/cancel
-|-- POST   /rdos/:id/save-pdf
-|-- POST   /rdos/:id/file
+|-- POST   /rdos/:id/generate-final-pdf
+|-- POST   /rdos/:id/save-pdf (410 Gone)
+|-- POST   /rdos/:id/file (410 Gone)
 |-- POST   /rdos/:id/videos
 |-- DELETE /rdos/:id/videos/:attachmentId
 |-- POST   /rdos/:id/send-email

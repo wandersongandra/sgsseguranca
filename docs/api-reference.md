@@ -175,6 +175,12 @@
 | GET | `/rdos/:id` | Detalhes do RDO | Autenticado |
 | PATCH | `/rdos/:id` | Atualizar RDO | TST+ |
 | DELETE | `/rdos/:id` | Remover RDO | Admin |
+| GET | `/rdos/:id/pdf` | Acesso ao PDF final governado | Autenticado |
+| GET | `/rdos/:id/pdf/download` | Download do PDF final governado | Autenticado |
+| GET | `/rdos/:id/draft-pdf` | Prévia em rascunho gerada pelo servidor (sem gravação nem QR oficial, `Cache-Control: no-store`; `409` se já houver PDF final; `400` se aprovado/cancelado) | Autenticado |
+| POST | `/rdos/:id/generate-final-pdf` | Gerar PDF final oficial no servidor (idempotente; carrega fotos antes do token; `503` se faltar imagem/token) | Supervisor+ |
+| POST | `/rdos/:id/file` | Descontinuada (`410 Gone`); usar `POST /rdos/:id/generate-final-pdf` | Supervisor+ |
+| POST | `/rdos/:id/save-pdf` | Descontinuada (`410 Gone`); usar `POST /rdos/:id/generate-final-pdf` | Supervisor+ |
 
 ## Checklists (`/checklists`)
 

@@ -1994,22 +1994,44 @@ async function resolveEvidenceImageData(
     item: StandardEvidenceGalleryItem,
     index: number,
   ) => Promise<string | null>,
+  strict = false,
 ): Promise<{ dataUrl: string | null; imageState: EvidenceImageState }> {
+  let dataUrl: string | null = null;
+  let imageState: EvidenceImageState = 'missing';
+
   if (resolver) {
     try {
-      const dataUrl = normalizeEvidenceInlineDataUrl(
+      dataUrl = normalizeEvidenceInlineDataUrl(
         await resolver(item, index),
       );
-      return { dataUrl, imageState: dataUrl ? 'loaded' : 'missing' };
+      imageState = dataUrl ? 'loaded' : 'missing';
     } catch {
-      return { dataUrl: null, imageState: 'error' };
+      if (strict) {
+        throw new Error(
+          `Evidência fotográfica ${index + 1} indisponível para emissão oficial.`,
+        );
+      }
+      imageState = 'error';
+    }
+  } else {
+    dataUrl = normalizeEvidenceInlineDataUrl(item.source);
+    if (dataUrl) {
+      imageState = 'loaded';
     }
   }
-  const inlineUrl = normalizeEvidenceInlineDataUrl(item.source);
-  return {
-    dataUrl: inlineUrl,
-    imageState: inlineUrl ? 'loaded' : 'missing',
-  };
+
+  if (!dataUrl && item.source?.startsWith('data:')) {
+    dataUrl = normalizeEvidenceInlineDataUrl(item.source);
+    imageState = 'loaded';
+  }
+
+  if (strict && !dataUrl) {
+    throw new Error(
+      `Evidência fotográfica ${index + 1} indisponível para emissão oficial.`,
+    );
+  }
+
+  return { dataUrl, imageState };
 }
 
 function measureEvidenceCard(
@@ -2212,6 +2234,7 @@ export async function drawStandardEvidenceGallery(
   options: {
     title: string;
     items: StandardEvidenceGalleryItem[];
+    strict?: boolean;
     resolveImageDataUrl?: (
       item: StandardEvidenceGalleryItem,
       index: number,
@@ -2221,6 +2244,7 @@ export async function drawStandardEvidenceGallery(
   if (!options.items.length) return;
   const layout = resolveStandardPdfLayout(ctx);
   const { margin, contentWidth, sectionGap } = layout;
+  const strict = options.strict ?? false;
   const useDoubleColumn = options.items.length >= 2;
   const gap = 5;
   const cardW = useDoubleColumn ? (contentWidth - gap) / 2 : contentWidth;
@@ -2231,6 +2255,7 @@ export async function drawStandardEvidenceGallery(
       item,
       index,
       options.resolveImageDataUrl,
+      strict,
     );
     measuredCards.push(measureEvidenceCard(ctx, item, index, resolved, cardW));
   }
