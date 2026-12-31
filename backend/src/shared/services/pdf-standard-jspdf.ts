@@ -158,6 +158,7 @@ export type StandardMetadataField = {
   label: string;
   value?: string | number | null;
   tone?: StandardMetadataFieldTone;
+  textColor?: Rgb;
 };
 
 export type StandardChecklistRow = {
@@ -978,7 +979,9 @@ function renderPtMetadataCell(
     const tone = field.tone ?? 'default';
     doc.setFont('helvetica', tone !== 'default' ? 'bold' : 'normal');
     doc.setFontSize(9.4);
-    doc.setTextColor(...resolveStandardFieldToneColor(tone, 'pt'));
+    doc.setTextColor(
+      ...(field.textColor ?? resolveStandardFieldToneColor(tone, 'pt')),
+    );
     const valueStart =
       data.labelLines.length > 0
         ? baseY + data.labelLines.length * PT_LABEL_LINE_HEIGHT + padding.gap
