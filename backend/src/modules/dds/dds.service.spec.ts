@@ -2271,4 +2271,228 @@ describe('DdsService', () => {
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
+
+  describe('generateFinalPdf e generateDraftPdf', () => {
+    const originalNextPublicAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+
+    beforeEach(() => {
+      process.env.NEXT_PUBLIC_APP_URL = 'https://app.sgs.example';
+    });
+
+    afterEach(() => {
+      if (originalNextPublicAppUrl === undefined) {
+        delete process.env.NEXT_PUBLIC_APP_URL;
+      } else {
+        process.env.NEXT_PUBLIC_APP_URL = originalNextPublicAppUrl;
+      }
+    });
+
+    const baseAuditadoDds = {
+      id: 'dds-gen-1',
+      company_id: 'company-1',
+      site_id: 'site-1',
+      facilitador_id: 'fac-1',
+      status: DdsStatus.AUDITADO,
+      tema: 'DDS Oficial Servidor',
+      conteudo: 'Conteúdo completo do DDS.',
+      data: new Date('2026-08-16T12:00:00.000Z'),
+      is_modelo: false,
+      pdf_file_key: null,
+      pdf_folder_path: null,
+      pdf_original_name: null,
+      document_code: 'DDS-2026-GEN1',
+      participants: [{ id: 'user-1', nome: 'Operador 1', funcao: 'Operador' }],
+      company: { razao_social: 'Empresa Sintética' },
+      site: { nome: 'Obra Norte' },
+      facilitador: { nome: 'Facilitador 1' },
+    };
+
+    it('gera o PDF final no servidor, armazena e retorna generated:true', async () => {
+      const savedDds = {
+        ...baseAuditadoDds,
+        pdf_file_key: 'documents/company-1/dds/sites/site-1/dds-gen-1/final.pdf',
+        pdf_folder_path: 'documents/company-1/dds/sites/site-1/dds-gen-1',
+        pdf_original_name: 'DDS_OFFICIAL.pdf',
+      };
+      jest
+        .spyOn(service, 'findOne')
+        .mockResolvedValueOnce(baseAuditadoDds as unknown as Dds)
+        .mockResolvedValueOnce(baseAuditadoDds as unknown as Dds)
+        .mockResolvedValueOnce(savedDds as unknown as Dds);
+      jest
+        .spyOn(service as unknown as { getApprovalFlowStatus: () => Promise<string> }, 'getApprovalFlowStatus')
+        .mockResolvedValue('approved');
+      (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+        {
+          id: 'sig-1',
+          user_id: 'user-1',
+          type: 'drawn',
+          signature_data:
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+          user: { nome: 'Operador 1', funcao: 'Operador' },
+          signed_at: '2026-08-16T12:00:00.000Z',
+        },
+      ]);
+      (documentVideosService.listByDocument as jest.Mock).mockResolvedValue([]);
+      (publicValidationGrantService.issueToken as jest.Mock).mockResolvedValue(
+        'tok-dds-1',
+      );
+      jest.spyOn(service, 'attachPdf').mockResolvedValueOnce({
+        fileKey: savedDds.pdf_file_key,
+        folderPath: savedDds.pdf_folder_path,
+        originalName: savedDds.pdf_original_name,
+        storageMode: 's3',
+        degraded: false,
+        message: 'PDF final do DDS emitido e registrado com sucesso.',
+      });
+      (documentStorageService.getSignedUrl as jest.Mock).mockResolvedValueOnce(
+        'https://storage.example/dds-final.pdf',
+      );
+
+      const result = await service.generateFinalPdf('dds-gen-1', {
+        userId: 'tst-1',
+      });
+
+      expect(result.generated).toBe(true);
+      expect(result.hasFinalPdf).toBe(true);
+      expect(publicValidationGrantService.issueToken).toHaveBeenCalledTimes(1);
+      expect(service.attachPdf).toHaveBeenCalledTimes(1);
+    });
+
+    it('é idempotente quando o PDF final já existe (generated:false, sem novo token)', async () => {
+      const existing = {
+        ...baseAuditadoDds,
+        pdf_file_key: 'documents/company-1/dds/final.pdf',
+        pdf_folder_path: 'documents/company-1/dds',
+        pdf_original_name: 'final.pdf',
+      };
+      jest
+        .spyOn(service, 'findOne')
+        .mockResolvedValue(existing as unknown as Dds);
+      (documentStorageService.getSignedUrl as jest.Mock).mockResolvedValueOnce(
+        'https://storage.example/dds-existing.pdf',
+      );
+
+      const result = await service.generateFinalPdf('dds-gen-1', {
+        userId: 'tst-1',
+      });
+
+      expect(result.generated).toBe(false);
+      expect(result.url).toBe('https://storage.example/dds-existing.pdf');
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('retorna generated:false em chamada concorrente quando attachPdf sofre conflito', async () => {
+      const savedDds = {
+        ...baseAuditadoDds,
+        pdf_file_key: 'documents/company-1/dds/final.pdf',
+        pdf_folder_path: 'documents/company-1/dds',
+        pdf_original_name: 'final.pdf',
+      };
+      jest
+        .spyOn(service, 'findOne')
+        .mockResolvedValueOnce(baseAuditadoDds as unknown as Dds)
+        .mockResolvedValueOnce(savedDds as unknown as Dds)
+        .mockResolvedValueOnce(savedDds as unknown as Dds);
+      jest
+        .spyOn(service as unknown as { getApprovalFlowStatus: () => Promise<string> }, 'getApprovalFlowStatus')
+        .mockResolvedValue('approved');
+      (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+        {
+          id: 'sig-1',
+          user_id: 'user-1',
+          type: 'drawn',
+          signature_data:
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+          user: { nome: 'Operador 1', funcao: 'Operador' },
+          signed_at: '2026-08-16T12:00:00.000Z',
+        },
+      ]);
+      (documentVideosService.listByDocument as jest.Mock).mockResolvedValue([]);
+      (publicValidationGrantService.issueToken as jest.Mock).mockResolvedValue(
+        'tok-dds-race',
+      );
+      jest
+        .spyOn(service, 'attachPdf')
+        .mockRejectedValueOnce(new Error('Conflict race'));
+      (documentStorageService.getSignedUrl as jest.Mock).mockResolvedValueOnce(
+        'https://storage.example/dds-race.pdf',
+      );
+
+      const result = await service.generateFinalPdf('dds-gen-1', {
+        userId: 'tst-1',
+      });
+
+      expect(result.generated).toBe(false);
+      expect(result.hasFinalPdf).toBe(true);
+    });
+
+    it('retorna 503 antes de emitir o token quando falta imagem/foto da equipe', async () => {
+      jest
+        .spyOn(service, 'findOne')
+        .mockResolvedValue(baseAuditadoDds as unknown as Dds);
+      jest
+        .spyOn(service as unknown as { getApprovalFlowStatus: () => Promise<string> }, 'getApprovalFlowStatus')
+        .mockResolvedValue('approved');
+      (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+        {
+          id: 'sig-1',
+          user_id: 'user-1',
+          type: 'drawn',
+          signature_data:
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+          user: { nome: 'Operador 1', funcao: 'Operador' },
+          signed_at: '2026-08-16T12:00:00.000Z',
+        },
+        {
+          id: 'photo-1',
+          user_id: 'fac-1',
+          type: 'team_photo_1',
+          signature_data: JSON.stringify({
+            fileKey: 'companies/company-1/dds/missing-photo.jpg',
+          }),
+        },
+      ]);
+      (documentVideosService.listByDocument as jest.Mock).mockResolvedValue([]);
+      (
+        documentStorageService.downloadFileBuffer as jest.Mock
+      ).mockRejectedValueOnce(new Error('NoSuchKey'));
+
+      await expect(
+        service.generateFinalPdf('dds-gen-1', { userId: 'tst-1' }),
+      ).rejects.toMatchObject({ status: 503 });
+
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('generateDraftPdf retorna PDF com rascunho e bloqueia se PDF final já existir', async () => {
+      const draftDds = {
+        ...baseAuditadoDds,
+        status: DdsStatus.RASCUNHO,
+      };
+      jest
+        .spyOn(service, 'findOne')
+        .mockResolvedValueOnce(draftDds as unknown as Dds)
+        .mockResolvedValueOnce({
+          ...draftDds,
+          pdf_file_key: 'documents/company-1/dds/final.pdf',
+        } as unknown as Dds);
+      (signaturesService.findByDocument as jest.Mock).mockResolvedValue([]);
+      (documentVideosService.listByDocument as jest.Mock).mockResolvedValue([]);
+
+      const draft = await service.generateDraftPdf('dds-gen-1');
+      expect(draft.buffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+      expect(draft.filename).toMatch(/^DDS_.*\.pdf$/);
+
+      await expect(service.generateDraftPdf('dds-gen-1')).rejects.toThrow(
+        /já possui PDF final emitido/i,
+      );
+    });
+  });
 });

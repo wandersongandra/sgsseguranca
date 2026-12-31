@@ -107,7 +107,10 @@
 | DELETE | `/dds/:id` | Remover DDS | Admin |
 | PATCH | `/dds/:id/status` | Atualizar status | TST+ |
 | PATCH | `/dds/:id/audit` | Auditar DDS | Supervisor+ |
-| POST | `/dds/:id/file` | Anexar PDF | TST+ |
+| POST | `/dds/:id/generate-final-pdf` | Gerar e registrar PDF final oficial do DDS no servidor (idempotente: `generated: true/false`; imagens/assinaturas carregadas antes do token — `503` se faltar arquivo) | TST+ |
+| GET | `/dds/:id/draft-pdf` | Prévia em rascunho gerada pelo servidor (`RASCUNHO`, sem gravação nem QR) | Autenticado |
+| POST | `/dds/:id/file` | Descontinuado (`410 Gone`; usar `/dds/:id/generate-final-pdf`) | TST+ |
+| POST | `/dds/with-file` | Descontinuado (`410 Gone`; sunset `30/06/2026`; usar `POST /dds`, `PUT /dds/:id/signatures` e `POST /dds/:id/generate-final-pdf`) | TST+ |
 | POST | `/dds/:id/videos` | Anexar vídeo | TST+ |
 | POST | `/dds/:id/operationalize` | Operacionalizar modelo | TST+ |
 | POST | `/dds/:id/approvals/initialize` | Iniciar fluxo de aprovação | TST+ |
@@ -150,6 +153,8 @@
 | GET | `/arrs/:id` | Detalhes da ARR | Autenticado |
 | PATCH | `/arrs/:id` | Atualizar ARR | TST+ |
 | DELETE | `/arrs/:id` | Remover ARR | Admin |
+| POST | `/arrs/:id/generate-final-pdf` | Gerar e registrar PDF final oficial da ARR no servidor (idempotente: `generated: true/false`) | Supervisor+ |
+| POST | `/arrs/:id/file` | Descontinuado (`410 Gone`; usar `/arrs/:id/generate-final-pdf`) | TST+ |
 
 ## DIDs (`/dids`)
 

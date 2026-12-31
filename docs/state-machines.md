@@ -75,6 +75,11 @@ PENDING → [APPROVED, REJECTED, CANCELED, REOPENED]
 ```
 Multi-ciclo com hash chain (`event_hash` + `previous_event_hash`).
 
+### Emissão de PDF oficial do DDS
+- **`POST /dds/:id/generate-final-pdf`:** gera o PDF final no servidor (`backend/src/modules/dds/dds-official-pdf.ts`) com código, QR e token de validação pública. Exige DDS operacional (não modelo), status `auditado`, aprovação concluída, participantes com assinatura e justificativa em caso de foto reutilizada. É idempotente (`generated: false` se já existir PDF ou em corrida concorrente) e carrega todas as imagens e assinaturas **antes** de emitir o token (`503` se faltar arquivo, sem emitir token).
+- **`GET /dds/:id/draft-pdf`:** prévia em rascunho gerada pelo servidor com marca d'água `RASCUNHO` (sem gravação nem QR); retorna `409` se já houver PDF final emitido.
+- **`POST /dds/:id/file` e `POST /dds/with-file`:** respondem `410 Gone` apontando para `POST /dds/:id/generate-final-pdf`.
+
 ---
 
 ## PT — Permissão de Trabalho

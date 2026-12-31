@@ -338,6 +338,7 @@ describeFlows('Fluxos — identidade, sessão, MFA e LGPD', () => {
       base: '/dds',
       id: lgpdDdsId,
       document: 'DDS (LGPD)',
+      mode: 'generate',
     });
 
     const validChecklists = Object.fromEntries(

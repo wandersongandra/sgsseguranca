@@ -54,10 +54,8 @@ import { Authorize } from '../auth/authorize.decorator';
 import { AuditAction as ForensicAuditAction } from '../../shared/decorators/audit-action.decorator';
 import {
   assertUploadedVideoAndHash,
-  assertUploadedPdf,
   cleanupUploadedTempFile,
   createUploadedFileReadStream,
-  createGovernedPdfUploadOptions,
   createGovernedVideoUploadOptions,
 } from '../../shared/interceptors/file-upload.interceptor';
 import { FileInspectionService } from '../../shared/security/file-inspection.service';
@@ -256,7 +254,7 @@ export class DdsController {
   @Header('Sunset', 'Tue, 30 Jun 2026 00:00:00 GMT')
   @Header(
     'Warning',
-    '299 - "Endpoint legado. Use POST /dds e POST /dds/:id/file."',
+    '299 - "Endpoint legado. Use POST /dds e POST /dds/:id/generate-final-pdf."',
   )
   @Roles(
     Role.ADMIN_GERAL,
@@ -273,7 +271,7 @@ export class DdsController {
     });
 
     throw new GoneException(
-      'O endpoint legado /dds/with-file foi removido. Use POST /dds para criar, PUT /dds/:id/signatures para assinaturas/fotos e POST /dds/:id/file para o PDF final.',
+      'O endpoint legado /dds/with-file foi removido. Use POST /dds para criar, PUT /dds/:id/signatures para assinaturas/fotos e POST /dds/:id/generate-final-pdf para o PDF final.',
     );
   }
 
@@ -473,6 +471,35 @@ export class DdsController {
       throw new UnauthorizedException(this.getRequestErrorMessage(error));
     }
     return this.ddsService.getPdfAccess(id);
+  }
+
+  /** Prévia em rascunho gerada pelo servidor (sem gravação nem QR oficial). */
+  @Get(':id/draft-pdf')
+  @Authorize('can_view_dds')
+  @Header('Cache-Control', 'no-store')
+  async getDraftPdf(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Req()
+    req: Request & {
+      user?: { id?: string; userId?: string; sub?: string };
+    },
+  ): Promise<StreamableFile> {
+    try {
+      await this.pdfRateLimitService.checkDownloadLimit(
+        this.getAuthenticatedUserIdOrThrow(req),
+        this.getRequestIp(req),
+      );
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+      throw new UnauthorizedException(this.getRequestErrorMessage(error));
+    }
+    const { buffer, filename } = await this.ddsService.generateDraftPdf(id);
+    return new StreamableFile(buffer, {
+      disposition: `inline; filename="${filename}"`,
+      type: 'application/pdf',
+    });
   }
 
   @Get(':id/validation-context')
@@ -681,8 +708,8 @@ export class DdsController {
     return this.ddsSignatureInviteService.revokeInviteById(id, inviteId);
   }
 
-  /** Anexa PDF a um DDS existente */
-  @Post(':id/file')
+  /** Gera o PDF final oficial do DDS no servidor com QR/token e registro governado. */
+  @Post(':id/generate-final-pdf')
   @Roles(
     Role.ADMIN_GERAL,
     Role.ADMIN_EMPRESA,
@@ -695,30 +722,36 @@ export class DdsController {
     requestsPerMinute: DDS_UPLOAD_TENANT_THROTTLE_LIMIT,
     requestsPerHour: DDS_UPLOAD_TENANT_THROTTLE_HOUR_LIMIT,
   })
-  @UseInterceptors(FileInterceptor('file', createGovernedPdfUploadOptions()))
   @ForensicAuditAction('create', 'dds_final_document')
-  async attachFile(
+  generateFinalPdf(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Req()
     req: Request & {
       user?: { id?: string; userId?: string; sub?: string };
     },
-    @UploadedFile() file?: Express.Multer.File,
   ) {
-    const pdfFile = await assertUploadedPdf(
-      file,
-      undefined,
-      this.fileInspectionService,
+    return this.ddsService.generateFinalPdf(id, {
+      userId: this.getAuthenticatedUserIdOrThrow(req),
+      ip: this.getRequestIp(req),
+      userAgent: this.getRequestUserAgent(req),
+    });
+  }
+
+  /** Endpoint legado de anexo manual de PDF final do DDS (descontinuado). */
+  @Post(':id/file')
+  @Roles(
+    Role.ADMIN_GERAL,
+    Role.ADMIN_EMPRESA,
+    Role.TST,
+    Role.SUPERVISOR,
+    Role.COLABORADOR,
+  )
+  @Authorize('can_manage_dds')
+  attachFile(@Param('id', new ParseUUIDPipe()) _id: string) {
+    void _id;
+    throw new GoneException(
+      'O anexo manual de PDF final do DDS foi descontinuado. Gere o PDF final oficial pelo endpoint POST /dds/:id/generate-final-pdf.',
     );
-    try {
-      return await this.ddsService.attachPdf(id, pdfFile, {
-        userId: this.getAuthenticatedUserIdOrThrow(req),
-        ip: this.getRequestIp(req),
-        userAgent: this.getRequestUserAgent(req),
-      });
-    } finally {
-      await cleanupUploadedTempFile(pdfFile);
-    }
   }
 
   @Post(':id/videos')

@@ -8,8 +8,11 @@ import {
   Logger,
   NotFoundException,
   Optional,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Readable } from 'node:stream';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   In,
@@ -71,6 +74,16 @@ import { MetricsService } from '../../shared/observability/metrics.service';
 import { Counter } from '@opentelemetry/api';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
+import { Company } from '../companies/entities/company.entity';
+import { DdsApprovalService } from './dds-approval.service';
+import { buildPublicValidationUrl } from '../../shared/security/public-app-origin.util';
+import { isLgpdErasedPersonName } from '../../shared/services/pdf-signature-labels';
+import {
+  generateOfficialDdsPdf,
+  type DdsPdfSignatureInput,
+  type DdsPdfSource,
+  type DdsPdfVideoInput,
+} from './dds-official-pdf';
 
 export const DDS_DOMAIN_METRICS = 'DDS_DOMAIN_METRICS';
 
@@ -172,6 +185,13 @@ export class DdsService {
     @Optional()
     @Inject(DDS_DOMAIN_METRICS)
     private readonly domainMetrics?: Record<string, Counter>,
+    @Optional()
+    @InjectRepository(Company)
+    private readonly companiesRepository?: Repository<Company>,
+    @Optional()
+    @Inject(forwardRef(() => DdsApprovalService))
+    private readonly ddsApprovalService?: DdsApprovalService,
+    @Optional() private readonly configService?: ConfigService,
   ) {}
 
   private getTenantIdOrThrow(): string {
@@ -968,6 +988,409 @@ export class DdsService {
       degraded: false,
       message: 'PDF final do DDS emitido e registrado com sucesso.',
     };
+  }
+
+  private async resolveDdsCompanyLogoDataUrl(
+    company: Company | Dds['company'] | null | undefined,
+    companyId: string,
+  ): Promise<string | null> {
+    if (!company?.logo_storage_key) {
+      return null;
+    }
+    try {
+      const logoBuffer = await this.documentStorageService.downloadFileBuffer(
+        this.documentStorageService.referenceForExistingObject(
+          company.logo_storage_key,
+          { resourceType: 'company', resourceId: companyId },
+          'p1-document-storage-downloadFileBuffer',
+        ),
+      );
+      if (!logoBuffer?.length) {
+        return null;
+      }
+      const mimeType = company.logo_content_type?.includes('png')
+        ? 'image/png'
+        : 'image/jpeg';
+      return `data:${mimeType};base64,${logoBuffer.toString('base64')}`;
+    } catch {
+      return null;
+    }
+  }
+
+  private isStorageKeyReference(value: string): boolean {
+    return /^(companies\/|s3:\/\/|storage:)/i.test(value.trim());
+  }
+
+  private extractStorageKeyFromRaw(raw: string): string | null {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (this.isStorageKeyReference(trimmed)) {
+      return trimmed.replace(/^storage:/i, '');
+    }
+    if (!trimmed.startsWith('{')) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        fileKey?: unknown;
+        storageKey?: unknown;
+        imageData?: unknown;
+        image_data?: unknown;
+      };
+      const candidate =
+        parsed.fileKey ??
+        parsed.storageKey ??
+        parsed.imageData ??
+        parsed.image_data;
+      if (typeof candidate === 'string' && this.isStorageKeyReference(candidate)) {
+        return candidate.trim().replace(/^storage:/i, '');
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  private async downloadDdsMediaDataUrl(
+    ddsId: string,
+    rawKey: string,
+    strictEvidence: boolean,
+  ): Promise<string | null> {
+    const normalizedKey = rawKey.trim().replace(/^storage:/i, '');
+    try {
+      const buffer = await this.documentStorageService.downloadFileBuffer(
+        this.documentStorageService.referenceForExistingObject(
+          normalizedKey,
+          { resourceType: 'dds', resourceId: ddsId },
+          'p1-document-storage-downloadFileBuffer',
+        ),
+      );
+      if (!buffer?.length) {
+        throw new Error('Arquivo de imagem/assinatura vazio.');
+      }
+      const lower = normalizedKey.toLowerCase();
+      const mimeType = lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+        ? 'image/jpeg'
+        : lower.endsWith('.webp')
+          ? 'image/webp'
+          : 'image/png';
+      return `data:${mimeType};base64,${buffer.toString('base64')}`;
+    } catch (error) {
+      if (!strictEvidence) {
+        return null;
+      }
+      this.logger.warn({
+        event: 'dds_final_pdf_media_load_failed',
+        ddsId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new ServiceUnavailableException(
+        'Não foi possível carregar as imagens/assinaturas do DDS. Tente emitir o PDF final novamente.',
+      );
+    }
+  }
+
+  private async resolveTeamPhotoSignatureForPdf(
+    ddsId: string,
+    signature: Signature,
+    strictEvidence: boolean,
+  ): Promise<DdsPdfSignatureInput> {
+    const raw = String(signature.signature_data || '').trim();
+    const failStrict = () => {
+      throw new ServiceUnavailableException(
+        'Não foi possível carregar as imagens/assinaturas do DDS. Tente emitir o PDF final novamente.',
+      );
+    };
+    if (!raw) {
+      if (strictEvidence) failStrict();
+      return signature;
+    }
+    if (raw.startsWith('data:image/')) {
+      return signature;
+    }
+    if (this.isStorageKeyReference(raw)) {
+      const dataUrl = await this.downloadDdsMediaDataUrl(
+        ddsId,
+        raw,
+        strictEvidence,
+      );
+      return {
+        ...signature,
+        signature_data: dataUrl ? JSON.stringify({ imageData: dataUrl }) : null,
+      };
+    }
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const imageValue = String(
+        parsed.imageData ?? parsed.image_data ?? '',
+      ).trim();
+      const storageKey =
+        typeof parsed.fileKey === 'string' && parsed.fileKey.trim()
+          ? parsed.fileKey.trim()
+          : typeof parsed.storageKey === 'string' && parsed.storageKey.trim()
+            ? parsed.storageKey.trim()
+            : this.isStorageKeyReference(imageValue)
+              ? imageValue
+              : null;
+      if (storageKey) {
+        const dataUrl = await this.downloadDdsMediaDataUrl(
+          ddsId,
+          storageKey,
+          strictEvidence,
+        );
+        return {
+          ...signature,
+          signature_data: dataUrl
+            ? JSON.stringify({ ...parsed, imageData: dataUrl })
+            : null,
+        };
+      }
+      if (!imageValue) {
+        if (strictEvidence) failStrict();
+        return signature;
+      }
+      return signature;
+    } catch (error) {
+      if (error instanceof ServiceUnavailableException) {
+        throw error;
+      }
+      if (strictEvidence) failStrict();
+      return signature;
+    }
+  }
+
+  private async resolveDdsSignatureForPdf(
+    ddsId: string,
+    signature: Signature,
+    strictEvidence: boolean,
+  ): Promise<DdsPdfSignatureInput> {
+    if (this.isTeamPhotoSignature(signature.type)) {
+      return this.resolveTeamPhotoSignatureForPdf(
+        ddsId,
+        signature,
+        strictEvidence,
+      );
+    }
+    const raw = String(signature.signature_data || '').trim();
+    const storageKey = this.extractStorageKeyFromRaw(raw);
+    if (storageKey) {
+      const dataUrl = await this.downloadDdsMediaDataUrl(
+        ddsId,
+        storageKey,
+        strictEvidence,
+      );
+      return { ...signature, signature_data: dataUrl };
+    }
+    const normalizedType = String(signature.type || '')
+      .trim()
+      .toLowerCase();
+    const expectsDrawnImage =
+      normalizedType === 'drawn' ||
+      normalizedType === 'draw' ||
+      normalizedType === 'upload';
+    if (
+      strictEvidence &&
+      expectsDrawnImage &&
+      !raw &&
+      !isLgpdErasedPersonName(signature.user?.nome)
+    ) {
+      throw new ServiceUnavailableException(
+        'Não foi possível carregar as imagens/assinaturas do DDS. Tente emitir o PDF final novamente.',
+      );
+    }
+    return signature;
+  }
+
+  private async loadDdsPdfRenderInputs(
+    dds: Dds,
+    options: { strictEvidence: boolean },
+  ): Promise<{
+    ddsSource: DdsPdfSource;
+    signatures: DdsPdfSignatureInput[];
+    videos: DdsPdfVideoInput[];
+    logoDataUrl: string | null;
+  }> {
+    const [company, rawSignatures, rawVideos, approvalFlow] = await Promise.all(
+      [
+        this.companiesRepository
+          ? this.companiesRepository.findOne({ where: { id: dds.company_id } })
+          : Promise.resolve(dds.company ?? null),
+        this.signaturesService.findByDocument(dds.id, 'DDS'),
+        this.documentVideosService
+          .listByDocument({
+            companyId: dds.company_id,
+            module: 'dds',
+            documentId: dds.id,
+          })
+          .catch(() => []),
+        this.ddsApprovalService
+          ? this.ddsApprovalService.getFlow(dds.id).catch(() => null)
+          : Promise.resolve(null),
+      ],
+    );
+    const resolvedCompany = company ?? dds.company ?? null;
+    const [logoDataUrl, signatures] = await Promise.all([
+      this.resolveDdsCompanyLogoDataUrl(resolvedCompany, dds.company_id),
+      Promise.all(
+        rawSignatures.map((sig) =>
+          this.resolveDdsSignatureForPdf(dds.id, sig, options.strictEvidence),
+        ),
+      ),
+    ]);
+    const ddsSource: DdsPdfSource = {
+      ...(dds as unknown as DdsPdfSource),
+      company: resolvedCompany,
+      approval_flow: approvalFlow,
+    };
+    return {
+      ddsSource,
+      signatures,
+      videos: rawVideos as DdsPdfVideoInput[],
+      logoDataUrl,
+    };
+  }
+
+  private async issueDdsFinalValidationTokenOrThrow(
+    dds: Dds,
+    documentCode: string,
+  ): Promise<string> {
+    try {
+      const issued = await this.publicValidationGrantService.issueToken({
+        code: documentCode,
+        companyId: dds.company_id,
+        portal: 'dds_public_validation',
+        documentId: dds.id,
+      });
+      if (!issued) {
+        throw new Error('Token vazio');
+      }
+      return issued;
+    } catch (error) {
+      this.logger.warn({
+        event: 'dds_final_pdf_validation_token_failed',
+        ddsId: dds.id,
+        companyId: dds.company_id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new ServiceUnavailableException(
+        'Não foi possível emitir o token de validação pública do DDS. Tente novamente.',
+      );
+    }
+  }
+
+  async generateFinalPdf(
+    id: string,
+    context: DdsPdfEmissionContext = {},
+  ): Promise<{
+    ddsId: string;
+    hasFinalPdf: boolean;
+    availability: DdsPdfAvailability;
+    message: string;
+    degraded: boolean;
+    fileKey: string | null;
+    folderPath: string | null;
+    originalName: string | null;
+    url: string | null;
+    generated: boolean;
+  }> {
+    const dds = await this.findOne(id);
+    if (dds.pdf_file_key) {
+      return {
+        ...(await this.getPdfAccess(id)),
+        generated: false,
+      };
+    }
+
+    this.assertFinalDocumentMutable(dds);
+    await this.assertReadyForFinalDocument(dds);
+    if (!dds.site_id) {
+      throw new BadRequestException(
+        'DDS sem obra/setor vinculado não pode receber PDF final.',
+      );
+    }
+
+    const renderInputs = await this.loadDdsPdfRenderInputs(dds, {
+      strictEvidence: true,
+    });
+    const documentCode = dds.document_code || this.buildDdsDocumentCode(dds);
+    const token = await this.issueDdsFinalValidationTokenOrThrow(
+      dds,
+      documentCode,
+    );
+    const validationUrl = buildPublicValidationUrl(
+      documentCode,
+      token,
+      this.configService,
+    );
+    const { buffer, filename } = await generateOfficialDdsPdf(
+      renderInputs.ddsSource,
+      renderInputs.signatures,
+      renderInputs.videos,
+      {
+        code: documentCode,
+        validationUrl,
+        isDraft: false,
+        logoDataUrl: renderInputs.logoDataUrl,
+        generatedAt: new Date(),
+      },
+    );
+
+    const generatedFile: Express.Multer.File = {
+      fieldname: 'file',
+      originalname: filename,
+      encoding: '7bit',
+      mimetype: 'application/pdf',
+      size: buffer.length,
+      destination: '',
+      filename,
+      path: '',
+      buffer,
+      stream: Readable.from(buffer),
+    };
+
+    try {
+      await this.attachPdf(id, generatedFile, context);
+      return {
+        ...(await this.getPdfAccess(id)),
+        generated: true,
+      };
+    } catch (error) {
+      const latest = await this.findOne(id).catch(() => null);
+      if (latest?.pdf_file_key) {
+        return {
+          ...(await this.getPdfAccess(id)),
+          generated: false,
+        };
+      }
+      throw error;
+    }
+  }
+
+  async generateDraftPdf(
+    id: string,
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const dds = await this.findOne(id);
+    if (dds.pdf_file_key) {
+      throw new ConflictException(
+        'DDS já possui PDF final emitido. Baixe o documento oficial.',
+      );
+    }
+    const renderInputs = await this.loadDdsPdfRenderInputs(dds, {
+      strictEvidence: false,
+    });
+    const documentCode = dds.document_code || this.buildDdsDocumentCode(dds);
+    return generateOfficialDdsPdf(
+      renderInputs.ddsSource,
+      renderInputs.signatures,
+      renderInputs.videos,
+      {
+        code: documentCode,
+        validationUrl: '',
+        isDraft: true,
+        logoDataUrl: renderInputs.logoDataUrl,
+        generatedAt: new Date(),
+      },
+    );
   }
 
   async getPdfAccess(id: string): Promise<{

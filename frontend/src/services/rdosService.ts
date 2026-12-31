@@ -244,13 +244,6 @@ export const rdosService = {
     return response.data;
   },
 
-  savePdf: async (id: string, filename: string): Promise<Rdo> => {
-    void filename;
-    throw new Error(
-      `Fluxo legado save-pdf descontinuado para o RDO ${id}. Envie o arquivo real por attachFile.`,
-    );
-  },
-
   attachFile: async (id: string, file: File) => {
     const formData = new FormData();
     formData.append("file", file);
