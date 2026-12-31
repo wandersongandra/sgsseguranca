@@ -56,23 +56,39 @@ describe('checklistsService', () => {
     expect(api.post).toHaveBeenCalledWith('/checklists/models/bootstrap');
   });
 
-  it('anexa o PDF final do checklist pela rota governada padronizada', async () => {
+  it('emite o PDF final do checklist pela rota oficial do servidor', async () => {
     (api.post as jest.Mock).mockResolvedValue({
-      data: { fileKey: 'documents/company-1/checklists/checklist-1/checklist.pdf' },
+      data: {
+        entityId: 'checklist-1',
+        hasFinalPdf: true,
+        availability: 'ready',
+        generated: true,
+      },
     });
 
-    const file = new File(['%PDF-checklist'], 'checklist.pdf', {
-      type: 'application/pdf',
-    });
-
-    await checklistsService.attachFile('checklist-1', file);
+    const result = await checklistsService.generateFinalPdf('checklist-1');
 
     expect(api.post).toHaveBeenCalledWith(
-      '/checklists/checklist-1/file',
-      expect.any(FormData),
-      {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      },
+      '/checklists/checklist-1/generate-final-pdf',
     );
+    expect(result.generated).toBe(true);
+  });
+
+  it('baixa a prévia de rascunho do checklist pelo servidor', async () => {
+    const blob = new Blob(['%PDF-draft'], { type: 'application/pdf' });
+    (api.get as jest.Mock).mockResolvedValue({
+      data: blob,
+      headers: {
+        'content-disposition': 'inline; filename="CHECKLIST_RASCUNHO.pdf"',
+      },
+    });
+
+    const result = await checklistsService.downloadDraftPdf('checklist-1');
+
+    expect(api.get).toHaveBeenCalledWith('/checklists/checklist-1/draft-pdf', {
+      responseType: 'blob',
+    });
+    expect(result.blob).toBe(blob);
+    expect(result.filename).toBe('CHECKLIST_RASCUNHO.pdf');
   });
 });

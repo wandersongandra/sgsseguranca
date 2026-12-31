@@ -116,6 +116,7 @@ describe('ChecklistsService', () => {
   let usersService: Pick<UsersService, 'findOne'>;
   let sitesService: Pick<SitesService, 'findOne'>;
   let tenantService: TenantService;
+  let publicValidationGrantService: { issueToken: jest.Mock };
 
   beforeEach(() => {
     repository = {
@@ -250,6 +251,10 @@ describe('ChecklistsService', () => {
       })),
     } as unknown as TenantService;
 
+    publicValidationGrantService = {
+      issueToken: jest.fn().mockResolvedValue('token-mock'),
+    };
+
     service = new ChecklistsService(
       repository as unknown as Repository<Checklist>,
       tenantService,
@@ -286,9 +291,7 @@ describe('ChecklistsService', () => {
       {
         buildWeeklyPdfBundle: jest.fn(),
       } as never,
-      {
-        issueToken: jest.fn().mockResolvedValue('token-mock'),
-      } as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
+      publicValidationGrantService as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
     );
   });
 
@@ -310,7 +313,7 @@ describe('ChecklistsService', () => {
 
   it('desativa explicitamente o fluxo legado savePdfToStorage', async () => {
     await expect(service.savePdfToStorage('checklist-1')).rejects.toThrow(
-      'O fluxo legado savePdfToStorage do checklist (checklist-1) foi descontinuado. Use attachPdf com o PDF oficial governado.',
+      'O fluxo legado savePdfToStorage do checklist (checklist-1) foi descontinuado. Use POST /checklists/checklist-1/generate-final-pdf.',
     );
 
     expect(documentStorageService.uploadFile).not.toHaveBeenCalled();
@@ -427,7 +430,7 @@ describe('ChecklistsService', () => {
 
   it('mantem o legado desativado sem iniciar upload ou cleanup', async () => {
     await expect(service.savePdfToStorage('template-1')).rejects.toThrow(
-      'O fluxo legado savePdfToStorage do checklist (template-1) foi descontinuado. Use attachPdf com o PDF oficial governado.',
+      'O fluxo legado savePdfToStorage do checklist (template-1) foi descontinuado. Use POST /checklists/template-1/generate-final-pdf.',
     );
 
     expect(documentStorageService.uploadFile).not.toHaveBeenCalled();
@@ -1948,6 +1951,10 @@ describe('ChecklistsService', () => {
       isOfficial: true,
       fallbackUsed: false,
     });
+    publicValidationGrantService = {
+      issueToken: jest.fn().mockResolvedValue('token-mock'),
+    };
+
     service = new ChecklistsService(
       repository as unknown as Repository<Checklist>,
       tenantService,
@@ -1984,9 +1991,7 @@ describe('ChecklistsService', () => {
       {
         buildWeeklyPdfBundle: jest.fn(),
       } as never,
-      {
-        issueToken: jest.fn().mockResolvedValue('token-mock'),
-      } as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
+      publicValidationGrantService as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
     );
 
     jest.spyOn(service, 'findOneEntity').mockResolvedValue({
@@ -3745,6 +3750,254 @@ describe('ChecklistsService', () => {
       expect(qb.andWhere).toHaveBeenCalledWith(
         expect.stringContaining('company_id'),
         expect.any(Object),
+      );
+    });
+  });
+
+  describe('generateFinalPdf e generateDraftPdf', () => {
+    const originalFrontendUrl = process.env.FRONTEND_URL;
+    const baseChecklist = {
+      id: 'chk-gen-1',
+      titulo: 'Checklist Oficial Servidor',
+      descricao: 'Inspeção completa.',
+      data: new Date('2026-08-16T12:00:00.000Z'),
+      status: 'Conforme',
+      is_modelo: false,
+      company_id: 'company-1',
+      site_id: 'site-1',
+      inspetor_id: 'user-1',
+      pdf_file_key: null,
+      pdf_folder_path: null,
+      pdf_original_name: null,
+      company: { razao_social: 'Empresa Sintética' },
+      site: { nome: 'Obra Norte' },
+      inspetor: { nome: 'Inspetor 1' },
+      itens: [
+        {
+          item: 'Cinto conectado?',
+          tipo_resposta: 'sim_nao',
+          status: 'sim',
+        },
+      ],
+    };
+
+    const makeGovernedPhotoRef = (fileKey: string) =>
+      `gst:checklist-photo:${Buffer.from(
+        JSON.stringify({
+          v: 1,
+          kind: 'governed-storage',
+          scope: 'item',
+          fileKey,
+          originalName: 'foto.png',
+          mimeType: 'image/png',
+          uploadedAt: '2026-08-16T12:00:00.000Z',
+        }),
+        'utf8',
+      ).toString('base64url')}`;
+
+    beforeEach(() => {
+      process.env.FRONTEND_URL = 'https://app.sgs.example';
+    });
+
+    afterEach(() => {
+      if (originalFrontendUrl === undefined) delete process.env.FRONTEND_URL;
+      else process.env.FRONTEND_URL = originalFrontendUrl;
+    });
+
+    it('gera o PDF final no servidor, armazena e retorna generated:true', async () => {
+      const saved = {
+        ...baseChecklist,
+        pdf_file_key: 'documents/company-1/checklists/chk-gen-1/final.pdf',
+        pdf_folder_path: 'documents/company-1/checklists/chk-gen-1',
+        pdf_original_name: 'CHECKLIST_OFICIAL.pdf',
+      };
+      jest
+        .spyOn(service, 'findOneEntity')
+        .mockResolvedValueOnce(baseChecklist as unknown as Checklist)
+        .mockResolvedValueOnce(saved as unknown as Checklist);
+      (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+        {
+          id: 'sig-1',
+          type: 'drawn',
+          signature_data:
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+          user: { nome: 'Inspetor 1' },
+          signed_at: '2026-08-16T12:00:00.000Z',
+        },
+      ]);
+      const attachPdfSpy = jest
+        .spyOn(service, 'attachPdf')
+        .mockResolvedValueOnce({
+          fileKey: saved.pdf_file_key,
+          folderPath: saved.pdf_folder_path,
+          originalName: saved.pdf_original_name,
+        });
+
+      const result = await service.generateFinalPdf('chk-gen-1', 'user-1');
+
+      expect(result.generated).toBe(true);
+      expect(result.hasFinalPdf).toBe(true);
+      expect(publicValidationGrantService.issueToken).toHaveBeenCalledTimes(1);
+      expect(attachPdfSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('é idempotente quando o PDF final já existe (generated:false, sem novo token)', async () => {
+      const existing = {
+        ...baseChecklist,
+        pdf_file_key: 'documents/company-1/checklists/chk-gen-1/final.pdf',
+        pdf_folder_path: 'documents/company-1/checklists/chk-gen-1',
+        pdf_original_name: 'final.pdf',
+      };
+      jest
+        .spyOn(service, 'findOneEntity')
+        .mockResolvedValue(existing as unknown as Checklist);
+
+      const result = await service.generateFinalPdf('chk-gen-1', 'user-1');
+
+      expect(result.generated).toBe(false);
+      expect(result.hasFinalPdf).toBe(true);
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('retorna generated:false em chamada concorrente quando attachPdf sofre conflito', async () => {
+      const saved = {
+        ...baseChecklist,
+        pdf_file_key: 'documents/company-1/checklists/chk-gen-1/final.pdf',
+        pdf_folder_path: 'documents/company-1/checklists/chk-gen-1',
+        pdf_original_name: 'final.pdf',
+      };
+      jest
+        .spyOn(service, 'findOneEntity')
+        .mockResolvedValueOnce(baseChecklist as unknown as Checklist)
+        .mockResolvedValueOnce(saved as unknown as Checklist)
+        .mockResolvedValueOnce(saved as unknown as Checklist);
+      (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+        {
+          id: 'sig-1',
+          type: 'drawn',
+          signature_data:
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+          user: { nome: 'Inspetor 1' },
+          signed_at: '2026-08-16T12:00:00.000Z',
+        },
+      ]);
+      jest
+        .spyOn(service, 'attachPdf')
+        .mockRejectedValueOnce(new Error('Conflict race'));
+
+      const result = await service.generateFinalPdf('chk-gen-1', 'user-1');
+
+      expect(result.generated).toBe(false);
+      expect(result.hasFinalPdf).toBe(true);
+    });
+
+    it('retorna 503 antes de emitir o token quando falta foto do equipamento governada', async () => {
+      jest.spyOn(service, 'findOneEntity').mockResolvedValue({
+        ...baseChecklist,
+        foto_equipamento: makeGovernedPhotoRef(
+          'companies/company-1/checklists/missing-equip.png',
+        ),
+      } as unknown as Checklist);
+      (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+        {
+          id: 'sig-1',
+          type: 'drawn',
+          signature_data:
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+        },
+      ]);
+      (
+        documentStorageService.downloadFileBuffer as jest.Mock
+      ).mockRejectedValueOnce(new Error('NoSuchKey'));
+
+      await expect(
+        service.generateFinalPdf('chk-gen-1', 'user-1'),
+      ).rejects.toMatchObject({ status: 503 });
+
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('retorna 503 antes de emitir o token quando falta foto de item governada', async () => {
+      jest.spyOn(service, 'findOneEntity').mockResolvedValue({
+        ...baseChecklist,
+        itens: [
+          {
+            item: 'Cinto conectado?',
+            status: 'sim',
+            fotos: [
+              makeGovernedPhotoRef(
+                'companies/company-1/checklists/missing-item.png',
+              ),
+            ],
+          },
+        ],
+      } as unknown as Checklist);
+      (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+        {
+          id: 'sig-1',
+          type: 'drawn',
+          signature_data:
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+        },
+      ]);
+      (
+        documentStorageService.downloadFileBuffer as jest.Mock
+      ).mockRejectedValueOnce(new Error('NoSuchKey'));
+
+      await expect(
+        service.generateFinalPdf('chk-gen-1', 'user-1'),
+      ).rejects.toMatchObject({ status: 503 });
+
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+    });
+
+    it('retorna 503 antes de emitir o token quando falta imagem de assinatura no storage', async () => {
+      jest
+        .spyOn(service, 'findOneEntity')
+        .mockResolvedValue(baseChecklist as unknown as Checklist);
+      (signaturesService.findByDocument as jest.Mock).mockResolvedValue([
+        {
+          id: 'sig-missing',
+          type: 'drawn',
+          signature_data: 'companies/company-1/checklists/missing-sig.png',
+        },
+      ]);
+      (
+        documentStorageService.downloadFileBuffer as jest.Mock
+      ).mockRejectedValueOnce(new Error('NoSuchKey'));
+
+      await expect(
+        service.generateFinalPdf('chk-gen-1', 'user-1'),
+      ).rejects.toMatchObject({ status: 503 });
+
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+    });
+
+    it('generateDraftPdf retorna PDF com rascunho e bloqueia se PDF final já existir', async () => {
+      jest
+        .spyOn(service, 'findOneEntity')
+        .mockResolvedValueOnce({
+          ...baseChecklist,
+          status: 'Pendente',
+        } as unknown as Checklist)
+        .mockResolvedValueOnce({
+          ...baseChecklist,
+          pdf_file_key: 'documents/company-1/checklists/chk-gen-1/final.pdf',
+        } as unknown as Checklist);
+      (signaturesService.findByDocument as jest.Mock).mockResolvedValue([]);
+
+      const draft = await service.generateDraftPdf('chk-gen-1');
+      expect(draft.buffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+      expect(draft.filename).toMatch(/^CHECKLIST_.*\.pdf$/);
+
+      await expect(service.generateDraftPdf('chk-gen-1')).rejects.toThrow(
+        /já possui PDF final emitido/i,
       );
     });
   });

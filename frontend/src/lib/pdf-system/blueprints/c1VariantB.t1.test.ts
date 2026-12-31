@@ -3,19 +3,15 @@ import autoTable from "jspdf-autotable";
 import type { Did } from "@/services/didsService";
 import type { Arr } from "@/services/arrsService";
 import type { Rdo } from "@/services/rdosService";
-import type { Checklist } from "@/services/checklistsService";
 import {
   applyFooterGovernance,
   applyInstitutionalDocumentHeader,
   applyWinAnsiFallbackToDoc,
   createPdfContext,
   drawArrBlueprint,
-  drawChecklistBlueprint,
   drawDidBlueprint,
   drawRdoBlueprint,
   extractCompanyCnpj,
-  formatChecklistDocumentStatus,
-  formatDate,
   formatDateTime,
   wrapUrlToWidth,
 } from "../index";
@@ -86,7 +82,7 @@ function assertVerificationFitsAndHasUrl(
   }
 }
 
-describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DID, ARR, RDO, Checklist)", () => {
+describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DID, ARR, RDO)", () => {
   const validationBase =
     "https://sgsseguranca.example.com/validar";
 
@@ -275,69 +271,7 @@ describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DID, ARR
     assertVerificationFitsAndHasUrl(doc, draws, code, url, ctx.margin + ctx.contentWidth);
   });
 
-  it("Checklist frontend: renderiza 100% da fixture, tabelas full-width, sem reticências e URL legível", async () => {
-    const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-    applyWinAnsiFallbackToDoc(doc);
-    const draws = attachDrawRecorder(doc);
-    const ctx = createPdfContext(doc, "operational");
-
-    const code = "CHK-2026-C1-AAAA-BBBB-CCCC";
-    const url = `${validationBase}/${code}`;
-    const checklist = {
-      id: "chk-c1-001",
-      titulo: "Checklist de Inspeção PEMT",
-      descricao: "Verificação pré-operacional de plataforma elevatória.",
-      categoria: "Equipamentos",
-      periodicidade: "Diário",
-      equipamento: "PEMT Tesoura 12m",
-      data: "2026-06-14",
-      status: "Conforme",
-      company_id: "comp-1",
-      site_id: "site-1",
-      inspetor_id: "user-1",
-      company: { razao_social: "SERVICOS SINTETICOS EPSILON LTDA" },
-      site: { nome: "Unidade Oeste" },
-      inspetor: { nome: "Juliana Mendes" },
-      topicos: [
-        {
-          titulo: "Sistemas de segurança",
-          itens: [
-            {
-              ordem_item: 1,
-              item: "Botão de emergência operacional?",
-              tipo_resposta: "sim_nao",
-              status: "sim",
-              observacao: "Testado em solo e no cesto.",
-            },
-          ],
-        },
-      ],
-    } as unknown as Checklist;
-
-    ctx.y = applyInstitutionalDocumentHeader(ctx, {
-      title: "CHECKLIST DE INSPEÇÃO",
-      subtitle: "",
-      code,
-      codeLabel: "Código",
-      date: formatDateTime(checklist.data),
-      status: checklist.status,
-      version: "1",
-      company: checklist.company?.razao_social,
-      site: checklist.site?.nome,
-      logoUrl: null,
-    });
-    await drawChecklistBlueprint(ctx, autoTable, checklist, [], code, url);
-    applyFooterGovernance(ctx, { code, generatedAt: "14/06/2026 09:00" });
-
-    const text = joinedText(draws);
-    expect(text).toContain(`Código: ${code}`);
-    expect(text).not.toContain(`Nº ${code}`);
-    expect(text).toContain("Botão de emergência operacional?");
-    expect(text).toContain("Juliana Mendes");
-    expect(text).not.toContain("...");
-    expect(text).not.toContain("…");
-    assertVerificationFitsAndHasUrl(doc, draws, code, url, ctx.margin + ctx.contentWidth);
-  });
+  // Checklist T1 test moved to backend/src/modules/checklists/checklist-official-pdf.spec.ts
 
   it("wrapUrlToWidth quebra URLs exclusivamente em '/', '?' ou '&' mantendo o código intacto", () => {
     const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
@@ -364,73 +298,9 @@ describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DID, ARR
     }
   });
 
-  it("preserva CNPJ dedicado, Criticidade, Validade, rótulos acentuados e Data sem 00:00:00 nos documentos C1", async () => {
+  it("extrai CNPJ dedicado da razão social", () => {
     expect(
       extractCompanyCnpj("Empresa Teste Ltda · CNPJ 30.261.217/0001-16", undefined),
     ).toBe("30.261.217/0001-16");
-    expect(formatChecklistDocumentStatus("Nao Conforme")).toBe("Não Conforme");
-
-    const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-    applyWinAnsiFallbackToDoc(doc);
-    const draws = attachDrawRecorder(doc);
-    const ctx = createPdfContext(doc, "operational");
-    const code = "CHK-2026-NC-001";
-    const url = `https://app.sgsseguranca.com.br/validar/${code}?token=AAAA-BBBB-CCCC-DDDD`;
-    const checklist = {
-      id: "chk-nc-1",
-      titulo: "Checklist de Conformidade",
-      descricao: "Verificação com pendência.",
-      categoria: "Segurança",
-      periodicidade: "Diário",
-      data: "2026-12-20",
-      status: "Nao Conforme",
-      company_id: "comp-1",
-      site_id: "site-1",
-      inspetor_id: "user-1",
-      company: { razao_social: "EMPRESA TESTE LTDA · CNPJ 30.261.217/0001-16" },
-      site: { nome: "Unidade Sul" },
-      inspetor: { nome: "Carlos Souza" },
-      topicos: [
-        {
-          titulo: "Bloqueio",
-          itens: [
-            {
-              ordem_item: 1,
-              item: "Cadeado aplicado?",
-              tipo_resposta: "sim_nao",
-              status: "nao",
-              observacao: "Ausente.",
-            },
-          ],
-        },
-      ],
-    } as unknown as Checklist;
-
-    ctx.y = applyInstitutionalDocumentHeader(ctx, {
-      title: "CHECKLIST DE INSPEÇÃO",
-      subtitle: "",
-      code,
-      codeLabel: "Código",
-      date: formatDate(checklist.data),
-      dateLabel: "Data",
-      status: formatChecklistDocumentStatus(checklist.status),
-      version: "1",
-      company: "EMPRESA TESTE LTDA",
-      site: checklist.site?.nome,
-      logoUrl: null,
-    });
-    await drawChecklistBlueprint(ctx, autoTable, checklist, [], code, url);
-
-    const text = joinedText(draws);
-    expect(text).toContain("CNPJ");
-    expect(text).toContain("30.261.217/0001-16");
-    expect(text).toContain("CRITICIDADE");
-    expect(text).toContain("Alta");
-    expect(text).not.toContain("VALIDADE");
-    expect(text).toContain("20/12/2026");
-    expect(text).toContain("Data: 20/12/2026");
-    expect(text).not.toContain("00:00:00");
-    expect(text).toContain("Não Conforme");
-    expect(text).not.toContain("Nao Conforme");
   });
 });

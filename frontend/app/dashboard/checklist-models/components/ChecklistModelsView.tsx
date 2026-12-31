@@ -33,7 +33,7 @@ import {
 import { checklistModuleAreas, type ChecklistModuleArea } from "@/lib/checklist-modules";
 import { cn } from "@/lib/utils";
 import { checklistsService, type Checklist } from "@/services/checklistsService";
-import { signaturesService } from "@/services/signaturesService";
+import { blobToDataUrl } from "@/lib/pdf/pdfFile";
 import { TableRowSkeleton } from "@/components/ui/skeleton";
 import { ResponsiveDataList } from "@/components/ui/responsive-data-list";
 import { useAuth } from "@/context/AuthContext";
@@ -47,9 +47,6 @@ const SendMailModal = dynamic(
     ),
   { ssr: false },
 );
-
-const loadChecklistPdfGenerator = async () =>
-  import("@/lib/pdf/checklistGenerator");
 
 interface ChecklistModelsViewProps {
   area: ChecklistModuleArea;
@@ -164,19 +161,17 @@ export function ChecklistModelsView({
   const handleSendEmail = useCallback(async (checklist: Checklist) => {
     try {
       setPrintingId(checklist.id);
-      const signatures = await signaturesService.findByChecklist(checklist.id);
-      const { generateChecklistPdf } = await loadChecklistPdfGenerator();
-      const pdfData = await generateChecklistPdf(checklist, signatures, {
-        save: false,
-        output: "base64",
-        draftWatermark: false,
-      });
+      const { blob, filename } = await checklistsService.downloadDraftPdf(
+        checklist.id,
+      );
+      const dataUrl = await blobToDataUrl(blob);
+      const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] || "" : dataUrl;
 
-      if (pdfData?.base64) {
+      if (base64) {
         setSelectedDoc({
           name: checklist.titulo,
-          filename: pdfData.filename,
-          base64: pdfData.base64,
+          filename,
+          base64,
         });
         setIsMailModalOpen(true);
       }

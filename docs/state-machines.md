@@ -275,3 +275,8 @@ Status computado dos itens:
 - `Não Conforme` — qualquer item não conforme
 
 Barriers por tópico: `integra` → `degradada` → `rompida`
+
+Emissão oficial de PDF (no servidor):
+- Prévia sem PDF final: `GET /checklists/:id/draft-pdf` (marca d'água `RASCUNHO`, sem QR oficial nem gravação; retorna `409` se o PDF final já existir).
+- Emissão final: `POST /checklists/:id/generate-final-pdf` (exige não ser modelo, obra e inspetor vinculados e ao menos uma assinatura; pré-carrega fotos governadas e assinaturas antes de emitir o token de validação e falha com `503` sem emitir token se alguma mídia estiver indisponível; idempotente com `generated: false`; após emitido, edição e exclusão ficam bloqueadas).
+- Rotas legadas `POST /checklists/:id/file` e `POST /checklists/:id/save-pdf` retornam `410 Gone`.
