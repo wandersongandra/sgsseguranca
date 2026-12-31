@@ -328,6 +328,7 @@ export type PetExtensionPrefill = {
 
 export type PetAccessComputedState = {
   operacaoStatus: 'aberta' | 'parada' | 'abandono';
+  hasAbandono: boolean;
   dentro: PetAccessInsideWorker[];
   headcount: number;
   intervalosParadaRetomada: PetAccessStopInterval[];
@@ -401,6 +402,7 @@ function buildCorrectionMap(
 
 type MutableAccessState = {
   operacaoStatus: 'aberta' | 'parada' | 'abandono';
+  hasAbandono: boolean;
   insideMap: Map<string, PetAccessInsideWorker>;
   intervalos: PetAccessStopInterval[];
   openStop: PetAccessStopInterval | null;
@@ -477,7 +479,13 @@ function applyActiveEvent(
       duracao_minutos: null,
     };
     state.operacaoStatus = event.tipo;
+    if (event.tipo === 'abandono') {
+      state.hasAbandono = true;
+    }
   } else if (event.tipo === 'retomada') {
+    if (state.operacaoStatus === 'abandono') {
+      return;
+    }
     closeOpenStopInterval(state, eventIso);
     state.operacaoStatus = 'aberta';
   }
@@ -493,6 +501,7 @@ export function computePetAccessState(
 
   const state: MutableAccessState = {
     operacaoStatus: 'aberta',
+    hasAbandono: false,
     insideMap: new Map(),
     intervalos: [],
     openStop: null,
@@ -516,6 +525,7 @@ export function computePetAccessState(
 
   return {
     operacaoStatus: state.operacaoStatus,
+    hasAbandono: state.hasAbandono,
     dentro: Array.from(state.insideMap.values()),
     headcount: state.insideMap.size,
     intervalosParadaRetomada,
@@ -569,8 +579,11 @@ export function buildPetExtensionPrefill(
     summary.intervalosParadaRetomada.length > 0
       ? summary.intervalosParadaRetomada
           .map((item) => {
-            const label = item.tipo === 'abandono' ? 'Abandono' : 'Parada';
             const inicio = formatSaoPauloDateTimeShort(item.inicio_em);
+            if (item.tipo === 'abandono' && !item.fim_em) {
+              return `Abandono ${inicio} (${item.motivo})`;
+            }
+            const label = item.tipo === 'abandono' ? 'Abandono' : 'Parada';
             const fim = item.fim_em
               ? formatSaoPauloTimeShort(item.fim_em)
               : 'em aberto';

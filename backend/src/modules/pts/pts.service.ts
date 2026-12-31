@@ -115,6 +115,8 @@ import {
 } from './pt-display';
 import {
   assertPetAccessRecordingAllowed,
+  assertPetCloseReasonAfterAbandono,
+  assertPetNoWorkersInsideOnCancel,
   assertPetNoWorkersInsideOnClose,
   validateAndBuildPetAccessRecord,
 } from './pet-access.rules';
@@ -1401,7 +1403,7 @@ export class PtsService {
           new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
       );
     }
-    pt.acessos = await this.loadPtAcessosLocked(
+    pt.acessos = await this.loadPtAcessos(
       this.ptsRepository.manager,
       pt.id,
       pt.company_id,
@@ -2305,11 +2307,7 @@ export class PtsService {
             pt.id,
           );
           pt.prorrogacoes = await this.loadPtProrrogacoesLocked(manager, pt.id);
-          pt.acessos = await this.loadPtAcessosLocked(
-            manager,
-            pt.id,
-            pt.company_id,
-          );
+          pt.acessos = await this.loadPtAcessos(manager, pt.id, pt.company_id);
           await this.withoutUnsignedRemovedExecutantes(pt);
           return fn(pt, manager);
         });
@@ -2417,6 +2415,14 @@ export class PtsService {
             `Transição inválida: ${pt.status} → Cancelada. Permitidas: ${allowed?.join(', ') || 'nenhuma'}`,
           );
         }
+        if (pt.espaco_confinado) {
+          const acessos = await this.loadPtAcessos(
+            manager,
+            pt.id,
+            pt.company_id,
+          );
+          assertPetNoWorkersInsideOnCancel(pt, acessos);
+        }
         const previousStatus = pt.status;
         pt.status = PtStatus.CANCELADA;
         pt.reprovado_por_id = rejectedByUserId;
@@ -2477,9 +2483,14 @@ export class PtsService {
         this.assertPtDocumentMutable(pt);
         this.assertPetClosableByActorAndReason(pt, finalizedByUserId, closure);
         const acessos = pt.espaco_confinado
-          ? await this.loadPtAcessosLocked(manager, pt.id, pt.company_id)
+          ? await this.loadPtAcessos(manager, pt.id, pt.company_id)
           : [];
         assertPetNoWorkersInsideOnClose(pt, acessos);
+        assertPetCloseReasonAfterAbandono(
+          pt,
+          acessos,
+          closure.motivo_encerramento,
+        );
 
         const realFim = closure.data_hora_real_fim
           ? new Date(closure.data_hora_real_fim)
@@ -2535,6 +2546,12 @@ export class PtsService {
           pt,
           extendedByUserId,
         );
+        const acessos = await this.loadPtAcessos(manager, pt.id, pt.company_id);
+        if (computePetAccessState(acessos, pt.executantes ?? []).hasAbandono) {
+          throw new BadRequestException(
+            'Após ordem de abandono a PET não pode ser prorrogada. Registre a saída de todos e encerre a PET; para voltar ao espaço confinado, emita uma nova PET.',
+          );
+        }
         this.assertExtensionConditionsConfirmed(dto);
         const newFim = assertPetExtensionWindow(
           pt.data_hora_inicio,
@@ -3160,11 +3177,20 @@ export class PtsService {
     let snapshot!: ReturnType<PtsService['buildAccessLogSnapshot']>;
     await this.executePtWorkflowTransition(id, async (pt, manager) => {
       const now = new Date();
-      assertPetAccessRecordingAllowed(pt, actorUserId, now, dto.tipo);
-      const existingAcessos = await this.loadPtAcessosLocked(
+      const existingAcessos = await this.loadPtAcessos(
         manager,
         pt.id,
         pt.company_id,
+      );
+      const hasWorkersInside =
+        computePetAccessState(existingAcessos, pt.executantes ?? []).headcount >
+        0;
+      assertPetAccessRecordingAllowed(
+        pt,
+        actorUserId,
+        now,
+        dto.tipo,
+        hasWorkersInside,
       );
       const payload = validateAndBuildPetAccessRecord({
         pt,
@@ -3178,7 +3204,7 @@ export class PtsService {
       const created = accessRepo.create(payload);
       await accessRepo.save(created);
 
-      const updatedAcessos = await this.loadPtAcessosLocked(
+      const updatedAcessos = await this.loadPtAcessos(
         manager,
         pt.id,
         pt.company_id,
@@ -4269,33 +4295,18 @@ export class PtsService {
     );
   }
 
-  private async loadPtAcessosLocked(
+  private async loadPtAcessos(
     manager: EntityManager,
     ptId: string,
     companyId: string,
   ): Promise<PtAccess[]> {
     const accessRepo = manager.getRepository(PtAccess);
-    if (typeof accessRepo?.find === 'function') {
-      const found = await accessRepo.find({
-        where: { pt_id: ptId, company_id: companyId },
-        relations: ['executante', 'registrado_por'],
-        order: { registrado_em: 'ASC', id: 'ASC' },
-      });
-      return sortPetAccessesChronologically(found);
-    }
-    if (typeof manager.query !== 'function') {
-      return [];
-    }
-    const rows: unknown = await manager.query(
-      `SELECT * FROM "pt_acessos" WHERE "pt_id" = $1 AND "company_id" = $2 ORDER BY "registrado_em" ASC, "id" ASC`,
-      [ptId, companyId],
-    );
-    if (!Array.isArray(rows)) return [];
-    return rows.flatMap((row: unknown) =>
-      isRecord(row) && typeof row.tipo === 'string'
-        ? [row as unknown as PtAccess]
-        : [],
-    );
+    const found = await accessRepo.find({
+      where: { pt_id: ptId, company_id: companyId },
+      relations: ['executante', 'registrado_por'],
+      order: { registrado_em: 'ASC', id: 'ASC' },
+    });
+    return sortPetAccessesChronologically(found);
   }
 
   private async getAllowedPtSignerIds(

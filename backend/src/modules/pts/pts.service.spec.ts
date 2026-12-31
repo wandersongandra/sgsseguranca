@@ -240,6 +240,7 @@ describe('PtsService', () => {
     };
     defaultScopedRepository = {
       exist: jest.fn().mockResolvedValue(true),
+      find: jest.fn().mockResolvedValue([]),
       count: jest
         .fn()
         .mockImplementation((opts?: { where?: { id?: string[] } }) => {
@@ -3242,10 +3243,14 @@ describe('PtsService', () => {
         query: jest.fn((sql: string) =>
           Promise.resolve(sql.includes('pt_executantes') ? [] : [lockedPt]),
         ),
-        getRepository: jest.fn(() => ({
-          create: jest.fn((input: Pt) => input),
-          save,
-        })),
+        getRepository: jest.fn((entity: unknown) =>
+          entity === PtAccess
+            ? { find: jest.fn().mockResolvedValue([]) }
+            : {
+                create: jest.fn((input: Pt) => input),
+                save,
+              },
+        ),
       };
       (
         ptsRepository as unknown as {
@@ -3316,10 +3321,14 @@ describe('PtsService', () => {
         query: jest.fn((sql: string) =>
           Promise.resolve(sql.includes('pt_executantes') ? [] : [pt]),
         ),
-        getRepository: jest.fn(() => ({
-          create: jest.fn((input: Pt) => input),
-          save: jest.fn().mockRejectedValue(new Error('db down')),
-        })),
+        getRepository: jest.fn((entity: unknown) =>
+          entity === PtAccess
+            ? { find: jest.fn().mockResolvedValue([]) }
+            : {
+                create: jest.fn((input: Pt) => input),
+                save: jest.fn().mockRejectedValue(new Error('db down')),
+              },
+        ),
       };
       (
         ptsRepository as unknown as {
@@ -4214,10 +4223,14 @@ describe('PtsService', () => {
         query: jest.fn((sql: string) =>
           Promise.resolve(sql.includes('pt_executantes') ? [] : [lockedPt]),
         ),
-        getRepository: jest.fn(() => ({
-          create: jest.fn((input: Pt) => input),
-          save,
-        })),
+        getRepository: jest.fn((entity: unknown) =>
+          entity === PtAccess
+            ? { find: jest.fn().mockResolvedValue([]) }
+            : {
+                create: jest.fn((input: Pt) => input),
+                save,
+              },
+        ),
       };
       (
         ptsRepository as unknown as {
@@ -4284,10 +4297,14 @@ describe('PtsService', () => {
         async (callback: (manager: unknown) => Promise<unknown>) =>
           callback({
             query: jest.fn().mockResolvedValue([pt]),
-            getRepository: jest.fn(() => ({
-              create: jest.fn((input: Pt) => input),
-              save: managerSave,
-            })),
+            getRepository: jest.fn((entity: unknown) =>
+              entity === PtAccess
+                ? { find: jest.fn().mockResolvedValue([]) }
+                : {
+                    create: jest.fn((input: Pt) => input),
+                    save: managerSave,
+                  },
+            ),
           }),
       );
 
@@ -4346,10 +4363,14 @@ describe('PtsService', () => {
         async (callback: (manager: unknown) => Promise<unknown>) =>
           callback({
             query: jest.fn().mockResolvedValue([pt]),
-            getRepository: jest.fn(() => ({
-              create: jest.fn((input: Pt) => input),
-              save: managerSave,
-            })),
+            getRepository: jest.fn((entity: unknown) =>
+              entity === PtAccess
+                ? { find: jest.fn().mockResolvedValue([]) }
+                : {
+                    create: jest.fn((input: Pt) => input),
+                    save: managerSave,
+                  },
+            ),
           }),
       );
 
@@ -4379,10 +4400,14 @@ describe('PtsService', () => {
       } as unknown as Pt;
       const manager = {
         query: jest.fn().mockResolvedValue([pt]),
-        getRepository: jest.fn(() => ({
-          create: jest.fn((input: Pt) => input),
-          save: jest.fn((input: Pt) => Promise.resolve(input)),
-        })),
+        getRepository: jest.fn((entity: unknown) =>
+          entity === PtAccess
+            ? { find: jest.fn().mockResolvedValue([]) }
+            : {
+                create: jest.fn((input: Pt) => input),
+                save: jest.fn((input: Pt) => Promise.resolve(input)),
+              },
+        ),
       };
       ptsRepository.findOne.mockResolvedValue(pt);
       (
@@ -5261,13 +5286,22 @@ describe('PtsService', () => {
       );
       expect((finalizeErr as Error).message).not.toContain('Marcos Executor');
 
-      // Parada e abandono bloqueiam entradas até retomada; saída continua permitida
+      // Supervisor não listado como vigia recebe 403 com orientação NR-33 33.3.3 g
+      await expect(
+        service.recordAccessEvent(
+          'pet-1',
+          { tipo: 'parada', motivo: 'Supervisor tentando registrar' },
+          'sup-1',
+        ),
+      ).rejects.toThrow(/NR-33 33\.3\.3 g/);
+
+      // Parada e retomada pelo vigia; abandono bloqueia retomada, anulação e cancelamento/encerramento com trabalhador dentro
       await service.recordAccessEvent(
         'pet-1',
         { tipo: 'parada', motivo: 'Intervalo' },
-        'sup-1',
+        'vig-1',
       );
-      await service.recordAccessEvent('pet-1', { tipo: 'retomada' }, 'sup-1');
+      await service.recordAccessEvent('pet-1', { tipo: 'retomada' }, 'vig-1');
       await service.recordAccessEvent(
         'pet-1',
         { tipo: 'abandono', motivo: 'Alarme' },
@@ -5279,7 +5313,24 @@ describe('PtsService', () => {
           { tipo: 'entrada', executante_id: 'exec-1' },
           'vig-1',
         ),
-      ).rejects.toThrow(BadRequestException);
+      ).rejects.toThrow(/nova PET/i);
+      await expect(
+        service.recordAccessEvent('pet-1', { tipo: 'retomada' }, 'vig-1'),
+      ).rejects.toThrow(/não pode ser retomada/i);
+
+      // Cancelar (reject) com trabalhador dentro é recusado sem expor nomes
+      let cancelErr: unknown;
+      try {
+        await service.reject('pet-1', 'sup-1', 'Cancelar emergência');
+      } catch (err) {
+        cancelErr = err;
+      }
+      expect(cancelErr).toBeInstanceOf(BadRequestException);
+      expect((cancelErr as Error).message).toContain(
+        '1 trabalhador dentro do espaço confinado',
+      );
+      expect((cancelErr as Error).message).toContain('antes de cancelar');
+      expect((cancelErr as Error).message).not.toContain('Marcos Executor');
 
       // Saída durante abandono funciona e zera contagem
       const afterExit = await service.recordAccessEvent(
@@ -5304,20 +5355,26 @@ describe('PtsService', () => {
         true,
       );
 
-      // Registra saída real e conclui fechamento
-      await service.recordAccessEvent('pet-1', { tipo: 'retomada' }, 'vig-1');
+      // Registra saída real; encerramento após abandono recusa outro motivo e aceita "Condição não prevista"
       await service.recordAccessEvent(
         'pet-1',
         { tipo: 'saida', executante_id: 'exec-1' },
         'vig-1',
       );
+      await expect(
+        service.finalize('pet-1', 'sup-1', {
+          condicao_area: 'Limpa e liberada',
+          motivo_encerramento: 'Atividades concluídas',
+        }),
+      ).rejects.toThrow(/Condição não prevista/);
+
       const finalizedOk = await service.finalize('pet-1', 'sup-1', {
         condicao_area: 'Limpa e liberada',
-        motivo_encerramento: 'Atividades concluídas',
+        motivo_encerramento: 'Condição não prevista',
       });
       expect(finalizedOk.status).toBe(PtStatus.ENCERRADA);
 
-      // Fora da janela de validade ou após expirar recusa novas entradas/paradas, mas permite saída reconciliadora
+      // Fora da janela de validade ou após expirar recusa novas entradas/paradas
       baseApprovedPet.status = PtStatus.EXPIRADA;
       baseApprovedPet.data_hora_fim = new Date(Date.now() - 60_000);
       await expect(
@@ -5352,6 +5409,56 @@ describe('PtsService', () => {
           'vig-1',
         ),
       ).rejects.toThrow(NotFoundException);
+    });
+
+    it('falha ruidosamente quando o repositório PtAccess não está disponível (sem fallback vazio)', async () => {
+      setupPetDependencies();
+      const baseImpl = getRepositoryMock.getMockImplementation();
+      getRepositoryMock.mockImplementation((entity: unknown) => {
+        if (entity === PtAccess) return {} as never;
+        return baseImpl ? baseImpl(entity) : defaultScopedRepository;
+      });
+      ptsRepository.findOne.mockResolvedValue(
+        buildValidPetEntity({ status: PtStatus.APROVADA }),
+      );
+      await expect(service.findOne('pet-1')).rejects.toThrow();
+    });
+
+    it('permite cancelar PET com 0 trabalhadores dentro e PT comum permanece inalterada', async () => {
+      setupPetDependencies();
+      const emptyPet = buildValidPetEntity({
+        status: PtStatus.APROVADA,
+        data_hora_inicio: new Date(Date.now() - 3_600_000),
+        data_hora_fim: new Date(Date.now() + 3_600_000),
+      });
+      ptsRepository.findOne.mockResolvedValue(emptyPet);
+      const baseImpl = getRepositoryMock.getMockImplementation();
+      getRepositoryMock.mockImplementation((entity: unknown) => {
+        if (entity === PtAccess) {
+          return { find: jest.fn().mockResolvedValue([]) };
+        }
+        return baseImpl ? baseImpl(entity) : defaultScopedRepository;
+      });
+
+      const canceledPet = await service.reject(
+        'pet-1',
+        'sup-1',
+        'Cancelada sem ninguém dentro',
+      );
+      expect(canceledPet.status).toBe(PtStatus.CANCELADA);
+
+      const ordinaryPt = {
+        ...emptyPet,
+        id: 'pt-comum-1',
+        espaco_confinado: false,
+      };
+      ptsRepository.findOne.mockResolvedValue(ordinaryPt);
+      const canceledOrdinary = await service.reject(
+        'pt-comum-1',
+        'sup-1',
+        'Cancelamento comum',
+      );
+      expect(canceledOrdinary.status).toBe(PtStatus.CANCELADA);
     });
 
     it('PtAccess protege pt contra remoção em cascata com orphanedRowAction disable', () => {

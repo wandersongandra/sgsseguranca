@@ -17,13 +17,23 @@ type PtExtensionModalProps = {
   onConfirm: (payload: PtExtensionPayload) => void;
 };
 
-const getTodayDateKey = (): string =>
-  new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Sao_Paulo',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
+const getLatestReading = (pt: Pt) => {
+  const readings = pt.medicoes_atmosfericas ?? [];
+  let latest = readings[0];
+  let latestMs = -Infinity;
+  for (const reading of readings) {
+    const ms = reading.registrado_em
+      ? new Date(reading.registrado_em).getTime()
+      : Number.NaN;
+    if (!Number.isNaN(ms) && ms >= latestMs) {
+      latestMs = ms;
+      latest = reading;
+    } else if (latestMs === -Infinity) {
+      latest = reading;
+    }
+  }
+  return latest;
+};
 
 type ExtensionValidationResult =
   | { ok: true; payload: PtExtensionPayload }
@@ -145,7 +155,7 @@ export function PtExtensionModal({
   const [co, setCo] = useState('0');
   const [h2s, setH2s] = useState('0');
   const [instrumento, setInstrumento] = useState('');
-  const [calibracaoAte, setCalibracaoAte] = useState(getTodayDateKey);
+  const [calibracaoAte, setCalibracaoAte] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
   const firstInputRef = useRef<HTMLInputElement>(null);
 
@@ -174,10 +184,9 @@ export function PtExtensionModal({
     setLel('0');
     setCo('0');
     setH2s('0');
-    setInstrumento(pt.medicoes_atmosfericas?.[0]?.instrumento || '');
-    setCalibracaoAte(
-      pt.medicoes_atmosfericas?.[0]?.calibracao_valida_ate || getTodayDateKey(),
-    );
+    const latestReading = getLatestReading(pt);
+    setInstrumento(latestReading?.instrumento || '');
+    setCalibracaoAte(latestReading?.calibracao_valida_ate || '');
     setValidationError(null);
   }, [pt]);
 
@@ -349,7 +358,7 @@ export function PtExtensionModal({
                 />
               </label>
               <label className="text-[11px]">
-                LEL (%)
+                LIE (%)
                 <input
                   type="number"
                   step="0.1"

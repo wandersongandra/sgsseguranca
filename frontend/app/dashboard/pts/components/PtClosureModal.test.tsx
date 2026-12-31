@@ -71,4 +71,36 @@ describe('PtClosureModal', () => {
       }),
     );
   });
+
+  it('pré-seleciona "Condição não prevista" quando a PET possui ordem de abandono', () => {
+    const onConfirm = jest.fn();
+    render(
+      <PtClosureModal
+        pt={
+          {
+            id: 'pet-abandono',
+            numero: 'PT-2026-022',
+            espaco_confinado: true,
+            data_hora_inicio: '2026-07-01T08:00:00.000Z',
+            acessos: [
+              {
+                id: 'acc-ab-1',
+                tipo: 'abandono',
+                motivo: 'Alarme de H2S',
+                registrado_em: '2026-07-01T10:00:00.000Z',
+              },
+            ],
+          } as never
+        }
+        loading={false}
+        onClose={jest.fn()}
+        onConfirm={onConfirm}
+      />,
+    );
+
+    expect(screen.getByLabelText(/Motivo do encerramento/)).toHaveValue(
+      'Condição não prevista',
+    );
+    expect(screen.getByText(/Ordem de abandono registrada/i)).toBeInTheDocument();
+  });
 });

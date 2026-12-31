@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useFieldArray, useFormContext } from 'react-hook-form';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -8,8 +8,10 @@ import {
   type PtAtmosphericReading,
 } from '@/services/ptsService';
 import {
+  formatBrDecimal,
   formatPetAirLimitsSummary,
   getAtmosphericReadingViolations,
+  getPetReadingTypeLabel,
   resolvePetLimits,
   type PetEffectiveLimits,
 } from '@/lib/pt-display';
@@ -27,6 +29,10 @@ type AtmosphericReadingsSectionProps = {
   currentUserName?: string;
   approvalRules?: PtApprovalRules | null;
   onReadingAppended?: () => void;
+  /** Modo de exibição das medições existentes (padrão 'form' para o formulário da PT). */
+  displayMode?: 'form' | 'vigia-readonly';
+  /** Data de início da PET para compor dd/mm/aaaa hh:mm quando não há registrado_em. */
+  ptStartDate?: string | null;
 };
 
 type ReadingColumnKey =
@@ -49,7 +55,7 @@ const READING_COLUMNS: ReadonlyArray<{
   { key: 'tipo', label: 'Tipo', placeholder: 'inicial', kind: 'select-tipo' },
   { key: 'hora', label: 'Hora', placeholder: '08:30', kind: 'text' },
   { key: 'oxigenio', label: 'O2 (%)', placeholder: '20.9', kind: 'number' },
-  { key: 'inflamaveis_lel', label: 'LEL (%)', placeholder: '0', kind: 'number' },
+  { key: 'inflamaveis_lel', label: 'LIE (%)', placeholder: '0', kind: 'number' },
   { key: 'co', label: 'CO (ppm)', placeholder: '0', kind: 'number' },
   { key: 'h2s', label: 'H2S (ppm)', placeholder: '0', kind: 'number' },
   { key: 'instrumento', label: 'Instrumento', placeholder: 'Detector XYZ-4', kind: 'text' },
@@ -66,18 +72,90 @@ const cellInputClass = (hasError: boolean, locked = false) =>
       : 'border-[var(--ds-color-border-default)] focus:border-[var(--ds-color-focus)]',
   );
 
-function getTodayIsoDate(): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Sao_Paulo',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
+type EquipmentPrefill = {
+  instrumento: string;
+  calibracao_valida_ate: string;
+};
+
+function getLatestReadingEquipmentPrefill(
+  readings: ReadonlyArray<PtAtmosphericReading | undefined>,
+): EquipmentPrefill {
+  let latest: PtAtmosphericReading | undefined;
+  let latestMs = -Infinity;
+  for (const reading of readings) {
+    if (!reading) continue;
+    const ms = reading.registrado_em
+      ? new Date(reading.registrado_em).getTime()
+      : Number.NaN;
+    if (!Number.isNaN(ms) && ms >= latestMs) {
+      latestMs = ms;
+      latest = reading;
+    } else if (latestMs === -Infinity) {
+      latest = reading;
+    }
+  }
+  return {
+    instrumento: latest?.instrumento?.trim() || '',
+    calibracao_valida_ate: latest?.calibracao_valida_ate?.trim() || '',
+  };
+}
+
+const BRT_READING_DATETIME = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+const BRT_DATE_KEY = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Sao_Paulo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function formatBrIsoDate(value?: string | null): string {
+  if (!value) return '';
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (match) {
+    return `${match[3]}/${match[2]}/${match[1]}`;
+  }
+  return value.trim();
+}
+
+function formatReadonlyReadingDateTime(
+  reading: PtAtmosphericReading,
+  ptStartDate?: string | null,
+): string {
+  if (reading.registrado_em) {
+    const parsed = new Date(reading.registrado_em);
+    if (!Number.isNaN(parsed.getTime())) {
+      return BRT_READING_DATETIME.format(parsed).replace(',', '');
+    }
+  }
+  const timeText = reading.hora?.trim() || '';
+  if (ptStartDate && timeText) {
+    const parsed = new Date(ptStartDate);
+    if (!Number.isNaN(parsed.getTime())) {
+      const [y, m, d] = BRT_DATE_KEY.format(parsed).split('-');
+      return `${d}/${m}/${y} ${timeText}`;
+    }
+  }
+  return timeText || '-';
+}
+
+function formatInstrumentAndCalibration(reading: PtAtmosphericReading): string {
+  const instrument = reading.instrumento?.trim() || '-';
+  const calib = formatBrIsoDate(reading.calibracao_valida_ate);
+  return calib ? `${instrument} (Val.: ${calib})` : instrument;
 }
 
 const buildEmptyReading = (
   defaultTipo: 'inicial' | 'durante',
   actorName: string,
+  prefill?: EquipmentPrefill,
 ): PtAtmosphericReading => ({
   id:
     typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -89,8 +167,8 @@ const buildEmptyReading = (
   inflamaveis_lel: Number.NaN,
   co: Number.NaN,
   h2s: Number.NaN,
-  instrumento: '',
-  calibracao_valida_ate: getTodayIsoDate(),
+  instrumento: prefill?.instrumento ?? '',
+  calibracao_valida_ate: prefill?.calibracao_valida_ate ?? '',
   responsavel: actorName,
 });
 
@@ -143,6 +221,127 @@ function ReadingStatusPill({
   );
 }
 
+function VigiaReadonlyReadingsList({
+  fields,
+  readings,
+  limits,
+  ptStartDate,
+}: {
+  fields: Array<{ id: string }>;
+  readings: ReadonlyArray<PtAtmosphericReading | undefined>;
+  limits: PetEffectiveLimits;
+  ptStartDate?: string | null;
+}) {
+  return (
+    <ResponsiveDataList
+      items={fields}
+      getKey={(field) => field.id}
+      mobileClassName="grid min-w-0 gap-3"
+      desktop={() => (
+        <div
+          className="overflow-x-auto rounded-lg border border-[var(--ds-color-border-default)]"
+          aria-label="Medições atmosféricas registradas"
+        >
+          <table className="w-full min-w-[820px] border-collapse text-left text-xs">
+            <thead className="bg-[color:var(--ds-color-surface-muted)]/35 text-[var(--ds-color-text-secondary)]">
+              <tr>
+                <th scope="col" className="px-3 py-2 font-semibold">Tipo</th>
+                <th scope="col" className="px-3 py-2 font-semibold">Data/Hora</th>
+                <th scope="col" className="px-3 py-2 font-semibold">O₂ (%)</th>
+                <th scope="col" className="px-3 py-2 font-semibold">LIE (%)</th>
+                <th scope="col" className="px-3 py-2 font-semibold">CO (ppm)</th>
+                <th scope="col" className="px-3 py-2 font-semibold">H₂S (ppm)</th>
+                <th scope="col" className="px-3 py-2 font-semibold">Instrumento / Calibração</th>
+                <th scope="col" className="px-3 py-2 font-semibold">Medido por</th>
+                <th scope="col" className="px-3 py-2 font-semibold">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)]">
+              {fields.map((field, index) => {
+                const reading = readings[index] ?? ({} as PtAtmosphericReading);
+                return (
+                  <tr key={field.id}>
+                    <td className="px-3 py-2 font-medium text-[var(--ds-color-text-primary)]">
+                      {getPetReadingTypeLabel(reading.tipo)}
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap text-[var(--ds-color-text-secondary)]">
+                      {formatReadonlyReadingDateTime(reading, ptStartDate)}
+                    </td>
+                    <td className="px-3 py-2 tabular-nums">
+                      {formatBrDecimal(reading.oxigenio, 1)}
+                    </td>
+                    <td className="px-3 py-2 tabular-nums">
+                      {formatBrDecimal(reading.inflamaveis_lel, 1)}
+                    </td>
+                    <td className="px-3 py-2 tabular-nums">
+                      {formatBrDecimal(reading.co, 1)}
+                    </td>
+                    <td className="px-3 py-2 tabular-nums">
+                      {formatBrDecimal(reading.h2s, 1)}
+                    </td>
+                    <td className="px-3 py-2 text-[var(--ds-color-text-secondary)]">
+                      {formatInstrumentAndCalibration(reading)}
+                    </td>
+                    <td className="px-3 py-2 text-[var(--ds-color-text-primary)]">
+                      {reading.responsavel || '-'}
+                    </td>
+                    <td className="px-3 py-2">
+                      <ReadingStatusPill reading={reading} limits={limits} />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      mobile={(_field, index) => {
+        const reading = readings[index] ?? ({} as PtAtmosphericReading);
+        return (
+          <article
+            className="min-w-0 rounded-lg border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-3 text-xs"
+            aria-label={`Medição atmosférica ${index + 1}`}
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="font-semibold text-[var(--ds-color-text-primary)]">
+                {getPetReadingTypeLabel(reading.tipo)} ·{' '}
+                {formatReadonlyReadingDateTime(reading, ptStartDate)}
+              </span>
+              <ReadingStatusPill reading={reading} limits={limits} />
+            </div>
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[var(--ds-color-text-secondary)]">
+              <div>
+                <dt className="text-[10px] uppercase tracking-wide text-[var(--ds-color-text-muted)]">O₂ (%)</dt>
+                <dd className="font-medium tabular-nums text-[var(--ds-color-text-primary)]">{formatBrDecimal(reading.oxigenio, 1)}</dd>
+              </div>
+              <div>
+                <dt className="text-[10px] uppercase tracking-wide text-[var(--ds-color-text-muted)]">LIE (%)</dt>
+                <dd className="font-medium tabular-nums text-[var(--ds-color-text-primary)]">{formatBrDecimal(reading.inflamaveis_lel, 1)}</dd>
+              </div>
+              <div>
+                <dt className="text-[10px] uppercase tracking-wide text-[var(--ds-color-text-muted)]">CO (ppm)</dt>
+                <dd className="font-medium tabular-nums text-[var(--ds-color-text-primary)]">{formatBrDecimal(reading.co, 1)}</dd>
+              </div>
+              <div>
+                <dt className="text-[10px] uppercase tracking-wide text-[var(--ds-color-text-muted)]">H₂S (ppm)</dt>
+                <dd className="font-medium tabular-nums text-[var(--ds-color-text-primary)]">{formatBrDecimal(reading.h2s, 1)}</dd>
+              </div>
+              <div className="col-span-2">
+                <dt className="text-[10px] uppercase tracking-wide text-[var(--ds-color-text-muted)]">Instrumento / Calibração</dt>
+                <dd className="font-medium text-[var(--ds-color-text-primary)]">{formatInstrumentAndCalibration(reading)}</dd>
+              </div>
+              <div className="col-span-2">
+                <dt className="text-[10px] uppercase tracking-wide text-[var(--ds-color-text-muted)]">Medido por</dt>
+                <dd className="font-medium text-[var(--ds-color-text-primary)]">{reading.responsavel || '-'}</dd>
+              </div>
+            </dl>
+          </article>
+        );
+      }}
+    />
+  );
+}
+
 export const AtmosphericReadingsSection = ({
   ptId,
   readOnly,
@@ -151,6 +350,8 @@ export const AtmosphericReadingsSection = ({
   currentUserName = '',
   approvalRules,
   onReadingAppended,
+  displayMode = 'form',
+  ptStartDate,
 }: AtmosphericReadingsSectionProps) => {
   const {
     register,
@@ -168,11 +369,38 @@ export const AtmosphericReadingsSection = ({
 
   const defaultAppendTipo: 'inicial' | 'durante' =
     ptStatus === 'Aprovada' ? 'durante' : 'inicial';
+  const latestEquipmentPrefill = useMemo(
+    () => getLatestReadingEquipmentPrefill(watchedReadings),
+    [watchedReadings],
+  );
   const [draft, setDraft] = useState<PtAtmosphericReading>(() =>
-    buildEmptyReading(defaultAppendTipo, currentUserName),
+    buildEmptyReading(
+      defaultAppendTipo,
+      currentUserName,
+      getLatestReadingEquipmentPrefill(watchedReadings),
+    ),
   );
   const [appending, setAppending] = useState(false);
   const appendLockRef = useRef(false);
+
+  useEffect(() => {
+    if (
+      !latestEquipmentPrefill.instrumento &&
+      !latestEquipmentPrefill.calibracao_valida_ate
+    ) {
+      return;
+    }
+    setDraft((current) => {
+      if (current.instrumento || current.calibracao_valida_ate) {
+        return current;
+      }
+      return {
+        ...current,
+        instrumento: latestEquipmentPrefill.instrumento,
+        calibracao_valida_ate: latestEquipmentPrefill.calibracao_valida_ate,
+      };
+    });
+  }, [latestEquipmentPrefill]);
 
   const getCellError = (index: number, key: string): string | undefined => {
     const rowErrors = errors.medicoes_atmosfericas;
@@ -212,7 +440,12 @@ export const AtmosphericReadingsSection = ({
         calibracao_valida_ate: draft.calibracao_valida_ate,
       });
       toast.success('Medição atmosférica registrada.');
-      setDraft(buildEmptyReading(defaultAppendTipo, currentUserName));
+      setDraft(
+        buildEmptyReading(defaultAppendTipo, currentUserName, {
+          instrumento: draft.instrumento.trim(),
+          calibracao_valida_ate: draft.calibracao_valida_ate,
+        }),
+      );
       onReadingAppended?.();
     } catch (error) {
       const message =
@@ -298,7 +531,15 @@ export const AtmosphericReadingsSection = ({
 
       {(!readOnly || fields.length > 0) && (
         <div className="space-y-3">
-          <ResponsiveDataList
+          {displayMode === 'vigia-readonly' ? (
+            <VigiaReadonlyReadingsList
+              fields={fields}
+              readings={watchedReadings}
+              limits={limits}
+              ptStartDate={ptStartDate}
+            />
+          ) : (
+            <ResponsiveDataList
             items={fields}
             getKey={(field) => field.id}
             mobileClassName="grid min-w-0 gap-3"
@@ -410,6 +651,7 @@ export const AtmosphericReadingsSection = ({
               );
             }}
           />
+          )}
           {fields.length === 0 && (
             <p className="text-xs text-[var(--ds-color-text-muted)]">
               Nenhuma medição registrada até o momento.
@@ -418,7 +660,15 @@ export const AtmosphericReadingsSection = ({
           {!ptId && !readOnly && !hasPersistedSignatures && (
             <button
               type="button"
-              onClick={() => append(buildEmptyReading('inicial', currentUserName))}
+              onClick={() =>
+                append(
+                  buildEmptyReading(
+                    'inicial',
+                    currentUserName,
+                    latestEquipmentPrefill,
+                  ),
+                )
+              }
               className="rounded-lg border border-[var(--ds-color-border-default)] px-4 py-2 text-sm font-semibold text-[var(--ds-color-text-primary)] hover:bg-[color:var(--ds-color-surface-muted)]/40"
             >
               + Adicionar medição

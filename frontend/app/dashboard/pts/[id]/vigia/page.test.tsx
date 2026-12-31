@@ -235,9 +235,133 @@ describe('PetVigiaPage (/dashboard/pts/[id]/vigia)', () => {
     });
     expect(toast.error).toHaveBeenCalled();
     expect(screen.getByRole('alert')).toHaveTextContent(
-      /conexão|Falha ao registrar/i,
+      /conexão|papel/i,
     );
+    expect(screen.getByRole('alert')).toHaveTextContent(/horário real/i);
     // Headcount não é alterado localmente quando falha
+    expect(screen.getByTestId('pet-vigia-headcount')).toHaveTextContent('1');
+  });
+
+  it('exibe orientação sem botão de retomada/correção durante abandono e mostra leituras em tabela somente leitura', async () => {
+    window.matchMedia = jest.fn().mockImplementation((query: string) => ({
+      matches: query === '(min-width: 768px)',
+      media: query,
+      onchange: null,
+      addListener: jest.fn(),
+      removeListener: jest.fn(),
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+      dispatchEvent: jest.fn(),
+    }));
+
+    (ptsService.getAccessLog as jest.Mock).mockResolvedValue(
+      buildSnapshot({
+        headcount: 1,
+        operacao_status: 'abandono',
+        acessos: [
+          {
+            id: 'acc-1',
+            pt_id: 'pet-1',
+            tipo: 'entrada',
+            executante_id: 'exec-1',
+            executante: { id: 'exec-1', nome: 'João Caldeireiro', funcao: 'Caldeireiro' },
+            registrado_por_id: 'vig-1',
+            registrado_por: { id: 'vig-1', nome: 'Bruno Vigia', funcao: 'TST' },
+            registrado_em: '2026-12-29T12:05:00.000Z',
+          },
+          {
+            id: 'acc-2',
+            pt_id: 'pet-1',
+            tipo: 'abandono',
+            motivo: 'Alarme de gás',
+            registrado_por_id: 'vig-1',
+            registrado_por: { id: 'vig-1', nome: 'Bruno Vigia', funcao: 'TST' },
+            registrado_em: '2026-12-29T12:30:00.000Z',
+          },
+        ],
+      }),
+    );
+
+    render(<PetVigiaPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Evacuação ordenada em andamento/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: 'Registrar retomada' })).not.toBeInTheDocument();
+    expect(screen.getAllByText(/não pode ser retomada/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByTestId('pet-vigia-updated-at')).toHaveTextContent(/Atualizado às \d{2}:\d{2}:\d{2}/);
+
+    // Somente a entrada pode ter botão Corrigir; o abandono nunca pode ser anulado
+    expect(screen.getAllByRole('button', { name: 'Corrigir' })).toHaveLength(1);
+
+    // Leituras registradas em tabela somente leitura com LIE (%) e vírgula decimal
+    const readingsTable = screen.getByLabelText('Medições atmosféricas registradas');
+    expect(readingsTable).toHaveTextContent('LIE (%)');
+    expect(readingsTable).toHaveTextContent('20,9');
+    expect(readingsTable).toHaveTextContent('Conforme');
+    expect(readingsTable.querySelectorAll('input, select')).toHaveLength(0);
+  });
+
+  it('mantém supervisor não listado como vigia em modo leitura com orientação NR-33 33.3.3 g', async () => {
+    mockUseAuth.mockReturnValue({
+      user: { id: 'sup-1', nome: 'Carlos Supervisor' },
+      hasPermission: (perm: string) => perm === Permission.CAN_VIEW_PT,
+    });
+    (ptsService.getAccessLog as jest.Mock).mockResolvedValue(buildSnapshot({ headcount: 1 }));
+
+    render(<PetVigiaPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/NR-33 33\.3\.3 g/i)).toBeInTheDocument();
+    });
+    expect(
+      screen.getByRole('button', { name: /Registrar saída de João Caldeireiro/i }),
+    ).toBeDisabled();
+  });
+
+  it('mantém o último snapshot com aviso de contagem desatualizada quando refresh falha após carregar e descarta resposta fora de ordem', async () => {
+    let resolveStaleRefresh!: (value: unknown) => void;
+    const staleRefreshPromise = new Promise((resolve) => {
+      resolveStaleRefresh = resolve;
+    });
+
+    (ptsService.getAccessLog as jest.Mock)
+      .mockResolvedValueOnce(buildSnapshot({ headcount: 0 }))
+      .mockReturnValueOnce(staleRefreshPromise)
+      .mockRejectedValueOnce({ code: 'ERR_NETWORK' });
+
+    (ptsService.recordAccess as jest.Mock).mockResolvedValueOnce(
+      buildSnapshot({ headcount: 1 }),
+    );
+
+    render(<PetVigiaPage />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pet-vigia-headcount')).toHaveTextContent('0');
+    });
+
+    // Inicia refresh silencioso antigo via focus antes de registrar entrada
+    fireEvent.focus(window);
+    fireEvent.click(
+      screen.getByRole('button', { name: /Registrar entrada de João Caldeireiro/i }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pet-vigia-headcount')).toHaveTextContent('1');
+    });
+
+    // Resposta antiga resolve depois -> NÃO pode regredir headcount para 0
+    resolveStaleRefresh(buildSnapshot({ headcount: 0 }));
+    await Promise.resolve();
+    expect(screen.getByTestId('pet-vigia-headcount')).toHaveTextContent('1');
+
+    // Novo refresh falha -> mantém o console e mostra aviso de contagem desatualizada
+    fireEvent.focus(window);
+    await waitFor(() => {
+      expect(screen.getByTestId('pet-vigia-stale-warning')).toHaveTextContent(
+        /Sem conexão: a contagem pode estar desatualizada/i,
+      );
+    });
     expect(screen.getByTestId('pet-vigia-headcount')).toHaveTextContent('1');
   });
 

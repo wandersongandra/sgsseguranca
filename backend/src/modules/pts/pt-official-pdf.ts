@@ -887,7 +887,7 @@ function renderAtmosphericSection(
         'Tipo',
         'Data / Hora',
         'O2 (%)',
-        'LEL (%)',
+        'LIE (%)',
         'CO (ppm)',
         'H2S (ppm)',
         'Instrumento / Calibração',
@@ -1192,10 +1192,18 @@ function renderPetAccessLogSection(
   );
   const intervalsText =
     prefill.intervalos_parada_retomada || 'Sem paradas registradas.';
+  if (pt.status === 'Encerrada') {
+    drawStandardNarrativeSection(
+      ctx,
+      'Resumo de fechamento de acessos (NR-33)',
+      `Intervalos de parada e retomada: ${intervalsText}\nContagem final no espaço confinado: ${headcountText}.`,
+    );
+    return;
+  }
   drawStandardNarrativeSection(
     ctx,
-    'Resumo de fechamento de acessos (NR-33)',
-    `Intervalos de parada e retomada: ${intervalsText}\nContagem final no espaço confinado: ${headcountText}.`,
+    'Resumo dos acessos (NR-33)',
+    `Intervalos de parada e retomada: ${intervalsText}\nTrabalhadores dentro do espaço confinado no momento deste documento: ${headcountText}.`,
   );
 }
 

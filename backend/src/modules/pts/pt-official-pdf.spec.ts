@@ -1095,6 +1095,12 @@ describe('drawPtBlueprint (server generator)', () => {
     expect(narrativeMatch?.[2]).toContain('0 trabalhadores');
     expect(narrativeMatch?.[2]).toContain('Almoço oficial');
 
+    const readingsTable = findAutoTableCall('Medições atmosféricas (NR-33)');
+    if (readingsTable) {
+      expect(readingsTable.head?.[0]).toContain('LIE (%)');
+      expect(readingsTable.head?.[0]).not.toContain('LEL (%)');
+    }
+
     // PT comum não renderiza seção de acessos do vigia
     jest.clearAllMocks();
     await drawPtBlueprint(
@@ -1108,5 +1114,127 @@ describe('drawPtBlueprint (server generator)', () => {
     expect(
       findAutoTableCall('Controle de entradas e saídas (NR-33)'),
     ).toBeUndefined();
+  });
+
+  it('usa título e contagem em andamento para PET não encerrada, e exibe abandono sem hora de término quando encerrada após abandono', async () => {
+    await drawPtBlueprint(
+      makeTestContext(),
+      makeAutoTableMock(),
+      {
+        ...basePt,
+        espaco_confinado: true,
+        status: 'Aprovada',
+        identificacao_espaco_confinado: 'Tanque TQ-03',
+        objetivo_entrada: 'Inspeção interna',
+        supervisores_entrada: [{ id: 'sup-1', nome: 'Carlos Supervisor' }],
+        vigias: [{ id: 'vig-1', nome: 'Bruno Vigia' }],
+        executantes: [{ id: 'exec-1', nome: 'Marcos Silva', funcao: 'Soldador' }],
+        medicoes_atmosfericas: [
+          {
+            tipo: 'inicial',
+            hora: '08:40',
+            oxigenio: 20.9,
+            inflamaveis_lel: 0,
+            co: 0,
+            h2s: 0,
+            instrumento: 'MX6',
+            calibracao_valida_ate: '2027-06-01',
+            responsavel: 'Carlos Supervisor',
+          },
+        ],
+        acessos: [
+          {
+            id: 'a-1',
+            tipo: 'entrada',
+            executante_id: 'exec-1',
+            executante: { id: 'exec-1', nome: 'Marcos Silva' },
+            registrado_por_id: 'vig-1',
+            registrado_por: { id: 'vig-1', nome: 'Bruno Vigia' },
+            registrado_em: '2026-06-15T12:05:00.000Z',
+          },
+        ],
+      },
+      [],
+      'PET-OPEN-001',
+      'https://example.com/validar/PET-OPEN-001?token=tok',
+    );
+
+    const openReadingsTable = findAutoTableCall(
+      'Medições atmosféricas (NR-33)',
+    );
+    expect(openReadingsTable?.head?.[0]).toContain('LIE (%)');
+    expect(openReadingsTable?.head?.[0]).not.toContain('LEL (%)');
+
+    const openSummary = drawStandardNarrativeSection.mock.calls.find(
+      (call) => call[1] === 'Resumo dos acessos (NR-33)',
+    );
+    expect(openSummary?.[2]).toContain(
+      'Trabalhadores dentro do espaço confinado no momento deste documento: 1 trabalhador.',
+    );
+    expect(
+      drawStandardNarrativeSection.mock.calls.find(
+        (call) => call[1] === 'Resumo de fechamento de acessos (NR-33)',
+      ),
+    ).toBeUndefined();
+
+    // PET encerrada após abandono: exibe o abandono e motivo sem horário de término
+    jest.clearAllMocks();
+    await drawPtBlueprint(
+      makeTestContext(),
+      makeAutoTableMock(),
+      {
+        ...basePt,
+        espaco_confinado: true,
+        status: 'Encerrada',
+        motivo_encerramento: 'Condição não prevista',
+        identificacao_espaco_confinado: 'Tanque TQ-03',
+        objetivo_entrada: 'Inspeção interna',
+        supervisores_entrada: [{ id: 'sup-1', nome: 'Carlos Supervisor' }],
+        vigias: [{ id: 'vig-1', nome: 'Bruno Vigia' }],
+        executantes: [{ id: 'exec-1', nome: 'Marcos Silva', funcao: 'Soldador' }],
+        acessos: [
+          {
+            id: 'a-1',
+            tipo: 'entrada',
+            executante_id: 'exec-1',
+            executante: { id: 'exec-1', nome: 'Marcos Silva' },
+            registrado_por_id: 'vig-1',
+            registrado_por: { id: 'vig-1', nome: 'Bruno Vigia' },
+            registrado_em: '2026-06-15T12:05:00.000Z',
+          },
+          {
+            id: 'a-2',
+            tipo: 'abandono',
+            motivo: 'Gás detectado acima do limite',
+            registrado_por_id: 'vig-1',
+            registrado_por: { id: 'vig-1', nome: 'Bruno Vigia' },
+            registrado_em: '2026-06-15T13:15:00.000Z',
+          },
+          {
+            id: 'a-3',
+            tipo: 'saida',
+            executante_id: 'exec-1',
+            executante: { id: 'exec-1', nome: 'Marcos Silva' },
+            registrado_por_id: 'vig-1',
+            registrado_por: { id: 'vig-1', nome: 'Bruno Vigia' },
+            registrado_em: '2026-06-15T13:18:00.000Z',
+          },
+        ],
+      },
+      [],
+      'PET-ABANDONO-001',
+      'https://example.com/validar/PET-ABANDONO-001?token=tok',
+    );
+
+    const closedSummary = drawStandardNarrativeSection.mock.calls.find(
+      (call) => call[1] === 'Resumo de fechamento de acessos (NR-33)',
+    );
+    expect(closedSummary?.[2]).toContain('Abandono');
+    expect(closedSummary?.[2]).toContain('Gás detectado acima do limite');
+    expect(closedSummary?.[2]).not.toContain('em aberto');
+    expect(closedSummary?.[2]).not.toContain('–');
+    expect(closedSummary?.[2]).toContain(
+      'Contagem final no espaço confinado: 0 trabalhadores.',
+    );
   });
 });

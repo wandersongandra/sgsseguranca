@@ -137,7 +137,7 @@ describe('AtmosphericReadingsSection', () => {
     render(<Wrapper />);
     fireEvent.change(screen.getByLabelText('Hora'), { target: { value: '08:30' } });
     fireEvent.change(screen.getByLabelText('O2 (%)'), { target: { value: '20.9' } });
-    fireEvent.change(screen.getByLabelText('LEL (%)'), { target: { value: '0' } });
+    fireEvent.change(screen.getByLabelText('LIE (%)'), { target: { value: '0' } });
     fireEvent.change(screen.getByLabelText('CO (ppm)'), { target: { value: '0' } });
     fireEvent.change(screen.getByLabelText('H2S (ppm)'), { target: { value: '0' } });
     fireEvent.change(screen.getByLabelText('Instrumento'), { target: { value: 'Detector' } });
@@ -201,7 +201,7 @@ describe('AtmosphericReadingsSection', () => {
     const scoped = within(appendSection);
     fireEvent.change(scoped.getByLabelText('Hora'), { target: { value: '09:10' } });
     fireEvent.change(scoped.getByLabelText('O2 (%)'), { target: { value: '20.9' } });
-    fireEvent.change(scoped.getByLabelText('LEL (%)'), { target: { value: '0' } });
+    fireEvent.change(scoped.getByLabelText('LIE (%)'), { target: { value: '0' } });
     fireEvent.change(scoped.getByLabelText('CO (ppm)'), { target: { value: '0' } });
     fireEvent.change(scoped.getByLabelText('H2S (ppm)'), { target: { value: '0' } });
     fireEvent.change(scoped.getByLabelText('Instrumento'), { target: { value: 'MX6-02' } });
@@ -218,5 +218,75 @@ describe('AtmosphericReadingsSection', () => {
         }),
       ),
     );
+  });
+
+  it('inicia data de calibração vazia sem leituras anteriores e pré-preenche a partir da leitura mais recente', () => {
+    const EmptyWrapper = () => {
+      const methods = useForm<PtFormData>({
+        defaultValues: { medicoes_atmosfericas: [] },
+      });
+      return (
+        <FormProvider {...methods}>
+          <AtmosphericReadingsSection
+            ptId="pet-empty-calib"
+            readOnly
+            canAppendReadings
+          />
+        </FormProvider>
+      );
+    };
+
+    const { unmount } = render(<EmptyWrapper />);
+    expect(screen.getByLabelText('LIE (%)')).toBeInTheDocument();
+    expect(screen.queryByLabelText('LEL (%)')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Instrumento')).toHaveValue('');
+    expect(screen.getByLabelText('Calibração até')).toHaveValue('');
+    unmount();
+
+    const PrefillWrapper = () => {
+      const methods = useForm<PtFormData>({
+        defaultValues: {
+          medicoes_atmosfericas: [
+            {
+              id: 'm1',
+              tipo: 'inicial',
+              hora: '08:00',
+              oxigenio: 20.9,
+              inflamaveis_lel: 0,
+              co: 0,
+              h2s: 0,
+              instrumento: 'MX4 antigo',
+              calibracao_valida_ate: '2026-08-01',
+              registrado_em: '2026-07-01T11:00:00.000Z',
+            },
+            {
+              id: 'm2',
+              tipo: 'durante',
+              hora: '10:00',
+              oxigenio: 20.8,
+              inflamaveis_lel: 0,
+              co: 0,
+              h2s: 0,
+              instrumento: 'MX6 recente',
+              calibracao_valida_ate: '2027-03-15',
+              registrado_em: '2026-07-01T13:00:00.000Z',
+            },
+          ],
+        },
+      });
+      return (
+        <FormProvider {...methods}>
+          <AtmosphericReadingsSection
+            ptId="pet-prefill-calib"
+            readOnly
+            canAppendReadings
+          />
+        </FormProvider>
+      );
+    };
+
+    render(<PrefillWrapper />);
+    expect(screen.getByLabelText('Instrumento')).toHaveValue('MX6 recente');
+    expect(screen.getByLabelText('Calibração até')).toHaveValue('2027-03-15');
   });
 });

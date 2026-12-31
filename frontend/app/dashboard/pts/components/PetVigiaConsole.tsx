@@ -46,8 +46,12 @@ import {
   canRecordPetAccessNow,
   extractOnlineAccessErrorMessage,
   formatAccessDateTimeBr,
+  formatAccessTimeSecondsBr,
   isAccessConflictError,
   isListedPetRecorder,
+  isSnapshotStale,
+  PET_NO_RESUME_AFTER_ABANDONO_MESSAGE,
+  PET_VIGIA_ONLY_RECORD_MESSAGE,
 } from './pet-vigia-helpers';
 import type { PtFormData } from './pt-schema-and-data';
 
@@ -132,6 +136,8 @@ function PetVigiaReadingsPanel({
         currentUserName={userName}
         approvalRules={approvalRules}
         onReadingAppended={onReadingAppended}
+        displayMode="vigia-readonly"
+        ptStartDate={snapshot.pt.data_hora_inicio}
       />
     </FormProvider>
   );
@@ -269,14 +275,19 @@ function PetVigiaActionModal({
 
 function PetVigiaSummaryGrid({
   snapshot,
+  lastUpdatedAt,
+  isStale,
 }: {
   snapshot: PtAccessLogResponse;
+  lastUpdatedAt: number | null;
+  isStale: boolean;
 }) {
   const { pt, resumo } = snapshot;
   const operacaoInfo = OPERACAO_BADGE[resumo.operacao_status];
   const supervisorsLabel =
     (pt.supervisores_entrada ?? []).map((u) => u.nome).join(', ') || '-';
   const vigiasLabel = (pt.vigias ?? []).map((u) => u.nome).join(', ') || '-';
+  const updatedLabel = formatAccessTimeSecondsBr(lastUpdatedAt);
 
   return (
     <div className="grid gap-4 md:grid-cols-3">
@@ -333,6 +344,23 @@ function PetVigiaSummaryGrid({
               'trabalhadores autorizados dentro',
             )}
           </p>
+          {lastUpdatedAt !== null ? (
+            <p
+              data-testid="pet-vigia-updated-at"
+              className="mt-1 text-[11px] text-[var(--ds-color-text-muted)]"
+            >
+              Atualizado às {updatedLabel}
+            </p>
+          ) : null}
+          {isStale ? (
+            <p
+              role="alert"
+              data-testid="pet-vigia-stale-warning"
+              className="mt-2 rounded-md border border-[var(--ds-color-warning)] bg-[color:var(--ds-color-warning)]/12 px-2.5 py-2 text-xs font-medium text-[var(--ds-color-text-primary)]"
+            >
+              Sem conexão: a contagem pode estar desatualizada (última atualização às {updatedLabel}). Mantenha o controle em papel até a conexão voltar.
+            </p>
+          ) : null}
           {resumo.dentro.length > 0 ? (
             <ul className="mt-3 space-y-1.5 border-t border-[var(--ds-color-border-subtle)] pt-3 text-xs">
               {resumo.dentro.map((item) => (
@@ -422,6 +450,62 @@ function PetVigiaWorkerCard({
   );
 }
 
+function PetVigiaCollectiveActions({
+  operacaoStatus,
+  headcount,
+  canRecordNow,
+  canReconcileExit,
+  submitting,
+  onOpenDialog,
+}: {
+  operacaoStatus: 'aberta' | 'parada' | 'abandono';
+  headcount: number;
+  canRecordNow: boolean;
+  canReconcileExit: boolean;
+  submitting: boolean;
+  onOpenDialog: (dialog: ActionDialogState) => void;
+}) {
+  if (operacaoStatus === 'abandono') {
+    return null;
+  }
+  const canOrderAbandono =
+    canRecordNow || (canReconcileExit && headcount > 0);
+  return (
+    <div className="flex flex-wrap gap-2">
+      {operacaoStatus === 'aberta' ? (
+        <Button
+          type="button"
+          variant="outline"
+          className="min-h-11"
+          disabled={!canRecordNow || submitting}
+          onClick={() => onOpenDialog({ kind: 'parada' })}
+        >
+          <PauseCircle className="h-4 w-4" /> Registrar parada
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          variant="primary"
+          className="min-h-11"
+          disabled={!canRecordNow || submitting}
+          onClick={() => onOpenDialog({ kind: 'retomada' })}
+        >
+          <PlayCircle className="h-4 w-4" /> Registrar retomada
+        </Button>
+      )}
+      <Button
+        type="button"
+        variant="destructive"
+        className="min-h-11"
+        disabled={!canOrderAbandono || submitting}
+        onClick={() => onOpenDialog({ kind: 'abandono' })}
+      >
+        <AlertTriangle className="h-4 w-4" /> Ordenar abandono
+      </Button>
+    </div>
+  );
+}
+
 function PetVigiaWorkersSection({
   snapshot,
   insideByWorkerId,
@@ -451,43 +535,22 @@ function PetVigiaWorkersSection({
       <CardHeader className="pb-3">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle className="text-base">Trabalhadores autorizados</CardTitle>
-          <div className="flex flex-wrap gap-2">
-            {resumo.operacao_status === 'aberta' ? (
-              <Button
-                type="button"
-                variant="outline"
-                className="min-h-11"
-                disabled={!canRecordNow || submitting}
-                onClick={() => onOpenDialog({ kind: 'parada' })}
-              >
-                <PauseCircle className="h-4 w-4" /> Registrar parada
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                variant="primary"
-                className="min-h-11"
-                disabled={!canRecordNow || submitting}
-                onClick={() => onOpenDialog({ kind: 'retomada' })}
-              >
-                <PlayCircle className="h-4 w-4" /> Registrar retomada
-              </Button>
-            )}
-            {resumo.operacao_status !== 'abandono' ? (
-              <Button
-                type="button"
-                variant="destructive"
-                className="min-h-11"
-                disabled={!canRecordNow || submitting}
-                onClick={() => onOpenDialog({ kind: 'abandono' })}
-              >
-                <AlertTriangle className="h-4 w-4" /> Ordenar abandono
-              </Button>
-            ) : null}
-          </div>
+          <PetVigiaCollectiveActions
+            operacaoStatus={resumo.operacao_status}
+            headcount={resumo.headcount}
+            canRecordNow={canRecordNow}
+            canReconcileExit={canReconcileExit}
+            submitting={submitting}
+            onOpenDialog={onOpenDialog}
+          />
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
+        {resumo.operacao_status === 'abandono' ? (
+          <p className="rounded-lg border border-[var(--ds-color-danger)]/40 bg-[color:var(--ds-color-danger)]/8 px-3 py-2 text-xs font-medium text-[var(--ds-color-text-primary)]">
+            {PET_NO_RESUME_AFTER_ABANDONO_MESSAGE}
+          </p>
+        ) : null}
         {canReconcileExit ? (
           <div>
             <label
@@ -537,7 +600,11 @@ function PetVigiaEventRow({
   onCorrect: (target: PtAccessEvent) => void;
 }) {
   const isCorrected = Boolean(event.corrigido_por_id);
-  const canCorrect = canRecordNow && event.tipo !== 'correcao' && !isCorrected;
+  const canCorrect =
+    canRecordNow &&
+    event.tipo !== 'correcao' &&
+    event.tipo !== 'abandono' &&
+    !isCorrected;
   const workerPrefix = event.executante?.nome ? `${event.executante.nome} · ` : '';
 
   return (
@@ -604,6 +671,11 @@ function PetVigiaBanners({
 }) {
   const showAbandonoAlert =
     snapshot.resumo.operacao_status === 'abandono' && snapshot.resumo.headcount > 0;
+  const readOnlyReason = !isListedRecorder
+    ? `Modo leitura: ${PET_VIGIA_ONLY_RECORD_MESSAGE}`
+    : snapshot.pt.status === 'Expirada' && !snapshot.pt.pdf_file_key
+      ? 'PET expirada: novas entradas, paradas e retomadas estão bloqueadas. Apenas saídas, correções e ordem de abandono (com trabalhador dentro) permanecem liberadas.'
+      : `Modo leitura: a PET está com status ${snapshot.pt.status}. Novos registros exigem status Aprovada dentro da vigência.`;
 
   return (
     <>
@@ -629,7 +701,7 @@ function PetVigiaBanners({
             <p>
               Ainda restam{' '}
               {formatCountLabel(snapshot.resumo.headcount, 'trabalhador', 'trabalhadores')} no
-              interior. Registre a saída de todos antes do encerramento ou retomada.
+              interior. Registre a saída de todos antes do encerramento da PET. {PET_NO_RESUME_AFTER_ABANDONO_MESSAGE}
             </p>
           </div>
         </div>
@@ -637,11 +709,7 @@ function PetVigiaBanners({
 
       {!canRecordNow ? (
         <div className="rounded-lg border border-[var(--ds-color-border-default)] bg-[color:var(--ds-color-surface-muted)]/20 px-4 py-3 text-sm text-[var(--ds-color-text-secondary)]">
-          {!isListedRecorder
-            ? 'Modo leitura: apenas vigias e supervisores de entrada vinculados a esta PET podem registrar movimentos.'
-            : snapshot.pt.status === 'Expirada' && !snapshot.pt.pdf_file_key
-              ? 'PET expirada: novas entradas, paradas e retomadas estão bloqueadas. Apenas saídas e correções de reconciliação permanecem liberadas.'
-              : `Modo leitura: a PET está com status ${snapshot.pt.status}. Novos registros exigem status Aprovada dentro da vigência.`}
+          {readOnlyReason}
         </div>
       ) : null}
     </>
@@ -701,6 +769,7 @@ function PetVigiaHistoryCard({
 }
 
 const VIGIA_REFRESH_INTERVAL_MS = 15_000;
+const VIGIA_STALE_TICK_MS = 5_000;
 
 function usePetVigiaPolling(
   enabled: boolean,
@@ -727,61 +796,36 @@ function usePetVigiaPolling(
   }, [enabled, onRefresh]);
 }
 
-function usePetVigiaLog(ptId: string, canViewPt: boolean) {
-  const [snapshot, setSnapshot] = useState<PtAccessLogResponse | null>(null);
-  const [approvalRules, setApprovalRules] = useState<PtApprovalRules | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+function useNowTick(enabled: boolean) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), VIGIA_STALE_TICK_MS);
+    return () => window.clearInterval(timer);
+  }, [enabled]);
+  return nowMs;
+}
+
+function usePetVigiaSubmit(params: {
+  ptId: string;
+  requestSeqRef: React.MutableRefObject<number>;
+  applySnapshotIfLatest: (seq: number, next: PtAccessLogResponse) => boolean;
+  refreshAccessLogSilent: () => Promise<void>;
+}) {
+  const { ptId, requestSeqRef, applySnapshotIfLatest, refreshAccessLogSilent } =
+    params;
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-
-  const loadAccessLog = useCallback(async () => {
-    if (!canViewPt || !ptId) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const [logData, rulesData] = await Promise.all([
-        ptsService.getAccessLog(ptId),
-        ptsService.getApprovalRules().catch(() => null),
-      ]);
-      setSnapshot(logData);
-      if (rulesData) {
-        setApprovalRules(rulesData);
-      }
-    } catch (error) {
-      setLoadError(extractOnlineAccessErrorMessage(error));
-    } finally {
-      setLoading(false);
-    }
-  }, [canViewPt, ptId]);
-
-  const refreshAccessLogSilent = useCallback(async () => {
-    if (!canViewPt || !ptId) return;
-    try {
-      const latest = await ptsService.getAccessLog(ptId);
-      setSnapshot(latest);
-    } catch {
-      // Silencioso: mantém o último snapshot visível até a próxima tentativa.
-    }
-  }, [canViewPt, ptId]);
-
-  useEffect(() => {
-    void loadAccessLog();
-  }, [loadAccessLog]);
-
-  usePetVigiaPolling(canViewPt && Boolean(ptId) && !submitting, refreshAccessLogSilent);
 
   const submitAccessPayload = useCallback(
     async (payload: PtAccessCreatePayload, onSuccess?: () => void) => {
       if (submitting) return;
+      const seq = ++requestSeqRef.current;
       setSubmitting(true);
       setMutationError(null);
       try {
         const updated = await ptsService.recordAccess(ptId, payload);
-        setSnapshot(updated);
+        applySnapshotIfLatest(seq, updated);
         onSuccess?.();
         toast.success(`${getPetAccessTypeLabel(payload.tipo)} registrada.`);
       } catch (error) {
@@ -795,8 +839,88 @@ function usePetVigiaLog(ptId: string, canViewPt: boolean) {
         setSubmitting(false);
       }
     },
-    [ptId, refreshAccessLogSilent, submitting],
+    [applySnapshotIfLatest, ptId, refreshAccessLogSilent, requestSeqRef, submitting],
   );
+
+  return { mutationError, setMutationError, submitting, submitAccessPayload };
+}
+
+function usePetVigiaLog(ptId: string, canViewPt: boolean) {
+  const [snapshot, setSnapshot] = useState<PtAccessLogResponse | null>(null);
+  const [approvalRules, setApprovalRules] = useState<PtApprovalRules | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+
+  const snapshotRef = useRef<PtAccessLogResponse | null>(null);
+  const requestSeqRef = useRef(0);
+  const lastAppliedSeqRef = useRef(0);
+
+  const applySnapshotIfLatest = useCallback((seq: number, next: PtAccessLogResponse) => {
+    if (seq <= lastAppliedSeqRef.current) return false;
+    lastAppliedSeqRef.current = seq;
+    snapshotRef.current = next;
+    setSnapshot(next);
+    setLastUpdatedAt(Date.now());
+    setRefreshFailed(false);
+    setLoadError(null);
+    return true;
+  }, []);
+
+  const loadAccessLog = useCallback(async () => {
+    if (!canViewPt || !ptId) {
+      setLoading(false);
+      return;
+    }
+    const seq = ++requestSeqRef.current;
+    setLoading(true);
+    try {
+      const [logData, rulesData] = await Promise.all([
+        ptsService.getAccessLog(ptId),
+        ptsService.getApprovalRules().catch(() => null),
+      ]);
+      applySnapshotIfLatest(seq, logData);
+      if (rulesData) {
+        setApprovalRules(rulesData);
+      }
+    } catch (error) {
+      if (snapshotRef.current !== null) {
+        setRefreshFailed(true);
+      } else {
+        setLoadError(extractOnlineAccessErrorMessage(error));
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [applySnapshotIfLatest, canViewPt, ptId]);
+
+  const refreshAccessLogSilent = useCallback(async () => {
+    if (!canViewPt || !ptId) return;
+    const seq = ++requestSeqRef.current;
+    try {
+      const latest = await ptsService.getAccessLog(ptId);
+      applySnapshotIfLatest(seq, latest);
+    } catch {
+      setRefreshFailed(true);
+    }
+  }, [applySnapshotIfLatest, canViewPt, ptId]);
+
+  useEffect(() => {
+    void loadAccessLog();
+  }, [loadAccessLog]);
+
+  const { mutationError, setMutationError, submitting, submitAccessPayload } =
+    usePetVigiaSubmit({
+      ptId,
+      requestSeqRef,
+      applySnapshotIfLatest,
+      refreshAccessLogSilent,
+    });
+
+  usePetVigiaPolling(canViewPt && Boolean(ptId) && !submitting, refreshAccessLogSilent);
+  const nowMs = useNowTick(Boolean(snapshot));
+  const isStale = refreshFailed || isSnapshotStale(lastUpdatedAt, nowMs);
 
   return {
     snapshot,
@@ -806,7 +930,10 @@ function usePetVigiaLog(ptId: string, canViewPt: boolean) {
     mutationError,
     setMutationError,
     submitting,
+    lastUpdatedAt,
+    isStale,
     loadAccessLog,
+    refreshAccessLogSilent,
     submitAccessPayload,
   };
 }
@@ -849,7 +976,10 @@ export function PetVigiaConsole({ ptId }: { ptId: string }) {
     mutationError,
     setMutationError,
     submitting,
+    lastUpdatedAt,
+    isStale,
     loadAccessLog,
+    refreshAccessLogSilent,
     submitAccessPayload,
   } = usePetVigiaLog(ptId, canViewPt);
   const [workerNote, setWorkerNote] = useState('');
@@ -935,7 +1065,11 @@ export function PetVigiaConsole({ ptId }: { ptId: string }) {
         mutationError={mutationError}
       />
 
-      <PetVigiaSummaryGrid snapshot={snapshot} />
+      <PetVigiaSummaryGrid
+        snapshot={snapshot}
+        lastUpdatedAt={lastUpdatedAt}
+        isStale={isStale}
+      />
 
       <PetVigiaWorkersSection
         snapshot={snapshot}
@@ -954,7 +1088,7 @@ export function PetVigiaConsole({ ptId }: { ptId: string }) {
         canRecordNow={canRecordNow}
         approvalRules={approvalRules}
         userName={user?.nome || ''}
-        onReadingAppended={() => void loadAccessLog()}
+        onReadingAppended={() => void refreshAccessLogSilent()}
       />
 
       <PetVigiaHistoryCard

@@ -203,6 +203,9 @@ describe('computePetAccessState & buildPetExtensionPrefill', () => {
     ]);
     expect(prefill.intervalos_parada_retomada).toContain('Abandono');
     expect(prefill.intervalos_parada_retomada).toContain('Gás acima do limite');
+    expect(prefill.intervalos_parada_retomada).not.toContain('em aberto');
+    expect(prefill.intervalos_parada_retomada).not.toContain('–');
+    expect(summary.hasAbandono).toBe(true);
     expect(prefill.continuidade_e_substituicoes).toContain('Operário A');
   });
 });

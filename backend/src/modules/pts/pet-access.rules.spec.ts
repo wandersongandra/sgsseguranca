@@ -8,6 +8,8 @@ import type { Pt } from './entities/pt.entity';
 import type { PtAccess } from './entities/pt-acesso.entity';
 import {
   assertPetAccessRecordingAllowed,
+  assertPetCloseReasonAfterAbandono,
+  assertPetNoWorkersInsideOnCancel,
   assertPetNoWorkersInsideOnClose,
   validateAndBuildPetAccessRecord,
 } from './pet-access.rules';
@@ -43,16 +45,31 @@ describe('pet-access.rules', () => {
   const insideWindow = new Date('2026-12-29T10:00:00-03:00');
 
   describe('assertPetAccessRecordingAllowed', () => {
-    it('aceita vigia ou supervisor de entrada listado enquanto PET Aprovada está na validade', () => {
+    it('aceita apenas vigia listado enquanto PET Aprovada está na validade (NR-33 33.3.3 g)', () => {
       expect(() =>
         assertPetAccessRecordingAllowed(basePet, 'vig-1', insideWindow),
       ).not.toThrow();
+
+      // Supervisor NÃO listado como vigia recebe 403 com orientação explícita
       expect(() =>
         assertPetAccessRecordingAllowed(basePet, 'sup-1', insideWindow),
+      ).toThrow(ForbiddenException);
+      expect(() =>
+        assertPetAccessRecordingAllowed(basePet, 'sup-1', insideWindow),
+      ).toThrow(/NR-33 33\.3\.3 g/);
+
+      // Mesma pessoa listada simultaneamente como supervisor e vigia pode registrar
+      const dualRolePet = {
+        ...basePet,
+        supervisores_entrada: [{ id: 'sup-1', nome: 'Carlos Supervisor' }],
+        vigias: [{ id: 'sup-1', nome: 'Carlos Supervisor' }],
+      } as Pt;
+      expect(() =>
+        assertPetAccessRecordingAllowed(dualRolePet, 'sup-1', insideWindow),
       ).not.toThrow();
     });
 
-    it('recusa quem não é vigia nem supervisor da PET (inclusive executante ou admin não listado)', () => {
+    it('recusa quem não é vigia listado na PET (inclusive executante ou admin não listado)', () => {
       expect(() =>
         assertPetAccessRecordingAllowed(basePet, 'exec-1', insideWindow),
       ).toThrow(ForbiddenException);
@@ -103,7 +120,7 @@ describe('pet-access.rules', () => {
       ).toThrow(BadRequestException);
     });
 
-    it('permite reconciliação de saída/correção após o vencimento ou status Expirada, bloqueando novas entradas e paradas', () => {
+    it('permite reconciliação de saída/correção e abandono com gente dentro após o vencimento ou status Expirada', () => {
       const afterEnd = new Date('2026-12-29T17:30:00-03:00');
       const expiredPet = { ...basePet, status: 'Expirada' };
 
@@ -111,7 +128,7 @@ describe('pet-access.rules', () => {
         assertPetAccessRecordingAllowed(basePet, 'vig-1', afterEnd, 'saida'),
       ).not.toThrow();
       expect(() =>
-        assertPetAccessRecordingAllowed(basePet, 'sup-1', afterEnd, 'correcao'),
+        assertPetAccessRecordingAllowed(basePet, 'vig-1', afterEnd, 'correcao'),
       ).not.toThrow();
       expect(() =>
         assertPetAccessRecordingAllowed(expiredPet, 'vig-1', afterEnd, 'saida'),
@@ -119,12 +136,42 @@ describe('pet-access.rules', () => {
       expect(() =>
         assertPetAccessRecordingAllowed(
           expiredPet,
-          'sup-1',
+          'vig-1',
           afterEnd,
           'correcao',
         ),
       ).not.toThrow();
 
+      // Abandono após validade: permitido somente enquanto houver trabalhador dentro
+      expect(() =>
+        assertPetAccessRecordingAllowed(
+          basePet,
+          'vig-1',
+          afterEnd,
+          'abandono',
+          true,
+        ),
+      ).not.toThrow();
+      expect(() =>
+        assertPetAccessRecordingAllowed(
+          expiredPet,
+          'vig-1',
+          afterEnd,
+          'abandono',
+          true,
+        ),
+      ).not.toThrow();
+      expect(() =>
+        assertPetAccessRecordingAllowed(
+          expiredPet,
+          'vig-1',
+          afterEnd,
+          'abandono',
+          false,
+        ),
+      ).toThrow(BadRequestException);
+
+      // Novas entradas e paradas continuam bloqueadas
       expect(() =>
         assertPetAccessRecordingAllowed(basePet, 'vig-1', afterEnd, 'entrada'),
       ).toThrow(BadRequestException);
@@ -260,10 +307,67 @@ describe('pet-access.rules', () => {
           pt: basePet,
           existingAcessos: [entrada, abandono],
           dto: { tipo: 'entrada', executante_id: 'exec-2' },
-          actorUserId: 'sup-1',
+          actorUserId: 'vig-1',
           now: insideWindow,
         }),
-      ).toThrow(/abandono/i);
+      ).toThrow(/nova PET/i);
+
+      // Retomada após abandono é proibida (D1)
+      expect(() =>
+        validateAndBuildPetAccessRecord({
+          pt: basePet,
+          existingAcessos: [entrada, abandono],
+          dto: { tipo: 'retomada' },
+          actorUserId: 'vig-1',
+          now: insideWindow,
+        }),
+      ).toThrow(/não pode ser retomada/i);
+
+      // Nova parada após abandono aponta para saída e encerramento (sem retomada)
+      expect(() =>
+        validateAndBuildPetAccessRecord({
+          pt: basePet,
+          existingAcessos: [entrada, abandono],
+          dto: { tipo: 'parada', motivo: 'Outra pausa' },
+          actorUserId: 'vig-1',
+          now: insideWindow,
+        }),
+      ).toThrow(/encerre a PET/i);
+
+      // Abandono não pode ser anulado por correção (D1)
+      expect(() =>
+        validateAndBuildPetAccessRecord({
+          pt: basePet,
+          existingAcessos: [entrada, abandono],
+          dto: {
+            tipo: 'correcao',
+            referencia_acesso_id: 'a3',
+            motivo: 'Tentando cancelar evacuação',
+          },
+          actorUserId: 'vig-1',
+          now: insideWindow,
+        }),
+      ).toThrow(/não pode ser anulada/i);
+
+      // Simulação de timeline na correção também recusa retomada após abandono
+      const retomadaIndevida = mkAccess({
+        id: 'r-bad',
+        tipo: 'retomada',
+        registrado_em: new Date('2026-12-29T10:25:00-03:00'),
+      });
+      expect(() =>
+        validateAndBuildPetAccessRecord({
+          pt: basePet,
+          existingAcessos: [entrada, parada, abandono, retomadaIndevida],
+          dto: {
+            tipo: 'correcao',
+            referencia_acesso_id: 'a2',
+            motivo: 'Ajustar parada antiga',
+          },
+          actorUserId: 'vig-1',
+          now: insideWindow,
+        }),
+      ).toThrow(/não pode ser retomada/i);
 
       const saidaEvacuacao = validateAndBuildPetAccessRecord({
         pt: basePet,
@@ -273,6 +377,30 @@ describe('pet-access.rules', () => {
         now: insideWindow,
       });
       expect(saidaEvacuacao.tipo).toBe('saida');
+
+      // Cancelamento com alguém dentro é recusado com mensagem clara
+      expect(() =>
+        assertPetNoWorkersInsideOnCancel(basePet, [entrada, abandono]),
+      ).toThrow(/1 trabalhador dentro do espaço confinado.*antes de cancelar/);
+      expect(() =>
+        assertPetNoWorkersInsideOnCancel(basePet, [entrada, abandono, saidaEvacuacao as PtAccess]),
+      ).not.toThrow();
+
+      // Encerramento após abandono exige motivo "Condição não prevista"
+      expect(() =>
+        assertPetCloseReasonAfterAbandono(
+          basePet,
+          [entrada, abandono],
+          'Atividades concluídas',
+        ),
+      ).toThrow(/Condição não prevista/);
+      expect(() =>
+        assertPetCloseReasonAfterAbandono(
+          basePet,
+          [entrada, abandono],
+          'Condição não prevista',
+        ),
+      ).not.toThrow();
     });
 
     it('exige motivo em parada/abandono/correção e valida consistência de correções', () => {

@@ -14,11 +14,23 @@ import {
   type PtAccessLike,
 } from './pt-display';
 
+export const PET_NO_RESUME_AFTER_ABANDONO_MSG =
+  'Após ordem de abandono a PET não pode ser retomada. Registre a saída de todos e encerre a PET; para voltar ao espaço confinado, emita uma nova PET.';
+
+export const PET_VIGIA_ONLY_RECORD_MSG =
+  'Apenas os vigias listados nesta PET podem registrar entradas, saídas e ocorrências. Se o supervisor de entrada for fazer a função de vigia, inclua-o também na lista de vigias da PET (NR-33 33.3.3 g).';
+
+export const PET_ABANDONO_NO_CANCEL_MSG =
+  'Uma ordem de abandono não pode ser anulada. Registre a saída de todos e encerre a PET.';
+
+export const PET_CLOSURE_REASON_AFTER_ABANDONO = 'Condição não prevista';
+
 export function assertPetAccessRecordingAllowed(
   pt: Pt,
   actorUserId: string | undefined,
   now: Date,
   tipo?: PtAccessTipo,
+  hasWorkersInside = false,
 ): void {
   if (!pt.espaco_confinado) {
     throw new BadRequestException(
@@ -30,12 +42,13 @@ export function assertPetAccessRecordingAllowed(
       'PET com PDF final emitido. Controle de acessos encerrado.',
     );
   }
-  const allowExitReconciliation = tipo === 'saida' || tipo === 'correcao';
-  assertStatusAndWindowForAccess(pt, now, allowExitReconciliation);
-  if (!isListedSupervisorOrVigia(pt, actorUserId)) {
-    throw new ForbiddenException(
-      'Apenas vigias ou supervisores de entrada listados nesta PET podem registrar entradas, saídas e ocorrências.',
-    );
+  const allowReconciliationAfterExpiry =
+    tipo === 'saida' ||
+    tipo === 'correcao' ||
+    (tipo === 'abandono' && hasWorkersInside);
+  assertStatusAndWindowForAccess(pt, now, allowReconciliationAfterExpiry);
+  if (!isListedVigia(pt, actorUserId)) {
+    throw new ForbiddenException(PET_VIGIA_ONLY_RECORD_MSG);
   }
 }
 
@@ -84,12 +97,8 @@ function assertStatusAndWindowForAccess(
   }
 }
 
-function isListedSupervisorOrVigia(pt: Pt, actorUserId?: string): boolean {
+function isListedVigia(pt: Pt, actorUserId?: string): boolean {
   if (!actorUserId) return false;
-  const supervisorHit = (pt.supervisores_entrada ?? []).some(
-    (u) => u.id === actorUserId,
-  );
-  if (supervisorHit) return true;
   return (pt.vigias ?? []).some((u) => u.id === actorUserId);
 }
 
@@ -172,7 +181,7 @@ function assertEntryAllowed(
   }
   if (operacaoStatus === 'abandono') {
     throw new BadRequestException(
-      'Entradas bloqueadas após ordem de abandono. Registre uma retomada antes de autorizar novas entradas.',
+      'Entradas bloqueadas após ordem de abandono. Registre a saída de todos e encerre a PET; para voltar ao espaço confinado, emita uma nova PET.',
     );
   }
   if (alreadyInside) {
@@ -203,7 +212,7 @@ function assertCollectiveEvent(params: {
     }
     if (operacaoStatus === 'abandono') {
       throw new BadRequestException(
-        'Há uma ordem de abandono em aberto; registre a retomada antes de iniciar nova parada.',
+        'Há uma ordem de abandono registrada. Não é possível registrar nova parada; registre a saída de todos e encerre a PET.',
       );
     }
     return;
@@ -216,15 +225,16 @@ function assertCollectiveEvent(params: {
     }
     if (operacaoStatus === 'abandono') {
       throw new BadRequestException(
-        'Já existe um abandono em aberto sem retomada.',
+        'Já existe uma ordem de abandono registrada para esta PET. Registre a saída de todos e encerre a PET.',
       );
     }
     return;
   }
+  if (operacaoStatus === 'abandono') {
+    throw new BadRequestException(PET_NO_RESUME_AFTER_ABANDONO_MSG);
+  }
   if (operacaoStatus === 'aberta') {
-    throw new BadRequestException(
-      'Não há parada ou abandono em aberto para retomar.',
-    );
+    throw new BadRequestException('Não há parada em aberto para retomar.');
   }
 }
 
@@ -254,6 +264,9 @@ function assertCorrectionEvent(params: {
     throw new NotFoundException(
       'Registro referenciado para correção não encontrado nesta PET.',
     );
+  }
+  if (target.tipo === 'abandono') {
+    throw new BadRequestException(PET_ABANDONO_NO_CANCEL_MSG);
   }
   if (target.tipo === 'correcao') {
     throw new BadRequestException(
@@ -341,6 +354,9 @@ function stepSimulatedCollective(
     return 'abandono';
   }
   if (tipo === 'retomada') {
+    if (operacaoStatus === 'abandono') {
+      throw new BadRequestException(PET_NO_RESUME_AFTER_ABANDONO_MSG);
+    }
     if (operacaoStatus === 'aberta') {
       throw new BadRequestException(
         'Corrija primeiro os registros posteriores vinculados a este trabalhador ou ocorrência antes de anular este evento.',
@@ -362,6 +378,40 @@ export function assertPetNoWorkersInsideOnClose(
   if (summary.headcount > 0) {
     throw new BadRequestException(
       `Não é possível encerrar a PET enquanto houver ${formatCountLabel(summary.headcount, 'trabalhador dentro do espaço confinado', 'trabalhadores dentro do espaço confinado')}.`,
+    );
+  }
+}
+
+export function assertPetNoWorkersInsideOnCancel(
+  pt: Pt,
+  existingAcessos: readonly PtAccessLike[],
+): void {
+  if (!pt.espaco_confinado) {
+    return;
+  }
+  const summary = computePetAccessState(existingAcessos, pt.executantes ?? []);
+  if (summary.headcount > 0) {
+    throw new BadRequestException(
+      `Não é possível cancelar a PET enquanto houver ${formatCountLabel(summary.headcount, 'trabalhador dentro do espaço confinado', 'trabalhadores dentro do espaço confinado')}. Registre a saída de todos antes de cancelar.`,
+    );
+  }
+}
+
+export function assertPetCloseReasonAfterAbandono(
+  pt: Pt,
+  existingAcessos: readonly PtAccessLike[],
+  motivoEncerramento?: string | null,
+): void {
+  if (!pt.espaco_confinado) {
+    return;
+  }
+  const summary = computePetAccessState(existingAcessos, pt.executantes ?? []);
+  if (
+    summary.hasAbandono &&
+    motivoEncerramento !== PET_CLOSURE_REASON_AFTER_ABANDONO
+  ) {
+    throw new BadRequestException(
+      `PET com ordem de abandono exige o motivo de encerramento "${PET_CLOSURE_REASON_AFTER_ABANDONO}" (NR-33 item 33.5.11, b).`,
     );
   }
 }
