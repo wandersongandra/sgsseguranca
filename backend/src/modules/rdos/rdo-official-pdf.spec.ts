@@ -301,7 +301,10 @@ describe('generateOfficialRdoPdf', () => {
       data: '2026-12-20',
       status: 'aprovado',
       company_id: 'c-1',
-      company: { razao_social: 'Construtora Teste', cnpj: '12.345.678/0001-90' },
+      company: {
+        razao_social: 'Construtora Teste',
+        cnpj: '12.345.678/0001-90',
+      },
       site: { nome: 'Obra Norte', cidade: 'Campinas', estado: 'SP' },
       responsavel: { nome: 'Eng. Responsável' },
       clima_manha: 'ensolarado',

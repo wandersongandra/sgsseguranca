@@ -2001,9 +2001,7 @@ async function resolveEvidenceImageData(
 
   if (resolver) {
     try {
-      dataUrl = normalizeEvidenceInlineDataUrl(
-        await resolver(item, index),
-      );
+      dataUrl = normalizeEvidenceInlineDataUrl(await resolver(item, index));
       imageState = dataUrl ? 'loaded' : 'missing';
     } catch {
       if (strict) {

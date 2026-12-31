@@ -403,13 +403,16 @@ function drawRdoMetadataGrids(
     companyCnpj,
   );
 
-  drawStandardMetadataGrid(ctx, {
-    title: 'Identificação do documento',
-    columns: 2,
-    fields: [
+  drawStandardMetadataGrid(
+    ctx,
+    'Identificação do documento',
+    [
       { label: 'Número do RDO', value: rdo.numero },
       { label: 'Data do registro', value: formatBrDate(rdo.data) },
-      { label: 'Obra / Unidade', value: resolveSafeDisplayName(rdo.site?.nome) },
+      {
+        label: 'Obra / Unidade',
+        value: resolveSafeDisplayName(rdo.site?.nome),
+      },
       { label: 'Cidade / UF', value: buildLocationLabel(rdo) },
       { label: 'Empresa', value: companyName || '-' },
       { label: 'CNPJ', value: companyCnpj || '-' },
@@ -423,12 +426,13 @@ function drawRdoMetadataGrids(
       },
       { label: 'Condição do terreno', value: rdo.condicao_terreno || '-' },
     ],
-  });
+    2,
+  );
 
-  drawStandardMetadataGrid(ctx, {
-    title: 'Condições operacionais do dia',
-    columns: 3,
-    fields: [
+  drawStandardMetadataGrid(
+    ctx,
+    'Condições operacionais do dia',
+    [
       { label: 'Clima manhã', value: buildClimateLabel(rdo.clima_manha) },
       { label: 'Clima tarde', value: buildClimateLabel(rdo.clima_tarde) },
       { label: 'Temperatura', value: buildTemperatureRange(rdo) },
@@ -446,6 +450,158 @@ function drawRdoMetadataGrids(
       },
       { label: 'Motivo da paralisação', value: rdo.motivo_paralisacao || '-' },
     ],
+    3,
+  );
+}
+
+function drawRdoLaborTable(
+  ctx: StandardPdfContext,
+  autoTableFn: AutoTableFn,
+  labor: RdoLaborLike[],
+  contentWidth: number,
+): void {
+  if (!labor.length) return;
+  const totalWorkers = labor.reduce(
+    (sum, item) => sum + (item.quantidade || 0),
+    0,
+  );
+  const workerUnit = totalWorkers === 1 ? 'trabalhador' : 'trabalhadores';
+  drawStandardAutoTable(ctx, autoTableFn, {
+    title: `Mão de obra mobilizada (${totalWorkers} ${workerUnit})`,
+    head: [['Função', 'Quantidade', 'Turno', 'Horas']],
+    body: labor.map((item) => [
+      cleanWinAnsi(item.funcao),
+      String(item.quantidade ?? 0),
+      buildShiftLabel(item.turno),
+      `${cleanWinAnsi(item.horas ?? 0)} h`,
+    ]),
+    overrides: {
+      tableWidth: contentWidth,
+      styles: { fontSize: 7.6, cellPadding: 2 },
+      columnStyles: {
+        0: { cellWidth: 56 },
+        1: { cellWidth: 26 },
+        2: { cellWidth: 28 },
+        3: { cellWidth: contentWidth - 56 - 26 - 28 },
+      },
+    },
+  });
+}
+
+function drawRdoEquipmentTable(
+  ctx: StandardPdfContext,
+  autoTableFn: AutoTableFn,
+  equipment: RdoEquipmentLike[],
+  contentWidth: number,
+): void {
+  if (!equipment.length) return;
+  drawStandardAutoTable(ctx, autoTableFn, {
+    title: `Equipamentos e disponibilidade (${equipment.length})`,
+    head: [['Equipamento', 'Qtd.', 'H. trab.', 'H. ociosas', 'Observação']],
+    body: equipment.map((item) => [
+      cleanWinAnsi(item.nome),
+      String(item.quantidade ?? 0),
+      String(item.horas_trabalhadas ?? 0),
+      String(item.horas_ociosas ?? 0),
+      cleanWinAnsi(item.observacao || '-'),
+    ]),
+    overrides: {
+      tableWidth: contentWidth,
+      styles: { fontSize: 7.6, cellPadding: 2 },
+      columnStyles: {
+        0: { cellWidth: 46 },
+        1: { cellWidth: 16 },
+        2: { cellWidth: 20 },
+        3: { cellWidth: 22 },
+        4: { cellWidth: contentWidth - 46 - 16 - 20 - 22 },
+      },
+    },
+  });
+}
+
+function drawRdoMaterialsTable(
+  ctx: StandardPdfContext,
+  autoTableFn: AutoTableFn,
+  materials: RdoMaterialLike[],
+  contentWidth: number,
+): void {
+  if (!materials.length) return;
+  drawStandardAutoTable(ctx, autoTableFn, {
+    title: `Materiais recebidos (${materials.length})`,
+    head: [['Descrição', 'Unidade', 'Quantidade', 'Fornecedor']],
+    body: materials.map((item) => [
+      cleanWinAnsi(item.descricao),
+      cleanWinAnsi(item.unidade),
+      String(item.quantidade ?? 0),
+      cleanWinAnsi(item.fornecedor || '-'),
+    ]),
+    overrides: {
+      tableWidth: contentWidth,
+      styles: { fontSize: 7.6, cellPadding: 2 },
+      columnStyles: {
+        0: { cellWidth: 60 },
+        1: { cellWidth: 20 },
+        2: { cellWidth: 26 },
+        3: { cellWidth: contentWidth - 60 - 20 - 26 },
+      },
+    },
+  });
+}
+
+function drawRdoServicesTable(
+  ctx: StandardPdfContext,
+  autoTableFn: AutoTableFn,
+  services: RdoServiceLike[],
+  contentWidth: number,
+): void {
+  if (!services.length) return;
+  drawStandardAutoTable(ctx, autoTableFn, {
+    title: `Frentes e serviços executados (${services.length})`,
+    head: [['Serviço executado', '% concl.', 'Observação', 'Fotos']],
+    body: services.map((item) => [
+      cleanWinAnsi(item.descricao),
+      `${cleanWinAnsi(item.percentual_concluido ?? 0)}%`,
+      cleanWinAnsi(item.observacao || '-'),
+      String(item.fotos?.length ?? 0),
+    ]),
+    overrides: {
+      tableWidth: contentWidth,
+      styles: { fontSize: 7.6, cellPadding: 2 },
+      columnStyles: {
+        0: { cellWidth: 60 },
+        1: { cellWidth: 20 },
+        2: { cellWidth: 44 },
+        3: { cellWidth: contentWidth - 60 - 20 - 44 },
+      },
+    },
+  });
+}
+
+function drawRdoOccurrencesTable(
+  ctx: StandardPdfContext,
+  autoTableFn: AutoTableFn,
+  occurrences: RdoOccurrenceLike[],
+  contentWidth: number,
+): void {
+  if (!occurrences.length) return;
+  drawStandardAutoTable(ctx, autoTableFn, {
+    title: `Ocorrências e registros do dia (${occurrences.length})`,
+    head: [['Tipo', 'Descrição', 'Hora']],
+    body: occurrences.map((item) => [
+      buildOccurrenceTypeLabel(item.tipo),
+      cleanWinAnsi(item.descricao),
+      cleanWinAnsi(item.hora || '-'),
+    ]),
+    semanticColumns: [0],
+    overrides: {
+      tableWidth: contentWidth,
+      styles: { fontSize: 7.6, cellPadding: 2 },
+      columnStyles: {
+        0: { cellWidth: 30 },
+        1: { cellWidth: 110 },
+        2: { cellWidth: contentWidth - 30 - 110 },
+      },
+    },
   });
 }
 
@@ -455,132 +611,26 @@ function drawRdoOperationalTables(
   rdo: RdoPdfSource,
 ): void {
   const { contentWidth } = resolveStandardPdfLayout(ctx);
-  const labor = rdo.mao_de_obra ?? [];
-  const equipment = rdo.equipamentos ?? [];
-  const materials = rdo.materiais_recebidos ?? [];
-  const services = rdo.servicos_executados ?? [];
-  const occurrences = rdo.ocorrencias ?? [];
-
-  if (labor.length > 0) {
-    const totalWorkers = labor.reduce(
-      (sum, item) => sum + (item.quantidade || 0),
-      0,
-    );
-    const workerUnit = totalWorkers === 1 ? 'trabalhador' : 'trabalhadores';
-    drawStandardAutoTable(ctx, autoTableFn, {
-      title: `Mão de obra mobilizada (${totalWorkers} ${workerUnit})`,
-      head: [['Função', 'Quantidade', 'Turno', 'Horas']],
-      body: labor.map((item) => [
-        cleanWinAnsi(item.funcao),
-        String(item.quantidade ?? 0),
-        buildShiftLabel(item.turno),
-        `${cleanWinAnsi(item.horas ?? 0)} h`,
-      ]),
-      overrides: {
-        tableWidth: contentWidth,
-        styles: { fontSize: 7.6, cellPadding: 2 },
-        columnStyles: {
-          0: { cellWidth: 56 },
-          1: { cellWidth: 26 },
-          2: { cellWidth: 28 },
-          3: { cellWidth: contentWidth - 56 - 26 - 28 },
-        },
-      },
-    });
-  }
-
-  if (equipment.length > 0) {
-    drawStandardAutoTable(ctx, autoTableFn, {
-      title: `Equipamentos e disponibilidade (${equipment.length})`,
-      head: [['Equipamento', 'Qtd.', 'H. trab.', 'H. ociosas', 'Observação']],
-      body: equipment.map((item) => [
-        cleanWinAnsi(item.nome),
-        String(item.quantidade ?? 0),
-        String(item.horas_trabalhadas ?? 0),
-        String(item.horas_ociosas ?? 0),
-        cleanWinAnsi(item.observacao || '-'),
-      ]),
-      overrides: {
-        tableWidth: contentWidth,
-        styles: { fontSize: 7.6, cellPadding: 2 },
-        columnStyles: {
-          0: { cellWidth: 46 },
-          1: { cellWidth: 16 },
-          2: { cellWidth: 20 },
-          3: { cellWidth: 22 },
-          4: { cellWidth: contentWidth - 46 - 16 - 20 - 22 },
-        },
-      },
-    });
-  }
-
-  if (materials.length > 0) {
-    drawStandardAutoTable(ctx, autoTableFn, {
-      title: `Materiais recebidos (${materials.length})`,
-      head: [['Descrição', 'Unidade', 'Quantidade', 'Fornecedor']],
-      body: materials.map((item) => [
-        cleanWinAnsi(item.descricao),
-        cleanWinAnsi(item.unidade),
-        String(item.quantidade ?? 0),
-        cleanWinAnsi(item.fornecedor || '-'),
-      ]),
-      overrides: {
-        tableWidth: contentWidth,
-        styles: { fontSize: 7.6, cellPadding: 2 },
-        columnStyles: {
-          0: { cellWidth: 60 },
-          1: { cellWidth: 20 },
-          2: { cellWidth: 26 },
-          3: { cellWidth: contentWidth - 60 - 20 - 26 },
-        },
-      },
-    });
-  }
-
-  if (services.length > 0) {
-    drawStandardAutoTable(ctx, autoTableFn, {
-      title: `Frentes e serviços executados (${services.length})`,
-      head: [['Serviço executado', '% concl.', 'Observação', 'Fotos']],
-      body: services.map((item) => [
-        cleanWinAnsi(item.descricao),
-        `${cleanWinAnsi(item.percentual_concluido ?? 0)}%`,
-        cleanWinAnsi(item.observacao || '-'),
-        String(item.fotos?.length ?? 0),
-      ]),
-      overrides: {
-        tableWidth: contentWidth,
-        styles: { fontSize: 7.6, cellPadding: 2 },
-        columnStyles: {
-          0: { cellWidth: 60 },
-          1: { cellWidth: 20 },
-          2: { cellWidth: 44 },
-          3: { cellWidth: contentWidth - 60 - 20 - 44 },
-        },
-      },
-    });
-  }
-
-  if (occurrences.length > 0) {
-    drawStandardAutoTable(ctx, autoTableFn, {
-      title: `Ocorrências e registros do dia (${occurrences.length})`,
-      head: [['Tipo', 'Descrição', 'Hora']],
-      body: occurrences.map((item) => [
-        buildOccurrenceTypeLabel(item.tipo),
-        cleanWinAnsi(item.descricao),
-        cleanWinAnsi(item.hora || '-'),
-      ]),
-      semanticColumns: [0],
-      overrides: {
-        tableWidth: contentWidth,
-        styles: { fontSize: 7.6, cellPadding: 2 },
-        columnStyles: {
-          0: { cellWidth: 30 },
-          1: { cellWidth: 110 },
-          2: { cellWidth: contentWidth - 30 - 110 },
-        },
-      },
-    });
-  }
+  drawRdoLaborTable(ctx, autoTableFn, rdo.mao_de_obra ?? [], contentWidth);
+  drawRdoEquipmentTable(ctx, autoTableFn, rdo.equipamentos ?? [], contentWidth);
+  drawRdoMaterialsTable(
+    ctx,
+    autoTableFn,
+    rdo.materiais_recebidos ?? [],
+    contentWidth,
+  );
+  drawRdoServicesTable(
+    ctx,
+    autoTableFn,
+    rdo.servicos_executados ?? [],
+    contentWidth,
+  );
+  drawRdoOccurrencesTable(
+    ctx,
+    autoTableFn,
+    rdo.ocorrencias ?? [],
+    contentWidth,
+  );
 }
 
 async function drawRdoEvidenceGallery(
@@ -663,14 +713,12 @@ export async function generateOfficialRdoPdf(
     options.resolveActivityPhotoDataUrl,
   );
 
-  drawStandardNarrativeSection(ctx, {
-    title: 'Observações gerais',
-    content: rdo.observacoes,
-  });
-  drawStandardNarrativeSection(ctx, {
-    title: 'Programação prevista para o próximo dia',
-    content: rdo.programa_servicos_amanha,
-  });
+  drawStandardNarrativeSection(ctx, 'Observações gerais', rdo.observacoes);
+  drawStandardNarrativeSection(
+    ctx,
+    'Programação prevista para o próximo dia',
+    rdo.programa_servicos_amanha,
+  );
 
   await drawStandardClosingBlock(ctx, {
     signatures: buildRdoSignatures(rdo),

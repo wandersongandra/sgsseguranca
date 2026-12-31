@@ -2265,24 +2265,22 @@ describe('RdosService', () => {
         .mockResolvedValueOnce(rdo)
         .mockResolvedValueOnce(rdo)
         .mockResolvedValueOnce(rdo);
-      (documentStorageService.downloadFileBuffer as jest.Mock).mockImplementationOnce(
-        () => {
-          callOrder.push('download_photo');
-          return Promise.resolve(
-            Buffer.from(
-              'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO6Xg8kAAAAASUVORK5CYII=',
-              'base64',
-            ),
-          );
-        },
-      );
+      (
+        documentStorageService.downloadFileBuffer as jest.Mock
+      ).mockImplementationOnce(() => {
+        callOrder.push('download_photo');
+        return Promise.resolve(
+          Buffer.from(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO6Xg8kAAAAASUVORK5CYII=',
+            'base64',
+          ),
+        );
+      });
       publicValidationGrantService.issueToken.mockImplementationOnce(() => {
         callOrder.push('issue_token');
         return Promise.resolve('token-rdo-final');
       });
-      (
-        documentRegistryService.findByDocument as jest.Mock
-      )
+      (documentRegistryService.findByDocument as jest.Mock)
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce({
           file_key: 'documents/company-1/rdos/rdo-1/final.pdf',
@@ -2319,7 +2317,9 @@ describe('RdosService', () => {
           documentId: RDO_ID,
         }),
       );
-      expect(documentStorageService.uploadFileWithCapability).toHaveBeenCalled();
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).toHaveBeenCalled();
     });
 
     it('é idempotente quando pdf_file_key já existe (generated: false, sem emitir token)', async () => {
@@ -2341,14 +2341,14 @@ describe('RdosService', () => {
       expect(result.generated).toBe(false);
       expect(result.hasFinalPdf).toBe(true);
       expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
-      expect(documentStorageService.uploadFileWithCapability).not.toHaveBeenCalled();
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).not.toHaveBeenCalled();
     });
 
     it('é idempotente quando já existe entrada no document_registry mesmo sem pdf_file_key', async () => {
       repository.findOne.mockResolvedValue(approvedSignedRdo());
-      (
-        documentRegistryService.findByDocument as jest.Mock
-      ).mockResolvedValue({
+      (documentRegistryService.findByDocument as jest.Mock).mockResolvedValue({
         file_key: 'documents/company-1/rdos/rdo-1/final.pdf',
         folder_path: 'documents/company-1/rdos/rdo-1',
         original_name: 'final.pdf',
@@ -2371,9 +2371,7 @@ describe('RdosService', () => {
         .mockResolvedValueOnce(initial)
         .mockResolvedValueOnce(finished)
         .mockResolvedValueOnce(finished);
-      (
-        documentRegistryService.findByDocument as jest.Mock
-      )
+      (documentRegistryService.findByDocument as jest.Mock)
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce({
           file_key: 'documents/company-1/rdos/rdo-1/final.pdf',
