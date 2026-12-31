@@ -33,6 +33,8 @@ type AtmosphericReadingsSectionProps = {
   displayMode?: 'form' | 'vigia-readonly';
   /** Data de início da PET para compor dd/mm/aaaa hh:mm quando não há registrado_em. */
   ptStartDate?: string | null;
+  /** Aviso exibido quando readOnly é true e canAppendReadings é false. */
+  readOnlyNotice?: string;
 };
 
 type ReadingColumnKey =
@@ -352,6 +354,7 @@ export const AtmosphericReadingsSection = ({
   onReadingAppended,
   displayMode = 'form',
   ptStartDate,
+  readOnlyNotice = 'As medições desta PT não aceitam mais alterações.',
 }: AtmosphericReadingsSectionProps) => {
   const {
     register,
@@ -773,7 +776,7 @@ export const AtmosphericReadingsSection = ({
         </div>
       ) : readOnly ? (
         <p className="mt-3 text-sm text-[var(--ds-color-text-muted)]">
-          As medições desta PT não aceitam mais alterações.
+          {readOnlyNotice}
         </p>
       ) : null}
     </div>

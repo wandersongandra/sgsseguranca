@@ -31,7 +31,16 @@ export const PET_NO_RESUME_AFTER_ABANDONO_MESSAGE =
   'Após ordem de abandono a PET não pode ser retomada. Registre a saída de todos e encerre a PET; para voltar ao espaço confinado, emita uma nova PET.';
 
 export const PET_OFFLINE_RECORD_MESSAGE =
-  'Sem conexão com o servidor. Nada foi salvo no sistema — mantenha a contagem em papel até a conexão voltar e, ao reconectar, registre o evento informando o horário real na observação.';
+  'Sem resposta do servidor: não foi possível confirmar o registro. Mantenha a contagem em papel. Quando a conexão voltar, confira o histórico antes de registrar de novo; se o evento não aparecer, registre-o informando o horário real na observação.';
+
+export const PET_OFFLINE_LOAD_MESSAGE =
+  'Sem conexão com o servidor. O controle do vigia exige conexão ativa para carregar os dados da PET.';
+
+const NETWORK_OR_TIMEOUT_CODES = new Set([
+  'ERR_NETWORK',
+  'ECONNABORTED',
+  'ETIMEDOUT',
+]);
 
 export function isListedPetRecorder(
   snapshot: PtAccessLogResponse | null,
@@ -131,24 +140,63 @@ export function isSnapshotStale(
   return nowMs - lastUpdatedAtMs > PET_STALE_SNAPSHOT_MS;
 }
 
-export function extractOnlineAccessErrorMessage(error: unknown): string {
-  const err = error as {
-    code?: string;
-    message?: string;
-    response?: { data?: { message?: unknown } };
-  };
-  const apiMessage = err?.response?.data?.message;
+function extractApiErrorMessage(error: unknown): string | null {
+  const apiMessage = (
+    error as { response?: { data?: { message?: unknown } } } | null | undefined
+  )?.response?.data?.message;
   if (typeof apiMessage === 'string' && apiMessage.trim()) {
     return apiMessage;
   }
-  if (Array.isArray(apiMessage) && typeof apiMessage[0] === 'string') {
+  if (
+    Array.isArray(apiMessage) &&
+    typeof apiMessage[0] === 'string' &&
+    apiMessage[0].trim()
+  ) {
     return apiMessage[0];
   }
-  if (err?.code === 'ERR_NETWORK' || !err?.response) {
+  return null;
+}
+
+export function isNetworkOrTimeoutError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  const err = error as {
+    code?: unknown;
+    isAxiosError?: unknown;
+    request?: unknown;
+    response?: unknown;
+  };
+  if (err.response) {
+    return false;
+  }
+  if (typeof err.code === 'string' && NETWORK_OR_TIMEOUT_CODES.has(err.code)) {
+    return true;
+  }
+  return err.isAxiosError === true && Boolean(err.request);
+}
+
+export function extractOnlineAccessErrorMessage(error: unknown): string {
+  const apiMessage = extractApiErrorMessage(error);
+  if (apiMessage) {
+    return apiMessage;
+  }
+  if (isNetworkOrTimeoutError(error)) {
     return PET_OFFLINE_RECORD_MESSAGE;
   }
-  if (typeof err?.message === 'string' && err.message.trim()) {
-    return err.message;
+  if ((error as { response?: unknown } | null | undefined)?.response) {
+    return 'Falha ao processar o registro no servidor. Confira o histórico antes de tentar novamente.';
   }
-  return 'Falha ao registrar evento no servidor. Nada foi alterado localmente.';
+  return 'Ocorreu um erro inesperado na tela ao atualizar o controle. Confira o histórico para confirmar o estado atual.';
+}
+
+export function extractOnlineAccessLoadErrorMessage(error: unknown): string {
+  const apiMessage = extractApiErrorMessage(error);
+  if (apiMessage) {
+    return apiMessage;
+  }
+  if (isNetworkOrTimeoutError(error)) {
+    return PET_OFFLINE_LOAD_MESSAGE;
+  }
+  return 'Não foi possível carregar o controle do vigia. Tente novamente.';
 }

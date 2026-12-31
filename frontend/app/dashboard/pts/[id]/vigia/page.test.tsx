@@ -46,6 +46,8 @@ function buildSnapshot(overrides?: {
   headcount?: number;
   operacao_status?: 'aberta' | 'parada' | 'abandono';
   acessos?: unknown[];
+  status?: string;
+  pdf_file_key?: string | null;
 }) {
   const headcount = overrides?.headcount ?? 1;
   const operacao_status = overrides?.operacao_status ?? 'aberta';
@@ -54,13 +56,13 @@ function buildSnapshot(overrides?: {
       id: 'pet-1',
       numero: 'PET-2026-015',
       titulo: 'Inspeção no tanque TQ-02',
-      status: 'Aprovada',
+      status: overrides?.status ?? 'Aprovada',
       espaco_confinado: true,
       identificacao_espaco_confinado: 'Tanque decantador TQ-02',
       objetivo_entrada: 'Inspeção interna',
       data_hora_inicio: '2026-12-29T12:00:00.000Z',
       data_hora_fim: '2026-12-29T20:00:00.000Z',
-      pdf_file_key: null,
+      pdf_file_key: overrides?.pdf_file_key ?? null,
       supervisores_entrada: [
         { id: 'sup-1', nome: 'Carlos Supervisor', funcao: 'Engenheiro SST' },
       ],
@@ -234,12 +236,58 @@ describe('PetVigiaPage (/dashboard/pts/[id]/vigia)', () => {
       });
     });
     expect(toast.error).toHaveBeenCalled();
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      /conexão|papel/i,
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent(
+      /Sem resposta do servidor: não foi possível confirmar o registro/i,
     );
-    expect(screen.getByRole('alert')).toHaveTextContent(/horário real/i);
+    expect(alert).toHaveTextContent(/confira o histórico/i);
+    expect(alert).toHaveTextContent(/horário real/i);
+    expect(alert).not.toHaveTextContent(/Nada foi salvo/i);
     // Headcount não é alterado localmente quando falha
     expect(screen.getByTestId('pet-vigia-headcount')).toHaveTextContent('1');
+  });
+
+  it('informa que a tela exige conexão quando o primeiro carregamento falha por rede', async () => {
+    (ptsService.getAccessLog as jest.Mock).mockRejectedValueOnce({
+      code: 'ERR_NETWORK',
+    });
+
+    render(<PetVigiaPage />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Sem conexão com o servidor\. O controle do vigia exige conexão ativa para carregar os dados da PET\./i),
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/confira o histórico/i)).not.toBeInTheDocument();
+  });
+
+  it('não exibe erro de tela como problema de conexão ao registrar evento', async () => {
+    (ptsService.getAccessLog as jest.Mock).mockResolvedValue(buildSnapshot({ headcount: 0 }));
+    (ptsService.recordAccess as jest.Mock).mockRejectedValueOnce(
+      new TypeError('Cannot read properties of undefined'),
+    );
+
+    render(<PetVigiaPage />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Registrar entrada de João Caldeireiro/i }),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Registrar entrada de João Caldeireiro/i }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        /erro inesperado na tela/i,
+      );
+    });
+    expect(screen.getByRole('alert')).not.toHaveTextContent(
+      /conexão|Sem resposta|Nada foi salvo/i,
+    );
   });
 
   it('exibe orientação sem botão de retomada/correção durante abandono e mostra leituras em tabela somente leitura', async () => {
@@ -288,7 +336,7 @@ describe('PetVigiaPage (/dashboard/pts/[id]/vigia)', () => {
       expect(screen.getByText(/Evacuação ordenada em andamento/i)).toBeInTheDocument();
     });
     expect(screen.queryByRole('button', { name: 'Registrar retomada' })).not.toBeInTheDocument();
-    expect(screen.getAllByText(/não pode ser retomada/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/não pode ser retomada/i)).toHaveLength(1);
     expect(screen.getByTestId('pet-vigia-updated-at')).toHaveTextContent(/Atualizado às \d{2}:\d{2}:\d{2}/);
 
     // Somente a entrada pode ter botão Corrigir; o abandono nunca pode ser anulado
@@ -302,12 +350,41 @@ describe('PetVigiaPage (/dashboard/pts/[id]/vigia)', () => {
     expect(readingsTable.querySelectorAll('input, select')).toHaveLength(0);
   });
 
-  it('mantém supervisor não listado como vigia em modo leitura com orientação NR-33 33.3.3 g', async () => {
+  it('mantém a orientação de abandono uma única vez no banner quando todos já saíram', async () => {
+    (ptsService.getAccessLog as jest.Mock).mockResolvedValue(
+      buildSnapshot({
+        headcount: 0,
+        operacao_status: 'abandono',
+        acessos: [
+          {
+            id: 'acc-1',
+            pt_id: 'pet-1',
+            tipo: 'abandono',
+            motivo: 'Alarme de gás',
+            registrado_por_id: 'vig-1',
+            registrado_por: { id: 'vig-1', nome: 'Bruno Vigia', funcao: 'TST' },
+            registrado_em: '2026-12-29T12:30:00.000Z',
+          },
+        ],
+      }),
+    );
+
+    render(<PetVigiaPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Ordem de abandono registrada')).toBeInTheDocument();
+    });
+    expect(screen.getAllByText(/não pode ser retomada/i)).toHaveLength(1);
+  });
+
+  it('mantém supervisor não listado como vigia em modo leitura com orientação NR-33 33.3.3 g e onde lançar medições', async () => {
     mockUseAuth.mockReturnValue({
       user: { id: 'sup-1', nome: 'Carlos Supervisor' },
       hasPermission: (perm: string) => perm === Permission.CAN_VIEW_PT,
     });
-    (ptsService.getAccessLog as jest.Mock).mockResolvedValue(buildSnapshot({ headcount: 1 }));
+    (ptsService.getAccessLog as jest.Mock).mockResolvedValue(
+      buildSnapshot({ headcount: 1, status: 'Aprovada', pdf_file_key: null }),
+    );
 
     render(<PetVigiaPage />);
 
@@ -315,8 +392,28 @@ describe('PetVigiaPage (/dashboard/pts/[id]/vigia)', () => {
       expect(screen.getByText(/NR-33 33\.3\.3 g/i)).toBeInTheDocument();
     });
     expect(
+      screen.queryByText('As medições desta PT não aceitam mais alterações.'),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/Supervisores de entrada listados podem registrar novas medições abrindo a PET em "Ver PET" \(seção Medições Atmosféricas\)\./i),
+    ).toBeInTheDocument();
+    expect(
       screen.getByRole('button', { name: /Registrar saída de João Caldeireiro/i }),
     ).toBeDisabled();
+  });
+
+  it('exibe aviso padrão de medições bloqueadas quando a PET está encerrada', async () => {
+    (ptsService.getAccessLog as jest.Mock).mockResolvedValue(
+      buildSnapshot({ headcount: 0, status: 'Encerrada' }),
+    );
+
+    render(<PetVigiaPage />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('As medições desta PT não aceitam mais alterações.'),
+      ).toBeInTheDocument();
+    });
   });
 
   it('mantém o último snapshot com aviso de contagem desatualizada quando refresh falha após carregar e descarta resposta fora de ordem', async () => {
