@@ -56,14 +56,14 @@ function createTestDoc() {
   }) as jsPDF['text'];
 
   const origAddImage = doc.addImage.bind(doc) as (...args: unknown[]) => jsPDF;
-  doc.addImage = ((...args: unknown[]) => {
+  doc.addImage = (...args: unknown[]) => {
     const x = Number(args[2] ?? 0);
     const y = Number(args[3] ?? 0);
     const w = Number(args[4] ?? 0);
     const h = Number(args[5] ?? 0);
     images.push({ x, y, w, h });
     return origAddImage(...args);
-  }) as jsPDF['addImage'];
+  };
 
   const spyAutoTable: typeof autoTable = (d, opts) => {
     tableCalls.push(opts as unknown as RecordedAutoTableCall);
