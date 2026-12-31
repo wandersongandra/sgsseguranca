@@ -864,7 +864,7 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
         },
         {
           label: 'Motivo do encerramento',
-          value: 'Atividades concluídas',
+          value: 'Condição não prevista',
         },
       ]),
     );

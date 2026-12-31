@@ -268,16 +268,16 @@ function VigiaReadonlyReadingsList({
                       {formatReadonlyReadingDateTime(reading, ptStartDate)}
                     </td>
                     <td className="px-3 py-2 tabular-nums">
-                      {formatBrDecimal(reading.oxigenio, 1)}
+                      {formatBrDecimal(reading.oxigenio)}
                     </td>
                     <td className="px-3 py-2 tabular-nums">
-                      {formatBrDecimal(reading.inflamaveis_lel, 1)}
+                      {formatBrDecimal(reading.inflamaveis_lel)}
                     </td>
                     <td className="px-3 py-2 tabular-nums">
-                      {formatBrDecimal(reading.co, 1)}
+                      {formatBrDecimal(reading.co)}
                     </td>
                     <td className="px-3 py-2 tabular-nums">
-                      {formatBrDecimal(reading.h2s, 1)}
+                      {formatBrDecimal(reading.h2s)}
                     </td>
                     <td className="px-3 py-2 text-[var(--ds-color-text-secondary)]">
                       {formatInstrumentAndCalibration(reading)}
@@ -312,19 +312,19 @@ function VigiaReadonlyReadingsList({
             <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[var(--ds-color-text-secondary)]">
               <div>
                 <dt className="text-[10px] uppercase tracking-wide text-[var(--ds-color-text-muted)]">O₂ (%)</dt>
-                <dd className="font-medium tabular-nums text-[var(--ds-color-text-primary)]">{formatBrDecimal(reading.oxigenio, 1)}</dd>
+                <dd className="font-medium tabular-nums text-[var(--ds-color-text-primary)]">{formatBrDecimal(reading.oxigenio)}</dd>
               </div>
               <div>
                 <dt className="text-[10px] uppercase tracking-wide text-[var(--ds-color-text-muted)]">LIE (%)</dt>
-                <dd className="font-medium tabular-nums text-[var(--ds-color-text-primary)]">{formatBrDecimal(reading.inflamaveis_lel, 1)}</dd>
+                <dd className="font-medium tabular-nums text-[var(--ds-color-text-primary)]">{formatBrDecimal(reading.inflamaveis_lel)}</dd>
               </div>
               <div>
                 <dt className="text-[10px] uppercase tracking-wide text-[var(--ds-color-text-muted)]">CO (ppm)</dt>
-                <dd className="font-medium tabular-nums text-[var(--ds-color-text-primary)]">{formatBrDecimal(reading.co, 1)}</dd>
+                <dd className="font-medium tabular-nums text-[var(--ds-color-text-primary)]">{formatBrDecimal(reading.co)}</dd>
               </div>
               <div>
                 <dt className="text-[10px] uppercase tracking-wide text-[var(--ds-color-text-muted)]">H₂S (ppm)</dt>
-                <dd className="font-medium tabular-nums text-[var(--ds-color-text-primary)]">{formatBrDecimal(reading.h2s, 1)}</dd>
+                <dd className="font-medium tabular-nums text-[var(--ds-color-text-primary)]">{formatBrDecimal(reading.h2s)}</dd>
               </div>
               <div className="col-span-2">
                 <dt className="text-[10px] uppercase tracking-wide text-[var(--ds-color-text-muted)]">Instrumento / Calibração</dt>

@@ -286,7 +286,14 @@ describe('AtmosphericReadingsSection', () => {
     };
 
     render(<PrefillWrapper />);
-    expect(screen.getByLabelText('Instrumento')).toHaveValue('MX6 recente');
-    expect(screen.getByLabelText('Calibração até')).toHaveValue('2027-03-15');
+    const appendSection = screen
+      .getByText('Registrar nova medição (somente acréscimo)')
+      .closest('div')?.parentElement;
+    if (!appendSection) {
+      throw new Error('Seção de acréscimo de medição não encontrada');
+    }
+    const scoped = within(appendSection);
+    expect(scoped.getByLabelText('Instrumento')).toHaveValue('MX6 recente');
+    expect(scoped.getByLabelText('Calibração até')).toHaveValue('2027-03-15');
   });
 });
