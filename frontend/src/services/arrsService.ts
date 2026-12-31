@@ -122,15 +122,6 @@ export type ArrMutationInput = {
   participants: string[];
 };
 
-export interface ArrAttachFileResult {
-  fileKey: string;
-  folderPath: string;
-  originalName: string;
-  storageMode: 's3';
-  degraded: boolean;
-  message: string;
-}
-
 export interface ArrPdfAccess
   extends Omit<GovernedPdfAccessResponse, 'entityId'> {
   arrId: string;
@@ -274,19 +265,6 @@ export const arrsService = {
     return response.data;
   },
 
-  attachFile: async (id: string, file: File): Promise<ArrAttachFileResult> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const response = await api.post<ArrAttachFileResult>(
-      `/arrs/${id}/file`,
-      formData,
-      {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      },
-    );
-    return response.data;
-  },
-
   getPdfAccess: async (id: string): Promise<ArrPdfAccess> => {
     const response = await api.get<GovernedPdfAccessResponse & { degraded: boolean }>(
       `/arrs/${id}/pdf`,
@@ -304,7 +282,9 @@ export const arrsService = {
     };
   },
 
-  generateFinalPdf: async (id: string): Promise<ArrPdfAccess> => {
+  generateFinalPdf: async (
+    id: string,
+  ): Promise<ArrPdfAccess & { generated?: boolean }> => {
     const response = await api.post<
       GovernedPdfAccessResponse & { degraded: boolean; generated?: boolean }
     >(`/arrs/${id}/generate-final-pdf`);
@@ -318,6 +298,7 @@ export const arrsService = {
       originalName: response.data.originalName,
       url: response.data.url,
       degraded: response.data.degraded,
+      generated: response.data.generated,
     };
   },
 

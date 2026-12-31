@@ -137,12 +137,12 @@ const galleryTemplateMetadata: Record<
   'dds-template-final-assinado.pdf': {
     document: 'DDS · final assinado',
     endpoint:
-      'frontend/src/lib/pdf/ddsGenerator.ts (gerador de modelo; sem HTTP)',
+      'backend/src/modules/dds/dds-official-pdf.ts (gerador oficial do servidor; sem HTTP)',
   },
   'dds-template-equipe-grande.pdf': {
     document: 'DDS · equipe grande (25 participantes e aprovações)',
     endpoint:
-      'frontend/src/lib/pdf/ddsGenerator.ts (gerador de modelo; sem HTTP)',
+      'backend/src/modules/dds/dds-official-pdf.ts (gerador oficial do servidor; sem HTTP)',
   },
   'certificado-treinamento-template.pdf': {
     document: 'Certificado de treinamento (NR-1 completa)',
@@ -207,7 +207,7 @@ const galleryTemplateMetadata: Record<
   'dds-template-rascunho.pdf': {
     document: 'DDS · rascunho',
     endpoint:
-      'frontend/src/lib/pdf/ddsGenerator.ts (gerador de modelo; rascunho sem HTTP)',
+      'backend/src/modules/dds/dds-official-pdf.ts (gerador oficial do servidor; rascunho sem HTTP)',
   },
   'rdo-template-rascunho.pdf': {
     document: 'RDO · rascunho',
@@ -438,7 +438,7 @@ async function main() {
     { generateOfficialPtPdf, buildPtDocumentCode },
     { generateChecklistPdf },
     { generateAuditPdf },
-    { generateDdsPdf },
+    { generateOfficialDdsPdf, buildDdsDocumentCode },
     { generateTrainingPdf },
     { generateRdoPdf },
     { generateArrPdf },
@@ -456,7 +456,7 @@ async function main() {
     import('../src/modules/pts/pt-official-pdf'),
     import('../../frontend/src/lib/pdf/checklistGenerator'),
     import('../../frontend/src/lib/pdf/auditGenerator'),
-    import('../../frontend/src/lib/pdf/ddsGenerator'),
+    import('../src/modules/dds/dds-official-pdf'),
     import('../../frontend/src/lib/pdf/trainingGenerator'),
     import('../../frontend/src/lib/pdf/rdoGenerator'),
     import('../../frontend/src/lib/pdf/arrGenerator'),
@@ -2356,7 +2356,40 @@ async function main() {
     }),
   );
 
-  // --- DDS (gerador real com validation-context como na tela) ---
+  // --- DDS (gerador oficial do servidor com validation-context como na tela) ---
+  const generateDdsPdf = async (
+    ddsSource: any,
+    signaturesInput: any,
+    videoAttachments: any[] = [],
+    options?: { draftWatermark?: boolean },
+  ) => {
+    const isDraft = options?.draftWatermark === true;
+    const code =
+      ddsSource?.document_code ||
+      buildDdsDocumentCode({
+        id: ddsSource?.id,
+        tema: ddsSource?.tema,
+        data: ddsSource?.data,
+      });
+    const validationUrl = isDraft
+      ? ''
+      : buildValidationUrl(code, ddsSource?.validation_token);
+    const logoDataUrl = await resolveCompanyLogoDataUrl(ddsSource?.company);
+    const { buffer } = await generateOfficialDdsPdf(
+      ddsSource,
+      signaturesInput,
+      videoAttachments,
+      {
+        code,
+        validationUrl,
+        isDraft,
+        logoDataUrl,
+        generatedAt: FROZEN_CLOCK_ISO,
+      },
+    );
+    return buffer.toString('base64');
+  };
+
   currentDocument = 'dds-template-final-assinado.pdf';
   await emitFromGenerator('dds-template-final-assinado.pdf', async () => {
     const validationContext = await ddsService.getValidationContext(dds.id);
@@ -2369,8 +2402,6 @@ async function main() {
       ddsSignatures as any,
       [],
       {
-        save: false,
-        output: 'base64',
         draftWatermark: false,
       },
     );
@@ -2390,8 +2421,6 @@ async function main() {
       largeDdsSignatures as any,
       [],
       {
-        save: false,
-        output: 'base64',
         draftWatermark: false,
       },
     );
@@ -2597,8 +2626,6 @@ async function main() {
   const ddsDraft = { ...dds, status: 'rascunho' };
   await emitFromGenerator('dds-template-rascunho.pdf', () =>
     generateDdsPdf(ddsDraft as any, [], [], {
-      save: false,
-      output: 'base64',
       draftWatermark: true,
     }),
   );

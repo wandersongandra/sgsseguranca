@@ -477,19 +477,25 @@ export class ArrsService {
           createdBy: context.userId,
           fileBuffer: file.buffer,
           persistEntityMetadata: async (manager, computedHash) => {
-            await manager.getRepository(Arr).update(id, {
-              pdf_file_key: key,
-              pdf_folder_path: folder,
-              pdf_original_name: file.originalname,
-              document_code: documentCode,
-              final_pdf_hash_sha256: computedHash,
-              pdf_generated_at: pdfGeneratedAt,
-              emitted_by_user_id: context.userId ?? null,
-              status:
-                arr.status === ArrStatus.ANALISADA
-                  ? ArrStatus.TRATADA
-                  : arr.status,
-            });
+            const updateResult = await manager.getRepository(Arr).update(
+              { id, pdf_file_key: IsNull() },
+              {
+                pdf_file_key: key,
+                pdf_folder_path: folder,
+                pdf_original_name: file.originalname,
+                document_code: documentCode,
+                final_pdf_hash_sha256: computedHash,
+                pdf_generated_at: pdfGeneratedAt,
+                emitted_by_user_id: context.userId ?? null,
+                status:
+                  arr.status === ArrStatus.ANALISADA
+                    ? ArrStatus.TRATADA
+                    : arr.status,
+              },
+            );
+            if (updateResult.affected !== 1) {
+              throw new ConflictException('A ARR já possui PDF final emitido.');
+            }
           },
         });
       if (!hash) {
@@ -602,8 +608,16 @@ export class ArrsService {
       stream: Readable.from(buffer),
     };
 
-    const access = await this.attachPdf(id, generatedFile, { userId });
-    return { ...(await this.getPdfAccess(id)), generated: true, ...access };
+    try {
+      const access = await this.attachPdf(id, generatedFile, { userId });
+      return { ...(await this.getPdfAccess(id)), generated: true, ...access };
+    } catch (error) {
+      const latest = await this.findOne(id).catch(() => null);
+      if (latest?.pdf_file_key) {
+        return { ...(await this.getPdfAccess(id)), generated: false };
+      }
+      throw error;
+    }
   }
 
   async getPdfAccess(id: string): Promise<

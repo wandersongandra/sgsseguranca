@@ -113,15 +113,6 @@ export interface DdsPdfAccess extends Omit<GovernedPdfAccessResponse, 'entityId'
   degraded: boolean;
 }
 
-export interface DdsAttachFileResult {
-  fileKey: string;
-  folderPath: string;
-  originalName: string;
-  storageMode: 's3';
-  degraded: boolean;
-  message: string;
-}
-
 export interface DdsValidationContext {
   documentCode: string;
   token: string | null;
@@ -411,11 +402,16 @@ export const ddsService = {
     return response.data;
   },
 
-  attachFile: async (id: string, file: File) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const response = await api.post<DdsAttachFileResult>(`/dds/${id}/file`, formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
+  generateFinalPdf: async (id: string) => {
+    const response = await api.post<DdsPdfAccess & { generated: boolean }>(
+      `/dds/${id}/generate-final-pdf`,
+    );
+    return response.data;
+  },
+
+  downloadDraftPdf: async (id: string): Promise<Blob> => {
+    const response = await api.get<Blob>(`/dds/${id}/draft-pdf`, {
+      responseType: 'blob',
     });
     return response.data;
   },

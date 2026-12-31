@@ -4,18 +4,17 @@ import {
   Controller,
   Delete,
   Get,
+  GoneException,
   Param,
   ParseUUIDPipe,
   Patch,
   Post,
   Query,
   Req,
-  UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { FileInterceptor } from '@nestjs/platform-express';
 import { Authorize } from '../auth/authorize.decorator';
 import { Role } from '../auth/enums/roles.enum';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -23,12 +22,6 @@ import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { TenantThrottle } from '../../shared/decorators/tenant-throttle.decorator';
 import { TenantGuard } from '../../shared/guards/tenant.guard';
-import {
-  assertUploadedPdf,
-  cleanupUploadedTempFile,
-  createGovernedPdfUploadOptions,
-} from '../../shared/interceptors/file-upload.interceptor';
-import { FileInspectionService } from '../../shared/security/file-inspection.service';
 import { TenantInterceptor } from '../../shared/tenant/tenant.interceptor';
 import { AuditAction as ForensicAuditAction } from '../../shared/decorators/audit-action.decorator';
 import { ArrsService } from './arrs.service';
@@ -71,15 +64,6 @@ const ARR_STATUS_TENANT_THROTTLE_HOUR_LIMIT = resolveHourlyTenantThrottle(
   ARR_STATUS_TENANT_THROTTLE_LIMIT,
 );
 
-const ARR_UPLOAD_TENANT_THROTTLE_LIMIT = parseTenantThrottle(
-  process.env.ARR_UPLOAD_TENANT_THROTTLE_LIMIT,
-  60,
-);
-const ARR_UPLOAD_TENANT_THROTTLE_HOUR_LIMIT = resolveHourlyTenantThrottle(
-  process.env.ARR_UPLOAD_TENANT_THROTTLE_HOUR_LIMIT,
-  ARR_UPLOAD_TENANT_THROTTLE_LIMIT,
-);
-
 const ARR_UPDATE_TENANT_THROTTLE_LIMIT = parseTenantThrottle(
   process.env.ARR_UPDATE_TENANT_THROTTLE_LIMIT,
   120,
@@ -100,10 +84,7 @@ const ARR_UPDATE_TENANT_THROTTLE_HOUR_LIMIT = resolveHourlyTenantThrottle(
   Role.COLABORADOR,
 )
 export class ArrsController {
-  constructor(
-    private readonly arrsService: ArrsService,
-    private readonly fileInspectionService: FileInspectionService,
-  ) {}
+  constructor(private readonly arrsService: ArrsService) {}
 
   private getRequestUserId(
     req: Request & {
@@ -178,32 +159,11 @@ export class ArrsController {
     Role.COLABORADOR,
   )
   @Authorize('can_manage_arrs')
-  @ForensicAuditAction('finalize', 'arr')
-  @TenantThrottle({
-    requestsPerMinute: ARR_UPLOAD_TENANT_THROTTLE_LIMIT,
-    requestsPerHour: ARR_UPLOAD_TENANT_THROTTLE_HOUR_LIMIT,
-  })
-  @UseInterceptors(FileInterceptor('file', createGovernedPdfUploadOptions()))
-  async attachFile(
-    @Param('id', new ParseUUIDPipe()) id: string,
-    @Req()
-    req: Request & {
-      user?: { id?: string; userId?: string; sub?: string };
-    },
-    @UploadedFile() file?: Express.Multer.File,
-  ) {
-    const pdfFile = await assertUploadedPdf(
-      file,
-      undefined,
-      this.fileInspectionService,
+  attachFile(@Param('id', new ParseUUIDPipe()) _id: string) {
+    void _id;
+    throw new GoneException(
+      'O anexo manual de PDF final da ARR foi descontinuado. Gere o PDF final oficial pelo endpoint POST /arrs/:id/generate-final-pdf.',
     );
-    try {
-      return await this.arrsService.attachPdf(id, pdfFile, {
-        userId: this.getRequestUserId(req),
-      });
-    } finally {
-      await cleanupUploadedTempFile(pdfFile);
-    }
   }
 
   @Patch(':id/status')

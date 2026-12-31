@@ -12,7 +12,8 @@ jest.mock('@/services/ddsService', () => ({
     getApprovalFlow: jest.fn(),
     listSignatures: jest.fn(),
     listVideoAttachments: jest.fn(),
-    attachFile: jest.fn(),
+    generateFinalPdf: jest.fn(),
+    downloadDraftPdf: jest.fn(),
   },
   DDS_STATUS_LABEL: {
     rascunho: 'Rascunho',
@@ -102,15 +103,6 @@ jest.mock('@/lib/print-utils', () => ({
   openUrlInNewTab: jest.fn(),
 }));
 
-jest.mock('@/lib/pdf/pdfFile', () => ({
-  base64ToPdfBlob: jest.fn(() => new Blob(['synthetic-pdf'], { type: 'application/pdf' })),
-  base64ToPdfFile: jest.fn(
-    (base64: string, filename: string) => new File([base64], filename, { type: 'application/pdf' }),
-  ),
-}));
-
-jest.mock('@/lib/pdf/ddsGenerator', () => ({ generateDdsPdf: jest.fn() }));
-
 jest.mock('sonner', () => ({
   toast: {
     error: jest.fn(),
@@ -122,7 +114,6 @@ jest.mock('sonner', () => ({
 
 const DdsPage = require('./page').default;
 const { ddsService } = require('@/services/ddsService');
-const { generateDdsPdf } = require('@/lib/pdf/ddsGenerator');
 const { openPdfForPrint, openUrlInNewTab } = require('@/lib/print-utils');
 const { toast } = require('sonner');
 
@@ -137,11 +128,11 @@ type DdsServiceMock = {
   getApprovalFlow: jest.Mock;
   listSignatures: jest.Mock;
   listVideoAttachments: jest.Mock;
-  attachFile: jest.Mock;
+  generateFinalPdf: jest.Mock;
+  downloadDraftPdf: jest.Mock;
 };
 
 const service = ddsService as unknown as DdsServiceMock;
-const mockGenerateDdsPdf = generateDdsPdf as jest.Mock;
 const mockOpenPdfForPrint = openPdfForPrint as jest.Mock;
 const mockOpenUrlInNewTab = openUrlInNewTab as jest.Mock;
 const mockToast = toast as unknown as Record<string, jest.Mock>;
@@ -214,14 +205,14 @@ async function renderDds(dds = makeDds(), storedFiles: unknown[] = []) {
   service.getApprovalFlow.mockResolvedValue({ status: 'approved' });
   service.listSignatures.mockResolvedValue([]);
   service.listVideoAttachments.mockResolvedValue([]);
-  service.attachFile.mockResolvedValue({
-    fileKey: 'synthetic/dds/final.pdf',
-    folderPath: 'synthetic/dds',
-    originalName: 'DDS-sintetico.pdf',
-    storageMode: 's3',
-    degraded: false,
-    message: 'Anexo sintético concluído.',
+  service.generateFinalPdf.mockResolvedValue({
+    ...access(),
+    generated: true,
+    message: 'PDF final do DDS emitido e registrado com sucesso.',
   });
+  service.downloadDraftPdf.mockResolvedValue(
+    new Blob(['%PDF-1.4 draft'], { type: 'application/pdf' }),
+  );
   return render(<DdsPage />);
 }
 
@@ -237,8 +228,8 @@ beforeEach(() => {
   service.getApprovalFlow.mockReset();
   service.listSignatures.mockReset();
   service.listVideoAttachments.mockReset();
-  service.attachFile.mockReset();
-  mockGenerateDdsPdf.mockReset().mockResolvedValue('SYNTHETIC_BASE64_PDF');
+  service.generateFinalPdf.mockReset();
+  service.downloadDraftPdf.mockReset();
   mockOpenPdfForPrint.mockReset();
   mockOpenUrlInNewTab.mockReset();
   Object.values(mockToast).forEach((mock) => mock.mockReset());
@@ -262,7 +253,7 @@ describe('DDS-GOV-001–010 — PDF oficial e fallback local', () => {
     expect(modal).toHaveAttribute('data-is-open', 'true');
     expect(modal).toHaveAttribute('data-stored-document-id', DDS_ID);
     expect(modal).toHaveAttribute('data-base64', '');
-    expect(mockGenerateDdsPdf).not.toHaveBeenCalled();
+    expect(service.downloadDraftPdf).not.toHaveBeenCalled();
   });
 
   it('DDS-GOV-002 não gera PDF local nem abre e-mail para documento final sem artefato', async () => {
@@ -273,7 +264,7 @@ describe('DDS-GOV-001–010 — PDF oficial e fallback local', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
     await waitFor(() => expect(mockToast.error).toHaveBeenCalledTimes(2));
 
-    expect(mockGenerateDdsPdf).not.toHaveBeenCalled();
+    expect(service.downloadDraftPdf).not.toHaveBeenCalled();
     expect(mockOpenPdfForPrint).not.toHaveBeenCalled();
     expect(screen.queryByTestId('send-mail-modal')).not.toBeInTheDocument();
   });
@@ -293,7 +284,7 @@ describe('DDS-GOV-001–010 — PDF oficial e fallback local', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Abrir PDF final' }));
     await waitFor(() => expect(mockToast.error).toHaveBeenCalled());
 
-    expect(mockGenerateDdsPdf).not.toHaveBeenCalled();
+    expect(service.generateFinalPdf).not.toHaveBeenCalled();
     expect(mockOpenUrlInNewTab).not.toHaveBeenCalled();
   });
 
@@ -311,7 +302,7 @@ describe('DDS-GOV-001–010 — PDF oficial e fallback local', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Imprimir' }));
     await waitFor(() => expect(mockToast.error).toHaveBeenCalled());
 
-    expect(mockGenerateDdsPdf).not.toHaveBeenCalled();
+    expect(service.downloadDraftPdf).not.toHaveBeenCalled();
     expect(mockOpenPdfForPrint).not.toHaveBeenCalled();
   });
 
@@ -341,7 +332,7 @@ describe('DDS-GOV-001–010 — PDF oficial e fallback local', () => {
     await waitFor(() => expect(mockToast.info).toHaveBeenCalledWith(ACCESS_MESSAGE));
 
     expect(mockOpenUrlInNewTab).not.toHaveBeenCalled();
-    expect(mockGenerateDdsPdf).not.toHaveBeenCalled();
+    expect(service.generateFinalPdf).not.toHaveBeenCalled();
   });
 
   it('DDS-GOV-006 não abre o modal nem cria base64 quando o PDF final não pode ser acessado', async () => {
@@ -360,17 +351,15 @@ describe('DDS-GOV-001–010 — PDF oficial e fallback local', () => {
     await waitFor(() => expect(mockToast.warning).toHaveBeenCalledWith(ACCESS_MESSAGE));
 
     expect(screen.queryByTestId('send-mail-modal')).not.toBeInTheDocument();
-    expect(mockGenerateDdsPdf).not.toHaveBeenCalled();
+    expect(service.downloadDraftPdf).not.toHaveBeenCalled();
   });
 
-  it("DDS-GOV-007 mantém a prévia local de rascunho com marca d'água", async () => {
+  it("DDS-GOV-007 usa a prévia de rascunho do servidor para DDS em rascunho", async () => {
     await renderDds(makeDds('rascunho'));
 
     fireEvent.click(await screen.findByRole('button', { name: 'Imprimir' }));
-    await waitFor(() => expect(mockGenerateDdsPdf).toHaveBeenCalled());
+    await waitFor(() => expect(service.downloadDraftPdf).toHaveBeenCalledWith(DDS_ID));
 
-    expect(mockGenerateDdsPdf.mock.calls[0]?.[0]).toMatchObject({ status: 'rascunho' });
-    expect(mockGenerateDdsPdf.mock.calls[0]?.[3]).toMatchObject({ draftWatermark: true });
     expect(mockOpenPdfForPrint).toHaveBeenCalledWith('blob:jest-object-url', expect.any(Function));
   });
 
@@ -381,37 +370,31 @@ describe('DDS-GOV-001–010 — PDF oficial e fallback local', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Imprimir' }));
     await waitFor(() => expect(mockToast.error).toHaveBeenCalled());
 
-    expect(mockGenerateDdsPdf).not.toHaveBeenCalled();
+    expect(service.downloadDraftPdf).not.toHaveBeenCalled();
     expect(mockOpenPdfForPrint).not.toHaveBeenCalled();
   });
 
-  it('DDS-GOV-009 emite uma vez e abre a URL do PDF recém-anexado', async () => {
+  it('DDS-GOV-009 emite o PDF final no servidor uma vez e abre a URL retornada', async () => {
     const dds = makeDds('auditado');
     await renderDds(dds);
-    service.getPdfAccess.mockResolvedValueOnce(noAccess()).mockResolvedValueOnce(access());
+    service.getPdfAccess.mockResolvedValueOnce(noAccess());
 
     fireEvent.click(await screen.findByRole('button', { name: 'Emitir PDF final' }));
     await waitFor(() => expect(mockOpenUrlInNewTab).toHaveBeenCalledWith(FINAL_PDF_URL));
 
-    expect(service.attachFile).toHaveBeenCalledTimes(1);
-    expect(service.attachFile).toHaveBeenCalledWith(DDS_ID, expect.any(File));
-    expect(mockGenerateDdsPdf.mock.calls[0][0]).toMatchObject({
-      status: 'auditado',
-      document_code: 'DDS-SYNTHETIC-001',
-      validation_token: 'synthetic-validation-token',
-    });
-    expect(mockGenerateDdsPdf.mock.calls[0][3]).toMatchObject({ draftWatermark: false });
+    expect(service.generateFinalPdf).toHaveBeenCalledTimes(1);
+    expect(service.generateFinalPdf).toHaveBeenCalledWith(DDS_ID);
   });
 
-  it('DDS-GOV-010 não apresenta cópia local nem falso sucesso quando o anexo falha', async () => {
+  it('DDS-GOV-010 não apresenta cópia local nem falso sucesso quando a geração no servidor falha', async () => {
     await renderDds(makeDds('auditado'));
     service.getPdfAccess.mockResolvedValue(noAccess());
-    service.attachFile.mockRejectedValue(new Error('Falha sintética de attach'));
+    service.generateFinalPdf.mockRejectedValue(new Error('Falha sintética na geração'));
 
     fireEvent.click(await screen.findByRole('button', { name: 'Emitir PDF final' }));
     await waitFor(() => expect(mockToast.error).toHaveBeenCalled());
 
-    expect(service.attachFile).toHaveBeenCalledTimes(1);
+    expect(service.generateFinalPdf).toHaveBeenCalledTimes(1);
     expect(mockOpenUrlInNewTab).not.toHaveBeenCalled();
     expect(mockOpenPdfForPrint).not.toHaveBeenCalled();
     expect(screen.queryByTestId('send-mail-modal')).not.toBeInTheDocument();

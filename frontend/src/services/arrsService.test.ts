@@ -287,30 +287,31 @@ describe("arrsService — updateStatus", () => {
   });
 });
 
-describe("arrsService — attachFile", () => {
+describe("arrsService — generateFinalPdf", () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it("attachFile envia o arquivo em multipart/form-data", async () => {
-    const mockResult = {
-      fileKey: "arrs/arr-1/doc.pdf",
-      folderPath: "arrs/arr-1",
-      originalName: "doc.pdf",
-      storageMode: "s3",
-      degraded: false,
-      message: "Arquivo anexado com sucesso",
-    };
-    (api.post as jest.Mock).mockResolvedValue({ data: mockResult });
+  it("generateFinalPdf chama a rota do servidor e preserva generated", async () => {
+    (api.post as jest.Mock).mockResolvedValue({
+      data: {
+        entityId: "arr-1",
+        hasFinalPdf: true,
+        availability: "ready",
+        message: "PDF emitido",
+        fileKey: "arrs/arr-1/doc.pdf",
+        folderPath: "arrs/arr-1",
+        originalName: "doc.pdf",
+        url: "https://storage.invalid/arr.pdf",
+        degraded: false,
+        generated: true,
+      },
+    });
 
-    const file = new File(["conteudo"], "doc.pdf", { type: "application/pdf" });
-    const result = await arrsService.attachFile("arr-1", file);
+    const result = await arrsService.generateFinalPdf("arr-1");
 
-    expect(api.post).toHaveBeenCalledWith(
-      "/arrs/arr-1/file",
-      expect.any(FormData),
-      { headers: { "Content-Type": "multipart/form-data" } },
-    );
+    expect(api.post).toHaveBeenCalledWith("/arrs/arr-1/generate-final-pdf");
+    expect(result.arrId).toBe("arr-1");
     expect(result.fileKey).toBe("arrs/arr-1/doc.pdf");
-    expect(result.storageMode).toBe("s3");
+    expect(result.generated).toBe(true);
   });
 });
 

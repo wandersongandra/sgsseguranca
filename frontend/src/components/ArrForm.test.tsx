@@ -95,7 +95,6 @@ jest.mock('@/services/arrsService', () => ({
     create: jest.fn(),
     getPdfAccess: jest.fn(),
     generateFinalPdf: jest.fn(),
-    attachFile: jest.fn(),
   },
   ARR_STATUS_LABEL: {
     rascunho: 'Rascunho',

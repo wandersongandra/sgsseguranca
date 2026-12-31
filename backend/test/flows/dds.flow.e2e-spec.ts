@@ -190,11 +190,17 @@ describeFlows('Fluxos — DDS (Diálogo Diário de Segurança)', () => {
     });
   });
 
-  it('emite o PDF final do DDS e valida no portal público', async () => {
+  it('emite o PDF final do DDS no servidor, recusa 410 em /file e valida no portal público', async () => {
+    await kit.actors.tst.post(`/dds/${ddsId}/file`, {
+      expect: 410,
+      kind: 'deny',
+    });
+
     const validated = await attachFinalPdfAndValidate(kit, kit.actors.tst, {
       base: '/dds',
       id: ddsId,
       document: 'DDS',
+      mode: 'generate',
     });
 
     const events = await kit.runInTenant(
@@ -246,6 +252,16 @@ describeFlows('Fluxos — DDS (Diálogo Diário de Segurança)', () => {
         facilitador_id: kit.user(Role.TST).id,
       },
     });
+    const draftPdf = await kit.actors.tst.get(
+      `/dds/${draft.body.id}/draft-pdf`,
+      {
+        expect: 200,
+        kind: 'read',
+      },
+    );
+    expect(String(draftPdf.headers['content-type'] || '')).toMatch(
+      /application\/pdf/i,
+    );
     const archived = await kit.actors.admin.patch<DdsBody>(
       `/dds/${draft.body.id}/status`,
       { expect: 200, kind: 'transition', body: { status: 'arquivado' } },
