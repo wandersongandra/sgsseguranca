@@ -383,15 +383,28 @@ export class TrainingsService {
     );
   }
 
-  private async assertUserInCompany(
-    userId: string,
+  /**
+   * Responsável técnico e auditor podem ser de qualquer obra, mas da empresa.
+   * Quem já estava no registro não é conferido de novo: se a pessoa saiu da
+   * empresa, o treinamento continua editável.
+   */
+  private async assertReferencedUsersInCompany(
+    dto: Pick<UpdateTrainingDto, 'responsavel_tecnico_id' | 'auditado_por_id'>,
     companyId: string,
+    current?: Pick<Training, 'responsavel_tecnico_id' | 'auditado_por_id'>,
   ): Promise<void> {
-    await assertTenantOwnedUserReference(
-      this.trainingsRepository.manager.getRepository(User),
-      userId,
-      { companyId, hasCompanyWideAccess: true, siteIds: [] },
-    );
+    for (const field of [
+      'responsavel_tecnico_id',
+      'auditado_por_id',
+    ] as const) {
+      if (dto[field] && dto[field] !== current?.[field]) {
+        await assertTenantOwnedUserReference(
+          this.trainingsRepository.manager.getRepository(User),
+          dto[field],
+          { companyId, hasCompanyWideAccess: true, siteIds: [] },
+        );
+      }
+    }
   }
 
   private async loadSignerIdsForTraining(
@@ -487,12 +500,7 @@ export class TrainingsService {
       );
     }
     await this.assertUserInCurrentScope(createTrainingDto.user_id, scope);
-    if (createTrainingDto.responsavel_tecnico_id) {
-      await this.assertUserInCompany(
-        createTrainingDto.responsavel_tecnico_id,
-        tenantId,
-      );
-    }
+    await this.assertReferencedUsersInCompany(createTrainingDto, tenantId);
     if (
       createTrainingDto.data_conclusao &&
       createTrainingDto.data_vencimento &&
@@ -1219,16 +1227,11 @@ export class TrainingsService {
     ) {
       await this.assertUserInCurrentScope(updateTrainingDto.user_id, scope);
     }
-    if (
-      updateTrainingDto.responsavel_tecnico_id &&
-      updateTrainingDto.responsavel_tecnico_id !==
-        training.responsavel_tecnico_id
-    ) {
-      await this.assertUserInCompany(
-        updateTrainingDto.responsavel_tecnico_id,
-        scope.companyId,
-      );
-    }
+    await this.assertReferencedUsersInCompany(
+      updateTrainingDto,
+      scope.companyId,
+      training,
+    );
     this.assertTrainingDateOrder(
       updateTrainingDto.data_conclusao ?? training.data_conclusao,
       updateTrainingDto.data_vencimento ?? training.data_vencimento,
@@ -1536,6 +1539,11 @@ export class TrainingsService {
   }
 
   async getComplianceByUser(userId: string) {
+    // Sem isto, alguém de outra obra ou inexistente sairia como "em dia".
+    await this.assertUserInCurrentScope(
+      userId,
+      this.getSiteAccessScopeOrThrow(),
+    );
     const trainings = await this.findByUserId(userId);
     const now = new Date();
     const expired = excludeSupersededTrainings(

@@ -458,6 +458,15 @@ describe('TrainingsService — validações de cadastro', () => {
       expect(trainingsRepository.find).not.toHaveBeenCalled();
     });
 
+    it('getComplianceByUser não diz "em dia" para quem não existe ou é de outra obra', async () => {
+      const { service, userRepo } = makeService({ companyWideAccess: false });
+      userRepo.findOne.mockResolvedValueOnce(null);
+
+      await expect(service.getComplianceByUser(USER_ID)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
     it('getComplianceByUser considera em dia quem renovou', async () => {
       const { service, trainingsRepository } = makeService();
       trainingsRepository.find.mockResolvedValueOnce([
@@ -930,22 +939,46 @@ describe('TrainingsService — validações de cadastro', () => {
       ).toHaveBeenCalledWith(evidence, training.id);
     });
 
-    it('valida responsavel_tecnico_id na mesma empresa ao criar treinamento', async () => {
-      const { service, userRepo, trainingsRepository } = makeService();
-      userRepo.findOne
-        .mockResolvedValueOnce({ id: USER_ID })
-        .mockResolvedValueOnce(null);
+    it.each(['responsavel_tecnico_id', 'auditado_por_id'])(
+      'recusa %s de outra empresa ao criar e ao editar treinamento',
+      async (field) => {
+        const { service, userRepo, trainingsRepository } = makeService();
+        userRepo.findOne
+          .mockResolvedValueOnce({ id: USER_ID })
+          .mockResolvedValue(null);
 
-      await expect(
-        service.create({
-          nome: 'NR-35',
-          user_id: USER_ID,
-          data_conclusao: '2026-01-01',
-          data_vencimento: '2027-01-01',
-          responsavel_tecnico_id: 'foreign-tech-lead',
-        }),
-      ).rejects.toThrow(NotFoundException);
-      expect(trainingsRepository.save).not.toHaveBeenCalled();
+        await expect(
+          service.create({
+            nome: 'NR-35',
+            user_id: USER_ID,
+            data_conclusao: '2026-01-01',
+            data_vencimento: '2027-01-01',
+            [field]: 'de-outra-empresa',
+          }),
+        ).rejects.toThrow(NotFoundException);
+
+        trainingsRepository.findOne.mockResolvedValueOnce(makeTraining());
+        await expect(
+          service.update('training-uuid-1', { [field]: 'de-outra-empresa' }),
+        ).rejects.toThrow(NotFoundException);
+        expect(trainingsRepository.save).not.toHaveBeenCalled();
+      },
+    );
+
+    it('edita o treinamento cujo auditor já saiu da empresa', async () => {
+      const { service, userRepo, trainingsRepository } = makeService();
+      const training = makeTraining({ auditado_por_id: 'auditor-que-saiu' });
+      trainingsRepository.findOne.mockResolvedValue(training);
+      userRepo.findOne.mockResolvedValue(null);
+
+      await service.update(training.id, {
+        nome: 'NR-35 revisado',
+        auditado_por_id: 'auditor-que-saiu',
+      });
+
+      expect(trainingsRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ nome: 'NR-35 revisado' }),
+      );
     });
 
     it('retorna certificate_readiness em findOne usando a função única de NR-1', async () => {
