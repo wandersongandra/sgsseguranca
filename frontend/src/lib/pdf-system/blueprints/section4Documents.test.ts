@@ -1,7 +1,6 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import type { Training } from "@/services/trainingsService";
-import type { Rdo } from "@/services/rdosService";
 import type { CatRecord } from "@/services/catsService";
 import type { DossierContext } from "@/services/dossiersService";
 import type { Apr } from "@/services/aprsService";
@@ -14,7 +13,6 @@ import {
   drawAprBlueprint,
   drawCatBlueprint,
   drawDossierBlueprint,
-  drawRdoBlueprint,
   drawTrainingBlueprint,
 } from "../index";
 
@@ -161,71 +159,7 @@ describe("PR 5 seção 4 — demais documentos do navegador", () => {
     expect(compAuditText).toContain("NOTAS DE AUDITORIA");
   });
 
-  it("4.2/4.7 RDO: remove síntese/criticidade/contadores duplicados, colore acidente/paralisação, usa rótulos de turno/ocorrência e sem (s)/(es)", async () => {
-    const { doc, draws } = createRecorder();
-    const ctx = createPdfContext(doc, "operational");
-    const rdo = {
-      id: "rdo-42",
-      numero: "RDO-2026-001",
-      data: "2026-12-20",
-      status: "aprovado",
-      company_id: "c-1",
-      company: { razao_social: "Construtora Teste", cnpj: "12.345.678/0001-90" },
-      site: { nome: "Obra Norte", cidade: "Campinas", estado: "SP" },
-      responsavel: { nome: "Eng. Responsável" },
-      clima_manha: "ensolarado",
-      clima_tarde: "chuvoso",
-      houve_acidente: true,
-      houve_paralisacao: true,
-      motivo_paralisacao: "Chuva forte",
-      mao_de_obra: [
-        { funcao: "Eletricista", quantidade: 3, turno: "manha", horas: 8 },
-      ],
-      equipamentos: [
-        { nome: "Guindaste", quantidade: 1, horas_trabalhadas: 6, horas_ociosas: 2 },
-      ],
-      materiais_recebidos: [
-        { descricao: "Cabo", unidade: "m", quantidade: 50, fornecedor: "Fornecedor A" },
-      ],
-      servicos_executados: [
-        { descricao: "Passagem de cabos", percentual_concluido: 100 },
-      ],
-      ocorrencias: [
-        { tipo: "paralisacao", descricao: "Interrupção por chuva", hora: "14:00" },
-      ],
-      observacoes: "Sem pendências.",
-      programa_servicos_amanha: "Testes elétricos.",
-    } as unknown as Rdo;
-
-    await drawRdoBlueprint(
-      ctx,
-      autoTable,
-      rdo,
-      [],
-      "RDO-2026-51-AAAABBBB",
-      "https://app.sgsseguranca.invalid/validar/RDO-2026-51-AAAABBBB?token=" + "A".repeat(43),
-    );
-
-    const text = joinText(draws);
-    expect(text).not.toContain("SÍNTESE OPERACIONAL DO DIA");
-    expect(text).not.toContain("CRITICIDADE");
-    expect(text).not.toMatch(/^TRABALHADORES$/m);
-    expect(text).not.toMatch(/^EQUIPAMENTOS$/m);
-    expect(text).not.toMatch(/^MATERIAIS RECEBIDOS$/m);
-    expect(text).not.toMatch(/^SERVIÇOS EXECUTADOS$/m);
-    expect(text).not.toMatch(/^FOTOS EM ATIVIDADES$/m);
-    expect(text).not.toMatch(/^OCORRÊNCIAS$/m);
-    expect(text).toContain("Manhã");
-    expect(text).toContain("Paralisação");
-    expect(text).not.toContain("(s)");
-    expect(text).not.toContain("(es)");
-
-    // Acidente registrado: Sim em vermelho (danger) e Paralisação: Sim em laranja (warning)
-    const simDraws = draws.filter((d) => d.text.trim() === "Sim");
-    const colors = simDraws.map((d) => d.color.toLowerCase());
-    expect(colors).toContain("#b81c1c");
-    expect(colors).toContain("#b45208");
-  });
+  // RDO section 4 test moved to backend/src/modules/rdos/rdo-official-pdf.spec.ts
 
   it("4.3 CAT: usa 'Investigação iniciada em' e rótulos amigáveis de anexo (Imagem, PDF, Vídeo, Arquivo)", async () => {
     const { doc, draws } = createRecorder();

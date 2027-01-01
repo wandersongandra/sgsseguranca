@@ -12,7 +12,7 @@ import {
   PT_CHECKLIST_CATALOG,
   type PtChecklistFieldName,
 } from '../src/modules/pts/pt-checklist-rules';
-import type { Rdo } from '../../frontend/src/services/rdosService';
+import type { RdoPdfSource } from '../src/modules/rdos/rdo-official-pdf';
 
 // Relógio congelado para todas as amostras de navegador da galeria.
 const FROZEN_CLOCK_ISO = '2026-12-22T12:00:00.000Z';
@@ -162,7 +162,7 @@ const galleryTemplateMetadata: Record<
   'rdo-template-final-assinado.pdf': {
     document: 'RDO · final assinado',
     endpoint:
-      'frontend/src/lib/pdf/rdoGenerator.ts (gerador de modelo; sem HTTP)',
+      'backend/src/modules/rdos/rdo-official-pdf.ts (gerador oficial do servidor; sem HTTP)',
   },
   'arr-template-final.pdf': {
     document: 'ARR · modelo final',
@@ -212,7 +212,7 @@ const galleryTemplateMetadata: Record<
   'rdo-template-rascunho.pdf': {
     document: 'RDO · rascunho',
     endpoint:
-      'frontend/src/lib/pdf/rdoGenerator.ts (gerador de modelo; rascunho sem HTTP)',
+      'backend/src/modules/rdos/rdo-official-pdf.ts (gerador oficial do servidor; rascunho sem HTTP)',
   },
   'arr-template-rascunho.pdf': {
     document: 'ARR · rascunho',
@@ -242,7 +242,7 @@ const galleryTemplateMetadata: Record<
   'rdo-template-sem-logo.pdf': {
     document: 'RDO · final assinado (sem logo)',
     endpoint:
-      'frontend/src/lib/pdf/rdoGenerator.ts (gerador de modelo sem logo; fallback)',
+      'backend/src/modules/rdos/rdo-official-pdf.ts (gerador oficial do servidor sem logo; fallback)',
   },
   'pt-template-texto-longo.pdf': {
     document: 'PT · final (texto longo)',
@@ -252,7 +252,7 @@ const galleryTemplateMetadata: Record<
   'rdo-template-texto-longo.pdf': {
     document: 'RDO · final (texto longo)',
     endpoint:
-      'frontend/src/lib/pdf/rdoGenerator.ts (gerador de modelo; texto longo sem truncamento)',
+      'backend/src/modules/rdos/rdo-official-pdf.ts (gerador oficial do servidor; texto longo sem truncamento)',
   },
   'checklist-template-texto-longo.pdf': {
     document: 'Checklist · final (texto longo)',
@@ -440,7 +440,7 @@ async function main() {
     { generateAuditPdf },
     { generateOfficialDdsPdf, buildDdsDocumentCode },
     { generateTrainingPdf },
-    { generateRdoPdf },
+    { generateOfficialRdoPdf, buildRdoDocumentCode },
     { generateArrPdf },
     { generateCatPdf },
     { generateDidPdf },
@@ -458,7 +458,7 @@ async function main() {
     import('../../frontend/src/lib/pdf/auditGenerator'),
     import('../src/modules/dds/dds-official-pdf'),
     import('../../frontend/src/lib/pdf/trainingGenerator'),
-    import('../../frontend/src/lib/pdf/rdoGenerator'),
+    import('../src/modules/rdos/rdo-official-pdf'),
     import('../../frontend/src/lib/pdf/arrGenerator'),
     import('../../frontend/src/lib/pdf/catGenerator'),
     import('../../frontend/src/lib/pdf/didGenerator'),
@@ -1888,7 +1888,7 @@ async function main() {
     }),
     created_at: '2026-03-19T08:00:00.000Z',
     updated_at: '2026-03-19T18:00:00.000Z',
-  } satisfies Rdo;
+  } satisfies RdoPdfSource;
 
   const arrTemplate = {
     id: 'arr-template-sintetico-001',
@@ -2504,12 +2504,45 @@ async function main() {
     );
   });
 
-  // --- RDO (gerador real) ---
+  // --- RDO (gerador oficial do servidor com validation-context como na tela) ---
+  const generateRdoPdf = async (
+    rdoSource: RdoPdfSource,
+    options?: { draftWatermark?: boolean },
+  ) => {
+    const isDraft = options?.draftWatermark === true;
+    let code = buildRdoDocumentCode(
+      rdoSource.id || rdoSource.numero,
+      rdoSource.data,
+    );
+    let validationUrl = '';
+    if (!isDraft && rdoSource.id) {
+      try {
+        const response = await api.get<{
+          documentCode?: string | null;
+          token?: string | null;
+        }>(`/rdos/${rdoSource.id}/validation-context`);
+        if (response.data?.documentCode) {
+          code = response.data.documentCode;
+        }
+        validationUrl = buildValidationUrl(code, response.data?.token ?? null);
+      } catch {
+        validationUrl = buildValidationUrl(code, null);
+      }
+    }
+    const logoDataUrl = await resolveCompanyLogoDataUrl(rdoSource.company);
+    const { buffer } = await generateOfficialRdoPdf(rdoSource, {
+      code,
+      validationUrl,
+      isDraft,
+      logoDataUrl,
+      generatedAt: FROZEN_CLOCK_ISO,
+    });
+    return buffer.toString('base64');
+  };
+
   currentDocument = 'rdo-template-final-assinado.pdf';
   await emitFromGenerator('rdo-template-final-assinado.pdf', () =>
     generateRdoPdf(rdo, {
-      save: false,
-      output: 'base64',
       draftWatermark: false,
     }),
   );
@@ -2670,7 +2703,7 @@ async function main() {
   );
 
   currentDocument = 'rdo-template-rascunho.pdf';
-  const rdoDraft: Rdo = {
+  const rdoDraft: RdoPdfSource = {
     ...rdo,
     status: 'rascunho',
     assinatura_responsavel: undefined,
@@ -2678,8 +2711,6 @@ async function main() {
   };
   await emitFromGenerator('rdo-template-rascunho.pdf', () =>
     generateRdoPdf(rdoDraft, {
-      save: false,
-      output: 'base64',
       draftWatermark: true,
     }),
   );
@@ -2727,8 +2758,6 @@ async function main() {
   await withoutCompanyLogo(() =>
     emitFromGenerator('rdo-template-sem-logo.pdf', () =>
       generateRdoPdf(rdo, {
-        save: false,
-        output: 'base64',
         draftWatermark: false,
       }),
     ),
@@ -2814,9 +2843,9 @@ async function main() {
     ptLongDesc,
   );
 
-  // Variante de texto longo: RDO (gerador real)
+  // Variante de texto longo: RDO (gerador oficial do servidor)
   const rdoLongObs = buildLongNarrative('RDOLONGO', 3_500);
-  const rdoLong: Rdo = {
+  const rdoLong: RdoPdfSource = {
     ...rdo,
     id: 'rdo-homolog-long-001',
     numero: 'RDO-2026-LONG-001',
@@ -2828,8 +2857,6 @@ async function main() {
     'rdo-template-texto-longo.pdf',
     () =>
       generateRdoPdf(rdoLong, {
-        save: false,
-        output: 'base64',
         draftWatermark: false,
       }),
   );

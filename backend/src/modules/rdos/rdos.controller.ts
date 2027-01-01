@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  GoneException,
   Header,
   Param,
   ParseIntPipe,
@@ -41,10 +42,8 @@ import { TenantGuard } from '../../shared/guards/tenant.guard';
 import { TenantInterceptor } from '../../shared/tenant/tenant.interceptor';
 import { AuditAction as ForensicAuditAction } from '../../shared/decorators/audit-action.decorator';
 import {
-  assertUploadedPdf,
   assertUploadedVideo,
   cleanupUploadedTempFile,
-  createGovernedPdfUploadOptions,
   createGovernedVideoUploadOptions,
   createTemporaryUploadOptions,
   inspectUploadedFileBuffer,
@@ -210,6 +209,34 @@ export class RdosController {
     return this.rdosService.getPdfAccess(id);
   }
 
+  /** Prévia em rascunho gerada pelo servidor (sem gravação nem QR oficial). */
+  @Get(':id/draft-pdf')
+  @Authorize('can_view_rdos')
+  @Header('Cache-Control', 'no-store')
+  async getDraftPdf(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Req()
+    req: Request & {
+      user?: { id?: string; userId?: string; sub?: string };
+    },
+  ): Promise<StreamableFile> {
+    try {
+      await this.enforceGovernedDownloadLimit(req);
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+      throw new UnauthorizedException(this.getRequestErrorMessage(error));
+    }
+
+    const { buffer, filename } = await this.rdosService.generateDraftPdf(id);
+    const safeFilename = filename.replace(/["\\\r\n]/g, '_');
+    return new StreamableFile(buffer, {
+      disposition: `inline; filename="${safeFilename}"`,
+      type: 'application/pdf',
+    });
+  }
+
   @Get(':id/pdf/download')
   @Authorize('can_view_rdos')
   @Header('Cache-Control', 'private, no-store, max-age=0')
@@ -337,12 +364,19 @@ export class RdosController {
     return this.rdosService.cancel(id, body.reason);
   }
 
+  @Post(':id/generate-final-pdf')
+  @Roles(Role.ADMIN_GERAL, Role.ADMIN_EMPRESA, Role.TST, Role.SUPERVISOR)
+  @Authorize('can_manage_rdos')
+  generateFinalPdf(@Param('id', new ParseUUIDPipe()) id: string) {
+    return this.rdosService.generateFinalPdf(id);
+  }
+
   @Post(':id/save-pdf')
   @Header('Deprecation', 'true')
   @Header('Sunset', 'Tue, 30 Jun 2026 00:00:00 GMT')
   @Header(
     'Warning',
-    '299 - "Endpoint legado descontinuado. Use POST /rdos/:id/file para anexar o PDF final governado."',
+    '299 - "Endpoint legado descontinuado. Use POST /rdos/:id/generate-final-pdf para emitir o PDF final oficial."',
   )
   @Roles(Role.ADMIN_GERAL, Role.ADMIN_EMPRESA, Role.TST, Role.SUPERVISOR)
   @Authorize('can_manage_rdos')
@@ -356,21 +390,10 @@ export class RdosController {
   @Post(':id/file')
   @Roles(Role.ADMIN_GERAL, Role.ADMIN_EMPRESA, Role.TST, Role.SUPERVISOR)
   @Authorize('can_manage_rdos')
-  @UseInterceptors(FileInterceptor('file', createGovernedPdfUploadOptions()))
-  async attachFile(
-    @Param('id', new ParseUUIDPipe()) id: string,
-    @UploadedFile() file?: Express.Multer.File,
-  ) {
-    const pdfFile = await assertUploadedPdf(
-      file,
-      undefined,
-      this.fileInspectionService,
+  attachFile(): never {
+    throw new GoneException(
+      'O upload de PDF final pelo navegador foi descontinuado. Use POST /rdos/:id/generate-final-pdf para emitir o PDF oficial do RDO no servidor.',
     );
-    try {
-      return await this.rdosService.savePdf(id, pdfFile);
-    } finally {
-      await cleanupUploadedTempFile(pdfFile);
-    }
   }
 
   @Post(':id/videos')

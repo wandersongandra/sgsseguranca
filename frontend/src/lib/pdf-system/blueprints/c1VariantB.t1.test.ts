@@ -2,7 +2,6 @@ import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import type { Did } from "@/services/didsService";
 import type { Arr } from "@/services/arrsService";
-import type { Rdo } from "@/services/rdosService";
 import {
   applyFooterGovernance,
   applyInstitutionalDocumentHeader,
@@ -10,7 +9,6 @@ import {
   createPdfContext,
   drawArrBlueprint,
   drawDidBlueprint,
-  drawRdoBlueprint,
   extractCompanyCnpj,
   formatDateTime,
   wrapUrlToWidth,
@@ -210,66 +208,7 @@ describe("Onda C1 Variante B — T1 por fixture e critérios de aceite (DID, ARR
     assertVerificationFitsAndHasUrl(doc, draws, code, url, ctx.margin + ctx.contentWidth);
   });
 
-  it("RDO: cabeçalho usa Nº igual ao corpo (rdo.numero), sem reticências e URL legível", async () => {
-    const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-    applyWinAnsiFallbackToDoc(doc);
-    const draws = attachDrawRecorder(doc);
-    const ctx = createPdfContext(doc, "operational");
-
-    const code = "RDO-2026-24-AAAA-BBBB";
-    const url = `${validationBase}/${code}`;
-    const rdo = {
-      id: "rdo-c1-001",
-      numero: "RDO-2026-042",
-      data: "2026-06-13",
-      status: "aprovado",
-      version: 1,
-      company_id: "comp-1",
-      site_id: "site-1",
-      responsavel_id: "user-1",
-      clima_manha: "ensolarado",
-      clima_tarde: "nublado",
-      temperatura_min: 18,
-      temperatura_max: 27,
-      condicao_terreno: "Seco e estável",
-      houve_acidente: false,
-      houve_paralisacao: false,
-      mao_de_obra: [{ funcao: "Pedreiro", quantidade: 4, turno: "Diurno", horas: 8 }],
-      equipamentos: [{ nome: "Betoneira 400L", quantidade: 1, horas_trabalhadas: 6, horas_ociosas: 2 }],
-      materiais_recebidos: [{ descricao: "Cimento CP-II", unidade: "sc", quantidade: 30, fornecedor: "Fornecedor Delta" }],
-      servicos_executados: [{ descricao: "Concretagem de base", percentual_concluido: 100, observacao: "Concluído" }],
-      ocorrencias: [],
-      observacoes: "Jornada sem desvios.",
-      programa_servicos_amanha: "Cura úmida e desforma.",
-      company: { razao_social: "OBRAS SINTETICAS DELTA LTDA" },
-      site: { nome: "Canteiro Central", cidade: "Campinas", estado: "SP" },
-      responsavel: { nome: "Eng. Ricardo Nunes" },
-    } as unknown as Rdo;
-
-    ctx.y = applyInstitutionalDocumentHeader(ctx, {
-      title: "RELATÓRIO DIÁRIO DE OBRA",
-      subtitle: "",
-      code: rdo.numero,
-      codeLabel: "Número do RDO",
-      date: formatDateTime(rdo.data),
-      status: rdo.status,
-      version: "1",
-      company: rdo.company?.razao_social,
-      site: rdo.site?.nome,
-      logoUrl: null,
-    });
-    await drawRdoBlueprint(ctx, autoTable, rdo, [], code, url);
-    applyFooterGovernance(ctx, { code, generatedAt: "13/06/2026 18:00" });
-
-    const text = joinedText(draws);
-    expect(text).toContain("Nº RDO-2026-042");
-    expect(text).not.toContain(`Nº ${code}`);
-    expect(text).toContain("Concretagem de base");
-    expect(text).toContain("Betoneira 400L");
-    expect(text).not.toContain("...");
-    expect(text).not.toContain("…");
-    assertVerificationFitsAndHasUrl(doc, draws, code, url, ctx.margin + ctx.contentWidth);
-  });
+  // RDO T1 test moved to backend/src/modules/rdos/rdo-official-pdf.spec.ts
 
   // Checklist T1 test moved to backend/src/modules/checklists/checklist-official-pdf.spec.ts
 

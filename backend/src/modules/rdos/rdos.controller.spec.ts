@@ -2,6 +2,7 @@
 import {
   CallHandler,
   ExecutionContext,
+  GoneException,
   INestApplication,
   ValidationPipe,
   StreamableFile,
@@ -28,6 +29,9 @@ describe('RdosController (http)', () => {
     listFiles: jest.fn(),
     getWeeklyBundle: jest.fn(),
     downloadPdf: jest.fn(),
+    generateFinalPdf: jest.fn(),
+    generateDraftPdf: jest.fn(),
+    markPdfSaved: jest.fn(),
     getActivityPhotoAccess: jest.fn(),
     getVideoAttachmentAccess: jest.fn(),
   };
@@ -37,6 +41,9 @@ describe('RdosController (http)', () => {
     rdosService.listFiles.mockReset();
     rdosService.getWeeklyBundle.mockReset();
     rdosService.downloadPdf.mockReset();
+    rdosService.generateFinalPdf.mockReset();
+    rdosService.generateDraftPdf.mockReset();
+    rdosService.markPdfSaved.mockReset();
     rdosService.getActivityPhotoAccess.mockReset();
     rdosService.getVideoAttachmentAccess.mockReset();
     pdfRateLimitService.checkDownloadLimit.mockReset();
@@ -259,5 +266,67 @@ describe('RdosController (http)', () => {
       '11111111-1111-4111-8111-111111111111',
     );
     expect(result).toBeInstanceOf(StreamableFile);
+  });
+
+  it('gera o PDF final oficial do RDO pela rota POST /rdos/:id/generate-final-pdf', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    const rdoId = '11111111-1111-4111-8111-111111111111';
+    rdosService.generateFinalPdf.mockResolvedValue({
+      entityId: rdoId,
+      hasFinalPdf: true,
+      availability: 'ready',
+      generated: true,
+    });
+
+    const response = await request(httpServer)
+      .post(`/rdos/${rdoId}/generate-final-pdf`)
+      .expect(201);
+
+    expect(rdosService.generateFinalPdf).toHaveBeenCalledWith(rdoId);
+    expect(response.body.generated).toBe(true);
+  });
+
+  it('retorna prévia em rascunho pela rota GET /rdos/:id/draft-pdf sem cache', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    const rdoId = '11111111-1111-4111-8111-111111111111';
+    rdosService.generateDraftPdf.mockResolvedValue({
+      buffer: Buffer.from('%PDF-draft'),
+      filename: 'RDO_RASCUNHO.pdf',
+    });
+
+    const response = await request(httpServer)
+      .get(`/rdos/${rdoId}/draft-pdf`)
+      .expect(200);
+
+    expect(rdosService.generateDraftPdf).toHaveBeenCalledWith(rdoId);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.headers['content-type']).toContain('application/pdf');
+  });
+
+  it('retorna 410 Gone em POST /rdos/:id/file apontando para generate-final-pdf', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    const rdoId = '11111111-1111-4111-8111-111111111111';
+
+    const response = await request(httpServer)
+      .post(`/rdos/${rdoId}/file`)
+      .expect(410);
+
+    expect(String(response.body.message)).toContain('generate-final-pdf');
+  });
+
+  it('retorna 410 Gone em POST /rdos/:id/save-pdf com header Warning atualizado', async () => {
+    const httpServer = app.getHttpServer() as Parameters<typeof request>[0];
+    const rdoId = '11111111-1111-4111-8111-111111111111';
+    rdosService.markPdfSaved.mockRejectedValue(
+      new GoneException('Use POST /rdos/:id/generate-final-pdf.'),
+    );
+
+    const response = await request(httpServer)
+      .post(`/rdos/${rdoId}/save-pdf`)
+      .send({ filename: 'rdo.pdf' })
+      .expect(410);
+
+    expect(String(response.headers.warning)).toContain('generate-final-pdf');
+    expect(String(response.body.message)).toContain('generate-final-pdf');
   });
 });

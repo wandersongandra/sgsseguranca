@@ -244,13 +244,20 @@ export const rdosService = {
     return response.data;
   },
 
-  attachFile: async (id: string, file: File) => {
-    const formData = new FormData();
-    formData.append("file", file);
-    const response = await api.post(`/rdos/${id}/file`, formData, {
-      headers: { "Content-Type": "multipart/form-data" },
-    });
+  generateFinalPdf: async (
+    id: string,
+  ): Promise<RdoPdfAccessResponse & { generated: boolean }> => {
+    const response = await api.post<
+      RdoPdfAccessResponse & { generated: boolean }
+    >(`/rdos/${id}/generate-final-pdf`);
     return response.data;
+  },
+
+  downloadDraftPdf: async (id: string): Promise<Blob> => {
+    const response = await api.get(`/rdos/${id}/draft-pdf`, {
+      responseType: "blob",
+    });
+    return response.data as Blob;
   },
 
   getPdfAccess: async (id: string): Promise<RdoPdfAccessResponse> => {

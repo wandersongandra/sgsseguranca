@@ -67,7 +67,6 @@ import { cn } from "@/lib/utils";
 import { openPdfBlobInNewTab, openPdfForPrint } from "@/lib/print-utils";
 import { useDocumentVideos } from "@/hooks/useDocumentVideos";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
-import { base64ToPdfBlob, base64ToPdfFile } from "@/lib/pdf/pdfFile";
 import { useAuth } from "@/context/AuthContext";
 import { Permission } from '@/lib/permissions';
 import { isUserVisibleForSite } from "@/lib/site-scoped-user-visibility";
@@ -107,7 +106,6 @@ const StoredFilesPanel = dynamic(
     ),
   },
 );
-const loadRdoPdfGenerator = async () => import("@/lib/pdf/rdoGenerator");
 
 const inputClassName =
   "h-11 rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-4 text-base text-[var(--ds-color-text-primary)] motion-safe:transition-all motion-safe:duration-[var(--ds-motion-base)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]";
@@ -655,32 +653,14 @@ useEffect(() => {
         return null;
       }
 
-      const fullRdo = await rdosService.findOne(rdo.id);
+      const result = await rdosService.generateFinalPdf(rdo.id);
       if (!tenantPageIsolation.isOperationCurrent(operation)) return null;
-      const { generateRdoPdf } = await loadRdoPdfGenerator();
-      if (!tenantPageIsolation.isOperationCurrent(operation)) return null;
-      const result = (await generateRdoPdf(fullRdo, {
-        save: false,
-        output: "base64",
-        draftWatermark: false,
-      })) as { base64: string; filename: string } | undefined;
-      if (!tenantPageIsolation.isOperationCurrent(operation)) return null;
-
-      if (!result?.base64) {
-        throw new Error("Falha ao gerar o PDF oficial do RDO.");
+      if (result.generated) {
+        await refreshRdoDashboard();
+        if (!tenantPageIsolation.isOperationCurrent(operation)) return null;
+        toast.success("PDF final do RDO emitido e registrado com sucesso.");
       }
-
-      const pdfFile = base64ToPdfFile(result.base64, result.filename);
-      await rdosService.attachFile(rdo.id, pdfFile);
-      if (!tenantPageIsolation.isOperationCurrent(operation)) return null;
-      await refreshRdoDashboard();
-      if (!tenantPageIsolation.isOperationCurrent(operation)) return null;
-      toast.success("PDF final do RDO emitido e registrado com sucesso.");
-      const access = await rdosService.getPdfAccess(rdo.id);
-      return tenantPageIsolation.isOperationCurrent(operation) &&
-        hasStoredRdoFinalPdf(access)
-        ? access
-        : null;
+      return hasStoredRdoFinalPdf(result) ? result : null;
     },
     [refreshRdoDashboard, tenantPageIsolation],
   );
@@ -803,22 +783,10 @@ useEffect(() => {
         );
       }
 
-      const fullRdo = await rdosService.findOne(rdo.id);
-      if (!isCurrent()) return;
-      const { generateRdoPdf } = await loadRdoPdfGenerator();
-      if (!isCurrent()) return;
-      const result = (await generateRdoPdf(fullRdo, {
-        save: false,
-        output: "base64",
-        draftWatermark: true,
-      })) as { base64: string } | undefined;
+      const draftBlob = await rdosService.downloadDraftPdf(rdo.id);
       if (!isCurrent()) return;
 
-      if (!result?.base64) {
-        throw new Error("Falha ao gerar PDF do RDO para impressão.");
-      }
-
-      const fileURL = URL.createObjectURL(base64ToPdfBlob(result.base64));
+      const fileURL = URL.createObjectURL(draftBlob);
       openPdfForPrint(fileURL, () => {
         if (isCurrent()) {
           toast.info(
@@ -1575,40 +1543,6 @@ useEffect(() => {
       return { ...f, ocorrencias: arr };
     });
 
-  const printGeneratedRdoPdf = useCallback(
-    async (
-      fullRdo: Rdo,
-      draftWatermark: boolean,
-      operation: RdoTenantOperation,
-    ) => {
-      const isCurrent = () => tenantPageIsolation.isOperationCurrent(operation);
-      if (!isCurrent()) return;
-      const { generateRdoPdf } = await loadRdoPdfGenerator();
-      if (!isCurrent()) return;
-      const result = (await generateRdoPdf(fullRdo, {
-        save: false,
-        output: "base64",
-        draftWatermark,
-      })) as { base64: string } | undefined;
-      if (!isCurrent()) return;
-
-      if (!result?.base64) {
-        throw new Error("Falha ao gerar o PDF do RDO para impressão.");
-      }
-
-      const fileURL = URL.createObjectURL(base64ToPdfBlob(result.base64));
-      openPdfForPrint(fileURL, () => {
-        if (isCurrent()) {
-          toast.info(
-            "Pop-up bloqueado. Permita pop-ups para imprimir o PDF final do RDO.",
-          );
-        }
-      });
-      setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
-    },
-    [tenantPageIsolation],
-  );
-
   const handlePrint = (rdo: Rdo) => {
     if (!activeCompanyId || !tenantPageIsolation.isActiveCompany(rdo.company_id)) {
       return;
@@ -1651,9 +1585,17 @@ useEffect(() => {
           );
         }
 
-        const fullRdo = await rdosService.findOne(rdo.id);
+        const draftBlob = await rdosService.downloadDraftPdf(rdo.id);
         if (!isCurrent()) return;
-        await printGeneratedRdoPdf(fullRdo, true, operation);
+        const fileURL = URL.createObjectURL(draftBlob);
+        openPdfForPrint(fileURL, () => {
+          if (isCurrent()) {
+            toast.info(
+              "Pop-up bloqueado. Permita pop-ups para imprimir o PDF final do RDO.",
+            );
+          }
+        });
+        setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
       } catch (error) {
         if (!isCurrent()) return;
         logger.error("Erro ao imprimir RDO:", error);

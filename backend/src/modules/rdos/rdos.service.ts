@@ -7,8 +7,10 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
   forwardRef,
 } from '@nestjs/common';
+import { Readable } from 'node:stream';
 import {
   DOCUMENT_NUMBER_MAX_ATTEMPTS,
   waitBeforeDocumentNumberRetry,
@@ -19,6 +21,7 @@ import type { Queue } from 'bullmq';
 import {
   EntityManager,
   In,
+  IsNull,
   QueryFailedError,
   Repository,
   SelectQueryBuilder,
@@ -104,9 +107,23 @@ const RDO_POSTGRES_LOCK_NOT_AVAILABLE_CODE = '55P03';
 const RDO_ROW_LOCK_RETRY_DELAYS_MS = [50, 100, 200] as const;
 
 import { GovernedPdfAccessAvailability } from '../../shared/dto/governed-pdf-access-response.dto';
+import { buildPublicValidationUrl } from '../../shared/security/public-app-origin.util';
+import { extractInlineLogoDataUrl } from '../../shared/services/pdf-standard-jspdf';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
+import { generateOfficialRdoPdf } from './rdo-official-pdf';
 
 type RdoPdfAccessAvailability = GovernedPdfAccessAvailability;
+
+type RdoPdfAccessResponse = {
+  entityId: string;
+  hasFinalPdf: boolean;
+  availability: RdoPdfAccessAvailability;
+  message: string | null;
+  fileKey: string | null;
+  folderPath: string | null;
+  originalName: string | null;
+  url: string | null;
+};
 
 type GovernedRdoActivityPhotoReferencePayload = {
   v: 1;
@@ -1846,14 +1863,17 @@ export class RdosService {
             loadedVersion,
             'O RDO',
           );
-          await manager.getRepository(Rdo).update(
-            { id: rdo.id },
+          const updateResult = await manager.getRepository(Rdo).update(
+            { id: rdo.id, pdf_file_key: IsNull() },
             {
               pdf_file_key: fileKey,
               pdf_folder_path: folderPath,
               pdf_original_name: originalName,
             },
           );
+          if (updateResult.affected !== 1) {
+            throw new ConflictException('O RDO já possui PDF final anexado.');
+          }
           await this.rdoAuditService.recordPdfGenerated(
             rdo.id,
             fileKey,
@@ -2337,6 +2357,244 @@ export class RdosService {
     return result;
   }
 
+  private async resolveRdoCompanyLogoDataUrl(rdo: Rdo): Promise<string | null> {
+    const logoKey = rdo.company?.logo_storage_key;
+    if (logoKey) {
+      try {
+        const buffer = await this.documentStorageService.downloadFileBuffer(
+          this.documentStorageService.referenceForExistingObject(
+            logoKey,
+            { resourceType: 'company', resourceId: rdo.company_id },
+            'p1-document-storage-downloadFileBuffer',
+          ),
+        );
+        if (buffer?.length) {
+          const format = rdo.company?.logo_content_type?.includes('png')
+            ? 'image/png'
+            : 'image/jpeg';
+          return `data:${format};base64,${buffer.toString('base64')}`;
+        }
+      } catch {
+        // Fallback para logo inline ou texto institucional
+      }
+    }
+    const inline = extractInlineLogoDataUrl(rdo.company?.logo_url);
+    if (!inline) return null;
+    const mimeType = inline.format === 'PNG' ? 'image/png' : 'image/jpeg';
+    return `data:${mimeType};base64,${inline.base64}`;
+  }
+
+  private throwRdoEvidenceUnavailable(): never {
+    throw new ServiceUnavailableException(
+      'Não foi possível carregar as imagens do RDO. Tente emitir o PDF final novamente.',
+    );
+  }
+
+  private async downloadRdoActivityPhotoDataUrl(
+    rdoId: string,
+    photoReference: unknown,
+    strictEvidence: boolean,
+  ): Promise<string | null> {
+    const normalized =
+      typeof photoReference === 'string' ? photoReference.trim() : '';
+    if (!normalized) {
+      if (strictEvidence) this.throwRdoEvidenceUnavailable();
+      return null;
+    }
+    if (normalized.startsWith('data:image/')) {
+      return normalized;
+    }
+    try {
+      const payload = this.parseGovernedActivityPhotoReference(normalized);
+      if (!payload) {
+        if (strictEvidence) this.throwRdoEvidenceUnavailable();
+        return null;
+      }
+      const buffer = await this.documentStorageService.downloadFileBuffer(
+        this.documentStorageService.referenceForExistingObject(
+          payload.fileKey,
+          { resourceType: 'rdo-activity-photo', resourceId: rdoId },
+          'rdo-activity-photo',
+        ),
+      );
+      if (!buffer?.length) {
+        throw new Error('Arquivo de foto da atividade vazio.');
+      }
+      const mimeType = payload.mimeType || 'image/jpeg';
+      return `data:${mimeType};base64,${buffer.toString('base64')}`;
+    } catch (error) {
+      if (!strictEvidence) return null;
+      this.logger.warn({
+        event: 'rdo_final_pdf_photo_load_failed',
+        rdoId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      this.throwRdoEvidenceUnavailable();
+    }
+  }
+
+  private async loadRdoPdfRenderInputs(
+    rdo: Rdo,
+    options: { strictEvidence: boolean },
+  ): Promise<{
+    logoDataUrl: string | null;
+    photoDataUrls: Map<string, string | null>;
+  }> {
+    const logoDataUrl = await this.resolveRdoCompanyLogoDataUrl(rdo);
+    const photoTasks = (rdo.servicos_executados ?? []).flatMap(
+      (service, activityIndex) =>
+        (service.fotos ?? []).map(async (photoRef, photoIndex) => {
+          const dataUrl = await this.downloadRdoActivityPhotoDataUrl(
+            rdo.id,
+            photoRef,
+            options.strictEvidence,
+          );
+          return [`${activityIndex}:${photoIndex}`, dataUrl] as const;
+        }),
+    );
+    const entries = await Promise.all(photoTasks);
+    return {
+      logoDataUrl,
+      photoDataUrls: new Map(entries),
+    };
+  }
+
+  private async hasExistingFinalPdf(rdo: Rdo): Promise<boolean> {
+    if (rdo.pdf_file_key) {
+      return true;
+    }
+    const registryEntry = await this.documentRegistryService.findByDocument(
+      'rdo',
+      rdo.id,
+      'pdf',
+      rdo.company_id,
+    );
+    return Boolean(registryEntry);
+  }
+
+  private async issueRdoFinalValidationTokenOrThrow(
+    rdo: Rdo,
+    documentCode: string,
+  ): Promise<string> {
+    try {
+      const issued = await this.publicValidationGrantService.issueToken({
+        code: documentCode,
+        companyId: rdo.company_id,
+        portal: 'rdo_public_validation',
+        documentId: rdo.id,
+      });
+      if (!issued) {
+        throw new Error('Token vazio');
+      }
+      return issued;
+    } catch (error) {
+      this.logger.warn({
+        event: 'rdo_final_pdf_validation_token_failed',
+        rdoId: rdo.id,
+        companyId: rdo.company_id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new ServiceUnavailableException(
+        'Não foi possível emitir o token de validação pública do RDO. Tente novamente.',
+      );
+    }
+  }
+
+  async generateFinalPdf(
+    id: string,
+  ): Promise<RdoPdfAccessResponse & { generated: boolean }> {
+    const rdo = await this.findOne(id);
+    if (await this.hasExistingFinalPdf(rdo)) {
+      return {
+        ...(await this.getPdfAccess(id)),
+        generated: false,
+      };
+    }
+
+    this.assertRdoReadyForFinalDocument(rdo);
+    const { logoDataUrl, photoDataUrls } = await this.loadRdoPdfRenderInputs(
+      rdo,
+      { strictEvidence: true },
+    );
+    const documentCode = this.buildValidationCode(rdo);
+    const token = await this.issueRdoFinalValidationTokenOrThrow(
+      rdo,
+      documentCode,
+    );
+    const validationUrl = buildPublicValidationUrl(documentCode, token);
+    const { buffer, filename } = await generateOfficialRdoPdf(rdo, {
+      code: documentCode,
+      validationUrl,
+      isDraft: false,
+      logoDataUrl,
+      resolveActivityPhotoDataUrl: (activityIndex, photoIndex) =>
+        Promise.resolve(
+          photoDataUrls.get(`${activityIndex}:${photoIndex}`) ?? null,
+        ),
+      generatedAt: new Date(),
+    });
+
+    const generatedFile: Express.Multer.File = {
+      fieldname: 'file',
+      originalname: filename,
+      encoding: '7bit',
+      mimetype: 'application/pdf',
+      size: buffer.length,
+      destination: '',
+      filename,
+      path: '',
+      buffer,
+      stream: Readable.from(buffer),
+    };
+
+    try {
+      await this.savePdf(id, generatedFile);
+      return {
+        ...(await this.getPdfAccess(id)),
+        generated: true,
+      };
+    } catch (error) {
+      const latest = await this.findOne(id).catch(() => null);
+      if (latest && (await this.hasExistingFinalPdf(latest))) {
+        return {
+          ...(await this.getPdfAccess(id)),
+          generated: false,
+        };
+      }
+      throw error;
+    }
+  }
+
+  async generateDraftPdf(
+    id: string,
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const rdo = await this.findOne(id);
+    if (await this.hasExistingFinalPdf(rdo)) {
+      throw new ConflictException(
+        'O RDO já possui PDF final emitido. Acesse o documento oficial em vez de gerar rascunho.',
+      );
+    }
+    if (rdo.status === 'aprovado' || rdo.status === 'cancelado') {
+      throw new BadRequestException(
+        'Somente RDO em rascunho ou enviado pode gerar prévia em rascunho.',
+      );
+    }
+    const { logoDataUrl, photoDataUrls } = await this.loadRdoPdfRenderInputs(
+      rdo,
+      { strictEvidence: false },
+    );
+    return generateOfficialRdoPdf(rdo, {
+      code: this.buildValidationCode(rdo),
+      isDraft: true,
+      logoDataUrl,
+      resolveActivityPhotoDataUrl: (activityIndex, photoIndex) =>
+        Promise.resolve(
+          photoDataUrls.get(`${activityIndex}:${photoIndex}`) ?? null,
+        ),
+      generatedAt: new Date(),
+    });
+  }
+
   async markPdfSaved(
     id: string,
     _body?: { filename?: string },
@@ -2350,20 +2608,11 @@ export class RdosService {
       deprecated: true,
     });
     throw new GoneException(
-      'O endpoint legado POST /rdos/:id/save-pdf foi descontinuado. Envie o arquivo real por POST /rdos/:id/file.',
+      'O endpoint legado POST /rdos/:id/save-pdf foi descontinuado. Use POST /rdos/:id/generate-final-pdf para emitir o PDF oficial do RDO.',
     );
   }
 
-  async getPdfAccess(id: string): Promise<{
-    entityId: string;
-    hasFinalPdf: boolean;
-    availability: RdoPdfAccessAvailability;
-    message: string | null;
-    fileKey: string | null;
-    folderPath: string | null;
-    originalName: string | null;
-    url: string | null;
-  }> {
+  async getPdfAccess(id: string): Promise<RdoPdfAccessResponse> {
     const rdo = await this.findOne(id);
     const registryEntry = await this.documentRegistryService.findByDocument(
       'rdo',
