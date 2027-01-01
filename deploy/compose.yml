@@ -152,6 +152,7 @@ services:
     environment:
       NODE_ENV: production
       APP_ENV: ${SGS_ENVIRONMENT:?}
+      TZ: UTC
       PORT: "3001"
       TRUSTED_PROXY_MODE: authenticated
       TRUSTED_PROXY_CIDRS: ""
@@ -230,6 +231,7 @@ services:
     environment:
       NODE_ENV: production
       APP_ENV: ${SGS_ENVIRONMENT:?}
+      TZ: UTC
       PORT: "8080"
       TRUSTED_PROXY_MODE: authenticated
       TRUSTED_PROXY_CIDRS: ""
@@ -303,6 +305,7 @@ services:
     environment:
       NODE_ENV: production
       APP_ENV: ${SGS_ENVIRONMENT:?}
+      TZ: UTC
       DATABASE_TYPE: postgres
       DATABASE_HOST: postgres
       DATABASE_PORT: "5432"
@@ -378,6 +381,20 @@ services:
       PGBACKREST_PG1_USER: ${POSTGRES_MIGRATOR_USER:-sgs_migrator}
     command:
       - postgres
+      - -c
+      - timezone=UTC
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.track=all
+      - -c
+      - log_min_duration_statement=500
+      - -c
+      - log_lock_waits=on
+      - -c
+      - deadlock_timeout=1s
+      - -c
+      - log_parameter_max_length=0
       - -c
       - max_connections=${POSTGRES_MAX_CONNECTIONS:?}
       - -c
