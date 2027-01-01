@@ -6,6 +6,7 @@ import {
 import { getQueueToken } from '@nestjs/bullmq';
 import { ModuleRef } from '@nestjs/core';
 import type { Queue } from 'bullmq';
+import { ALL_QUEUE_NAMES, type QueueName } from './queue-names';
 
 type ClosableQueue = Pick<Queue, 'close'> & {
   close?: () => Promise<void>;
@@ -29,20 +30,6 @@ function withTimeout<T>(
     );
   });
 }
-
-const APP_QUEUE_NAMES = [
-  'mail',
-  'mail-dlq',
-  'pdf-generation',
-  'ai-recovery',
-  'document-import',
-  'document-import-dlq',
-  'tenant-backup',
-  'dashboard-revalidate',
-  'sla-escalation',
-  'expiry-notifications',
-  'document-retention',
-] as const;
 
 @Injectable()
 export class BullQueueShutdownService
@@ -69,7 +56,7 @@ export class BullQueueShutdownService
   }
 
   private async closeQueues(): Promise<void> {
-    const queues = APP_QUEUE_NAMES.map((queueName) =>
+    const queues = ALL_QUEUE_NAMES.map((queueName) =>
       this.resolveQueue(queueName),
     ).filter((queue): queue is ClosableQueue => queue !== null);
 
@@ -88,7 +75,7 @@ export class BullQueueShutdownService
     );
   }
 
-  private resolveQueue(queueName: (typeof APP_QUEUE_NAMES)[number]) {
+  private resolveQueue(queueName: QueueName) {
     try {
       return this.moduleRef.get<ClosableQueue>(getQueueToken(queueName), {
         strict: false,

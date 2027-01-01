@@ -2,13 +2,18 @@ import { Inject, Injectable } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import {
   REDIS_CLIENT_AUTH,
+  REDIS_CLIENT,
   REDIS_CLIENT_CACHE,
   REDIS_CLIENT_RATE_LIMIT,
 } from './redis.constants';
 
 @Injectable()
 export class RedisService {
-  constructor(@Inject(REDIS_CLIENT_CACHE) private readonly client: Redis) {}
+  /**
+   * Redis principal: locks, quotas, heartbeat e dados críticos da aplicação.
+   * Cache recalculável usa CacheRedisService abaixo e nunca este token.
+   */
+  constructor(@Inject(REDIS_CLIENT) private readonly client: Redis) {}
 
   protected getRawClient(): Redis {
     return this.client;
@@ -288,6 +293,17 @@ export class RedisService {
       if (!chunk.length) continue;
       await this.client.unlink(...chunk);
     }
+  }
+}
+
+/**
+ * Cliente exclusivo para dados recalculáveis. Não deve ser usado para locks,
+ * quotas, heartbeat, rate limit ou qualquer estado necessário à operação.
+ */
+@Injectable()
+export class CacheRedisService extends RedisService {
+  constructor(@Inject(REDIS_CLIENT_CACHE) client: Redis) {
+    super(client);
   }
 }
 

@@ -3,7 +3,7 @@ import { Counter, metrics } from '@opentelemetry/api';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { RedisService } from '../redis/redis.service';
+import { CacheRedisService } from '../redis/redis.service';
 import { Apr } from '../../modules/aprs/entities/apr.entity';
 import { Checklist } from '../../modules/checklists/entities/checklist.entity';
 import { Audit } from '../../modules/audits/entities/audit.entity';
@@ -56,7 +56,7 @@ export class DashboardCacheService {
 
   constructor(
     private readonly configService: ConfigService,
-    private readonly redisService: RedisService,
+    private readonly redisService: CacheRedisService,
     @InjectRepository(Apr) private readonly aprRepository: Repository<Apr>,
     @InjectRepository(Checklist)
     private readonly checklistRepository: Repository<Checklist>,

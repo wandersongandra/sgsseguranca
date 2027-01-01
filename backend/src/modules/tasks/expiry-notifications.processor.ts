@@ -7,6 +7,7 @@ import { EpisService } from '../epis/epis.service';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { captureException } from '../../shared/monitoring/sentry';
 import { withJobTimeout } from '../../infra/queue/job-timeout.util';
+import { TrackWorkerProcess } from '../../infra/queue/worker-job-tracker';
 
 type ExpiryNotificationJobData = {
   tenantId: string;
@@ -35,6 +36,7 @@ export class ExpiryNotificationsProcessor extends WorkerHost {
     super();
   }
 
+  @TrackWorkerProcess('expiry-notifications')
   async process(job: Job<ExpiryNotificationJobData>): Promise<void> {
     const tenantId = String(job.data?.tenantId || '').trim();
     const type = job.data?.type;

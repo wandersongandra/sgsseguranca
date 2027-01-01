@@ -6,6 +6,7 @@ import { MetricsService } from '../../shared/observability/metrics.service';
 import { TenantQuotaService } from '../../shared/queue/tenant-quota.service';
 import { captureException } from '../../shared/monitoring/sentry';
 import { maskEmail } from '../../shared/logging/log-sanitizer.util';
+import { TrackWorkerProcess } from '../queue/worker-job-tracker';
 import {
   TenantService,
   type TenantContext,
@@ -179,6 +180,7 @@ export class MailProcessor extends WorkerHost {
   }
 
   // BullMQ v5+: @Process() foi removido. Implementar process() e rotear por job.name.
+  @TrackWorkerProcess('mail')
   async process(
     job: Job<unknown, unknown, string>,
   ): Promise<void | { status: 'sent' }> {

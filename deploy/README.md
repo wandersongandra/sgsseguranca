@@ -9,7 +9,7 @@ Status: proposta Phase G em branch draft. Nada deste pacote foi aplicado em VPS,
 - Frontend Next standalone, API, worker, PostgreSQL 17, Redis 7, ClamAV e pgBackRest ficam no mesmo Compose; migrations sao um comando de deploy separado.
 - Storage de arquivos e backup usam buckets e credenciais diferentes. O provedor de destino ainda precisa ser escolhido.
 - Imagens de runtime devem ser imutaveis por digest. O workflow construi imagens apenas no runner efemero e nao executa push para registry.
-- Limites configurados totalizam 13.440 MiB em producao incluindo a migration one-shot e 6.496 MiB em staging incluindo a migration one-shot. Sao limites de container, nao medicao de RSS. Nao execute restore enquanto os processos do app estiverem ativos.
+- Limites configurados totalizam 13.696 MiB em producao incluindo o redis-cache e a migration one-shot, e 6.624 MiB em staging incluindo o redis-cache e a migration one-shot. Sao limites de container, nao medicao de RSS. Nao execute restore enquanto os processos do app estiverem ativos.
 - Caddy aplica 76 MiB a uploads de video, 51 MiB a PDF, 21 MiB a uploads medios e 11 MiB ao restante. A rota maior preserva o contrato atual de video e inclui margem de multipart.
 - O sistema armazena e processa datas em UTC (`TZ=UTC` nos processos e `timezone=UTC` no PostgreSQL). A interface e os relatorios devem apresentar o horario do Brasil (`America/Sao_Paulo`) por conversao explicita; nao use o fuso do host como fonte de verdade.
 
@@ -59,6 +59,8 @@ API, worker e migrations rodam com NODE_ENV=production, e o codigo exige TLS ver
 Aponte POSTGRES_TLS_DIR para esse diretorio no compose.env. O PostgreSQL recebe o certificado e a chave; API, worker e migrations recebem apenas o ca.crt, via NODE_EXTRA_CA_CERTS. A chave da CA e descartada: para renovar (validade de 10 anos), gere de novo em outro diretorio vazio, aponte POSTGRES_TLS_DIR para ele e reinicie postgres, api e worker.
 
 O sgs_migrator e superusuario, como no CI, unico caminho em que as migrations rodam do zero: as migrations de hardening criam e ajustam roles (0346, 0392, 0428, 0432) e movem dados em tabelas com RLS forcada. A senha dele fica so no env das migrations e no env do PostgreSQL, para o pgBackRest. Em banco novo, o runner aplica a cadeia completa de migrations; o adiamento obrigatorio de producao vale apenas para a linhagem legada que nasceu sem a 0086. Redis fica so na rede interna do Compose, com ACL, e por isso API e worker usam REDIS_ALLOW_INSECURE_INTERNAL=true.
+
+O Redis principal usa noeviction e AOF para sessoes, rate limit, idempotencia, locks, quotas, heartbeat e filas; o redis-cache e separado, usa allkeys-lru, sem AOF, e sua indisponibilidade e tratada como miss enquanto o cliente real tenta reconectar. Nao ha fallback em memoria em producao. REDIS_COMMAND_TIMEOUT_MS limita comandos Redis comuns; BullMQ permanece sem timeout de comando para nao interromper jobs longos.
 
 Alem dos segredos dos modelos, os arquivos privados precisam de:
 

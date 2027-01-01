@@ -24,6 +24,7 @@ import { RbacModule } from './modules/rbac/rbac.module';
 import { SecurityAuditModule } from './shared/security/security-audit.module';
 import { WorkerHeartbeatReporterService } from './shared/redis/worker-heartbeat-reporter.service';
 import { WorkerReadinessService } from './shared/worker/worker-readiness.service';
+import { WorkerShutdownService } from './infra/queue/worker-shutdown.service';
 import {
   isLocalRedisConnection,
   resolveRedisConnection,
@@ -550,6 +551,7 @@ const validationSchema = Joi.object({
     WorkerHeartbeatReporterService,
     PostgresApplicationNameService,
     WorkerReadinessService,
+    WorkerShutdownService,
   ],
 })
 export class WorkerModule {
