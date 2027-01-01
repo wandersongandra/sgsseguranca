@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import type { UseDashboardDataResult } from "@/hooks/useDashboardData";
 import { DashboardSectionBoundary } from "@/components/dashboard/DashboardSectionBoundary";
 import { safeInternalHref } from "@/lib/security/safe-internal-href";
-import { parseValidDate } from "@/lib/dashboard/utils";
+import { parseQueueDueDate } from "@/lib/dashboard/utils";
 
 const PRIORITY_CONFIG = {
   critical: {
@@ -135,7 +135,7 @@ function ActivityFeedComponent({
           ) : (
             priorityItems.slice(0, 6).map((item) => {
               const pCfg = PRIORITY_CONFIG[item.priority] ?? PRIORITY_CONFIG.medium;
-              const dueDate = parseValidDate(item.dueDate);
+              const due = parseQueueDueDate(item);
               const itemHref = safeInternalHref(item.href) ?? "/dashboard";
               return (
                 <Link
@@ -146,7 +146,7 @@ function ActivityFeedComponent({
                 >
                   <div className="flex w-12 shrink-0 flex-col items-end">
                     <span className="text-[12px] font-semibold tabular-nums text-[var(--ds-color-text-secondary)]">
-                      {dueDate ? format(dueDate, "HH:mm") : "--:--"}
+                      {due ? format(due.date, due.hasTime ? "HH:mm" : "dd/MM") : "--:--"}
                     </span>
                   </div>
                   <div className="relative flex flex-col items-center self-stretch" aria-hidden="true">

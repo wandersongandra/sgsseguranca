@@ -1,14 +1,14 @@
 "use client";
 
 import { memo, useMemo } from "react";
-import { differenceInDays, format } from "date-fns";
+import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import type { UseDashboardDataResult } from "@/hooks/useDashboardData";
 import { DashboardSectionBoundary } from "@/components/dashboard/DashboardSectionBoundary";
 import { safeInternalHref } from "@/lib/security/safe-internal-href";
-import { parseValidDate } from "@/lib/dashboard/utils";
+import { daysUntilCivilDate, parseCivilDate } from "@/lib/date/safeFormat";
 
 const EMPTY_LIST: never[] = [];
 
@@ -77,24 +77,26 @@ function SiteComplianceComponent({
     const now = new Date();
 
     for (const epi of expiringEpis.slice(0, 3)) {
-      const d = parseValidDate(epi.validade_ca);
-      if (!d) continue;
-      const overdue = d < now;
+      const d = parseCivilDate(epi.validade_ca);
+      const days = daysUntilCivilDate(epi.validade_ca, now);
+      if (!d || days === null) continue;
+      const overdue = days < 0;
       events.push({
         date: d,
         label: `EPI: ${epi.nome}`,
         sub: overdue
           ? "CA vencido"
-          : `CA vence em ${differenceInDays(d, now)}d`,
+          : `CA vence em ${days}d`,
         tone: overdue ? "danger" : "warning",
         href: "/dashboard/epis",
       });
     }
 
     for (const tr of expiringTrainings.slice(0, 3)) {
-      const d = parseValidDate(tr.data_vencimento);
-      if (!d) continue;
-      const overdue = d < now;
+      const d = parseCivilDate(tr.data_vencimento);
+      const days = daysUntilCivilDate(tr.data_vencimento, now);
+      if (!d || days === null) continue;
+      const overdue = days < 0;
       events.push({
         date: d,
         label: tr.nome,
@@ -102,14 +104,14 @@ function SiteComplianceComponent({
           ? `${tr.user.nome}${overdue ? " — vencido" : ""}`
           : overdue
             ? "Vencido"
-            : `Vence em ${differenceInDays(d, now)}d`,
+            : `Vence em ${days}d`,
         tone: overdue ? "danger" : "warning",
         href: "/dashboard/trainings",
       });
     }
 
     for (const action of actionPlanItems.slice(0, 2)) {
-      const d = parseValidDate(action.prazo);
+      const d = parseCivilDate(action.prazo);
       events.push({
         date: d ?? now,
         label: action.title,

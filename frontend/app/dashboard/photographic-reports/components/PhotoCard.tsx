@@ -3,11 +3,11 @@
 import { useRef, useState } from 'react';
 import Image from 'next/image';
 import { Trash2, BrainCircuit, Save, ChevronDown, ImageIcon, ShieldCheck, MapPin, MapPinOff } from 'lucide-react';
-import { format } from 'date-fns';
 import { Button } from '@/components/ui/button';
 import { ConfirmModal } from '@/components/ui/confirm-modal';
 import { safeExternalArtifactUrl } from '@/lib/security/safe-external-url';
 import type { PhotographicReportDay, PhotographicReportImage } from '@/services/photographicReportsService';
+import { safeFormatDate } from '@/lib/date/safeFormat';
 import {
   PHOTO_CONDITIONS,
   CONDITION_CLASSIFICATION_OPTIONS,
@@ -388,7 +388,7 @@ export function PhotoCard({
             <option value="">Sem data</option>
             {sortedDays.map((day) => (
               <option key={day.id} value={day.id}>
-                {format(new Date(day.activity_date), 'dd/MM/yyyy')}
+                {safeFormatDate(day.activity_date, 'dd/MM/yyyy')}
               </option>
             ))}
           </select>

@@ -11,6 +11,7 @@ import { isAiEnabled } from '@/lib/featureFlags';
 import { fetchGovernedPdfBlob } from '@/lib/pdf/fetchGovernedPdfBlob';
 import { resolveGovernedPdfConsumption } from '@/lib/governedPdfFallback';
 import { safeFormatDate } from '@/lib/date/safeFormat';
+import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
 import type { ChecklistRecordsArea } from '@/lib/checklist-modules';
 import {
   ChecklistColumnKey,
@@ -341,7 +342,7 @@ useEffect(() => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `checklists_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `checklists_${getBrazilDateKey()}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   }, [filteredChecklists]);

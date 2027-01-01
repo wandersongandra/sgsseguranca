@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { PtForm } from './PtForm';
+import { buildPtMutationPayload, PtForm } from './PtForm';
 import { initialChecklists } from './pt-schema-and-data';
 
 jest.mock('next/dynamic', () => ({
@@ -878,6 +878,17 @@ describe('PtForm', () => {
     expect(screen.getByText('Obras disponíveis: site-b')).toBeInTheDocument();
     expect(screen.getByText('Usuários disponíveis: user-b')).toBeInTheDocument();
     expect(screen.queryByText(/disponíveis:.*-a/)).not.toBeInTheDocument();
+  });
+
+  it('envia o instante da hora digitada, e não a hora como se fosse UTC', () => {
+    const payload = buildPtMutationPayload({
+      data_hora_inicio: '2027-01-10T08:00',
+      data_hora_fim: '2027-01-10T17:00',
+    } as Parameters<typeof buildPtMutationPayload>[0]);
+
+    // 8h às 17h em Brasília. Antes o PDF e a lista mostravam 5h às 14h.
+    expect(payload.data_hora_inicio).toBe('2027-01-10T11:00:00.000Z');
+    expect(payload.data_hora_fim).toBe('2027-01-10T20:00:00.000Z');
   });
 
   it('ignora a PT antiga quando a prop id muda antes do carregamento terminar', async () => {
