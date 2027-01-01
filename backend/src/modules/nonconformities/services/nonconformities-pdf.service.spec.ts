@@ -40,7 +40,7 @@ describe('NonConformitiesPdfService', () => {
   let pdfService: Pick<PdfService, 'generateFromHtml' | 'computeHash'>;
   let documentGovernanceService: Pick<
     DocumentGovernanceService,
-    'registerFinalDocument'
+    'getFinalDocumentCode' | 'registerFinalDocument'
   >;
   let publicValidationGrantService: Pick<
     PublicValidationGrantService,
@@ -147,6 +147,7 @@ describe('NonConformitiesPdfService', () => {
       computeHash: jest.fn(() => 'hash-regenerated'),
     };
     documentGovernanceService = {
+      getFinalDocumentCode: jest.fn().mockResolvedValue(null),
       registerFinalDocument: jest.fn(
         async (
           input: RegisterFinalDocumentInput,
@@ -669,6 +670,37 @@ describe('NonConformitiesPdfService', () => {
       'NC-001.pdf',
       expect.objectContaining({
         folderSegments: ['sites', 'site-1', '2026', 'week-11'],
+      }),
+    );
+  });
+
+  it('emite o código e o agrupamento ISO a partir da data civil da NC', async () => {
+    ncRepository.findOne.mockResolvedValue({
+      ...baseNc,
+      data_identificacao: new Date('2027-01-04T00:00:00.000Z'),
+    });
+
+    await service.generateFinalPdf('nc-1', 'user-1');
+
+    const [html] = (pdfService.generateFromHtml as jest.Mock).mock.calls[0] as [
+      string,
+    ];
+    expect(html).toContain('NC-2027-01-NC-1');
+    expect(documentStorageService.generateDocumentKey).toHaveBeenCalledWith(
+      'company-1',
+      'nonconformities',
+      'nc-1',
+      'NC-001.pdf',
+      expect.objectContaining({
+        folderSegments: ['sites', 'site-1', '2027', 'week-01'],
+      }),
+    );
+    expect(
+      documentGovernanceService.registerFinalDocument,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        documentDate: '2027-01-04',
+        documentCode: 'NC-2027-01-NC-1',
       }),
     );
   });

@@ -128,6 +128,7 @@ describe('RdosService', () => {
   >;
   let documentGovernanceService: Pick<
     DocumentGovernanceService,
+    | 'getFinalDocumentCode'
     | 'syncFinalDocumentMetadata'
     | 'registerFinalDocument'
     | 'listFinalDocuments'
@@ -302,6 +303,7 @@ describe('RdosService', () => {
         ),
     };
     documentGovernanceService = {
+      getFinalDocumentCode: jest.fn().mockResolvedValue(null),
       syncFinalDocumentMetadata: jest
         .fn()
         .mockResolvedValue({ id: 'registry-1' }),
@@ -399,6 +401,41 @@ describe('RdosService', () => {
     const result = await service.create(dto);
     expect(result.numero).toMatch(/^RDO-\d{6}-0003$/);
     expect(lastTransactionRepo?.save).toHaveBeenCalled();
+  });
+
+  it('usa o código ISO da data documental na validação pública', async () => {
+    jest
+      .spyOn(service, 'findOne')
+      .mockResolvedValue(
+        makeRdo({ data: new Date('2027-01-01T00:00:00.000Z') }),
+      );
+
+    await expect(service.getValidationContext(RDO_ID)).resolves.toMatchObject({
+      documentCode: 'RDO-2026-53-11111111',
+    });
+  });
+
+  it('mantém a coluna DATE de segunda-feira na semana ISO correta', async () => {
+    jest
+      .spyOn(service, 'findOne')
+      .mockResolvedValue(
+        makeRdo({ data: new Date('2027-01-04T00:00:00.000Z') }),
+      );
+
+    await expect(service.getValidationContext(RDO_ID)).resolves.toMatchObject({
+      documentCode: 'RDO-2027-01-11111111',
+    });
+  });
+
+  it('preserva o código documental RDO já gravado no registry', async () => {
+    jest.spyOn(service, 'findOne').mockResolvedValue(makeRdo());
+    jest
+      .mocked(documentGovernanceService.getFinalDocumentCode)
+      .mockResolvedValueOnce('RDO-LEGACY-DO-NOT-REWRITE');
+
+    await expect(service.getValidationContext(RDO_ID)).resolves.toMatchObject({
+      documentCode: 'RDO-LEGACY-DO-NOT-REWRITE',
+    });
   });
 
   it('recalcula o número com pausas e devolve conflito só depois de esgotar as tentativas', async () => {

@@ -54,6 +54,7 @@ import {
   resolveServerSignatureTypeLabel,
 } from '../../shared/services/pdf-signature-labels';
 import {
+  buildChecklistDocumentCode as buildOfficialChecklistDocumentCode,
   generateOfficialChecklistPdf,
   type ChecklistPdfSignatureInput,
   type ChecklistPdfSource,
@@ -93,7 +94,11 @@ import { DocumentBundleService } from '../../shared/services/document-bundle.ser
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import { DocumentRegistryService } from '../document-registry/document-registry.service';
 import { RequestContext } from '../../shared/middleware/request-context.middleware';
-import { getIsoWeekNumber } from '../../shared/utils/document-calendar.util';
+import {
+  getDocumentIsoCalendar,
+  postgresDateColumnToCivilDateString,
+  type DocumentDateInput,
+} from '../../shared/utils/document-calendar.util';
 import { requestOpenAiChatCompletionResponse } from '../ai/openai-request.util';
 import {
   isConfiguredAiLlmRuntime,
@@ -474,7 +479,7 @@ export class ChecklistsService {
     id: string,
   ): Promise<{ documentCode: string; token: string | null }> {
     const checklist = await this.findOne(id);
-    const documentCode = this.buildChecklistDocumentCode(checklist);
+    const documentCode = await this.resolveChecklistDocumentCode(checklist);
     let token: string | null = null;
 
     try {
@@ -2121,25 +2126,34 @@ export class ChecklistsService {
 
   private getChecklistDocumentDate(
     checklist: Pick<Checklist, 'data' | 'created_at'>,
-  ): Date {
-    const candidate = checklist.data
-      ? new Date(checklist.data)
-      : checklist.created_at
-        ? new Date(checklist.created_at)
-        : new Date();
+  ): DocumentDateInput {
+    const civilDate = postgresDateColumnToCivilDateString(checklist.data);
+    if (civilDate) return civilDate;
 
-    return Number.isNaN(candidate.getTime()) ? new Date() : candidate;
+    const createdAt = new Date(checklist.created_at);
+    return Number.isNaN(createdAt.getTime()) ? new Date() : createdAt;
   }
 
   private buildChecklistDocumentCode(
     checklist: Pick<Checklist, 'id' | 'data' | 'created_at'>,
   ) {
-    const year = this.getChecklistDocumentDate(checklist).getFullYear();
-    const reference = String(checklist.id || '')
-      .replace(/[^a-zA-Z0-9]/g, '')
-      .slice(-8)
-      .toUpperCase();
-    return `CHK-${year}-${reference}`;
+    const documentDate = this.getChecklistDocumentDate(checklist);
+    return buildOfficialChecklistDocumentCode({
+      id: checklist.id,
+      data: documentDate,
+    });
+  }
+
+  private async resolveChecklistDocumentCode(
+    checklist: Pick<Checklist, 'id' | 'data' | 'created_at' | 'company_id'>,
+  ): Promise<string> {
+    const storedCode =
+      await this.documentGovernanceService.getFinalDocumentCode(
+        'checklist',
+        checklist.id,
+        checklist.company_id,
+      );
+    return storedCode || this.buildChecklistDocumentCode(checklist);
   }
 
   private resolvePdfImage(imageData: string): {
@@ -3274,7 +3288,7 @@ export class ChecklistsService {
     const { logoBase64, logoFormat } =
       await this.resolveChecklistCompanyLogo(checklist);
 
-    const code = this.buildChecklistDocumentCode(checklist);
+    const code = await this.resolveChecklistDocumentCode(checklist);
     let validationToken: string | null = null;
     try {
       validationToken = await this.publicValidationGrantService.issueToken({
@@ -3911,7 +3925,7 @@ export class ChecklistsService {
     const renderInputs = await this.loadChecklistPdfRenderInputs(checklist, {
       strictEvidence: true,
     });
-    const documentCode = this.buildChecklistDocumentCode(checklist);
+    const documentCode = await this.resolveChecklistDocumentCode(checklist);
     const token = await this.issueChecklistFinalValidationTokenOrThrow(
       checklist,
       documentCode,
@@ -3976,7 +3990,7 @@ export class ChecklistsService {
       renderInputs.checklistSource,
       renderInputs.signatures,
       {
-        code: this.buildChecklistDocumentCode(checklist),
+        code: await this.resolveChecklistDocumentCode(checklist),
         isDraft: true,
         logoDataUrl: renderInputs.logoDataUrl,
         generatedAt: new Date(),
@@ -3994,11 +4008,9 @@ export class ChecklistsService {
     await this.assertChecklistReadyForFinalPdf(checklist);
 
     const documentDate = this.getChecklistDocumentDate(checklist);
-    const year = documentDate.getFullYear();
-    const weekNumber = String(getIsoWeekNumber(documentDate) || 1).padStart(
-      2,
-      '0',
-    );
+    const calendar = getDocumentIsoCalendar(documentDate);
+    const year = calendar?.isoYear ?? new Date().getUTCFullYear();
+    const weekNumber = String(calendar?.isoWeek ?? 1).padStart(2, '0');
     const fileKey = this.documentStorageService.generateDocumentKey(
       checklist.company_id,
       'checklists',
@@ -4032,7 +4044,7 @@ export class ChecklistsService {
         entityId: checklist.id,
         title: checklist.titulo,
         documentDate,
-        documentCode: this.buildChecklistDocumentCode(checklist),
+        documentCode: await this.resolveChecklistDocumentCode(checklist),
         fileKey,
         folderPath,
         originalName: file.originalname,

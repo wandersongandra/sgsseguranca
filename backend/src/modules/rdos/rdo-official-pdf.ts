@@ -1,6 +1,10 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
+  getDocumentIsoCalendar,
+  postgresDateColumnToCivilDateString,
+} from '../../shared/utils/document-calendar.util';
+import {
   applyStandardHeadersAndFooters,
   applyStandardInstitutionalHeader,
   applyStandardWinAnsiFallback,
@@ -105,6 +109,7 @@ export type RdoPdfSource = {
   id?: string;
   numero?: string | null;
   data?: string | Date | null;
+  document_code?: string | null;
   status?: string | null;
   version?: number | null;
   company_id?: string | null;
@@ -202,72 +207,26 @@ function parseSignature(raw?: string | null): ParsedSignature | null {
   }
 }
 
-function parseRdoDocumentDate(value?: string | Date | null): Date {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    const looksLikeDateColumn =
-      value.getUTCHours() === 0 &&
-      value.getUTCMinutes() === 0 &&
-      value.getUTCSeconds() === 0 &&
-      value.getUTCMilliseconds() === 0;
-
-    if (looksLikeDateColumn) {
-      return new Date(
-        value.getUTCFullYear(),
-        value.getUTCMonth(),
-        value.getUTCDate(),
-      );
-    }
-
-    return new Date(value.getTime());
+function getRdoCivilDocumentDate(value?: string | Date | null): string | Date {
+  if (value instanceof Date) {
+    return postgresDateColumnToCivilDateString(value) ?? value;
   }
-
-  if (typeof value === 'string') {
-    const dateOnlyMatch = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (dateOnlyMatch) {
-      const [, year, month, day] = dateOnlyMatch;
-      return new Date(Number(year), Number(month) - 1, Number(day));
-    }
-
-    const parsed = new Date(value);
-    if (!Number.isNaN(parsed.getTime())) {
-      return parsed;
-    }
-  }
-
-  return new Date();
-}
-
-function getIsoYear(date: Date): number {
-  const target = new Date(
-    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()),
-  );
-  target.setUTCDate(target.getUTCDate() + 4 - (target.getUTCDay() || 7));
-  return target.getUTCFullYear();
-}
-
-function getIsoWeekNumber(date: Date): number {
-  const target = new Date(
-    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()),
-  );
-  target.setUTCDate(target.getUTCDate() + 4 - (target.getUTCDay() || 7));
-  const yearStart = new Date(Date.UTC(target.getUTCFullYear(), 0, 1));
-  return Math.ceil(
-    ((target.getTime() - yearStart.getTime()) / 86400000 + 1) / 7,
-  );
+  return value || new Date();
 }
 
 export function buildRdoDocumentCode(
   reference?: string | number | null,
   dateValue?: string | Date | null,
 ): string {
-  const documentDate = parseRdoDocumentDate(dateValue);
+  const documentDate = dateValue || new Date();
+  const calendar = getDocumentIsoCalendar(documentDate);
   const ref = cleanWinAnsi(reference)
     .replace(/[^a-zA-Z0-9]/g, '')
     .slice(0, 8)
     .toUpperCase();
 
-  return `RDO-${getIsoYear(documentDate)}-${String(
-    getIsoWeekNumber(documentDate),
+  return `RDO-${calendar?.isoYear ?? new Date().getUTCFullYear()}-${String(
+    calendar?.isoWeek ?? 1,
   ).padStart(2, '0')}-${ref || `${Date.now()}`.slice(-8)}`;
 }
 
@@ -344,10 +303,7 @@ function buildRdoHeaderOptions(
     companyCnpj,
   );
   const inlineLogo = extractInlineLogoDataUrl(options.logoDataUrl);
-  const rawDate =
-    typeof rdo.data === 'string'
-      ? rdo.data
-      : parseRdoDocumentDate(rdo.data).toISOString();
+  const rawDate = getRdoCivilDocumentDate(rdo.data);
 
   return {
     title: 'RELATÓRIO DIÁRIO DE OBRA',
@@ -692,9 +648,11 @@ export async function generateOfficialRdoPdf(
   options: OfficialRdoPdfOptions = {},
 ): Promise<{ buffer: Buffer; filename: string; documentCode: string }> {
   const isDraft = options.isDraft === true;
+  const documentDate = getRdoCivilDocumentDate(rdo.data);
   const code =
     options.code?.trim() ||
-    buildRdoDocumentCode(rdo.id || rdo.numero, rdo.data);
+    rdo.document_code?.trim() ||
+    buildRdoDocumentCode(rdo.id || rdo.numero, documentDate);
   const validationUrl = isDraft ? '' : (options.validationUrl ?? '');
 
   const doc = options.docFactory
@@ -743,11 +701,7 @@ export async function generateOfficialRdoPdf(
     drawWatermark: isDraft,
   });
 
-  const dateForFilename =
-    typeof rdo.data === 'string'
-      ? rdo.data
-      : parseRdoDocumentDate(rdo.data).toISOString();
-  const filename = buildRdoPdfFilename(rdo.numero || code, dateForFilename);
+  const filename = buildRdoPdfFilename(rdo.numero || code, documentDate);
   const buffer = Buffer.from(doc.output('arraybuffer'));
   return { buffer, filename, documentCode: code };
 }

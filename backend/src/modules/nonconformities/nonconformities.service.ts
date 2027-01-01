@@ -66,7 +66,7 @@ import { NonConformityWorkflowLockService } from './services/nonconformity-workf
 import { SignaturesService } from '../signatures/signatures.service';
 import { getNonConformityClosureMissingFields } from './utils/nonconformity-closure.util';
 import {
-  getNonConformityCivilCalendar,
+  buildNonConformityDocumentCode,
   parseNonConformityCivilDate,
   parseNonConformityTimestampDate,
 } from './utils/nonconformity-document-calendar.util';
@@ -221,7 +221,12 @@ export class NonConformitiesService {
     id: string,
   ): Promise<{ documentCode: string; token: string | null }> {
     const nc = await this.findOneEntity(id);
-    const documentCode = this.buildNcDocumentCode(nc);
+    const documentCode =
+      (await this.documentGovernanceService.getFinalDocumentCode(
+        'nonconformity',
+        nc.id,
+        nc.company_id,
+      )) || this.buildNcDocumentCode(nc);
     let token: string | null = null;
 
     try {
@@ -252,17 +257,15 @@ export class NonConformitiesService {
   ): string {
     const civilDate =
       parseNonConformityCivilDate(nc.data_identificacao) ||
-      parseNonConformityTimestampDate(nc.created_at, 'America/Araguaina') ||
-      parseNonConformityTimestampDate(new Date(), 'America/Araguaina');
+      parseNonConformityTimestampDate(nc.created_at, 'America/Sao_Paulo') ||
+      parseNonConformityTimestampDate(new Date(), 'America/Sao_Paulo');
     if (!civilDate) {
       throw new BadRequestException(
         'Não foi possível determinar a data documental da não conformidade.',
       );
     }
 
-    const calendar = getNonConformityCivilCalendar(civilDate);
-    const week = String(calendar.isoWeek).padStart(2, '0');
-    return `NC-${calendar.year}-${week}-${nc.id.slice(0, 8).toUpperCase()}`;
+    return buildNonConformityDocumentCode(nc.id, civilDate);
   }
 
   private getTenantIdOrThrow(): string {

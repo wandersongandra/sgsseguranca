@@ -110,7 +110,15 @@ import { GovernedPdfAccessAvailability } from '../../shared/dto/governed-pdf-acc
 import { buildPublicValidationUrl } from '../../shared/security/public-app-origin.util';
 import { extractInlineLogoDataUrl } from '../../shared/services/pdf-standard-jspdf';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
-import { generateOfficialRdoPdf } from './rdo-official-pdf';
+import {
+  buildRdoDocumentCode,
+  generateOfficialRdoPdf,
+} from './rdo-official-pdf';
+import {
+  getDocumentIsoCalendar,
+  postgresDateColumnToCivilDateString,
+  type DocumentDateInput,
+} from '../../shared/utils/document-calendar.util';
 
 type RdoPdfAccessAvailability = GovernedPdfAccessAvailability;
 
@@ -227,7 +235,7 @@ export class RdosService {
     id: string,
   ): Promise<{ documentCode: string; token: string | null }> {
     const rdo = await this.findOne(id);
-    const documentCode = this.buildValidationCode(rdo);
+    const documentCode = await this.resolveValidationCode(rdo);
     let token: string | null = null;
 
     try {
@@ -1804,11 +1812,9 @@ export class RdosService {
     this.assertRdoReadyForFinalDocument(rdo);
 
     const documentDate = this.getRdoDocumentDate(rdo);
-    const year = documentDate.getFullYear();
-    const weekNumber = String(this.getIsoWeekNumber(documentDate)).padStart(
-      2,
-      '0',
-    );
+    const calendar = getDocumentIsoCalendar(documentDate);
+    const year = calendar?.isoYear ?? new Date().getUTCFullYear();
+    const weekNumber = String(calendar?.isoWeek ?? 1).padStart(2, '0');
     const originalName =
       file.originalname?.trim() || `${rdo.numero || `rdo-${rdo.id}`}.pdf`;
     const fileKey = this.documentStorageService.generateDocumentKey(
@@ -1845,7 +1851,7 @@ export class RdosService {
         entityId: rdo.id,
         title: this.buildRdoTitle(rdo),
         documentDate,
-        documentCode: this.buildValidationCode(rdo),
+        documentCode: await this.resolveValidationCode(rdo),
         fileKey,
         folderPath,
         originalName,
@@ -2516,7 +2522,7 @@ export class RdosService {
       rdo,
       { strictEvidence: true },
     );
-    const documentCode = this.buildValidationCode(rdo);
+    const documentCode = await this.resolveValidationCode(rdo);
     const token = await this.issueRdoFinalValidationTokenOrThrow(
       rdo,
       documentCode,
@@ -2584,7 +2590,7 @@ export class RdosService {
       { strictEvidence: false },
     );
     return generateOfficialRdoPdf(rdo, {
-      code: this.buildValidationCode(rdo),
+      code: await this.resolveValidationCode(rdo),
       isDraft: true,
       logoDataUrl,
       resolveActivityPhotoDataUrl: (activityIndex, photoIndex) =>
@@ -3102,39 +3108,11 @@ export class RdosService {
     return jsonToExcelBuffer(rows, 'RDOs');
   }
 
-  private getRdoDocumentDate(rdo: Pick<Rdo, 'data' | 'created_at'>): Date {
-    const dateValue = rdo.data as Date | string | null | undefined;
-
-    if (dateValue instanceof Date && !Number.isNaN(dateValue.getTime())) {
-      const looksLikeDateColumn =
-        dateValue.getUTCHours() === 0 &&
-        dateValue.getUTCMinutes() === 0 &&
-        dateValue.getUTCSeconds() === 0 &&
-        dateValue.getUTCMilliseconds() === 0;
-
-      if (looksLikeDateColumn) {
-        return new Date(
-          dateValue.getUTCFullYear(),
-          dateValue.getUTCMonth(),
-          dateValue.getUTCDate(),
-        );
-      }
-
-      return new Date(dateValue.getTime());
-    }
-
-    if (typeof dateValue === 'string') {
-      const dateOnlyMatch = dateValue.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-      if (dateOnlyMatch) {
-        const [, year, month, day] = dateOnlyMatch;
-        return new Date(Number(year), Number(month) - 1, Number(day));
-      }
-
-      const parsed = new Date(dateValue);
-      if (!Number.isNaN(parsed.getTime())) {
-        return parsed;
-      }
-    }
+  private getRdoDocumentDate(
+    rdo: Pick<Rdo, 'data' | 'created_at'>,
+  ): DocumentDateInput {
+    const civilDate = postgresDateColumnToCivilDateString(rdo.data);
+    if (civilDate) return civilDate;
 
     const createdAt = new Date(rdo.created_at);
     return Number.isNaN(createdAt.getTime()) ? new Date() : createdAt;
@@ -3147,29 +3125,15 @@ export class RdosService {
   }
 
   private buildValidationCode(rdo: Pick<Rdo, 'id' | 'data' | 'created_at'>) {
-    const documentDate = this.getRdoDocumentDate(rdo);
-    return `RDO-${this.getIsoYear(documentDate)}-${String(
-      this.getIsoWeekNumber(documentDate),
-    ).padStart(2, '0')}-${rdo.id.slice(0, 8).toUpperCase()}`;
+    return buildRdoDocumentCode(rdo.id, this.getRdoDocumentDate(rdo));
   }
 
-  private getIsoYear(date: Date): number {
-    const target = new Date(
-      Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()),
-    );
-    target.setUTCDate(target.getUTCDate() + 4 - (target.getUTCDay() || 7));
-    return target.getUTCFullYear();
-  }
-
-  private getIsoWeekNumber(date: Date): number {
-    const target = new Date(
-      Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()),
-    );
-    target.setUTCDate(target.getUTCDate() + 4 - (target.getUTCDay() || 7));
-    const yearStart = new Date(Date.UTC(target.getUTCFullYear(), 0, 1));
-    return Math.ceil(
-      ((target.getTime() - yearStart.getTime()) / 86400000 + 1) / 7,
-    );
+  private resolveValidationCode(
+    rdo: Pick<Rdo, 'id' | 'data' | 'created_at' | 'company_id'>,
+  ): Promise<string> {
+    return this.documentGovernanceService
+      .getFinalDocumentCode('rdo', rdo.id, rdo.company_id)
+      .then((storedCode) => storedCode || this.buildValidationCode(rdo));
   }
 
   private assertRdoSignaturesComplete(
