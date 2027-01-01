@@ -29,6 +29,7 @@ import {
 } from '../../infra/queue/default-job-options';
 import { ReportsService } from './reports.service';
 import { Authorize } from '../auth/authorize.decorator';
+import { getBrazilDateKey } from '../../shared/utils/document-calendar.util';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
 import { GenerateReportDto } from './dto/generate-report.dto';
@@ -124,12 +125,14 @@ export class ReportsController {
     @Request() req: { user: { company_id: string; userId: string } },
     @Query() query: MonthlyReportQueryDto,
   ) {
-    const now = new Date();
+    const [currentYear, currentMonth] = getBrazilDateKey()
+      .split('-')
+      .map(Number);
     return this.enqueueMonthlyReport(
       req.user.company_id,
       req.user.userId,
-      query.year ?? now.getFullYear(),
-      query.month ?? now.getMonth() + 1,
+      query.year ?? currentYear,
+      query.month ?? currentMonth,
     );
   }
 

@@ -33,6 +33,7 @@ import {
   DocumentRegistryEntry,
   DocumentRegistryStatus,
 } from './entities/document-registry.entity';
+import { getBrazilCivilDateKey } from '../../shared/utils/document-calendar.util';
 
 export type PublicDocumentDetail = {
   label: string;
@@ -590,7 +591,9 @@ async function buildTrainingPayload(
       entry.company_id,
       dataSource,
     ),
-    document_date: toIsoDate(training?.data_conclusao),
+    // Coluna com data e sem hora: à meia-noite UTC a página mostraria o dia
+    // anterior ao que está impresso no certificado.
+    document_date: toIsoDate(getBrazilCivilDateKey(training?.data_conclusao)),
     emitted_at: toIsoDate(training?.pdf_generated_at),
     valid_until: toIsoEndOfDaySaoPaulo(training?.data_vencimento),
     details: sanitizeDetails([

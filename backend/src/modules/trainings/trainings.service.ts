@@ -58,6 +58,12 @@ import {
 import { MetricsService } from '../../shared/observability/metrics.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import {
+  formatBrazilDate,
+  getBrazilCivilDateStartAsUtc,
+  isBrazilCivilDateExpired,
+  resolveBrazilCivilDateEndOfDay,
+} from '../../shared/utils/document-calendar.util';
+import {
   type RemovedSignatureEvidence,
   SignaturesService,
 } from '../signatures/signatures.service';
@@ -169,6 +175,12 @@ function toIsoDateOnly(value: Date | string | null | undefined): string {
     return value.slice(0, 10);
   }
   return value.toISOString().slice(0, 10);
+}
+
+function addUtcCalendarDays(date: Date, days: number): Date {
+  const result = new Date(date);
+  result.setUTCDate(result.getUTCDate() + days);
+  return result;
 }
 
 function getTrainingSignatureResetReasons(
@@ -1345,9 +1357,10 @@ export class TrainingsService {
   async findExpirySummary() {
     const scope = this.getSiteAccessScopeOrThrow();
     const tenantId = scope.companyId;
+    // O banco compara datas civis; a substituição compara instantes.
     const now = new Date();
-    const limitDate = new Date();
-    limitDate.setDate(now.getDate() + 30);
+    const today = getBrazilCivilDateStartAsUtc(now);
+    const limitDate = addUtcCalendarDays(today, 30);
 
     const supersessionSelect = {
       id: true,
@@ -1366,7 +1379,7 @@ export class TrainingsService {
         where: this.withUserSiteScope(
           {
             company_id: tenantId,
-            data_vencimento: LessThan(now),
+            data_vencimento: LessThan(today),
             user: { deletedAt: IsNull() },
           },
           scope,
@@ -1377,7 +1390,7 @@ export class TrainingsService {
         where: this.withUserSiteScope(
           {
             company_id: tenantId,
-            data_vencimento: Between(now, limitDate),
+            data_vencimento: Between(today, limitDate),
             user: { deletedAt: IsNull() },
           },
           scope,
@@ -1418,16 +1431,16 @@ export class TrainingsService {
     const scope = this.getSiteAccessScopeOrThrow();
     const tenantId = scope.companyId;
     const now = new Date();
-    const future = new Date();
-    future.setDate(now.getDate() + days);
+    const today = getBrazilCivilDateStartAsUtc(now);
+    const future = addUtcCalendarDays(today, days);
 
     const qb = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
       .leftJoin('training.company', 'company')
       .addSelect(companySummaryColumns('company'))
-      .where('training.data_vencimento BETWEEN :now AND :future', {
-        now,
+      .where('training.data_vencimento BETWEEN :today AND :future', {
+        today,
         future,
       });
 
@@ -1474,7 +1487,9 @@ export class TrainingsService {
       .leftJoinAndSelect('training.user', 'user')
       .leftJoin('training.company', 'company')
       .addSelect(companySummaryColumns('company'))
-      .where('training.data_vencimento < :now', { now })
+      .where('training.data_vencimento < :today', {
+        today: getBrazilCivilDateStartAsUtc(now),
+      })
       .andWhere('training.bloqueia_operacao_quando_vencido = :blocking', {
         blocking: true,
       });
@@ -1524,7 +1539,7 @@ export class TrainingsService {
     const trainings = await this.findByUserId(userId);
     const now = new Date();
     const expired = excludeSupersededTrainings(
-      trainings.filter((t) => new Date(t.data_vencimento) < now),
+      trainings.filter((t) => isBrazilCivilDateExpired(t.data_vencimento, now)),
       trainings,
       now,
     );
@@ -1580,24 +1595,23 @@ export class TrainingsService {
 
     const now = new Date();
     const rows = trainings.map((t) => {
-      const vencimento = t.data_vencimento ? new Date(t.data_vencimento) : null;
-      const status = !vencimento
+      const expirationEnd = resolveBrazilCivilDateEndOfDay(t.data_vencimento);
+      const status = !t.data_vencimento
         ? 'Sem validade'
-        : vencimento < now
+        : isBrazilCivilDateExpired(t.data_vencimento, now)
           ? 'Vencido'
-          : (vencimento.getTime() - now.getTime()) / (1000 * 60 * 60 * 24) <= 30
+          : expirationEnd &&
+              (expirationEnd.getTime() - now.getTime()) /
+                (1000 * 60 * 60 * 24) <=
+                30
             ? 'Vencendo em breve'
             : 'Em dia';
       return {
         'Código NR': t.nr_codigo ?? '',
         Nome: t.nome,
         Status: status,
-        'Data de Vencimento': vencimento
-          ? vencimento.toLocaleDateString('pt-BR')
-          : '',
-        'Data de Conclusão': t.data_conclusao
-          ? new Date(t.data_conclusao).toLocaleDateString('pt-BR')
-          : '',
+        'Data de Vencimento': formatBrazilDate(t.data_vencimento),
+        'Data de Conclusão': formatBrazilDate(t.data_conclusao),
         'Carga Horária (h)': t.carga_horaria ?? '',
         Funcionário: t.user?.nome ?? '',
       };

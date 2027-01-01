@@ -53,7 +53,10 @@ import {
 } from '../../shared/utils/offset-pagination.util';
 import { normalizeOptionalSearchQuery } from '../../shared/utils/query-normalization.util';
 import { escapeLikePattern } from '../../shared/utils/sql.util';
-import { coerceDocumentDate } from '../../shared/utils/document-calendar.util';
+import {
+  coerceDocumentDate,
+  formatBrazilDate,
+} from '../../shared/utils/document-calendar.util';
 import { detectMimeFromMagicBytes } from '../../shared/utils/detect-mime.util';
 import { sanitizePlainText } from '../../shared/utils/plain-text-sanitizer.util';
 import { FORENSIC_EVENT_TYPES } from '../forensic-trail/forensic-trail.constants';
@@ -2339,10 +2342,8 @@ export class NonConformitiesService {
       'Código NC': n.codigo_nc,
       Tipo: n.tipo ?? '',
       Status: n.status,
-      'Data de Identificação': n.data_identificacao
-        ? new Date(n.data_identificacao).toLocaleDateString('pt-BR')
-        : '',
-      'Criado em': new Date(n.created_at).toLocaleDateString('pt-BR'),
+      'Data de Identificação': formatBrazilDate(n.data_identificacao),
+      'Criado em': formatBrazilDate(n.created_at),
     }));
 
     return jsonToExcelBuffer(rows, 'Não Conformidades');
