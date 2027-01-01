@@ -15,12 +15,14 @@ alert() {
 
 notify() {
   local message="$1"
-  if [[ -n "${BACKUP_ALERT_WEBHOOK_URL:-}" ]]; then
-    curl --silent --fail --max-time 10 \
-      --header 'Content-Type: application/json' \
-      --data "{\"text\":\"SGS monitor alert: $message\"}" \
-      "$BACKUP_ALERT_WEBHOOK_URL" >/dev/null 2>&1 || true
+  if [[ -z "${BACKUP_ALERT_WEBHOOK_URL:-}" ]]; then
+    return 2
   fi
+
+  curl --silent --fail --max-time 10 \
+    --header 'Content-Type: application/json' \
+    --data "{\"text\":\"SGS monitor alert: $message\"}" \
+    "$BACKUP_ALERT_WEBHOOK_URL" >/dev/null 2>&1
 }
 
 disk_percent="$(df -P /var/lib/docker 2>/dev/null | awk 'NR == 2 { gsub(/%/, "", $5); print $5 }')"
@@ -83,8 +85,17 @@ fi
 if (( ${#alerts[@]} > 0 )); then
   alert_codes="$(printf '%s,' "${alerts[@]}")"
   alert_codes="${alert_codes%,}"
-  notify "$alert_codes"
+  channel_status=0
+  notify "$alert_codes" || channel_status=$?
+  if (( channel_status == 2 )); then
+    alert_codes="$alert_codes,monitor-alert-channel-missing"
+  elif (( channel_status != 0 )); then
+    alert_codes="$alert_codes,monitor-alert-channel-failed"
+  fi
   printf '[sgs-monitor] alerts=%s\n' "$alert_codes"
+  if (( channel_status != 0 )); then
+    exit 1
+  fi
 else
   printf '%s\n' '[sgs-monitor] status=ok'
 fi
