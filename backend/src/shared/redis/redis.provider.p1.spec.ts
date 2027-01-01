@@ -93,6 +93,15 @@ describe('Redis — Tier Separation (P1)', () => {
       expect(typeof redisBullMqProviderFactory.useFactory).toBe('function');
     });
 
+    it('mantém o cliente real do cache para reconexão e remove timeout do BullMQ', () => {
+      const src = readFileSync(join(__dirname, 'redis.provider.ts'), 'utf-8');
+
+      expect(src).toContain('keepRealClientOnBootstrapFailure: true');
+      expect(src).toContain('strictPolicy: false');
+      expect(src).toContain('commandTimeout: undefined');
+      expect(src).toContain('command-timeout:${commandTimeout}');
+    });
+
     it('não duplica o cliente em memória quando Redis está desabilitado', async () => {
       const fallbackClient = {} as Redis;
       const factory = redisBullMqProviderFactory.useFactory as (
@@ -116,11 +125,13 @@ describe('Redis — Tier Separation (P1)', () => {
   });
 
   describe('Wiring de compatibilidade', () => {
-    it('RedisService usa tier CACHE e AuthRedisService usa tier AUTH', () => {
+    it('RedisService usa o Redis principal e CacheRedisService usa CACHE', () => {
       const src = readFileSync(join(__dirname, 'redis.service.ts'), 'utf-8');
 
+      expect(src).toContain('REDIS_CLIENT');
       expect(src).toContain('REDIS_CLIENT_CACHE');
       expect(src).toContain('REDIS_CLIENT_AUTH');
+      expect(src).toContain('class CacheRedisService extends RedisService');
     });
   });
 });

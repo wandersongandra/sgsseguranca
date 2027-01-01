@@ -7,6 +7,7 @@ import {
   type DashboardQueryType,
 } from './dashboard-query.types';
 import { TenantService } from '../../shared/tenant/tenant.service';
+import { TrackWorkerProcess } from '../../infra/queue/worker-job-tracker';
 
 type DashboardRevalidateJobData = {
   companyId: string;
@@ -30,6 +31,7 @@ export class DashboardRevalidateProcessor extends WorkerHost {
     super();
   }
 
+  @TrackWorkerProcess('dashboard-revalidate')
   async process(job: Job<DashboardRevalidateJobData>): Promise<void> {
     const companyId = String(job.data?.companyId || '').trim();
     const queryType = job.data?.queryType;

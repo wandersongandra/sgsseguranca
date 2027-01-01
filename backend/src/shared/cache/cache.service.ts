@@ -3,11 +3,14 @@ import {
   Injectable,
   Inject,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { randomUUID } from 'node:crypto';
 import { RedisService } from '../redis/redis.service';
+import { REDIS_CLIENT_CACHE } from '../redis/redis.constants';
+import type { Redis } from 'ioredis';
 
 type ResettableCache = Cache & {
   clear?: () => Promise<void> | void;
@@ -42,31 +45,54 @@ export class CacheService {
   constructor(
     @Inject(CACHE_MANAGER) private cacheManager: Cache,
     private redisService: RedisService,
+    @Optional() @Inject(REDIS_CLIENT_CACHE) private cacheRedis?: Redis,
   ) {}
 
   /**
    * Get value from cache
    */
   async get<T>(key: string): Promise<T | undefined> {
-    return this.cacheManager.get<T>(key);
+    try {
+      return await this.cacheManager.get<T>(key);
+    } catch (error) {
+      this.logger.debug(
+        `Cache read treated as miss for key="${key}": ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return undefined;
+    }
   }
 
   /**
    * Set value in cache with TTL
    */
   async set<T>(key: string, value: T, ttlSeconds?: number): Promise<void> {
-    await this.cacheManager.set(
-      key,
-      value,
-      this.toCacheManagerTtlMs(ttlSeconds),
-    );
+    const ttlMs = this.toCacheManagerTtlMs(ttlSeconds);
+    try {
+      await this.cacheManager.set(key, value, ttlMs);
+    } catch (error) {
+      this.logger.debug(
+        `Cache write ignored for key="${key}": ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   /**
    * Delete value from cache
    */
   async del(key: string): Promise<void> {
-    await this.cacheManager.del(key);
+    try {
+      await this.cacheManager.del(key);
+    } catch (error) {
+      this.logger.debug(
+        `Cache delete ignored for key="${key}": ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   /**
@@ -74,10 +100,18 @@ export class CacheService {
    */
   async reset(): Promise<void> {
     const resettableCache = this.cacheManager as ResettableCache;
-    if (typeof resettableCache.clear === 'function') {
-      await Promise.resolve(resettableCache.clear());
-    } else if (typeof resettableCache.reset === 'function') {
-      await Promise.resolve(resettableCache.reset());
+    try {
+      if (typeof resettableCache.clear === 'function') {
+        await Promise.resolve(resettableCache.clear());
+      } else if (typeof resettableCache.reset === 'function') {
+        await Promise.resolve(resettableCache.reset());
+      }
+    } catch (error) {
+      this.logger.debug(
+        `Cache reset ignored: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
     }
   }
 
@@ -205,7 +239,21 @@ export class CacheService {
    * Invalidate cache by pattern (requires Redis)
    */
   async invalidatePattern(pattern: string): Promise<void> {
-    await this.redisService.deleteByPattern(pattern);
+    const cacheClient = this.cacheRedis ?? this.redisService.getClient();
+    let cursor = '0';
+    do {
+      const [nextCursor, keys] = await cacheClient.scan(
+        cursor,
+        'MATCH',
+        pattern,
+        'COUNT',
+        500,
+      );
+      cursor = nextCursor;
+      if (keys.length) {
+        await cacheClient.unlink(...keys);
+      }
+    } while (cursor !== '0');
   }
 
   /**

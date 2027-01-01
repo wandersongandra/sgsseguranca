@@ -4,7 +4,6 @@ import { WorkerHost } from '@nestjs/bullmq';
 import type { Redis } from 'ioredis';
 import { DataSource } from 'typeorm';
 import { REDIS_CLIENT_BULLMQ } from '../redis/redis.constants';
-import { RedisService } from '../redis/redis.service';
 import { WorkerHeartbeatReporterService } from '../redis/worker-heartbeat-reporter.service';
 
 export const WORKER_READINESS_TIMEOUT_MS = 2_000;
@@ -17,7 +16,6 @@ export class WorkerReadinessService {
 
   constructor(
     @Inject(REDIS_CLIENT_BULLMQ) private readonly queueClient: Redis,
-    private readonly redisService: RedisService,
     private readonly dataSource: DataSource,
     private readonly discovery: DiscoveryService,
     private readonly heartbeat: WorkerHeartbeatReporterService,
@@ -65,11 +63,9 @@ export class WorkerReadinessService {
   }
 
   private async checkDependencies(): Promise<boolean> {
-    const cacheClient = this.redisService.getClient();
     if (
       !this.dataSource.isInitialized ||
       this.queueClient.status !== 'ready' ||
-      cacheClient.status !== 'ready' ||
       this.processors.length === 0
     ) {
       return false;
@@ -77,7 +73,6 @@ export class WorkerReadinessService {
 
     const checks = await Promise.allSettled([
       this.queueClient.ping().then((value) => value === 'PONG'),
-      cacheClient.ping().then((value) => value === 'PONG'),
       this.dataSource.query('SELECT 1').then(() => true),
       ...this.processors.map(async (processor) => {
         const worker = processor.worker;

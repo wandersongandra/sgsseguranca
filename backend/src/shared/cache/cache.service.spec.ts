@@ -16,6 +16,21 @@ describe('CacheService', () => {
     );
   });
 
+  it('trata falha do cache como miss sem propagar 5xx ao fluxo de negócio', async () => {
+    const cacheManager = {
+      get: jest.fn().mockRejectedValue(new Error('cache offline')),
+      set: jest.fn().mockRejectedValue(new Error('cache offline')),
+      del: jest.fn().mockRejectedValue(new Error('cache offline')),
+    };
+    const service = new CacheService(cacheManager as never, {} as never);
+
+    await expect(service.get('cache-key')).resolves.toBeUndefined();
+    await expect(
+      service.set('cache-key', { ok: true }),
+    ).resolves.toBeUndefined();
+    await expect(service.del('cache-key')).resolves.toBeUndefined();
+  });
+
   it('libera lock distribuído somente com o token do proprietário', async () => {
     const cacheManager = {
       get: jest.fn().mockResolvedValue(undefined),
