@@ -866,7 +866,9 @@ export class RbacService {
       return 0;
     }
 
-    return Math.min(Math.floor(raw), 120) * 1000;
+    // Trocar o perfil ou as permissões só limpa a memória deste processo. Nos
+    // outros, a permissão antiga dura no máximo isto.
+    return Math.min(Math.floor(raw), 60) * 1000;
   }
 
   private logAccessResolution(
