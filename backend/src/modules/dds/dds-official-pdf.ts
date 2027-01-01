@@ -881,7 +881,12 @@ export async function generateOfficialDdsPdf(
 
   const doc = options?.docFactory
     ? options.docFactory()
-    : new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    : new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4',
+        compress: true,
+      });
   options?.onDocCreated?.(doc);
   applyStandardWinAnsiFallback(doc);
 

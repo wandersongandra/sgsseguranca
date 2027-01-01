@@ -477,7 +477,7 @@ describe('MedicalExamsService', () => {
     );
     expect(created.exposicao_anexo_v).toBe('substancia_quimica_cancerigena');
 
-    repository.findOne.mockResolvedValueOnce(
+    repository.findOne.mockResolvedValue(
       makeExam({ exposicao_anexo_v: 'nenhuma' }),
     );
     const updated = await service.update(EXAM_ID, {
@@ -636,7 +636,7 @@ describe('MedicalExamsService', () => {
       privilegedDb,
     );
 
-    repository.findOne.mockResolvedValueOnce(
+    repository.findOne.mockResolvedValue(
       makeExam({
         id: EXAM_ID,
         user_id: 'erased-user-1',
@@ -670,7 +670,7 @@ describe('MedicalExamsService', () => {
     // Corrige de volta para nenhuma
     queryMock.mockClear();
     withRequiredPrivilegedClient.mockClear();
-    repository.findOne.mockResolvedValueOnce(
+    repository.findOne.mockResolvedValue(
       makeExam({
         id: EXAM_ID,
         user_id: 'erased-user-1',
@@ -690,7 +690,7 @@ describe('MedicalExamsService', () => {
     withRequiredPrivilegedClient.mockRejectedValueOnce(
       new Error('Conexão privilegiada indisponível'),
     );
-    repository.findOne.mockResolvedValueOnce(
+    repository.findOne.mockResolvedValue(
       makeExam({
         id: EXAM_ID,
         user_id: 'erased-user-1',

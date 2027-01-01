@@ -64,6 +64,7 @@ import { MetricsService } from '../../shared/observability/metrics.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { SignaturesService } from '../signatures/signatures.service';
 import { companySummaryColumns } from '../companies/company-summary.select';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
 
 type CatPdfAvailability =
   'ready' | 'registered_without_signed_url' | 'not_emitted';
@@ -422,6 +423,7 @@ export class CatsService {
         ? { worker_id: updateDto.worker_id }
         : {}),
     });
+    dropStaleRelations(cat);
 
     // Sem isto, um `attachPdf`/fechamento confirmado entre a leitura e este
     // `save` seria desfeito (o `save` reverte as colunas para os valores
@@ -453,7 +455,7 @@ export class CatsService {
         return persisted;
       },
     );
-    return saved;
+    return this.findOne(saved.id);
   }
 
   async startInvestigation(

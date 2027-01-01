@@ -5,6 +5,7 @@ import request from 'supertest';
 import { DataSource, Repository } from 'typeorm';
 import * as cookieParserModule from 'cookie-parser';
 import { AllExceptionsFilter } from '../../src/shared/filters/http-exception.filter';
+import { failOnStaleRelations } from '../setup/stale-relation-guard';
 import { bootstrapBackendTestEnvironment } from '../setup/test-env';
 import { Company } from '../../src/modules/companies/entities/company.entity';
 import { Site } from '../../src/modules/sites/entities/site.entity';
@@ -20,6 +21,7 @@ import {
 import type { Redis } from 'ioredis';
 
 bootstrapBackendTestEnvironment();
+failOnStaleRelations();
 
 export type TenantKey = 'tenantA' | 'tenantB';
 

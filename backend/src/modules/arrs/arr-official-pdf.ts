@@ -57,7 +57,12 @@ export async function generateOfficialArrPdf(
   generatedAt: string,
   options?: OfficialArrPdfOptions,
 ): Promise<Buffer> {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
   const ctx: StandardPdfContext = { doc, y: STANDARD_PDF.contentTopY };
 
   const company = arr.company as

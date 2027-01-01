@@ -497,7 +497,7 @@ describe('ServiceOrdersService', () => {
     });
 
     it('update sem site_id mantém a OS na obra em que está', async () => {
-      repository.findOne.mockResolvedValueOnce({
+      repository.findOne.mockResolvedValue({
         id: 'os-99',
         company_id: 'company-1',
         site_id: 'obra-b',
@@ -633,7 +633,7 @@ describe('ServiceOrdersService', () => {
         sitesRepository as unknown as Repository<Site>,
       );
 
-      repository.findOne.mockResolvedValueOnce({
+      repository.findOne.mockResolvedValue({
         id: 'os-1',
         company_id: 'company-1',
         site_id: 'site-removed',

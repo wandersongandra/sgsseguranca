@@ -130,6 +130,7 @@ import { PublicValidationGrantService } from '../../shared/services/public-valid
 import { findRemovedPeople } from '../users/document-people';
 import { Site } from '../sites/entities/site.entity';
 import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
 
 type ChecklistPdfAccessAvailability = GovernedPdfAccessAvailability;
 type ChecklistPdfAccessResponse = GovernedPdfAccessResponseDto;
@@ -2736,7 +2737,7 @@ export class ChecklistsService {
         await this.assertChecklistContentMutable(checklist);
         const persisted: Checklist = await manager
           .getRepository(Checklist)
-          .save(checklist);
+          .save(dropStaleRelations(checklist));
         // As assinaturas atestam o conteúdo anterior: a invalidação confirma
         // junto com a mudança que a motivou, nunca depois dela.
         const materialChanged =
@@ -2787,7 +2788,7 @@ export class ChecklistsService {
       removedGovernedPhotos: removedPhotoEntries.length,
     });
 
-    return this.toChecklistResponse(saved);
+    return this.toChecklistResponse(await this.findOneEntity(saved.id));
   }
 
   async remove(id: string): Promise<void> {
@@ -3310,6 +3311,7 @@ export class ChecklistsService {
       orientation: 'portrait',
       unit: 'mm',
       format: 'a4',
+      compress: true,
     });
     const ctx: StandardPdfContext = { doc, y: STANDARD_PDF.contentTopY };
 

@@ -10,6 +10,7 @@ import {
 import { PublicValidationGrant } from '../../shared/entities/public-validation-grant.entity';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { TenantService } from '../../shared/tenant/tenant.service';
+import { extractPdfText } from '../../../test/helpers/pdf-text';
 import { DossiersService } from './dossiers.service';
 
 describe('DossiersService PDF — Variant B & R14 parity (T1)', () => {
@@ -155,16 +156,10 @@ describe('DossiersService PDF — Variant B & R14 parity (T1)', () => {
     expect(buffer.length).toBeGreaterThan(2000);
 
     // Validade derivada continua impressa como texto e o fechamento/rodapé
-    // seguem o mesmo desenho do dossiê do frontend (R14).
-    // jsPDF grava os fluxos de conteúdo sem compressão: lê os literais (… ) Tj.
-    const raw = buffer.toString('latin1');
-    const text = Array.from(raw.matchAll(/\((?:\\.|[^\\)])*\)\s*Tj/g))
-      .map((match) =>
-        match[0]
-          .slice(1, match[0].lastIndexOf(')'))
-          .replace(/\\([()\\])/g, '$1'),
-      )
-      .join('\n');
+    // seguem o mesmo desenho do dossiê do frontend (R14). A leitura passa
+    // pelo parser do PDF para continuar válida quando os streams estão
+    // comprimidos.
+    const text = await extractPdfText(buffer);
     const lines = text.split('\n').map((line) => line.trim());
     expect(lines).not.toContain('CRITICIDADE');
     expect(lines).not.toContain('VALIDADE');
@@ -393,10 +388,11 @@ describe('DossiersService PDF — Variant B & R14 parity (T1)', () => {
       });
 
     const { buffer } = await service.generateEmployeeDossier('user-raw');
-    const raw = buffer.toString('latin1');
-    expect(raw).not.toContain(rawUuid);
-    expect(raw).not.toContain('EMP-001');
-    expect(raw).not.toContain('SITE-001');
+    const text = await extractPdfText(buffer);
+    expect(text).toContain('Colaborador Sem Empresa');
+    expect(text).not.toContain(rawUuid);
+    expect(text).not.toContain('EMP-001');
+    expect(text).not.toContain('SITE-001');
   });
 
   it('drawStandardMetadataGrid never leaves a single widow row on a continuation page', () => {

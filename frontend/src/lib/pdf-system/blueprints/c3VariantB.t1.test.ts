@@ -10,6 +10,7 @@ import {
 } from "../index";
 import type { Arr } from "@/services/arrsService";
 import type { CatRecord } from "@/services/catsService";
+import { extractPdfText } from "../../../../tests/helpers/pdf-text";
 
 function extractJsPdfText(doc: jsPDF): string {
   const internal = doc.internal as unknown as {
@@ -27,10 +28,6 @@ function extractJsPdfText(doc: jsPDF): string {
     }
   }
   return chunks.join("\n");
-}
-
-function decodeBase64PdfAscii(base64: string): string {
-  return Buffer.from(base64, "base64").toString("latin1");
 }
 
 describe("Wave C3 Variant B — T1, anti-ID, R13 AI notice & CAT/ARR carry-over", () => {
@@ -76,14 +73,14 @@ describe("Wave C3 Variant B — T1, anti-ID, R13 AI notice & CAT/ARR carry-over"
     );
 
     expect(result?.base64).toBeTruthy();
-    const raw = decodeBase64PdfAscii(result!.base64);
-    expect(raw).toContain("12.345.678/0001-99");
-    expect(raw).toContain("Unidade Sint");
-    expect(raw).not.toContain("EMP-999");
-    expect(raw).not.toContain("VALIDADE");
+    const text = await extractPdfText(result!.base64);
+    expect(text).toContain("12.345.678/0001-99");
+    expect(text).toContain("Unidade Sint");
+    expect(text).not.toContain("EMP-999");
+    expect(text).not.toContain("VALIDADE");
   });
 
-  it("Monthly report renders Variant B, CNPJ, verbatim analysis, zero banned copy, and no raw IDs", () => {
+  it("Monthly report renders Variant B, CNPJ, verbatim analysis, zero banned copy, and no raw IDs", async () => {
     const analysisText =
       "Análise verbatim do período com recomendações técnicas de campo.";
     const result = generateMonthlyReportPdf(
@@ -109,12 +106,12 @@ describe("Wave C3 Variant B — T1, anti-ID, R13 AI notice & CAT/ARR carry-over"
     );
 
     expect(result?.base64).toBeTruthy();
-    const raw = decodeBase64PdfAscii(result!.base64);
-    expect(raw).toContain("12.345.678/0001-99");
-    expect(raw).not.toContain("550e8400-e29b-41d4-a716-446655440000");
-    expect(raw).not.toContain("EXECUTIVO");
-    expect(raw).not.toContain("CRITICIDADE");
-    expect(raw).not.toContain("VALIDADE");
+    const text = await extractPdfText(result!.base64);
+    expect(text).toContain("12.345.678/0001-99");
+    expect(text).not.toContain("550e8400-e29b-41d4-a716-446655440000");
+    expect(text).not.toContain("EXECUTIVO");
+    expect(text).not.toContain("CRITICIDADE");
+    expect(text).not.toContain("VALIDADE");
   });
 
   it("Carry-over fixes: archived ARR prints Nível de risco from nivel_risco (never Arquivado) and CAT omits duplicate Criticidade", async () => {
