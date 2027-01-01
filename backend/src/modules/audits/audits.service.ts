@@ -7,11 +7,17 @@ import {
   Logger,
   NotFoundException,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import { Readable } from 'node:stream';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import { Audit } from './entities/audit.entity';
-import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
+import {
+  lockAndAssertRowVersion,
+  StaleEntityVersionException,
+} from '../../shared/database/row-version.util';
+import { Company } from '../companies/entities/company.entity';
 import { CreateAuditDto } from './dto/create-audit.dto';
 import { UpdateAuditDto } from './dto/create-audit.dto';
 import { User } from '../users/entities/user.entity';
@@ -54,6 +60,9 @@ import {
   coerceDocumentDate,
   getDocumentIsoCalendar,
 } from '../../shared/utils/document-calendar.util';
+import { buildPublicValidationUrl } from '../../shared/security/public-app-origin.util';
+import { extractInlineLogoDataUrl } from '../../shared/services/pdf-standard-jspdf';
+import { generateOfficialAuditPdf } from './audit-official-pdf';
 import { SignaturesService } from '../signatures/signatures.service';
 import {
   COMPANY_SUMMARY_SELECT,
@@ -97,8 +106,158 @@ export class AuditsService {
     @Optional()
     @InjectRepository(Site)
     private readonly sitesRepository?: Repository<Site>,
+    @Optional()
+    @InjectRepository(Company)
+    private readonly companiesRepository?: Repository<Company>,
   ) {
     this.tenantRepo = tenantRepositoryFactory.wrap(this.auditsRepository);
+  }
+
+  private buildAuditDocumentCode(
+    audit: Pick<Audit, 'id' | 'data_auditoria' | 'created_at'>,
+  ): string {
+    const documentDate =
+      coerceDocumentDate(audit.data_auditoria) ||
+      coerceDocumentDate(audit.created_at) ||
+      new Date();
+    const calendar = getDocumentIsoCalendar(documentDate);
+    const year = calendar?.isoYear ?? documentDate.getUTCFullYear();
+    const week = String(calendar?.isoWeek ?? 1).padStart(2, '0');
+    return `AUD-${year}-${week}-${audit.id.slice(0, 8).toUpperCase()}`;
+  }
+
+  private async resolveAuditDocumentCode(
+    audit: Pick<Audit, 'id' | 'data_auditoria' | 'created_at' | 'company_id'>,
+  ): Promise<string> {
+    const storedCode =
+      await this.documentGovernanceService.getFinalDocumentCode(
+        'audit',
+        audit.id,
+        audit.company_id,
+      );
+    return storedCode || this.buildAuditDocumentCode(audit);
+  }
+
+  private async resolveAuditCompanyLogoDataUrl(
+    audit: Audit,
+    strict: boolean,
+  ): Promise<string | null> {
+    let companyLogo: Pick<
+      Company,
+      'logo_storage_key' | 'logo_content_type' | 'logo_url'
+    > | null = audit.company ?? null;
+
+    if (this.companiesRepository && audit.company_id) {
+      const loaded = await this.companiesRepository.findOne({
+        where: { id: audit.company_id },
+        select: {
+          id: true,
+          logo_storage_key: true,
+          logo_content_type: true,
+          logo_url: true,
+        },
+      });
+      if (loaded) {
+        companyLogo = loaded;
+      }
+    }
+
+    const logoKey = companyLogo?.logo_storage_key;
+    if (logoKey) {
+      try {
+        const buffer = await this.documentStorageService.downloadFileBuffer(
+          this.documentStorageService.referenceForExistingObject(
+            logoKey,
+            { resourceType: 'company', resourceId: audit.company_id },
+            'p1-document-storage-downloadFileBuffer',
+          ),
+        );
+        if (!buffer?.length) {
+          throw new Error('Logo vazio retornado pelo storage.');
+        }
+        const mimeType = companyLogo?.logo_content_type?.includes('png')
+          ? 'image/png'
+          : 'image/jpeg';
+        return `data:${mimeType};base64,${buffer.toString('base64')}`;
+      } catch (error) {
+        if (strict) {
+          this.logger.warn({
+            event: 'audit_company_logo_unavailable',
+            auditId: audit.id,
+            companyId: audit.company_id,
+            errorMessage:
+              error instanceof Error ? error.message : String(error),
+          });
+          throw new ServiceUnavailableException(
+            'Não foi possível carregar o logo da empresa para emitir o PDF final da auditoria.',
+          );
+        }
+      }
+    }
+
+    const inline = extractInlineLogoDataUrl(companyLogo?.logo_url);
+    if (!inline) return null;
+    const mimeType = inline.format === 'PNG' ? 'image/png' : 'image/jpeg';
+    return `data:${mimeType};base64,${inline.base64}`;
+  }
+
+  private assertChecklistEvidencesReadable(audit: Audit): void {
+    for (const answer of audit.checklist_respostas ?? []) {
+      for (const evidence of answer.evidences ?? []) {
+        const dataUrl = String(evidence?.dataUrl ?? '').trim();
+        if (!dataUrl) {
+          throw new ServiceUnavailableException(
+            'Uma evidência fotográfica do checklist está indisponível para emissão do PDF final da auditoria.',
+          );
+        }
+        const match = /^data:image\/(?:png|jpeg|jpg|webp);base64,(.+)$/i.exec(
+          dataUrl,
+        );
+        if (!match?.[1]) {
+          throw new ServiceUnavailableException(
+            'Uma evidência fotográfica do checklist está em formato inválido para emissão do PDF final da auditoria.',
+          );
+        }
+        const decoded = Buffer.from(match[1], 'base64');
+        if (!decoded.length) {
+          throw new ServiceUnavailableException(
+            'Uma evidência fotográfica do checklist está vazia e impede a emissão do PDF final da auditoria.',
+          );
+        }
+      }
+    }
+  }
+
+  private async issueAuditFinalValidationTokenOrThrow(
+    audit: Audit,
+    documentCode: string,
+  ): Promise<string> {
+    let token: string | null = null;
+    try {
+      token = await this.publicValidationGrantService.issueToken({
+        code: documentCode,
+        companyId: audit.company_id,
+        portal: 'audit_public_validation',
+        documentId: audit.id,
+      });
+    } catch (error) {
+      this.logger.warn({
+        event: 'audit_final_validation_token_unavailable',
+        auditId: audit.id,
+        companyId: audit.company_id,
+        errorMessage: error instanceof Error ? error.message : String(error),
+      });
+      throw new ServiceUnavailableException(
+        'Serviço de validação pública indisponível para emitir o PDF final da auditoria.',
+      );
+    }
+
+    if (!token?.trim()) {
+      throw new ServiceUnavailableException(
+        'Token de validação pública indisponível para emitir o PDF final da auditoria.',
+      );
+    }
+    return token.trim();
   }
 
   /**
@@ -111,22 +270,7 @@ export class AuditsService {
     companyId: string,
   ): Promise<{ documentCode: string; token: string | null }> {
     const audit = await this.findOne(id, companyId);
-    const documentDate =
-      coerceDocumentDate(audit.data_auditoria) ||
-      coerceDocumentDate(audit.created_at) ||
-      new Date();
-    const storedCode =
-      await this.documentGovernanceService.getFinalDocumentCode(
-        'audit',
-        audit.id,
-        audit.company_id,
-      );
-    const calendar = getDocumentIsoCalendar(documentDate);
-    const documentCode =
-      storedCode ||
-      `AUD-${calendar?.isoYear ?? documentDate.getUTCFullYear()}-${String(
-        calendar?.isoWeek ?? 1,
-      ).padStart(2, '0')}-${audit.id.slice(0, 8).toUpperCase()}`;
+    const documentCode = await this.resolveAuditDocumentCode(audit);
     let token: string | null = null;
 
     try {
@@ -689,13 +833,108 @@ export class AuditsService {
     });
   }
 
+  async generateFinalPdf(
+    id: string,
+    companyId: string,
+    userId?: string,
+  ): Promise<AuditPdfAccessResponse & { generated: boolean }> {
+    const audit = await this.findOne(id, companyId);
+    const renderedVersion = audit.row_version;
+    if (audit.pdf_file_key) {
+      return {
+        ...(await this.getPdfAccess(id, companyId)),
+        generated: false,
+      };
+    }
+    if (!audit.site_id) {
+      throw new BadRequestException(
+        'Auditoria sem obra/setor vinculado não pode receber PDF final.',
+      );
+    }
+
+    const logoDataUrl = await this.resolveAuditCompanyLogoDataUrl(audit, true);
+    this.assertChecklistEvidencesReadable(audit);
+    const documentCode = await this.resolveAuditDocumentCode(audit);
+    const token = await this.issueAuditFinalValidationTokenOrThrow(
+      audit,
+      documentCode,
+    );
+    const validationUrl = buildPublicValidationUrl(documentCode, token);
+    const { buffer, filename } = await generateOfficialAuditPdf(audit, {
+      code: documentCode,
+      validationUrl,
+      isDraft: false,
+      logoDataUrl,
+      generatedAt: new Date(),
+    });
+
+    const generatedFile: Express.Multer.File = {
+      fieldname: 'file',
+      originalname: filename,
+      encoding: '7bit',
+      mimetype: 'application/pdf',
+      size: buffer.length,
+      destination: '',
+      filename,
+      path: '',
+      buffer,
+      stream: Readable.from(buffer),
+    };
+
+    try {
+      await this.attachPdf(id, companyId, generatedFile, userId, {
+        expectedRowVersion: renderedVersion,
+      });
+      return {
+        ...(await this.getPdfAccess(id, companyId)),
+        generated: true,
+      };
+    } catch (error) {
+      const latest = await this.findOne(id, companyId).catch(() => null);
+      if (latest?.pdf_file_key) {
+        return {
+          ...(await this.getPdfAccess(id, companyId)),
+          generated: false,
+        };
+      }
+      throw error;
+    }
+  }
+
+  async generateDraftPdf(
+    id: string,
+    companyId: string,
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const audit = await this.findOne(id, companyId);
+    if (audit.pdf_file_key) {
+      throw new ConflictException(
+        'Esta auditoria já possui PDF final emitido. Acesse o documento oficial em vez de gerar rascunho.',
+      );
+    }
+    const logoDataUrl = await this.resolveAuditCompanyLogoDataUrl(audit, false);
+    return generateOfficialAuditPdf(audit, {
+      code: await this.resolveAuditDocumentCode(audit),
+      isDraft: true,
+      logoDataUrl,
+      generatedAt: new Date(),
+    });
+  }
+
   async attachPdf(
     id: string,
     companyId: string,
     file: Express.Multer.File,
     userId?: string,
+    options?: { expectedRowVersion?: number },
   ): Promise<{ fileKey: string; folderPath: string; originalName: string }> {
     const audit = await this.findOne(id, companyId);
+    const expectedVersion = options?.expectedRowVersion ?? audit.row_version;
+    if (
+      typeof options?.expectedRowVersion === 'number' &&
+      audit.row_version !== options.expectedRowVersion
+    ) {
+      throw new StaleEntityVersionException('A auditoria');
+    }
     if (audit.pdf_file_key) {
       throw new BadRequestException(
         'Esta auditoria já possui PDF final anexado. Gere uma nova auditoria para substituir o documento.',
@@ -734,6 +973,7 @@ export class AuditsService {
         entityId: audit.id,
         title: audit.titulo || 'Auditoria',
         documentDate: audit.data_auditoria || audit.created_at,
+        documentCode: await this.resolveAuditDocumentCode(audit),
         fileKey: key,
         folderPath: folder,
         originalName: file.originalname,
@@ -741,13 +981,28 @@ export class AuditsService {
         createdBy: userId || undefined,
         fileBuffer: file.buffer,
         persistEntityMetadata: async (manager, computedHash) => {
-          await manager.getRepository(Audit).update(id, {
-            pdf_file_key: key,
-            pdf_folder_path: folder,
-            pdf_original_name: file.originalname,
-            pdf_file_hash: computedHash,
-            pdf_generated_at: new Date(),
-          });
+          await lockAndAssertRowVersion(
+            manager,
+            Audit,
+            audit.id,
+            expectedVersion,
+            'A auditoria',
+          );
+          const updateResult = await manager.getRepository(Audit).update(
+            { id, pdf_file_key: IsNull() },
+            {
+              pdf_file_key: key,
+              pdf_folder_path: folder,
+              pdf_original_name: file.originalname,
+              pdf_file_hash: computedHash,
+              pdf_generated_at: new Date(),
+            },
+          );
+          if (updateResult.affected !== 1) {
+            throw new ConflictException(
+              'Esta auditoria já possui PDF final anexado.',
+            );
+          }
         },
       });
     } catch (error) {

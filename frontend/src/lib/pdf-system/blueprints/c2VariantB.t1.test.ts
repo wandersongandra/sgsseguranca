@@ -14,7 +14,6 @@ import {
 import { drawMetadataGrid } from "../components";
 import { drawTrainingBlueprint } from "./trainingBlueprint";
 import { drawCatBlueprint } from "./catBlueprint";
-import { drawAuditBlueprint } from "./auditBlueprint";
 import { drawDossierBlueprint } from "./dossierBlueprint";
 
 function createRecordingDoc() {
@@ -310,61 +309,8 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
     expect(printed).toContain(formatDateTime("2026-05-10T14:30:00.000Z"));
   });
 
-  it("Audit and Dossiers (Employee + Site) render CNPJ, status, accents and no banned copy", async () => {
-    const { doc: auditDoc, calls: auditCalls } = createRecordingDoc();
-    const auditCtx = createPdfContext(auditDoc, "compliance");
-    auditCtx.y = applyInstitutionalDocumentHeader(auditCtx, {
-      title: "RELATÓRIO DE AUDITORIA",
-      subtitle: "",
-      code: "AUD-2026-001",
-      codeLabel: "Código",
-      date: "10/05/2026",
-      dateLabel: "Data",
-      status: "Emitido",
-      version: "1",
-      company: "EMPRESA SINTÉTICA LTDA",
-      site: "Obra Norte",
-    });
-    await drawAuditBlueprint(
-      auditCtx,
-      autoTable as never,
-      {
-        id: "aud-1",
-        titulo: "Auditoria Interna NR-1",
-        data_auditoria: "2026-05-10",
-        tipo_auditoria: "Interna",
-        company_id: "emp-1",
-        company: {
-          razao_social: "EMPRESA SINTÉTICA LTDA",
-          cnpj: "12.345.678/0001-99",
-        },
-        site_id: "site-1",
-        site: { nome: "Obra Norte" },
-        auditor_id: "usr-1",
-        auditor: { nome: "Auditor Sintético" },
-        resultados_nao_conformidades: [
-          {
-            descricao: "Falta de bloqueio",
-            requisito: "NR-12",
-            evidencia: "Inspeção local",
-            classificacao: "Alta",
-          },
-        ],
-        plano_acao: [],
-      } as never,
-      "AUD-2026-001",
-      "https://app.sgsseguranca.com.br/validar/AUD-2026-001",
-      { statusLabel: "Emitido" },
-    );
-    const auditText = allPrintedText(auditCalls);
-    expect(auditText).toContain("12.345.678/0001-99");
-    expect(auditText).toContain("Emitido");
-    expect(auditText).toContain("Falta de bloqueio");
-    expect(auditText).not.toContain("CRITICIDADE");
-    expect(auditText).not.toContain("VALIDADE");
-    expect(auditText).toContain("Interna");
-    expect(auditText).toContain(formatDate("2026-05-10"));
-
+  it("Dossiers (Employee + Site) render CNPJ, status, accents and no banned copy", async () => {
+    // Audit assertions moved to backend/src/modules/audits/audit-official-pdf.spec.ts
     const { doc: empDoc, calls: empCalls } = createRecordingDoc();
     const empCtx = createPdfContext(empDoc, "compliance");
     empCtx.y = applyInstitutionalDocumentHeader(empCtx, {
@@ -520,34 +466,7 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
     const rawUuid = "550e8400-e29b-41d4-a716-446655440000";
     const rawSiteUuid = "660e8400-e29b-41d4-a716-446655440111";
 
-    // Audit with missing company object and ID-shaped site name
-    const { doc: audDoc, calls: audCalls } = createRecordingDoc();
-    const audCtx = createPdfContext(audDoc, "compliance");
-    await drawAuditBlueprint(
-      audCtx,
-      autoTable as never,
-      {
-        id: "aud-raw-id",
-        titulo: "Auditoria sem razão social",
-        data_auditoria: "2026-05-10",
-        tipo_auditoria: "Interna",
-        company_id: "EMP-001",
-        company: { razao_social: rawUuid },
-        site_id: "SITE-001",
-        site: { nome: rawSiteUuid },
-        auditor_id: "USR-001",
-        auditor: { nome: "Auditor Teste" },
-        resultados_nao_conformidades: [],
-        plano_acao: [],
-      } as never,
-      "AUD-2026-RAW",
-      "https://app.sgsseguranca.com.br/validar/AUD-2026-RAW",
-    );
-    const audPrinted = allPrintedText(audCalls);
-    expect(audPrinted).not.toContain("EMP-001");
-    expect(audPrinted).not.toContain("SITE-001");
-    expect(audPrinted).not.toContain(rawUuid);
-    expect(audPrinted).not.toContain(rawSiteUuid);
+    // Audit raw-ID assertion moved to backend/src/modules/audits/audit-official-pdf.spec.ts
 
     // Training with missing company relation (only company_id)
     const { doc: trnDoc, calls: trnCalls } = createRecordingDoc();
@@ -600,70 +519,5 @@ describe("Wave C2 Variant B — T1 content, accents, CNPJ, parity & no-widow-row
     expect(catPrinted).not.toContain("SITE-001");
   });
 
-  it("Audit fits cleanly in 2 pages with verification block on page 2", async () => {
-    const { doc, calls } = createRecordingDoc();
-    const ctx = createPdfContext(doc, "compliance");
-    ctx.decoratePage = (c) =>
-      applyInstitutionalDocumentHeader(c, {
-        title: "RELATÓRIO DE AUDITORIA DE SST",
-        subtitle: "",
-        code: "AUD-2026-001",
-        codeLabel: "Código",
-        date: "20/12/2026",
-        dateLabel: "Data",
-        status: "Emitido",
-        version: "1",
-        company: "Empresa Fictícia de Teste",
-      });
-    ctx.y = ctx.decoratePage(ctx) ?? ctx.y;
-    await drawAuditBlueprint(
-      ctx,
-      autoTable as never,
-      {
-        id: "aud-homolog-001",
-        titulo: "Auditoria interna de SST",
-        data_auditoria: "2026-12-20T00:00:00.000Z",
-        tipo_auditoria: "Interna",
-        company_id: "EMP-001",
-        company: {
-          razao_social: "Empresa Fictícia de Teste",
-          cnpj: "12.345.678/0001-99",
-        },
-        site_id: "SITE-001",
-        site: { nome: "Unidade Sintética Norte" },
-        auditor_id: "USR-005",
-        auditor: { nome: "Pessoa Fictícia 01" },
-        representantes_empresa: "Responsável Sintético 01; Pessoa Fictícia 02",
-        objetivo: "Verificar conformidade documental e operacional das atividades criticas.",
-        escopo: "APR, PT, checklists e praticas de campo em frente ativa.",
-        metodologia: "Auditoria documental, observacao de campo e entrevistas.",
-        resultados_nao_conformidades: [
-          {
-            descricao: "Barreiras de isolamento incompletas",
-            requisito: "NR-35 / procedimento interno",
-            evidencia: "Frente em altura com circulacao adjacente",
-            classificacao: "Grave",
-          },
-        ],
-        plano_acao: [
-          {
-            item: "NC-2026-009",
-            acao: "Completar isolamento e padronizar kit de segregacao",
-            responsavel: "Responsável Sintético 01",
-            prazo: "7 dias",
-            status: "Em andamento",
-          },
-        ],
-        conclusao:
-          "A operacao demonstra maturidade parcial, com necessidade de reforco em controles coletivos e disciplina operacional.",
-      } as never,
-      "AUD-2026-001",
-      "https://app.sgsseguranca.com.br/validar/AUD-2026-001",
-    );
-    expect(doc.getNumberOfPages()).toBe(2);
-    const verificationOnPage2 = calls.some(
-      (c) => c.page === 2 && c.text.includes("VERIFICAÇÃO DO DOCUMENTO"),
-    );
-    expect(verificationOnPage2).toBe(true);
-  });
+  // Audit 2-page layout test moved to backend/src/modules/audits/audit-official-pdf.spec.ts
 });

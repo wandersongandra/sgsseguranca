@@ -15,7 +15,6 @@ import Link from 'next/link';
 import { toast } from 'sonner';
 import { getFormErrorMessage } from '@/lib/error-handler';
 import { logger } from '@/lib/logger';
-import { attachPdfIfProvided } from '@/lib/document-upload';
 import { selectedTenantStore } from '@/lib/selectedTenantStore';
 import { sessionStore } from '@/lib/sessionStore';
 import { toInputDateValue } from '@/lib/date/safeFormat';
@@ -129,7 +128,6 @@ export function AuditForm({ id }: AuditFormProps) {
     () => selectedTenantStore.get()?.companyId || sessionStore.get()?.companyId || '',
   );
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [pdfFile, setPdfFile] = useState<File | null>(null);
 
   const {
     register,
@@ -647,12 +645,10 @@ export function AuditForm({ id }: AuditFormProps) {
       }
       const normalizedData = normalizeSubmitPayload(data);
       if (id) {
-        const updated = await auditsService.update(id, normalizedData);
-        await attachPdfIfProvided(updated.id, pdfFile, auditsService.attachFile);
+        await auditsService.update(id, normalizedData);
         toast.success('Auditoria atualizada com sucesso');
       } else {
-        const created = await auditsService.create(normalizedData);
-        await attachPdfIfProvided(created.id, pdfFile, auditsService.attachFile);
+        await auditsService.create(normalizedData);
         toast.success('Auditoria criada com sucesso');
       }
       router.push('/dashboard/audits');
@@ -833,17 +829,6 @@ export function AuditForm({ id }: AuditFormProps) {
               aria-label="Representantes da empresa"
               className="w-full rounded-md border px-3 py-2 text-sm"
               placeholder="Nomes dos representantes que acompanharam a auditoria"
-            />
-          </div>
-          <div className="md:col-span-2">
-            <label htmlFor="audit-pdf-file" className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">Anexar PDF da Auditoria (opcional)</label>
-            <input
-              id="audit-pdf-file"
-              type="file"
-              accept="application/pdf"
-              aria-label="Selecionar PDF da auditoria"
-              onChange={(event) => setPdfFile(event.target.files?.[0] || null)}
-              className="w-full rounded-md border px-3 py-2 text-sm file:mr-4 file:rounded-md file:border-0 file:bg-[var(--ds-color-surface-muted)] file:px-3 file:py-1.5 file:font-semibold file:text-[var(--ds-color-text-secondary)] hover:file:bg-[var(--ds-color-primary-subtle)]"
             />
           </div>
         </div>
