@@ -3,6 +3,31 @@ const { Client } = require("/app/node_modules/pg");
 const PG_STAT_STATEMENTS_RELATIONS =
   "public.pg_stat_statements, public.pg_stat_statements_info";
 
+// Contrato explícito das tabelas que guardam prova. Se uma tabela nova entrar
+// aqui, o CI exige que a migration também declare o conjunto mínimo de
+// privilégios. A lista é intencionalmente pequena: tabelas transacionais não
+// entram neste guard.
+const EVIDENCE_TABLE_ALLOWED_PRIVILEGES = Object.freeze({
+  pt_acessos: ['SELECT', 'INSERT'],
+  apr_logs: ['SELECT', 'INSERT'],
+  apr_approval_records: ['SELECT', 'INSERT'],
+  dds_approval_records: ['SELECT', 'INSERT'],
+  forensic_trail_events: ['SELECT', 'INSERT'],
+  rdo_audit_events: ['SELECT', 'INSERT'],
+  document_registry_versions: ['SELECT', 'INSERT'],
+  pdf_integrity_records: ['SELECT', 'INSERT', 'UPDATE'],
+  privacy_request_events: ['SELECT', 'INSERT'],
+  risk_history: ['SELECT', 'INSERT'],
+  user_consents: ['SELECT', 'INSERT'],
+  signatures: ['SELECT', 'INSERT', 'UPDATE'],
+  pt_prorrogacoes: ['SELECT', 'INSERT'],
+  audit_logs: ['SELECT', 'INSERT'],
+  document_registry: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
+  consent_versions: ['SELECT'],
+});
+
+const CHECKED_PRIVILEGES = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'];
+
 function readMigrationTarget() {
   const value = process.env.DATABASE_MIGRATION_URL;
   if (!value) throw new Error("DATABASE_MIGRATION_URL is required");
@@ -117,6 +142,39 @@ async function verifyRuntimePrivileges() {
       }
       if (Number(posture.readable_materialized_views) > 0) {
         failures.push("runtime role can read materialized views");
+      }
+    }
+
+    for (const [tableName, allowedPrivileges] of Object.entries(
+      EVIDENCE_TABLE_ALLOWED_PRIVILEGES,
+    )) {
+      const relation = `public.${tableName}`;
+      const relationResult = await client.query(
+        'SELECT to_regclass($1) AS relation',
+        [relation],
+      );
+      if (!relationResult.rows[0]?.relation) {
+        failures.push(`evidence table missing: ${tableName}`);
+        continue;
+      }
+
+      const privilegeResult = await client.query(
+        `SELECT ${CHECKED_PRIVILEGES.map(
+          (privilege) =>
+            `has_table_privilege('sgs_app', $1, '${privilege}') AS ${privilege.toLowerCase()}`,
+        ).join(', ')}`,
+        [relation],
+      );
+      const privileges = privilegeResult.rows[0];
+      const unexpected = CHECKED_PRIVILEGES.filter(
+        (privilege) =>
+          privileges[privilege.toLowerCase()] &&
+          !allowedPrivileges.includes(privilege),
+      );
+      if (unexpected.length > 0) {
+        failures.push(
+          `evidence table ${tableName} has unexpected runtime privileges: ${unexpected.join(', ')}`,
+        );
       }
     }
 
