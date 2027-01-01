@@ -185,8 +185,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     const rawPath = String(request?.path || request?.originalUrl || '')
       .split('?')[0]
       .replace(/\/{2,}/g, '/');
+    // URI versioning exposes the same sensitive handlers as `/v1/...` and
+    // `/...`. Normalize only the leading API version before applying the
+    // fail-closed policy so a versioned route cannot bypass it.
+    const normalizedPath = rawPath.replace(/^\/v\d+(?=\/|$)/i, '') || '/';
     return SENSITIVE_PATH_PREFIXES.some(
-      (prefix) => rawPath === prefix || rawPath.startsWith(`${prefix}/`),
+      (prefix) =>
+        normalizedPath === prefix || normalizedPath.startsWith(`${prefix}/`),
     );
   }
 

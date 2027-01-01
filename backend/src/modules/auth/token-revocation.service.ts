@@ -169,9 +169,11 @@ export class TokenRevocationService {
       return;
     }
 
-    // JWT `iat` tem precisão de segundos. Arredondar o corte para o próximo
-    // segundo evita revogar um token novo emitido no mesmo segundo da ação.
-    const revokedBeforeMs = Math.ceil(Date.now() / 1000) * 1000;
+    // JWT `iat` tem precisão de segundos. Usar o início do segundo atual evita
+    // revogar um token novo emitido depois da ação, dentro do mesmo segundo.
+    // O token anterior ao corte pode ter uma janela residual inferior a 1s,
+    // dentro do objetivo de revogação de até 60s.
+    const revokedBeforeMs = Math.floor(Date.now() / 1000) * 1000;
     const ttlSeconds = Math.max(1, Math.ceil(expiresInSeconds));
     this.localUserAccessRevocations.set(normalizedUserId, {
       revokedBeforeMs,

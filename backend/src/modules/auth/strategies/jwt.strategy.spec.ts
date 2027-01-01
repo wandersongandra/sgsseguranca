@@ -168,6 +168,23 @@ describe('JwtStrategy', () => {
     });
   });
 
+  it('passa failClosed em rota sensível versionada', async () => {
+    const { strategy, tokenRevocationService, authPrincipalService } =
+      buildStrategy();
+    authPrincipalService.resolveAccessPrincipal.mockResolvedValue({
+      id: 'user-1',
+    });
+
+    await strategy.validate(
+      { path: '/v1/signatures/abc' } as never,
+      accessPayload(),
+    );
+
+    expect(tokenRevocationService.isRevoked).toHaveBeenCalledWith('token-1', {
+      failClosed: true,
+    });
+  });
+
   it('restringe a verificação JWT ao algoritmo HS256', () => {
     const { strategy } = buildStrategy();
     const verifyOptions = (strategy as unknown as { _verifOpts?: unknown })

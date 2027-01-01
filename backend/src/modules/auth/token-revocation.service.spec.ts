@@ -126,6 +126,23 @@ describe('TokenRevocationService', () => {
   });
 
   describe('corte de access tokens por usuário', () => {
+    it('não revoga um token emitido depois da ação no mesmo segundo do JWT', async () => {
+      const now = new Date('2027-01-01T12:00:00.250Z');
+      jest.useFakeTimers().setSystemTime(now);
+      try {
+        const setMock = jest.fn().mockResolvedValue('OK');
+        const service = makeService(makeRedis({ set: setMock }));
+
+        await service.revokeUserAccess('user-1', 900);
+
+        expect(
+          await service.isUserAccessRevoked('user-1', now.getTime() / 1000),
+        ).toBe(false);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('persiste o corte no Redis AUTH e rejeita tokens anteriores em outro processo', async () => {
       const setMock = jest.fn().mockResolvedValue('OK');
       const getMock = jest.fn((key: string): string | null => {
