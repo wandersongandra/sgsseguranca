@@ -7,6 +7,8 @@ import {
   Param,
   ParseUUIDPipe,
   Delete,
+  Inject,
+  forwardRef,
   UseGuards,
   UseInterceptors,
   Query,
@@ -26,6 +28,7 @@ import {
 import { UsersService } from './users.service';
 import { WorkerOperationalStatusService } from './worker-operational-status.service';
 import { WorkerTimelineService } from './worker-timeline.service';
+import { AuthService } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
@@ -75,6 +78,8 @@ export class UsersController {
     private readonly workerOperationalStatusService: WorkerOperationalStatusService,
     private readonly workerTimelineService: WorkerTimelineService,
     private readonly consentsService: ConsentsService,
+    @Inject(forwardRef(() => AuthService))
+    private readonly authService: AuthService,
   ) {}
 
   /**
@@ -370,11 +375,16 @@ export class UsersController {
   @ApiResponse({ status: 401, description: 'Não autenticado' })
   @ApiResponse({ status: 403, description: 'Sem permissão' })
   @ApiResponse({ status: 404, description: 'Usuário não encontrado' })
-  update(
+  async update(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() updateUserDto: UpdateUserDetailsDto,
   ): Promise<UserResponseDto> {
-    return this.usersService.update(id, updateUserDto);
+    const updated = await this.usersService.update(id, updateUserDto);
+    if (updateUserDto.password) {
+      // Quem troca a senha de alguém quer tirar quem está usando a antiga.
+      await this.authService.endAllSessions(id, updated.company_id);
+    }
+    return updated;
   }
 
   @Patch(':id/role')

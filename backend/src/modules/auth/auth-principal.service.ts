@@ -1,4 +1,9 @@
-import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  Optional,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -20,6 +25,7 @@ import {
   JWT_ACCESS_TOKEN_TYPE,
 } from './auth-security.config';
 import { decryptSensitiveValue } from '../../shared/security/field-encryption.util';
+import { TokenRevocationService } from './token-revocation.service';
 
 export type AuthenticatedPrincipal = {
   id: string;
@@ -80,12 +86,42 @@ export class AuthPrincipalService {
     private readonly configService: ConfigService,
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly securityAudit: SecurityAuditService,
+    @Optional()
+    private readonly tokenRevocationService?: TokenRevocationService,
   ) {}
 
   async verifyAndResolveAccessToken(
     token: string,
   ): Promise<AuthenticatedPrincipal> {
     const payload = this.verifyAccessToken(token);
+    const failClosed = this.isPrivilegedClaims(payload);
+    if (this.tokenRevocationService) {
+      const jti = this.readStringClaim(payload, 'jti');
+      if (
+        jti &&
+        (await this.tokenRevocationService.isRevoked(jti, { failClosed }))
+      ) {
+        throw new UnauthorizedException('Token revogado');
+      }
+
+      const userId =
+        this.readStringClaim(payload, 'app_user_id') ||
+        this.readStringClaim(payload, 'sub');
+      const issuedAt =
+        typeof payload.iat === 'number' && Number.isFinite(payload.iat)
+          ? payload.iat
+          : undefined;
+      if (
+        userId &&
+        (await this.tokenRevocationService.isUserAccessRevoked(
+          userId,
+          issuedAt,
+          { failClosed },
+        ))
+      ) {
+        throw new UnauthorizedException('Credenciais revogadas');
+      }
+    }
     return this.resolveAccessPrincipal(payload);
   }
 
@@ -466,7 +502,49 @@ export class AuthPrincipalService {
       return 0;
     }
 
-    return Math.min(Math.floor(raw), 300) * 1000;
+    // A mudança de status, perfil ou obra precisa ser observada por qualquer
+    // processo em no máximo 60s. O limite evita que uma variável de ambiente
+    // prolongue acidentalmente a janela de acesso de uma sessão antiga.
+    return Math.min(Math.floor(raw), 60) * 1000;
+  }
+
+  private readStringClaim(
+    source: Record<string, unknown>,
+    key: string,
+  ): string | undefined {
+    const value = source[key];
+    return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+  }
+
+  private isPrivilegedClaims(source: Record<string, unknown>): boolean {
+    if (source.isAdminGeral === true) {
+      return true;
+    }
+
+    const profile = source.profile;
+    const profileName =
+      typeof profile === 'string'
+        ? profile
+        : profile &&
+            typeof profile === 'object' &&
+            'nome' in profile &&
+            typeof (profile as Record<string, unknown>).nome === 'string'
+          ? String((profile as Record<string, unknown>).nome)
+          : '';
+    const normalized = profileName
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, '_');
+
+    return [
+      'SUPER_ADMIN',
+      'ADMIN_GERAL',
+      'ADMIN_EMPRESA',
+      'ADMINISTRADOR_GERAL',
+      'ADMINISTRADOR_DA_EMPRESA',
+    ].includes(normalized);
   }
 }
 
