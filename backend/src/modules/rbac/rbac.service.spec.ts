@@ -71,6 +71,27 @@ describe('RbacService cache curto', () => {
     );
   });
 
+  it('não guarda permissão na memória por mais de 60 s, seja qual for a configuração', async () => {
+    process.env.RBAC_ACCESS_LOCAL_CACHE_TTL_SECONDS = '600';
+    redisGetMock.mockResolvedValue(
+      JSON.stringify({ roles: ['TST'], permissions: ['can_view_dds'] }),
+    );
+    jest.useFakeTimers();
+    try {
+      await service.getUserAccess('user-1');
+      jest.advanceTimersByTime(59_000);
+      await service.getUserAccess('user-1');
+      expect(redisGetMock).toHaveBeenCalledTimes(1);
+
+      jest.advanceTimersByTime(1_000);
+      await service.getUserAccess('user-1');
+      expect(redisGetMock).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+      delete process.env.RBAC_ACCESS_LOCAL_CACHE_TTL_SECONDS;
+    }
+  });
+
   it('reusa bundle de acesso do Redis quando disponível', async () => {
     redisGetMock.mockResolvedValue(
       JSON.stringify({

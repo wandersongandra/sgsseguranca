@@ -713,7 +713,6 @@ describe('AuthService', () => {
       ]);
       expect(tokenRevocationService.revokeUserAccess).toHaveBeenCalledWith(
         'user-1',
-        expect.any(Number),
       );
     });
   });
@@ -863,6 +862,9 @@ describe('AuthService', () => {
       );
 
       expect(redisService.clearAllRefreshTokens).toHaveBeenCalledWith('user-1');
+      expect(tokenRevocationService.revokeUserAccess).toHaveBeenCalledWith(
+        'user-1',
+      );
       expect(securityAuditService.tokenReuseDetected).toHaveBeenCalledWith(
         'user-1',
         undefined,

@@ -1,4 +1,5 @@
-﻿import { TokenRevocationService } from './token-revocation.service';
+﻿import { ServiceUnavailableException } from '@nestjs/common';
+import { TokenRevocationService } from './token-revocation.service';
 
 // Fábrica de mocks do cliente Redis para isolar o comportamento do serviço
 function makeRedis(
@@ -133,7 +134,7 @@ describe('TokenRevocationService', () => {
         const setMock = jest.fn().mockResolvedValue('OK');
         const service = makeService(makeRedis({ set: setMock }));
 
-        await service.revokeUserAccess('user-1', 900);
+        await service.revokeUserAccess('user-1');
 
         expect(
           await service.isUserAccessRevoked('user-1', now.getTime() / 1000),
@@ -158,7 +159,7 @@ describe('TokenRevocationService', () => {
       );
 
       const before = Math.floor(Date.now() / 1000) - 1;
-      await firstProcess.revokeUserAccess('user-1', 900);
+      await firstProcess.revokeUserAccess('user-1');
 
       const secondProcess = makeService(
         makeRedis({ get: getMock, set: jest.fn().mockResolvedValue('OK') }),
@@ -194,7 +195,34 @@ describe('TokenRevocationService', () => {
         service.isUserAccessRevoked('user-1', 1_700_000_000, {
           failClosed: true,
         }),
-      ).rejects.toThrow('não pôde ser validada com segurança');
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      await expect(
+        service.isRevoked('jti-1', { failClosed: true }),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    });
+
+    it('um corte antigo lido do Redis não apaga o mais novo deste processo', async () => {
+      const changedAt = new Date('2027-01-01T12:00:00Z').getTime() / 1000;
+      jest.useFakeTimers().setSystemTime(changedAt * 1000);
+      try {
+        const service = makeService(
+          makeRedis({
+            get: jest.fn().mockResolvedValue(String((changedAt - 300) * 1000)),
+            set: jest.fn().mockRejectedValue(new Error('ECONNREFUSED')),
+          }),
+        );
+
+        await service.revokeUserAccess('user-1');
+        // Login feito depois da troca: consulta o Redis, que ficou com o antigo.
+        expect(await service.isUserAccessRevoked('user-1', changedAt + 5)).toBe(
+          false,
+        );
+        expect(
+          await service.isUserAccessRevoked('user-1', changedAt - 60),
+        ).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 

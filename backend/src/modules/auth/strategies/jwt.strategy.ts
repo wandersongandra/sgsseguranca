@@ -17,22 +17,25 @@ type AuthenticatedHttpRequest = Request & {
   authPrincipal?: AuthenticatedPrincipal;
 };
 
-const SENSITIVE_PATH_PREFIXES = [
+/** Um teste garante que cada prefixo existe de verdade entre as rotas. */
+export const SENSITIVE_PATH_PREFIXES = [
   '/admin',
   '/auth/change-password',
   '/auth/confirm-password',
   '/auth/mfa',
+  '/auth/signature-pin',
   '/auth/step-up',
   '/companies',
-  '/consents',
-  '/disaster-recovery',
-  '/document-import',
+  '/documents/import',
+  '/dossiers',
   '/medical-exams',
-  '/privacy',
+  '/privacy-governance',
+  '/privacy-requests',
   '/profiles',
   '/reports',
   '/sessions',
   '/signatures',
+  '/tenant-lifecycle',
   '/users',
 ] as const;
 

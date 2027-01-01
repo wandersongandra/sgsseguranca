@@ -1,8 +1,13 @@
-﻿import { Injectable, Inject, Logger } from '@nestjs/common';
-import { UnauthorizedException } from '@nestjs/common';
+﻿import {
+  Inject,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { REDIS_CLIENT_AUTH } from '../../shared/redis/redis.constants';
 import { captureException } from '../../shared/monitoring/sentry';
+import { getAccessTokenTtlMs } from './auth-security.config';
 
 /**
  * Cache local de JTIs revogados recentemente.
@@ -50,6 +55,16 @@ type RevocationReadOptions = {
   /** Rotas administrativas e ações sensíveis precisam falhar fechado. */
   failClosed?: boolean;
 };
+
+/**
+ * 503, e não 401: a sessão pode estar boa, só não dá para confirmar agora. Um
+ * 401 faria a tela tentar renovar, falhar e mandar a pessoa para o login, e ela
+ * perderia o formulário aberto por causa de segundos de Redis fora.
+ */
+const revocationCheckUnavailable = () =>
+  new ServiceUnavailableException(
+    'Não foi possível confirmar a sua sessão agora. Tente de novo em instantes.',
+  );
 
 type RevokedUserAccessEntry = {
   revokedBeforeMs: number;
@@ -140,16 +155,14 @@ export class TokenRevocationService {
       // Redis auth indisponível — fail-open para rotas comuns, mas fail-closed
       // para administração e ações sensíveis.
       this.logger.warn(
-        `[TokenRevocation] Redis auth indisponível — fail-open ativado. jti=${tokenId.slice(0, 8)}... erro=${error instanceof Error ? error.message : String(error)}`,
+        `[TokenRevocation] Redis auth indisponível — fail-open=${!options.failClosed}. jti=${tokenId.slice(0, 8)}... erro=${error instanceof Error ? error.message : String(error)}`,
       );
       captureException(error, {
         tags: { 'redis.auth.unavailable': 'true', operation: 'isRevoked' },
         extra: { jtiPrefix: tokenId.slice(0, 8) },
       });
       if (options.failClosed) {
-        throw new UnauthorizedException(
-          'A sessão não pôde ser validada com segurança neste momento.',
-        );
+        throw revocationCheckUnavailable();
       }
       return false;
     }
@@ -157,13 +170,10 @@ export class TokenRevocationService {
 
   /**
    * Revoga todos os access tokens emitidos antes deste instante para o
-   * usuário. Usado na troca de senha e compartilhado entre processos via
-   * Redis AUTH.
+   * usuário, em todos os processos, via Redis AUTH. Quem ainda tem um refresh
+   * token válido renova e segue; quem teve a sessão encerrada não consegue.
    */
-  async revokeUserAccess(
-    userId: string,
-    expiresInSeconds: number,
-  ): Promise<void> {
+  async revokeUserAccess(userId: string): Promise<void> {
     const normalizedUserId = String(userId || '').trim();
     if (!normalizedUserId) {
       return;
@@ -171,10 +181,14 @@ export class TokenRevocationService {
 
     // JWT `iat` tem precisão de segundos. Usar o início do segundo atual evita
     // revogar um token novo emitido depois da ação, dentro do mesmo segundo.
-    // O token anterior ao corte pode ter uma janela residual inferior a 1s,
-    // dentro do objetivo de revogação de até 60s.
+    // Em troca, um token emitido antes da ação nesse mesmo segundo continua
+    // valendo até expirar. Só um login no segundo exato da troca cai nisso.
     const revokedBeforeMs = Math.floor(Date.now() / 1000) * 1000;
-    const ttlSeconds = Math.max(1, Math.ceil(expiresInSeconds));
+    // O corte precisa durar tanto quanto o último token emitido antes dele.
+    const ttlSeconds = Math.max(
+      1,
+      Math.ceil((getAccessTokenTtlMs() ?? 60 * 60 * 1000) / 1000),
+    );
     this.localUserAccessRevocations.set(normalizedUserId, {
       revokedBeforeMs,
       expiresAt: revokedBeforeMs + ttlSeconds * 1000,
@@ -237,10 +251,13 @@ export class TokenRevocationService {
         return false;
       }
 
-      this.localUserAccessRevocations.set(normalizedUserId, {
-        revokedBeforeMs,
-        expiresAt: Date.now() + 60_000,
-      });
+      // Se o Redis caiu na última gravação, o corte mais novo só existe aqui.
+      if (!local || local.revokedBeforeMs < revokedBeforeMs) {
+        this.localUserAccessRevocations.set(normalizedUserId, {
+          revokedBeforeMs,
+          expiresAt: Date.now() + 60_000,
+        });
+      }
       return issuedAtMs < revokedBeforeMs;
     } catch (error) {
       this.logger.warn(
@@ -254,9 +271,7 @@ export class TokenRevocationService {
         extra: { userIdPrefix: normalizedUserId.slice(0, 8) },
       });
       if (options.failClosed) {
-        throw new UnauthorizedException(
-          'A sessão não pôde ser validada com segurança neste momento.',
-        );
+        throw revocationCheckUnavailable();
       }
       return false;
     }
