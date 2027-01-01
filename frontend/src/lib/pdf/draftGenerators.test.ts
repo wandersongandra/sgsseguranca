@@ -14,12 +14,9 @@ import { generateAuditPdf } from "./auditGenerator";
 import { generateCatPdf } from "./catGenerator";
 import { generateDossierPdf } from "./dossierGenerator";
 import { generateTrainingPdf } from "./trainingGenerator";
+import { extractPdfText } from "../../../tests/helpers/pdf-text";
 
 const OLD_APP_URL = process.env.NEXT_PUBLIC_APP_URL;
-
-function decodePdfLatin1(base64: string): string {
-  return Buffer.from(base64, "base64").toString("latin1");
-}
 
 function normalizeForAssertion(raw: string): string {
   return raw
@@ -29,9 +26,9 @@ function normalizeForAssertion(raw: string): string {
     .toLowerCase();
 }
 
-function assertDraftNeverClaimsValid(base64: string, label: string) {
-  const decoded = decodePdfLatin1(base64);
-  const normalized = normalizeForAssertion(decoded);
+async function assertDraftNeverClaimsValid(base64: string, label: string) {
+  const text = await extractPdfText(base64);
+  const normalized = normalizeForAssertion(text);
   expect({ label, hasRascunho: normalized.includes("rascunho") }).toEqual({
     label,
     hasRascunho: true,
@@ -120,21 +117,21 @@ describe("Real PDF generators — draft status, APR Variant B parity, and signat
     )) as { base64: string; filename: string };
 
     expect(result?.base64).toBeTruthy();
-    assertDraftNeverClaimsValid(result.base64, "aprGenerator");
+    await assertDraftNeverClaimsValid(result.base64, "aprGenerator");
 
-    const decoded = decodePdfLatin1(result.base64);
-    const normalized = normalizeForAssertion(decoded);
-    expect(decoded).toContain("30.261.217/0001-16");
-    expect(decoded).toContain("11:30"); // 14:30 UTC -> 11:30 America/Sao_Paulo
-    expect(decoded).toContain("Risco residual: M");
-    expect(decoded).not.toContain("Risco residual: MEDIUM");
+    const text = await extractPdfText(result.base64);
+    const normalized = normalizeForAssertion(text);
+    expect(text).toContain("30.261.217/0001-16");
+    expect(text).toContain("11:30"); // 14:30 UTC -> 11:30 America/Sao_Paulo
+    expect(text).toContain("Risco residual: M");
+    expect(text).not.toContain("Risco residual: MEDIUM");
     expect(normalized).toContain("validacao e autenticidade");
     expect(normalized).not.toContain("equipe participante");
     expect(normalized).not.toContain("governanca");
     expect(normalized).not.toContain("valide por qr code");
-    expect(decoded).not.toContain("EMP-999");
-    expect(decoded).not.toContain("SITE-888");
-    expect(decoded).not.toContain("USR-777");
+    expect(text).not.toContain("EMP-999");
+    expect(text).not.toContain("SITE-888");
+    expect(text).not.toContain("USR-777");
   });
 
   it("draft Audit never claims to be valid", async () => {
@@ -153,7 +150,7 @@ describe("Real PDF generators — draft status, APR Variant B parity, and signat
     )) as { base64: string };
 
     expect(result?.base64).toBeTruthy();
-    assertDraftNeverClaimsValid(result.base64, "auditGenerator");
+    await assertDraftNeverClaimsValid(result.base64, "auditGenerator");
   });
 
   it("draft CAT never claims to be valid", async () => {
@@ -176,7 +173,7 @@ describe("Real PDF generators — draft status, APR Variant B parity, and signat
     )) as { base64: string };
 
     expect(result?.base64).toBeTruthy();
-    assertDraftNeverClaimsValid(result.base64, "catGenerator");
+    await assertDraftNeverClaimsValid(result.base64, "catGenerator");
   });
 
   it("draft Training never claims to be valid", async () => {
@@ -197,7 +194,7 @@ describe("Real PDF generators — draft status, APR Variant B parity, and signat
     )) as { base64: string };
 
     expect(result?.base64).toBeTruthy();
-    assertDraftNeverClaimsValid(result.base64, "trainingGenerator");
+    await assertDraftNeverClaimsValid(result.base64, "trainingGenerator");
   });
 
   it("draft Dossier never claims to be valid, and employee dossier keeps identification CPF", async () => {
@@ -237,9 +234,9 @@ describe("Real PDF generators — draft status, APR Variant B parity, and signat
     )) as { base64: string };
 
     expect(result?.base64).toBeTruthy();
-    assertDraftNeverClaimsValid(result.base64, "dossierGenerator");
+    await assertDraftNeverClaimsValid(result.base64, "dossierGenerator");
     // Identification field in employee dossier preserves the full CPF
-    expect(decodePdfLatin1(result.base64)).toContain("120.261.217-29");
+    expect(await extractPdfText(result.base64)).toContain("120.261.217-29");
   });
 
   // RDO signature CPF masking test moved to backend/src/modules/rdos/rdo-official-pdf.spec.ts

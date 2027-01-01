@@ -5,6 +5,7 @@ import {
   generateOfficialDidPdf,
   type DidPdfSource,
 } from './did-official-pdf';
+import { extractPdfText } from '../../../test/helpers/pdf-text';
 
 type RecordedDraw = {
   lines: string[];
@@ -208,9 +209,7 @@ describe('generateOfficialDidPdf', () => {
       },
     );
 
-    const decoded = result.buffer
-      .toString('latin1')
-      .replace(/\\([()\\])/g, '$1')
+    const decoded = (await extractPdfText(result.buffer))
       .normalize('NFKD')
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase();

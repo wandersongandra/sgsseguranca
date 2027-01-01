@@ -3,6 +3,7 @@ import { DocumentBundleService } from './document-bundle.service';
 import { requestContextStorage } from '../middleware/request-context.middleware';
 import type { DocumentStorageService } from './document-storage.service';
 import type { StorageObjectOwner } from '../storage/storage-object-reference';
+import { extractPdfText } from '../../../test/helpers/pdf-text';
 
 describe('DocumentBundleService', () => {
   it('propaga indisponibilidade de storage quando nenhum pdf pode ser baixado', async () => {
@@ -104,8 +105,9 @@ describe('DocumentBundleService', () => {
     });
     const loaded = await PDFDocument.load(buffer);
     expect(loaded.getPageCount()).toBe(2);
-    const raw = buffer.toString('latin1');
-    expect(raw).not.toContain('550e8400-e29b-41d4-a716-446655440000');
+    const text = await extractPdfText(buffer);
+    expect(text).toContain('APR 001');
+    expect(text).not.toContain('550e8400-e29b-41d4-a716-446655440000');
   });
 
   it('usa na capa a empresa do tenant da requisição, não o company_id da URL', async () => {

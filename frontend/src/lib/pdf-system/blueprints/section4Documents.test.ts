@@ -15,6 +15,7 @@ import {
   drawDossierBlueprint,
   drawTrainingBlueprint,
 } from "../index";
+import { extractPdfText } from "../../../../tests/helpers/pdf-text";
 
 function createRecorder() {
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
@@ -417,16 +418,15 @@ describe("PR 5 seção 4 — demais documentos do navegador", () => {
       { save: false, output: "base64" },
     );
 
-    const decoded = Buffer.from(result!.base64, "base64").toString("latin1");
-    expect(decoded).toContain("Relat"); // Relatório gerencial (WinAnsi)
-    expect(decoded).toContain("gerencial");
-    expect(decoded).not.toContain("Documento oficial");
-    expect(decoded).toContain("Pontua");
-    expect(decoded).not.toContain("Score");
-    expect(decoded).toContain("Total: 4. Altos: 1. M");
-    expect(decoded).toContain("dios: 1. Baixos: 2.");
-    expect(decoded).not.toContain("(s)");
-    expect(decoded).not.toContain("(es)");
+    const text = await extractPdfText(result!.base64);
+    expect(text).toContain("Relatório gerencial");
+    expect(text).toContain("gerencial");
+    expect(text).not.toContain("Documento oficial");
+    expect(text).toContain("Pontuação");
+    expect(text).not.toContain("Score");
+    expect(text).toContain("Total: 4. Altos: 1. Médios: 1. Baixos: 2.");
+    expect(text).not.toContain("(s)");
+    expect(text).not.toContain("(es)");
   });
 
   it("header helper aceita Relatório gerencial sem imprimir Documento oficial", () => {
