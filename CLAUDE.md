@@ -200,11 +200,18 @@ Três conexões lógicas configuradas via variáveis separadas:
 
 ### Filas BullMQ
 - **mail** — Envio de emails
+- **mail-dlq** — Falhas definitivas de email
 - **pdf-generation** — Geração de PDFs (Puppeteer)
+- **pdf-generation-dlq** — Falhas definitivas de PDF
 - **document-import** — Importação de documentos
+- **document-import-dlq** — Falhas definitivas de importação
 - **sla-escalation** — Escalação de SLA
 - **expiry-notifications** — Notificações de vencimento
 - **document-retention** — Política de retenção
+- **ai-recovery** — Recuperação de tarefas da Sophie
+- **tenant-backup** — Backup por empresa
+- **dashboard-revalidate** — Revalidação do dashboard
+- **business-metrics-refresh** — Atualização de métricas de negócio
 
 ---
 
