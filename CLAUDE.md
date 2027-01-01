@@ -396,7 +396,6 @@ Testes de carga em `backend/test/load/` com k6.
 |---|---|
 | `CLAUDE.md` | Este arquivo — instruções operacionais e visão geral |
 | `AGENTES.md` | Constituição de segurança (1841 linhas) — LEIA OBRIGATORIAMENTE |
-| `AGENTS.md` | Template de workspace + notas de performance |
 | `MEMORY.md` | Memória curada do projeto — aprendizados acumulados |
 | `docs/api-reference.md` | Referência completa de todos os endpoints REST |
 | `docs/database-schema.md` | Schema completo do banco (todas as tabelas, colunas, tipos, relacionamentos) |
@@ -407,13 +406,3 @@ Testes de carga em `backend/test/load/` com k6.
 | `docs/env-reference.md` | Referência rápida das 400+ variáveis de ambiente |
 | `docs/test-patterns.md` | Padrões de teste: unit, E2E, load, mocks, factories |
 | `docs/sophie-ai.md` | Arquitetura completa do assistente Sophie AI |
-| `.claude/agents/sgs-security-engineer.md` | Agente especialista em segurança |
-| `.claude/agents/sgs-uix-engineer.md` | Agente especialista em UI/UX |
-| `.claude/agents/sgs-software-engineer.md` | Agente full-stack geral |
-| `.claude/agents/sgs-database-engineer.md` | Agente especialista em banco de dados |
-| `.claude/agents/backend-performance-engineer.md` | Agente especialista em performance backend |
-| `.agents/skills/avaliador-qualidade/SKILL.md` | Skill de code review |
-| `.agents/skills/auditoria-seguranca/SKILL.md` | Skill de auditoria de segurança |
-| `.agents/skills/criar-modulo-sgs/SKILL.md` | Skill de criação de módulos |
-| `.agents/skills/deploy-sgs/SKILL.md` | Skill de deploy e operações |
-| `.agents/skills/neon-postgres/SKILL.md` | Skill de Neon PostgreSQL |

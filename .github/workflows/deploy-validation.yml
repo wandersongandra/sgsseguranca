@@ -52,11 +52,16 @@ jobs:
           node --check deploy/validation/deploy-smoke.cjs
           node --check deploy/validation/assert-host-isolation.cjs
           node --check deploy/validation/cookie-header.cjs
-          node --test deploy/scripts/check-secrets.test.cjs deploy/validation/cookie-header.test.cjs
+          node --check deploy/scripts/check-deploy-env-contract.cjs
+          node --test deploy/scripts/check-secrets.test.cjs deploy/scripts/check-deploy-env-contract.test.cjs deploy/validation/cookie-header.test.cjs
 
       - name: Create synthetic environment files
         shell: bash
         run: bash deploy/validation/generate-ci-env.sh "$SGS_CI_ENV_DIR"
+
+      - name: Reject empty or placeholder compose secrets
+        shell: bash
+        run: node deploy/scripts/check-secrets.cjs --compose-env-file "$SGS_CI_ENV_DIR/compose.env" --ci
 
       - name: Build disposable service images
         shell: bash
@@ -139,6 +144,14 @@ jobs:
             postgres redis clamav
 
           compose --profile migration run --rm migrations
+
+          pg_stat_boundary="$(compose exec -T postgres sh -lc 'PGPASSWORD="$DATABASE_PASSWORD" psql --no-password -h 127.0.0.1 -U "$DATABASE_USER" -d "$POSTGRES_DB" -F "|" -Atqc "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = '\''pg_stat_statements'\''), has_table_privilege('\''sgs_admin'\'', '\''public.pg_stat_statements'\'', '\''SELECT'\''), has_table_privilege('\''sgs_app'\'', '\''public.pg_stat_statements'\'', '\''SELECT'\'')"')"
+          if [[ "$pg_stat_boundary" != 't|t|f' ]]; then
+            echo "pg_stat_statements privilege boundary failed: $pg_stat_boundary"
+            exit 1
+          fi
+          echo 'PASS pg_stat_statements is readable by sgs_admin and denied to sgs_app'
+
           compose run --rm seed-loadtest
 
           compose up -d --wait --wait-timeout 360 api worker frontend caddy

@@ -1,24 +1,24 @@
-const { Client } = require('/app/node_modules/pg');
+const { Client } = require("/app/node_modules/pg");
+
+const PG_STAT_STATEMENTS_RELATIONS =
+  "public.pg_stat_statements, public.pg_stat_statements_info";
 
 function readMigrationTarget() {
   const value = process.env.DATABASE_MIGRATION_URL;
-  if (!value) throw new Error('DATABASE_MIGRATION_URL is required');
+  if (!value) throw new Error("DATABASE_MIGRATION_URL is required");
 
   const target = new URL(value);
   const expectedDatabase = process.env.DATABASE_NAME;
-  if (
-    target.protocol !== 'postgres:' &&
-    target.protocol !== 'postgresql:'
-  ) {
-    throw new Error('migration database protocol rejected');
+  if (target.protocol !== "postgres:" && target.protocol !== "postgresql:") {
+    throw new Error("migration database protocol rejected");
   }
   if (
-    target.hostname !== 'postgres' ||
+    target.hostname !== "postgres" ||
     !expectedDatabase ||
     decodeURIComponent(target.pathname.slice(1)) !== expectedDatabase ||
-    decodeURIComponent(target.username) !== 'sgs_migrator'
+    decodeURIComponent(target.username) !== "sgs_migrator"
   ) {
-    throw new Error('migration database target rejected');
+    throw new Error("migration database target rejected");
   }
 
   return value;
@@ -37,7 +37,39 @@ async function verifyRuntimePrivileges() {
   const client = new Client({ connectionString: readMigrationTarget() });
   await client.connect();
   try {
-    await client.query('GRANT sgs_rls_bypass TO sgs_admin');
+    // Migration 0199 deliberately removes the extension. Recreate it only
+    // after the complete migration chain and keep observability out of the
+    // runtime role. This is intentionally done on the migration connection,
+    // never from API or worker startup.
+    await client.query("CREATE EXTENSION IF NOT EXISTS pg_stat_statements");
+    await client.query(
+      `REVOKE ALL PRIVILEGES ON TABLE ${PG_STAT_STATEMENTS_RELATIONS} FROM PUBLIC, sgs_app`,
+    );
+    await client.query(
+      `GRANT SELECT ON TABLE ${PG_STAT_STATEMENTS_RELATIONS} TO sgs_admin`,
+    );
+
+    const { rows: observabilityRows } = await client.query(`
+      SELECT EXISTS (
+               SELECT 1
+                 FROM pg_extension
+                WHERE extname = 'pg_stat_statements'
+             ) AS extension_exists,
+             has_table_privilege('sgs_admin', 'public.pg_stat_statements', 'SELECT') AS admin_can_read,
+             has_table_privilege('sgs_app', 'public.pg_stat_statements', 'SELECT') AS app_can_read
+    `);
+    const observability = observabilityRows[0];
+    if (
+      !observability?.extension_exists ||
+      !observability.admin_can_read ||
+      observability.app_can_read
+    ) {
+      throw new Error(
+        "pg_stat_statements privilege boundary rejected: sgs_admin must read and sgs_app must not",
+      );
+    }
+
+    await client.query("GRANT sgs_rls_bypass TO sgs_admin");
 
     const { rows } = await client.query(`
       SELECT role.rolsuper,
@@ -66,31 +98,31 @@ async function verifyRuntimePrivileges() {
 
     const failures = [];
     if (rows.length !== 1) {
-      failures.push('runtime role missing');
+      failures.push("runtime role missing");
     } else {
       const posture = rows[0];
-      if (posture.rolsuper) failures.push('runtime role is superuser');
-      if (posture.rolbypassrls) failures.push('runtime role bypasses RLS');
+      if (posture.rolsuper) failures.push("runtime role is superuser");
+      if (posture.rolbypassrls) failures.push("runtime role bypasses RLS");
       if (posture.bypass_member) {
-        failures.push('runtime role is a member of sgs_rls_bypass');
+        failures.push("runtime role is a member of sgs_rls_bypass");
       }
       if (!posture.schema_usage) {
-        failures.push('runtime role lacks USAGE on public');
+        failures.push("runtime role lacks USAGE on public");
       }
       if (!posture.reads_tables) {
-        failures.push('runtime role lacks base table grants');
+        failures.push("runtime role lacks base table grants");
       }
       if (posture.ledger_writable) {
-        failures.push('runtime role can write the migration ledger');
+        failures.push("runtime role can write the migration ledger");
       }
       if (Number(posture.readable_materialized_views) > 0) {
-        failures.push('runtime role can read materialized views');
+        failures.push("runtime role can read materialized views");
       }
     }
 
     if (failures.length > 0) {
       throw new Error(
-        `runtime database role posture rejected: ${failures.join('; ')}`,
+        `runtime database role posture rejected: ${failures.join("; ")}`,
       );
     }
   } finally {
