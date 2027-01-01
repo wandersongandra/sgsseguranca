@@ -32,6 +32,7 @@ import { Site } from '../sites/entities/site.entity';
 import { Training } from '../trainings/entities/training.entity';
 import { User } from '../users/entities/user.entity';
 import { restoreRetainedNames } from '../users/document-people';
+import { isBrazilCivilDateExpired } from '../../shared/utils/document-calendar.util';
 import {
   applyStandardHeadersAndFooters,
   cleanWinAnsi,
@@ -565,7 +566,11 @@ export class DossiersService {
     const { logoBase64, logoFormat } =
       await this.resolveEmployeeCompanyLogo(user);
 
-    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const doc = new jsPDF({
+      unit: 'mm',
+      format: 'a4',
+      compress: true,
+    });
     await this.buildPdf(doc, {
       user,
       trainings,
@@ -719,10 +724,9 @@ export class DossiersService {
         nrCodigo: item.nr_codigo || null,
         dataConclusao: this.serializeDate(item.data_conclusao),
         dataVencimento: this.serializeDate(item.data_vencimento),
-        status:
-          item.data_vencimento && new Date(item.data_vencimento) < new Date()
-            ? 'Vencido'
-            : 'Valido',
+        status: isBrazilCivilDateExpired(item.data_vencimento)
+          ? 'Vencido'
+          : 'Valido',
       })),
       assignments: assignments.map((item) => ({
         id: item.id,

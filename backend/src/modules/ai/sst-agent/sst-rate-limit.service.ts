@@ -26,6 +26,10 @@ import {
 import { Redis } from 'ioredis';
 import { REDIS_CLIENT_RATE_LIMIT } from '../../../shared/redis/redis.constants';
 import { SstRateLimitCheck } from './sst-agent.types';
+import {
+  getBrazilDateKey,
+  getBrazilDayEnd,
+} from '../../../shared/utils/document-calendar.util';
 
 // ---------------------------------------------------------------------------
 // Configuração de limites (por tenant, plano padrão)
@@ -240,26 +244,20 @@ export class SstRateLimitService {
   }
 
   private dayKey(tenantId: string): string {
-    const day = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+    const day = getBrazilDateKey();
     return `sst:rl:day:${tenantId}:${day}`;
   }
 
   private tokensDayKey(tenantId: string): string {
-    const day = new Date().toISOString().slice(0, 10);
+    const day = getBrazilDateKey();
     return `sst:rl:tokens:${tenantId}:${day}`;
   }
 
   private secondsUntilMidnight(): number {
     const now = new Date();
-    const nextUtcMidnight = Date.UTC(
-      now.getUTCFullYear(),
-      now.getUTCMonth(),
-      now.getUTCDate() + 1,
-      0,
-      0,
-      0,
-      0,
+    return Math.max(
+      1,
+      Math.ceil((getBrazilDayEnd(now).getTime() - now.getTime()) / 1_000),
     );
-    return Math.ceil((nextUtcMidnight - now.getTime()) / 1_000);
   }
 }

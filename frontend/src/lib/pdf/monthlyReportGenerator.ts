@@ -180,7 +180,7 @@ export function generateMonthlyReportPdf(
     draftWatermark?: boolean;
   } = { save: true },
 ) {
-  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
   applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "compliance");
   const isDraft = Boolean(options.draftWatermark);

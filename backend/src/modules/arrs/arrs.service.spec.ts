@@ -7,6 +7,7 @@ import { TenantService } from '../../shared/tenant/tenant.service';
 import { DocumentStorageService } from '../../shared/services/document-storage.service';
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import { stringContainingMatcher } from '../../../test/helpers/typed-matchers';
+import { extractPdfText } from '../../../test/helpers/pdf-text';
 import { markAuthorizedStorageReference } from '../../shared/storage/storage-object-reference';
 import type { SignaturesService } from '../signatures/signatures.service';
 
@@ -651,7 +652,7 @@ describe('ArrsService', () => {
     );
     expect(documentGovernanceService.registerFinalDocument).toHaveBeenCalled();
 
-    const pdfText = uploadedBuffer.toString('latin1');
+    const pdfText = await extractPdfText(uploadedBuffer);
     expect(pdfText).not.toContain('app.sgsseguranca.com.br');
     expect(pdfText).not.toContain('module=arr');
     expect(pdfText).toContain('https://app.sgs.example/validar/ARR-2026-');

@@ -28,6 +28,10 @@ import {
   toOffsetPage,
 } from '../../shared/utils/offset-pagination.util';
 import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
+import {
+  getBrazilDateKey,
+  isBrazilCivilDateExpired,
+} from '../../shared/utils/document-calendar.util';
 import { Epi } from '../epis/entities/epi.entity';
 import { Site } from '../sites/entities/site.entity';
 import { User } from '../users/entities/user.entity';
@@ -142,9 +146,10 @@ export class EpiAssignmentsService {
     }
     if (epi.validade_ca) {
       const validade = new Date(epi.validade_ca);
-      const hoje = new Date();
-      hoje.setHours(0, 0, 0, 0);
-      if (!Number.isNaN(validade.getTime()) && validade < hoje) {
+      if (
+        !Number.isNaN(validade.getTime()) &&
+        isBrazilCivilDateExpired(epi.validade_ca)
+      ) {
         throw new BadRequestException(
           `CA ${epi.ca ?? ''} vencido em ${validade.toISOString().slice(0, 10)}. Atualize o CA antes de entregar (NR-6).`,
         );
@@ -562,6 +567,7 @@ export class EpiAssignmentsService {
       ...(!scope.hasCompanyWideAccess ? { site_id: scope.siteId } : {}),
     };
     const now = new Date();
+    const queryNow = new Date(`${getBrazilDateKey(now)}T00:00:00.000Z`);
     const [total, entregue, devolvido, substituido] = await Promise.all([
       this.assignmentsRepository.count({ where }),
       this.assignmentsRepository.count({
@@ -581,7 +587,7 @@ export class EpiAssignmentsService {
       .andWhere('assignment.deleted_at IS NULL')
       .andWhere("assignment.status = 'entregue'")
       .andWhere('assignment.validade_ca IS NOT NULL')
-      .andWhere('assignment.validade_ca < :now', { now });
+      .andWhere('assignment.validade_ca < :now', { now: queryNow });
     if (!scope.hasCompanyWideAccess) {
       caExpiradoQuery.andWhere('assignment.site_id = :siteId', {
         siteId: scope.siteId,

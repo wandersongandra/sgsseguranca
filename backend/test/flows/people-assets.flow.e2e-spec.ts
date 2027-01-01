@@ -1,5 +1,4 @@
 import { PDFDocument } from 'pdf-lib';
-import { PDFParse } from 'pdf-parse';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import { DossiersService } from '../../src/modules/dossiers/dossiers.service';
 import {
@@ -18,6 +17,7 @@ import {
   today,
   useFlowKit,
 } from './flow-kit';
+import { extractPdfText } from '../helpers/pdf-text';
 
 type IdBody = { id: string; status?: string };
 
@@ -663,16 +663,11 @@ describeFlows(
         expect(dossier.buffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
         const loadedDossierPdf = await PDFDocument.load(dossier.buffer);
         expect(loadedDossierPdf.getPageCount()).toBe(2);
-        const dossierParser = new PDFParse({ data: dossier.buffer });
-        try {
-          const parsedTarget = extractPrintedValidationTarget(
-            (await dossierParser.getText()).text,
-          );
-          expect(parsedTarget?.token).toHaveLength(43);
-          expect(parsedTarget?.token).not.toContain('.');
-        } finally {
-          await dossierParser.destroy();
-        }
+        const parsedTarget = extractPrintedValidationTarget(
+          await extractPdfText(dossier.buffer),
+        );
+        expect(parsedTarget?.token).toHaveLength(43);
+        expect(parsedTarget?.token).not.toContain('.');
         await expectPrintedValidationUrlValid(kit, dossier.buffer, {
           document: 'Dossiê do colaborador (backend jsPDF)',
         });

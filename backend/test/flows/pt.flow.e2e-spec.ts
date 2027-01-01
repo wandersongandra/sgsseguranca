@@ -7,6 +7,7 @@ import {
   type PtChecklistFieldName,
   type PtChecklistItemLike,
 } from '../../src/modules/pts/pt-checklist-rules';
+import { extractPdfText } from '../helpers/pdf-text';
 import {
   attachFinalPdfAndValidate,
   describeFlows,
@@ -84,10 +85,14 @@ describeFlows('Fluxos — Permissão de Trabalho (PT)', () => {
     const draftBuffer = Buffer.isBuffer(draft.body)
       ? draft.body
       : Buffer.from(String(draft.body ?? ''), 'latin1');
-    const draftText = draftBuffer.toString('latin1');
-    expect(draftText.startsWith('%PDF-')).toBe(true);
+    const draftText = await extractPdfText(draftBuffer);
+    expect(draftBuffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
     expect(draftText).toContain('RASCUNHO');
+    expect(draftText).toContain('PT-FLOW-001');
+    // O endereço poderia aparecer impresso ou como link clicável, e os links
+    // ficam fora dos trechos comprimidos.
     expect(draftText).not.toContain('/validar/');
+    expect(draftBuffer.toString('latin1')).not.toContain('/validar/');
 
     await kit.actors.adminB.get(`/pts/${ptId}/draft-pdf`, {
       expect: [403, 404],

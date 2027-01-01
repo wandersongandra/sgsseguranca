@@ -3,11 +3,12 @@
   generateMonthlyReportPdf,
   type MonthlyReportPdfSource,
 } from './monthlyReportGenerator';
+import { extractPdfText } from '../../../tests/helpers/pdf-text';
 
 const SYNTHETIC_LOGO_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-function decodePdfLatin1(base64: string): string {
+function decodePdfBytes(base64: string): string {
   return Buffer.from(base64, 'base64').toString('latin1');
 }
 
@@ -73,7 +74,7 @@ describe('monthlyReportGenerator', () => {
     expect(result?.base64.length).toBeGreaterThan(100);
   });
 
-  it('marca cabeçalho, rodapé, marca d agua e texto de fechamento como rascunho quando draftWatermark é true', () => {
+  it('marca cabeçalho, rodapé, marca d agua e texto de fechamento como rascunho quando draftWatermark é true', async () => {
     const result = generateMonthlyReportPdf(baseReport, {
       save: false,
       output: 'base64',
@@ -81,8 +82,8 @@ describe('monthlyReportGenerator', () => {
     });
 
     expect(result?.base64).toBeTruthy();
-    const raw = decodePdfLatin1(result!.base64);
-    const normalized = normalizeForAssertion(raw);
+    const text = await extractPdfText(result!.base64);
+    const normalized = normalizeForAssertion(text);
 
     // Cabeçalho, marca d'água e rodapé de rascunho
     expect(normalized).toContain('rascunho');
@@ -111,7 +112,7 @@ describe('monthlyReportGenerator', () => {
 
     expect(withoutLogo?.base64).toBeTruthy();
     expect(withLogo?.base64).toBeTruthy();
-    expect(decodePdfLatin1(withoutLogo!.base64)).not.toContain('/Subtype /Image');
-    expect(decodePdfLatin1(withLogo!.base64)).toContain('/Subtype /Image');
+    expect(decodePdfBytes(withoutLogo!.base64)).not.toContain('/Subtype /Image');
+    expect(decodePdfBytes(withLogo!.base64)).toContain('/Subtype /Image');
   });
 });

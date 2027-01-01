@@ -25,6 +25,10 @@ import { TenantService } from '../../shared/tenant/tenant.service';
 import { readFromMasterAcrossCompanySites } from '../../shared/tenant/read-across-company-sites';
 import { assertTenantOwnedUserReference } from '../../shared/tenant/assert-tenant-owned-user-reference';
 import {
+  formatBrazilDate,
+  getBrazilDateKey,
+} from '../../shared/utils/document-calendar.util';
+import {
   ResolvedSiteAccessScope,
   isSiteVisibleToScope,
   resolveSiteAccessScopeFromTenantService,
@@ -120,8 +124,8 @@ export class ServiceOrdersService {
   }
 
   private async generateNumero(companyId: string): Promise<string> {
-    const now = new Date();
-    const yyyymm = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const [year, month] = getBrazilDateKey().split('-');
+    const yyyymm = `${year}${month}`;
     const prefix = `OS-${yyyymm}-`;
     // A sequência é extraída e comparada como NÚMERO. `MAX()` sobre a coluna
     // texto falha ao cruzar uma fronteira de dígitos ('OS-…-999' > 'OS-…-1000'
@@ -433,13 +437,9 @@ export class ServiceOrdersService {
       Obra: o.site?.nome ?? '',
       Responsável: o.responsavel?.nome ?? '',
       Status: STATUS_LABEL[o.status] ?? o.status,
-      'Data Emissão': new Date(o.data_emissao).toLocaleDateString('pt-BR'),
-      'Data Início': o.data_inicio
-        ? new Date(o.data_inicio).toLocaleDateString('pt-BR')
-        : '',
-      'Data Fim Previsto': o.data_fim_previsto
-        ? new Date(o.data_fim_previsto).toLocaleDateString('pt-BR')
-        : '',
+      'Data Emissão': formatBrazilDate(o.data_emissao),
+      'Data Início': formatBrazilDate(o.data_inicio),
+      'Data Fim Previsto': formatBrazilDate(o.data_fim_previsto),
     }));
 
     return jsonToExcelBuffer(rows, 'Ordens de Serviço');

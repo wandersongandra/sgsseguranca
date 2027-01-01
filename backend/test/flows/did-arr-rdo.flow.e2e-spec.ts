@@ -1,4 +1,3 @@
-import { PDFParse } from 'pdf-parse';
 import { DataSource } from 'typeorm';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import {
@@ -23,6 +22,7 @@ import {
   today,
   useFlowKit,
 } from './flow-kit';
+import { extractPdfText } from '../helpers/pdf-text';
 
 type StatusBody = { id: string; status: string };
 
@@ -213,13 +213,7 @@ describeFlows('Fluxos — DID, ARR e RDO', () => {
         accessPath: `/arrs/${arrId}/pdf`,
         document: 'ARR (link curto)',
       });
-      const parser = new PDFParse({ data: pdf });
-      let text: string;
-      try {
-        text = (await parser.getText()).text;
-      } finally {
-        await parser.destroy();
-      }
+      const text = await extractPdfText(pdf);
 
       const target = extractPrintedValidationTarget(text);
       expect(target).not.toBeNull();

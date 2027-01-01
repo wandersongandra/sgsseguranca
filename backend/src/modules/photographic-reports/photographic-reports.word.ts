@@ -11,6 +11,7 @@ import {
   resolveSafeDisplayName,
 } from '../../shared/services/pdf-standard-jspdf';
 import { PHOTOGRAPHIC_REPORT_AI_NOTICE } from './photographic-reports.renderer';
+import { formatBrazilDate } from '../../shared/utils/document-calendar.util';
 
 export type PhotographicReportWordImage = PhotographicReportImageResponse & {
   data_url: string | null;
@@ -76,11 +77,7 @@ function toText(value: string | number | null | undefined): string {
 
 function formatDate(value?: string | null): string {
   if (!value) return '-';
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return value;
-  }
-  return parsed.toLocaleDateString('pt-BR');
+  return formatBrazilDate(value) || value;
 }
 
 function formatDateTime(value?: string | null): string {

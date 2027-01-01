@@ -95,6 +95,7 @@ import { DocumentGovernanceService } from '../document-registry/document-governa
 import { DocumentRegistryService } from '../document-registry/document-registry.service';
 import { RequestContext } from '../../shared/middleware/request-context.middleware';
 import {
+  getBrazilDateKey,
   getDocumentIsoCalendar,
   postgresDateColumnToCivilDateString,
   type DocumentDateInput,
@@ -3309,6 +3310,7 @@ export class ChecklistsService {
       orientation: 'portrait',
       unit: 'mm',
       format: 'a4',
+      compress: true,
     });
     const ctx: StandardPdfContext = { doc, y: STANDARD_PDF.contentTopY };
 
@@ -4435,7 +4437,7 @@ Regras:
       })) as ChecklistItemValue[],
       is_modelo: true,
       status: 'Pendente',
-      data: new Date().toISOString().split('T')[0],
+      data: getBrazilDateKey(),
       company_id: tenantId || '',
     });
 

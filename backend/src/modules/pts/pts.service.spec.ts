@@ -13,6 +13,7 @@ import {
   Repository,
   getMetadataArgsStorage,
 } from 'typeorm';
+import * as ExcelJS from 'exceljs';
 import { PtsService } from './pts.service';
 import { Pt, PtStatus } from './entities/pt.entity';
 import { PtProrrogacao } from './entities/pt-prorrogacao.entity';
@@ -33,6 +34,7 @@ import { SignaturesService } from '../signatures/signatures.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { Site } from '../sites/entities/site.entity';
 import { Apr } from '../aprs/entities/apr.entity';
+import { extractPdfText } from '../../../test/helpers/pdf-text';
 import { User } from '../users/entities/user.entity';
 import type { ForensicTrailService } from '../forensic-trail/forensic-trail.service';
 import { FORENSIC_EVENT_TYPES } from '../forensic-trail/forensic-trail.constants';
@@ -1888,6 +1890,44 @@ describe('PtsService', () => {
     expect(whereCall[0]).toContain('deleted_at IS NULL');
   });
 
+  it('exportExcel: mostra o horário de Brasília, e não o do servidor', async () => {
+    const qbChain = {
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue([
+        {
+          numero: 'PT-1',
+          titulo: 'Troca de telhas',
+          status: 'Aprovada',
+          data_hora_inicio: new Date('2027-01-10T11:00:00.000Z'),
+          data_hora_fim: new Date('2027-01-10T20:00:00.000Z'),
+          created_at: new Date('2027-01-10T01:30:00.000Z'),
+        },
+      ]),
+    };
+    (
+      ptsRepository as unknown as { createQueryBuilder: jest.Mock }
+    ).createQueryBuilder = jest.fn().mockReturnValue(qbChain);
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(
+      (await service.exportExcel()) as unknown as ArrayBuffer,
+    );
+    const cells = (workbook.worksheets[0].getRow(2).values as unknown[]).map(
+      String,
+    );
+
+    expect(cells).toEqual(
+      expect.arrayContaining([
+        '10/01/2027, 08:00:00',
+        '10/01/2027, 17:00:00',
+        '09/01/2027',
+      ]),
+    );
+  });
+
   it('getPdfAccess: retorna disponibilidade explicita quando a PT nao possui PDF armazenado', async () => {
     ptsRepository.findOne.mockResolvedValue({
       id: 'pt-1',
@@ -3607,11 +3647,11 @@ describe('PtsService', () => {
       const uploadedBuffer = uploadCalls[0]?.[1];
       expect(Buffer.isBuffer(uploadedBuffer)).toBe(true);
       expect(uploadedBuffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
-      const pdfLatin1 = uploadedBuffer.toString('latin1');
-      expect(pdfLatin1).toContain(
+      const pdfText = await extractPdfText(uploadedBuffer);
+      expect(pdfText).toContain(
         'https://app.sgs.example/validar/PT-2026-GEN-001?token=pt-validation-token',
       );
-      expect(pdfLatin1).not.toContain('RASCUNHO');
+      expect(pdfText).not.toContain('RASCUNHO');
 
       const second = await service.generateFinalPdf(pt.id, 'user-1');
       expect(second.generated).toBe(false);
@@ -3819,9 +3859,9 @@ describe('PtsService', () => {
 
       expect(result.buffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
       expect(result.filename.endsWith('.pdf')).toBe(true);
-      const pdfLatin1 = result.buffer.toString('latin1');
-      expect(pdfLatin1).toContain('RASCUNHO');
-      expect(pdfLatin1).not.toContain('/validar/');
+      const pdfText = await extractPdfText(result.buffer);
+      expect(pdfText).toContain('RASCUNHO');
+      expect(pdfText).not.toContain('/validar/');
       expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
       expect(
         documentStorageService.uploadFileWithCapability,

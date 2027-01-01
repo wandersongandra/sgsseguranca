@@ -391,6 +391,34 @@ Contratos e documentos governados com controle de versão.
 ### `privacy_requests` / `privacy_request_events`
 Requisições LGPD com tipo (access/deletion/correction/portability), status, eventos de auditoria.
 
+## Privilégios do runtime para evidências
+
+O role `sgs_app` não recebe edição física livre nas tabelas que formam a prova
+do documento. A lista abaixo é o contrato usado pela migration `0442` e pelo
+guard de deploy. `TRUNCATE` não é permitido em nenhuma das tabelas.
+
+| Tabela | Privilégios permitidos para `sgs_app` | Motivo operacional |
+|--------|--------------------------------------|--------------------|
+| `pt_acessos` | `SELECT`, `INSERT` | Eventos de entrada/saída; a remoção ocorre apenas pelo fluxo do documento pai. |
+| `apr_logs` | `SELECT`, `INSERT` | Log append-only da APR; pode acompanhar o cascade de uma APR pendente. |
+| `apr_approval_records` | `SELECT`, `INSERT` | Histórico de decisões do workflow. |
+| `dds_approval_records` | `SELECT`, `INSERT` | Cadeia de aprovação do DDS. |
+| `document_registry_versions` | `SELECT`, `INSERT` | Uma linha por versão registrada. |
+| `pdf_integrity_records` | `SELECT`, `INSERT`, `UPDATE` | `upsert` por hash completa metadados; não há exclusão pelo runtime. |
+| `privacy_request_events` | `SELECT`, `INSERT` | Linha do tempo imutável da requisição LGPD. |
+| `risk_history` | `SELECT`, `INSERT` | Histórico de alterações do risco. |
+| `user_consents` | `SELECT`, `INSERT` | Aceite e revogação criam nova linha; a anonimização LGPD usa função governada. |
+| `signatures` | `SELECT`, `INSERT`, `UPDATE` | A remoção é lógica (`deleted_at`); exclusão física é proibida. |
+| `pt_prorrogacoes` | `SELECT`, `INSERT` | Prorrogações NR-33 são fatos append-only. |
+| `audit_logs` | `SELECT`, `INSERT` | O job de retenção expurga logs vencidos com `sgs_admin`; o runtime não edita, exclui nem usa `TRUNCATE`. |
+| `forensic_trail_events` | `SELECT`, `INSERT` | Trilha forense append-only; UPDATE, DELETE e TRUNCATE são proibidos para `sgs_app`. |
+| `rdo_audit_events` | `SELECT`, `INSERT` | Eventos de RDO append-only; UPDATE, DELETE e TRUNCATE são proibidos para `sgs_app`. |
+| `consent_versions` | `SELECT` | Catálogo imutável de versões; restauração é exclusiva de `sgs_admin`. |
+| `document_registry` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Estado atual do registro governado, alterado em transação pelo serviço. |
+
+O guard consulta `has_table_privilege` após as migrations e interrompe o deploy
+se qualquer tabela acima ganhar um privilégio fora da lista ou deixar de existir.
+
 ---
 
 ## Domínio: COMMUNICATION
