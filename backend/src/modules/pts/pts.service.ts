@@ -140,6 +140,7 @@ export const PTS_DOMAIN_METRICS = 'PTS_DOMAIN_METRICS';
 const EXPIRE_REFRESH_THROTTLE_MS = 60_000;
 
 import { GovernedPdfAccessAvailability } from '../../shared/dto/governed-pdf-access-response.dto';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
 
 type PreApprovalChecklist = Record<string, unknown>;
 type PtPdfAccessAvailability = GovernedPdfAccessAvailability;
@@ -1769,6 +1770,7 @@ export class PtsService {
           supervisores_entrada,
           vigias,
         );
+        dropStaleRelations(pt);
 
         const savedPt = await manager.getRepository(Pt).save(pt);
         await this.logAudit({
@@ -1786,7 +1788,7 @@ export class PtsService {
       ptId: saved.id,
       companyId: saved.company_id,
     });
-    return saved;
+    return this.findOne(saved.id);
   }
 
   async attachPdf(

@@ -119,6 +119,7 @@ import {
   postgresDateColumnToCivilDateString,
   type DocumentDateInput,
 } from '../../shared/utils/document-calendar.util';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
 
 type RdoPdfAccessAvailability = GovernedPdfAccessAvailability;
 
@@ -1483,6 +1484,7 @@ export class RdosService {
       ]),
     );
     Object.assign(rdo, { ...normalizedPayload, company_id: rdo.company_id });
+    dropStaleRelations(rdo);
     const {
       saved,
       signaturesReset: _signaturesReset,
@@ -1523,7 +1525,7 @@ export class RdosService {
       ),
     );
     this.logRdoEvent('rdo_updated', saved);
-    return saved;
+    return this.findOne(saved.id);
   }
 
   async updateStatus(id: string, newStatus: string): Promise<Rdo> {

@@ -67,6 +67,7 @@ import {
   companySummaryColumns,
 } from '../companies/company-summary.select';
 import { restoreRetainedNames } from '../users/document-people';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
 
 export interface BlockingTrainingUser {
   user: Training['user'];
@@ -1162,27 +1163,6 @@ export class TrainingsService {
     };
   }
 
-  private clearStaleRelationObjects(
-    training: Training,
-    changes: Partial<Training>,
-  ): void {
-    if (changes.user_id !== undefined && changes.user_id !== training.user_id) {
-      delete (training as Partial<Training>).user;
-    }
-    if (
-      changes.responsavel_tecnico_id !== undefined &&
-      changes.responsavel_tecnico_id !== training.responsavel_tecnico_id
-    ) {
-      delete (training as Partial<Training>).responsavel_tecnico;
-    }
-    if (
-      changes.auditado_por_id !== undefined &&
-      changes.auditado_por_id !== training.auditado_por_id
-    ) {
-      delete (training as Partial<Training>).auditado_por;
-    }
-  }
-
   async update(id: string, updateTrainingDto: UpdateTrainingDto) {
     if (updateTrainingDto.company_id !== undefined) {
       throw new BadRequestException(
@@ -1238,8 +1218,7 @@ export class TrainingsService {
 
     const changes = pickDefinedTrainingChanges(updateTrainingDto);
     const knownScope = this.resolveKnownSignatureScope(training, scope);
-    this.clearStaleRelationObjects(training, changes);
-    Object.assign(training, changes);
+    dropStaleRelations(Object.assign(training, changes));
 
     // Sem isto, um `attachPdf` confirmado entre a leitura e este `save` seria
     // desfeito (o `save` reverte `pdf_file_key`/hash para os valores lidos).

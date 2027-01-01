@@ -947,12 +947,15 @@ describe('TrainingsService — validações de cadastro', () => {
       const { service, trainingsRepository } = makeService();
       const otherWorkerId = 'user-uuid-2';
       const techLeadBId = 'tech-lead-uuid-2';
-      const initialTraining = makeTraining({
-        row_version: 4,
-        user: { id: USER_ID, nome: 'Trabalhador A' } as never,
-        responsavel_tecnico_id: TECH_LEAD_ID,
-        responsavel_tecnico: { id: TECH_LEAD_ID, nome: 'RT A' } as never,
-      });
+      const initialTraining = Object.assign(
+        new Training(),
+        makeTraining({
+          row_version: 4,
+          user: { id: USER_ID, nome: 'Trabalhador A' } as never,
+          responsavel_tecnico_id: TECH_LEAD_ID,
+          responsavel_tecnico: { id: TECH_LEAD_ID, nome: 'RT A' } as never,
+        }),
+      );
       const reloadedAfterSave = makeTraining({
         row_version: 5,
         user_id: otherWorkerId,

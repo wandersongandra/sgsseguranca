@@ -34,6 +34,7 @@ import {
   OffsetPage,
   toOffsetPage,
 } from '../../shared/utils/offset-pagination.util';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
 
 const ALLOWED_STATUS_TRANSITIONS: Record<string, string[]> = {
   ativo: ['concluido', 'cancelado'],
@@ -365,7 +366,11 @@ export class ServiceOrdersService {
     const siteId = await this.resolveSiteForUpdate(order, dto, scope);
     await this.assertNewResponsavel(order, dto.responsavel_id, scope);
     applyDefinedServiceOrderUpdates(order, dto, siteId);
-    return this.saveWithRowVersionCheck(order, loadedVersion);
+    await this.saveWithRowVersionCheck(
+      dropStaleRelations(order),
+      loadedVersion,
+    );
+    return this.findOne(id);
   }
 
   /**

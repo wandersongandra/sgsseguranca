@@ -60,6 +60,7 @@ import {
   COMPANY_SUMMARY_SELECT,
   companySummaryColumns,
 } from '../companies/company-summary.select';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
 
 type AuditPdfAccessAvailability = GovernedPdfAccessAvailability;
 type AuditPdfAccessResponse = GovernedPdfAccessResponseDto;
@@ -641,7 +642,7 @@ export class AuditsService {
         scope,
       );
     }
-    Object.assign(audit, normalizedAudit);
+    dropStaleRelations(Object.assign(audit, normalizedAudit));
     // Sem isto, um `attachPdf` confirmado entre a leitura e este `save` seria
     // desfeito (o `save` reverte `pdf_file_key` para o valor lido), e a
     // checagem "auditoria com PDF final não pode ser editada" acima valeria só
@@ -664,7 +665,7 @@ export class AuditsService {
       auditId: saved.id,
       companyId,
     });
-    return saved;
+    return this.findOne(saved.id, companyId);
   }
 
   async remove(id: string, companyId: string) {

@@ -36,6 +36,7 @@ import { Tool } from '../tools/entities/tool.entity';
 import { Machine } from '../machines/entities/machine.entity';
 import { User } from '../users/entities/user.entity';
 import { markAuthorizedStorageReference } from '../../shared/storage/storage-object-reference';
+import { Pt } from '../pts/entities/pt.entity';
 
 type RegisterFinalDocumentInput = Parameters<
   DocumentGovernanceService['registerFinalDocument']
@@ -2296,6 +2297,9 @@ describe('AprsService', () => {
         throw new Error('Mock padrão de transaction não encontrado.');
       }
       const mockEntityRepo = (entity: unknown) => {
+        if (entity === Pt) {
+          return { exists: jest.fn().mockResolvedValue(false) };
+        }
         if (entity === User) {
           return {
             exist: jest.fn().mockResolvedValue(true),
