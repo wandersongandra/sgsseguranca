@@ -64,6 +64,9 @@ describe('ChecklistsService.generatePdf (Onda C1 Variante B — T1 e critérios 
     ) as ChecklistsService;
 
     Object.assign(service, {
+      documentGovernanceService: {
+        getFinalDocumentCode: jest.fn().mockResolvedValue(null),
+      },
       documentStorageService: {
         downloadFileBuffer: jest.fn(),
         referenceForExistingObject: jest.fn(),
@@ -195,6 +198,9 @@ describe('ChecklistsService.generatePdf (Onda C1 Variante B — T1 e critérios 
     ) as ChecklistsService;
 
     Object.assign(service, {
+      documentGovernanceService: {
+        getFinalDocumentCode: jest.fn().mockResolvedValue(null),
+      },
       documentStorageService: {
         downloadFileBuffer: jest.fn(),
         referenceForExistingObject: jest.fn(),
@@ -262,6 +268,9 @@ describe('ChecklistsService.generatePdf (Onda C1 Variante B — T1 e critérios 
       ChecklistsService.prototype,
     ) as ChecklistsService;
     Object.assign(service, {
+      documentGovernanceService: {
+        getFinalDocumentCode: jest.fn().mockResolvedValue(null),
+      },
       documentStorageService: {
         downloadFileBuffer: jest.fn(),
         referenceForExistingObject: jest.fn(),
