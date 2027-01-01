@@ -235,11 +235,20 @@ jobs:
       - name: Emit and validate every flow
         env:
           FLOWS_REPORT_DIR: ${{ runner.temp }}/flows
-        run: npm run test:e2e:flows
+        run: |
+          mkdir -p "$RUNNER_TEMP/sgs-flow-api"
+          npm run test:e2e:flows > "$RUNNER_TEMP/sgs-flow-api/api.log" 2>&1
 
       - name: Stop synthetic PDF worker
         if: ${{ always() }}
         run: bash ../.github/scripts/stop-synthetic-pdf-worker.sh
+
+      - name: Scan API and worker logs for personal data
+        if: ${{ always() }}
+        run: |
+          node scripts/sensitive-log-scan.cjs \
+            "$RUNNER_TEMP/sgs-flow-api/api.log" \
+            "$RUNNER_TEMP/sgs-flow-worker/worker.log"
 
       - name: Add the round summary to the job summary
         if: ${{ always() }}
