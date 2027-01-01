@@ -53,6 +53,7 @@ import { ListPageLayout } from "@/components/layout";
 import { cn } from "@/lib/utils";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { safeToLocaleDateString } from "@/lib/date/safeFormat";
+import { getBrazilDateKey } from "@/lib/date/brazilCivilDate";
 import { ResponsiveDataList } from "@/components/ui/responsive-data-list";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { useAuth } from "@/context/AuthContext";
@@ -353,7 +354,7 @@ useEffect(() => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `treinamentos_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `treinamentos_${getBrazilDateKey()}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };

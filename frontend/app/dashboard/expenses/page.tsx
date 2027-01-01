@@ -24,6 +24,10 @@ import {
   type ExpenseReport,
   type ExpenseReportStatus,
 } from '@/services/expensesService';
+import {
+  getBrazilDateKey,
+  getBrazilMonthStart,
+} from '@/lib/date/brazilCivilDate';
 
 const inputClassName =
   'min-h-11 w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-2.5 text-sm text-[var(--ds-color-text-primary)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]';
@@ -36,14 +40,11 @@ function formatMoney(value: string | number | undefined) {
 }
 
 function todayIso() {
-  return new Date().toISOString().slice(0, 10);
+  return getBrazilDateKey();
 }
 
 function monthStartIso() {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), 1)
-    .toISOString()
-    .slice(0, 10);
+  return getBrazilMonthStart();
 }
 
 export default function ExpensesPage() {
@@ -248,6 +249,11 @@ export default function ExpensesPage() {
 
     try {
       await ensureUsersLoaded();
+      setForm((current) => ({
+        ...current,
+        period_start: monthStartIso(),
+        period_end: todayIso(),
+      }));
       setShowCreate(true);
     } catch {
       return;

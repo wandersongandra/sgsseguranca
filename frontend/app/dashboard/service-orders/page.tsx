@@ -37,6 +37,7 @@ import { safeToLocaleDateString } from '@/lib/date/safeFormat';
 import { isUserVisibleForSite } from '@/lib/site-scoped-user-visibility';
 import { formatCatalogOptionLabel, mergeSelectedRemovedOption } from '@/lib/removedCatalogOptions';
 import { runWithMutationLock } from '@/lib/mutation-lock';
+import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
 import {
   ModalBody,
   ModalFooter,
@@ -80,18 +81,20 @@ type FormState = {
   epis_json: string;
 };
 
-const INITIAL_FORM: FormState = {
-  titulo: '',
-  descricao_atividades: '',
-  responsabilidades: '',
-  site_id: '',
-  responsavel_id: '',
-  data_emissao: new Date().toISOString().slice(0, 10),
-  data_inicio: '',
-  data_fim_previsto: '',
-  riscos_json: '[]',
-  epis_json: '[]',
-};
+function createInitialForm(): FormState {
+  return {
+    titulo: '',
+    descricao_atividades: '',
+    responsabilidades: '',
+    site_id: '',
+    responsavel_id: '',
+    data_emissao: getBrazilDateKey(),
+    data_inicio: '',
+    data_fim_previsto: '',
+    riscos_json: '[]',
+    epis_json: '[]',
+  };
+}
 
 function getOrderStatusTone(status: string): StatusTone {
   switch (status) {
@@ -383,7 +386,7 @@ export default function ServiceOrdersPage() {
   const [sitesLoaded, setSitesLoaded] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
-  const [form, setForm] = useState<FormState>(INITIAL_FORM);
+  const [form, setForm] = useState<FormState>(createInitialForm);
   const [saving, setSaving] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState<string | null>(null);
   const deleteMutationLock = useRef(false);
@@ -471,7 +474,7 @@ export default function ServiceOrdersPage() {
   const openCreate = () => {
     setEditId(null);
     setStoredSite(null);
-    setForm(INITIAL_FORM);
+    setForm(createInitialForm());
     setShowModal(true);
   };
 

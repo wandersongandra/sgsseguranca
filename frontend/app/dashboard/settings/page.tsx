@@ -48,6 +48,7 @@ import { extractMailDispatchErrorMessage, mailService } from '@/services/mailSer
 import { safeToLocaleString, toIsoStringValue } from '@/lib/date/safeFormat';
 import { isSafeImagePreviewUrl } from '@/lib/security/is-safe-image-preview-url';
 import { safeExternalArtifactUrl } from '@/lib/security/safe-external-url';
+import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
 
 const DEFAULT_ALERT_SETTINGS = {
   recipients: '',
@@ -732,7 +733,7 @@ useEffect(() => {
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = `meus-dados-lgpd-${new Date().toISOString().slice(0, 10)}.json`;
+      anchor.download = `meus-dados-lgpd-${getBrazilDateKey()}.json`;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();

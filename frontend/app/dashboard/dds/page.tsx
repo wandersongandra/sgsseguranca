@@ -45,6 +45,7 @@ import Link from "next/link";
 import { ptBR } from "date-fns/locale";
 import { toast } from "sonner";
 import { buildPdfFilename } from "@/lib/pdf-system/core/format";
+import { getBrazilDateKey } from "@/lib/date/brazilCivilDate";
 import { openPdfForPrint, openUrlInNewTab } from "@/lib/print-utils";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { ActionMenu } from "@/components/ActionMenu";
@@ -824,7 +825,7 @@ useEffect(() => {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `dds-files-${new Date().toISOString().slice(0, 10)}.csv`;
+    anchor.download = `dds-files-${getBrazilDateKey()}.csv`;
     document.body.appendChild(anchor);
     anchor.click();
     document.body.removeChild(anchor);
