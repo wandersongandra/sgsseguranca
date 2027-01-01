@@ -4,6 +4,7 @@ const { cookieHeader } = require('./cookie-header.cjs');
 const apiBase = process.env.SGS_CI_API_URL;
 const edgeBase = process.env.SGS_CI_EDGE_URL;
 const appDomain = process.env.SGS_CI_APP_DOMAIN;
+const apiDomain = process.env.SGS_CI_API_DOMAIN;
 const appOrigin = process.env.APP_ORIGIN;
 const companyId = process.env.LOADTEST_COMPANY_ID;
 const siteId = process.env.LOADTEST_SITE_ID;
@@ -13,6 +14,7 @@ if (
   !apiBase ||
   !edgeBase ||
   !appDomain ||
+  !apiDomain ||
   !appOrigin ||
   !companyId ||
   !siteId ||
@@ -25,19 +27,39 @@ let csrfToken = '';
 let csrfCookie = '';
 let accessToken = '';
 
-async function assertDeploymentHeaders() {
-  const response = await fetch(edgeBase + '/', {
-    headers: {
-      Host: appDomain,
-      'CF-Connecting-IP': '172.29.100.11',
-      'User-Agent': 'sgs-deploy-ci-header-check/1',
-    },
-  });
-
-  if (response.status !== 200) {
-    throw new Error('edge homepage returned HTTP ' + response.status);
+function getSetCookieHeaders(headers) {
+  if (typeof headers.getSetCookie === 'function') {
+    return headers.getSetCookie();
   }
+  const value = headers.get('set-cookie');
+  return value ? [value] : [];
+}
 
+function findSetCookie(headers, cookieName) {
+  const expected = String(cookieName).toLowerCase() + '=';
+  return getSetCookieHeaders(headers).find((cookie) =>
+    cookie.trim().toLowerCase().startsWith(expected),
+  ) || '';
+}
+
+function assertCookieFlags(response, cookieName, expectedHttpOnly, label) {
+  const cookie = findSetCookie(response.headers, cookieName);
+  if (!cookie) {
+    throw new Error(label + ' did not set the expected cookie');
+  }
+  if (!/;\s*secure(?:;|$)/i.test(cookie)) {
+    throw new Error(label + ' cookie is not Secure');
+  }
+  if (!/;\s*samesite=(?:strict|lax|none)(?:;|$)/i.test(cookie)) {
+    throw new Error(label + ' cookie has no SameSite policy');
+  }
+  const actualHttpOnly = /;\s*httponly(?:;|$)/i.test(cookie);
+  if (actualHttpOnly !== expectedHttpOnly) {
+    throw new Error(label + ' cookie has an unexpected HttpOnly policy');
+  }
+}
+
+function assertResponseHeaders(response, label) {
   const requiredHeaders = {
     'x-content-type-options': 'nosniff',
     'x-frame-options': 'DENY',
@@ -48,32 +70,153 @@ async function assertDeploymentHeaders() {
 
   for (const [name, expected] of Object.entries(requiredHeaders)) {
     if (response.headers.get(name) !== expected) {
-      throw new Error('edge header ' + name + ' is missing or unexpected');
+      throw new Error(label + ' header ' + name + ' is missing or unexpected');
     }
   }
 
   const hsts = response.headers.get('strict-transport-security') || '';
   if (!/max-age=31536000(?:;\s*)?includeSubDomains/i.test(hsts)) {
-    throw new Error('edge HSTS is missing or too short');
+    throw new Error(label + ' HSTS is missing or too short');
   }
 
   const csp = response.headers.get('content-security-policy') || '';
   if (!csp || /unsafe-eval/i.test(csp)) {
-    throw new Error('edge CSP is missing or allows unsafe-eval');
+    throw new Error(label + ' CSP is missing or allows unsafe-eval');
   }
 
-  for (const name of ['server', 'x-powered-by', 'set-cookie']) {
+  for (const name of ['server', 'x-powered-by']) {
     if (response.headers.has(name)) {
-      throw new Error('edge response exposes forbidden header ' + name);
+      throw new Error(label + ' exposes forbidden header ' + name);
     }
   }
+}
 
+async function assertNoStackTrace(response, label) {
   const body = await response.text();
-  if (/(?:TypeError|ReferenceError|SyntaxError|node_modules\\/|webpack-internal|stack trace)/i.test(body)) {
-    throw new Error('edge homepage exposes a stack trace');
+  if (/(?:TypeError|ReferenceError|SyntaxError|node_modules\/|webpack-internal|stack trace)/i.test(body)) {
+    throw new Error(label + ' exposes a stack trace');
   }
+}
 
-  step('deployment edge headers');
+async function edgeFetch(host, path, options = {}) {
+  const headers = {
+    Host: host,
+    'CF-Connecting-IP': '172.29.100.11',
+    'User-Agent': 'sgs-deploy-ci-header-check/1',
+    ...(options.headers || {}),
+  };
+  return fetch(edgeBase + path, {
+    ...options,
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+}
+
+function parseJson(raw) {
+  try {
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function assertDeploymentHeaders() {
+  const homepage = await edgeFetch(appDomain, '/');
+  if (homepage.status !== 200) {
+    throw new Error('edge homepage returned HTTP ' + homepage.status);
+  }
+  assertResponseHeaders(homepage, 'edge homepage');
+  await assertNoStackTrace(homepage, 'edge homepage');
+
+  const apiHealth = await edgeFetch(apiDomain, '/health/ready', {
+    headers: { Accept: 'application/json' },
+  });
+  if (apiHealth.status !== 200) {
+    throw new Error('edge API readiness returned HTTP ' + apiHealth.status);
+  }
+  assertResponseHeaders(apiHealth, 'edge API');
+  await assertNoStackTrace(apiHealth, 'edge API');
+
+  const csrf = await edgeFetch(apiDomain, '/auth/csrf', {
+    headers: {
+      Accept: 'application/json',
+      Origin: appOrigin,
+    },
+  });
+  if (csrf.status !== 200) {
+    throw new Error('edge API CSRF returned HTTP ' + csrf.status);
+  }
+  assertResponseHeaders(csrf, 'edge API CSRF');
+  const csrfRaw = await csrf.text();
+  if (/(?:TypeError|ReferenceError|SyntaxError|node_modules\/|webpack-internal|stack trace)/i.test(csrfRaw)) {
+    throw new Error('edge API CSRF exposes a stack trace');
+  }
+  const csrfData = parseJson(csrfRaw);
+  const csrfValue = String(csrfData.csrfToken || '').trim();
+  const csrfCookie = cookieHeader(csrf.headers, 'csrf-token');
+  if (!csrfValue || !csrfCookie) {
+    throw new Error('edge API CSRF handshake was incomplete');
+  }
+  assertCookieFlags(csrf, 'csrf-token', false, 'edge API CSRF');
+
+  const login = await edgeFetch(apiDomain, '/auth/login', {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      Origin: appOrigin,
+      'content-type': 'application/json',
+      'x-csrf-token': csrfValue,
+      Cookie: csrfCookie,
+    },
+    body: {
+      cpf: process.env.LOADTEST_ADMIN_CPF,
+      password: process.env.LOADTEST_ADMIN_PASSWORD,
+    },
+  });
+  if (![200, 201].includes(login.status)) {
+    throw new Error('edge API login returned HTTP ' + login.status);
+  }
+  assertResponseHeaders(login, 'edge API login');
+  const loginRaw = await login.text();
+  if (/(?:TypeError|ReferenceError|SyntaxError|node_modules\/|webpack-internal|stack trace)/i.test(loginRaw)) {
+    throw new Error('edge API login exposes a stack trace');
+  }
+  const loginData = parseJson(loginRaw);
+  let authResponse = login;
+  if (!findSetCookie(login.headers, 'refresh_token') && loginData.mfaEnrollRequired === true) {
+    const manualEntryKey = String(loginData.manualEntryKey || '');
+    const challengeToken = String(loginData.challengeToken || '');
+    if (!manualEntryKey || !challengeToken) {
+      throw new Error('edge API MFA bootstrap response was incomplete');
+    }
+    const activation = await edgeFetch(
+      apiDomain,
+      '/auth/login/mfa/bootstrap/activate',
+      {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          Origin: appOrigin,
+          'content-type': 'application/json',
+          'x-csrf-token': csrfValue,
+          Cookie: csrfCookie,
+        },
+        body: {
+          challengeToken,
+          code: totpCode(manualEntryKey),
+        },
+      },
+    );
+    if (![200, 201].includes(activation.status)) {
+      throw new Error('edge API MFA bootstrap returned HTTP ' + activation.status);
+    }
+    assertResponseHeaders(activation, 'edge API MFA bootstrap');
+    await assertNoStackTrace(activation, 'edge API MFA bootstrap');
+    authResponse = activation;
+  }
+  assertCookieFlags(authResponse, 'refresh_token', true, 'edge API authentication');
+
+  step('deployment site/API headers and cookie flags');
 }
 
 async function callApi(name, path, options = {}) {
