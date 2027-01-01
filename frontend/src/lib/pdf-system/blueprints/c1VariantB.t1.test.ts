@@ -7,7 +7,6 @@ import {
   applyWinAnsiFallbackToDoc,
   createPdfContext,
   drawArrBlueprint,
-  drawRdoBlueprint,
   extractCompanyCnpj,
   formatDateTime,
   wrapUrlToWidth,
