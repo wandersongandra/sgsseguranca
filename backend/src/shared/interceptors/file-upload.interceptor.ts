@@ -33,6 +33,8 @@ const GOVERNED_PDF_MAX_FILE_SIZE_BYTES = resolvePositiveIntEnv(
   'GOVERNED_PDF_MAX_FILE_SIZE_BYTES',
   50 * 1024 * 1024,
 );
+const UNSAFE_UPLOAD_NAME_PATTERN = /[\u0000-\u001f\u007f\\/]/;
+const FORBIDDEN_UPLOAD_SUFFIXES = ['.svg', '.html', '.htm', '.xhtml'];
 export const GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES = resolvePositiveIntEnv(
   'GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES',
   75 * 1024 * 1024,
@@ -119,6 +121,29 @@ function createTempFilename(originalName?: string): string {
   return `${Date.now()}-${randomUUID()}${extension}`;
 }
 
+/**
+ * The original name is untrusted metadata even though the persisted temporary
+ * name is random. Reject path/control characters and active-document suffixes
+ * before any route-specific file filter runs.
+ */
+export function isSafeUploadOriginalName(originalName?: string): boolean {
+  const normalized = String(originalName || '').trim();
+  if (
+    !normalized ||
+    normalized.length > 255 ||
+    normalized === '.' ||
+    normalized === '..' ||
+    UNSAFE_UPLOAD_NAME_PATTERN.test(normalized)
+  ) {
+    return false;
+  }
+
+  const lowerName = normalized.toLowerCase();
+  return !FORBIDDEN_UPLOAD_SUFFIXES.some((suffix) =>
+    lowerName.endsWith(suffix),
+  );
+}
+
 function resolvePathInsideDirectory(
   baseDirectory: string,
   candidatePath: string,
@@ -179,17 +204,25 @@ export function createTemporaryUploadOptions(options?: {
   maxFiles?: number;
   fileFilter?: MulterOptions['fileFilter'];
 }): MulterOptions {
+  const configuredFileFilter = options?.fileFilter;
+
   return {
     storage: diskStorage({
       destination: (_req, _file, cb) => cb(null, ensureTempUploadDir()),
       filename: (_req, file, cb) =>
         cb(null, createTempFilename(file.originalname)),
     }),
-    fileFilter:
-      options?.fileFilter ||
-      ((_req, _file, cb) => {
-        cb(null, true);
-      }),
+    fileFilter: (req, file, cb) => {
+      if (!isSafeUploadOriginalName(file.originalname)) {
+        return cb(null, false);
+      }
+
+      if (configuredFileFilter) {
+        return configuredFileFilter(req, file, cb);
+      }
+
+      cb(null, true);
+    },
     limits: {
       fileSize: options?.maxFileSize ?? 10 * 1024 * 1024,
       files: options?.maxFiles ?? 1,
