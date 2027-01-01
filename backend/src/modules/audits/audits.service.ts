@@ -51,8 +51,9 @@ import {
 } from '../../shared/dto/governed-pdf-access-response.dto';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import {
-  coerceDocumentDate,
-  getIsoWeekNumber,
+  getDocumentIsoCalendar,
+  postgresDateColumnToCivilDateString,
+  type DocumentDateInput,
 } from '../../shared/utils/document-calendar.util';
 import { SignaturesService } from '../signatures/signatures.service';
 import {
@@ -75,6 +76,27 @@ type AuditChecklistEvidence = NonNullable<
 type AuditorSiteLink = {
   site_id: string;
 };
+
+export function buildAuditDocumentCode(
+  auditId: string,
+  documentDate: DocumentDateInput,
+): string {
+  const calendar = getDocumentIsoCalendar(documentDate);
+  if (!calendar) {
+    throw new BadRequestException('Data documental inválida para auditoria.');
+  }
+  return `AUD-${calendar.isoYear}-${String(calendar.isoWeek).padStart(2, '0')}-${auditId.slice(0, 8).toUpperCase()}`;
+}
+
+function resolveAuditDocumentDate(
+  audit: Pick<Audit, 'data_auditoria' | 'created_at'>,
+): DocumentDateInput {
+  const civilDate = postgresDateColumnToCivilDateString(audit.data_auditoria);
+  if (civilDate) return civilDate;
+
+  const createdAt = new Date(audit.created_at);
+  return Number.isNaN(createdAt.getTime()) ? new Date() : createdAt;
+}
 
 @Injectable()
 export class AuditsService {
@@ -111,13 +133,15 @@ export class AuditsService {
     companyId: string,
   ): Promise<{ documentCode: string; token: string | null }> {
     const audit = await this.findOne(id, companyId);
-    const documentDate =
-      coerceDocumentDate(audit.data_auditoria) ||
-      coerceDocumentDate(audit.created_at) ||
-      new Date();
-    const year = documentDate.getFullYear();
-    const week = String(getIsoWeekNumber(documentDate) || 1).padStart(2, '0');
-    const documentCode = `AUD-${year}-${week}-${audit.id.slice(0, 8).toUpperCase()}`;
+    const documentDate = resolveAuditDocumentDate(audit);
+    const storedCode =
+      await this.documentGovernanceService.getFinalDocumentCode(
+        'audit',
+        audit.id,
+        audit.company_id,
+      );
+    const documentCode =
+      storedCode || buildAuditDocumentCode(audit.id, documentDate);
     let token: string | null = null;
 
     try {
@@ -718,13 +742,15 @@ export class AuditsService {
     const uploadedToStorage = true;
 
     const folder = key.split('/').slice(0, -1).join('/');
+    const documentDate = resolveAuditDocumentDate(audit);
     try {
       await this.documentGovernanceService.registerFinalDocument({
         companyId: audit.company_id,
         module: 'audit',
         entityId: audit.id,
         title: audit.titulo || 'Auditoria',
-        documentDate: audit.data_auditoria || audit.created_at,
+        documentDate,
+        documentCode: buildAuditDocumentCode(audit.id, documentDate),
         fileKey: key,
         folderPath: folder,
         originalName: file.originalname,

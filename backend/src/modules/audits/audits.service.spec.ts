@@ -51,7 +51,9 @@ describe('AuditsService', () => {
   >;
   let documentGovernanceService: Pick<
     DocumentGovernanceService,
-    'registerFinalDocument' | 'removeFinalDocumentReference'
+    | 'getFinalDocumentCode'
+    | 'registerFinalDocument'
+    | 'removeFinalDocumentReference'
   >;
   let signaturesService: { findByDocument: jest.Mock };
 
@@ -109,6 +111,7 @@ describe('AuditsService', () => {
       ),
     };
     documentGovernanceService = {
+      getFinalDocumentCode: jest.fn().mockResolvedValue(null),
       registerFinalDocument: jest.fn(),
       removeFinalDocumentReference: jest.fn(),
     };
@@ -992,6 +995,47 @@ describe('AuditsService', () => {
     ).resolves.toEqual({
       documentCode: 'AUD-2026-15-AUDIT-12',
       token: 'token-mock',
+    });
+  });
+
+  it('usa o ano ISO da semana 53 na virada de 2026 para 2027', async () => {
+    tenantRepo.findOne.mockResolvedValue({
+      id: 'audit-1234abcd',
+      company_id: 'company-1',
+      data_auditoria: new Date('2027-01-01T00:00:00.000Z'),
+    });
+
+    await expect(
+      service.getValidationContext('audit-1234abcd', 'company-1'),
+    ).resolves.toMatchObject({ documentCode: 'AUD-2026-53-AUDIT-12' });
+  });
+
+  it('mantém uma coluna DATE de segunda-feira como data civil ao emitir código', async () => {
+    tenantRepo.findOne.mockResolvedValue({
+      id: 'audit-1234abcd',
+      company_id: 'company-1',
+      data_auditoria: new Date('2027-01-04T00:00:00.000Z'),
+    });
+
+    await expect(
+      service.getValidationContext('audit-1234abcd', 'company-1'),
+    ).resolves.toMatchObject({ documentCode: 'AUD-2027-01-AUDIT-12' });
+  });
+
+  it('preserva o código documental já gravado no registry', async () => {
+    tenantRepo.findOne.mockResolvedValue({
+      id: 'audit-1234abcd',
+      company_id: 'company-1',
+      data_auditoria: new Date('2027-01-01T00:00:00.000Z'),
+    });
+    jest
+      .mocked(documentGovernanceService.getFinalDocumentCode)
+      .mockResolvedValueOnce('AUD-LEGACY-DO-NOT-REWRITE');
+
+    await expect(
+      service.getValidationContext('audit-1234abcd', 'company-1'),
+    ).resolves.toMatchObject({
+      documentCode: 'AUD-LEGACY-DO-NOT-REWRITE',
     });
   });
 

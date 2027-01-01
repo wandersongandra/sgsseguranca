@@ -11,8 +11,6 @@ import {
   type Did,
   type DidStatus,
 } from '@/services/didsService';
-const loadDidPdfGenerator = () => import('@/lib/pdf/didGenerator');
-import { base64ToPdfBlob, base64ToPdfFile } from '@/lib/pdf/pdfFile';
 import { fetchGovernedPdfBlob } from '@/lib/pdf/fetchGovernedPdfBlob';
 import { openPdfForPrint, openUrlInNewTab } from '@/lib/print-utils';
 import { buildPdfFilename } from '@/lib/pdf-system/core/format';
@@ -117,44 +115,6 @@ useEffect(() => {
     [],
   );
 
-  const buildDidForFinalPdf = useCallback(
-    (did: Did): Did => ({
-      ...did,
-      status:
-        did.status === 'arquivado'
-          ? 'arquivado'
-          : did.status === 'rascunho'
-            ? 'alinhado'
-            : 'executado',
-    }),
-    [],
-  );
-
-  const generateLocalDidPdfBase64 = useCallback(
-    async (
-      did: Did,
-      options?: { draftWatermark?: boolean; finalMode?: boolean },
-    ) => {
-      const freshDid = await didsService.findOne(did.id);
-      const didForPdf = options?.finalMode
-        ? buildDidForFinalPdf(freshDid)
-        : freshDid;
-      const { generateDidPdf } = await loadDidPdfGenerator();
-      const base64 = await generateDidPdf(didForPdf, {
-        save: false,
-        output: 'base64',
-        draftWatermark: options?.draftWatermark ?? false,
-      });
-
-      if (!base64) {
-        throw new Error('Falha ao gerar o PDF do Início do Dia.');
-      }
-
-      return String(base64);
-    },
-    [buildDidForFinalPdf],
-  );
-
   const ensureGovernedPdf = useCallback(
     async (did: Did) => {
       const existingAccess = await didsService.getPdfAccess(did.id);
@@ -174,23 +134,24 @@ useEffect(() => {
         );
       }
 
-      const base64 = await generateLocalDidPdfBase64(did, {
-        draftWatermark: false,
-        finalMode: true,
-      });
-      const file = base64ToPdfFile(base64, buildDidFilename(did));
-      const attachResult = await didsService.attachFile(did.id, file);
-      await loadDids();
-
-      if (attachResult.degraded) {
-        toast.warning(attachResult.message);
-      } else {
-        toast.success(attachResult.message);
+      const result = await didsService.generateFinalPdf(did.id);
+      if (result.generated) {
+        await loadDids();
+        if (result.degraded) {
+          toast.warning(
+            result.message ||
+              'PDF final emitido, mas a URL segura não está disponível no momento.',
+          );
+        } else {
+          toast.success(
+            'PDF final do Diálogo do Início do Dia emitido e registrado com sucesso.',
+          );
+        }
       }
 
-      return didsService.getPdfAccess(did.id);
+      return result;
     },
-    [buildDidFilename, canManageDids, generateLocalDidPdfBase64, loadDids],
+    [canManageDids, loadDids],
   );
 
   const handleOpenGovernedPdf = useCallback(
@@ -254,10 +215,8 @@ useEffect(() => {
           return;
         }
 
-        const base64 = await generateLocalDidPdfBase64(did, {
-          draftWatermark: true,
-        });
-        const fileUrl = URL.createObjectURL(base64ToPdfBlob(base64));
+        const draftBlob = await didsService.downloadDraftPdf(did.id);
+        const fileUrl = URL.createObjectURL(draftBlob);
         openPdfForPrint(fileUrl, () => {
           toast.info('Pop-up bloqueado. O PDF foi aberto na mesma aba.');
         });
@@ -269,7 +228,7 @@ useEffect(() => {
         setBusyDidId(null);
       }
     },
-    [generateLocalDidPdfBase64],
+    [],
   );
 
   const handleEmail = useCallback(

@@ -45,6 +45,7 @@ import {
   canReconcilePetExitNow,
   canRecordPetAccessNow,
   extractOnlineAccessErrorMessage,
+  extractOnlineAccessLoadErrorMessage,
   formatAccessDateTimeBr,
   formatAccessTimeSecondsBr,
   isAccessConflictError,
@@ -126,6 +127,13 @@ function PetVigiaReadingsPanel({
     } as Partial<PtFormData>);
   }, [methods, snapshot.pt.medicoes_atmosfericas, snapshot.pt.status]);
 
+  const petAcceptsReadings =
+    snapshot.pt.status === 'Aprovada' && !snapshot.pt.pdf_file_key;
+  const readOnlyNotice =
+    !canRecordNow && petAcceptsReadings
+      ? 'Nesta tela, apenas vigias listados podem registrar novas medições durante o trabalho. Supervisores de entrada listados podem registrar novas medições abrindo a PET em "Ver PET" (seção Medições Atmosféricas).'
+      : undefined;
+
   return (
     <FormProvider {...methods}>
       <AtmosphericReadingsSection
@@ -138,6 +146,7 @@ function PetVigiaReadingsPanel({
         onReadingAppended={onReadingAppended}
         displayMode="vigia-readonly"
         ptStartDate={snapshot.pt.data_hora_inicio}
+        readOnlyNotice={readOnlyNotice}
       />
     </FormProvider>
   );
@@ -546,11 +555,6 @@ function PetVigiaWorkersSection({
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
-        {resumo.operacao_status === 'abandono' ? (
-          <p className="rounded-lg border border-[var(--ds-color-danger)]/40 bg-[color:var(--ds-color-danger)]/8 px-3 py-2 text-xs font-medium text-[var(--ds-color-text-primary)]">
-            {PET_NO_RESUME_AFTER_ABANDONO_MESSAGE}
-          </p>
-        ) : null}
         {canReconcileExit ? (
           <div>
             <label
@@ -669,8 +673,14 @@ function PetVigiaBanners({
   canRecordNow: boolean;
   mutationError: string | null;
 }) {
-  const showAbandonoAlert =
-    snapshot.resumo.operacao_status === 'abandono' && snapshot.resumo.headcount > 0;
+  const showAbandonoAlert = snapshot.resumo.operacao_status === 'abandono';
+  const hasWorkersInside = snapshot.resumo.headcount > 0;
+  const abandonoTitle = hasWorkersInside
+    ? 'Evacuação ordenada em andamento'
+    : 'Ordem de abandono registrada';
+  const abandonoDescription = hasWorkersInside
+    ? `Ainda restam ${formatCountLabel(snapshot.resumo.headcount, 'trabalhador', 'trabalhadores')} no interior. ${PET_NO_RESUME_AFTER_ABANDONO_MESSAGE}`
+    : `Todos os trabalhadores já saíram do espaço confinado. ${PET_NO_RESUME_AFTER_ABANDONO_MESSAGE}`;
   const readOnlyReason = !isListedRecorder
     ? `Modo leitura: ${PET_VIGIA_ONLY_RECORD_MESSAGE}`
     : snapshot.pt.status === 'Expirada' && !snapshot.pt.pdf_file_key
@@ -696,13 +706,9 @@ function PetVigiaBanners({
           <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-[var(--ds-color-danger)]" />
           <div>
             <p className="font-semibold text-[var(--ds-color-danger)]">
-              Evacuação ordenada em andamento
+              {abandonoTitle}
             </p>
-            <p>
-              Ainda restam{' '}
-              {formatCountLabel(snapshot.resumo.headcount, 'trabalhador', 'trabalhadores')} no
-              interior. Registre a saída de todos antes do encerramento da PET. {PET_NO_RESUME_AFTER_ABANDONO_MESSAGE}
-            </p>
+            <p>{abandonoDescription}</p>
           </div>
         </div>
       ) : null}
@@ -888,7 +894,7 @@ function usePetVigiaLog(ptId: string, canViewPt: boolean) {
       if (snapshotRef.current !== null) {
         setRefreshFailed(true);
       } else {
-        setLoadError(extractOnlineAccessErrorMessage(error));
+        setLoadError(extractOnlineAccessLoadErrorMessage(error));
       }
     } finally {
       setLoading(false);

@@ -9,19 +9,10 @@ jest.mock("./validationContext", () => ({
   })),
 }));
 
-jest.mock("@/services/rdosService", () => ({
-  ...jest.requireActual("@/services/rdosService"),
-  RDO_ACTIVITY_GOVERNED_PHOTO_REF_PREFIX: "gst:rdo-activity-photo:",
-  rdosService: {
-    getActivityPhotoAccess: jest.fn(),
-  },
-}));
-
 import { generateAprPdf } from "./aprGenerator";
 import { generateAuditPdf } from "./auditGenerator";
 import { generateCatPdf } from "./catGenerator";
 import { generateDossierPdf } from "./dossierGenerator";
-import { generateRdoPdf } from "./rdoGenerator";
 import { generateTrainingPdf } from "./trainingGenerator";
 
 const OLD_APP_URL = process.env.NEXT_PUBLIC_APP_URL;
@@ -251,48 +242,5 @@ describe("Real PDF generators — draft status, APR Variant B parity, and signat
     expect(decodePdfLatin1(result.base64)).toContain("120.261.217-29");
   });
 
-  it("signature blocks never print a full CPF (RDO masks signature CPF as ***.***.***-XX)", async () => {
-    const syntheticFullCpf = "120.261.217-29";
-    const result = (await generateRdoPdf(
-      {
-        id: "abcdef12-3456-7890-abcd-ef1234567890",
-        numero: "RDO-202605-001",
-        data: "2026-05-22",
-        status: "aprovado",
-        company_id: "company-1",
-        company: { id: "company-1", razao_social: "Empresa Sintética Ltda" },
-        site_id: "site-1",
-        site: { id: "site-1", nome: "Obra Central" },
-        responsavel_id: "user-1",
-        responsavel: { id: "user-1", nome: "Carlos Silva" },
-        clima_manha: "ensolarado",
-        clima_tarde: "nublado",
-        houve_acidente: false,
-        houve_paralisacao: false,
-        mao_de_obra: [],
-        equipamentos: [],
-        materiais_recebidos: [],
-        servicos_executados: [],
-        ocorrencias: [],
-        assinatura_responsavel: JSON.stringify({
-          nome: "Responsável Sintético 02",
-          cpf: syntheticFullCpf,
-          signed_at: "2026-05-22T14:00:00.000Z",
-        }),
-        assinatura_engenheiro: JSON.stringify({
-          nome: "Responsável Sintético 03",
-          cpf: "12026121729",
-          signed_at: "2026-05-22T14:15:00.000Z",
-        }),
-        created_at: "2026-05-22T12:00:00.000Z",
-        updated_at: "2026-05-22T14:20:00.000Z",
-      } as never,
-      { save: false, output: "base64", draftWatermark: false },
-    )) as { base64: string };
-
-    const decoded = decodePdfLatin1(result.base64);
-    expect(decoded).toContain("***.***.***-29");
-    expect(decoded).not.toContain(syntheticFullCpf);
-    expect(decoded).not.toContain("12026121729");
-  });
+  // RDO signature CPF masking test moved to backend/src/modules/rdos/rdo-official-pdf.spec.ts
 });

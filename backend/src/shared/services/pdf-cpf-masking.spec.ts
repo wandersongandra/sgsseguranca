@@ -11,8 +11,8 @@ describe('PDF signature CPF masking guard', () => {
     );
     const source = fs.readFileSync(homologationPath, 'utf8');
 
-    // A galeria usa o gerador real do RDO em vez de montar blocos de assinatura manuais
-    expect(source).toContain('generateRdoPdf(');
+    // A galeria usa o gerador oficial do servidor em vez de montar blocos de assinatura manuais
+    expect(source).toContain('generateOfficialRdoPdf(');
     expect(source).not.toContain('drawRdoBlueprint(');
 
     // Nenhuma linha manual de role com CPF pode formatar CPF completo
@@ -23,10 +23,10 @@ describe('PDF signature CPF masking guard', () => {
       expect(block).not.toContain('formatCpf(');
     }
 
-    // No gerador real de RDO, toda linha de role com CPF usa maskCpfForPdf
+    // No gerador oficial do RDO no servidor, toda linha de role com CPF usa maskCpfForPdf
     const rdoGeneratorPath = path.join(
       repoRoot,
-      'frontend/src/lib/pdf/rdoGenerator.ts',
+      'backend/src/modules/rdos/rdo-official-pdf.ts',
     );
     const rdoSource = fs.readFileSync(rdoGeneratorPath, 'utf8');
     const rdoRoleBlocks = rdoSource.match(/role:\s*`[^`]*CPF[^`]*`/gi) ?? [];
@@ -43,7 +43,7 @@ describe('PDF signature CPF masking guard', () => {
   it('keeps maskCpfForPdf production format as ***.***.***-XX', () => {
     const rdoGeneratorPath = path.join(
       repoRoot,
-      'frontend/src/lib/pdf/rdoGenerator.ts',
+      'backend/src/modules/rdos/rdo-official-pdf.ts',
     );
     const source = fs.readFileSync(rdoGeneratorPath, 'utf8');
     expect(source).toContain('return `***.***.***-${digits.slice(-2)}`;');

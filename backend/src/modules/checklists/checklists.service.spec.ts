@@ -97,6 +97,7 @@ describe('ChecklistsService', () => {
   >;
   let documentGovernanceService: Pick<
     DocumentGovernanceService,
+    | 'getFinalDocumentCode'
     | 'registerFinalDocument'
     | 'removeFinalDocumentReference'
     | 'listFinalDocuments'
@@ -203,6 +204,7 @@ describe('ChecklistsService', () => {
       ),
     };
     documentGovernanceService = {
+      getFinalDocumentCode: jest.fn().mockResolvedValue(null),
       registerFinalDocument: jest.fn(),
       removeFinalDocumentReference: jest.fn(),
       listFinalDocuments: jest.fn(),
@@ -322,6 +324,53 @@ describe('ChecklistsService', () => {
     ).not.toHaveBeenCalled();
   });
 
+  it('usa o mesmo ISO year/week do PDF na validação pública', async () => {
+    const checklist = {
+      id: '12345678-0000-0000-0000-000000000000',
+      company_id: 'company-1',
+      data: new Date('2027-01-01T00:00:00.000Z'),
+      created_at: new Date('2027-01-01T00:00:00.000Z'),
+    } as Checklist;
+    jest.spyOn(service, 'findOne').mockResolvedValue(checklist as never);
+
+    await expect(
+      service.getValidationContext(checklist.id),
+    ).resolves.toMatchObject({ documentCode: 'CHK-2026-53-00000000' });
+  });
+
+  it('mantém a coluna DATE de segunda-feira na semana ISO correta', async () => {
+    const checklist = {
+      id: '12345678-0000-0000-0000-000000000000',
+      company_id: 'company-1',
+      data: new Date('2027-01-04T00:00:00.000Z'),
+      created_at: new Date('2027-01-04T00:00:00.000Z'),
+    } as Checklist;
+    jest.spyOn(service, 'findOne').mockResolvedValue(checklist as never);
+
+    await expect(
+      service.getValidationContext(checklist.id),
+    ).resolves.toMatchObject({ documentCode: 'CHK-2027-01-00000000' });
+  });
+
+  it('preserva o código documental checklist já gravado no registry', async () => {
+    const checklist = {
+      id: '12345678-0000-0000-0000-000000000000',
+      company_id: 'company-1',
+      data: new Date('2027-01-01T00:00:00.000Z'),
+      created_at: new Date('2027-01-01T00:00:00.000Z'),
+    } as Checklist;
+    jest.spyOn(service, 'findOne').mockResolvedValue(checklist as never);
+    jest
+      .mocked(documentGovernanceService.getFinalDocumentCode)
+      .mockResolvedValueOnce('CHK-LEGACY-DO-NOT-REWRITE');
+
+    await expect(
+      service.getValidationContext(checklist.id),
+    ).resolves.toMatchObject({
+      documentCode: 'CHK-LEGACY-DO-NOT-REWRITE',
+    });
+  });
+
   it('anexa o PDF oficial padronizado do checklist na esteira governada', async () => {
     const checklist = {
       id: 'checklist-1',
@@ -387,7 +436,7 @@ describe('ChecklistsService', () => {
         companyId: 'company-1',
         module: 'checklist',
         entityId: 'checklist-1',
-        documentCode: 'CHK-2026-ECKLIST1',
+        documentCode: 'CHK-2026-11-ECKLIST1',
         createdBy: 'user-1',
         originalName: 'checklist-oficial.pdf',
       }),

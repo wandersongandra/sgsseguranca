@@ -407,64 +407,6 @@ async function loginWithMfa(csrf: CsrfSession): Promise<AuthSessionResponse> {
   );
 }
 
-async function requestMultipart(
-  endpoint: string,
-  opts: {
-    token: string;
-    companyId: string;
-    filename: string;
-    bytes: Uint8Array;
-    csrf: CsrfSession;
-  },
-): Promise<{ status: number; raw: string }> {
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    'User-Agent': 'did-emit-20/1.0',
-    Authorization: `Bearer ${opts.token}`,
-    'x-company-id': opts.companyId,
-    Cookie: opts.csrf.cookieHeader,
-    'x-csrf-token': opts.csrf.token,
-  };
-
-  const form = new FormData();
-  // BlobPart typing em Node pode reclamar de Uint8Array<ArrayBufferLike>.
-  // Normalizamos para ArrayBuffer via Buffer (sempre backed por ArrayBuffer).
-  const buffer = Buffer.from(opts.bytes);
-  const arrayBuffer = buffer.buffer.slice(
-    buffer.byteOffset,
-    buffer.byteOffset + buffer.byteLength,
-  );
-  form.append(
-    'file',
-    new Blob([arrayBuffer], { type: 'application/pdf' }),
-    opts.filename,
-  );
-
-  const url = `${BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
-  const res = await fetch(url, { method: 'POST', headers, body: form });
-  const raw = await res.text();
-  return { status: res.status, raw };
-}
-
-function buildMinimalPdfBytes(tag: string): Uint8Array {
-  // O backend valida tamanho mínimo para evitar uploads inválidos.
-  // Mantemos um "PDF mínimo" simples, mas garantimos >100 bytes.
-  const padding = 'x'.repeat(256);
-  const content = [
-    '%PDF-1.4',
-    `% DID ${tag}`,
-    `% padding ${padding}`,
-    '1 0 obj',
-    '<<>>',
-    'endobj',
-    'trailer',
-    '<<>>',
-    '%%EOF',
-    '',
-  ].join('\n');
-  return new TextEncoder().encode(content);
-}
-
 async function resolveFirstSiteId(
   token: string,
   companyId: string,
@@ -557,17 +499,18 @@ async function main(): Promise<void> {
       );
     }
 
-    const pdf = buildMinimalPdfBytes(didId);
-    const uploadRes = await requestMultipart(`/dids/${didId}/file`, {
-      token,
-      companyId,
-      filename: `did-${index + 1}.pdf`,
-      bytes: pdf,
-      csrf,
-    });
-    if (uploadRes.status !== 201 && uploadRes.status !== 200) {
+    const generateRes = await requestJson(
+      'POST',
+      `/dids/${didId}/generate-final-pdf`,
+      {
+        token,
+        companyId,
+        csrf,
+      },
+    );
+    if (generateRes.status !== 201 && generateRes.status !== 200) {
       throw new Error(
-        `Falha ao anexar PDF DID #${index + 1} (status=${uploadRes.status}): ${uploadRes.raw.slice(
+        `Falha ao gerar PDF oficial DID #${index + 1} (status=${generateRes.status}): ${generateRes.raw.slice(
           0,
           200,
         )}`,

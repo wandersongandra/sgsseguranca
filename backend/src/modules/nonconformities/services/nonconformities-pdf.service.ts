@@ -39,6 +39,7 @@ import {
 } from '../../../shared/security/public-app-origin.util';
 import { getNonConformityClosureMissingFields } from '../utils/nonconformity-closure.util';
 import {
+  buildNonConformityDocumentCode,
   CivilDocumentCalendar,
   formatNonConformityCivilDate,
   getNonConformityCivilCalendar,
@@ -74,7 +75,7 @@ const GOVERNED_ATTACHMENT_REF_PREFIX = 'gst:nc-attachment:';
 const MAX_EMBEDDED_PHOTOS = 24;
 const MAX_EMBEDDED_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_COMPANY_LOGO_BYTES = 2 * 1024 * 1024;
-const PDF_TIME_ZONE = 'America/Araguaina';
+const PDF_TIME_ZONE = 'America/Sao_Paulo';
 const PUBLIC_VALIDATION_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30;
 
 // Espelha NC_STATUS_LABEL do frontend (nonConformitiesService.ts) — o PDF
@@ -227,7 +228,12 @@ export class NonConformitiesPdfService {
       );
     }
 
-    const documentCode = this.buildNcDocumentCode(nc);
+    const documentCode =
+      (await this.documentGovernanceService.getFinalDocumentCode(
+        'nonconformity',
+        nc.id,
+        nc.company_id,
+      )) || this.buildNcDocumentCode(nc);
     const verificationCode =
       nc.verification_code ||
       `NC-${randomBytes(5).toString('hex').toUpperCase()}`;
@@ -324,7 +330,7 @@ export class NonConformitiesPdfService {
   ): Promise<{ fileKey: string; folderPath: string; originalName: string }> {
     const documentDate = this.resolveNcDocumentDate(nc);
     const calendar = this.resolveNcDocumentCalendar(nc);
-    const year = calendar.year;
+    const year = calendar.isoWeekYear;
     const week = String(calendar.isoWeek).padStart(2, '0');
 
     const fileKey = this.documentStorageService.generateDocumentKey(
@@ -420,9 +426,7 @@ export class NonConformitiesPdfService {
     nc: Pick<NonConformity, 'id' | 'data_identificacao' | 'created_at'>,
   ): string {
     const calendar = this.resolveNcDocumentCalendar(nc);
-    const year = calendar.year;
-    const week = String(calendar.isoWeek).padStart(2, '0');
-    return `NC-${year}-${week}-${nc.id.slice(0, 8).toUpperCase()}`;
+    return buildNonConformityDocumentCode(nc.id, calendar);
   }
 
   private resolveNcDocumentCalendar(
@@ -442,9 +446,11 @@ export class NonConformitiesPdfService {
 
   private resolveNcDocumentDate(
     nc: Pick<NonConformity, 'data_identificacao' | 'created_at'>,
-  ): Date {
+  ): string {
     const calendar = this.resolveNcDocumentCalendar(nc);
-    return new Date(Date.UTC(calendar.year, calendar.month - 1, calendar.day));
+    return `${calendar.year}-${String(calendar.month).padStart(2, '0')}-${String(
+      calendar.day,
+    ).padStart(2, '0')}`;
   }
 
   private buildFinalPdfOriginalName(

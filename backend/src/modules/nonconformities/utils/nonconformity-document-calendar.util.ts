@@ -1,3 +1,8 @@
+import {
+  getDocumentIsoCalendar,
+  postgresDateColumnToCivilDateString,
+} from '../../../shared/utils/document-calendar.util';
+
 export type NonConformityDateInput = Date | string | null | undefined;
 
 export type CivilDocumentDate = {
@@ -36,12 +41,14 @@ function toCivilDateFromUtc(date: Date): CivilDocumentDate {
 export function parseNonConformityCivilDate(
   input: NonConformityDateInput,
 ): CivilDocumentDate | null {
-  if (!input) {
+  const civilInput =
+    input instanceof Date ? postgresDateColumnToCivilDateString(input) : input;
+  if (!civilInput) {
     return null;
   }
 
-  if (typeof input === 'string') {
-    const dateOnly = input.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (typeof civilInput === 'string') {
+    const dateOnly = civilInput.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
     if (dateOnly) {
       const result: CivilDocumentDate = {
         year: Number(dateOnly[1]),
@@ -52,7 +59,7 @@ export function parseNonConformityCivilDate(
     }
   }
 
-  const parsed = input instanceof Date ? input : new Date(input);
+  const parsed = new Date(civilInput);
   if (Number.isNaN(parsed.getTime())) {
     return null;
   }
@@ -100,19 +107,26 @@ export function parseNonConformityTimestampDate(
 export function getNonConformityCivilCalendar(
   date: CivilDocumentDate,
 ): CivilDocumentCalendar {
-  const target = new Date(Date.UTC(date.year, date.month - 1, date.day));
-  target.setUTCDate(target.getUTCDate() + 4 - (target.getUTCDay() || 7));
-  const isoWeekYear = target.getUTCFullYear();
-  const yearStart = new Date(Date.UTC(isoWeekYear, 0, 1));
-  const isoWeek = Math.ceil(
-    ((target.getTime() - yearStart.getTime()) / 86400000 + 1) / 7,
+  const isoCalendar = getDocumentIsoCalendar(
+    `${date.year}-${String(date.month).padStart(2, '0')}-${String(date.day).padStart(2, '0')}`,
   );
+  if (!isoCalendar) {
+    throw new RangeError('Data documental civil inválida.');
+  }
 
   return {
     ...date,
-    isoWeek,
-    isoWeekYear,
+    isoWeek: isoCalendar.isoWeek,
+    isoWeekYear: isoCalendar.isoYear,
   };
+}
+
+export function buildNonConformityDocumentCode(
+  id: string,
+  date: CivilDocumentDate,
+): string {
+  const calendar = getNonConformityCivilCalendar(date);
+  return `NC-${calendar.isoWeekYear}-${String(calendar.isoWeek).padStart(2, '0')}-${id.slice(0, 8).toUpperCase()}`;
 }
 
 export function formatNonConformityCivilDate(

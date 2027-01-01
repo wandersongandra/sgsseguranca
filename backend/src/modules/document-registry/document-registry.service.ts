@@ -7,6 +7,7 @@ import {
   DocumentRegistryStatus,
 } from './entities/document-registry.entity';
 import { DocumentRegistryVersionEntry } from './entities/document-registry-version.entity';
+import { getDocumentIsoCalendar } from '../../shared/utils/document-calendar.util';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
 import {
@@ -29,7 +30,7 @@ import {
   type PublicDocumentValidationResponse,
 } from './public-document-validation.builder';
 
-type RegistryModule =
+export type RegistryModule =
   | 'apr'
   | 'pt'
   | 'dds'
@@ -49,7 +50,30 @@ type RegistryModule =
 const REGISTRY_MODULE_CODE_PREFIX: Partial<Record<RegistryModule, string>> = {
   audit: 'AUD',
   nonconformity: 'NC',
+  checklist: 'CHK',
 };
+
+export function buildRegistryDocumentCode(
+  moduleName: RegistryModule,
+  entityId: string,
+  documentDate: Date | string,
+): string {
+  const calendar = getDocumentIsoCalendar(documentDate);
+  if (!calendar) {
+    throw new BadRequestException('Data documental inválida.');
+  }
+  return formatRegistryDocumentCode(moduleName, entityId, calendar);
+}
+
+function formatRegistryDocumentCode(
+  moduleName: RegistryModule,
+  entityId: string,
+  calendar: { isoYear: number; isoWeek: number },
+): string {
+  const prefix =
+    REGISTRY_MODULE_CODE_PREFIX[moduleName] ?? moduleName.toUpperCase();
+  return `${prefix}-${calendar.isoYear}-${String(calendar.isoWeek).padStart(2, '0')}-${entityId.slice(0, 8).toUpperCase()}`;
+}
 
 type UpsertRegistryInput = {
   companyId: string;
@@ -136,17 +160,27 @@ export class DocumentRegistryService {
     entity.entity_id = input.entityId;
     entity.title = input.title;
     entity.document_date = documentDate;
-    entity.iso_year = this.getIsoYear(documentDate);
-    entity.iso_week = this.getIsoWeek(documentDate);
+    const calendar =
+      getDocumentIsoCalendar(input.documentDate) ??
+      getDocumentIsoCalendar(documentDate);
+    if (!calendar) {
+      throw new BadRequestException('Data documental inválida.');
+    }
+    entity.iso_year = existing?.document_code
+      ? existing.iso_year
+      : calendar.isoYear;
+    entity.iso_week = existing?.document_code
+      ? existing.iso_week
+      : calendar.isoWeek;
     entity.file_key = input.fileKey;
     entity.folder_path = input.folderPath || null;
     entity.original_name = input.originalName || null;
     entity.mime_type = input.mimeType || 'application/pdf';
     entity.file_hash = resolvedFileHash;
     entity.document_code =
-      input.documentCode ||
       entity.document_code ||
-      `${REGISTRY_MODULE_CODE_PREFIX[input.module] ?? input.module.toUpperCase()}-${String(entity.iso_year)}-${String(entity.iso_week).padStart(2, '0')}-${input.entityId.slice(0, 8).toUpperCase()}`;
+      input.documentCode ||
+      formatRegistryDocumentCode(input.module, input.entityId, calendar);
     entity.created_by = input.createdBy || entity.created_by || null;
     entity.status = DocumentRegistryStatus.ACTIVE;
     entity.finalized_at = entity.finalized_at || new Date();
@@ -905,25 +939,6 @@ export class DocumentRegistryService {
 
     const parsed = new Date(input);
     return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
-  }
-
-  private getIsoWeek(date: Date) {
-    const target = new Date(
-      Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()),
-    );
-    target.setUTCDate(target.getUTCDate() + 4 - (target.getUTCDay() || 7));
-    const yearStart = new Date(Date.UTC(target.getUTCFullYear(), 0, 1));
-    return Math.ceil(
-      ((target.getTime() - yearStart.getTime()) / 86400000 + 1) / 7,
-    );
-  }
-
-  private getIsoYear(date: Date) {
-    const target = new Date(
-      Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()),
-    );
-    target.setUTCDate(target.getUTCDate() + 4 - (target.getUTCDay() || 7));
-    return target.getUTCFullYear();
   }
 
   private async resolveDocumentExpiryDate(

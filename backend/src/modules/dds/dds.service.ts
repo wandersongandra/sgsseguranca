@@ -59,6 +59,7 @@ import {
 import { DocumentStorageService } from '../../shared/services/document-storage.service';
 import { storageKeyFingerprint } from '../../shared/storage/storage-compensation.util';
 import { cleanupUploadedFile } from '../../shared/storage/storage-compensation.util';
+import { postgresDateColumnToCivilDateString } from '../../shared/utils/document-calendar.util';
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import {
   DocumentVideosService,
@@ -914,7 +915,8 @@ export class DdsService {
         module: 'dds',
         entityId: dds.id,
         title: dds.tema || 'DDS',
-        documentDate: dds.data || dds.created_at,
+        documentDate:
+          postgresDateColumnToCivilDateString(dds.data) || dds.created_at,
         documentCode,
         fileKey: key,
         folderPath: folder,

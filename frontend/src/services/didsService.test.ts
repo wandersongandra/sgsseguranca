@@ -158,4 +158,47 @@ describe('didsService', () => {
     });
     expect(result).toEqual(payload);
   });
+
+  it('chama POST /dids/:id/generate-final-pdf e mapeia entityId para didId', async () => {
+    (api.post as jest.Mock).mockResolvedValueOnce({
+      data: {
+        entityId: 'did-1',
+        hasFinalPdf: true,
+        availability: 'ready',
+        message: 'OK',
+        fileKey: 'documents/c1/did/did-1/final.pdf',
+        folderPath: 'documents/c1/did/did-1',
+        originalName: 'final.pdf',
+        url: 'https://storage.test/final.pdf',
+        degraded: false,
+        generated: true,
+      },
+    });
+
+    const result = await didsService.generateFinalPdf('did-1');
+
+    expect(api.post).toHaveBeenCalledWith('/dids/did-1/generate-final-pdf');
+    expect(result).toMatchObject({
+      didId: 'did-1',
+      hasFinalPdf: true,
+      generated: true,
+      degraded: false,
+    });
+  });
+
+  it('baixa prévia em rascunho em GET /dids/:id/draft-pdf como blob', async () => {
+    const blob = new Blob(['%PDF-draft'], { type: 'application/pdf' });
+    (api.get as jest.Mock).mockResolvedValueOnce({ data: blob });
+
+    const result = await didsService.downloadDraftPdf('did-1');
+
+    expect(api.get).toHaveBeenCalledWith('/dids/did-1/draft-pdf', {
+      responseType: 'blob',
+    });
+    expect(result).toBe(blob);
+  });
+
+  it('não expõe mais attachFile (upload legado em 410)', () => {
+    expect('attachFile' in didsService).toBe(false);
+  });
 });

@@ -52,6 +52,7 @@ describe('NonConformitiesService', () => {
   >;
   let documentGovernanceService: Pick<
     DocumentGovernanceService,
+    | 'getFinalDocumentCode'
     | 'registerFinalDocument'
     | 'removeFinalDocumentReference'
     | 'listFinalDocuments'
@@ -134,6 +135,7 @@ describe('NonConformitiesService', () => {
       ),
     };
     documentGovernanceService = {
+      getFinalDocumentCode: jest.fn().mockResolvedValue(null),
       registerFinalDocument: jest.fn(),
       removeFinalDocumentReference: jest.fn(),
       listFinalDocuments: jest.fn(),
@@ -570,8 +572,38 @@ describe('NonConformitiesService', () => {
     } as unknown as NonConformity);
 
     await expect(service.getValidationContext('nc-1')).resolves.toMatchObject({
-      documentCode: 'NC-2021-53-NC-1',
+      documentCode: 'NC-2020-53-NC-1',
       token: 'token-mock',
+    });
+  });
+
+  it('preserva a coluna PostgreSQL DATE de segunda-feira na semana ISO correta', async () => {
+    jest.spyOn(service, 'findOneEntity').mockResolvedValue({
+      id: 'nc-1',
+      company_id: 'company-1',
+      data_identificacao: new Date('2027-01-04T00:00:00.000Z'),
+      created_at: new Date('2027-01-04T03:30:00.000Z'),
+    } as unknown as NonConformity);
+
+    await expect(service.getValidationContext('nc-1')).resolves.toMatchObject({
+      documentCode: 'NC-2027-01-NC-1',
+      token: 'token-mock',
+    });
+  });
+
+  it('preserva o código documental NC já gravado no registry', async () => {
+    jest.spyOn(service, 'findOneEntity').mockResolvedValue({
+      id: 'nc-1',
+      company_id: 'company-1',
+      data_identificacao: '2021-01-01',
+      created_at: new Date('2021-01-01T03:30:00.000Z'),
+    } as unknown as NonConformity);
+    jest
+      .mocked(documentGovernanceService.getFinalDocumentCode)
+      .mockResolvedValueOnce('NC-LEGACY-DO-NOT-REWRITE');
+
+    await expect(service.getValidationContext('nc-1')).resolves.toMatchObject({
+      documentCode: 'NC-LEGACY-DO-NOT-REWRITE',
     });
   });
 

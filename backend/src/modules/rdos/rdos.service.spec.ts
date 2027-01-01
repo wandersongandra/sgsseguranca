@@ -3,6 +3,7 @@ import {
   BadRequestException,
   ConflictException,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { RdosService } from './rdos.service';
 import * as documentNumberRetry from '../../shared/utils/document-number-retry.util';
@@ -127,6 +128,7 @@ describe('RdosService', () => {
   >;
   let documentGovernanceService: Pick<
     DocumentGovernanceService,
+    | 'getFinalDocumentCode'
     | 'syncFinalDocumentMetadata'
     | 'registerFinalDocument'
     | 'listFinalDocuments'
@@ -156,6 +158,7 @@ describe('RdosService', () => {
     DocumentVideosService,
     'listByDocument' | 'uploadForDocument' | 'getAccess' | 'removeFromDocument'
   >;
+  let publicValidationGrantService: { issueToken: jest.Mock };
   let siteScopedRepository: { findOne: jest.Mock };
   let userScopedRepository: { exist: jest.Mock };
 
@@ -300,6 +303,7 @@ describe('RdosService', () => {
         ),
     };
     documentGovernanceService = {
+      getFinalDocumentCode: jest.fn().mockResolvedValue(null),
       syncFinalDocumentMetadata: jest
         .fn()
         .mockResolvedValue({ id: 'registry-1' }),
@@ -356,6 +360,10 @@ describe('RdosService', () => {
       removeFromDocument: jest.fn(),
     };
 
+    publicValidationGrantService = {
+      issueToken: jest.fn().mockResolvedValue('token-mock'),
+    };
+
     service = new RdosService(
       repository as unknown as Repository<Rdo>,
       tenantService as TenantService,
@@ -369,9 +377,7 @@ describe('RdosService', () => {
       forensicTrailService as ForensicTrailService,
       signatureTimestampService as SignatureTimestampService,
       documentVideosService as DocumentVideosService,
-      {
-        issueToken: jest.fn().mockResolvedValue('token-mock'),
-      } as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
+      publicValidationGrantService as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
     );
   });
 
@@ -395,6 +401,41 @@ describe('RdosService', () => {
     const result = await service.create(dto);
     expect(result.numero).toMatch(/^RDO-\d{6}-0003$/);
     expect(lastTransactionRepo?.save).toHaveBeenCalled();
+  });
+
+  it('usa o código ISO da data documental na validação pública', async () => {
+    jest
+      .spyOn(service, 'findOne')
+      .mockResolvedValue(
+        makeRdo({ data: new Date('2027-01-01T00:00:00.000Z') }),
+      );
+
+    await expect(service.getValidationContext(RDO_ID)).resolves.toMatchObject({
+      documentCode: 'RDO-2026-53-11111111',
+    });
+  });
+
+  it('mantém a coluna DATE de segunda-feira na semana ISO correta', async () => {
+    jest
+      .spyOn(service, 'findOne')
+      .mockResolvedValue(
+        makeRdo({ data: new Date('2027-01-04T00:00:00.000Z') }),
+      );
+
+    await expect(service.getValidationContext(RDO_ID)).resolves.toMatchObject({
+      documentCode: 'RDO-2027-01-11111111',
+    });
+  });
+
+  it('preserva o código documental RDO já gravado no registry', async () => {
+    jest.spyOn(service, 'findOne').mockResolvedValue(makeRdo());
+    jest
+      .mocked(documentGovernanceService.getFinalDocumentCode)
+      .mockResolvedValueOnce('RDO-LEGACY-DO-NOT-REWRITE');
+
+    await expect(service.getValidationContext(RDO_ID)).resolves.toMatchObject({
+      documentCode: 'RDO-LEGACY-DO-NOT-REWRITE',
+    });
   });
 
   it('recalcula o número com pausas e devolve conflito só depois de esgotar as tentativas', async () => {
@@ -917,7 +958,7 @@ describe('RdosService', () => {
         }) => {
           await input.persistEntityMetadata({
             getRepository: () => ({
-              update: jest.fn(),
+              update: jest.fn().mockResolvedValue({ affected: 1 }),
               findOne: jest.fn().mockResolvedValue({ id: RDO_ID }),
             }),
             ...registryManager,
@@ -953,8 +994,8 @@ describe('RdosService', () => {
     } as Express.Multer.File;
 
     /** Executa o `persistEntityMetadata` com um manager cuja linha está na versão dada. */
-    const governanceRuns = (lockedRowVersion: number | null) => {
-      const update = jest.fn().mockResolvedValue(undefined);
+    const governanceRuns = (lockedRowVersion: number | null, affected = 1) => {
+      const update = jest.fn().mockResolvedValue({ affected });
       const findOne = jest.fn().mockResolvedValue(
         lockedRowVersion === null
           ? null
@@ -1018,6 +1059,17 @@ describe('RdosService', () => {
         StaleEntityVersionException,
       );
       expect(update).not.toHaveBeenCalled();
+    });
+
+    it('409 e limpa o storage quando o update condicional detecta PDF concorrente (affected = 0)', async () => {
+      repository.findOne.mockResolvedValue(approvedRdo());
+      const { update } = governanceRuns(4, 0);
+
+      await expect(service.savePdf(RDO_ID, pdf)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(documentStorageService.deleteFile).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -1523,9 +1575,7 @@ describe('RdosService', () => {
       service.markPdfSaved(RDO_ID, {
         filename: 'rdo-2026.pdf',
       }),
-    ).rejects.toThrow(
-      'O endpoint legado POST /rdos/:id/save-pdf foi descontinuado.',
-    );
+    ).rejects.toThrow('POST /rdos/:id/generate-final-pdf');
     expect(rdoAuditService.recordEvent).toHaveBeenCalledWith(
       RDO_ID,
       'LEGACY_SAVE_PDF_ATTEMPT',
@@ -2213,6 +2263,270 @@ describe('RdosService', () => {
       service.removeVideoAttachment(RDO_ID, 'video-1'),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(documentVideosService.removeFromDocument).not.toHaveBeenCalled();
+  });
+
+  // ─── generateFinalPdf / generateDraftPdf ────────────────────────────────────
+
+  describe('generateFinalPdf', () => {
+    const previousFrontendUrl = process.env.FRONTEND_URL;
+
+    beforeEach(() => {
+      process.env.FRONTEND_URL = 'https://sgs.test.invalid';
+    });
+
+    afterEach(() => {
+      if (previousFrontendUrl === undefined) {
+        delete process.env.FRONTEND_URL;
+      } else {
+        process.env.FRONTEND_URL = previousFrontendUrl;
+      }
+    });
+
+    const approvedSignedRdo = (overrides: Partial<Rdo> = {}) =>
+      makeRdo({
+        status: 'aprovado',
+        row_version: 2,
+        assinatura_responsavel: JSON.stringify({
+          nome: 'Responsável Sintético',
+          cpf: '123.456.789-09',
+          signed_at: '2026-03-16T12:00:00.000Z',
+        }),
+        assinatura_engenheiro: JSON.stringify({
+          nome: 'Engenheiro Sintético',
+          cpf: '529.982.247-25',
+          signed_at: '2026-03-16T12:15:00.000Z',
+        }),
+        ...overrides,
+      });
+
+    it('emite o PDF final no servidor, baixa foto antes do token e retorna generated: true', async () => {
+      const photoKey = 'documents/company-1/rdo-activity-photos/rdo-1/foto.jpg';
+      const photoRef = buildActivityPhotoReference(photoKey);
+      const rdo = approvedSignedRdo({
+        servicos_executados: [
+          {
+            descricao: 'Concretagem',
+            percentual_concluido: 100,
+            fotos: [photoRef],
+          },
+        ],
+      });
+      const callOrder: string[] = [];
+      repository.findOne
+        .mockResolvedValueOnce(rdo)
+        .mockResolvedValueOnce(rdo)
+        .mockResolvedValueOnce(rdo);
+      (
+        documentStorageService.downloadFileBuffer as jest.Mock
+      ).mockImplementationOnce(() => {
+        callOrder.push('download_photo');
+        return Promise.resolve(
+          Buffer.from(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO6Xg8kAAAAASUVORK5CYII=',
+            'base64',
+          ),
+        );
+      });
+      publicValidationGrantService.issueToken.mockImplementationOnce(() => {
+        callOrder.push('issue_token');
+        return Promise.resolve('token-rdo-final');
+      });
+      (documentRegistryService.findByDocument as jest.Mock)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          file_key: 'documents/company-1/rdos/rdo-1/final.pdf',
+          folder_path: 'documents/company-1/rdos/rdo-1',
+          original_name: 'final.pdf',
+        });
+      (
+        documentGovernanceService.registerFinalDocument as jest.Mock
+      ).mockImplementationOnce(
+        async (input: {
+          persistEntityMetadata: (manager: unknown) => Promise<void>;
+        }) => {
+          await input.persistEntityMetadata({
+            getRepository: () => ({
+              update: jest.fn().mockResolvedValue({ affected: 1 }),
+              findOne: jest
+                .fn()
+                .mockResolvedValue({ id: RDO_ID, row_version: 2 }),
+            }),
+          });
+          return { hash: 'h', registryEntry: { id: 'r' } };
+        },
+      );
+
+      const result = await service.generateFinalPdf(RDO_ID);
+
+      expect(result.generated).toBe(true);
+      expect(result.hasFinalPdf).toBe(true);
+      expect(callOrder).toEqual(['download_photo', 'issue_token']);
+      expect(publicValidationGrantService.issueToken).toHaveBeenCalledWith(
+        expect.objectContaining({
+          companyId: COMPANY_ID,
+          portal: 'rdo_public_validation',
+          documentId: RDO_ID,
+        }),
+      );
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).toHaveBeenCalled();
+    });
+
+    it('é idempotente quando pdf_file_key já existe (generated: false, sem emitir token)', async () => {
+      repository.findOne.mockResolvedValue(
+        approvedSignedRdo({
+          pdf_file_key: 'documents/company-1/rdos/rdo-1/final.pdf',
+        }),
+      );
+      (
+        documentRegistryService.findByDocument as jest.Mock
+      ).mockResolvedValueOnce({
+        file_key: 'documents/company-1/rdos/rdo-1/final.pdf',
+        folder_path: 'documents/company-1/rdos/rdo-1',
+        original_name: 'final.pdf',
+      });
+
+      const result = await service.generateFinalPdf(RDO_ID);
+
+      expect(result.generated).toBe(false);
+      expect(result.hasFinalPdf).toBe(true);
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('é idempotente quando já existe entrada no document_registry mesmo sem pdf_file_key', async () => {
+      repository.findOne.mockResolvedValue(approvedSignedRdo());
+      (documentRegistryService.findByDocument as jest.Mock).mockResolvedValue({
+        file_key: 'documents/company-1/rdos/rdo-1/final.pdf',
+        folder_path: 'documents/company-1/rdos/rdo-1',
+        original_name: 'final.pdf',
+      });
+
+      const result = await service.generateFinalPdf(RDO_ID);
+
+      expect(result.generated).toBe(false);
+      expect(result.hasFinalPdf).toBe(true);
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+    });
+
+    it('retorna generated: false em corrida concorrente quando outra chamada concluiu a emissão', async () => {
+      const initial = approvedSignedRdo();
+      const finished = approvedSignedRdo({
+        pdf_file_key: 'documents/company-1/rdos/rdo-1/final.pdf',
+      });
+      repository.findOne
+        .mockResolvedValueOnce(initial)
+        .mockResolvedValueOnce(initial)
+        .mockResolvedValueOnce(finished)
+        .mockResolvedValueOnce(finished);
+      (documentRegistryService.findByDocument as jest.Mock)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          file_key: 'documents/company-1/rdos/rdo-1/final.pdf',
+          folder_path: 'documents/company-1/rdos/rdo-1',
+          original_name: 'final.pdf',
+        });
+      (
+        documentGovernanceService.registerFinalDocument as jest.Mock
+      ).mockRejectedValueOnce(
+        new ConflictException('O RDO já possui PDF final anexado.'),
+      );
+
+      const result = await service.generateFinalPdf(RDO_ID);
+
+      expect(result.generated).toBe(false);
+      expect(result.hasFinalPdf).toBe(true);
+      expect(documentStorageService.deleteFile).toHaveBeenCalledTimes(1);
+    });
+
+    it('retorna 503 antes de emitir o token quando uma foto da atividade está indisponível', async () => {
+      const photoRef = buildActivityPhotoReference(
+        'documents/company-1/rdo-activity-photos/rdo-1/missing.jpg',
+      );
+      repository.findOne.mockResolvedValue(
+        approvedSignedRdo({
+          servicos_executados: [
+            {
+              descricao: 'Concretagem',
+              percentual_concluido: 100,
+              fotos: [photoRef],
+            },
+          ],
+        }),
+      );
+      (
+        documentStorageService.downloadFileBuffer as jest.Mock
+      ).mockRejectedValueOnce(new Error('NoSuchKey'));
+
+      await expect(service.generateFinalPdf(RDO_ID)).rejects.toBeInstanceOf(
+        ServiceUnavailableException,
+      );
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+    });
+
+    it('retorna 503 quando a emissão do token de validação falha', async () => {
+      repository.findOne.mockResolvedValue(approvedSignedRdo());
+      publicValidationGrantService.issueToken.mockRejectedValueOnce(
+        new Error('grant unavailable'),
+      );
+
+      await expect(service.generateFinalPdf(RDO_ID)).rejects.toBeInstanceOf(
+        ServiceUnavailableException,
+      );
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('recusa emissão (400) quando RDO não está aprovado ou sem ambas assinaturas', async () => {
+      repository.findOne.mockResolvedValue(makeRdo({ status: 'enviado' }));
+
+      await expect(service.generateFinalPdf(RDO_ID)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('generateDraftPdf', () => {
+    it('gera prévia em rascunho sem emitir token nem registrar no storage', async () => {
+      repository.findOne.mockResolvedValue(makeRdo({ status: 'rascunho' }));
+
+      const result = await service.generateDraftPdf(RDO_ID);
+
+      expect(result.buffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+      expect(result.filename).toContain('.pdf');
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+      expect(
+        documentGovernanceService.registerFinalDocument,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('recusa rascunho (409) quando já existe PDF final emitido', async () => {
+      repository.findOne.mockResolvedValue(
+        makeRdo({
+          status: 'aprovado',
+          pdf_file_key: 'documents/company-1/rdos/rdo-1/final.pdf',
+        }),
+      );
+
+      await expect(service.generateDraftPdf(RDO_ID)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+    });
+
+    it('recusa rascunho (400) para RDO aprovado ou cancelado', async () => {
+      repository.findOne.mockResolvedValue(makeRdo({ status: 'aprovado' }));
+
+      await expect(service.generateDraftPdf(RDO_ID)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    });
   });
 
   // ─── savePdf (cleanup on governance failure) ──────────────────────────────────

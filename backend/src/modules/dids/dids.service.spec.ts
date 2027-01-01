@@ -1,6 +1,10 @@
 /* eslint-disable @typescript-eslint/unbound-method */
-import { BadRequestException, ConflictException } from '@nestjs/common';
-import { EntityManager, Repository } from 'typeorm';
+import {
+  BadRequestException,
+  ConflictException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { EntityManager, IsNull, Repository } from 'typeorm';
 import { DidsService } from './dids.service';
 import { Did, DidStatus, DID_ALLOWED_TRANSITIONS } from './entities/did.entity';
 import { StaleEntityVersionException } from '../../shared/database/row-version.util';
@@ -22,6 +26,7 @@ describe('DidsService', () => {
   let tenantService: Partial<TenantService>;
   let documentStorageService: Partial<DocumentStorageService>;
   let documentGovernanceService: Partial<DocumentGovernanceService>;
+  let publicValidationGrantService: { issueToken: jest.Mock };
 
   beforeEach(() => {
     didRepository = {
@@ -68,6 +73,7 @@ describe('DidsService', () => {
       uploadFileWithCapability: jest.fn((reference) =>
         Promise.resolve(markAuthorizedStorageReference(reference)),
       ),
+      downloadFileBuffer: jest.fn().mockResolvedValue(Buffer.from('img')),
       deleteFile: jest.fn(() => Promise.resolve()),
       getSignedUrl: jest.fn(() =>
         Promise.resolve('https://signed.example/pdf'),
@@ -79,15 +85,17 @@ describe('DidsService', () => {
       removeFinalDocumentReference: jest.fn(),
     };
 
+    publicValidationGrantService = {
+      issueToken: jest.fn().mockResolvedValue('token-mock'),
+    };
+
     service = new DidsService(
       didRepository,
       usersRepository,
       tenantService as TenantService,
       documentStorageService as DocumentStorageService,
       documentGovernanceService as DocumentGovernanceService,
-      {
-        issueToken: jest.fn().mockResolvedValue('token-mock'),
-      } as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
+      publicValidationGrantService as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
     );
   });
 
@@ -575,6 +583,7 @@ describe('DidsService', () => {
         pdf_file_key: null,
         pdf_folder_path: null,
         pdf_original_name: null,
+        row_version: 0,
       } as unknown as Did;
     });
 
@@ -594,8 +603,11 @@ describe('DidsService', () => {
       documentGovernanceService.registerFinalDocument as jest.Mock
     ).mockImplementation(async (input: RegisterFinalDocumentInput) => {
       const update = jest.fn().mockResolvedValue({ affected: 1 });
+      const findOne = jest
+        .fn()
+        .mockResolvedValue({ id: input.entityId, row_version: 0 });
       const manager = {
-        getRepository: jest.fn(() => ({ update })),
+        getRepository: jest.fn(() => ({ update, findOne })),
       } as unknown as EntityManager;
       await input.persistEntityMetadata?.(manager, `hash-${input.entityId}`);
       return {
@@ -687,14 +699,18 @@ describe('DidsService', () => {
       pdf_file_key: null,
       pdf_folder_path: null,
       pdf_original_name: null,
+      row_version: 0,
     } as unknown as Did);
 
     const updateMetadata = jest.fn().mockResolvedValue({ affected: 1 });
+    const findOne = jest
+      .fn()
+      .mockResolvedValue({ id: 'did-arquivado', row_version: 0 });
     (
       documentGovernanceService.registerFinalDocument as jest.Mock
     ).mockImplementation(async (input: RegisterFinalDocumentInput) => {
       const manager = {
-        getRepository: jest.fn(() => ({ update: updateMetadata })),
+        getRepository: jest.fn(() => ({ update: updateMetadata, findOne })),
       } as unknown as EntityManager;
       await input.persistEntityMetadata?.(manager, 'hash-did-arquivado');
       return {
@@ -728,12 +744,15 @@ describe('DidsService', () => {
         createdBy: 'emitter-1',
       }),
     );
-    expect(updateMetadata).toHaveBeenCalledWith('did-arquivado', {
-      pdf_file_key: 'documents/company-1/did/did-arquivado/did-final.pdf',
-      pdf_folder_path: 'documents/company-1/did/did-arquivado',
-      pdf_original_name: 'did-arquivado.pdf',
-      status: DidStatus.ARQUIVADO,
-    });
+    expect(updateMetadata).toHaveBeenCalledWith(
+      { id: 'did-arquivado', pdf_file_key: IsNull() },
+      {
+        pdf_file_key: 'documents/company-1/did/did-arquivado/did-final.pdf',
+        pdf_folder_path: 'documents/company-1/did/did-arquivado',
+        pdf_original_name: 'did-arquivado.pdf',
+        status: DidStatus.ARQUIVADO,
+      },
+    );
   });
 
   it('bloqueia remocao de DID que ja tem PDF final emitido', async () => {
@@ -746,5 +765,295 @@ describe('DidsService', () => {
     await expect(service.remove('did-1')).rejects.toBeInstanceOf(
       ConflictException,
     );
+  });
+
+  describe('generateFinalPdf', () => {
+    const previousFrontendUrl = process.env.FRONTEND_URL;
+
+    beforeEach(() => {
+      process.env.FRONTEND_URL = 'https://sgs.test.invalid';
+      tenantService.getContext = jest.fn(() => ({
+        companyId: 'company-1',
+        isSuperAdmin: true,
+        siteScope: 'all',
+        siteIds: [],
+      }));
+    });
+
+    afterEach(() => {
+      if (previousFrontendUrl === undefined) {
+        delete process.env.FRONTEND_URL;
+      } else {
+        process.env.FRONTEND_URL = previousFrontendUrl;
+      }
+    });
+
+    const readyDid = (overrides: Partial<Did> = {}) =>
+      ({
+        id: 'did-gen-1',
+        titulo: 'DID emissão servidor',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        responsavel_id: 'user-1',
+        status: DidStatus.ALINHADO,
+        data: new Date('2026-04-15'),
+        created_at: new Date('2026-04-15T07:00:00.000Z'),
+        updated_at: new Date('2026-04-15T07:10:00.000Z'),
+        participants: [{ id: 'participant-1', nome: 'Ana' }],
+        company: { id: 'company-1', razao_social: 'Empresa Sintética' },
+        site: { id: 'site-1', nome: 'Obra Norte' },
+        responsavel: { id: 'user-1', nome: 'Resp' },
+        pdf_file_key: null,
+        pdf_folder_path: null,
+        pdf_original_name: null,
+        row_version: 2,
+        ...overrides,
+      }) as unknown as Did;
+
+    it('baixa logo antes do token, promove alinhado para executado e retorna generated: true', async () => {
+      const did = readyDid({
+        company: {
+          id: 'company-1',
+          razao_social: 'Empresa Sintética',
+          logo_storage_key: 'companies/company-1/logo.png',
+          logo_content_type: 'image/png',
+        },
+      } as Partial<Did>);
+      const emitted = readyDid({
+        status: DidStatus.EXECUTADO,
+        pdf_file_key: 'documents/company-1/did/did-gen-1/did-final.pdf',
+        pdf_folder_path: 'documents/company-1/did/did-gen-1',
+        pdf_original_name: 'DID.pdf',
+      });
+      const callOrder: string[] = [];
+      (
+        documentStorageService.downloadFileBuffer as jest.Mock
+      ).mockImplementationOnce(() => {
+        callOrder.push('download_logo');
+        return Promise.resolve(
+          Buffer.from(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO6Xg8kAAAAASUVORK5CYII=',
+            'base64',
+          ),
+        );
+      });
+      publicValidationGrantService.issueToken.mockImplementationOnce(() => {
+        callOrder.push('issue_token');
+        return Promise.resolve('token-did');
+      });
+      didRepository.findOne
+        .mockResolvedValueOnce(did)
+        .mockResolvedValueOnce(did)
+        .mockResolvedValueOnce(emitted);
+      const update = jest.fn().mockResolvedValue({ affected: 1 });
+      const findOne = jest
+        .fn()
+        .mockResolvedValue({ id: 'did-gen-1', row_version: 2 });
+      (
+        documentGovernanceService.registerFinalDocument as jest.Mock
+      ).mockImplementationOnce(async (input: RegisterFinalDocumentInput) => {
+        await input.persistEntityMetadata?.(
+          {
+            getRepository: () => ({ update, findOne }),
+          } as unknown as EntityManager,
+          'hash',
+        );
+        return { hash: 'hash', registryEntry: { id: 'reg-1' } };
+      });
+
+      const result = await service.generateFinalPdf('did-gen-1', {
+        userId: 'user-1',
+      });
+
+      expect(result.generated).toBe(true);
+      expect(result.hasFinalPdf).toBe(true);
+      expect(callOrder).toEqual(['download_logo', 'issue_token']);
+      expect(update).toHaveBeenCalledWith(
+        { id: 'did-gen-1', pdf_file_key: IsNull() },
+        expect.objectContaining({ status: DidStatus.EXECUTADO }),
+      );
+    });
+
+    it('é idempotente quando pdf_file_key já existe (generated: false, sem token)', async () => {
+      didRepository.findOne.mockResolvedValue(
+        readyDid({
+          status: DidStatus.EXECUTADO,
+          pdf_file_key: 'documents/company-1/did/did-gen-1/did-final.pdf',
+        }),
+      );
+
+      const result = await service.generateFinalPdf('did-gen-1');
+
+      expect(result.generated).toBe(false);
+      expect(result.hasFinalPdf).toBe(true);
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+    });
+
+    it('retorna generated: false em corrida concorrente e limpa o arquivo enviado', async () => {
+      const initial = readyDid();
+      const finished = readyDid({
+        status: DidStatus.EXECUTADO,
+        pdf_file_key: 'documents/company-1/did/did-gen-1/did-final.pdf',
+      });
+      didRepository.findOne
+        .mockResolvedValueOnce(initial)
+        .mockResolvedValueOnce(initial)
+        .mockResolvedValueOnce(finished)
+        .mockResolvedValueOnce(finished);
+      (
+        documentGovernanceService.registerFinalDocument as jest.Mock
+      ).mockRejectedValueOnce(
+        new ConflictException('O DID já possui PDF final anexado.'),
+      );
+
+      const result = await service.generateFinalPdf('did-gen-1');
+
+      expect(result.generated).toBe(false);
+      expect(result.hasFinalPdf).toBe(true);
+      expect(documentStorageService.deleteFile).toHaveBeenCalledTimes(1);
+    });
+
+    it('recusa com StaleEntityVersionException sem subir arquivo quando row_version muda antes de attachPdf', async () => {
+      const rendered = readyDid({ row_version: 2 });
+      const updated = readyDid({ row_version: 3 });
+      didRepository.findOne
+        .mockResolvedValueOnce(rendered)
+        .mockResolvedValueOnce(updated)
+        .mockResolvedValueOnce(updated);
+
+      await expect(
+        service.generateFinalPdf('did-gen-1', { userId: 'user-1' }),
+      ).rejects.toBeInstanceOf(StaleEntityVersionException);
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).not.toHaveBeenCalled();
+      expect(
+        documentGovernanceService.registerFinalDocument,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('recusa com StaleEntityVersionException e limpa arquivo enviado quando row_version muda antes da transação', async () => {
+      const rendered = readyDid({ row_version: 2 });
+      const updated = readyDid({ row_version: 3 });
+      didRepository.findOne
+        .mockResolvedValueOnce(rendered)
+        .mockResolvedValueOnce(rendered)
+        .mockResolvedValueOnce(updated);
+      const update = jest.fn().mockResolvedValue({ affected: 1 });
+      const findOne = jest
+        .fn()
+        .mockResolvedValue({ id: 'did-gen-1', row_version: 3 });
+      (
+        documentGovernanceService.registerFinalDocument as jest.Mock
+      ).mockImplementationOnce(async (input: RegisterFinalDocumentInput) => {
+        await input.persistEntityMetadata?.(
+          {
+            getRepository: () => ({ update, findOne }),
+          } as unknown as EntityManager,
+          'hash',
+        );
+        return { hash: 'hash', registryEntry: { id: 'reg-1' } };
+      });
+
+      await expect(
+        service.generateFinalPdf('did-gen-1', { userId: 'user-1' }),
+      ).rejects.toBeInstanceOf(StaleEntityVersionException);
+      expect(update).not.toHaveBeenCalled();
+      expect(documentStorageService.deleteFile).toHaveBeenCalledTimes(1);
+    });
+
+    it('retorna 503 antes de emitir o token quando o logo do storage falha', async () => {
+      didRepository.findOne.mockResolvedValue(
+        readyDid({
+          company: {
+            id: 'company-1',
+            razao_social: 'Empresa Sintética',
+            logo_storage_key: 'companies/company-1/missing.png',
+            logo_content_type: 'image/png',
+          },
+        } as Partial<Did>),
+      );
+      (
+        documentStorageService.downloadFileBuffer as jest.Mock
+      ).mockRejectedValueOnce(new Error('NoSuchKey'));
+
+      await expect(
+        service.generateFinalPdf('did-gen-1'),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+    });
+
+    it('retorna 503 quando a emissão do token de validação falha', async () => {
+      didRepository.findOne.mockResolvedValue(readyDid());
+      publicValidationGrantService.issueToken.mockRejectedValueOnce(
+        new Error('grant unavailable'),
+      );
+
+      await expect(
+        service.generateFinalPdf('did-gen-1'),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('recusa emissão (400) em rascunho ou sem participantes', async () => {
+      didRepository.findOne.mockResolvedValueOnce(
+        readyDid({ status: DidStatus.RASCUNHO }),
+      );
+      await expect(
+        service.generateFinalPdf('did-gen-1'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      didRepository.findOne.mockResolvedValueOnce(
+        readyDid({ participants: [] }),
+      );
+      await expect(
+        service.generateFinalPdf('did-gen-1'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('generateDraftPdf', () => {
+    beforeEach(() => {
+      tenantService.getContext = jest.fn(() => ({
+        companyId: 'company-1',
+        isSuperAdmin: true,
+        siteScope: 'all',
+        siteIds: [],
+      }));
+    });
+
+    it('gera prévia em rascunho sem emitir token nem gravar', async () => {
+      didRepository.findOne.mockResolvedValue({
+        id: 'did-draft',
+        titulo: 'DID rascunho',
+        company_id: 'company-1',
+        status: DidStatus.RASCUNHO,
+        data: new Date('2026-04-15'),
+        participants: [],
+      } as unknown as Did);
+
+      const result = await service.generateDraftPdf('did-draft');
+
+      expect(result.buffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+      expect(
+        documentGovernanceService.registerFinalDocument,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('recusa rascunho (409) quando já existe PDF final emitido', async () => {
+      didRepository.findOne.mockResolvedValue({
+        id: 'did-final',
+        company_id: 'company-1',
+        pdf_file_key: 'documents/company-1/did/did-final/did.pdf',
+      } as unknown as Did);
+
+      await expect(
+        service.generateDraftPdf('did-final'),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
   });
 });

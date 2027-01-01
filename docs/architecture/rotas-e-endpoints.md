@@ -375,6 +375,24 @@ Observacao:
 `-- DELETE /dds/:id
 ```
 
+### DID
+
+```text
+/dids
+|-- POST   /dids
+|-- GET    /dids
+|-- GET    /dids/people
+|-- GET    /dids/:id
+|-- GET    /dids/:id/pdf
+|-- GET    /dids/:id/draft-pdf
+|-- GET    /dids/:id/validation-context
+|-- POST   /dids/:id/generate-final-pdf
+|-- POST   /dids/:id/file (410 Gone)
+|-- PATCH  /dids/:id/status
+|-- PATCH  /dids/:id
+`-- DELETE /dids/:id
+```
+
 ### Relatórios
 
 ```text
@@ -387,14 +405,18 @@ Observacao:
 |-- GET    /rdos/analytics/overview
 |-- GET    /rdos/:id
 |-- GET    /rdos/:id/pdf
+|-- GET    /rdos/:id/pdf/download
+|-- GET    /rdos/:id/draft-pdf
+|-- GET    /rdos/:id/validation-context
 |-- GET    /rdos/:id/videos
 |-- GET    /rdos/:id/videos/:attachmentId/access
 |-- PATCH  /rdos/:id
 |-- PATCH  /rdos/:id/status
 |-- PATCH  /rdos/:id/sign
 |-- POST   /rdos/:id/cancel
-|-- POST   /rdos/:id/save-pdf
-|-- POST   /rdos/:id/file
+|-- POST   /rdos/:id/generate-final-pdf
+|-- POST   /rdos/:id/save-pdf (410 Gone)
+|-- POST   /rdos/:id/file (410 Gone)
 |-- POST   /rdos/:id/videos
 |-- DELETE /rdos/:id/videos/:attachmentId
 |-- POST   /rdos/:id/send-email
