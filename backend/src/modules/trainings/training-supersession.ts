@@ -1,5 +1,9 @@
 import type { Training } from './entities/training.entity';
-import { resolveBrazilCivilDateEndOfDay } from '../../shared/utils/document-calendar.util';
+import {
+  getBrazilCivilDateKey,
+  getBrazilDateKey,
+  resolveBrazilCivilDateEndOfDay,
+} from '../../shared/utils/document-calendar.util';
 
 export type TrainingSupersessionRecord = Pick<
   Training,
@@ -26,16 +30,23 @@ const identityKey = (record: TrainingSupersessionRecord): string =>
     normalizeKeyPart(record.nr_codigo),
   ]);
 
-const toTime = (value: Date | string): number => new Date(value).getTime();
 const toExpirationTime = (value: Date | string): number =>
   resolveBrazilCivilDateEndOfDay(value)?.getTime() ?? Number.NaN;
 
 // Um registro com conclusão futura ainda não foi feito, e um vencido que não
 // bloqueia deixaria o colaborador liberado sem nenhum treinamento em dia.
-const canSupersede = (record: TrainingSupersessionRecord, now: Date): boolean =>
-  toTime(record.data_conclusao) <= now.getTime() &&
-  (toExpirationTime(record.data_vencimento) >= now.getTime() ||
-    record.bloqueia_operacao_quando_vencido);
+const canSupersede = (
+  record: TrainingSupersessionRecord,
+  now: Date,
+): boolean => {
+  const conclusion = getBrazilCivilDateKey(record.data_conclusao);
+  return (
+    conclusion !== null &&
+    conclusion <= getBrazilDateKey(now) &&
+    (toExpirationTime(record.data_vencimento) >= now.getTime() ||
+      record.bloqueia_operacao_quando_vencido)
+  );
+};
 
 /**
  * Remove de `expired` os registros substituídos: o mesmo colaborador tem outro,

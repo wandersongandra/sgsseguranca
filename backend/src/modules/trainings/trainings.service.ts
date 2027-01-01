@@ -58,7 +58,7 @@ import {
 import { MetricsService } from '../../shared/observability/metrics.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import {
-  getBrazilDateKey,
+  getBrazilCivilDateStartAsUtc,
   isBrazilCivilDateExpired,
   resolveBrazilCivilDateEndOfDay,
 } from '../../shared/utils/document-calendar.util';
@@ -174,10 +174,6 @@ function toIsoDateOnly(value: Date | string | null | undefined): string {
     return value.slice(0, 10);
   }
   return value.toISOString().slice(0, 10);
-}
-
-function getBrazilCivilDateAsUtc(dateKey = getBrazilDateKey()): Date {
-  return new Date(`${dateKey}T00:00:00.000Z`);
 }
 
 function addUtcCalendarDays(date: Date, days: number): Date {
@@ -1360,8 +1356,10 @@ export class TrainingsService {
   async findExpirySummary() {
     const scope = this.getSiteAccessScopeOrThrow();
     const tenantId = scope.companyId;
-    const now = getBrazilCivilDateAsUtc();
-    const limitDate = addUtcCalendarDays(now, 30);
+    // O banco compara datas civis; a substituição compara instantes.
+    const now = new Date();
+    const today = getBrazilCivilDateStartAsUtc(now);
+    const limitDate = addUtcCalendarDays(today, 30);
 
     const supersessionSelect = {
       id: true,
@@ -1380,7 +1378,7 @@ export class TrainingsService {
         where: this.withUserSiteScope(
           {
             company_id: tenantId,
-            data_vencimento: LessThan(now),
+            data_vencimento: LessThan(today),
             user: { deletedAt: IsNull() },
           },
           scope,
@@ -1391,7 +1389,7 @@ export class TrainingsService {
         where: this.withUserSiteScope(
           {
             company_id: tenantId,
-            data_vencimento: Between(now, limitDate),
+            data_vencimento: Between(today, limitDate),
             user: { deletedAt: IsNull() },
           },
           scope,
@@ -1431,16 +1429,17 @@ export class TrainingsService {
   async findExpiring(days: number) {
     const scope = this.getSiteAccessScopeOrThrow();
     const tenantId = scope.companyId;
-    const now = getBrazilCivilDateAsUtc();
-    const future = addUtcCalendarDays(now, days);
+    const now = new Date();
+    const today = getBrazilCivilDateStartAsUtc(now);
+    const future = addUtcCalendarDays(today, days);
 
     const qb = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
       .leftJoin('training.company', 'company')
       .addSelect(companySummaryColumns('company'))
-      .where('training.data_vencimento BETWEEN :now AND :future', {
-        now,
+      .where('training.data_vencimento BETWEEN :today AND :future', {
+        today,
         future,
       });
 
@@ -1480,14 +1479,16 @@ export class TrainingsService {
   async findBlockingUsers() {
     const scope = this.getSiteAccessScopeOrThrow();
     const tenantId = scope.companyId;
-    const now = getBrazilCivilDateAsUtc();
+    const now = new Date();
 
     const qb = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
       .leftJoin('training.company', 'company')
       .addSelect(companySummaryColumns('company'))
-      .where('training.data_vencimento < :now', { now })
+      .where('training.data_vencimento < :today', {
+        today: getBrazilCivilDateStartAsUtc(now),
+      })
       .andWhere('training.bloqueia_operacao_quando_vencido = :blocking', {
         blocking: true,
       });
@@ -1535,7 +1536,7 @@ export class TrainingsService {
 
   async getComplianceByUser(userId: string) {
     const trainings = await this.findByUserId(userId);
-    const now = getBrazilCivilDateAsUtc();
+    const now = new Date();
     const expired = excludeSupersededTrainings(
       trainings.filter((t) => isBrazilCivilDateExpired(t.data_vencimento, now)),
       trainings,

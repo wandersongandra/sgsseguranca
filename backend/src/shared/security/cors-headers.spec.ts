@@ -1,7 +1,4 @@
-import {
-  ALLOWED_CORS_HEADERS,
-  EXPOSED_CORS_HEADERS,
-} from './cors-headers';
+import { ALLOWED_CORS_HEADERS, EXPOSED_CORS_HEADERS } from './cors-headers';
 
 describe('ALLOWED_CORS_HEADERS', () => {
   it('permite os headers CSRF exigidos pelo frontend', () => {
