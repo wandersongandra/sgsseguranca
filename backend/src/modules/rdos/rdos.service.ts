@@ -115,10 +115,11 @@ import {
   generateOfficialRdoPdf,
 } from './rdo-official-pdf';
 import {
+  type DocumentDateInput,
+  formatBrazilDate,
   getBrazilDateKey,
   getDocumentIsoCalendar,
   postgresDateColumnToCivilDateString,
-  type DocumentDateInput,
 } from '../../shared/utils/document-calendar.util';
 
 type RdoPdfAccessAvailability = GovernedPdfAccessAvailability;
@@ -3076,7 +3077,7 @@ export class RdosService {
       );
       return {
         Número: r.numero,
-        Data: new Date(r.data).toLocaleDateString('pt-BR'),
+        Data: formatBrazilDate(r.data),
         'Obra/Setor': r.site?.nome ?? '',
         Responsável: r.responsavel?.nome ?? '',
         Status: r.status,

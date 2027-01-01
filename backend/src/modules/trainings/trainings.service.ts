@@ -58,6 +58,7 @@ import {
 import { MetricsService } from '../../shared/observability/metrics.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import {
+  formatBrazilDate,
   getBrazilCivilDateStartAsUtc,
   isBrazilCivilDateExpired,
   resolveBrazilCivilDateEndOfDay,
@@ -1594,9 +1595,8 @@ export class TrainingsService {
 
     const now = new Date();
     const rows = trainings.map((t) => {
-      const vencimento = t.data_vencimento ? new Date(t.data_vencimento) : null;
       const expirationEnd = resolveBrazilCivilDateEndOfDay(t.data_vencimento);
-      const status = !vencimento
+      const status = !t.data_vencimento
         ? 'Sem validade'
         : isBrazilCivilDateExpired(t.data_vencimento, now)
           ? 'Vencido'
@@ -1610,12 +1610,8 @@ export class TrainingsService {
         'Código NR': t.nr_codigo ?? '',
         Nome: t.nome,
         Status: status,
-        'Data de Vencimento': vencimento
-          ? vencimento.toLocaleDateString('pt-BR')
-          : '',
-        'Data de Conclusão': t.data_conclusao
-          ? new Date(t.data_conclusao).toLocaleDateString('pt-BR')
-          : '',
+        'Data de Vencimento': formatBrazilDate(t.data_vencimento),
+        'Data de Conclusão': formatBrazilDate(t.data_conclusao),
         'Carga Horária (h)': t.carga_horaria ?? '',
         Funcionário: t.user?.nome ?? '',
       };

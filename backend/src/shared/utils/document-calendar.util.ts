@@ -91,6 +91,27 @@ export function getBrazilCivilDateKey(
     : getBrazilDateKey(value);
 }
 
+/** `dd/mm/aaaa`. Data sem hora não se desloca; instante vira o dia no Brasil. */
+export function formatBrazilDate(
+  value: Date | string | null | undefined,
+): string {
+  const key = getBrazilCivilDateKey(value);
+  return key ? key.split('-').reverse().join('/') : '';
+}
+
+/**
+ * `dd/mm/aaaa, hh:mm:ss` no horário do Brasil, para campo com hora. O servidor
+ * roda em UTC, e sem o fuso a PT das 8h sairia como 11h.
+ */
+export function formatBrazilDateTime(
+  value: Date | string | null | undefined,
+): string {
+  const date = coerceDocumentDate(value);
+  return date
+    ? date.toLocaleString('pt-BR', { timeZone: DOCUMENT_TIME_ZONE })
+    : '';
+}
+
 /** Returns 23:59:59.999 in the current Brazilian civil day. */
 export function getBrazilDayEnd(date: Date = new Date()): Date {
   return new Date(`${getBrazilDateKey(date)}T23:59:59.999-03:00`);

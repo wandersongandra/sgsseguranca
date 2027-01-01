@@ -18,7 +18,10 @@ import {
   hashSensitiveValue,
 } from '../../shared/security/field-encryption.util';
 import { isLegacyCpfPlaintextLookupEnabled } from '../privacy/cpf-plaintext-migration.util';
-import { isBrazilCivilDateExpired } from '../../shared/utils/document-calendar.util';
+import {
+  formatBrazilDate,
+  isBrazilCivilDateExpired,
+} from '../../shared/utils/document-calendar.util';
 import {
   WorkerOperationalStatus,
   WorkerOperationalStatusService,
@@ -248,7 +251,7 @@ export class WorkerTimelineService {
         title: `ASO ${exam.tipo_exame}`,
         description: `${exam.resultado} · vencimento ${
           exam.data_vencimento
-            ? new Date(exam.data_vencimento).toLocaleDateString('pt-BR')
+            ? formatBrazilDate(exam.data_vencimento)
             : 'não informado'
         }`,
         status:
@@ -264,7 +267,7 @@ export class WorkerTimelineService {
         id: `training-${training.id}`,
         type: 'training' as const,
         title: training.nome,
-        description: `Conclusão ${new Date(training.data_conclusao).toLocaleDateString('pt-BR')} · vencimento ${new Date(training.data_vencimento).toLocaleDateString('pt-BR')}`,
+        description: `Conclusão ${formatBrazilDate(training.data_conclusao)} · vencimento ${formatBrazilDate(training.data_vencimento)}`,
         status: !nonSupersededIds.has(training.id)
           ? ('info' as const)
           : isBrazilCivilDateExpired(training.data_vencimento, now)
@@ -279,7 +282,7 @@ export class WorkerTimelineService {
         type: 'epi_assignment' as const,
         title: `${assignment.epi?.nome || 'EPI'} · ${assignment.status}`,
         description: assignment.validade_ca
-          ? `CA válido até ${new Date(assignment.validade_ca).toLocaleDateString('pt-BR')}`
+          ? `CA válido até ${formatBrazilDate(assignment.validade_ca)}`
           : 'Sem validade de CA informada',
         status:
           assignment.status === 'devolvido'

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildAuditDocumentCode } from '../../modules/audits/audits.service';
 import { buildChecklistDocumentCode } from '../../modules/checklists/checklist-official-pdf';
@@ -6,6 +6,8 @@ import { buildRegistryDocumentCode } from '../../modules/document-registry/docum
 import { buildNonConformityDocumentCode } from '../../modules/nonconformities/utils/nonconformity-document-calendar.util';
 import { buildRdoDocumentCode } from '../../modules/rdos/rdo-official-pdf';
 import {
+  formatBrazilDate,
+  formatBrazilDateTime,
   getBrazilDateKey,
   getBrazilCivilDateKey,
   getBrazilCivilDateStartAsUtc,
@@ -35,6 +37,30 @@ const TODAY_KEY_SOURCE_PATHS = [
   join(__dirname, '../../modules/ai/sst-agent/sst-rate-limit.service.ts'),
   join(__dirname, '../../modules/checklists/checklists.service.ts'),
 ];
+
+describe('textos de data no horário do Brasil', () => {
+  it.each([
+    ['2027-01-10', '10/01/2027'],
+    ['2027-01-10T00:00:00.000Z', '10/01/2027'],
+    [new Date('2027-01-10T00:00:00.000Z'), '10/01/2027'],
+    // 22h30 do dia 9 em Brasília.
+    [new Date('2027-01-10T01:30:00.000Z'), '09/01/2027'],
+    [null, ''],
+    ['sem data', ''],
+  ])('formatBrazilDate(%s) → %s', (value, expected) => {
+    expect(formatBrazilDate(value)).toBe(expected);
+  });
+
+  it('formatBrazilDateTime mostra a hora de Brasília, também às 21h', () => {
+    expect(formatBrazilDateTime('2027-01-10T11:00:00.000Z')).toBe(
+      '10/01/2027, 08:00:00',
+    );
+    expect(formatBrazilDateTime(new Date('2027-01-10T00:00:00.000Z'))).toBe(
+      '09/01/2027, 21:00:00',
+    );
+    expect(formatBrazilDateTime(null)).toBe('');
+  });
+});
 
 describe('Brazil civil day helpers', () => {
   it('uses the Brazilian date independently of the process timezone', () => {
@@ -103,6 +129,24 @@ describe('civil-day source contract', () => {
     expect(todayKeySource).not.toMatch(
       /toISOString\(\)\.(?:slice\(0,\s*10\)|split\(['"]T['"]\)\[0\])/,
     );
+  });
+});
+
+describe('texto de data sem fuso', () => {
+  const sourceRoot = join(__dirname, '../..');
+
+  it('nenhum arquivo do servidor imprime data ou hora no fuso do processo', () => {
+    const files = (
+      readdirSync(sourceRoot, { recursive: true }) as string[]
+    ).filter((file) => file.endsWith('.ts') && !file.endsWith('.spec.ts'));
+    const withoutTimeZone = files.filter((file) =>
+      /(?:toLocaleDateString|toLocaleTimeString|new Date\([^()]*\)\.toLocaleString)\(\s*(?:'pt-BR'\s*)?\)/.test(
+        readFileSync(join(sourceRoot, file), 'utf8'),
+      ),
+    );
+
+    // Use formatBrazilDate ou formatBrazilDateTime.
+    expect(withoutTimeZone).toEqual([]);
   });
 });
 

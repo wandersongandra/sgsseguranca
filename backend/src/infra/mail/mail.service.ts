@@ -54,7 +54,10 @@ import {
 import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
 import { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 import type { StorageObjectOwner } from '../../shared/storage/storage-object-reference';
-import { getBrazilDateKey } from '../../shared/utils/document-calendar.util';
+import {
+  formatBrazilDate,
+  getBrazilDateKey,
+} from '../../shared/utils/document-calendar.util';
 
 type MailContext = { companyId?: string; userId?: string };
 
@@ -1579,7 +1582,7 @@ export class MailService {
       ?.replace(/\/$/, '');
     const alertHtml = this.buildGraphiteEmailHtml({
       eyebrow: 'Resumo de segurança',
-      title: `Resumo de segurança do trabalho — ${new Date().toLocaleDateString('pt-BR')}`,
+      title: `Resumo de segurança do trabalho — ${formatBrazilDate(new Date())}`,
       tone: summary.pendingItemsCount > 0 ? 'warning' : 'neutral',
       paragraphs: [
         company?.razao_social
@@ -2063,7 +2066,7 @@ export class MailService {
       compliancePendingCount + operationsPendingCount + occurrencesPendingCount;
 
     const lines: string[] = [
-      `Resumo de segurança do trabalho — ${now.toLocaleDateString('pt-BR')}`,
+      `Resumo de segurança do trabalho — ${formatBrazilDate(now)}`,
       '',
     ];
 

@@ -123,6 +123,7 @@ const APR_LOG_ACTIONS = {
 
 type AprLogAction = (typeof APR_LOG_ACTIONS)[keyof typeof APR_LOG_ACTIONS];
 import { GovernedPdfAccessAvailability } from '../../shared/dto/governed-pdf-access-response.dto';
+import { formatBrazilDate } from '../../shared/utils/document-calendar.util';
 type AprPdfAccessAvailability = GovernedPdfAccessAvailability;
 
 type AprRiskItemSnapshot = {
@@ -3272,14 +3273,10 @@ export class AprsService {
       Número: a.numero,
       Título: a.titulo,
       Status: a.status,
-      'Data Início': a.data_inicio
-        ? new Date(a.data_inicio).toLocaleDateString('pt-BR')
-        : '',
-      'Data Fim': a.data_fim
-        ? new Date(a.data_fim).toLocaleDateString('pt-BR')
-        : '',
+      'Data Início': formatBrazilDate(a.data_inicio),
+      'Data Fim': formatBrazilDate(a.data_fim),
       Versão: a.versao ?? 1,
-      'Criado em': new Date(a.created_at).toLocaleDateString('pt-BR'),
+      'Criado em': formatBrazilDate(a.created_at),
     }));
 
     return jsonToExcelBuffer(rows, 'APRs');

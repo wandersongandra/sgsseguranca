@@ -1809,19 +1809,13 @@ export class AiService {
   }
 
   private generateNonConformityCode(): string {
-    const now = new Date();
-    const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
-      now.getDate(),
-    ).padStart(2, '0')}`;
+    const stamp = getBrazilDateKey().replaceAll('-', '');
     const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
     return `NC-SOPHIE-${stamp}-${suffix}`;
   }
 
   private generateDocumentNumber(prefix: 'APR' | 'PT'): string {
-    const now = new Date();
-    const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
-      now.getDate(),
-    ).padStart(2, '0')}`;
+    const stamp = getBrazilDateKey().replaceAll('-', '');
     const suffix = Math.random().toString(36).slice(2, 5).toUpperCase();
     return `${prefix}-SOPHIE-${stamp}-${suffix}`;
   }
@@ -3452,9 +3446,9 @@ export class AiService {
     const companyId = this.getTenantIdOrThrow();
     await this.enforceRateLimit(companyId);
 
-    const now = new Date();
-    const year = params.ano || now.getFullYear();
-    const month = params.mes || now.getMonth() + 1;
+    const [currentYear, currentMonth] = getBrazilDateKey().split('-');
+    const year = params.ano || Number(currentYear);
+    const month = params.mes || Number(currentMonth);
     const userId = this.getCurrentUserIdOrThrow('queueMonthlyReport');
 
     const job = await this.pdfQueue.add(
