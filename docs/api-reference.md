@@ -165,6 +165,10 @@
 | GET | `/dids/:id` | Detalhes do DID | Autenticado |
 | PATCH | `/dids/:id` | Atualizar DID | TST+ |
 | DELETE | `/dids/:id` | Remover DID | Admin |
+| GET | `/dids/:id/pdf` | Acesso ao PDF final governado | Autenticado |
+| GET | `/dids/:id/draft-pdf` | Prévia em rascunho gerada pelo servidor (sem gravação nem QR oficial, `Cache-Control: no-store`; `409` se já houver PDF final) | Autenticado |
+| POST | `/dids/:id/generate-final-pdf` | Gerar PDF final oficial no servidor (idempotente; carrega logo antes do token; `503` se faltar imagem/token; promove `alinhado` para `executado`) | Colaborador+ |
+| POST | `/dids/:id/file` | Descontinuada (`410 Gone`); usar `POST /dids/:id/generate-final-pdf` | Colaborador+ |
 
 ## RDOs (`/rdos`)
 

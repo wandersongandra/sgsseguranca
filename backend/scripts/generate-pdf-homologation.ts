@@ -177,7 +177,7 @@ const galleryTemplateMetadata: Record<
   'did-template-executado.pdf': {
     document: 'DID · executado',
     endpoint:
-      'frontend/src/lib/pdf/didGenerator.ts (gerador de modelo; sem HTTP)',
+      'backend/src/modules/dids/did-official-pdf.ts (gerador oficial do servidor; sem HTTP)',
   },
   'dossie-colaborador-template.pdf': {
     document: 'Dossiê do colaborador',
@@ -267,7 +267,7 @@ const galleryTemplateMetadata: Record<
   'did-template-rascunho.pdf': {
     document: 'DID · rascunho',
     endpoint:
-      'frontend/src/lib/pdf/didGenerator.ts (gerador de modelo; rascunho sem HTTP)',
+      'backend/src/modules/dids/did-official-pdf.ts (gerador oficial do servidor; rascunho sem HTTP)',
   },
 };
 
@@ -443,7 +443,7 @@ async function main() {
     { generateOfficialRdoPdf, buildRdoDocumentCode },
     { generateArrPdf },
     { generateCatPdf },
-    { generateDidPdf },
+    { generateOfficialDidPdf, buildDidDocumentCode },
     { generateDossierPdf },
     { generateDailyReportPdf },
     { generateMonthlyReportPdf },
@@ -461,7 +461,7 @@ async function main() {
     import('../src/modules/rdos/rdo-official-pdf'),
     import('../../frontend/src/lib/pdf/arrGenerator'),
     import('../../frontend/src/lib/pdf/catGenerator'),
-    import('../../frontend/src/lib/pdf/didGenerator'),
+    import('../src/modules/dids/did-official-pdf'),
     import('../../frontend/src/lib/pdf/dossierGenerator'),
     import('../../frontend/src/lib/pdf/dailyReportGenerator'),
     import('../../frontend/src/lib/pdf/monthlyReportGenerator'),
@@ -2567,12 +2567,47 @@ async function main() {
     }),
   );
 
-  // --- DID (gerador real) ---
+  // --- DID (gerador oficial do servidor com validation-context como na tela) ---
+  const generateDidPdf = async (
+    didSource: any,
+    options?: { draftWatermark?: boolean },
+  ) => {
+    const isDraft = options?.draftWatermark === true;
+    let code = buildDidDocumentCode({
+      id: didSource?.id,
+      titulo: didSource?.titulo,
+      data: didSource?.data,
+      created_at: didSource?.created_at,
+    });
+    let validationUrl = '';
+    if (!isDraft && didSource?.id) {
+      try {
+        const response = await api.get<{
+          documentCode?: string | null;
+          token?: string | null;
+        }>(`/dids/${didSource.id}/validation-context`);
+        if (response.data?.documentCode) {
+          code = response.data.documentCode;
+        }
+        validationUrl = buildValidationUrl(code, response.data?.token ?? null);
+      } catch {
+        validationUrl = buildValidationUrl(code, null);
+      }
+    }
+    const logoDataUrl = await resolveCompanyLogoDataUrl(didSource?.company);
+    const { buffer } = await generateOfficialDidPdf(didSource, {
+      code,
+      validationUrl,
+      isDraft,
+      logoDataUrl,
+      generatedAt: FROZEN_CLOCK_ISO,
+    });
+    return buffer.toString('base64');
+  };
+
   currentDocument = 'did-template-executado.pdf';
   await emitFromGenerator('did-template-executado.pdf', () =>
-    generateDidPdf(didTemplate as any, {
-      save: false,
-      output: 'base64',
+    generateDidPdf(didTemplate, {
       draftWatermark: false,
     }),
   );
@@ -2747,9 +2782,7 @@ async function main() {
   currentDocument = 'did-template-rascunho.pdf';
   const didDraft = { ...didTemplate, status: 'rascunho' };
   await emitFromGenerator('did-template-rascunho.pdf', () =>
-    generateDidPdf(didDraft as any, {
-      save: false,
-      output: 'base64',
+    generateDidPdf(didDraft, {
       draftWatermark: true,
     }),
   );

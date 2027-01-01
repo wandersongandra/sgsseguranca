@@ -375,6 +375,24 @@ Observacao:
 `-- DELETE /dds/:id
 ```
 
+### DID
+
+```text
+/dids
+|-- POST   /dids
+|-- GET    /dids
+|-- GET    /dids/people
+|-- GET    /dids/:id
+|-- GET    /dids/:id/pdf
+|-- GET    /dids/:id/draft-pdf
+|-- GET    /dids/:id/validation-context
+|-- POST   /dids/:id/generate-final-pdf
+|-- POST   /dids/:id/file (410 Gone)
+|-- PATCH  /dids/:id/status
+|-- PATCH  /dids/:id
+`-- DELETE /dids/:id
+```
+
 ### Relatórios
 
 ```text
