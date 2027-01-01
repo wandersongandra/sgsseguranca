@@ -147,6 +147,7 @@ describe('migration history compatibility', () => {
       'RetainMedicalExamsNr7OnGdprErasure1709000000439',
       'AddPetNr33TablesAndColumns1709000000440',
       'AddPetVigiaAccessLog1709000000441',
+      'HardenRuntimeEvidencePrivileges1709000000442',
     ]);
   });
 

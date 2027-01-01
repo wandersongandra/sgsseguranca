@@ -7,6 +7,27 @@ if (!connectionString || !connectionString.includes("/sgs_loadtest")) {
 
 const client = new Client({ connectionString });
 
+// Keep the disposable stack at the same privilege posture as production.
+// The broad grant below is retained for the synthetic transactional schema,
+// then the evidence contract removes the privileges that production refuses.
+const EVIDENCE_TABLE_ALLOWED_PRIVILEGES = Object.freeze({
+  pt_acessos: ['SELECT', 'INSERT'],
+  apr_logs: ['SELECT', 'INSERT'],
+  apr_approval_records: ['SELECT', 'INSERT'],
+  dds_approval_records: ['SELECT', 'INSERT'],
+  document_registry_versions: ['SELECT', 'INSERT'],
+  pdf_integrity_records: ['SELECT', 'INSERT', 'UPDATE'],
+  privacy_request_events: ['SELECT', 'INSERT'],
+  risk_history: ['SELECT', 'INSERT'],
+  user_consents: ['SELECT', 'INSERT'],
+  signatures: ['SELECT', 'INSERT', 'UPDATE'],
+  pt_prorrogacoes: ['SELECT', 'INSERT'],
+  audit_logs: ['SELECT', 'INSERT', 'DELETE'],
+  document_registry: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
+});
+
+const CHECKED_PRIVILEGES = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'];
+
 async function main() {
   await client.connect();
   await client.query("GRANT USAGE ON SCHEMA public TO sgs_app");
@@ -30,6 +51,49 @@ async function main() {
       END IF;
     END $$;
   `);
+
+  for (const [tableName, allowedPrivileges] of Object.entries(
+    EVIDENCE_TABLE_ALLOWED_PRIVILEGES,
+  )) {
+    const relationResult = await client.query(
+      'SELECT to_regclass($1) AS relation',
+      [`public.${tableName}`],
+    );
+    if (!relationResult.rows[0]?.relation) {
+      throw new Error(`evidence table missing: ${tableName}`);
+    }
+
+    const disallowed = CHECKED_PRIVILEGES.filter(
+      (privilege) => !allowedPrivileges.includes(privilege),
+    );
+    if (disallowed.length > 0) {
+      await client.query(
+        `REVOKE ${disallowed.join(', ')} ON TABLE public."${tableName}" FROM sgs_app`,
+      );
+    }
+  }
+
+  for (const [tableName, allowedPrivileges] of Object.entries(
+    EVIDENCE_TABLE_ALLOWED_PRIVILEGES,
+  )) {
+    const privilegeResult = await client.query(
+      `SELECT ${CHECKED_PRIVILEGES.map(
+        (privilege) =>
+          `has_table_privilege('sgs_app', $1, '${privilege}') AS ${privilege.toLowerCase()}`,
+      ).join(', ')}`,
+      [`public.${tableName}`],
+    );
+    const unexpected = CHECKED_PRIVILEGES.filter(
+      (privilege) =>
+        privilegeResult.rows[0][privilege.toLowerCase()] &&
+        !allowedPrivileges.includes(privilege),
+    );
+    if (unexpected.length > 0) {
+      throw new Error(
+        `evidence table ${tableName} has unexpected runtime privileges: ${unexpected.join(', ')}`,
+      );
+    }
+  }
   await client.query(
     "ALTER DEFAULT PRIVILEGES FOR ROLE sgs_migrator IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE, REFERENCES, TRIGGER ON TABLES TO sgs_app",
   );
