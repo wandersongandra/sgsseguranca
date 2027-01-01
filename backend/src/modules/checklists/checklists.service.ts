@@ -95,6 +95,7 @@ import { DocumentGovernanceService } from '../document-registry/document-governa
 import { DocumentRegistryService } from '../document-registry/document-registry.service';
 import { RequestContext } from '../../shared/middleware/request-context.middleware';
 import {
+  getBrazilDateKey,
   getDocumentIsoCalendar,
   postgresDateColumnToCivilDateString,
   type DocumentDateInput,
@@ -4436,7 +4437,7 @@ Regras:
       })) as ChecklistItemValue[],
       is_modelo: true,
       status: 'Pendente',
-      data: new Date().toISOString().split('T')[0],
+      data: getBrazilDateKey(),
       company_id: tenantId || '',
     });
 

@@ -51,6 +51,10 @@ import {
 } from '../../shared/redis/redis.service';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
+import {
+  getBrazilCivilDateStartAsUtc,
+  getBrazilDateKey,
+} from '../../shared/utils/document-calendar.util';
 
 type AuditActionItem = {
   acao?: string;
@@ -244,9 +248,9 @@ export class DashboardService {
       return this.createEmptySummaryPayload();
     }
 
-    const now = new Date();
+    const now = getBrazilCivilDateStartAsUtc();
     const warningLimit = new Date(now);
-    warningLimit.setDate(now.getDate() + 30);
+    warningLimit.setUTCDate(warningLimit.getUTCDate() + 30);
 
     if (scope.isSuperAdmin || scope.siteScope === 'all') {
       try {
@@ -1282,23 +1286,15 @@ export class DashboardService {
     if (!scope.isSuperAdmin && scope.siteScope !== 'all') {
       return this.buildKpisPayloadLegacy(companyId, {
         userId,
-        now: new Date(),
-        monthStart: new Date(
-          new Date().getFullYear(),
-          new Date().getMonth(),
-          1,
-        ),
-        nextMonth: new Date(
-          new Date().getFullYear(),
-          new Date().getMonth() + 1,
-          1,
-        ),
+        now: getBrazilCivilDateStartAsUtc(),
+        monthStart: this.getBrazilMonthStart(),
+        nextMonth: this.getBrazilNextMonthStart(),
       });
     }
 
-    const now = new Date();
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-    const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    const now = getBrazilCivilDateStartAsUtc();
+    const monthStart = this.getBrazilMonthStart();
+    const nextMonth = this.getBrazilNextMonthStart();
 
     try {
       const sqlPayload = await this.tryBuildKpisPayloadFromSql({
@@ -1879,9 +1875,9 @@ export class DashboardService {
     }
 
     const isSingleScope = !scope.isSuperAdmin && scope.siteScope !== 'all';
-    const now = new Date();
+    const now = getBrazilCivilDateStartAsUtc();
     const nextWeek = new Date(now);
-    nextWeek.setDate(now.getDate() + 7);
+    nextWeek.setUTCDate(nextWeek.getUTCDate() + 7);
     const siteScopedWhere = isSingleScope
       ? { company_id: companyId, site_id: scope.siteId }
       : { company_id: companyId };
@@ -3048,6 +3044,16 @@ export class DashboardService {
          AND t2."data_conclusao" <= :now
          AND (t2."data_vencimento" >= :now OR t2."bloqueia_operacao_quando_vencido" = true)
     )`;
+  }
+
+  private getBrazilMonthStart(): Date {
+    const [year, month] = getBrazilDateKey().split('-').map(Number);
+    return new Date(Date.UTC(year, month - 1, 1));
+  }
+
+  private getBrazilNextMonthStart(): Date {
+    const [year, month] = getBrazilDateKey().split('-').map(Number);
+    return new Date(Date.UTC(year, month, 1));
   }
 
   private toPercent(value: number, total: number): number {

@@ -11,6 +11,12 @@ import { TenantService } from '../../shared/tenant/tenant.service';
 import { Training } from '../trainings/entities/training.entity';
 import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
 import { hashMedicalExamResult } from '../medical-exams/medical-exam-security.util';
+import {
+  getBrazilCivilDateKey,
+  getBrazilCivilDateStartAsUtc,
+  isBrazilCivilDateExpired,
+  resolveBrazilCivilDateEndOfDay,
+} from '../../shared/utils/document-calendar.util';
 
 type AuditActionItem = {
   acao?: string;
@@ -113,12 +119,13 @@ export class DashboardPendingQueueService {
       : { company_id: companyId };
 
     const now = new Date();
+    const civilToday = getBrazilCivilDateStartAsUtc(now);
     // warningLimit e calculado como expressao SQL para evitar desvio de timezone
     // entre o runtime Node e o banco PostgreSQL. A constante abaixo e usada
     // apenas para filtros JS (fallback) — as queries usam NOW() + INTERVAL.
     const WARNING_INTERVAL_DAYS = 14;
-    const warningLimit = new Date(now);
-    warningLimit.setDate(now.getDate() + WARNING_INTERVAL_DAYS);
+    const warningLimit = new Date(civilToday);
+    warningLimit.setUTCDate(warningLimit.getUTCDate() + WARNING_INTERVAL_DAYS);
 
     const [
       pendingAprsChunk,
@@ -278,7 +285,7 @@ export class DashboardPendingQueueService {
             // Usa expressao SQL nativa para evitar desvio de timezone entre
             // o runtime Node e o banco PostgreSQL.
             .andWhere(
-              `training.data_vencimento <= (NOW() AT TIME ZONE 'UTC' + INTERVAL '${WARNING_INTERVAL_DAYS} days')`,
+              `training.data_vencimento <= ((NOW() AT TIME ZONE 'America/Sao_Paulo')::date + INTERVAL '${WARNING_INTERVAL_DAYS} days')`,
             );
 
           if (isSingleScope) {
@@ -313,7 +320,7 @@ export class DashboardPendingQueueService {
             .andWhere('user.deletedAt IS NULL')
             // Mesmo padrao: expressao SQL nativa para warningLimit.
             .andWhere(
-              `(medicalExam.resultado_hash = :inaptoHash OR medicalExam.data_vencimento <= (NOW() AT TIME ZONE 'UTC' + INTERVAL '${WARNING_INTERVAL_DAYS} days'))`,
+              `(medicalExam.resultado_hash = :inaptoHash OR medicalExam.data_vencimento <= ((NOW() AT TIME ZONE 'America/Sao_Paulo')::date + INTERVAL '${WARNING_INTERVAL_DAYS} days'))`,
               { inaptoHash: hashMedicalExamResult(companyId, 'inapto') },
             );
 
@@ -497,7 +504,9 @@ export class DashboardPendingQueueService {
             item.bloqueia_operacao_quando_vencido,
             now,
           ),
-          status: new Date(dueDate) < now ? 'Vencido' : 'Vencendo',
+          status: isBrazilCivilDateExpired(dueDate, now)
+            ? 'Vencido'
+            : 'Vencendo',
           responsible: item.user?.nome || null,
           siteId: null,
           site: null,
@@ -647,7 +656,7 @@ export class DashboardPendingQueueService {
       return 'high';
     }
 
-    if (dueDate && new Date(dueDate) < now) {
+    if (isBrazilCivilDateExpired(dueDate, now)) {
       return 'high';
     }
 
@@ -665,7 +674,7 @@ export class DashboardPendingQueueService {
 
     if (
       normalizedStatus.includes('expir') ||
-      (dueDate && new Date(dueDate) < now) ||
+      isBrazilCivilDateExpired(dueDate, now) ||
       risk.includes('critical') ||
       risk.includes('crit')
     ) {
@@ -687,7 +696,11 @@ export class DashboardPendingQueueService {
       return 'medium';
     }
 
-    const diff = new Date(dueDate).getTime() - now.getTime();
+    const dueKey = getBrazilCivilDateKey(dueDate);
+    if (!dueKey) return 'medium';
+    const diff =
+      new Date(`${dueKey}T00:00:00.000Z`).getTime() -
+      getBrazilCivilDateStartAsUtc(now).getTime();
     const diffInDays = diff / (1000 * 60 * 60 * 24);
 
     if (diffInDays < -2) {
@@ -703,7 +716,7 @@ export class DashboardPendingQueueService {
     now: Date,
   ): PendingQueuePriority {
     const normalizedRisk = (riskLevel || '').toLowerCase();
-    const isOverdue = dueDate ? new Date(dueDate) < now : false;
+    const isOverdue = isBrazilCivilDateExpired(dueDate, now);
 
     // Prazo vencido ou risco critico/alto => critical
     if (
@@ -734,8 +747,11 @@ export class DashboardPendingQueueService {
     blocksOperation: boolean,
     now: Date,
   ): PendingQueuePriority {
-    const isExpired = new Date(dueDate) < now;
-    const diff = new Date(dueDate).getTime() - now.getTime();
+    const isExpired = isBrazilCivilDateExpired(dueDate, now);
+    const expirationEnd = resolveBrazilCivilDateEndOfDay(dueDate);
+    const diff = expirationEnd
+      ? expirationEnd.getTime() - now.getTime()
+      : Number.POSITIVE_INFINITY;
     const diffInDays = diff / (1000 * 60 * 60 * 24);
 
     if (isExpired && blocksOperation) {
@@ -758,7 +774,7 @@ export class DashboardPendingQueueService {
 
     if (
       normalizedResult.includes('inapto') ||
-      (dueDate ? new Date(dueDate) < now : false)
+      isBrazilCivilDateExpired(dueDate, now)
     ) {
       return 'critical';
     }
@@ -770,7 +786,7 @@ export class DashboardPendingQueueService {
     dueDate: string | Date | null | undefined,
     now: Date,
   ): PendingQueuePriority {
-    if (dueDate && new Date(dueDate) < now) {
+    if (isBrazilCivilDateExpired(dueDate, now)) {
       return 'critical';
     }
 
@@ -793,8 +809,9 @@ export class DashboardPendingQueueService {
       };
     }
 
-    const resolvedDueDate = new Date(dueDate);
-    if (Number.isNaN(resolvedDueDate.getTime())) {
+    const dueKey = getBrazilCivilDateKey(dueDate);
+    const todayKey = getBrazilCivilDateKey(getBrazilCivilDateStartAsUtc(now));
+    if (!dueKey || !todayKey) {
       return {
         slaStatus: 'unscheduled',
         daysToDue: null,
@@ -803,12 +820,10 @@ export class DashboardPendingQueueService {
       };
     }
 
-    const today = new Date(now);
-    today.setHours(0, 0, 0, 0);
-    const dueDay = new Date(resolvedDueDate);
-    dueDay.setHours(0, 0, 0, 0);
     const diffInDays = Math.round(
-      (dueDay.getTime() - today.getTime()) / (1000 * 60 * 60 * 24),
+      (new Date(`${dueKey}T00:00:00.000Z`).getTime() -
+        new Date(`${todayKey}T00:00:00.000Z`).getTime()) /
+        (1000 * 60 * 60 * 24),
     );
 
     if (diffInDays < 0) {
@@ -871,10 +886,8 @@ export class DashboardPendingQueueService {
       return priorityDiff;
     }
 
-    const firstOverdue = first.dueDate ? new Date(first.dueDate) < now : false;
-    const secondOverdue = second.dueDate
-      ? new Date(second.dueDate) < now
-      : false;
+    const firstOverdue = isBrazilCivilDateExpired(first.dueDate, now);
+    const secondOverdue = isBrazilCivilDateExpired(second.dueDate, now);
 
     if (firstOverdue !== secondOverdue) {
       return firstOverdue ? -1 : 1;

@@ -13,6 +13,7 @@ import {
   Repository,
   getMetadataArgsStorage,
 } from 'typeorm';
+import * as ExcelJS from 'exceljs';
 import { PtsService } from './pts.service';
 import { Pt, PtStatus } from './entities/pt.entity';
 import { PtProrrogacao } from './entities/pt-prorrogacao.entity';
@@ -1887,6 +1888,44 @@ describe('PtsService', () => {
 
     const whereCall = qbChain.where.mock.calls[0] as [string];
     expect(whereCall[0]).toContain('deleted_at IS NULL');
+  });
+
+  it('exportExcel: mostra o horário de Brasília, e não o do servidor', async () => {
+    const qbChain = {
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue([
+        {
+          numero: 'PT-1',
+          titulo: 'Troca de telhas',
+          status: 'Aprovada',
+          data_hora_inicio: new Date('2027-01-10T11:00:00.000Z'),
+          data_hora_fim: new Date('2027-01-10T20:00:00.000Z'),
+          created_at: new Date('2027-01-10T01:30:00.000Z'),
+        },
+      ]),
+    };
+    (
+      ptsRepository as unknown as { createQueryBuilder: jest.Mock }
+    ).createQueryBuilder = jest.fn().mockReturnValue(qbChain);
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(
+      (await service.exportExcel()) as unknown as ArrayBuffer,
+    );
+    const cells = (workbook.worksheets[0].getRow(2).values as unknown[]).map(
+      String,
+    );
+
+    expect(cells).toEqual(
+      expect.arrayContaining([
+        '10/01/2027, 08:00:00',
+        '10/01/2027, 17:00:00',
+        '09/01/2027',
+      ]),
+    );
   });
 
   it('getPdfAccess: retorna disponibilidade explicita quando a PT nao possui PDF armazenado', async () => {

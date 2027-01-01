@@ -41,7 +41,10 @@ import {
   isCorsOriginAllowed,
   resolveAllowedCorsOrigins,
 } from './shared/security/cors-origins';
-import { ALLOWED_CORS_HEADERS } from './shared/security/cors-headers';
+import {
+  ALLOWED_CORS_HEADERS,
+  EXPOSED_CORS_HEADERS,
+} from './shared/security/cors-headers';
 import { constantTimeEquals } from './shared/security/constant-time.util';
 import {
   createTrustedProxyPolicy,
@@ -403,7 +406,7 @@ async function bootstrap() {
     },
     credentials: true,
     allowedHeaders: [...ALLOWED_CORS_HEADERS],
-    exposedHeaders: ['X-Request-ID'],
+    exposedHeaders: [...EXPOSED_CORS_HEADERS],
   });
 
   if (process.env.NODE_ENV !== 'production') {

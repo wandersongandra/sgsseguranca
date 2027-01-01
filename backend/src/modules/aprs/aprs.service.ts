@@ -123,6 +123,7 @@ const APR_LOG_ACTIONS = {
 
 type AprLogAction = (typeof APR_LOG_ACTIONS)[keyof typeof APR_LOG_ACTIONS];
 import { GovernedPdfAccessAvailability } from '../../shared/dto/governed-pdf-access-response.dto';
+import { formatBrazilDate } from '../../shared/utils/document-calendar.util';
 type AprPdfAccessAvailability = GovernedPdfAccessAvailability;
 
 type AprRiskItemSnapshot = {
@@ -1596,18 +1597,24 @@ export class AprsService {
     if (opts?.dueFilter) {
       switch (opts.dueFilter) {
         case 'today':
-          qb.andWhere('apr.data_fim = CURRENT_DATE');
+          qb.andWhere(
+            "apr.data_fim = (now() AT TIME ZONE 'America/Sao_Paulo')::date",
+          );
           break;
         case 'next-7-days':
           qb.andWhere(
-            "apr.data_fim >= CURRENT_DATE AND apr.data_fim <= CURRENT_DATE + INTERVAL '7 days'",
+            "apr.data_fim >= (now() AT TIME ZONE 'America/Sao_Paulo')::date AND apr.data_fim <= (now() AT TIME ZONE 'America/Sao_Paulo')::date + INTERVAL '7 days'",
           );
           break;
         case 'expired':
-          qb.andWhere('apr.data_fim < CURRENT_DATE');
+          qb.andWhere(
+            "apr.data_fim < (now() AT TIME ZONE 'America/Sao_Paulo')::date",
+          );
           break;
         case 'upcoming':
-          qb.andWhere("apr.data_fim > CURRENT_DATE + INTERVAL '7 days'");
+          qb.andWhere(
+            "apr.data_fim > (now() AT TIME ZONE 'America/Sao_Paulo')::date + INTERVAL '7 days'",
+          );
           break;
         case 'no-deadline':
           qb.andWhere('apr.data_fim IS NULL');
@@ -1631,7 +1638,9 @@ export class AprsService {
           });
           break;
         case 'vence-hoje':
-          qb.andWhere('apr.data_fim::date = CURRENT_DATE');
+          qb.andWhere(
+            "apr.data_fim::date = (now() AT TIME ZONE 'America/Sao_Paulo')::date",
+          );
           break;
         case 'preciso-assinar':
           // APRs pendentes em que o usuário é participante mas ainda não assinou
@@ -1661,9 +1670,9 @@ export class AprsService {
     }
 
     const priorityOrderExpression = `CASE
-      WHEN apr.status = '${AprStatus.PENDENTE}' AND apr.data_fim < CURRENT_DATE THEN 0
-      WHEN apr.status = '${AprStatus.PENDENTE}' AND apr.data_fim = CURRENT_DATE THEN 1
-      WHEN apr.status = '${AprStatus.PENDENTE}' AND apr.data_fim <= CURRENT_DATE + INTERVAL '7 days' THEN 2
+      WHEN apr.status = '${AprStatus.PENDENTE}' AND apr.data_fim < (now() AT TIME ZONE 'America/Sao_Paulo')::date THEN 0
+      WHEN apr.status = '${AprStatus.PENDENTE}' AND apr.data_fim = (now() AT TIME ZONE 'America/Sao_Paulo')::date THEN 1
+      WHEN apr.status = '${AprStatus.PENDENTE}' AND apr.data_fim <= (now() AT TIME ZONE 'America/Sao_Paulo')::date + INTERVAL '7 days' THEN 2
       WHEN apr.status = '${AprStatus.APROVADA}' AND apr.pdf_file_key IS NULL THEN 3
       WHEN apr.status = '${AprStatus.PENDENTE}' THEN 4
       WHEN apr.status = '${AprStatus.APROVADA}' THEN 5
@@ -3264,14 +3273,10 @@ export class AprsService {
       Número: a.numero,
       Título: a.titulo,
       Status: a.status,
-      'Data Início': a.data_inicio
-        ? new Date(a.data_inicio).toLocaleDateString('pt-BR')
-        : '',
-      'Data Fim': a.data_fim
-        ? new Date(a.data_fim).toLocaleDateString('pt-BR')
-        : '',
+      'Data Início': formatBrazilDate(a.data_inicio),
+      'Data Fim': formatBrazilDate(a.data_fim),
       Versão: a.versao ?? 1,
-      'Criado em': new Date(a.created_at).toLocaleDateString('pt-BR'),
+      'Criado em': formatBrazilDate(a.created_at),
     }));
 
     return jsonToExcelBuffer(rows, 'APRs');
