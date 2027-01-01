@@ -21,7 +21,6 @@ import {
 } from 'node:fs';
 import { basename, join } from 'node:path';
 import * as jwt from 'jsonwebtoken';
-import { PDFParse } from 'pdf-parse';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
@@ -40,6 +39,7 @@ import {
 import { RedisService } from '../../src/shared/redis/redis.service';
 import { TenantService } from '../../src/shared/tenant/tenant.service';
 import { TestApp, type LoginSession } from '../helpers/test-app';
+import { extractPdfText } from '../helpers/pdf-text';
 export { syntheticCnpj, syntheticCpf } from './synthetic-identifiers';
 import { SYNTHETIC_SIGNATURE_DATA_URL } from './synthetic-signature';
 
@@ -1214,14 +1214,9 @@ export async function expectRenderedPdf(pdf: Buffer): Promise<void> {
   }
   if (process.env.FLOWS_PDF_RENDERER !== 'chromium') return;
 
-  const parser = new PDFParse({ data: pdf });
-  try {
-    const result = await parser.getText();
-    if (!result.text.replace(/\s+/g, ' ').trim()) {
-      throw new Error('rendered PDF has no extractable text');
-    }
-  } finally {
-    await parser.destroy();
+  const text = await extractPdfText(pdf);
+  if (!text.replace(/\s+/g, ' ').trim()) {
+    throw new Error('rendered PDF has no extractable text');
   }
 }
 
@@ -1456,14 +1451,7 @@ export async function expectPrintedValidationUrlValid(
   pdf: Buffer,
   input: { document: string },
 ): Promise<{ path: string; code: string }> {
-  const parser = new PDFParse({ data: pdf });
-  let text: string;
-  try {
-    const result = await parser.getText();
-    text = result.text || '';
-  } finally {
-    await parser.destroy();
-  }
+  const text = await extractPdfText(pdf);
 
   let target = extractPrintedValidationTarget(text);
   if (!target && process.env.FLOWS_PDF_RENDERER !== 'chromium') {
@@ -1520,14 +1508,7 @@ export async function expectAllWordsInPdf(
   label: string,
 ): Promise<number | null> {
   if (process.env.FLOWS_PDF_RENDERER !== 'chromium') return null;
-  const parser = new PDFParse({ data: pdf });
-  let rawText: string;
-  try {
-    const result = await parser.getText();
-    rawText = result.text || '';
-  } finally {
-    await parser.destroy();
-  }
+  const rawText = await extractPdfText(pdf);
   const normalize = (value: string) =>
     value
       .normalize('NFKD')

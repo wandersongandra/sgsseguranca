@@ -34,6 +34,7 @@ import { SignaturesService } from '../signatures/signatures.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { Site } from '../sites/entities/site.entity';
 import { Apr } from '../aprs/entities/apr.entity';
+import { extractPdfText } from '../../../test/helpers/pdf-text';
 import { User } from '../users/entities/user.entity';
 import type { ForensicTrailService } from '../forensic-trail/forensic-trail.service';
 import { FORENSIC_EVENT_TYPES } from '../forensic-trail/forensic-trail.constants';
@@ -3646,11 +3647,11 @@ describe('PtsService', () => {
       const uploadedBuffer = uploadCalls[0]?.[1];
       expect(Buffer.isBuffer(uploadedBuffer)).toBe(true);
       expect(uploadedBuffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
-      const pdfLatin1 = uploadedBuffer.toString('latin1');
-      expect(pdfLatin1).toContain(
+      const pdfText = await extractPdfText(uploadedBuffer);
+      expect(pdfText).toContain(
         'https://app.sgs.example/validar/PT-2026-GEN-001?token=pt-validation-token',
       );
-      expect(pdfLatin1).not.toContain('RASCUNHO');
+      expect(pdfText).not.toContain('RASCUNHO');
 
       const second = await service.generateFinalPdf(pt.id, 'user-1');
       expect(second.generated).toBe(false);
@@ -3858,9 +3859,9 @@ describe('PtsService', () => {
 
       expect(result.buffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
       expect(result.filename.endsWith('.pdf')).toBe(true);
-      const pdfLatin1 = result.buffer.toString('latin1');
-      expect(pdfLatin1).toContain('RASCUNHO');
-      expect(pdfLatin1).not.toContain('/validar/');
+      const pdfText = await extractPdfText(result.buffer);
+      expect(pdfText).toContain('RASCUNHO');
+      expect(pdfText).not.toContain('/validar/');
       expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
       expect(
         documentStorageService.uploadFileWithCapability,

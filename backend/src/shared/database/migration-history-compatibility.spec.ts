@@ -94,7 +94,7 @@ describe('migration history compatibility', () => {
       executedNames,
     ).map((migration) => migration.name);
 
-    expect(pending).toHaveLength(51);
+    expect(pending).toHaveLength(52);
     expect(pending).toEqual([
       'CreateDurableIdempotencyRecords1709000000391',
       'HardenSecurityDefinerFunctions1709000000392',
@@ -147,6 +147,7 @@ describe('migration history compatibility', () => {
       'RetainMedicalExamsNr7OnGdprErasure1709000000439',
       'AddPetNr33TablesAndColumns1709000000440',
       'AddPetVigiaAccessLog1709000000441',
+      'HardenRuntimeEvidencePrivileges1709000000442',
     ]);
   });
 

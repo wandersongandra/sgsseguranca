@@ -6,6 +6,7 @@ import {
   wrapUrlToWidth,
 } from '../../shared/services/pdf-standard-jspdf';
 import { ArrStatus, type Arr } from './entities/arr.entity';
+import { extractPdfText } from '../../../test/helpers/pdf-text';
 
 function captureJsPdfTextCalls(): {
   captured: string[];
@@ -203,9 +204,9 @@ describe('generateOfficialArrPdf (Onda C1 Variante B — T1 e critérios de acei
       'https://app.sgsseguranca.com.br/validar/ARR-2026-ARCH',
       '2026-12-18T12:00:00.000Z',
     );
-    const raw = buffer.toString('latin1');
-    expect(raw).toContain('Arquivada');
-    expect(raw).not.toContain('Arquivado');
-    expect(raw).not.toContain('CRITICIDADE');
+    const text = await extractPdfText(buffer);
+    expect(text).toContain('Arquivada');
+    expect(text).not.toContain('Arquivado');
+    expect(text).not.toContain('CRITICIDADE');
   });
 });

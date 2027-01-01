@@ -566,7 +566,11 @@ export class DossiersService {
     const { logoBase64, logoFormat } =
       await this.resolveEmployeeCompanyLogo(user);
 
-    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const doc = new jsPDF({
+      unit: 'mm',
+      format: 'a4',
+      compress: true,
+    });
     await this.buildPdf(doc, {
       user,
       trainings,
