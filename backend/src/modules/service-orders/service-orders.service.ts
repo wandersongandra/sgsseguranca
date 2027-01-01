@@ -24,6 +24,7 @@ import { UpdateServiceOrderDto } from './dto/update-service-order.dto';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { readFromMasterAcrossCompanySites } from '../../shared/tenant/read-across-company-sites';
 import { assertTenantOwnedUserReference } from '../../shared/tenant/assert-tenant-owned-user-reference';
+import { getBrazilDateKey } from '../../shared/utils/document-calendar.util';
 import {
   ResolvedSiteAccessScope,
   isSiteVisibleToScope,
@@ -120,8 +121,8 @@ export class ServiceOrdersService {
   }
 
   private async generateNumero(companyId: string): Promise<string> {
-    const now = new Date();
-    const yyyymm = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const [year, month] = getBrazilDateKey().split('-');
+    const yyyymm = `${year}${month}`;
     const prefix = `OS-${yyyymm}-`;
     // A sequência é extraída e comparada como NÚMERO. `MAX()` sobre a coluna
     // texto falha ao cruzar uma fronteira de dígitos ('OS-…-999' > 'OS-…-1000'

@@ -18,6 +18,7 @@ import {
   hashSensitiveValue,
 } from '../../shared/security/field-encryption.util';
 import { isLegacyCpfPlaintextLookupEnabled } from '../privacy/cpf-plaintext-migration.util';
+import { isBrazilCivilDateExpired } from '../../shared/utils/document-calendar.util';
 import {
   WorkerOperationalStatus,
   WorkerOperationalStatusService,
@@ -253,7 +254,8 @@ export class WorkerTimelineService {
         status:
           exam.resultado === 'inapto'
             ? ('danger' as const)
-            : exam.data_vencimento && new Date(exam.data_vencimento) < now
+            : exam.data_vencimento &&
+                isBrazilCivilDateExpired(exam.data_vencimento, now)
               ? ('warning' as const)
               : ('success' as const),
         date: exam.data_realizacao,
@@ -265,7 +267,7 @@ export class WorkerTimelineService {
         description: `Conclusão ${new Date(training.data_conclusao).toLocaleDateString('pt-BR')} · vencimento ${new Date(training.data_vencimento).toLocaleDateString('pt-BR')}`,
         status: !nonSupersededIds.has(training.id)
           ? ('info' as const)
-          : new Date(training.data_vencimento) < now
+          : isBrazilCivilDateExpired(training.data_vencimento, now)
             ? training.bloqueia_operacao_quando_vencido
               ? ('danger' as const)
               : ('warning' as const)
@@ -282,7 +284,8 @@ export class WorkerTimelineService {
         status:
           assignment.status === 'devolvido'
             ? ('warning' as const)
-            : assignment.validade_ca && new Date(assignment.validade_ca) < now
+            : assignment.validade_ca &&
+                isBrazilCivilDateExpired(assignment.validade_ca, now)
               ? ('danger' as const)
               : ('info' as const),
         date: assignment.updated_at || assignment.created_at,
@@ -319,13 +322,14 @@ export class WorkerTimelineService {
       status,
       summary: {
         trainingsTotal: nonSupersededTrainings.length,
-        expiredTrainings: nonSupersededTrainings.filter(
-          (training) => new Date(training.data_vencimento) < now,
+        expiredTrainings: nonSupersededTrainings.filter((training) =>
+          isBrazilCivilDateExpired(training.data_vencimento, now),
         ).length,
         activeEpis: activeAssignments.length,
         expiringEpis: activeAssignments.filter(
           (assignment) =>
-            assignment.validade_ca && new Date(assignment.validade_ca) < now,
+            assignment.validade_ca &&
+            isBrazilCivilDateExpired(assignment.validade_ca, now),
         ).length,
         medicalExamStatus: status.medicalExam.status,
         relatedDocuments: documents.length,

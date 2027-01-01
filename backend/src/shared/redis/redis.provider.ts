@@ -532,6 +532,25 @@ export class InMemoryRedis {
   ): Promise<number | string | null> {
     this.purgeIfExpired(key);
 
+    // Idempotency quota reservation: mirror the atomic INCR + first-write
+    // EXPIRE script used by Redis in development/test environments as well.
+    if (
+      numKeys === 1 &&
+      args.length >= 1 &&
+      script.includes('INCR') &&
+      script.includes('EXPIRE')
+    ) {
+      const count = Number(this.store.get(key) || '0') + 1;
+      this.store.set(key, String(count));
+      if (count === 1) {
+        const ttlSeconds = Number(args[0]);
+        if (Number.isFinite(ttlSeconds) && ttlSeconds > 0) {
+          this.expiresAt.set(key, Date.now() + ttlSeconds * 1000);
+        }
+      }
+      return Promise.resolve(count);
+    }
+
     // Support the common lock-release Lua script pattern:
     // if redis.call('GET', key) == value then redis.call('DEL', key) end
     if (numKeys === 1 && args.length >= 1 && script.includes('DEL')) {

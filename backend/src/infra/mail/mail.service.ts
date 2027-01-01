@@ -54,6 +54,7 @@ import {
 import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
 import { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 import type { StorageObjectOwner } from '../../shared/storage/storage-object-reference';
+import { getBrazilDateKey } from '../../shared/utils/document-calendar.util';
 
 type MailContext = { companyId?: string; userId?: string };
 
@@ -1921,9 +1922,10 @@ export class MailService {
     occurrencesPendingCount: number;
   }> {
     const now = new Date();
-    const limitDate = new Date();
+    const queryNow = new Date(`${getBrazilDateKey(now)}T00:00:00.000Z`);
+    const limitDate = new Date(queryNow);
     const days = Math.min(120, Math.max(1, Math.round(lookaheadDays)));
-    limitDate.setDate(now.getDate() + days);
+    limitDate.setUTCDate(limitDate.getUTCDate() + days);
     const companyId = this.tenantService.getTenantId() || '';
     const includeCompliance = options?.includeComplianceSummary !== false;
     const includeOperations = options?.includeOperationsSummary !== false;
@@ -1943,15 +1945,15 @@ export class MailService {
       auditActionItems,
       nonconformityActionItems,
     ] = await Promise.all([
-      this.episService.count({ where: { validade_ca: LessThan(now) } }),
+      this.episService.count({ where: { validade_ca: LessThan(queryNow) } }),
       this.episService.count({
-        where: { validade_ca: Between(now, limitDate) },
+        where: { validade_ca: Between(queryNow, limitDate) },
       }),
       this.trainingsService.count({
-        where: { data_vencimento: LessThan(now) },
+        where: { data_vencimento: LessThan(queryNow) },
       }),
       this.trainingsService.count({
-        where: { data_vencimento: Between(now, limitDate) },
+        where: { data_vencimento: Between(queryNow, limitDate) },
       }),
       this.ptsService.count({ where: { status: 'Pendente' } }),
       this.ptsService.count({

@@ -8,6 +8,7 @@ import { Roles } from '../auth/roles.decorator';
 import { TenantGuard } from '../../shared/guards/tenant.guard';
 import { CalendarService } from './calendar.service';
 import { CalendarEventsQueryDto } from './dto/calendar-events-query.dto';
+import { getBrazilDateKey } from '../../shared/utils/document-calendar.util';
 
 @Controller('calendar')
 @UseGuards(JwtAuthGuard, TenantGuard, RolesGuard)
@@ -26,9 +27,11 @@ export class CalendarController {
       };
     },
   ) {
-    const now = new Date();
-    const y = query.year ?? now.getFullYear();
-    const m = query.month ?? now.getMonth() + 1;
+    const [currentYear, currentMonth] = getBrazilDateKey()
+      .split('-')
+      .map(Number);
+    const y = query.year ?? currentYear;
+    const m = query.month ?? currentMonth;
     const events = await this.calendarService.getEvents(
       y,
       m,

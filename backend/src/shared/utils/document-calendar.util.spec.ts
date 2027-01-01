@@ -7,10 +7,14 @@ import { buildNonConformityDocumentCode } from '../../modules/nonconformities/ut
 import { buildRdoDocumentCode } from '../../modules/rdos/rdo-official-pdf';
 import {
   getBrazilDateKey,
+  getBrazilCivilDateKey,
+  getBrazilCivilDateStartAsUtc,
   getBrazilDayEnd,
   getBrazilDayStart,
   getDocumentIsoCalendar,
+  isBrazilCivilDateExpired,
   postgresDateColumnToCivilDateString,
+  resolveBrazilCivilDateEndOfDay,
 } from './document-calendar.util';
 
 const WEEKLY_CODE_ID = 'abcdef12-2222-3333-4444-555555555555';
@@ -52,6 +56,37 @@ describe('Brazil civil day helpers', () => {
       if (originalTimeZone === undefined) delete process.env.TZ;
       else process.env.TZ = originalTimeZone;
     }
+  });
+
+  it.each([
+    ['2027-01-10', '2027-01-10'],
+    ['2027-01-10T00:00:00Z', '2027-01-10'],
+    ['2027-01-10T00:00:00.000Z', '2027-01-10'],
+    [new Date('2027-01-10T00:00:00.000Z'), '2027-01-10'],
+  ])('preserves civil due date %s', (value, expected) => {
+    expect(getBrazilCivilDateKey(value)).toBe(expected);
+    expect(resolveBrazilCivilDateEndOfDay(value)?.toISOString()).toBe(
+      '2027-01-11T02:59:59.999Z',
+    );
+  });
+
+  it('keeps a training/ASO/CA valid through the due date in Brazil', () => {
+    const dueDate = '2027-01-10T00:00:00.000Z';
+    const instants = [
+      ['2027-01-10T00:30:00.000Z', false], // 21:30 on 09/01 in Brazil
+      ['2027-01-10T11:00:00.000Z', false], // 08:00 on 10/01 in Brazil
+      ['2027-01-11T01:30:00.000Z', false], // 22:30 on 10/01 in Brazil
+      ['2027-01-11T03:30:00.000Z', true], // 00:30 on 11/01 in Brazil
+    ] as const;
+
+    for (const [instant, expired] of instants) {
+      expect(isBrazilCivilDateExpired(dueDate, new Date(instant))).toBe(
+        expired,
+      );
+    }
+    expect(
+      getBrazilCivilDateStartAsUtc(new Date('2027-01-10T05:00:00Z')),
+    ).toEqual(new Date('2027-01-10T00:00:00.000Z'));
   });
 });
 

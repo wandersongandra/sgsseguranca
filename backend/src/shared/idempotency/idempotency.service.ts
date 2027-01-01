@@ -227,28 +227,21 @@ export class IdempotencyService {
   }
 
   private async incrementQuotaAtomically(quotaKey: string): Promise<number> {
-    const evalCommand = (
-      this.redis as Redis & {
-        eval?: (
-          script: string,
-          numberOfKeys: number,
-          ...args: string[]
-        ) => Promise<unknown>;
-      }
-    ).eval;
+    const redisWithEval = this.redis as Redis & {
+      eval?: (
+        script: string,
+        numberOfKeys: number,
+        ...args: string[]
+      ) => Promise<unknown>;
+    };
 
-    // Redis sempre expõe EVAL. O fallback mantém os testes unitários que usam
-    // um mock mínimo compatível, sem alterar o caminho de produção.
-    if (typeof evalCommand !== 'function') {
-      const currentCount = await this.redis.incr(quotaKey);
-      if (currentCount === 1) {
-        await this.redis.expire(quotaKey, this.ttlSeconds);
-      }
-      return currentCount;
+    if (typeof redisWithEval.eval !== 'function') {
+      throw new Error(
+        'Redis EVAL is required for idempotency quota reservation.',
+      );
     }
 
-    const result = await evalCommand.call(
-      this.redis,
+    const result = await redisWithEval.eval(
       ATOMIC_QUOTA_RESERVATION_SCRIPT,
       1,
       quotaKey,

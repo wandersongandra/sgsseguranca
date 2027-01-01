@@ -57,7 +57,11 @@ import {
 } from '../../shared/utils/cursor-pagination.util';
 import { MetricsService } from '../../shared/observability/metrics.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
-import { getBrazilDateKey } from '../../shared/utils/document-calendar.util';
+import {
+  getBrazilDateKey,
+  isBrazilCivilDateExpired,
+  resolveBrazilCivilDateEndOfDay,
+} from '../../shared/utils/document-calendar.util';
 import {
   type RemovedSignatureEvidence,
   SignaturesService,
@@ -1533,7 +1537,7 @@ export class TrainingsService {
     const trainings = await this.findByUserId(userId);
     const now = getBrazilCivilDateAsUtc();
     const expired = excludeSupersededTrainings(
-      trainings.filter((t) => new Date(t.data_vencimento) < now),
+      trainings.filter((t) => isBrazilCivilDateExpired(t.data_vencimento, now)),
       trainings,
       now,
     );
@@ -1590,11 +1594,15 @@ export class TrainingsService {
     const now = new Date();
     const rows = trainings.map((t) => {
       const vencimento = t.data_vencimento ? new Date(t.data_vencimento) : null;
+      const expirationEnd = resolveBrazilCivilDateEndOfDay(t.data_vencimento);
       const status = !vencimento
         ? 'Sem validade'
-        : vencimento < now
+        : isBrazilCivilDateExpired(t.data_vencimento, now)
           ? 'Vencido'
-          : (vencimento.getTime() - now.getTime()) / (1000 * 60 * 60 * 24) <= 30
+          : expirationEnd &&
+              (expirationEnd.getTime() - now.getTime()) /
+                (1000 * 60 * 60 * 24) <=
+                30
             ? 'Vencendo em breve'
             : 'Em dia';
       return {

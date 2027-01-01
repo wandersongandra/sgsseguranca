@@ -21,9 +21,8 @@ describe('IdempotencyService', () => {
       get: jest.fn().mockResolvedValue(null),
       exists: jest.fn().mockResolvedValue(1),
       del: jest.fn().mockResolvedValue(1),
-      incr: jest.fn().mockResolvedValue(1),
+      eval: jest.fn().mockResolvedValue(1),
       decr: jest.fn().mockResolvedValue(0),
-      expire: jest.fn().mockResolvedValue(1),
     };
     const values: Record<string, number | undefined> = {
       IDEMPOTENCY_TTL_SECONDS: options?.ttlSeconds,
@@ -62,7 +61,7 @@ describe('IdempotencyService', () => {
 
   it('limita a quantidade de chaves por escopo e remove a excedente', async () => {
     const { redis, service } = createService({ maxKeysPerScope: 1 });
-    redis.incr.mockResolvedValue(2);
+    redis.eval.mockResolvedValue(2);
     redis.del.mockResolvedValue(1);
 
     await expect(
@@ -90,7 +89,8 @@ describe('IdempotencyService', () => {
     };
     const dataSource = {
       query: jest.fn().mockImplementation((sql: string) => {
-        if (sql.includes('INSERT')) return Promise.resolve([{ id: 'durable-id' }]);
+        if (sql.includes('INSERT'))
+          return Promise.resolve([{ id: 'durable-id' }]);
         return Promise.resolve([]);
       }),
     };
@@ -133,9 +133,9 @@ describe('IdempotencyService', () => {
     expect(redis.decr).toHaveBeenCalledWith(quotaKey('tenant:t:user:u'));
   });
 
-  it('não decrementa quota se o incremento falhar antes de aplicar contador', async () => {
+  it('não decrementa quota se o script de quota falhar antes de aplicar contador', async () => {
     const { redis, service } = createService();
-    redis.incr.mockRejectedValue(new Error('redis down'));
+    redis.eval.mockRejectedValue(new Error('redis down'));
 
     await expect(
       service.markProcessing(
@@ -379,9 +379,8 @@ describe('IdempotencyService', () => {
         get: jest.fn().mockResolvedValue(null),
         exists: jest.fn().mockResolvedValue(1),
         del: jest.fn().mockResolvedValue(1),
-        incr: jest.fn().mockResolvedValue(1),
+        eval: jest.fn().mockResolvedValue(1),
         decr: jest.fn().mockResolvedValue(0),
-        expire: jest.fn().mockResolvedValue(1),
       };
       const dataSource = {
         query: jest.fn().mockImplementation((sql: string) => {
@@ -446,9 +445,8 @@ describe('IdempotencyService', () => {
         get: jest.fn().mockResolvedValue(null),
         exists: jest.fn().mockResolvedValue(1),
         del: jest.fn().mockResolvedValue(1),
-        incr: jest.fn().mockResolvedValue(1),
+        eval: jest.fn().mockResolvedValue(1),
         decr: jest.fn().mockResolvedValue(0),
-        expire: jest.fn().mockResolvedValue(1),
       } as never,
       configService,
       dataSource as never,
@@ -503,9 +501,8 @@ describe('IdempotencyService', () => {
         get: jest.fn().mockResolvedValue(null),
         exists: jest.fn().mockResolvedValue(1),
         del: jest.fn().mockResolvedValue(1),
-        incr: jest.fn().mockResolvedValue(1),
+        eval: jest.fn().mockResolvedValue(1),
         decr: jest.fn().mockResolvedValue(0),
-        expire: jest.fn().mockResolvedValue(1),
       } as never,
       configService,
       dataSource as never,

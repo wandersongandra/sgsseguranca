@@ -115,6 +115,7 @@ import {
   generateOfficialRdoPdf,
 } from './rdo-official-pdf';
 import {
+  getBrazilDateKey,
   getDocumentIsoCalendar,
   postgresDateColumnToCivilDateString,
   type DocumentDateInput,
@@ -438,8 +439,8 @@ export class RdosService {
   }
 
   private async generateNumero(companyId: string): Promise<string> {
-    const now = new Date();
-    const yyyymm = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const [year, month] = getBrazilDateKey().split('-');
+    const yyyymm = `${year}${month}`;
     const prefix = `RDO-${yyyymm}-`;
     // Fetch all numero values for this month and extract the max sequence in JS.
     // MAX() over a string column fails when the counter crosses a digit boundary

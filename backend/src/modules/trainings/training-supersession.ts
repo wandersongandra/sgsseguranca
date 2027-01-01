@@ -1,4 +1,5 @@
 import type { Training } from './entities/training.entity';
+import { resolveBrazilCivilDateEndOfDay } from '../../shared/utils/document-calendar.util';
 
 export type TrainingSupersessionRecord = Pick<
   Training,
@@ -26,12 +27,14 @@ const identityKey = (record: TrainingSupersessionRecord): string =>
   ]);
 
 const toTime = (value: Date | string): number => new Date(value).getTime();
+const toExpirationTime = (value: Date | string): number =>
+  resolveBrazilCivilDateEndOfDay(value)?.getTime() ?? Number.NaN;
 
 // Um registro com conclusão futura ainda não foi feito, e um vencido que não
 // bloqueia deixaria o colaborador liberado sem nenhum treinamento em dia.
 const canSupersede = (record: TrainingSupersessionRecord, now: Date): boolean =>
   toTime(record.data_conclusao) <= now.getTime() &&
-  (toTime(record.data_vencimento) >= now.getTime() ||
+  (toExpirationTime(record.data_vencimento) >= now.getTime() ||
     record.bloqueia_operacao_quando_vencido);
 
 /**
@@ -49,7 +52,7 @@ export function excludeSupersededTrainings<
       continue;
     }
     const key = identityKey(record);
-    const expiry = toTime(record.data_vencimento);
+    const expiry = toExpirationTime(record.data_vencimento);
     if (expiry > (latestExpiryByKey.get(key) ?? Number.NEGATIVE_INFINITY)) {
       latestExpiryByKey.set(key, expiry);
     }
@@ -57,6 +60,9 @@ export function excludeSupersededTrainings<
 
   return expired.filter((training) => {
     const latest = latestExpiryByKey.get(identityKey(training));
-    return !(latest !== undefined && latest > toTime(training.data_vencimento));
+    return !(
+      latest !== undefined &&
+      latest > toExpirationTime(training.data_vencimento)
+    );
   });
 }
