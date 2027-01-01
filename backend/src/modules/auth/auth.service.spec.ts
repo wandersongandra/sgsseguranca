@@ -61,6 +61,7 @@ describe('AuthService', () => {
   let tokenRevocationService: {
     isRevoked: jest.Mock;
     revoke: jest.Mock;
+    revokeUserAccess: jest.Mock;
   };
   let securityAuditService: {
     tokenReuseDetected: jest.Mock;
@@ -215,6 +216,7 @@ describe('AuthService', () => {
           useValue: (tokenRevocationService = {
             isRevoked: jest.fn().mockResolvedValue(false),
             revoke: jest.fn().mockResolvedValue(undefined),
+            revokeUserAccess: jest.fn().mockResolvedValue(undefined),
           }),
         },
         {
@@ -709,6 +711,10 @@ describe('AuthService', () => {
       expect(redisService.clearAllRefreshTokens.mock.calls[0]).toEqual([
         'user-1',
       ]);
+      expect(tokenRevocationService.revokeUserAccess).toHaveBeenCalledWith(
+        'user-1',
+        expect.any(Number),
+      );
     });
   });
 

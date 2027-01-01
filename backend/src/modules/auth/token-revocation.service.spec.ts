@@ -125,6 +125,62 @@ describe('TokenRevocationService', () => {
     });
   });
 
+  describe('corte de access tokens por usuário', () => {
+    it('persiste o corte no Redis AUTH e rejeita tokens anteriores em outro processo', async () => {
+      const setMock = jest.fn().mockResolvedValue('OK');
+      const getMock = jest.fn((key: string): string | null => {
+        if (key === 'revoked-user-access:user-1') {
+          const lastSet = setMock.mock.calls.at(-1) as
+            [string, string, ...unknown[]] | undefined;
+          return lastSet?.[1] ?? null;
+        }
+        return null;
+      });
+      const firstProcess = makeService(
+        makeRedis({ get: getMock, set: setMock }),
+      );
+
+      const before = Math.floor(Date.now() / 1000) - 1;
+      await firstProcess.revokeUserAccess('user-1', 900);
+
+      const secondProcess = makeService(
+        makeRedis({ get: getMock, set: jest.fn().mockResolvedValue('OK') }),
+      );
+
+      expect(await secondProcess.isUserAccessRevoked('user-1', before)).toBe(
+        true,
+      );
+      expect(
+        await secondProcess.isUserAccessRevoked(
+          'user-1',
+          Math.floor(Date.now() / 1000) + 2,
+        ),
+      ).toBe(false);
+      expect(setMock).toHaveBeenCalledWith(
+        'revoked-user-access:user-1',
+        expect.any(String),
+        'EX',
+        900,
+      );
+    });
+
+    it('mantém o uso comum disponível, mas falha fechado quando Redis cai em rota sensível', async () => {
+      const redis = makeRedis({
+        get: jest.fn().mockRejectedValue(new Error('ECONNREFUSED')),
+      });
+      const service = makeService(redis);
+
+      await expect(
+        service.isUserAccessRevoked('user-1', 1_700_000_000),
+      ).resolves.toBe(false);
+      await expect(
+        service.isUserAccessRevoked('user-1', 1_700_000_000, {
+          failClosed: true,
+        }),
+      ).rejects.toThrow('não pôde ser validada com segurança');
+    });
+  });
+
   describe('cache local — limite de capacidade', () => {
     it('nao excede o tamanho maximo evictando a entrada mais antiga', () => {
       // Acessar os internos via cast para testar a RevokedTokenCache isolada
