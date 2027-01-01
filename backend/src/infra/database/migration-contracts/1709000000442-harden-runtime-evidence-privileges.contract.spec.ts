@@ -3,11 +3,11 @@ import { HardenRuntimeEvidencePrivileges1709000000442 } from '../migrations/1709
 
 async function readStatements(
   migration: MigrationInterface,
-  driver = 'postgres',
+  direction: 'up' | 'down' = 'up',
 ): Promise<string[]> {
   const query = jest.fn().mockResolvedValue(undefined);
-  await migration.up({
-    connection: { options: { type: driver } },
+  await migration[direction]({
+    connection: { options: { type: 'postgres' } },
     query,
   } as unknown as QueryRunner);
   return (query.mock.calls as [string][]).map(([sql]) =>
@@ -41,7 +41,7 @@ describe('0442 privilégios de evidência do runtime', () => {
     ]) {
       expect(sql).toContain(`'${table}'`);
     }
-    expect(sql).toContain("'consent_versions'");
+    expect(sql).toContain("to_regclass('public.consent_versions')");
   });
 
   it('preserva apenas as mutações usadas pelos serviços de estado', async () => {
@@ -64,7 +64,21 @@ describe('0442 privilégios de evidência do runtime', () => {
     );
   });
 
-  it('tem down reversível e é no-op em SQLite', async () => {
+  it('o down devolve só o que o runtime tinha antes', async () => {
+    const sql = (await readStatements(migration, 'down')).join('\n');
+
+    expect(sql).toContain('GRANT UPDATE, DELETE ON TABLE public.%I TO sgs_app');
+    expect(sql).not.toContain('TRUNCATE');
+    for (const table of [
+      'forensic_trail_events',
+      'rdo_audit_events',
+      'consent_versions',
+    ]) {
+      expect(sql).not.toContain(table);
+    }
+  });
+
+  it('é no-op em SQLite', async () => {
     const query = jest.fn();
     const runner = {
       connection: { options: { type: 'better-sqlite3' } },

@@ -13,9 +13,7 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * realmente append-only e não dependem desses cascades já têm o padrão de
  * trigger em forensic_trail_events e rdo_audit_events.
  */
-export class HardenRuntimeEvidencePrivileges1709000000442
-  implements MigrationInterface
-{
+export class HardenRuntimeEvidencePrivileges1709000000442 implements MigrationInterface {
   name = 'HardenRuntimeEvidencePrivileges1709000000442';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
@@ -98,6 +96,11 @@ export class HardenRuntimeEvidencePrivileges1709000000442
     `);
   }
 
+  /**
+   * Devolve só o que o runtime tinha antes: TRUNCATE nunca foi concedido, e
+   * forensic_trail_events, rdo_audit_events e consent_versions já estavam no
+   * conjunto mínimo.
+   */
   public async down(queryRunner: QueryRunner): Promise<void> {
     if (
       queryRunner.connection.options.type === 'sqlite' ||
@@ -122,8 +125,6 @@ export class HardenRuntimeEvidencePrivileges1709000000442
           'apr_logs',
           'apr_approval_records',
           'dds_approval_records',
-          'forensic_trail_events',
-          'rdo_audit_events',
           'document_registry_versions',
           'privacy_request_events',
           'risk_history',
@@ -133,7 +134,7 @@ export class HardenRuntimeEvidencePrivileges1709000000442
         LOOP
           IF to_regclass(format('public.%I', table_name)) IS NOT NULL THEN
             EXECUTE format(
-              'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.%I TO sgs_app',
+              'GRANT UPDATE, DELETE ON TABLE public.%I TO sgs_app',
               table_name
             );
           END IF;
@@ -147,9 +148,6 @@ export class HardenRuntimeEvidencePrivileges1709000000442
         END IF;
         IF to_regclass('public.signatures') IS NOT NULL THEN
           GRANT DELETE ON TABLE public.signatures TO sgs_app;
-        END IF;
-        IF to_regclass('public.consent_versions') IS NOT NULL THEN
-          GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.consent_versions TO sgs_app;
         END IF;
       END
       $privileges$

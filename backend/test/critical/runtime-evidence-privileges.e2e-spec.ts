@@ -36,10 +36,7 @@ const EVIDENCE_TABLES = new Set<string>([
 ]);
 
 // Exceções explícitas: têm sufixo de registro/log, mas contratos próprios.
-const SUFFIX_EXCEPTIONS = new Set([
-  'idempotency_durable_records',
-  'mail_logs',
-]);
+const SUFFIX_EXCEPTIONS = new Set(['idempotency_durable_records', 'mail_logs']);
 
 function connection(user: string, password: string): Client {
   return new Client({
@@ -101,18 +98,14 @@ describeE2E('runtime evidence privileges (PostgreSQL real)', () => {
       await expectPermissionDenied(
         `UPDATE public."${table}" SET "${column}" = "${column}" WHERE false`,
       );
-      await expectPermissionDenied(
-        `DELETE FROM public."${table}" WHERE false`,
-      );
+      await expectPermissionDenied(`DELETE FROM public."${table}" WHERE false`);
     },
   );
 
   it.each(['signatures', 'audit_logs'])(
     '%s rejects DELETE for sgs_app with SQLSTATE 42501',
     async (table) => {
-      await expectPermissionDenied(
-        `DELETE FROM public."${table}" WHERE false`,
-      );
+      await expectPermissionDenied(`DELETE FROM public."${table}" WHERE false`);
     },
   );
 
