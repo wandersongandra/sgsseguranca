@@ -1,10 +1,10 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { PDFParse } from 'pdf-parse';
 import { AprStatus } from '../../src/modules/aprs/entities/apr.entity';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import { createTestApr, type AprBody } from '../helpers/apr-test.factory';
 import { TestApp, type LoginSession } from '../helpers/test-app';
+import { extractPdfText as extractPdfTextWithParser } from '../helpers/pdf-text';
 
 const describeE2E =
   process.env.E2E_INFRA_AVAILABLE === 'false' ? describe.skip : describe;
@@ -69,13 +69,7 @@ const EXPECTED_SAMPLE_PDF_TEXTS = [
 jest.setTimeout(BATCH_TIMEOUT_MS);
 
 async function extractPdfText(buffer: Buffer): Promise<string> {
-  const parser = new PDFParse({ data: buffer });
-  try {
-    const result = await parser.getText();
-    return result.text.replace(/\s+/g, ' ').trim();
-  } finally {
-    await parser.destroy();
-  }
+  return (await extractPdfTextWithParser(buffer)).replace(/\s+/g, ' ').trim();
 }
 
 describeE2E('E2E — APR batch final PDF emission', () => {

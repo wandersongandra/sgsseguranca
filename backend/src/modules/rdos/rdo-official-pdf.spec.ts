@@ -5,6 +5,7 @@ import {
   maskCpfForPdf,
   type RdoPdfSource,
 } from './rdo-official-pdf';
+import { extractPdfText } from '../../../test/helpers/pdf-text';
 
 const ONE_PIXEL_PNG_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO6Xg8kAAAAASUVORK5CYII=';
@@ -241,7 +242,8 @@ describe('generateOfficialRdoPdf', () => {
       },
     );
 
-    const decoded = result.buffer.toString('latin1');
+    const decoded = await extractPdfText(result.buffer);
+    expect(decoded).toContain('Responsável Sintético 03');
     expect(decoded).toContain('***.***.***-29');
     expect(decoded).not.toContain(syntheticFullCpf);
     expect(decoded).not.toContain('12026121729');
@@ -413,9 +415,7 @@ describe('generateOfficialRdoPdf', () => {
       },
     );
 
-    const decoded = result.buffer
-      .toString('latin1')
-      .replace(/\\([()\\])/g, '$1')
+    const decoded = (await extractPdfText(result.buffer))
       .normalize('NFKD')
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase();
