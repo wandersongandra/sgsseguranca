@@ -199,12 +199,19 @@ Três conexões lógicas configuradas via variáveis separadas:
 - `REDIS_QUEUE_URL` — BullMQ job queues
 
 ### Filas BullMQ
+Lista única em `backend/src/infra/queue/queue-names.ts`; um spec garante que
+este bloco, o registro, o monitoramento e o shutdown usam a mesma lista.
 - **mail** — Envio de emails
 - **pdf-generation** — Geração de PDFs (Puppeteer)
 - **document-import** — Importação de documentos
 - **sla-escalation** — Escalação de SLA
 - **expiry-notifications** — Notificações de vencimento
 - **document-retention** — Política de retenção
+- **ai-recovery** — Recuperação de interações de IA
+- **tenant-backup** — Backup por empresa (disaster recovery)
+- **dashboard-revalidate** — Revalidação do cache do dashboard
+- **business-metrics-refresh** — Atualização de métricas de negócio
+- **mail-dlq**, **pdf-generation-dlq**, **document-import-dlq** — Dead-letter queues das filas correspondentes
 
 ---
 

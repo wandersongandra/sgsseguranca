@@ -178,7 +178,7 @@ services:
       REDIS_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
       REDIS_AUTH_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
       REDIS_RATE_LIMIT_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
-      REDIS_CACHE_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
+      REDIS_CACHE_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis-cache:6379
       REDIS_QUEUE_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
       REDIS_DISABLED: "false"
       REDIS_FAIL_OPEN: "false"
@@ -216,6 +216,7 @@ services:
       start_period: 90s
       retries: 10
     restart: unless-stopped
+    stop_grace_period: ${API_STOP_GRACE_PERIOD:-45s}
     mem_limit: ${API_MEMORY_LIMIT:?}
     cpus: ${API_CPUS:?}
     pids_limit: 256
@@ -251,7 +252,7 @@ services:
       REDIS_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
       REDIS_AUTH_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
       REDIS_RATE_LIMIT_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
-      REDIS_CACHE_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
+      REDIS_CACHE_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis-cache:6379
       REDIS_QUEUE_URL: redis://sgs_app:${REDIS_PASSWORD:?}@redis:6379
       REDIS_ALLOW_INSECURE_INTERNAL: "true"
       # Links de assinatura de DDS nos e-mails enviados pelo worker.
@@ -287,6 +288,7 @@ services:
       start_period: 90s
       retries: 5
     restart: unless-stopped
+    stop_grace_period: ${WORKER_STOP_GRACE_PERIOD:-10m}
     mem_limit: ${WORKER_MEMORY_LIMIT:?}
     cpus: ${WORKER_CPUS:?}
     pids_limit: 512
@@ -461,6 +463,35 @@ services:
     restart: unless-stopped
     mem_limit: ${REDIS_MEMORY_LIMIT:?}
     cpus: ${REDIS_CPUS:?}
+    pids_limit: 64
+    security_opt: [no-new-privileges:true]
+    logging: *default_logging
+
+  redis-cache:
+    image: ${REDIS_IMAGE:-redis:7.4.12-alpine3.22@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe}
+    entrypoint: [/bin/sh, /usr/local/bin/sgs-redis-cache-entrypoint.sh]
+    environment:
+      REDIS_USERNAME: ${REDIS_USERNAME:-sgs_app}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set the Redis ACL password}
+      REDIS_MAXMEMORY: ${REDIS_CACHE_MAXMEMORY:-128mb}
+      REDIS_MAXMEMORY_POLICY: allkeys-lru
+      REDIS_APPENDONLY: "no"
+    volumes:
+      - ./redis/entrypoint.sh:/usr/local/bin/sgs-redis-cache-entrypoint.sh:ro
+    networks: [app]
+    expose: ["6379"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+      - /run/redis:rw,noexec,nosuid,nodev,size=1m,mode=0700
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$${REDIS_PASSWORD}" redis-cli --user "$${REDIS_USERNAME}" ping | grep -q PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    mem_limit: ${REDIS_CACHE_MEMORY_LIMIT:-256m}
+    cpus: ${REDIS_CACHE_CPUS:-0.25}
     pids_limit: 64
     security_opt: [no-new-privileges:true]
     logging: *default_logging

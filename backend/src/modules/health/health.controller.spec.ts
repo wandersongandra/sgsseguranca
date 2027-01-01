@@ -2,10 +2,18 @@ import { ServiceUnavailableException } from '@nestjs/common';
 import { HealthController } from './health.controller';
 
 describe('HealthController readiness', () => {
-  function createController(options?: { redisPingError?: Error }) {
+  function createController(options?: {
+    redisPingError?: Error;
+    cachePingError?: Error;
+  }) {
     const redis = {
       ping: options?.redisPingError
         ? jest.fn().mockRejectedValue(options.redisPingError)
+        : jest.fn().mockResolvedValue('PONG'),
+    };
+    const cacheRedis = {
+      ping: options?.cachePingError
+        ? jest.fn().mockRejectedValue(options.cachePingError)
         : jest.fn().mockResolvedValue('PONG'),
     };
     const cacheManager = {
@@ -35,7 +43,7 @@ describe('HealthController readiness', () => {
       cacheManager as never,
       redis as never,
       redis as never,
-      redis as never,
+      cacheRedis as never,
       redis as never,
       puppeteerPool as never,
       {} as never,
@@ -45,22 +53,18 @@ describe('HealthController readiness', () => {
       undefined,
     );
 
-    return { controller, redis, cacheManager, puppeteerPool };
+    return { controller, redis, cacheRedis, cacheManager, puppeteerPool };
   }
 
-  it('só retorna ready após validar banco, quatro tiers e cache distribuído', async () => {
+  it('só retorna ready após validar banco e os tiers críticos', async () => {
     const { controller, redis, cacheManager } = createController();
 
     await expect(controller.ready()).resolves.toEqual({ status: 'ready' });
 
-    expect(redis.ping).toHaveBeenCalledTimes(4);
-    expect(cacheManager.set).toHaveBeenCalledWith(
-      expect.stringMatching(/^health:cache:\d+:/),
-      'ok',
-      1000,
-    );
-    expect(cacheManager.get).toHaveBeenCalled();
-    expect(cacheManager.del).toHaveBeenCalled();
+    expect(redis.ping).toHaveBeenCalledTimes(3);
+    expect(cacheManager.set).not.toHaveBeenCalled();
+    expect(cacheManager.get).not.toHaveBeenCalled();
+    expect(cacheManager.del).not.toHaveBeenCalled();
   });
 
   it('retorna indisponível quando um tier Redis falha', async () => {
@@ -74,7 +78,16 @@ describe('HealthController readiness', () => {
     await expect(controller.ready()).rejects.toBeInstanceOf(
       ServiceUnavailableException,
     );
-    expect(redis.ping).toHaveBeenCalledTimes(4);
+    expect(redis.ping).toHaveBeenCalledTimes(3);
+  });
+
+  it('mantém ready quando o Redis de cache está parado', async () => {
+    const { controller, cacheRedis } = createController({
+      cachePingError: new Error('redis cache unavailable'),
+    });
+
+    await expect(controller.ready()).resolves.toEqual({ status: 'ready' });
+    expect(cacheRedis.ping).not.toHaveBeenCalled();
   });
 
   it('compartilha uma única sondagem entre chamadas concorrentes e usa cache curto', async () => {
@@ -85,10 +98,10 @@ describe('HealthController readiness', () => {
     ).resolves.toHaveLength(25);
     await expect(controller.ready()).resolves.toEqual({ status: 'ready' });
 
-    expect(redis.ping).toHaveBeenCalledTimes(4);
-    expect(cacheManager.set).toHaveBeenCalledTimes(1);
-    expect(cacheManager.get).toHaveBeenCalledTimes(1);
-    expect(cacheManager.del).toHaveBeenCalledTimes(1);
+    expect(redis.ping).toHaveBeenCalledTimes(3);
+    expect(cacheManager.set).toHaveBeenCalledTimes(0);
+    expect(cacheManager.get).toHaveBeenCalledTimes(0);
+    expect(cacheManager.del).toHaveBeenCalledTimes(0);
   });
 
   it('executa probe leve real do runtime Puppeteer na rota administrativa', async () => {
