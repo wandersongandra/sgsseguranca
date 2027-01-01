@@ -397,4 +397,29 @@ describe('audit-official-pdf', () => {
       }),
     ).toBe('AUD-2026-53-AUDIT-IS');
   });
+
+  it.each([
+    {
+      data_auditoria: '2024-12-30',
+      code: 'AUD-2025-01-AUDIT-IS',
+    },
+    {
+      data_auditoria: '2026-12-28T01:00:00.000Z',
+      code: 'AUD-2026-52-AUDIT-IS',
+    },
+    {
+      data_auditoria: '2026-12-28T03:30:00.000Z',
+      code: 'AUD-2026-53-AUDIT-IS',
+    },
+  ])(
+    'usa a data civil ou o instante de São Paulo em $data_auditoria',
+    ({ data_auditoria, code }) => {
+      expect(
+        buildAuditDocumentCode({
+          id: 'audit-iso53abc',
+          data_auditoria,
+        }),
+      ).toBe(code);
+    },
+  );
 });

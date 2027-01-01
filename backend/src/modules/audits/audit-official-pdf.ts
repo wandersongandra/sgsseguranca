@@ -216,20 +216,16 @@ export function buildAuditDocumentCode(
     Partial<Pick<AuditPdfSource, 'document_code'>>,
 ): string {
   if (audit.document_code?.trim()) return audit.document_code.trim();
-  const candidateDate = audit.data_auditoria
-    ? new Date(audit.data_auditoria)
-    : new Date();
-  const resolvedDate = Number.isNaN(candidateDate.getTime())
-    ? new Date()
-    : candidateDate;
-  const calendar = getDocumentIsoCalendar(resolvedDate);
+  const calendar =
+    getDocumentIsoCalendar(audit.data_auditoria ?? new Date()) ??
+    getDocumentIsoCalendar(new Date());
   const reference = audit.id
     ? audit.id.slice(0, 8).toUpperCase()
     : cleanWinAnsi(audit.titulo)
         .replace(/[^a-zA-Z0-9]/g, '')
         .slice(0, 8)
         .toUpperCase();
-  return `AUD-${calendar?.isoYear ?? resolvedDate.getUTCFullYear()}-${String(
+  return `AUD-${calendar?.isoYear ?? new Date().getUTCFullYear()}-${String(
     calendar?.isoWeek ?? 1,
   ).padStart(2, '0')}-${reference || `${Date.now()}`.slice(-6)}`;
 }
