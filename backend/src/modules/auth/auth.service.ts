@@ -54,6 +54,7 @@ import {
   isSuperAdminProfileName,
 } from './auth-principal.service';
 import { isLegacyCpfPlaintextLookupEnabled } from '../privacy/cpf-plaintext-migration.util';
+import { hashRefreshToken } from './utils/refresh-token-hash.util';
 
 /** Hash que a verificação realmente processa (argon2id ou bcrypt completo). */
 const VERIFIABLE_PASSWORD_HASH =
@@ -438,8 +439,30 @@ export class AuthService {
     });
   }
 
+  /**
+   * Encerra todas as sessões: refresh tokens, access tokens já emitidos e o
+   * registro em `user_sessions`. Sem o último passo, o refresh recuperaria a
+   * sessão pelo banco quando não a encontrasse no Redis.
+   */
+  async endAllSessions(
+    userId: string,
+    companyId?: string | null,
+  ): Promise<void> {
+    await this.redisService.clearAllRefreshTokens(userId);
+    await this.tokenRevocationService.revokeUserAccess(userId);
+    const active = { user_id: userId, is_active: true };
+    const ended = { is_active: false, revoked_at: new Date() };
+    if (companyId) {
+      await this.withUserSessionTenantContext(companyId, (repository) =>
+        repository.update(active, ended),
+      );
+      return;
+    }
+    await this.userSessionRepository.update(active, ended);
+  }
+
   private hashToken(token: string): string {
-    return crypto.createHash('sha256').update(token).digest('hex');
+    return hashRefreshToken(token);
   }
 
   private getResetTokenConsumedKey(tokenHash: string): string {
@@ -1314,7 +1337,10 @@ export class AuthService {
           action: 'revoking_all_sessions',
           reason: 'Possible session hijacking — rotated refresh token replayed',
         });
-        await this.redisService.clearAllRefreshTokens(payload.sub);
+        await this.endAllSessions(
+          payload.sub,
+          this.normalizeSessionCompanyId(payload.company_id),
+        );
         this.securityAudit.tokenReuseDetected(
           payload.sub,
           ctx?.ip,
@@ -1481,24 +1507,9 @@ export class AuthService {
     // Rotation: ao trocar a senha, todos os refresh tokens do usuário são
     // invalidados. O usuário precisará fazer login novamente em todos os
     // dispositivos — comportamento de segurança esperado.
-    await this.redisService.clearAllRefreshTokens(userId);
     const userForRevocation =
       await this.usersService.findOneWithPassword(userId);
-    if (userForRevocation?.company_id) {
-      await this.withUserSessionTenantContext(
-        userForRevocation.company_id,
-        (repo) =>
-          repo.update(
-            { user_id: userId, is_active: true },
-            { is_active: false, revoked_at: new Date() },
-          ),
-      );
-    } else {
-      await this.userSessionRepository.update(
-        { user_id: userId, is_active: true },
-        { is_active: false, revoked_at: new Date() },
-      );
-    }
+    await this.endAllSessions(userId, userForRevocation?.company_id);
     this.securityAudit.passwordChanged(userId);
 
     return { message: 'Senha atualizada com sucesso' };
@@ -1784,20 +1795,7 @@ export class AuthService {
     // Token invalidado com marcação NX + timestamp de consumo para bloquear replay concorrente.
 
     // Invalida todos os refresh tokens — o usuário precisará fazer login novamente
-    await this.redisService.clearAllRefreshTokens(userId);
-    if (resetUserCompanyId) {
-      await this.withUserSessionTenantContext(resetUserCompanyId, (repo) =>
-        repo.update(
-          { user_id: userId, is_active: true },
-          { is_active: false, revoked_at: new Date() },
-        ),
-      );
-    } else {
-      await this.userSessionRepository.update(
-        { user_id: userId, is_active: true },
-        { is_active: false, revoked_at: new Date() },
-      );
-    }
+    await this.endAllSessions(userId, resetUserCompanyId);
 
     this.logger.log({ event: 'password_reset', userId });
     this.securityAudit.passwordReset(userId);

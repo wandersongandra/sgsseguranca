@@ -5,7 +5,8 @@ import { SessionsService } from './sessions.service';
 import { UserSession } from '../entities/user-session.entity';
 import { AuthRedisService } from '../../../shared/redis/redis.service';
 import { SecurityAuditService } from '../../../shared/security/security-audit.service';
-import { FindOperator, IsNull } from 'typeorm';
+import { TokenRevocationService } from '../token-revocation.service';
+import { FindOperator, IsNull, Not, Or } from 'typeorm';
 
 const SESSION_STUB: UserSession = {
   id: 'sess-1',
@@ -46,6 +47,7 @@ describe('SessionsService', () => {
     clearAllRefreshTokens: jest.fn(),
   };
   const mockAudit = { sessionRevoked: jest.fn() };
+  const mockRevocation = { revokeUserAccess: jest.fn() };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -54,6 +56,7 @@ describe('SessionsService', () => {
         { provide: getRepositoryToken(UserSession), useValue: mockRepo },
         { provide: AuthRedisService, useValue: mockRedis },
         { provide: SecurityAuditService, useValue: mockAudit },
+        { provide: TokenRevocationService, useValue: mockRevocation },
       ],
     }).compile();
 
@@ -105,6 +108,7 @@ describe('SessionsService', () => {
         'user-1',
         'hash-abc',
       );
+      expect(mockRevocation.revokeUserAccess).toHaveBeenCalledWith('user-1');
       expect(mockAudit.sessionRevoked).toHaveBeenCalledWith(
         'user-1',
         'sess-1',
@@ -146,11 +150,34 @@ describe('SessionsService', () => {
       });
       expect(updatePayload.is_active).toBe(false);
       expect(updatePayload.revoked_at).toBeInstanceOf(Date);
-      expect(mockRedis.clearAllRefreshTokens).toHaveBeenCalledWith('user-1');
+      expect(mockRedis.clearAllRefreshTokens).toHaveBeenCalledWith(
+        'user-1',
+        undefined,
+      );
+      expect(mockRevocation.revokeUserAccess).toHaveBeenCalledWith('user-1');
       expect(mockAudit.sessionRevoked).toHaveBeenCalledWith(
         'user-1',
         'all',
         'user-1',
+      );
+    });
+
+    it('preserva a sessão atual e encerra também as que não têm hash', async () => {
+      mockRepo.update.mockResolvedValue(undefined);
+
+      await service.revokeAllOthers('user-1', 'hash-atual');
+
+      expect(mockRepo.update).toHaveBeenCalledWith(
+        {
+          user_id: 'user-1',
+          is_active: true,
+          token_hash: Or(IsNull(), Not('hash-atual')),
+        },
+        expect.objectContaining({ is_active: false }),
+      );
+      expect(mockRedis.clearAllRefreshTokens).toHaveBeenCalledWith(
+        'user-1',
+        'hash-atual',
       );
     });
   });

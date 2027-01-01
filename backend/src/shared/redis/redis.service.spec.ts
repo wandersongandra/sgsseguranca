@@ -19,4 +19,33 @@ describe('RedisService with InMemoryRedis', () => {
     );
     await expect(client.get('refresh:user-1:token-a')).resolves.toBeNull();
   });
+
+  it('encerra as outras sessões e mantém o refresh token da atual', async () => {
+    const client = new InMemoryRedis();
+    const service = new RedisService(client as never);
+    for (const token of ['atual', 'outro-1', 'outro-2']) {
+      await service.storeRefreshToken('user-1', token, 60, '1');
+    }
+
+    await service.clearAllRefreshTokens('user-1', 'atual');
+
+    await expect(client.smembers('refresh_set:user-1')).resolves.toEqual([
+      'atual',
+    ]);
+    await expect(client.get('refresh:user-1:atual')).resolves.toBe('1');
+    await expect(client.get('refresh:user-1:outro-1')).resolves.toBeNull();
+    await expect(client.get('refresh:user-1:outro-2')).resolves.toBeNull();
+  });
+
+  it('sem a lista por usuário, ainda mantém só o refresh token da atual', async () => {
+    const client = new InMemoryRedis();
+    const service = new RedisService(client as never);
+    await client.set('refresh:user-1:atual', '1');
+    await client.set('refresh:user-1:antigo', '1');
+
+    await service.clearAllRefreshTokens('user-1', 'atual');
+
+    await expect(client.get('refresh:user-1:atual')).resolves.toBe('1');
+    await expect(client.get('refresh:user-1:antigo')).resolves.toBeNull();
+  });
 });
