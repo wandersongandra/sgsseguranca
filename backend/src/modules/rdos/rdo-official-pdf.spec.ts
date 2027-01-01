@@ -133,6 +133,24 @@ describe('generateOfficialRdoPdf', () => {
     expect(buildRdoDocumentCode('abcdef12', date)).toBe(expected);
   });
 
+  it('interpreta Date como instante na função de código', () => {
+    expect(
+      buildRdoDocumentCode('abcdef12', new Date('2027-01-04T00:00:00.000Z')),
+    ).toBe('RDO-2026-53-ABCDEF12');
+  });
+
+  it('converte a coluna PostgreSQL DATE antes de gerar o código do PDF', async () => {
+    const result = await generateOfficialRdoPdf(
+      {
+        ...baseRdo,
+        data: new Date('2027-01-04T00:00:00.000Z'),
+      },
+      { isDraft: true },
+    );
+
+    expect(result.documentCode).toBe('RDO-2027-01-ABCDEF12');
+  });
+
   it('mascara CPF de assinaturas antes de inserir no PDF', () => {
     expect(maskCpfForPdf('123.456.789-09')).toBe('***.***.***-09');
     expect(maskCpfForPdf('12345678909')).toBe('***.***.***-09');

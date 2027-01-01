@@ -45,6 +45,7 @@ import { FORENSIC_EVENT_TYPES } from '../forensic-trail/forensic-trail.constants
 import { buildPublicValidationUrl } from '../../shared/security/public-app-origin.util';
 import { extractInlineLogoDataUrl } from '../../shared/services/pdf-standard-jspdf';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
+import { postgresDateColumnToCivilDateString } from '../../shared/utils/document-calendar.util';
 import { generateOfficialDidPdf } from './did-official-pdf';
 
 export type DidPdfAccessAvailability = GovernedPdfAccessAvailability;
@@ -664,7 +665,8 @@ export class DidsService {
         module: 'did',
         entityId: did.id,
         title: did.titulo || 'Diálogo do Início do Dia',
-        documentDate: did.data || did.created_at,
+        documentDate:
+          postgresDateColumnToCivilDateString(did.data) || did.created_at,
         documentCode: this.buildDidDocumentCode(did),
         fileKey: key,
         folderPath: folder,

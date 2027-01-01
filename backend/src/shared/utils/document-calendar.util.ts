@@ -1,4 +1,6 @@
-type DateCandidate = Date | string | null | undefined;
+export type DocumentDateInput = Date | string;
+
+type DateCandidate = DocumentDateInput | null | undefined;
 
 export type DocumentIsoCalendar = {
   isoYear: number;
@@ -23,27 +25,39 @@ export function coerceDocumentDate(input: DateCandidate): Date | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
-function getBrazilCalendarDate(input: DateCandidate): Date | null {
-  if (input instanceof Date) {
-    if (Number.isNaN(input.getTime())) return null;
-
-    // TypeORM maps PostgreSQL DATE values to Date objects at UTC midnight.
-    if (
-      input.getUTCHours() === 0 &&
-      input.getUTCMinutes() === 0 &&
-      input.getUTCSeconds() === 0 &&
-      input.getUTCMilliseconds() === 0
-    ) {
-      return new Date(
-        Date.UTC(
-          input.getUTCFullYear(),
-          input.getUTCMonth(),
-          input.getUTCDate(),
-        ),
-      );
-    }
+/**
+ * Converts a Date received from a known PostgreSQL DATE column to its civil
+ * value. Ordinary Date values remain instants and are interpreted in
+ * America/Sao_Paulo by the calendar helper.
+ */
+export function postgresDateColumnToCivilDateString(
+  value: Date | string | null | undefined,
+): string | null {
+  if (typeof value === 'string') {
+    const match = DATE_ONLY_PATTERN.exec(value.trim());
+    if (!match) return null;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const candidate = new Date(Date.UTC(year, month - 1, day));
+    return candidate.getUTCFullYear() === year &&
+      candidate.getUTCMonth() === month - 1 &&
+      candidate.getUTCDate() === day
+      ? `${match[1]}-${match[2]}-${match[3]}`
+      : null;
   }
 
+  if (!(value instanceof Date) || Number.isNaN(value.getTime())) {
+    return null;
+  }
+
+  const year = value.getUTCFullYear();
+  const month = String(value.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(value.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function getBrazilCalendarDate(input: DateCandidate): Date | null {
   if (typeof input === 'string') {
     const dateOnly = DATE_ONLY_PATTERN.exec(input.trim());
     if (dateOnly) {
@@ -76,8 +90,8 @@ function getBrazilCalendarDate(input: DateCandidate): Date | null {
 }
 
 /**
- * Date-only strings and PostgreSQL DATE values keep their written calendar
- * day; timestamp instants are mapped to America/Sao_Paulo before ISO math.
+ * A YYYY-MM-DD string is a civil date. A Date object or any timestamp string
+ * is an instant mapped to America/Sao_Paulo before ISO week calculation.
  */
 export function getDocumentIsoCalendar(
   input: DateCandidate,

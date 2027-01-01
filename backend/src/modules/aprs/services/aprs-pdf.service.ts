@@ -35,6 +35,7 @@ import {
 } from '../../users/document-people';
 import { PublicValidationGrantService } from '../../../shared/services/public-validation-grant.service';
 import { buildPublicValidationUrl } from '../../../shared/security/public-app-origin.util';
+import { postgresDateColumnToCivilDateString } from '../../../shared/utils/document-calendar.util';
 import { AprWorkflowLockService } from './apr-workflow-lock.service';
 import {
   formatAprActivityTypeLabel,
@@ -2462,7 +2463,9 @@ export class AprsPdfService {
           module: 'apr',
           entityId: apr.id,
           title: apr.titulo || apr.numero || 'APR',
-          documentDate: apr.data_inicio || apr.created_at,
+          documentDate:
+            postgresDateColumnToCivilDateString(apr.data_inicio) ||
+            apr.created_at,
           documentCode: this.buildAprDocumentCode(apr),
           fileKey: key,
           folderPath: folder,

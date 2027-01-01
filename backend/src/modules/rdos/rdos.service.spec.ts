@@ -415,6 +415,18 @@ describe('RdosService', () => {
     });
   });
 
+  it('mantém a coluna DATE de segunda-feira na semana ISO correta', async () => {
+    jest
+      .spyOn(service, 'findOne')
+      .mockResolvedValue(
+        makeRdo({ data: new Date('2027-01-04T00:00:00.000Z') }),
+      );
+
+    await expect(service.getValidationContext(RDO_ID)).resolves.toMatchObject({
+      documentCode: 'RDO-2027-01-11111111',
+    });
+  });
+
   it('preserva o código documental RDO já gravado no registry', async () => {
     jest.spyOn(service, 'findOne').mockResolvedValue(makeRdo());
     jest

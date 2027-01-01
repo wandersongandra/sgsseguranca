@@ -1,6 +1,20 @@
-import { getDocumentIsoCalendar } from './document-calendar.util';
+import { buildAuditDocumentCode } from '../../modules/audits/audits.service';
 import { buildChecklistDocumentCode } from '../../modules/checklists/checklist-official-pdf';
+import { buildRegistryDocumentCode } from '../../modules/document-registry/document-registry.service';
+import { buildNonConformityDocumentCode } from '../../modules/nonconformities/utils/nonconformity-document-calendar.util';
 import { buildRdoDocumentCode } from '../../modules/rdos/rdo-official-pdf';
+import {
+  getDocumentIsoCalendar,
+  postgresDateColumnToCivilDateString,
+} from './document-calendar.util';
+
+const WEEKLY_CODE_ID = 'abcdef12-2222-3333-4444-555555555555';
+const PROCESS_TIME_ZONES = [
+  'UTC',
+  'America/Sao_Paulo',
+  'Europe/Berlin',
+  'Asia/Tokyo',
+];
 
 describe('getDocumentIsoCalendar', () => {
   it.each([
@@ -15,40 +29,154 @@ describe('getDocumentIsoCalendar', () => {
     ['2020-12-31', { isoYear: 2020, isoWeek: 53 }],
     ['2021-01-01', { isoYear: 2020, isoWeek: 53 }],
     ['2024-12-30', { isoYear: 2025, isoWeek: 1 }],
-  ])('maps date-only %s to its ISO year/week', (date, expected) => {
-    expect(getDocumentIsoCalendar(date)).toEqual(expected);
-  });
+  ])(
+    'keeps date-only %s civil and returns its ISO year/week',
+    (date, expected) => {
+      expect(getDocumentIsoCalendar(date)).toEqual(expected);
+    },
+  );
 
   it.each([
     ['2026-12-27T22:00:00-03:00', { isoYear: 2026, isoWeek: 52 }],
     ['2026-12-28T00:30:00-03:00', { isoYear: 2026, isoWeek: 53 }],
-  ])('uses the Brazil calendar day for timestamp %s', (timestamp, expected) => {
+  ])('maps timestamp %s to the Brazil business date', (timestamp, expected) => {
     expect(getDocumentIsoCalendar(timestamp)).toEqual(expected);
   });
 
-  it('handles PostgreSQL DATE values represented as UTC-midnight Date objects', () => {
+  it('treats Date values as instants and converts PostgreSQL DATE values explicitly', () => {
+    const databaseDate = new Date('2027-01-04T00:00:00.000Z');
+    const civilDate = postgresDateColumnToCivilDateString(databaseDate);
+
+    expect(civilDate).toBe('2027-01-04');
+    expect(getDocumentIsoCalendar(databaseDate)).toEqual({
+      isoYear: 2026,
+      isoWeek: 53,
+    });
+    expect(getDocumentIsoCalendar(civilDate)).toEqual({
+      isoYear: 2027,
+      isoWeek: 1,
+    });
+  });
+
+  it('validates PostgreSQL DATE strings without treating timestamps as civil dates', () => {
+    expect(postgresDateColumnToCivilDateString('2027-01-04')).toBe(
+      '2027-01-04',
+    );
+    expect(postgresDateColumnToCivilDateString('2027-02-29')).toBeNull();
     expect(
-      getDocumentIsoCalendar(new Date('2027-01-01T00:00:00.000Z')),
-    ).toEqual({ isoYear: 2026, isoWeek: 53 });
+      postgresDateColumnToCivilDateString('2027-01-04T00:00:00.000Z'),
+    ).toBeNull();
   });
 
   it('rejects invalid calendar dates', () => {
     expect(getDocumentIsoCalendar('2027-02-29')).toBeNull();
   });
 
-  it('keeps checklist and RDO generated codes aligned for boundary dates', () => {
-    const boundaryDates = ['2027-01-01', '2021-01-01', '2024-12-30'];
-    for (const date of boundaryDates) {
-      const calendar = getDocumentIsoCalendar(date);
-      expect(calendar).not.toBeNull();
-      const suffix = `${calendar?.isoYear}-${String(calendar?.isoWeek).padStart(
-        2,
-        '0',
-      )}-ABCDEF12`;
-      expect(buildChecklistDocumentCode({ id: 'abcdef12', data: date })).toBe(
-        `CHK-${suffix}`,
-      );
-      expect(buildRdoDocumentCode('abcdef12', date)).toBe(`RDO-${suffix}`);
+  it('keeps every weekly code builder aligned under process time zones', () => {
+    const originalTimeZone = process.env.TZ;
+    const boundaryDates = [
+      '2026-12-28',
+      '2026-12-29',
+      '2026-12-30',
+      '2026-12-31',
+      '2027-01-01',
+      '2027-01-02',
+      '2027-01-03',
+      '2027-01-04',
+      '2020-12-31',
+      '2021-01-01',
+      '2024-12-30',
+    ];
+
+    try {
+      for (const timeZone of PROCESS_TIME_ZONES) {
+        process.env.TZ = timeZone;
+        expect(
+          getDocumentIsoCalendar(new Date('2027-01-04T00:00:00.000Z')),
+        ).toEqual({ isoYear: 2026, isoWeek: 53 });
+        expect(
+          getDocumentIsoCalendar(
+            postgresDateColumnToCivilDateString(
+              new Date('2027-01-04T00:00:00.000Z'),
+            ),
+          ),
+        ).toEqual({ isoYear: 2027, isoWeek: 1 });
+        expect(getDocumentIsoCalendar('2026-12-27T22:00:00-03:00')).toEqual({
+          isoYear: 2026,
+          isoWeek: 52,
+        });
+        expect(getDocumentIsoCalendar('2026-12-28T00:30:00-03:00')).toEqual({
+          isoYear: 2026,
+          isoWeek: 53,
+        });
+
+        for (const date of boundaryDates) {
+          const calendar = getDocumentIsoCalendar(date);
+          if (!calendar) throw new Error(`Invalid test date: ${date}`);
+          const week = String(calendar.isoWeek).padStart(2, '0');
+          const suffix = `${calendar.isoYear}-${week}-ABCDEF12`;
+          const civil = {
+            year: Number(date.slice(0, 4)),
+            month: Number(date.slice(5, 7)),
+            day: Number(date.slice(8, 10)),
+          };
+
+          const registryCode = buildRegistryDocumentCode(
+            'audit',
+            WEEKLY_CODE_ID,
+            date,
+          );
+          expect(registryCode).toBe(`AUD-${suffix}`);
+          expect(buildAuditDocumentCode(WEEKLY_CODE_ID, date)).toBe(
+            registryCode,
+          );
+          expect(buildNonConformityDocumentCode(WEEKLY_CODE_ID, civil)).toBe(
+            buildRegistryDocumentCode('nonconformity', WEEKLY_CODE_ID, date),
+          );
+          const checklistReference = WEEKLY_CODE_ID.replace(/[^a-zA-Z0-9]/g, '')
+            .slice(-8)
+            .toUpperCase();
+          const checklistCode = `CHK-${calendar.isoYear}-${week}-${checklistReference}`;
+          expect(
+            buildChecklistDocumentCode({ id: WEEKLY_CODE_ID, data: date }),
+          ).toBe(checklistCode);
+          expect(
+            buildChecklistDocumentCode({
+              id: WEEKLY_CODE_ID,
+              data: new Date(`${date}T00:00:00.000Z`),
+            }),
+          ).toBe(checklistCode);
+          expect(buildRdoDocumentCode(WEEKLY_CODE_ID, date)).toBe(
+            buildRegistryDocumentCode('rdo', WEEKLY_CODE_ID, date),
+          );
+
+          const instantCalendar = getDocumentIsoCalendar(
+            new Date(`${date}T00:00:00.000Z`),
+          );
+          if (!instantCalendar) {
+            throw new Error(`Invalid test instant: ${date}`);
+          }
+          const instantCode = `AUD-${instantCalendar.isoYear}-${String(
+            instantCalendar.isoWeek,
+          ).padStart(2, '0')}-ABCDEF12`;
+          const instant = new Date(`${date}T00:00:00.000Z`);
+          expect(buildAuditDocumentCode(WEEKLY_CODE_ID, instant)).toBe(
+            instantCode,
+          );
+          expect(
+            buildRegistryDocumentCode('audit', WEEKLY_CODE_ID, instant),
+          ).toBe(instantCode);
+          expect(buildRdoDocumentCode(WEEKLY_CODE_ID, instant)).toBe(
+            instantCode.replace('AUD-', 'RDO-'),
+          );
+        }
+      }
+    } finally {
+      if (originalTimeZone === undefined) {
+        delete process.env.TZ;
+      } else {
+        process.env.TZ = originalTimeZone;
+      }
     }
   });
 });

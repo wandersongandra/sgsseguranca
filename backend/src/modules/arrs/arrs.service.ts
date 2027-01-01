@@ -46,6 +46,7 @@ import { PublicValidationGrantService } from '../../shared/services/public-valid
 import { generateOfficialArrPdf } from './arr-official-pdf';
 import { SignaturesService } from '../signatures/signatures.service';
 import { buildPublicValidationUrl as buildSharedPublicValidationUrl } from '../../shared/security/public-app-origin.util';
+import { postgresDateColumnToCivilDateString } from '../../shared/utils/document-calendar.util';
 
 export type ArrPdfAccessAvailability = GovernedPdfAccessAvailability;
 
@@ -468,7 +469,8 @@ export class ArrsService {
           module: 'arr',
           entityId: arr.id,
           title: arr.titulo || 'Análise de Risco Rápida',
-          documentDate: arr.data || arr.created_at,
+          documentDate:
+            postgresDateColumnToCivilDateString(arr.data) || arr.created_at,
           documentCode,
           fileKey: key,
           folderPath: folder,

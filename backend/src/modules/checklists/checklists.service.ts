@@ -54,6 +54,7 @@ import {
   resolveServerSignatureTypeLabel,
 } from '../../shared/services/pdf-signature-labels';
 import {
+  buildChecklistDocumentCode as buildOfficialChecklistDocumentCode,
   generateOfficialChecklistPdf,
   type ChecklistPdfSignatureInput,
   type ChecklistPdfSource,
@@ -93,7 +94,11 @@ import { DocumentBundleService } from '../../shared/services/document-bundle.ser
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import { DocumentRegistryService } from '../document-registry/document-registry.service';
 import { RequestContext } from '../../shared/middleware/request-context.middleware';
-import { getDocumentIsoCalendar } from '../../shared/utils/document-calendar.util';
+import {
+  getDocumentIsoCalendar,
+  postgresDateColumnToCivilDateString,
+  type DocumentDateInput,
+} from '../../shared/utils/document-calendar.util';
 import { requestOpenAiChatCompletionResponse } from '../ai/openai-request.util';
 import {
   isConfiguredAiLlmRuntime,
@@ -2121,28 +2126,22 @@ export class ChecklistsService {
 
   private getChecklistDocumentDate(
     checklist: Pick<Checklist, 'data' | 'created_at'>,
-  ): Date {
-    const candidate = checklist.data
-      ? new Date(checklist.data)
-      : checklist.created_at
-        ? new Date(checklist.created_at)
-        : new Date();
+  ): DocumentDateInput {
+    const civilDate = postgresDateColumnToCivilDateString(checklist.data);
+    if (civilDate) return civilDate;
 
-    return Number.isNaN(candidate.getTime()) ? new Date() : candidate;
+    const createdAt = new Date(checklist.created_at);
+    return Number.isNaN(createdAt.getTime()) ? new Date() : createdAt;
   }
 
   private buildChecklistDocumentCode(
     checklist: Pick<Checklist, 'id' | 'data' | 'created_at'>,
   ) {
     const documentDate = this.getChecklistDocumentDate(checklist);
-    const calendar = getDocumentIsoCalendar(documentDate);
-    const reference = String(checklist.id || '')
-      .replace(/[^a-zA-Z0-9]/g, '')
-      .slice(-8)
-      .toUpperCase();
-    return `CHK-${calendar?.isoYear ?? documentDate.getUTCFullYear()}-${String(
-      calendar?.isoWeek ?? 1,
-    ).padStart(2, '0')}-${reference}`;
+    return buildOfficialChecklistDocumentCode({
+      id: checklist.id,
+      data: documentDate,
+    });
   }
 
   private async resolveChecklistDocumentCode(
@@ -4010,7 +4009,7 @@ export class ChecklistsService {
 
     const documentDate = this.getChecklistDocumentDate(checklist);
     const calendar = getDocumentIsoCalendar(documentDate);
-    const year = calendar?.isoYear ?? documentDate.getUTCFullYear();
+    const year = calendar?.isoYear ?? new Date().getUTCFullYear();
     const weekNumber = String(calendar?.isoWeek ?? 1).padStart(2, '0');
     const fileKey = this.documentStorageService.generateDocumentKey(
       checklist.company_id,

@@ -121,6 +121,70 @@ describe('DocumentRegistryService', () => {
     jest.clearAllMocks();
   });
 
+  describe('upsertWithManager', () => {
+    it('preserves the stored code and ISO grouping when re-registering a document', async () => {
+      const existing = Object.assign(new DocumentRegistryEntry(), {
+        id: 'registry-1',
+        company_id: 'company-1',
+        module: 'rdo',
+        document_type: 'pdf',
+        entity_id: '12345678-2222-3333-4444-555555555555',
+        title: 'RDO existente',
+        document_date: new Date('2026-12-31T03:00:00.000Z'),
+        iso_year: 2026,
+        iso_week: 53,
+        file_key: 'documents/old.pdf',
+        folder_path: 'documents',
+        original_name: 'old.pdf',
+        mime_type: 'application/pdf',
+        file_hash: null,
+        document_code: 'RDO-2026-53-12345678',
+        finalized_at: null,
+        signed_at: null,
+        created_by: null,
+      });
+      const saveRegistry = jest.fn((entry: DocumentRegistryEntry) =>
+        Promise.resolve(entry),
+      );
+      const saveVersion = jest.fn((entry: DocumentRegistryVersionEntry) =>
+        Promise.resolve(entry),
+      );
+      const registryRepo = {
+        findOne: jest.fn().mockResolvedValue(existing),
+        save: saveRegistry,
+      };
+      const versionRepo = {
+        findOne: jest.fn().mockResolvedValue(null),
+        create: jest.fn(
+          (entry: Partial<DocumentRegistryVersionEntry>) =>
+            entry as DocumentRegistryVersionEntry,
+        ),
+        save: saveVersion,
+      };
+      const manager = {
+        getRepository: jest.fn((entity: unknown) =>
+          entity === DocumentRegistryEntry ? registryRepo : versionRepo,
+        ),
+        query: jest.fn().mockResolvedValue([]),
+      } as unknown as EntityManager;
+
+      const saved = await service.upsertWithManager(manager, {
+        companyId: 'company-1',
+        module: 'rdo',
+        entityId: existing.entity_id,
+        title: 'RDO existente',
+        documentDate: '2027-01-04',
+        documentCode: 'RDO-2027-01-12345678',
+        fileKey: 'documents/new.pdf',
+        fileBuffer: Buffer.from('%PDF'),
+      });
+
+      expect(saved.document_code).toBe('RDO-2026-53-12345678');
+      expect(saved.iso_year).toBe(2026);
+      expect(saved.iso_week).toBe(53);
+    });
+  });
+
   it('aplica sempre o tenant autenticado na listagem governada', async () => {
     await service.list({
       companyId: 'company-1',

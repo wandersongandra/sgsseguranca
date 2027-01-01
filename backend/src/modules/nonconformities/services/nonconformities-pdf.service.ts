@@ -39,6 +39,7 @@ import {
 } from '../../../shared/security/public-app-origin.util';
 import { getNonConformityClosureMissingFields } from '../utils/nonconformity-closure.util';
 import {
+  buildNonConformityDocumentCode,
   CivilDocumentCalendar,
   formatNonConformityCivilDate,
   getNonConformityCivilCalendar,
@@ -425,9 +426,7 @@ export class NonConformitiesPdfService {
     nc: Pick<NonConformity, 'id' | 'data_identificacao' | 'created_at'>,
   ): string {
     const calendar = this.resolveNcDocumentCalendar(nc);
-    const year = calendar.year;
-    const week = String(calendar.isoWeek).padStart(2, '0');
-    return `NC-${year}-${week}-${nc.id.slice(0, 8).toUpperCase()}`;
+    return buildNonConformityDocumentCode(nc.id, calendar);
   }
 
   private resolveNcDocumentCalendar(
@@ -447,9 +446,11 @@ export class NonConformitiesPdfService {
 
   private resolveNcDocumentDate(
     nc: Pick<NonConformity, 'data_identificacao' | 'created_at'>,
-  ): Date {
+  ): string {
     const calendar = this.resolveNcDocumentCalendar(nc);
-    return new Date(Date.UTC(calendar.year, calendar.month - 1, calendar.day));
+    return `${calendar.year}-${String(calendar.month).padStart(2, '0')}-${String(
+      calendar.day,
+    ).padStart(2, '0')}`;
   }
 
   private buildFinalPdfOriginalName(

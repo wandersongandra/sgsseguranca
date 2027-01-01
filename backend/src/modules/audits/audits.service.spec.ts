@@ -1010,6 +1010,18 @@ describe('AuditsService', () => {
     ).resolves.toMatchObject({ documentCode: 'AUD-2026-53-AUDIT-12' });
   });
 
+  it('mantém uma coluna DATE de segunda-feira como data civil ao emitir código', async () => {
+    tenantRepo.findOne.mockResolvedValue({
+      id: 'audit-1234abcd',
+      company_id: 'company-1',
+      data_auditoria: new Date('2027-01-04T00:00:00.000Z'),
+    });
+
+    await expect(
+      service.getValidationContext('audit-1234abcd', 'company-1'),
+    ).resolves.toMatchObject({ documentCode: 'AUD-2027-01-AUDIT-12' });
+  });
+
   it('preserva o código documental já gravado no registry', async () => {
     tenantRepo.findOne.mockResolvedValue({
       id: 'audit-1234abcd',

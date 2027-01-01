@@ -66,7 +66,7 @@ import { NonConformityWorkflowLockService } from './services/nonconformity-workf
 import { SignaturesService } from '../signatures/signatures.service';
 import { getNonConformityClosureMissingFields } from './utils/nonconformity-closure.util';
 import {
-  getNonConformityCivilCalendar,
+  buildNonConformityDocumentCode,
   parseNonConformityCivilDate,
   parseNonConformityTimestampDate,
 } from './utils/nonconformity-document-calendar.util';
@@ -265,9 +265,7 @@ export class NonConformitiesService {
       );
     }
 
-    const calendar = getNonConformityCivilCalendar(civilDate);
-    const week = String(calendar.isoWeek).padStart(2, '0');
-    return `NC-${calendar.isoWeekYear}-${week}-${nc.id.slice(0, 8).toUpperCase()}`;
+    return buildNonConformityDocumentCode(nc.id, civilDate);
   }
 
   private getTenantIdOrThrow(): string {
