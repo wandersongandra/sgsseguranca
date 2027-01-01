@@ -125,7 +125,7 @@ export async function generateDailyReportPdf(
   source: DailyReportPdfSource,
   options: { save?: boolean; output?: "base64" } = { save: true },
 ) {
-  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
   applyWinAnsiFallbackToDoc(doc);
   const ctx = createPdfContext(doc, "compliance");
 

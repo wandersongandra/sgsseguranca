@@ -1664,6 +1664,7 @@ function createPtDoc(options?: OfficialPtPdfOptions): jsPDF {
     orientation: 'portrait',
     unit: 'mm',
     format: 'a4',
+    compress: true,
   });
 }
 

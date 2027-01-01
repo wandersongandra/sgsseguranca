@@ -1,5 +1,4 @@
 import { DataSource, In } from 'typeorm';
-import { PDFParse } from 'pdf-parse';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import { Pt } from '../../src/modules/pts/entities/pt.entity';
 import { PtProrrogacao } from '../../src/modules/pts/entities/pt-prorrogacao.entity';
@@ -15,6 +14,7 @@ import {
   useFlowKit,
   type PublicDocumentShape,
 } from './flow-kit';
+import { extractPdfText } from '../helpers/pdf-text';
 
 function isoDay(offsetDays: number): string {
   const d = new Date(Date.now() + offsetDays * 86_400_000);
@@ -812,13 +812,7 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
       accessPath: `/pts/${petId}/pdf`,
       document: 'PET (NR-33)',
     });
-    const parser = new PDFParse({ data: downloadedPdf });
-    let finalPdfText: string;
-    try {
-      finalPdfText = (await parser.getText()).text;
-    } finally {
-      await parser.destroy();
-    }
+    const finalPdfText = await extractPdfText(downloadedPdf);
     expect(finalPdfText).toContain('CONTROLE DE ENTRADAS E SAÍDAS (NR-33)');
     expect(finalPdfText).toContain('Alarme preventivo no setor');
     expect(finalPdfText).toContain('Saída definitiva do espaço confinado');
