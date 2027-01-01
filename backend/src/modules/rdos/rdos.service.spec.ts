@@ -545,9 +545,7 @@ describe('RdosService', () => {
 
     it('recusa levar o RDO para uma obra fora do escopo na edição', async () => {
       asSiteUser();
-      repository.findOne.mockResolvedValue(
-        makeRdo({ site_id: FIRST_SITE } as Partial<Rdo>),
-      );
+      repository.findOne.mockResolvedValue(makeRdo({ site_id: FIRST_SITE }));
 
       await expect(
         service.update('rdo-1', {
