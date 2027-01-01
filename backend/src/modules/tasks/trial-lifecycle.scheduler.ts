@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { CompaniesService } from '../companies/companies.service';
 import { MailService } from '../../infra/mail/mail.service';
 import { isApiCronDisabled } from '../../shared/utils/scheduler.util';
+import { BRAZIL_TIME_ZONE } from '../../shared/utils/document-calendar.util';
 
 const TRIAL_WARNING_DAYS = [7, 3, 1] as const;
 
@@ -20,7 +21,7 @@ export class TrialLifecycleScheduler {
    * 1. Marca como trial_expired todos os trials que passaram de trial_ends_at.
    * 2. Envia e-mails de aviso D-7, D-3 e D-1 para empresas em trial.
    */
-  @Cron('15 1 * * *')
+  @Cron('15 1 * * *', { timeZone: BRAZIL_TIME_ZONE })
   async runDailyTrialLifecycle(): Promise<void> {
     if (isApiCronDisabled()) {
       this.logger.warn(

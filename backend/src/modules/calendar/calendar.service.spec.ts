@@ -1,4 +1,5 @@
 import { UnauthorizedException } from '@nestjs/common';
+import { Between } from 'typeorm';
 import { CalendarService } from './calendar.service';
 
 describe('CalendarService', () => {
@@ -148,5 +149,32 @@ describe('CalendarService', () => {
       { select: string[] },
     ];
     expect(options.select).not.toContain('resultado');
+  });
+
+  it('a CAT da noite fica no dia e no mês em que aconteceu', async () => {
+    const { service, catsRepo } = createService('company-1');
+    catsRepo.find.mockResolvedValueOnce([
+      {
+        id: 'cat-1',
+        numero: 'CAT-1',
+        gravidade: 'leve',
+        status: 'aberta',
+        // 22h do dia 30 de abril em Brasília
+        data_ocorrencia: new Date('2026-05-01T01:00:00.000Z'),
+      },
+    ]);
+
+    const events = await service.getEvents(2026, 4, ['can_view_cats']);
+
+    expect(events).toMatchObject([{ id: 'cat-cat-1', date: '2026-04-30' }]);
+    const [options] = catsRepo.find.mock.calls[0] as [
+      { where: { data_ocorrencia: unknown } },
+    ];
+    expect(options.where.data_ocorrencia).toEqual(
+      Between(
+        new Date('2026-04-01T03:00:00.000Z'),
+        new Date('2026-05-01T02:59:59.999Z'),
+      ),
+    );
   });
 });

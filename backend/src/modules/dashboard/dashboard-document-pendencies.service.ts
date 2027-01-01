@@ -48,6 +48,7 @@ import {
   DashboardDocumentAvailabilityPendencyType,
   DashboardDocumentAvailabilitySnapshot,
 } from './entities/dashboard-document-availability-snapshot.entity';
+import { getBrazilCivilDateKey } from '../../shared/utils/document-calendar.util';
 
 type LightweightDocumentMetadata = {
   companyId: string;
@@ -3795,26 +3796,17 @@ export class DashboardDocumentPendenciesService {
     return undefined;
   }
 
+  /** O filtro é por dia, e as datas comparadas têm hora: vale o dia no Brasil. */
   private parseDate(
     value: string | undefined,
     boundary: 'start' | 'end',
   ): Date | undefined {
-    const normalized = this.normalizeStringFilter(value);
-    if (!normalized) {
+    const day = getBrazilCivilDateKey(this.normalizeStringFilter(value));
+    if (!day) {
       return undefined;
     }
-
-    const date = new Date(normalized);
-    if (Number.isNaN(date.getTime())) {
-      return undefined;
-    }
-
-    if (boundary === 'start') {
-      date.setHours(0, 0, 0, 0);
-    } else {
-      date.setHours(23, 59, 59, 999);
-    }
-    return date;
+    const time = boundary === 'start' ? '00:00:00.000' : '23:59:59.999';
+    return new Date(`${day}T${time}-03:00`);
   }
 
   private async buildCompaniesMap(

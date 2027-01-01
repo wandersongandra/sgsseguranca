@@ -212,7 +212,6 @@ describe('CleanupTask', () => {
 
       await task.cleanupOldLogs();
       await task.cleanupOldAprMetrics();
-      task.generateWeeklyReports();
       await task.cleanupStaleTempUploads();
       await task.runExpiryNotifications();
       await task.runCorrectiveActionsSlaEscalation();

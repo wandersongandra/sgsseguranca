@@ -7,12 +7,12 @@ export type DocumentIsoCalendar = {
   isoWeek: number;
 };
 
-const DOCUMENT_TIME_ZONE = 'America/Sao_Paulo';
+export const BRAZIL_TIME_ZONE = 'America/Sao_Paulo';
 const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const UTC_MIDNIGHT_CIVIL_DATE_PATTERN =
   /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.000)?Z$/;
 const formatter = new Intl.DateTimeFormat('en-CA', {
-  timeZone: DOCUMENT_TIME_ZONE,
+  timeZone: BRAZIL_TIME_ZONE,
   year: 'numeric',
   month: '2-digit',
   day: '2-digit',
@@ -57,6 +57,19 @@ export function getBrazilDateKey(date: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+/** O Brasil não tem horário de verão desde 2019: a diferença é fixa. */
+const BRAZIL_UTC_OFFSET_MS = 3 * 60 * 60 * 1000;
+
+/** Mês, no Brasil, de uma coluna com hora gravada em UTC. */
+export const brazilMonthSql = (column: string): string =>
+  `DATE_TRUNC('month', ${column} - INTERVAL '3 hours')`;
+
+/** Hora (0 a 23) e dia da semana (0 = domingo) no relógio de Brasília. */
+export function getBrazilClock(date: Date): { hour: number; weekday: number } {
+  const shifted = new Date(date.getTime() - BRAZIL_UTC_OFFSET_MS);
+  return { hour: shifted.getUTCHours(), weekday: shifted.getUTCDay() };
+}
+
 /** Returns 00:00:00.000 in the current Brazilian civil day. */
 export function getBrazilDayStart(date: Date = new Date()): Date {
   return new Date(`${getBrazilDateKey(date)}T00:00:00-03:00`);
@@ -65,6 +78,16 @@ export function getBrazilDayStart(date: Date = new Date()): Date {
 /** Returns the current Brazilian civil date represented as a UTC-midnight DATE value. */
 export function getBrazilCivilDateStartAsUtc(date: Date = new Date()): Date {
   return new Date(`${getBrazilDateKey(date)}T00:00:00.000Z`);
+}
+
+/** `AAAA-MM-DD` daqui a `days` dias, contando de hoje no Brasil. */
+export function getBrazilDateKeyIn(
+  days: number,
+  from: Date = new Date(),
+): string {
+  const day = getBrazilCivilDateStartAsUtc(from);
+  day.setUTCDate(day.getUTCDate() + days);
+  return day.toISOString().slice(0, 10);
 }
 
 /** Resolves a DATE-like value without shifting civil dates across midnight. */
@@ -108,7 +131,7 @@ export function formatBrazilDateTime(
 ): string {
   const date = coerceDocumentDate(value);
   return date
-    ? date.toLocaleString('pt-BR', { timeZone: DOCUMENT_TIME_ZONE })
+    ? date.toLocaleString('pt-BR', { timeZone: BRAZIL_TIME_ZONE })
     : '';
 }
 

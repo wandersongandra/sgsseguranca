@@ -56,12 +56,6 @@ export abstract class BaseService<T extends ObjectLiteral> {
     };
   }
 
-  protected addDays(days: number, fromDate: Date = new Date()): Date {
-    const date = new Date(fromDate);
-    date.setDate(date.getDate() + days);
-    return date;
-  }
-
   protected sanitizeWritePayload(data: DeepPartial<T>): DeepPartial<T> {
     const next = Object.assign(
       {} as DeepPartial<T> & SensitiveWriteFields,

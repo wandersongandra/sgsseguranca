@@ -350,6 +350,80 @@ describe('MailService', () => {
     }
   });
 
+  describe('hora de envio do resumo diário', () => {
+    const settings = (overrides: object = {}) => ({
+      enabled: true,
+      recipients: [],
+      includeWhatsapp: false,
+      lookaheadDays: 30,
+      includeComplianceSummary: true,
+      includeOperationsSummary: true,
+      includeOccurrencesSummary: true,
+      deliveryHour: 8,
+      weekdaysOnly: true,
+      cadenceDays: 1,
+      skipWhenNoPending: true,
+      minimumPendingItems: 1,
+      snoozeUntil: null,
+      lastScheduledDispatchAt: null,
+      ...overrides,
+    });
+    const schedule = () =>
+      service as unknown as {
+        shouldDispatchScheduledAlert(settings: object, now: Date): boolean;
+        computeNextScheduledDispatchAt(
+          settings: object,
+          now: Date,
+        ): string | null;
+      };
+    const at = (time: string) => new Date(`${time}:00-03:00`);
+
+    it.each([
+      ['8h de sexta', '2027-01-08T08:10', true],
+      ['5h de sexta, 8h em UTC', '2027-01-08T05:10', false],
+      ['8h de sábado', '2027-01-09T08:10', false],
+    ])('%s: %s → %s', (_label, time, sends) => {
+      expect(
+        schedule().shouldDispatchScheduledAlert(settings(), at(time)),
+      ).toBe(sends);
+    });
+
+    it.each([
+      [
+        'de madrugada, no mesmo dia',
+        '2027-01-07T05:00',
+        {},
+        '2027-01-07T08:00',
+      ],
+      [
+        'depois da hora, no dia seguinte',
+        '2027-01-07T22:30',
+        {},
+        '2027-01-08T08:00',
+      ],
+      [
+        'na sexta à noite, na segunda',
+        '2027-01-08T22:30',
+        {},
+        '2027-01-11T08:00',
+      ],
+      [
+        'a cada 3 dias, contando do último envio',
+        '2027-01-06T09:00',
+        { lastScheduledDispatchAt: at('2027-01-05T08:00').toISOString() },
+        '2027-01-08T08:00',
+      ],
+    ])('próximo envio %s', (_label, now, overrides, next) => {
+      const cadence = 'lastScheduledDispatchAt' in overrides ? 3 : 1;
+      expect(
+        schedule().computeNextScheduledDispatchAt(
+          settings({ ...overrides, cadenceDays: cadence }),
+          at(now),
+        ),
+      ).toBe(at(next).toISOString());
+    });
+  });
+
   describe('sendMailSimple', () => {
     it('deve enviar um email com sucesso e salvar o log', async () => {
       mockResendSend.mockResolvedValue({

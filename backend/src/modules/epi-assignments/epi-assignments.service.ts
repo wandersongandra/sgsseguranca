@@ -29,6 +29,7 @@ import {
 } from '../../shared/utils/offset-pagination.util';
 import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
 import {
+  formatBrazilDate,
   getBrazilDateKey,
   isBrazilCivilDateExpired,
 } from '../../shared/utils/document-calendar.util';
@@ -151,7 +152,7 @@ export class EpiAssignmentsService {
         isBrazilCivilDateExpired(epi.validade_ca)
       ) {
         throw new BadRequestException(
-          `CA ${epi.ca ?? ''} vencido em ${validade.toISOString().slice(0, 10)}. Atualize o CA antes de entregar (NR-6).`,
+          `CA ${epi.ca ?? ''} vencido em ${formatBrazilDate(validade)}. Atualize o CA antes de entregar (NR-6).`,
         );
       }
     }
