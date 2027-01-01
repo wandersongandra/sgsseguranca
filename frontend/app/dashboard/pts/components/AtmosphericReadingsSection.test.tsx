@@ -296,4 +296,44 @@ describe('AtmosphericReadingsSection', () => {
     expect(scoped.getByLabelText('Instrumento')).toHaveValue('MX6 recente');
     expect(scoped.getByLabelText('Calibração até')).toHaveValue('2027-03-15');
   });
+
+  it('exibe aviso customizado em modo somente leitura e mantém o padrão quando omitido', () => {
+    const CustomNoticeWrapper = () => {
+      const methods = useForm<PtFormData>({
+        defaultValues: { medicoes_atmosfericas: [] },
+      });
+      return (
+        <FormProvider {...methods}>
+          <AtmosphericReadingsSection
+            readOnly
+            canAppendReadings={false}
+            readOnlyNotice="Aviso customizado de medições."
+          />
+        </FormProvider>
+      );
+    };
+
+    const { unmount } = render(<CustomNoticeWrapper />);
+    expect(screen.getByText('Aviso customizado de medições.')).toBeInTheDocument();
+    expect(
+      screen.queryByText('As medições desta PT não aceitam mais alterações.'),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    const DefaultNoticeWrapper = () => {
+      const methods = useForm<PtFormData>({
+        defaultValues: { medicoes_atmosfericas: [] },
+      });
+      return (
+        <FormProvider {...methods}>
+          <AtmosphericReadingsSection readOnly canAppendReadings={false} />
+        </FormProvider>
+      );
+    };
+
+    render(<DefaultNoticeWrapper />);
+    expect(
+      screen.getByText('As medições desta PT não aceitam mais alterações.'),
+    ).toBeInTheDocument();
+  });
 });
