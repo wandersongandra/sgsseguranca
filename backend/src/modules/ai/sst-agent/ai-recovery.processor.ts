@@ -7,6 +7,7 @@ import {
   type AiRecoveryJobData,
   sanitizeAiRecoveryJobData,
 } from './ai-recovery-job-data';
+import { TrackWorkerProcess } from '../../../infra/queue/worker-job-tracker';
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -24,6 +25,7 @@ export class AiRecoveryProcessor extends WorkerHost {
     super();
   }
 
+  @TrackWorkerProcess('ai-recovery')
   async process(job: Job<unknown>): Promise<void> {
     const sanitized = sanitizeAiRecoveryJobData(job.data);
     if (sanitized.changed) {

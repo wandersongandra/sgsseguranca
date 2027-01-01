@@ -19,7 +19,6 @@ function listTypeScriptFiles(dir: string, out: string[] = []): string[] {
 
 function extractQueueNamesFromSource(source: string): string[] {
   const names: string[] = [];
-
   const patterns = [
     /@InjectQueue\(\s*'([^']+)'\s*\)/g,
     /@Processor\(\s*'([^']+)'/g,
@@ -33,7 +32,6 @@ function extractQueueNamesFromSource(source: string): string[] {
     }
   }
 
-  // BullModule.registerQueue({ name: 'x' }, { name: 'y' })
   const registerCalls = /BullModule\.registerQueue\(([\s\S]*?);/g;
   let call: RegExpExecArray | null;
   while ((call = registerCalls.exec(source)) !== null) {
@@ -48,16 +46,14 @@ function extractQueueNamesFromSource(source: string): string[] {
 }
 
 describe('queue-names', () => {
-  it('has no duplicated names and every name appears once', () => {
-    // A lista única não pode ter duplicatas. A comparação por Set abaixo já
-    // falharia se a lista repetisse um nome, mas deixamos a checagem explícita.
+  it('has at least one queue', () => {
     expect(ALL_QUEUE_NAMES.length).toBeGreaterThan(0);
+    expect(new Set(ALL_QUEUE_NAMES).size).toBe(ALL_QUEUE_NAMES.length);
   });
 
-  it('covers every queue name used in the source and no name is unused', () => {
+  it('covers every queue name used in source and no name is unused', () => {
     const listed = new Set<string>(ALL_QUEUE_NAMES);
     const used = new Set<string>();
-
     const files = listTypeScriptFiles(SRC_ROOT).filter(
       (file) => !file.endsWith('.spec.ts') && !file.endsWith('.test.ts'),
     );
@@ -69,26 +65,19 @@ describe('queue-names', () => {
       }
     }
 
-    const notListed = [...used].filter((name) => !listed.has(name)).sort();
-    const notUsed = [...listed].filter((name) => !used.has(name)).sort();
-
-    expect(notListed).toEqual([]);
-    expect(notUsed).toEqual([]);
+    expect([...used].filter((name) => !listed.has(name)).sort()).toEqual([]);
+    expect([...listed].filter((name) => !used.has(name)).sort()).toEqual([]);
   });
 
   it('lists the same queues in CLAUDE.md', () => {
     const claude = fs.readFileSync(path.join(REPO_ROOT, 'CLAUDE.md'), 'utf8');
     const section = claude.split('### Filas BullMQ')[1] ?? '';
     const block = section.split('\n---')[0];
-
     const documented = new Set<string>();
-    const namesInBlock = /((?:\*\*[a-z0-9-]+\*\*,?\s*)+)/g;
-    let line: RegExpExecArray | null;
-    while ((line = namesInBlock.exec(block)) !== null) {
-      const boldNames = line[1].match(/\*\*([a-z0-9-]+)\*\*/g) ?? [];
-      for (const bold of boldNames) {
-        documented.add(bold.replace(/\*\*/g, ''));
-      }
+    const boldNames = block.match(/\*\*([a-z0-9-]+)\*\*/g) ?? [];
+
+    for (const bold of boldNames) {
+      documented.add(bold.replace(/\*\*/g, ''));
     }
 
     expect([...documented].sort()).toEqual([...ALL_QUEUE_NAMES].sort());

@@ -1,10 +1,7 @@
 /**
- * Lista única das filas BullMQ do SGS.
- *
- * Fonte única para o registro (`BullModule.registerQueue`), o monitoramento,
- * o shutdown (`BullQueueShutdownService`) e a documentação (`CLAUDE.md`).
- * O `queue-names.spec.ts` falha se algum nome de fila usado no código ou na
- * documentação ficar fora desta lista, ou se um nome daqui não for usado.
+ * Única lista de filas do worker. Ela é usada no registro das filas, no
+ * encerramento e no inventário operacional; adicionar uma fila exige atualizar
+ * este contrato e o respectivo processor/scheduler.
  */
 export const APP_QUEUE_NAMES = [
   'mail',
@@ -33,3 +30,7 @@ export const ALL_QUEUE_NAMES = [
 export type AppQueueName = (typeof APP_QUEUE_NAMES)[number];
 export type DlqQueueName = (typeof DLQ_QUEUE_NAMES)[number];
 export type QueueName = (typeof ALL_QUEUE_NAMES)[number];
+
+export const APP_QUEUE_REGISTRATIONS = APP_QUEUE_NAMES.map((name) => ({
+  name,
+}));

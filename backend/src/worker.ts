@@ -134,10 +134,6 @@ async function bootstrap() {
       shutdownTimeoutMs,
     });
 
-    // Rede de segurança: se algo travar no fechamento (uma conexão pendurada,
-    // por exemplo), o processo sai pouco depois do limite. O Docker só manda
-    // SIGKILL depois de `stop_grace_period` (deploy/compose.yml), que é maior
-    // que este limite.
     const hardExitTimer = setTimeout(() => {
       bootstrapLogger.error({
         event: 'worker_shutdown_forced_exit',
