@@ -262,6 +262,21 @@ export class DocumentGovernanceService {
     }));
   }
 
+  async getFinalDocumentCode(
+    module: GovernedModule,
+    entityId: string,
+    companyId: string,
+  ): Promise<string | null> {
+    const entry = await this.documentRegistryService.findByDocument(
+      module,
+      entityId,
+      'pdf',
+      companyId,
+      true,
+    );
+    return entry?.document_code?.trim() || null;
+  }
+
   async removeFinalDocumentReference(
     input: RemoveFinalDocumentReferenceInput,
   ): Promise<void> {

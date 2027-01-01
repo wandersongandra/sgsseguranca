@@ -93,7 +93,7 @@ import { DocumentBundleService } from '../../shared/services/document-bundle.ser
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import { DocumentRegistryService } from '../document-registry/document-registry.service';
 import { RequestContext } from '../../shared/middleware/request-context.middleware';
-import { getIsoWeekNumber } from '../../shared/utils/document-calendar.util';
+import { getDocumentIsoCalendar } from '../../shared/utils/document-calendar.util';
 import { requestOpenAiChatCompletionResponse } from '../ai/openai-request.util';
 import {
   isConfiguredAiLlmRuntime,
@@ -474,7 +474,7 @@ export class ChecklistsService {
     id: string,
   ): Promise<{ documentCode: string; token: string | null }> {
     const checklist = await this.findOne(id);
-    const documentCode = this.buildChecklistDocumentCode(checklist);
+    const documentCode = await this.resolveChecklistDocumentCode(checklist);
     let token: string | null = null;
 
     try {
@@ -2134,12 +2134,27 @@ export class ChecklistsService {
   private buildChecklistDocumentCode(
     checklist: Pick<Checklist, 'id' | 'data' | 'created_at'>,
   ) {
-    const year = this.getChecklistDocumentDate(checklist).getFullYear();
+    const documentDate = this.getChecklistDocumentDate(checklist);
+    const calendar = getDocumentIsoCalendar(documentDate);
     const reference = String(checklist.id || '')
       .replace(/[^a-zA-Z0-9]/g, '')
       .slice(-8)
       .toUpperCase();
-    return `CHK-${year}-${reference}`;
+    return `CHK-${calendar?.isoYear ?? documentDate.getUTCFullYear()}-${String(
+      calendar?.isoWeek ?? 1,
+    ).padStart(2, '0')}-${reference}`;
+  }
+
+  private async resolveChecklistDocumentCode(
+    checklist: Pick<Checklist, 'id' | 'data' | 'created_at' | 'company_id'>,
+  ): Promise<string> {
+    const storedCode =
+      await this.documentGovernanceService.getFinalDocumentCode(
+        'checklist',
+        checklist.id,
+        checklist.company_id,
+      );
+    return storedCode || this.buildChecklistDocumentCode(checklist);
   }
 
   private resolvePdfImage(imageData: string): {
@@ -3274,7 +3289,7 @@ export class ChecklistsService {
     const { logoBase64, logoFormat } =
       await this.resolveChecklistCompanyLogo(checklist);
 
-    const code = this.buildChecklistDocumentCode(checklist);
+    const code = await this.resolveChecklistDocumentCode(checklist);
     let validationToken: string | null = null;
     try {
       validationToken = await this.publicValidationGrantService.issueToken({
@@ -3911,7 +3926,7 @@ export class ChecklistsService {
     const renderInputs = await this.loadChecklistPdfRenderInputs(checklist, {
       strictEvidence: true,
     });
-    const documentCode = this.buildChecklistDocumentCode(checklist);
+    const documentCode = await this.resolveChecklistDocumentCode(checklist);
     const token = await this.issueChecklistFinalValidationTokenOrThrow(
       checklist,
       documentCode,
@@ -3976,7 +3991,7 @@ export class ChecklistsService {
       renderInputs.checklistSource,
       renderInputs.signatures,
       {
-        code: this.buildChecklistDocumentCode(checklist),
+        code: await this.resolveChecklistDocumentCode(checklist),
         isDraft: true,
         logoDataUrl: renderInputs.logoDataUrl,
         generatedAt: new Date(),
@@ -3994,11 +4009,9 @@ export class ChecklistsService {
     await this.assertChecklistReadyForFinalPdf(checklist);
 
     const documentDate = this.getChecklistDocumentDate(checklist);
-    const year = documentDate.getFullYear();
-    const weekNumber = String(getIsoWeekNumber(documentDate) || 1).padStart(
-      2,
-      '0',
-    );
+    const calendar = getDocumentIsoCalendar(documentDate);
+    const year = calendar?.isoYear ?? documentDate.getUTCFullYear();
+    const weekNumber = String(calendar?.isoWeek ?? 1).padStart(2, '0');
     const fileKey = this.documentStorageService.generateDocumentKey(
       checklist.company_id,
       'checklists',
@@ -4032,7 +4045,7 @@ export class ChecklistsService {
         entityId: checklist.id,
         title: checklist.titulo,
         documentDate,
-        documentCode: this.buildChecklistDocumentCode(checklist),
+        documentCode: await this.resolveChecklistDocumentCode(checklist),
         fileKey,
         folderPath,
         originalName: file.originalname,

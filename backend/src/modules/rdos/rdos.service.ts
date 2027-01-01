@@ -111,6 +111,7 @@ import { buildPublicValidationUrl } from '../../shared/security/public-app-origi
 import { extractInlineLogoDataUrl } from '../../shared/services/pdf-standard-jspdf';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { generateOfficialRdoPdf } from './rdo-official-pdf';
+import { getDocumentIsoCalendar } from '../../shared/utils/document-calendar.util';
 
 type RdoPdfAccessAvailability = GovernedPdfAccessAvailability;
 
@@ -227,7 +228,7 @@ export class RdosService {
     id: string,
   ): Promise<{ documentCode: string; token: string | null }> {
     const rdo = await this.findOne(id);
-    const documentCode = this.buildValidationCode(rdo);
+    const documentCode = await this.resolveValidationCode(rdo);
     let token: string | null = null;
 
     try {
@@ -1804,11 +1805,9 @@ export class RdosService {
     this.assertRdoReadyForFinalDocument(rdo);
 
     const documentDate = this.getRdoDocumentDate(rdo);
-    const year = documentDate.getFullYear();
-    const weekNumber = String(this.getIsoWeekNumber(documentDate)).padStart(
-      2,
-      '0',
-    );
+    const calendar = getDocumentIsoCalendar(documentDate);
+    const year = calendar?.isoYear ?? documentDate.getUTCFullYear();
+    const weekNumber = String(calendar?.isoWeek ?? 1).padStart(2, '0');
     const originalName =
       file.originalname?.trim() || `${rdo.numero || `rdo-${rdo.id}`}.pdf`;
     const fileKey = this.documentStorageService.generateDocumentKey(
@@ -1845,7 +1844,7 @@ export class RdosService {
         entityId: rdo.id,
         title: this.buildRdoTitle(rdo),
         documentDate,
-        documentCode: this.buildValidationCode(rdo),
+        documentCode: await this.resolveValidationCode(rdo),
         fileKey,
         folderPath,
         originalName,
@@ -2516,7 +2515,7 @@ export class RdosService {
       rdo,
       { strictEvidence: true },
     );
-    const documentCode = this.buildValidationCode(rdo);
+    const documentCode = await this.resolveValidationCode(rdo);
     const token = await this.issueRdoFinalValidationTokenOrThrow(
       rdo,
       documentCode,
@@ -2584,7 +2583,7 @@ export class RdosService {
       { strictEvidence: false },
     );
     return generateOfficialRdoPdf(rdo, {
-      code: this.buildValidationCode(rdo),
+      code: await this.resolveValidationCode(rdo),
       isDraft: true,
       logoDataUrl,
       resolveActivityPhotoDataUrl: (activityIndex, photoIndex) =>
@@ -3148,28 +3147,18 @@ export class RdosService {
 
   private buildValidationCode(rdo: Pick<Rdo, 'id' | 'data' | 'created_at'>) {
     const documentDate = this.getRdoDocumentDate(rdo);
-    return `RDO-${this.getIsoYear(documentDate)}-${String(
-      this.getIsoWeekNumber(documentDate),
+    const calendar = getDocumentIsoCalendar(documentDate);
+    return `RDO-${calendar?.isoYear ?? documentDate.getUTCFullYear()}-${String(
+      calendar?.isoWeek ?? 1,
     ).padStart(2, '0')}-${rdo.id.slice(0, 8).toUpperCase()}`;
   }
 
-  private getIsoYear(date: Date): number {
-    const target = new Date(
-      Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()),
-    );
-    target.setUTCDate(target.getUTCDate() + 4 - (target.getUTCDay() || 7));
-    return target.getUTCFullYear();
-  }
-
-  private getIsoWeekNumber(date: Date): number {
-    const target = new Date(
-      Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()),
-    );
-    target.setUTCDate(target.getUTCDate() + 4 - (target.getUTCDay() || 7));
-    const yearStart = new Date(Date.UTC(target.getUTCFullYear(), 0, 1));
-    return Math.ceil(
-      ((target.getTime() - yearStart.getTime()) / 86400000 + 1) / 7,
-    );
+  private resolveValidationCode(
+    rdo: Pick<Rdo, 'id' | 'data' | 'created_at' | 'company_id'>,
+  ): Promise<string> {
+    return this.documentGovernanceService
+      .getFinalDocumentCode('rdo', rdo.id, rdo.company_id)
+      .then((storedCode) => storedCode || this.buildValidationCode(rdo));
   }
 
   private assertRdoSignaturesComplete(

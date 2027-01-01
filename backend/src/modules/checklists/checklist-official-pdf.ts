@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { getDocumentIsoCalendar } from '../../shared/utils/document-calendar.util';
 import {
   applyStandardHeadersAndFooters,
   applyStandardInstitutionalHeader,
@@ -128,6 +129,7 @@ export type ChecklistPdfSource = {
   equipamento?: string | null;
   maquina?: string | null;
   data?: string | Date | null;
+  document_code?: string | null;
   status?: string | null;
   company_id?: string | null;
   site_id?: string | null;
@@ -219,17 +221,22 @@ export function formatChecklistResponseType(value?: string | null): string {
 }
 
 export function buildChecklistDocumentCode(
-  checklist: Pick<ChecklistPdfSource, 'id' | 'titulo' | 'data'>,
+  checklist: Pick<ChecklistPdfSource, 'id' | 'titulo' | 'data'> &
+    Partial<Pick<ChecklistPdfSource, 'document_code'>>,
 ): string {
+  if (checklist.document_code?.trim()) return checklist.document_code.trim();
   const candidateDate = checklist.data ? new Date(checklist.data) : new Date();
-  const year = Number.isNaN(candidateDate.getTime())
-    ? new Date().getFullYear()
-    : candidateDate.getFullYear();
+  const resolvedDate = Number.isNaN(candidateDate.getTime())
+    ? new Date()
+    : candidateDate;
+  const calendar = getDocumentIsoCalendar(resolvedDate);
   const reference = String(checklist.id || checklist.titulo || 'CHK')
     .replace(/[^a-zA-Z0-9]/g, '')
     .slice(-8)
     .toUpperCase();
-  return `CHK-${year}-${reference || `${Date.now()}`.slice(-6)}`;
+  return `CHK-${calendar?.isoYear ?? resolvedDate.getUTCFullYear()}-${String(
+    calendar?.isoWeek ?? 1,
+  ).padStart(2, '0')}-${reference || `${Date.now()}`.slice(-6)}`;
 }
 
 export function buildChecklistPdfFilename(
