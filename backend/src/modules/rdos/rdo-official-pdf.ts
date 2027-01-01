@@ -657,7 +657,12 @@ export async function generateOfficialRdoPdf(
 
   const doc = options.docFactory
     ? options.docFactory()
-    : new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    : new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4',
+        compress: true,
+      });
   applyStandardWinAnsiFallback(doc);
   options.onDocCreated?.(doc);
 

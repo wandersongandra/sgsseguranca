@@ -3309,6 +3309,7 @@ export class ChecklistsService {
       orientation: 'portrait',
       unit: 'mm',
       format: 'a4',
+      compress: true,
     });
     const ctx: StandardPdfContext = { doc, y: STANDARD_PDF.contentTopY };
 
