@@ -110,11 +110,19 @@ Este guia não autoriza produção por si só. A decisão final precisa estar do
 
 ## 7. Cache de permissões e escala da API
 
-`RbacService` mantém cache local por padrão por 60 segundos (`RBAC_ACCESS_LOCAL_CACHE_TTL_SECONDS`, limitado a 120) e cache Redis por padrão por 120 segundos (`RBAC_ACCESS_CACHE_TTL_SECONDS`). Uma leitura atendida pelo Redis pode preencher o cache local, mas não renova o TTL Redis. Somente um resultado recalculado a partir das consultas persistidas pode gravar o bundle no Redis; um resultado obtido apenas pelo hint de perfil da sessão não é persistido lá.
+`RbacService` mantém cache local por padrão por 60 segundos (`RBAC_ACCESS_LOCAL_CACHE_TTL_SECONDS`, limitado a 60) e cache Redis por padrão por 120 segundos (`RBAC_ACCESS_CACHE_TTL_SECONDS`). Uma leitura atendida pelo Redis pode preencher o cache local, mas não renova o TTL Redis. Somente um resultado recalculado a partir das consultas persistidas pode gravar o bundle no Redis; um resultado obtido apenas pelo hint de perfil da sessão não é persistido lá.
 
-Alterações de role/permissão devem chamar a invalidação de acesso existente. Na mesma instância, a invalidação remove o cache local imediatamente; após sucesso do `DEL`, outras instâncias deixam de ler a chave Redis, mas podem conservar a cópia local anterior por até `RBAC_ACCESS_LOCAL_CACHE_TTL_SECONDS`. Antes de operar mais de uma instância da API, implementar e testar invalidação distribuída por pub/sub no Redis. Pub/sub não faz parte desta alteração.
+Alterações de role/permissão devem chamar a invalidação de acesso existente. Na mesma instância, a invalidação remove o cache local imediatamente; após sucesso do `DEL`, outras instâncias deixam de ler a chave Redis, mas podem conservar a cópia local anterior por até `RBAC_ACCESS_LOCAL_CACHE_TTL_SECONDS`. Com mais de uma instância da API, vale a tabela abaixo; para ficar imediato em todas, é preciso invalidação por pub/sub, que não existe hoje.
 
 Se uma mudança for feita diretamente no banco sem chamar a invalidação, ou se o `DEL` Redis falhar, a aplicação fica sujeita à expiração dos caches; não declarar revogação imediata nesse cenário. A duração observável pode incluir a expiração Redis e uma nova janela do cache local quando uma instância relê a chave perto de sua expiração. Para mudanças administrativas, preferir o fluxo de serviço que invalida o usuário.
+
+| O que muda | Quando deixa de valer em todas as instâncias |
+|---|---|
+| Logout, sessão encerrada na lista de sessões, troca ou redefinição de senha, refresh token reutilizado | na hora (corte no Redis AUTH) |
+| Usuário desativado ou excluído, perfil, permissões, obra | até 60 s |
+| Empresa suspensa ou com o teste vencido | até 60 s, somando as duas camadas de cache |
+
+Os tetos estão no código: uma variável maior não os ultrapassa. Com o Redis AUTH fora, rotas comuns seguem funcionando sem consultar a revogação; administradores e rotas sensíveis recebem 503 até ele voltar. Quem prova isso com duas instâncias é `backend/test/flows/access-revocation.flow.e2e-spec.ts`.
 
 O teste de regressão de cache exige que hit Redis não chame `SETEX`, que resultado de banco continue sendo persistido e que lookup iniciado antes da invalidação não volte a publicar acesso obsoleto.
 

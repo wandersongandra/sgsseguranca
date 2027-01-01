@@ -56,6 +56,7 @@ import {
   safeToLocaleDateString,
   toInputDateValue,
 } from "@/lib/date/safeFormat";
+import { getBrazilDateKey } from "@/lib/date/brazilCivilDate";
 import { dedupeDdsUsersById } from "@/lib/dds-user-scope";
 import { isSafeImagePreviewUrl } from "@/lib/security/is-safe-image-preview-url";
 import { ddsSchema, type DdsFormData } from "@/lib/validation/ddsForm.schema";
@@ -326,7 +327,7 @@ export function DdsForm({ id }: DdsFormProps) {
     defaultValues: {
       tema: prefillTitle,
       conteudo: prefillDescription,
-      data: new Date().toISOString().split("T")[0],
+      data: getBrazilDateKey(),
       company_id: prefillCompanyId,
       site_id: prefillSiteId,
       facilitador_id: prefillFacilitatorId,

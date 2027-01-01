@@ -18,6 +18,7 @@ describe('JwtStrategy', () => {
   const buildStrategy = () => {
     const tokenRevocationService = {
       isRevoked: jest.fn().mockResolvedValue(false),
+      isUserAccessRevoked: jest.fn().mockResolvedValue(false),
     };
     const authPrincipalService = {
       resolveAccessPrincipal: jest.fn(),
@@ -112,6 +113,76 @@ describe('JwtStrategy', () => {
     ).rejects.toBeInstanceOf(UnauthorizedException);
 
     expect(authPrincipalService.resolveAccessPrincipal).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia access token emitido antes do corte de credenciais', async () => {
+    const { strategy, tokenRevocationService, authPrincipalService } =
+      buildStrategy();
+    tokenRevocationService.isUserAccessRevoked.mockResolvedValue(true);
+
+    await expect(
+      strategy.validate({} as never, accessPayload({ iat: 1_700_000_000 })),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+
+    expect(authPrincipalService.resolveAccessPrincipal).not.toHaveBeenCalled();
+  });
+
+  it('passa failClosed para administrador quando a revogação distribuída precisa ser consultada', async () => {
+    const { strategy, tokenRevocationService, authPrincipalService } =
+      buildStrategy();
+    authPrincipalService.resolveAccessPrincipal.mockResolvedValue({
+      id: 'user-1',
+    });
+
+    await strategy.validate(
+      {} as never,
+      accessPayload({
+        profile: { nome: 'Administrador da Empresa' },
+      }),
+    );
+
+    expect(tokenRevocationService.isRevoked).toHaveBeenCalledWith('token-1', {
+      failClosed: true,
+    });
+    expect(tokenRevocationService.isUserAccessRevoked).toHaveBeenCalledWith(
+      'user-1',
+      undefined,
+      { failClosed: true },
+    );
+  });
+
+  it('passa failClosed em rota sensível mesmo para perfil operacional', async () => {
+    const { strategy, tokenRevocationService, authPrincipalService } =
+      buildStrategy();
+    authPrincipalService.resolveAccessPrincipal.mockResolvedValue({
+      id: 'user-1',
+    });
+
+    await strategy.validate(
+      { path: '/signatures/abc' } as never,
+      accessPayload(),
+    );
+
+    expect(tokenRevocationService.isRevoked).toHaveBeenCalledWith('token-1', {
+      failClosed: true,
+    });
+  });
+
+  it('passa failClosed em rota sensível versionada', async () => {
+    const { strategy, tokenRevocationService, authPrincipalService } =
+      buildStrategy();
+    authPrincipalService.resolveAccessPrincipal.mockResolvedValue({
+      id: 'user-1',
+    });
+
+    await strategy.validate(
+      { path: '/v1/signatures/abc' } as never,
+      accessPayload(),
+    );
+
+    expect(tokenRevocationService.isRevoked).toHaveBeenCalledWith('token-1', {
+      failClosed: true,
+    });
   });
 
   it('restringe a verificação JWT ao algoritmo HS256', () => {

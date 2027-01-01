@@ -180,6 +180,45 @@ describe('TrainingForm em edição', () => {
     ).toBeEnabled();
   });
 
+  it('abre e salva treinamento sem deslocar datas civis da API', async () => {
+    mockAccess(false);
+    jest.mocked(trainingsService.findOne).mockResolvedValue({
+      id: 'training-1',
+      nome: 'NR-35',
+      data_conclusao: '2027-01-10T00:00:00.000Z',
+      data_vencimento: '2028-01-10T00:00:00Z',
+      user_id: 'user-1',
+      company_id: 'company-1',
+    });
+    jest.mocked(trainingsService.update).mockResolvedValue({
+      id: 'training-1',
+      nome: 'NR-35',
+      data_conclusao: '2027-01-10',
+      data_vencimento: '2028-01-10',
+      user_id: 'user-1',
+      company_id: 'company-1',
+    });
+
+    render(<TrainingForm id="training-1" />);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Data de Conclusão')).toHaveValue('2027-01-10');
+      expect(screen.getByLabelText('Data de Vencimento')).toHaveValue('2028-01-10');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Salvar alterações/ }));
+
+    await waitFor(() =>
+      expect(trainingsService.update).toHaveBeenCalledWith(
+        'training-1',
+        expect.objectContaining({
+          data_conclusao: '2027-01-10',
+          data_vencimento: '2028-01-10',
+        }),
+      ),
+    );
+  });
+
   it('permite salvar novo treinamento sem assinatura', async () => {
     jest.mocked(trainingsService.findAllLookupUsers).mockResolvedValue([
       {

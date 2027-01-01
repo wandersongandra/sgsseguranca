@@ -119,6 +119,46 @@ describe('TenantValidationService', () => {
     expect(warmupQuery).toContain('trial_ends_at > now()');
   });
 
+  it('recusa a empresa suspensa em até 60 s, somando as duas camadas de cache', async () => {
+    const companyId = '22532924-055c-41a0-b0b2-20ca91a71b31';
+    const shared = new Map<string, number>();
+    cacheManager.get.mockImplementation((key: string) =>
+      Promise.resolve((shared.get(key) ?? 0) > Date.now()),
+    );
+    cacheManager.set.mockImplementation(
+      (key: string, _value: unknown, ttlMs: number) => {
+        shared.set(key, Date.now() + ttlMs);
+        return Promise.resolve(undefined);
+      },
+    );
+    let active = true;
+    client.query.mockImplementation((sql: string) =>
+      Promise.resolve({
+        rows:
+          sql.includes('FROM companies') && active ? [{ id: companyId }] : [],
+      }),
+    );
+    const otherProcess = new TenantValidationService(
+      cacheManager as never,
+      privilegedDb as never,
+    );
+
+    jest.useFakeTimers();
+    try {
+      await service.assertTenantIsValid(companyId);
+      active = false;
+      // O outro processo lê o cache compartilhado no último instante dele.
+      jest.advanceTimersByTime(29_999);
+      await otherProcess.assertTenantIsValid(companyId);
+      jest.advanceTimersByTime(30_001);
+      await expect(
+        otherProcess.assertTenantIsValid(companyId),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('falha fechado para tenant inválido', async () => {
     await expect(
       service.assertTenantIsValid('tenant-invalido'),

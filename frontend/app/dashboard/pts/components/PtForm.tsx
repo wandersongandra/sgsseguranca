@@ -83,7 +83,7 @@ import {
   eletricoQuestions,
   recomendacoesQuestions,
 } from './pt-schema-and-data';
-import { toInputDateTimeValue, toInputDateValue } from '@/lib/date/safeFormat';
+import { toInputDateTimeValue, toInputDateValue, toIsoStringValue } from '@/lib/date/safeFormat';
 import { isUserVisibleForSite } from '@/lib/site-scoped-user-visibility';
 import {
   canIssueInitialPtFinalPdf,
@@ -242,11 +242,15 @@ function normalizeOptionalDate(value?: string | null) {
   return normalized || undefined;
 }
 
-function buildPtMutationPayload(values: PtFormData): PtMutationPayload {
+export function buildPtMutationPayload(values: PtFormData): PtMutationPayload {
   const rest = { ...values };
 
   return {
     ...rest,
+    // O campo devolve a hora do aparelho sem fuso; a API guarda o instante.
+    data_hora_inicio:
+      toIsoStringValue(rest.data_hora_inicio) ?? rest.data_hora_inicio,
+    data_hora_fim: toIsoStringValue(rest.data_hora_fim) ?? rest.data_hora_fim,
     apr_id: normalizeOptionalUuid(rest.apr_id),
     auditado_por_id: normalizeOptionalUuid(rest.auditado_por_id),
     data_auditoria: normalizeOptionalDate(rest.data_auditoria),
@@ -446,8 +450,8 @@ export function PtForm({ id }: PtFormProps) {
       titulo: prefillTitle,
       descricao: prefillDescription,
       status: 'Pendente',
-      data_hora_inicio: new Date().toISOString().slice(0, 16),
-      data_hora_fim: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 16),
+      data_hora_inicio: toInputDateTimeValue(new Date()),
+      data_hora_fim: toInputDateTimeValue(new Date(Date.now() + 24 * 60 * 60 * 1000)),
       company_id: prefillCompanyId,
       site_id: prefillSiteId,
       apr_id: '',

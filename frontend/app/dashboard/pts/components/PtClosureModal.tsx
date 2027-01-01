@@ -8,6 +8,7 @@ import {
 } from '@/services/ptsService';
 import { Button } from '@/components/ui/button';
 import { ModalBody, ModalFooter, ModalFrame, ModalHeader } from '@/components/ui/modal-frame';
+import { toInputDateTimeValue } from '@/lib/date/safeFormat';
 import { petHasAbandono } from './pet-vigia-helpers';
 
 type PtClosureModalProps = {
@@ -20,11 +21,6 @@ type PtClosureModalProps = {
     data_hora_real_fim?: string;
     observacoes?: string;
   }) => void;
-};
-
-const toLocalDateTimeInputValue = (date: Date): string => {
-  const offsetMs = date.getTimezoneOffset() * 60_000;
-  return new Date(date.getTime() - offsetMs).toISOString().slice(0, 16);
 };
 
 export function PtClosureModal({
@@ -52,7 +48,7 @@ export function PtClosureModal({
           ? 'Condição não prevista'
           : '',
       );
-      setDataHoraRealFim(toLocalDateTimeInputValue(new Date()));
+      setDataHoraRealFim(toInputDateTimeValue(new Date()));
       setObservacoes('');
       setValidationError(null);
     }
@@ -61,7 +57,7 @@ export function PtClosureModal({
   const minDateTime = useMemo(
     () =>
       pt?.data_hora_inicio
-        ? toLocalDateTimeInputValue(new Date(pt.data_hora_inicio))
+        ? toInputDateTimeValue(pt.data_hora_inicio)
         : undefined,
     [pt?.data_hora_inicio],
   );
