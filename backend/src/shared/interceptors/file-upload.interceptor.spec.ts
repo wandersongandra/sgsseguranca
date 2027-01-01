@@ -10,6 +10,7 @@ import {
   createGovernedVideoUploadOptions,
   GOVERNED_VIDEO_MAX_FILE_SIZE_BYTES,
   inspectUploadedFileBuffer,
+  createTemporaryUploadOptions,
   readUploadedFileBuffer,
   resetTempUploadCleanupStateForTests,
   validateFileMagicBytes,
@@ -24,6 +25,46 @@ describe('file-upload.interceptor helpers', () => {
 
     expect(options.storage).toBeDefined();
     expect(options.limits).toMatchObject({ fileSize: 75 * 1024 * 1024 + 1 });
+  });
+
+  it.each([
+    'unsafe/relative.pdf',
+    'unsafe\\relative.pdf',
+    'unsafe\nname.pdf',
+    'payload.svg',
+    'payload.HTML',
+    '',
+  ])('rejects unsafe upload name %p before the route filter', (originalname) => {
+    const routeFilter = jest.fn((_req, _file, cb) => cb(null, true));
+    const options = createTemporaryUploadOptions({ fileFilter: routeFilter });
+    const callback = jest.fn();
+
+    options.fileFilter?.(
+      {} as Express.Request,
+      { originalname, mimetype: 'application/pdf' } as Express.Multer.File,
+      callback,
+    );
+
+    expect(callback).toHaveBeenCalledWith(null, false);
+    expect(routeFilter).not.toHaveBeenCalled();
+  });
+
+  it('preserves the route-specific filter for a safe upload name', () => {
+    const routeFilter = jest.fn((_req, _file, cb) => cb(null, true));
+    const options = createTemporaryUploadOptions({ fileFilter: routeFilter });
+    const callback = jest.fn();
+
+    options.fileFilter?.(
+      {} as Express.Request,
+      {
+        originalname: 'document.pdf',
+        mimetype: 'application/pdf',
+      } as Express.Multer.File,
+      callback,
+    );
+
+    expect(routeFilter).toHaveBeenCalledTimes(1);
+    expect(callback).toHaveBeenCalledWith(null, true);
   });
 
   afterEach(() => {
