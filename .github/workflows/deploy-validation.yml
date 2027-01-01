@@ -3,16 +3,16 @@ name: Disposable Deployment Validation
 on:
   pull_request:
     paths:
-      - '.github/workflows/deploy-validation.yml'
-      - 'backend/Dockerfile'
-      - 'backend/Dockerfile.worker'
-      - 'backend/package.json'
-      - 'backend/package-lock.json'
-      - 'deploy/**'
-      - 'frontend/Dockerfile'
-      - 'frontend/next.config.mjs'
-      - 'frontend/package.json'
-      - 'frontend/package-lock.json'
+      - ".github/workflows/deploy-validation.yml"
+      - "backend/Dockerfile"
+      - "backend/Dockerfile.worker"
+      - "backend/package.json"
+      - "backend/package-lock.json"
+      - "deploy/**"
+      - "frontend/Dockerfile"
+      - "frontend/next.config.mjs"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
 
 permissions:
   contents: read
@@ -52,11 +52,16 @@ jobs:
           node --check deploy/validation/deploy-smoke.cjs
           node --check deploy/validation/assert-host-isolation.cjs
           node --check deploy/validation/cookie-header.cjs
-          node --test deploy/scripts/check-secrets.test.cjs deploy/validation/cookie-header.test.cjs
+          node --check deploy/scripts/check-deploy-env-contract.cjs
+          node --test deploy/scripts/check-secrets.test.cjs deploy/scripts/check-deploy-env-contract.test.cjs deploy/validation/cookie-header.test.cjs
 
       - name: Create synthetic environment files
         shell: bash
         run: bash deploy/validation/generate-ci-env.sh "$SGS_CI_ENV_DIR"
+
+      - name: Reject empty or placeholder compose secrets
+        shell: bash
+        run: node deploy/scripts/check-secrets.cjs --compose-env-file "$SGS_CI_ENV_DIR/compose.env" --ci
 
       - name: Build disposable service images
         shell: bash
@@ -100,7 +105,7 @@ jobs:
           # mktemp creates an owner-only file; the non-root test container must read its read-only mount.
           chmod 0444 "$s3_config"
 
-          compose --profile validation up --no-start postgres redis clamav
+          compose --profile validation up --no-start postgres redis redis-cache clamav
           s3mock_container="${project_name}-s3mock"
           docker run -d --name "$s3mock_container" \
             --network "${project_name}-app" --network-alias s3mock \
@@ -132,13 +137,25 @@ jobs:
             exit 1
           fi
 
+          # Deliberately leave the recalculable cache stopped while the API and
+          # worker start. The primary Redis remains available for auth, queues,
+          # locks, quotas and heartbeat.
           compose --profile validation up -d --wait --wait-timeout 360 \
             postgres redis clamav
 
           compose --profile migration run --rm migrations
+
+          pg_stat_boundary="$(compose exec -T postgres sh -lc 'PGPASSWORD="$DATABASE_PASSWORD" psql --no-password -h 127.0.0.1 -U "$DATABASE_USER" -d "$POSTGRES_DB" -F "|" -Atqc "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = '\''pg_stat_statements'\''), has_table_privilege('\''sgs_admin'\'', '\''public.pg_stat_statements'\'', '\''SELECT'\''), has_table_privilege('\''sgs_app'\'', '\''public.pg_stat_statements'\'', '\''SELECT'\'')"')"
+          if [[ "$pg_stat_boundary" != 't|t|f' ]]; then
+            echo "pg_stat_statements privilege boundary failed: $pg_stat_boundary"
+            exit 1
+          fi
+          echo 'PASS pg_stat_statements is readable by sgs_admin and denied to sgs_app'
+
           compose run --rm seed-loadtest
 
           compose up -d --wait --wait-timeout 360 api worker frontend caddy
+          compose up -d --wait --wait-timeout 180 redis-cache
 
       - name: Assert database and Redis are not published to the runner host
         shell: bash
@@ -149,7 +166,7 @@ jobs:
               -f deploy/compose.yml -f deploy/compose.ci.yml "$@"
           }
 
-          for service in postgres redis; do
+          for service in postgres redis redis-cache; do
             container_id="$(compose ps -q "$service")"
             if [[ -z "$container_id" ]]; then
               echo "FAIL $service container is not running"
@@ -167,8 +184,10 @@ jobs:
             fi
             if [[ "$service" == postgres ]]; then
               export SGS_CI_POSTGRES_IPS="$addresses"
-            else
+            elif [[ "$service" == redis ]]; then
               export SGS_CI_REDIS_IPS="$addresses"
+            else
+              export SGS_CI_REDIS_CACHE_IPS="$addresses"
             fi
             echo "PASS $service has no host-published ports"
           done
@@ -183,6 +202,34 @@ jobs:
             --env-file "$SGS_CI_ENV_DIR/compose.env" \
             -f deploy/compose.yml -f deploy/compose.ci.yml \
             run --rm smoke-runner
+
+      - name: Exercise Redis cache outage before and during runtime
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          compose() {
+            docker compose --env-file "$SGS_CI_ENV_DIR/compose.env" \
+              -f deploy/compose.yml -f deploy/compose.ci.yml "$@"
+          }
+
+          project_name="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$SGS_CI_ENV_DIR/compose.env")"
+          api_before="$(compose ps -q api)"
+          worker_before="$(compose ps -q worker)"
+
+          compose stop redis-cache
+          compose exec -T api node -e "fetch('http://127.0.0.1:3001/health/ready').then(async r => { if (r.status !== 200) { console.error(await r.text()); process.exit(1); } }).catch(() => process.exit(1))"
+          compose run --rm smoke-runner
+
+          test "$(compose ps -q api)" = "$api_before"
+          test "$(compose ps -q worker)" = "$worker_before"
+          echo 'PASS API, worker and a background flow stayed available while redis-cache was stopped'
+
+          compose start redis-cache
+          compose up -d --wait --wait-timeout 180 redis-cache
+          compose exec -T api node -e "fetch('http://127.0.0.1:3001/health/ready').then(async r => { if (r.status !== 200) { console.error(await r.text()); process.exit(1); } }).catch(() => process.exit(1))"
+          test "$(compose ps -q api)" = "$api_before"
+          test "$(compose ps -q worker)" = "$worker_before"
+          echo 'PASS redis-cache recovered without restarting API or worker'
 
       - name: Run synthetic backup and restore drill
         shell: bash
@@ -250,7 +297,7 @@ jobs:
             echo "ClamAV container unavailable"
           fi
 
-          for service in postgres redis migrations api worker frontend caddy restore-verify; do
+          for service in postgres redis redis-cache migrations api worker frontend caddy restore-verify; do
             for service_container in $(docker ps -a --filter "label=com.docker.compose.project=${project_name}" --filter "label=com.docker.compose.service=${service}" --format '{{.Names}}'); do
               echo "${service} state (${service_container})"
               docker inspect --format='ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Restarts={{.RestartCount}} Error={{printf "%q" .State.Error}} Health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' "$service_container" 2>&1 | redact_ci_text

@@ -259,9 +259,7 @@ export class HealthController {
       this.withDependencyTimeout(this.db.pingCheck('database'), 'database'),
       this.assertRedisAvailable(this.authRedis, 'redis_auth'),
       this.assertRedisAvailable(this.rateLimitRedis, 'redis_rate_limit'),
-      this.assertRedisAvailable(this.cacheRedis, 'redis_cache'),
       this.assertRedisAvailable(this.queueRedis, 'redis_queue'),
-      this.assertDistributedCacheAvailable(),
     ]);
   }
 

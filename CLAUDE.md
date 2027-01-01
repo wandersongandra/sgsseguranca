@@ -24,7 +24,7 @@ SGS é um SaaS multi-tenant de SST (Saúde e Segurança do Trabalho) para empres
 - Nunca usar URL com `-pooler` em `DATABASE_URL` (quebra RLS). `DATABASE_MIGRATION_URL` pode usar pooler.
 - Role runtime (`sgs_app`) sem `BYPASSRLS`. Role migrations (`owner`) com permissão DDL.
 - Índices: `CONCURRENTLY IF NOT EXISTS`. Migrations com `CREATE/DROP INDEX CONCURRENTLY` usam `transaction = false`.
-- Próximo timestamp de migration: `1709000000442` (confira antes a maior em `backend/src/infra/database/migrations/`).
+- Próximo timestamp de migration: `1709000000443` (confira antes a maior em `backend/src/infra/database/migrations/`).
 - Rota de admin em `/admin/queues` (Bull Board) com Basic Auth.
 
 ## Regras Absolutas — Frontend
@@ -199,12 +199,19 @@ Três conexões lógicas configuradas via variáveis separadas:
 - `REDIS_QUEUE_URL` — BullMQ job queues
 
 ### Filas BullMQ
+Lista única em `backend/src/infra/queue/queue-names.ts`; um spec garante que
+este bloco, o registro, o monitoramento e o shutdown usam a mesma lista.
 - **mail** — Envio de emails
 - **pdf-generation** — Geração de PDFs (Puppeteer)
 - **document-import** — Importação de documentos
 - **sla-escalation** — Escalação de SLA
 - **expiry-notifications** — Notificações de vencimento
 - **document-retention** — Política de retenção
+- **ai-recovery** — Recuperação de interações de IA
+- **tenant-backup** — Backup por empresa (disaster recovery)
+- **dashboard-revalidate** — Revalidação do cache do dashboard
+- **business-metrics-refresh** — Atualização de métricas de negócio
+- **mail-dlq**, **pdf-generation-dlq**, **document-import-dlq** — Dead-letter queues das filas correspondentes
 
 ---
 
@@ -389,7 +396,6 @@ Testes de carga em `backend/test/load/` com k6.
 |---|---|
 | `CLAUDE.md` | Este arquivo — instruções operacionais e visão geral |
 | `AGENTES.md` | Constituição de segurança (1841 linhas) — LEIA OBRIGATORIAMENTE |
-| `AGENTS.md` | Template de workspace + notas de performance |
 | `MEMORY.md` | Memória curada do projeto — aprendizados acumulados |
 | `docs/api-reference.md` | Referência completa de todos os endpoints REST |
 | `docs/database-schema.md` | Schema completo do banco (todas as tabelas, colunas, tipos, relacionamentos) |
@@ -400,13 +406,3 @@ Testes de carga em `backend/test/load/` com k6.
 | `docs/env-reference.md` | Referência rápida das 400+ variáveis de ambiente |
 | `docs/test-patterns.md` | Padrões de teste: unit, E2E, load, mocks, factories |
 | `docs/sophie-ai.md` | Arquitetura completa do assistente Sophie AI |
-| `.claude/agents/sgs-security-engineer.md` | Agente especialista em segurança |
-| `.claude/agents/sgs-uix-engineer.md` | Agente especialista em UI/UX |
-| `.claude/agents/sgs-software-engineer.md` | Agente full-stack geral |
-| `.claude/agents/sgs-database-engineer.md` | Agente especialista em banco de dados |
-| `.claude/agents/backend-performance-engineer.md` | Agente especialista em performance backend |
-| `.agents/skills/avaliador-qualidade/SKILL.md` | Skill de code review |
-| `.agents/skills/auditoria-seguranca/SKILL.md` | Skill de auditoria de segurança |
-| `.agents/skills/criar-modulo-sgs/SKILL.md` | Skill de criação de módulos |
-| `.agents/skills/deploy-sgs/SKILL.md` | Skill de deploy e operações |
-| `.agents/skills/neon-postgres/SKILL.md` | Skill de Neon PostgreSQL |

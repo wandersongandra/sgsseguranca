@@ -9,6 +9,7 @@ import {
 } from './redis.provider';
 import {
   AuthRedisService,
+  CacheRedisService,
   RateLimitRedisService,
   RedisService,
 } from './redis.service';
@@ -26,6 +27,7 @@ import { RedisShutdownService } from './redis-shutdown.service';
     redisBullMqProvider,
     redisRateLimitProvider,
     RedisService,
+    CacheRedisService,
     AuthRedisService,
     RateLimitRedisService,
     DistributedLockService,
@@ -40,6 +42,7 @@ import { RedisShutdownService } from './redis-shutdown.service';
     redisBullMqProvider,
     redisRateLimitProvider,
     RedisService,
+    CacheRedisService,
     AuthRedisService,
     RateLimitRedisService,
     DistributedLockService,
