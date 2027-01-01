@@ -44,6 +44,7 @@ import {
 import { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 import { hashMedicalExamResult } from './medical-exam-security.util';
 import { dropStaleRelations } from '../../shared/database/stale-relations.util';
+import { getBrazilDateKey } from '../../shared/utils/document-calendar.util';
 
 const MEDICAL_EXAM_EXPIRY_SOON_DAYS = 30;
 
@@ -649,21 +650,21 @@ export class MedicalExamsService {
     const summary = (await qb
       .select('COUNT(*)', 'total')
       .addSelect(
-        'COUNT(*) FILTER (WHERE exam.data_vencimento IS NOT NULL AND exam.data_vencimento < CURRENT_DATE)',
+        "COUNT(*) FILTER (WHERE exam.data_vencimento IS NOT NULL AND exam.data_vencimento < (now() AT TIME ZONE 'America/Sao_Paulo')::date)",
         'expired',
       )
       .addSelect(
         `COUNT(*) FILTER (
           WHERE exam.data_vencimento IS NOT NULL
-            AND exam.data_vencimento >= CURRENT_DATE
-            AND exam.data_vencimento <= CURRENT_DATE + ${MEDICAL_EXAM_EXPIRY_SOON_DAYS}
+            AND exam.data_vencimento >= (now() AT TIME ZONE 'America/Sao_Paulo')::date
+            AND exam.data_vencimento <= (now() AT TIME ZONE 'America/Sao_Paulo')::date + ${MEDICAL_EXAM_EXPIRY_SOON_DAYS}
         )`,
         'expiringSoon',
       )
       .addSelect(
         `COUNT(*) FILTER (
           WHERE exam.data_vencimento IS NOT NULL
-            AND exam.data_vencimento > CURRENT_DATE + ${MEDICAL_EXAM_EXPIRY_SOON_DAYS}
+            AND exam.data_vencimento > (now() AT TIME ZONE 'America/Sao_Paulo')::date + ${MEDICAL_EXAM_EXPIRY_SOON_DAYS}
         )`,
         'valid',
       )
@@ -680,18 +681,17 @@ export class MedicalExamsService {
   async findExpiring(days: number): Promise<MedicalExam[]> {
     const scope = this.getSiteAccessScopeOrThrow();
     const tenantId = scope.companyId;
-    const now = new Date();
-    const future = new Date();
-    future.setDate(now.getDate() + days);
+    const todayKey = getBrazilDateKey();
+    const futureKey = addDaysToDateKey(todayKey, days);
 
     const qb = this.medicalExamsRepository
       .createQueryBuilder('exam')
       .leftJoinAndSelect('exam.user', 'user')
       .where('exam.deleted_at IS NULL')
       .andWhere('user.deletedAt IS NULL')
-      .andWhere('exam.data_vencimento BETWEEN :now AND :future', {
-        now,
-        future,
+      .andWhere('exam.data_vencimento BETWEEN :today AND :future', {
+        today: todayKey,
+        future: futureKey,
       });
 
     qb.andWhere('exam.company_id = :tenantId', { tenantId });
@@ -741,8 +741,7 @@ export class MedicalExamsService {
     exams.forEach((item) => this.decryptExamSensitiveFields(item));
     await this.restoreExamUserNames(exams);
 
-    const todayKey =
-      getDateKey(new Date()) ?? new Date().toISOString().slice(0, 10);
+    const todayKey = getBrazilDateKey();
     const rows = exams.map((e) => {
       const vencKey = getDateKey(e.data_vencimento);
       const expiringSoonKey = addDaysToDateKey(

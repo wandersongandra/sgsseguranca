@@ -13,6 +13,10 @@ import {
 } from '../../shared/utils/offset-pagination.util';
 import { normalizeOptionalSearchQuery } from '../../shared/utils/query-normalization.util';
 import { escapeLikePattern } from '../../shared/utils/sql.util';
+import {
+  getBrazilDateKey,
+  isBrazilCivilDateExpired,
+} from '../../shared/utils/document-calendar.util';
 
 @Injectable()
 export class EpisService extends BaseService<Epi> {
@@ -140,8 +144,10 @@ export class EpisService extends BaseService<Epi> {
     // SGS-EPI-SEC-012: fail-closed — throw when no tenant context.
     const tenantId = this.getTenantId('findCaExpirySummary');
     const now = new Date();
-    const limitDate = new Date();
-    limitDate.setDate(limitDate.getDate() + days);
+    const todayKey = getBrazilDateKey(now);
+    const queryStart = new Date(`${todayKey}T00:00:00.000Z`);
+    const limitDate = new Date(queryStart);
+    limitDate.setUTCDate(limitDate.getUTCDate() + days);
 
     const query = this.episRepository
       .createQueryBuilder('epi')
@@ -165,7 +171,7 @@ export class EpisService extends BaseService<Epi> {
           return acc;
         }
 
-        if (validityDate < now) {
+        if (isBrazilCivilDateExpired(epi.validade_ca, now)) {
           acc.expired += 1;
         } else if (validityDate <= limitDate) {
           acc.expiringSoon += 1;
@@ -191,12 +197,17 @@ export class EpisService extends BaseService<Epi> {
     // SGS-EPI-SEC-012: fail-closed — throw when no tenant context.
     const tenantId = this.getTenantId('dispatchExpiryNotifications');
     const now = new Date();
-    const future = new Date();
-    future.setDate(future.getDate() + days);
+    const todayKey = getBrazilDateKey(now);
+    const queryStart = new Date(`${todayKey}T00:00:00.000Z`);
+    const future = new Date(queryStart);
+    future.setUTCDate(future.getUTCDate() + days);
 
     const qb = this.episRepository
       .createQueryBuilder('epi')
-      .where('epi.validade_ca BETWEEN :now AND :future', { now, future })
+      .where('epi.validade_ca BETWEEN :now AND :future', {
+        now: queryStart,
+        future,
+      })
       .andWhere('epi.deleted_at IS NULL')
       .andWhere('epi.company_id = :tenantId', { tenantId });
 

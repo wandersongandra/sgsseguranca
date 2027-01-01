@@ -10,6 +10,7 @@ import {
   PET_MAX_VALIDADE_TOTAL_HORAS,
   type PetEffectiveLimits,
 } from './pt-display';
+import { resolveBrazilCivilDateEndOfDay } from '../../shared/utils/document-calendar.util';
 
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HOUR_MS = 3_600_000;
@@ -34,29 +35,7 @@ export function toSaoPauloCalendarDateKey(value: Date | string): string | null {
 export function resolveTrainingExpirationEndOfDay(
   value?: Date | string | null,
 ): Date | null {
-  if (!value) return null;
-  let dayKey: string | null = null;
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (DATE_ONLY_RE.test(trimmed)) {
-      dayKey = trimmed;
-    } else {
-      const parsed = new Date(trimmed);
-      if (Number.isNaN(parsed.getTime())) return null;
-      const iso = parsed.toISOString();
-      dayKey = iso.endsWith('T00:00:00.000Z')
-        ? iso.slice(0, 10)
-        : toSaoPauloCalendarDateKey(parsed);
-    }
-  } else if (!Number.isNaN(value.getTime())) {
-    const iso = value.toISOString();
-    dayKey = iso.endsWith('T00:00:00.000Z')
-      ? iso.slice(0, 10)
-      : toSaoPauloCalendarDateKey(value);
-  }
-  if (!dayKey) return null;
-  const end = new Date(`${dayKey}T23:59:59.999-03:00`);
-  return Number.isNaN(end.getTime()) ? null : end;
+  return resolveBrazilCivilDateEndOfDay(value);
 }
 
 export function isCalibrationValidOnReadingDate(

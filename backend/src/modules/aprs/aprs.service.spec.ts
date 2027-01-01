@@ -777,7 +777,7 @@ describe('AprsService', () => {
       }),
     );
     expect(qb.andWhere).toHaveBeenCalledWith(
-      "apr.data_fim >= CURRENT_DATE AND apr.data_fim <= CURRENT_DATE + INTERVAL '7 days'",
+      "apr.data_fim >= (now() AT TIME ZONE 'America/Sao_Paulo')::date AND apr.data_fim <= (now() AT TIME ZONE 'America/Sao_Paulo')::date + INTERVAL '7 days'",
     );
     expect(qb.orderBy).toHaveBeenCalledWith(
       'apr.data_fim',

@@ -86,6 +86,7 @@ import { OpenAiCircuitBreakerService } from '../../shared/resilience/openai-circ
 import { getPdfQueueJobTimeoutMs } from '../../shared/services/pdf-runtime-config';
 import { SOPHIE_JSON_RUNTIME_INSTRUCTION } from './sophie-task-prompts';
 import { AiAnalysisService } from './services/ai-analysis.service';
+import { getBrazilDateKey } from '../../shared/utils/document-calendar.util';
 import {
   type AiLlmRuntimeConfig,
   DEFAULT_NVIDIA_MODEL,
@@ -379,7 +380,7 @@ export class AiService {
   }
 
   private getTodayIsoDate(): string {
-    return new Date().toISOString().slice(0, 10);
+    return getBrazilDateKey();
   }
 
   private async enforceRateLimit(tenantId: string): Promise<void> {
@@ -1020,8 +1021,8 @@ export class AiService {
         };
       }
 
-      const today = new Date();
-      const isoDate = today.toISOString().slice(0, 10);
+      const now = new Date();
+      const isoDate = getBrazilDateKey(now);
       const confidenceTag = params.confidence || 'medium';
       const dto: CreateNonConformityDto = {
         codigo_nc: code,
@@ -1057,11 +1058,9 @@ export class AiService {
         acao_imediata_status: 'Pendente',
         acao_definitiva_descricao:
           params.suggestions?.[1] || 'Revisar processo e reforçar controles.',
-        acao_definitiva_prazo: new Date(
-          today.getTime() + 7 * 24 * 60 * 60 * 1000,
-        )
-          .toISOString()
-          .slice(0, 10),
+        acao_definitiva_prazo: getBrazilDateKey(
+          new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000),
+        ),
         acao_definitiva_responsavel: 'Gestão SST',
         status: 'ABERTA',
         observacoes_gerais: `Abertura automática via SOPHIE Fase 2. Confiança da análise: ${confidenceTag}.`,
@@ -1810,19 +1809,13 @@ export class AiService {
   }
 
   private generateNonConformityCode(): string {
-    const now = new Date();
-    const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
-      now.getDate(),
-    ).padStart(2, '0')}`;
+    const stamp = getBrazilDateKey().replaceAll('-', '');
     const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
     return `NC-SOPHIE-${stamp}-${suffix}`;
   }
 
   private generateDocumentNumber(prefix: 'APR' | 'PT'): string {
-    const now = new Date();
-    const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
-      now.getDate(),
-    ).padStart(2, '0')}`;
+    const stamp = getBrazilDateKey().replaceAll('-', '');
     const suffix = Math.random().toString(36).slice(2, 5).toUpperCase();
     return `${prefix}-SOPHIE-${stamp}-${suffix}`;
   }
@@ -3317,9 +3310,9 @@ export class AiService {
       });
 
     const today = this.getTodayIsoDate();
-    const nextWeek = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
-      .toISOString()
-      .slice(0, 10);
+    const nextWeek = getBrazilDateKey(
+      new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    );
     const normalizedRiskLevel = this.normalizeRiskLevel(generated.risco_nivel);
     const confidence = this.normalizeConfidence(generated.confidence);
     const notes = [
@@ -3453,9 +3446,9 @@ export class AiService {
     const companyId = this.getTenantIdOrThrow();
     await this.enforceRateLimit(companyId);
 
-    const now = new Date();
-    const year = params.ano || now.getFullYear();
-    const month = params.mes || now.getMonth() + 1;
+    const [currentYear, currentMonth] = getBrazilDateKey().split('-');
+    const year = params.ano || Number(currentYear);
+    const month = params.mes || Number(currentMonth);
     const userId = this.getCurrentUserIdOrThrow('queueMonthlyReport');
 
     const job = await this.pdfQueue.add(

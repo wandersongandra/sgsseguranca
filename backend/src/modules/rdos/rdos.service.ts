@@ -115,9 +115,11 @@ import {
   generateOfficialRdoPdf,
 } from './rdo-official-pdf';
 import {
+  type DocumentDateInput,
+  formatBrazilDate,
+  getBrazilDateKey,
   getDocumentIsoCalendar,
   postgresDateColumnToCivilDateString,
-  type DocumentDateInput,
 } from '../../shared/utils/document-calendar.util';
 import { dropStaleRelations } from '../../shared/database/stale-relations.util';
 
@@ -439,8 +441,8 @@ export class RdosService {
   }
 
   private async generateNumero(companyId: string): Promise<string> {
-    const now = new Date();
-    const yyyymm = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const [year, month] = getBrazilDateKey().split('-');
+    const yyyymm = `${year}${month}`;
     const prefix = `RDO-${yyyymm}-`;
     // Fetch all numero values for this month and extract the max sequence in JS.
     // MAX() over a string column fails when the counter crosses a digit boundary
@@ -3077,7 +3079,7 @@ export class RdosService {
       );
       return {
         Número: r.numero,
-        Data: new Date(r.data).toLocaleDateString('pt-BR'),
+        Data: formatBrazilDate(r.data),
         'Obra/Setor': r.site?.nome ?? '',
         Responsável: r.responsavel?.nome ?? '',
         Status: r.status,
