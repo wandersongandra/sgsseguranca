@@ -4,7 +4,7 @@ import { User } from '../users/entities/user.entity';
 import { PermissionEntity } from './entities/permission.entity';
 import { RolePermissionEntity } from './entities/role-permission.entity';
 import { UserRoleEntity } from './entities/user-role.entity';
-import { RedisService } from '../../shared/redis/redis.service';
+import { CacheRedisService } from '../../shared/redis/redis.service';
 
 type RedisClientMock = {
   get: jest.Mock;
@@ -18,7 +18,7 @@ describe('RbacService cache curto', () => {
   let rolePermissionsRepository: jest.Mocked<Repository<RolePermissionEntity>>;
   let permissionsRepository: jest.Mocked<Repository<PermissionEntity>>;
   let usersRepository: jest.Mocked<Repository<User>>;
-  let redisService: Pick<RedisService, 'getClient'>;
+  let redisService: Pick<CacheRedisService, 'getClient'>;
   let redisClient: RedisClientMock;
   let userRolesQueryMock: jest.Mock<Promise<unknown[]>, [string, unknown[]?]>;
   let usersFindMock: jest.Mock<Promise<User[]>, [unknown?]>;
@@ -67,7 +67,7 @@ describe('RbacService cache curto', () => {
       rolePermissionsRepository,
       permissionsRepository,
       usersRepository,
-      redisService as RedisService,
+      redisService as CacheRedisService,
     );
   });
 

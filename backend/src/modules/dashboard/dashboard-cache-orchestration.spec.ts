@@ -23,7 +23,10 @@ import { User } from '../users/entities/user.entity';
 import { MonthlySnapshot } from './entities/monthly-snapshot.entity';
 import { Notification } from '../notifications/entities/notification.entity';
 import { MedicalExam } from '../medical-exams/entities/medical-exam.entity';
-import { RedisService } from '../../shared/redis/redis.service';
+import {
+  CacheRedisService,
+  RedisService,
+} from '../../shared/redis/redis.service';
 import { TenantService } from '../../shared/tenant/tenant.service';
 
 type MockRepo = {
@@ -192,6 +195,7 @@ describe('Dashboard cache orchestration', () => {
           useValue: medicalExamsRepo,
         },
         { provide: RedisService, useValue: redisService },
+        { provide: CacheRedisService, useValue: redisService },
         {
           provide: 'BullQueue_dashboard-revalidate',
           useValue: { add: jest.fn() },

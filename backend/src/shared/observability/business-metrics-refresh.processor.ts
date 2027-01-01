@@ -4,6 +4,7 @@ import type { Job } from 'bullmq';
 import { MetricsService } from './metrics.service';
 import { BusinessMetricsRefreshService } from './business-metrics-refresh.service';
 import { isBusinessMetricsRefreshEnabled } from './business-metrics-scheduler.service';
+import { TrackWorkerProcess } from '../../infra/queue/worker-job-tracker';
 
 @Processor('business-metrics-refresh', { concurrency: 1 })
 export class BusinessMetricsRefreshProcessor extends WorkerHost {
@@ -16,6 +17,7 @@ export class BusinessMetricsRefreshProcessor extends WorkerHost {
     super();
   }
 
+  @TrackWorkerProcess('business-metrics-refresh')
   async process(job: Job): Promise<unknown> {
     const startedAt = Date.now();
 
