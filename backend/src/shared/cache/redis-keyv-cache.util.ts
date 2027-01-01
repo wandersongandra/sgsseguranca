@@ -44,8 +44,10 @@ export function createRedisKeyvCache(
 
   return createKeyv(buildRedisKeyvUrl(connection), {
     connectionTimeout: 10_000,
-    throwOnConnectError: true,
-    throwOnErrors: true,
+    // Cache indisponível é um miss. A conexão Keyv permanece real e tenta
+    // reconectar; ela não deve derrubar a API nem transformar leitura em 5xx.
+    throwOnConnectError: false,
+    throwOnErrors: false,
     useUnlink: true,
     noNamespaceAffectsAll: false,
   });

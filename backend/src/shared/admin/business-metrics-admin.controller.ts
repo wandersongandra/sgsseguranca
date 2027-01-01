@@ -8,7 +8,7 @@ import { TenantOptional } from '../decorators/tenant-optional.decorator';
 import { BusinessMetricsSummaryService } from '../observability/business-metrics-summary.service';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
-import { RedisService } from '../redis/redis.service';
+import { CacheRedisService } from '../redis/redis.service';
 import {
   N1QueryDetectorService,
   N1SuspectReport,
@@ -45,7 +45,7 @@ const getErrorMessage = (error: unknown): string =>
 export class BusinessMetricsAdminController {
   constructor(
     private readonly businessMetricsSummaryService: BusinessMetricsSummaryService,
-    private readonly redisService: RedisService,
+    private readonly redisService: CacheRedisService,
     private readonly n1QueryDetector: N1QueryDetectorService,
     @Optional() @InjectQueue('mail') private readonly mailQueue?: Queue,
     @Optional()
