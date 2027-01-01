@@ -9,6 +9,8 @@ const EVIDENCE_TABLE_ALLOWED_PRIVILEGES = Object.freeze({
   apr_logs: ['SELECT', 'INSERT'],
   apr_approval_records: ['SELECT', 'INSERT'],
   dds_approval_records: ['SELECT', 'INSERT'],
+  forensic_trail_events: ['SELECT', 'INSERT'],
+  rdo_audit_events: ['SELECT', 'INSERT'],
   document_registry_versions: ['SELECT', 'INSERT'],
   pdf_integrity_records: ['SELECT', 'INSERT', 'UPDATE'],
   privacy_request_events: ['SELECT', 'INSERT'],
@@ -16,8 +18,9 @@ const EVIDENCE_TABLE_ALLOWED_PRIVILEGES = Object.freeze({
   user_consents: ['SELECT', 'INSERT'],
   signatures: ['SELECT', 'INSERT', 'UPDATE'],
   pt_prorrogacoes: ['SELECT', 'INSERT'],
-  audit_logs: ['SELECT', 'INSERT', 'DELETE'],
+  audit_logs: ['SELECT', 'INSERT'],
   document_registry: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
+  consent_versions: ['SELECT'],
 });
 
 const CHECKED_PRIVILEGES = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'];

@@ -31,6 +31,8 @@ describe('0442 privilégios de evidência do runtime', () => {
       'apr_logs',
       'apr_approval_records',
       'dds_approval_records',
+      'forensic_trail_events',
+      'rdo_audit_events',
       'document_registry_versions',
       'privacy_request_events',
       'risk_history',
@@ -39,13 +41,14 @@ describe('0442 privilégios de evidência do runtime', () => {
     ]) {
       expect(sql).toContain(`'${table}'`);
     }
+    expect(sql).toContain("'consent_versions'");
   });
 
   it('preserva apenas as mutações usadas pelos serviços de estado', async () => {
     const sql = (await readStatements(migration)).join('\n');
 
     expect(sql).toContain(
-      'REVOKE UPDATE, TRUNCATE ON TABLE public.audit_logs FROM sgs_app',
+      'REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.audit_logs FROM sgs_app',
     );
     expect(sql).toContain(
       'REVOKE DELETE, TRUNCATE ON TABLE public.pdf_integrity_records FROM sgs_app',
@@ -55,6 +58,9 @@ describe('0442 privilégios de evidência do runtime', () => {
     );
     expect(sql).toContain(
       'REVOKE TRUNCATE ON TABLE public.document_registry FROM sgs_app',
+    );
+    expect(sql).toContain(
+      'REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.consent_versions FROM sgs_app',
     );
   });
 

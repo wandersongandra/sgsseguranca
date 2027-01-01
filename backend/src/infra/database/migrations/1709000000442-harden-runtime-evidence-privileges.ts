@@ -42,6 +42,8 @@ export class HardenRuntimeEvidencePrivileges1709000000442
           'apr_logs',
           'apr_approval_records',
           'dds_approval_records',
+          'forensic_trail_events',
+          'rdo_audit_events',
           'document_registry_versions',
           'privacy_request_events',
           'risk_history',
@@ -63,7 +65,14 @@ export class HardenRuntimeEvidencePrivileges1709000000442
 
         -- audit_logs é expurgado pelo job de retenção, mas não é editado.
         IF to_regclass('public.audit_logs') IS NOT NULL THEN
-          REVOKE UPDATE, TRUNCATE ON TABLE public.audit_logs FROM sgs_app;
+          REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.audit_logs FROM sgs_app;
+        END IF;
+
+        -- consent_versions é catálogo imutável para o runtime. A restauração
+        -- privilegiada usa sgs_admin; sgs_app só precisa consultar versões.
+        IF to_regclass('public.consent_versions') IS NOT NULL THEN
+          GRANT SELECT ON TABLE public.consent_versions TO sgs_app;
+          REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.consent_versions FROM sgs_app;
         END IF;
 
         -- pdf_integrity_records usa upsert por hash; UPDATE é necessário para
@@ -113,6 +122,8 @@ export class HardenRuntimeEvidencePrivileges1709000000442
           'apr_logs',
           'apr_approval_records',
           'dds_approval_records',
+          'forensic_trail_events',
+          'rdo_audit_events',
           'document_registry_versions',
           'privacy_request_events',
           'risk_history',
@@ -122,23 +133,23 @@ export class HardenRuntimeEvidencePrivileges1709000000442
         LOOP
           IF to_regclass(format('public.%I', table_name)) IS NOT NULL THEN
             EXECUTE format(
-              'GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.%I TO sgs_app',
+              'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.%I TO sgs_app',
               table_name
             );
           END IF;
         END LOOP;
 
         IF to_regclass('public.audit_logs') IS NOT NULL THEN
-          GRANT UPDATE, TRUNCATE ON TABLE public.audit_logs TO sgs_app;
+          GRANT UPDATE, DELETE ON TABLE public.audit_logs TO sgs_app;
         END IF;
         IF to_regclass('public.pdf_integrity_records') IS NOT NULL THEN
-          GRANT DELETE, TRUNCATE ON TABLE public.pdf_integrity_records TO sgs_app;
+          GRANT DELETE ON TABLE public.pdf_integrity_records TO sgs_app;
         END IF;
         IF to_regclass('public.signatures') IS NOT NULL THEN
-          GRANT DELETE, TRUNCATE ON TABLE public.signatures TO sgs_app;
+          GRANT DELETE ON TABLE public.signatures TO sgs_app;
         END IF;
-        IF to_regclass('public.document_registry') IS NOT NULL THEN
-          GRANT TRUNCATE ON TABLE public.document_registry TO sgs_app;
+        IF to_regclass('public.consent_versions') IS NOT NULL THEN
+          GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.consent_versions TO sgs_app;
         END IF;
       END
       $privileges$

@@ -410,7 +410,10 @@ guard de deploy. `TRUNCATE` não é permitido em nenhuma das tabelas.
 | `user_consents` | `SELECT`, `INSERT` | Aceite e revogação criam nova linha; a anonimização LGPD usa função governada. |
 | `signatures` | `SELECT`, `INSERT`, `UPDATE` | A remoção é lógica (`deleted_at`); exclusão física é proibida. |
 | `pt_prorrogacoes` | `SELECT`, `INSERT` | Prorrogações NR-33 são fatos append-only. |
-| `audit_logs` | `SELECT`, `INSERT`, `DELETE` | O job de retenção expurga logs vencidos; edição e `TRUNCATE` são proibidos. |
+| `audit_logs` | `SELECT`, `INSERT` | O job de retenção expurga logs vencidos com `sgs_admin`; o runtime não edita, exclui nem usa `TRUNCATE`. |
+| `forensic_trail_events` | `SELECT`, `INSERT` | Trilha forense append-only; UPDATE, DELETE e TRUNCATE são proibidos para `sgs_app`. |
+| `rdo_audit_events` | `SELECT`, `INSERT` | Eventos de RDO append-only; UPDATE, DELETE e TRUNCATE são proibidos para `sgs_app`. |
+| `consent_versions` | `SELECT` | Catálogo imutável de versões; restauração é exclusiva de `sgs_admin`. |
 | `document_registry` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Estado atual do registro governado, alterado em transação pelo serviço. |
 
 O guard consulta `has_table_privilege` após as migrations e interrompe o deploy
