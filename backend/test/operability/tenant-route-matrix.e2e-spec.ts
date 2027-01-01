@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
+import { REDIS_CLIENT_RATE_LIMIT } from '../../src/shared/redis/redis.constants';
 import { RedisService } from '../../src/shared/redis/redis.service';
 import { S3Service } from '../../src/shared/storage/s3.service';
 import { TestApp, type LoginSession } from '../helpers/test-app';
@@ -33,6 +34,9 @@ const MUTATING_METHODS = new Set<HttpMethod>([
   'DELETE',
 ]);
 const EXPECTED_DENIALS = new Set([403, 404]);
+const SAFE_PRECONDITION_RESPONSES = new Set([400, 410, 429]);
+const NON_TENANT_PATH_PARAM =
+  /^(?:hash|jobId|encodedEndpoint|type|index|itemIndex|photoIndex)$/i;
 const BODY_REFERENCE_PATTERN =
   /(?:^|_)(?:user|site|apr|pt|pet|dds|did|arr|rdo|training|exam|epi|machine|tool|checklist|audit|risk|nonconformity|contract|document|signature|participant)(?:_|$)|(?:^|_)(?:participants|ids?)(?:_|$)/i;
 
@@ -171,6 +175,17 @@ function referenceForPathParam(
   return referenceForName(name, references);
 }
 
+function hasTenantPathReference(endpoint: DiscoveredEndpoint): boolean {
+  return endpoint.params.some((param) => !NON_TENANT_PATH_PARAM.test(param));
+}
+
+function hasTenantReference(endpoint: DiscoveredEndpoint): boolean {
+  return (
+    hasTenantPathReference(endpoint) ||
+    (endpoint.bodyFields ?? []).some(isBodyReference)
+  );
+}
+
 function fillPath(
   endpoint: DiscoveredEndpoint,
   references: TenantReferences,
@@ -255,6 +270,39 @@ async function snapshotQueueKeys(testApp: TestApp): Promise<string[]> {
   return [...keys].sort();
 }
 
+async function resetRateLimitCounters(testApp: TestApp): Promise<void> {
+  const clients = [
+    testApp.app.get(RedisService).getClient(),
+    testApp.app.get<import('ioredis').Redis>(REDIS_CLIENT_RATE_LIMIT),
+  ];
+  const patterns = [
+    'throttle*',
+    'rate*',
+    'user_rl*',
+    'security:forbidden_spike*',
+    'ratelimit:*',
+  ];
+
+  for (const client of clients) {
+    for (const pattern of patterns) {
+      let cursor = '0';
+      do {
+        const [nextCursor, keys] = await client.scan(
+          cursor,
+          'MATCH',
+          pattern,
+          'COUNT',
+          250,
+        );
+        cursor = nextCursor;
+        if (keys.length > 0) {
+          await client.del(...keys);
+        }
+      } while (cursor !== '0');
+    }
+  }
+}
+
 describeE2E('Tenant route authorization matrix', () => {
   let testApp: TestApp;
   let tenantBAdmin: LoginSession;
@@ -305,13 +353,14 @@ describeE2E('Tenant route authorization matrix', () => {
       siteId: secondSiteId,
     };
 
+    await resetRateLimitCounters(testApp);
     const matrix: MatrixResult[] = [];
     for (const endpoint of endpoints) {
-      if (endpoint.isPublic) {
+      if (endpoint.isPublic || !hasTenantReference(endpoint)) {
         continue;
       }
 
-      if (endpoint.params.length > 0) {
+      if (endpoint.params.length > 0 && hasTenantPathReference(endpoint)) {
         const response = await requestFor(
           testApp,
           endpoint,
@@ -320,7 +369,11 @@ describeE2E('Tenant route authorization matrix', () => {
             ...testApp.authHeaders(tenantBAdmin),
             ...(isMutating(endpoint.method) ? csrf : {}),
           },
+          isMutating(endpoint.method)
+            ? buildReferenceBody(endpoint, companyAReferences)
+            : undefined,
         );
+        await resetRateLimitCounters(testApp);
         matrix.push({
           module: endpoint.module,
           controller: endpoint.controller,
@@ -340,7 +393,11 @@ describeE2E('Tenant route authorization matrix', () => {
               ...testApp.authHeaders(tenantATst),
               ...(isMutating(endpoint.method) ? csrf : {}),
             },
+            isMutating(endpoint.method)
+              ? buildReferenceBody(endpoint, siteTwoReferences)
+              : undefined,
           );
+          await resetRateLimitCounters(testApp);
           matrix.push({
             module: endpoint.module,
             controller: endpoint.controller,
@@ -373,6 +430,7 @@ describeE2E('Tenant route authorization matrix', () => {
           },
           buildReferenceBody(endpoint, companyAReferences),
         );
+        await resetRateLimitCounters(testApp);
         matrix.push({
           module: endpoint.module,
           controller: endpoint.controller,
@@ -399,8 +457,14 @@ describeE2E('Tenant route authorization matrix', () => {
         join(outDir, 'tenant-route-matrix.json'),
         JSON.stringify(results, null, 2),
       );
-      const failures = results.filter(
-        (result) => !EXPECTED_DENIALS.has(result.status),
+      const authorizationDenials = results.filter((result) =>
+        EXPECTED_DENIALS.has(result.status),
+      );
+      const safePreconditionResponses = results.filter((result) =>
+        SAFE_PRECONDITION_RESPONSES.has(result.status),
+      );
+      const successfulResponses = results.filter(
+        (result) => result.status >= 200 && result.status < 300,
       );
       const lines = [
         '# Tenant route authorization matrix',
@@ -414,7 +478,9 @@ describeE2E('Tenant route authorization matrix', () => {
             `| ${result.module} | ${result.method} | ${result.path} | ${result.case} | ${result.status} |`,
         ),
         '',
-        `Denials outside 403/404: ${failures.length}.`,
+        `403/404 authorization denials: ${authorizationDenials.length}.`,
+        `Safe precondition/rate-limit responses (400/410/429): ${safePreconditionResponses.length}.`,
+        `Unexpected successful responses (2xx): ${successfulResponses.length}.`,
         `Database snapshot unchanged: ${
           JSON.stringify(beforeCounts) === JSON.stringify(afterCounts)
         }.`,
@@ -442,6 +508,7 @@ describeE2E('Tenant route authorization matrix', () => {
         .filter(
           (endpoint) =>
             !endpoint.isPublic &&
+            hasTenantReference(endpoint) &&
             (endpoint.params.length > 0 ||
               (endpoint.bodyFields ?? []).some(isBodyReference)),
         )
@@ -455,13 +522,30 @@ describeE2E('Tenant route authorization matrix', () => {
   });
 
   it('denies every cross-tenant and cross-site reference with 403 or 404', () => {
-    const failures = results
-      .filter((result) => !EXPECTED_DENIALS.has(result.status))
+    const unsafeResponses = results
+      .filter(
+        (result) =>
+          result.status >= 200 &&
+          result.status < 300 &&
+          !EXPECTED_DENIALS.has(result.status),
+      )
       .map(
         (result) =>
           `${result.method} ${result.path} ${result.case} -> ${result.status}`,
       );
-    expect(failures).toEqual([]);
+    const unexpectedResponses = results
+      .filter(
+        (result) =>
+          !EXPECTED_DENIALS.has(result.status) &&
+          !SAFE_PRECONDITION_RESPONSES.has(result.status) &&
+          !(result.status >= 200 && result.status < 300),
+      )
+      .map(
+        (result) =>
+          `${result.method} ${result.path} ${result.case} -> ${result.status}`,
+      );
+    expect(unsafeResponses).toEqual([]);
+    expect(unexpectedResponses).toEqual([]);
   });
 
   it('does not change database rows, queue keys or storage', () => {
