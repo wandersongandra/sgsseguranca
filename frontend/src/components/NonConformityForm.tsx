@@ -1,13 +1,13 @@
-'use client';
+"use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { useForm } from 'react-hook-form';
-import type { FieldErrors } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import * as z from 'zod';
-import { Save, Plus, Loader2, Camera, ShieldAlert } from 'lucide-react';
-import { toast } from 'sonner';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useForm } from "react-hook-form";
+import type { FieldErrors } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import * as z from "zod";
+import { Save, Plus, Loader2, Camera, ShieldAlert } from "lucide-react";
+import { toast } from "sonner";
 import {
   NC_STATUS_LABEL,
   type NonConformity,
@@ -15,70 +15,75 @@ import {
   nonConformitiesService,
   normalizeNcStatus,
   parseGovernedNcAttachmentReference,
-} from '@/services/nonConformitiesService';
-import { sitesService, Site } from '@/services/sitesService';
+} from "@/services/nonConformitiesService";
+import { sitesService, Site } from "@/services/sitesService";
 import {
   formatCatalogOptionLabel,
   mergeSelectedRemovedOption,
   useRhfSelectReconciliation,
-} from '@/lib/removedCatalogOptions';
-import { getFormErrorMessage } from '@/lib/error-handler';
-import { logger } from '@/lib/logger';
-import { readSophieNcPreview, SophieNcPreview } from '@/lib/sophie-draft-storage';
-import { useAuth } from '@/context/AuthContext';
-import { Permission } from '@/lib/permissions';
-import { selectedTenantStore } from '@/lib/selectedTenantStore';
-import { sessionStore } from '@/lib/sessionStore';
-import { toInputDateValue } from '@/lib/date/safeFormat';
-import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
-import Image from 'next/image';
-import { isSafeImagePreviewUrl } from '@/lib/security/is-safe-image-preview-url';
+} from "@/lib/removedCatalogOptions";
+import { getFormErrorMessage } from "@/lib/error-handler";
+import { logger } from "@/lib/logger";
+import { readSophieNcPreview, SophieNcPreview } from "@/lib/sophie-draft-storage";
+import { useAuth } from "@/context/AuthContext";
+import { Permission } from "@/lib/permissions";
+import { selectedTenantStore } from "@/lib/selectedTenantStore";
+import { sessionStore } from "@/lib/sessionStore";
+import { toInputDateValue } from "@/lib/date/safeFormat";
+import { getBrazilDateKey } from "@/lib/date/brazilCivilDate";
+import Image from "next/image";
+import { isSafeImagePreviewUrl } from "@/lib/security/is-safe-image-preview-url";
 import {
   openSafeExternalUrlInNewTab,
   safeExternalArtifactUrl,
-} from '@/lib/security/safe-external-url';
-import { PageHeader } from '@/components/layout';
-import { InlineLoadingState } from '@/components/ui/state';
-import { StatusPill } from '@/components/ui/status-pill';
-import { Button } from '@/components/ui/button';
-import { InlineCallout } from '@/components/ui/inline-callout';
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
-import { Select } from '@/components/ui/select';
-import { ModalBody, ModalFooter, ModalFrame, ModalHeader } from '@/components/ui/modal-frame';
-import { useFormAutosave } from '@/hooks/useFormAutosave';
+} from "@/lib/security/safe-external-url";
+import { PageHeader } from "@/components/layout";
+import { InlineLoadingState } from "@/components/ui/state";
+import { StatusPill } from "@/components/ui/status-pill";
+import { Button } from "@/components/ui/button";
+import { InlineCallout } from "@/components/ui/inline-callout";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Select } from "@/components/ui/select";
+import {
+  ModalBody,
+  ModalFooter,
+  ModalFrame,
+  ModalHeader,
+} from "@/components/ui/modal-frame";
+import { useFormAutosave } from "@/hooks/useFormAutosave";
 import {
   assertNonConformityActionAvailable,
   type NonConformityOfflineAction,
-} from '@/lib/offline-capabilities';
+} from "@/lib/offline-capabilities";
 
 const nonConformitySchema = z.object({
-  codigo_nc: z.string().min(1, 'O código é obrigatório'),
-  tipo: z.string().min(1, 'O tipo é obrigatório'),
+  codigo_nc: z.string().min(1, "O código é obrigatório"),
+  tipo: z.string().min(1, "O tipo é obrigatório"),
   tipo_categoria: z.string().optional(),
   tipo_subcategoria: z.string().optional(),
   data_identificacao: z.string(),
   site_id: z.string().optional(),
-  local_setor_area: z.string().min(1, 'O local/setor/área é obrigatório'),
+  local_setor_area: z.string().min(1, "O local/setor/área é obrigatório"),
   checklist_id: z.string().optional(),
-  atividade_envolvida: z.string().min(1, 'A atividade é obrigatória'),
-  responsavel_area: z.string().min(1, 'O responsável é obrigatório'),
-  auditor_responsavel: z.string().min(1, 'O auditor é obrigatório'),
+  atividade_envolvida: z.string().min(1, "A atividade é obrigatória"),
+  responsavel_area: z.string().min(1, "O responsável é obrigatório"),
+  auditor_responsavel: z.string().min(1, "O auditor é obrigatório"),
   classificacao: z.array(z.string()).optional(),
-  descricao: z.string().min(1, 'A descrição é obrigatória'),
-  evidencia_observada: z.string().min(1, 'A evidência é obrigatória'),
-  condicao_insegura: z.string().min(1, 'A condição insegura é obrigatória'),
+  descricao: z.string().min(1, "A descrição é obrigatória"),
+  evidencia_observada: z.string().min(1, "A evidência é obrigatória"),
+  condicao_insegura: z.string().min(1, "A condição insegura é obrigatória"),
   ato_inseguro: z.string().optional(),
-  requisito_nr: z.string().min(1, 'A NR é obrigatória'),
-  requisito_item: z.string().min(1, 'O item é obrigatório'),
+  requisito_nr: z.string().min(1, "A NR é obrigatória"),
+  requisito_item: z.string().min(1, "O item é obrigatório"),
   requisito_procedimento: z.string().optional(),
   requisito_politica: z.string().optional(),
   risco_categoria: z.string().optional(),
   risco_fonte: z.string().optional(),
-  risco_perigo: z.string().min(1, 'O perigo é obrigatório'),
-  risco_associado: z.string().min(1, 'O risco é obrigatório'),
+  risco_perigo: z.string().min(1, "O perigo é obrigatório"),
+  risco_associado: z.string().min(1, "O risco é obrigatório"),
   risco_consequencias: z.array(z.string()).optional(),
-  risco_nivel: z.string().min(1, 'O nível de risco é obrigatório'),
+  risco_nivel: z.string().min(1, "O nível de risco é obrigatório"),
   causa: z.array(z.string()).optional(),
   causa_outro: z.string().optional(),
   acao_imediata_descricao: z.string().optional(),
@@ -101,7 +106,7 @@ const nonConformitySchema = z.object({
   fotos_verificacao: z.array(z.string()).optional(),
   verificacao_data: z.string().optional(),
   verificacao_responsavel: z.string().optional(),
-  status: z.string().min(1, 'O status é obrigatório'),
+  status: z.string().min(1, "O status é obrigatório"),
   observacoes_gerais: z.string().optional(),
   anexos: z
     .array(
@@ -109,7 +114,7 @@ const nonConformitySchema = z.object({
         // Registros antigos podem conter referências que não usam o formato
         // governado atual. Eles são somente preservados durante a edição e
         // nunca podem ser criados pelo formulário.
-        url: z.string().min(1, 'Informe o anexo'),
+        url: z.string().min(1, "Informe o anexo"),
       }),
     )
     .optional(),
@@ -124,13 +129,17 @@ const MAX_CAPTURE_DIMENSION = 1600;
 
 type NonConformityAttachmentFormValue = { url: string };
 
-function getGovernedAttachmentReferences(attachments?: Array<{ url: string }> | null): string[] {
+function getGovernedAttachmentReferences(
+  attachments?: Array<{ url: string }> | null,
+): string[] {
   return (attachments || [])
     .map((attachment) => attachment.url)
     .filter((url) => Boolean(parseGovernedNcAttachmentReference(url)));
 }
 
-function getLegacyAttachmentReferences(attachments?: string[] | null): string[] {
+function getLegacyAttachmentReferences(
+  attachments?: string[] | null,
+): string[] {
   return (attachments || [])
     .filter((url) => url.trim().length > 0)
     .filter((url) => !parseGovernedNcAttachmentReference(url));
@@ -139,7 +148,9 @@ function getLegacyAttachmentReferences(attachments?: string[] | null): string[] 
 export function toNcAttachmentFormValues(
   attachments?: string[] | null,
 ): NonConformityAttachmentFormValue[] {
-  return (attachments || []).filter((url) => url.trim().length > 0).map((url) => ({ url }));
+  return (attachments || [])
+    .filter((url) => url.trim().length > 0)
+    .map((url) => ({ url }));
 }
 
 /**
@@ -154,7 +165,8 @@ export function getNcAttachmentReferencesForSave(
     .map((attachment) => attachment.url)
     .filter(
       (url) =>
-        Boolean(parseGovernedNcAttachmentReference(url)) || legacyAttachmentReferences.has(url),
+        Boolean(parseGovernedNcAttachmentReference(url)) ||
+        legacyAttachmentReferences.has(url),
     );
 }
 
@@ -180,11 +192,11 @@ export function isCurrentNcAttachmentContext(
 function createDefaultNonConformityFormValues(prefilledChecklistId: string) {
   return {
     data_identificacao: getBrazilDateKey(),
-    tipo: 'Menor',
-    risco_nivel: 'Baixo',
+    tipo: "Menor",
+    risco_nivel: "Baixo",
     status: NcStatus.ABERTA,
-    acao_imediata_status: 'Não implementada',
-    verificacao_resultado: 'Não',
+    acao_imediata_status: "Não implementada",
+    verificacao_resultado: "Não",
     classificacao: [],
     risco_consequencias: [],
     causa: [],
@@ -198,15 +210,13 @@ interface NonConformityFormProps {
 }
 
 function isImageAttachment(url?: string) {
-  const normalized = String(url || '')
-    .trim()
-    .toLowerCase();
+  const normalized = String(url || "").trim().toLowerCase();
   return (
-    normalized.endsWith('.png') ||
-    normalized.endsWith('.jpg') ||
-    normalized.endsWith('.jpeg') ||
-    normalized.endsWith('.webp') ||
-    normalized.endsWith('.gif')
+    normalized.endsWith(".png") ||
+    normalized.endsWith(".jpg") ||
+    normalized.endsWith(".jpeg") ||
+    normalized.endsWith(".webp") ||
+    normalized.endsWith(".gif")
   );
 }
 
@@ -216,27 +226,27 @@ function shouldRenderInlineImagePreview(url?: string) {
 
 function resolveActionPriorityClass(priority?: string) {
   switch (priority) {
-    case 'critical':
-      return 'border-[var(--ds-color-danger-border)] bg-[var(--ds-color-danger-subtle)] text-[var(--ds-color-danger)]';
-    case 'high':
-      return 'border-[var(--ds-color-warning-border)] bg-[var(--ds-color-warning-subtle)] text-[var(--ds-color-warning)]';
-    case 'medium':
-      return 'border-[var(--ds-color-info-border)] bg-[var(--ds-color-info-subtle)] text-[var(--ds-color-info)]';
+    case "critical":
+      return "border-[var(--ds-color-danger-border)] bg-[var(--ds-color-danger-subtle)] text-[var(--ds-color-danger)]";
+    case "high":
+      return "border-[var(--ds-color-warning-border)] bg-[var(--ds-color-warning-subtle)] text-[var(--ds-color-warning)]";
+    case "medium":
+      return "border-[var(--ds-color-info-border)] bg-[var(--ds-color-info-subtle)] text-[var(--ds-color-info)]";
     default:
-      return 'border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-muted)] text-[var(--ds-color-text-secondary)]';
+      return "border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-muted)] text-[var(--ds-color-text-secondary)]";
   }
 }
 
 function resolveRiskLevelClass(riskLevel?: string) {
   switch (riskLevel) {
-    case 'Crítico':
-      return 'border-[var(--ds-color-danger-border)] bg-[var(--ds-color-danger-subtle)] text-[var(--ds-color-danger)]';
-    case 'Alto':
-      return 'border-[var(--ds-color-warning-border)] bg-[var(--ds-color-warning-subtle)] text-[var(--ds-color-warning)]';
-    case 'Médio':
-      return 'border-[var(--ds-color-info-border)] bg-[var(--ds-color-info-subtle)] text-[var(--ds-color-info)]';
+    case "Crítico":
+      return "border-[var(--ds-color-danger-border)] bg-[var(--ds-color-danger-subtle)] text-[var(--ds-color-danger)]";
+    case "Alto":
+      return "border-[var(--ds-color-warning-border)] bg-[var(--ds-color-warning-subtle)] text-[var(--ds-color-warning)]";
+    case "Médio":
+      return "border-[var(--ds-color-info-border)] bg-[var(--ds-color-info-subtle)] text-[var(--ds-color-info)]";
     default:
-      return 'border-[var(--ds-color-success-border)] bg-[var(--ds-color-success-subtle)] text-[var(--ds-color-success)]';
+      return "border-[var(--ds-color-success-border)] bg-[var(--ds-color-success-subtle)] text-[var(--ds-color-success)]";
   }
 }
 
@@ -254,8 +264,7 @@ function nullsToUndefined<T extends Record<string, unknown>>(obj: T): T {
 export function NonConformityForm({ id }: NonConformityFormProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const prefilledChecklistId =
-    searchParams.get('checklist_id') || searchParams.get('source_reference') || '';
+  const prefilledChecklistId = searchParams.get("checklist_id") || searchParams.get("source_reference") || "";
   const { hasPermission } = useAuth();
   const canManageNc = hasPermission(Permission.CAN_MANAGE_NC);
   const [loading, setLoading] = useState(false);
@@ -266,15 +275,18 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
   const [storedSite, setStoredSite] = useState<Site | null>(null);
   const [sitesLoadedCompanyId, setSitesLoadedCompanyId] = useState<string | null>(null);
   const [activeCompanyId, setActiveCompanyId] = useState(
-    () => selectedTenantStore.get()?.companyId || sessionStore.get()?.companyId || '',
+    () => selectedTenantStore.get()?.companyId || sessionStore.get()?.companyId || "",
   );
   const [loadedStatus, setLoadedStatus] = useState<NcStatus | null>(null);
   const [generatingFinalPdf, setGeneratingFinalPdf] = useState(false);
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
   const [sophiePreview, setSophiePreview] = useState<SophieNcPreview | null>(null);
-  const [uploadingGovernedAttachment, setUploadingGovernedAttachment] = useState(false);
-  const [removingAttachmentIndex, setRemovingAttachmentIndex] = useState<number | null>(null);
+  const [uploadingGovernedAttachment, setUploadingGovernedAttachment] =
+    useState(false);
+  const [removingAttachmentIndex, setRemovingAttachmentIndex] = useState<
+    number | null
+  >(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const cameraCancelButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -284,7 +296,9 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
   const tenantGenerationRef = useRef(0);
   const attachmentMutationRequestIdRef = useRef(0);
   const legacyAttachmentReferencesRef = useRef<ReadonlySet<string>>(new Set());
-  const pendingLegacyAttachmentRemovalsRef = useRef<ReadonlySet<string>>(new Set());
+  const pendingLegacyAttachmentRemovalsRef = useRef<ReadonlySet<string>>(
+    new Set(),
+  );
 
   const {
     register,
@@ -298,36 +312,48 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
     formState: { errors, isValid, isSubmitting },
   } = useForm<NonConformityFormData>({
     resolver: zodResolver(nonConformitySchema),
-    mode: 'onBlur',
-    reValidateMode: 'onBlur',
+    mode: "onBlur",
+    reValidateMode: "onBlur",
     defaultValues: createDefaultNonConformityFormValues(prefilledChecklistId),
   });
 
-  const watchedSiteId = watch('site_id');
+  const watchedSiteId = watch("site_id");
   const selectableSites = useMemo(
     () =>
       mergeSelectedRemovedOption(
         sites,
         storedSite,
         watchedSiteId,
-        Boolean(activeCompanyId && sitesLoadedCompanyId === activeCompanyId),
+        Boolean(
+          activeCompanyId && sitesLoadedCompanyId === activeCompanyId,
+        ),
         { companyId: activeCompanyId },
       ),
     [activeCompanyId, sites, sitesLoadedCompanyId, storedSite, watchedSiteId],
   );
-  useRhfSelectReconciliation('site_id', selectableSites, getValues, setValue, !fetching);
+  useRhfSelectReconciliation(
+    "site_id",
+    selectableSites,
+    getValues,
+    setValue,
+    !fetching,
+  );
 
-  const watchedAnexos = watch('anexos') || [];
+  const watchedAnexos = watch("anexos") || [];
   const isClosedNc = loadedStatus === NcStatus.ENCERRADA;
-  const isMutatingAttachments = uploadingGovernedAttachment || removingAttachmentIndex !== null;
+  const isMutatingAttachments =
+    uploadingGovernedAttachment || removingAttachmentIndex !== null;
 
   const setAttachmentFormValues = (attachments: string[]) => {
-    legacyAttachmentReferencesRef.current = new Set(getLegacyAttachmentReferences(attachments));
+    legacyAttachmentReferencesRef.current = new Set(
+      getLegacyAttachmentReferences(attachments),
+    );
     setValue(
-      'anexos',
+      "anexos",
       toNcAttachmentFormValues(
         attachments.filter(
-          (attachment) => !pendingLegacyAttachmentRemovalsRef.current.has(attachment),
+          (attachment) =>
+            !pendingLegacyAttachmentRemovalsRef.current.has(attachment),
         ),
       ),
       { shouldDirty: false, shouldValidate: true },
@@ -345,16 +371,21 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
   };
   const { hasDraft, restoreDraft, discardDraft, clearDraft } =
     useFormAutosave<NonConformityFormData>({
-      formId: `${activeCompanyId || 'session'}.${id ? `edit-${id}` : 'new-nc'}`,
+      formId: `${activeCompanyId || "session"}.${id ? `edit-${id}` : "new-nc"}`,
       currentValues: autosaveValues,
       enabled: canManageNc && online && !isClosedNc,
       onRestore: (draft) => {
-        const legacyAttachments = Array.from(legacyAttachmentReferencesRef.current).filter(
-          (attachment) => !pendingLegacyAttachmentRemovalsRef.current.has(attachment),
+        const legacyAttachments = Array.from(
+          legacyAttachmentReferencesRef.current,
+        ).filter(
+          (attachment) =>
+            !pendingLegacyAttachmentRemovalsRef.current.has(attachment),
         );
         reset({
           ...draft,
-          status: id ? (loadedStatus ?? normalizeNcStatus(draft.status)) : NcStatus.ABERTA,
+          status: id
+            ? loadedStatus ?? normalizeNcStatus(draft.status)
+            : NcStatus.ABERTA,
           anexos: toNcAttachmentFormValues([
             ...legacyAttachments,
             ...getGovernedAttachmentReferences(draft.anexos),
@@ -368,11 +399,11 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
   useEffect(() => {
     const updateOnlineStatus = () => setOnline(navigator.onLine);
     updateOnlineStatus();
-    window.addEventListener('online', updateOnlineStatus);
-    window.addEventListener('offline', updateOnlineStatus);
+    window.addEventListener("online", updateOnlineStatus);
+    window.addEventListener("offline", updateOnlineStatus);
     return () => {
-      window.removeEventListener('online', updateOnlineStatus);
-      window.removeEventListener('offline', updateOnlineStatus);
+      window.removeEventListener("online", updateOnlineStatus);
+      window.removeEventListener("offline", updateOnlineStatus);
     };
   }, []);
 
@@ -381,14 +412,15 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
       assertNonConformityActionAvailable(action, online);
       return null;
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Esta ação exige conexão.';
+      const message = error instanceof Error ? error.message : "Esta ação exige conexão.";
       toast.error(message);
       return message;
     }
   };
 
   const releaseCamera = useCallback(() => {
-    const stream = cameraStreamRef.current || (videoRef.current?.srcObject as MediaStream | null);
+    const stream = cameraStreamRef.current ||
+      (videoRef.current?.srcObject as MediaStream | null);
     stream?.getTracks().forEach((track) => track.stop());
     cameraStreamRef.current = null;
     if (videoRef.current) {
@@ -404,32 +436,28 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
 
   const startCamera = async () => {
     if (!id) {
-      toast.info(
-        'Salve a não conformidade primeiro para capturar e enviar a foto ao storage oficial.',
-      );
+      toast.info("Salve a não conformidade primeiro para capturar e enviar a foto ao storage oficial.");
       return;
     }
     if (!canManageNc || isClosedNc) {
-      toast.error(
-        'Não é possível anexar evidências a uma não conformidade em modo somente leitura.',
-      );
+      toast.error("Não é possível anexar evidências a uma não conformidade em modo somente leitura.");
       return;
     }
-    if (requireNcAction('upload')) return;
+    if (requireNcAction("upload")) return;
     if (!navigator.mediaDevices?.getUserMedia) {
-      toast.error('A câmera não é suportada neste navegador.');
+      toast.error("A câmera não é suportada neste navegador.");
       return;
     }
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' },
+        video: { facingMode: "environment" },
       });
       cameraStreamRef.current = stream;
       setCameraReady(false);
       setIsCameraOpen(true);
     } catch {
-      toast.error('Não foi possível acessar a câmera.');
+      toast.error("Não foi possível acessar a câmera.");
     }
   };
 
@@ -451,21 +479,20 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
 
   const uploadGovernedAttachment = async (
     file: File,
-    source: 'arquivo' | 'foto',
+    source: "arquivo" | "foto",
   ): Promise<boolean> => {
     if (!id) {
-      toast.info('Salve a não conformidade primeiro para anexar evidências no storage oficial.');
+      toast.info("Salve a não conformidade primeiro para anexar evidências no storage oficial.");
       return false;
     }
     if (!canManageNc || isClosedNc) {
-      toast.error(
-        'Não é possível anexar evidências a uma não conformidade em modo somente leitura.',
-      );
+      toast.error("Não é possível anexar evidências a uma não conformidade em modo somente leitura.");
       return false;
     }
-    if (requireNcAction('upload')) return false;
+    if (requireNcAction("upload")) return false;
 
-    const attachmentMutationRequestId = attachmentMutationRequestIdRef.current + 1;
+    const attachmentMutationRequestId =
+      attachmentMutationRequestIdRef.current + 1;
     attachmentMutationRequestIdRef.current = attachmentMutationRequestId;
     const uploadContext = {
       tenantGeneration: tenantGenerationRef.current,
@@ -488,7 +515,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
       if (!canApplyUploadResult()) {
         if (!isSameUploadContext()) {
           toast.info(
-            'O anexo foi salvo no contexto anterior e não será exibido nesta tela após a troca de empresa ou de registro.',
+            "O anexo foi salvo no contexto anterior e não será exibido nesta tela após a troca de empresa ou de registro.",
           );
         }
         return false;
@@ -496,18 +523,18 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
 
       setAttachmentFormValues(result.attachments);
       toast.success(
-        source === 'foto'
-          ? 'Foto capturada e salva no storage oficial.'
-          : 'Anexo governado salvo com sucesso.',
+        source === "foto"
+          ? "Foto capturada e salva no storage oficial."
+          : "Anexo governado salvo com sucesso.",
       );
       if (result.message) {
         toast.info(result.message);
       }
       return true;
     } catch (error) {
-      logger.error('Erro ao anexar evidência governada:', error);
+      logger.error("Erro ao anexar evidência governada:", error);
       if (canApplyUploadResult()) {
-        toast.error('Não foi possível salvar o anexo governado.');
+        toast.error("Não foi possível salvar o anexo governado.");
       }
       return false;
     } finally {
@@ -523,13 +550,14 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
     }
     if (!canManageNc || isClosedNc) {
       toast.error(
-        'Não é possível remover evidências de uma não conformidade em modo somente leitura.',
+        "Não é possível remover evidências de uma não conformidade em modo somente leitura.",
       );
       return;
     }
-    if (requireNcAction('remove')) return;
+    if (requireNcAction("remove")) return;
 
-    const attachmentMutationRequestId = attachmentMutationRequestIdRef.current + 1;
+    const attachmentMutationRequestId =
+      attachmentMutationRequestIdRef.current + 1;
     attachmentMutationRequestIdRef.current = attachmentMutationRequestId;
     const mutationContext = {
       tenantGeneration: tenantGenerationRef.current,
@@ -558,26 +586,29 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
       );
       if (persistedIndex < 0) {
         toast.warning(
-          'Esse anexo já não está disponível para remoção. Recarregue a não conformidade.',
+          "Esse anexo já não está disponível para remoção. Recarregue a não conformidade.",
         );
         return;
       }
 
-      const result = await nonConformitiesService.removeAttachment(id, persistedIndex);
+      const result = await nonConformitiesService.removeAttachment(
+        id,
+        persistedIndex,
+      );
       if (!canApplyMutationResult()) {
         return;
       }
 
       setAttachmentFormValues(result.attachments);
-      if (result.storageCleanup === 'pending') {
+      if (result.storageCleanup === "pending") {
         toast.warning(result.message);
       } else {
         toast.success(result.message);
       }
     } catch (error) {
-      logger.error('Erro ao remover anexo governado:', error);
+      logger.error("Erro ao remover anexo governado:", error);
       if (canApplyMutationResult()) {
-        toast.error('Não foi possível remover o anexo governado.');
+        toast.error("Não foi possível remover o anexo governado.");
       }
     } finally {
       if (canApplyMutationResult()) {
@@ -601,16 +632,20 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
       url,
     ]);
     setValue(
-      'anexos',
-      watchedAnexos.filter((_attachment, attachmentIndex) => attachmentIndex !== index),
+      "anexos",
+      watchedAnexos.filter(
+        (_attachment, attachmentIndex) => attachmentIndex !== index,
+      ),
       { shouldDirty: true, shouldValidate: true },
     );
-    toast.info('Este anexo legado será removido quando a não conformidade for salva.');
+    toast.info(
+      "Este anexo legado será removido quando a não conformidade for salva.",
+    );
   };
 
   const capturePhoto = async () => {
     if (!cameraReady || !videoRef.current || !canvasRef.current) {
-      toast.info('Aguarde a prévia da câmera ficar pronta antes de capturar.');
+      toast.info("Aguarde a prévia da câmera ficar pronta antes de capturar.");
       return;
     }
 
@@ -620,71 +655,74 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
     const scale = Math.min(1, MAX_CAPTURE_DIMENSION / largestDimension);
     canvas.width = Math.round(video.videoWidth * scale);
     canvas.height = Math.round(video.videoHeight * scale);
-    const context = canvas.getContext('2d');
+    const context = canvas.getContext("2d");
     if (!context) {
-      toast.error('Não foi possível processar a foto capturada.');
+      toast.error("Não foi possível processar a foto capturada.");
       return;
     }
 
     context.drawImage(video, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob(resolve, 'image/jpeg', 0.8);
+      canvas.toBlob(resolve, "image/jpeg", 0.8);
     });
     if (!blob) {
-      toast.error('Não foi possível preparar a foto para o upload governado.');
+      toast.error("Não foi possível preparar a foto para o upload governado.");
       return;
     }
 
-    const file = new File([blob], `evidencia-nc-${Date.now()}.jpg`, {
-      type: blob.type || 'image/jpeg',
-    });
-    if (await uploadGovernedAttachment(file, 'foto')) {
+    const file = new File(
+      [blob],
+      `evidencia-nc-${Date.now()}.jpg`,
+      { type: blob.type || "image/jpeg" },
+    );
+    if (await uploadGovernedAttachment(file, "foto")) {
       stopCamera();
     }
   };
 
-  const handleGovernedAttachmentUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+  const handleGovernedAttachmentUpload = async (
+    event: ChangeEvent<HTMLInputElement>,
+  ) => {
     const file = event.target.files?.[0];
     if (!file) {
       return;
     }
 
     try {
-      await uploadGovernedAttachment(file, 'arquivo');
+      await uploadGovernedAttachment(file, "arquivo");
     } finally {
-      event.target.value = '';
+      event.target.value = "";
     }
   };
 
   const handleGenerateFinalPdf = async () => {
     if (!id) {
-      toast.info('Salve a não conformidade primeiro para gerar o PDF oficial.');
+      toast.info("Salve a não conformidade primeiro para gerar o PDF oficial.");
       return;
     }
     if (!canManageNc) {
-      toast.error('Você não tem permissão para gerar o PDF oficial desta NC.');
+      toast.error("Você não tem permissão para gerar o PDF oficial desta NC.");
       return;
     }
     if (loadedStatus !== NcStatus.ENCERRADA) {
-      toast.info('O PDF oficial só pode ser emitido após o encerramento da não conformidade.');
+      toast.info("O PDF oficial só pode ser emitido após o encerramento da não conformidade.");
       return;
     }
-    if (requireNcAction('generate-pdf')) return;
+    if (requireNcAction("generate-pdf")) return;
 
     try {
       setGeneratingFinalPdf(true);
       const access = await nonConformitiesService.generateFinalPdf(id);
       if (access.generated) {
-        toast.success('PDF oficial gerado com sucesso a partir dos dados da NC.');
+        toast.success("PDF oficial gerado com sucesso a partir dos dados da NC.");
       } else {
         toast.info(
-          access.message ||
-            'A não conformidade está encerrada; o PDF oficial já emitido não pode ser regenerado.',
+          access.message || "A não conformidade está encerrada; o PDF oficial já emitido não pode ser regenerado.",
         );
       }
     } catch (error) {
-      logger.error('Erro ao gerar PDF oficial da NC:', error);
-      toast.error('Não foi possível gerar o PDF oficial.');
+      logger.error("Erro ao gerar PDF oficial da NC:", error);
+      toast.error("Não foi possível gerar o PDF oficial.");
     } finally {
       setGeneratingFinalPdf(false);
     }
@@ -692,13 +730,15 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
 
   const handleOpenGovernedAttachment = async (_index: number, url: string) => {
     if (!id) {
-      toast.info('Salve a não conformidade primeiro para abrir anexos governados.');
+      toast.info(
+        "Salve a não conformidade primeiro para abrir anexos governados.",
+      );
       return;
     }
 
     const metadata = parseGovernedNcAttachmentReference(url);
     if (!metadata) {
-      toast.error('A referência do anexo governado está inválida.');
+      toast.error("A referência do anexo governado está inválida.");
       return;
     }
 
@@ -707,7 +747,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
       const savedIndex = (savedNc.anexos || []).findIndex((item) => item === url);
       if (savedIndex < 0) {
         toast.warning(
-          'Esse anexo governado ainda não foi persistido no backend. Salve a NC antes de abri-lo.',
+          "Esse anexo governado ainda não foi persistido no backend. Salve a NC antes de abri-lo.",
         );
         return;
       }
@@ -723,14 +763,15 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
           `O anexo governado ${metadata.originalName} está registrado, mas indisponível para abertura no momento.`,
       );
     } catch (error) {
-      logger.error('Erro ao abrir anexo governado:', error);
-      toast.error('Não foi possível abrir o anexo governado.');
+      logger.error("Erro ao abrir anexo governado:", error);
+      toast.error("Não foi possível abrir o anexo governado.");
     }
   };
 
   useEffect(() => {
     const unsubscribe = selectedTenantStore.subscribe((tenant) => {
-      const nextCompanyId = tenant?.companyId || sessionStore.get()?.companyId || '';
+      const nextCompanyId =
+        tenant?.companyId || sessionStore.get()?.companyId || "";
       if (nextCompanyId === activeCompanyIdRef.current) {
         return;
       }
@@ -775,7 +816,10 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
           ? nonConformitiesService.findOne(id)
           : Promise.resolve<NonConformity | null>(null);
 
-        const [sitesPage, nonConformity] = await Promise.all([sitesPromise, nonConformityPromise]);
+        const [sitesPage, nonConformity] = await Promise.all([
+          sitesPromise,
+          nonConformityPromise,
+        ]);
 
         if (
           tenantGeneration !== tenantGenerationRef.current ||
@@ -787,7 +831,9 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
         setSites(sitesPage.data);
         setSitesLoadedCompanyId(tenantAtRequest);
         if (sitesPage.lastPage > 1) {
-          toast.warning('A lista de sites foi limitada aos primeiros 100 registros.');
+          toast.warning(
+            "A lista de sites foi limitada aos primeiros 100 registros.",
+          );
         }
 
         if (nonConformity) {
@@ -804,8 +850,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
             status: currentStatus,
             data_identificacao: toInputDateValue(nonConformity.data_identificacao),
             acao_imediata_data: toInputDateValue(nonConformity.acao_imediata_data) || undefined,
-            acao_definitiva_prazo:
-              toInputDateValue(nonConformity.acao_definitiva_prazo) || undefined,
+            acao_definitiva_prazo: toInputDateValue(nonConformity.acao_definitiva_prazo) || undefined,
             acao_definitiva_data_prevista:
               toInputDateValue(nonConformity.acao_definitiva_data_prevista) || undefined,
             verificacao_data: toInputDateValue(nonConformity.verificacao_data) || undefined,
@@ -825,9 +870,9 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
         ) {
           return;
         }
-        logger.error('Error loading data:', error);
-        setSubmitError('Não foi possível carregar os dados da não conformidade.');
-        toast.error('Erro ao carregar dados da não conformidade');
+        logger.error("Error loading data:", error);
+        setSubmitError("Não foi possível carregar os dados da não conformidade.");
+        toast.error("Erro ao carregar dados da não conformidade");
       } finally {
         if (
           tenantGeneration === tenantGenerationRef.current &&
@@ -852,16 +897,20 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
 
   const onSubmit = async (data: NonConformityFormData) => {
     if (!canManageNc) {
-      setSubmitError('Você não tem permissão para salvar esta não conformidade.');
-      toast.error('Você não tem permissão para salvar esta não conformidade.');
+      setSubmitError(
+        "Você não tem permissão para salvar esta não conformidade.",
+      );
+      toast.error("Você não tem permissão para salvar esta não conformidade.");
       return;
     }
     if (isClosedNc) {
-      toast.info('Esta não conformidade está encerrada e não pode ser alterada pelo formulário.');
+      toast.info(
+        "Esta não conformidade está encerrada e não pode ser alterada pelo formulário.",
+      );
       return;
     }
 
-    const offlineMessage = requireNcAction(id ? 'update' : 'create');
+    const offlineMessage = requireNcAction(id ? "update" : "create");
     if (offlineMessage) {
       setSubmitError(offlineMessage);
       return;
@@ -876,31 +925,33 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
       );
       const payload = {
         ...data,
-        status: id ? (loadedStatus ?? normalizeNcStatus(data.status)) : NcStatus.ABERTA,
+        status: id
+          ? loadedStatus ?? normalizeNcStatus(data.status)
+          : NcStatus.ABERTA,
         anexos: attachmentReferences,
         checklist_id: prefilledChecklistId || data.checklist_id || undefined,
       };
 
       if (id) {
         await nonConformitiesService.update(id, payload);
-        toast.success('Não conformidade atualizada com sucesso');
+        toast.success("Não conformidade atualizada com sucesso");
       } else {
         await nonConformitiesService.create(payload);
-        toast.success('Não conformidade criada com sucesso');
+        toast.success("Não conformidade criada com sucesso");
       }
       await clearDraft();
-      router.push('/dashboard/nonconformities');
+      router.push("/dashboard/nonconformities");
     } catch (error) {
-      logger.error('Error saving non conformity:', error);
+      logger.error("Error saving non conformity:", error);
       const errorMessage = getFormErrorMessage(error, {
-        badRequest: 'Dados inválidos. Revise os campos obrigatórios.',
-        unauthorized: 'Sessão expirada. Faça login novamente.',
-        forbidden: 'Você não tem permissão para salvar esta não conformidade.',
-        server: 'Erro interno do servidor ao salvar a não conformidade.',
-        fallback: 'Falha ao salvar não conformidade. Tente novamente.',
+        badRequest: "Dados inválidos. Revise os campos obrigatórios.",
+        unauthorized: "Sessão expirada. Faça login novamente.",
+        forbidden: "Você não tem permissão para salvar esta não conformidade.",
+        server: "Erro interno do servidor ao salvar a não conformidade.",
+        fallback: "Falha ao salvar não conformidade. Tente novamente.",
       });
       setSubmitError(errorMessage);
-      toast.error('Erro ao salvar não conformidade');
+      toast.error("Erro ao salvar não conformidade");
     } finally {
       setLoading(false);
     }
@@ -908,68 +959,76 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
 
   const onInvalid = (formErrors: FieldErrors<NonConformityFormData>) => {
     if (formErrors.codigo_nc) {
-      setFocus('codigo_nc');
+      setFocus("codigo_nc");
     } else if (formErrors.tipo) {
-      setFocus('tipo');
+      setFocus("tipo");
     } else if (formErrors.local_setor_area) {
-      setFocus('local_setor_area');
+      setFocus("local_setor_area");
     } else if (formErrors.atividade_envolvida) {
-      setFocus('atividade_envolvida');
+      setFocus("atividade_envolvida");
     } else if (formErrors.responsavel_area) {
-      setFocus('responsavel_area');
+      setFocus("responsavel_area");
     } else if (formErrors.auditor_responsavel) {
-      setFocus('auditor_responsavel');
+      setFocus("auditor_responsavel");
     } else if (formErrors.descricao) {
-      setFocus('descricao');
+      setFocus("descricao");
     } else if (formErrors.evidencia_observada) {
-      setFocus('evidencia_observada');
+      setFocus("evidencia_observada");
     } else if (formErrors.condicao_insegura) {
-      setFocus('condicao_insegura');
+      setFocus("condicao_insegura");
     } else if (formErrors.requisito_nr) {
-      setFocus('requisito_nr');
+      setFocus("requisito_nr");
     } else if (formErrors.requisito_item) {
-      setFocus('requisito_item');
+      setFocus("requisito_item");
     } else if (formErrors.risco_perigo) {
-      setFocus('risco_perigo');
+      setFocus("risco_perigo");
     } else if (formErrors.risco_associado) {
-      setFocus('risco_associado');
+      setFocus("risco_associado");
     } else if (formErrors.risco_nivel) {
-      setFocus('risco_nivel');
+      setFocus("risco_nivel");
     }
-    toast.error('Revise os campos obrigatórios antes de salvar.');
+    toast.error("Revise os campos obrigatórios antes de salvar.");
   };
 
   const classificacaoOptions = [
-    'Legal',
-    'Procedimental',
-    'Operacional',
-    'Documental',
-    'Comportamental',
-    'Estrutural',
-    'Equipamento / Máquina',
-    'EPI / EPC',
+    "Legal",
+    "Procedimental",
+    "Operacional",
+    "Documental",
+    "Comportamental",
+    "Estrutural",
+    "Equipamento / Máquina",
+    "EPI / EPC",
   ];
 
-  const consequenciasOptions = ['Lesão leve', 'Lesão grave', 'Incapacidade', 'Fatalidade'];
+  const consequenciasOptions = [
+    "Lesão leve",
+    "Lesão grave",
+    "Incapacidade",
+    "Fatalidade",
+  ];
 
   const causasOptions = [
-    'Falta de treinamento',
-    'Falha de gestão',
-    'Falta de procedimento',
-    'Descumprimento de procedimento',
-    'Falta de manutenção',
-    'Falta de fiscalização',
-    'Cultura de segurança inadequada',
-    'Outro',
+    "Falta de treinamento",
+    "Falha de gestão",
+    "Falta de procedimento",
+    "Descumprimento de procedimento",
+    "Falta de manutenção",
+    "Falta de fiscalização",
+    "Cultura de segurança inadequada",
+    "Outro",
   ];
 
-  const tiposNc = ['Crítica', 'Maior', 'Menor'];
-  const niveisRisco = ['Baixo', 'Médio', 'Alto', 'Crítico'];
-  const statusAcao = ['Implementada', 'Em andamento', 'Não implementada'];
-  const resultadoEficacia = ['Sim', 'Parcialmente', 'Não'];
+  const tiposNc = ["Crítica", "Maior", "Menor"];
+  const niveisRisco = ["Baixo", "Médio", "Alto", "Crítico"];
+  const statusAcao = ["Implementada", "Em andamento", "Não implementada"];
+  const resultadoEficacia = ["Sim", "Parcialmente", "Não"];
 
   return (
-    <form onSubmit={handleSubmit(onSubmit, onInvalid)} className="ds-form-page space-y-8 pb-12">
+    <form
+      onSubmit={handleSubmit(onSubmit, onInvalid)}
+      className="ds-form-page space-y-8 pb-12"
+    >
       {hasDraft && !fetching && !formIsReadOnly ? (
         <InlineCallout
           title="Rascunho não salvo encontrado"
@@ -992,24 +1051,26 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
       {fetching ? (
         <div className="rounded-[var(--ds-radius-xl)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] p-6 shadow-[var(--ds-shadow-sm)]">
           <InlineLoadingState
-            label={id ? 'Carregando não conformidade' : 'Preparando não conformidade'}
+            label={
+              id ? 'Carregando não conformidade' : 'Preparando não conformidade'
+            }
           />
         </div>
       ) : null}
 
       <PageHeader
         eyebrow="Gestão de não conformidades"
-        title={id ? 'Editar não conformidade' : 'Nova não conformidade'}
+        title={id ? "Editar não conformidade" : "Nova não conformidade"}
         description="Registre a origem do desvio, o risco associado, o plano de ação e as evidências em um único fluxo."
         icon={<ShieldAlert className="h-5 w-5" />}
         actions={
           <div className="flex flex-wrap gap-2">
             <StatusPill tone="neutral">Não Conformidade</StatusPill>
-            <StatusPill tone={id ? 'warning' : 'success'}>
-              {id ? 'Edição' : 'Novo cadastro'}
+            <StatusPill tone={id ? "warning" : "success"}>
+              {id ? "Edição" : "Novo cadastro"}
             </StatusPill>
-            <StatusPill tone={canManageNc && !isClosedNc ? 'success' : 'warning'}>
-              {canManageNc && !isClosedNc ? 'Edição liberada' : 'Somente leitura'}
+            <StatusPill tone={canManageNc && !isClosedNc ? "success" : "warning"}>
+              {canManageNc && !isClosedNc ? "Edição liberada" : "Somente leitura"}
             </StatusPill>
           </div>
         }
@@ -1019,12 +1080,10 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
           Fluxo guiado
         </p>
         <p className="mt-2 text-sm font-semibold text-[var(--ds-color-text-primary)]">
-          Consolide o desvio, valide a criticidade e desdobre ações corretivas com evidências
-          rastreáveis.
+          Consolide o desvio, valide a criticidade e desdobre ações corretivas com evidências rastreáveis.
         </p>
         <p className="mt-1 text-sm text-[var(--ds-color-text-secondary)]">
-          Revise tipo, local, risco e plano de ação antes de salvar para manter o processo de NC
-          consistente.
+          Revise tipo, local, risco e plano de ação antes de salvar para manter o processo de NC consistente.
         </p>
       </div>
 
@@ -1033,23 +1092,21 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
         className="sticky top-16 z-10 -mx-1 overflow-x-auto rounded-[var(--ds-radius-xl)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-2.5 shadow-[var(--ds-shadow-sm)]"
       >
         <ol className="flex min-w-max items-center gap-0.5 text-[11px]">
-          {(
-            [
-              { n: 1, label: 'Identificação', anchor: 'secao-1' },
-              { n: 2, label: 'Classificação', anchor: 'secao-2' },
-              { n: 3, label: 'Descrição', anchor: 'secao-3' },
-              { n: 4, label: 'Requisito', anchor: 'secao-4' },
-              { n: 5, label: 'Risco', anchor: 'secao-5' },
-              { n: 6, label: 'Causa', anchor: 'secao-6' },
-              { n: 7, label: 'Ação Imediata', anchor: 'secao-7' },
-              { n: 8, label: 'Ação Definitiva', anchor: 'secao-8' },
-              { n: 9, label: 'Ação Preventiva', anchor: 'secao-9' },
-              { n: 10, label: 'Verificação', anchor: 'secao-10' },
-              { n: 11, label: 'Status', anchor: 'secao-11' },
-              { n: 12, label: 'Observações e anexos', anchor: 'secao-12' },
-              { n: 13, label: 'Assinaturas', anchor: 'secao-13' },
-            ] as const
-          ).map(({ n, label, anchor }) => (
+          {([
+            { n: 1, label: "Identificação", anchor: "secao-1" },
+            { n: 2, label: "Classificação", anchor: "secao-2" },
+            { n: 3, label: "Descrição", anchor: "secao-3" },
+            { n: 4, label: "Requisito", anchor: "secao-4" },
+            { n: 5, label: "Risco", anchor: "secao-5" },
+            { n: 6, label: "Causa", anchor: "secao-6" },
+            { n: 7, label: "Ação Imediata", anchor: "secao-7" },
+            { n: 8, label: "Ação Definitiva", anchor: "secao-8" },
+            { n: 9, label: "Ação Preventiva", anchor: "secao-9" },
+            { n: 10, label: "Verificação", anchor: "secao-10" },
+            { n: 11, label: "Status", anchor: "secao-11" },
+            { n: 12, label: "Observações e anexos", anchor: "secao-12" },
+            { n: 13, label: "Assinaturas", anchor: "secao-13" },
+          ] as const).map(({ n, label, anchor }) => (
             <li key={n} className="flex shrink-0 items-center">
               <a
                 href={`#${anchor}`}
@@ -1061,9 +1118,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
                 <span className="hidden lg:inline">{label}</span>
               </a>
               {n < 13 && (
-                <span className="px-0.5 text-[var(--ds-color-border-default)]" aria-hidden>
-                  ›
-                </span>
+                <span className="px-0.5 text-[var(--ds-color-border-default)]" aria-hidden>›</span>
               )}
             </li>
           ))}
@@ -1076,8 +1131,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
         >
           <p className="font-semibold">Modo somente leitura</p>
           <p className="mt-1 text-[color:var(--ds-color-warning-fg)]/90">
-            Você está em modo somente leitura para não conformidades. Edição e emissão final exigem
-            a permissão <code>{Permission.CAN_MANAGE_NC}</code>.
+            Você está em modo somente leitura para não conformidades. Edição e emissão final exigem a permissão <code>{Permission.CAN_MANAGE_NC}</code>.
           </p>
         </div>
       ) : null}
@@ -1117,8 +1171,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
                 Revisão guiada da não conformidade
               </h2>
               <p className="mt-2 text-sm text-[var(--ds-color-text-secondary)]">
-                A SOPHIE estruturou o plano inicial de ação e trouxe as evidências visuais da origem
-                para acelerar sua validação técnica.
+                A SOPHIE estruturou o plano inicial de ação e trouxe as evidências visuais da origem para acelerar sua validação técnica.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -1195,35 +1248,35 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
                       className="overflow-hidden rounded-lg border border-[var(--ds-color-border-subtle)] bg-white/80"
                     >
                       {previewEvidenceUrl ? (
-                        <Image
-                          src={previewEvidenceUrl}
-                          alt={item.label}
-                          width={400}
-                          height={160}
-                          className="h-40 w-full object-cover"
-                          unoptimized
-                        />
-                      ) : (
-                        <div className="flex h-40 items-center justify-center bg-[var(--ds-color-surface-muted)] px-4 text-center text-xs text-[var(--ds-color-text-muted)]">
-                          Pré-visualização indisponível para origem externa
-                        </div>
-                      )}
-                      <div className="p-3">
-                        <p className="text-sm font-semibold text-[var(--ds-color-text-primary)]">
-                          {item.label}
-                        </p>
-                        {safeEvidenceUrl ? (
-                          <a
-                            href={safeEvidenceUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="mt-2 inline-flex text-xs font-semibold text-[var(--ds-color-action-primary)] hover:underline"
-                          >
-                            Abrir evidência
-                          </a>
-                        ) : null}
+                      <Image
+                        src={previewEvidenceUrl}
+                        alt={item.label}
+                        width={400}
+                        height={160}
+                        className="h-40 w-full object-cover"
+                        unoptimized
+                      />
+                    ) : (
+                      <div className="flex h-40 items-center justify-center bg-[var(--ds-color-surface-muted)] px-4 text-center text-xs text-[var(--ds-color-text-muted)]">
+                        Pré-visualização indisponível para origem externa
                       </div>
+                    )}
+                    <div className="p-3">
+                      <p className="text-sm font-semibold text-[var(--ds-color-text-primary)]">
+                        {item.label}
+                      </p>
+                      {safeEvidenceUrl ? (
+                        <a
+                          href={safeEvidenceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="mt-2 inline-flex text-xs font-semibold text-[var(--ds-color-action-primary)] hover:underline"
+                        >
+                          Abrir evidência
+                        </a>
+                      ) : null}
                     </div>
+                  </div>
                   );
                 })}
               </div>
@@ -1236,750 +1289,755 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
         aria-readonly={formIsReadOnly}
         className="contents border-0 p-0"
       >
-        <div id="secao-1" className="sst-card p-6">
-          <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
-            1. Identificação da Não Conformidade
-          </h2>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <div>
-              <label
-                htmlFor="nc-codigo"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Código da NC
-              </label>
-              <Input
-                id="nc-codigo"
-                {...register('codigo_nc')}
-                hasError={!!errors.codigo_nc}
-                placeholder="Ex: NC-2024-001"
-              />
-              {errors.codigo_nc && (
-                <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
-                  {errors.codigo_nc.message}
-                </p>
-              )}
-            </div>
-            <div>
-              <label
-                htmlFor="nc-tipo"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Tipo
-              </label>
-              <Select
-                id="nc-tipo"
-                {...register('tipo')}
-                aria-label="Tipo da não conformidade"
-                hasError={!!errors.tipo}
-              >
-                {tiposNc.map((tipo) => (
-                  <option key={tipo} value={tipo}>
-                    {tipo}
-                  </option>
-                ))}
-              </Select>
-              {errors.tipo && (
-                <p className="mt-1 text-xs text-[var(--ds-color-danger)]">{errors.tipo.message}</p>
-              )}
-            </div>
-            <div>
-              <label
-                htmlFor="nc-tipo-categoria"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Categoria do tipo{' '}
-                <span className="font-normal text-[var(--ds-color-text-secondary)]">
-                  (opcional)
-                </span>
-              </label>
-              <input
-                id="nc-tipo-categoria"
-                {...register('tipo_categoria')}
-                maxLength={120}
-                placeholder="Ex.: SGS, NR-35, ISO 45001"
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="nc-tipo-subcategoria"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Subcategoria do tipo{' '}
-                <span className="font-normal text-[var(--ds-color-text-secondary)]">
-                  (opcional)
-                </span>
-              </label>
-              <input
-                id="nc-tipo-subcategoria"
-                {...register('tipo_subcategoria')}
-                maxLength={120}
-                placeholder="Ex.: Trabalho em altura, Espaço confinado"
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="nc-data-identificacao"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Data da identificação
-              </label>
-              <input
-                id="nc-data-identificacao"
-                type="date"
-                {...register('data_identificacao')}
-                aria-label="Data da identificação"
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-            <div className="md:col-span-2">
-              <label
-                htmlFor="nc-site-id"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Site / Unidade
-              </label>
-              <Select
-                id="nc-site-id"
-                {...register('site_id')}
-                aria-label="Site ou unidade da não conformidade"
-              >
-                <option value="">Selecione o site</option>
-                {selectableSites.map((site) => (
-                  <option key={site.id} value={site.id}>
-                    {formatCatalogOptionLabel(site.nome, site.isRemoved)}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div>
-              <label
-                htmlFor="nc-local-setor-area"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Local / Setor / Área
-              </label>
-              <Input
-                id="nc-local-setor-area"
-                {...register('local_setor_area')}
-                hasError={!!errors.local_setor_area}
-              />
-              {errors.local_setor_area && (
-                <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
-                  {errors.local_setor_area.message}
-                </p>
-              )}
-            </div>
-            <div className="md:col-span-2">
-              <label
-                htmlFor="nc-atividade-envolvida"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Atividade envolvida
-              </label>
-              <Input
-                id="nc-atividade-envolvida"
-                {...register('atividade_envolvida')}
-                hasError={!!errors.atividade_envolvida}
-              />
-              {errors.atividade_envolvida && (
-                <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
-                  {errors.atividade_envolvida.message}
-                </p>
-              )}
-            </div>
-            <div>
-              <label
-                htmlFor="nc-responsavel-area"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Responsável pela área
-              </label>
-              <Input
-                id="nc-responsavel-area"
-                {...register('responsavel_area')}
-                hasError={!!errors.responsavel_area}
-              />
-              {errors.responsavel_area && (
-                <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
-                  {errors.responsavel_area.message}
-                </p>
-              )}
-            </div>
-            <div>
-              <label
-                htmlFor="nc-auditor-responsavel"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Auditor / Técnico / Inspetor
-              </label>
-              <Input
-                id="nc-auditor-responsavel"
-                {...register('auditor_responsavel')}
-                hasError={!!errors.auditor_responsavel}
-              />
-              {errors.auditor_responsavel && (
-                <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
-                  {errors.auditor_responsavel.message}
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div id="secao-2" className="sst-card p-6">
-          <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
-            2. Classificação da Não Conformidade
-          </h2>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {classificacaoOptions.map((option) => (
-              <label key={option} className="flex items-center space-x-3 text-sm">
-                <input
-                  type="checkbox"
-                  value={option}
-                  {...register('classificacao')}
-                  className="h-4 w-4 rounded border-[var(--ds-color-border-default)] accent-[var(--ds-color-action-primary)]"
-                />
-                <span className="text-[var(--ds-color-text-secondary)]">{option}</span>
-              </label>
-            ))}
-          </div>
-        </div>
-
-        <div id="secao-3" className="sst-card p-6">
-          <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
-            3. Descrição da Não Conformidade
-          </h2>
-          <div className="space-y-4">
-            <div>
-              <label
-                htmlFor="nc-descricao"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Descrição
-              </label>
-              <Textarea
-                id="nc-descricao"
-                {...register('descricao')}
-                aria-label="Descrição da não conformidade"
-                rows={3}
-                hasError={!!errors.descricao}
-              />
-              {errors.descricao && (
-                <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
-                  {errors.descricao.message}
-                </p>
-              )}
-            </div>
-            <div>
-              <label
-                htmlFor="nc-evidencia-observada"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Evidência observada
-              </label>
-              <Textarea
-                id="nc-evidencia-observada"
-                {...register('evidencia_observada')}
-                aria-label="Evidência observada"
-                rows={3}
-                hasError={!!errors.evidencia_observada}
-              />
-              {errors.evidencia_observada && (
-                <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
-                  {errors.evidencia_observada.message}
-                </p>
-              )}
-            </div>
-            <div>
-              <label
-                htmlFor="nc-condicao-insegura"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Condição insegura identificada
-              </label>
-              <Textarea
-                id="nc-condicao-insegura"
-                {...register('condicao_insegura')}
-                aria-label="Condição insegura identificada"
-                rows={2}
-                hasError={!!errors.condicao_insegura}
-              />
-              {errors.condicao_insegura && (
-                <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
-                  {errors.condicao_insegura.message}
-                </p>
-              )}
-            </div>
-            <div>
-              <label
-                htmlFor="nc-ato-inseguro"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Ato inseguro
-              </label>
-              <Textarea
-                id="nc-ato-inseguro"
-                {...register('ato_inseguro')}
-                aria-label="Ato inseguro"
-                rows={2}
-              />
-            </div>
-          </div>
-        </div>
-
-        <div id="secao-4" className="sst-card p-6">
-          <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
-            4. Requisito Não Atendido
-          </h2>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div>
-              <label
-                htmlFor="nc-requisito-nr"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Norma Regulamentadora
-              </label>
-              <input
-                id="nc-requisito-nr"
-                {...register('requisito_nr')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-              {errors.requisito_nr && (
-                <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
-                  {errors.requisito_nr.message}
-                </p>
-              )}
-            </div>
-            <div>
-              <label
-                htmlFor="nc-requisito-item"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Item / Subitem
-              </label>
-              <input
-                id="nc-requisito-item"
-                {...register('requisito_item')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-              {errors.requisito_item && (
-                <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
-                  {errors.requisito_item.message}
-                </p>
-              )}
-            </div>
-            <div>
-              <label
-                htmlFor="nc-requisito-procedimento"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Procedimento interno
-              </label>
-              <input
-                id="nc-requisito-procedimento"
-                {...register('requisito_procedimento')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="nc-requisito-politica"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Política de SST
-              </label>
-              <input
-                id="nc-requisito-politica"
-                {...register('requisito_politica')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div id="secao-5" className="sst-card p-6">
-          <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
-            5. Análise de Risco Associada
-          </h2>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div>
-              <label
-                htmlFor="nc-risco-categoria"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Categoria do risco{' '}
-                <span className="font-normal text-[var(--ds-color-text-secondary)]">
-                  (opcional)
-                </span>
-              </label>
-              <input
-                id="nc-risco-categoria"
-                {...register('risco_categoria')}
-                maxLength={120}
-                placeholder="Ex.: Físico, Químico, Ergonômico"
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="nc-risco-fonte"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Fonte do risco{' '}
-                <span className="font-normal text-[var(--ds-color-text-secondary)]">
-                  (opcional)
-                </span>
-              </label>
-              <input
-                id="nc-risco-fonte"
-                {...register('risco_fonte')}
-                maxLength={200}
-                placeholder="Ex.: Máquina, Processo, Comportamento"
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="nc-risco-perigo"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Perigo identificado
-              </label>
-              <input
-                id="nc-risco-perigo"
-                {...register('risco_perigo')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-              {errors.risco_perigo && (
-                <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
-                  {errors.risco_perigo.message}
-                </p>
-              )}
-            </div>
-            <div>
-              <label
-                htmlFor="nc-risco-associado"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Risco associado
-              </label>
-              <input
-                id="nc-risco-associado"
-                {...register('risco_associado')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-              {errors.risco_associado && (
-                <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
-                  {errors.risco_associado.message}
-                </p>
-              )}
-            </div>
-          </div>
-          <div className="mt-4">
-            <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
-              Possíveis consequências
-            </label>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {consequenciasOptions.map((option) => (
-                <label key={option} className="flex items-center space-x-3 text-sm">
-                  <input
-                    type="checkbox"
-                    value={option}
-                    {...register('risco_consequencias')}
-                    className="h-4 w-4 rounded border-[var(--ds-color-border-default)] accent-[var(--ds-color-action-primary)]"
-                  />
-                  <span className="text-[var(--ds-color-text-secondary)]">{option}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-          <div className="mt-4">
+      <div id="secao-1" className="sst-card p-6">
+        <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
+          1. Identificação da Não Conformidade
+        </h2>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div>
             <label
-              htmlFor="nc-risco-nivel"
+              htmlFor="nc-codigo"
               className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
             >
-              Nível de risco
+              Código da NC
+            </label>
+            <Input
+              id="nc-codigo"
+              {...register("codigo_nc")}
+              hasError={!!errors.codigo_nc}
+              placeholder="Ex: NC-2024-001"
+            />
+            {errors.codigo_nc && (
+              <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
+                {errors.codigo_nc.message}
+              </p>
+            )}
+          </div>
+          <div>
+            <label
+              htmlFor="nc-tipo"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Tipo
             </label>
             <Select
-              id="nc-risco-nivel"
-              {...register('risco_nivel')}
-              hasError={!!errors.risco_nivel}
+              id="nc-tipo"
+              {...register("tipo")}
+              aria-label="Tipo da não conformidade"
+              hasError={!!errors.tipo}
             >
-              {niveisRisco.map((nivel) => (
-                <option key={nivel} value={nivel}>
-                  {nivel}
+              {tiposNc.map((tipo) => (
+                <option key={tipo} value={tipo}>
+                  {tipo}
                 </option>
               ))}
             </Select>
-            {errors.risco_nivel && (
+            {errors.tipo && (
+              <p className="mt-1 text-xs text-[var(--ds-color-danger)]">{errors.tipo.message}</p>
+            )}
+          </div>
+          <div>
+            <label
+              htmlFor="nc-tipo-categoria"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Categoria do tipo <span className="font-normal text-[var(--ds-color-text-secondary)]">(opcional)</span>
+            </label>
+            <input
+              id="nc-tipo-categoria"
+              {...register("tipo_categoria")}
+              maxLength={120}
+              placeholder="Ex.: SGS, NR-35, ISO 45001"
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="nc-tipo-subcategoria"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Subcategoria do tipo <span className="font-normal text-[var(--ds-color-text-secondary)]">(opcional)</span>
+            </label>
+            <input
+              id="nc-tipo-subcategoria"
+              {...register("tipo_subcategoria")}
+              maxLength={120}
+              placeholder="Ex.: Trabalho em altura, Espaço confinado"
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="nc-data-identificacao"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Data da identificação
+            </label>
+            <input
+              id="nc-data-identificacao"
+              type="date"
+              {...register("data_identificacao")}
+              aria-label="Data da identificação"
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+          </div>
+          <div className="md:col-span-2">
+            <label
+              htmlFor="nc-site-id"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Site / Unidade
+            </label>
+            <Select
+              id="nc-site-id"
+              {...register("site_id")}
+              aria-label="Site ou unidade da não conformidade"
+            >
+              <option value="">Selecione o site</option>
+              {selectableSites.map((site) => (
+                <option key={site.id} value={site.id}>
+                  {formatCatalogOptionLabel(site.nome, site.isRemoved)}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div>
+            <label
+              htmlFor="nc-local-setor-area"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Local / Setor / Área
+            </label>
+            <Input
+              id="nc-local-setor-area"
+              {...register("local_setor_area")}
+              hasError={!!errors.local_setor_area}
+            />
+            {errors.local_setor_area && (
               <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
-                {errors.risco_nivel.message}
+                {errors.local_setor_area.message}
+              </p>
+            )}
+          </div>
+          <div className="md:col-span-2">
+            <label
+              htmlFor="nc-atividade-envolvida"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Atividade envolvida
+            </label>
+            <Input
+              id="nc-atividade-envolvida"
+              {...register("atividade_envolvida")}
+              hasError={!!errors.atividade_envolvida}
+            />
+            {errors.atividade_envolvida && (
+              <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
+                {errors.atividade_envolvida.message}
+              </p>
+            )}
+          </div>
+          <div>
+            <label
+              htmlFor="nc-responsavel-area"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Responsável pela área
+            </label>
+            <Input
+              id="nc-responsavel-area"
+              {...register("responsavel_area")}
+              hasError={!!errors.responsavel_area}
+            />
+            {errors.responsavel_area && (
+              <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
+                {errors.responsavel_area.message}
+              </p>
+            )}
+          </div>
+          <div>
+            <label
+              htmlFor="nc-auditor-responsavel"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Auditor / Técnico / Inspetor
+            </label>
+            <Input
+              id="nc-auditor-responsavel"
+              {...register("auditor_responsavel")}
+              hasError={!!errors.auditor_responsavel}
+            />
+            {errors.auditor_responsavel && (
+              <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
+                {errors.auditor_responsavel.message}
               </p>
             )}
           </div>
         </div>
+      </div>
 
-        <div id="secao-6" className="sst-card p-6">
-          <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
-            6. Causa da Não Conformidade
-          </h2>
+      <div id="secao-2" className="sst-card p-6">
+        <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
+          2. Classificação da Não Conformidade
+        </h2>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {classificacaoOptions.map((option) => (
+            <label key={option} className="flex items-center space-x-3 text-sm">
+              <input
+                type="checkbox"
+                value={option}
+                {...register("classificacao")}
+                className="h-4 w-4 rounded border-[var(--ds-color-border-default)] accent-[var(--ds-color-action-primary)]"
+              />
+              <span className="text-[var(--ds-color-text-secondary)]">{option}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div id="secao-3" className="sst-card p-6">
+        <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
+          3. Descrição da Não Conformidade
+        </h2>
+        <div className="space-y-4">
+          <div>
+            <label
+              htmlFor="nc-descricao"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Descrição
+            </label>
+            <Textarea
+              id="nc-descricao"
+              {...register("descricao")}
+              aria-label="Descrição da não conformidade"
+              rows={3}
+              hasError={!!errors.descricao}
+            />
+            {errors.descricao && (
+              <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
+                {errors.descricao.message}
+              </p>
+            )}
+          </div>
+          <div>
+            <label
+              htmlFor="nc-evidencia-observada"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Evidência observada
+            </label>
+            <Textarea
+              id="nc-evidencia-observada"
+              {...register("evidencia_observada")}
+              aria-label="Evidência observada"
+              rows={3}
+              hasError={!!errors.evidencia_observada}
+            />
+            {errors.evidencia_observada && (
+              <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
+                {errors.evidencia_observada.message}
+              </p>
+            )}
+          </div>
+          <div>
+            <label
+              htmlFor="nc-condicao-insegura"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Condição insegura identificada
+            </label>
+            <Textarea
+              id="nc-condicao-insegura"
+              {...register("condicao_insegura")}
+              aria-label="Condição insegura identificada"
+              rows={2}
+              hasError={!!errors.condicao_insegura}
+            />
+            {errors.condicao_insegura && (
+              <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
+                {errors.condicao_insegura.message}
+              </p>
+            )}
+          </div>
+          <div>
+            <label
+              htmlFor="nc-ato-inseguro"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Ato inseguro
+            </label>
+            <Textarea
+              id="nc-ato-inseguro"
+              {...register("ato_inseguro")}
+              aria-label="Ato inseguro"
+              rows={2}
+            />
+          </div>
+        </div>
+      </div>
+
+      <div id="secao-4" className="sst-card p-6">
+        <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
+          4. Requisito Não Atendido
+        </h2>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div>
+            <label
+              htmlFor="nc-requisito-nr"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Norma Regulamentadora
+            </label>
+            <input
+              id="nc-requisito-nr"
+              {...register("requisito_nr")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+            {errors.requisito_nr && (
+              <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
+                {errors.requisito_nr.message}
+              </p>
+            )}
+          </div>
+          <div>
+            <label
+              htmlFor="nc-requisito-item"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Item / Subitem
+            </label>
+            <input
+              id="nc-requisito-item"
+              {...register("requisito_item")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+            {errors.requisito_item && (
+              <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
+                {errors.requisito_item.message}
+              </p>
+            )}
+          </div>
+          <div>
+            <label
+              htmlFor="nc-requisito-procedimento"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Procedimento interno
+            </label>
+            <input
+              id="nc-requisito-procedimento"
+              {...register("requisito_procedimento")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="nc-requisito-politica"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Política de SST
+            </label>
+            <input
+              id="nc-requisito-politica"
+              {...register("requisito_politica")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div id="secao-5" className="sst-card p-6">
+        <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
+          5. Análise de Risco Associada
+        </h2>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div>
+            <label
+              htmlFor="nc-risco-categoria"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Categoria do risco <span className="font-normal text-[var(--ds-color-text-secondary)]">(opcional)</span>
+            </label>
+            <input
+              id="nc-risco-categoria"
+              {...register("risco_categoria")}
+              maxLength={120}
+              placeholder="Ex.: Físico, Químico, Ergonômico"
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="nc-risco-fonte"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Fonte do risco <span className="font-normal text-[var(--ds-color-text-secondary)]">(opcional)</span>
+            </label>
+            <input
+              id="nc-risco-fonte"
+              {...register("risco_fonte")}
+              maxLength={200}
+              placeholder="Ex.: Máquina, Processo, Comportamento"
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="nc-risco-perigo"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Perigo identificado
+            </label>
+            <input
+              id="nc-risco-perigo"
+              {...register("risco_perigo")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+            {errors.risco_perigo && (
+              <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
+                {errors.risco_perigo.message}
+              </p>
+            )}
+          </div>
+          <div>
+            <label
+              htmlFor="nc-risco-associado"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Risco associado
+            </label>
+            <input
+              id="nc-risco-associado"
+              {...register("risco_associado")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+            {errors.risco_associado && (
+              <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
+                {errors.risco_associado.message}
+              </p>
+            )}
+          </div>
+        </div>
+        <div className="mt-4">
+          <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
+            Possíveis consequências
+          </label>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {causasOptions.map((option) => (
-              <label key={option} className="flex items-center space-x-3 text-sm">
+            {consequenciasOptions.map((option) => (
+              <label
+                key={option}
+                className="flex items-center space-x-3 text-sm"
+              >
                 <input
                   type="checkbox"
                   value={option}
-                  {...register('causa')}
+                  {...register("risco_consequencias")}
                   className="h-4 w-4 rounded border-[var(--ds-color-border-default)] accent-[var(--ds-color-action-primary)]"
                 />
                 <span className="text-[var(--ds-color-text-secondary)]">{option}</span>
               </label>
             ))}
           </div>
-          <div className="mt-4">
+        </div>
+        <div className="mt-4">
+          <label
+            htmlFor="nc-risco-nivel"
+            className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+          >
+            Nível de risco
+          </label>
+          <Select
+            id="nc-risco-nivel"
+            {...register("risco_nivel")}
+            hasError={!!errors.risco_nivel}
+          >
+            {niveisRisco.map((nivel) => (
+              <option key={nivel} value={nivel}>
+                {nivel}
+              </option>
+            ))}
+          </Select>
+          {errors.risco_nivel && (
+            <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
+              {errors.risco_nivel.message}
+            </p>
+          )}
+        </div>
+      </div>
+
+      <div id="secao-6" className="sst-card p-6">
+        <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
+          6. Causa da Não Conformidade
+        </h2>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {causasOptions.map((option) => (
+            <label key={option} className="flex items-center space-x-3 text-sm">
+              <input
+                type="checkbox"
+                value={option}
+                {...register("causa")}
+                className="h-4 w-4 rounded border-[var(--ds-color-border-default)] accent-[var(--ds-color-action-primary)]"
+              />
+              <span className="text-[var(--ds-color-text-secondary)]">{option}</span>
+            </label>
+          ))}
+        </div>
+        <div className="mt-4">
+          <label
+            htmlFor="nc-causa-outro"
+            className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+          >
+            Outro (descrever)
+          </label>
+          <input
+            id="nc-causa-outro"
+            {...register("causa_outro")}
+            className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+          />
+        </div>
+      </div>
+
+      <div id="secao-7" className="sst-card p-6">
+        <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
+          7. Ação Corretiva Imediata
+        </h2>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="md:col-span-2">
             <label
-              htmlFor="nc-causa-outro"
+              htmlFor="nc-acao-imediata-descricao"
               className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
             >
-              Outro (descrever)
+              Medida adotada
+            </label>
+            <Textarea
+              id="nc-acao-imediata-descricao"
+              {...register("acao_imediata_descricao")}
+              rows={2}
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="nc-acao-imediata-data"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Data da ação
             </label>
             <input
-              id="nc-causa-outro"
-              {...register('causa_outro')}
+              id="nc-acao-imediata-data"
+              type="date"
+              {...register("acao_imediata_data")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="nc-acao-imediata-responsavel"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Responsável
+            </label>
+            <input
+              id="nc-acao-imediata-responsavel"
+              {...register("acao_imediata_responsavel")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="nc-acao-imediata-status"
+              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
+            >
+              Status
+            </label>
+            <Select
+              id="nc-acao-imediata-status"
+              {...register("acao_imediata_status")}
+            >
+              {statusAcao.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </Select>
+          </div>
+        </div>
+      </div>
+
+      <div id="secao-8" className="sst-card p-6">
+        <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
+          8. Ação Corretiva Definitiva
+        </h2>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="md:col-span-2">
+            <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
+              Descrição detalhada
+            </label>
+            <Textarea
+              {...register("acao_definitiva_descricao")}
+              rows={2}
+            />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
+              Prazo para implementação
+            </label>
+            <input
+              type="date"
+              {...register("acao_definitiva_prazo")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
+              Responsável pela execução
+            </label>
+            <input
+              {...register("acao_definitiva_responsavel")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+          </div>
+          <div className="md:col-span-2">
+            <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
+              Recursos necessários
+            </label>
+            <input
+              {...register("acao_definitiva_recursos")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
+              Data prevista de conclusão
+            </label>
+            <input
+              type="date"
+              {...register("acao_definitiva_data_prevista")}
               className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
             />
           </div>
         </div>
+      </div>
 
-        <div id="secao-7" className="sst-card p-6">
-          <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
-            7. Ação Corretiva Imediata
-          </h2>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div className="md:col-span-2">
-              <label
-                htmlFor="nc-acao-imediata-descricao"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Medida adotada
-              </label>
-              <Textarea
-                id="nc-acao-imediata-descricao"
-                {...register('acao_imediata_descricao')}
-                rows={2}
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="nc-acao-imediata-data"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Data da ação
-              </label>
-              <input
-                id="nc-acao-imediata-data"
-                type="date"
-                {...register('acao_imediata_data')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="nc-acao-imediata-responsavel"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Responsável
-              </label>
-              <input
-                id="nc-acao-imediata-responsavel"
-                {...register('acao_imediata_responsavel')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="nc-acao-imediata-status"
-                className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-              >
-                Status
-              </label>
-              <Select id="nc-acao-imediata-status" {...register('acao_imediata_status')}>
-                {statusAcao.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </Select>
-            </div>
+      <div id="secao-9" className="sst-card p-6">
+        <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
+          9. Ação Preventiva
+        </h2>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="md:col-span-2">
+            <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
+              Medidas para evitar reincidência
+            </label>
+            <Textarea
+              {...register("acao_preventiva_medidas")}
+              rows={2}
+            />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
+              Treinamento necessário
+            </label>
+            <input
+              {...register("acao_preventiva_treinamento")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
+              Revisão de procedimento
+            </label>
+            <input
+              {...register("acao_preventiva_revisao_procedimento")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
+              Melhoria de processo
+            </label>
+            <input
+              {...register("acao_preventiva_melhoria_processo")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
+              Implementação de EPC / EPI
+            </label>
+            <input
+              {...register("acao_preventiva_epc_epi")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
           </div>
         </div>
+      </div>
 
-        <div id="secao-8" className="sst-card p-6">
-          <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
-            8. Ação Corretiva Definitiva
-          </h2>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div className="md:col-span-2">
-              <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
-                Descrição detalhada
-              </label>
-              <Textarea {...register('acao_definitiva_descricao')} rows={2} />
-            </div>
-            <div>
-              <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
-                Prazo para implementação
-              </label>
-              <input
-                type="date"
-                {...register('acao_definitiva_prazo')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-            <div>
-              <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
-                Responsável pela execução
-              </label>
-              <input
-                {...register('acao_definitiva_responsavel')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-            <div className="md:col-span-2">
-              <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
-                Recursos necessários
-              </label>
-              <input
-                {...register('acao_definitiva_recursos')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-            <div>
-              <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
-                Data prevista de conclusão
-              </label>
-              <input
-                type="date"
-                {...register('acao_definitiva_data_prevista')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
+      <div id="secao-10" className="sst-card p-6">
+        <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
+          10. Verificação de Eficácia
+        </h2>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div>
+            <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
+              Ação eliminou ou reduziu o risco?
+            </label>
+            <Select
+              {...register("verificacao_resultado")}
+            >
+              {resultadoEficacia.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
+              Data da verificação
+            </label>
+            <input
+              type="date"
+              {...register("verificacao_data")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+          </div>
+          <div className="md:col-span-2">
+            <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
+              Evidências
+            </label>
+            <Textarea
+              {...register("verificacao_evidencias")}
+              rows={2}
+            />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
+              Responsável pela validação
+            </label>
+            <input
+              {...register("verificacao_responsavel")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
           </div>
         </div>
+      </div>
 
-        <div id="secao-9" className="sst-card p-6">
-          <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
-            9. Ação Preventiva
-          </h2>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div className="md:col-span-2">
-              <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
-                Medidas para evitar reincidência
-              </label>
-              <Textarea {...register('acao_preventiva_medidas')} rows={2} />
-            </div>
-            <div>
-              <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
-                Treinamento necessário
-              </label>
-              <input
-                {...register('acao_preventiva_treinamento')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-            <div>
-              <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
-                Revisão de procedimento
-              </label>
-              <input
-                {...register('acao_preventiva_revisao_procedimento')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-            <div>
-              <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
-                Melhoria de processo
-              </label>
-              <input
-                {...register('acao_preventiva_melhoria_processo')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-            <div>
-              <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
-                Implementação de EPC / EPI
-              </label>
-              <input
-                {...register('acao_preventiva_epc_epi')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-          </div>
+      <div id="secao-11" className="sst-card p-6">
+        <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
+          11. Status da Não Conformidade
+        </h2>
+        <div className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-muted)] px-3 py-2.5 text-sm font-semibold text-[var(--ds-color-text-primary)]">
+          {NC_STATUS_LABEL[loadedStatus || NcStatus.ABERTA]}
         </div>
-
-        <div id="secao-10" className="sst-card p-6">
-          <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
-            10. Verificação de Eficácia
-          </h2>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div>
-              <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
-                Ação eliminou ou reduziu o risco?
-              </label>
-              <Select {...register('verificacao_resultado')}>
-                {resultadoEficacia.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div>
-              <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
-                Data da verificação
-              </label>
-              <input
-                type="date"
-                {...register('verificacao_data')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-            <div className="md:col-span-2">
-              <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
-                Evidências
-              </label>
-              <Textarea {...register('verificacao_evidencias')} rows={2} />
-            </div>
-            <div>
-              <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
-                Responsável pela validação
-              </label>
-              <input
-                {...register('verificacao_responsavel')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div id="secao-11" className="sst-card p-6">
-          <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
-            11. Status da Não Conformidade
-          </h2>
-          <div className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-muted)] px-3 py-2.5 text-sm font-semibold text-[var(--ds-color-text-primary)]">
-            {NC_STATUS_LABEL[loadedStatus || NcStatus.ABERTA]}
-          </div>
-          {errors.status && (
-            <p className="mt-1 text-xs text-[var(--ds-color-danger)]">{errors.status.message}</p>
-          )}
-          <p className="mt-2 text-xs text-[var(--ds-color-text-secondary)]">
-            {id
-              ? 'A mudança de status é feita exclusivamente na listagem.'
-              : 'Novas não conformidades são criadas sempre com o status Aberta.'}
-          </p>
-        </div>
+        {errors.status && (
+          <p className="mt-1 text-xs text-[var(--ds-color-danger)]">{errors.status.message}</p>
+        )}
+        <p className="mt-2 text-xs text-[var(--ds-color-text-secondary)]">
+          {id
+            ? "A mudança de status é feita exclusivamente na listagem."
+            : "Novas não conformidades são criadas sempre com o status Aberta."}
+        </p>
+      </div>
       </fieldset>
 
       {id ? (
@@ -2009,8 +2067,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
             </p>
           )}
           <p className="mt-2 text-xs text-[var(--ds-color-text-secondary)]">
-            A emissão usa os dados registrados. Até 24 fotos podem ser incorporadas dentro do
-            orçamento total de 8 MB; itens excedentes são relacionados no PDF.
+            A emissão usa os dados registrados. Até 24 fotos podem ser incorporadas dentro do orçamento total de 8 MB; itens excedentes são relacionados no PDF.
           </p>
         </div>
       ) : null}
@@ -2020,7 +2077,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
           12. Observações e Anexos
         </h2>
         <Textarea
-          {...register('observacoes_gerais')}
+          {...register("observacoes_gerais")}
           rows={3}
           aria-label="Observações gerais"
           disabled={formIsReadOnly}
@@ -2045,7 +2102,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
                   governedAttachmentInputRef.current?.click();
                 }}
                 disabled={formIsReadOnly || !id || isMutatingAttachments}
-                title={!id ? 'Salve a não conformidade antes de anexar evidências.' : undefined}
+                title={!id ? "Salve a não conformidade antes de anexar evidências." : undefined}
                 className="inline-flex items-center space-x-2 rounded-md border border-[var(--ds-color-success-border)] bg-[var(--ds-color-success-subtle)] px-3 py-1.5 text-sm font-medium text-[var(--ds-color-text-primary)] hover:bg-[var(--ds-color-success-subtle)] disabled:opacity-60"
               >
                 {uploadingGovernedAttachment ? (
@@ -2062,7 +2119,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
               type="button"
               onClick={startCamera}
               disabled={formIsReadOnly || !id || isMutatingAttachments}
-              title={!id ? 'Salve a não conformidade antes de capturar uma foto.' : undefined}
+              title={!id ? "Salve a não conformidade antes de capturar uma foto." : undefined}
               className="inline-flex items-center space-x-2 rounded-md border border-[var(--ds-color-border-default)] bg-[var(--ds-color-primary-subtle)] px-3 py-1.5 text-sm font-medium text-[var(--ds-color-text-primary)] hover:bg-[var(--ds-color-primary-subtle)]"
             >
               <Camera className="h-4 w-4" />
@@ -2070,36 +2127,33 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
             </button>
           </div>
           <p className="mb-3 text-xs text-[var(--ds-color-text-muted)]">
-            Evidências novas são aceitas apenas pelo upload governado no storage da plataforma. O
-            PDF incorpora até 24 fotos, com orçamento total de 8 MB; itens excedentes são listados
-            individualmente no documento. Novas URLs manuais e fotos inline não são aceitas.
+            Evidências novas são aceitas apenas pelo upload governado no storage da plataforma. O PDF incorpora até 24 fotos, com orçamento total de 8 MB; itens excedentes são listados individualmente no documento. Novas URLs manuais e fotos inline não são aceitas.
           </p>
           {id ? (
             <p className="mb-3 text-xs text-[var(--ds-color-text-muted)]">
-              Uploads e remoções de anexos governados são efetivados imediatamente no storage
-              oficial. Anexos legados, identificados na tela como arquivos já existentes, são
-              removidos quando a não conformidade for salva.
+              Uploads e remoções de anexos governados são efetivados imediatamente no storage oficial. Anexos legados, identificados na tela como arquivos já existentes, são removidos quando a não conformidade for salva.
             </p>
           ) : null}
           {!id ? (
             <p className="mb-3 text-xs text-[var(--ds-color-warning)]">
-              Salve a não conformidade primeiro para habilitar o upload e a captura de foto com
-              armazenamento governado.
+              Salve a não conformidade primeiro para habilitar o upload e a captura de foto com armazenamento governado.
             </p>
           ) : null}
           <div className="space-y-2">
             {watchedAnexos.length > 0 ? (
               <div className="grid gap-3 md:grid-cols-3">
                 {watchedAnexos.map((item, index) => {
-                  const url = String(item?.url || '');
+                  const url = String(item?.url || "");
                   const safeAttachmentUrl = safeExternalArtifactUrl(url);
                   const previewAttachmentUrl =
                     safeAttachmentUrl && shouldRenderInlineImagePreview(safeAttachmentUrl)
                       ? safeAttachmentUrl
                       : null;
-                  const governedAttachment = parseGovernedNcAttachmentReference(url);
+                  const governedAttachment =
+                    parseGovernedNcAttachmentReference(url);
                   const previewLabel =
-                    sophiePreview?.evidenceAttachments?.find((entry) => entry.url === url)?.label ||
+                    sophiePreview?.evidenceAttachments?.find((entry) => entry.url === url)
+                      ?.label ||
                     governedAttachment?.originalName ||
                     `Anexo ${index + 1}`;
 
@@ -2163,7 +2217,9 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
                             disabled={isMutatingAttachments}
                             className="mt-2 inline-flex text-[11px] font-semibold text-[var(--ds-color-danger)] hover:underline disabled:cursor-not-allowed disabled:opacity-60"
                           >
-                            {removingAttachmentIndex === index ? 'Removendo...' : 'Remover anexo'}
+                            {removingAttachmentIndex === index
+                              ? "Removendo..."
+                              : "Remover anexo"}
                           </button>
                         ) : null}
                       </div>
@@ -2173,6 +2229,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
               </div>
             ) : null}
           </div>
+
         </div>
       </div>
 
@@ -2218,57 +2275,53 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
               disabled={!cameraReady || isMutatingAttachments}
               leftIcon={<Camera className="h-4 w-4" />}
             >
-              {uploadingGovernedAttachment ? 'Enviando...' : 'Capturar'}
+              {uploadingGovernedAttachment ? "Enviando..." : "Capturar"}
             </Button>
           </div>
         </ModalFooter>
       </ModalFrame>
 
-      <fieldset
-        disabled={formIsReadOnly}
-        aria-readonly={formIsReadOnly}
-        className="contents border-0 p-0"
-      >
-        <div id="secao-13" className="sst-card p-6">
-          <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
-            13. Assinaturas
-          </h2>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <div>
-              <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
-                Responsável pela área
-              </label>
-              <input
-                {...register('assinatura_responsavel_area')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-            <div>
-              <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
-                Técnico / Auditor de SST
-              </label>
-              <input
-                {...register('assinatura_tecnico_auditor')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
-            <div>
-              <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
-                Gestão / Coordenação
-              </label>
-              <input
-                {...register('assinatura_gestao')}
-                className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
-              />
-            </div>
+      <fieldset disabled={formIsReadOnly} aria-readonly={formIsReadOnly} className="contents border-0 p-0">
+      <div id="secao-13" className="sst-card p-6">
+        <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
+          13. Assinaturas
+        </h2>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div>
+            <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
+              Responsável pela área
+            </label>
+            <input
+              {...register("assinatura_responsavel_area")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
+              Técnico / Auditor de SST
+            </label>
+            <input
+              {...register("assinatura_tecnico_auditor")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">
+              Gestão / Coordenação
+            </label>
+            <input
+              {...register("assinatura_gestao")}
+              className="w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-3 py-2.5 text-[13px] font-semibold text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] transition-colors duration-[120ms] focus:border-[var(--component-field-border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-color-focus-ring)] focus-visible:ring-offset-1"
+            />
           </div>
         </div>
+      </div>
       </fieldset>
 
       <div className="flex items-center justify-end space-x-3">
         <button
           type="button"
-          onClick={() => router.push('/dashboard/nonconformities')}
+          onClick={() => router.push("/dashboard/nonconformities")}
           className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-default)] px-4 py-2 text-sm font-medium text-[var(--ds-color-text-secondary)] hover:bg-[var(--ds-color-surface-muted)]"
         >
           Cancelar

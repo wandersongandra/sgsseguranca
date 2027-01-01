@@ -1,7 +1,7 @@
-'use client';
+"use client";
 
-import { useEffect, useRef, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertCircle,
   CheckCircle2,
@@ -13,13 +13,13 @@ import {
   Search,
   ShieldCheck,
   Upload,
-} from 'lucide-react';
-import { toast } from 'sonner';
-import { useAuth } from '@/context/AuthContext';
-import { useAiConsent } from '@/hooks/useAiConsent';
+} from "lucide-react";
+import { toast } from "sonner";
+import { useAuth } from "@/context/AuthContext";
+import { useAiConsent } from "@/hooks/useAiConsent";
 import { Permission } from '@/lib/permissions';
-import { PageHeader } from '@/components/layout';
-import { StatusPill } from '@/components/ui/status-pill';
+import { PageHeader } from "@/components/layout";
+import { StatusPill } from "@/components/ui/status-pill";
 import {
   documentImportService,
   type CreateDdsDraftFromImportInput,
@@ -27,54 +27,64 @@ import {
   type DocumentImportEnqueueResponse,
   type DocumentImportJobSnapshot,
   type DocumentImportStatusResponse,
-} from '@/services/documentImportService';
-import { ddsService, type DdsPerson } from '@/services/ddsService';
-import { sitesService, type Site } from '@/services/sitesService';
-import { safeToLocaleDateString, toInputDateValue } from '@/lib/date/safeFormat';
-import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
+} from "@/services/documentImportService";
+import { ddsService, type DdsPerson } from "@/services/ddsService";
+import { sitesService, type Site } from "@/services/sitesService";
+import {
+  safeToLocaleDateString,
+  toInputDateValue,
+} from "@/lib/date/safeFormat";
+import { getBrazilDateKey } from "@/lib/date/brazilCivilDate";
 import {
   ACCEPTED_IMPORT_FILE_TYPES,
   ALLOWED_IMPORT_EXTENSIONS,
   isAllowedImportFile,
-} from './importFileValidation';
+} from "./importFileValidation";
 
 const DOCUMENT_LABELS: Record<string, string> = {
-  apr: 'APR',
-  pt: 'PT',
-  checklist: 'Checklist',
-  dds: 'DDS',
-  nc: 'Não Conformidade',
+  apr: "APR",
+  pt: "PT",
+  checklist: "Checklist",
+  dds: "DDS",
+  nc: "Não Conformidade",
 };
 
 const DOCUMENT_TYPE_UPLOAD_MAP: Record<string, string> = {
-  apr: 'APR',
-  pt: 'PT',
-  checklist: 'CHECKLIST',
-  dds: 'DDS',
-  nc: 'NC',
+  apr: "APR",
+  pt: "PT",
+  checklist: "CHECKLIST",
+  dds: "DDS",
+  nc: "NC",
 };
 
 const POLLING_INTERVAL_MS = 2500;
 
-const TERMINAL_STATUSES = new Set<string>(['COMPLETED', 'FAILED', 'DEAD_LETTER', 'CANCELLED']);
+const TERMINAL_STATUSES = new Set<string>([
+  "COMPLETED",
+  "FAILED",
+  "DEAD_LETTER",
+  "CANCELLED",
+]);
 
 function isAbortError(error: unknown): boolean {
-  if (error instanceof DOMException && error.name === 'AbortError') {
+  if (error instanceof DOMException && error.name === "AbortError") {
     return true;
   }
 
-  if (!error || typeof error !== 'object') {
+  if (!error || typeof error !== "object") {
     return false;
   }
 
   const candidate = error as { name?: unknown; code?: unknown };
-  return candidate.name === 'CanceledError' || candidate.code === 'ERR_CANCELED';
+  return (
+    candidate.name === "CanceledError" || candidate.code === "ERR_CANCELED"
+  );
 }
 
 function generateIdempotencyKey() {
   if (
-    typeof globalThis.crypto !== 'undefined' &&
-    typeof globalThis.crypto.randomUUID === 'function'
+    typeof globalThis.crypto !== "undefined" &&
+    typeof globalThis.crypto.randomUUID === "function"
   ) {
     return globalThis.crypto.randomUUID();
   }
@@ -94,23 +104,23 @@ function getProgressFromImportStatus(
   status: DocumentImportDomainStatus,
   queueState?: string | null,
 ) {
-  if (status === 'QUEUED') {
-    return queueState === 'delayed' ? 15 : 20;
+  if (status === "QUEUED") {
+    return queueState === "delayed" ? 15 : 20;
   }
 
   switch (status) {
-    case 'UPLOADED':
+    case "UPLOADED":
       return 10;
-    case 'PROCESSING':
+    case "PROCESSING":
       return 45;
-    case 'INTERPRETING':
+    case "INTERPRETING":
       return 65;
-    case 'VALIDATING':
+    case "VALIDATING":
       return 85;
-    case 'COMPLETED':
+    case "COMPLETED":
       return 100;
-    case 'FAILED':
-    case 'DEAD_LETTER':
+    case "FAILED":
+    case "DEAD_LETTER":
       return 100;
     default:
       return 10;
@@ -119,22 +129,22 @@ function getProgressFromImportStatus(
 
 function getStatusLabel(status: DocumentImportDomainStatus) {
   switch (status) {
-    case 'UPLOADED':
-      return 'Recebido';
-    case 'QUEUED':
-      return 'Na fila';
-    case 'PROCESSING':
-      return 'Extraindo conteúdo';
-    case 'INTERPRETING':
-      return 'Interpretando';
-    case 'VALIDATING':
-      return 'Validando';
-    case 'COMPLETED':
-      return 'Concluído';
-    case 'FAILED':
-      return 'Falhou';
-    case 'DEAD_LETTER':
-      return 'Falha permanente';
+    case "UPLOADED":
+      return "Recebido";
+    case "QUEUED":
+      return "Na fila";
+    case "PROCESSING":
+      return "Extraindo conteúdo";
+    case "INTERPRETING":
+      return "Interpretando";
+    case "VALIDATING":
+      return "Validando";
+    case "COMPLETED":
+      return "Concluído";
+    case "FAILED":
+      return "Falhou";
+    case "DEAD_LETTER":
+      return "Falha permanente";
     default:
       return status;
   }
@@ -142,43 +152,43 @@ function getStatusLabel(status: DocumentImportDomainStatus) {
 
 function getQueueStateLabel(queueState?: string | null) {
   switch (queueState) {
-    case 'waiting':
-      return 'Aguardando worker';
-    case 'delayed':
-      return 'Aguardando retry';
-    case 'active':
-      return 'Em processamento';
-    case 'completed':
-      return 'Processado';
-    case 'failed':
-      return 'Falhou';
-    case 'retry_pending':
-      return 'Retry pendente';
-    case 'dead_letter':
-      return 'Direcionado ao DLQ';
-    case 'enqueue_failed':
-      return 'Falha ao enfileirar';
-    case 'unknown':
-      return 'Estado indefinido';
-    case 'uploaded':
-      return 'Recebido';
+    case "waiting":
+      return "Aguardando worker";
+    case "delayed":
+      return "Aguardando retry";
+    case "active":
+      return "Em processamento";
+    case "completed":
+      return "Processado";
+    case "failed":
+      return "Falhou";
+    case "retry_pending":
+      return "Retry pendente";
+    case "dead_letter":
+      return "Direcionado ao DLQ";
+    case "enqueue_failed":
+      return "Falha ao enfileirar";
+    case "unknown":
+      return "Estado indefinido";
+    case "uploaded":
+      return "Recebido";
     default:
-      return queueState || 'Aguardando atualização';
+      return queueState || "Aguardando atualização";
   }
 }
 
 function extractErrorMessage(error: unknown) {
   if (
     error &&
-    typeof error === 'object' &&
-    'response' in error &&
+    typeof error === "object" &&
+    "response" in error &&
     error.response &&
-    typeof error.response === 'object' &&
-    'data' in error.response &&
+    typeof error.response === "object" &&
+    "data" in error.response &&
     error.response.data &&
-    typeof error.response.data === 'object' &&
-    'message' in error.response.data &&
-    typeof error.response.data.message === 'string'
+    typeof error.response.data === "object" &&
+    "message" in error.response.data &&
+    typeof error.response.data.message === "string"
   ) {
     return error.response.data.message;
   }
@@ -187,7 +197,7 @@ function extractErrorMessage(error: unknown) {
     return error.message;
   }
 
-  return 'Erro ao processar documento.';
+  return "Erro ao processar documento.";
 }
 
 export default function DocumentImportPage() {
@@ -201,46 +211,53 @@ export default function DocumentImportPage() {
   const [uploading, setUploading] = useState(false);
   const [polling, setPolling] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [enqueueResponse, setEnqueueResponse] = useState<DocumentImportEnqueueResponse | null>(
-    null,
-  );
-  const [statusResponse, setStatusResponse] = useState<DocumentImportStatusResponse | null>(null);
+  const [enqueueResponse, setEnqueueResponse] =
+    useState<DocumentImportEnqueueResponse | null>(null);
+  const [statusResponse, setStatusResponse] =
+    useState<DocumentImportStatusResponse | null>(null);
   const [sites, setSites] = useState<Site[]>([]);
   const [ddsPeople, setDdsPeople] = useState<DdsPerson[]>([]);
   const [loadingDdsReferences, setLoadingDdsReferences] = useState(false);
   const [creatingDdsDraft, setCreatingDdsDraft] = useState(false);
   const [createdDdsId, setCreatedDdsId] = useState<string | null>(null);
-  const [ddsDraftForm, setDdsDraftForm] = useState<CreateDdsDraftFromImportInput>({
-    tema: '',
-    conteudo: '',
-    data: '',
-    site_id: '',
-    facilitador_id: '',
-    participants: [],
-  });
+  const [ddsDraftForm, setDdsDraftForm] =
+    useState<CreateDdsDraftFromImportInput>({
+      tema: "",
+      conteudo: "",
+      data: "",
+      site_id: "",
+      facilitador_id: "",
+      participants: [],
+    });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const terminalToastRef = useRef<string | null>(null);
   const operationKeyRef = useRef<string | null>(null);
-  const requestedDocumentType = searchParams.get('documentType') || '';
+  const requestedDocumentType = searchParams.get("documentType") || "";
   const requestedDocumentLabel = DOCUMENT_LABELS[requestedDocumentType] || null;
   const canImportDocuments = hasPermission(Permission.CAN_IMPORT_DOCUMENTS);
   const canManageDds = hasPermission(Permission.CAN_MANAGE_DDS);
 
-  const currentStatus = statusResponse?.status ?? enqueueResponse?.status ?? null;
+  const currentStatus =
+    statusResponse?.status ?? enqueueResponse?.status ?? null;
   const currentJob: DocumentImportJobSnapshot | null =
     statusResponse?.job ?? enqueueResponse?.job ?? null;
   const currentMessage =
-    statusResponse?.message ?? enqueueResponse?.message ?? 'Documento recebido para processamento.';
+    statusResponse?.message ??
+    enqueueResponse?.message ??
+    "Documento recebido para processamento.";
   const showCompletedResult = Boolean(
-    statusResponse?.completed && statusResponse.analysis && statusResponse.validation,
+    statusResponse?.completed &&
+    statusResponse.analysis &&
+    statusResponse.validation,
   );
   const analysis = statusResponse?.analysis;
   const validation = statusResponse?.validation;
   const isDdsImportResult = Boolean(
     showCompletedResult &&
-    ((requestedDocumentType && DOCUMENT_TYPE_UPLOAD_MAP[requestedDocumentType] === 'DDS') ||
-      statusResponse?.tipoDocumento === 'DDS' ||
-      analysis?.tipoDocumento === 'DDS'),
+    ((requestedDocumentType &&
+      DOCUMENT_TYPE_UPLOAD_MAP[requestedDocumentType] === "DDS") ||
+      statusResponse?.tipoDocumento === "DDS" ||
+      analysis?.tipoDocumento === "DDS"),
   );
 
   useEffect(() => {
@@ -268,7 +285,7 @@ export default function DocumentImportPage() {
     };
 
     const isPageVisible = () =>
-      typeof document === 'undefined' || document.visibilityState === 'visible';
+      typeof document === "undefined" || document.visibilityState === "visible";
 
     const syncStatus = async () => {
       if (!isMounted || inFlight || reachedTerminal || !isPageVisible()) {
@@ -279,14 +296,19 @@ export default function DocumentImportPage() {
       const controller = new AbortController();
       activeController = controller;
       try {
-        const response = await documentImportService.getImportStatus(documentId, controller.signal);
+        const response = await documentImportService.getImportStatus(
+          documentId,
+          controller.signal,
+        );
 
         if (!isMounted || controller.signal.aborted) {
           return;
         }
 
         setStatusResponse(response);
-        setProgress(getProgressFromImportStatus(response.status, response.job.queueState));
+        setProgress(
+          getProgressFromImportStatus(response.status, response.job.queueState),
+        );
 
         if (TERMINAL_STATUSES.has(response.status)) {
           reachedTerminal = true;
@@ -297,10 +319,13 @@ export default function DocumentImportPage() {
             terminalToastRef.current = documentId;
 
             if (response.completed) {
-              toast.success(response.message || 'Documento processado com sucesso.');
+              toast.success(
+                response.message || "Documento processado com sucesso.",
+              );
             } else {
               toast.error(
-                response.message || 'A importação falhou e precisa de intervenção manual.',
+                response.message ||
+                  "A importação falhou e precisa de intervenção manual.",
               );
             }
           }
@@ -354,7 +379,7 @@ export default function DocumentImportPage() {
         return;
       }
 
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === "visible") {
         void syncStatus();
         scheduleNext();
         return;
@@ -368,11 +393,11 @@ export default function DocumentImportPage() {
       setPolling(true);
       scheduleNext();
     }
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
       isMounted = false;
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       abortActiveRequest();
       stopPolling();
     };
@@ -389,8 +414,8 @@ export default function DocumentImportPage() {
         current.tema ||
         analysis.tema ||
         analysis.resumo ||
-        `DDS importado: ${file?.name || 'documento'}`,
-      conteudo: current.conteudo || analysis.conteudo || analysis.resumo || '',
+        `DDS importado: ${file?.name || "documento"}`,
+      conteudo: current.conteudo || analysis.conteudo || analysis.resumo || "",
       data: current.data || toDateInputValue(analysis.data),
     }));
   }, [analysis, file?.name, isDdsImportResult]);
@@ -467,11 +492,11 @@ export default function DocumentImportPage() {
     setStatusResponse(null);
     setCreatedDdsId(null);
     setDdsDraftForm({
-      tema: '',
-      conteudo: '',
-      data: '',
-      site_id: '',
-      facilitador_id: '',
+      tema: "",
+      conteudo: "",
+      data: "",
+      site_id: "",
+      facilitador_id: "",
       participants: [],
     });
   };
@@ -483,7 +508,7 @@ export default function DocumentImportPage() {
     terminalToastRef.current = null;
     operationKeyRef.current = null;
     if (fileInputRef.current) {
-      fileInputRef.current.value = '';
+      fileInputRef.current.value = "";
     }
   };
 
@@ -502,7 +527,8 @@ export default function DocumentImportPage() {
     }
 
     if (!isAllowedImportFile(selectedFile)) {
-      const message = 'Formato não suportado. Envie PDF, DOCX, XLSX, imagem, TXT ou CSV.';
+      const message =
+        "Formato não suportado. Envie PDF, DOCX, XLSX, imagem, TXT ou CSV.";
       setFileError(message);
       toast.error(message);
       return;
@@ -519,7 +545,7 @@ export default function DocumentImportPage() {
     e.preventDefault();
 
     if (!canImportDocuments) {
-      toast.error('Você não possui permissão para importar documentos.');
+      toast.error("Você não possui permissão para importar documentos.");
       return;
     }
 
@@ -529,7 +555,7 @@ export default function DocumentImportPage() {
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!canImportDocuments) {
-      toast.error('Você não possui permissão para importar documentos.');
+      toast.error("Você não possui permissão para importar documentos.");
       return;
     }
 
@@ -538,12 +564,12 @@ export default function DocumentImportPage() {
 
   const handleUpload = async () => {
     if (!canImportDocuments) {
-      toast.error('Você não possui permissão para importar documentos.');
+      toast.error("Você não possui permissão para importar documentos.");
       return;
     }
 
     if (!consentGiven) {
-      toast.info('Confirme o consentimento para processamento por IA antes de importar.');
+      toast.info("Confirme o consentimento para processamento por IA antes de importar.");
       requestConsent();
       return;
     }
@@ -566,7 +592,8 @@ export default function DocumentImportPage() {
         file,
         empresaId: user?.company_id,
         tipoDocumento:
-          requestedDocumentType && DOCUMENT_TYPE_UPLOAD_MAP[requestedDocumentType]
+          requestedDocumentType &&
+          DOCUMENT_TYPE_UPLOAD_MAP[requestedDocumentType]
             ? DOCUMENT_TYPE_UPLOAD_MAP[requestedDocumentType]
             : undefined,
         idempotencyKey,
@@ -574,11 +601,18 @@ export default function DocumentImportPage() {
       });
 
       setEnqueueResponse(response);
-      setProgress(getProgressFromImportStatus(response.status, response.job.queueState));
+      setProgress(
+        getProgressFromImportStatus(response.status, response.job.queueState),
+      );
       if (response.reused) {
-        toast.info(response.message || 'Operação reutilizada sem criar nova importação.');
+        toast.info(
+          response.message || "Operação reutilizada sem criar nova importação.",
+        );
       } else {
-        toast.success(response.message || 'Documento recebido e enviado para processamento.');
+        toast.success(
+          response.message ||
+            "Documento recebido e enviado para processamento.",
+        );
       }
     } catch (error) {
       toast.error(extractErrorMessage(error));
@@ -595,7 +629,7 @@ export default function DocumentImportPage() {
     }
 
     if (!canManageDds) {
-      toast.error('Você não possui permissão para criar DDS.');
+      toast.error("Você não possui permissão para criar DDS.");
       return;
     }
 
@@ -605,20 +639,25 @@ export default function DocumentImportPage() {
       !ddsDraftForm.site_id ||
       !ddsDraftForm.facilitador_id
     ) {
-      toast.error('Preencha tema, data, obra e facilitador antes de criar DDS.');
+      toast.error(
+        "Preencha tema, data, obra e facilitador antes de criar DDS.",
+      );
       return;
     }
 
     setCreatingDdsDraft(true);
     try {
-      const result = await documentImportService.createDdsDraftFromImport(documentId, {
-        ...ddsDraftForm,
-        tema: ddsDraftForm.tema.trim(),
-        conteudo: ddsDraftForm.conteudo?.trim(),
-        participants: ddsDraftForm.participants?.filter(Boolean),
-      });
+      const result = await documentImportService.createDdsDraftFromImport(
+        documentId,
+        {
+          ...ddsDraftForm,
+          tema: ddsDraftForm.tema.trim(),
+          conteudo: ddsDraftForm.conteudo?.trim(),
+          participants: ddsDraftForm.participants?.filter(Boolean),
+        },
+      );
       setCreatedDdsId(result.ddsId);
-      toast.success('Rascunho de DDS criado para validação final.');
+      toast.success("Rascunho de DDS criado para validação final.");
     } catch (error) {
       toast.error(extractErrorMessage(error));
     } finally {
@@ -634,8 +673,8 @@ export default function DocumentImportPage() {
         title="Importação Inteligente de Documentos"
         description={
           requestedDocumentLabel
-            ? `Fluxo preparado para anexar um arquivo (${ALLOWED_IMPORT_EXTENSIONS.join(', ')}) de ${requestedDocumentLabel} já emitido, sem refazer o preenchimento no sistema.`
-            : 'Faça upload de documentos SST para extração automática, validação técnica e acompanhamento assíncrono.'
+            ? `Fluxo preparado para anexar um arquivo (${ALLOWED_IMPORT_EXTENSIONS.join(", ")}) de ${requestedDocumentLabel} já emitido, sem refazer o preenchimento no sistema.`
+            : "Faça upload de documentos SST para extração automática, validação técnica e acompanhamento assíncrono."
         }
         icon={
           <div className="rounded-full bg-[color:var(--ds-color-primary-subtle)] p-2.5 text-[var(--ds-color-text-primary)]">
@@ -644,18 +683,21 @@ export default function DocumentImportPage() {
         }
         actions={
           <div className="flex flex-wrap gap-2">
-            <StatusPill tone="info">{requestedDocumentLabel || 'Fluxo multiformato'}</StatusPill>
-            <StatusPill tone={canImportDocuments ? 'success' : 'warning'}>
-              {canImportDocuments ? 'Importação liberada' : 'Sem permissão'}
+            <StatusPill tone="info">
+              {requestedDocumentLabel || "Fluxo multiformato"}
+            </StatusPill>
+            <StatusPill tone={canImportDocuments ? "success" : "warning"}>
+              {canImportDocuments ? "Importação liberada" : "Sem permissão"}
             </StatusPill>
             {currentStatus ? (
               <StatusPill
                 tone={
-                  currentStatus === 'COMPLETED'
-                    ? 'success'
-                    : currentStatus === 'FAILED' || currentStatus === 'DEAD_LETTER'
-                      ? 'danger'
-                      : 'primary'
+                  currentStatus === "COMPLETED"
+                    ? "success"
+                    : currentStatus === "FAILED" ||
+                        currentStatus === "DEAD_LETTER"
+                      ? "danger"
+                      : "primary"
                 }
               >
                 {getStatusLabel(currentStatus)}
@@ -670,12 +712,12 @@ export default function DocumentImportPage() {
           Fluxo guiado
         </p>
         <p className="mt-2 text-sm font-semibold text-[var(--ds-color-text-primary)]">
-          Envie o PDF, acompanhe o progresso da fila e valide o resultado sem prender o operador em
-          uma tela de request longa.
+          Envie o PDF, acompanhe o progresso da fila e valide o resultado sem
+          prender o operador em uma tela de request longa.
         </p>
         <p className="mt-1 text-sm text-[var(--ds-color-text-secondary)]">
-          O objetivo aqui é acelerar entrada documental com rastreabilidade, não substituir revisão
-          técnica quando houver pendências.
+          O objetivo aqui é acelerar entrada documental com rastreabilidade, não
+          substituir revisão técnica quando houver pendências.
         </p>
       </div>
 
@@ -688,8 +730,8 @@ export default function DocumentImportPage() {
             aria-describedby="document-import-instructions document-import-error"
             className={`
               relative flex flex-col items-center justify-center gap-4 rounded-xl border-2 border-dashed p-6 text-center motion-safe:transition-all motion-safe:duration-200
-              ${isDragging ? 'border-primary bg-primary/5' : 'border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-muted)] hover:border-[var(--ds-color-border-strong)]'}
-              ${file ? 'border-[var(--ds-color-success)] bg-[var(--ds-color-success-subtle)]' : ''}
+              ${isDragging ? "border-primary bg-primary/5" : "border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-muted)] hover:border-[var(--ds-color-border-strong)]"}
+              ${file ? "border-[var(--ds-color-success)] bg-[var(--ds-color-success-subtle)]" : ""}
             `}
           >
             <input
@@ -704,21 +746,18 @@ export default function DocumentImportPage() {
             />
 
             <div
-              className={`rounded-full p-3.5 ${file ? 'bg-[var(--ds-color-success-subtle)] text-[var(--ds-color-success)]' : 'bg-[var(--ds-color-primary-subtle)] text-[var(--ds-color-text-primary)]'}`}
+              className={`rounded-full p-3.5 ${file ? "bg-[var(--ds-color-success-subtle)] text-[var(--ds-color-success)]" : "bg-[var(--ds-color-primary-subtle)] text-[var(--ds-color-text-primary)]"}`}
             >
               {file ? <FileCheck size={28} /> : <Upload size={28} />}
             </div>
 
             <div className="space-y-1">
               <p className="text-sm font-semibold text-[var(--ds-color-text-primary)]">
-                {file ? file.name : 'Arraste o documento aqui ou selecione abaixo'}
+                {file ? file.name : "Arraste o documento aqui ou selecione abaixo"}
               </p>
-              <p
-                id="document-import-instructions"
-                className="text-[13px] text-[var(--ds-color-text-secondary)]"
-              >
-                Arraste um arquivo para esta área ou use o botão de seleção. PDF, DOCX, XLSX,
-                imagens, TXT ou CSV até 10MB
+              <p id="document-import-instructions" className="text-[13px] text-[var(--ds-color-text-secondary)]">
+                Arraste um arquivo para esta área ou use o botão de seleção. PDF,
+                DOCX, XLSX, imagens, TXT ou CSV até 10MB
               </p>
               <button
                 type="button"
@@ -731,7 +770,7 @@ export default function DocumentImportPage() {
               </button>
               <p
                 id="document-import-error"
-                role={fileError ? 'alert' : undefined}
+                role={fileError ? "alert" : undefined}
                 aria-live="polite"
                 className="text-[13px] font-medium text-[var(--ds-color-danger)]"
               >
@@ -739,18 +778,22 @@ export default function DocumentImportPage() {
               </p>
             </div>
 
-            {file && !uploading && !polling && !enqueueResponse && canImportDocuments && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void handleUpload();
-                }}
-                className="mt-3.5 flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--ds-color-action-primary)] px-4 py-2 text-[13px] font-medium text-[var(--ds-color-action-primary-foreground)] motion-safe:transition-colors hover:bg-[var(--ds-color-action-primary-hover)]"
-              >
-                Enviar para fila <ChevronRight size={18} />
-              </button>
-            )}
+            {file &&
+              !uploading &&
+              !polling &&
+              !enqueueResponse &&
+              canImportDocuments && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleUpload();
+                  }}
+                  className="mt-3.5 flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--ds-color-action-primary)] px-4 py-2 text-[13px] font-medium text-[var(--ds-color-action-primary-foreground)] motion-safe:transition-colors hover:bg-[var(--ds-color-action-primary-hover)]"
+                >
+                  Enviar para fila <ChevronRight size={18} />
+                </button>
+              )}
 
             {!canImportDocuments && (
               <div
@@ -761,7 +804,8 @@ export default function DocumentImportPage() {
                   Importação bloqueada para este usuário
                 </p>
                 <p className="mt-1 text-[13px] text-[var(--ds-color-warning-fg)]">
-                  Você não possui permissão <code>can_import_documents</code> para este fluxo.
+                  Você não possui permissão <code>can_import_documents</code>{" "}
+                  para este fluxo.
                 </p>
               </div>
             )}
@@ -770,7 +814,9 @@ export default function DocumentImportPage() {
               <div className="mt-4 w-full space-y-3">
                 <div className="flex justify-between text-sm font-medium text-[var(--ds-color-text-secondary)]">
                   <span>
-                    {currentStatus ? getStatusLabel(currentStatus) : 'Recebendo documento...'}
+                    {currentStatus
+                      ? getStatusLabel(currentStatus)
+                      : "Recebendo documento..."}
                   </span>
                   <span>{progress}%</span>
                 </div>
@@ -809,11 +855,17 @@ export default function DocumentImportPage() {
             </h3>
             <ul className="list-disc space-y-2 pl-4 text-xs text-[var(--ds-color-info-fg)]">
               <li>O request apenas recebe e valida o upload inicial.</li>
-              <li>O documento segue para fila com retries automáticos e timeout controlado.</li>
-              <li>Você pode consultar o status a qualquer momento usando o ID da importação.</li>
               <li>
-                Em falha permanente, o processamento é marcado de forma auditável e não fica preso
-                em request longa.
+                O documento segue para fila com retries automáticos e timeout
+                controlado.
+              </li>
+              <li>
+                Você pode consultar o status a qualquer momento usando o ID da
+                importação.
+              </li>
+              <li>
+                Em falha permanente, o processamento é marcado de forma
+                auditável e não fica preso em request longa.
               </li>
             </ul>
           </div>
@@ -826,14 +878,14 @@ export default function DocumentImportPage() {
                 <div className="flex items-center gap-4">
                   <div
                     className={`rounded-xl p-2.5 ${
-                      validation.status === 'VALIDO'
-                        ? 'bg-[var(--ds-color-success-subtle)] text-[var(--ds-color-success)]'
-                        : validation.status === 'INCOMPLETO'
-                          ? 'bg-[var(--ds-color-warning-subtle)] text-[var(--ds-color-warning)]'
-                          : 'bg-[var(--ds-color-danger-subtle)] text-[var(--ds-color-danger)]'
+                      validation.status === "VALIDO"
+                        ? "bg-[var(--ds-color-success-subtle)] text-[var(--ds-color-success)]"
+                        : validation.status === "INCOMPLETO"
+                          ? "bg-[var(--ds-color-warning-subtle)] text-[var(--ds-color-warning)]"
+                          : "bg-[var(--ds-color-danger-subtle)] text-[var(--ds-color-danger)]"
                     }`}
                   >
-                    {validation.status === 'VALIDO' ? (
+                    {validation.status === "VALIDO" ? (
                       <CheckCircle2 size={22} />
                     ) : (
                       <AlertCircle size={22} />
@@ -844,7 +896,7 @@ export default function DocumentImportPage() {
                       {statusResponse?.tipoDocumentoDescricao}
                     </h2>
                     <p className="text-[13px] text-[var(--ds-color-text-secondary)]">
-                      Status da validação:{' '}
+                      Status da validação:{" "}
                       <span className="font-semibold">{validation.status}</span>
                     </p>
                   </div>
@@ -856,10 +908,10 @@ export default function DocumentImportPage() {
                   <div
                     className={`text-[1.5rem] font-black ${
                       validation.scoreConfianca > 0.8
-                        ? 'text-[var(--ds-color-success)]'
+                        ? "text-[var(--ds-color-success)]"
                         : validation.scoreConfianca > 0.5
-                          ? 'text-[var(--ds-color-text-primary)]'
-                          : 'text-[var(--ds-color-danger)]'
+                          ? "text-[var(--ds-color-text-primary)]"
+                          : "text-[var(--ds-color-danger)]"
                     }`}
                   >
                     {(validation.scoreConfianca * 100).toFixed(0)}%
@@ -870,8 +922,11 @@ export default function DocumentImportPage() {
               <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
                 <div className="space-y-4 rounded-xl border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-5 shadow-sm">
                   <h3 className="flex items-center gap-2 font-semibold text-[var(--ds-color-text-primary)]">
-                    <Search size={18} className="text-[var(--ds-color-text-primary)]" /> Informações
-                    extraídas
+                    <Search
+                      size={18}
+                      className="text-[var(--ds-color-text-primary)]"
+                    />{" "}
+                    Informações extraídas
                   </h3>
                   <div className="space-y-3">
                     <DetailItem label="Empresa" value={analysis.empresa} />
@@ -882,20 +937,26 @@ export default function DocumentImportPage() {
                         analysis.data
                           ? safeToLocaleDateString(
                               analysis.data,
-                              'pt-BR',
+                              "pt-BR",
                               undefined,
-                              'Não encontrada',
+                              "Não encontrada",
                             )
-                          : 'Não encontrada'
+                          : "Não encontrada"
                       }
                     />
-                    <DetailItem label="Resp. Técnico" value={analysis.responsavelTecnico} />
+                    <DetailItem
+                      label="Resp. Técnico"
+                      value={analysis.responsavelTecnico}
+                    />
                   </div>
                 </div>
 
                 <div className="space-y-4 rounded-xl border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-5 shadow-sm">
                   <h3 className="flex items-center gap-2 font-semibold text-[var(--ds-color-text-primary)]">
-                    <ShieldCheck size={18} className="text-[var(--ds-color-text-primary)]" />{' '}
+                    <ShieldCheck
+                      size={18}
+                      className="text-[var(--ds-color-text-primary)]"
+                    />{" "}
                     Validação técnica
                   </h3>
                   {validation.pendencias.length > 0 ? (
@@ -912,7 +973,10 @@ export default function DocumentImportPage() {
                     </div>
                   ) : (
                     <div className="flex flex-col items-center justify-center py-6 text-center">
-                      <CheckCircle2 size={32} className="mb-2 text-[var(--ds-color-success)]" />
+                      <CheckCircle2
+                        size={32}
+                        className="mb-2 text-[var(--ds-color-success)]"
+                      />
                       <p className="text-[13px] font-medium text-[var(--ds-color-success)]">
                         Nenhuma pendência crítica identificada.
                       </p>
@@ -929,11 +993,12 @@ export default function DocumentImportPage() {
                         Criar rascunho DDS
                       </h3>
                       <p className="text-[13px] text-[var(--ds-color-text-secondary)]">
-                        Valide os campos extraídos antes de abrir o DDS para o fluxo governado.
+                        Valide os campos extraídos antes de abrir o DDS para o
+                        fluxo governado.
                       </p>
                     </div>
-                    <StatusPill tone={canManageDds ? 'success' : 'warning'}>
-                      {canManageDds ? 'Criação liberada' : 'Sem permissão DDS'}
+                    <StatusPill tone={canManageDds ? "success" : "warning"}>
+                      {canManageDds ? "Criação liberada" : "Sem permissão DDS"}
                     </StatusPill>
                   </div>
 
@@ -975,7 +1040,7 @@ export default function DocumentImportPage() {
                           setDdsDraftForm((current) => ({
                             ...current,
                             site_id: event.target.value,
-                            facilitador_id: '',
+                            facilitador_id: "",
                             participants: [],
                           }))
                         }
@@ -1007,7 +1072,7 @@ export default function DocumentImportPage() {
                         {ddsPeople.map((person) => (
                           <option key={person.id} value={person.id}>
                             {person.nome}
-                            {person.funcao ? ` - ${person.funcao}` : ''}
+                            {person.funcao ? ` - ${person.funcao}` : ""}
                           </option>
                         ))}
                       </select>
@@ -1017,7 +1082,7 @@ export default function DocumentImportPage() {
                   <label className="space-y-1.5 text-sm font-medium text-[var(--ds-color-text-primary)]">
                     Conteúdo
                     <textarea
-                      value={ddsDraftForm.conteudo || ''}
+                      value={ddsDraftForm.conteudo || ""}
                       onChange={(event) =>
                         setDdsDraftForm((current) => ({
                           ...current,
@@ -1037,9 +1102,9 @@ export default function DocumentImportPage() {
                       onChange={(event) =>
                         setDdsDraftForm((current) => ({
                           ...current,
-                          participants: Array.from(event.currentTarget.selectedOptions).map(
-                            (option) => option.value,
-                          ),
+                          participants: Array.from(
+                            event.currentTarget.selectedOptions,
+                          ).map((option) => option.value),
                         }))
                       }
                       disabled={!ddsDraftForm.site_id}
@@ -1048,7 +1113,7 @@ export default function DocumentImportPage() {
                       {ddsPeople.map((person) => (
                         <option key={person.id} value={person.id}>
                           {person.nome}
-                          {person.funcao ? ` - ${person.funcao}` : ''}
+                          {person.funcao ? ` - ${person.funcao}` : ""}
                         </option>
                       ))}
                     </select>
@@ -1058,38 +1123,43 @@ export default function DocumentImportPage() {
                     Array.isArray(analysis.camposEstruturados.participantes) &&
                     analysis.camposEstruturados.participantes.length > 0 && (
                       <div className="rounded-lg border border-[var(--ds-color-info-border)] bg-[var(--ds-color-info-subtle)] px-3 py-2 text-[13px] text-[var(--ds-color-info-fg)]">
-                        Participantes citados no documento:{' '}
+                        Participantes citados no documento:{" "}
                         {analysis.camposEstruturados.participantes
                           .map((participant) => {
-                            if (typeof participant === 'string') {
+                            if (typeof participant === "string") {
                               return participant;
                             }
                             if (
                               participant &&
-                              typeof participant === 'object' &&
-                              'nome' in participant &&
-                              typeof participant.nome === 'string'
+                              typeof participant === "object" &&
+                              "nome" in participant &&
+                              typeof participant.nome === "string"
                             ) {
                               return participant.nome;
                             }
                             return null;
                           })
                           .filter(Boolean)
-                          .join(', ')}
+                          .join(", ")}
                       </div>
                     )}
 
                   <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--ds-color-border-subtle)] pt-4">
                     {loadingDdsReferences && (
                       <span className="flex items-center gap-2 text-[13px] text-[var(--ds-color-text-secondary)]">
-                        <Loader2 size={16} className="motion-safe:animate-spin" />
+                        <Loader2
+                          size={16}
+                          className="motion-safe:animate-spin"
+                        />
                         Carregando referências
                       </span>
                     )}
                     {createdDdsId ? (
                       <button
                         type="button"
-                        onClick={() => router.push(`/dashboard/dds/edit/${createdDdsId}`)}
+                        onClick={() =>
+                          router.push(`/dashboard/dds/edit/${createdDdsId}`)
+                        }
                         className="rounded-lg bg-[var(--ds-color-action-primary)] px-4 py-2 text-sm font-semibold text-[var(--ds-color-action-primary-foreground)]"
                       >
                         Abrir rascunho
@@ -1101,7 +1171,9 @@ export default function DocumentImportPage() {
                         onClick={() => void handleCreateDdsDraft()}
                         className="rounded-lg bg-[var(--ds-color-action-primary)] px-4 py-2 text-sm font-semibold text-[var(--ds-color-action-primary-foreground)] disabled:cursor-not-allowed disabled:opacity-60"
                       >
-                        {creatingDdsDraft ? 'Criando rascunho...' : 'Criar rascunho DDS'}
+                        {creatingDdsDraft
+                          ? "Criando rascunho..."
+                          : "Criar rascunho DDS"}
                       </button>
                     )}
                   </div>
@@ -1185,24 +1257,31 @@ export default function DocumentImportPage() {
                     <div className="flex items-center gap-3">
                       <div
                         className={`rounded-xl p-2.5 ${
-                          currentStatus === 'COMPLETED'
-                            ? 'bg-[var(--ds-color-success-subtle)] text-[var(--ds-color-success)]'
-                            : currentStatus === 'FAILED' || currentStatus === 'DEAD_LETTER'
-                              ? 'bg-[var(--ds-color-danger-subtle)] text-[var(--ds-color-danger)]'
-                              : 'bg-[var(--ds-color-primary-subtle)] text-[var(--ds-color-text-primary)]'
+                          currentStatus === "COMPLETED"
+                            ? "bg-[var(--ds-color-success-subtle)] text-[var(--ds-color-success)]"
+                            : currentStatus === "FAILED" ||
+                                currentStatus === "DEAD_LETTER"
+                              ? "bg-[var(--ds-color-danger-subtle)] text-[var(--ds-color-danger)]"
+                              : "bg-[var(--ds-color-primary-subtle)] text-[var(--ds-color-text-primary)]"
                         }`}
                       >
-                        {currentStatus === 'FAILED' || currentStatus === 'DEAD_LETTER' ? (
+                        {currentStatus === "FAILED" ||
+                        currentStatus === "DEAD_LETTER" ? (
                           <AlertCircle size={22} />
-                        ) : currentStatus === 'COMPLETED' ? (
+                        ) : currentStatus === "COMPLETED" ? (
                           <CheckCircle2 size={22} />
                         ) : (
-                          <Loader2 size={22} className="motion-safe:animate-spin" />
+                          <Loader2
+                            size={22}
+                            className="motion-safe:animate-spin"
+                          />
                         )}
                       </div>
                       <div>
                         <h2 className="text-lg font-bold text-[var(--ds-color-text-primary)]">
-                          {currentStatus ? getStatusLabel(currentStatus) : 'Documento recebido'}
+                          {currentStatus
+                            ? getStatusLabel(currentStatus)
+                            : "Documento recebido"}
                         </h2>
                         <p className="text-[13px] text-[var(--ds-color-text-secondary)]">
                           {currentMessage}
@@ -1213,7 +1292,10 @@ export default function DocumentImportPage() {
                     <div className="grid grid-cols-1 gap-3 pt-2 text-[13px] text-[var(--ds-color-text-secondary)] md:grid-cols-2">
                       <StatusItem
                         label="ID da importação"
-                        value={enqueueResponse?.documentId || statusResponse?.documentId}
+                        value={
+                          enqueueResponse?.documentId ||
+                          statusResponse?.documentId
+                        }
                       />
                       <StatusItem
                         label="Queue state"
@@ -1229,16 +1311,19 @@ export default function DocumentImportPage() {
                       />
                       <StatusItem
                         label="Status consultável"
-                        value={statusResponse?.statusUrl || enqueueResponse?.statusUrl}
+                        value={
+                          statusResponse?.statusUrl ||
+                          enqueueResponse?.statusUrl
+                        }
                       />
                       <StatusItem
                         label="Idempotência"
                         value={
                           enqueueResponse?.reused
-                            ? enqueueResponse.dedupeSource === 'idempotency_key'
-                              ? 'Reutilizado por chave'
-                              : 'Reutilizado por hash'
-                            : 'Nova operação'
+                            ? enqueueResponse.dedupeSource === "idempotency_key"
+                              ? "Reutilizado por chave"
+                              : "Reutilizado por hash"
+                            : "Nova operação"
                         }
                       />
                     </div>
@@ -1255,7 +1340,7 @@ export default function DocumentImportPage() {
                 </div>
               </div>
 
-              {currentStatus === 'DEAD_LETTER' && (
+              {currentStatus === "DEAD_LETTER" && (
                 <div
                   role="alert"
                   className="rounded-xl border border-[var(--ds-color-danger-border)] bg-[var(--ds-color-danger-subtle)] p-4"
@@ -1264,14 +1349,14 @@ export default function DocumentImportPage() {
                     Importação movida para falha permanente
                   </p>
                   <p className="mt-1 text-sm text-[var(--ds-color-danger-fg)]">
-                    A importação esgotou as tentativas automáticas e foi marcada como falha
-                    permanente. O documento permanece auditável para investigação e reprocessamento
-                    controlado.
+                    A importação esgotou as tentativas automáticas e foi marcada
+                    como falha permanente. O documento permanece auditável para
+                    investigação e reprocessamento controlado.
                   </p>
                 </div>
               )}
 
-              {currentStatus === 'FAILED' && (
+              {currentStatus === "FAILED" && (
                 <div
                   role="alert"
                   className="rounded-xl border border-[var(--ds-color-warning-border)] bg-[var(--ds-color-warning-subtle)] p-4"
@@ -1280,8 +1365,9 @@ export default function DocumentImportPage() {
                     Processamento interrompido antes da conclusão
                   </p>
                   <p className="mt-1 text-sm text-[var(--ds-color-warning-fg)]">
-                    O processamento falhou antes da conclusão. Acompanhe o status novamente pelo
-                    endpoint informado ou reenvie o documento após corrigir a causa.
+                    O processamento falhou antes da conclusão. Acompanhe o
+                    status novamente pelo endpoint informado ou reenvie o
+                    documento após corrigir a causa.
                   </p>
                 </div>
               )}
@@ -1289,10 +1375,12 @@ export default function DocumentImportPage() {
           ) : (
             <div className="flex h-full flex-col items-center justify-center rounded-xl border-2 border-dashed border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-muted)] p-10 text-[var(--ds-color-text-secondary)]">
               <FileText size={64} className="mb-4 opacity-20" />
-              <p className="text-base font-medium">Aguardando envio de arquivo para análise</p>
+              <p className="text-base font-medium">
+                Aguardando envio de arquivo para análise
+              </p>
               <p className="text-[13px]">
-                O documento será recebido, enviado para a fila e o status ficará consultável até a
-                conclusão.
+                O documento será recebido, enviado para a fila e o status ficará
+                consultável até a conclusão.
               </p>
             </div>
           )}
@@ -1302,27 +1390,39 @@ export default function DocumentImportPage() {
   );
 }
 
-function DetailItem({ label, value }: { label: string; value?: string | null }) {
+function DetailItem({
+  label,
+  value,
+}: {
+  label: string;
+  value?: string | null;
+}) {
   return (
     <div className="flex flex-col">
       <span className="text-xs font-medium uppercase tracking-wider text-[var(--ds-color-text-secondary)]">
         {label}
       </span>
       <span className="text-sm font-semibold text-[var(--ds-color-text-secondary)]">
-        {value || '---'}
+        {value || "---"}
       </span>
     </div>
   );
 }
 
-function StatusItem({ label, value }: { label: string; value?: string | null }) {
+function StatusItem({
+  label,
+  value,
+}: {
+  label: string;
+  value?: string | null;
+}) {
   return (
     <div className="rounded-lg border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-muted)] px-3 py-2">
       <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--ds-color-text-secondary)]">
         {label}
       </div>
       <div className="truncate text-sm font-semibold text-[var(--ds-color-text-secondary)]">
-        {value || '---'}
+        {value || "---"}
       </div>
     </div>
   );

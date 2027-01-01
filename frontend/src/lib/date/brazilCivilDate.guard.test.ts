@@ -2,8 +2,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 const sourceRoots = [join(process.cwd(), 'app'), join(process.cwd(), 'src')];
-const dateOnlyUtcPattern =
-  /toISOString\s*\(\s*\)\s*\.\s*(?:slice\s*\(\s*0\s*,\s*10\s*\)|split\s*\(\s*["']T["']\s*\)\s*\[\s*0\s*\])/;
+/** Tira o dia (10) ou o dia com hora (16) do texto em UTC. */
+const utcTextPattern =
+  /toISOString\s*\(\s*\)\s*\.\s*(?:slice\s*\(\s*0\s*,\s*1[06]\s*\)|split\s*\(\s*["']T["']\s*\)\s*\[\s*0\s*\])/;
 
 function listSourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -16,12 +17,12 @@ function listSourceFiles(directory: string): string[] {
   });
 }
 
-describe('civil date source guard', () => {
-  it('does not derive a civil date from UTC ISO serialization', () => {
+describe('datas e horas que o usuário vê', () => {
+  it('não saem do texto em UTC', () => {
     const violations = sourceRoots.flatMap((root) =>
       listSourceFiles(root).flatMap((filePath) => {
         const source = readFileSync(filePath, 'utf8');
-        return dateOnlyUtcPattern.test(source) ? [relative(process.cwd(), filePath)] : [];
+        return utcTextPattern.test(source) ? [relative(process.cwd(), filePath)] : [];
       }),
     );
 

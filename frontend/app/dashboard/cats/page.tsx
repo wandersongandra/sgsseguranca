@@ -45,7 +45,11 @@ import {
   ShieldCheck,
   Upload,
 } from "lucide-react";
-import { safeToLocaleString, toIsoStringValue } from "@/lib/date/safeFormat";
+import {
+  safeToLocaleString,
+  toInputDateTimeValue,
+  toIsoStringValue,
+} from "@/lib/date/safeFormat";
 import { ResponsiveDataList } from "@/components/ui/responsive-data-list";
 import { Button } from "@/components/ui/button";
 import { ModalBody, ModalFooter, ModalFrame, ModalHeader } from "@/components/ui/modal-frame";
@@ -124,7 +128,7 @@ export default function CatsPage() {
     };
   } | null>(null);
   const [form, setForm] = useState({
-    data_ocorrencia: new Date().toISOString().slice(0, 16),
+    data_ocorrencia: toInputDateTimeValue(new Date()),
     tipo: "tipico",
     gravidade: "moderada",
     descricao: "",
@@ -266,7 +270,7 @@ export default function CatsPage() {
   const resetCatForm = useCallback(() => {
     setStoredSite(null);
     setForm({
-      data_ocorrencia: new Date().toISOString().slice(0, 16),
+      data_ocorrencia: toInputDateTimeValue(new Date()),
       tipo: "tipico",
       gravidade: "moderada",
       descricao: "",
@@ -1051,16 +1055,5 @@ function dedupeById<T extends { id: string }>(items: T[]) {
 }
 
 function toDateTimeLocalValue(value?: string) {
-  if (!value) {
-    return new Date().toISOString().slice(0, 16);
-  }
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return new Date().toISOString().slice(0, 16);
-  }
-
-  const timezoneOffsetMs = date.getTimezoneOffset() * 60_000;
-  const local = new Date(date.getTime() - timezoneOffsetMs);
-  return local.toISOString().slice(0, 16);
+  return toInputDateTimeValue(value, toInputDateTimeValue(new Date()));
 }

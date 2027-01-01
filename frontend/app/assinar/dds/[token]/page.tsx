@@ -27,6 +27,7 @@ import {
   publicDdsSignatureService,
 } from "@/services/publicDdsSignatureService";
 import { logger } from "@/lib/logger";
+import { safeToLocaleDateString } from "@/lib/date/safeFormat";
 import {
   decodeDdsSignatureToken,
   resolveDdsSignatureToken,
@@ -43,13 +44,6 @@ declare global {
       remove: (widgetId?: string) => void;
     };
   }
-}
-
-function formatDate(value?: string | null) {
-  if (!value) return "-";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleDateString("pt-BR");
 }
 
 function formatDateTime(value?: string | null) {
@@ -433,7 +427,7 @@ export default function PublicDdsSignaturePage() {
                   <strong className="text-[var(--ds-color-text-primary)]">
                     Data:
                   </strong>{" "}
-                  {formatDate(context.dds.data)}
+                  {safeToLocaleDateString(context.dds.data)}
                 </p>
                 <p>
                   <strong className="text-[var(--ds-color-text-primary)]">

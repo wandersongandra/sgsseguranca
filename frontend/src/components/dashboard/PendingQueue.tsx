@@ -11,7 +11,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { differenceInDays, format, isToday, isTomorrow, startOfDay, subDays } from "date-fns";
+import {
+  differenceInCalendarDays,
+  differenceInDays,
+  format,
+  isToday,
+  isTomorrow,
+  startOfDay,
+  subDays,
+} from "date-fns";
 import { ptBR } from "date-fns/locale";
 import Link from "next/link";
 import {
@@ -29,7 +37,7 @@ import { CACHE_KEYS, DASHBOARD_CACHE_TTL_MS } from "@/lib/cache/cacheKeys";
 import { selectedTenantStore } from "@/lib/selectedTenantStore";
 import { DashboardSectionBoundary } from "@/components/dashboard/DashboardSectionBoundary";
 import { safeInternalHref } from "@/lib/security/safe-internal-href";
-import { parseValidDate } from "@/lib/dashboard/utils";
+import { parseQueueDueDate } from "@/lib/dashboard/utils";
 
 type Period = "today" | "7d" | "30d";
 
@@ -51,13 +59,18 @@ function periodToDates(period: Period): { dateFrom: string; dateTo: string } {
   return { dateFrom, dateTo };
 }
 
-function formatDueDate(dateStr: string | null): { label: string; overdue: boolean } {
-  if (!dateStr) return { label: "—", overdue: false };
-  const date = parseValidDate(dateStr);
-  if (!date) return { label: "—", overdue: false };
+function formatDueDate(item: {
+  module: string;
+  dueDate?: string | null;
+}): { label: string; overdue: boolean } {
+  const due = parseQueueDueDate(item);
+  if (!due) return { label: "—", overdue: false };
+  const { date, hasTime } = due;
   const now = new Date();
-  const overdue = date.getTime() < now.getTime();
-  const diff = differenceInDays(date, now);
+  const diff = hasTime
+    ? differenceInDays(date, now)
+    : differenceInCalendarDays(date, now);
+  const overdue = hasTime ? date.getTime() < now.getTime() : diff < 0;
   if (overdue) return { label: `Venceu há ${Math.abs(diff)}d`, overdue: true };
   if (isToday(date)) return { label: "Vence hoje", overdue: false };
   if (isTomorrow(date)) return { label: "Amanhã", overdue: false };
@@ -648,7 +661,7 @@ function PendingQueueComponent() {
             {priorityItems.map((item) => {
               const pCfg = PRIORITY_CONFIG[item.priority] ?? PRIORITY_CONFIG.medium;
               const slaCfg = SLA_CONFIG[item.slaStatus] ?? SLA_CONFIG.unscheduled;
-              const due = formatDueDate(item.dueDate);
+              const due = formatDueDate(item);
               const itemHref = safeInternalHref(item.href) ?? "/dashboard";
               return (
                 <li key={item.id} className="border-b border-[var(--ds-color-border-subtle)] last:border-0">

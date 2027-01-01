@@ -76,58 +76,43 @@ const auditSchema = z.object({
   escopo: z.string().optional(),
   referencias: z.array(z.string()).optional(),
   metodologia: z.string().optional(),
-  caracterizacao: z
-    .object({
-      cnae: z.string().optional(),
-      grau_risco: z.string().optional(),
-      num_trabalhadores: z.number().optional(),
-      turnos: z.string().optional(),
-      atividades_principais: z.string().optional(),
-    })
-    .optional(),
+  caracterizacao: z.object({
+    cnae: z.string().optional(),
+    grau_risco: z.string().optional(),
+    num_trabalhadores: z.number().optional(),
+    turnos: z.string().optional(),
+    atividades_principais: z.string().optional(),
+  }).optional(),
   documentos_avaliados: z.array(z.string()).optional(),
   resultados_conformidades: z.array(z.string()).optional(),
-  resultados_nao_conformidades: z
-    .array(
-      z.object({
-        descricao: z.string(),
-        requisito: z.string(),
-        evidencia: z.string(),
-        classificacao: z.enum(['Leve', 'Moderada', 'Grave', 'Crítica']),
-      }),
-    )
-    .optional(),
+  resultados_nao_conformidades: z.array(z.object({
+    descricao: z.string(),
+    requisito: z.string(),
+    evidencia: z.string(),
+    classificacao: z.enum(['Leve', 'Moderada', 'Grave', 'Crítica']),
+  })).optional(),
   resultados_observacoes: z.array(z.string()).optional(),
   resultados_oportunidades: z.array(z.string()).optional(),
-  avaliacao_riscos: z
-    .array(
-      z.object({
-        perigo: z.string(),
-        classificacao: z.string(),
-        impactos: z.string(),
-        medidas_controle: z.string(),
-      }),
-    )
-    .optional(),
-  plano_acao: z
-    .array(
-      z.object({
-        item: z.string(),
-        acao: z.string(),
-        responsavel: z.string(),
-        prazo: z.string(),
-        status: z.string(),
-      }),
-    )
-    .optional(),
+  avaliacao_riscos: z.array(z.object({
+    perigo: z.string(),
+    classificacao: z.string(),
+    impactos: z.string(),
+    medidas_controle: z.string(),
+  })).optional(),
+  plano_acao: z.array(z.object({
+    item: z.string(),
+    acao: z.string(),
+    responsavel: z.string(),
+    prazo: z.string(),
+    status: z.string(),
+  })).optional(),
   checklist_respostas: z.array(checklistAnswerSchema).optional(),
   conclusao: z.string().optional(),
 });
 
 type AuditFormData = z.infer<typeof auditSchema>;
-type NonComplianceClassification = NonNullable<
-  AuditFormData['resultados_nao_conformidades']
->[number]['classificacao'];
+type NonComplianceClassification =
+  NonNullable<AuditFormData['resultados_nao_conformidades']>[number]['classificacao'];
 
 interface AuditFormProps {
   id?: string;
@@ -179,46 +164,14 @@ export function AuditForm({ id }: AuditFormProps) {
 
   // Field Arrays
   const fieldArrayControl = control as unknown as Control<FieldValues>;
-  const {
-    fields: refFields,
-    append: appendRef,
-    remove: removeRef,
-  } = useFieldArray({ control: fieldArrayControl, name: 'referencias' });
-  const {
-    fields: docFields,
-    append: appendDoc,
-    remove: removeDoc,
-  } = useFieldArray({ control: fieldArrayControl, name: 'documentos_avaliados' });
-  const {
-    fields: confFields,
-    append: appendConf,
-    remove: removeConf,
-  } = useFieldArray({ control: fieldArrayControl, name: 'resultados_conformidades' });
-  const {
-    fields: ncFields,
-    append: appendNC,
-    remove: removeNC,
-  } = useFieldArray({ control, name: 'resultados_nao_conformidades' });
-  const {
-    fields: obsFields,
-    append: appendObs,
-    remove: removeObs,
-  } = useFieldArray({ control: fieldArrayControl, name: 'resultados_observacoes' });
-  const {
-    fields: opFields,
-    append: appendOp,
-    remove: removeOp,
-  } = useFieldArray({ control: fieldArrayControl, name: 'resultados_oportunidades' });
-  const {
-    fields: riskFields,
-    append: appendRisk,
-    remove: removeRisk,
-  } = useFieldArray({ control, name: 'avaliacao_riscos' });
-  const {
-    fields: actionFields,
-    append: appendAction,
-    remove: removeAction,
-  } = useFieldArray({ control, name: 'plano_acao' });
+  const { fields: refFields, append: appendRef, remove: removeRef } = useFieldArray({ control: fieldArrayControl, name: 'referencias' });
+  const { fields: docFields, append: appendDoc, remove: removeDoc } = useFieldArray({ control: fieldArrayControl, name: 'documentos_avaliados' });
+  const { fields: confFields, append: appendConf, remove: removeConf } = useFieldArray({ control: fieldArrayControl, name: 'resultados_conformidades' });
+  const { fields: ncFields, append: appendNC, remove: removeNC } = useFieldArray({ control, name: 'resultados_nao_conformidades' });
+  const { fields: obsFields, append: appendObs, remove: removeObs } = useFieldArray({ control: fieldArrayControl, name: 'resultados_observacoes' });
+  const { fields: opFields, append: appendOp, remove: removeOp } = useFieldArray({ control: fieldArrayControl, name: 'resultados_oportunidades' });
+  const { fields: riskFields, append: appendRisk, remove: removeRisk } = useFieldArray({ control, name: 'avaliacao_riscos' });
+  const { fields: actionFields, append: appendAction, remove: removeAction } = useFieldArray({ control, name: 'plano_acao' });
   const selectedSiteId = watch('site_id');
   const selectedAuditorId = watch('auditor_id');
 
@@ -233,10 +186,19 @@ export function AuditForm({ id }: AuditFormProps) {
       ),
     [activeCompanyId, selectedSiteId, sites, sitesLoadedCompanyId, storedSite],
   );
-  useRhfSelectReconciliation('site_id', selectableSites, getValues, setValue, !fetching);
+  useRhfSelectReconciliation(
+    'site_id',
+    selectableSites,
+    getValues,
+    setValue,
+    !fetching,
+  );
   const checklistAnswers = watch('checklist_respostas') ?? [];
   const filteredUsers = useMemo(
-    () => users.filter((user) => isUserVisibleForSite(user, activeCompanyId, selectedSiteId)),
+    () =>
+      users.filter((user) =>
+        isUserVisibleForSite(user, activeCompanyId, selectedSiteId),
+      ),
     [activeCompanyId, selectedSiteId, users],
   );
 
@@ -245,7 +207,9 @@ export function AuditForm({ id }: AuditFormProps) {
       return;
     }
 
-    const isCurrentAuditorVisible = filteredUsers.some((user) => user.id === selectedAuditorId);
+    const isCurrentAuditorVisible = filteredUsers.some(
+      (user) => user.id === selectedAuditorId,
+    );
 
     if (!isCurrentAuditorVisible) {
       setValue('auditor_id', '', {
@@ -298,7 +262,9 @@ export function AuditForm({ id }: AuditFormProps) {
               reset({
                 ...audit,
                 data_auditoria: toInputDateValue(audit.data_auditoria),
-                checklist_respostas: mergeAuditChecklistAnswers(audit.checklist_respostas),
+                checklist_respostas: mergeAuditChecklistAnswers(
+                  audit.checklist_respostas,
+                ),
               });
             }
           })
@@ -350,7 +316,8 @@ export function AuditForm({ id }: AuditFormProps) {
     new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = () => reject(new Error('Não foi possível ler a foto selecionada.'));
+      reader.onerror = () =>
+        reject(new Error('Não foi possível ler a foto selecionada.'));
       reader.readAsDataURL(file);
     });
 
@@ -365,7 +332,9 @@ export function AuditForm({ id }: AuditFormProps) {
       .join('');
   };
 
-  const resizeChecklistPhoto = async (file: File): Promise<AuditChecklistEvidence> => {
+  const resizeChecklistPhoto = async (
+    file: File,
+  ): Promise<AuditChecklistEvidence> => {
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
       throw new Error('Use apenas imagens JPG, PNG ou WebP.');
     }
@@ -392,7 +361,8 @@ export function AuditForm({ id }: AuditFormProps) {
 
     return {
       id:
-        globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        globalThis.crypto?.randomUUID?.() ??
+        `${Date.now()}-${Math.random().toString(36).slice(2)}`,
       fileName: file.name,
       mimeType: 'image/jpeg',
       size: Math.round((dataUrl.length * 3) / 4),
@@ -403,9 +373,14 @@ export function AuditForm({ id }: AuditFormProps) {
   };
 
   const findChecklistIndex = (questionId: string) =>
-    (checklistAnswers ?? []).findIndex((answer) => answer.questionId === questionId);
+    (checklistAnswers ?? []).findIndex(
+      (answer) => answer.questionId === questionId,
+    );
 
-  const handleChecklistPhotoChange = async (questionId: string, files: FileList | null) => {
+  const handleChecklistPhotoChange = async (
+    questionId: string,
+    files: FileList | null,
+  ) => {
     if (!files?.length) {
       return;
     }
@@ -417,8 +392,14 @@ export function AuditForm({ id }: AuditFormProps) {
 
     try {
       const current =
-        checklistAnswers[answerIndex]?.evidences?.slice(0, MAX_CHECKLIST_PHOTOS_PER_ITEM) ?? [];
-      const remainingSlots = Math.max(0, MAX_CHECKLIST_PHOTOS_PER_ITEM - current.length);
+        checklistAnswers[answerIndex]?.evidences?.slice(
+          0,
+          MAX_CHECKLIST_PHOTOS_PER_ITEM,
+        ) ?? [];
+      const remainingSlots = Math.max(
+        0,
+        MAX_CHECKLIST_PHOTOS_PER_ITEM - current.length,
+      );
       if (remainingSlots === 0) {
         toast.warning('Limite de 3 fotos por pergunta atingido.');
         return;
@@ -429,13 +410,18 @@ export function AuditForm({ id }: AuditFormProps) {
           .slice(0, remainingSlots)
           .map((file) => resizeChecklistPhoto(file)),
       );
-      setValue(`checklist_respostas.${answerIndex}.evidences`, [...current, ...nextEvidence], {
-        shouldDirty: true,
-        shouldValidate: true,
-      });
+      setValue(
+        `checklist_respostas.${answerIndex}.evidences`,
+        [...current, ...nextEvidence],
+        { shouldDirty: true, shouldValidate: true },
+      );
       toast.success(`${nextEvidence.length} foto(s) adicionada(s).`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Não foi possível anexar a foto.');
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Não foi possível anexar a foto.',
+      );
     }
   };
 
@@ -459,7 +445,10 @@ export function AuditForm({ id }: AuditFormProps) {
     const normalized = mergeAuditChecklistAnswers(values).map((answer) => ({
       ...answer,
       observation: normalizeText(answer.observation),
-      evidences: (answer.evidences ?? []).slice(0, MAX_CHECKLIST_PHOTOS_PER_ITEM),
+      evidences: (answer.evidences ?? []).slice(
+        0,
+        MAX_CHECKLIST_PHOTOS_PER_ITEM,
+      ),
     }));
 
     return normalized.length > 0 ? normalized : undefined;
@@ -484,13 +473,20 @@ export function AuditForm({ id }: AuditFormProps) {
     return {
       conformidades: normalized
         .filter((answer) => answer.answer === 'sim')
-        .map((answer) => `[Checklist] ${answer.sectionTitle}: ${answer.question}`),
+        .map(
+          (answer) =>
+            `[Checklist] ${answer.sectionTitle}: ${answer.question}`,
+        ),
       naoConformidades: negatives.map((answer) => ({
         descricao: `[Checklist] ${answer.sectionTitle}: ${answer.question}`,
         requisito: answer.requirement,
         evidencia: [
-          answer.observation ? `Observação: ${answer.observation}` : 'Resposta marcada como Não.',
-          answer.evidences?.length ? `Fotos anexadas: ${answer.evidences.length}` : undefined,
+          answer.observation
+            ? `Observação: ${answer.observation}`
+            : 'Resposta marcada como Não.',
+          answer.evidences?.length
+            ? `Fotos anexadas: ${answer.evidences.length}`
+            : undefined,
         ]
           .filter(Boolean)
           .join(' '),
@@ -504,7 +500,9 @@ export function AuditForm({ id }: AuditFormProps) {
         ),
       planoAcao: negatives.map((answer) => ({
         item: `CHK-${answer.questionId}`,
-        acao: answer.suggestedAction || `Tratar não conformidade do checklist: ${answer.question}`,
+        acao:
+          answer.suggestedAction ||
+          `Tratar não conformidade do checklist: ${answer.question}`,
         responsavel: 'Responsável SST',
         prazo: 'Definir prazo',
         status: 'Pendente',
@@ -512,7 +510,9 @@ export function AuditForm({ id }: AuditFormProps) {
     };
   };
 
-  const validateChecklistBeforeSubmit = (answers?: AuditChecklistAnswer[]): string | null => {
+  const validateChecklistBeforeSubmit = (
+    answers?: AuditChecklistAnswer[],
+  ): string | null => {
     for (const answer of answers ?? []) {
       if (
         answer.answer === 'nao' &&
@@ -535,10 +535,14 @@ export function AuditForm({ id }: AuditFormProps) {
     const checklist = normalizeChecklistAnswers(data.checklist_respostas);
     const derived = buildChecklistDerivedFields(checklist);
     const manualConformities = normalizeStringArray(
-      data.resultados_conformidades?.filter((item) => !isGeneratedChecklistText(item)),
+      data.resultados_conformidades?.filter(
+        (item) => !isGeneratedChecklistText(item),
+      ),
     );
     const manualObservations = normalizeStringArray(
-      data.resultados_observacoes?.filter((item) => !isGeneratedChecklistText(item)),
+      data.resultados_observacoes?.filter(
+        (item) => !isGeneratedChecklistText(item),
+      ),
     );
     const manualNonConformities = normalizeRows(
       data.resultados_nao_conformidades?.filter(
@@ -548,11 +552,14 @@ export function AuditForm({ id }: AuditFormProps) {
         descricao: normalizeText(item.descricao) || '',
         requisito: normalizeText(item.requisito) || '',
         evidencia: normalizeText(item.evidencia) || '',
-        classificacao: (normalizeText(item.classificacao) || '') as NonComplianceClassification,
+        classificacao:
+          (normalizeText(item.classificacao) || '') as NonComplianceClassification,
       }),
     );
     const manualActionPlan = normalizeRows(
-      data.plano_acao?.filter((item) => !String(item.item || '').startsWith('CHK-')),
+      data.plano_acao?.filter(
+        (item) => !String(item.item || '').startsWith('CHK-'),
+      ),
       (item) => ({
         item: normalizeText(item.item) || '',
         acao: normalizeText(item.acao) || '',
@@ -584,7 +591,9 @@ export function AuditForm({ id }: AuditFormProps) {
                   ? data.caracterizacao.num_trabalhadores
                   : undefined,
               turnos: normalizeText(data.caracterizacao?.turnos),
-              atividades_principais: normalizeText(data.caracterizacao?.atividades_principais),
+              atividades_principais: normalizeText(
+                data.caracterizacao?.atividades_principais,
+              ),
             };
 
             return Object.values(normalizedCaracterizacao).some(
@@ -600,24 +609,26 @@ export function AuditForm({ id }: AuditFormProps) {
           ? [...(manualConformities ?? []), ...derived.conformidades]
           : undefined,
       resultados_nao_conformidades:
-        [...(manualNonConformities ?? []), ...derived.naoConformidades].length > 0
+        [...(manualNonConformities ?? []), ...derived.naoConformidades]
+          .length > 0
           ? [...(manualNonConformities ?? []), ...derived.naoConformidades]
           : undefined,
       resultados_observacoes:
         [...(manualObservations ?? []), ...derived.observacoes].length > 0
           ? [...(manualObservations ?? []), ...derived.observacoes]
           : undefined,
-      resultados_oportunidades: normalizeStringArray(data.resultados_oportunidades),
+      resultados_oportunidades: normalizeStringArray(
+        data.resultados_oportunidades,
+      ),
       avaliacao_riscos: normalizeRows(data.avaliacao_riscos, (item) => ({
         perigo: normalizeText(item.perigo) || '',
         classificacao: normalizeText(item.classificacao) || '',
         impactos: normalizeText(item.impactos) || '',
         medidas_controle: normalizeText(item.medidas_controle) || '',
       })),
-      plano_acao:
-        [...(manualActionPlan ?? []), ...derived.planoAcao].length > 0
-          ? [...(manualActionPlan ?? []), ...derived.planoAcao]
-          : undefined,
+      plano_acao: [...(manualActionPlan ?? []), ...derived.planoAcao].length > 0
+        ? [...(manualActionPlan ?? []), ...derived.planoAcao]
+        : undefined,
       checklist_respostas: checklist,
       conclusao: normalizeText(data.conclusao),
     };
@@ -627,7 +638,9 @@ export function AuditForm({ id }: AuditFormProps) {
     setLoading(true);
     try {
       setSubmitError(null);
-      const checklistError = validateChecklistBeforeSubmit(data.checklist_respostas);
+      const checklistError = validateChecklistBeforeSubmit(
+        data.checklist_respostas,
+      );
       if (checklistError) {
         setSubmitError(checklistError);
         toast.error(checklistError);
@@ -676,7 +689,9 @@ export function AuditForm({ id }: AuditFormProps) {
     <form onSubmit={handleSubmit(onSubmit, onInvalid)} className="ds-form-page space-y-8 pb-12">
       {fetching ? (
         <div className="rounded-[var(--ds-radius-xl)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] p-6 shadow-[var(--ds-shadow-sm)]">
-          <InlineLoadingState label={id ? 'Carregando auditoria' : 'Preparando auditoria'} />
+          <InlineLoadingState
+            label={id ? 'Carregando auditoria' : 'Preparando auditoria'}
+          />
         </div>
       ) : null}
 
@@ -703,12 +718,10 @@ export function AuditForm({ id }: AuditFormProps) {
           Relatório guiado
         </p>
         <p className="mt-2 text-sm font-semibold text-[var(--ds-color-text-primary)]">
-          Registre o contexto da auditoria, consolide conformidades e feche o plano de ação com
-          rastreabilidade.
+          Registre o contexto da auditoria, consolide conformidades e feche o plano de ação com rastreabilidade.
         </p>
         <p className="mt-1 text-sm text-[var(--ds-color-text-secondary)]">
-          Revise site, auditor, tipo de auditoria e achados críticos antes de salvar para evitar
-          retrabalho documental.
+          Revise site, auditor, tipo de auditoria e achados críticos antes de salvar para evitar retrabalho documental.
         </p>
       </div>
 
@@ -729,12 +742,7 @@ export function AuditForm({ id }: AuditFormProps) {
         </h2>
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
           <div className="md:col-span-2">
-            <label
-              htmlFor="audit-titulo"
-              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-            >
-              Título
-            </label>
+            <label htmlFor="audit-titulo" className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">Título</label>
             <input
               id="audit-titulo"
               {...register('titulo')}
@@ -743,18 +751,11 @@ export function AuditForm({ id }: AuditFormProps) {
               }`}
               aria-invalid={errors.titulo ? 'true' : undefined}
             />
-            {errors.titulo && (
-              <p className="mt-1 text-xs text-[var(--ds-color-danger)]">{errors.titulo.message}</p>
-            )}
+            {errors.titulo && <p className="mt-1 text-xs text-[var(--ds-color-danger)]">{errors.titulo.message}</p>}
           </div>
 
           <div>
-            <label
-              htmlFor="audit-site-id"
-              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-            >
-              Unidade/Site
-            </label>
+            <label htmlFor="audit-site-id" className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">Unidade/Site</label>
             <select
               id="audit-site-id"
               {...register('site_id')}
@@ -771,18 +772,11 @@ export function AuditForm({ id }: AuditFormProps) {
                 </option>
               ))}
             </select>
-            {errors.site_id && (
-              <p className="mt-1 text-xs text-[var(--ds-color-danger)]">{errors.site_id.message}</p>
-            )}
+            {errors.site_id && <p className="mt-1 text-xs text-[var(--ds-color-danger)]">{errors.site_id.message}</p>}
           </div>
 
           <div>
-            <label
-              htmlFor="audit-data-auditoria"
-              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-            >
-              Data da Auditoria
-            </label>
+            <label htmlFor="audit-data-auditoria" className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">Data da Auditoria</label>
             <input
               id="audit-data-auditoria"
               type="date"
@@ -793,12 +787,7 @@ export function AuditForm({ id }: AuditFormProps) {
           </div>
 
           <div>
-            <label
-              htmlFor="audit-tipo-auditoria"
-              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-            >
-              Tipo de Auditoria
-            </label>
+            <label htmlFor="audit-tipo-auditoria" className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">Tipo de Auditoria</label>
             <select
               id="audit-tipo-auditoria"
               {...register('tipo_auditoria')}
@@ -814,20 +803,11 @@ export function AuditForm({ id }: AuditFormProps) {
               <option value="Legal">Legal</option>
               <option value="Sistema de Gestão">Sistema de Gestão</option>
             </select>
-            {errors.tipo_auditoria && (
-              <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
-                {errors.tipo_auditoria.message}
-              </p>
-            )}
+            {errors.tipo_auditoria && <p className="mt-1 text-xs text-[var(--ds-color-danger)]">{errors.tipo_auditoria.message}</p>}
           </div>
 
           <div>
-            <label
-              htmlFor="audit-auditor-id"
-              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-            >
-              Auditor Responsável
-            </label>
+            <label htmlFor="audit-auditor-id" className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">Auditor Responsável</label>
             <select
               id="audit-auditor-id"
               {...register('auditor_id')}
@@ -839,25 +819,14 @@ export function AuditForm({ id }: AuditFormProps) {
             >
               <option value="">Selecione o auditor</option>
               {filteredUsers.map((user) => (
-                <option key={user.id} value={user.id}>
-                  {user.nome}
-                </option>
+                <option key={user.id} value={user.id}>{user.nome}</option>
               ))}
             </select>
-            {errors.auditor_id && (
-              <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
-                {errors.auditor_id.message}
-              </p>
-            )}
+            {errors.auditor_id && <p className="mt-1 text-xs text-[var(--ds-color-danger)]">{errors.auditor_id.message}</p>}
           </div>
 
           <div className="md:col-span-2">
-            <label
-              htmlFor="audit-representantes-empresa"
-              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-            >
-              Representantes da Empresa
-            </label>
+            <label htmlFor="audit-representantes-empresa" className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">Representantes da Empresa</label>
             <textarea
               id="audit-representantes-empresa"
               {...register('representantes_empresa')}
@@ -868,12 +837,7 @@ export function AuditForm({ id }: AuditFormProps) {
             />
           </div>
           <div className="md:col-span-2">
-            <label
-              htmlFor="audit-pdf-file"
-              className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]"
-            >
-              Anexar PDF da Auditoria (opcional)
-            </label>
+            <label htmlFor="audit-pdf-file" className="mb-2 block text-sm font-bold text-[var(--ds-color-text-secondary)]">Anexar PDF da Auditoria (opcional)</label>
             <input
               id="audit-pdf-file"
               type="file"
@@ -889,9 +853,7 @@ export function AuditForm({ id }: AuditFormProps) {
       {/* 2 & 3. Objetivo e Escopo */}
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         <div className="sst-card p-6">
-          <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
-            2. Objetivo
-          </h2>
+          <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">2. Objetivo</h2>
           <textarea
             {...register('objetivo')}
             rows={4}
@@ -912,9 +874,7 @@ export function AuditForm({ id }: AuditFormProps) {
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         <div className="sst-card p-6">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-lg font-bold text-[var(--ds-color-text-primary)]">
-              4. Referências
-            </h2>
+            <h2 className="text-lg font-bold text-[var(--ds-color-text-primary)]">4. Referências</h2>
             <button
               type="button"
               onClick={() => appendRef('')}
@@ -944,9 +904,7 @@ export function AuditForm({ id }: AuditFormProps) {
           ))}
         </div>
         <div className="sst-card p-6">
-          <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
-            5. Metodologia
-          </h2>
+          <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">5. Metodologia</h2>
           <textarea
             {...register('metodologia')}
             rows={4}
@@ -957,32 +915,18 @@ export function AuditForm({ id }: AuditFormProps) {
 
       {/* 6. Caracterização */}
       <div className="sst-card p-6">
-        <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
-          6. Caracterização da Empresa
-        </h2>
+        <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">6. Caracterização da Empresa</h2>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           <div>
-            <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">
-              CNAE
-            </label>
-            <input
-              {...register('caracterizacao.cnae')}
-              className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm"
-            />
+            <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">CNAE</label>
+            <input {...register('caracterizacao.cnae')} className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm" />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">
-              Grau de Risco
-            </label>
-            <input
-              {...register('caracterizacao.grau_risco')}
-              className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm"
-            />
+            <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">Grau de Risco</label>
+            <input {...register('caracterizacao.grau_risco')} className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm" />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">
-              Nº Trabalhadores
-            </label>
+            <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">Nº Trabalhadores</label>
             <input
               type="number"
               {...register('caracterizacao.num_trabalhadores', {
@@ -998,14 +942,8 @@ export function AuditForm({ id }: AuditFormProps) {
             />
           </div>
           <div className="md:col-span-3">
-            <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">
-              Atividades Principais
-            </label>
-            <textarea
-              {...register('caracterizacao.atividades_principais')}
-              rows={2}
-              className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm"
-            />
+            <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">Atividades Principais</label>
+            <textarea {...register('caracterizacao.atividades_principais')} rows={2} className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm" />
           </div>
         </div>
       </div>
@@ -1013,9 +951,7 @@ export function AuditForm({ id }: AuditFormProps) {
       {/* 7. Documentos Avaliados */}
       <div className="sst-card p-6">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-bold text-[var(--ds-color-text-primary)]">
-            7. Documentos Avaliados
-          </h2>
+          <h2 className="text-lg font-bold text-[var(--ds-color-text-primary)]">7. Documentos Avaliados</h2>
           <button
             type="button"
             onClick={() => appendDoc('')}
@@ -1058,13 +994,11 @@ export function AuditForm({ id }: AuditFormProps) {
               8. Checklist de Auditoria HSE
             </h2>
             <p className="mt-2 max-w-3xl text-sm text-[var(--ds-color-text-secondary)]">
-              Marque Sim, Não ou N/A. Respostas &quot;Não&quot; geram não conformidade e plano de
-              ação automaticamente; perguntas críticas podem exigir foto.
+              Marque Sim, Não ou N/A. Respostas &quot;Não&quot; geram não conformidade e plano de ação automaticamente; perguntas críticas podem exigir foto.
             </p>
           </div>
           <div className="rounded-lg border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-muted)] px-3 py-2 text-xs text-[var(--ds-color-text-secondary)]">
-            {checklistAnswers.filter((answer) => answer.answer === 'nao').length} NC(s) gerada(s)
-            pelo checklist
+            {checklistAnswers.filter((answer) => answer.answer === 'nao').length} NC(s) gerada(s) pelo checklist
           </div>
         </div>
 
@@ -1086,14 +1020,16 @@ export function AuditForm({ id }: AuditFormProps) {
               <div className="space-y-4">
                 {section.questions.map((question) => {
                   const answerIndex = findChecklistIndex(question.questionId);
-                  const answer = answerIndex >= 0 ? checklistAnswers[answerIndex] : null;
+                  const answer =
+                    answerIndex >= 0 ? checklistAnswers[answerIndex] : null;
                   if (!answer || answerIndex < 0) {
                     return null;
                   }
 
                   const photoRequired =
                     answer.photoRequiredWhen === 'always' ||
-                    (answer.photoRequiredWhen === 'nao' && answer.answer === 'nao');
+                    (answer.photoRequiredWhen === 'nao' &&
+                      answer.answer === 'nao');
 
                   return (
                     <div
@@ -1133,7 +1069,9 @@ export function AuditForm({ id }: AuditFormProps) {
                               <input
                                 type="radio"
                                 value={value}
-                                {...register(`checklist_respostas.${answerIndex}.answer` as const)}
+                                {...register(
+                                  `checklist_respostas.${answerIndex}.answer` as const,
+                                )}
                                 className="sr-only"
                               />
                               {formatAuditChecklistAnswer(value)}
@@ -1148,13 +1086,14 @@ export function AuditForm({ id }: AuditFormProps) {
                             htmlFor={`checklist-observation-${question.questionId}`}
                             className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]"
                           >
-                            Observação{' '}
-                            {answer.answer === 'nao' ? '(obrigatória para Não)' : '(opcional)'}
+                            Observação {answer.answer === 'nao' ? '(obrigatória para Não)' : '(opcional)'}
                           </label>
                           <textarea
                             id={`checklist-observation-${question.questionId}`}
                             rows={2}
-                            {...register(`checklist_respostas.${answerIndex}.observation` as const)}
+                            {...register(
+                              `checklist_respostas.${answerIndex}.observation` as const,
+                            )}
                             className="w-full rounded-md border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-sm"
                             placeholder="Descreva evidência, exceção, justificativa de N/A ou orientação para ação corretiva."
                           />
@@ -1218,7 +1157,10 @@ export function AuditForm({ id }: AuditFormProps) {
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    removeChecklistEvidence(question.questionId, evidence.id)
+                                    removeChecklistEvidence(
+                                      question.questionId,
+                                      evidence.id,
+                                    )
                                   }
                                   className="text-[var(--ds-color-danger)]"
                                   aria-label={`Remover foto ${evidence.fileName}`}
@@ -1242,10 +1184,8 @@ export function AuditForm({ id }: AuditFormProps) {
 
       {/* 9. Resultados */}
       <div className="space-y-6">
-        <h2 className="text-xl font-bold text-[var(--ds-color-text-primary)] border-b pb-2">
-          9. Resultados da Auditoria
-        </h2>
-
+        <h2 className="text-xl font-bold text-[var(--ds-color-text-primary)] border-b pb-2">9. Resultados da Auditoria</h2>
+        
         {/* Conformidades */}
         <div className="rounded-xl border border-[var(--ds-color-success-border)] bg-[var(--ds-color-success-subtle)] p-6 shadow-sm">
           <div className="mb-4 flex items-center justify-between">
@@ -1285,9 +1225,7 @@ export function AuditForm({ id }: AuditFormProps) {
             <h3 className="font-bold text-[var(--ds-color-danger)]">9.2 Não Conformidades</h3>
             <button
               type="button"
-              onClick={() =>
-                appendNC({ descricao: '', requisito: '', evidencia: '', classificacao: 'Moderada' })
-              }
+              onClick={() => appendNC({ descricao: '', requisito: '', evidencia: '', classificacao: 'Moderada' })}
               className="flex items-center gap-1 rounded-md bg-[var(--ds-color-danger)] px-3 py-1 text-sm text-[var(--ds-color-danger-fg)]"
               title="Adicionar Não Conformidade"
               aria-label="Adicionar Não Conformidade"
@@ -1297,10 +1235,7 @@ export function AuditForm({ id }: AuditFormProps) {
           </div>
           <div className="space-y-4">
             {ncFields.map((field, index) => (
-              <div
-                key={field.id}
-                className="relative rounded-lg border border-[var(--ds-color-danger-border)] bg-[var(--ds-color-surface-base)] p-4 shadow-sm"
-              >
+              <div key={field.id} className="relative rounded-lg border border-[var(--ds-color-danger-border)] bg-[var(--ds-color-surface-base)] p-4 shadow-sm">
                 <button
                   type="button"
                   onClick={() => removeNC(index)}
@@ -1312,41 +1247,20 @@ export function AuditForm({ id }: AuditFormProps) {
                 </button>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div className="md:col-span-2">
-                    <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">
-                      Descrição do Desvio
-                    </label>
-                    <textarea
-                      {...register(`resultados_nao_conformidades.${index}.descricao` as const)}
-                      rows={2}
-                      className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm"
-                    />
+                    <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">Descrição do Desvio</label>
+                    <textarea {...register(`resultados_nao_conformidades.${index}.descricao` as const)} rows={2} className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm" />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">
-                      Requisito Legal/Normativo
-                    </label>
-                    <input
-                      {...register(`resultados_nao_conformidades.${index}.requisito` as const)}
-                      className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm"
-                    />
+                    <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">Requisito Legal/Normativo</label>
+                    <input {...register(`resultados_nao_conformidades.${index}.requisito` as const)} className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm" />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">
-                      Evidência Observada
-                    </label>
-                    <input
-                      {...register(`resultados_nao_conformidades.${index}.evidencia` as const)}
-                      className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm"
-                    />
+                    <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">Evidência Observada</label>
+                    <input {...register(`resultados_nao_conformidades.${index}.evidencia` as const)} className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm" />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">
-                      Classificação
-                    </label>
-                    <select
-                      {...register(`resultados_nao_conformidades.${index}.classificacao` as const)}
-                      className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm"
-                    >
+                    <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">Classificação</label>
+                    <select {...register(`resultados_nao_conformidades.${index}.classificacao` as const)} className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm">
                       <option value="Leve">Leve</option>
                       <option value="Moderada">Moderada</option>
                       <option value="Grave">Grave</option>
@@ -1376,10 +1290,7 @@ export function AuditForm({ id }: AuditFormProps) {
             </div>
             {obsFields.map((field, index) => (
               <div key={field.id} className="mb-2 flex gap-2">
-                <input
-                  {...register(`resultados_observacoes.${index}` as const)}
-                  className="flex-1 rounded-md border px-3 py-2 text-sm"
-                />
+                <input {...register(`resultados_observacoes.${index}` as const)} className="flex-1 rounded-md border px-3 py-2 text-sm" />
                 <button
                   type="button"
                   onClick={() => removeObs(index)}
@@ -1394,9 +1305,7 @@ export function AuditForm({ id }: AuditFormProps) {
           </div>
           <div className="rounded-xl border border-[var(--ds-color-warning-border)] bg-[var(--ds-color-warning-subtle)] p-6 shadow-sm">
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="font-bold text-[var(--ds-color-warning)]">
-                9.4 Oportunidades de Melhoria
-              </h3>
+              <h3 className="font-bold text-[var(--ds-color-warning)]">9.4 Oportunidades de Melhoria</h3>
               <button
                 type="button"
                 onClick={() => appendOp('')}
@@ -1409,10 +1318,7 @@ export function AuditForm({ id }: AuditFormProps) {
             </div>
             {opFields.map((field, index) => (
               <div key={field.id} className="mb-2 flex gap-2">
-                <input
-                  {...register(`resultados_oportunidades.${index}` as const)}
-                  className="flex-1 rounded-md border border-[var(--ds-color-warning-border)] px-3 py-2 text-sm"
-                />
+                <input {...register(`resultados_oportunidades.${index}` as const)} className="flex-1 rounded-md border border-[var(--ds-color-warning-border)] px-3 py-2 text-sm" />
                 <button
                   type="button"
                   onClick={() => removeOp(index)}
@@ -1431,14 +1337,10 @@ export function AuditForm({ id }: AuditFormProps) {
       {/* 10. Avaliação de Riscos */}
       <div className="sst-card p-6">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-bold text-[var(--ds-color-text-primary)]">
-            10. Avaliação de Riscos Identificados
-          </h2>
+          <h2 className="text-lg font-bold text-[var(--ds-color-text-primary)]">10. Avaliação de Riscos Identificados</h2>
           <button
             type="button"
-            onClick={() =>
-              appendRisk({ perigo: '', classificacao: '', impactos: '', medidas_controle: '' })
-            }
+            onClick={() => appendRisk({ perigo: '', classificacao: '', impactos: '', medidas_controle: '' })}
             className="flex items-center gap-1 rounded-md bg-[var(--ds-color-action-primary)] px-3 py-1 text-sm text-[var(--ds-color-action-primary-foreground)] hover:bg-[var(--ds-color-action-primary-hover)]"
             title="Adicionar Avaliação de Risco"
             aria-label="Adicionar Avaliação de Risco"
@@ -1448,10 +1350,7 @@ export function AuditForm({ id }: AuditFormProps) {
         </div>
         <div className="space-y-4">
           {riskFields.map((field, index) => (
-            <div
-              key={field.id}
-              className="rounded-lg border border-[var(--ds-color-border-default)] p-4 relative"
-            >
+            <div key={field.id} className="rounded-lg border border-[var(--ds-color-border-default)] p-4 relative">
               <button
                 type="button"
                 onClick={() => removeRisk(index)}
@@ -1463,40 +1362,20 @@ export function AuditForm({ id }: AuditFormProps) {
               </button>
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">
-                    Perigo/Risco
-                  </label>
-                  <input
-                    {...register(`avaliacao_riscos.${index}.perigo` as const)}
-                    className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm"
-                  />
+                  <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">Perigo/Risco</label>
+                  <input {...register(`avaliacao_riscos.${index}.perigo` as const)} className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">
-                    Classificação
-                  </label>
-                  <input
-                    {...register(`avaliacao_riscos.${index}.classificacao` as const)}
-                    className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm"
-                  />
+                  <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">Classificação</label>
+                  <input {...register(`avaliacao_riscos.${index}.classificacao` as const)} className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">
-                    Impactos
-                  </label>
-                  <input
-                    {...register(`avaliacao_riscos.${index}.impactos` as const)}
-                    className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm"
-                  />
+                  <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">Impactos</label>
+                  <input {...register(`avaliacao_riscos.${index}.impactos` as const)} className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">
-                    Medidas de Controle
-                  </label>
-                  <input
-                    {...register(`avaliacao_riscos.${index}.medidas_controle` as const)}
-                    className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm"
-                  />
+                  <label className="mb-1 block text-xs font-bold text-[var(--ds-color-text-muted)]">Medidas de Controle</label>
+                  <input {...register(`avaliacao_riscos.${index}.medidas_controle` as const)} className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm" />
                 </div>
               </div>
             </div>
@@ -1507,14 +1386,10 @@ export function AuditForm({ id }: AuditFormProps) {
       {/* 11. Plano de Ação */}
       <div className="sst-card p-6">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-bold text-[var(--ds-color-text-primary)]">
-            11. Plano de Ação
-          </h2>
+          <h2 className="text-lg font-bold text-[var(--ds-color-text-primary)]">11. Plano de Ação</h2>
           <button
             type="button"
-            onClick={() =>
-              appendAction({ item: '', acao: '', responsavel: '', prazo: '', status: 'Pendente' })
-            }
+            onClick={() => appendAction({ item: '', acao: '', responsavel: '', prazo: '', status: 'Pendente' })}
             className="flex items-center gap-1 rounded-md bg-[var(--ds-color-action-primary)] px-3 py-1 text-sm text-[var(--ds-color-action-primary-foreground)] hover:bg-[var(--ds-color-action-primary-hover)]"
             title="Adicionar Ação ao Plano de Ação"
             aria-label="Adicionar Ação ao Plano de Ação"
@@ -1537,35 +1412,12 @@ export function AuditForm({ id }: AuditFormProps) {
             <tbody>
               {actionFields.map((field, index) => (
                 <tr key={field.id} className="border-t">
+                  <td className="p-2"><input {...register(`plano_acao.${index}.item` as const)} className="w-full border rounded px-2 py-1" /></td>
+                  <td className="p-2"><input {...register(`plano_acao.${index}.acao` as const)} className="w-full border rounded px-2 py-1" /></td>
+                  <td className="p-2"><input {...register(`plano_acao.${index}.responsavel` as const)} className="w-full border rounded px-2 py-1" /></td>
+                  <td className="p-2"><input {...register(`plano_acao.${index}.prazo` as const)} className="w-full border rounded px-2 py-1" /></td>
                   <td className="p-2">
-                    <input
-                      {...register(`plano_acao.${index}.item` as const)}
-                      className="w-full border rounded px-2 py-1"
-                    />
-                  </td>
-                  <td className="p-2">
-                    <input
-                      {...register(`plano_acao.${index}.acao` as const)}
-                      className="w-full border rounded px-2 py-1"
-                    />
-                  </td>
-                  <td className="p-2">
-                    <input
-                      {...register(`plano_acao.${index}.responsavel` as const)}
-                      className="w-full border rounded px-2 py-1"
-                    />
-                  </td>
-                  <td className="p-2">
-                    <input
-                      {...register(`plano_acao.${index}.prazo` as const)}
-                      className="w-full border rounded px-2 py-1"
-                    />
-                  </td>
-                  <td className="p-2">
-                    <select
-                      {...register(`plano_acao.${index}.status` as const)}
-                      className="w-full border rounded px-2 py-1"
-                    >
+                    <select {...register(`plano_acao.${index}.status` as const)} className="w-full border rounded px-2 py-1">
                       <option value="Pendente">Pendente</option>
                       <option value="Em Andamento">Em Andamento</option>
                       <option value="Concluído">Concluído</option>
@@ -1591,9 +1443,7 @@ export function AuditForm({ id }: AuditFormProps) {
 
       {/* 12. Conclusão */}
       <div className="sst-card p-6">
-        <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">
-          12. Conclusão da Auditoria
-        </h2>
+        <h2 className="mb-4 text-lg font-bold text-[var(--ds-color-text-primary)]">12. Conclusão da Auditoria</h2>
         <textarea
           {...register('conclusao')}
           rows={6}
@@ -1615,7 +1465,11 @@ export function AuditForm({ id }: AuditFormProps) {
           disabled={loading || isSubmitting || !isValid}
           className="flex items-center space-x-2 rounded-lg bg-[var(--ds-color-action-primary)] px-10 py-2 text-sm font-bold text-[var(--ds-color-action-primary-foreground)] shadow-lg transition-all hover:bg-[var(--ds-color-action-primary-hover)] disabled:opacity-50 active:scale-95"
         >
-          {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+          {loading ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <Save className="h-4 w-4" />
+          )}
           <span>{id ? 'Salvar Alterações' : 'Criar Relatório de Auditoria'}</span>
         </button>
       </div>

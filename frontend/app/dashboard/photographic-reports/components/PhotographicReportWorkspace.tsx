@@ -50,6 +50,7 @@ import {
   type UpdatePhotographicReportImageDto,
   type UploadPhotographicReportImagesDto,
 } from "@/services/photographicReportsService";
+import { safeFormatDate } from "@/lib/date/safeFormat";
 
 type WorkspaceMode = "create" | "edit";
 
@@ -1257,7 +1258,7 @@ export function PhotographicReportWorkspace({
                       <div className="flex items-start justify-between gap-3">
                         <div className="space-y-1">
                           <p className="text-sm font-semibold text-[var(--color-text)]">
-                            {format(new Date(day.activity_date), "dd/MM/yyyy")}
+                            {safeFormatDate(day.activity_date, "dd/MM/yyyy")}
                           </p>
                           <p className="text-xs text-[var(--color-text-secondary)]">
                             {day.image_count || 0} foto(s)
@@ -1373,7 +1374,7 @@ export function PhotographicReportWorkspace({
                   selectOptions={[
                     { label: "Sem vinculação", value: "" },
                     ...sortedDays.map((day) => ({
-                      label: format(new Date(day.activity_date), "dd/MM/yyyy"),
+                      label: safeFormatDate(day.activity_date, "dd/MM/yyyy"),
                       value: day.id,
                     })),
                   ]}
@@ -1483,7 +1484,7 @@ export function PhotographicReportWorkspace({
                       <div>
                         <p className="text-sm font-semibold text-[var(--color-text)]">
                           {group.day
-                            ? `Data ${format(new Date(group.day.activity_date), "dd/MM/yyyy")}`
+                            ? `Data ${safeFormatDate(group.day.activity_date, "dd/MM/yyyy")}`
                             : "Fotos sem data vinculada"}
                         </p>
                         {group.day?.day_summary ? (
@@ -1560,7 +1561,7 @@ export function PhotographicReportWorkspace({
                               selectOptions={[
                                 { label: "Sem data", value: "" },
                                 ...sortedDays.map((day) => ({
-                                  label: format(new Date(day.activity_date), "dd/MM/yyyy"),
+                                  label: safeFormatDate(day.activity_date, "dd/MM/yyyy"),
                                   value: day.id,
                                 })),
                               ]}

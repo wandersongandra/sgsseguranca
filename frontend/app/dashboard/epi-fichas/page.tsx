@@ -29,7 +29,7 @@ import {
 import { FileDown, Plus } from 'lucide-react';
 import { useCachedFetch } from '@/hooks/useCachedFetch';
 import { CACHE_KEYS } from '@/lib/cache/cacheKeys';
-import { safeToLocaleDateString } from '@/lib/date/safeFormat';
+import { daysUntilCivilDate, safeToLocaleDateString } from '@/lib/date/safeFormat';
 import { useAuth } from '@/context/AuthContext';
 import { Permission } from '@/lib/permissions';
 import { ResponsiveDataList } from '@/components/ui/responsive-data-list';
@@ -346,8 +346,8 @@ export default function EpiFichasPage() {
 
   const resolveCaStatus = (validadeCa?: string) => {
     if (!validadeCa) return 'Nao informado';
-    const due = new Date(validadeCa);
-    if (due < new Date()) return 'CA expirado';
+    const days = daysUntilCivilDate(validadeCa);
+    if (days !== null && days < 0) return 'CA expirado';
     return 'CA valido';
   };
 

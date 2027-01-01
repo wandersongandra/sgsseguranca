@@ -1,6 +1,14 @@
 'use client';
 
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -22,7 +30,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { openPdfForPrint, preparePdfPrintWindow, resolveSafeBrowserUrl } from '@/lib/print-utils';
+import {
+  openPdfForPrint,
+  preparePdfPrintWindow,
+  resolveSafeBrowserUrl,
+} from '@/lib/print-utils';
 import { safeFormatDate } from '@/lib/date/safeFormat';
 import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
 import { logger } from '@/lib/logger';
@@ -38,12 +50,16 @@ import { siteStore } from '@/lib/siteStore';
  * sempre rejeitado. Por isso buscamos com o client autenticado (`api`,
  * que anexa o Bearer token) e trabalhamos com o PDF como blob local.
  */
-async function fetchPdfBlob(url: string): Promise<{ blob: Blob; filename: string | null }> {
+async function fetchPdfBlob(
+  url: string,
+): Promise<{ blob: Blob; filename: string | null }> {
   const safeUrl = resolveSafeBrowserUrl(url);
   const response = await api.get<Blob>(safeUrl, { responseType: 'blob' });
   const contentDisposition = response.headers?.['content-disposition'];
   const match =
-    typeof contentDisposition === 'string' ? contentDisposition.match(/filename="([^"]+)"/) : null;
+    typeof contentDisposition === 'string'
+      ? contentDisposition.match(/filename="([^"]+)"/)
+      : null;
   let filename: string | null = null;
   if (match?.[1]) {
     try {
@@ -128,15 +144,23 @@ function StoredFilesPanelComponent({
   const deferredYear = useDeferredValue(year);
   const deferredWeek = useDeferredValue(week);
   const deferredCompanyId = useDeferredValue(companyId);
-  const parsedYear = useMemo(() => parseYearFilter(deferredYear), [deferredYear]);
-  const parsedWeek = useMemo(() => parseWeekFilter(deferredWeek), [deferredWeek]);
+  const parsedYear = useMemo(
+    () => parseYearFilter(deferredYear),
+    [deferredYear],
+  );
+  const parsedWeek = useMemo(
+    () => parseWeekFilter(deferredWeek),
+    [deferredWeek],
+  );
 
   const totalPages = Math.max(1, Math.ceil(files.length / pageSize));
   const paged = useMemo(
     () => files.slice((page - 1) * pageSize, page * pageSize),
     [files, page, pageSize],
   );
-  const canBuildWeeklyBundle = Boolean(downloadWeeklyBundle && parsedYear && parsedWeek);
+  const canBuildWeeklyBundle = Boolean(
+    downloadWeeklyBundle && parsedYear && parsedWeek,
+  );
 
   useEffect(() => {
     const getScopeKey = () => {
@@ -271,7 +295,9 @@ function StoredFilesPanelComponent({
         openPdfForPrint(
           objectUrl,
           () => {
-            toast.error('Pop-up bloqueado. Permita pop-ups para imprimir sem sair do sistema.');
+            toast.error(
+              'Pop-up bloqueado. Permita pop-ups para imprimir sem sair do sistema.',
+            );
           },
           printWindow,
         );
@@ -370,7 +396,9 @@ function StoredFilesPanelComponent({
       openPdfForPrint(
         url,
         () => {
-          toast.error('Pop-up bloqueado. Permita pop-ups para imprimir sem sair do sistema.');
+          toast.error(
+            'Pop-up bloqueado. Permita pop-ups para imprimir sem sair do sistema.',
+          );
         },
         printWindow,
       );
@@ -387,23 +415,31 @@ function StoredFilesPanelComponent({
       <div className="ds-list-toolbar md:flex-row md:items-start md:justify-between">
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-base font-semibold text-[var(--ds-color-text-primary)]">{title}</h2>
+            <h2 className="text-base font-semibold text-[var(--ds-color-text-primary)]">
+              {title}
+            </h2>
             <span className="ds-badge">Storage</span>
-            <span className="ds-badge ds-badge--info">{files.length} arquivo(s)</span>
+            <span className="ds-badge ds-badge--info">
+              {files.length} arquivo(s)
+            </span>
             {year && week ? (
               <span className="ds-badge ds-badge--warning">
                 Semana {String(week).padStart(2, '0')} / {year}
               </span>
             ) : null}
           </div>
-          <p className="max-w-3xl text-sm text-[var(--ds-color-text-secondary)]">{description}</p>
+          <p className="max-w-3xl text-sm text-[var(--ds-color-text-secondary)]">
+            {description}
+          </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
           <Button
             type="button"
             variant="outline"
-            leftIcon={<FileSpreadsheet className="h-4 w-4 text-[var(--ds-color-success)]" />}
+            leftIcon={
+              <FileSpreadsheet className="h-4 w-4 text-[var(--ds-color-success)]" />
+            }
             onClick={handleExportCsv}
           >
             Exportar CSV
@@ -511,14 +547,18 @@ function StoredFilesPanelComponent({
               <TableBody>
                 {paged.map((file) => (
                   <TableRow key={`${file.entityId}-${file.fileKey}`}>
-                    <TableCell>{safeFormatDate(file.date, 'dd/MM/yyyy')}</TableCell>
+                    <TableCell>
+                      {safeFormatDate(file.date, 'dd/MM/yyyy')}
+                    </TableCell>
                     <TableCell className="font-medium text-[var(--ds-color-text-primary)]">
                       {file.title}
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-2 text-xs text-[var(--ds-color-text-secondary)]">
                         <Folder className="h-3 w-3" />
-                        <span className="max-w-[18rem] truncate">{file.folderPath}</span>
+                        <span className="max-w-[18rem] truncate">
+                          {file.folderPath}
+                        </span>
                         <Button
                           type="button"
                           size="icon"
@@ -578,7 +618,10 @@ function StoredFilesPanelComponent({
           <div className="flex flex-col gap-3 text-sm text-[var(--ds-color-text-muted)] md:flex-row md:items-center md:justify-between">
             <span>
               Página{' '}
-              <span className="font-semibold text-[var(--ds-color-text-primary)]">{page}</span> de{' '}
+              <span className="font-semibold text-[var(--ds-color-text-primary)]">
+                {page}
+              </span>{' '}
+              de{' '}
               <span className="font-semibold text-[var(--ds-color-text-primary)]">
                 {totalPages}
               </span>{' '}
@@ -600,7 +643,9 @@ function StoredFilesPanelComponent({
                 size="sm"
                 variant="outline"
                 rightIcon={<ChevronRight className="h-4 w-4" />}
-                onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+                onClick={() =>
+                  setPage((current) => Math.min(totalPages, current + 1))
+                }
                 disabled={page >= totalPages}
               >
                 Próxima
@@ -626,11 +671,15 @@ const areCompanyOptionsEqual = (
   }
 
   return prev.every(
-    (item, index) => item.id === next[index]?.id && item.name === next[index]?.name,
+    (item, index) =>
+      item.id === next[index]?.id && item.name === next[index]?.name,
   );
 };
 
-const areStoredFilesPanelPropsEqual = (prev: StoredFilesPanelProps, next: StoredFilesPanelProps) =>
+const areStoredFilesPanelPropsEqual = (
+  prev: StoredFilesPanelProps,
+  next: StoredFilesPanelProps,
+) =>
   prev.title === next.title &&
   prev.description === next.description &&
   prev.listStoredFiles === next.listStoredFiles &&
@@ -639,7 +688,10 @@ const areStoredFilesPanelPropsEqual = (prev: StoredFilesPanelProps, next: Stored
   prev.showCompanyFilter === next.showCompanyFilter &&
   areCompanyOptionsEqual(prev.companyOptions || [], next.companyOptions || []);
 
-export const StoredFilesPanel = memo(StoredFilesPanelComponent, areStoredFilesPanelPropsEqual);
+export const StoredFilesPanel = memo(
+  StoredFilesPanelComponent,
+  areStoredFilesPanelPropsEqual,
+);
 
 function normalizeStoredFileItem(file: unknown): StoredFileItem {
   const record = (file ?? {}) as Record<string, unknown>;
@@ -671,7 +723,9 @@ function normalizeStoredFileItem(file: unknown): StoredFileItem {
     companyId: String(record.companyId ?? record.company_id ?? ''),
     fileKey: String(record.fileKey ?? ''),
     folderPath: String(record.folderPath ?? ''),
-    originalName: String(record.originalName ?? record.fileKey ?? 'documento.pdf'),
+    originalName: String(
+      record.originalName ?? record.fileKey ?? 'documento.pdf',
+    ),
   };
 }
 

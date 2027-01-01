@@ -1,37 +1,37 @@
-﻿'use client';
-import { logger } from '@/lib/logger';
+﻿"use client";
+import { logger } from "@/lib/logger";
 
-import dynamic from 'next/dynamic';
-import Image from 'next/image';
-import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { useSearchParams } from 'next/navigation';
+import dynamic from "next/dynamic";
+import Image from "next/image";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   CHECKLIST_GOVERNED_PHOTO_REF_PREFIX,
   checklistsService,
-} from '@/services/checklistsService';
-import type { Checklist } from '@/services/checklistsService';
-import { sitesService } from '@/services/sitesService';
-import { usersService } from '@/services/usersService';
-import { signaturesService } from '@/services/signaturesService';
-import type { Company } from '@/services/companiesService';
-import { companiesService } from '@/services/companiesService';
-import { aiService } from '@/services/aiService';
-import { isAiEnabled } from '@/lib/featureFlags';
+} from "@/services/checklistsService";
+import type { Checklist } from "@/services/checklistsService";
+import { sitesService } from "@/services/sitesService";
+import { usersService } from "@/services/usersService";
+import { signaturesService } from "@/services/signaturesService";
+import type { Company } from "@/services/companiesService";
+import { companiesService } from "@/services/companiesService";
+import { aiService } from "@/services/aiService";
+import { isAiEnabled } from "@/lib/featureFlags";
 import {
   formatCatalogOptionLabel,
   mergeSelectedRemovedOption,
   useRhfSelectReconciliation,
-} from '@/lib/removedCatalogOptions';
-import type { Site } from '@/services/sitesService';
-import type { User } from '@/services/usersService';
+} from "@/lib/removedCatalogOptions";
+import type { Site } from "@/services/sitesService";
+import type { User } from "@/services/usersService";
 import {
   ChecklistFormData,
   ChecklistItemForm,
   ChecklistTopicForm,
   checklistSchema,
-} from '../types';
-import { useForm, useFieldArray } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
+} from "../types";
+import { useForm, useFieldArray } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
 import {
   ArrowLeft,
   Bot,
@@ -43,59 +43,61 @@ import {
   Printer,
   Send,
   AlertTriangle,
-} from 'lucide-react';
-import Link from 'next/link';
-import { toast } from 'sonner';
+} from "lucide-react";
+import Link from "next/link";
+import { toast } from "sonner";
 
-import { useAuth } from '@/context/AuthContext';
-import { Permission } from '@/lib/permissions';
-import { useFormSubmit } from '@/hooks/useFormSubmit';
-import { Button } from '@/components/ui/button';
-import { isUserVisibleForSite } from '@/lib/site-scoped-user-visibility';
-import { InlineLoadingState } from '@/components/ui/state';
-import { checklistCategoryOptions } from '@/lib/checklist-modules';
-import { openPdfForPrint, openUrlInNewTab } from '@/lib/print-utils';
+import { useAuth } from "@/context/AuthContext";
+import { Permission } from "@/lib/permissions";
+import { useFormSubmit } from "@/hooks/useFormSubmit";
+import { Button } from "@/components/ui/button";
+import { isUserVisibleForSite } from "@/lib/site-scoped-user-visibility";
+import { InlineLoadingState } from "@/components/ui/state";
+import { checklistCategoryOptions } from "@/lib/checklist-modules";
+import { openPdfForPrint, openUrlInNewTab } from "@/lib/print-utils";
 import {
   createChecklistItemId,
   createChecklistTopicId,
   normalizeChecklistHierarchy,
-} from '../hierarchy';
+} from "../hierarchy";
 import {
   buildChecklistFormHierarchy,
   buildChecklistRequestPayload,
   getChecklistTopicsWithoutItems,
-} from '../form-serialization';
-import { computeChecklistBarrierSummary } from '../barrier-viva';
-import { safeToLocaleString, toInputDateValue } from '@/lib/date/safeFormat';
-import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
-import { PageHeader } from '@/components/layout';
-import { StatusPill } from '@/components/ui/status-pill';
+} from "../form-serialization";
+import { computeChecklistBarrierSummary } from "../barrier-viva";
+import { safeToLocaleString, toInputDateValue } from "@/lib/date/safeFormat";
+import { getBrazilDateKey } from "@/lib/date/brazilCivilDate";
+import { PageHeader } from "@/components/layout";
+import { StatusPill } from "@/components/ui/status-pill";
 import {
   getSensitiveDraftExpiresAt,
   isSensitiveDraftExpired,
   sanitizeSensitiveDraftValue,
-} from '@/lib/sensitive-draft-sanitizer';
+} from "@/lib/sensitive-draft-sanitizer";
 import {
   blobsToBoundedDataUrls,
   processMobileImage,
   processMobileImages,
-} from '@/lib/images/process-mobile-image';
-import { uploadSequentially } from '@/lib/images/sequential-image-upload';
+} from "@/lib/images/process-mobile-image";
+import { uploadSequentially } from "@/lib/images/sequential-image-upload";
 
 const SignatureModal = dynamic(
-  () => import('./SignatureModal').then((module) => module.SignatureModal),
+  () => import("./SignatureModal").then((module) => module.SignatureModal),
   { ssr: false },
 );
 
-const ExecutionItem = dynamic(() =>
-  import('./ExecutionItem').then((module) => module.ExecutionItem),
+const ExecutionItem = dynamic(
+  () => import("./ExecutionItem").then((module) => module.ExecutionItem),
 );
 
-const TemplateItem = dynamic(() => import('./TemplateItem').then((module) => module.TemplateItem));
+const TemplateItem = dynamic(
+  () => import("./TemplateItem").then((module) => module.TemplateItem),
+);
 
 interface ChecklistFormProps {
   id?: string;
-  mode?: 'checklist' | 'template';
+  mode?: "checklist" | "template";
 }
 
 interface ChecklistSignatureState {
@@ -104,46 +106,57 @@ interface ChecklistSignatureState {
   signedAt: string;
 }
 
-type ChecklistStructureMode = 'machines_equipment' | 'operational';
-type ChecklistAssetMode = 'tool' | 'machine';
-type GovernedPhotoAccessState = 'loading' | 'ready' | 'error';
-type GovernedPdfAccessState = 'idle' | 'loading' | 'ready' | 'error';
+type ChecklistStructureMode = "machines_equipment" | "operational";
+type ChecklistAssetMode = "tool" | "machine";
+type GovernedPhotoAccessState = "loading" | "ready" | "error";
+type GovernedPdfAccessState = "idle" | "loading" | "ready" | "error";
 
 const panelClassName =
-  'rounded-[var(--ds-radius-xl)] border border-[var(--component-card-border)] bg-[color:var(--component-card-bg)] shadow-[var(--component-card-shadow)]';
+  "rounded-[var(--ds-radius-xl)] border border-[var(--component-card-border)] bg-[color:var(--component-card-bg)] shadow-[var(--component-card-shadow)]";
 const fieldClassName =
-  'w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-4 py-2 text-sm text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] focus:border-[var(--component-field-border-focus)] focus:outline-none focus:shadow-[var(--component-field-shadow-focus)]';
-const labelClassName = 'mb-1 block text-sm font-medium text-[var(--color-text-secondary)]';
+  "w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border)] bg-[color:var(--component-field-bg)] px-4 py-2 text-sm text-[var(--component-field-text)] shadow-[var(--component-field-shadow)] focus:border-[var(--component-field-border-focus)] focus:outline-none focus:shadow-[var(--component-field-shadow-focus)]";
+const labelClassName =
+  "mb-1 block text-sm font-medium text-[var(--color-text-secondary)]";
 const conditionalToggleClassName =
-  'flex items-center justify-center rounded-[var(--ds-radius-md)] border px-3 py-2 text-sm font-medium focus:outline-none focus:shadow-[var(--component-field-shadow-focus)]';
+  "flex items-center justify-center rounded-[var(--ds-radius-md)] border px-3 py-2 text-sm font-medium focus:outline-none focus:shadow-[var(--component-field-shadow-focus)]";
 
 const isGovernedChecklistPhotoReference = (value?: string | null) =>
-  typeof value === 'string' && value.startsWith(CHECKLIST_GOVERNED_PHOTO_REF_PREFIX);
+  typeof value === "string" &&
+  value.startsWith(CHECKLIST_GOVERNED_PHOTO_REF_PREFIX);
 
-export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
+export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
   const searchParams = useSearchParams();
-  const templateIdParam = searchParams.get('modelId') || searchParams.get('templateId') || 'none';
-  const prefillCompanyId = searchParams.get('company_id') || '';
-  const prefillSiteId = searchParams.get('site_id') || '';
-  const prefillInspectorId = searchParams.get('inspetor_id') || searchParams.get('user_id') || '';
-  const prefillTitle = searchParams.get('title') || '';
-  const prefillDescription = searchParams.get('description') || '';
-  const prefillEquipment = searchParams.get('equipamento') || '';
-  const prefillMachine = searchParams.get('maquina') || '';
-  const prefillCategory = searchParams.get('categoria') || '';
-  const isFieldMode = searchParams.get('field') === '1';
+  const templateIdParam =
+    searchParams.get("modelId") || searchParams.get("templateId") || "none";
+  const prefillCompanyId = searchParams.get("company_id") || "";
+  const prefillSiteId = searchParams.get("site_id") || "";
+  const prefillInspectorId =
+    searchParams.get("inspetor_id") || searchParams.get("user_id") || "";
+  const prefillTitle = searchParams.get("title") || "";
+  const prefillDescription = searchParams.get("description") || "";
+  const prefillEquipment = searchParams.get("equipamento") || "";
+  const prefillMachine = searchParams.get("maquina") || "";
+  const prefillCategory = searchParams.get("categoria") || "";
+  const isFieldMode = searchParams.get("field") === "1";
   const { user, hasPermission } = useAuth();
-  const isTemplateMode = mode === 'template';
-  const isAdminGeneral = user?.profile?.nome === 'Administrador Geral';
+  const isTemplateMode = mode === "template";
+  const isAdminGeneral = user?.profile?.nome === "Administrador Geral";
   const canManageChecklists = hasPermission(Permission.CAN_MANAGE_CHECKLISTS);
   const canViewChecklists = hasPermission(Permission.CAN_VIEW_CHECKLISTS);
   const canManageSignatures = hasPermission(Permission.CAN_MANAGE_SIGNATURES);
   const canManageNc = hasPermission(Permission.CAN_MANAGE_NC);
-  const runtimeTemplateId = searchParams.get('modelId') || searchParams.get('templateId');
-  const isTemplateFillFlow = Boolean(runtimeTemplateId && !id && !isTemplateMode);
+  const runtimeTemplateId =
+    searchParams.get("modelId") || searchParams.get("templateId");
+  const isTemplateFillFlow = Boolean(
+    runtimeTemplateId && !id && !isTemplateMode,
+  );
   const [fetching, setFetching] = useState(true);
-  const [currentChecklistId, setCurrentChecklistId] = useState<string | undefined>(id);
-  const [currentChecklist, setCurrentChecklist] = useState<Checklist | null>(null);
+  const [currentChecklistId, setCurrentChecklistId] = useState<
+    string | undefined
+  >(id);
+  const [currentChecklist, setCurrentChecklist] = useState<Checklist | null>(
+    null,
+  );
   const [isOfflineQueued, setIsOfflineQueued] = useState(false);
   const [finalizingPdf, setFinalizingPdf] = useState(false);
   const [processingEquipmentPhoto, setProcessingEquipmentPhoto] = useState(false);
@@ -152,13 +165,14 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
   const [sites, setSites] = useState<Site[]>([]);
   const [sitesLoadedCompanyId, setSitesLoadedCompanyId] = useState<string | null>(null);
   const [users, setUsers] = useState<User[]>([]);
-  const [checklistMode, setChecklistMode] = useState<ChecklistAssetMode>('tool');
-  const [structureMode, setStructureMode] = useState<ChecklistStructureMode>('operational');
+  const [checklistMode, setChecklistMode] = useState<ChecklistAssetMode>("tool");
+  const [structureMode, setStructureMode] =
+    useState<ChecklistStructureMode>("operational");
   const [aiGenerating, setAiGenerating] = useState(false);
 
   // Estados para email e modal
   const [emailModalOpen, setEmailModalOpen] = useState(false);
-  const [emailTo, setEmailTo] = useState('');
+  const [emailTo, setEmailTo] = useState("");
   const [sendingEmail, setSendingEmail] = useState(false);
   const activeChecklistId = currentChecklist?.id || currentChecklistId || id;
 
@@ -175,8 +189,8 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
     sigs.forEach((sig) => {
       if (!sig.user_id) return;
       sigsMap[sig.user_id] = {
-        signatureData: sig.signature_data || '',
-        type: sig.type || 'digital',
+        signatureData: sig.signature_data || "",
+        type: sig.type || "digital",
         signedAt: sig.signed_at || sig.created_at || new Date().toISOString(),
       };
     });
@@ -188,7 +202,8 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
     options?: { notifyReset?: boolean; previousCount?: number },
   ) => {
     try {
-      const nextSignatures = await signaturesService.findByChecklist(checklistId);
+      const nextSignatures =
+        await signaturesService.findByChecklist(checklistId);
       const nextState = buildSignatureState(nextSignatures);
       setSignatures(nextState);
 
@@ -198,17 +213,17 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
         Object.keys(nextState).length === 0
       ) {
         toast.warning(
-          'As assinaturas anteriores foram invalidadas porque o checklist sofreu alteração material.',
+          "As assinaturas anteriores foram invalidadas porque o checklist sofreu alteração material.",
         );
       }
 
       return nextState;
     } catch (error) {
-      logger.error('Erro ao atualizar assinaturas do checklist:', error);
+      logger.error("Erro ao atualizar assinaturas do checklist:", error);
       if (options?.notifyReset && (options.previousCount || 0) > 0) {
         setSignatures({});
         toast.warning(
-          'As assinaturas anteriores podem ter sido invalidadas após a alteração do checklist. Recarregue a tela para confirmar.',
+          "As assinaturas anteriores podem ter sido invalidadas após a alteração do checklist. Recarregue a tela para confirmar.",
         );
       }
       return {};
@@ -219,15 +234,15 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
     const formValues = getValues();
     const existingDataUrls = (formValues.itens || [])
       .flatMap((item) => item.fotos || [])
-      .filter((photo) => photo.startsWith('data:'));
+      .filter((photo) => photo.startsWith("data:"));
     const { values } = await blobsToBoundedDataUrls([file], {
       existingDataUrls,
     });
     const boundedDataUrl = values[0];
     if (!boundedDataUrl) {
-      throw new Error('A foto do equipamento excede a quota offline agregada.');
+      throw new Error("A foto do equipamento excede a quota offline agregada.");
     }
-    setValue('foto_equipamento', boundedDataUrl, {
+    setValue("foto_equipamento", boundedDataUrl, {
       shouldDirty: true,
       shouldTouch: true,
     });
@@ -248,7 +263,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
           activeChecklistId,
           processed.file,
         );
-        setValue('foto_equipamento', result.photoReference, {
+        setValue("foto_equipamento", result.photoReference, {
           shouldDirty: true,
           shouldTouch: true,
         });
@@ -271,38 +286,47 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
             previousCount: previousSignatureCount,
           });
         }
-        toast.success('Foto do equipamento enviada para o armazenamento governado.');
+        toast.success(
+          "Foto do equipamento enviada para o armazenamento governado.",
+        );
       } else {
         await storeInlineEquipmentPhoto(processed.file);
         toast.info(
           activeChecklistId
-            ? 'Foto mantida localmente porque o checklist não pode usar upload governado neste momento.'
-            : 'Foto mantida localmente até o checklist ser salvo. Depois disso você pode usar o upload governado.',
+            ? "Foto mantida localmente porque o checklist não pode usar upload governado neste momento."
+            : "Foto mantida localmente até o checklist ser salvo. Depois disso você pode usar o upload governado.",
         );
       }
     } catch (error) {
-      logger.error('Erro ao anexar foto do equipamento:', error);
-      toast.error('Não foi possível anexar a foto do equipamento.');
+      logger.error("Erro ao anexar foto do equipamento:", error);
+      toast.error("Não foi possível anexar a foto do equipamento.");
     } finally {
       setProcessingEquipmentPhoto(false);
-      e.target.value = '';
+      e.target.value = "";
     }
   };
 
   // Estados para assinaturas
   const [isSignatureModalOpen, setIsSignatureModalOpen] = useState(false);
-  const [currentSigningUser, setCurrentSigningUser] = useState<User | null>(null);
-  const [signatures, setSignatures] = useState<Record<string, ChecklistSignatureState>>({});
+  const [currentSigningUser, setCurrentSigningUser] = useState<User | null>(
+    null,
+  );
+  const [signatures, setSignatures] = useState<
+    Record<string, ChecklistSignatureState>
+  >({});
   const [resolvedGovernedPhotoUrls, setResolvedGovernedPhotoUrls] = useState<
     Record<string, string>
   >({});
-  const [resolvedGovernedPhotoStates, setResolvedGovernedPhotoStates] = useState<
-    Record<string, GovernedPhotoAccessState>
-  >({});
+  const [resolvedGovernedPhotoStates, setResolvedGovernedPhotoStates] =
+    useState<Record<string, GovernedPhotoAccessState>>({});
   const [resolvedPdfAccessState, setResolvedPdfAccessState] =
-    useState<GovernedPdfAccessState>('idle');
-  const [resolvedPdfAccessUrl, setResolvedPdfAccessUrl] = useState<string | null>(null);
-  const [resolvedPdfAccessMessage, setResolvedPdfAccessMessage] = useState<string | null>(null);
+    useState<GovernedPdfAccessState>("idle");
+  const [resolvedPdfAccessUrl, setResolvedPdfAccessUrl] = useState<
+    string | null
+  >(null);
+  const [resolvedPdfAccessMessage, setResolvedPdfAccessMessage] = useState<
+    string | null
+  >(null);
   const [hasFinalPdf, setHasFinalPdf] = useState(false); // derived via access endpoint; survives when pdf_file_key omitted from responses
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
   const [templateLocalVersion, setTemplateLocalVersion] = useState(1);
@@ -312,7 +336,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
 
   const draftStorageKey = useMemo(() => {
     if (id) return null;
-    return `checklist.form.draft.${mode}.${user?.id || 'anon'}.${templateIdParam}`;
+    return `checklist.form.draft.${mode}.${user?.id || "anon"}.${templateIdParam}`;
   }, [id, mode, user?.id, templateIdParam]);
 
   const templateVersionStorageKey = useMemo(() => {
@@ -334,8 +358,11 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
     });
   }, []);
   const refreshGovernedPdfAccess = useCallback(
-    async (checklistId: string, options?: { openMode?: 'open' | 'print' }) => {
-      setResolvedPdfAccessState('loading');
+    async (
+      checklistId: string,
+      options?: { openMode?: "open" | "print" },
+    ) => {
+      setResolvedPdfAccessState("loading");
       setResolvedPdfAccessMessage(null);
 
       try {
@@ -346,33 +373,35 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
 
         if (!access.url) {
           // hasFinalPdf may be true (degraded case) — keep as finalized for UI lock
-          setResolvedPdfAccessState(access.hasFinalPdf ? 'ready' : 'error');
+          setResolvedPdfAccessState(access.hasFinalPdf ? "ready" : "error");
           if (access.message) {
             toast.warning(access.message);
           }
           return access.hasFinalPdf;
         }
 
-        setResolvedPdfAccessState('ready');
+        setResolvedPdfAccessState("ready");
 
-        if (options?.openMode === 'print') {
+        if (options?.openMode === "print") {
           openPdfForPrint(access.url, () => {
-            toast.info('Pop-up bloqueado. Abrimos o PDF final na mesma aba para impressão.');
+            toast.info(
+              "Pop-up bloqueado. Abrimos o PDF final na mesma aba para impressão.",
+            );
           });
-        } else if (options?.openMode === 'open') {
+        } else if (options?.openMode === "open") {
           openUrlInNewTab(access.url);
         }
 
         return true;
       } catch (error) {
         setResolvedPdfAccessUrl(null);
-        setResolvedPdfAccessState('error');
+        setResolvedPdfAccessState("error");
         setResolvedPdfAccessMessage(
-          'PDF final registrado, mas a URL assinada não está disponível no momento.',
+          "PDF final registrado, mas a URL assinada não está disponível no momento.",
         );
         setHasFinalPdf(false);
-        logger.error('Erro ao resolver PDF final do checklist:', error);
-        toast.error('Não foi possível abrir o PDF final deste checklist.');
+        logger.error("Erro ao resolver PDF final do checklist:", error);
+        toast.error("Não foi possível abrir o PDF final deste checklist.");
         return false;
       }
     },
@@ -391,64 +420,71 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
   } = useForm<ChecklistFormData>({
     resolver: zodResolver(checklistSchema),
     defaultValues: {
-      titulo: prefillTitle || (isTemplateMode ? '' : 'Checklist operacional'),
+      titulo: prefillTitle || (isTemplateMode ? "" : "Checklist operacional"),
       descricao: prefillDescription,
       equipamento: prefillEquipment,
       maquina: prefillMachine,
-      foto_equipamento: '',
+      foto_equipamento: "",
       data: getBrazilDateKey(),
-      status: 'Pendente',
-      company_id: prefillCompanyId || user?.company_id || '',
-      site_id: prefillSiteId || user?.site_id || '',
-      inspetor_id: prefillInspectorId || user?.id || '',
-      categoria: prefillCategory || 'SST',
-      periodicidade: 'Diário',
-      nivel_risco_padrao: 'Médio',
+      status: "Pendente",
+      company_id: prefillCompanyId || user?.company_id || "",
+      site_id: prefillSiteId || user?.site_id || "",
+      inspetor_id: prefillInspectorId || user?.id || "",
+      categoria: prefillCategory || "SST",
+      periodicidade: "Diário",
+      nivel_risco_padrao: "Médio",
       ativo: true,
       topicos: [
         {
           id: initialTopicId,
-          titulo: 'Estrutura principal',
-          descricao: '',
+          titulo: "Estrutura principal",
+          descricao: "",
           ordem: 1,
         },
       ],
       itens: [
         {
           id: createChecklistItemId(),
-          item: '',
-          status: 'sim',
-          tipo_resposta: 'sim_nao_na',
+          item: "",
+          status: "sim",
+          tipo_resposta: "sim_nao_na",
           obrigatorio: true,
           peso: 1,
-          acao_corretiva_imediata: '',
-          observacao: '',
+          acao_corretiva_imediata: "",
+          observacao: "",
           topico_id: initialTopicId,
-          topico_titulo: 'Estrutura principal',
-          topico_descricao: '',
+          topico_titulo: "Estrutura principal",
+          topico_descricao: "",
           ordem_topico: 1,
           ordem_item: 1,
           subitens: [],
         },
       ],
       is_modelo: isTemplateMode,
-      auditado_por_id: '',
+      auditado_por_id: "",
     },
   });
 
-  const { fields: itemFields, replace: replaceItems } = useFieldArray({
+  const {
+    fields: itemFields,
+    replace: replaceItems,
+  } = useFieldArray({
     control,
-    name: 'itens',
-    keyName: '_formId',
+    name: "itens",
+    keyName: "_formId",
   });
 
-  const selectedCompanyId = watch('company_id');
-  const selectedSiteId = watch('site_id');
-  const selectedInspectorId = watch('inspetor_id');
-  const isFinalized = !isTemplateMode && (Boolean(currentChecklist?.pdf_file_key) || hasFinalPdf);
+  const selectedCompanyId = watch("company_id");
+  const selectedSiteId = watch("site_id");
+  const selectedInspectorId = watch("inspetor_id");
+  const isFinalized =
+    !isTemplateMode && (Boolean(currentChecklist?.pdf_file_key) || hasFinalPdf);
   const hasAnySignature = Object.keys(signatures).length > 0;
   const activeCompanySites = useMemo(
-    () => sites.filter((site) => !selectedCompanyId || site.company_id === selectedCompanyId),
+    () =>
+      sites.filter(
+        (site) => !selectedCompanyId || site.company_id === selectedCompanyId,
+      ),
     [selectedCompanyId, sites],
   );
   const filteredSites = useMemo(
@@ -459,11 +495,14 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
           ? {
               ...currentChecklist.site,
               id: currentChecklist.site.id || currentChecklist.site_id,
-              company_id: currentChecklist.site.company_id || currentChecklist.company_id,
+              company_id:
+                currentChecklist.site.company_id || currentChecklist.company_id,
             }
           : null,
         selectedSiteId,
-        Boolean(selectedCompanyId && sitesLoadedCompanyId === selectedCompanyId),
+        Boolean(
+          selectedCompanyId && sitesLoadedCompanyId === selectedCompanyId,
+        ),
         {
           companyId: selectedCompanyId,
           fallbackId: currentChecklist?.site_id,
@@ -479,30 +518,36 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
       sitesLoadedCompanyId,
     ],
   );
-  useRhfSelectReconciliation('site_id', filteredSites, getValues, setValue, !fetching);
-  const filteredInspectors = users.filter((u) =>
-    isUserVisibleForSite(u, selectedCompanyId, selectedSiteId || ''),
+  useRhfSelectReconciliation(
+    "site_id",
+    filteredSites,
+    getValues,
+    setValue,
+    !fetching,
   );
-  const equipamentoValue = watch('equipamento');
-  const maquinaValue = watch('maquina');
-  const tituloValue = watch('titulo');
-  const descricaoValue = watch('descricao');
-  const equipmentPhotoValue = watch('foto_equipamento');
-  const watchedTopics = watch('topicos');
-  const watchedItems = watch('itens');
-  const isMachinesEquipmentMode = structureMode === 'machines_equipment';
-  const isOperationalMode = structureMode === 'operational';
+  const filteredInspectors = users.filter(
+    (u) => isUserVisibleForSite(u, selectedCompanyId, selectedSiteId || ""),
+  );
+  const equipamentoValue = watch("equipamento");
+  const maquinaValue = watch("maquina");
+  const tituloValue = watch("titulo");
+  const descricaoValue = watch("descricao");
+  const equipmentPhotoValue = watch("foto_equipamento");
+  const watchedTopics = watch("topicos");
+  const watchedItems = watch("itens");
+  const isMachinesEquipmentMode = structureMode === "machines_equipment";
+  const isOperationalMode = structureMode === "operational";
 
   useEffect(() => {
     if (isTemplateMode || !activeChecklistId) {
-      setResolvedPdfAccessState('idle');
+      setResolvedPdfAccessState("idle");
       setResolvedPdfAccessUrl(null);
       setResolvedPdfAccessMessage(null);
       setHasFinalPdf(false);
       return;
     }
 
-    if (resolvedPdfAccessState !== 'idle') {
+    if (resolvedPdfAccessState !== "idle") {
       return;
     }
 
@@ -512,11 +557,11 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
   const inferStructureModeFromChecklist = useCallback(
     (checklist?: Partial<Checklist> | null): ChecklistStructureMode => {
       if (!checklist) {
-        return 'operational';
+        return "operational";
       }
 
       if (checklist.equipamento?.trim() || checklist.maquina?.trim()) {
-        return 'machines_equipment';
+        return "machines_equipment";
       }
 
       const hasAdvancedItems = (checklist.itens || []).some(
@@ -528,39 +573,36 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
           item.acao_corretiva_imediata?.trim(),
       );
 
-      return hasAdvancedItems ? 'machines_equipment' : 'operational';
+      return hasAdvancedItems ? "machines_equipment" : "operational";
     },
     [],
   );
 
   const normalizeHierarchyState = useMemo(
-    () => (topicos: ChecklistFormData['topicos'], itens: ChecklistFormData['itens']) =>
-      normalizeChecklistHierarchy(
-        {
-          topicos,
-          itens,
-        },
-        {
-          preserveEmptyItems: true,
-          preserveEmptySubitems: true,
-        },
-      ),
+    () => (topicos: ChecklistFormData["topicos"], itens: ChecklistFormData["itens"]) =>
+      normalizeChecklistHierarchy({
+        topicos,
+        itens,
+      }, {
+        preserveEmptyItems: true,
+        preserveEmptySubitems: true,
+      }),
     [],
   );
 
   const applyHierarchyState = useCallback(
     (
-      topicos: ChecklistFormData['topicos'],
-      itens: ChecklistFormData['itens'],
+      topicos: ChecklistFormData["topicos"],
+      itens: ChecklistFormData["itens"],
       options?: { shouldDirty?: boolean; shouldTouch?: boolean },
     ) => {
       const normalized = normalizeHierarchyState(topicos, itens);
       setValue(
-        'topicos',
+        "topicos",
         normalized.topicos.map((topico, index) => ({
           id: topico.id || createChecklistTopicId(),
           titulo: topico.titulo,
-          descricao: topico.descricao || '',
+          descricao: topico.descricao || "",
           ordem: index + 1,
           barreira_tipo: topico.barreira_tipo,
           peso_barreira: topico.peso_barreira,
@@ -581,7 +623,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
           ...item,
           id: item.id || createChecklistItemId(),
           subitens: item.subitens || [],
-        })) as ChecklistFormData['itens'],
+        })) as ChecklistFormData["itens"],
       );
     },
     [normalizeHierarchyState, replaceItems, setValue],
@@ -591,53 +633,56 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
     (
       topic: Pick<
         ChecklistTopicForm,
-        'id' | 'titulo' | 'descricao' | 'barreira_tipo' | 'peso_barreira' | 'limite_ruptura'
+        "id" | "titulo" | "descricao" | "barreira_tipo" | "peso_barreira" | "limite_ruptura"
       >,
     ) => {
       const topicId = topic.id || createChecklistTopicId();
 
       return {
-        id: createChecklistItemId(),
-        item: '',
-        status: 'sim' as ChecklistItemForm['status'],
-        tipo_resposta: 'sim_nao_na' as ChecklistItemForm['tipo_resposta'],
-        obrigatorio: true,
-        peso: 1,
-        criticidade: isMachinesEquipmentMode
-          ? ('medio' as ChecklistItemForm['criticidade'])
-          : undefined,
-        bloqueia_operacao_quando_nc: isMachinesEquipmentMode ? false : undefined,
-        exige_foto_quando_nc: isMachinesEquipmentMode ? false : undefined,
-        exige_observacao_quando_nc: isMachinesEquipmentMode ? false : undefined,
-        acao_corretiva_imediata: isMachinesEquipmentMode ? '' : undefined,
-        observacao: '',
-        resposta: '',
-        fotos: [],
-        topico_id: topicId,
-        topico_titulo: topic.titulo || 'Estrutura principal',
-        topico_descricao: topic.descricao || '',
-        subitens: [],
+      id: createChecklistItemId(),
+      item: "",
+      status: "sim" as ChecklistItemForm["status"],
+      tipo_resposta: "sim_nao_na" as ChecklistItemForm["tipo_resposta"],
+      obrigatorio: true,
+      peso: 1,
+      criticidade: isMachinesEquipmentMode
+        ? ("medio" as ChecklistItemForm["criticidade"])
+        : undefined,
+      bloqueia_operacao_quando_nc: isMachinesEquipmentMode ? false : undefined,
+      exige_foto_quando_nc: isMachinesEquipmentMode ? false : undefined,
+      exige_observacao_quando_nc: isMachinesEquipmentMode ? false : undefined,
+      acao_corretiva_imediata: isMachinesEquipmentMode ? "" : undefined,
+      observacao: "",
+      resposta: "",
+      fotos: [],
+      topico_id: topicId,
+      topico_titulo: topic.titulo || "Estrutura principal",
+      topico_descricao: topic.descricao || "",
+      subitens: [],
       };
     },
     [isMachinesEquipmentMode],
   );
 
   const handleAddTopic = () => {
-    const topicos = getValues('topicos') || [];
-    const itens = getValues('itens') || [];
+    const topicos = getValues("topicos") || [];
+    const itens = getValues("itens") || [];
     const nextTopic = {
       id: createChecklistTopicId(),
       titulo: `Novo tópico ${topicos.length + 1}`,
-      descricao: '',
+      descricao: "",
       ordem: topicos.length + 1,
     };
-    const nextItems = [...itens, ensureTopicHasAtLeastOneItem(nextTopic)];
+    const nextItems = [
+      ...itens,
+      ensureTopicHasAtLeastOneItem(nextTopic),
+    ];
     applyHierarchyState([...topicos, nextTopic], nextItems);
   };
 
   const handleAddItemToTopic = (topicId: string) => {
-    const topicos = getValues('topicos') || [];
-    const itens = getValues('itens') || [];
+    const topicos = getValues("topicos") || [];
+    const itens = getValues("itens") || [];
     const topic = topicos.find((current) => current.id === topicId);
     if (!topic) {
       return;
@@ -657,15 +702,17 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
   };
 
   const handleRemoveTopic = (topicIndex: number) => {
-    const topicos = getValues('topicos') || [];
+    const topicos = getValues("topicos") || [];
     if (topicos.length <= 1) {
-      toast.error('O checklist precisa de pelo menos um tópico principal.');
+      toast.error("O checklist precisa de pelo menos um tópico principal.");
       return;
     }
 
     const topic = topicos[topicIndex]!;
     const remainingTopics = topicos.filter((_, index) => index !== topicIndex);
-    let remainingItems = (getValues('itens') || []).filter((item) => item.topico_id !== topic.id);
+    let remainingItems = (getValues("itens") || []).filter(
+      (item) => item.topico_id !== topic.id,
+    );
 
     if (!remainingItems.length && remainingTopics.length) {
       const fallbackTopic = remainingTopics[0]!;
@@ -687,32 +734,32 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
   const handleStructureModeChange = (nextMode: ChecklistStructureMode) => {
     setStructureMode(nextMode);
 
-    if (nextMode === 'operational') {
-      setValue('equipamento', '');
-      setValue('maquina', '');
-      setValue('foto_equipamento', '');
+    if (nextMode === "operational") {
+      setValue("equipamento", "");
+      setValue("maquina", "");
+      setValue("foto_equipamento", "");
       return;
     }
 
-    if (!watch('equipamento') && !watch('maquina')) {
-      setChecklistMode('tool');
+    if (!watch("equipamento") && !watch("maquina")) {
+      setChecklistMode("tool");
     }
   };
 
   const handleRemoveItem = (itemIndex: number) => {
-    const itens = getValues('itens') || [];
+    const itens = getValues("itens") || [];
     if (itens.length <= 1) {
-      toast.error('O checklist precisa de pelo menos um item.');
+      toast.error("O checklist precisa de pelo menos um item.");
       return;
     }
-    const topicos = getValues('topicos') || [];
+    const topicos = getValues("topicos") || [];
     const remainingItems = itens.filter((_, index) => index !== itemIndex);
     applyHierarchyState(topicos, remainingItems);
   };
 
   const handleTopicTitleBlur = (topicIndex: number) => {
-    const topicos = getValues('topicos') || [];
-    const itens = getValues('itens') || [];
+    const topicos = getValues("topicos") || [];
+    const itens = getValues("itens") || [];
     const topic = topicos[topicIndex];
     if (!topic?.id) {
       return;
@@ -722,7 +769,9 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
       index === topicIndex ? { ...current, titulo: title } : current,
     );
     const normalizedItems = itens.map((item) =>
-      item.topico_id === topic.id ? { ...item, topico_titulo: title } : item,
+      item.topico_id === topic.id
+        ? { ...item, topico_titulo: title }
+        : item,
     );
     applyHierarchyState(normalizedTopics, normalizedItems, {
       shouldDirty: true,
@@ -763,9 +812,9 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
       groupedItemsByTopic.reduce(
         (accumulator, current) => {
           accumulator.total += 1;
-          if (current.barrierSummary.status_barreira === 'rompida') {
+          if (current.barrierSummary.status_barreira === "rompida") {
             accumulator.rompidas += 1;
-          } else if (current.barrierSummary.status_barreira === 'degradada') {
+          } else if (current.barrierSummary.status_barreira === "degradada") {
             accumulator.degradadas += 1;
           } else {
             accumulator.integras += 1;
@@ -802,10 +851,10 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
       [
         {
           id: fallbackTopicId,
-          titulo: 'Estrutura principal',
-          descricao: '',
+          titulo: "Estrutura principal",
+          descricao: "",
           ordem: 1,
-          barreira_tipo: 'procedimental',
+          barreira_tipo: "procedimental",
           peso_barreira: 1,
           limite_ruptura: 1,
         },
@@ -813,9 +862,9 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
       [
         ensureTopicHasAtLeastOneItem({
           id: fallbackTopicId,
-          titulo: 'Estrutura principal',
-          descricao: '',
-          barreira_tipo: 'procedimental',
+          titulo: "Estrutura principal",
+          descricao: "",
+          barreira_tipo: "procedimental",
           peso_barreira: 1,
           limite_ruptura: 1,
         }),
@@ -825,21 +874,27 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
         shouldTouch: false,
       },
     );
-  }, [applyHierarchyState, ensureTopicHasAtLeastOneItem, fetching, watchedItems, watchedTopics]);
+  }, [
+    applyHierarchyState,
+    ensureTopicHasAtLeastOneItem,
+    fetching,
+    watchedItems,
+    watchedTopics,
+  ]);
 
   const openNcWithSophieHref = useMemo(() => {
     if (!activeChecklistId) return null;
     const params = new URLSearchParams();
-    params.set('documentType', 'nc');
-    params.set('source_type', 'checklist');
-    params.set('source_reference', activeChecklistId);
-    params.set('title', tituloValue || 'Não conformidade oriunda de checklist');
-    params.set('description', descricaoValue || '');
+    params.set("documentType", "nc");
+    params.set("source_type", "checklist");
+    params.set("source_reference", activeChecklistId);
+    params.set("title", tituloValue || "Não conformidade oriunda de checklist");
+    params.set("description", descricaoValue || "");
     if (selectedSiteId) {
-      params.set('site_id', selectedSiteId);
+      params.set("site_id", selectedSiteId);
     }
     params.set(
-      'source_context',
+      "source_context",
       `Checklist ${tituloValue || activeChecklistId} em revisão operacional.`,
     );
     return `/dashboard/sst-agent?${params.toString()}`;
@@ -851,7 +906,9 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
 
     async function loadData() {
       try {
-        const signaturesPromise = id ? signaturesService.findByChecklist(id) : Promise.resolve([]);
+        const signaturesPromise = id
+          ? signaturesService.findByChecklist(id)
+          : Promise.resolve([]);
         if (id) {
           void signaturesPromise
             .then((sigs) => {
@@ -864,13 +921,18 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
               if (cancelled) {
                 return;
               }
-              logger.error('Erro ao carregar assinaturas do checklist:', error);
-              toast.error('As assinaturas do checklist não puderam ser carregadas agora.');
+              logger.error("Erro ao carregar assinaturas do checklist:", error);
+              toast.error(
+                "As assinaturas do checklist não puderam ser carregadas agora.",
+              );
             });
         }
-        const checklistData = id ? await checklistsService.findOne(id) : null;
+        const checklistData = id
+          ? await checklistsService.findOne(id)
+          : null;
 
-        const selectedCompany = checklistData?.company_id || user?.company_id || '';
+        const selectedCompany =
+          checklistData?.company_id || user?.company_id || "";
 
         let companiesData: Company[] = [];
         if (isAdminGeneral) {
@@ -883,9 +945,13 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
           } catch {
             // sem permissão para listar todas as empresas — seguir com lista vazia
           }
-          if (selectedCompany && !companiesData.some((company) => company.id === selectedCompany)) {
+          if (
+            selectedCompany &&
+            !companiesData.some((company) => company.id === selectedCompany)
+          ) {
             try {
-              const currentCompany = await companiesService.findOne(selectedCompany);
+              const currentCompany =
+                await companiesService.findOne(selectedCompany);
               companiesData = dedupeById([currentCompany, ...companiesData]);
             } catch {
               companiesData = dedupeById(companiesData);
@@ -893,7 +959,8 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
           }
         } else if (selectedCompany) {
           try {
-            const currentCompany = await companiesService.findOne(selectedCompany);
+            const currentCompany =
+              await companiesService.findOne(selectedCompany);
             companiesData = [currentCompany];
           } catch {
             companiesData = [];
@@ -902,23 +969,29 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
 
         setCompanies(dedupeById(companiesData));
 
-        if (templateIdParam && templateIdParam !== 'none' && !id) {
+        if (templateIdParam && templateIdParam !== "none" && !id) {
           try {
             const template = await checklistsService.findOne(templateIdParam);
             if (template) {
               setCurrentChecklist(null);
               setIsOfflineQueued(false);
-              setValue('titulo', template.titulo);
-              setValue('descricao', template.descricao || '');
-              setValue('equipamento', template.equipamento || '');
-              setValue('maquina', template.maquina || '');
-              setValue('foto_equipamento', template.foto_equipamento || '');
-              setValue('company_id', template.company_id || user?.company_id || '');
-              setValue('site_id', '');
-              setValue('inspetor_id', prefillInspectorId || user?.id || '');
-              setValue('categoria', template.categoria || 'SST');
-              setValue('periodicidade', template.periodicidade || 'Diário');
-              setValue('nivel_risco_padrao', template.nivel_risco_padrao || 'Médio');
+              setValue("titulo", template.titulo);
+              setValue("descricao", template.descricao || "");
+              setValue("equipamento", template.equipamento || "");
+              setValue("maquina", template.maquina || "");
+              setValue("foto_equipamento", template.foto_equipamento || "");
+              setValue(
+                "company_id",
+                template.company_id || user?.company_id || "",
+              );
+              setValue("site_id", "");
+              setValue("inspetor_id", prefillInspectorId || user?.id || "");
+              setValue("categoria", template.categoria || "SST");
+              setValue("periodicidade", template.periodicidade || "Diário");
+              setValue(
+                "nivel_risco_padrao",
+                template.nivel_risco_padrao || "Médio",
+              );
 
               const normalizedHierarchy = buildChecklistFormHierarchy(
                 template.topicos,
@@ -927,14 +1000,17 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                   resetExecutionState: true,
                 },
               );
-              setValue('topicos', normalizedHierarchy.topicos);
+              setValue(
+                "topicos",
+                normalizedHierarchy.topicos,
+              );
               replaceItems(normalizedHierarchy.itens);
 
               setStructureMode(inferStructureModeFromChecklist(template));
               if (template.equipamento) {
-                setChecklistMode('tool');
+                setChecklistMode("tool");
               } else if (template.maquina) {
-                setChecklistMode('machine');
+                setChecklistMode("machine");
               }
               // Probe equipment photo from model via access (in case foto_equipamento hidden in template response)
               if (templateIdParam) {
@@ -943,7 +1019,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                   .then((acc) => {
                     if (acc && (acc.hasGovernedPhoto || acc.url)) {
                       const marker = `${CHECKLIST_GOVERNED_PHOTO_REF_PREFIX}equipment`;
-                      setValue('foto_equipamento', marker, {
+                      setValue("foto_equipamento", marker, {
                         shouldDirty: false,
                         shouldTouch: false,
                       });
@@ -951,11 +1027,11 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                   })
                   .catch(() => {});
               }
-              toast.success('Modelo carregado! Preencha os dados da verificação.');
+              toast.success("Modelo carregado! Preencha os dados da verificação.");
             }
           } catch (error) {
-            logger.error('Erro ao carregar modelo:', error);
-            toast.error('Erro ao carregar modelo.');
+            logger.error("Erro ao carregar modelo:", error);
+            toast.error("Erro ao carregar modelo.");
           }
         }
 
@@ -970,10 +1046,10 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
           );
           reset({
             titulo: checklist.titulo,
-            descricao: checklist.descricao || '',
-            equipamento: checklist.equipamento || '',
-            maquina: checklist.maquina || '',
-            foto_equipamento: checklist.foto_equipamento || '',
+            descricao: checklist.descricao || "",
+            equipamento: checklist.equipamento || "",
+            maquina: checklist.maquina || "",
+            foto_equipamento: checklist.foto_equipamento || "",
             data: toInputDateValue(checklist.data, toInputDateValue(new Date())),
             status: checklist.status,
             company_id: checklist.company_id,
@@ -986,7 +1062,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
             periodicidade: checklist.periodicidade,
             nivel_risco_padrao: checklist.nivel_risco_padrao,
             ativo: checklist.ativo,
-            auditado_por_id: checklist.auditado_por_id || '',
+            auditado_por_id: checklist.auditado_por_id || "",
             data_auditoria: checklist.data_auditoria,
             resultado_auditoria: checklist.resultado_auditoria,
             notas_auditoria: checklist.notas_auditoria,
@@ -994,9 +1070,9 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
 
           setStructureMode(inferStructureModeFromChecklist(checklist));
           if (checklist.equipamento) {
-            setChecklistMode('tool');
+            setChecklistMode("tool");
           } else if (checklist.maquina) {
-            setChecklistMode('machine');
+            setChecklistMode("machine");
           }
 
           // Probe equipment photo via governed access (supports when foto_equipamento omitted from server response)
@@ -1006,7 +1082,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
               .then((acc) => {
                 if (acc && (acc.hasGovernedPhoto || acc.url)) {
                   const marker = `${CHECKLIST_GOVERNED_PHOTO_REF_PREFIX}equipment`;
-                  setValue('foto_equipamento', marker, {
+                  setValue("foto_equipamento", marker, {
                     shouldDirty: false,
                     shouldTouch: false,
                   });
@@ -1021,8 +1097,8 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
           }
         }
       } catch (error) {
-        logger.error('Erro ao carregar dados:', error);
-        toast.error('Erro ao carregar dados do formulário.');
+        logger.error("Erro ao carregar dados:", error);
+        toast.error("Erro ao carregar dados do formulário.");
       } finally {
         if (cancelled) {
           return;
@@ -1060,8 +1136,9 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
 
     if (isGovernedChecklistPhotoReference(equipmentPhotoValue)) {
       photoTargets.push({
-        cacheKey: 'equipment',
-        load: () => checklistsService.getEquipmentPhotoAccess(activeChecklistId),
+        cacheKey: "equipment",
+        load: () =>
+          checklistsService.getEquipmentPhotoAccess(activeChecklistId),
       });
     }
 
@@ -1073,7 +1150,11 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
         photoTargets.push({
           cacheKey: `item-${itemIndex}-${photoIndex}`,
           load: () =>
-            checklistsService.getItemPhotoAccess(activeChecklistId, itemIndex, photoIndex),
+            checklistsService.getItemPhotoAccess(
+              activeChecklistId,
+              itemIndex,
+              photoIndex,
+            ),
         });
       });
     });
@@ -1089,7 +1170,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
       resolvingPhotoKeysRef.current.add(cacheKey);
       setResolvedGovernedPhotoStates((prev) => ({
         ...prev,
-        [cacheKey]: 'loading',
+        [cacheKey]: "loading",
       }));
       void load()
         .then((access) => {
@@ -1098,29 +1179,34 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
           }
           setResolvedGovernedPhotoUrls((prev) => ({
             ...prev,
-            [cacheKey]: access.url || '',
+            [cacheKey]: access.url || "",
           }));
           setResolvedGovernedPhotoStates((prev) => ({
             ...prev,
-            [cacheKey]: access.url ? 'ready' : 'error',
+            [cacheKey]: access.url ? "ready" : "error",
           }));
         })
         .catch((error) => {
-          logger.error('Erro ao resolver foto governada do checklist:', error);
+          logger.error("Erro ao resolver foto governada do checklist:", error);
           setResolvedGovernedPhotoUrls((prev) => ({
             ...prev,
-            [cacheKey]: '',
+            [cacheKey]: "",
           }));
           setResolvedGovernedPhotoStates((prev) => ({
             ...prev,
-            [cacheKey]: 'error',
+            [cacheKey]: "error",
           }));
         })
         .finally(() => {
           resolvingPhotoKeysRef.current.delete(cacheKey);
         });
     });
-  }, [activeChecklistId, equipmentPhotoValue, resolvedGovernedPhotoUrls, watchedItems]);
+  }, [
+    activeChecklistId,
+    equipmentPhotoValue,
+    resolvedGovernedPhotoUrls,
+    watchedItems,
+  ]);
 
   useEffect(() => {
     async function loadTenantSites() {
@@ -1138,7 +1224,10 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
         });
 
         let nextSites = sitesPage.data;
-        if (selectedSiteId && !nextSites.some((site) => site.id === selectedSiteId)) {
+        if (
+          selectedSiteId &&
+          !nextSites.some((site) => site.id === selectedSiteId)
+        ) {
           try {
             const currentSite = await sitesService.findOne(selectedSiteId);
             nextSites = dedupeById([currentSite, ...nextSites]);
@@ -1152,7 +1241,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
         setSites(nextSites);
         setSitesLoadedCompanyId(selectedCompanyId);
       } catch (error) {
-        logger.error('Erro ao carregar obras do checklist:', error);
+        logger.error("Erro ao carregar obras do checklist:", error);
         setSites([]);
         setSitesLoadedCompanyId(null);
       }
@@ -1177,9 +1266,13 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
         });
 
         let nextUsers = usersPage.data;
-        if (selectedInspectorId && !nextUsers.some((entry) => entry.id === selectedInspectorId)) {
+        if (
+          selectedInspectorId &&
+          !nextUsers.some((entry) => entry.id === selectedInspectorId)
+        ) {
           try {
-            const currentInspector = await usersService.findOne(selectedInspectorId);
+            const currentInspector =
+              await usersService.findOne(selectedInspectorId);
             nextUsers = dedupeById([currentInspector, ...nextUsers]);
           } catch {
             nextUsers = dedupeById(nextUsers);
@@ -1190,7 +1283,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
 
         setUsers(nextUsers);
       } catch (error) {
-        logger.error('Erro ao carregar usuários do checklist:', error);
+        logger.error("Erro ao carregar usuários do checklist:", error);
         setUsers([]);
       }
     }
@@ -1203,16 +1296,16 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
     if (id || selectedCompanyId || isAdminGeneral) return;
     const companyId = user?.company_id || null;
     if (!companyId) return;
-    setValue('company_id', companyId);
+    setValue("company_id", companyId);
   }, [id, selectedCompanyId, setValue, user?.company_id, isAdminGeneral]);
 
   // Sync Equipment/Machine with Title (only in regular mode creation)
   useEffect(() => {
     if (isTemplateMode || id || !isMachinesEquipmentMode) return;
-    const base = checklistMode === 'machine' ? maquinaValue : equipamentoValue;
+    const base = checklistMode === "machine" ? maquinaValue : equipamentoValue;
     if (!base) return;
-    if (!tituloValue || tituloValue.startsWith('Checklist -')) {
-      setValue('titulo', `Checklist - ${base}`);
+    if (!tituloValue || tituloValue.startsWith("Checklist -")) {
+      setValue("titulo", `Checklist - ${base}`);
     }
   }, [
     equipamentoValue,
@@ -1226,7 +1319,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
   ]);
 
   useEffect(() => {
-    if (!templateVersionStorageKey || typeof window === 'undefined') return;
+    if (!templateVersionStorageKey || typeof window === "undefined") return;
     const raw = window.localStorage.getItem(templateVersionStorageKey);
     const parsed = raw ? Number(raw) : NaN;
     if (Number.isFinite(parsed) && parsed > 0) {
@@ -1239,7 +1332,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
   useEffect(() => {
     if (!draftStorageKey || fetching || draftBootstrappedRef.current) return;
     draftBootstrappedRef.current = true;
-    if (typeof window === 'undefined') return;
+    if (typeof window === "undefined") return;
 
     const rawDraft = window.localStorage.getItem(draftStorageKey);
     if (!rawDraft) return;
@@ -1248,7 +1341,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
       const parsed = JSON.parse(rawDraft) as {
         savedAt?: number;
         expiresAt?: number;
-        checklistMode?: 'tool' | 'machine';
+        checklistMode?: "tool" | "machine";
         structureMode?: ChecklistStructureMode;
         values?: ChecklistFormData;
       };
@@ -1263,8 +1356,8 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
         return;
       }
       const normalized = buildChecklistFormHierarchy(
-        parsed.values.topicos as Checklist['topicos'],
-        parsed.values.itens as Checklist['itens'],
+        parsed.values.topicos as Checklist["topicos"],
+        parsed.values.itens as Checklist["itens"],
       );
       reset({
         ...parsed.values,
@@ -1280,15 +1373,15 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
       if (parsed.savedAt) {
         setDraftSavedAt(parsed.savedAt);
       }
-      toast.info('Rascunho restaurado automaticamente.');
+      toast.info("Rascunho restaurado automaticamente.");
     } catch (error) {
-      logger.error('Erro ao restaurar rascunho de checklist:', error);
+      logger.error("Erro ao restaurar rascunho de checklist:", error);
     }
   }, [draftStorageKey, fetching, normalizeHierarchyState, reset]);
 
   useEffect(() => {
     if (!draftStorageKey || fetching) return;
-    if (typeof window === 'undefined') return;
+    if (typeof window === "undefined") return;
 
     const subscription = watch(() => {
       if (!draftBootstrappedRef.current) return;
@@ -1301,7 +1394,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
         const formValues = getValues();
         const snapshot: ChecklistFormData = {
           ...formValues,
-          foto_equipamento: '',
+          foto_equipamento: "",
           itens: formValues.itens.map((item) => ({
             ...item,
             fotos: [],
@@ -1332,75 +1425,75 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
 
   const handleAiGenerate = async () => {
     if (!isAiEnabled()) {
-      toast.error('IA desativada neste ambiente.');
+      toast.error("IA desativada neste ambiente.");
       return;
     }
     if (!isMachinesEquipmentMode) {
-      toast.error('A geração por IA está disponível apenas para Máquinas e Equipamentos.');
+      toast.error("A geração por IA está disponível apenas para Máquinas e Equipamentos.");
       return;
     }
-    const base = checklistMode === 'machine' ? maquinaValue : equipamentoValue;
+    const base = checklistMode === "machine" ? maquinaValue : equipamentoValue;
     if (!base) {
-      toast.error('Selecione um equipamento ou máquina primeiro.');
+      toast.error("Selecione um equipamento ou máquina primeiro.");
       return;
     }
 
-    if (!user?.site_id && !watch('site_id')) {
-      toast.error('Selecione uma obra/setor para gerar o checklist.');
+    if (!user?.site_id && !watch("site_id")) {
+      toast.error("Selecione uma obra/setor para gerar o checklist.");
       return;
     }
 
     try {
       setAiGenerating(true);
-      toast.info('A IA está gerando o checklist...');
+      toast.info("A IA está gerando o checklist...");
 
       const generated = await aiService.generateChecklist({
-        site_id: watch('site_id') || user?.site_id || '',
-        inspetor_id: user?.id || '',
-        equipamento: checklistMode === 'tool' ? base : undefined,
-        maquina: checklistMode === 'machine' ? base : undefined,
+        site_id: watch("site_id") || user?.site_id || "",
+        inspetor_id: user?.id || "",
+        equipamento: checklistMode === "tool" ? base : undefined,
+        maquina: checklistMode === "machine" ? base : undefined,
         titulo: `Checklist - ${base}`,
         is_modelo: isTemplateMode,
       });
 
       if (generated && generated.itens) {
-        const topicos = getValues('topicos');
+        const topicos = getValues("topicos");
         const primaryTopic =
           topicos[0] ||
           ({
             id: createChecklistTopicId(),
-            titulo: 'Estrutura principal',
-            descricao: '',
+            titulo: "Estrutura principal",
+            descricao: "",
             ordem: 1,
           } as ChecklistTopicForm);
         const generatedItems = generated.itens.map((item: { item: string }) => ({
           id: createChecklistItemId(),
           item: item.item,
-          status: 'sim' as ChecklistItemForm['status'],
-          tipo_resposta: 'sim_nao_na' as ChecklistItemForm['tipo_resposta'],
+          status: "sim" as ChecklistItemForm["status"],
+          tipo_resposta: "sim_nao_na" as ChecklistItemForm["tipo_resposta"],
           obrigatorio: true,
           peso: 1,
-          criticidade: 'medio' as ChecklistItemForm['criticidade'],
+          criticidade: "medio" as ChecklistItemForm["criticidade"],
           bloqueia_operacao_quando_nc: false,
           exige_foto_quando_nc: false,
           exige_observacao_quando_nc: false,
-          acao_corretiva_imediata: '',
-          observacao: '',
-          resposta: '',
+          acao_corretiva_imediata: "",
+          observacao: "",
+          resposta: "",
           fotos: [],
           topico_id: primaryTopic.id || createChecklistTopicId(),
           topico_titulo: primaryTopic.titulo,
-          topico_descricao: primaryTopic.descricao || '',
+          topico_descricao: primaryTopic.descricao || "",
           ordem_topico: 1,
           ordem_item: 1,
           subitens: [],
         }));
         applyHierarchyState([primaryTopic], generatedItems);
-        toast.success('Checklist gerado com sucesso!');
+        toast.success("Checklist gerado com sucesso!");
       }
     } catch (error) {
-      logger.error('Erro IA:', error);
-      toast.error('Erro ao gerar checklist com IA.');
+      logger.error("Erro IA:", error);
+      toast.error("Erro ao gerar checklist com IA.");
     } finally {
       setAiGenerating(false);
     }
@@ -1409,26 +1502,47 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
   const { handleSubmit: onSubmit, loading } = useFormSubmit(
     async (data: ChecklistFormData) => {
       if (isTemplateMode && !canManageChecklists) {
-        throw new Error('Você não possui permissão para criar ou editar modelos de checklist.');
+        throw new Error(
+          "Você não possui permissão para criar ou editar modelos de checklist.",
+        );
       }
 
-      if (!isTemplateMode && !activeChecklistId && !isTemplateFillFlow && !canManageChecklists) {
-        throw new Error('Você não possui permissão para criar checklists diretamente.');
+      if (
+        !isTemplateMode &&
+        !activeChecklistId &&
+        !isTemplateFillFlow &&
+        !canManageChecklists
+      ) {
+        throw new Error(
+          "Você não possui permissão para criar checklists diretamente.",
+        );
       }
 
       if (activeChecklistId && !canManageChecklists) {
-        throw new Error('Você não possui permissão para editar este checklist.');
+        throw new Error(
+          "Você não possui permissão para editar este checklist.",
+        );
       }
 
       if (isTemplateFillFlow && !canViewChecklists) {
-        throw new Error('Você não possui permissão para preencher checklists a partir de modelos.');
+        throw new Error(
+          "Você não possui permissão para preencher checklists a partir de modelos.",
+        );
       }
 
-      if (isMachinesEquipmentMode && checklistMode === 'tool' && !data.equipamento?.trim()) {
-        throw new Error('Informe o equipamento para continuar.');
+      if (
+        isMachinesEquipmentMode &&
+        checklistMode === "tool" &&
+        !data.equipamento?.trim()
+      ) {
+        throw new Error("Informe o equipamento para continuar.");
       }
-      if (isMachinesEquipmentMode && checklistMode === 'machine' && !data.maquina?.trim()) {
-        throw new Error('Informe a máquina para continuar.');
+      if (
+        isMachinesEquipmentMode &&
+        checklistMode === "machine" &&
+        !data.maquina?.trim()
+      ) {
+        throw new Error("Informe a máquina para continuar.");
       }
 
       const topicsWithoutItems = getChecklistTopicsWithoutItems(
@@ -1439,16 +1553,16 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
         throw new Error(
           `Todo tópico precisa ter ao menos um item. Revise: ${topicsWithoutItems
             .map((topico) => topico.titulo)
-            .join(', ')}.`,
+            .join(", ")}.`,
         );
       }
 
       if (isTemplateFillFlow) {
         if (!data.site_id) {
-          throw new Error('Selecione a obra/setor antes de salvar o checklist.');
+          throw new Error("Selecione a obra/setor antes de salvar o checklist.");
         }
         if (!data.inspetor_id) {
-          throw new Error('Selecione o inspetor responsável antes de salvar o checklist.');
+          throw new Error("Selecione o inspetor responsável antes de salvar o checklist.");
         }
       }
 
@@ -1459,7 +1573,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
       });
 
       const hasMissingNcObservation = payload.itens.some((item) => {
-        const negativeItem = item.status === 'nok' || item.status === 'nao';
+        const negativeItem = item.status === "nok" || item.status === "nao";
         if (!negativeItem) {
           return false;
         }
@@ -1472,11 +1586,13 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
       });
 
       if (hasMissingNcObservation) {
-        throw new Error('Itens marcados como "Não Conforme" ou "Não" exigem uma observação.');
+        throw new Error(
+          'Itens marcados como "Não Conforme" ou "Não" exigem uma observação.',
+        );
       }
 
       const hasMissingNcPhoto = payload.itens.some((item) => {
-        const negativeItem = item.status === 'nok' || item.status === 'nao';
+        const negativeItem = item.status === "nok" || item.status === "nao";
         if (!negativeItem || !item.exige_foto_quando_nc) {
           return false;
         }
@@ -1485,14 +1601,20 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
       });
 
       if (hasMissingNcPhoto) {
-        throw new Error('Há controles marcados para exigir foto quando houver não conformidade.');
+        throw new Error(
+          "Há controles marcados para exigir foto quando houver não conformidade.",
+        );
       }
 
       const activeId = currentChecklistId || id;
 
       let saved: Checklist;
       if (activeId) {
-        saved = await checklistsService.update(activeId, payload, selectedCompanyId || undefined);
+        saved = await checklistsService.update(
+          activeId,
+          payload,
+          selectedCompanyId || undefined,
+        );
       } else if (isTemplateFillFlow && runtimeTemplateId) {
         saved = await checklistsService.fillFromModel(
           runtimeTemplateId,
@@ -1500,12 +1622,15 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
           selectedCompanyId || undefined,
         );
       } else {
-        saved = await checklistsService.create(payload, selectedCompanyId || undefined);
+        saved = await checklistsService.create(
+          payload,
+          selectedCompanyId || undefined,
+        );
       }
 
       if ((saved as Checklist & { offlineQueued?: boolean }).offlineQueued) {
         toast.info(
-          'Checklist salvo na fila offline. A sincronização será retomada quando a conexão voltar.',
+          "Checklist salvo na fila offline. A sincronização será retomada quando a conexão voltar.",
         );
       }
 
@@ -1513,7 +1638,11 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
         setCurrentChecklistId(saved.id);
       }
       setCurrentChecklist(saved);
-      setIsOfflineQueued(Boolean((saved as Checklist & { offlineQueued?: boolean }).offlineQueued));
+      setIsOfflineQueued(
+        Boolean(
+          (saved as Checklist & { offlineQueued?: boolean }).offlineQueued,
+        ),
+      );
       if (
         saved?.id &&
         !(saved as Checklist & { offlineQueued?: boolean }).offlineQueued &&
@@ -1525,14 +1654,21 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
         });
       }
 
-      if (draftStorageKey && typeof window !== 'undefined') {
+      if (draftStorageKey && typeof window !== "undefined") {
         window.localStorage.removeItem(draftStorageKey);
         setDraftSavedAt(null);
       }
 
-      if (isTemplateMode && templateVersionStorageKey && typeof window !== 'undefined') {
+      if (
+        isTemplateMode &&
+        templateVersionStorageKey &&
+        typeof window !== "undefined"
+      ) {
         const nextVersion = templateLocalVersion + 1;
-        window.localStorage.setItem(templateVersionStorageKey, String(nextVersion));
+        window.localStorage.setItem(
+          templateVersionStorageKey,
+          String(nextVersion),
+        );
         setTemplateLocalVersion(nextVersion);
       }
       return saved;
@@ -1540,25 +1676,27 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
     {
       successMessage: isTemplateMode
         ? id
-          ? 'Modelo atualizado!'
-          : 'Modelo criado!'
+          ? "Modelo atualizado!"
+          : "Modelo criado!"
         : id
-          ? 'Checklist salvo!'
-          : 'Checklist criado!',
-      context: isTemplateMode ? 'Modelo' : 'Checklist',
+          ? "Checklist salvo!"
+          : "Checklist criado!",
+      context: isTemplateMode ? "Modelo" : "Checklist",
     },
   );
 
   const handleClearDraft = () => {
-    if (!draftStorageKey || typeof window === 'undefined') return;
+    if (!draftStorageKey || typeof window === "undefined") return;
     window.localStorage.removeItem(draftStorageKey);
     setDraftSavedAt(null);
-    toast.success('Rascunho local removido.');
+    toast.success("Rascunho local removido.");
   };
 
   const ensureChecklistPersisted = async () => {
     if (isOfflineQueued) {
-      toast.error('Sincronize o checklist salvo offline antes de assinar, emitir ou enviar.');
+      toast.error(
+        "Sincronize o checklist salvo offline antes de assinar, emitir ou enviar.",
+      );
       return null;
     }
 
@@ -1574,9 +1712,12 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
       }
     })();
 
-    if ((savedChecklist as (Checklist & { offlineQueued?: boolean }) | null)?.offlineQueued) {
+    if (
+      (savedChecklist as (Checklist & { offlineQueued?: boolean }) | null)
+        ?.offlineQueued
+    ) {
       toast.error(
-        'O checklist entrou na fila offline. Aguarde a sincronização antes de continuar.',
+        "O checklist entrou na fila offline. Aguarde a sincronização antes de continuar.",
       );
       return null;
     }
@@ -1608,20 +1749,23 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
     if (!activeChecklistId || isOfflineQueued || !canManageChecklists) {
       toast.info(
         activeChecklistId
-          ? 'Fotos processadas do item serão mantidas localmente até o checklist poder usar upload governado.'
-          : 'Fotos processadas do item serão mantidas localmente até o checklist ser salvo.',
+          ? "Fotos processadas do item serão mantidas localmente até o checklist poder usar upload governado."
+          : "Fotos processadas do item serão mantidas localmente até o checklist ser salvo.",
       );
       const formValues = getValues();
       const existingDataUrls = [
         formValues.foto_equipamento,
         ...(formValues.itens || []).flatMap((item) => item.fotos || []),
-      ].filter((photo): photo is string => typeof photo === 'string' && photo.startsWith('data:'));
+      ].filter(
+        (photo): photo is string =>
+          typeof photo === "string" && photo.startsWith("data:"),
+      );
       const localResults = await blobsToBoundedDataUrls(processedFiles, {
         existingDataUrls,
       });
       const localPhotos = localResults.values;
       if (localPhotos.length !== processedFiles.length) {
-        toast.warning('Parte das fotos não coube na quota offline e não foi adicionada.');
+        toast.warning("Parte das fotos não coube na quota offline e não foi adicionada.");
       }
       return localPhotos;
     }
@@ -1629,7 +1773,8 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
     const previousSignatureCount = Object.keys(signatures).length;
     const uploadBatch = await uploadSequentially(
       processedFiles,
-      (file) => checklistsService.attachItemPhoto(activeChecklistId, itemIndex, file),
+      (file) =>
+        checklistsService.attachItemPhoto(activeChecklistId, itemIndex, file),
       5,
     );
     const uploaded = uploadBatch.successes.map(({ value }) => value);
@@ -1642,26 +1787,28 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
     }
 
     if (uploaded.length) {
-      toast.success(
-        `${uploaded.length} foto(s) do item enviada(s) para o armazenamento governado.`,
-      );
+      toast.success(`${uploaded.length} foto(s) do item enviada(s) para o armazenamento governado.`);
     }
     if (uploaded.length !== processedFiles.length) {
-      toast.warning('Falha parcial no envio: as fotos com erro podem ser selecionadas novamente.');
+      toast.warning("Falha parcial no envio: as fotos com erro podem ser selecionadas novamente.");
     }
     return uploaded.map((entry) => entry.photoReference);
   };
 
-  const resolveChecklistPhotoSrc = (photo: string, itemIndex?: number, photoIndex?: number) => {
+  const resolveChecklistPhotoSrc = (
+    photo: string,
+    itemIndex?: number,
+    photoIndex?: number,
+  ) => {
     if (!isGovernedChecklistPhotoReference(photo)) {
       return photo;
     }
 
     if (itemIndex === undefined || photoIndex === undefined) {
-      return resolvedGovernedPhotoUrls.equipment || '';
+      return resolvedGovernedPhotoUrls.equipment || "";
     }
 
-    return resolvedGovernedPhotoUrls[`item-${itemIndex}-${photoIndex}`] || '';
+    return resolvedGovernedPhotoUrls[`item-${itemIndex}-${photoIndex}`] || "";
   };
 
   const handleRetryGovernedPhotoAccess = useCallback(
@@ -1675,7 +1822,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
     (cacheKey: string) => {
       const url = resolvedGovernedPhotoUrls[cacheKey];
       if (!url) {
-        toast.error('A foto governada ainda não está disponível.');
+        toast.error("A foto governada ainda não está disponível.");
         return;
       }
 
@@ -1684,15 +1831,17 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
     [resolvedGovernedPhotoUrls],
   );
 
-  const openStoredPdf = async (mode: 'open' | 'print' = 'open') => {
+  const openStoredPdf = async (mode: "open" | "print" = "open") => {
     if (!activeChecklistId) {
       return false;
     }
 
-    if (resolvedPdfAccessState === 'ready' && resolvedPdfAccessUrl) {
-      if (mode === 'print') {
+    if (resolvedPdfAccessState === "ready" && resolvedPdfAccessUrl) {
+      if (mode === "print") {
         openPdfForPrint(resolvedPdfAccessUrl, () => {
-          toast.info('Pop-up bloqueado. Abrimos o PDF final na mesma aba para impressão.');
+          toast.info(
+            "Pop-up bloqueado. Abrimos o PDF final na mesma aba para impressão.",
+          );
         });
       } else {
         openUrlInNewTab(resolvedPdfAccessUrl);
@@ -1705,7 +1854,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
 
   const handlePrint = async () => {
     if (isFinalized) {
-      await openStoredPdf('print');
+      await openStoredPdf("print");
       return;
     }
 
@@ -1714,22 +1863,24 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
 
   const handleOpenSignature = async () => {
     if (!canManageSignatures) {
-      toast.error('Você não possui permissão para registrar assinaturas.');
+      toast.error("Você não possui permissão para registrar assinaturas.");
       return;
     }
 
     if (!selectedInspectorId) {
-      toast.error('Selecione o inspetor antes de assinar.');
+      toast.error("Selecione o inspetor antes de assinar.");
       return;
     }
 
     if (!selectedSiteId) {
-      toast.error('Selecione a obra/setor antes de assinar.');
+      toast.error("Selecione a obra/setor antes de assinar.");
       return;
     }
 
     if (isFinalized) {
-      toast.info('Checklist já finalizado. O PDF emitido está bloqueado para edição.');
+      toast.info(
+        "Checklist já finalizado. O PDF emitido está bloqueado para edição.",
+      );
       return;
     }
 
@@ -1739,7 +1890,8 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
       return;
     }
 
-    const inspector = users.find((u) => u.id === selectedInspectorId) || user || null;
+    const inspector =
+      users.find((u) => u.id === selectedInspectorId) || user || null;
     setCurrentSigningUser(inspector);
     setIsSignatureModalOpen(true);
   };
@@ -1755,7 +1907,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
     const pdfAccess = await checklistsService.getPdfAccess(resolvedChecklistId);
     if (!pdfAccess.hasFinalPdf) {
       toast.info(
-        pdfAccess.message || 'Emita o PDF final antes de enviar este checklist por e-mail.',
+        pdfAccess.message || "Emita o PDF final antes de enviar este checklist por e-mail.",
       );
       return;
     }
@@ -1764,7 +1916,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
 
   const handleSendEmail = async () => {
     if (!emailTo) {
-      toast.error('Digite um email.');
+      toast.error("Digite um email.");
       return;
     }
     try {
@@ -1774,18 +1926,27 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
         // Use governed access (pdf_file_key may be hidden in responses)
         const pdfAccess = await checklistsService.getPdfAccess(resolvedChecklistId);
         if (!pdfAccess.hasFinalPdf) {
-          throw new Error(pdfAccess.message || 'Checklist sem PDF final governado.');
+          throw new Error(pdfAccess.message || "Checklist sem PDF final governado.");
         }
-        const result = await checklistsService.sendEmail(resolvedChecklistId, emailTo);
+        const result = await checklistsService.sendEmail(
+          resolvedChecklistId,
+          emailTo,
+        );
         toast.success(result.message);
         setEmailModalOpen(false);
       }
     } catch (error) {
-      logger.error('Erro ao enviar email:', error);
+      logger.error("Erro ao enviar email:", error);
       const message = (
-        error as { response?: { data?: { message?: string | string[] } } } | undefined
+        error as
+          | { response?: { data?: { message?: string | string[] } } }
+          | undefined
       )?.response?.data?.message;
-      toast.error(Array.isArray(message) ? message.join(' ') : message || 'Erro ao enviar email.');
+      toast.error(
+        Array.isArray(message)
+          ? message.join(" ")
+          : message || "Erro ao enviar email.",
+      );
     } finally {
       setSendingEmail(false);
     }
@@ -1802,7 +1963,9 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
     }
 
     if (!hasAnySignature) {
-      toast.error('Adicione ao menos uma assinatura antes de emitir o PDF final.');
+      toast.error(
+        "Adicione ao menos uma assinatura antes de emitir o PDF final.",
+      );
       return;
     }
 
@@ -1815,15 +1978,18 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
     try {
       setFinalizingPdf(true);
       await checklistsService.generateFinalPdf(resolvedChecklistId);
-      const refreshedChecklist = await checklistsService.findOne(resolvedChecklistId);
+      const refreshedChecklist =
+        await checklistsService.findOne(resolvedChecklistId);
       setCurrentChecklist(refreshedChecklist);
       setCurrentChecklistId(refreshedChecklist.id);
       setIsOfflineQueued(false);
-      toast.success('PDF final emitido e salvo no armazenamento semanal do checklist.');
-      await refreshGovernedPdfAccess(resolvedChecklistId, { openMode: 'open' });
+      toast.success(
+        "PDF final emitido e salvo no armazenamento semanal do checklist.",
+      );
+      await refreshGovernedPdfAccess(resolvedChecklistId, { openMode: "open" });
     } catch (error) {
-      logger.error('Erro ao emitir PDF final do checklist:', error);
-      toast.error('Não foi possível emitir o PDF final deste checklist.');
+      logger.error("Erro ao emitir PDF final do checklist:", error);
+      toast.error("Não foi possível emitir o PDF final deste checklist.");
     } finally {
       setFinalizingPdf(false);
     }
@@ -1831,39 +1997,45 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
 
   return (
     <div
-      className={`ds-form-page mx-auto w-full max-w-[min(96vw,1880px)] print:max-w-none print:p-0 ${isFieldMode ? 'pb-28' : ''}`}
+      className={`ds-form-page mx-auto w-full max-w-[min(96vw,1880px)] print:max-w-none print:p-0 ${isFieldMode ? "pb-28" : ""}`}
     >
       {fetching ? (
         <div className="mb-6 rounded-[var(--ds-radius-xl)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] p-6 shadow-[var(--ds-shadow-sm)] print:hidden">
-          <InlineLoadingState label={id ? 'Carregando checklist...' : 'Preparando checklist...'} />
+          <InlineLoadingState
+            label={id ? "Carregando checklist..." : "Preparando checklist..."}
+          />
         </div>
       ) : null}
 
       <div className="mb-6 print:hidden">
         <PageHeader
-          eyebrow={isTemplateMode ? 'Modelos de checklist' : 'Checklist operacional'}
+          eyebrow={isTemplateMode ? "Modelos de checklist" : "Checklist operacional"}
           title={
             isTemplateMode
               ? id
-                ? 'Editar modelo'
-                : 'Novo modelo'
+                ? "Editar modelo"
+                : "Novo modelo"
               : id
-                ? 'Editar checklist'
-                : 'Novo checklist'
+                ? "Editar checklist"
+                : "Novo checklist"
           }
           description={
             isTemplateMode
-              ? 'Defina a estrutura padrão, tópicos e itens reutilizáveis do checklist.'
-              : 'Preencha dados de verificação, execução e evidências em um fluxo único.'
+              ? "Defina a estrutura padrão, tópicos e itens reutilizáveis do checklist."
+              : "Preencha dados de verificação, execução e evidências em um fluxo único."
           }
           icon={
             <Link
-              href={isTemplateMode ? '/dashboard/checklist-models' : '/dashboard/checklists'}
+              href={
+                isTemplateMode
+                  ? "/dashboard/checklist-models"
+                  : "/dashboard/checklists"
+              }
               className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--ds-color-surface-base)] shadow-[var(--ds-shadow-sm)] motion-safe:transition-colors hover:bg-[var(--ds-color-surface-muted)]/24"
               aria-label={
                 isTemplateMode
-                  ? 'Voltar para os modelos de checklist'
-                  : 'Voltar para a lista de checklists'
+                  ? "Voltar para os modelos de checklist"
+                  : "Voltar para a lista de checklists"
               }
               title="Voltar"
             >
@@ -1872,11 +2044,11 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
           }
           actions={
             <div className="flex flex-wrap gap-2">
-              <StatusPill tone={isTemplateMode ? 'primary' : 'info'}>
-                {isTemplateMode ? 'Modelo' : 'Checklist'}
+              <StatusPill tone={isTemplateMode ? "primary" : "info"}>
+                {isTemplateMode ? "Modelo" : "Checklist"}
               </StatusPill>
-              <StatusPill tone={id ? 'warning' : 'success'}>
-                {id ? 'Edição' : 'Novo cadastro'}
+              <StatusPill tone={id ? "warning" : "success"}>
+                {id ? "Edição" : "Novo cadastro"}
               </StatusPill>
               {isFieldMode ? <StatusPill tone="success">Modo campo</StatusPill> : null}
             </div>
@@ -1888,8 +2060,8 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
         >
           <span>
             {draftSavedAt
-              ? `Rascunho salvo às ${new Date(draftSavedAt).toLocaleTimeString('pt-BR')}`
-              : 'Rascunho salvo automaticamente'}
+              ? `Rascunho salvo às ${new Date(draftSavedAt).toLocaleTimeString("pt-BR")}`
+              : "Rascunho salvo automaticamente"}
           </span>
           {openNcWithSophieHref && canManageNc ? (
             <Link
@@ -1902,7 +2074,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
           ) : null}
           {activeChecklistId && canManageNc ? (
             <Link
-              href={`/dashboard/nonconformities/new?checklist_id=${activeChecklistId}&title=${encodeURIComponent(tituloValue || 'Não conformidade de checklist')}`}
+              href={`/dashboard/nonconformities/new?checklist_id=${activeChecklistId}&title=${encodeURIComponent(tituloValue || "Não conformidade de checklist")}`}
               className="inline-flex items-center gap-1 rounded-full border border-[var(--ds-color-danger-border)] bg-[var(--ds-color-danger-subtle)] px-2.5 py-1 font-semibold text-[var(--ds-color-danger)] motion-safe:transition-colors hover:border-[var(--ds-color-danger)]/50"
             >
               <AlertTriangle className="h-3.5 w-3.5" />
@@ -1939,8 +2111,8 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                 Checklist rápido para celular
               </h2>
               <p className="mt-1 text-sm text-[var(--ds-color-text-secondary)]">
-                Fluxo com botões maiores, câmera pronta e fila offline para uso em obra, rua e áreas
-                industriais.
+                Fluxo com botões maiores, câmera pronta e fila offline para uso
+                em obra, rua e áreas industriais.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-2 text-center md:w-[260px]">
@@ -1948,9 +2120,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                 <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--ds-color-text-muted)]">
                   Câmera
                 </p>
-                <p className="mt-1 text-sm font-semibold text-[var(--ds-color-text-primary)]">
-                  Pronta
-                </p>
+                <p className="mt-1 text-sm font-semibold text-[var(--ds-color-text-primary)]">Pronta</p>
               </div>
               <div className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-success-border)]/30 bg-[var(--ds-color-surface-base)]/35 px-3 py-2">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--ds-color-text-muted)]">
@@ -1977,22 +2147,24 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                   PDF final emitido e salvo no armazenamento
                 </p>
                 <p className="mt-1 text-sm text-[var(--ds-color-success)]">
-                  Este checklist já entrou no storage semanal e agora está bloqueado para edição.
+                  Este checklist já entrou no storage semanal e agora está
+                  bloqueado para edição.
                 </p>
                 <p
                   className={`mt-2 text-xs font-medium ${
-                    resolvedPdfAccessState === 'error'
-                      ? 'text-[var(--ds-color-danger)]'
-                      : resolvedPdfAccessState === 'loading'
-                        ? 'text-[var(--ds-color-warning)]'
-                        : 'text-[var(--ds-color-text-secondary)]'
+                    resolvedPdfAccessState === "error"
+                      ? "text-[var(--ds-color-danger)]"
+                      : resolvedPdfAccessState === "loading"
+                        ? "text-[var(--ds-color-warning)]"
+                        : "text-[var(--ds-color-text-secondary)]"
                   }`}
                 >
-                  {resolvedPdfAccessState === 'loading'
-                    ? 'Carregando acesso ao PDF final...'
-                    : resolvedPdfAccessState === 'error'
-                      ? resolvedPdfAccessMessage || 'Acesso governado do PDF final indisponível.'
-                      : 'Acesso governado do PDF final pronto.'}
+                  {resolvedPdfAccessState === "loading"
+                    ? "Carregando acesso ao PDF final..."
+                    : resolvedPdfAccessState === "error"
+                      ? resolvedPdfAccessMessage ||
+                        "Acesso governado do PDF final indisponível."
+                      : "Acesso governado do PDF final pronto."}
                 </p>
                 {currentChecklist?.pdf_folder_path ? (
                   <p className="mt-2 text-xs text-[var(--ds-color-text-secondary)]">
@@ -2006,10 +2178,12 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
               onClick={() => void openStoredPdf()}
               variant="outline"
               className="gap-2"
-              loading={resolvedPdfAccessState === 'loading'}
+              loading={resolvedPdfAccessState === "loading"}
             >
               <Printer className="h-4 w-4" />
-              {resolvedPdfAccessState === 'error' ? 'Recarregar acesso' : 'Abrir PDF final'}
+              {resolvedPdfAccessState === "error"
+                ? "Recarregar acesso"
+                : "Abrir PDF final"}
             </Button>
           </div>
         </div>
@@ -2018,17 +2192,27 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
       {/* Cabeçalho de Impressão */}
       <div className="hidden print:mb-8 print:block">
         <div className="border-b border-[var(--ds-color-border-subtle)] pb-4 text-center">
-          <h1 className="text-2xl font-bold text-[var(--ds-color-text-primary)]">SGS</h1>
-          <h2 className="text-xl text-[var(--ds-color-text-secondary)]">{tituloValue}</h2>
+          <h1 className="text-2xl font-bold text-[var(--ds-color-text-primary)]">
+            SGS
+          </h1>
+          <h2 className="text-xl text-[var(--ds-color-text-secondary)]">
+            {tituloValue}
+          </h2>
           <p className="text-sm text-[var(--ds-color-text-muted)]">
-            Data: {new Date().toLocaleDateString('pt-BR')} | ID:{' '}
-            {currentChecklistId || id || 'Novo'}
+            Data: {new Date().toLocaleDateString("pt-BR")} | ID:{" "}
+            {currentChecklistId || id || "Novo"}
           </p>
         </div>
       </div>
 
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-6 print:space-y-4">
-        <fieldset disabled={isFinalized} className={`space-y-6 ${isFinalized ? 'opacity-75' : ''}`}>
+      <form
+        onSubmit={handleSubmit(onSubmit)}
+        className="space-y-6 print:space-y-4"
+      >
+        <fieldset
+          disabled={isFinalized}
+          className={`space-y-6 ${isFinalized ? "opacity-75" : ""}`}
+        >
           {/* Dados Principais */}
           <div className={`${panelClassName} p-6`}>
             <h2 className="mb-4 text-lg font-semibold text-[var(--ds-color-text-primary)]">
@@ -2037,13 +2221,16 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
             <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
               {/* Título */}
               <div className="md:col-span-2">
-                <label htmlFor="checklist-form-titulo" className={labelClassName}>
+                <label
+                  htmlFor="checklist-form-titulo"
+                  className={labelClassName}
+                >
                   Título do Checklist
                 </label>
                 <input
                   id="checklist-form-titulo"
-                  {...register('titulo')}
-                  aria-invalid={errors.titulo ? 'true' : undefined}
+                  {...register("titulo")}
+                  aria-invalid={errors.titulo ? "true" : undefined}
                   className={fieldClassName}
                   placeholder="Ex: Checklist de Furadeira"
                 />
@@ -2056,20 +2243,23 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
 
               {/* Empresa */}
               <div>
-                <label htmlFor="checklist-form-company-id" className={labelClassName}>
+                <label
+                  htmlFor="checklist-form-company-id"
+                  className={labelClassName}
+                >
                   Empresa
                 </label>
                 <select
                   id="checklist-form-company-id"
-                  {...register('company_id', {
+                  {...register("company_id", {
                     onChange: (e) => {
                       const value = e.target.value;
-                      setValue('company_id', value);
-                      setValue('site_id', '');
-                      setValue('inspetor_id', '');
+                      setValue("company_id", value);
+                      setValue("site_id", "");
+                      setValue("inspetor_id", "");
                     },
                   })}
-                  aria-invalid={errors.company_id ? 'true' : undefined}
+                  aria-invalid={errors.company_id ? "true" : undefined}
                   className={fieldClassName}
                 >
                   <option value="">Selecione uma empresa</option>
@@ -2093,8 +2283,8 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                 <input
                   id="checklist-form-data"
                   type="date"
-                  {...register('data')}
-                  aria-invalid={errors.data ? 'true' : undefined}
+                  {...register("data")}
+                  aria-invalid={errors.data ? "true" : undefined}
                   className={fieldClassName}
                 />
                 {errors.data && (
@@ -2105,18 +2295,23 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
               </div>
               {/* Obra/Setor */}
               <div>
-                <label htmlFor="checklist-form-site-id" className={labelClassName}>
+                <label
+                  htmlFor="checklist-form-site-id"
+                  className={labelClassName}
+                >
                   Obra/Setor
                 </label>
                 <select
                   id="checklist-form-site-id"
-                  {...register('site_id')}
+                  {...register("site_id")}
                   disabled={!selectedCompanyId}
                   aria-label="Obra ou setor do checklist"
                   className={`${fieldClassName} disabled:bg-[var(--ds-color-surface-muted)]/32`}
                 >
                   <option value="">
-                    {selectedCompanyId ? 'Selecione uma obra' : 'Selecione uma empresa primeiro'}
+                    {selectedCompanyId
+                      ? "Selecione uma obra"
+                      : "Selecione uma empresa primeiro"}
                   </option>
                   {filteredSites.map((site) => (
                     <option key={site.id} value={site.id}>
@@ -2132,18 +2327,23 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
               </div>
               {/* Inspetor */}
               <div>
-                <label htmlFor="checklist-form-inspetor-id" className={labelClassName}>
+                <label
+                  htmlFor="checklist-form-inspetor-id"
+                  className={labelClassName}
+                >
                   Inspetor
                 </label>
                 <select
                   id="checklist-form-inspetor-id"
-                  {...register('inspetor_id')}
+                  {...register("inspetor_id")}
                   disabled={!selectedCompanyId}
                   aria-label="Inspetor do checklist"
                   className={`${fieldClassName} disabled:bg-[var(--ds-color-surface-muted)]/32`}
                 >
                   <option value="">
-                    {selectedCompanyId ? 'Selecione um inspetor' : 'Selecione uma empresa primeiro'}
+                    {selectedCompanyId
+                      ? "Selecione um inspetor"
+                      : "Selecione uma empresa primeiro"}
                   </option>
                   {filteredInspectors.map((u) => (
                     <option key={u.id} value={u.id}>
@@ -2159,12 +2359,15 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
               </div>
 
               <div>
-                <label htmlFor="checklist-form-categoria" className={labelClassName}>
+                <label
+                  htmlFor="checklist-form-categoria"
+                  className={labelClassName}
+                >
                   Categoria
                 </label>
                 <select
                   id="checklist-form-categoria"
-                  {...register('categoria')}
+                  {...register("categoria")}
                   aria-label="Categoria do checklist"
                   className={fieldClassName}
                 >
@@ -2176,8 +2379,9 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                 </select>
                 <p className="mt-2 text-xs text-[var(--ds-color-text-muted)]">
                   {
-                    checklistCategoryOptions.find((option) => option.value === watch('categoria'))
-                      ?.helper
+                    checklistCategoryOptions.find(
+                      (option) => option.value === watch("categoria"),
+                    )?.helper
                   }
                 </p>
               </div>
@@ -2187,24 +2391,24 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => handleStructureModeChange('machines_equipment')}
+                    onClick={() => handleStructureModeChange("machines_equipment")}
                     aria-pressed={isMachinesEquipmentMode}
                     className={`${conditionalToggleClassName} ${
                       isMachinesEquipmentMode
-                        ? 'border-[var(--ds-color-primary-border)] bg-[var(--ds-color-primary-subtle)] text-[var(--ds-color-action-primary)]'
-                        : 'border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] text-[var(--ds-color-text-secondary)] hover:text-[var(--ds-color-text-primary)]'
+                        ? "border-[var(--ds-color-primary-border)] bg-[var(--ds-color-primary-subtle)] text-[var(--ds-color-action-primary)]"
+                        : "border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] text-[var(--ds-color-text-secondary)] hover:text-[var(--ds-color-text-primary)]"
                     }`}
                   >
                     Máquinas e Equipamentos
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleStructureModeChange('operational')}
+                    onClick={() => handleStructureModeChange("operational")}
                     aria-pressed={isOperationalMode}
                     className={`${conditionalToggleClassName} ${
                       isOperationalMode
-                        ? 'border-[var(--ds-color-primary-border)] bg-[var(--ds-color-primary-subtle)] text-[var(--ds-color-action-primary)]'
-                        : 'border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] text-[var(--ds-color-text-secondary)] hover:text-[var(--ds-color-text-primary)]'
+                        ? "border-[var(--ds-color-primary-border)] bg-[var(--ds-color-primary-subtle)] text-[var(--ds-color-action-primary)]"
+                        : "border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] text-[var(--ds-color-text-secondary)] hover:text-[var(--ds-color-text-primary)]"
                     }`}
                   >
                     Operacional
@@ -2212,8 +2416,8 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                 </div>
                 <p className="mt-2 text-xs text-[var(--ds-color-text-muted)]">
                   {isMachinesEquipmentMode
-                    ? 'Use para inspeções de ferramenta, máquina e equipamento com regras operacionais.'
-                    : 'Use para modelos normativos e operacionais, como NR24 e NR10.'}
+                    ? "Use para inspeções de ferramenta, máquina e equipamento com regras operacionais."
+                    : "Use para modelos normativos e operacionais, como NR24 e NR10."}
                 </p>
               </div>
 
@@ -2225,14 +2429,14 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                       <button
                         type="button"
                         onClick={() => {
-                          setChecklistMode('tool');
-                          setValue('maquina', '');
+                          setChecklistMode("tool");
+                          setValue("maquina", "");
                         }}
-                        aria-pressed={checklistMode === 'tool'}
+                        aria-pressed={checklistMode === "tool"}
                         className={`${conditionalToggleClassName} ${
-                          checklistMode === 'tool'
-                            ? 'border-[var(--ds-color-primary-border)] bg-[var(--ds-color-primary-subtle)] text-[var(--ds-color-action-primary)]'
-                            : 'border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] text-[var(--ds-color-text-secondary)] hover:text-[var(--ds-color-text-primary)]'
+                          checklistMode === "tool"
+                            ? "border-[var(--ds-color-primary-border)] bg-[var(--ds-color-primary-subtle)] text-[var(--ds-color-action-primary)]"
+                            : "border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] text-[var(--ds-color-text-secondary)] hover:text-[var(--ds-color-text-primary)]"
                         }`}
                       >
                         Ferramenta
@@ -2240,14 +2444,14 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                       <button
                         type="button"
                         onClick={() => {
-                          setChecklistMode('machine');
-                          setValue('equipamento', '');
+                          setChecklistMode("machine");
+                          setValue("equipamento", "");
                         }}
-                        aria-pressed={checklistMode === 'machine'}
+                        aria-pressed={checklistMode === "machine"}
                         className={`${conditionalToggleClassName} ${
-                          checklistMode === 'machine'
-                            ? 'border-[var(--ds-color-primary-border)] bg-[var(--ds-color-primary-subtle)] text-[var(--ds-color-action-primary)]'
-                            : 'border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] text-[var(--ds-color-text-secondary)] hover:text-[var(--ds-color-text-primary)]'
+                          checklistMode === "machine"
+                            ? "border-[var(--ds-color-primary-border)] bg-[var(--ds-color-primary-subtle)] text-[var(--ds-color-action-primary)]"
+                            : "border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] text-[var(--ds-color-text-secondary)] hover:text-[var(--ds-color-text-primary)]"
                         }`}
                       >
                         Máquina
@@ -2255,26 +2459,32 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                     </div>
                   </div>
 
-                  {checklistMode === 'tool' ? (
+                  {checklistMode === "tool" ? (
                     <div className="md:col-span-2">
-                      <label htmlFor="checklist-form-equipamento" className={labelClassName}>
+                      <label
+                        htmlFor="checklist-form-equipamento"
+                        className={labelClassName}
+                      >
                         Equipamento *
                       </label>
                       <input
                         id="checklist-form-equipamento"
-                        {...register('equipamento')}
+                        {...register("equipamento")}
                         className={fieldClassName}
                         placeholder="Ex: Furadeira, escada, detector de gás..."
                       />
                     </div>
                   ) : (
                     <div className="md:col-span-2">
-                      <label htmlFor="checklist-form-maquina" className={labelClassName}>
+                      <label
+                        htmlFor="checklist-form-maquina"
+                        className={labelClassName}
+                      >
                         Máquina *
                       </label>
                       <input
                         id="checklist-form-maquina"
-                        {...register('maquina')}
+                        {...register("maquina")}
                         className={fieldClassName}
                         placeholder="Ex: Retroescavadeira, prensa, guindaste..."
                       />
@@ -2285,86 +2495,91 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                 <div className="md:col-span-2">
                   <p className={`${labelClassName} mb-2`}>Referência operacional</p>
                   <p className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-muted)]/24 px-4 py-3 text-sm text-[var(--ds-color-text-secondary)]">
-                    Para NR24, NR10 e outros checklists normativos, use o título como referência
-                    principal.
+                    Para NR24, NR10 e outros checklists normativos, use o título como referência principal.
                   </p>
                 </div>
               )}
             </div>
             {isMachinesEquipmentMode ? (
-              <div className="mt-6">
-                <label htmlFor="checklist-form-foto-equipamento" className={labelClassName}>
-                  Foto do Equipamento
-                </label>
-                <input
-                  id="checklist-form-foto-equipamento"
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  capture="environment"
-                  onChange={handlePhotoChange}
-                  disabled={processingEquipmentPhoto}
-                  aria-busy={processingEquipmentPhoto}
-                  className="w-full text-sm text-[var(--ds-color-text-muted)] file:mr-4 file:rounded-[var(--ds-radius-md)] file:border-0 file:bg-[var(--ds-color-surface-muted)] file:px-4 file:py-2 file:text-sm file:font-semibold file:text-[var(--ds-color-text-secondary)] hover:file:bg-[var(--ds-color-primary-subtle)]/45"
-                  title="Foto do equipamento"
-                  aria-label="Foto do equipamento"
-                />
-                {processingEquipmentPhoto ? (
-                  <p className="mt-2 text-xs text-[var(--color-text-secondary)]" role="status">
-                    Otimizando foto para uso mobile…
-                  </p>
-                ) : null}
-                {equipmentPhotoValue && (
-                  <div className="relative mt-4">
-                    <Image
-                      src={
-                        resolveChecklistPhotoSrc(equipmentPhotoValue) || '/placeholder-image.png'
-                      }
-                      alt="Foto do Equipamento"
-                      width={160}
-                      height={160}
-                      className="h-40 w-auto rounded-lg border p-2 object-cover"
-                      unoptimized
-                    />
-                    {isGovernedChecklistPhotoReference(equipmentPhotoValue) ? (
-                      <div className="mt-2 flex flex-wrap items-center gap-2">
-                        <span
-                          className={`text-xs font-medium ${
-                            resolvedGovernedPhotoStates.equipment === 'error'
-                              ? 'text-[var(--ds-color-danger)]'
-                              : resolvedGovernedPhotoStates.equipment === 'loading'
-                                ? 'text-[var(--ds-color-warning)]'
-                                : 'text-[var(--ds-color-text-muted)]'
-                          }`}
+            <div className="mt-6">
+              <label
+                htmlFor="checklist-form-foto-equipamento"
+                className={labelClassName}
+              >
+                Foto do Equipamento
+              </label>
+              <input
+                id="checklist-form-foto-equipamento"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                capture="environment"
+                onChange={handlePhotoChange}
+                disabled={processingEquipmentPhoto}
+                aria-busy={processingEquipmentPhoto}
+                className="w-full text-sm text-[var(--ds-color-text-muted)] file:mr-4 file:rounded-[var(--ds-radius-md)] file:border-0 file:bg-[var(--ds-color-surface-muted)] file:px-4 file:py-2 file:text-sm file:font-semibold file:text-[var(--ds-color-text-secondary)] hover:file:bg-[var(--ds-color-primary-subtle)]/45"
+                title="Foto do equipamento"
+                aria-label="Foto do equipamento"
+              />
+              {processingEquipmentPhoto ? (
+                <p className="mt-2 text-xs text-[var(--color-text-secondary)]" role="status">
+                  Otimizando foto para uso mobile…
+                </p>
+              ) : null}
+              {equipmentPhotoValue && (
+                <div className="relative mt-4">
+                  <Image
+                    src={
+                      resolveChecklistPhotoSrc(equipmentPhotoValue) ||
+                      "/placeholder-image.png"
+                    }
+                    alt="Foto do Equipamento"
+                    width={160}
+                    height={160}
+                    className="h-40 w-auto rounded-lg border p-2 object-cover"
+                    unoptimized
+                  />
+                  {isGovernedChecklistPhotoReference(equipmentPhotoValue) ? (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <span
+                        className={`text-xs font-medium ${
+                          resolvedGovernedPhotoStates.equipment === "error"
+                            ? "text-[var(--ds-color-danger)]"
+                            : resolvedGovernedPhotoStates.equipment === "loading"
+                              ? "text-[var(--ds-color-warning)]"
+                              : "text-[var(--ds-color-text-muted)]"
+                        }`}
+                      >
+                        {resolvedGovernedPhotoStates.equipment === "loading"
+                          ? "Carregando acesso governado..."
+                          : resolvedGovernedPhotoStates.equipment === "error"
+                            ? "Acesso governado indisponível."
+                            : "Foto armazenada em modo governado."}
+                      </span>
+                      {resolvedGovernedPhotoUrls.equipment ? (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenGovernedPhoto("equipment")}
+                          className="rounded-[var(--ds-radius-sm)] border border-[var(--ds-color-border-default)] px-2 py-1 text-xs font-semibold text-[var(--ds-color-text-secondary)] motion-safe:transition-colors hover:bg-[var(--ds-color-surface-muted)]/24"
                         >
-                          {resolvedGovernedPhotoStates.equipment === 'loading'
-                            ? 'Carregando acesso governado...'
-                            : resolvedGovernedPhotoStates.equipment === 'error'
-                              ? 'Acesso governado indisponível.'
-                              : 'Foto armazenada em modo governado.'}
-                        </span>
-                        {resolvedGovernedPhotoUrls.equipment ? (
-                          <button
-                            type="button"
-                            onClick={() => handleOpenGovernedPhoto('equipment')}
-                            className="rounded-[var(--ds-radius-sm)] border border-[var(--ds-color-border-default)] px-2 py-1 text-xs font-semibold text-[var(--ds-color-text-secondary)] motion-safe:transition-colors hover:bg-[var(--ds-color-surface-muted)]/24"
-                          >
-                            Abrir foto
-                          </button>
-                        ) : null}
-                        {resolvedGovernedPhotoStates.equipment === 'error' ? (
-                          <button
-                            type="button"
-                            onClick={() => handleRetryGovernedPhotoAccess('equipment')}
-                            className="rounded-[var(--ds-radius-sm)] border border-[var(--ds-color-warning-border)] px-2 py-1 text-xs font-semibold text-[var(--ds-color-warning)] motion-safe:transition-colors hover:bg-[var(--ds-color-warning-subtle)]/36"
-                          >
-                            Recarregar
-                          </button>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                )}
-              </div>
+                          Abrir foto
+                        </button>
+                      ) : null}
+                      {resolvedGovernedPhotoStates.equipment === "error" ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleRetryGovernedPhotoAccess("equipment")
+                          }
+                          className="rounded-[var(--ds-radius-sm)] border border-[var(--ds-color-warning-border)] px-2 py-1 text-xs font-semibold text-[var(--ds-color-warning)] motion-safe:transition-colors hover:bg-[var(--ds-color-warning-subtle)]/36"
+                        >
+                          Recarregar
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </div>
             ) : null}
           </div>
 
@@ -2387,7 +2602,12 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                     Gerar com IA
                   </Button>
                 )}
-                <Button type="button" onClick={handleAddTopic} variant="outline" className="gap-2">
+                <Button
+                  type="button"
+                  onClick={handleAddTopic}
+                  variant="outline"
+                  className="gap-2"
+                >
                   <Plus className="h-4 w-4" />
                   Novo tópico
                 </Button>
@@ -2396,51 +2616,52 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
 
             <div className="space-y-5">
               {isMachinesEquipmentMode ? (
-                <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-                  <div className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--ds-color-text-muted)]">
-                      Barreiras
-                    </p>
-                    <p className="mt-1 text-lg font-semibold text-[var(--ds-color-text-primary)]">
-                      {barrierOverview.total}
-                    </p>
-                  </div>
-                  <div className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-success-border)] bg-[var(--ds-color-success-subtle)]/40 p-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--ds-color-success)]">
-                      Íntegras
-                    </p>
-                    <p className="mt-1 text-lg font-semibold text-[var(--ds-color-success)]">
-                      {barrierOverview.integras}
-                    </p>
-                  </div>
-                  <div className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-warning-border)] bg-[var(--ds-color-warning-subtle)]/40 p-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--ds-color-warning)]">
-                      Degradadas
-                    </p>
-                    <p className="mt-1 text-lg font-semibold text-[var(--ds-color-warning)]">
-                      {barrierOverview.degradadas}
-                    </p>
-                  </div>
-                  <div className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-danger-border)] bg-[var(--ds-color-danger-subtle)]/40 p-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--ds-color-danger)]">
-                      Rompidas
-                    </p>
-                    <p className="mt-1 text-lg font-semibold text-[var(--ds-color-danger)]">
-                      {barrierOverview.rompidas}
-                    </p>
-                  </div>
-                  <div className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-danger-border)] bg-[var(--ds-color-surface-base)] p-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--ds-color-text-muted)]">
-                      Bloqueios
-                    </p>
-                    <p className="mt-1 text-lg font-semibold text-[var(--ds-color-text-primary)]">
-                      {barrierOverview.bloqueios}
-                    </p>
-                  </div>
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+                <div className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--ds-color-text-muted)]">
+                    Barreiras
+                  </p>
+                  <p className="mt-1 text-lg font-semibold text-[var(--ds-color-text-primary)]">
+                    {barrierOverview.total}
+                  </p>
                 </div>
+                <div className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-success-border)] bg-[var(--ds-color-success-subtle)]/40 p-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--ds-color-success)]">
+                    Íntegras
+                  </p>
+                  <p className="mt-1 text-lg font-semibold text-[var(--ds-color-success)]">
+                    {barrierOverview.integras}
+                  </p>
+                </div>
+                <div className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-warning-border)] bg-[var(--ds-color-warning-subtle)]/40 p-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--ds-color-warning)]">
+                    Degradadas
+                  </p>
+                  <p className="mt-1 text-lg font-semibold text-[var(--ds-color-warning)]">
+                    {barrierOverview.degradadas}
+                  </p>
+                </div>
+                <div className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-danger-border)] bg-[var(--ds-color-danger-subtle)]/40 p-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--ds-color-danger)]">
+                    Rompidas
+                  </p>
+                  <p className="mt-1 text-lg font-semibold text-[var(--ds-color-danger)]">
+                    {barrierOverview.rompidas}
+                  </p>
+                </div>
+                <div className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-danger-border)] bg-[var(--ds-color-surface-base)] p-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--ds-color-text-muted)]">
+                    Bloqueios
+                  </p>
+                  <p className="mt-1 text-lg font-semibold text-[var(--ds-color-text-primary)]">
+                    {barrierOverview.bloqueios}
+                  </p>
+                </div>
+              </div>
               ) : null}
 
-              {groupedItemsByTopic.map(({ topico, topicIndex, items, barrierSummary }) => (
+              {groupedItemsByTopic.map(
+                ({ topico, topicIndex, items, barrierSummary }) => (
                 <div
                   key={topico.id || `topico-${topicIndex}`}
                   className="rounded-[var(--ds-radius-lg)] border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-muted)]/16 p-4"
@@ -2457,37 +2678,37 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                         placeholder="Ex: VERIFICAÇÃO DA ÁREA DE VIVÊNCIA"
                       />
                       {isMachinesEquipmentMode ? (
-                        <div className="mt-2 flex flex-wrap items-center gap-2">
-                          <span
-                            className={`inline-flex rounded-[var(--ds-radius-sm)] px-2 py-1 text-[11px] font-semibold uppercase tracking-wide ${
-                              barrierSummary.status_barreira === 'rompida'
-                                ? 'bg-[var(--ds-color-danger-subtle)] text-[var(--ds-color-danger)]'
-                                : barrierSummary.status_barreira === 'degradada'
-                                  ? 'bg-[var(--ds-color-warning-subtle)] text-[var(--ds-color-warning)]'
-                                  : 'bg-[var(--ds-color-success-subtle)] text-[var(--ds-color-success)]'
-                            }`}
-                          >
-                            {barrierSummary.status_barreira === 'rompida'
-                              ? 'Barreira rompida'
-                              : barrierSummary.status_barreira === 'degradada'
-                                ? 'Barreira degradada'
-                                : 'Barreira íntegra'}
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <span
+                          className={`inline-flex rounded-[var(--ds-radius-sm)] px-2 py-1 text-[11px] font-semibold uppercase tracking-wide ${
+                            barrierSummary.status_barreira === "rompida"
+                              ? "bg-[var(--ds-color-danger-subtle)] text-[var(--ds-color-danger)]"
+                              : barrierSummary.status_barreira === "degradada"
+                                ? "bg-[var(--ds-color-warning-subtle)] text-[var(--ds-color-warning)]"
+                                : "bg-[var(--ds-color-success-subtle)] text-[var(--ds-color-success)]"
+                          }`}
+                        >
+                          {barrierSummary.status_barreira === "rompida"
+                            ? "Barreira rompida"
+                            : barrierSummary.status_barreira === "degradada"
+                              ? "Barreira degradada"
+                              : "Barreira íntegra"}
+                        </span>
+                        <span className="text-xs text-[var(--ds-color-text-muted)]">
+                          Rompidos: {barrierSummary.controles_rompidos}
+                        </span>
+                        <span className="text-xs text-[var(--ds-color-text-muted)]">
+                          Degradados: {barrierSummary.controles_degradados}
+                        </span>
+                        <span className="text-xs text-[var(--ds-color-text-muted)]">
+                          Pendentes: {barrierSummary.controles_pendentes}
+                        </span>
+                        {barrierSummary.bloqueia_operacao ? (
+                          <span className="inline-flex rounded-[var(--ds-radius-sm)] bg-[var(--ds-color-danger-subtle)] px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--ds-color-danger)]">
+                            Bloqueia operação
                           </span>
-                          <span className="text-xs text-[var(--ds-color-text-muted)]">
-                            Rompidos: {barrierSummary.controles_rompidos}
-                          </span>
-                          <span className="text-xs text-[var(--ds-color-text-muted)]">
-                            Degradados: {barrierSummary.controles_degradados}
-                          </span>
-                          <span className="text-xs text-[var(--ds-color-text-muted)]">
-                            Pendentes: {barrierSummary.controles_pendentes}
-                          </span>
-                          {barrierSummary.bloqueia_operacao ? (
-                            <span className="inline-flex rounded-[var(--ds-radius-sm)] bg-[var(--ds-color-danger-subtle)] px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--ds-color-danger)]">
-                              Bloqueia operação
-                            </span>
-                          ) : null}
-                        </div>
+                        ) : null}
+                      </div>
                       ) : null}
                     </div>
                     <button
@@ -2583,11 +2804,18 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                           onUploadPhotos={handleUploadItemPhotos}
                           resolvePhotoSrc={resolveChecklistPhotoSrc}
                           photoAccessStates={resolvedGovernedPhotoStates}
-                          onRetryGovernedPhotoAccess={(itemIndex, photoIndex) =>
-                            handleRetryGovernedPhotoAccess(`item-${itemIndex}-${photoIndex}`)
+                          onRetryGovernedPhotoAccess={(
+                            itemIndex,
+                            photoIndex,
+                          ) =>
+                            handleRetryGovernedPhotoAccess(
+                              `item-${itemIndex}-${photoIndex}`,
+                            )
                           }
                           onOpenGovernedPhoto={(itemIndex, photoIndex) =>
-                            handleOpenGovernedPhoto(`item-${itemIndex}-${photoIndex}`)
+                            handleOpenGovernedPhoto(
+                              `item-${itemIndex}-${photoIndex}`,
+                            )
                           }
                           onRemove={handleRemoveItem}
                         />
@@ -2596,7 +2824,9 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
 
                     <button
                       type="button"
-                      onClick={() => handleAddItemToTopic(topico.id || createChecklistTopicId())}
+                      onClick={() =>
+                        handleAddItemToTopic(topico.id || createChecklistTopicId())
+                      }
                       className="flex w-full items-center justify-center gap-2 rounded-[var(--ds-radius-md)] border border-dashed border-[var(--ds-color-border-default)] py-2 text-sm font-medium text-[var(--ds-color-text-secondary)] motion-safe:transition-colors hover:bg-[var(--ds-color-surface-muted)]/26 hover:text-[var(--ds-color-text-primary)]"
                     >
                       <Plus className="h-4 w-4" />
@@ -2604,7 +2834,8 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                     </button>
                   </div>
                 </div>
-              ))}
+              ),
+              )}
             </div>
           </div>
 
@@ -2623,11 +2854,14 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                   disabled={!canManageSignatures || isOfflineQueued}
                 >
                   <PenTool className="h-4 w-4" />
-                  {signatures[selectedInspectorId || ''] ? 'Reassinar' : 'Assinar Agora'}
+                  {signatures[selectedInspectorId || ""]
+                    ? "Reassinar"
+                    : "Assinar Agora"}
                 </Button>
               </div>
               <p className="mb-3 text-sm text-[var(--ds-color-text-secondary)]">
-                Inspetor selecionado: {users.find((u) => u.id === selectedInspectorId)?.nome || '-'}
+                Inspetor selecionado:{" "}
+                {users.find((u) => u.id === selectedInspectorId)?.nome || "-"}
               </p>
 
               {Object.keys(signatures).length > 0 ? (
@@ -2643,12 +2877,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                           Assinado Digitalmente
                         </p>
                         <p className="text-xs text-[var(--ds-color-success)]">
-                          {safeToLocaleString(
-                            sig.signedAt,
-                            undefined,
-                            undefined,
-                            'Data não disponível',
-                          )}
+                          {safeToLocaleString(sig.signedAt, undefined, undefined, "Data não disponível")}
                         </p>
                       </div>
                     </div>
@@ -2660,8 +2889,9 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                 </p>
               )}
               <p className="mt-4 text-xs text-[var(--ds-color-text-muted)]">
-                Depois da assinatura, use <strong>Emitir PDF final</strong> para salvar este
-                checklist na pasta semanal da empresa e bloquear novas edições.
+                Depois da assinatura, use <strong>Emitir PDF final</strong> para
+                salvar este checklist na pasta semanal da empresa e bloquear
+                novas edições.
               </p>
             </div>
           )}
@@ -2669,7 +2899,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
 
         {/* Rodapé de Ações */}
         <div
-          className={`print:hidden ${isFieldMode ? 'sticky bottom-4 z-10 rounded-[var(--ds-radius-xl)] border border-[var(--ds-color-border-strong)] bg-[var(--ds-color-surface-elevated)]/95 p-4 shadow-[var(--ds-shadow-lg)] backdrop-blur' : 'flex items-center justify-end gap-3'}`}
+          className={`print:hidden ${isFieldMode ? "sticky bottom-4 z-10 rounded-[var(--ds-radius-xl)] border border-[var(--ds-color-border-strong)] bg-[var(--ds-color-surface-elevated)]/95 p-4 shadow-[var(--ds-shadow-lg)] backdrop-blur" : "flex items-center justify-end gap-3"}`}
         >
           {isFieldMode ? (
             <div className="mb-3">
@@ -2677,18 +2907,24 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                 Pronto para salvar em campo
               </p>
               <p className="text-xs text-[var(--ds-color-text-muted)]">
-                Se a internet cair, o checklist fica na fila local e sincroniza automaticamente
-                depois.
+                Se a internet cair, o checklist fica na fila local e sincroniza
+                automaticamente depois.
               </p>
             </div>
           ) : null}
           <div
             className={
-              isFieldMode ? 'grid grid-cols-2 gap-3' : 'flex items-center justify-end gap-3'
+              isFieldMode
+                ? "grid grid-cols-2 gap-3"
+                : "flex items-center justify-end gap-3"
             }
           >
             <Link
-              href={isTemplateMode ? '/dashboard/checklist-models' : '/dashboard/checklists'}
+              href={
+                isTemplateMode
+                  ? "/dashboard/checklist-models"
+                  : "/dashboard/checklists"
+              }
               className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-default)] px-4 py-2 text-sm font-medium text-[var(--ds-color-text-secondary)] motion-safe:transition-colors hover:bg-[var(--ds-color-surface-muted)]/24"
             >
               Cancelar
@@ -2699,16 +2935,18 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
               loading={loading}
               className="gap-2"
               size="lg"
-              disabled={isFinalized || (!canManageChecklists && !isTemplateFillFlow)}
+              disabled={
+                isFinalized || (!canManageChecklists && !isTemplateFillFlow)
+              }
             >
               <Save className="h-4 w-4" />
               {isTemplateMode
-                ? 'Salvar Modelo'
+                ? "Salvar Modelo"
                 : isFieldMode
-                  ? 'Salvar em campo'
+                  ? "Salvar em campo"
                   : isFinalized
-                    ? 'Checklist finalizado'
-                    : 'Salvar Checklist'}
+                    ? "Checklist finalizado"
+                    : "Salvar Checklist"}
             </Button>
 
             {!isTemplateMode && !isFieldMode && (
@@ -2716,17 +2954,17 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                 <Button
                   type="button"
                   onClick={handleFinalizeChecklist}
-                  variant={isFinalized ? 'outline' : 'secondary'}
+                  variant={isFinalized ? "outline" : "secondary"}
                   className="gap-2"
-                  loading={finalizingPdf || resolvedPdfAccessState === 'loading'}
+                  loading={finalizingPdf || resolvedPdfAccessState === "loading"}
                   disabled={loading || isOfflineQueued || !canManageChecklists}
                 >
                   <CheckCircle className="h-4 w-4" />
                   {isFinalized
-                    ? resolvedPdfAccessState === 'error'
-                      ? 'Recarregar PDF final'
-                      : 'Abrir PDF final'
-                    : 'Emitir PDF final'}
+                    ? resolvedPdfAccessState === "error"
+                      ? "Recarregar PDF final"
+                      : "Abrir PDF final"
+                    : "Emitir PDF final"}
                 </Button>
                 <Button
                   type="button"
@@ -2738,7 +2976,12 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                   <Send className="h-4 w-4" />
                   Enviar por Email
                 </Button>
-                <Button type="button" onClick={handlePrint} variant="outline" className="gap-2">
+                <Button
+                  type="button"
+                  onClick={handlePrint}
+                  variant="outline"
+                  className="gap-2"
+                >
                   <Printer className="h-4 w-4" />
                   Imprimir
                 </Button>
@@ -2758,7 +3001,7 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
             try {
               const createdSignature = await signaturesService.create({
                 document_id: activeId,
-                document_type: 'CHECKLIST',
+                document_type: "CHECKLIST",
                 user_id: currentSigningUser.id,
                 signature_data: signatureData,
                 type,
@@ -2766,7 +3009,8 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
               setSignatures((prev) => ({
                 ...prev,
                 [currentSigningUser.id]: {
-                  signatureData: createdSignature.signature_data || signatureData,
+                  signatureData:
+                    createdSignature.signature_data || signatureData,
                   type: createdSignature.type || type,
                   signedAt:
                     createdSignature.signed_at ||
@@ -2774,27 +3018,29 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
                     new Date().toISOString(),
                 },
               }));
-              toast.success('Assinatura salva com sucesso!');
+              toast.success("Assinatura salva com sucesso!");
               toast.info(
-                'Assinatura registrada. Agora emita o PDF final para salvar o checklist no armazenamento semanal.',
+                "Assinatura registrada. Agora emita o PDF final para salvar o checklist no armazenamento semanal.",
               );
               setIsSignatureModalOpen(false);
             } catch (error) {
-              logger.error('Erro ao salvar assinatura:', error);
-              toast.error('Erro ao salvar assinatura.');
+              logger.error("Erro ao salvar assinatura:", error);
+              toast.error("Erro ao salvar assinatura.");
             }
           } else {
-            toast.error('Salve o checklist antes de assinar.');
+            toast.error("Salve o checklist antes de assinar.");
             setIsSignatureModalOpen(false);
           }
         }}
-        userName={currentSigningUser?.nome || 'Inspetor'}
+        userName={currentSigningUser?.nome || "Inspetor"}
       />
 
       {/* Modal de Email */}
       {emailModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[color:var(--component-overlay)] p-4">
-          <div className={`${panelClassName} w-full max-w-md p-6 shadow-[var(--ds-shadow-lg)]`}>
+          <div
+            className={`${panelClassName} w-full max-w-md p-6 shadow-[var(--ds-shadow-lg)]`}
+          >
             <h3 className="mb-2 text-lg font-bold text-[var(--ds-color-text-primary)]">
               Enviar Documento
             </h3>
@@ -2803,7 +3049,10 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
             </p>
 
             <div className="mb-6">
-              <label htmlFor="checklist-form-email-destino" className={labelClassName}>
+              <label
+                htmlFor="checklist-form-email-destino"
+                className={labelClassName}
+              >
                 Email de Destino
               </label>
               <input
@@ -2818,7 +3067,10 @@ export function ChecklistForm({ id, mode = 'checklist' }: ChecklistFormProps) {
             </div>
 
             <div className="flex justify-end gap-3">
-              <Button variant="secondary" onClick={() => setEmailModalOpen(false)}>
+              <Button
+                variant="secondary"
+                onClick={() => setEmailModalOpen(false)}
+              >
                 Cancelar
               </Button>
               <Button

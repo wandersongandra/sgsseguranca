@@ -1,12 +1,12 @@
-'use client';
+"use client";
 
-import { useState, useEffect, useMemo, useRef } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { ddsService, type Dds, type DdsPerson } from '@/services/ddsService';
-import { sitesService, Site } from '@/services/sitesService';
-import { useForm } from 'react-hook-form';
-import type { FieldErrors } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
+import { useState, useEffect, useMemo, useRef } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ddsService, type Dds, type DdsPerson } from "@/services/ddsService";
+import { sitesService, Site } from "@/services/sitesService";
+import { useForm } from "react-hook-form";
+import type { FieldErrors } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
 import {
   ArrowLeft,
   Save,
@@ -17,44 +17,53 @@ import {
   Trash2,
   FileText,
   HardHat,
-} from 'lucide-react';
-import Link from 'next/link';
-import NextImage from 'next/image';
-import { toast } from 'sonner';
-import { companiesService, Company } from '@/services/companiesService';
-import { aiService } from '@/services/aiService';
-import { isAiEnabled } from '@/lib/featureFlags';
-import { logger } from '@/lib/logger';
-import { SignatureModal } from '../../app/dashboard/checklists/components/SignatureModal';
-import { DdsThemeLibraryModal } from './DdsThemeLibraryModal';
-import { extractApiErrorMessage, getFormErrorMessage } from '@/lib/error-handler';
-import { selectedTenantStore } from '@/lib/selectedTenantStore';
-import { sessionStore } from '@/lib/sessionStore';
+} from "lucide-react";
+import Link from "next/link";
+import NextImage from "next/image";
+import { toast } from "sonner";
+import { companiesService, Company } from "@/services/companiesService";
+import { aiService } from "@/services/aiService";
+import { isAiEnabled } from "@/lib/featureFlags";
+import { logger } from "@/lib/logger";
+import { SignatureModal } from "../../app/dashboard/checklists/components/SignatureModal";
+import { DdsThemeLibraryModal } from "./DdsThemeLibraryModal";
+import {
+  extractApiErrorMessage,
+  getFormErrorMessage,
+} from "@/lib/error-handler";
+import { selectedTenantStore } from "@/lib/selectedTenantStore";
+import { sessionStore } from "@/lib/sessionStore";
 import {
   formatCatalogOptionLabel,
   mergeSelectedRemovedOption,
   useRhfSelectReconciliation,
-} from '@/lib/removedCatalogOptions';
-import { siteStore } from '@/lib/siteStore';
-import { isAdminGeralAccount } from '@/lib/auth-session-state';
-import { usePermissions } from '@/hooks/usePermissions';
+} from "@/lib/removedCatalogOptions";
+import { siteStore } from "@/lib/siteStore";
+import { isAdminGeralAccount } from "@/lib/auth-session-state";
+import { usePermissions } from "@/hooks/usePermissions";
 import { Permission } from '@/lib/permissions';
-import { useAiConsent } from '@/hooks/useAiConsent';
-import { useDocumentVideos } from '@/hooks/useDocumentVideos';
-import { DocumentVideoPanel } from '@/components/document-videos/DocumentVideoPanel';
-import { DdsApprovalPanel } from '@/components/dds/DdsApprovalPanel';
-import { Card } from '@/components/ui/card';
-import { PageHeader } from '@/components/layout';
-import { ErrorState, InlineLoadingState } from '@/components/ui/state';
-import { StatusPill } from '@/components/ui/status-pill';
-import { ConfirmModal } from '@/components/ui/confirm-modal';
-import { Button } from '@/components/ui/button';
-import { safeToLocaleDateString, toInputDateValue } from '@/lib/date/safeFormat';
-import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
-import { dedupeDdsUsersById } from '@/lib/dds-user-scope';
-import { isSafeImagePreviewUrl } from '@/lib/security/is-safe-image-preview-url';
-import { ddsSchema, type DdsFormData } from '@/lib/validation/ddsForm.schema';
-import { blobToBoundedDataUrl, processMobileImages } from '@/lib/images/process-mobile-image';
+import { useAiConsent } from "@/hooks/useAiConsent";
+import { useDocumentVideos } from "@/hooks/useDocumentVideos";
+import { DocumentVideoPanel } from "@/components/document-videos/DocumentVideoPanel";
+import { DdsApprovalPanel } from "@/components/dds/DdsApprovalPanel";
+import { Card } from "@/components/ui/card";
+import { PageHeader } from "@/components/layout";
+import { ErrorState, InlineLoadingState } from "@/components/ui/state";
+import { StatusPill } from "@/components/ui/status-pill";
+import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { Button } from "@/components/ui/button";
+import {
+  safeToLocaleDateString,
+  toInputDateValue,
+} from "@/lib/date/safeFormat";
+import { getBrazilDateKey } from "@/lib/date/brazilCivilDate";
+import { dedupeDdsUsersById } from "@/lib/dds-user-scope";
+import { isSafeImagePreviewUrl } from "@/lib/security/is-safe-image-preview-url";
+import { ddsSchema, type DdsFormData } from "@/lib/validation/ddsForm.schema";
+import {
+  blobToBoundedDataUrl,
+  processMobileImages,
+} from "@/lib/images/process-mobile-image";
 
 interface DdsFormProps {
   id?: string;
@@ -80,50 +89,53 @@ type HistoricalPhotoReference = {
   data: string;
 };
 
-const TEAM_PHOTO_SIGNATURE_PREFIX = 'team_photo';
-const TEAM_PHOTO_REUSE_JUSTIFICATION_TYPE = 'team_photo_reuse_justification';
+const TEAM_PHOTO_SIGNATURE_PREFIX = "team_photo";
+const TEAM_PHOTO_REUSE_JUSTIFICATION_TYPE = "team_photo_reuse_justification";
 
 const inputClassName =
-  'mt-1 block w-full rounded-[var(--ds-radius-md)] border bg-[color:var(--component-field-bg-subtle)] px-3 py-2.5 text-sm text-[var(--component-field-text)] motion-safe:transition-all motion-safe:duration-[var(--ds-motion-base)] focus:outline-none focus:shadow-[var(--component-field-shadow-focus)]';
-const inputErrorClass = 'border-[var(--ds-color-danger)] focus:border-[var(--ds-color-danger)]';
+  "mt-1 block w-full rounded-[var(--ds-radius-md)] border bg-[color:var(--component-field-bg-subtle)] px-3 py-2.5 text-sm text-[var(--component-field-text)] motion-safe:transition-all motion-safe:duration-[var(--ds-motion-base)] focus:outline-none focus:shadow-[var(--component-field-shadow-focus)]";
+const inputErrorClass =
+  "border-[var(--ds-color-danger)] focus:border-[var(--ds-color-danger)]";
 const inputDefaultClass =
-  'border-[var(--ds-color-border-default)] focus:border-[var(--ds-color-action-primary)]';
+  "border-[var(--ds-color-border-default)] focus:border-[var(--ds-color-action-primary)]";
 const inputDisabledClass =
-  'bg-[var(--ds-color-surface-muted)] cursor-not-allowed border-[var(--ds-color-border-default)]';
+  "bg-[var(--ds-color-surface-muted)] cursor-not-allowed border-[var(--ds-color-border-default)]";
 const UUID_LIKE_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function normalizeDdsTemaFromAi(value: string): string {
-  return String(value || '')
-    .replace(/[*_`#>\[\]\(\)]/g, ' ')
-    .replace(/\s+/g, ' ')
+  return String(value || "")
+    .replace(/[*_`#>\[\]\(\)]/g, " ")
+    .replace(/\s+/g, " ")
     .trim()
     .slice(0, 120);
 }
 
 function normalizeDdsConteudoFromAi(value: string): string {
-  return String(value || '')
+  return String(value || "")
     .split(/\r?\n/)
     .map((line) =>
       line
-        .replace(/^\s*[-*•]+\s*/, '')
-        .replace(/^\s*\d+\.\s*/, '')
-        .replace(/\*\*/g, '')
-        .replace(/`/g, '')
+        .replace(/^\s*[-*•]+\s*/, "")
+        .replace(/^\s*\d+\.\s*/, "")
+        .replace(/\*\*/g, "")
+        .replace(/`/g, "")
         .trim(),
     )
     .filter(Boolean)
-    .join('\n')
+    .join("\n")
     .trim();
 }
 
 function isUuidLike(value?: string | null): value is string {
-  return typeof value === 'string' && UUID_LIKE_REGEX.test(value.trim());
+  return typeof value === "string" && UUID_LIKE_REGEX.test(value.trim());
 }
 
-export function resolveSafeDdsImageUrl(rawUrl: string | null | undefined): string | null {
-  const value = String(rawUrl ?? '').trim();
-  if (value.toLowerCase().startsWith('data:image/svg')) {
+export function resolveSafeDdsImageUrl(
+  rawUrl: string | null | undefined,
+): string | null {
+  const value = String(rawUrl ?? "").trim();
+  if (value.toLowerCase().startsWith("data:image/svg")) {
     return null;
   }
   return isSafeImagePreviewUrl(value) ? value : null;
@@ -140,8 +152,8 @@ function buildSignatureSnapshot(input: {
     const signature = input.signatures[participantId];
     return {
       participantId,
-      type: signature?.type || '',
-      data: signature?.data || '',
+      type: signature?.type || "",
+      data: signature?.data || "",
     };
   });
   const normalizedPhotos = [...input.teamPhotos]
@@ -157,34 +169,39 @@ function buildSignatureSnapshot(input: {
     participants,
     normalizedSignatures,
     normalizedPhotos,
-    photoReuseJustification: String(input.photoReuseJustification || '').trim(),
+    photoReuseJustification: String(input.photoReuseJustification || "").trim(),
   });
 }
 
-function buildDdsSignatureResetReasons(currentDds: Dds, nextData: DdsFormData): string[] {
+function buildDdsSignatureResetReasons(
+  currentDds: Dds,
+  nextData: DdsFormData,
+): string[] {
   const reasons: string[] = [];
   const currentParticipantIds = (currentDds.participants || [])
     .map((participant) => participant.id)
     .sort();
   const nextParticipantIds = [...nextData.participants].sort();
 
-  if (JSON.stringify(currentParticipantIds) !== JSON.stringify(nextParticipantIds)) {
-    reasons.push('participantes');
+  if (
+    JSON.stringify(currentParticipantIds) !== JSON.stringify(nextParticipantIds)
+  ) {
+    reasons.push("participantes");
   }
   if (nextData.tema !== currentDds.tema) {
-    reasons.push('tema');
+    reasons.push("tema");
   }
-  if ((nextData.conteudo || '') !== (currentDds.conteudo || '')) {
-    reasons.push('conteúdo');
+  if ((nextData.conteudo || "") !== (currentDds.conteudo || "")) {
+    reasons.push("conteúdo");
   }
   if (nextData.data !== toInputDateValue(currentDds.data)) {
-    reasons.push('data');
+    reasons.push("data");
   }
   if (nextData.site_id !== currentDds.site_id) {
-    reasons.push('site');
+    reasons.push("site");
   }
   if (nextData.facilitador_id !== currentDds.facilitador_id) {
-    reasons.push('facilitador');
+    reasons.push("facilitador");
   }
 
   return reasons;
@@ -194,7 +211,7 @@ function buildDdsSignatureResetReasons(currentDds: Dds, nextData: DdsFormData): 
 export function DdsForm({ id }: DdsFormProps) {
   useEffect(() => {
     const previousTitle = document.title;
-    document.title = id ? 'SGS | Editar DDS' : 'SGS | Novo DDS';
+    document.title = id ? "SGS | Editar DDS" : "SGS | Novo DDS";
     return () => {
       document.title = previousTitle;
     };
@@ -205,7 +222,7 @@ export function DdsForm({ id }: DdsFormProps) {
   const canManageDds = hasPermission(Permission.CAN_MANAGE_DDS);
   const router = useRouter();
   const searchParams = useSearchParams();
-  const prefillCompanyIdParam = searchParams.get('company_id') || '';
+  const prefillCompanyIdParam = searchParams.get("company_id") || "";
   const selectedTenantCompanyId = selectedTenantStore.get()?.companyId || null;
   const sessionCompanyId = sessionStore.get()?.companyId || null;
   const isAdminGeral = isAdminGeralAccount(sessionStore.get());
@@ -215,14 +232,14 @@ export function DdsForm({ id }: DdsFormProps) {
       ? selectedTenantCompanyId
       : isUuidLike(sessionCompanyId)
         ? sessionCompanyId
-        : '';
-  const prefillSiteId = searchParams.get('site_id') || '';
+        : "";
+  const prefillSiteId = searchParams.get("site_id") || "";
   const prefillFacilitatorId =
-    searchParams.get('facilitador_id') || searchParams.get('user_id') || '';
-  const prefillTitle = searchParams.get('title') || '';
-  const prefillDescription = searchParams.get('description') || '';
-  const resumeSignatures = searchParams.get('resume_signatures') === '1';
-  const resumeVideos = searchParams.get('resume_videos') === '1';
+    searchParams.get("facilitador_id") || searchParams.get("user_id") || "";
+  const prefillTitle = searchParams.get("title") || "";
+  const prefillDescription = searchParams.get("description") || "";
+  const resumeSignatures = searchParams.get("resume_signatures") === "1";
+  const resumeVideos = searchParams.get("resume_videos") === "1";
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(true);
   const [suggesting, setSuggesting] = useState(false);
@@ -237,8 +254,11 @@ export function DdsForm({ id }: DdsFormProps) {
 
   // Signature States
   const [isSignatureModalOpen, setIsSignatureModalOpen] = useState(false);
-  const [currentSigningUser, setCurrentSigningUser] = useState<DdsPerson | null>(null);
-  const [signatures, setSignatures] = useState<Record<string, { data: string; type: string }>>({});
+  const [currentSigningUser, setCurrentSigningUser] =
+    useState<DdsPerson | null>(null);
+  const [signatures, setSignatures] = useState<
+    Record<string, { data: string; type: string }>
+  >({});
   const [teamPhotos, setTeamPhotos] = useState<TeamPhotoEvidence[]>([]);
   const [historicalPhotoHashes, setHistoricalPhotoHashes] = useState<
     Record<string, HistoricalPhotoReference>
@@ -246,43 +266,47 @@ export function DdsForm({ id }: DdsFormProps) {
   const [photoReuseWarnings, setPhotoReuseWarnings] = useState<
     Record<string, HistoricalPhotoReference>
   >({});
-  const [photoReuseJustification, setPhotoReuseJustification] = useState('');
-  const [initialSignatureSnapshot, setInitialSignatureSnapshot] = useState<string | null>(null);
+  const [photoReuseJustification, setPhotoReuseJustification] = useState("");
+  const [initialSignatureSnapshot, setInitialSignatureSnapshot] = useState<
+    string | null
+  >(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
 
   /** Abre o PDF final governado ou gera prévia em rascunho no servidor. */
   const handlePreviewPdf = async () => {
     if (!currentDds?.id) {
-      toast.error('Salve o DDS antes de gerar a prévia em PDF.');
+      toast.error("Salve o DDS antes de gerar a prévia em PDF.");
       return;
     }
     try {
       setPreviewLoading(true);
       if (currentDds.pdf_file_key) {
         const access = await ddsService.getPdfAccess(currentDds.id);
-        if (access.hasFinalPdf && access.availability === 'ready' && access.url) {
-          window.open(access.url, '_blank', 'noopener,noreferrer');
+        if (access.hasFinalPdf && access.availability === "ready" && access.url) {
+          window.open(access.url, "_blank", "noopener,noreferrer");
           return;
         }
-        toast.warning(access.message || 'O PDF final governado não está disponível no momento.');
+        toast.warning(
+          access.message || "O PDF final governado não está disponível no momento.",
+        );
         return;
       }
       const blob = await ddsService.downloadDraftPdf(currentDds.id);
       const url = URL.createObjectURL(blob);
-      window.open(url, '_blank', 'noopener,noreferrer');
+      window.open(url, "_blank", "noopener,noreferrer");
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (err) {
-      toast.error('Não foi possível gerar a prévia do PDF.');
-      logger.error('handlePreviewPdf:', err);
+      toast.error("Não foi possível gerar a prévia do PDF.");
+      logger.error("handlePreviewPdf:", err);
     } finally {
       setPreviewLoading(false);
     }
   };
   const [confirmResetDialogOpen, setConfirmResetDialogOpen] = useState(false);
-  const [pendingResetCallback, setPendingResetCallback] = useState<(() => Promise<void>) | null>(
-    null,
-  );
+  const [pendingResetCallback, setPendingResetCallback] = useState<
+    (() => Promise<void>) | null
+  >(null);
   const [confirmResetLoading, setConfirmResetLoading] = useState(false);
   const confirmResetInFlightRef = useRef(false);
 
@@ -298,8 +322,8 @@ export function DdsForm({ id }: DdsFormProps) {
     formState: { errors, isSubmitting },
   } = useForm<DdsFormData>({
     resolver: zodResolver(ddsSchema),
-    mode: 'onBlur',
-    reValidateMode: 'onBlur',
+    mode: "onBlur",
+    reValidateMode: "onBlur",
     defaultValues: {
       tema: prefillTitle,
       conteudo: prefillDescription,
@@ -311,8 +335,8 @@ export function DdsForm({ id }: DdsFormProps) {
     },
   });
 
-  const selectedCompanyId = watch('company_id');
-  const selectedSiteId = watch('site_id');
+  const selectedCompanyId = watch("company_id");
+  const selectedSiteId = watch("site_id");
   const activeCompanySites = useMemo(
     () => sites.filter((site) => site.company_id === selectedCompanyId),
     [selectedCompanyId, sites],
@@ -329,7 +353,9 @@ export function DdsForm({ id }: DdsFormProps) {
             }
           : null,
         selectedSiteId,
-        Boolean(selectedCompanyId && sitesLoadedCompanyId === selectedCompanyId),
+        Boolean(
+          selectedCompanyId && sitesLoadedCompanyId === selectedCompanyId,
+        ),
         {
           companyId: selectedCompanyId,
           fallbackId: currentDds?.site_id,
@@ -345,67 +371,73 @@ export function DdsForm({ id }: DdsFormProps) {
       sitesLoadedCompanyId,
     ],
   );
-  useRhfSelectReconciliation('site_id', filteredSites, getValues, setValue, !fetching);
+  useRhfSelectReconciliation(
+    "site_id",
+    filteredSites,
+    getValues,
+    setValue,
+    !fetching,
+  );
   const filteredUsers = selectedCompanyId
     ? users.filter((user) => user.company_id === selectedCompanyId)
     : [];
-  const selectedParticipantIds = watch('participants') || [];
+  const selectedParticipantIds = watch("participants") || [];
   const ddsReadOnly =
     !canManageDds ||
     Boolean(currentDds?.pdf_file_key) ||
-    currentDds?.status === 'auditado' ||
-    currentDds?.status === 'arquivado';
+    currentDds?.status === "auditado" ||
+    currentDds?.status === "arquivado";
   const ddsReadOnlyMessage = !canManageDds
-    ? 'Seu perfil possui acesso somente leitura neste módulo.'
+    ? "Seu perfil possui acesso somente leitura neste módulo."
     : currentDds?.pdf_file_key
-      ? 'Este DDS já possui PDF final governado e está em modo somente leitura.'
-      : currentDds?.status === 'auditado'
-        ? 'Este DDS já foi auditado e o fluxo operacional está bloqueado para edição.'
-        : currentDds?.status === 'arquivado'
-          ? 'Este DDS está arquivado e não aceita novas alterações pelo fluxo comum.'
-          : null;
+    ? "Este DDS já possui PDF final governado e está em modo somente leitura."
+    : currentDds?.status === "auditado"
+      ? "Este DDS já foi auditado e o fluxo operacional está bloqueado para edição."
+      : currentDds?.status === "arquivado"
+        ? "Este DDS está arquivado e não aceita novas alterações pelo fluxo comum."
+        : null;
   const ddsVideoLocked =
     !id ||
     Boolean(currentDds?.pdf_file_key) ||
-    currentDds?.status === 'auditado' ||
-    currentDds?.status === 'arquivado' ||
+    currentDds?.status === "auditado" ||
+    currentDds?.status === "arquivado" ||
     Boolean(currentDds?.is_modelo);
   const ddsVideoLockMessage = !id
-    ? 'Salve o DDS primeiro para habilitar anexos de vídeo.'
+    ? "Salve o DDS primeiro para habilitar anexos de vídeo."
     : currentDds?.is_modelo
-      ? 'Modelos de DDS não aceitam vídeos operacionais.'
-      : currentDds?.pdf_file_key
-        ? 'O DDS já possui PDF final emitido.'
-        : currentDds?.status === 'auditado'
-          ? 'O DDS já foi auditado.'
-          : currentDds?.status === 'arquivado'
-            ? 'O DDS está arquivado.'
-            : null;
+    ? "Modelos de DDS não aceitam vídeos operacionais."
+    : currentDds?.pdf_file_key
+      ? "O DDS já possui PDF final emitido."
+      : currentDds?.status === "auditado"
+        ? "O DDS já foi auditado."
+    : currentDds?.status === "arquivado"
+      ? "O DDS está arquivado."
+      : null;
 
   const formSectionHighlights = [
     {
-      step: '01',
-      title: 'Base do DDS',
-      description: 'tema, resumo e contexto operacional',
-      tone: 'primary',
+      step: "01",
+      title: "Base do DDS",
+      description: "tema, resumo e contexto operacional",
+      tone: "primary",
     },
     {
-      step: '02',
-      title: 'Participantes',
-      description: 'equipe, facilitador e assinaturas',
-      tone: 'neutral',
+      step: "02",
+      title: "Participantes",
+      description: "equipe, facilitador e assinaturas",
+      tone: "neutral",
     },
     {
-      step: '03',
-      title: 'Evidências',
-      description: 'foto da equipe e justificativa de reuso',
-      tone: 'neutral',
+      step: "03",
+      title: "Evidências",
+      description: "foto da equipe e justificativa de reuso",
+      tone: "neutral",
     },
     {
-      step: '04',
-      title: 'Aprovação',
-      description: 'trilha, PDF e fechamento governado',
-      tone: 'neutral',
+      step: "04",
+      title: "Aprovação",
+      description: "trilha, PDF e fechamento governado",
+      tone: "neutral",
     },
   ] as const;
 
@@ -424,8 +456,11 @@ export function DdsForm({ id }: DdsFormProps) {
       selectedTenantStore.clear();
     }
 
-    if (isUuidLike(tenantFromSession) && selectedCompanyId !== tenantFromSession) {
-      setValue('company_id', tenantFromSession, {
+    if (
+      isUuidLike(tenantFromSession) &&
+      selectedCompanyId !== tenantFromSession
+    ) {
+      setValue("company_id", tenantFromSession, {
         shouldValidate: true,
       });
     }
@@ -453,26 +488,24 @@ export function DdsForm({ id }: DdsFormProps) {
         setValue('site_id', site.siteId, { shouldValidate: false });
       }
     });
-    return () => {
-      unsubscribe();
-    };
+    return () => { unsubscribe(); };
   }, [setValue, selectedSiteId]);
 
   const documentVideos = useDocumentVideos({
     documentId: id,
     enabled: Boolean(id),
-    operationKey: `${currentDds?.company_id || selectedCompanyId || 'none'}:${id || 'new'}`,
+    operationKey: `${currentDds?.company_id || selectedCompanyId || "none"}:${id || "new"}`,
     loadVideos: ddsService.listVideoAttachments,
     uploadVideo: ddsService.uploadVideoAttachment,
     removeVideo: ddsService.removeVideoAttachment,
     getVideoAccess: ddsService.getVideoAttachmentAccess,
     labels: {
-      loadError: 'Não foi possível carregar os vídeos do DDS.',
-      uploadSuccess: 'Vídeo anexado ao DDS.',
-      uploadError: 'Não foi possível anexar o vídeo ao DDS.',
-      removeSuccess: 'Vídeo removido do DDS.',
-      removeError: 'Não foi possível remover o vídeo do DDS.',
-      accessError: 'Não foi possível abrir o vídeo do DDS.',
+      loadError: "Não foi possível carregar os vídeos do DDS.",
+      uploadSuccess: "Vídeo anexado ao DDS.",
+      uploadError: "Não foi possível anexar o vídeo ao DDS.",
+      removeSuccess: "Vídeo removido do DDS.",
+      removeError: "Não foi possível remover o vídeo do DDS.",
+      accessError: "Não foi possível abrir o vídeo do DDS.",
     },
   });
 
@@ -480,7 +513,7 @@ export function DdsForm({ id }: DdsFormProps) {
 
   const handleAiSuggestion = async () => {
     if (!isAiEnabled()) {
-      toast.error('IA desativada neste ambiente.');
+      toast.error("IA desativada neste ambiente.");
       return;
     }
 
@@ -495,27 +528,27 @@ export function DdsForm({ id }: DdsFormProps) {
       const normalizedTema = normalizeDdsTemaFromAi(result.tema);
       const normalizedConteudo = normalizeDdsConteudoFromAi(result.conteudo);
 
-      setValue('tema', normalizedTema, {
+      setValue("tema", normalizedTema, {
         shouldDirty: true,
         shouldTouch: true,
         shouldValidate: true,
       });
-      setValue('conteudo', normalizedConteudo, {
+      setValue("conteudo", normalizedConteudo, {
         shouldDirty: true,
         shouldTouch: true,
         shouldValidate: true,
       });
-      clearErrors(['tema', 'conteudo']);
+      clearErrors(["tema", "conteudo"]);
 
-      toast.success('Sophie sugeriu um tema para o DDS!', {
+      toast.success("Sophie sugeriu um tema para o DDS!", {
         description: result.explanation,
         duration: 5000,
       });
     } catch (error) {
-      logger.error('Erro na sugestão com Sophie:', error);
+      logger.error("Erro na sugestão com Sophie:", error);
       const message = await extractApiErrorMessage(
         error,
-        'Não foi possível obter uma sugestão no momento.',
+        "Não foi possível obter uma sugestão no momento.",
       );
       toast.error(message);
     } finally {
@@ -534,31 +567,37 @@ export function DdsForm({ id }: DdsFormProps) {
     async function loadData() {
       try {
         // Dispara todos os fetches independentes em paralelo
-        const [companiesResult, ddsResult, signaturesResult] = await Promise.allSettled([
-          companiesService.findPaginated({ page: 1, limit: 100 }),
-          id ? ddsService.findOne(id) : Promise.resolve(null),
-          id ? ddsService.listSignatures(id) : Promise.resolve([]),
-        ]);
+        const [companiesResult, ddsResult, signaturesResult] =
+          await Promise.allSettled([
+            companiesService.findPaginated({ page: 1, limit: 100 }),
+            id ? ddsService.findOne(id) : Promise.resolve(null),
+            id ? ddsService.listSignatures(id) : Promise.resolve([]),
+          ]);
 
         if (cancelled) return;
 
         // Processa empresas
         let companiesData: Company[] = [];
-        if (companiesResult.status === 'fulfilled') {
+        if (companiesResult.status === "fulfilled") {
           companiesData = companiesResult.value.data;
           if (companiesResult.value.lastPage > 1) {
-            toast.warning('A lista de empresas foi limitada aos primeiros 100 registros.');
+            toast.warning(
+              "A lista de empresas foi limitada aos primeiros 100 registros.",
+            );
           }
         }
         // sem permissão para listar empresas — seguir com lista vazia
 
-        const fallbackCompanyId = isUuidLike(prefillCompanyId) ? prefillCompanyId : undefined;
+        const fallbackCompanyId = isUuidLike(prefillCompanyId)
+          ? prefillCompanyId
+          : undefined;
         if (
           fallbackCompanyId &&
           !companiesData.some((company) => company.id === fallbackCompanyId)
         ) {
           try {
-            const fallbackCompany = await companiesService.findOne(fallbackCompanyId);
+            const fallbackCompany =
+              await companiesService.findOne(fallbackCompanyId);
             companiesData = [fallbackCompany, ...companiesData];
           } catch {
             // ignora fallback sem permissão
@@ -568,8 +607,13 @@ export function DdsForm({ id }: DdsFormProps) {
 
         if (cancelled) return;
 
-        if (!id && !prefillCompanyId && companiesData.length === 1 && companiesData[0]?.id) {
-          setValue('company_id', companiesData[0].id, {
+        if (
+          !id &&
+          !prefillCompanyId &&
+          companiesData.length === 1 &&
+          companiesData[0]?.id
+        ) {
+          setValue("company_id", companiesData[0].id, {
             shouldValidate: true,
           });
         }
@@ -578,55 +622,62 @@ export function DdsForm({ id }: DdsFormProps) {
         setCompanies(companiesData);
 
         if (id) {
-          if (ddsResult.status !== 'fulfilled' || ddsResult.value === null) {
-            throw ddsResult.status === 'rejected'
+          if (ddsResult.status !== "fulfilled" || ddsResult.value === null) {
+            throw ddsResult.status === "rejected"
               ? ddsResult.reason
-              : new Error('DDS não encontrado.');
+              : new Error("DDS não encontrado.");
           }
           const dds = ddsResult.value;
           const existingSignatures =
-            signaturesResult.status === 'fulfilled' ? (signaturesResult.value ?? []) : [];
-          if (signaturesResult.status === 'rejected') {
+            signaturesResult.status === "fulfilled"
+              ? (signaturesResult.value ?? [])
+              : [];
+          if (signaturesResult.status === "rejected") {
             toast.warning(
               await extractApiErrorMessage(
                 signaturesResult.reason,
-                'Assinaturas existentes não puderam ser carregadas agora. O formulário foi aberto em modo degradado.',
+                "Assinaturas existentes não puderam ser carregadas agora. O formulário foi aberto em modo degradado.",
               ),
             );
           }
           setCurrentDds(dds);
 
-          const participantSignatures: Record<string, { data: string; type: string }> = {};
+          const participantSignatures: Record<
+            string,
+            { data: string; type: string }
+          > = {};
           const loadedTeamPhotos: TeamPhotoEvidence[] = [];
-          let loadedPhotoReuseJustification = '';
+          let loadedPhotoReuseJustification = "";
 
           existingSignatures.forEach((sig) => {
             if (sig.type === TEAM_PHOTO_REUSE_JUSTIFICATION_TYPE) {
-              loadedPhotoReuseJustification = sig.signature_data || '';
+              loadedPhotoReuseJustification = sig.signature_data || "";
               setPhotoReuseJustification(loadedPhotoReuseJustification);
               return;
             }
 
             if (sig.type.startsWith(TEAM_PHOTO_SIGNATURE_PREFIX)) {
               try {
-                const parsed = JSON.parse(sig.signature_data ?? '') as TeamPhotoEvidence;
+                const parsed = JSON.parse(
+                  sig.signature_data ?? "",
+                ) as TeamPhotoEvidence;
                 if (parsed?.imageData && parsed?.hash) {
                   loadedTeamPhotos.push(parsed);
                 }
               } catch {
                 loadedTeamPhotos.push({
-                  imageData: sig.signature_data ?? '',
+                  imageData: sig.signature_data ?? "",
                   capturedAt: sig.created_at || new Date().toISOString(),
-                  hash: 'indisponivel',
-                  metadata: { userAgent: 'legacy' },
+                  hash: "indisponivel",
+                  metadata: { userAgent: "legacy" },
                 });
               }
               return;
             }
             if (sig.user_id) {
               participantSignatures[sig.user_id] = {
-                data: sig.signature_data ?? '',
-                type: sig.type || 'participant',
+                data: sig.signature_data ?? "",
+                type: sig.type || "participant",
               };
             }
           });
@@ -638,7 +689,7 @@ export function DdsForm({ id }: DdsFormProps) {
 
           reset({
             tema: dds.tema,
-            conteudo: dds.conteudo || '',
+            conteudo: dds.conteudo || "",
             data: toInputDateValue(dds.data),
             company_id: dds.company_id,
             site_id: dds.site_id,
@@ -660,11 +711,11 @@ export function DdsForm({ id }: DdsFormProps) {
         }
       } catch (error) {
         if (cancelled) return;
-        logger.error('Erro ao carregar dados:', error);
+        logger.error("Erro ao carregar dados:", error);
         toast.error(
           getFormErrorMessage(error, {
-            fallback: 'Erro ao carregar dados para o formulário.',
-            server: 'O DDS não pôde ser carregado agora.',
+            fallback: "Erro ao carregar dados para o formulário.",
+            server: "O DDS não pôde ser carregado agora.",
           }),
         );
       } finally {
@@ -703,7 +754,7 @@ export function DdsForm({ id }: DdsFormProps) {
       if (isAdminGeral) {
         selectedTenantStore.set({
           companyId: selectedCompanyId,
-          companyName: selectedCompany?.razao_social || 'Empresa selecionada',
+          companyName: selectedCompany?.razao_social || "Empresa selecionada",
         });
       }
 
@@ -713,26 +764,28 @@ export function DdsForm({ id }: DdsFormProps) {
           limit: 100,
           companyId: selectedCompanyId,
         })
-        .then((value) => ({ status: 'fulfilled' as const, value }))
-        .catch((reason) => ({ status: 'rejected' as const, reason }));
+        .then((value) => ({ status: "fulfilled" as const, value }))
+        .catch((reason) => ({ status: "rejected" as const, reason }));
 
       if (cancelled) return;
 
-      const failedCatalogs = [siteResult.status === 'rejected' ? 'sites' : null].filter(Boolean);
+      const failedCatalogs = [
+        siteResult.status === "rejected" ? "sites" : null,
+      ].filter(Boolean);
 
-      if (siteResult.status === 'fulfilled') {
+      if (siteResult.status === "fulfilled") {
         setSites(siteResult.value.data);
         setSitesLoadedCompanyId(selectedCompanyId);
         if (siteResult.value.lastPage > 1) {
           toast.warning(
-            'A lista de sites foi limitada aos primeiros 100 registros para manter performance.',
+            "A lista de sites foi limitada aos primeiros 100 registros para manter performance.",
           );
         }
       }
 
       if (failedCatalogs.length > 0) {
         toast.warning(
-          `Parte do catálogo do DDS não pôde ser carregada para a empresa selecionada: ${failedCatalogs.join(', ')}.`,
+          `Parte do catálogo do DDS não pôde ser carregada para a empresa selecionada: ${failedCatalogs.join(", ")}.`,
         );
       }
     }
@@ -785,7 +838,10 @@ export function DdsForm({ id }: DdsFormProps) {
     async function loadHistoricalPhotoHashes() {
       try {
         const nextHashes: Record<string, HistoricalPhotoReference> = {};
-        const historicalReferences = await ddsService.getHistoricalPhotoHashes(100, id);
+        const historicalReferences = await ddsService.getHistoricalPhotoHashes(
+          100,
+          id,
+        );
         historicalReferences.forEach((item) => {
           item.hashes.forEach((hash) => {
             if (!hash) {
@@ -803,7 +859,10 @@ export function DdsForm({ id }: DdsFormProps) {
         setHistoricalPhotoHashes(nextHashes);
       } catch (error) {
         if (cancelled) return;
-        logger.error('Erro ao carregar hashes históricos de fotos do DDS:', error);
+        logger.error(
+          "Erro ao carregar hashes históricos de fotos do DDS:",
+          error,
+        );
       }
     }
 
@@ -833,19 +892,20 @@ export function DdsForm({ id }: DdsFormProps) {
   useEffect(() => {
     if (resumeSignatures) {
       toast.warning(
-        'O DDS foi salvo, mas as assinaturas/fotos precisam ser concluídas antes do PDF final.',
+        "O DDS foi salvo, mas as assinaturas/fotos precisam ser concluídas antes do PDF final.",
       );
     }
     if (resumeVideos) {
-      toast.info('DDS salvo. Agora você pode anexar vídeos governados.');
+      toast.info("DDS salvo. Agora você pode anexar vídeos governados.");
     }
   }, [resumeSignatures, resumeVideos]);
 
   const getGeoMetadata = async (): Promise<TeamPhotoMetadata> => {
-    const nav: Navigator | undefined = typeof window !== 'undefined' ? window.navigator : undefined;
+    const nav: Navigator | undefined =
+      typeof window !== "undefined" ? window.navigator : undefined;
 
     if (!nav) {
-      return { userAgent: 'server' };
+      return { userAgent: "server" };
     }
 
     if (!nav.geolocation) {
@@ -853,13 +913,15 @@ export function DdsForm({ id }: DdsFormProps) {
     }
 
     try {
-      const position = await new Promise<GeolocationPosition>((resolve, reject) => {
-        nav.geolocation.getCurrentPosition(resolve, reject, {
-          enableHighAccuracy: true,
-          timeout: 6000,
-          maximumAge: 120000,
-        });
-      });
+      const position = await new Promise<GeolocationPosition>(
+        (resolve, reject) => {
+          nav.geolocation.getCurrentPosition(resolve, reject, {
+            enableHighAccuracy: true,
+            timeout: 6000,
+            maximumAge: 120000,
+          });
+        },
+      );
 
       return {
         userAgent: nav.userAgent,
@@ -874,13 +936,16 @@ export function DdsForm({ id }: DdsFormProps) {
 
   const sha256 = async (value: string): Promise<string> => {
     const data = new TextEncoder().encode(value);
-    const digest = await crypto.subtle.digest('SHA-256', data);
+    const digest = await crypto.subtle.digest("SHA-256", data);
     return Array.from(new Uint8Array(digest))
-      .map((byte) => byte.toString(16).padStart(2, '0'))
-      .join('');
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
   };
 
-  const handleTeamPhotoChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+
+  const handleTeamPhotoChange = async (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
     const files = event.target.files;
     if (!files || files.length === 0) {
       return;
@@ -910,7 +975,9 @@ export function DdsForm({ id }: DdsFormProps) {
         Boolean(historicalPhotoHashes[photo.hash]),
       );
       if (hasPotentialReuse) {
-        toast.warning('Detectamos foto(s) já usada(s) em DDS anterior desta empresa.');
+        toast.warning(
+          "Detectamos foto(s) já usada(s) em DDS anterior desta empresa.",
+        );
       }
       setTeamPhotos((prev) => [...prev, ...processedPhotos].slice(0, 6));
       if (processedPhotos.length) {
@@ -922,17 +989,17 @@ export function DdsForm({ id }: DdsFormProps) {
         );
       }
     } catch (error) {
-      logger.error('Erro ao processar fotos da equipe:', error);
-      toast.error('Não foi possível processar uma ou mais fotos.');
+      logger.error("Erro ao processar fotos da equipe:", error);
+      toast.error("Não foi possível processar uma ou mais fotos.");
     } finally {
-      event.target.value = '';
+      event.target.value = "";
     }
   };
 
   async function onSubmit(data: DdsFormData) {
     if (!canManageDds) {
-      setSubmitError('Você não tem permissão para salvar DDS.');
-      toast.error('Você não tem permissão para salvar DDS.');
+      setSubmitError("Você não tem permissão para salvar DDS.");
+      toast.error("Você não tem permissão para salvar DDS.");
       return;
     }
     let persistedDdsId: string | undefined;
@@ -976,7 +1043,9 @@ export function DdsForm({ id }: DdsFormProps) {
       const hasAnyTeamPhoto = teamPhotos.length > 0;
       const hasEvidenceToPersist = hasAnySignature || hasAnyTeamPhoto;
       const evidenceChangedOrNew =
-        !id || !initialSignatureSnapshot || currentSignatureSnapshot !== initialSignatureSnapshot;
+        !id ||
+        !initialSignatureSnapshot ||
+        currentSignatureSnapshot !== initialSignatureSnapshot;
       const shouldReplaceSignatures =
         hasEvidenceToPersist && (confirmedSignatureReset || evidenceChangedOrNew);
       shouldPersistSignatures = shouldReplaceSignatures;
@@ -985,11 +1054,12 @@ export function DdsForm({ id }: DdsFormProps) {
         const participantSignaturesPayload = Object.entries(signatures)
           .filter(([participantId]) => data.participants.includes(participantId))
           .map(([participantId, signature]) => {
-            if (signature.type === 'hmac') {
-              const pin = String(signature.data || '').trim();
+            if (signature.type === "hmac") {
+              const pin = String(signature.data || "").trim();
               if (!/^\d{4,6}$/.test(pin)) {
                 const participantName =
-                  users.find((user) => user.id === participantId)?.nome || 'Participante';
+                  users.find((user) => user.id === participantId)?.nome ||
+                  "Participante";
                 throw new Error(
                   `${participantName} precisa confirmar novamente a assinatura por PIN para concluir esta alteração.`,
                 );
@@ -997,14 +1067,14 @@ export function DdsForm({ id }: DdsFormProps) {
               return {
                 user_id: participantId,
                 type: signature.type,
-                signature_data: 'HMAC_PENDING',
+                signature_data: "HMAC_PENDING",
                 pin,
               };
             }
 
             return {
               user_id: participantId,
-              type: signature.type || 'digital',
+              type: signature.type || "digital",
               signature_data: signature.data,
             };
           });
@@ -1013,7 +1083,9 @@ export function DdsForm({ id }: DdsFormProps) {
           participant_signatures: participantSignaturesPayload,
           team_photos: teamPhotos,
           photo_reuse_justification:
-            Object.keys(photoReuseWarnings).length > 0 ? photoReuseJustification.trim() : undefined,
+            Object.keys(photoReuseWarnings).length > 0
+              ? photoReuseJustification.trim()
+              : undefined,
         });
 
         if (id) {
@@ -1022,14 +1094,14 @@ export function DdsForm({ id }: DdsFormProps) {
       }
 
       if (!id && ddsId) {
-        toast.success('DDS salvo. Continue anexando vídeos governados.');
+        toast.success("DDS salvo. Continue anexando vídeos governados.");
         router.replace(`/dashboard/dds/edit/${ddsId}?resume_videos=1`);
         router.refresh();
         return;
       }
 
-      toast.success('DDS atualizado com sucesso!');
-      router.push('/dashboard/dds');
+      toast.success("DDS atualizado com sucesso!");
+      router.push("/dashboard/dds");
       router.refresh();
     };
 
@@ -1037,17 +1109,17 @@ export function DdsForm({ id }: DdsFormProps) {
       setLoading(true);
       setSubmitError(null);
 
-      const signedSelectedParticipants = data.participants.filter((participantId) =>
-        Boolean(signatures[participantId]),
+      const signedSelectedParticipants = data.participants.filter(
+        (participantId) => Boolean(signatures[participantId]),
       );
       const hasPartialSignatures =
         signedSelectedParticipants.length > 0 &&
         signedSelectedParticipants.length < data.participants.length;
       if (hasPartialSignatures) {
         setSubmitError(
-          'Se iniciar assinaturas, todos os participantes selecionados devem assinar o DDS.',
+          "Se iniciar assinaturas, todos os participantes selecionados devem assinar o DDS.",
         );
-        toast.error('Assinaturas parciais detectadas.');
+        toast.error("Assinaturas parciais detectadas.");
         return;
       }
 
@@ -1056,9 +1128,9 @@ export function DdsForm({ id }: DdsFormProps) {
         photoReuseJustification.trim().length < 20
       ) {
         setSubmitError(
-          'Detectamos possível reuso de foto. Informe uma justificativa com pelo menos 20 caracteres para continuar.',
+          "Detectamos possível reuso de foto. Informe uma justificativa com pelo menos 20 caracteres para continuar.",
         );
-        toast.error('Justificativa obrigatória para reuso de foto detectado.');
+        toast.error("Justificativa obrigatória para reuso de foto detectado.");
         return;
       }
 
@@ -1070,7 +1142,7 @@ export function DdsForm({ id }: DdsFormProps) {
         facilitador_id: data.facilitador_id,
         participants: data.participants,
       };
-      if (payload.conteudo === '') delete payload.conteudo;
+      if (payload.conteudo === "") delete payload.conteudo;
       const signatureResetReasons =
         id && currentDds ? buildDdsSignatureResetReasons(currentDds, data) : [];
 
@@ -1088,21 +1160,23 @@ export function DdsForm({ id }: DdsFormProps) {
     } catch (error) {
       if (persistedDdsId && shouldPersistSignatures) {
         const partialSaveMessage =
-          'O DDS foi salvo, mas assinaturas/fotos ainda não foram concluídas. Revise o registro e finalize antes de emitir o PDF final.';
+          "O DDS foi salvo, mas assinaturas/fotos ainda não foram concluídas. Revise o registro e finalize antes de emitir o PDF final.";
         setSubmitError(partialSaveMessage);
         toast.warning(partialSaveMessage);
         if (!id) {
-          router.replace(`/dashboard/dds/edit/${persistedDdsId}?resume_signatures=1`);
+          router.replace(
+            `/dashboard/dds/edit/${persistedDdsId}?resume_signatures=1`,
+          );
         }
         return;
       }
-      logger.error('Erro ao salvar DDS:', error);
+      logger.error("Erro ao salvar DDS:", error);
       const errorMessage = getFormErrorMessage(error, {
-        badRequest: 'Dados inválidos. Revise os campos obrigatórios.',
-        unauthorized: 'Sessão expirada. Faça login novamente.',
-        forbidden: 'Você não tem permissão para salvar DDS.',
-        server: 'Erro interno do servidor ao salvar DDS.',
-        fallback: 'Erro ao salvar DDS. Tente novamente.',
+        badRequest: "Dados inválidos. Revise os campos obrigatórios.",
+        unauthorized: "Sessão expirada. Faça login novamente.",
+        forbidden: "Você não tem permissão para salvar DDS.",
+        server: "Erro interno do servidor ao salvar DDS.",
+        fallback: "Erro ao salvar DDS. Tente novamente.",
       });
       setSubmitError(errorMessage);
       toast.error(errorMessage);
@@ -1113,15 +1187,15 @@ export function DdsForm({ id }: DdsFormProps) {
 
   const onInvalid = (formErrors: FieldErrors<DdsFormData>) => {
     if (formErrors.tema) {
-      setFocus('tema');
+      setFocus("tema");
     } else if (formErrors.company_id) {
-      setFocus('company_id');
+      setFocus("company_id");
     } else if (formErrors.site_id) {
-      setFocus('site_id');
+      setFocus("site_id");
     } else if (formErrors.facilitador_id) {
-      setFocus('facilitador_id');
+      setFocus("facilitador_id");
     }
-    toast.error('Revise os campos obrigatórios antes de salvar.');
+    toast.error("Revise os campos obrigatórios antes de salvar.");
   };
 
   const toggleParticipant = (userId: string) => {
@@ -1130,7 +1204,7 @@ export function DdsForm({ id }: DdsFormProps) {
     if (isSelected) {
       // If already selected, just remove
       const updated = selectedParticipantIds.filter((id) => id !== userId);
-      setValue('participants', updated, { shouldValidate: true });
+      setValue("participants", updated, { shouldValidate: true });
       // Also remove temporary signature if exists
       const newSignatures = { ...signatures };
       delete newSignatures[userId];
@@ -1152,8 +1226,10 @@ export function DdsForm({ id }: DdsFormProps) {
         [currentSigningUser.id]: { data: signatureData, type },
       }));
 
-      const updated = Array.from(new Set([...selectedParticipantIds, currentSigningUser.id]));
-      setValue('participants', updated, { shouldValidate: true });
+      const updated = Array.from(
+        new Set([...selectedParticipantIds, currentSigningUser.id]),
+      );
+      setValue("participants", updated, { shouldValidate: true });
       toast.success(`Assinatura de ${currentSigningUser.nome} capturada!`);
     }
   };
@@ -1185,17 +1261,19 @@ export function DdsForm({ id }: DdsFormProps) {
     <div className="ds-form-page mx-auto max-w-4xl space-y-6">
       {fetching ? (
         <div className="rounded-[var(--ds-radius-xl)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] p-6 shadow-[var(--ds-shadow-sm)]">
-          <InlineLoadingState label={id ? 'Carregando DDS' : 'Preparando DDS'} />
+          <InlineLoadingState
+            label={id ? "Carregando DDS" : "Preparando DDS"}
+          />
         </div>
       ) : null}
 
       <PageHeader
         eyebrow="Diálogo diário"
-        title={id ? 'Editar DDS' : 'Novo DDS'}
+        title={id ? "Editar DDS" : "Novo DDS"}
         description={
           ddsReadOnly
-            ? 'Documento em modo de consulta, com evidências e assinaturas preservadas para auditoria.'
-            : 'Registre tema, participantes e evidências do DDS com foco em rapidez de campo. Assinaturas podem ser concluídas depois, antes do PDF final.'
+            ? "Documento em modo de consulta, com evidências e assinaturas preservadas para auditoria."
+            : "Registre tema, participantes e evidências do DDS com foco em rapidez de campo. Assinaturas podem ser concluídas depois, antes do PDF final."
         }
         icon={
           <Link
@@ -1218,7 +1296,7 @@ export function DdsForm({ id }: DdsFormProps) {
                 {selectedParticipantIds.length} participante(s)
               </StatusPill>
             ) : null}
-            {currentDds?.status === 'arquivado' ? (
+            {currentDds?.status === "arquivado" ? (
               <StatusPill tone="neutral">Arquivado</StatusPill>
             ) : null}
           </div>
@@ -1233,9 +1311,9 @@ export function DdsForm({ id }: DdsFormProps) {
           Estruture o DDS com contexto e evidências visuais no mesmo fluxo.
         </p>
         <p className="mt-1 text-sm text-[var(--ds-color-text-secondary)]">
-          O ideal é fechar tema, facilitador e participantes antes de subir as fotos da equipe. As
-          assinaturas podem ser concluídas após o salvamento, mas são obrigatórias para emitir o PDF
-          final.
+          O ideal é fechar tema, facilitador e participantes antes de subir as
+          fotos da equipe. As assinaturas podem ser concluídas após o salvamento,
+          mas são obrigatórias para emitir o PDF final.
         </p>
       </div>
 
@@ -1246,7 +1324,9 @@ export function DdsForm({ id }: DdsFormProps) {
             className="rounded-[var(--ds-radius-md)] border border-[color:var(--ds-color-danger)]/20 bg-[color:var(--ds-color-danger)]/8 px-4 py-3 text-sm text-[var(--ds-color-danger)]"
           >
             <p className="font-semibold">Não foi possível concluir o DDS</p>
-            <p className="mt-1 text-[color:var(--ds-color-danger)]/90">{submitError}</p>
+            <p className="mt-1 text-[color:var(--ds-color-danger)]/90">
+              {submitError}
+            </p>
           </div>
         )}
         {ddsReadOnlyMessage ? (
@@ -1257,7 +1337,9 @@ export function DdsForm({ id }: DdsFormProps) {
             <p className="font-semibold text-[color:var(--ds-color-warning)]">
               Documento travado para edição
             </p>
-            <p className="mt-1 text-[color:var(--ds-color-warning)]/90">{ddsReadOnlyMessage}</p>
+            <p className="mt-1 text-[color:var(--ds-color-warning)]/90">
+              {ddsReadOnlyMessage}
+            </p>
           </div>
         ) : null}
         <div className="grid gap-3 rounded-[var(--ds-radius-xl)] border border-[var(--ds-color-border-subtle)] bg-[linear-gradient(180deg,rgba(255,255,255,0.6),rgba(255,255,255,0.2))] px-5 py-4 backdrop-blur-sm">
@@ -1267,17 +1349,17 @@ export function DdsForm({ id }: DdsFormProps) {
                 Resumo do documento
               </p>
               <p className="text-sm font-semibold text-[var(--ds-color-text-primary)]">
-                {ddsReadOnly ? 'Leitura controlada' : 'Edição em andamento'}
+                {ddsReadOnly ? "Leitura controlada" : "Edição em andamento"}
               </p>
               <p className="text-sm text-[var(--ds-color-text-secondary)]">
                 {ddsReadOnly
-                  ? 'Os campos abaixo estão travados para manter a integridade do DDS publicado.'
-                  : 'Preencha os dados principais antes de avançar para participantes, fotos e aprovação.'}
+                  ? "Os campos abaixo estão travados para manter a integridade do DDS publicado."
+                  : "Preencha os dados principais antes de avançar para participantes, fotos e aprovação."}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {currentDds?.status ? (
-                <StatusPill tone={ddsReadOnly ? 'warning' : 'primary'}>
+                <StatusPill tone={ddsReadOnly ? "warning" : "primary"}>
                   {currentDds.status}
                 </StatusPill>
               ) : (
@@ -1288,7 +1370,9 @@ export function DdsForm({ id }: DdsFormProps) {
                   {selectedParticipantIds.length} participante(s)
                 </StatusPill>
               ) : null}
-              <StatusPill tone="neutral">{teamPhotos.length} foto(s)</StatusPill>
+              <StatusPill tone="neutral">
+                {teamPhotos.length} foto(s)
+              </StatusPill>
             </div>
           </div>
           <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
@@ -1296,16 +1380,16 @@ export function DdsForm({ id }: DdsFormProps) {
               <div
                 key={section.step}
                 className={`rounded-[var(--ds-radius-md)] border px-3 py-3 shadow-[0_1px_0_rgba(0,0,0,0.02)] ${
-                  section.tone === 'primary'
-                    ? 'border-[color:var(--ds-color-action-primary)]/20 bg-[color:var(--ds-color-action-primary)]/8'
-                    : 'border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)]/65'
+                  section.tone === "primary"
+                    ? "border-[color:var(--ds-color-action-primary)]/20 bg-[color:var(--ds-color-action-primary)]/8"
+                    : "border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)]/65"
                 }`}
               >
                 <p
                   className={`text-[11px] font-semibold uppercase tracking-[0.16em] ${
-                    section.tone === 'primary'
-                      ? 'text-[var(--ds-color-action-primary)]'
-                      : 'text-[var(--ds-color-text-muted)]'
+                    section.tone === "primary"
+                      ? "text-[var(--ds-color-action-primary)]"
+                      : "text-[var(--ds-color-text-muted)]"
                   }`}
                 >
                   {section.step}
@@ -1320,7 +1404,10 @@ export function DdsForm({ id }: DdsFormProps) {
             ))}
           </div>
         </div>
-        <fieldset disabled={ddsReadOnly} className={`space-y-8 ${ddsReadOnly ? 'opacity-80' : ''}`}>
+        <fieldset
+          disabled={ddsReadOnly}
+          className={`space-y-8 ${ddsReadOnly ? "opacity-80" : ""}`}
+        >
           <Card tone="default" padding="lg">
             <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
               <div className="space-y-1">
@@ -1331,7 +1418,8 @@ export function DdsForm({ id }: DdsFormProps) {
                   Informações Básicas
                 </h2>
                 <p className="max-w-2xl text-sm text-[var(--ds-color-text-secondary)]">
-                  Defina o contexto mínimo do DDS. A leitura precisa começar por aqui.
+                  Defina o contexto mínimo do DDS. A leitura precisa começar
+                  por aqui.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1373,13 +1461,14 @@ export function DdsForm({ id }: DdsFormProps) {
                 <input
                   id="dds-tema"
                   type="text"
-                  {...register('tema')}
+                  {...register("tema")}
                   className={`${inputClassName} ${errors.tema ? inputErrorClass : inputDefaultClass}`}
-                  aria-invalid={errors.tema ? 'true' : undefined}
+                  aria-invalid={errors.tema ? "true" : undefined}
                   placeholder="Ex: Importância do uso de EPIs"
                 />
                 <p className="mt-1 text-xs text-[var(--ds-color-text-muted)]">
-                  Use um tema direto, fácil de reconhecer em campo e em histórico administrativo.
+                  Use um tema direto, fácil de reconhecer em campo e em
+                  histórico administrativo.
                 </p>
                 {errors.tema && (
                   <p className="mt-1 text-xs text-[var(--ds-color-danger)]">
@@ -1397,14 +1486,15 @@ export function DdsForm({ id }: DdsFormProps) {
                 </label>
                 <textarea
                   id="dds-conteudo"
-                  {...register('conteudo')}
+                  {...register("conteudo")}
                   rows={5}
                   aria-label="Conteúdo do DDS"
                   className={`${inputClassName} ${inputDefaultClass}`}
                   placeholder="Descreva brevemente os pontos abordados no DDS..."
                 />
                 <p className="mt-1 text-xs text-[var(--ds-color-text-muted)]">
-                  Resuma a orientação passada, riscos reforçados e combinados operacionais do DDS.
+                  Resuma a orientação passada, riscos reforçados e combinados
+                  operacionais do DDS.
                 </p>
               </div>
 
@@ -1418,7 +1508,7 @@ export function DdsForm({ id }: DdsFormProps) {
                 <input
                   id="dds-data"
                   type="date"
-                  {...register('data')}
+                  {...register("data")}
                   aria-label="Data do DDS"
                   className={`${inputClassName} ${inputDefaultClass}`}
                 />
@@ -1434,7 +1524,7 @@ export function DdsForm({ id }: DdsFormProps) {
                   </label>
                   <select
                     id="dds-company-id"
-                    {...register('company_id')}
+                    {...register("company_id")}
                     onChange={(e) => {
                       const nextCompanyId = e.target.value;
                       if (isUuidLike(nextCompanyId)) {
@@ -1443,23 +1533,25 @@ export function DdsForm({ id }: DdsFormProps) {
                         );
                         selectedTenantStore.set({
                           companyId: nextCompanyId,
-                          companyName: selectedCompany?.razao_social || 'Empresa selecionada',
+                          companyName:
+                            selectedCompany?.razao_social ||
+                            "Empresa selecionada",
                         });
                       }
-                      setValue('company_id', nextCompanyId, {
+                      setValue("company_id", nextCompanyId, {
                         shouldDirty: true,
                         shouldValidate: true,
                       });
-                      setValue('site_id', '');
-                      setValue('facilitador_id', '');
-                      setValue('participants', []);
+                      setValue("site_id", "");
+                      setValue("facilitador_id", "");
+                      setValue("participants", []);
                       setSignatures({});
                       setTeamPhotos([]);
                       setPhotoReuseWarnings({});
-                      setPhotoReuseJustification('');
+                      setPhotoReuseJustification("");
                     }}
                     className={`${inputClassName} ${errors.company_id ? inputErrorClass : inputDefaultClass}`}
-                    aria-invalid={errors.company_id ? 'true' : undefined}
+                    aria-invalid={errors.company_id ? "true" : undefined}
                   >
                     <option value="">Selecione uma empresa</option>
                     {companies.map((company) => (
@@ -1475,7 +1567,7 @@ export function DdsForm({ id }: DdsFormProps) {
                   )}
                 </div>
               ) : (
-                <input type="hidden" {...register('company_id')} />
+                <input type="hidden" {...register("company_id")} />
               )}
 
               <div className="rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-muted)]/15 p-4">
@@ -1487,17 +1579,17 @@ export function DdsForm({ id }: DdsFormProps) {
                 </label>
                 <select
                   id="dds-site-id"
-                  {...register('site_id')}
+                  {...register("site_id")}
                   onChange={(e) => {
-                    setValue('site_id', e.target.value, {
+                    setValue("site_id", e.target.value, {
                       shouldDirty: true,
                       shouldValidate: true,
                     });
-                    setValue('facilitador_id', '', {
+                    setValue("facilitador_id", "", {
                       shouldDirty: true,
                       shouldValidate: true,
                     });
-                    setValue('participants', [], {
+                    setValue("participants", [], {
                       shouldDirty: true,
                       shouldValidate: true,
                     });
@@ -1506,10 +1598,12 @@ export function DdsForm({ id }: DdsFormProps) {
                   disabled={!selectedCompanyId}
                   aria-label="Site ou unidade do DDS"
                   className={`${inputClassName} ${!selectedCompanyId ? inputDisabledClass : errors.site_id ? inputErrorClass : inputDefaultClass}`}
-                  aria-invalid={errors.site_id ? 'true' : undefined}
+                  aria-invalid={errors.site_id ? "true" : undefined}
                 >
                   <option value="">
-                    {selectedCompanyId ? 'Selecione um site' : 'Selecione uma empresa primeiro'}
+                    {selectedCompanyId
+                      ? "Selecione um site"
+                      : "Selecione uma empresa primeiro"}
                   </option>
                   {filteredSites.map((site) => (
                     <option key={site.id} value={site.id}>
@@ -1533,16 +1627,16 @@ export function DdsForm({ id }: DdsFormProps) {
                 </label>
                 <select
                   id="dds-facilitador-id"
-                  {...register('facilitador_id')}
+                  {...register("facilitador_id")}
                   disabled={!selectedCompanyId}
                   aria-label="Facilitador do DDS"
                   className={`${inputClassName} ${!selectedCompanyId ? inputDisabledClass : errors.facilitador_id ? inputErrorClass : inputDefaultClass}`}
-                  aria-invalid={errors.facilitador_id ? 'true' : undefined}
+                  aria-invalid={errors.facilitador_id ? "true" : undefined}
                 >
                   <option value="">
                     {selectedCompanyId
-                      ? 'Selecione um facilitador'
-                      : 'Selecione uma empresa primeiro'}
+                      ? "Selecione um facilitador"
+                      : "Selecione uma empresa primeiro"}
                   </option>
                   {filteredUsers.map((user) => (
                     <option key={user.id} value={user.id}>
@@ -1569,12 +1663,17 @@ export function DdsForm({ id }: DdsFormProps) {
                   Participantes
                 </h2>
                 <p className="max-w-2xl text-sm text-[var(--ds-color-text-secondary)]">
-                  Escolha quem participa e deixe a captura de assinatura explícita no fluxo.
+                  Escolha quem participa e deixe a captura de assinatura
+                  explícita no fluxo.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <StatusPill tone="neutral">{selectedParticipantIds.length} no fluxo</StatusPill>
-                <StatusPill tone="success">{Object.keys(signatures).length} assinado(s)</StatusPill>
+                <StatusPill tone="neutral">
+                  {selectedParticipantIds.length} no fluxo
+                </StatusPill>
+                <StatusPill tone="success">
+                  {Object.keys(signatures).length} assinado(s)
+                </StatusPill>
               </div>
             </div>
             {!selectedCompanyId ? (
@@ -1603,8 +1702,8 @@ export function DdsForm({ id }: DdsFormProps) {
                     }
                     className={`flex items-center justify-between rounded-[var(--ds-radius-md)] border p-3 text-left text-sm transition-colors ${
                       selectedParticipantIds.includes(user.id)
-                        ? 'border-[var(--ds-color-action-primary)] bg-[color:var(--ds-color-action-primary)]/8'
-                        : 'border-[var(--ds-color-border-subtle)] hover:bg-[var(--ds-color-surface-muted)]'
+                        ? "border-[var(--ds-color-action-primary)] bg-[color:var(--ds-color-action-primary)]/8"
+                        : "border-[var(--ds-color-border-subtle)] hover:bg-[var(--ds-color-surface-muted)]"
                     }`}
                   >
                     <span className="font-medium text-[var(--ds-color-text-primary)]">
@@ -1613,11 +1712,13 @@ export function DdsForm({ id }: DdsFormProps) {
                     <span
                       className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] ${
                         selectedParticipantIds.includes(user.id)
-                          ? 'border border-[var(--ds-color-success-border)] bg-[color:var(--ds-color-success-subtle)] text-[var(--ds-color-success)]'
-                          : 'border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] text-[var(--ds-color-text-secondary)]'
+                          ? "border border-[var(--ds-color-success-border)] bg-[color:var(--ds-color-success-subtle)] text-[var(--ds-color-success)]"
+                          : "border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] text-[var(--ds-color-text-secondary)]"
                       }`}
                     >
-                      {selectedParticipantIds.includes(user.id) ? 'Assinado' : 'Assinar'}
+                      {selectedParticipantIds.includes(user.id)
+                        ? "Assinado"
+                        : "Assinar"}
                     </span>
                   </button>
                 ))}
@@ -1640,7 +1741,8 @@ export function DdsForm({ id }: DdsFormProps) {
                   Registro Fotográfico da Equipe
                 </h2>
                 <p className="max-w-2xl text-sm text-[var(--ds-color-text-muted)]">
-                  Use a câmera do celular para registrar presença e evidência do DDS.
+                  Use a câmera do celular para registrar presença e evidência do
+                  DDS.
                 </p>
               </div>
               <label className="inline-flex cursor-pointer items-center gap-2 rounded-[var(--ds-radius-md)] border border-[var(--ds-color-action-primary)] bg-[color:var(--ds-color-action-primary)] px-3 py-2 text-sm font-semibold text-[var(--ds-color-action-primary-foreground)] shadow-sm hover:brightness-110">
@@ -1660,7 +1762,8 @@ export function DdsForm({ id }: DdsFormProps) {
 
             {teamPhotos.length === 0 ? (
               <div className="rounded-[var(--ds-radius-md)] border border-dashed border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-muted)] py-6 text-center text-sm text-[var(--ds-color-text-muted)]">
-                Nenhuma foto adicionada. Recomendado: anexar pelo menos 1 foto da equipe.
+                Nenhuma foto adicionada. Recomendado: anexar pelo menos 1 foto
+                da equipe.
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
@@ -1690,7 +1793,11 @@ export function DdsForm({ id }: DdsFormProps) {
                     )}
                     <button
                       type="button"
-                      onClick={() => setTeamPhotos((prev) => prev.filter((_, i) => i !== index))}
+                      onClick={() =>
+                        setTeamPhotos((prev) =>
+                          prev.filter((_, i) => i !== index),
+                        )
+                      }
                       className="absolute right-2 top-2 rounded-md bg-[var(--ds-color-surface-base)]/90 p-1 text-[var(--ds-color-danger)] hover:bg-[var(--ds-color-surface-base)]"
                       title="Remover foto"
                     >
@@ -1705,12 +1812,22 @@ export function DdsForm({ id }: DdsFormProps) {
                 role="alert"
                 className="mt-4 space-y-2 rounded-[var(--ds-radius-md)] border border-[color:var(--ds-color-warning)]/25 bg-[color:var(--ds-color-warning)]/8 px-4 py-3 text-xs text-[var(--ds-color-warning)]"
               >
-                <p className="font-semibold">Alerta de possível reuso de imagem:</p>
+                <p className="font-semibold">
+                  Alerta de possível reuso de imagem:
+                </p>
                 {Object.entries(photoReuseWarnings).map(([hash, ref]) => (
-                  <p key={hash} className="text-[color:var(--ds-color-warning)]/90">
+                  <p
+                    key={hash}
+                    className="text-[color:var(--ds-color-warning)]/90"
+                  >
                     Hash {hash.slice(0, 12)}... já apareceu no DDS &quot;
                     {ref.tema}&quot; (
-                    {safeToLocaleDateString(ref.data, 'pt-BR', undefined, 'data indisponível')}
+                    {safeToLocaleDateString(
+                      ref.data,
+                      "pt-BR",
+                      undefined,
+                      "data indisponível",
+                    )}
                     ).
                   </p>
                 ))}
@@ -1720,7 +1837,9 @@ export function DdsForm({ id }: DdsFormProps) {
                   </label>
                   <textarea
                     value={photoReuseJustification}
-                    onChange={(event) => setPhotoReuseJustification(event.target.value)}
+                    onChange={(event) =>
+                      setPhotoReuseJustification(event.target.value)
+                    }
                     className="w-full rounded-md border border-[color:var(--ds-color-warning)]/35 bg-[var(--ds-color-surface-base)] px-3 py-2 text-xs text-[var(--ds-color-text-primary)] focus:border-[var(--ds-color-warning)] focus:outline-none"
                     rows={3}
                     placeholder="Explique por que a mesma foto está sendo reutilizada neste DDS."
@@ -1743,12 +1862,16 @@ export function DdsForm({ id }: DdsFormProps) {
                   Pronto para finalizar o bloco atual?
                 </p>
                 <p className="mt-1 text-sm text-[var(--ds-color-text-secondary)]">
-                  Revise os campos principais, confira participantes e siga para gravação governada
-                  do documento.
+                  Revise os campos principais, confira participantes e siga para
+                  gravação governada do documento.
                 </p>
               </div>
               <div className="flex flex-wrap justify-end gap-3">
-                <Button type="button" variant="outline" onClick={() => router.back()}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => router.back()}
+                >
                   Cancelar
                 </Button>
                 {currentDds?.id ? (
@@ -1766,7 +1889,7 @@ export function DdsForm({ id }: DdsFormProps) {
                     }
                     title="Gera uma prévia do PDF com marca d'água de rascunho"
                   >
-                    {previewLoading ? 'Gerando...' : 'Prévia PDF'}
+                    {previewLoading ? "Gerando..." : "Prévia PDF"}
                   </Button>
                 ) : null}
                 <Button
@@ -1780,7 +1903,7 @@ export function DdsForm({ id }: DdsFormProps) {
                     )
                   }
                 >
-                  {loading ? 'Salvando...' : 'Salvar DDS'}
+                  {loading ? "Salvando..." : "Salvar DDS"}
                 </Button>
               </div>
             </div>
@@ -1817,9 +1940,9 @@ export function DdsForm({ id }: DdsFormProps) {
         isOpen={isThemeLibraryOpen}
         onClose={() => setIsThemeLibraryOpen(false)}
         onSelect={(theme) => {
-          setValue('tema', theme.tema, { shouldValidate: true });
-          setValue('conteudo', theme.conteudo || '', { shouldValidate: true });
-          toast.success('Tema aplicado com sucesso!');
+          setValue("tema", theme.tema, { shouldValidate: true });
+          setValue("conteudo", theme.conteudo || "", { shouldValidate: true });
+          toast.success("Tema aplicado com sucesso!");
         }}
       />
 
@@ -1841,7 +1964,7 @@ export function DdsForm({ id }: DdsFormProps) {
               setConfirmResetDialogOpen(false);
               setPendingResetCallback(null);
             } catch (error) {
-              logger.error('Erro ao confirmar reset de assinaturas:', error);
+              logger.error("Erro ao confirmar reset de assinaturas:", error);
             } finally {
               confirmResetInFlightRef.current = false;
               setConfirmResetLoading(false);

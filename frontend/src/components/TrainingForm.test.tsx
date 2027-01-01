@@ -92,7 +92,9 @@ describe('TrainingForm em edição', () => {
   it('nasce marcado para bloquear a operação quando vencido', async () => {
     render(<TrainingForm />);
 
-    expect(await screen.findByLabelText('Bloqueia operação quando vencido')).toBeChecked();
+    expect(
+      await screen.findByLabelText('Bloqueia operação quando vencido'),
+    ).toBeChecked();
   });
 
   it('respeita o registro que não bloqueia a operação', async () => {
@@ -110,9 +112,13 @@ describe('TrainingForm em edição', () => {
     render(<TrainingForm id="training-1" />);
 
     await waitFor(() =>
-      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue('NR-35'),
+      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue(
+        'NR-35',
+      ),
     );
-    expect(screen.getByLabelText('Bloqueia operação quando vencido')).not.toBeChecked();
+    expect(
+      screen.getByLabelText('Bloqueia operação quando vencido'),
+    ).not.toBeChecked();
   });
 
   it('abre o treinamento de titular excluído pela LGPD, sem a imagem da assinatura', async () => {
@@ -131,7 +137,9 @@ describe('TrainingForm em edição', () => {
     render(<TrainingForm id="training-1" />);
 
     await waitFor(() =>
-      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue('NR-35'),
+      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue(
+        'NR-35',
+      ),
     );
     await signatures;
     expect(toast.error).not.toHaveBeenCalled();
@@ -142,14 +150,17 @@ describe('TrainingForm em edição', () => {
 
     render(<TrainingForm id="training-1" />);
 
-    expect(await screen.findByText(/Certificado final emitido/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Registrar renovação' })).toHaveAttribute(
-      'href',
-      '/dashboard/trainings/new',
-    );
+    expect(
+      await screen.findByText(/Certificado final emitido/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: 'Registrar renovação' }),
+    ).toHaveAttribute('href', '/dashboard/trainings/new');
     expect(screen.getByLabelText('Nome do Treinamento / NR')).toBeDisabled();
     expect(screen.getByLabelText('Notas da auditoria')).toBeDisabled();
-    expect(screen.getByRole('button', { name: /Salvar alterações/ })).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: /Salvar alterações/ }),
+    ).toBeDisabled();
   });
 
   it('mantém o formulário editável enquanto não há certificado', async () => {
@@ -158,11 +169,15 @@ describe('TrainingForm em edição', () => {
     render(<TrainingForm id="training-1" />);
 
     await waitFor(() =>
-      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue('NR-35'),
+      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue(
+        'NR-35',
+      ),
     );
     expect(screen.queryByText(/Certificado final emitido/)).toBeNull();
     expect(screen.getByLabelText('Nome do Treinamento / NR')).toBeEnabled();
-    expect(screen.getByRole('button', { name: /Salvar alterações/ })).toBeEnabled();
+    expect(
+      screen.getByRole('button', { name: /Salvar alterações/ }),
+    ).toBeEnabled();
   });
 
   it('abre e salva treinamento sem deslocar datas civis da API', async () => {
@@ -239,9 +254,13 @@ describe('TrainingForm em edição', () => {
       target: { value: '2027-12-10' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Registrar treinamento/ }));
+    fireEvent.click(
+      screen.getByRole('button', { name: /Registrar treinamento/ }),
+    );
 
-    await waitFor(() => expect(trainingsService.create).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(trainingsService.create).toHaveBeenCalledTimes(1),
+    );
     expect(trainingsService.replaceSignatures).not.toHaveBeenCalled();
     expect(signaturesService.create).not.toHaveBeenCalled();
     expect(mockRouter.push).toHaveBeenCalledWith('/dashboard/trainings');
@@ -287,24 +306,30 @@ describe('TrainingForm em edição', () => {
     });
 
     // Captura assinatura do trabalhador
-    fireEvent.click(screen.getByRole('button', { name: /Assinar colaborador|^Assinar$/i }));
+    fireEvent.click(
+      screen.getByRole('button', { name: /Assinar colaborador|^Assinar$/i }),
+    );
     fireEvent.click(screen.getByText('Confirmar assinatura mock'));
 
     // 1º clique: cria o treinamento e falha ao enviar assinatura
-    fireEvent.click(screen.getByRole('button', { name: /Registrar treinamento/ }));
+    fireEvent.click(
+      screen.getByRole('button', { name: /Registrar treinamento/ }),
+    );
 
-    await waitFor(() => expect(trainingsService.replaceSignatures).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(trainingsService.replaceSignatures).toHaveBeenCalledTimes(1),
+    );
     expect(trainingsService.create).toHaveBeenCalledTimes(1);
     expect(mockRouter.push).not.toHaveBeenCalled();
 
     // 2º clique: não chama POST /trainings nem PATCH, apenas tenta novamente a assinatura
     fireEvent.click(
-      screen.getByRole('button', {
-        name: /Tentar assinatura|Salvar alterações|Registrar treinamento/i,
-      }),
+      screen.getByRole('button', { name: /Tentar assinatura|Salvar alterações|Registrar treinamento/i }),
     );
 
-    await waitFor(() => expect(trainingsService.replaceSignatures).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(trainingsService.replaceSignatures).toHaveBeenCalledTimes(2),
+    );
     expect(trainingsService.create).toHaveBeenCalledTimes(1);
     expect(trainingsService.update).not.toHaveBeenCalled();
     expect(signaturesService.create).not.toHaveBeenCalled();
@@ -340,13 +365,16 @@ describe('TrainingForm em edição', () => {
           'Assinatura do responsável técnico',
         ],
         documentTitle: 'COMPROVANTE DE TREINAMENTO',
-        notice: 'Comprovante interno. Não substitui o certificado da NR-1 (1.7.1.1).',
+        notice:
+          'Comprovante interno. Não substitui o certificado da NR-1 (1.7.1.1).',
       },
     });
 
     render(<TrainingForm id="training-1" />);
 
-    expect(await screen.findByText('Assinatura do responsável técnico')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Assinatura do responsável técnico'),
+    ).toBeInTheDocument();
     expect(screen.getByText(/Comprovante interno — requisitos da NR-1/)).toBeInTheDocument();
     expect(screen.getAllByText('Conteúdo programático').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Local de realização').length).toBeGreaterThanOrEqual(1);
@@ -391,15 +419,21 @@ describe('TrainingForm em edição', () => {
     render(<TrainingForm id="training-1" />);
 
     await waitFor(() =>
-      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue('NR-35'),
+      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue(
+        'NR-35',
+      ),
     );
     fireEvent.change(screen.getByLabelText('Nome do Treinamento / NR'), {
       target: { value: 'NR-35 Revisada' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Salvar alterações/ }));
+    fireEvent.click(
+      screen.getByRole('button', { name: /Salvar alterações/ }),
+    );
 
     expect(await screen.findByText(/Resetar assinaturas/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Remover assinaturas e salvar/i }));
+    fireEvent.click(
+      screen.getByRole('button', { name: /Remover assinaturas e salvar/i }),
+    );
 
     await waitFor(() =>
       expect(trainingsService.update).toHaveBeenNthCalledWith(
@@ -461,7 +495,9 @@ describe('TrainingForm em edição', () => {
     render(<TrainingForm id="training-1" />);
 
     await waitFor(() =>
-      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue('NR-35'),
+      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue(
+        'NR-35',
+      ),
     );
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Assinar colaborador' })).toBeDisabled(),
@@ -473,11 +509,17 @@ describe('TrainingForm em edição', () => {
     fireEvent.click(screen.getByRole('button', { name: /Salvar alterações/ }));
 
     expect(await screen.findByText(/Resetar assinaturas/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Remover assinaturas e salvar/i }));
+    fireEvent.click(
+      screen.getByRole('button', { name: /Remover assinaturas e salvar/i }),
+    );
 
-    await waitFor(() => expect(trainingsService.update).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(trainingsService.update).toHaveBeenCalledTimes(2),
+    );
     expect(trainingsService.replaceSignatures).not.toHaveBeenCalled();
-    expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/coletad.*novamente/i));
+    expect(toast.success).toHaveBeenCalledWith(
+      expect.stringMatching(/coletad.*novamente/i),
+    );
     expect(mockRouter.push).toHaveBeenCalledWith('/dashboard/trainings');
   });
 
@@ -547,14 +589,20 @@ describe('TrainingForm em edição', () => {
     fireEvent.change(screen.getByLabelText('Responsável técnico'), {
       target: { value: 'tech-1' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Assinar responsável técnico' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Assinar responsável técnico' }),
+    );
     fireEvent.click(screen.getByText('Confirmar assinatura mock'));
 
     fireEvent.click(screen.getByRole('button', { name: /Salvar alterações/ }));
     expect(await screen.findByText(/Resetar assinaturas/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Remover assinaturas e salvar/i }));
+    fireEvent.click(
+      screen.getByRole('button', { name: /Remover assinaturas e salvar/i }),
+    );
 
-    await waitFor(() => expect(trainingsService.replaceSignatures).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(trainingsService.replaceSignatures).toHaveBeenCalledTimes(1),
+    );
     expect(trainingsService.replaceSignatures).toHaveBeenCalledWith(
       'training-1',
       [
@@ -566,18 +614,18 @@ describe('TrainingForm em edição', () => {
       ],
       'company-1',
     );
-    expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/coletad.*novamente/i));
+    expect(toast.success).toHaveBeenCalledWith(
+      expect.stringMatching(/coletad.*novamente/i),
+    );
   });
 
   it('ADMIN_GERAL abre treinamento existente e salva sem perder responsável técnico, e trocar empresa manualmente ainda limpa pessoas', async () => {
     jest.mocked(isAdminGeralAccount).mockReturnValue(true);
     mockAccess(false);
-    jest
-      .mocked(companiesService.findAll)
-      .mockResolvedValue([
-        { id: 'company-1', razao_social: 'Empresa Um', cnpj: '11.111.111/0001-11' } as never,
-        { id: 'company-2', razao_social: 'Empresa Dois', cnpj: '22.222.222/0001-22' } as never,
-      ]);
+    jest.mocked(companiesService.findAll).mockResolvedValue([
+      { id: 'company-1', razao_social: 'Empresa Um', cnpj: '11.111.111/0001-11' } as never,
+      { id: 'company-2', razao_social: 'Empresa Dois', cnpj: '22.222.222/0001-22' } as never,
+    ]);
     jest.mocked(trainingsService.findOne).mockResolvedValue({
       id: 'training-1',
       nome: 'NR-35',
@@ -624,7 +672,9 @@ describe('TrainingForm em edição', () => {
 
     render(<TrainingForm id="training-1" />);
 
-    await waitFor(() => expect(screen.getByLabelText('Responsável técnico')).toHaveValue('tech-1'));
+    await waitFor(() =>
+      expect(screen.getByLabelText('Responsável técnico')).toHaveValue('tech-1'),
+    );
     expect(screen.getByLabelText('Colaborador')).toHaveValue('user-1');
     expect(screen.getByLabelText('Auditado por')).toHaveValue('auditor-1');
 
@@ -676,7 +726,9 @@ describe('TrainingForm em edição', () => {
     render(<TrainingForm id="training-1" />);
 
     await waitFor(() =>
-      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue('NR-35'),
+      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue(
+        'NR-35',
+      ),
     );
 
     resolveUsers([
@@ -734,7 +786,9 @@ describe('TrainingForm em edição', () => {
     render(<TrainingForm id="training-1" />);
 
     await waitFor(() =>
-      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue('NR-35'),
+      expect(screen.getByLabelText('Nome do Treinamento / NR')).toHaveValue(
+        'NR-35',
+      ),
     );
     fireEvent.click(screen.getByRole('button', { name: /Salvar alterações/ }));
 

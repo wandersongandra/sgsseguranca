@@ -1,9 +1,15 @@
-'use client';
-import { logger } from '@/lib/logger';
+"use client";
+import { logger } from "@/lib/logger";
 
-import dynamic from 'next/dynamic';
-import { useState, useEffect, useCallback, useDeferredValue, useRef } from 'react';
-import { toast } from 'sonner';
+import dynamic from "next/dynamic";
+import {
+  useState,
+  useEffect,
+  useCallback,
+  useDeferredValue,
+  useRef,
+} from "react";
+import { toast } from "sonner";
 import {
   rdosService,
   Rdo,
@@ -16,14 +22,14 @@ import {
   RDO_STATUS_LABEL,
   RDO_STATUS_COLORS,
   RDO_ALLOWED_TRANSITIONS,
-} from '@/services/rdosService';
-import { exportCurrentRdoExcel } from './rdoExcelExport';
+} from "@/services/rdosService";
+import { exportCurrentRdoExcel } from "./rdoExcelExport";
 import { RDO_REMOVAL_SUCCESS_MESSAGE } from './rdoMessages';
 import {
   canIssueInitialRdoFinalPdf,
   hasStoredRdoFinalPdf,
   resolveRdoPrintDisposition,
-} from './rdoPdfGovernance';
+} from "./rdoPdfGovernance";
 import {
   Plus,
   Search,
@@ -38,7 +44,7 @@ import {
   CloudRain,
   Eye,
   Pencil,
-} from 'lucide-react';
+} from "lucide-react";
 import {
   Table,
   TableBody,
@@ -46,26 +52,33 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table';
-import { PaginationControls } from '@/components/PaginationControls';
-import { ResponsiveDataList } from '@/components/ui/responsive-data-list';
-import { Button, buttonVariants } from '@/components/ui/button';
-import { EmptyState, ErrorState, InlineLoadingState } from '@/components/ui/state';
-import { InlineCallout } from '@/components/ui/inline-callout';
-import { ListPageLayout } from '@/components/layout';
-import { cn } from '@/lib/utils';
-import { openPdfBlobInNewTab, openPdfForPrint } from '@/lib/print-utils';
-import { useDocumentVideos } from '@/hooks/useDocumentVideos';
-import { useFocusTrap } from '@/hooks/useFocusTrap';
-import { useAuth } from '@/context/AuthContext';
+} from "@/components/ui/table";
+import { PaginationControls } from "@/components/PaginationControls";
+import { ResponsiveDataList } from "@/components/ui/responsive-data-list";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  EmptyState,
+  ErrorState,
+  InlineLoadingState,
+} from "@/components/ui/state";
+import { InlineCallout } from "@/components/ui/inline-callout";
+import { ListPageLayout } from "@/components/layout";
+import { cn } from "@/lib/utils";
+import { openPdfBlobInNewTab, openPdfForPrint } from "@/lib/print-utils";
+import { useDocumentVideos } from "@/hooks/useDocumentVideos";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { useAuth } from "@/context/AuthContext";
 import { Permission } from '@/lib/permissions';
-import { isUserVisibleForSite } from '@/lib/site-scoped-user-visibility';
-import { safeToLocaleDateString, toInputDateValue } from '@/lib/date/safeFormat';
-import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
-import { isSafeImagePreviewUrl } from '@/lib/security/is-safe-image-preview-url';
-import { RdoEditorModal } from '@/components/rdos/RdoEditorModal';
-import { RdoViewerModal } from '@/components/rdos/RdoViewerModal';
-import { RdoActionModals } from '@/components/rdos/RdoActionModals';
+import { isUserVisibleForSite } from "@/lib/site-scoped-user-visibility";
+import {
+  safeToLocaleDateString,
+  toInputDateValue,
+} from "@/lib/date/safeFormat";
+import { getBrazilDateKey } from "@/lib/date/brazilCivilDate";
+import { isSafeImagePreviewUrl } from "@/lib/security/is-safe-image-preview-url";
+import { RdoEditorModal } from "@/components/rdos/RdoEditorModal";
+import { RdoViewerModal } from "@/components/rdos/RdoViewerModal";
+import { RdoActionModals } from "@/components/rdos/RdoActionModals";
 import {
   PendingActivityPhoto,
   RdoEquipamentoItem,
@@ -75,12 +88,18 @@ import {
   RdoOcorrenciaItem,
   RdoSignModalState,
   RdoServicoItem,
-} from '@/components/rdos/rdo-modal-types';
-import { useRdoTenantReferenceData } from './useRdoTenantReferenceData';
-import type { Site } from '@/services/sitesService';
-import { useRdoTenantPageIsolation, type RdoTenantOperation } from './useRdoTenantPageIsolation';
+} from "@/components/rdos/rdo-modal-types";
+import { useRdoTenantReferenceData } from "./useRdoTenantReferenceData";
+import type { Site } from "@/services/sitesService";
+import {
+  useRdoTenantPageIsolation,
+  type RdoTenantOperation,
+} from "./useRdoTenantPageIsolation";
 const StoredFilesPanel = dynamic(
-  () => import('@/components/StoredFilesPanel').then((module) => module.StoredFilesPanel),
+  () =>
+    import("@/components/StoredFilesPanel").then(
+      (module) => module.StoredFilesPanel,
+    ),
   {
     ssr: false,
     loading: () => (
@@ -90,26 +109,29 @@ const StoredFilesPanel = dynamic(
 );
 
 const inputClassName =
-  'h-11 rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-4 text-base text-[var(--ds-color-text-primary)] motion-safe:transition-all motion-safe:duration-[var(--ds-motion-base)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]';
+  "h-11 rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-4 text-base text-[var(--ds-color-text-primary)] motion-safe:transition-all motion-safe:duration-[var(--ds-motion-base)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]";
 
 const formInputClassName =
-  'w-full min-h-[2.875rem] rounded-xl border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-4 py-2.5 text-base leading-6 text-[var(--ds-color-text-primary)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)] motion-safe:transition-all';
+  "w-full min-h-[2.875rem] rounded-xl border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-4 py-2.5 text-base leading-6 text-[var(--ds-color-text-primary)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)] motion-safe:transition-all";
 
 const formInputSmClassName =
-  'w-full min-h-[2.625rem] rounded-lg border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-base text-[var(--ds-color-text-primary)] focus:border-[var(--ds-color-focus)] focus:outline-none motion-safe:transition-all';
+  "w-full min-h-[2.625rem] rounded-lg border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-base text-[var(--ds-color-text-primary)] focus:border-[var(--ds-color-focus)] focus:outline-none motion-safe:transition-all";
 
 const STEPS = [
-  { label: 'Dados Básicos', icon: ClipboardList },
-  { label: 'Clima', icon: CloudRain },
-  { label: 'Mão de Obra', icon: Users },
-  { label: 'Equipamentos', icon: Wrench },
-  { label: 'Materiais', icon: Package },
-  { label: 'Serviços', icon: CheckSquare },
-  { label: 'Ocorrências', icon: AlertTriangle },
+  { label: "Dados Básicos", icon: ClipboardList },
+  { label: "Clima", icon: CloudRain },
+  { label: "Mão de Obra", icon: Users },
+  { label: "Equipamentos", icon: Wrench },
+  { label: "Materiais", icon: Package },
+  { label: "Serviços", icon: CheckSquare },
+  { label: "Ocorrências", icon: AlertTriangle },
 ];
 
 function isGovernedActivityPhotoReference(value?: string | null) {
-  return typeof value === 'string' && value.startsWith(RDO_ACTIVITY_GOVERNED_PHOTO_REF_PREFIX);
+  return (
+    typeof value === "string" &&
+    value.startsWith(RDO_ACTIVITY_GOVERNED_PHOTO_REF_PREFIX)
+  );
 }
 
 function createRdoRowKey() {
@@ -123,7 +145,9 @@ function withRdoRowKey<T extends object>(item: T): T & { __rowKey: string } {
   };
 }
 
-function stripRdoRowKey<T extends { __rowKey: string }>(item: T): Omit<T, '__rowKey'> {
+function stripRdoRowKey<T extends { __rowKey: string }>(
+  item: T,
+): Omit<T, "__rowKey"> {
   const { __rowKey, ...payloadItem } = item;
   void __rowKey;
   return payloadItem;
@@ -132,13 +156,13 @@ function stripRdoRowKey<T extends { __rowKey: string }>(item: T): Omit<T, '__row
 function createDefaultRdoForm(): RdoFormState {
   return {
     data: getBrazilDateKey(),
-    site_id: '',
-    responsavel_id: '',
-    clima_manha: '',
-    clima_tarde: '',
-    temperatura_min: '',
-    temperatura_max: '',
-    condicao_terreno: '',
+    site_id: "",
+    responsavel_id: "",
+    clima_manha: "",
+    clima_tarde: "",
+    temperatura_min: "",
+    temperatura_max: "",
+    condicao_terreno: "",
     mao_de_obra: [],
     equipamentos: [],
     materiais_recebidos: [],
@@ -146,38 +170,40 @@ function createDefaultRdoForm(): RdoFormState {
     ocorrencias: [],
     houve_acidente: false,
     houve_paralisacao: false,
-    motivo_paralisacao: '',
-    observacoes: '',
-    programa_servicos_amanha: '',
+    motivo_paralisacao: "",
+    observacoes: "",
+    programa_servicos_amanha: "",
   };
 }
 
 function rdoToForm(rdo: Rdo): RdoFormState {
   return {
     data: toInputDateValue(rdo.data, getBrazilDateKey()),
-    site_id: rdo.site_id ?? '',
-    responsavel_id: rdo.responsavel_id ?? '',
-    clima_manha: rdo.clima_manha ?? '',
-    clima_tarde: rdo.clima_tarde ?? '',
-    temperatura_min: rdo.temperatura_min != null ? String(rdo.temperatura_min) : '',
-    temperatura_max: rdo.temperatura_max != null ? String(rdo.temperatura_max) : '',
-    condicao_terreno: rdo.condicao_terreno ?? '',
+    site_id: rdo.site_id ?? "",
+    responsavel_id: rdo.responsavel_id ?? "",
+    clima_manha: rdo.clima_manha ?? "",
+    clima_tarde: rdo.clima_tarde ?? "",
+    temperatura_min:
+      rdo.temperatura_min != null ? String(rdo.temperatura_min) : "",
+    temperatura_max:
+      rdo.temperatura_max != null ? String(rdo.temperatura_max) : "",
+    condicao_terreno: rdo.condicao_terreno ?? "",
     mao_de_obra: (rdo.mao_de_obra ?? []).map(withRdoRowKey),
     equipamentos: (rdo.equipamentos ?? []).map(withRdoRowKey),
     materiais_recebidos: (rdo.materiais_recebidos ?? []).map(withRdoRowKey),
     servicos_executados: (rdo.servicos_executados ?? []).map((item) =>
       withRdoRowKey({
         ...item,
-        observacao: item.observacao ?? '',
+        observacao: item.observacao ?? "",
         fotos: item.fotos ?? [],
       }),
     ),
     ocorrencias: (rdo.ocorrencias ?? []).map(withRdoRowKey),
     houve_acidente: rdo.houve_acidente,
     houve_paralisacao: rdo.houve_paralisacao,
-    motivo_paralisacao: rdo.motivo_paralisacao ?? '',
-    observacoes: rdo.observacoes ?? '',
-    programa_servicos_amanha: rdo.programa_servicos_amanha ?? '',
+    motivo_paralisacao: rdo.motivo_paralisacao ?? "",
+    observacoes: rdo.observacoes ?? "",
+    programa_servicos_amanha: rdo.programa_servicos_amanha ?? "",
   };
 }
 
@@ -203,7 +229,9 @@ export default function RdosPage() {
   const [resolvedActivityPhotoUrls, setResolvedActivityPhotoUrls] = useState<
     Record<string, string>
   >({});
-  const pendingActivityPhotosRef = useRef<Record<number, PendingActivityPhoto[]>>({});
+  const pendingActivityPhotosRef = useRef<
+    Record<number, PendingActivityPhoto[]>
+  >({});
 
   const revokePendingActivityEntries = useCallback(
     (entries?: Record<number, PendingActivityPhoto[]>) => {
@@ -215,16 +243,23 @@ export default function RdosPage() {
   );
 
   useEffect(() => {
+
     const timer = timerRef.current;
 
+
     return () => {
+
       if (timer) {
+
         clearTimeout(timer);
+
       }
+
     };
+
   }, []);
 
-  useEffect(() => {
+useEffect(() => {
     pendingActivityPhotosRef.current = pendingActivityPhotos;
   }, [pendingActivityPhotos]);
 
@@ -251,15 +286,15 @@ export default function RdosPage() {
   // Sign modal
   const [signModal, setSignModal] = useState<RdoSignModalState>(null);
   const [signForm, setSignForm] = useState({
-    nome: '',
-    cpf: '',
-    tipo: 'responsavel' as 'responsavel' | 'engenheiro',
+    nome: "",
+    cpf: "",
+    tipo: "responsavel" as "responsavel" | "engenheiro",
   });
   const [signing, setSigning] = useState(false);
 
   // Email modal
   const [emailModal, setEmailModal] = useState<Rdo | null>(null);
-  const [emailTo, setEmailTo] = useState('');
+  const [emailTo, setEmailTo] = useState("");
   const [sendingEmail, setSendingEmail] = useState(false);
 
   // Delete confirm modal
@@ -269,13 +304,10 @@ export default function RdosPage() {
 
   // Cancel RDO modal
   const [cancelTarget, setCancelTarget] = useState<Rdo | null>(null);
-  const [cancelReason, setCancelReason] = useState('');
+  const [cancelReason, setCancelReason] = useState("");
   const [isCancelling, setIsCancelling] = useState(false);
   const cancelDialogRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(cancelDialogRef, cancelTarget !== null, () => {
-    setCancelTarget(null);
-    setCancelReason('');
-  });
+  useFocusTrap(cancelDialogRef, cancelTarget !== null, () => { setCancelTarget(null); setCancelReason(""); });
 
   // Paginação + filtros
   const [page, setPage] = useState(1);
@@ -290,11 +322,11 @@ export default function RdosPage() {
   const handleNextPage = useCallback(() => {
     setPage((current) => Math.min(lastPage, current + 1));
   }, [lastPage, setPage]);
-  const [filterStatus, setFilterStatus] = useState('');
-  const [filterSiteId, setFilterSiteId] = useState('');
-  const [filterDataInicio, setFilterDataInicio] = useState('');
-  const [filterDataFim, setFilterDataFim] = useState('');
-  const [search, setSearch] = useState('');
+  const [filterStatus, setFilterStatus] = useState("");
+  const [filterSiteId, setFilterSiteId] = useState("");
+  const [filterDataInicio, setFilterDataInicio] = useState("");
+  const [filterDataFim, setFilterDataFim] = useState("");
+  const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
 
   // Resumo
@@ -327,15 +359,17 @@ export default function RdosPage() {
     resetPendingActivityPhotos();
     setResolvedActivityPhotoUrls({});
     setSignModal(null);
-    setSignForm({ nome: '', cpf: '', tipo: 'responsavel' });
+    setSignForm({ nome: "", cpf: "", tipo: "responsavel" });
     setSigning(false);
     setEmailModal(null);
-    setEmailTo('');
+    setEmailTo("");
     setSendingEmail(false);
-    setFilterSiteId('');
+    setFilterSiteId("");
     setPage(1);
   }, [resetPendingActivityPhotos]);
-  const tenantPageIsolation = useRdoTenantPageIsolation(clearTenantOwnedPageState);
+  const tenantPageIsolation = useRdoTenantPageIsolation(
+    clearTenantOwnedPageState,
+  );
   const { activeCompanyId, sites, sitesLoaded, users, ensureUsersLoaded } =
     useRdoTenantReferenceData({
       canManageRdo,
@@ -343,41 +377,44 @@ export default function RdosPage() {
     });
   const viewRdoLocked =
     Boolean(viewRdo?.pdf_file_key) ||
-    viewRdo?.status === 'aprovado' ||
-    viewRdo?.status === 'cancelado';
+    viewRdo?.status === "aprovado" ||
+    viewRdo?.status === "cancelado";
   const viewRdoLockMessage = viewRdo?.pdf_file_key
-    ? 'O RDO já possui PDF final emitido.'
-    : viewRdo?.status === 'aprovado'
-      ? 'O RDO está aprovado.'
-      : viewRdo?.status === 'cancelado'
-        ? 'O RDO está cancelado.'
+    ? "O RDO já possui PDF final emitido."
+    : viewRdo?.status === "aprovado"
+      ? "O RDO está aprovado."
+      : viewRdo?.status === "cancelado"
+        ? "O RDO está cancelado."
         : null;
   const viewRdoVideos = useDocumentVideos({
     documentId: viewRdo?.id,
     enabled: Boolean(viewRdo?.id),
-    operationKey: `${activeCompanyId ?? 'none'}:${viewRdo?.id ?? 'closed'}`,
+    operationKey: `${activeCompanyId ?? "none"}:${viewRdo?.id ?? "closed"}`,
     loadVideos: rdosService.listVideoAttachments,
     uploadVideo: rdosService.uploadVideoAttachment,
     removeVideo: rdosService.removeVideoAttachment,
     getVideoAccess: rdosService.getVideoAttachmentAccess,
     labels: {
-      loadError: 'Não foi possível carregar os vídeos do RDO.',
-      uploadSuccess: 'Vídeo anexado ao RDO.',
-      uploadError: 'Não foi possível anexar o vídeo ao RDO.',
-      removeSuccess: 'Vídeo removido do RDO.',
-      removeError: 'Não foi possível remover o vídeo do RDO.',
-      accessError: 'Não foi possível abrir o vídeo do RDO.',
+      loadError: "Não foi possível carregar os vídeos do RDO.",
+      uploadSuccess: "Vídeo anexado ao RDO.",
+      uploadError: "Não foi possível anexar o vídeo ao RDO.",
+      removeSuccess: "Vídeo removido do RDO.",
+      removeError: "Não foi possível remover o vídeo do RDO.",
+      accessError: "Não foi possível abrir o vídeo do RDO.",
     },
   });
 
   const getApiErrorMessage = useCallback((error: unknown) => {
-    const message = (error as { response?: { data?: { message?: string | string[] } } } | undefined)
-      ?.response?.data?.message;
+    const message = (
+      error as
+        | { response?: { data?: { message?: string | string[] } } }
+        | undefined
+    )?.response?.data?.message;
 
     if (Array.isArray(message)) {
-      return message.join(' ');
+      return message.join(" ");
     }
-    if (typeof message === 'string' && message.trim()) {
+    if (typeof message === "string" && message.trim()) {
       return message;
     }
     return null;
@@ -389,7 +426,7 @@ export default function RdosPage() {
     }
 
     return (RDO_ALLOWED_TRANSITIONS[rdo.status] ?? []).filter((status) => {
-      if (status !== 'aprovado') {
+      if (status !== "aprovado") {
         return true;
       }
       return Boolean(rdo.assinatura_responsavel && rdo.assinatura_engenheiro);
@@ -409,10 +446,12 @@ export default function RdosPage() {
     }
 
     const companyId = activeCompanyId;
-    const requestToken = tenantPageIsolation.start('overview', companyId);
+    const requestToken = tenantPageIsolation.start("overview", companyId);
     try {
       const overviewResult = await rdosService.getAnalyticsOverview();
-      if (!tenantPageIsolation.isCurrent('overview', requestToken, companyId)) {
+      if (
+        !tenantPageIsolation.isCurrent("overview", requestToken, companyId)
+      ) {
         return;
       }
       setSummary({
@@ -423,7 +462,9 @@ export default function RdosPage() {
         cancelado: overviewResult.cancelado,
       });
     } catch (error) {
-      if (!tenantPageIsolation.isCurrent('overview', requestToken, companyId)) {
+      if (
+        !tenantPageIsolation.isCurrent("overview", requestToken, companyId)
+      ) {
         return;
       }
       throw error;
@@ -447,7 +488,7 @@ export default function RdosPage() {
     }
 
     const companyId = activeCompanyId;
-    const requestToken = tenantPageIsolation.start('list', companyId);
+    const requestToken = tenantPageIsolation.start("list", companyId);
     try {
       setLoading(true);
       setLoadError(null);
@@ -461,21 +502,21 @@ export default function RdosPage() {
         data_fim: filterDataFim || undefined,
       });
 
-      if (!tenantPageIsolation.isCurrent('list', requestToken, companyId)) {
+      if (!tenantPageIsolation.isCurrent("list", requestToken, companyId)) {
         return;
       }
       setRdos(rdosResult.data);
       setTotal(rdosResult.total);
       setLastPage(rdosResult.lastPage);
     } catch (error) {
-      if (!tenantPageIsolation.isCurrent('list', requestToken, companyId)) {
+      if (!tenantPageIsolation.isCurrent("list", requestToken, companyId)) {
         return;
       }
-      logger.error('Erro ao carregar RDOs:', error);
-      setLoadError('Não foi possível carregar os RDOs.');
-      toast.error('Erro ao carregar RDOs.');
+      logger.error("Erro ao carregar RDOs:", error);
+      setLoadError("Não foi possível carregar os RDOs.");
+      toast.error("Erro ao carregar RDOs.");
     } finally {
-      if (tenantPageIsolation.isCurrent('list', requestToken, companyId)) {
+      if (tenantPageIsolation.isCurrent("list", requestToken, companyId)) {
         setLoading(false);
       }
     }
@@ -502,7 +543,7 @@ export default function RdosPage() {
 
   useEffect(() => {
     void refreshOverview().catch((error) => {
-      logger.error('Erro ao carregar overview analítico de RDOs:', error);
+      logger.error("Erro ao carregar overview analítico de RDOs:", error);
     });
   }, [refreshOverview]);
 
@@ -513,7 +554,8 @@ export default function RdosPage() {
           .map((photo, photoIndex) => ({ photo, photoIndex, activityIndex }))
           .filter(
             ({ photo }) =>
-              isGovernedActivityPhotoReference(photo) && !resolvedActivityPhotoUrls[photo],
+              isGovernedActivityPhotoReference(photo) &&
+              !resolvedActivityPhotoUrls[photo],
           ),
       );
 
@@ -535,8 +577,10 @@ export default function RdosPage() {
             );
             return access.url ? ([photo, access.url] as const) : null;
           } catch (error) {
-            if (tenantPageIsolation.isCurrent(photoChannel, requestToken, companyId)) {
-              logger.error('Erro ao resolver foto da atividade do RDO:', error);
+            if (
+              tenantPageIsolation.isCurrent(photoChannel, requestToken, companyId)
+            ) {
+              logger.error("Erro ao resolver foto da atividade do RDO:", error);
             }
             return null;
           }
@@ -544,7 +588,9 @@ export default function RdosPage() {
       );
 
       const nextEntries = Object.fromEntries(
-        resolvedEntries.filter((entry): entry is readonly [string, string] => Boolean(entry)),
+        resolvedEntries.filter((entry): entry is readonly [string, string] =>
+          Boolean(entry),
+        ),
       );
 
       if (
@@ -566,14 +612,22 @@ export default function RdosPage() {
     }
 
     void hydrateActivityPhotoUrls(editingId, form.servicos_executados);
-  }, [editingId, form.servicos_executados, hydrateActivityPhotoUrls, showModal]);
+  }, [
+    editingId,
+    form.servicos_executados,
+    hydrateActivityPhotoUrls,
+    showModal,
+  ]);
 
   useEffect(() => {
     if (!viewRdo?.id) {
       return;
     }
 
-    void hydrateActivityPhotoUrls(viewRdo.id, viewRdo.servicos_executados ?? []);
+    void hydrateActivityPhotoUrls(
+      viewRdo.id,
+      viewRdo.servicos_executados ?? [],
+    );
   }, [hydrateActivityPhotoUrls, viewRdo]);
 
   const getGovernedPdfAccess = useCallback(
@@ -592,7 +646,13 @@ export default function RdosPage() {
       const existingAccess = await rdosService.getPdfAccess(rdo.id);
       if (!tenantPageIsolation.isOperationCurrent(operation)) return null;
       if (hasStoredRdoFinalPdf(existingAccess)) return existingAccess;
-      if (!canIssueInitialRdoFinalPdf(rdo.status, rdo.pdf_file_key, existingAccess)) {
+      if (
+        !canIssueInitialRdoFinalPdf(
+          rdo.status,
+          rdo.pdf_file_key,
+          existingAccess,
+        )
+      ) {
         return null;
       }
 
@@ -601,7 +661,7 @@ export default function RdosPage() {
       if (result.generated) {
         await refreshRdoDashboard();
         if (!tenantPageIsolation.isOperationCurrent(operation)) return null;
-        toast.success('PDF final do RDO emitido e registrado com sucesso.');
+        toast.success("PDF final do RDO emitido e registrado com sucesso.");
       }
       return hasStoredRdoFinalPdf(result) ? result : null;
     },
@@ -610,7 +670,7 @@ export default function RdosPage() {
 
   const handleOpenCreate = async () => {
     if (!canManageRdo) {
-      toast.error('Você não tem permissão para criar RDOs.');
+      toast.error("Você não tem permissão para criar RDOs.");
       return;
     }
 
@@ -618,10 +678,12 @@ export default function RdosPage() {
       return;
     }
     const companyId = activeCompanyId;
-    const requestToken = tenantPageIsolation.start('openEditor', companyId);
+    const requestToken = tenantPageIsolation.start("openEditor", companyId);
     try {
       await ensureUsersLoaded();
-      if (!tenantPageIsolation.isCurrent('openEditor', requestToken, companyId)) {
+      if (
+        !tenantPageIsolation.isCurrent("openEditor", requestToken, companyId)
+      ) {
         return;
       }
       resetPendingActivityPhotos();
@@ -640,16 +702,16 @@ export default function RdosPage() {
       return;
     }
     if (!canManageRdo) {
-      toast.error('Você não tem permissão para editar RDOs.');
+      toast.error("Você não tem permissão para editar RDOs.");
       return;
     }
-    if (rdo.status === 'cancelado') {
-      toast.error('RDO cancelado está bloqueado para edição.');
+    if (rdo.status === "cancelado") {
+      toast.error("RDO cancelado está bloqueado para edição.");
       return;
     }
     if (rdo.pdf_file_key) {
       toast.error(
-        'RDO com PDF final emitido esta bloqueado para edicao. Gere um novo documento para alterar o conteudo.',
+        "RDO com PDF final emitido esta bloqueado para edicao. Gere um novo documento para alterar o conteudo.",
       );
       return;
     }
@@ -658,10 +720,12 @@ export default function RdosPage() {
       return;
     }
     const companyId = activeCompanyId;
-    const requestToken = tenantPageIsolation.start('openEditor', companyId);
+    const requestToken = tenantPageIsolation.start("openEditor", companyId);
     try {
       await ensureUsersLoaded();
-      if (!tenantPageIsolation.isCurrent('openEditor', requestToken, companyId)) {
+      if (
+        !tenantPageIsolation.isCurrent("openEditor", requestToken, companyId)
+      ) {
         return;
       }
       resetPendingActivityPhotos();
@@ -673,8 +737,8 @@ export default function RdosPage() {
               nome: rdo.site.nome,
               company_id: rdo.company_id,
               deleted_at: rdo.site.deleted_at ?? null,
-              created_at: '',
-              updated_at: '',
+              created_at: "",
+              updated_at: "",
             }
           : null,
       );
@@ -690,28 +754,36 @@ export default function RdosPage() {
     async (rdo: Rdo, operation: RdoTenantOperation) => {
       const isCurrent = () => tenantPageIsolation.isOperationCurrent(operation);
       if (!isCurrent()) return;
-      toast.info('Preparando impressão do RDO...');
+      toast.info("Preparando impressão do RDO...");
 
       const access = await rdosService.getPdfAccess(rdo.id);
       if (!isCurrent()) return;
-      const disposition = resolveRdoPrintDisposition(rdo.status, rdo.pdf_file_key, access);
+      const disposition = resolveRdoPrintDisposition(
+        rdo.status,
+        rdo.pdf_file_key,
+        access,
+      );
 
-      if (disposition === 'stored-final') {
+      if (disposition === "stored-final") {
         if (access.message) toast.warning(access.message);
         const officialBlob = await rdosService.downloadPdf(rdo.id);
         if (!isCurrent()) return;
         const officialFileUrl = URL.createObjectURL(officialBlob);
         openPdfForPrint(officialFileUrl, () => {
           if (isCurrent()) {
-            toast.info('Pop-up bloqueado. Permita pop-ups para imprimir o PDF final do RDO.');
+            toast.info(
+              "Pop-up bloqueado. Permita pop-ups para imprimir o PDF final do RDO.",
+            );
           }
         });
         setTimeout(() => URL.revokeObjectURL(officialFileUrl), 60_000);
         return;
       }
 
-      if (disposition === 'blocked') {
-        throw new Error('O RDO aprovado precisa do PDF final governado antes da impressão.');
+      if (disposition === "blocked") {
+        throw new Error(
+          "O RDO aprovado precisa do PDF final governado antes da impressão.",
+        );
       }
 
       const draftBlob = await rdosService.downloadDraftPdf(rdo.id);
@@ -720,7 +792,9 @@ export default function RdosPage() {
       const fileURL = URL.createObjectURL(draftBlob);
       openPdfForPrint(fileURL, () => {
         if (isCurrent()) {
-          toast.info('Pop-up bloqueado. Permita pop-ups para imprimir o PDF final do RDO.');
+          toast.info(
+            "Pop-up bloqueado. Permita pop-ups para imprimir o PDF final do RDO.",
+          );
         }
       });
       setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
@@ -730,40 +804,43 @@ export default function RdosPage() {
 
   const validateRdoForm = () => {
     if (!form.data) {
-      return 'Informe a data do RDO.';
+      return "Informe a data do RDO.";
     }
 
     if (form.site_id && form.responsavel_id) {
       const selectedResponsavel = users.find((user) => user.id === form.responsavel_id);
-      if (
-        !selectedResponsavel ||
-        !isUserVisibleForSite(
-          selectedResponsavel,
-          selectedResponsavel.company_id || '',
-          form.site_id,
-        )
-      ) {
-        return 'O responsável selecionado não pertence à obra atual.';
+      if (!selectedResponsavel || !isUserVisibleForSite(selectedResponsavel, selectedResponsavel.company_id || "", form.site_id)) {
+        return "O responsável selecionado não pertence à obra atual.";
       }
     }
 
-    const temperaturaMin = form.temperatura_min !== '' ? Number(form.temperatura_min) : null;
-    const temperaturaMax = form.temperatura_max !== '' ? Number(form.temperatura_max) : null;
+    const temperaturaMin =
+      form.temperatura_min !== "" ? Number(form.temperatura_min) : null;
+    const temperaturaMax =
+      form.temperatura_max !== "" ? Number(form.temperatura_max) : null;
 
-    if (temperaturaMin != null && temperaturaMax != null && temperaturaMin > temperaturaMax) {
-      return 'A temperatura mínima não pode ser maior que a máxima.';
+    if (
+      temperaturaMin != null &&
+      temperaturaMax != null &&
+      temperaturaMin > temperaturaMax
+    ) {
+      return "A temperatura mínima não pode ser maior que a máxima.";
     }
 
     if (form.houve_paralisacao && !form.motivo_paralisacao.trim()) {
-      return 'Informe o motivo da paralisação.';
+      return "Informe o motivo da paralisação.";
     }
 
-    const invalidMaoDeObra = form.mao_de_obra.findIndex((item) => !item.funcao.trim());
+    const invalidMaoDeObra = form.mao_de_obra.findIndex(
+      (item) => !item.funcao.trim(),
+    );
     if (invalidMaoDeObra >= 0) {
       return `Preencha a função da mão de obra #${invalidMaoDeObra + 1}.`;
     }
 
-    const invalidEquipamento = form.equipamentos.findIndex((item) => !item.nome.trim());
+    const invalidEquipamento = form.equipamentos.findIndex(
+      (item) => !item.nome.trim(),
+    );
     if (invalidEquipamento >= 0) {
       return `Preencha o nome do equipamento #${invalidEquipamento + 1}.`;
     }
@@ -775,19 +852,25 @@ export default function RdosPage() {
       return `Preencha descrição e unidade do material #${invalidMaterial + 1}.`;
     }
 
-    const invalidServico = form.servicos_executados.findIndex((item) => !item.descricao.trim());
+    const invalidServico = form.servicos_executados.findIndex(
+      (item) => !item.descricao.trim(),
+    );
     if (invalidServico >= 0) {
       return `Preencha a descrição da atividade #${invalidServico + 1}.`;
     }
 
-    const invalidOcorrencia = form.ocorrencias.findIndex((item) => !item.descricao.trim());
+    const invalidOcorrencia = form.ocorrencias.findIndex(
+      (item) => !item.descricao.trim(),
+    );
     if (invalidOcorrencia >= 0) {
       return `Preencha a descrição da ocorrência #${invalidOcorrencia + 1}.`;
     }
 
     const activityWithTooManyPhotos = form.servicos_executados.findIndex(
       (item, activityIndex) =>
-        (item.fotos?.length ?? 0) + getPendingActivityPhotos(activityIndex).length > 10,
+        (item.fotos?.length ?? 0) +
+          getPendingActivityPhotos(activityIndex).length >
+        10,
     );
     if (activityWithTooManyPhotos >= 0) {
       return `A atividade #${activityWithTooManyPhotos + 1} excedeu o limite de 10 fotos.`;
@@ -796,7 +879,10 @@ export default function RdosPage() {
     return null;
   };
 
-  const uploadQueuedActivityPhotos = async (rdoId: string, operation: RdoTenantOperation) => {
+  const uploadQueuedActivityPhotos = async (
+    rdoId: string,
+    operation: RdoTenantOperation,
+  ) => {
     const queuedEntries = Object.entries(pendingActivityPhotosRef.current)
       .map(([activityIndex, photos]) => ({
         activityIndex: Number(activityIndex),
@@ -838,7 +924,7 @@ export default function RdosPage() {
     }
     if (!activeCompanyId) return;
     const operation = tenantPageIsolation.beginOperation(
-      `save:${editingId ?? 'new'}`,
+      `save:${editingId ?? "new"}`,
       activeCompanyId,
     );
     const isCurrent = () => tenantPageIsolation.isOperationCurrent(operation);
@@ -850,8 +936,12 @@ export default function RdosPage() {
       responsavel_id: form.responsavel_id || undefined,
       clima_manha: form.clima_manha || undefined,
       clima_tarde: form.clima_tarde || undefined,
-      temperatura_min: form.temperatura_min ? Number(form.temperatura_min) : undefined,
-      temperatura_max: form.temperatura_max ? Number(form.temperatura_max) : undefined,
+      temperatura_min: form.temperatura_min
+        ? Number(form.temperatura_min)
+        : undefined,
+      temperatura_max: form.temperatura_max
+        ? Number(form.temperatura_max)
+        : undefined,
       condicao_terreno: form.condicao_terreno.trim() || undefined,
       mao_de_obra: form.mao_de_obra.map((item) => {
         const payloadItem = stripRdoRowKey(item);
@@ -898,7 +988,8 @@ export default function RdosPage() {
       houve_paralisacao: form.houve_paralisacao,
       motivo_paralisacao: form.motivo_paralisacao.trim() || undefined,
       observacoes: form.observacoes.trim() || undefined,
-      programa_servicos_amanha: form.programa_servicos_amanha.trim() || undefined,
+      programa_servicos_amanha:
+        form.programa_servicos_amanha.trim() || undefined,
     };
     try {
       let savedRdo: Rdo;
@@ -908,17 +999,20 @@ export default function RdosPage() {
         savedRdo = await rdosService.create(payload);
       }
       if (!isCurrent()) return;
-      toast.success(editingId ? 'RDO atualizado com sucesso!' : 'RDO criado com sucesso!');
+      toast.success(editingId ? "RDO atualizado com sucesso!" : "RDO criado com sucesso!");
 
       try {
-        const queuedUploadResult = await uploadQueuedActivityPhotos(savedRdo.id, operation);
+        const queuedUploadResult = await uploadQueuedActivityPhotos(
+          savedRdo.id,
+          operation,
+        );
         if (!isCurrent() || queuedUploadResult.stale) return;
         if (queuedUploadResult.uploadedCount > 0) {
           savedRdo = await rdosService.findOne(savedRdo.id);
           if (!isCurrent()) return;
           if (queuedUploadResult.signaturesReset) {
             toast.warning(
-              'RDO salvo e fotos anexadas, mas as assinaturas foram invalidadas pela mudança de conteúdo.',
+              "RDO salvo e fotos anexadas, mas as assinaturas foram invalidadas pela mudança de conteúdo.",
             );
           } else {
             toast.success(
@@ -928,10 +1022,13 @@ export default function RdosPage() {
         }
       } catch (uploadError) {
         if (!isCurrent()) return;
-        logger.error('Erro ao enviar fotos pendentes das atividades do RDO:', uploadError);
+        logger.error(
+          "Erro ao enviar fotos pendentes das atividades do RDO:",
+          uploadError,
+        );
         toast.warning(
           getApiErrorMessage(uploadError) ||
-            'O RDO foi salvo, mas uma ou mais fotos da atividade não puderam ser enviadas.',
+            "O RDO foi salvo, mas uma ou mais fotos da atividade não puderam ser enviadas.",
         );
       }
 
@@ -942,9 +1039,9 @@ export default function RdosPage() {
         if (!isCurrent()) return;
       } catch (refreshError) {
         if (!isCurrent()) return;
-        logger.error('Erro ao atualizar a lista de RDOs após salvar:', refreshError);
+        logger.error("Erro ao atualizar a lista de RDOs após salvar:", refreshError);
         toast.warning(
-          'RDO salvo, mas a atualização da lista falhou. Recarregue a tela para ver o conteúdo atualizado.',
+          "RDO salvo, mas a atualização da lista falhou. Recarregue a tela para ver o conteúdo atualizado.",
         );
       }
 
@@ -953,14 +1050,19 @@ export default function RdosPage() {
           await handlePrintAfterSave(savedRdo, operation);
         } catch (printError) {
           if (!isCurrent()) return;
-          logger.error('Erro ao preparar impressão automática do RDO:', printError);
-          toast.warning('RDO salvo, mas não foi possível abrir a impressão automática.');
+          logger.error(
+            "Erro ao preparar impressão automática do RDO:",
+            printError,
+          );
+          toast.warning(
+            "RDO salvo, mas não foi possível abrir a impressão automática.",
+          );
         }
       }
     } catch (error) {
       if (!isCurrent()) return;
-      logger.error('Erro ao salvar RDO:', error);
-      toast.error(getApiErrorMessage(error) || 'Erro ao salvar RDO.');
+      logger.error("Erro ao salvar RDO:", error);
+      toast.error(getApiErrorMessage(error) || "Erro ao salvar RDO.");
     } finally {
       if (isCurrent()) setSaving(false);
     }
@@ -968,73 +1070,87 @@ export default function RdosPage() {
 
   const handleStatusChange = async (id: string, newStatus: string) => {
     if (!canManageRdo) {
-      toast.error('Você não tem permissão para alterar o status do RDO.');
+      toast.error("Você não tem permissão para alterar o status do RDO.");
       return;
     }
     if (!activeCompanyId) return;
-    const operation = tenantPageIsolation.beginOperation(`status:${id}`, activeCompanyId);
+    const operation = tenantPageIsolation.beginOperation(
+      `status:${id}`,
+      activeCompanyId,
+    );
     const isCurrent = () => tenantPageIsolation.isOperationCurrent(operation);
     try {
       if (!isCurrent()) return;
       const updated = await rdosService.updateStatus(id, newStatus);
       if (!isCurrent()) return;
-      setRdos((prev) => prev.map((r) => (r.id === id ? { ...r, ...updated } : r)));
+      setRdos((prev) =>
+        prev.map((r) => (r.id === id ? { ...r, ...updated } : r)),
+      );
       if (viewRdo?.id === id) {
         setViewRdo((v) => (v ? { ...v, ...updated } : v));
       }
       void refreshOverview().catch((error) => {
         if (isCurrent()) {
-          logger.error('Erro ao atualizar overview após mudança de status:', error);
+          logger.error("Erro ao atualizar overview após mudança de status:", error);
         }
       });
       toast.success(`Status atualizado para "${RDO_STATUS_LABEL[newStatus]}"`);
     } catch (error) {
       if (!isCurrent()) return;
-      logger.error('Erro ao atualizar status:', error);
-      toast.error(getApiErrorMessage(error) || 'Erro ao atualizar status do RDO.');
+      logger.error("Erro ao atualizar status:", error);
+      toast.error(
+        getApiErrorMessage(error) || "Erro ao atualizar status do RDO.",
+      );
     }
   };
 
   const handleCancelRdo = (rdo: Rdo) => {
     if (!tenantPageIsolation.isActiveCompany(rdo.company_id)) return;
     if (!canManageRdo) {
-      toast.error('Você não tem permissão para cancelar RDOs.');
+      toast.error("Você não tem permissão para cancelar RDOs.");
       return;
     }
-    if (rdo.status === 'cancelado') {
-      toast.error('Este RDO já está cancelado.');
+    if (rdo.status === "cancelado") {
+      toast.error("Este RDO já está cancelado.");
       return;
     }
     if (rdo.pdf_file_key) {
-      toast.error('RDO com PDF final emitido não pode ser cancelado.');
+      toast.error("RDO com PDF final emitido não pode ser cancelado.");
       return;
     }
     setCancelTarget(rdo);
-    setCancelReason('');
+    setCancelReason("");
   };
 
   const confirmCancelRdo = async () => {
     if (!cancelTarget || !cancelReason.trim() || !activeCompanyId) return;
     const rdo = cancelTarget;
     setCancelTarget(null);
-    setCancelReason('');
+    setCancelReason("");
     setIsCancelling(true);
-    const operation = tenantPageIsolation.beginOperation(`cancel:${rdo.id}`, activeCompanyId);
+    const operation = tenantPageIsolation.beginOperation(
+      `cancel:${rdo.id}`,
+      activeCompanyId,
+    );
     const isCurrent = () => tenantPageIsolation.isOperationCurrent(operation);
     try {
       if (!isCurrent()) return;
       const updated = await rdosService.cancel(rdo.id, cancelReason.trim());
       if (!isCurrent()) return;
-      setRdos((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setRdos((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item)),
+      );
       if (viewRdo?.id === updated.id) {
         setViewRdo(updated);
       }
       void refreshOverview();
-      toast.success('RDO cancelado com sucesso.');
+      toast.success("RDO cancelado com sucesso.");
     } catch (error) {
       if (!isCurrent()) return;
-      logger.error('Erro ao cancelar RDO:', error);
-      toast.error(getApiErrorMessage(error) || 'Não foi possível cancelar o RDO.');
+      logger.error("Erro ao cancelar RDO:", error);
+      toast.error(
+        getApiErrorMessage(error) || "Não foi possível cancelar o RDO.",
+      );
     } finally {
       setIsCancelling(false);
     }
@@ -1042,7 +1158,7 @@ export default function RdosPage() {
 
   const handleDelete = (id: string) => {
     if (!canManageRdo) {
-      toast.error('Você não tem permissão para excluir RDOs.');
+      toast.error("Você não tem permissão para excluir RDOs.");
       return;
     }
     setDeleteConfirmId(id);
@@ -1052,7 +1168,10 @@ export default function RdosPage() {
     if (!deleteConfirmId || !activeCompanyId) return;
     const id = deleteConfirmId;
     setDeleteConfirmId(null);
-    const operation = tenantPageIsolation.beginOperation(`delete:${id}`, activeCompanyId);
+    const operation = tenantPageIsolation.beginOperation(
+      `delete:${id}`,
+      activeCompanyId,
+    );
     const isCurrent = () => tenantPageIsolation.isOperationCurrent(operation);
     try {
       if (!isCurrent()) return;
@@ -1062,8 +1181,8 @@ export default function RdosPage() {
       await refreshRdoDashboard();
     } catch (error) {
       if (!isCurrent()) return;
-      logger.error('Erro ao excluir RDO:', error);
-      toast.error('Erro ao excluir RDO.');
+      logger.error("Erro ao excluir RDO:", error);
+      toast.error("Erro ao excluir RDO.");
     }
   };
 
@@ -1074,9 +1193,9 @@ export default function RdosPage() {
       mao_de_obra: [
         ...f.mao_de_obra,
         withRdoRowKey({
-          funcao: '',
+          funcao: "",
           quantidade: 1,
-          turno: 'manha',
+          turno: "manha",
           horas: 8,
         }),
       ],
@@ -1086,7 +1205,11 @@ export default function RdosPage() {
       ...f,
       mao_de_obra: f.mao_de_obra.filter((_, idx) => idx !== i),
     }));
-  const updateMaoDeObra = (i: number, field: keyof MaoDeObraItem, value: string | number) =>
+  const updateMaoDeObra = (
+    i: number,
+    field: keyof MaoDeObraItem,
+    value: string | number,
+  ) =>
     setForm((f) => {
       const arr = [...f.mao_de_obra];
       arr[i] = { ...arr[i], [field]: value } as RdoMaoDeObraItem;
@@ -1099,7 +1222,7 @@ export default function RdosPage() {
       equipamentos: [
         ...f.equipamentos,
         withRdoRowKey({
-          nome: '',
+          nome: "",
           quantidade: 1,
           horas_trabalhadas: 0,
           horas_ociosas: 0,
@@ -1111,7 +1234,11 @@ export default function RdosPage() {
       ...f,
       equipamentos: f.equipamentos.filter((_, idx) => idx !== i),
     }));
-  const updateEquipamento = (i: number, field: keyof EquipamentoItem, value: string | number) =>
+  const updateEquipamento = (
+    i: number,
+    field: keyof EquipamentoItem,
+    value: string | number,
+  ) =>
     setForm((f) => {
       const arr = [...f.equipamentos];
       arr[i] = { ...arr[i], [field]: value } as RdoEquipamentoItem;
@@ -1124,8 +1251,8 @@ export default function RdosPage() {
       materiais_recebidos: [
         ...f.materiais_recebidos,
         withRdoRowKey({
-          descricao: '',
-          unidade: 'un',
+          descricao: "",
+          unidade: "un",
           quantidade: 0,
         }),
       ],
@@ -1135,7 +1262,11 @@ export default function RdosPage() {
       ...f,
       materiais_recebidos: f.materiais_recebidos.filter((_, idx) => idx !== i),
     }));
-  const updateMaterial = (i: number, field: keyof MaterialItem, value: string | number) =>
+  const updateMaterial = (
+    i: number,
+    field: keyof MaterialItem,
+    value: string | number,
+  ) =>
     setForm((f) => {
       const arr = [...f.materiais_recebidos];
       arr[i] = { ...arr[i], [field]: value } as RdoMaterialItem;
@@ -1148,9 +1279,9 @@ export default function RdosPage() {
       servicos_executados: [
         ...f.servicos_executados,
         withRdoRowKey({
-          descricao: '',
+          descricao: "",
           percentual_concluido: 0,
-          observacao: '',
+          observacao: "",
           fotos: [],
         }),
       ],
@@ -1174,7 +1305,11 @@ export default function RdosPage() {
       return next;
     });
   };
-  const updateServico = (i: number, field: keyof ServicoItem, value: string | number | string[]) =>
+  const updateServico = (
+    i: number,
+    field: keyof ServicoItem,
+    value: string | number | string[],
+  ) =>
     setForm((f) => {
       const arr = [...f.servicos_executados];
       arr[i] = { ...arr[i], [field]: value } as RdoServicoItem;
@@ -1184,10 +1319,10 @@ export default function RdosPage() {
   const resolveActivityPhotoSrc = useCallback(
     (photo: string) => {
       const resolvedPhoto = isGovernedActivityPhotoReference(photo)
-        ? resolvedActivityPhotoUrls[photo] || ''
+        ? resolvedActivityPhotoUrls[photo] || ""
         : photo;
 
-      return isSafeImagePreviewUrl(resolvedPhoto) ? resolvedPhoto : '';
+      return isSafeImagePreviewUrl(resolvedPhoto) ? resolvedPhoto : "";
     },
     [resolvedActivityPhotoUrls],
   );
@@ -1197,7 +1332,10 @@ export default function RdosPage() {
     [pendingActivityPhotos],
   );
 
-  const handleAddActivityPhotos = async (activityIndex: number, files: FileList | null) => {
+  const handleAddActivityPhotos = async (
+    activityIndex: number,
+    files: FileList | null,
+  ) => {
     const selectedFiles = Array.from(files ?? []);
     if (!selectedFiles.length) {
       return;
@@ -1219,7 +1357,11 @@ export default function RdosPage() {
 
         for (const file of selectedFiles) {
           if (!isCurrent()) return;
-          const result = await rdosService.attachActivityPhoto(documentId, activityIndex, file);
+          const result = await rdosService.attachActivityPhoto(
+            documentId,
+            activityIndex,
+            file,
+          );
           if (!isCurrent()) return;
           uploaded.push(result);
         }
@@ -1244,7 +1386,9 @@ export default function RdosPage() {
         const refreshedRdo = await rdosService.findOne(documentId);
         if (!isCurrent()) return;
         setRdos((current) =>
-          current.map((item) => (item.id === refreshedRdo.id ? refreshedRdo : item)),
+          current.map((item) =>
+            item.id === refreshedRdo.id ? refreshedRdo : item,
+          ),
         );
         if (viewRdo?.id === refreshedRdo.id) {
           setViewRdo(refreshedRdo);
@@ -1252,15 +1396,18 @@ export default function RdosPage() {
 
         if (uploaded.some((entry) => entry.signaturesReset)) {
           toast.warning(
-            'As assinaturas do RDO foram invalidadas porque o conteúdo da atividade foi alterado.',
+            "As assinaturas do RDO foram invalidadas porque o conteúdo da atividade foi alterado.",
           );
         } else {
-          toast.success('Foto(s) da atividade anexada(s) ao RDO.');
+          toast.success("Foto(s) da atividade anexada(s) ao RDO.");
         }
       } catch (error) {
         if (!isCurrent()) return;
-        logger.error('Erro ao anexar fotos da atividade do RDO:', error);
-        toast.error(getApiErrorMessage(error) || 'Não foi possível anexar as fotos da atividade.');
+        logger.error("Erro ao anexar fotos da atividade do RDO:", error);
+        toast.error(
+          getApiErrorMessage(error) ||
+            "Não foi possível anexar as fotos da atividade.",
+        );
       }
       return;
     }
@@ -1278,7 +1425,9 @@ export default function RdosPage() {
         [activityIndex]: [...existing, ...nextPendingPhotos],
       };
     });
-    toast.info('As fotos da atividade serão enviadas ao storage governado após salvar o RDO.');
+    toast.info(
+      "As fotos da atividade serão enviadas ao storage governado após salvar o RDO.",
+    );
   };
 
   const handleRemoveActivityPhoto = async (
@@ -1317,7 +1466,11 @@ export default function RdosPage() {
 
     try {
       if (!isCurrent()) return;
-      const result = await rdosService.removeActivityPhoto(documentId, activityIndex, photoIndex);
+      const result = await rdosService.removeActivityPhoto(
+        documentId,
+        activityIndex,
+        photoIndex,
+      );
       if (!isCurrent()) return;
       setForm((current) => {
         const nextActivities = [...current.servicos_executados];
@@ -1344,7 +1497,9 @@ export default function RdosPage() {
       const refreshedRdo = await rdosService.findOne(documentId);
       if (!isCurrent()) return;
       setRdos((current) =>
-        current.map((item) => (item.id === refreshedRdo.id ? refreshedRdo : item)),
+        current.map((item) =>
+          item.id === refreshedRdo.id ? refreshedRdo : item,
+        ),
       );
       if (viewRdo?.id === refreshedRdo.id) {
         setViewRdo(refreshedRdo);
@@ -1352,29 +1507,39 @@ export default function RdosPage() {
 
       if (result.signaturesReset) {
         toast.warning(
-          'Foto removida. As assinaturas do RDO foram invalidadas pela alteração do conteúdo.',
+          "Foto removida. As assinaturas do RDO foram invalidadas pela alteração do conteúdo.",
         );
       } else {
-        toast.success('Foto da atividade removida.');
+        toast.success("Foto da atividade removida.");
       }
     } catch (error) {
       if (!isCurrent()) return;
-      logger.error('Erro ao remover foto da atividade do RDO:', error);
-      toast.error(getApiErrorMessage(error) || 'Não foi possível remover a foto da atividade.');
+      logger.error("Erro ao remover foto da atividade do RDO:", error);
+      toast.error(
+        getApiErrorMessage(error) ||
+          "Não foi possível remover a foto da atividade.",
+      );
     }
   };
 
   const addOcorrencia = () =>
     setForm((f) => ({
       ...f,
-      ocorrencias: [...f.ocorrencias, withRdoRowKey({ tipo: 'outro', descricao: '' })],
+      ocorrencias: [
+        ...f.ocorrencias,
+        withRdoRowKey({ tipo: "outro", descricao: "" }),
+      ],
     }));
   const removeOcorrencia = (i: number) =>
     setForm((f) => ({
       ...f,
       ocorrencias: f.ocorrencias.filter((_, idx) => idx !== i),
     }));
-  const updateOcorrencia = (i: number, field: keyof OcorrenciaItem, value: string) =>
+  const updateOcorrencia = (
+    i: number,
+    field: keyof OcorrenciaItem,
+    value: string,
+  ) =>
     setForm((f) => {
       const arr = [...f.ocorrencias];
       arr[i] = { ...arr[i], [field]: value } as RdoOcorrenciaItem;
@@ -1385,31 +1550,42 @@ export default function RdosPage() {
     if (!activeCompanyId || !tenantPageIsolation.isActiveCompany(rdo.company_id)) {
       return;
     }
-    const operation = tenantPageIsolation.beginOperation(`print:${rdo.id}`, activeCompanyId);
+    const operation = tenantPageIsolation.beginOperation(
+      `print:${rdo.id}`,
+      activeCompanyId,
+    );
     const isCurrent = () => tenantPageIsolation.isOperationCurrent(operation);
     void (async () => {
       try {
         if (!isCurrent()) return;
         const access = await rdosService.getPdfAccess(rdo.id);
         if (!isCurrent()) return;
-        const disposition = resolveRdoPrintDisposition(rdo.status, rdo.pdf_file_key, access);
+        const disposition = resolveRdoPrintDisposition(
+          rdo.status,
+          rdo.pdf_file_key,
+          access,
+        );
 
-        if (disposition === 'stored-final') {
+        if (disposition === "stored-final") {
           if (access.message) toast.warning(access.message);
           const officialBlob = await rdosService.downloadPdf(rdo.id);
           if (!isCurrent()) return;
           const fileURL = URL.createObjectURL(officialBlob);
           openPdfForPrint(fileURL, () => {
             if (isCurrent()) {
-              toast.info('Pop-up bloqueado. Permita pop-ups para imprimir o PDF final do RDO.');
+              toast.info(
+                "Pop-up bloqueado. Permita pop-ups para imprimir o PDF final do RDO.",
+              );
             }
           });
           setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
           return;
         }
 
-        if (disposition === 'blocked') {
-          throw new Error('O RDO aprovado precisa do PDF final governado antes da impressão.');
+        if (disposition === "blocked") {
+          throw new Error(
+            "O RDO aprovado precisa do PDF final governado antes da impressão.",
+          );
         }
 
         const draftBlob = await rdosService.downloadDraftPdf(rdo.id);
@@ -1417,30 +1593,40 @@ export default function RdosPage() {
         const fileURL = URL.createObjectURL(draftBlob);
         openPdfForPrint(fileURL, () => {
           if (isCurrent()) {
-            toast.info('Pop-up bloqueado. Permita pop-ups para imprimir o PDF final do RDO.');
+            toast.info(
+              "Pop-up bloqueado. Permita pop-ups para imprimir o PDF final do RDO.",
+            );
           }
         });
         setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
       } catch (error) {
         if (!isCurrent()) return;
-        logger.error('Erro ao imprimir RDO:', error);
-        toast.error('Não foi possível preparar a impressão do RDO.');
+        logger.error("Erro ao imprimir RDO:", error);
+        toast.error("Não foi possível preparar a impressão do RDO.");
       }
     })();
   };
 
   const handleOpenGovernedPdf = useCallback(
     async (rdo: Rdo) => {
-      if (!activeCompanyId || !tenantPageIsolation.isActiveCompany(rdo.company_id)) {
+      if (
+        !activeCompanyId ||
+        !tenantPageIsolation.isActiveCompany(rdo.company_id)
+      ) {
         return;
       }
-      const operation = tenantPageIsolation.beginOperation(`open-pdf:${rdo.id}`, activeCompanyId);
+      const operation = tenantPageIsolation.beginOperation(
+        `open-pdf:${rdo.id}`,
+        activeCompanyId,
+      );
       const isCurrent = () => tenantPageIsolation.isOperationCurrent(operation);
       try {
         if (!isCurrent()) return;
-        toast.info('Preparando PDF final governado...');
+        toast.info("Preparando PDF final governado...");
         if (!canManageRdo && !rdo.pdf_file_key) {
-          toast.error('Você não tem permissão para emitir o PDF final deste RDO.');
+          toast.error(
+            "Você não tem permissão para emitir o PDF final deste RDO.",
+          );
           return;
         }
 
@@ -1451,13 +1637,15 @@ export default function RdosPage() {
         if (!isCurrent()) return;
         if (!access) {
           toast.error(
-            'O RDO precisa estar aprovado e assinado pelo responsável e engenheiro antes da emissão final.',
+            "O RDO precisa estar aprovado e assinado pelo responsável e engenheiro antes da emissão final.",
           );
           return;
         }
 
         if (!hasStoredRdoFinalPdf(access)) {
-          toast.error('O RDO ainda não possui PDF final governado disponível.');
+          toast.error(
+            "O RDO ainda não possui PDF final governado disponível.",
+          );
           return;
         }
 
@@ -1468,37 +1656,46 @@ export default function RdosPage() {
         const opened = openPdfBlobInNewTab(fileUrl, () => {
           if (isCurrent()) {
             toast.error(
-              'Não foi possível abrir o PDF final em uma nova janela. Permita pop-ups para continuar.',
+              "Não foi possível abrir o PDF final em uma nova janela. Permita pop-ups para continuar.",
             );
           }
         });
         if (!opened) return;
       } catch (error) {
         if (!isCurrent()) return;
-        logger.error('Erro ao emitir/abrir PDF final do RDO:', error);
-        toast.error('Não foi possível emitir ou abrir o PDF final do RDO.');
+        logger.error("Erro ao emitir/abrir PDF final do RDO:", error);
+        toast.error("Não foi possível emitir ou abrir o PDF final do RDO.");
       }
     },
-    [activeCompanyId, canManageRdo, issueGovernedPdf, getGovernedPdfAccess, tenantPageIsolation],
+    [
+      activeCompanyId,
+      canManageRdo,
+      issueGovernedPdf,
+      getGovernedPdfAccess,
+      tenantPageIsolation,
+    ],
   );
 
   const handleSign = async () => {
     if (!signModal) return;
     if (!tenantPageIsolation.isActiveCompany(signModal.rdo.company_id)) return;
     if (!canManageRdo) {
-      toast.error('Você não tem permissão para assinar RDOs.');
+      toast.error("Você não tem permissão para assinar RDOs.");
       return;
     }
-    if (signModal.rdo.status === 'rascunho') {
-      toast.error('Envie o RDO para revisão antes de coletar assinaturas.');
+    if (signModal.rdo.status === "rascunho") {
+      toast.error("Envie o RDO para revisão antes de coletar assinaturas.");
       return;
     }
-    const cpfDigits = signForm.cpf.replace(/\D/g, '');
+    const cpfDigits = signForm.cpf.replace(/\D/g, "");
     if (!signForm.nome || cpfDigits.length !== 11) {
-      toast.error('Preencha nome e CPF.');
+      toast.error("Preencha nome e CPF.");
       return;
     }
-    const normalizedCpf = cpfDigits.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
+    const normalizedCpf = cpfDigits.replace(
+      /^(\d{3})(\d{3})(\d{3})(\d{2})$/,
+      "$1.$2.$3-$4",
+    );
     if (!activeCompanyId) return;
     const signingRdoId = signModal.rdo.id;
     const signingType = signModal.tipo;
@@ -1518,13 +1715,13 @@ export default function RdosPage() {
       if (!isCurrent()) return;
       setRdos((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
       if (viewRdo?.id === updated.id) setViewRdo(updated);
-      toast.success('RDO assinado com sucesso!');
+      toast.success("RDO assinado com sucesso!");
       setSignModal(null);
-      setSignForm({ nome: '', cpf: '', tipo: 'responsavel' });
+      setSignForm({ nome: "", cpf: "", tipo: "responsavel" });
     } catch (error) {
       if (!isCurrent()) return;
-      logger.error('Erro ao assinar RDO:', error);
-      toast.error(getApiErrorMessage(error) || 'Erro ao assinar RDO.');
+      logger.error("Erro ao assinar RDO:", error);
+      toast.error(getApiErrorMessage(error) || "Erro ao assinar RDO.");
     } finally {
       if (isCurrent()) setSigning(false);
     }
@@ -1534,7 +1731,7 @@ export default function RdosPage() {
     if (!emailModal) return;
     if (!tenantPageIsolation.isActiveCompany(emailModal.company_id)) return;
     if (!canManageRdo) {
-      toast.error('Você não tem permissão para enviar RDOs por e-mail.');
+      toast.error("Você não tem permissão para enviar RDOs por e-mail.");
       return;
     }
     const emails = emailTo
@@ -1542,12 +1739,15 @@ export default function RdosPage() {
       .map((e) => e.trim())
       .filter(Boolean);
     if (emails.length === 0) {
-      toast.error('Informe pelo menos um e-mail.');
+      toast.error("Informe pelo menos um e-mail.");
       return;
     }
     if (!activeCompanyId) return;
     const emailRdoId = emailModal.id;
-    const operation = tenantPageIsolation.beginOperation(`email:${emailRdoId}`, activeCompanyId);
+    const operation = tenantPageIsolation.beginOperation(
+      `email:${emailRdoId}`,
+      activeCompanyId,
+    );
     const isCurrent = () => tenantPageIsolation.isOperationCurrent(operation);
     if (!isCurrent()) return;
     setSendingEmail(true);
@@ -1556,7 +1756,8 @@ export default function RdosPage() {
       if (!isCurrent()) return;
       if (!hasStoredRdoFinalPdf(access)) {
         toast.info(
-          access.message || 'Emita o PDF final governado antes de enviar este RDO por e-mail.',
+          access.message ||
+            "Emita o PDF final governado antes de enviar este RDO por e-mail.",
         );
         return;
       }
@@ -1572,10 +1773,10 @@ export default function RdosPage() {
       if (!isCurrent()) return;
       toast.success(result.message);
       setEmailModal(null);
-      setEmailTo('');
+      setEmailTo("");
     } catch (error) {
       if (!isCurrent()) return;
-      toast.error(getApiErrorMessage(error) || 'Erro ao enviar e-mail.');
+      toast.error(getApiErrorMessage(error) || "Erro ao enviar e-mail.");
     } finally {
       if (isCurrent()) setSendingEmail(false);
     }
@@ -1583,18 +1784,21 @@ export default function RdosPage() {
 
   const handleExportExcel = async () => {
     if (!activeCompanyId) return;
-    const operation = tenantPageIsolation.beginOperation('export:excel', activeCompanyId);
+    const operation = tenantPageIsolation.beginOperation(
+      "export:excel",
+      activeCompanyId,
+    );
     const isCurrent = () => tenantPageIsolation.isOperationCurrent(operation);
     try {
       await exportCurrentRdoExcel({
-        url: '/rdos/export/excel',
-        filename: 'rdos.xlsx',
+        url: "/rdos/export/excel",
+        filename: "rdos.xlsx",
         isCurrent,
       });
     } catch (error) {
       if (!isCurrent()) return;
-      logger.error('Erro ao exportar RDOs para Excel:', error);
-      toast.error('Não foi possível exportar os RDOs para Excel.');
+      logger.error("Erro ao exportar RDOs para Excel:", error);
+      toast.error("Não foi possível exportar os RDOs para Excel.");
     }
   };
 
@@ -1649,33 +1853,33 @@ export default function RdosPage() {
         }
         metrics={[
           {
-            label: 'Total de RDOs',
+            label: "Total de RDOs",
             value: summary.total,
-            note: 'Registros visíveis no recorte atual.',
+            note: "Registros visíveis no recorte atual.",
           },
           {
-            label: 'Rascunhos',
+            label: "Rascunhos",
             value: summary.rascunho,
-            note: 'Pendentes de envio ou revisão final.',
-            tone: 'warning',
+            note: "Pendentes de envio ou revisão final.",
+            tone: "warning",
           },
           {
-            label: 'Enviados',
+            label: "Enviados",
             value: summary.enviado,
-            note: 'Aguardando leitura e decisão.',
-            tone: 'primary',
+            note: "Aguardando leitura e decisão.",
+            tone: "primary",
           },
           {
-            label: 'Aprovados',
+            label: "Aprovados",
             value: summary.aprovado,
-            note: 'Com ciclo operacional concluído.',
-            tone: 'success',
+            note: "Com ciclo operacional concluído.",
+            tone: "success",
           },
           {
-            label: 'Cancelados',
+            label: "Cancelados",
             value: summary.cancelado,
-            note: 'Registros encerrados sem emissão.',
-            tone: 'danger',
+            note: "Registros encerrados sem emissão.",
+            tone: "danger",
           },
         ]}
         toolbarTitle="Base de RDOs"
@@ -1692,7 +1896,7 @@ export default function RdosPage() {
                   setSearch(e.target.value);
                   setPage(1);
                 }}
-                className={cn(inputClassName, 'w-full pl-9')}
+                className={cn(inputClassName, "w-full pl-9")}
               />
             </div>
             <select
@@ -1702,7 +1906,7 @@ export default function RdosPage() {
                 setFilterStatus(e.target.value);
                 setPage(1);
               }}
-              className={cn(inputClassName, 'w-full')}
+              className={cn(inputClassName, "w-full")}
             >
               <option value="">Todos os status</option>
               <option value="rascunho">Rascunho</option>
@@ -1717,7 +1921,7 @@ export default function RdosPage() {
                 setFilterSiteId(e.target.value);
                 setPage(1);
               }}
-              className={cn(inputClassName, 'w-full')}
+              className={cn(inputClassName, "w-full")}
             >
               <option value="">Todas as obras</option>
               {sites.map((s) => (
@@ -1733,7 +1937,7 @@ export default function RdosPage() {
                 setFilterDataInicio(e.target.value);
                 setPage(1);
               }}
-              className={cn(inputClassName, 'w-full')}
+              className={cn(inputClassName, "w-full")}
               title="Data início"
             />
             <input
@@ -1743,7 +1947,7 @@ export default function RdosPage() {
                 setFilterDataFim(e.target.value);
                 setPage(1);
               }}
-              className={cn(inputClassName, 'w-full')}
+              className={cn(inputClassName, "w-full")}
               title="Data fim"
             />
           </div>
@@ -1770,7 +1974,9 @@ export default function RdosPage() {
             />
           ) : null}
 
-          {loading ? <InlineLoadingState label="Atualizando RDOs..." /> : null}
+          {loading ? (
+            <InlineLoadingState label="Atualizando RDOs..." />
+          ) : null}
 
           {loading && filteredRdos.length === 0 ? null : filteredRdos.length === 0 ? (
             <div className="p-6">
@@ -1778,15 +1984,18 @@ export default function RdosPage() {
                 title="Nenhum RDO encontrado"
                 description={
                   deferredSearch
-                    ? 'Nenhum resultado corresponde ao filtro aplicado.'
-                    : 'Ainda não existem RDOs registrados para este tenant.'
+                    ? "Nenhum resultado corresponde ao filtro aplicado."
+                    : "Ainda não existem RDOs registrados para este tenant."
                 }
                 action={
                   !deferredSearch && canManageRdo ? (
                     <button
                       type="button"
                       onClick={handleOpenCreate}
-                      className={cn(buttonVariants(), 'inline-flex items-center')}
+                      className={cn(
+                        buttonVariants(),
+                        "inline-flex items-center",
+                      )}
                     >
                       <Plus className="mr-2 h-4 w-4" />
                       Novo RDO
@@ -1801,263 +2010,210 @@ export default function RdosPage() {
               getKey={(rdo) => rdo.id}
               mobileClassName="grid min-w-0 gap-3 p-3"
               desktop={() => (
-                <Table className="min-w-[980px]" aria-label="RDOs em tabela">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Número</TableHead>
-                      <TableHead>Data</TableHead>
-                      <TableHead>Obra/Setor</TableHead>
-                      <TableHead>Responsável</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Trabalhadores</TableHead>
-                      <TableHead>Acidente</TableHead>
-                      <TableHead className="text-right">Ações</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {filteredRdos.map((rdo) => {
-                      const statusTransitions = getAllowedStatusTransitions(rdo);
-                      return (
-                        <TableRow key={rdo.id}>
-                          <TableCell className="font-mono text-sm font-medium text-[var(--ds-color-action-primary)]">
-                            {rdo.numero}
-                          </TableCell>
-                          <TableCell className="text-sm">
-                            {safeToLocaleDateString(rdo.data, 'pt-BR', undefined, '—')}
-                          </TableCell>
-                          <TableCell className="text-sm">{rdo.site?.nome ?? '—'}</TableCell>
-                          <TableCell className="text-sm">{rdo.responsavel?.nome ?? '—'}</TableCell>
-                          <TableCell>
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${RDO_STATUS_COLORS[rdo.status] ?? 'border-[color:var(--ds-color-text-secondary)]/30 bg-[color:var(--ds-color-text-secondary)]/12 text-[var(--ds-color-text-secondary)]'}`}
-                              >
-                                {RDO_STATUS_LABEL[rdo.status] ?? rdo.status}
-                              </span>
-                              {canManageRdo && statusTransitions.length > 0 && (
-                                <select
-                                  aria-label="Mover status do RDO"
-                                  value=""
-                                  onChange={(e) => {
-                                    if (e.target.value) handleStatusChange(rdo.id, e.target.value);
-                                  }}
-                                  className="rounded border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-1 py-0.5 text-xs text-[var(--ds-color-text-secondary)]"
-                                >
-                                  <option value="">Mover para...</option>
-                                  {statusTransitions.map((s) => (
-                                    <option key={s} value={s}>
-                                      {RDO_STATUS_LABEL[s]}
-                                    </option>
-                                  ))}
-                                </select>
-                              )}
-                            </div>
-                          </TableCell>
-                          <TableCell className="text-sm">
-                            {totalTrabalhadores(rdo) > 0 ? (
-                              <span className="font-medium">{totalTrabalhadores(rdo)}</span>
-                            ) : (
-                              <span className="text-[var(--ds-color-text-secondary)]">—</span>
-                            )}
-                          </TableCell>
-                          <TableCell>
-                            {rdo.houve_acidente ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-[color:var(--ds-color-danger)]/10 px-2 py-0.5 text-xs font-medium text-[var(--ds-color-danger)]">
-                                <AlertTriangle className="h-3 w-3" /> Sim
-                              </span>
-                            ) : (
-                              <span className="text-xs text-[var(--ds-color-text-secondary)]">
-                                Não
-                              </span>
-                            )}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <div className="flex items-center justify-end gap-1">
+            <Table className="min-w-[980px]" aria-label="RDOs em tabela">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Número</TableHead>
+                  <TableHead>Data</TableHead>
+                  <TableHead>Obra/Setor</TableHead>
+                  <TableHead>Responsável</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Trabalhadores</TableHead>
+                  <TableHead>Acidente</TableHead>
+                  <TableHead className="text-right">Ações</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredRdos.map((rdo) => {
+                  const statusTransitions = getAllowedStatusTransitions(rdo);
+                  return (
+                    <TableRow key={rdo.id}>
+                      <TableCell className="font-mono text-sm font-medium text-[var(--ds-color-action-primary)]">
+                        {rdo.numero}
+                      </TableCell>
+                      <TableCell className="text-sm">
+                        {safeToLocaleDateString(
+                          rdo.data,
+                          "pt-BR",
+                          undefined,
+                          "—",
+                        )}
+                      </TableCell>
+                      <TableCell className="text-sm">
+                        {rdo.site?.nome ?? "—"}
+                      </TableCell>
+                      <TableCell className="text-sm">
+                        {rdo.responsavel?.nome ?? "—"}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${RDO_STATUS_COLORS[rdo.status] ?? "border-[color:var(--ds-color-text-secondary)]/30 bg-[color:var(--ds-color-text-secondary)]/12 text-[var(--ds-color-text-secondary)]"}`}
+                          >
+                            {RDO_STATUS_LABEL[rdo.status] ?? rdo.status}
+                          </span>
+                          {canManageRdo && statusTransitions.length > 0 && (
+                            <select
+                              aria-label="Mover status do RDO"
+                              value=""
+                              onChange={(e) => {
+                                if (e.target.value)
+                                  handleStatusChange(rdo.id, e.target.value);
+                              }}
+                              className="rounded border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-1 py-0.5 text-xs text-[var(--ds-color-text-secondary)]"
+                            >
+                              <option value="">Mover para...</option>
+                              {statusTransitions.map((s) => (
+                                <option key={s} value={s}>
+                                  {RDO_STATUS_LABEL[s]}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-sm">
+                        {totalTrabalhadores(rdo) > 0 ? (
+                          <span className="font-medium">
+                            {totalTrabalhadores(rdo)}
+                          </span>
+                        ) : (
+                          <span className="text-[var(--ds-color-text-secondary)]">
+                            —
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {rdo.houve_acidente ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[color:var(--ds-color-danger)]/10 px-2 py-0.5 text-xs font-medium text-[var(--ds-color-danger)]">
+                            <AlertTriangle className="h-3 w-3" /> Sim
+                          </span>
+                        ) : (
+                          <span className="text-xs text-[var(--ds-color-text-secondary)]">
+                            Não
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            data-offline-action="read"
+                            onClick={() => {
+                              if (
+                                tenantPageIsolation.isActiveCompany(
+                                  rdo.company_id,
+                                )
+                              ) {
+                                setViewRdo(rdo);
+                              }
+                            }}
+                            title="Visualizar"
+                            aria-label={`Visualizar RDO ${rdo.numero}`}
+                          >
+                            <Eye className="h-4 w-4" />
+                          </Button>
+                          {canManageRdo ? (
+                            <>
                               <Button
                                 type="button"
                                 size="icon"
                                 variant="ghost"
-                                data-offline-action="read"
-                                onClick={() => {
-                                  if (tenantPageIsolation.isActiveCompany(rdo.company_id)) {
-                                    setViewRdo(rdo);
-                                  }
-                                }}
-                                title="Visualizar"
-                                aria-label={`Visualizar RDO ${rdo.numero}`}
+                                data-offline-action="write"
+                                onClick={() => handleOpenEdit(rdo)}
+                                className={cn(
+                                  "",
+                                  (rdo.pdf_file_key ||
+                                    rdo.status === "cancelado") &&
+                                    "opacity-40",
+                                )}
+                                aria-label={`Editar RDO ${rdo.numero}`}
+                                title={
+                                  rdo.status === "cancelado"
+                                    ? "RDO cancelado: edição bloqueada"
+                                    : rdo.pdf_file_key
+                                      ? "RDO com PDF final: edição bloqueada"
+                                      : "Editar"
+                                }
                               >
-                                <Eye className="h-4 w-4" />
+                                <Pencil className="h-4 w-4" />
                               </Button>
-                              {canManageRdo ? (
-                                <>
-                                  <Button
-                                    type="button"
-                                    size="icon"
-                                    variant="ghost"
-                                    data-offline-action="write"
-                                    onClick={() => handleOpenEdit(rdo)}
-                                    className={cn(
-                                      '',
-                                      (rdo.pdf_file_key || rdo.status === 'cancelado') &&
-                                        'opacity-40',
-                                    )}
-                                    aria-label={`Editar RDO ${rdo.numero}`}
-                                    title={
-                                      rdo.status === 'cancelado'
-                                        ? 'RDO cancelado: edição bloqueada'
-                                        : rdo.pdf_file_key
-                                          ? 'RDO com PDF final: edição bloqueada'
-                                          : 'Editar'
-                                    }
-                                  >
-                                    <Pencil className="h-4 w-4" />
-                                  </Button>
-                                  <Button
-                                    type="button"
-                                    size="icon"
-                                    variant="ghost"
-                                    data-offline-action="write"
-                                    onClick={() => {
-                                      if (rdo.status === 'aprovado' || rdo.status === 'cancelado') {
-                                        toast.error(
-                                          'RDO aprovado ou cancelado não pode ser excluído.',
-                                        );
-                                        return;
-                                      }
-                                      handleDelete(rdo.id);
-                                    }}
-                                    className={cn(
-                                      'text-[var(--ds-color-text-secondary)] hover:bg-[color:var(--ds-color-danger)]/10 hover:text-[var(--ds-color-danger)]',
-                                      (rdo.status === 'aprovado' || rdo.status === 'cancelado') &&
-                                        'opacity-40',
-                                    )}
-                                    aria-label={`Excluir RDO ${rdo.numero}`}
-                                    title={
-                                      rdo.status === 'aprovado' || rdo.status === 'cancelado'
-                                        ? 'RDO aprovado ou cancelado não pode ser excluído'
-                                        : 'Excluir'
-                                    }
-                                  >
-                                    <Trash2 className="h-4 w-4" />
-                                  </Button>
-                                </>
-                              ) : null}
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                data-offline-action="write"
+                                onClick={() => {
+                                  if (
+                                    rdo.status === "aprovado" ||
+                                    rdo.status === "cancelado"
+                                  ) {
+                                    toast.error(
+                                      "RDO aprovado ou cancelado não pode ser excluído.",
+                                    );
+                                    return;
+                                  }
+                                  handleDelete(rdo.id);
+                                }}
+                                className={cn(
+                                  "text-[var(--ds-color-text-secondary)] hover:bg-[color:var(--ds-color-danger)]/10 hover:text-[var(--ds-color-danger)]",
+                                  (rdo.status === "aprovado" ||
+                                    rdo.status === "cancelado") &&
+                                    "opacity-40",
+                                )}
+                                aria-label={`Excluir RDO ${rdo.numero}`}
+                                title={
+                                  rdo.status === "aprovado" ||
+                                  rdo.status === "cancelado"
+                                    ? "RDO aprovado ou cancelado não pode ser excluído"
+                                    : "Excluir"
+                                }
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </>
+                          ) : null}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
               )}
               mobile={(rdo) => {
                 const statusTransitions = getAllowedStatusTransitions(rdo);
-                const deletionBlocked = rdo.status === 'aprovado' || rdo.status === 'cancelado';
-                const editBlocked = Boolean(rdo.pdf_file_key) || rdo.status === 'cancelado';
+                const deletionBlocked = rdo.status === "aprovado" || rdo.status === "cancelado";
+                const editBlocked = Boolean(rdo.pdf_file_key) || rdo.status === "cancelado";
                 return (
-                  <article
-                    className="min-w-0 rounded-[var(--ds-radius-lg)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] p-4 shadow-sm"
-                    aria-label={`RDO ${rdo.numero}`}
-                  >
+                  <article className="min-w-0 rounded-[var(--ds-radius-lg)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] p-4 shadow-sm" aria-label={`RDO ${rdo.numero}`}>
                     <div className="flex min-w-0 items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="font-mono text-sm font-semibold text-[var(--ds-color-action-primary)]">
-                          {rdo.numero}
-                        </p>
-                        <h3 className="mt-1 truncate font-semibold text-[var(--ds-color-text-primary)]">
-                          {rdo.site?.nome ?? 'Obra não informada'}
-                        </h3>
+                        <p className="font-mono text-sm font-semibold text-[var(--ds-color-action-primary)]">{rdo.numero}</p>
+                        <h3 className="mt-1 truncate font-semibold text-[var(--ds-color-text-primary)]">{rdo.site?.nome ?? "Obra não informada"}</h3>
                       </div>
-                      <span
-                        className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium ${RDO_STATUS_COLORS[rdo.status] ?? 'border-[color:var(--ds-color-text-secondary)]/30 bg-[color:var(--ds-color-text-secondary)]/12 text-[var(--ds-color-text-secondary)]'}`}
-                      >
+                      <span className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium ${RDO_STATUS_COLORS[rdo.status] ?? "border-[color:var(--ds-color-text-secondary)]/30 bg-[color:var(--ds-color-text-secondary)]/12 text-[var(--ds-color-text-secondary)]"}`}>
                         {RDO_STATUS_LABEL[rdo.status] ?? rdo.status}
                       </span>
                     </div>
                     <dl className="mt-4 grid min-w-0 grid-cols-2 gap-3 text-sm">
-                      <div>
-                        <dt className="text-xs text-[var(--ds-color-text-secondary)]">Data</dt>
-                        <dd>{safeToLocaleDateString(rdo.data, 'pt-BR', undefined, '—')}</dd>
-                      </div>
-                      <div className="min-w-0">
-                        <dt className="text-xs text-[var(--ds-color-text-secondary)]">
-                          Responsável
-                        </dt>
-                        <dd className="truncate">{rdo.responsavel?.nome ?? '—'}</dd>
-                      </div>
-                      <div>
-                        <dt className="text-xs text-[var(--ds-color-text-secondary)]">
-                          Trabalhadores
-                        </dt>
-                        <dd>{totalTrabalhadores(rdo) || '—'}</dd>
-                      </div>
-                      <div>
-                        <dt className="text-xs text-[var(--ds-color-text-secondary)]">Acidente</dt>
-                        <dd
-                          className={
-                            rdo.houve_acidente ? 'font-medium text-[var(--ds-color-danger)]' : ''
-                          }
-                        >
-                          {rdo.houve_acidente ? 'Sim' : 'Não'}
-                        </dd>
-                      </div>
+                      <div><dt className="text-xs text-[var(--ds-color-text-secondary)]">Data</dt><dd>{safeToLocaleDateString(rdo.data, "pt-BR", undefined, "—")}</dd></div>
+                      <div className="min-w-0"><dt className="text-xs text-[var(--ds-color-text-secondary)]">Responsável</dt><dd className="truncate">{rdo.responsavel?.nome ?? "—"}</dd></div>
+                      <div><dt className="text-xs text-[var(--ds-color-text-secondary)]">Trabalhadores</dt><dd>{totalTrabalhadores(rdo) || "—"}</dd></div>
+                      <div><dt className="text-xs text-[var(--ds-color-text-secondary)]">Acidente</dt><dd className={rdo.houve_acidente ? "font-medium text-[var(--ds-color-danger)]" : ""}>{rdo.houve_acidente ? "Sim" : "Não"}</dd></div>
                     </dl>
                     {canManageRdo && statusTransitions.length > 0 ? (
-                      <select
-                        aria-label={`Mover status do RDO ${rdo.numero}`}
-                        value=""
-                        onChange={(event) =>
-                          event.target.value && handleStatusChange(rdo.id, event.target.value)
-                        }
-                        className="mt-4 min-h-11 w-full rounded-md border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 text-sm"
-                      >
+                      <select aria-label={`Mover status do RDO ${rdo.numero}`} value="" onChange={(event) => event.target.value && handleStatusChange(rdo.id, event.target.value)} className="mt-4 min-h-11 w-full rounded-md border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 text-sm">
                         <option value="">Mover para...</option>
-                        {statusTransitions.map((status) => (
-                          <option key={status} value={status}>
-                            {RDO_STATUS_LABEL[status]}
-                          </option>
-                        ))}
+                        {statusTransitions.map((status) => <option key={status} value={status}>{RDO_STATUS_LABEL[status]}</option>)}
                       </select>
                     ) : null}
-                    <div
-                      className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3"
-                      aria-label={`Ações do RDO ${rdo.numero}`}
-                    >
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="min-h-11"
-                        data-offline-action="read"
-                        onClick={() =>
-                          tenantPageIsolation.isActiveCompany(rdo.company_id) && setViewRdo(rdo)
-                        }
-                      >
-                        <Eye className="h-4 w-4" /> Visualizar
-                      </Button>
-                      {canManageRdo ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          className="min-h-11"
-                          data-offline-action="write"
-                          disabled={editBlocked}
-                          onClick={() => handleOpenEdit(rdo)}
-                        >
-                          <Pencil className="h-4 w-4" /> Editar
-                        </Button>
-                      ) : null}
-                      {canManageRdo ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          className="min-h-11 text-[var(--ds-color-danger)]"
-                          data-offline-action="write"
-                          disabled={deletionBlocked}
-                          onClick={() => handleDelete(rdo.id)}
-                        >
-                          <Trash2 className="h-4 w-4" /> Excluir
-                        </Button>
-                      ) : null}
+                    <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3" aria-label={`Ações do RDO ${rdo.numero}`}>
+                      <Button type="button" variant="outline" className="min-h-11" data-offline-action="read" onClick={() => tenantPageIsolation.isActiveCompany(rdo.company_id) && setViewRdo(rdo)}><Eye className="h-4 w-4" /> Visualizar</Button>
+                      {canManageRdo ? <Button type="button" variant="outline" className="min-h-11" data-offline-action="write" disabled={editBlocked} onClick={() => handleOpenEdit(rdo)}><Pencil className="h-4 w-4" /> Editar</Button> : null}
+                      {canManageRdo ? <Button type="button" variant="outline" className="min-h-11 text-[var(--ds-color-danger)]" data-offline-action="write" disabled={deletionBlocked} onClick={() => handleDelete(rdo.id)}><Trash2 className="h-4 w-4" /> Excluir</Button> : null}
                     </div>
                   </article>
                 );
@@ -2132,23 +2288,27 @@ export default function RdosPage() {
         onCancelRdo={handleCancelRdo}
         onOpenSign={(rdo) => {
           if (rdo.pdf_file_key) {
-            toast.error('RDO com PDF final emitido esta bloqueado para novas assinaturas.');
+            toast.error(
+              "RDO com PDF final emitido esta bloqueado para novas assinaturas.",
+            );
             return;
           }
-          if (rdo.status === 'rascunho') {
-            toast.error('Envie o RDO para revisão antes de coletar assinaturas.');
+          if (rdo.status === "rascunho") {
+            toast.error(
+              "Envie o RDO para revisão antes de coletar assinaturas.",
+            );
             return;
           }
-          if (rdo.status === 'cancelado') {
-            toast.error('RDO cancelado não pode ser assinado.');
+          if (rdo.status === "cancelado") {
+            toast.error("RDO cancelado não pode ser assinado.");
             return;
           }
-          setSignModal({ rdo, tipo: 'responsavel' });
-          setSignForm({ nome: '', cpf: '', tipo: 'responsavel' });
+          setSignModal({ rdo, tipo: "responsavel" });
+          setSignForm({ nome: "", cpf: "", tipo: "responsavel" });
         }}
         onOpenEmail={(rdo) => {
           setEmailModal(rdo);
-          setEmailTo('');
+          setEmailTo("");
         }}
         onChangeStatus={handleStatusChange}
       />
@@ -2180,10 +2340,7 @@ export default function RdosPage() {
         >
           <div className="w-full max-w-sm rounded-2xl border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] shadow-[var(--ds-shadow-lg)]">
             <div className="flex items-center justify-between border-b border-[var(--ds-color-border-subtle)] px-5 py-4">
-              <h2
-                id="rdo-delete-title"
-                className="text-base font-semibold text-[var(--ds-color-text-primary)]"
-              >
+              <h2 id="rdo-delete-title" className="text-base font-semibold text-[var(--ds-color-text-primary)]">
                 Excluir RDO
               </h2>
               <button
@@ -2192,9 +2349,7 @@ export default function RdosPage() {
                 onClick={() => setDeleteConfirmId(null)}
                 className="rounded-lg p-1.5 text-[var(--ds-color-text-secondary)] hover:bg-[color:var(--ds-color-surface-muted)]"
               >
-                <span aria-hidden="true" className="text-lg leading-none">
-                  ×
-                </span>
+                <span aria-hidden="true" className="text-lg leading-none">×</span>
               </button>
             </div>
             <div className="p-5">
@@ -2235,31 +2390,20 @@ export default function RdosPage() {
         >
           <div className="w-full max-w-sm rounded-2xl border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] shadow-[var(--ds-shadow-lg)]">
             <div className="flex items-center justify-between border-b border-[var(--ds-color-border-subtle)] px-5 py-4">
-              <h2
-                id="rdo-cancel-title"
-                className="text-base font-semibold text-[var(--ds-color-text-primary)]"
-              >
+              <h2 id="rdo-cancel-title" className="text-base font-semibold text-[var(--ds-color-text-primary)]">
                 Cancelar RDO
               </h2>
               <button
                 type="button"
                 aria-label="Fechar"
-                onClick={() => {
-                  setCancelTarget(null);
-                  setCancelReason('');
-                }}
+                onClick={() => { setCancelTarget(null); setCancelReason(""); }}
                 className="rounded-lg p-1.5 text-[var(--ds-color-text-secondary)] hover:bg-[color:var(--ds-color-surface-muted)]"
               >
-                <span aria-hidden="true" className="text-lg leading-none">
-                  ×
-                </span>
+                <span aria-hidden="true" className="text-lg leading-none">×</span>
               </button>
             </div>
             <div className="p-5">
-              <label
-                htmlFor="rdo-cancel-reason"
-                className="mb-2 block text-sm font-semibold text-[var(--ds-color-text-primary)]"
-              >
+              <label htmlFor="rdo-cancel-reason" className="mb-2 block text-sm font-semibold text-[var(--ds-color-text-primary)]">
                 Motivo do cancelamento <span className="text-[var(--ds-color-danger)]">*</span>
               </label>
               <textarea
@@ -2275,10 +2419,7 @@ export default function RdosPage() {
             <div className="flex justify-end gap-3 border-t border-[var(--ds-color-border-subtle)] px-5 py-4">
               <button
                 type="button"
-                onClick={() => {
-                  setCancelTarget(null);
-                  setCancelReason('');
-                }}
+                onClick={() => { setCancelTarget(null); setCancelReason(""); }}
                 className="rounded-xl border border-[var(--ds-color-border-default)] px-4 py-2 text-sm font-semibold text-[var(--ds-color-text-primary)] hover:bg-[color:var(--ds-color-surface-muted)]/40"
               >
                 Voltar
@@ -2289,7 +2430,7 @@ export default function RdosPage() {
                 onClick={() => void confirmCancelRdo()}
                 className="rounded-xl bg-[var(--ds-color-warning)] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {isCancelling ? 'Cancelando…' : 'Confirmar cancelamento'}
+                {isCancelling ? "Cancelando…" : "Confirmar cancelamento"}
               </button>
             </div>
           </div>
