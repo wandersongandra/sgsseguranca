@@ -44,6 +44,22 @@ describe('redis.provider', () => {
     expect(plaintext).not.toContain('secret');
   });
 
+  it('não compartilha cliente com e sem timeout de comando', () => {
+    const connection = {
+      source: 'url' as const,
+      url: 'redis://redis.example.com:6379',
+      host: 'redis.example.com',
+      port: 6379,
+    };
+
+    const withTimeout = buildRedisConnectionCacheKey(connection, 3000);
+    const withoutTimeout = buildRedisConnectionCacheKey(connection);
+
+    expect(withTimeout).not.toBe(withoutTimeout);
+    expect(withTimeout).toContain('command-timeout:3000');
+    expect(withoutTimeout).toContain('command-timeout:none');
+  });
+
   it('não incorpora a credencial no identificador de conexão', () => {
     process.env.REDIS_CONNECTION_CACHE_KEY_SECRET = 'test-cache-key-secret';
     const first = buildRedisConnectionCacheKey({

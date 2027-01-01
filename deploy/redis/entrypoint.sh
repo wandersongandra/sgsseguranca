@@ -35,9 +35,19 @@ chown root:redis /run/redis/users.acl
 chmod 0440 /run/redis/users.acl
 unset REDIS_PASSWORD password_hash
 
+if [ "${REDIS_APPENDONLY:-yes}" = "no" ]; then
+  exec /usr/local/bin/docker-entrypoint.sh redis-server \
+    --aclfile /run/redis/users.acl \
+    --appendonly no \
+    --save "" \
+    --appendfsync everysec \
+    --maxmemory "${REDIS_MAXMEMORY:?REDIS_MAXMEMORY is required}" \
+    --maxmemory-policy "${REDIS_MAXMEMORY_POLICY:-noeviction}"
+fi
+
 exec /usr/local/bin/docker-entrypoint.sh redis-server \
   --aclfile /run/redis/users.acl \
-  --appendonly "${REDIS_APPENDONLY:-yes}" \
+  --appendonly yes \
   --appendfsync everysec \
   --maxmemory "${REDIS_MAXMEMORY:?REDIS_MAXMEMORY is required}" \
   --maxmemory-policy "${REDIS_MAXMEMORY_POLICY:-noeviction}"
