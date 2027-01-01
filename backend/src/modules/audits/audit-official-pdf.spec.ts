@@ -383,7 +383,7 @@ describe('audit-official-pdf', () => {
         id: 'aud-homolog-001',
         data_auditoria: '2026-12-20T00:00:00.000Z',
       }),
-    ).toBe('AUD-2026-51-AUDHOMOL');
+    ).toBe('AUD-2026-51-AUD-HOMO');
     expect(buildAuditPdfFilename('Auditoria interna SST', '2026-12-20')).toBe(
       'AUDITORIA_AUDITORIA-INTERNA-SST_20-12-2026.pdf',
     );

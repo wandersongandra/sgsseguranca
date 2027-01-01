@@ -1135,9 +1135,59 @@ describe('AuditsService', () => {
       expect(result.generated).toBe(true);
       expect(result.hasFinalPdf).toBe(true);
       expect(callOrder).toEqual(['download_logo', 'issue_token']);
+      const emittedDocumentCode = 'AUD-2026-16-AUDIT-GE';
+      expect(publicValidationGrantService.issueToken).toHaveBeenCalledWith(
+        expect.objectContaining({ code: emittedDocumentCode }),
+      );
+      expect(
+        documentGovernanceService.registerFinalDocument,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({ documentCode: emittedDocumentCode }),
+      );
       expect(update).toHaveBeenCalledWith(
         { id: 'audit-gen-1', pdf_file_key: IsNull() },
         expect.objectContaining({ pdf_file_hash: 'hash-gen' }),
+      );
+    });
+
+    it('emite e registra a auditoria com o código que já existe no registry', async () => {
+      const audit = readyAudit();
+      const emitted = readyAudit({
+        pdf_file_key:
+          'documents/company-1/audits/sites/site-1/audit-gen-1/a.pdf',
+      });
+      const storedDocumentCode = 'AUD-LEGACY-DO-NOT-REWRITE';
+      jest
+        .mocked(documentGovernanceService.getFinalDocumentCode)
+        .mockResolvedValue(storedDocumentCode);
+      tenantRepo.findOne
+        .mockResolvedValueOnce(audit)
+        .mockResolvedValueOnce(audit)
+        .mockResolvedValueOnce(emitted);
+      const update = jest.fn().mockResolvedValue({ affected: 1 });
+      const findOne = jest
+        .fn()
+        .mockResolvedValue({ id: 'audit-gen-1', row_version: 2 });
+      (
+        documentGovernanceService.registerFinalDocument as jest.Mock
+      ).mockImplementationOnce(async (input: RegisterFinalDocumentInput) => {
+        await input.persistEntityMetadata?.(
+          { getRepository: () => ({ update, findOne }) } as never,
+          'hash-gen',
+        );
+        return { hash: 'hash-gen', registryEntry: { id: 'reg-1' } };
+      });
+
+      const result = await service.generateFinalPdf('audit-gen-1', 'company-1');
+
+      expect(result.generated).toBe(true);
+      expect(publicValidationGrantService.issueToken).toHaveBeenCalledWith(
+        expect.objectContaining({ code: storedDocumentCode }),
+      );
+      expect(
+        documentGovernanceService.registerFinalDocument,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({ documentCode: storedDocumentCode }),
       );
     });
 

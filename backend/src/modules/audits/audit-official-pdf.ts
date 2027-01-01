@@ -223,10 +223,12 @@ export function buildAuditDocumentCode(
     ? new Date()
     : candidateDate;
   const calendar = getDocumentIsoCalendar(resolvedDate);
-  const reference = cleanWinAnsi(audit.id || audit.titulo)
-    .replace(/[^a-zA-Z0-9]/g, '')
-    .slice(0, 8)
-    .toUpperCase();
+  const reference = audit.id
+    ? audit.id.slice(0, 8).toUpperCase()
+    : cleanWinAnsi(audit.titulo)
+        .replace(/[^a-zA-Z0-9]/g, '')
+        .slice(0, 8)
+        .toUpperCase();
   return `AUD-${calendar?.isoYear ?? resolvedDate.getUTCFullYear()}-${String(
     calendar?.isoWeek ?? 1,
   ).padStart(2, '0')}-${reference || `${Date.now()}`.slice(-6)}`;
