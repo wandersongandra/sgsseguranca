@@ -25,12 +25,7 @@ import { StatusPill } from '@/components/ui/status-pill';
 import { InlineLoadingState } from '@/components/ui/state';
 import { InlineCallout } from '@/components/ui/inline-callout';
 import { useFormAutosave } from '@/hooks/useFormAutosave';
-import {
-  FormFieldGroup,
-  FormGrid,
-  FormPageLayout,
-  FormSection,
-} from '@/components/layout';
+import { FormFieldGroup, FormGrid, FormPageLayout, FormSection } from '@/components/layout';
 import { companiesService, type Company } from '@/services/companiesService';
 import {
   ARR_PROBABILITY_LABEL,
@@ -70,28 +65,20 @@ const arrSchema = z.object({
   data: z.string().min(1, 'Informe a data da análise rápida.'),
   turno: z.string().optional(),
   frente_trabalho: z.string().optional(),
-  atividade_principal: z
-    .string()
-    .min(5, 'Informe a atividade principal relacionada ao risco.'),
-  condicao_observada: z
-    .string()
-    .min(10, 'Descreva a condição observada em campo.'),
+  atividade_principal: z.string().min(5, 'Informe a atividade principal relacionada ao risco.'),
+  condicao_observada: z.string().min(10, 'Descreva a condição observada em campo.'),
   risco_identificado: z.string().min(10, 'Descreva o risco identificado.'),
   nivel_risco: z.enum(['baixo', 'medio', 'alto', 'critico']),
   probabilidade: z.enum(['baixa', 'media', 'alta']),
   severidade: z.enum(['leve', 'moderada', 'grave', 'critica']),
-  controles_imediatos: z
-    .string()
-    .min(10, 'Descreva os controles imediatos definidos.'),
+  controles_imediatos: z.string().min(10, 'Descreva os controles imediatos definidos.'),
   acao_recomendada: z.string().optional(),
   epi_epc_aplicaveis: z.string().optional(),
   observacoes: z.string().optional(),
   company_id: z.string().min(1, 'Selecione uma empresa.'),
   site_id: z.string().min(1, 'Selecione um site.'),
   responsavel_id: z.string().min(1, 'Selecione o responsável.'),
-  participants: z
-    .array(z.string())
-    .min(1, 'Selecione pelo menos um participante.'),
+  participants: z.array(z.string()).min(1, 'Selecione pelo menos um participante.'),
 });
 
 type ArrFormData = z.infer<typeof arrSchema>;
@@ -104,8 +91,7 @@ const inputClassName =
   'mt-1 block w-full rounded-[var(--ds-radius-md)] border border-[var(--component-field-border-subtle)] bg-[var(--component-field-bg)] px-3 py-2.5 text-sm text-[var(--component-field-text)] transition-all duration-[var(--ds-motion-base)] focus:border-[var(--component-field-border-focus)] focus:outline-none focus:shadow-[var(--component-field-shadow-focus)]';
 
 const textareaClassName = `${inputClassName} min-h-[128px]`;
-const labelClassName =
-  'text-sm font-medium text-[var(--ds-color-text-secondary)]';
+const labelClassName = 'text-sm font-medium text-[var(--ds-color-text-secondary)]';
 const helperClassName = 'mt-1 text-xs text-[var(--ds-color-text-muted)]';
 const errorClassName = 'mt-1 text-xs text-[var(--ds-color-danger)]';
 
@@ -201,14 +187,13 @@ export function ArrForm({ id }: ArrFormProps) {
   const selectedMainActivity = watch('atividade_principal');
 
   const currentValues = watch();
-  const { hasDraft, restoreDraft, discardDraft, clearDraft } =
-    useFormAutosave<ArrFormData>({
-      formId: id ? `edit-${id}` : 'new-arr',
-      currentValues,
-      onRestore: (draft) => {
-        reset(draft);
-      },
-    });
+  const { hasDraft, restoreDraft, discardDraft, clearDraft } = useFormAutosave<ArrFormData>({
+    formId: id ? `edit-${id}` : 'new-arr',
+    currentValues,
+    onRestore: (draft) => {
+      reset(draft);
+    },
+  });
   const selectedRiskLevel = watch('nivel_risco');
   const selectedProbability = watch('probabilidade');
   const selectedSeverity = watch('severidade');
@@ -223,9 +208,7 @@ export function ArrForm({ id }: ArrFormProps) {
         activeCompanySites,
         currentArr?.site,
         selectedSiteId,
-        Boolean(
-          selectedCompanyId && sitesLoadedCompanyId === selectedCompanyId,
-        ),
+        Boolean(selectedCompanyId && sitesLoadedCompanyId === selectedCompanyId),
         {
           companyId: selectedCompanyId,
           fallbackId: currentArr?.site_id,
@@ -240,23 +223,13 @@ export function ArrForm({ id }: ArrFormProps) {
       sitesLoadedCompanyId,
     ],
   );
-  useRhfSelectReconciliation(
-    'site_id',
-    filteredSites,
-    getValues,
-    setValue,
-    !fetching,
-  );
+  useRhfSelectReconciliation('site_id', filteredSites, getValues, setValue, !fetching);
   const filteredUsers = useMemo(
-    () =>
-      users.filter(
-        (user) => isUserVisibleForSite(user, selectedCompanyId, selectedSiteId),
-      ),
+    () => users.filter((user) => isUserVisibleForSite(user, selectedCompanyId, selectedSiteId)),
     [selectedCompanyId, selectedSiteId, users],
   );
 
-  const isReadOnly =
-    Boolean(currentArr?.pdf_file_key) || currentArr?.status === 'arquivada';
+  const isReadOnly = Boolean(currentArr?.pdf_file_key) || currentArr?.status === 'arquivada';
   const readOnlyMessage = currentArr?.pdf_file_key
     ? 'Esta ARR já possui PDF final governado e não aceita edição.'
     : currentArr?.status === 'arquivada'
@@ -317,9 +290,7 @@ export function ArrForm({ id }: ArrFormProps) {
       if (access.hasFinalPdf) {
         toast.success('PDF final governado emitido e registrado com sucesso.');
       } else {
-        toast.warning(
-          access.message || 'O PDF final ainda não está disponível para acesso.',
-        );
+        toast.warning(access.message || 'O PDF final ainda não está disponível para acesso.');
       }
     } catch (error) {
       toast.error(
@@ -342,8 +313,7 @@ export function ArrForm({ id }: ArrFormProps) {
       const access = await arrsService.getPdfAccess(currentArr.id);
       if (!access.hasFinalPdf) {
         toast.warning(
-          access.message ||
-            'O PDF final governado desta ARR ainda não está disponível para envio.',
+          access.message || 'O PDF final governado desta ARR ainda não está disponível para envio.',
         );
         return;
       }
@@ -424,8 +394,7 @@ export function ArrForm({ id }: ArrFormProps) {
       } catch (error) {
         toast.error(
           getFormErrorMessage(error, {
-            fallback:
-              'Nao foi possivel carregar os dados da Análise de Risco Rápida.',
+            fallback: 'Nao foi possivel carregar os dados da Análise de Risco Rápida.',
           }),
         );
       } finally {
@@ -446,15 +415,12 @@ export function ArrForm({ id }: ArrFormProps) {
         return;
       }
 
-      const selectedCompanyData = companies.find(
-        (company) => company.id === selectedCompanyId,
-      );
+      const selectedCompanyData = companies.find((company) => company.id === selectedCompanyId);
 
       if (isAdminGeral) {
         selectedTenantStore.set({
           companyId: selectedCompanyId,
-          companyName:
-            selectedCompanyData?.razao_social || 'Empresa selecionada',
+          companyName: selectedCompanyData?.razao_social || 'Empresa selecionada',
         });
       }
 
@@ -568,8 +534,7 @@ export function ArrForm({ id }: ArrFormProps) {
     } catch (error) {
       toast.error(
         getFormErrorMessage(error, {
-          fallback:
-            'Nao foi possivel salvar a Análise de Risco Rápida.',
+          fallback: 'Nao foi possivel salvar a Análise de Risco Rápida.',
         }),
       );
     } finally {
@@ -623,9 +588,7 @@ export function ArrForm({ id }: ArrFormProps) {
 
       {fetching ? (
         <div className="mx-auto mb-6 max-w-4xl rounded-[var(--ds-radius-xl)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] p-6 shadow-[var(--ds-shadow-sm)]">
-          <InlineLoadingState
-            label={id ? 'Carregando ARR' : 'Preparando ARR'}
-          />
+          <InlineLoadingState label={id ? 'Carregando ARR' : 'Preparando ARR'} />
         </div>
       ) : null}
 
@@ -698,10 +661,12 @@ export function ArrForm({ id }: ArrFormProps) {
                 Fluxo guiado
               </p>
               <p className="mt-2 text-sm font-semibold text-[var(--ds-color-text-primary)]">
-                Consolide risco, probabilidade, severidade e equipe antes de fechar a análise rápida.
+                Consolide risco, probabilidade, severidade e equipe antes de fechar a análise
+                rápida.
               </p>
               <p className="mt-1 text-sm text-[var(--ds-color-text-secondary)]">
-                O objetivo é registrar resposta curta e operacional, sem perder leitura técnica do risco observado.
+                O objetivo é registrar resposta curta e operacional, sem perder leitura técnica do
+                risco observado.
               </p>
             </div>
             {readOnlyMessage ? (
@@ -727,15 +692,16 @@ export function ArrForm({ id }: ArrFormProps) {
                 note={`${ARR_PROBABILITY_LABEL[selectedProbability]} / ${ARR_SEVERITY_LABEL[selectedSeverity]}`}
                 tone="warning"
               />
-              <MetricCard
-                label="Equipe"
-                value={selectedParticipantIds.length}
-                tone="success"
-              />
+              <MetricCard label="Equipe" value={selectedParticipantIds.length} tone="success" />
               <MetricCard
                 label="Local / atividade"
                 value={selectedSite?.nome || currentArr?.site?.nome || 'Local pendente'}
-                note={selectedMainActivity || currentArr?.atividade_principal || selectedTitle || 'Defina o foco da ARR'}
+                note={
+                  selectedMainActivity ||
+                  currentArr?.atividade_principal ||
+                  selectedTitle ||
+                  'Defina o foco da ARR'
+                }
               />
             </section>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -743,9 +709,7 @@ export function ArrForm({ id }: ArrFormProps) {
                 {selectedCompany?.razao_social || 'Empresa pendente'}
               </StatusPill>
               <StatusPill tone="warning">
-                {selectedTurno
-                  ? TURNO_LABEL[selectedTurno] || selectedTurno
-                  : 'Turno pendente'}
+                {selectedTurno ? TURNO_LABEL[selectedTurno] || selectedTurno : 'Turno pendente'}
               </StatusPill>
               <StatusPill tone="success">
                 {selectedParticipantIds.length} participante(s)
@@ -823,12 +787,7 @@ export function ArrForm({ id }: ArrFormProps) {
                 <label htmlFor="arr-data" className={labelClassName}>
                   Data
                 </label>
-                <input
-                  id="arr-data"
-                  type="date"
-                  {...register('data')}
-                  className={inputClassName}
-                />
+                <input id="arr-data" type="date" {...register('data')} className={inputClassName} />
               </div>
 
               <div>
@@ -902,7 +861,9 @@ export function ArrForm({ id }: ArrFormProps) {
                   disabled={!selectedCompanyId}
                 >
                   <option value="">
-                    {selectedCompanyId ? 'Selecione o responsável' : 'Selecione uma empresa primeiro'}
+                    {selectedCompanyId
+                      ? 'Selecione o responsável'
+                      : 'Selecione uma empresa primeiro'}
                   </option>
                   {filteredUsers.map((user) => (
                     <option key={user.id} value={user.id}>
@@ -1014,7 +975,11 @@ export function ArrForm({ id }: ArrFormProps) {
                     <label htmlFor="arr-nivel-risco" className={labelClassName}>
                       Nível de risco
                     </label>
-                    <select id="arr-nivel-risco" {...register('nivel_risco')} className={inputClassName}>
+                    <select
+                      id="arr-nivel-risco"
+                      {...register('nivel_risco')}
+                      className={inputClassName}
+                    >
                       <option value="baixo">Baixo</option>
                       <option value="medio">Médio</option>
                       <option value="alto">Alto</option>
@@ -1026,7 +991,11 @@ export function ArrForm({ id }: ArrFormProps) {
                     <label htmlFor="arr-probabilidade" className={labelClassName}>
                       Probabilidade
                     </label>
-                    <select id="arr-probabilidade" {...register('probabilidade')} className={inputClassName}>
+                    <select
+                      id="arr-probabilidade"
+                      {...register('probabilidade')}
+                      className={inputClassName}
+                    >
                       <option value="baixa">Baixa</option>
                       <option value="media">Média</option>
                       <option value="alta">Alta</option>
@@ -1037,7 +1006,11 @@ export function ArrForm({ id }: ArrFormProps) {
                     <label htmlFor="arr-severidade" className={labelClassName}>
                       Severidade
                     </label>
-                    <select id="arr-severidade" {...register('severidade')} className={inputClassName}>
+                    <select
+                      id="arr-severidade"
+                      {...register('severidade')}
+                      className={inputClassName}
+                    >
                       <option value="leve">Leve</option>
                       <option value="moderada">Moderada</option>
                       <option value="grave">Grave</option>
@@ -1101,7 +1074,9 @@ export function ArrForm({ id }: ArrFormProps) {
             description="Selecione quem participou da análise rápida em campo."
             icon={<Users className="h-4 w-4" />}
             badge="Etapa 3"
-            actions={<StatusPill tone="info">{selectedParticipantIds.length} selecionado(s)</StatusPill>}
+            actions={
+              <StatusPill tone="info">{selectedParticipantIds.length} selecionado(s)</StatusPill>
+            }
             className="border-l-4 border-l-[var(--ds-color-action-primary)]"
           >
             {!selectedCompanyId ? (

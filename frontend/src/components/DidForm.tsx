@@ -119,8 +119,7 @@ export function DidForm({ id }: DidFormProps) {
     setValue,
   });
 
-  const isReadOnly =
-    Boolean(currentDid?.pdf_file_key) || currentDid?.status === 'arquivado';
+  const isReadOnly = Boolean(currentDid?.pdf_file_key) || currentDid?.status === 'arquivado';
   const readOnlyMessage = getDidReadOnlyReason(currentDid);
   const selectedCompany = useMemo(
     () => companies.find((company) => company.id === selectedCompanyId) || null,
@@ -135,8 +134,7 @@ export function DidForm({ id }: DidFormProps) {
     `DID_${String(did.titulo || did.id).replace(/\s+/g, '_')}.pdf`;
 
   const canUseReadOnlyPdfAction =
-    Boolean(currentDid?.pdf_file_key) ||
-    (canManageDids && currentDid?.status === 'arquivado');
+    Boolean(currentDid?.pdf_file_key) || (canManageDids && currentDid?.status === 'arquivado');
 
   const ensureReadOnlyGovernedPdf = async (): Promise<DidPdfAccess> => {
     if (!currentDid) {
@@ -149,9 +147,7 @@ export function DidForm({ id }: DidFormProps) {
     }
 
     if (!canManageDids || currentDid.status !== 'arquivado') {
-      throw new Error(
-        'Este DID não possui PDF final governado disponível.',
-      );
+      throw new Error('Este DID não possui PDF final governado disponível.');
     }
 
     const result = await didsService.generateFinalPdf(currentDid.id);
@@ -169,13 +165,10 @@ export function DidForm({ id }: DidFormProps) {
     if (result.generated) {
       if (result.degraded) {
         toast.warning(
-          result.message ||
-            'PDF final emitido, mas a URL segura não está disponível no momento.',
+          result.message || 'PDF final emitido, mas a URL segura não está disponível no momento.',
         );
       } else {
-        toast.success(
-          'PDF final do Diálogo do Início do Dia emitido e registrado com sucesso.',
-        );
+        toast.success('PDF final do Diálogo do Início do Dia emitido e registrado com sucesso.');
       }
     }
 
@@ -214,8 +207,7 @@ export function DidForm({ id }: DidFormProps) {
 
       if (!access.hasFinalPdf) {
         toast.warning(
-          access.message ||
-            'O PDF final governado deste DID ainda não está disponível para envio.',
+          access.message || 'O PDF final governado deste DID ainda não está disponível para envio.',
         );
         return;
       }
@@ -273,8 +265,7 @@ export function DidForm({ id }: DidFormProps) {
       } catch (error) {
         toast.error(
           getFormErrorMessage(error, {
-            fallback:
-              'Nao foi possivel carregar os dados do Diálogo do Início do Dia.',
+            fallback: 'Nao foi possivel carregar os dados do Diálogo do Início do Dia.',
           }),
         );
       } finally {
@@ -342,13 +333,10 @@ export function DidForm({ id }: DidFormProps) {
     } catch (error) {
       toast.error(
         getFormErrorMessage(error, {
-          badRequest:
-            'Nao foi possivel salvar o documento. Revise os campos obrigatorios.',
-          forbidden:
-            'Voce nao tem permissao para salvar o Diálogo do Início do Dia.',
+          badRequest: 'Nao foi possivel salvar o documento. Revise os campos obrigatorios.',
+          forbidden: 'Voce nao tem permissao para salvar o Diálogo do Início do Dia.',
           notFound: 'Registro nao encontrado.',
-          fallback:
-            'Nao foi possivel salvar o Diálogo do Início do Dia.',
+          fallback: 'Nao foi possivel salvar o Diálogo do Início do Dia.',
         }),
       );
     } finally {
@@ -374,9 +362,7 @@ export function DidForm({ id }: DidFormProps) {
     <form onSubmit={handleSubmit(onSubmit)} className="mx-auto max-w-6xl pb-16">
       {fetching ? (
         <div className="rounded-[var(--ds-radius-xl)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] p-6 shadow-[var(--ds-shadow-sm)]">
-          <InlineLoadingState
-            label={id ? 'Carregando DID' : 'Preparando DID'}
-          />
+          <InlineLoadingState label={id ? 'Carregando DID' : 'Preparando DID'} />
         </div>
       ) : null}
 
@@ -386,14 +372,10 @@ export function DidForm({ id }: DidFormProps) {
         readOnlyMessage={readOnlyMessage}
         currentStatus={currentDid?.status}
         selectedTurno={selectedTurno}
-        selectedCompanyName={
-          selectedCompany?.razao_social || currentDid?.company?.razao_social
-        }
+        selectedCompanyName={selectedCompany?.razao_social || currentDid?.company?.razao_social}
         selectedSiteName={selectedSite?.nome || currentDid?.site?.nome}
         participantCount={selectedParticipantIds.length}
-        selectedMainActivity={
-          selectedMainActivity || currentDid?.atividade_principal
-        }
+        selectedMainActivity={selectedMainActivity || currentDid?.atividade_principal}
         selectedTitle={selectedTitle}
         onBack={() => router.push('/dashboard/dids')}
         saving={saving}
@@ -463,11 +445,7 @@ export function DidForm({ id }: DidFormProps) {
           filteredSites={filteredSites}
           filteredUsers={filteredUsers}
           isAdminGeral={isAdminGeral}
-          companyLabel={
-            selectedCompany?.razao_social ||
-            currentDid?.company?.razao_social ||
-            null
-          }
+          companyLabel={selectedCompany?.razao_social || currentDid?.company?.razao_social || null}
           selectedCompanyId={selectedCompanyId}
           handleCompanyChange={handleCompanyChange}
         />

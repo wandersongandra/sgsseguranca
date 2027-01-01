@@ -13,9 +13,7 @@ function getParts(date: Date): { year: string; month: string; day: string } {
   }
 
   const values = Object.fromEntries(
-    formatter
-      .formatToParts(date)
-      .map(({ type, value }) => [type, value]),
+    formatter.formatToParts(date).map(({ type, value }) => [type, value]),
   );
 
   return {
@@ -31,13 +29,11 @@ export function getBrazilDateKey(date: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
-export function addBrazilDateDays(
-  date: Date = new Date(),
-  days: number,
-): string {
-  const [year, month, day] = getBrazilDateKey(date)
-    .split('-')
-    .map((part) => Number(part));
+export function addBrazilDateDays(date: Date = new Date(), days: number): string {
+  const dateKey = getBrazilDateKey(date);
+  const year = Number(dateKey.slice(0, 4));
+  const month = Number(dateKey.slice(5, 7));
+  const day = Number(dateKey.slice(8, 10));
   const civilDate = new Date(Date.UTC(year, month - 1, day));
   civilDate.setUTCDate(civilDate.getUTCDate() + days);
   return [

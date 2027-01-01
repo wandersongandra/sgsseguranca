@@ -28,7 +28,7 @@ export interface ExportCsvOptions {
 export function useChecklists(options?: { area?: ChecklistRecordsArea }) {
   const area = options?.area;
   const [checklists, setChecklists] = useState<Checklist[]>([]);
-const timerRef = useRef<number | undefined>(undefined);
+  const timerRef = useRef<number | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -75,38 +75,27 @@ const timerRef = useRef<number | undefined>(undefined);
     }
   }, [area?.category, area?.segment, modelFilter, page, limit]);
 
-  const setModelFilterAndReset = useCallback(
-    (value: 'all' | 'model' | 'regular') => {
-      setPage(1);
-      setModelFilter(value);
-    },
-    [],
-  );
-
-  useEffect(() => {
-
-    const timer = timerRef.current;
-
-
-    return () => {
-
-      if (timer) {
-
-        clearTimeout(timer);
-
-      }
-
-    };
-
+  const setModelFilterAndReset = useCallback((value: 'all' | 'model' | 'regular') => {
+    setPage(1);
+    setModelFilter(value);
   }, []);
 
-useEffect(() => {
+  useEffect(() => {
+    const timer = timerRef.current;
+
+    return () => {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     loadChecklists();
   }, [loadChecklists]);
 
   const generateDraftChecklistPdfPayload = useCallback(
-    async (checklist: Checklist) =>
-      checklistsService.downloadDraftPdf(checklist.id),
+    async (checklist: Checklist) => checklistsService.downloadDraftPdf(checklist.id),
     [],
   );
 
@@ -128,36 +117,39 @@ useEffect(() => {
     [],
   );
 
-  const handleDownloadPdf = useCallback(async (checklist: Checklist) => {
-    try {
-      setPrintingId(checklist.id);
-      // Always attempt governed access first (supports backend hiding pdf_file_key)
-      const access = await checklistsService.getPdfAccess(checklist.id);
-      const resolution = resolveGovernedPdfConsumption(access, {
-        action: 'download',
-        documentLabel: 'checklist',
-      });
-      if (resolution.mode === 'governed_url') {
-        await openGovernedChecklistPdf(resolution.url, 'download');
+  const handleDownloadPdf = useCallback(
+    async (checklist: Checklist) => {
+      try {
+        setPrintingId(checklist.id);
+        // Always attempt governed access first (supports backend hiding pdf_file_key)
+        const access = await checklistsService.getPdfAccess(checklist.id);
+        const resolution = resolveGovernedPdfConsumption(access, {
+          action: 'download',
+          documentLabel: 'checklist',
+        });
+        if (resolution.mode === 'governed_url') {
+          await openGovernedChecklistPdf(resolution.url, 'download');
+          toast.success('PDF aberto com sucesso!');
+          return;
+        }
+        if (resolution.mode === 'blocked') {
+          toast.warning(resolution.message);
+          return;
+        }
+        toast.info(resolution.message);
+        const result = await generateDraftChecklistPdfPayload(checklist);
+        const fileURL = URL.createObjectURL(result.blob);
+        openUrlInNewTab(fileURL);
+        setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
         toast.success('PDF aberto com sucesso!');
-        return;
+      } catch (error) {
+        handleApiError(error, 'Gerar PDF');
+      } finally {
+        setPrintingId(null);
       }
-      if (resolution.mode === 'blocked') {
-        toast.warning(resolution.message);
-        return;
-      }
-      toast.info(resolution.message);
-      const result = await generateDraftChecklistPdfPayload(checklist);
-      const fileURL = URL.createObjectURL(result.blob);
-      openUrlInNewTab(fileURL);
-      setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
-      toast.success('PDF aberto com sucesso!');
-    } catch (error) {
-      handleApiError(error, 'Gerar PDF');
-    } finally {
-      setPrintingId(null);
-    }
-  }, [generateDraftChecklistPdfPayload, openGovernedChecklistPdf]);
+    },
+    [generateDraftChecklistPdfPayload, openGovernedChecklistPdf],
+  );
 
   const handleSendEmail = useCallback(async (checklist: Checklist) => {
     try {
@@ -165,7 +157,9 @@ useEffect(() => {
       // Use governed access (pdf_file_key may be hidden in response)
       const access = await checklistsService.getPdfAccess(checklist.id);
       if (!access.hasFinalPdf) {
-        toast.info(access.message || 'Emita o PDF final antes de enviar este checklist por e-mail.');
+        toast.info(
+          access.message || 'Emita o PDF final antes de enviar este checklist por e-mail.',
+        );
         return;
       }
       if (access.availability !== 'ready' && access.message) {
@@ -190,43 +184,46 @@ useEffect(() => {
     }
   }, []);
 
-  const handlePrint = useCallback(async (checklist: Checklist) => {
-    try {
-      setPrintingId(checklist.id);
-      // Always use governed access endpoint first (pdf_file_key may be hidden)
-      const access = await checklistsService.getPdfAccess(checklist.id);
-      const resolution = resolveGovernedPdfConsumption(access, {
-        action: 'print',
-        documentLabel: 'checklist',
-      });
-      if (resolution.mode === 'governed_url') {
-        await openGovernedChecklistPdf(resolution.url, 'print');
-        return;
+  const handlePrint = useCallback(
+    async (checklist: Checklist) => {
+      try {
+        setPrintingId(checklist.id);
+        // Always use governed access endpoint first (pdf_file_key may be hidden)
+        const access = await checklistsService.getPdfAccess(checklist.id);
+        const resolution = resolveGovernedPdfConsumption(access, {
+          action: 'print',
+          documentLabel: 'checklist',
+        });
+        if (resolution.mode === 'governed_url') {
+          await openGovernedChecklistPdf(resolution.url, 'print');
+          return;
+        }
+        if (resolution.mode === 'blocked') {
+          toast.warning(resolution.message);
+          return;
+        }
+        toast.info(resolution.message);
+        const result = await generateDraftChecklistPdfPayload(checklist);
+        const fileURL = URL.createObjectURL(result.blob);
+        openPdfForPrint(fileURL, () => {
+          toast.info('Pop-up bloqueado. Abrimos o PDF na mesma aba para impressão.');
+        });
+        setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
+      } catch (error) {
+        handleApiError(error, 'Imprimir');
+      } finally {
+        setPrintingId(null);
       }
-      if (resolution.mode === 'blocked') {
-        toast.warning(resolution.message);
-        return;
-      }
-      toast.info(resolution.message);
-      const result = await generateDraftChecklistPdfPayload(checklist);
-      const fileURL = URL.createObjectURL(result.blob);
-      openPdfForPrint(fileURL, () => {
-        toast.info('Pop-up bloqueado. Abrimos o PDF na mesma aba para impressão.');
-      });
-      setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
-    } catch (error) {
-      handleApiError(error, 'Imprimir');
-    } finally {
-      setPrintingId(null);
-    }
-  }, [generateDraftChecklistPdfPayload, openGovernedChecklistPdf]);
+    },
+    [generateDraftChecklistPdfPayload, openGovernedChecklistPdf],
+  );
 
   const handleAiAnalysis = useCallback(async (id: string) => {
     if (!isAiEnabled()) return;
     try {
       setAnalyzingId(id);
       const result = await aiService.analyzeChecklist(id);
-      
+
       toast.success('Análise do SGS concluída!', {
         description: (
           <div className="mt-2 space-y-2 max-h-[300px] overflow-y-auto pr-2">
@@ -257,46 +254,41 @@ useEffect(() => {
     if (!uniqueIds.length) return;
 
     await runWithMutationLock(deleteMutationLock, async () => {
-    const results = await Promise.allSettled(
-      uniqueIds.map((id) => checklistsService.delete(id)),
-    );
-    const successfulIds = uniqueIds.filter(
-      (_, index) => results[index]!.status === 'fulfilled',
-    );
-    const failedCount = uniqueIds.length - successfulIds.length;
+      const results = await Promise.allSettled(uniqueIds.map((id) => checklistsService.delete(id)));
+      const successfulIds = uniqueIds.filter((_, index) => results[index]!.status === 'fulfilled');
+      const failedCount = uniqueIds.length - successfulIds.length;
 
-    if (successfulIds.length) {
-      setChecklists((prev) => prev.filter((checklist) => !successfulIds.includes(checklist.id)));
-      toast.success(
-        successfulIds.length === 1
-          ? 'Checklist excluído com sucesso!'
-          : `${successfulIds.length} checklists excluídos com sucesso!`,
-      );
-    }
+      if (successfulIds.length) {
+        setChecklists((prev) => prev.filter((checklist) => !successfulIds.includes(checklist.id)));
+        toast.success(
+          successfulIds.length === 1
+            ? 'Checklist excluído com sucesso!'
+            : `${successfulIds.length} checklists excluídos com sucesso!`,
+        );
+      }
 
-    if (failedCount > 0) {
-      handleApiError(
-        new Error(`${failedCount} exclusões falharam.`),
-        'Excluir checklists',
-      );
+      if (failedCount > 0) {
+        handleApiError(new Error(`${failedCount} exclusões falharam.`), 'Excluir checklists');
       }
     });
   }, []);
 
-  const handleDelete = useCallback(async (id: string) => {
-    if (!confirm('Tem certeza que deseja excluir este checklist?')) return;
-    await handleDeleteMany([id]);
-  }, [handleDeleteMany]);
+  const handleDelete = useCallback(
+    async (id: string) => {
+      if (!confirm('Tem certeza que deseja excluir este checklist?')) return;
+      await handleDeleteMany([id]);
+    },
+    [handleDeleteMany],
+  );
 
   const filteredChecklists = useMemo(() => {
     return checklists.filter((checklist) => {
       const term = deferredSearchTerm.toLowerCase();
-      const matchesTerm = (
+      const matchesTerm =
         checklist.titulo.toLowerCase().includes(term) ||
         (checklist.descricao || '').toLowerCase().includes(term) ||
         (checklist.equipamento || '').toLowerCase().includes(term) ||
-        (checklist.maquina || '').toLowerCase().includes(term)
-      );
+        (checklist.maquina || '').toLowerCase().includes(term);
       if (!matchesTerm) return false;
       if (modelFilter === 'model') return Boolean(checklist.is_modelo);
       if (modelFilter === 'regular') return !checklist.is_modelo;
@@ -307,45 +299,46 @@ useEffect(() => {
   const insights = useMemo(() => {
     return {
       total,
-      conforme: checklists.filter(c => c.status === 'Conforme').length,
-      pendente: checklists.filter(c => c.status === 'Pendente').length,
-      naoConforme: checklists.filter(c => c.status === 'Não Conforme').length,
+      conforme: checklists.filter((c) => c.status === 'Conforme').length,
+      pendente: checklists.filter((c) => c.status === 'Pendente').length,
+      naoConforme: checklists.filter((c) => c.status === 'Não Conforme').length,
     };
   }, [checklists, total]);
 
-  const handleExportCsv = useCallback((options?: ExportCsvOptions) => {
-    const selectedIds = options?.ids ? new Set(options.ids) : null;
-    const columns = options?.columns?.length
-      ? options.columns
-      : defaultChecklistColumns;
-    const rowsSource = selectedIds
-      ? filteredChecklists.filter((checklist) => selectedIds.has(checklist.id))
-      : filteredChecklists;
+  const handleExportCsv = useCallback(
+    (options?: ExportCsvOptions) => {
+      const selectedIds = options?.ids ? new Set(options.ids) : null;
+      const columns = options?.columns?.length ? options.columns : defaultChecklistColumns;
+      const rowsSource = selectedIds
+        ? filteredChecklists.filter((checklist) => selectedIds.has(checklist.id))
+        : filteredChecklists;
 
-    if (!rowsSource.length) {
-      toast.info('Nenhum checklist disponível para exportação.');
-      return;
-    }
+      if (!rowsSource.length) {
+        toast.info('Nenhum checklist disponível para exportação.');
+        return;
+      }
 
-    const escapeCsv = (value: string) => `"${value.replace(/"/g, '""')}"`;
-    const header = columns.map((column) => checklistColumnLabels[column]);
-    const rows = rowsSource.map((checklist) =>
-      columns.map((column) => {
-        if (column === 'data') {
-          return safeFormatDate(checklist.data, 'dd/MM/yyyy', { locale: ptBR });
-        }
-        return getChecklistColumnValue(checklist, column);
-      }),
-    );
-    const csv = [header, ...rows].map((row) => row.map(escapeCsv).join(';')).join('\n');
-    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `checklists_${getBrazilDateKey()}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
-  }, [filteredChecklists]);
+      const escapeCsv = (value: string) => `"${value.replace(/"/g, '""')}"`;
+      const header = columns.map((column) => checklistColumnLabels[column]);
+      const rows = rowsSource.map((checklist) =>
+        columns.map((column) => {
+          if (column === 'data') {
+            return safeFormatDate(checklist.data, 'dd/MM/yyyy', { locale: ptBR });
+          }
+          return getChecklistColumnValue(checklist, column);
+        }),
+      );
+      const csv = [header, ...rows].map((row) => row.map(escapeCsv).join(';')).join('\n');
+      const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `checklists_${getBrazilDateKey()}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+    },
+    [filteredChecklists],
+  );
 
   return {
     checklists,

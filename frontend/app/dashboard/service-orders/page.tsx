@@ -11,13 +11,7 @@ import {
 import { usersService } from '@/services/usersService';
 import { sitesService } from '@/services/sitesService';
 import { downloadExcel } from '@/lib/download-excel';
-import {
-  ClipboardList,
-  FileSpreadsheet,
-  Pencil,
-  Plus,
-  Trash2,
-} from 'lucide-react';
+import { ClipboardList, FileSpreadsheet, Pencil, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   Table,
@@ -38,23 +32,13 @@ import { isUserVisibleForSite } from '@/lib/site-scoped-user-visibility';
 import { formatCatalogOptionLabel, mergeSelectedRemovedOption } from '@/lib/removedCatalogOptions';
 import { runWithMutationLock } from '@/lib/mutation-lock';
 import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
-import {
-  ModalBody,
-  ModalFooter,
-  ModalFrame,
-  ModalHeader,
-} from '@/components/ui/modal-frame';
-import {
-  StatusPill,
-  StatusSelect,
-  type StatusTone,
-} from '@/components/ui/status-pill';
+import { ModalBody, ModalFooter, ModalFrame, ModalHeader } from '@/components/ui/modal-frame';
+import { StatusPill, StatusSelect, type StatusTone } from '@/components/ui/status-pill';
 
 const inputClassName =
   'min-h-11 w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-2.5 text-sm text-[var(--ds-color-text-primary)] motion-safe:transition-all motion-safe:duration-[var(--ds-motion-base)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]';
 
-const labelClassName =
-  'mb-1.5 block text-sm font-medium text-[var(--ds-color-text-secondary)]';
+const labelClassName = 'mb-1.5 block text-sm font-medium text-[var(--ds-color-text-secondary)]';
 
 type User = {
   id: string;
@@ -191,9 +175,7 @@ function ServiceOrderMobileCard({
     <article className="rounded-[var(--ds-radius-lg)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] p-4 shadow-sm">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="font-mono text-xs text-[var(--ds-color-text-muted)]">
-            {order.numero}
-          </p>
+          <p className="font-mono text-xs text-[var(--ds-color-text-muted)]">{order.numero}</p>
           <h3 className="mt-1 font-semibold">{order.titulo}</h3>
         </div>
         <StatusPill tone={getOrderStatusTone(order.status)}>
@@ -223,12 +205,7 @@ function ServiceOrderMobileCard({
             fullWidthSelect
           />
         ) : null}
-        <Button
-          type="button"
-          variant="outline"
-          className="min-h-11"
-          onClick={() => onEdit(order)}
-        >
+        <Button type="button" variant="outline" className="min-h-11" onClick={() => onEdit(order)}>
           <Pencil className="mr-2 h-4 w-4" />
           Editar
         </Button>
@@ -290,9 +267,7 @@ function ServiceOrderDesktopRow({
           </StatusPill>
         )}
       </TableCell>
-      <TableCell>
-        {safeToLocaleDateString(order.data_emissao, 'pt-BR', undefined, '—')}
-      </TableCell>
+      <TableCell>{safeToLocaleDateString(order.data_emissao, 'pt-BR', undefined, '—')}</TableCell>
       <TableCell className="text-right">
         <div className="flex items-center justify-end gap-1">
           <Button
@@ -454,10 +429,7 @@ export default function ServiceOrdersPage() {
 
     const loadUsers = async () => {
       try {
-        const nextUsers = await fetchUsersForServiceOrderSite(
-          form.site_id,
-          form.responsavel_id,
-        );
+        const nextUsers = await fetchUsersForServiceOrderSite(form.site_id, form.responsavel_id);
         if (requestId === usersRequestRef.current) {
           setUsers(nextUsers);
         }
@@ -613,7 +585,12 @@ export default function ServiceOrdersPage() {
             >
               Exportar Excel
             </Button>
-            <Button type="button" size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={openCreate}>
+            <Button
+              type="button"
+              size="sm"
+              leftIcon={<Plus className="h-4 w-4" />}
+              onClick={openCreate}
+            >
               Nova OS
             </Button>
           </div>
@@ -622,30 +599,30 @@ export default function ServiceOrdersPage() {
           loading && orders.length === 0
             ? []
             : [
-          {
-            label: 'Total',
-            value: total,
-            note: 'Ordens disponiveis no recorte filtrado.',
-          },
-          {
-            label: 'Ativas',
-            value: summary.ativo,
-            note: 'Execucoes em andamento com OS aberta.',
-            tone: 'primary',
-          },
-          {
-            label: 'Concluidas',
-            value: summary.concluido,
-            note: 'Atividades finalizadas e registradas.',
-            tone: 'success',
-          },
-          {
-            label: 'Canceladas',
-            value: summary.cancelado,
-            note: 'Ordens encerradas sem execucao.',
-            tone: 'danger',
-          },
-            ]
+                {
+                  label: 'Total',
+                  value: total,
+                  note: 'Ordens disponiveis no recorte filtrado.',
+                },
+                {
+                  label: 'Ativas',
+                  value: summary.ativo,
+                  note: 'Execucoes em andamento com OS aberta.',
+                  tone: 'primary',
+                },
+                {
+                  label: 'Concluidas',
+                  value: summary.concluido,
+                  note: 'Atividades finalizadas e registradas.',
+                  tone: 'success',
+                },
+                {
+                  label: 'Canceladas',
+                  value: summary.cancelado,
+                  note: 'Ordens encerradas sem execucao.',
+                  tone: 'danger',
+                },
+              ]
         }
         toolbarTitle="Base de ordens de serviço"
         toolbarDescription={`${total} registro(s) no recorte atual com filtros por status e obra.`}
@@ -661,7 +638,9 @@ export default function ServiceOrdersPage() {
             >
               <option value="">Todos os status</option>
               {Object.entries(OS_STATUS_LABEL).map(([k, v]) => (
-                <option key={k} value={k}>{v}</option>
+                <option key={k} value={k}>
+                  {v}
+                </option>
               ))}
             </select>
             <select
@@ -674,7 +653,9 @@ export default function ServiceOrdersPage() {
             >
               <option value="">Todas as obras</option>
               {sites.map((s) => (
-                <option key={s.id} value={s.id}>{s.nome}</option>
+                <option key={s.id} value={s.id}>
+                  {s.nome}
+                </option>
               ))}
             </select>
           </div>
@@ -721,9 +702,7 @@ export default function ServiceOrdersPage() {
               <ServiceOrderMobileCard
                 order={order}
                 updatingStatus={updatingStatus}
-                onStatusChange={(target, nextStatus) =>
-                  void handleStatusChange(target, nextStatus)
-                }
+                onStatusChange={(target, nextStatus) => void handleStatusChange(target, nextStatus)}
                 onEdit={openEdit}
                 onDelete={(targetId) => void handleDelete(targetId)}
               />
@@ -732,9 +711,7 @@ export default function ServiceOrdersPage() {
               <ServiceOrderDesktopTable
                 orders={orders}
                 updatingStatus={updatingStatus}
-                onStatusChange={(target, nextStatus) =>
-                  void handleStatusChange(target, nextStatus)
-                }
+                onStatusChange={(target, nextStatus) => void handleStatusChange(target, nextStatus)}
                 onEdit={openEdit}
                 onDelete={(targetId) => void handleDelete(targetId)}
               />
@@ -757,147 +734,160 @@ export default function ServiceOrdersPage() {
           />
 
           <ModalBody className="max-h-[calc(100dvh-9rem)] space-y-4 overflow-y-auto sm:max-h-[70vh]">
+            <div>
+              <label htmlFor="service-order-titulo" className={labelClassName}>
+                Titulo *
+              </label>
+              <input
+                id="service-order-titulo"
+                type="text"
+                value={form.titulo}
+                onChange={(e) => setForm({ ...form, titulo: e.target.value })}
+                aria-label="Titulo da ordem de servico"
+                className={inputClassName}
+              />
+            </div>
+            <div>
+              <label htmlFor="service-order-descricao-atividades" className={labelClassName}>
+                Descricao das Atividades *
+              </label>
+              <textarea
+                id="service-order-descricao-atividades"
+                value={form.descricao_atividades}
+                onChange={(e) => setForm({ ...form, descricao_atividades: e.target.value })}
+                aria-label="Descricao das atividades da ordem de servico"
+                rows={4}
+                className={inputClassName}
+              />
+            </div>
+            <div className="grid gap-4 md:grid-cols-2">
               <div>
-                <label htmlFor="service-order-titulo" className={labelClassName}>Titulo *</label>
-                <input
-                  id="service-order-titulo"
-                  type="text"
-                  value={form.titulo}
-                  onChange={(e) => setForm({ ...form, titulo: e.target.value })}
-                  aria-label="Titulo da ordem de servico"
+                <label htmlFor="service-order-site-id" className={labelClassName}>
+                  Obra
+                </label>
+                <select
+                  id="service-order-site-id"
+                  value={form.site_id}
+                  onChange={(e) => setForm({ ...form, site_id: e.target.value })}
+                  aria-label="Obra da ordem de servico"
                   className={inputClassName}
-                />
-              </div>
-              <div>
-                <label htmlFor="service-order-descricao-atividades" className={labelClassName}>Descricao das Atividades *</label>
-                <textarea
-                  id="service-order-descricao-atividades"
-                  value={form.descricao_atividades}
-                  onChange={(e) => setForm({ ...form, descricao_atividades: e.target.value })}
-                  aria-label="Descricao das atividades da ordem de servico"
-                  rows={4}
-                  className={inputClassName}
-                />
-              </div>
-              <div className="grid gap-4 md:grid-cols-2">
-                <div>
-                  <label htmlFor="service-order-site-id" className={labelClassName}>Obra</label>
-                  <select
-                    id="service-order-site-id"
-                    value={form.site_id}
-                    onChange={(e) => setForm({ ...form, site_id: e.target.value })}
-                    aria-label="Obra da ordem de servico"
-                    className={inputClassName}
-                  >
-                    <option value="">Selecione...</option>
-                    {mergeSelectedRemovedOption(
-                      sites,
-                      storedSite,
-                      form.site_id,
-                      sitesLoaded,
-                    ).map((s) => (
+                >
+                  <option value="">Selecione...</option>
+                  {mergeSelectedRemovedOption(sites, storedSite, form.site_id, sitesLoaded).map(
+                    (s) => (
                       <option key={s.id} value={s.id}>
                         {formatCatalogOptionLabel(s.nome, s.isRemoved)}
                       </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="service-order-responsavel-id" className={labelClassName}>Responsavel</label>
-                  <select
-                    id="service-order-responsavel-id"
-                    value={form.responsavel_id}
-                    onChange={(e) => setForm({ ...form, responsavel_id: e.target.value })}
-                    aria-label="Responsavel da ordem de servico"
-                    className={inputClassName}
-                  >
-                    <option value="">Selecione...</option>
-                    {users
-                      .filter((u) =>
-                        isUserVisibleForSite(u, u.company_id || '', form.site_id),
-                      )
-                      .map((u) => (
-                      <option key={u.id} value={u.id}>{u.nome}</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <div className="grid gap-4 md:grid-cols-3">
-                <div>
-                  <label htmlFor="service-order-data-emissao" className={labelClassName}>Data Emissao *</label>
-                  <input
-                    id="service-order-data-emissao"
-                    type="date"
-                    value={form.data_emissao}
-                    onChange={(e) => setForm({ ...form, data_emissao: e.target.value })}
-                    aria-label="Data de emissao"
-                    className={inputClassName}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="service-order-data-inicio" className={labelClassName}>Data Inicio</label>
-                  <input
-                    id="service-order-data-inicio"
-                    type="date"
-                    value={form.data_inicio}
-                    onChange={(e) => setForm({ ...form, data_inicio: e.target.value })}
-                    aria-label="Data de inicio"
-                    className={inputClassName}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="service-order-data-fim-previsto" className={labelClassName}>Fim Previsto</label>
-                  <input
-                    id="service-order-data-fim-previsto"
-                    type="date"
-                    value={form.data_fim_previsto}
-                    onChange={(e) => setForm({ ...form, data_fim_previsto: e.target.value })}
-                    aria-label="Data de fim previsto"
-                    className={inputClassName}
-                  />
-                </div>
+                    ),
+                  )}
+                </select>
               </div>
               <div>
-                <label htmlFor="service-order-responsabilidades" className={labelClassName}>Responsabilidades</label>
-                <textarea
-                  id="service-order-responsabilidades"
-                  value={form.responsabilidades}
-                  onChange={(e) => setForm({ ...form, responsabilidades: e.target.value })}
-                  aria-label="Responsabilidades da ordem de servico"
-                  rows={2}
+                <label htmlFor="service-order-responsavel-id" className={labelClassName}>
+                  Responsavel
+                </label>
+                <select
+                  id="service-order-responsavel-id"
+                  value={form.responsavel_id}
+                  onChange={(e) => setForm({ ...form, responsavel_id: e.target.value })}
+                  aria-label="Responsavel da ordem de servico"
+                  className={inputClassName}
+                >
+                  <option value="">Selecione...</option>
+                  {users
+                    .filter((u) => isUserVisibleForSite(u, u.company_id || '', form.site_id))
+                    .map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.nome}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            </div>
+            <div className="grid gap-4 md:grid-cols-3">
+              <div>
+                <label htmlFor="service-order-data-emissao" className={labelClassName}>
+                  Data Emissao *
+                </label>
+                <input
+                  id="service-order-data-emissao"
+                  type="date"
+                  value={form.data_emissao}
+                  onChange={(e) => setForm({ ...form, data_emissao: e.target.value })}
+                  aria-label="Data de emissao"
                   className={inputClassName}
                 />
               </div>
               <div>
-                <label className={labelClassName}>
-                  Riscos Identificados (JSON)
-                  <span className="ml-2 text-xs font-normal text-[var(--ds-color-text-secondary)]">
-                    {'Ex: [{"risco":"Queda","medida_controle":"Cinto"}]'}
-                  </span>
+                <label htmlFor="service-order-data-inicio" className={labelClassName}>
+                  Data Inicio
                 </label>
-                <textarea
-                  aria-label="Riscos identificados em JSON"
-                  value={form.riscos_json}
-                  onChange={(e) => setForm({ ...form, riscos_json: e.target.value })}
-                  rows={3}
-                  className={cn(inputClassName, 'font-mono text-xs')}
+                <input
+                  id="service-order-data-inicio"
+                  type="date"
+                  value={form.data_inicio}
+                  onChange={(e) => setForm({ ...form, data_inicio: e.target.value })}
+                  aria-label="Data de inicio"
+                  className={inputClassName}
                 />
               </div>
               <div>
-                <label className={labelClassName}>
-                  EPIs Necessarios (JSON)
-                  <span className="ml-2 text-xs font-normal text-[var(--ds-color-text-secondary)]">
-                    {'Ex: [{"nome":"Capacete","ca":"12345"}]'}
-                  </span>
+                <label htmlFor="service-order-data-fim-previsto" className={labelClassName}>
+                  Fim Previsto
                 </label>
-                <textarea
-                  aria-label="EPIs necessarios em JSON"
-                  value={form.epis_json}
-                  onChange={(e) => setForm({ ...form, epis_json: e.target.value })}
-                  rows={3}
-                  className={cn(inputClassName, 'font-mono text-xs')}
+                <input
+                  id="service-order-data-fim-previsto"
+                  type="date"
+                  value={form.data_fim_previsto}
+                  onChange={(e) => setForm({ ...form, data_fim_previsto: e.target.value })}
+                  aria-label="Data de fim previsto"
+                  className={inputClassName}
                 />
               </div>
+            </div>
+            <div>
+              <label htmlFor="service-order-responsabilidades" className={labelClassName}>
+                Responsabilidades
+              </label>
+              <textarea
+                id="service-order-responsabilidades"
+                value={form.responsabilidades}
+                onChange={(e) => setForm({ ...form, responsabilidades: e.target.value })}
+                aria-label="Responsabilidades da ordem de servico"
+                rows={2}
+                className={inputClassName}
+              />
+            </div>
+            <div>
+              <label className={labelClassName}>
+                Riscos Identificados (JSON)
+                <span className="ml-2 text-xs font-normal text-[var(--ds-color-text-secondary)]">
+                  {'Ex: [{"risco":"Queda","medida_controle":"Cinto"}]'}
+                </span>
+              </label>
+              <textarea
+                aria-label="Riscos identificados em JSON"
+                value={form.riscos_json}
+                onChange={(e) => setForm({ ...form, riscos_json: e.target.value })}
+                rows={3}
+                className={cn(inputClassName, 'font-mono text-xs')}
+              />
+            </div>
+            <div>
+              <label className={labelClassName}>
+                EPIs Necessarios (JSON)
+                <span className="ml-2 text-xs font-normal text-[var(--ds-color-text-secondary)]">
+                  {'Ex: [{"nome":"Capacete","ca":"12345"}]'}
+                </span>
+              </label>
+              <textarea
+                aria-label="EPIs necessarios em JSON"
+                value={form.epis_json}
+                onChange={(e) => setForm({ ...form, epis_json: e.target.value })}
+                rows={3}
+                className={cn(inputClassName, 'font-mono text-xs')}
+              />
+            </div>
           </ModalBody>
 
           <ModalFooter className="grid grid-cols-2 gap-2 sm:flex">
@@ -917,6 +907,3 @@ export default function ServiceOrdersPage() {
 function dedupeById<T extends { id: string }>(items: T[]) {
   return Array.from(new Map(items.map((item) => [item.id, item])).values());
 }
-
-
-

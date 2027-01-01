@@ -1,8 +1,4 @@
-import {
-  addBrazilDateDays,
-  getBrazilDateKey,
-  getBrazilMonthStart,
-} from './brazilCivilDate';
+import { addBrazilDateDays, getBrazilDateKey, getBrazilMonthStart } from './brazilCivilDate';
 
 describe('brazilCivilDate', () => {
   it('uses the Brazil civil day at the UTC boundary', () => {

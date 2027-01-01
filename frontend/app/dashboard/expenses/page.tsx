@@ -10,7 +10,14 @@ import { EmptyState, ErrorState, InlineLoadingState } from '@/components/ui/stat
 import { PaginationControls } from '@/components/PaginationControls';
 import { ResponsiveDataList } from '@/components/ui/responsive-data-list';
 import { ListPageLayout, type MetricItem } from '@/components/layout';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
 import { Permission } from '@/lib/permissions';
@@ -24,10 +31,7 @@ import {
   type ExpenseReport,
   type ExpenseReportStatus,
 } from '@/services/expensesService';
-import {
-  getBrazilDateKey,
-  getBrazilMonthStart,
-} from '@/lib/date/brazilCivilDate';
+import { getBrazilDateKey, getBrazilMonthStart } from '@/lib/date/brazilCivilDate';
 
 const inputClassName =
   'min-h-11 w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-2.5 text-sm text-[var(--ds-color-text-primary)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]';
@@ -54,8 +58,8 @@ export default function ExpensesPage() {
   const [reports, setReports] = useState<ExpenseReport[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
   const [users, setUsers] = useState<User[]>([]);
-  const [activeCompanyId, setActiveCompanyId] = useState<string | null>(() =>
-    selectedTenantStore.get()?.companyId || sessionStore.get()?.companyId || null,
+  const [activeCompanyId, setActiveCompanyId] = useState<string | null>(
+    () => selectedTenantStore.get()?.companyId || sessionStore.get()?.companyId || null,
   );
   const [usersLoaded, setUsersLoaded] = useState(false);
   const usersLoadPromiseRef = useRef<Promise<void> | null>(null);
@@ -82,9 +86,7 @@ export default function ExpensesPage() {
   useEffect(() => {
     const syncActiveCompanyId = () => {
       setActiveCompanyId(
-        selectedTenantStore.get()?.companyId ||
-          sessionStore.get()?.companyId ||
-          null,
+        selectedTenantStore.get()?.companyId || sessionStore.get()?.companyId || null,
       );
     };
 
@@ -108,7 +110,11 @@ export default function ExpensesPage() {
       { label: 'Prestações', value: String(total), tone: 'neutral' },
       { label: 'Adiantado', value: formatMoney(totalAdvances), tone: 'primary' },
       { label: 'Despesas', value: formatMoney(totalExpenses), tone: 'warning' },
-      { label: 'Saldo', value: formatMoney(totalAdvances - totalExpenses), tone: totalAdvances - totalExpenses >= 0 ? 'success' : 'danger' },
+      {
+        label: 'Saldo',
+        value: formatMoney(totalAdvances - totalExpenses),
+        tone: totalAdvances - totalExpenses >= 0 ? 'success' : 'danger',
+      },
     ];
   }, [reports, total]);
 
@@ -261,7 +267,12 @@ export default function ExpensesPage() {
   }, [activeCompanyId, ensureUsersLoaded, showCreate]);
 
   if (!canViewExpenses && !canManageExpenses) {
-    return <ErrorState title="Acesso restrito" description="Você não possui permissão para visualizar despesas." />;
+    return (
+      <ErrorState
+        title="Acesso restrito"
+        description="Você não possui permissão para visualizar despesas."
+      />
+    );
   }
 
   if (loadError) {
@@ -281,12 +292,14 @@ export default function ExpensesPage() {
       description="Controle adiantamentos, comprovantes e fechamento financeiro por obra."
       icon={<WalletCards className="h-5 w-5" />}
       metrics={reportsLoading && reports.length === 0 ? [] : metrics}
-        actions={canManageExpenses ?
+      actions={
+        canManageExpenses ? (
           <Button type="button" onClick={() => void handleToggleCreate()}>
             <Plus className="mr-2 h-4 w-4" />
             Nova prestação
-          </Button> : null
-        }
+          </Button>
+        ) : null
+      }
       toolbarContent={
         <div className="grid gap-3 md:grid-cols-4">
           <div className="relative">
@@ -357,7 +370,6 @@ export default function ExpensesPage() {
         ) : null
       }
     >
-
       {showCreate ? (
         <form
           onSubmit={(event) => void handleCreate(event)}
@@ -366,7 +378,9 @@ export default function ExpensesPage() {
           <select
             className={inputClassName}
             value={form.site_id}
-            onChange={(event) => setForm((current) => ({ ...current, site_id: event.target.value }))}
+            onChange={(event) =>
+              setForm((current) => ({ ...current, site_id: event.target.value }))
+            }
             required
             disabled={sitesLoading && sites.length === 0}
           >
@@ -380,7 +394,9 @@ export default function ExpensesPage() {
           <select
             className={inputClassName}
             value={form.responsible_id}
-            onChange={(event) => setForm((current) => ({ ...current, responsible_id: event.target.value }))}
+            onChange={(event) =>
+              setForm((current) => ({ ...current, responsible_id: event.target.value }))
+            }
             required
           >
             <option value="">Selecione o responsável</option>
@@ -394,14 +410,18 @@ export default function ExpensesPage() {
             type="date"
             className={inputClassName}
             value={form.period_start}
-            onChange={(event) => setForm((current) => ({ ...current, period_start: event.target.value }))}
+            onChange={(event) =>
+              setForm((current) => ({ ...current, period_start: event.target.value }))
+            }
             required
           />
           <input
             type="date"
             className={inputClassName}
             value={form.period_end}
-            onChange={(event) => setForm((current) => ({ ...current, period_end: event.target.value }))}
+            onChange={(event) =>
+              setForm((current) => ({ ...current, period_end: event.target.value }))
+            }
             required
           />
           <textarea
@@ -426,66 +446,119 @@ export default function ExpensesPage() {
         items={reports}
         getKey={(report) => report.id}
         mobileClassName="space-y-3 p-3"
-        loading={reportsLoading && reports.length === 0 ? <div className="p-6"><InlineLoadingState label="Carregando despesas..." /></div> : undefined}
-        empty={<div className="p-6">
-          <EmptyState
-            title="Nenhuma prestação encontrada"
-            description="Crie a primeira prestação para controlar adiantamentos e despesas por obra."
-          />
-        </div>}
+        loading={
+          reportsLoading && reports.length === 0 ? (
+            <div className="p-6">
+              <InlineLoadingState label="Carregando despesas..." />
+            </div>
+          ) : undefined
+        }
+        empty={
+          <div className="p-6">
+            <EmptyState
+              title="Nenhuma prestação encontrada"
+              description="Crie a primeira prestação para controlar adiantamentos e despesas por obra."
+            />
+          </div>
+        }
         mobile={(report) => (
           <article className="rounded-[var(--ds-radius-lg)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] p-4 shadow-sm">
             <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0"><h3 className="font-semibold text-[var(--ds-color-text-primary)]">{report.site?.nome || report.site_id}</h3><p className="mt-1 text-sm text-[var(--ds-color-text-secondary)]">{report.responsible?.nome || report.responsible_id}</p></div>
-              <span className="rounded-full bg-[var(--ds-color-surface-muted)] px-2.5 py-1 text-xs font-semibold">{EXPENSE_STATUS_LABEL[report.status]}</span>
+              <div className="min-w-0">
+                <h3 className="font-semibold text-[var(--ds-color-text-primary)]">
+                  {report.site?.nome || report.site_id}
+                </h3>
+                <p className="mt-1 text-sm text-[var(--ds-color-text-secondary)]">
+                  {report.responsible?.nome || report.responsible_id}
+                </p>
+              </div>
+              <span className="rounded-full bg-[var(--ds-color-surface-muted)] px-2.5 py-1 text-xs font-semibold">
+                {EXPENSE_STATUS_LABEL[report.status]}
+              </span>
             </div>
-            <p className="mt-3 flex items-center gap-1 text-sm text-[var(--ds-color-text-secondary)]"><CalendarDays className="h-4 w-4" />{report.period_start} a {report.period_end}</p>
-            <dl className="mt-3 grid grid-cols-3 gap-2 text-sm"><div><dt className="text-xs text-[var(--ds-color-text-muted)]">Adiantado</dt><dd className="font-medium">{formatMoney(report.totals?.totalAdvances)}</dd></div><div><dt className="text-xs text-[var(--ds-color-text-muted)]">Despesas</dt><dd className="font-medium">{formatMoney(report.totals?.totalExpenses)}</dd></div><div><dt className="text-xs text-[var(--ds-color-text-muted)]">Saldo</dt><dd className="font-medium">{formatMoney(report.totals?.balance)}</dd></div></dl>
-            <Link href={`/dashboard/expenses/${report.id}`} className={cn(buttonVariants({ variant: 'outline' }), 'mt-4 flex min-h-11 w-full items-center justify-center')}><Receipt className="mr-2 h-4 w-4" />Abrir prestação</Link>
+            <p className="mt-3 flex items-center gap-1 text-sm text-[var(--ds-color-text-secondary)]">
+              <CalendarDays className="h-4 w-4" />
+              {report.period_start} a {report.period_end}
+            </p>
+            <dl className="mt-3 grid grid-cols-3 gap-2 text-sm">
+              <div>
+                <dt className="text-xs text-[var(--ds-color-text-muted)]">Adiantado</dt>
+                <dd className="font-medium">{formatMoney(report.totals?.totalAdvances)}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[var(--ds-color-text-muted)]">Despesas</dt>
+                <dd className="font-medium">{formatMoney(report.totals?.totalExpenses)}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[var(--ds-color-text-muted)]">Saldo</dt>
+                <dd className="font-medium">{formatMoney(report.totals?.balance)}</dd>
+              </div>
+            </dl>
+            <Link
+              href={`/dashboard/expenses/${report.id}`}
+              className={cn(
+                buttonVariants({ variant: 'outline' }),
+                'mt-4 flex min-h-11 w-full items-center justify-center',
+              )}
+            >
+              <Receipt className="mr-2 h-4 w-4" />
+              Abrir prestação
+            </Link>
           </article>
         )}
         desktop={() => (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Obra</TableHead>
-              <TableHead>Responsável</TableHead>
-              <TableHead>Período</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className="text-right">Adiantado</TableHead>
-              <TableHead className="text-right">Despesas</TableHead>
-              <TableHead className="text-right">Saldo</TableHead>
-              <TableHead className="text-right">Ação</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {reports.map((report) => (
-              <TableRow key={report.id}>
-                <TableCell className="font-medium">{report.site?.nome || report.site_id}</TableCell>
-                <TableCell>{report.responsible?.nome || report.responsible_id}</TableCell>
-                <TableCell>
-                  <span className="inline-flex items-center gap-1">
-                    <CalendarDays className="h-3.5 w-3.5" />
-                    {report.period_start} a {report.period_end}
-                  </span>
-                </TableCell>
-                <TableCell>{EXPENSE_STATUS_LABEL[report.status]}</TableCell>
-                <TableCell className="text-right">{formatMoney(report.totals?.totalAdvances)}</TableCell>
-                <TableCell className="text-right">{formatMoney(report.totals?.totalExpenses)}</TableCell>
-                <TableCell className="text-right">{formatMoney(report.totals?.balance)}</TableCell>
-                <TableCell className="text-right">
-                  <Link
-                    href={`/dashboard/expenses/${report.id}`}
-                    className={cn(buttonVariants({ size: 'sm', variant: 'outline' }), 'inline-flex items-center')}
-                  >
-                    <Receipt className="mr-2 h-4 w-4" />
-                    Abrir
-                  </Link>
-                </TableCell>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Obra</TableHead>
+                <TableHead>Responsável</TableHead>
+                <TableHead>Período</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="text-right">Adiantado</TableHead>
+                <TableHead className="text-right">Despesas</TableHead>
+                <TableHead className="text-right">Saldo</TableHead>
+                <TableHead className="text-right">Ação</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {reports.map((report) => (
+                <TableRow key={report.id}>
+                  <TableCell className="font-medium">
+                    {report.site?.nome || report.site_id}
+                  </TableCell>
+                  <TableCell>{report.responsible?.nome || report.responsible_id}</TableCell>
+                  <TableCell>
+                    <span className="inline-flex items-center gap-1">
+                      <CalendarDays className="h-3.5 w-3.5" />
+                      {report.period_start} a {report.period_end}
+                    </span>
+                  </TableCell>
+                  <TableCell>{EXPENSE_STATUS_LABEL[report.status]}</TableCell>
+                  <TableCell className="text-right">
+                    {formatMoney(report.totals?.totalAdvances)}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {formatMoney(report.totals?.totalExpenses)}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {formatMoney(report.totals?.balance)}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <Link
+                      href={`/dashboard/expenses/${report.id}`}
+                      className={cn(
+                        buttonVariants({ size: 'sm', variant: 'outline' }),
+                        'inline-flex items-center',
+                      )}
+                    >
+                      <Receipt className="mr-2 h-4 w-4" />
+                      Abrir
+                    </Link>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         )}
       />
     </ListPageLayout>

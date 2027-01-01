@@ -96,7 +96,7 @@ export default function SettingsPage() {
     user?.profile?.nome === 'Administrador da Empresa';
   const isAdmin = isTenantAdmin;
   const [currentPassword, setCurrentPassword] = useState('');
-const timerRef = useRef<number | undefined>(undefined);
+  const timerRef = useRef<number | undefined>(undefined);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [saving, setSaving] = useState(false);
@@ -108,9 +108,7 @@ const timerRef = useRef<number | undefined>(undefined);
   const [logoRemoved, setLogoRemoved] = useState(false);
   const [savingLogo, setSavingLogo] = useState(false);
   const [loadingLogo, setLoadingLogo] = useState(true);
-  const [approvalRules, setApprovalRules] = useState<PtApprovalRules | null>(
-    null,
-  );
+  const [approvalRules, setApprovalRules] = useState<PtApprovalRules | null>(null);
   const [loadingApprovalRules, setLoadingApprovalRules] = useState(false);
   const [savingApprovalRules, setSavingApprovalRules] = useState(false);
   const [alertRecipients, setAlertRecipients] = useState('');
@@ -131,9 +129,7 @@ const timerRef = useRef<number | undefined>(undefined);
   const [nextScheduledDispatchAt, setNextScheduledDispatchAt] = useState<string | null>(null);
   const [savingAlertSettings, setSavingAlertSettings] = useState(false);
   const [loadingAlertSettings, setLoadingAlertSettings] = useState(false);
-  const [alertFallbackRecipients, setAlertFallbackRecipients] = useState<
-    string[]
-  >([]);
+  const [alertFallbackRecipients, setAlertFallbackRecipients] = useState<string[]>([]);
   const [mailProviderConfigured, setMailProviderConfigured] = useState(true);
   const [dispatchingAlerts, setDispatchingAlerts] = useState(false);
   const [loadingAlertPreview, setLoadingAlertPreview] = useState(false);
@@ -155,25 +151,48 @@ const timerRef = useRef<number | undefined>(undefined);
   const [privacyRequests, setPrivacyRequests] = useState<PrivacyRequest[]>([]);
   const [loadingPrivacyRequests, setLoadingPrivacyRequests] = useState(false);
   const [creatingPrivacyRequest, setCreatingPrivacyRequest] = useState(false);
-  const [privacyRequestType, setPrivacyRequestType] =
-    useState<PrivacyRequestType>('access');
-  const [privacyRequestDescription, setPrivacyRequestDescription] =
-    useState('');
+  const [privacyRequestType, setPrivacyRequestType] = useState<PrivacyRequestType>('access');
+  const [privacyRequestDescription, setPrivacyRequestDescription] = useState('');
   const [exportingMyData, setExportingMyData] = useState(false);
   const [exportConfirmOpen, setExportConfirmOpen] = useState(false);
   const [exportStepUpValue, setExportStepUpValue] = useState('');
   const [exportStepUpMethod, setExportStepUpMethod] = useState<'password' | 'code'>('password');
 
   const managementLinks = [
-    { label: 'Usuários e Acessos', href: '/dashboard/users', icon: Users, permission: Permission.CAN_MANAGE_USERS },
+    {
+      label: 'Usuários e Acessos',
+      href: '/dashboard/users',
+      icon: Users,
+      permission: Permission.CAN_MANAGE_USERS,
+    },
     { label: 'Empresas', href: '/dashboard/companies', icon: Building2, adminOnly: true },
-    { label: 'Obras/Setores', href: '/dashboard/sites', icon: Map, permission: Permission.CAN_MANAGE_SITES },
+    {
+      label: 'Obras/Setores',
+      href: '/dashboard/sites',
+      icon: Map,
+      permission: Permission.CAN_MANAGE_SITES,
+    },
     { label: 'Atividades', href: '/dashboard/activities', icon: HardHat, adminOnly: true },
     { label: 'Riscos', href: '/dashboard/risks', icon: AlertTriangle, adminOnly: true },
     { label: 'EPIs', href: '/dashboard/epis', icon: ShieldCheck, adminOnly: true },
-    { label: 'Treinamentos', href: '/dashboard/trainings', icon: GraduationCap, permission: Permission.CAN_VIEW_TRAININGS },
-    { label: 'Exames médicos', href: '/dashboard/medical-exams', icon: Stethoscope, permission: Permission.CAN_VIEW_MEDICAL_EXAMS },
-    { label: 'Fichas de EPI', href: '/dashboard/epi-fichas', icon: FileText, permission: Permission.CAN_VIEW_EPI_ASSIGNMENTS },
+    {
+      label: 'Treinamentos',
+      href: '/dashboard/trainings',
+      icon: GraduationCap,
+      permission: Permission.CAN_VIEW_TRAININGS,
+    },
+    {
+      label: 'Exames médicos',
+      href: '/dashboard/medical-exams',
+      icon: Stethoscope,
+      permission: Permission.CAN_VIEW_MEDICAL_EXAMS,
+    },
+    {
+      label: 'Fichas de EPI',
+      href: '/dashboard/epi-fichas',
+      icon: FileText,
+      permission: Permission.CAN_VIEW_EPI_ASSIGNMENTS,
+    },
     { label: 'Ferramentas', href: '/dashboard/tools', icon: Wrench, adminOnly: true },
     { label: 'Máquinas', href: '/dashboard/machines', icon: Construction, adminOnly: true },
   ];
@@ -184,9 +203,24 @@ const timerRef = useRef<number | undefined>(undefined);
       (!link.permission || hasPermission(link.permission)),
   );
   const occupationalLinks = [
-    { label: 'Treinamentos', href: '/dashboard/trainings', icon: GraduationCap, permission: Permission.CAN_VIEW_TRAININGS },
-    { label: 'Exames médicos', href: '/dashboard/medical-exams', icon: Stethoscope, permission: Permission.CAN_VIEW_MEDICAL_EXAMS },
-    { label: 'Fichas de EPI', href: '/dashboard/epi-fichas', icon: FileText, permission: Permission.CAN_VIEW_EPI_ASSIGNMENTS },
+    {
+      label: 'Treinamentos',
+      href: '/dashboard/trainings',
+      icon: GraduationCap,
+      permission: Permission.CAN_VIEW_TRAININGS,
+    },
+    {
+      label: 'Exames médicos',
+      href: '/dashboard/medical-exams',
+      icon: Stethoscope,
+      permission: Permission.CAN_VIEW_MEDICAL_EXAMS,
+    },
+    {
+      label: 'Fichas de EPI',
+      href: '/dashboard/epi-fichas',
+      icon: FileText,
+      permission: Permission.CAN_VIEW_EPI_ASSIGNMENTS,
+    },
     { label: 'EPIs', href: '/dashboard/epis', icon: ShieldCheck, adminOnly: true },
   ].filter(
     (link) =>
@@ -213,8 +247,7 @@ const timerRef = useRef<number | undefined>(undefined);
       href: '/dashboard/calendar',
       icon: Clock3,
       status: hasPermission(Permission.CAN_VIEW_DASHBOARD) ? 'Ativo' : 'Sem acesso',
-      visible:
-        isTemporarilyVisibleDashboardRoute('/dashboard/calendar'),
+      visible: isTemporarilyVisibleDashboardRoute('/dashboard/calendar'),
     },
     {
       id: 'dossiers',
@@ -223,8 +256,7 @@ const timerRef = useRef<number | undefined>(undefined);
       href: '/dashboard/dossiers',
       icon: FileCheck2,
       status: 'Ativo',
-      visible:
-        isTemporarilyVisibleDashboardRoute('/dashboard/dossiers'),
+      visible: isTemporarilyVisibleDashboardRoute('/dashboard/dossiers'),
     },
     {
       id: 'document-pendencies',
@@ -233,8 +265,7 @@ const timerRef = useRef<number | undefined>(undefined);
       href: '/dashboard/document-pendencies',
       icon: ShieldCheck,
       status: hasPermission(Permission.CAN_VIEW_DASHBOARD) ? 'Ativo' : 'Sem acesso',
-      visible:
-        isTemporarilyVisibleDashboardRoute('/dashboard/document-pendencies'),
+      visible: isTemporarilyVisibleDashboardRoute('/dashboard/document-pendencies'),
     },
     {
       id: 'notifications',
@@ -257,23 +288,16 @@ const timerRef = useRef<number | undefined>(undefined);
   ].filter((area) => area.visible);
 
   useEffect(() => {
-
     const timer = timerRef.current;
 
-
     return () => {
-
       if (timer) {
-
         clearTimeout(timer);
-
       }
-
     };
-
   }, []);
 
-useEffect(() => {
+  useEffect(() => {
     let active = true;
     const loadCompany = async () => {
       if (!user?.company_id) {
@@ -470,17 +494,10 @@ useEffect(() => {
   const shouldRetryLogoUpdate = (error: unknown) => {
     if (!axios.isAxiosError(error)) return false;
     const status = error.response?.status;
-    return (
-      error.code === 'ECONNABORTED' ||
-      !status ||
-      (status >= 500 && status <= 599)
-    );
+    return error.code === 'ECONNABORTED' || !status || (status >= 500 && status <= 599);
   };
 
-  const updateLogoWithRetry = async (
-    companyId: string,
-    logoUrl: string | null,
-  ) => {
+  const updateLogoWithRetry = async (companyId: string, logoUrl: string | null) => {
     const maxAttempts = 3;
     let lastError: unknown;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -493,8 +510,7 @@ useEffect(() => {
         if (!shouldRetryLogoUpdate(error) || attempt === maxAttempts) {
           throw error;
         }
-        const backoffMs =
-          400 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 150);
+        const backoffMs = 400 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 150);
         await new Promise((resolve) => setTimeout(resolve, backoffMs));
       }
     }
@@ -506,7 +522,7 @@ useEffect(() => {
       toast.error('Empresa não encontrada.');
       return;
     }
-    const nextLogo = logoRemoved ? null : logoDraft ?? logoPreview ?? null;
+    const nextLogo = logoRemoved ? null : (logoDraft ?? logoPreview ?? null);
     try {
       setSavingLogo(true);
       const updated = await updateLogoWithRetry(user.company_id, nextLogo);
@@ -529,10 +545,7 @@ useEffect(() => {
     setLogoRemoved(true);
   };
 
-  const handleApprovalRuleChange = (
-    key: keyof PtApprovalRules,
-    value: boolean | number,
-  ) => {
+  const handleApprovalRuleChange = (key: keyof PtApprovalRules, value: boolean | number) => {
     setApprovalRules((current) => {
       if (!current) return current;
       return { ...current, [key]: value };
@@ -549,8 +562,8 @@ useEffect(() => {
     } catch (error) {
       logger.error('Erro ao salvar regras de aprovação de PT:', error);
       const message =
-        (error as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message || 'Não foi possível salvar as regras de aprovação de PT.';
+        (error as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        'Não foi possível salvar as regras de aprovação de PT.';
       toast.error(message);
     } finally {
       setSavingApprovalRules(false);
@@ -653,9 +666,7 @@ useEffect(() => {
         usingTestAccount: response.usingTestAccount,
         whatsappSent: response.whatsappSent,
       });
-      toast.success(
-        `Resumo disparado para ${response.recipients.length} destinatário(s).`,
-      );
+      toast.success(`Resumo disparado para ${response.recipients.length} destinatário(s).`);
     } catch (error) {
       logger.error('Erro ao disparar alertas corporativos:', error);
       const message = await extractMailDispatchErrorMessage(error);
@@ -759,7 +770,9 @@ useEffect(() => {
         </div>
         <div>
           <h1 className="text-2xl font-bold text-[var(--ds-color-text-primary)]">Configurações</h1>
-          <p className="text-sm text-[var(--ds-color-text-secondary)]">Gerencie sua conta e os recursos do sistema.</p>
+          <p className="text-sm text-[var(--ds-color-text-secondary)]">
+            Gerencie sua conta e os recursos do sistema.
+          </p>
         </div>
       </div>
 
@@ -767,10 +780,12 @@ useEffect(() => {
 
       {hasPermission(Permission.CAN_USE_AI) && (
         <div className="rounded-xl border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-6 shadow-sm">
-          <h2 className="text-lg font-semibold text-[var(--ds-color-text-primary)]">Privacidade — Processamento por IA</h2>
+          <h2 className="text-lg font-semibold text-[var(--ds-color-text-primary)]">
+            Privacidade — Processamento por IA
+          </h2>
           <p className="mt-1 text-sm text-[var(--ds-color-text-secondary)]">
-            A SOPHIE usa dados minimizados do contexto operacional para gerar respostas.
-            Evite inserir CPF, dados de saúde individual ou documentos pessoais nos prompts.
+            A SOPHIE usa dados minimizados do contexto operacional para gerar respostas. Evite
+            inserir CPF, dados de saúde individual ou documentos pessoais nos prompts.
           </p>
           <label className="mt-4 flex items-center justify-between gap-4 cursor-pointer">
             <span className="text-sm font-medium text-[var(--ds-color-text-secondary)]">
@@ -791,7 +806,9 @@ useEffect(() => {
                     await consentsService.revoke('ai_processing');
                   }
                   setAiConsent(next);
-                  toast.success(next ? 'IA habilitada.' : 'IA desabilitada. Consentimento revogado.');
+                  toast.success(
+                    next ? 'IA habilitada.' : 'IA desabilitada. Consentimento revogado.',
+                  );
                 } catch {
                   toast.error('Não foi possível salvar. Tente novamente.');
                 } finally {
@@ -799,7 +816,9 @@ useEffect(() => {
                 }
               }}
               className={`relative inline-flex h-6 w-11 flex-shrink-0 rounded-full border-2 border-transparent motion-safe:transition-colors motion-safe:duration-200 ease-in-out focus:outline-none ${
-                aiConsent ? 'bg-[var(--ds-color-action-primary)]' : 'bg-[var(--ds-color-surface-muted)]'
+                aiConsent
+                  ? 'bg-[var(--ds-color-action-primary)]'
+                  : 'bg-[var(--ds-color-surface-muted)]'
               } ${savingAiConsent ? 'opacity-50 cursor-wait' : 'cursor-pointer'}`}
             >
               <span
@@ -907,9 +926,7 @@ useEffect(() => {
             </label>
             <select
               value={privacyRequestType}
-              onChange={(event) =>
-                setPrivacyRequestType(event.target.value as PrivacyRequestType)
-              }
+              onChange={(event) => setPrivacyRequestType(event.target.value as PrivacyRequestType)}
               className="mt-1 w-full rounded-md border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-sm text-[var(--ds-color-text-primary)]"
             >
               {privacyRequestTypeOptions.map((type) => (
@@ -924,9 +941,7 @@ useEffect(() => {
             </label>
             <textarea
               value={privacyRequestDescription}
-              onChange={(event) =>
-                setPrivacyRequestDescription(event.target.value.slice(0, 2000))
-              }
+              onChange={(event) => setPrivacyRequestDescription(event.target.value.slice(0, 2000))}
               rows={4}
               className="mt-1 w-full resize-none rounded-md border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-2 text-sm text-[var(--ds-color-text-primary)]"
               placeholder="Explique quais dados, documentos ou tratamentos deseja consultar, corrigir, bloquear ou revisar."
@@ -987,15 +1002,27 @@ useEffect(() => {
                         <p className="text-sm font-semibold text-[var(--ds-color-text-primary)]">
                           {privacyRequestTypeLabels[request.type]}
                         </p>
-                        <span className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] ${statusTone}`}>
+                        <span
+                          className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] ${statusTone}`}
+                        >
                           {privacyRequestStatusLabels[request.status]}
                         </span>
                       </div>
                       <p className="mt-2 text-xs text-[var(--ds-color-text-secondary)]">
                         Aberta em{' '}
-                        {safeToLocaleString(request.created_at, 'pt-BR', undefined, 'data indisponível')}
-                        {' '}· prazo interno:{' '}
-                        {safeToLocaleString(request.due_at, 'pt-BR', undefined, 'prazo indisponível')}
+                        {safeToLocaleString(
+                          request.created_at,
+                          'pt-BR',
+                          undefined,
+                          'data indisponível',
+                        )}{' '}
+                        · prazo interno:{' '}
+                        {safeToLocaleString(
+                          request.due_at,
+                          'pt-BR',
+                          undefined,
+                          'prazo indisponível',
+                        )}
                       </p>
                       {request.response_summary ? (
                         <p className="mt-2 text-sm text-[var(--ds-color-text-secondary)]">
@@ -1046,12 +1073,18 @@ useEffect(() => {
                     <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--ds-color-surface-base)] text-[var(--ds-color-text-primary)]">
                       <Icon className="h-4 w-4" />
                     </div>
-                    <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] ${statusTone}`}>
+                    <span
+                      className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] ${statusTone}`}
+                    >
                       {area.status}
                     </span>
                   </div>
-                  <p className="mt-3 text-sm font-semibold text-[var(--ds-color-text-primary)]">{area.label}</p>
-                  <p className="mt-1 text-sm text-[var(--ds-color-text-secondary)]">{area.description}</p>
+                  <p className="mt-3 text-sm font-semibold text-[var(--ds-color-text-primary)]">
+                    {area.label}
+                  </p>
+                  <p className="mt-1 text-sm text-[var(--ds-color-text-secondary)]">
+                    {area.description}
+                  </p>
                 </div>
               );
             }
@@ -1066,12 +1099,18 @@ useEffect(() => {
                   <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--ds-color-surface-muted)] text-[var(--ds-color-text-primary)]">
                     <Icon className="h-4 w-4" />
                   </div>
-                  <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] ${statusTone}`}>
+                  <span
+                    className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] ${statusTone}`}
+                  >
                     {area.status}
                   </span>
                 </div>
-                <p className="mt-3 text-sm font-semibold text-[var(--ds-color-text-primary)]">{area.label}</p>
-                <p className="mt-1 text-sm text-[var(--ds-color-text-secondary)]">{area.description}</p>
+                <p className="mt-3 text-sm font-semibold text-[var(--ds-color-text-primary)]">
+                  {area.label}
+                </p>
+                <p className="mt-1 text-sm text-[var(--ds-color-text-secondary)]">
+                  {area.description}
+                </p>
               </Link>
             );
           })}
@@ -1080,12 +1119,18 @@ useEffect(() => {
 
       <div className="grid gap-6 lg:grid-cols-2">
         <div className="rounded-xl border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-6 shadow-sm">
-          <h2 className="text-lg font-semibold text-[var(--ds-color-text-primary)]">Trocar senha</h2>
-          <p className="text-sm text-[var(--ds-color-text-secondary)]">Mantenha seu acesso seguro atualizando sua senha.</p>
+          <h2 className="text-lg font-semibold text-[var(--ds-color-text-primary)]">
+            Trocar senha
+          </h2>
+          <p className="text-sm text-[var(--ds-color-text-secondary)]">
+            Mantenha seu acesso seguro atualizando sua senha.
+          </p>
 
           <form onSubmit={handleChangePassword} className="mt-6 space-y-4">
             <div>
-              <label className="text-sm font-medium text-[var(--ds-color-text-secondary)]">Senha atual</label>
+              <label className="text-sm font-medium text-[var(--ds-color-text-secondary)]">
+                Senha atual
+              </label>
               <input
                 type="password"
                 value={currentPassword}
@@ -1095,7 +1140,9 @@ useEffect(() => {
               />
             </div>
             <div>
-              <label className="text-sm font-medium text-[var(--ds-color-text-secondary)]">Nova senha</label>
+              <label className="text-sm font-medium text-[var(--ds-color-text-secondary)]">
+                Nova senha
+              </label>
               <input
                 type="password"
                 value={newPassword}
@@ -1105,7 +1152,9 @@ useEffect(() => {
               />
             </div>
             <div>
-              <label className="text-sm font-medium text-[var(--ds-color-text-secondary)]">Confirmar nova senha</label>
+              <label className="text-sm font-medium text-[var(--ds-color-text-secondary)]">
+                Confirmar nova senha
+              </label>
               <input
                 type="password"
                 value={confirmPassword}
@@ -1126,7 +1175,9 @@ useEffect(() => {
 
         <div className="space-y-6">
           <div className="rounded-xl border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-6 shadow-sm">
-            <h2 className="text-lg font-semibold text-[var(--ds-color-text-primary)]">Dados da conta</h2>
+            <h2 className="text-lg font-semibold text-[var(--ds-color-text-primary)]">
+              Dados da conta
+            </h2>
             <div className="mt-4 space-y-2 text-sm text-[var(--ds-color-text-secondary)]">
               <div className="flex items-center justify-between">
                 <span className="font-medium text-[var(--ds-color-text-secondary)]">Usuário</span>
@@ -1144,8 +1195,12 @@ useEffect(() => {
           </div>
 
           <div className="rounded-xl border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-6 shadow-sm">
-            <h2 className="text-lg font-semibold text-[var(--ds-color-text-primary)]">Logo da empresa</h2>
-            <p className="text-sm text-[var(--ds-color-text-secondary)]">Atualize a marca exibida nos relatórios e PDFs.</p>
+            <h2 className="text-lg font-semibold text-[var(--ds-color-text-primary)]">
+              Logo da empresa
+            </h2>
+            <p className="text-sm text-[var(--ds-color-text-secondary)]">
+              Atualize a marca exibida nos relatórios e PDFs.
+            </p>
             <div className="mt-4 space-y-4">
               <div className="flex items-center gap-4">
                 <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-lg border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-muted)]">
@@ -1172,7 +1227,9 @@ useEffect(() => {
                   )}
                 </div>
                 <div className="flex-1 space-y-2">
-                  <p className="text-sm font-medium text-[var(--ds-color-text-secondary)]">{company?.razao_social || 'Empresa'}</p>
+                  <p className="text-sm font-medium text-[var(--ds-color-text-secondary)]">
+                    {company?.razao_social || 'Empresa'}
+                  </p>
                   <input
                     aria-label="Upload de logo"
                     type="file"
@@ -1205,22 +1262,26 @@ useEffect(() => {
           </div>
 
           <div className="rounded-xl border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-6 shadow-sm">
-            <h2 className="text-lg font-semibold text-[var(--ds-color-text-primary)]">Gestão do sistema</h2>
-            <p className="text-sm text-[var(--ds-color-text-secondary)]">Acesso rápido aos cadastros e módulos administrativos.</p>
+            <h2 className="text-lg font-semibold text-[var(--ds-color-text-primary)]">
+              Gestão do sistema
+            </h2>
+            <p className="text-sm text-[var(--ds-color-text-secondary)]">
+              Acesso rápido aos cadastros e módulos administrativos.
+            </p>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               {visibleManagementLinks.map((link) => {
-                  const Icon = link.icon;
-                  return (
-                    <Link
-                      key={link.href}
-                      href={link.href}
-                      className="flex items-center gap-3 rounded-lg border border-[var(--ds-color-border-default)] px-4 py-3 text-sm font-medium text-[var(--ds-color-text-secondary)] motion-safe:transition hover:border-[var(--ds-color-action-primary)] hover:text-[var(--ds-color-action-primary)]"
-                    >
-                      <Icon className="h-5 w-5" />
-                      {link.label}
-                    </Link>
-                  );
-                })}
+                const Icon = link.icon;
+                return (
+                  <Link
+                    key={link.href}
+                    href={link.href}
+                    className="flex items-center gap-3 rounded-lg border border-[var(--ds-color-border-default)] px-4 py-3 text-sm font-medium text-[var(--ds-color-text-secondary)] motion-safe:transition hover:border-[var(--ds-color-action-primary)] hover:text-[var(--ds-color-action-primary)]"
+                  >
+                    <Icon className="h-5 w-5" />
+                    {link.label}
+                  </Link>
+                );
+              })}
               {visibleManagementLinks.length === 0 && (
                 <div className="rounded-lg border border-dashed border-[var(--ds-color-border-subtle)] px-4 py-3 text-sm text-[var(--ds-color-text-secondary)]">
                   Solicite ao administrador para liberar acessos avançados.
@@ -1258,7 +1319,9 @@ useEffect(() => {
             </div>
           </div>
 
-          <UserModuleAccessManager enabled={isAdmin && hasPermission(Permission.CAN_MANAGE_USERS)} />
+          <UserModuleAccessManager
+            enabled={isAdmin && hasPermission(Permission.CAN_MANAGE_USERS)}
+          />
 
           <div
             id="notificacoes-corporativas"
@@ -1307,7 +1370,8 @@ useEffect(() => {
                     Se vazio, o sistema usa o fallback do servidor:{' '}
                     {alertFallbackRecipients.length
                       ? alertFallbackRecipients.join(', ')
-                      : 'nenhum fallback cadastrado'}.
+                      : 'nenhum fallback cadastrado'}
+                    .
                   </p>
                 </div>
 
@@ -1323,10 +1387,7 @@ useEffect(() => {
                     value={alertLookaheadDays}
                     onChange={(event) =>
                       setAlertLookaheadDays(
-                        Math.min(
-                          120,
-                          Math.max(1, Number(event.target.value) || 30),
-                        ),
+                        Math.min(120, Math.max(1, Number(event.target.value) || 30)),
                       )
                     }
                     className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm text-[var(--ds-color-text-primary)]"
@@ -1373,7 +1434,8 @@ useEffect(() => {
                     </button>
                   </div>
                   <p className="mt-1 text-xs text-[var(--ds-color-text-secondary)]">
-                    Enquanto ativo, o agendamento automático fica pausado. O disparo manual continua disponível.
+                    Enquanto ativo, o agendamento automático fica pausado. O disparo manual continua
+                    disponível.
                   </p>
                 </div>
 
@@ -1394,10 +1456,7 @@ useEffect(() => {
                         value={alertDeliveryHour}
                         onChange={(event) =>
                           setAlertDeliveryHour(
-                            Math.min(
-                              23,
-                              Math.max(0, Number(event.target.value) || 8),
-                            ),
+                            Math.min(23, Math.max(0, Number(event.target.value) || 8)),
                           )
                         }
                         className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm text-[var(--ds-color-text-primary)]"
@@ -1409,9 +1468,7 @@ useEffect(() => {
                       <input
                         type="checkbox"
                         checked={alertWeekdaysOnly}
-                        onChange={(event) =>
-                          setAlertWeekdaysOnly(event.target.checked)
-                        }
+                        onChange={(event) => setAlertWeekdaysOnly(event.target.checked)}
                         disabled={loadingAlertSettings}
                       />
                     </label>
@@ -1427,10 +1484,7 @@ useEffect(() => {
                         value={alertCadenceDays}
                         onChange={(event) =>
                           setAlertCadenceDays(
-                            Math.min(
-                              30,
-                              Math.max(1, Number(event.target.value) || 1),
-                            ),
+                            Math.min(30, Math.max(1, Number(event.target.value) || 1)),
                           )
                         }
                         className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm text-[var(--ds-color-text-primary)]"
@@ -1443,9 +1497,7 @@ useEffect(() => {
                     <input
                       type="checkbox"
                       checked={skipWhenNoPending}
-                      onChange={(event) =>
-                        setSkipWhenNoPending(event.target.checked)
-                      }
+                      onChange={(event) => setSkipWhenNoPending(event.target.checked)}
                       disabled={loadingAlertSettings}
                     />
                   </label>
@@ -1461,10 +1513,7 @@ useEffect(() => {
                       value={minimumPendingItems}
                       onChange={(event) =>
                         setMinimumPendingItems(
-                          Math.min(
-                            999,
-                            Math.max(0, Number(event.target.value) || 0),
-                          ),
+                          Math.min(999, Math.max(0, Number(event.target.value) || 0)),
                         )
                       }
                       className="w-full rounded-md border border-[var(--ds-color-border-default)] px-3 py-2 text-sm text-[var(--ds-color-text-primary)]"
@@ -1477,13 +1526,23 @@ useEffect(() => {
                   <p className="mt-2 text-xs text-[var(--ds-color-text-secondary)]">
                     Último envio automático:{' '}
                     {lastScheduledDispatchAt
-                      ? safeToLocaleString(lastScheduledDispatchAt, 'pt-BR', undefined, 'ainda não realizado')
+                      ? safeToLocaleString(
+                          lastScheduledDispatchAt,
+                          'pt-BR',
+                          undefined,
+                          'ainda não realizado',
+                        )
                       : 'ainda não realizado'}
                   </p>
                   <p className="mt-1 text-xs text-[var(--ds-color-text-secondary)]">
                     Próximo envio previsto:{' '}
                     {nextScheduledDispatchAt
-                      ? safeToLocaleString(nextScheduledDispatchAt, 'pt-BR', undefined, 'aguardando cálculo')
+                      ? safeToLocaleString(
+                          nextScheduledDispatchAt,
+                          'pt-BR',
+                          undefined,
+                          'aguardando cálculo',
+                        )
                       : 'aguardando cálculo'}
                   </p>
                 </div>
@@ -1501,9 +1560,7 @@ useEffect(() => {
                       <input
                         type="checkbox"
                         checked={includeComplianceSummary}
-                        onChange={(event) =>
-                          setIncludeComplianceSummary(event.target.checked)
-                        }
+                        onChange={(event) => setIncludeComplianceSummary(event.target.checked)}
                         disabled={loadingAlertSettings}
                       />
                     </label>
@@ -1512,9 +1569,7 @@ useEffect(() => {
                       <input
                         type="checkbox"
                         checked={includeOperationsSummary}
-                        onChange={(event) =>
-                          setIncludeOperationsSummary(event.target.checked)
-                        }
+                        onChange={(event) => setIncludeOperationsSummary(event.target.checked)}
                         disabled={loadingAlertSettings}
                       />
                     </label>
@@ -1523,9 +1578,7 @@ useEffect(() => {
                       <input
                         type="checkbox"
                         checked={includeOccurrencesSummary}
-                        onChange={(event) =>
-                          setIncludeOccurrencesSummary(event.target.checked)
-                        }
+                        onChange={(event) => setIncludeOccurrencesSummary(event.target.checked)}
                         disabled={loadingAlertSettings}
                       />
                     </label>
@@ -1537,9 +1590,7 @@ useEffect(() => {
                   <input
                     type="checkbox"
                     checked={alertAutomationEnabled}
-                    onChange={(event) =>
-                      setAlertAutomationEnabled(event.target.checked)
-                    }
+                    onChange={(event) => setAlertAutomationEnabled(event.target.checked)}
                     disabled={loadingAlertSettings}
                   />
                 </label>
@@ -1586,9 +1637,7 @@ useEffect(() => {
                   disabled={loadingAlertPreview || loadingAlertSettings}
                   className="w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-default)] px-4 py-2 text-sm font-semibold text-[var(--ds-color-text-secondary)] motion-safe:transition hover:border-[var(--ds-color-border-strong)] hover:text-[var(--ds-color-text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {loadingAlertPreview
-                    ? 'Gerando prévia...'
-                    : 'Gerar prévia sem envio'}
+                  {loadingAlertPreview ? 'Gerando prévia...' : 'Gerar prévia sem envio'}
                 </button>
 
                 {alertPreview ? (
@@ -1599,9 +1648,7 @@ useEffect(() => {
                     <p className="mt-1">
                       Pendências consideradas: {alertPreview.pendingItemsCount}
                     </p>
-                    <p className="mt-1">
-                      Janela: {alertPreview.lookaheadDays} dias
-                    </p>
+                    <p className="mt-1">Janela: {alertPreview.lookaheadDays} dias</p>
                     <p className="mt-1">
                       Conformidade: {alertPreview.compliancePendingCount} pendência(s)
                     </p>
@@ -1634,9 +1681,7 @@ useEffect(() => {
                     </p>
                     {safeExternalArtifactUrl(lastAlertDispatch.previewUrl) ? (
                       <a
-                        href={
-                          safeExternalArtifactUrl(lastAlertDispatch.previewUrl) as string
-                        }
+                        href={safeExternalArtifactUrl(lastAlertDispatch.previewUrl) as string}
                         target="_blank"
                         rel="noreferrer"
                         className="mt-2 inline-flex text-sm font-semibold text-[var(--ds-color-action-primary)] hover:underline"
@@ -1667,7 +1712,9 @@ useEffect(() => {
               </p>
               <div className="mt-4 space-y-3">
                 {loadingApprovalRules ? (
-                  <p className="text-sm text-[var(--ds-color-text-secondary)]">Carregando regras...</p>
+                  <p className="text-sm text-[var(--ds-color-text-secondary)]">
+                    Carregando regras...
+                  </p>
                 ) : approvalRules ? (
                   <>
                     <label className="flex items-center justify-between gap-4 rounded-lg border border-[var(--ds-color-border-default)] px-3 py-2 text-sm">
@@ -1715,7 +1762,9 @@ useEffect(() => {
                           PET (Espaço Confinado · NR-33)
                         </p>
                         <p className="text-xs text-[var(--ds-color-text-secondary)]">
-                          Leitura atmosférica, supervisores de entrada, vigias, plano de resgate, ASO apto e treinamento NR-33 são obrigatórios em toda PET e não podem ser desligados.
+                          Leitura atmosférica, supervisores de entrada, vigias, plano de resgate,
+                          ASO apto e treinamento NR-33 são obrigatórios em toda PET e não podem ser
+                          desligados.
                         </p>
                       </div>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1805,10 +1854,7 @@ useEffect(() => {
                             step={1}
                             value={approvalRules.petMaxCoPpm ?? 39}
                             onChange={(event) =>
-                              handleApprovalRuleChange(
-                                'petMaxCoPpm',
-                                Number(event.target.value),
-                              )
+                              handleApprovalRuleChange('petMaxCoPpm', Number(event.target.value))
                             }
                             className="mt-1 block w-full rounded-md border border-[var(--ds-color-border-default)] px-2.5 py-1.5 text-sm"
                           />
@@ -1820,10 +1866,7 @@ useEffect(() => {
                             step={0.5}
                             value={approvalRules.petMaxH2sPpm ?? 8}
                             onChange={(event) =>
-                              handleApprovalRuleChange(
-                                'petMaxH2sPpm',
-                                Number(event.target.value),
-                              )
+                              handleApprovalRuleChange('petMaxH2sPpm', Number(event.target.value))
                             }
                             className="mt-1 block w-full rounded-md border border-[var(--ds-color-border-default)] px-2.5 py-1.5 text-sm"
                           />

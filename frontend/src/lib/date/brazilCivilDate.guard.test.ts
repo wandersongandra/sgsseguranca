@@ -9,10 +9,7 @@ function listSourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const filePath = join(directory, entry.name);
     if (entry.isDirectory()) return listSourceFiles(filePath);
-    if (
-      !/\.(?:ts|tsx)$/.test(entry.name) ||
-      /\.(?:test|spec)\.(?:ts|tsx)$/.test(entry.name)
-    ) {
+    if (!/\.(?:ts|tsx)$/.test(entry.name) || /\.(?:test|spec)\.(?:ts|tsx)$/.test(entry.name)) {
       return [];
     }
     return [filePath];
@@ -24,9 +21,7 @@ describe('civil date source guard', () => {
     const violations = sourceRoots.flatMap((root) =>
       listSourceFiles(root).flatMap((filePath) => {
         const source = readFileSync(filePath, 'utf8');
-        return dateOnlyUtcPattern.test(source)
-          ? [relative(process.cwd(), filePath)]
-          : [];
+        return dateOnlyUtcPattern.test(source) ? [relative(process.cwd(), filePath)] : [];
       }),
     );
 
