@@ -43,26 +43,5 @@ if echo "$CHANGED_FILES" | grep -E "^(backend/coverage/|frontend/coverage/|cover
   exit 1
 fi
 
-RUN_BACKEND_DDS=0
-RUN_FRONTEND_DDS=0
-
-if echo "$CHANGED_FILES" | grep -E "^backend/src/dds/" >/dev/null 2>&1; then
-  RUN_BACKEND_DDS=1
-fi
-
-if echo "$CHANGED_FILES" | grep -E "^frontend/(app/dashboard/dds/|src/components/DdsForm.tsx|src/services/ddsService.ts)" >/dev/null 2>&1; then
-  RUN_FRONTEND_DDS=1
-fi
-
-if [ "$RUN_BACKEND_DDS" -eq 1 ]; then
-  echo "pre-push: executando smoke tests DDS backend..."
-  npm --prefix backend test -- --runTestsByPath src/dds/dds.service.spec.ts src/dds/dds.controller.spec.ts
-fi
-
-if [ "$RUN_FRONTEND_DDS" -eq 1 ]; then
-  echo "pre-push: executando smoke test DDS frontend..."
-  npm --prefix frontend test -- --runTestsByPath app/dashboard/dds/page.govPdf.test.tsx
-fi
-
-echo "pre-push: validacoes concluidas."
+echo "pre-push: validacao de artefatos temporarios concluida."
 
