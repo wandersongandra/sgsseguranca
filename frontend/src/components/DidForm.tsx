@@ -31,6 +31,7 @@ import {
   DidParticipantsSection,
 } from '../../app/dashboard/dids/components/DidFormSections';
 import { openPdfForPrint } from '@/lib/print-utils';
+import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
 
 const SendMailModal = dynamic(
   () => import('@/components/SendMailModal').then((module) => module.SendMailModal),
@@ -80,7 +81,7 @@ export function DidForm({ id }: DidFormProps) {
     defaultValues: {
       titulo: '',
       descricao: '',
-      data: new Date().toISOString().split('T')[0],
+      data: getBrazilDateKey(),
       turno: '',
       frente_trabalho: '',
       atividade_principal: '',

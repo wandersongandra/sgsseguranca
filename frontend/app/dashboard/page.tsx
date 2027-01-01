@@ -26,7 +26,7 @@ import {
   calcComplianceScore,
   resolveComplianceLabel,
 } from "@/lib/dashboard/compliance";
-import { parseValidDate } from "@/lib/dashboard/utils";
+import { daysUntilCivilDate } from "@/lib/date/safeFormat";
 import { isTemporarilyVisibleDashboardRoute } from "@/lib/temporarilyHiddenModules";
 
 type PendingApprovals = DashboardSummaryResponse["pendingApprovals"];
@@ -86,19 +86,15 @@ export default function DashboardPage() {
     null;
 
   const expiredEpisCount = useMemo(() => {
-    const now = Date.now();
-    return expiringEpis.filter((e) => {
-      const d = parseValidDate(e.validade_ca);
-      return d ? d.getTime() < now : false;
-    }).length;
+    return expiringEpis.filter(
+      (e) => (daysUntilCivilDate(e.validade_ca) ?? 0) < 0,
+    ).length;
   }, [expiringEpis]);
 
   const expiredTrainingsCount = useMemo(() => {
-    const now = Date.now();
-    return expiringTrainings.filter((t) => {
-      const d = parseValidDate(t.data_vencimento);
-      return d ? d.getTime() < now : false;
-    }).length;
+    return expiringTrainings.filter(
+      (t) => (daysUntilCivilDate(t.data_vencimento) ?? 0) < 0,
+    ).length;
   }, [expiringTrainings]);
 
   // Mesmas checagens de visibilidade usadas em SSTScoreRings, para que o score

@@ -30,7 +30,11 @@ import {
 } from "@/services/documentImportService";
 import { ddsService, type DdsPerson } from "@/services/ddsService";
 import { sitesService, type Site } from "@/services/sitesService";
-import { safeToLocaleDateString } from "@/lib/date/safeFormat";
+import {
+  safeToLocaleDateString,
+  toInputDateValue,
+} from "@/lib/date/safeFormat";
+import { getBrazilDateKey } from "@/lib/date/brazilCivilDate";
 import {
   ACCEPTED_IMPORT_FILE_TYPES,
   ALLOWED_IMPORT_EXTENSIONS,
@@ -90,15 +94,10 @@ function generateIdempotencyKey() {
 
 function toDateInputValue(value?: string | null) {
   if (!value) {
-    return new Date().toISOString().slice(0, 10);
+    return getBrazilDateKey();
   }
 
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return value.slice(0, 10);
-  }
-
-  return parsed.toISOString().slice(0, 10);
+  return toInputDateValue(value, value.slice(0, 10));
 }
 
 function getProgressFromImportStatus(
