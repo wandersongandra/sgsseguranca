@@ -1,11 +1,13 @@
 import {
   buildRedisConnectionCacheKey,
   readRedisMaxmemoryPolicy,
+  resolveRedisCommandTimeoutMs,
 } from './redis.provider';
 
 describe('redis.provider', () => {
   const originalRedisConnectionCacheKeySecret =
     process.env.REDIS_CONNECTION_CACHE_KEY_SECRET;
+  const originalRedisCommandTimeout = process.env.REDIS_COMMAND_TIMEOUT_MS;
 
   afterEach(() => {
     if (originalRedisConnectionCacheKeySecret === undefined) {
@@ -13,6 +15,12 @@ describe('redis.provider', () => {
     } else {
       process.env.REDIS_CONNECTION_CACHE_KEY_SECRET =
         originalRedisConnectionCacheKeySecret;
+    }
+
+    if (originalRedisCommandTimeout === undefined) {
+      delete process.env.REDIS_COMMAND_TIMEOUT_MS;
+    } else {
+      process.env.REDIS_COMMAND_TIMEOUT_MS = originalRedisCommandTimeout;
     }
   });
 
@@ -68,5 +76,16 @@ describe('redis.provider', () => {
         '# Memory\r\nused_memory:1024\r\nmaxmemory_policy:noeviction\r\n',
       ),
     ).toBe('noeviction');
+  });
+
+  it('resolve o timeout de comando configurado e limita valores inválidos', () => {
+    process.env.REDIS_COMMAND_TIMEOUT_MS = '1800';
+    expect(resolveRedisCommandTimeoutMs()).toBe(1800);
+
+    process.env.REDIS_COMMAND_TIMEOUT_MS = '50';
+    expect(resolveRedisCommandTimeoutMs()).toBe(100);
+
+    process.env.REDIS_COMMAND_TIMEOUT_MS = 'not-a-number';
+    expect(resolveRedisCommandTimeoutMs()).toBe(3000);
   });
 });

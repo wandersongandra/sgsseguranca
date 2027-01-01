@@ -37,7 +37,7 @@ unset REDIS_PASSWORD password_hash
 
 exec /usr/local/bin/docker-entrypoint.sh redis-server \
   --aclfile /run/redis/users.acl \
-  --appendonly yes \
+  --appendonly "${REDIS_APPENDONLY:-yes}" \
   --appendfsync everysec \
   --maxmemory "${REDIS_MAXMEMORY:?REDIS_MAXMEMORY is required}" \
-  --maxmemory-policy noeviction
+  --maxmemory-policy "${REDIS_MAXMEMORY_POLICY:-noeviction}"

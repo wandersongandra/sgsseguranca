@@ -37,6 +37,8 @@ Aponte POSTGRES_TLS_DIR para esse diretorio no compose.env. O PostgreSQL recebe 
 
 O sgs_migrator e superusuario, como no CI, unico caminho em que as migrations rodam do zero: as migrations de hardening criam e ajustam roles (0346, 0392, 0428, 0432) e movem dados em tabelas com RLS forcada. A senha dele fica so no env das migrations e no env do PostgreSQL, para o pgBackRest. Em banco novo, o runner aplica a cadeia completa de migrations; o adiamento obrigatorio de producao vale apenas para a linhagem legada que nasceu sem a 0086. Redis fica so na rede interna do Compose, com ACL, e por isso API e worker usam REDIS_ALLOW_INSECURE_INTERNAL=true.
 
+O Redis principal usa noeviction e AOF para sessoes, rate limit, idempotencia e filas; o redis-cache e separado, usa allkeys-lru, sem AOF, e pode falhar aberto para dados recalculaveis. REDIS_COMMAND_TIMEOUT_MS limita comandos Redis comuns; BullMQ permanece sem timeout de comando para nao interromper jobs longos.
+
 Alem dos segredos dos modelos, os arquivos privados precisam de:
 
 - API: SECURITY_AUDIT_HMAC_KEY, BULL_BOARD_PASS, TENANT_BACKUP_ENCRYPTION_KEY, ADMIN_IP_ALLOWLIST (IP de onde o owner acessa /admin) e WORKER_HEARTBEAT_ENABLED=true.

@@ -38,6 +38,10 @@ function readPositiveInt(
   return Math.min(Math.max(Math.floor(raw), min), max);
 }
 
+export function resolveRedisCommandTimeoutMs(): number {
+  return readPositiveInt('REDIS_COMMAND_TIMEOUT_MS', 3000, 100, 30000);
+}
+
 function formatUnknownErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error) {
     return error.message;
@@ -60,7 +64,7 @@ export function readRedisMaxmemoryPolicy(info: string): string | undefined {
 async function assertRedisEvictionPolicy(
   client: Redis,
   tierLabel: string,
-  expectedPolicy: 'noeviction' | undefined,
+  expectedPolicy: 'noeviction' | 'allkeys-lru' | undefined,
   isProduction: boolean,
 ): Promise<void> {
   if (!isProduction || !expectedPolicy) {
@@ -282,6 +286,7 @@ async function canReuseSharedRedisClient(client: Redis): Promise<boolean> {
 async function bootstrapRealRedisClient(
   tierLabel: string,
   redisConnection: NonNullable<ReturnType<typeof resolveRedisConnection>>,
+  commandTimeoutMs?: number,
 ): Promise<Redis> {
   const redisUrl = redisConnection.url;
   if (redisUrl) {
@@ -305,6 +310,9 @@ async function bootstrapRealRedisClient(
         maxRetriesPerRequest: 3,
         enableReadyCheck: false,
         connectTimeout: 10000,
+        ...(commandTimeoutMs === undefined
+          ? {}
+          : { commandTimeout: commandTimeoutMs }),
         lazyConnect: true,
         retryStrategy: redisRetryStrategy,
         reconnectOnError: (error) => shouldReconnectOnRedisError(error),
@@ -318,6 +326,9 @@ async function bootstrapRealRedisClient(
         maxRetriesPerRequest: 3,
         enableReadyCheck: false,
         connectTimeout: 10000,
+        ...(commandTimeoutMs === undefined
+          ? {}
+          : { commandTimeout: commandTimeoutMs }),
         lazyConnect: true,
         retryStrategy: redisRetryStrategy,
         reconnectOnError: (error) => shouldReconnectOnRedisError(error),
@@ -672,7 +683,9 @@ async function makeRedisClient(
   connectionTier?: RedisConnectionTier,
   opts: {
     failClosedInProd?: boolean;
-    requiredPolicy?: 'noeviction';
+    failOpenInProd?: boolean;
+    requiredPolicy?: 'noeviction' | 'allkeys-lru';
+    commandTimeout?: boolean;
   } = {},
 ): Promise<Redis> {
   const redisDisabled = isRedisExplicitlyDisabled(process.env);
@@ -683,9 +696,13 @@ async function makeRedisClient(
 
   // Tier AUTH nunca pode usar InMemoryRedis em produção (dados de sessão são críticos)
   const tierFailClosed = opts.failClosedInProd ?? false;
+  const tierFallbackInProd = Boolean(opts.failOpenInProd && !tierFailClosed);
 
   if (redisDisabled) {
-    if (isProd && (!allowInMemoryFallbackInProd || tierFailClosed)) {
+    if (
+      isProd &&
+      ((!allowInMemoryFallbackInProd && !tierFallbackInProd) || tierFailClosed)
+    ) {
       throw new Error(
         `[Redis:${tierLabel}] REDIS_DISABLED=true não é permitido em produção para este tier (${tierLabel}). Configure Redis corretamente.`,
       );
@@ -716,8 +733,8 @@ async function makeRedisClient(
   }
 
   const failOpen =
-    failOpenRequested &&
-    (!isProd || allowInMemoryFallbackInProd) &&
+    (failOpenRequested || tierFallbackInProd) &&
+    (!isProd || allowInMemoryFallbackInProd || tierFallbackInProd) &&
     !tierFailClosed;
 
   if (
@@ -781,7 +798,11 @@ async function makeRedisClient(
     }
   }
 
-  const bootstrapPromise = bootstrapRealRedisClient(tierLabel, redisConnection);
+  const bootstrapPromise = bootstrapRealRedisClient(
+    tierLabel,
+    redisConnection,
+    opts.commandTimeout === false ? undefined : resolveRedisCommandTimeoutMs(),
+  );
   sharedRedisBootstrapPromises.set(connectionKey, bootstrapPromise);
 
   let client: Redis | undefined;
@@ -824,7 +845,10 @@ async function makeRedisClient(
  */
 export const redisProvider: Provider = {
   provide: REDIS_CLIENT,
-  useFactory: () => makeRedisClient('default-cache-compat', 'cache'),
+  useFactory: () =>
+    makeRedisClient('default-cache-compat', 'cache', {
+      failOpenInProd: true,
+    }),
 };
 
 /**
@@ -850,7 +874,11 @@ export const redisAuthProvider: Provider = {
  */
 export const redisCacheProvider: Provider = {
   provide: REDIS_CLIENT_CACHE,
-  useFactory: () => makeRedisClient('cache', 'cache'),
+  useFactory: () =>
+    makeRedisClient('cache', 'cache', {
+      failOpenInProd: true,
+      requiredPolicy: 'allkeys-lru',
+    }),
 };
 
 /**
@@ -879,6 +907,7 @@ export const redisQueueProvider: Provider = {
     makeRedisClient('queue', 'queue', {
       failClosedInProd: true,
       requiredPolicy: 'noeviction',
+      commandTimeout: false,
     }),
 };
 
