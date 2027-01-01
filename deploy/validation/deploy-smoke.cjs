@@ -2,18 +2,79 @@ const { createHash, createHmac, randomUUID } = require('node:crypto');
 const { cookieHeader } = require('./cookie-header.cjs');
 
 const apiBase = process.env.SGS_CI_API_URL;
+const edgeBase = process.env.SGS_CI_EDGE_URL;
+const appDomain = process.env.SGS_CI_APP_DOMAIN;
 const appOrigin = process.env.APP_ORIGIN;
 const companyId = process.env.LOADTEST_COMPANY_ID;
 const siteId = process.env.LOADTEST_SITE_ID;
 const userId = process.env.LOADTEST_USER_ID;
 
-if (!apiBase || !appOrigin || !companyId || !siteId || !userId) {
+if (
+  !apiBase ||
+  !edgeBase ||
+  !appDomain ||
+  !appOrigin ||
+  !companyId ||
+  !siteId ||
+  !userId
+) {
   throw new Error('smoke configuration is incomplete');
 }
 
 let csrfToken = '';
 let csrfCookie = '';
 let accessToken = '';
+
+async function assertDeploymentHeaders() {
+  const response = await fetch(edgeBase + '/', {
+    headers: {
+      Host: appDomain,
+      'CF-Connecting-IP': '172.29.100.11',
+      'User-Agent': 'sgs-deploy-ci-header-check/1',
+    },
+  });
+
+  if (response.status !== 200) {
+    throw new Error('edge homepage returned HTTP ' + response.status);
+  }
+
+  const requiredHeaders = {
+    'x-content-type-options': 'nosniff',
+    'x-frame-options': 'DENY',
+    'referrer-policy': 'strict-origin-when-cross-origin',
+    'permissions-policy':
+      'camera=(self), microphone=(self), geolocation=(), payment=(), usb=()',
+  };
+
+  for (const [name, expected] of Object.entries(requiredHeaders)) {
+    if (response.headers.get(name) !== expected) {
+      throw new Error('edge header ' + name + ' is missing or unexpected');
+    }
+  }
+
+  const hsts = response.headers.get('strict-transport-security') || '';
+  if (!/max-age=31536000(?:;\s*)?includeSubDomains/i.test(hsts)) {
+    throw new Error('edge HSTS is missing or too short');
+  }
+
+  const csp = response.headers.get('content-security-policy') || '';
+  if (!csp || /unsafe-eval/i.test(csp)) {
+    throw new Error('edge CSP is missing or allows unsafe-eval');
+  }
+
+  for (const name of ['server', 'x-powered-by', 'set-cookie']) {
+    if (response.headers.has(name)) {
+      throw new Error('edge response exposes forbidden header ' + name);
+    }
+  }
+
+  const body = await response.text();
+  if (/(?:TypeError|ReferenceError|SyntaxError|node_modules\\/|webpack-internal|stack trace)/i.test(body)) {
+    throw new Error('edge homepage exposes a stack trace');
+  }
+
+  step('deployment edge headers');
+}
 
 async function callApi(name, path, options = {}) {
   const headers = {
@@ -133,6 +194,8 @@ function buildSyntheticPdf() {
 }
 
 async function main() {
+  await assertDeploymentHeaders();
+
   const ready = await callApi('readiness', '/health/ready');
   requireStatus('readiness', ready, [200]);
   step('readiness');
