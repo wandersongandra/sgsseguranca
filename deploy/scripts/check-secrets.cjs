@@ -11,7 +11,7 @@ const REQUIRED_SECRET_NAMES = [
 // These values are interpolated from the private compose.env. Unlike the
 // public examples, they must never be empty or contain a documentation
 // placeholder when the deployment is assembled.
-const COMPOSE_SECRET_NAMES = [
+const PRODUCTION_COMPOSE_SECRET_NAMES = [
   "POSTGRES_BOOTSTRAP_PASSWORD",
   "POSTGRES_MIGRATOR_PASSWORD",
   "DATABASE_PASSWORD",
@@ -22,6 +22,11 @@ const COMPOSE_SECRET_NAMES = [
   "BACKUP_SECRET_ACCESS_KEY",
   "BACKUP_CIPHER_PASSPHRASE",
   "TRUSTED_PROXY_AUTH_SECRET",
+];
+
+// Interpolated only by compose.ci.yml: an operator has no such names to fill
+// in, so they are required only with --ci.
+const CI_COMPOSE_SECRET_NAMES = [
   "FIELD_ENCRYPTION_KEY",
   "FIELD_ENCRYPTION_HASH_KEY",
   "S3_CI_BOOTSTRAP_FILES_ACCESS_KEY",
@@ -33,8 +38,10 @@ const COMPOSE_SECRET_NAMES = [
   "LOADTEST_COLLABORATOR_PASSWORD",
 ];
 
+// The last alternative is the all-zero digest that the examples use for images
+// not built yet.
 const PLACEHOLDER_PATTERN =
-  /__SYNTHETIC_[A-Z0-9_]+__|REPLACE_WITH|CHANGE_ME|YOUR_[A-Z0-9_]+/i;
+  /__SYNTHETIC_[A-Z0-9_]+__|REPLACE_WITH|CHANGE_ME|YOUR_[A-Z0-9_]+|sha256:0{64}/i;
 
 function parseEnvironmentFile(contents) {
   const values = Object.create(null);
@@ -85,13 +92,20 @@ function validateSecretValues(values) {
   return errors;
 }
 
-function validateComposeSecretValues(values) {
+function validateComposeSecretValues(values, { ci = false } = {}) {
   const errors = [];
-  for (const name of COMPOSE_SECRET_NAMES) {
-    const value = String(values[name] ?? "").trim();
-    if (!value) {
+  const required = ci
+    ? [...PRODUCTION_COMPOSE_SECRET_NAMES, ...CI_COMPOSE_SECRET_NAMES]
+    : PRODUCTION_COMPOSE_SECRET_NAMES;
+  for (const name of required) {
+    if (!String(values[name] ?? "").trim()) {
       errors.push(`${name}: missing or empty`);
-    } else if (PLACEHOLDER_PATTERN.test(value)) {
+    }
+  }
+  // Images and the release identifier are not secrets, but a leftover
+  // placeholder in any of them stops the deployment halfway.
+  for (const [name, value] of Object.entries(values)) {
+    if (PLACEHOLDER_PATTERN.test(String(value))) {
       errors.push(`${name}: contains a placeholder`);
     }
   }
@@ -105,14 +119,15 @@ function main(argv = process.argv.slice(2), environment = process.env) {
   const composeFile =
     composeFileIndex >= 0 ? argv[composeFileIndex + 1] : undefined;
   const useEnvironment = argv.includes("--env");
+  const ci = argv.includes("--ci");
   const selectedModes = [
     useEnvironment,
     Boolean(file),
     Boolean(composeFile),
   ].filter(Boolean).length;
-  if (selectedModes !== 1) {
+  if (selectedModes !== 1 || (ci && !composeFile)) {
     console.error(
-      "usage: node check-secrets.cjs (--env | --file <protected-env-file> | --compose-env-file <compose.env>)",
+      "usage: node check-secrets.cjs (--env | --file <protected-env-file> | --compose-env-file <compose.env> [--ci])",
     );
     return 2;
   }
@@ -129,7 +144,7 @@ function main(argv = process.argv.slice(2), environment = process.env) {
       console.error("compose environment file cannot be read");
       return 2;
     }
-    errors = validateComposeSecretValues(values);
+    errors = validateComposeSecretValues(values, { ci });
   } else {
     try {
       values = parseEnvironmentFile(fs.readFileSync(file, "utf8"));
@@ -151,7 +166,8 @@ function main(argv = process.argv.slice(2), environment = process.env) {
 if (require.main === module) process.exitCode = main();
 
 module.exports = {
-  COMPOSE_SECRET_NAMES,
+  CI_COMPOSE_SECRET_NAMES,
+  PRODUCTION_COMPOSE_SECRET_NAMES,
   main,
   parseEnvironmentFile,
   validateComposeSecretValues,

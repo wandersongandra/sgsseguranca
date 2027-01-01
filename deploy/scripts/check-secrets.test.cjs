@@ -3,10 +3,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { randomBytes } = require("node:crypto");
-const { writeFileSync, unlinkSync } = require("node:fs");
+const { readFileSync, writeFileSync, unlinkSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const {
+  CI_COMPOSE_SECRET_NAMES,
+  PRODUCTION_COMPOSE_SECRET_NAMES,
   main,
   parseEnvironmentFile,
   validateComposeSecretValues,
@@ -26,6 +28,48 @@ function migrationUrl(password) {
     password,
     "@postgres:5432/sgs",
   ].join("");
+}
+
+function composeValues(names) {
+  return Object.fromEntries(
+    names.map((name) => [
+      name,
+      name === "DATABASE_MIGRATION_URL"
+        ? migrationUrl(randomSecret())
+        : randomSecret(),
+    ]),
+  );
+}
+
+/** The production example as the operator leaves it: every blank filled in. */
+function filledProductionFile() {
+  const example = parseEnvironmentFile(
+    readFileSync(join(__dirname, "..", ".env.production.example"), "utf8"),
+  );
+  for (const [name, value] of Object.entries(example)) {
+    if (!value) example[name] = `operator-${randomSecret()}`;
+    if (name.endsWith("_IMAGE") && /REPLACE_WITH/.test(value)) {
+      const digest = randomBytes(32).toString("hex");
+      example[name] = `registry.example.test/sgs@sha256:${digest}`;
+    }
+  }
+  example.RELEASE_BUILD_ID = randomBytes(20).toString("hex");
+  return example;
+}
+
+/** Runs the command line and returns its exit code and everything it printed. */
+function run(argv, environment) {
+  const printed = [];
+  const originalLog = console.log;
+  const originalError = console.error;
+  console.log = (message) => printed.push(String(message));
+  console.error = (message) => printed.push(String(message));
+  try {
+    return { code: main(argv, environment), printed: printed.join(" ") };
+  } finally {
+    console.log = originalLog;
+    console.error = originalError;
+  }
 }
 
 function strongValues() {
@@ -65,102 +109,98 @@ test("parses a protected env file without logging values", () => {
 
 test("environment mode rejects an invalid secret set without printing values", () => {
   const weak = "a".repeat(64);
-  const output = [];
-  const errors = [];
-  const originalLog = console.log;
-  const originalError = console.error;
-  console.log = (message) => output.push(String(message));
-  console.error = (message) => errors.push(String(message));
-  try {
-    assert.equal(
-      main(["--env"], {
-        JWT_SECRET: weak,
-        JWT_REFRESH_SECRET: weak,
-        MFA_JWT_SECRET: randomSecret(),
-      }),
-      1,
-    );
-  } finally {
-    console.log = originalLog;
-    console.error = originalError;
-  }
-  assert.equal([...output, ...errors].join(" ").includes(weak), false);
-  assert.ok(errors.join(" ").includes("JWT_SECRET"));
+  const { code, printed } = run(["--env"], {
+    JWT_SECRET: weak,
+    JWT_REFRESH_SECRET: weak,
+    MFA_JWT_SECRET: randomSecret(),
+  });
+  assert.equal(code, 1);
+  assert.equal(printed.includes(weak), false);
+  assert.ok(printed.includes("JWT_SECRET"));
 });
 
-test("rejects empty and placeholder secrets from compose.env", () => {
-  const values = {
-    POSTGRES_BOOTSTRAP_PASSWORD: randomSecret(),
-    POSTGRES_MIGRATOR_PASSWORD: randomSecret(),
-    DATABASE_PASSWORD: randomSecret(),
-    DATABASE_ADMIN_PASSWORD: randomSecret(),
-    DATABASE_MIGRATION_URL: migrationUrl("private"),
-    REDIS_PASSWORD: randomSecret(),
-    BACKUP_ACCESS_KEY_ID: randomSecret(),
-    BACKUP_SECRET_ACCESS_KEY: randomSecret(),
-    BACKUP_CIPHER_PASSPHRASE: randomSecret(),
-    TRUSTED_PROXY_AUTH_SECRET: randomSecret(),
-    FIELD_ENCRYPTION_KEY: randomSecret(),
-    FIELD_ENCRYPTION_HASH_KEY: randomSecret(),
-    S3_CI_BOOTSTRAP_FILES_ACCESS_KEY: randomSecret(),
-    S3_CI_BOOTSTRAP_FILES_SECRET_KEY: randomSecret(),
-    S3_CI_BOOTSTRAP_BACKUP_ACCESS_KEY: randomSecret(),
-    S3_CI_BOOTSTRAP_BACKUP_SECRET_KEY: randomSecret(),
-    LOADTEST_ADMIN_PASSWORD: randomSecret(),
-    LOADTEST_COMPANY_TWO_ADMIN_PASSWORD: randomSecret(),
-    LOADTEST_COLLABORATOR_PASSWORD: randomSecret(),
-  };
-  assert.deepEqual(validateComposeSecretValues(values), []);
+test("accepts the production example once the operator fills it in", () => {
+  assert.deepEqual(validateComposeSecretValues(filledProductionFile()), []);
+});
 
-  values.BACKUP_CIPHER_PASSPHRASE = "__SYNTHETIC_BACKUP_CIPHER_PASSPHRASE__";
-  values.REDIS_PASSWORD = "";
-  const errors = validateComposeSecretValues(values);
-  assert.ok(
-    errors.some((error) => error.startsWith("BACKUP_CIPHER_PASSPHRASE:")),
+test("rejects each production secret left empty", () => {
+  for (const name of PRODUCTION_COMPOSE_SECRET_NAMES) {
+    const values = { ...filledProductionFile(), [name]: "" };
+    assert.deepEqual(validateComposeSecretValues(values), [
+      `${name}: missing or empty`,
+    ]);
+  }
+});
+
+test("rejects the production example exactly as it is published", () => {
+  const example = parseEnvironmentFile(
+    readFileSync(join(__dirname, "..", ".env.production.example"), "utf8"),
   );
-  assert.ok(errors.some((error) => error.startsWith("REDIS_PASSWORD:")));
-  assert.equal(errors.join(" ").includes("__SYNTHETIC_"), false);
+  const errors = validateComposeSecretValues(example);
+  for (const name of PRODUCTION_COMPOSE_SECRET_NAMES) {
+    assert.ok(errors.includes(`${name}: missing or empty`), name);
+  }
+  for (const name of [
+    "API_IMAGE",
+    "WORKER_IMAGE",
+    "FRONTEND_IMAGE",
+    "POSTGRES_IMAGE",
+    "RELEASE_BUILD_ID",
+  ]) {
+    assert.ok(errors.includes(`${name}: contains a placeholder`), name);
+  }
+});
+
+test("rejects a placeholder in any variable without printing it", () => {
+  const values = {
+    ...filledProductionFile(),
+    BACKUP_CIPHER_PASSPHRASE: "__SYNTHETIC_BACKUP_CIPHER_PASSPHRASE__",
+    WORKER_IMAGE: `registry.example.test/sgs@sha256:${"0".repeat(64)}`,
+  };
+  const errors = validateComposeSecretValues(values);
+  assert.deepEqual(errors.sort(), [
+    "BACKUP_CIPHER_PASSPHRASE: contains a placeholder",
+    "WORKER_IMAGE: contains a placeholder",
+  ]);
+});
+
+test("requires the CI-only names only with --ci", () => {
+  const production = composeValues(PRODUCTION_COMPOSE_SECRET_NAMES);
+  assert.deepEqual(validateComposeSecretValues(production), []);
+  assert.deepEqual(
+    validateComposeSecretValues(production, { ci: true }),
+    CI_COMPOSE_SECRET_NAMES.map((name) => `${name}: missing or empty`),
+  );
+  assert.deepEqual(
+    validateComposeSecretValues(
+      { ...production, ...composeValues(CI_COMPOSE_SECRET_NAMES) },
+      { ci: true },
+    ),
+    [],
+  );
 });
 
 test("compose-env-file mode validates the file without printing secret values", () => {
   const file = join(tmpdir(), `sgs-compose-env-${process.pid}-${Date.now()}`);
-  const secret = randomSecret();
-  const lines = [
-    `POSTGRES_BOOTSTRAP_PASSWORD=${secret}`,
-    ...[
-      "POSTGRES_MIGRATOR_PASSWORD",
-      "DATABASE_PASSWORD",
-      "DATABASE_ADMIN_PASSWORD",
-      "REDIS_PASSWORD",
-      "BACKUP_ACCESS_KEY_ID",
-      "BACKUP_SECRET_ACCESS_KEY",
-      "BACKUP_CIPHER_PASSPHRASE",
-      "TRUSTED_PROXY_AUTH_SECRET",
-      "FIELD_ENCRYPTION_KEY",
-      "FIELD_ENCRYPTION_HASH_KEY",
-      "S3_CI_BOOTSTRAP_FILES_ACCESS_KEY",
-      "S3_CI_BOOTSTRAP_FILES_SECRET_KEY",
-      "S3_CI_BOOTSTRAP_BACKUP_ACCESS_KEY",
-      "S3_CI_BOOTSTRAP_BACKUP_SECRET_KEY",
-      "LOADTEST_ADMIN_PASSWORD",
-      "LOADTEST_COMPANY_TWO_ADMIN_PASSWORD",
-      "LOADTEST_COLLABORATOR_PASSWORD",
-    ].map((name) => `${name}=${randomSecret()}`),
-    `DATABASE_MIGRATION_URL=${migrationUrl(randomSecret())}`,
-  ];
-  writeFileSync(file, `${lines.join("\n")}\n`, { mode: 0o600 });
-  const output = [];
-  const errors = [];
-  const originalLog = console.log;
-  const originalError = console.error;
-  console.log = (message) => output.push(String(message));
-  console.error = (message) => errors.push(String(message));
+  const values = composeValues(PRODUCTION_COMPOSE_SECRET_NAMES);
+  const contents = Object.entries(values).map((pair) => pair.join("="));
+  writeFileSync(file, `${contents.join("\n")}\n`, { mode: 0o600 });
   try {
-    assert.equal(main(["--compose-env-file", file]), 0);
+    const production = run(["--compose-env-file", file]);
+    const ci = run(["--compose-env-file", file, "--ci"]);
+    assert.equal(production.code, 0);
+    assert.equal(ci.code, 1);
+    for (const value of Object.values(values)) {
+      assert.equal(
+        `${production.printed} ${ci.printed}`.includes(value),
+        false,
+      );
+    }
   } finally {
-    console.log = originalLog;
-    console.error = originalError;
     unlinkSync(file);
   }
-  assert.equal([...output, ...errors].join(" ").includes(secret), false);
+});
+
+test("--ci without a compose file is a usage error", () => {
+  assert.equal(run(["--env", "--ci"], strongValues()).code, 2);
 });

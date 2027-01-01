@@ -82,6 +82,10 @@ Validar interpolacao sem iniciar containers:
 
     docker compose --env-file /etc/sgs/production/compose.env -f deploy/compose.yml config --quiet
 
+Antes do primeiro comando, conferir o compose.env preenchido. A verificacao recusa segredo vazio e qualquer `REPLACE_WITH` ou digest zerado esquecido, sem mostrar os valores. Nao siga enquanto ela recusar. O host nao tem Node, por isso ela roda num container sem rede, com a mesma imagem base da API:
+
+    docker run --rm --network none -v /etc/sgs/production/compose.env:/compose.env:ro -v /opt/sgs/deploy/scripts/check-secrets.cjs:/check-secrets.cjs:ro node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb node /check-secrets.cjs --compose-env-file /compose.env
+
 Executar migrations como etapa isolada, com credencial sgs_migrator. A API e o worker nao executam migration no boot.
 
     docker compose --env-file /etc/sgs/production/compose.env --profile migration -f deploy/compose.yml run --rm migrations

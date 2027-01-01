@@ -61,7 +61,7 @@ jobs:
 
       - name: Reject empty or placeholder compose secrets
         shell: bash
-        run: node deploy/scripts/check-secrets.cjs --compose-env-file "$SGS_CI_ENV_DIR/compose.env"
+        run: node deploy/scripts/check-secrets.cjs --compose-env-file "$SGS_CI_ENV_DIR/compose.env" --ci
 
       - name: Build disposable service images
         shell: bash
