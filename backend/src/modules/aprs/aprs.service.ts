@@ -1596,18 +1596,24 @@ export class AprsService {
     if (opts?.dueFilter) {
       switch (opts.dueFilter) {
         case 'today':
-          qb.andWhere('apr.data_fim = CURRENT_DATE');
+          qb.andWhere(
+            "apr.data_fim = (now() AT TIME ZONE 'America/Sao_Paulo')::date",
+          );
           break;
         case 'next-7-days':
           qb.andWhere(
-            "apr.data_fim >= CURRENT_DATE AND apr.data_fim <= CURRENT_DATE + INTERVAL '7 days'",
+            "apr.data_fim >= (now() AT TIME ZONE 'America/Sao_Paulo')::date AND apr.data_fim <= (now() AT TIME ZONE 'America/Sao_Paulo')::date + INTERVAL '7 days'",
           );
           break;
         case 'expired':
-          qb.andWhere('apr.data_fim < CURRENT_DATE');
+          qb.andWhere(
+            "apr.data_fim < (now() AT TIME ZONE 'America/Sao_Paulo')::date",
+          );
           break;
         case 'upcoming':
-          qb.andWhere("apr.data_fim > CURRENT_DATE + INTERVAL '7 days'");
+          qb.andWhere(
+            "apr.data_fim > (now() AT TIME ZONE 'America/Sao_Paulo')::date + INTERVAL '7 days'",
+          );
           break;
         case 'no-deadline':
           qb.andWhere('apr.data_fim IS NULL');
@@ -1631,7 +1637,9 @@ export class AprsService {
           });
           break;
         case 'vence-hoje':
-          qb.andWhere('apr.data_fim::date = CURRENT_DATE');
+          qb.andWhere(
+            "apr.data_fim::date = (now() AT TIME ZONE 'America/Sao_Paulo')::date",
+          );
           break;
         case 'preciso-assinar':
           // APRs pendentes em que o usuário é participante mas ainda não assinou
@@ -1661,9 +1669,9 @@ export class AprsService {
     }
 
     const priorityOrderExpression = `CASE
-      WHEN apr.status = '${AprStatus.PENDENTE}' AND apr.data_fim < CURRENT_DATE THEN 0
-      WHEN apr.status = '${AprStatus.PENDENTE}' AND apr.data_fim = CURRENT_DATE THEN 1
-      WHEN apr.status = '${AprStatus.PENDENTE}' AND apr.data_fim <= CURRENT_DATE + INTERVAL '7 days' THEN 2
+      WHEN apr.status = '${AprStatus.PENDENTE}' AND apr.data_fim < (now() AT TIME ZONE 'America/Sao_Paulo')::date THEN 0
+      WHEN apr.status = '${AprStatus.PENDENTE}' AND apr.data_fim = (now() AT TIME ZONE 'America/Sao_Paulo')::date THEN 1
+      WHEN apr.status = '${AprStatus.PENDENTE}' AND apr.data_fim <= (now() AT TIME ZONE 'America/Sao_Paulo')::date + INTERVAL '7 days' THEN 2
       WHEN apr.status = '${AprStatus.APROVADA}' AND apr.pdf_file_key IS NULL THEN 3
       WHEN apr.status = '${AprStatus.PENDENTE}' THEN 4
       WHEN apr.status = '${AprStatus.APROVADA}' THEN 5

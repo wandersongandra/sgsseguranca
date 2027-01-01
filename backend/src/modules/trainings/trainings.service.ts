@@ -57,6 +57,7 @@ import {
 } from '../../shared/utils/cursor-pagination.util';
 import { MetricsService } from '../../shared/observability/metrics.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
+import { getBrazilDateKey } from '../../shared/utils/document-calendar.util';
 import {
   type RemovedSignatureEvidence,
   SignaturesService,
@@ -169,6 +170,16 @@ function toIsoDateOnly(value: Date | string | null | undefined): string {
     return value.slice(0, 10);
   }
   return value.toISOString().slice(0, 10);
+}
+
+function getBrazilCivilDateAsUtc(dateKey = getBrazilDateKey()): Date {
+  return new Date(`${dateKey}T00:00:00.000Z`);
+}
+
+function addUtcCalendarDays(date: Date, days: number): Date {
+  const result = new Date(date);
+  result.setUTCDate(result.getUTCDate() + days);
+  return result;
 }
 
 function getTrainingSignatureResetReasons(
@@ -1345,9 +1356,8 @@ export class TrainingsService {
   async findExpirySummary() {
     const scope = this.getSiteAccessScopeOrThrow();
     const tenantId = scope.companyId;
-    const now = new Date();
-    const limitDate = new Date();
-    limitDate.setDate(now.getDate() + 30);
+    const now = getBrazilCivilDateAsUtc();
+    const limitDate = addUtcCalendarDays(now, 30);
 
     const supersessionSelect = {
       id: true,
@@ -1417,9 +1427,8 @@ export class TrainingsService {
   async findExpiring(days: number) {
     const scope = this.getSiteAccessScopeOrThrow();
     const tenantId = scope.companyId;
-    const now = new Date();
-    const future = new Date();
-    future.setDate(now.getDate() + days);
+    const now = getBrazilCivilDateAsUtc();
+    const future = addUtcCalendarDays(now, days);
 
     const qb = this.trainingsRepository
       .createQueryBuilder('training')
@@ -1467,7 +1476,7 @@ export class TrainingsService {
   async findBlockingUsers() {
     const scope = this.getSiteAccessScopeOrThrow();
     const tenantId = scope.companyId;
-    const now = new Date();
+    const now = getBrazilCivilDateAsUtc();
 
     const qb = this.trainingsRepository
       .createQueryBuilder('training')
@@ -1522,7 +1531,7 @@ export class TrainingsService {
 
   async getComplianceByUser(userId: string) {
     const trainings = await this.findByUserId(userId);
-    const now = new Date();
+    const now = getBrazilCivilDateAsUtc();
     const expired = excludeSupersededTrainings(
       trainings.filter((t) => new Date(t.data_vencimento) < now),
       trainings,

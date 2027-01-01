@@ -16,6 +16,44 @@ const formatter = new Intl.DateTimeFormat('en-CA', {
   day: '2-digit',
 });
 
+function getBrazilDateParts(date: Date): {
+  year: string;
+  month: string;
+  day: string;
+} {
+  if (Number.isNaN(date.getTime())) {
+    throw new RangeError('Invalid date');
+  }
+
+  const values = Object.fromEntries(
+    formatter
+      .formatToParts(date)
+      .map(({ type, value }) => [type, value]),
+  );
+
+  return {
+    year: String(values.year),
+    month: String(values.month),
+    day: String(values.day),
+  };
+}
+
+/** Returns the civil date in Brazil for an instant. */
+export function getBrazilDateKey(date: Date = new Date()): string {
+  const { year, month, day } = getBrazilDateParts(date);
+  return `${year}-${month}-${day}`;
+}
+
+/** Returns 00:00:00.000 in the current Brazilian civil day. */
+export function getBrazilDayStart(date: Date = new Date()): Date {
+  return new Date(`${getBrazilDateKey(date)}T00:00:00-03:00`);
+}
+
+/** Returns 23:59:59.999 in the current Brazilian civil day. */
+export function getBrazilDayEnd(date: Date = new Date()): Date {
+  return new Date(`${getBrazilDateKey(date)}T23:59:59.999-03:00`);
+}
+
 export function coerceDocumentDate(input: DateCandidate): Date | null {
   if (!input) {
     return null;
@@ -80,12 +118,9 @@ function getBrazilCalendarDate(input: DateCandidate): Date | null {
   const parsed = coerceDocumentDate(input);
   if (!parsed) return null;
 
-  const parts = formatter.formatToParts(parsed);
-  const values = Object.fromEntries(
-    parts.map(({ type, value }) => [type, value]),
-  );
+  const { year, month, day } = getBrazilDateParts(parsed);
   return new Date(
-    Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day)),
+    Date.UTC(Number(year), Number(month) - 1, Number(day)),
   );
 }
 

@@ -1,9 +1,14 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { buildAuditDocumentCode } from '../../modules/audits/audits.service';
 import { buildChecklistDocumentCode } from '../../modules/checklists/checklist-official-pdf';
 import { buildRegistryDocumentCode } from '../../modules/document-registry/document-registry.service';
 import { buildNonConformityDocumentCode } from '../../modules/nonconformities/utils/nonconformity-document-calendar.util';
 import { buildRdoDocumentCode } from '../../modules/rdos/rdo-official-pdf';
 import {
+  getBrazilDateKey,
+  getBrazilDayEnd,
+  getBrazilDayStart,
   getDocumentIsoCalendar,
   postgresDateColumnToCivilDateString,
 } from './document-calendar.util';
@@ -15,6 +20,56 @@ const PROCESS_TIME_ZONES = [
   'Europe/Berlin',
   'Asia/Tokyo',
 ];
+
+const CIVIL_DAY_SOURCE_PATHS = [
+  join(__dirname, '../../modules/aprs/aprs.service.ts'),
+  join(__dirname, '../../modules/medical-exams/medical-exams.service.ts'),
+];
+
+const TODAY_KEY_SOURCE_PATHS = [
+  join(__dirname, '../../modules/ai/ai.service.ts'),
+  join(__dirname, '../../modules/ai/sst-agent/sst-rate-limit.service.ts'),
+  join(__dirname, '../../modules/checklists/checklists.service.ts'),
+];
+
+describe('Brazil civil day helpers', () => {
+  it('uses the Brazilian date independently of the process timezone', () => {
+    const instant = new Date('2027-01-02T01:30:00.000Z');
+    const originalTimeZone = process.env.TZ;
+
+    try {
+      for (const timeZone of PROCESS_TIME_ZONES) {
+        process.env.TZ = timeZone;
+        expect(getBrazilDateKey(instant)).toBe('2027-01-01');
+        expect(getBrazilDayStart(instant).toISOString()).toBe(
+          '2027-01-01T03:00:00.000Z',
+        );
+        expect(getBrazilDayEnd(instant).toISOString()).toBe(
+          '2027-01-02T02:59:59.999Z',
+        );
+      }
+    } finally {
+      if (originalTimeZone === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTimeZone;
+    }
+  });
+});
+
+describe('civil-day source contract', () => {
+  it('does not reintroduce UTC CURRENT_DATE or ISO slicing for today', () => {
+    const civilDaySource = CIVIL_DAY_SOURCE_PATHS.map((path) =>
+      readFileSync(path, 'utf8'),
+    ).join('\n');
+    const todayKeySource = TODAY_KEY_SOURCE_PATHS.map((path) =>
+      readFileSync(path, 'utf8'),
+    ).join('\n');
+
+    expect(civilDaySource).not.toMatch(/\bCURRENT_DATE\b/i);
+    expect(todayKeySource).not.toMatch(
+      /toISOString\(\)\.(?:slice\(0,\s*10\)|split\(['"]T['"]\)\[0\])/,
+    );
+  });
+});
 
 describe('getDocumentIsoCalendar', () => {
   it.each([

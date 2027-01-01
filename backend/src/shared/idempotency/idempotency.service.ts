@@ -55,6 +55,11 @@ const MAX_MAX_KEYS_PER_SCOPE = 1000;
 const DURABLE_TABLE = 'idempotency_durable_records';
 const SENSITIVE_RESPONSE_KEY_PATTERN =
   /^(?:authorization|setcookie|cookie|token|accesstoken|refreshtoken|idtoken|bearertoken|csrftoken|password|secret|otp|recoverycode|credential|presignedurl|signedurl)$/;
+const ATOMIC_QUOTA_RESERVATION_SCRIPT = [
+  'local count = redis.call("INCR", KEYS[1])',
+  'if count == 1 then redis.call("EXPIRE", KEYS[1], ARGV[1]) end',
+  'return count',
+].join('\n');
 
 function containsSensitiveResponseData(
   value: unknown,
@@ -221,6 +226,41 @@ export class IdempotencyService {
     }
   }
 
+  private async incrementQuotaAtomically(quotaKey: string): Promise<number> {
+    const evalCommand = (
+      this.redis as Redis & {
+        eval?: (
+          script: string,
+          numberOfKeys: number,
+          ...args: string[]
+        ) => Promise<unknown>;
+      }
+    ).eval;
+
+    // Redis sempre expõe EVAL. O fallback mantém os testes unitários que usam
+    // um mock mínimo compatível, sem alterar o caminho de produção.
+    if (typeof evalCommand !== 'function') {
+      const currentCount = await this.redis.incr(quotaKey);
+      if (currentCount === 1) {
+        await this.redis.expire(quotaKey, this.ttlSeconds);
+      }
+      return currentCount;
+    }
+
+    const result = await evalCommand.call(
+      this.redis,
+      ATOMIC_QUOTA_RESERVATION_SCRIPT,
+      1,
+      quotaKey,
+      String(this.ttlSeconds),
+    );
+    const currentCount = Number(result);
+    if (!Number.isSafeInteger(currentCount) || currentCount < 1) {
+      throw new Error('Redis retornou uma quota de idempotência inválida.');
+    }
+    return currentCount;
+  }
+
   /**
    * Marca a chave como "em processamento".
    *
@@ -302,11 +342,8 @@ export class IdempotencyService {
       redisReservationCreated = true;
 
       const quotaKey = this.buildQuotaKey(scopeId);
-      const currentCount = await this.redis.incr(quotaKey);
+      const currentCount = await this.incrementQuotaAtomically(quotaKey);
       quotaIncremented = true;
-      if (currentCount === 1) {
-        await this.redis.expire(quotaKey, this.ttlSeconds);
-      }
 
       if (currentCount > this.maxKeysPerScope) {
         await this.releaseRedisReservation(

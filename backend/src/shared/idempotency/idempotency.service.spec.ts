@@ -80,6 +80,47 @@ describe('IdempotencyService', () => {
     expect(redis.decr).toHaveBeenCalledWith(quotaKey('tenant:t:user:u'));
   });
 
+  it('usa uma reserva Redis atômica para incrementar e expirar a quota', async () => {
+    const quotaKeyForScope = quotaKey('tenant:t:user:u');
+    const redis = {
+      set: jest.fn().mockResolvedValue('OK'),
+      eval: jest.fn().mockResolvedValue(1),
+      del: jest.fn().mockResolvedValue(1),
+      decr: jest.fn().mockResolvedValue(0),
+    };
+    const dataSource = {
+      query: jest.fn().mockImplementation((sql: string) => {
+        if (sql.includes('INSERT')) return Promise.resolve([{ id: 'durable-id' }]);
+        return Promise.resolve([]);
+      }),
+    };
+    const configService = {
+      get: jest.fn().mockReturnValue(undefined),
+    } as unknown as ConfigService;
+    const service = new IdempotencyService(
+      redis as never,
+      configService,
+      dataSource as never,
+    );
+
+    await expect(
+      service.markProcessing(
+        'tenant:t:user:u',
+        'POST',
+        '/reports',
+        'key-atomic',
+        'a'.repeat(64),
+      ),
+    ).resolves.toBe('acquired');
+
+    expect(redis.eval).toHaveBeenCalledWith(
+      expect.stringContaining('EXPIRE'),
+      1,
+      quotaKeyForScope,
+      expect.any(String),
+    );
+  });
+
   it('devolve a quota quando remove um registro ativo', async () => {
     const { redis, service } = createService();
     redis.del.mockResolvedValue(1);

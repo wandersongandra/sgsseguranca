@@ -37,6 +37,16 @@ const NON_REPLAYABLE_CONTENT_TYPES = [
   'application/octet-stream',
 ];
 
+function idempotencyConflict(
+  code:
+    | 'IDEMPOTENCY_IN_PROGRESS'
+    | 'IDEMPOTENCY_RESPONSE_UNAVAILABLE'
+    | 'IDEMPOTENCY_KEY_REUSED',
+  message: string,
+): ConflictException {
+  return new ConflictException({ error: code, message });
+}
+
 function readHeader(
   request: IdempotencyRequest,
   headerName: string,
@@ -210,7 +220,8 @@ export class IdempotencyInterceptor implements NestInterceptor {
     ).pipe(
       switchMap((existing) => {
         if (existing && existing.requestHash !== requestHash) {
-          throw new ConflictException(
+          throw idempotencyConflict(
+            'IDEMPOTENCY_KEY_REUSED',
             'Esta chave de idempotência já foi usada com uma requisição diferente.',
           );
         }
@@ -218,7 +229,8 @@ export class IdempotencyInterceptor implements NestInterceptor {
         // Resposta já processada → retornar cache sem reprocessar
         if (existing?.status === 'completed') {
           if (existing.responseStored === false) {
-            throw new ConflictException(
+            throw idempotencyConflict(
+              'IDEMPOTENCY_RESPONSE_UNAVAILABLE',
               'A operação desta chave já foi concluída, mas a resposta não pode ser repetida. Consulte o recurso antes de tentar novamente.',
             );
           }
@@ -232,7 +244,8 @@ export class IdempotencyInterceptor implements NestInterceptor {
 
         // Outra request ainda processando → 409 Conflict
         if (existing?.status === 'processing') {
-          throw new ConflictException(
+          throw idempotencyConflict(
+            'IDEMPOTENCY_IN_PROGRESS',
             'Uma requisição com esta chave de idempotência já está em processamento. Aguarde e tente novamente.',
           );
         }
@@ -256,7 +269,8 @@ export class IdempotencyInterceptor implements NestInterceptor {
 
             if (acquisition !== 'acquired') {
               // Outra instância ganhou a corrida
-              throw new ConflictException(
+              throw idempotencyConflict(
+                'IDEMPOTENCY_IN_PROGRESS',
                 'Uma requisição com esta chave de idempotência já está em processamento.',
               );
             }
