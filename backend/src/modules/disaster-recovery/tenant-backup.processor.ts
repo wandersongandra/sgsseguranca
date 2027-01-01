@@ -6,6 +6,7 @@ import { TenantBackupService } from './tenant-backup.service';
 import type { TenantBackupJobData } from './tenant-backup.types';
 import { withJobTimeout } from '../../infra/queue/job-timeout.util';
 import { TenantService } from '../../shared/tenant/tenant.service';
+import { TrackWorkerProcess } from '../../infra/queue/worker-job-tracker';
 
 // Timeouts por tipo de job: operacoes de backup/restore variam muito em duracao.
 const TENANT_BACKUP_TIMEOUT_MS: Partial<
@@ -29,6 +30,7 @@ export class TenantBackupProcessor extends WorkerHost {
     super();
   }
 
+  @TrackWorkerProcess('tenant-backup')
   async process(job: Job<TenantBackupJobData>): Promise<unknown> {
     const timeoutMs =
       TENANT_BACKUP_TIMEOUT_MS[job.data.type] ?? DEFAULT_BACKUP_TIMEOUT_MS;

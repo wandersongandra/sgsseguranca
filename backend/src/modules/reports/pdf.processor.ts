@@ -16,6 +16,7 @@ import {
 } from '../../shared/services/pdf-runtime-config';
 import { captureException } from '../../shared/monitoring/sentry';
 import { TenantService } from '../../shared/tenant/tenant.service';
+import { TrackWorkerProcess } from '../../infra/queue/worker-job-tracker';
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import { DocumentRegistryEntry } from '../document-registry/entities/document-registry.entity';
 import {
@@ -126,6 +127,7 @@ export class PdfProcessor extends WorkerHost {
   }
 
   // BullMQ v5+: @Process() foi removido. Implementar process() e rotear por job.name.
+  @TrackWorkerProcess('pdf-generation')
   async process(
     job: Job<unknown, unknown, string>,
   ): Promise<{ url: string | null } | void> {
