@@ -40,7 +40,7 @@ describe('NonConformitiesPdfService', () => {
   let pdfService: Pick<PdfService, 'generateFromHtml' | 'computeHash'>;
   let documentGovernanceService: Pick<
     DocumentGovernanceService,
-    'registerFinalDocument'
+    'getFinalDocumentCode' | 'registerFinalDocument'
   >;
   let publicValidationGrantService: Pick<
     PublicValidationGrantService,
@@ -147,6 +147,7 @@ describe('NonConformitiesPdfService', () => {
       computeHash: jest.fn(() => 'hash-regenerated'),
     };
     documentGovernanceService = {
+      getFinalDocumentCode: jest.fn().mockResolvedValue(null),
       registerFinalDocument: jest.fn(
         async (
           input: RegisterFinalDocumentInput,

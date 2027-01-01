@@ -52,7 +52,7 @@ import {
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import {
   coerceDocumentDate,
-  getIsoWeekNumber,
+  getDocumentIsoCalendar,
 } from '../../shared/utils/document-calendar.util';
 import { SignaturesService } from '../signatures/signatures.service';
 import {
@@ -115,9 +115,18 @@ export class AuditsService {
       coerceDocumentDate(audit.data_auditoria) ||
       coerceDocumentDate(audit.created_at) ||
       new Date();
-    const year = documentDate.getFullYear();
-    const week = String(getIsoWeekNumber(documentDate) || 1).padStart(2, '0');
-    const documentCode = `AUD-${year}-${week}-${audit.id.slice(0, 8).toUpperCase()}`;
+    const storedCode =
+      await this.documentGovernanceService.getFinalDocumentCode(
+        'audit',
+        audit.id,
+        audit.company_id,
+      );
+    const calendar = getDocumentIsoCalendar(documentDate);
+    const documentCode =
+      storedCode ||
+      `AUD-${calendar?.isoYear ?? documentDate.getUTCFullYear()}-${String(
+        calendar?.isoWeek ?? 1,
+      ).padStart(2, '0')}-${audit.id.slice(0, 8).toUpperCase()}`;
     let token: string | null = null;
 
     try {

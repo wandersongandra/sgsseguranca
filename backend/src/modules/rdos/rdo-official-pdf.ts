@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { getDocumentIsoCalendar } from '../../shared/utils/document-calendar.util';
 import {
   applyStandardHeadersAndFooters,
   applyStandardInstitutionalHeader,
@@ -105,6 +106,7 @@ export type RdoPdfSource = {
   id?: string;
   numero?: string | null;
   data?: string | Date | null;
+  document_code?: string | null;
   status?: string | null;
   version?: number | null;
   company_id?: string | null;
@@ -237,37 +239,19 @@ function parseRdoDocumentDate(value?: string | Date | null): Date {
   return new Date();
 }
 
-function getIsoYear(date: Date): number {
-  const target = new Date(
-    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()),
-  );
-  target.setUTCDate(target.getUTCDate() + 4 - (target.getUTCDay() || 7));
-  return target.getUTCFullYear();
-}
-
-function getIsoWeekNumber(date: Date): number {
-  const target = new Date(
-    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()),
-  );
-  target.setUTCDate(target.getUTCDate() + 4 - (target.getUTCDay() || 7));
-  const yearStart = new Date(Date.UTC(target.getUTCFullYear(), 0, 1));
-  return Math.ceil(
-    ((target.getTime() - yearStart.getTime()) / 86400000 + 1) / 7,
-  );
-}
-
 export function buildRdoDocumentCode(
   reference?: string | number | null,
   dateValue?: string | Date | null,
 ): string {
   const documentDate = parseRdoDocumentDate(dateValue);
+  const calendar = getDocumentIsoCalendar(documentDate);
   const ref = cleanWinAnsi(reference)
     .replace(/[^a-zA-Z0-9]/g, '')
     .slice(0, 8)
     .toUpperCase();
 
-  return `RDO-${getIsoYear(documentDate)}-${String(
-    getIsoWeekNumber(documentDate),
+  return `RDO-${calendar?.isoYear ?? documentDate.getUTCFullYear()}-${String(
+    calendar?.isoWeek ?? 1,
   ).padStart(2, '0')}-${ref || `${Date.now()}`.slice(-8)}`;
 }
 
@@ -694,6 +678,7 @@ export async function generateOfficialRdoPdf(
   const isDraft = options.isDraft === true;
   const code =
     options.code?.trim() ||
+    rdo.document_code?.trim() ||
     buildRdoDocumentCode(rdo.id || rdo.numero, rdo.data);
   const validationUrl = isDraft ? '' : (options.validationUrl ?? '');
 

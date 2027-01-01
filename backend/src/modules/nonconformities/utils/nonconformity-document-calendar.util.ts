@@ -1,3 +1,5 @@
+import { getDocumentIsoCalendar } from '../../../shared/utils/document-calendar.util';
+
 export type NonConformityDateInput = Date | string | null | undefined;
 
 export type CivilDocumentDate = {
@@ -100,18 +102,17 @@ export function parseNonConformityTimestampDate(
 export function getNonConformityCivilCalendar(
   date: CivilDocumentDate,
 ): CivilDocumentCalendar {
-  const target = new Date(Date.UTC(date.year, date.month - 1, date.day));
-  target.setUTCDate(target.getUTCDate() + 4 - (target.getUTCDay() || 7));
-  const isoWeekYear = target.getUTCFullYear();
-  const yearStart = new Date(Date.UTC(isoWeekYear, 0, 1));
-  const isoWeek = Math.ceil(
-    ((target.getTime() - yearStart.getTime()) / 86400000 + 1) / 7,
+  const isoCalendar = getDocumentIsoCalendar(
+    `${date.year}-${String(date.month).padStart(2, '0')}-${String(date.day).padStart(2, '0')}`,
   );
+  if (!isoCalendar) {
+    throw new RangeError('Data documental civil inválida.');
+  }
 
   return {
     ...date,
-    isoWeek,
-    isoWeekYear,
+    isoWeek: isoCalendar.isoWeek,
+    isoWeekYear: isoCalendar.isoYear,
   };
 }
 

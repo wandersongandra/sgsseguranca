@@ -125,6 +125,14 @@ describe('generateOfficialRdoPdf', () => {
     );
   });
 
+  it.each([
+    ['2027-01-01', 'RDO-2026-53-ABCDEF12'],
+    ['2021-01-01', 'RDO-2020-53-ABCDEF12'],
+    ['2024-12-30', 'RDO-2025-01-ABCDEF12'],
+  ])('usa ISO year/week para %s', (date, expected) => {
+    expect(buildRdoDocumentCode('abcdef12', date)).toBe(expected);
+  });
+
   it('mascara CPF de assinaturas antes de inserir no PDF', () => {
     expect(maskCpfForPdf('123.456.789-09')).toBe('***.***.***-09');
     expect(maskCpfForPdf('12345678909')).toBe('***.***.***-09');
