@@ -1438,6 +1438,16 @@ export class RdosService {
       );
     }
 
+    if (
+      normalizedPayload.site_id !== undefined &&
+      normalizedPayload.site_id !== rdo.site_id
+    ) {
+      normalizedPayload.site_id = this.resolveWritableSiteId(
+        normalizedPayload.site_id,
+        this.getTenantContextOrThrow(),
+      );
+    }
+
     const responsavelId =
       normalizedPayload.responsavel_id !== undefined
         ? normalizedPayload.responsavel_id
