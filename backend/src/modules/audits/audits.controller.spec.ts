@@ -307,6 +307,7 @@ describe('AuditsController (http)', () => {
       .post(`/audits/${id}/file`)
       .expect(410);
 
-    expect(String(response.body.message)).toContain('generate-final-pdf');
+    const body = response.body as { message?: string };
+    expect(String(body.message)).toContain('generate-final-pdf');
   });
 });

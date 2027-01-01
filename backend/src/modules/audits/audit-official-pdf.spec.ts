@@ -22,7 +22,9 @@ type TextCall = {
 function createRecordingDoc() {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const calls: TextCall[] = [];
-  const origText = doc.text.bind(doc);
+  const origText: (...args: unknown[]) => jsPDF = doc.text.bind(doc) as (
+    ...args: unknown[]
+  ) => jsPDF;
 
   doc.text = ((
     text: string | string[],
@@ -34,7 +36,7 @@ function createRecordingDoc() {
     const page = doc.getCurrentPageInfo().pageNumber;
     const joined = Array.isArray(text) ? text.join(' ') : String(text);
     calls.push({ page, text: joined });
-    return origText(text as never, x, y, options as never, transform as never);
+    return origText(text, x, y, options, transform);
   }) as typeof doc.text;
 
   return { doc, calls };
