@@ -232,7 +232,7 @@ export class AuditsService {
     audit: Audit,
     documentCode: string,
   ): Promise<string> {
-    let token: string | null = null;
+    let token: string | null;
     try {
       token = await this.publicValidationGrantService.issueToken({
         code: documentCode,

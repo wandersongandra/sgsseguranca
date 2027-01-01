@@ -324,7 +324,9 @@ function buildChecklistEvidenceItems(
 ) {
   return (values ?? []).flatMap((answer) =>
     (answer.evidences ?? [])
-      .filter((evidence) => cleanWinAnsi(evidence.dataUrl).startsWith('data:image/'))
+      .filter((evidence) =>
+        cleanWinAnsi(evidence.dataUrl).startsWith('data:image/'),
+      )
       .map((evidence) => ({
         title: `${cleanWinAnsi(answer.sectionTitle)} - ${cleanWinAnsi(answer.question)}`,
         description: [
@@ -463,6 +465,8 @@ function buildAuditContextFields(audit: AuditPdfSource, statusLabel: string) {
     extractCompanyCnpj(audit.company?.razao_social, audit.company?.cnpj) || '-';
   const nonConformitiesCount = audit.resultados_nao_conformidades?.length || 0;
   const actionPlanCount = audit.plano_acao?.length || 0;
+  const ncTone: 'warning' | 'success' =
+    nonConformitiesCount > 0 ? 'warning' : 'success';
 
   return [
     { label: 'Título', value: audit.titulo },
@@ -480,9 +484,7 @@ function buildAuditContextFields(audit: AuditPdfSource, statusLabel: string) {
     {
       label: 'Não conformidades',
       value: String(nonConformitiesCount),
-      tone: (nonConformitiesCount > 0 ? 'warning' : 'success') as
-        | 'warning'
-        | 'success',
+      tone: ncTone,
       textColor:
         nonConformitiesCount > 0 ? AUDIT_TONE_WARNING : AUDIT_TONE_SUCCESS,
     },
@@ -733,8 +735,7 @@ export async function generateOfficialAuditPdf(
   };
   ctx.y = applyStandardInstitutionalHeader(ctx, headerOptions);
 
-  const now =
-    generatedAt instanceof Date ? generatedAt : new Date(generatedAt);
+  const now = generatedAt instanceof Date ? generatedAt : new Date(generatedAt);
   await drawAuditBlueprint(ctx, autoTable, audit, code, validationUrl, {
     statusLabel,
     now: Number.isNaN(now.getTime()) ? new Date() : now,

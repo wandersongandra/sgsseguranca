@@ -1089,7 +1089,8 @@ describe('AuditsService', () => {
         },
       } as Partial<Audit>);
       const emitted = readyAudit({
-        pdf_file_key: 'documents/company-1/audits/sites/site-1/audit-gen-1/a.pdf',
+        pdf_file_key:
+          'documents/company-1/audits/sites/site-1/audit-gen-1/a.pdf',
       });
       const callOrder: string[] = [];
       (
