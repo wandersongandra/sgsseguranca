@@ -67,6 +67,7 @@ import {
 } from "../form-serialization";
 import { computeChecklistBarrierSummary } from "../barrier-viva";
 import { safeToLocaleString, toInputDateValue } from "@/lib/date/safeFormat";
+import { getBrazilDateKey } from "@/lib/date/brazilCivilDate";
 import { PageHeader } from "@/components/layout";
 import { StatusPill } from "@/components/ui/status-pill";
 import {
@@ -424,7 +425,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
       equipamento: prefillEquipment,
       maquina: prefillMachine,
       foto_equipamento: "",
-      data: new Date().toISOString().split("T")[0],
+      data: getBrazilDateKey(),
       status: "Pendente",
       company_id: prefillCompanyId || user?.company_id || "",
       site_id: prefillSiteId || user?.site_id || "",

@@ -30,6 +30,7 @@ import { Permission } from "@/lib/permissions";
 import { selectedTenantStore } from "@/lib/selectedTenantStore";
 import { sessionStore } from "@/lib/sessionStore";
 import { toInputDateValue } from "@/lib/date/safeFormat";
+import { getBrazilDateKey } from "@/lib/date/brazilCivilDate";
 import Image from "next/image";
 import { isSafeImagePreviewUrl } from "@/lib/security/is-safe-image-preview-url";
 import {
@@ -190,7 +191,7 @@ export function isCurrentNcAttachmentContext(
 
 function createDefaultNonConformityFormValues(prefilledChecklistId: string) {
   return {
-    data_identificacao: new Date().toISOString().split("T")[0],
+    data_identificacao: getBrazilDateKey(),
     tipo: "Menor",
     risco_nivel: "Baixo",
     status: NcStatus.ABERTA,

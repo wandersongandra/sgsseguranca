@@ -52,7 +52,11 @@ import { InlineCallout } from "@/components/ui/inline-callout";
 import { ListPageLayout } from "@/components/layout";
 import { cn } from "@/lib/utils";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
-import { safeToLocaleDateString } from "@/lib/date/safeFormat";
+import {
+  daysUntilCivilDate,
+  safeToLocaleDateString,
+} from "@/lib/date/safeFormat";
+import { getBrazilDateKey } from "@/lib/date/brazilCivilDate";
 import { ResponsiveDataList } from "@/components/ui/responsive-data-list";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { useAuth } from "@/context/AuthContext";
@@ -318,13 +322,10 @@ useEffect(() => {
   });
 
   const getStatusLabel = (vencimento: string) => {
-    const date = new Date(vencimento);
-    const now = new Date();
-    const diff = date.getTime() - now.getTime();
-    const days = Math.ceil(diff / (1000 * 60 * 60 * 24));
+    const days = daysUntilCivilDate(vencimento);
 
-    if (days < 0) return "Vencido";
-    if (days <= 30) return "Vence em breve";
+    if (days !== null && days < 0) return "Vencido";
+    if (days !== null && days <= 30) return "Vence em breve";
     return "Valido";
   };
 
@@ -353,7 +354,7 @@ useEffect(() => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `treinamentos_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `treinamentos_${getBrazilDateKey()}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };

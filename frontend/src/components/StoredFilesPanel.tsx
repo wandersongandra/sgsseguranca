@@ -36,6 +36,7 @@ import {
   resolveSafeBrowserUrl,
 } from '@/lib/print-utils';
 import { safeFormatDate } from '@/lib/date/safeFormat';
+import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
 import { logger } from '@/lib/logger';
 import api from '@/lib/api';
 import { selectedTenantStore } from '@/lib/selectedTenantStore';
@@ -343,7 +344,7 @@ function StoredFilesPanelComponent({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `storage-files-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `storage-files-${getBrazilDateKey()}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

@@ -74,6 +74,7 @@ import {
   safeToLocaleDateString,
   toInputDateValue,
 } from "@/lib/date/safeFormat";
+import { getBrazilDateKey } from "@/lib/date/brazilCivilDate";
 import { isSafeImagePreviewUrl } from "@/lib/security/is-safe-image-preview-url";
 import { RdoEditorModal } from "@/components/rdos/RdoEditorModal";
 import { RdoViewerModal } from "@/components/rdos/RdoViewerModal";
@@ -152,30 +153,32 @@ function stripRdoRowKey<T extends { __rowKey: string }>(
   return payloadItem;
 }
 
-const defaultForm: RdoFormState = {
-  data: new Date().toISOString().slice(0, 10),
-  site_id: "",
-  responsavel_id: "",
-  clima_manha: "",
-  clima_tarde: "",
-  temperatura_min: "",
-  temperatura_max: "",
-  condicao_terreno: "",
-  mao_de_obra: [],
-  equipamentos: [],
-  materiais_recebidos: [],
-  servicos_executados: [],
-  ocorrencias: [],
-  houve_acidente: false,
-  houve_paralisacao: false,
-  motivo_paralisacao: "",
-  observacoes: "",
-  programa_servicos_amanha: "",
-};
+function createDefaultRdoForm(): RdoFormState {
+  return {
+    data: getBrazilDateKey(),
+    site_id: "",
+    responsavel_id: "",
+    clima_manha: "",
+    clima_tarde: "",
+    temperatura_min: "",
+    temperatura_max: "",
+    condicao_terreno: "",
+    mao_de_obra: [],
+    equipamentos: [],
+    materiais_recebidos: [],
+    servicos_executados: [],
+    ocorrencias: [],
+    houve_acidente: false,
+    houve_paralisacao: false,
+    motivo_paralisacao: "",
+    observacoes: "",
+    programa_servicos_amanha: "",
+  };
+}
 
 function rdoToForm(rdo: Rdo): RdoFormState {
   return {
-    data: toInputDateValue(rdo.data, toInputDateValue(new Date())),
+    data: toInputDateValue(rdo.data, getBrazilDateKey()),
     site_id: rdo.site_id ?? "",
     responsavel_id: rdo.responsavel_id ?? "",
     clima_manha: rdo.clima_manha ?? "",
@@ -219,7 +222,7 @@ export default function RdosPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [storedSite, setStoredSite] = useState<Site | null>(null);
   const [currentStep, setCurrentStep] = useState(0);
-  const [form, setForm] = useState<RdoFormState>(defaultForm);
+  const [form, setForm] = useState<RdoFormState>(createDefaultRdoForm);
   const [pendingActivityPhotos, setPendingActivityPhotos] = useState<
     Record<number, PendingActivityPhoto[]>
   >({});
@@ -352,7 +355,7 @@ useEffect(() => {
     setEditingId(null);
     setStoredSite(null);
     setCurrentStep(0);
-    setForm(defaultForm);
+    setForm(createDefaultRdoForm());
     resetPendingActivityPhotos();
     setResolvedActivityPhotoUrls({});
     setSignModal(null);
@@ -686,7 +689,7 @@ useEffect(() => {
       resetPendingActivityPhotos();
       setEditingId(null);
       setStoredSite(null);
-      setForm(defaultForm);
+      setForm(createDefaultRdoForm());
       setCurrentStep(0);
       setShowModal(true);
     } catch {

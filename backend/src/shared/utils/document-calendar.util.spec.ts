@@ -1,11 +1,22 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { buildAuditDocumentCode } from '../../modules/audits/audits.service';
 import { buildChecklistDocumentCode } from '../../modules/checklists/checklist-official-pdf';
 import { buildRegistryDocumentCode } from '../../modules/document-registry/document-registry.service';
 import { buildNonConformityDocumentCode } from '../../modules/nonconformities/utils/nonconformity-document-calendar.util';
 import { buildRdoDocumentCode } from '../../modules/rdos/rdo-official-pdf';
 import {
+  formatBrazilDate,
+  formatBrazilDateTime,
+  getBrazilDateKey,
+  getBrazilCivilDateKey,
+  getBrazilCivilDateStartAsUtc,
+  getBrazilDayEnd,
+  getBrazilDayStart,
   getDocumentIsoCalendar,
+  isBrazilCivilDateExpired,
   postgresDateColumnToCivilDateString,
+  resolveBrazilCivilDateEndOfDay,
 } from './document-calendar.util';
 
 const WEEKLY_CODE_ID = 'abcdef12-2222-3333-4444-555555555555';
@@ -15,6 +26,129 @@ const PROCESS_TIME_ZONES = [
   'Europe/Berlin',
   'Asia/Tokyo',
 ];
+
+const CIVIL_DAY_SOURCE_PATHS = [
+  join(__dirname, '../../modules/aprs/aprs.service.ts'),
+  join(__dirname, '../../modules/medical-exams/medical-exams.service.ts'),
+];
+
+const TODAY_KEY_SOURCE_PATHS = [
+  join(__dirname, '../../modules/ai/ai.service.ts'),
+  join(__dirname, '../../modules/ai/sst-agent/sst-rate-limit.service.ts'),
+  join(__dirname, '../../modules/checklists/checklists.service.ts'),
+];
+
+describe('textos de data no horário do Brasil', () => {
+  it.each([
+    ['2027-01-10', '10/01/2027'],
+    ['2027-01-10T00:00:00.000Z', '10/01/2027'],
+    [new Date('2027-01-10T00:00:00.000Z'), '10/01/2027'],
+    // 22h30 do dia 9 em Brasília.
+    [new Date('2027-01-10T01:30:00.000Z'), '09/01/2027'],
+    [null, ''],
+    ['sem data', ''],
+  ])('formatBrazilDate(%s) → %s', (value, expected) => {
+    expect(formatBrazilDate(value)).toBe(expected);
+  });
+
+  it('formatBrazilDateTime mostra a hora de Brasília, também às 21h', () => {
+    expect(formatBrazilDateTime('2027-01-10T11:00:00.000Z')).toBe(
+      '10/01/2027, 08:00:00',
+    );
+    expect(formatBrazilDateTime(new Date('2027-01-10T00:00:00.000Z'))).toBe(
+      '09/01/2027, 21:00:00',
+    );
+    expect(formatBrazilDateTime(null)).toBe('');
+  });
+});
+
+describe('Brazil civil day helpers', () => {
+  it('uses the Brazilian date independently of the process timezone', () => {
+    const instant = new Date('2027-01-02T01:30:00.000Z');
+    const originalTimeZone = process.env.TZ;
+
+    try {
+      for (const timeZone of PROCESS_TIME_ZONES) {
+        process.env.TZ = timeZone;
+        expect(getBrazilDateKey(instant)).toBe('2027-01-01');
+        expect(getBrazilDayStart(instant).toISOString()).toBe(
+          '2027-01-01T03:00:00.000Z',
+        );
+        expect(getBrazilDayEnd(instant).toISOString()).toBe(
+          '2027-01-02T02:59:59.999Z',
+        );
+      }
+    } finally {
+      if (originalTimeZone === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTimeZone;
+    }
+  });
+
+  it.each([
+    ['2027-01-10', '2027-01-10'],
+    ['2027-01-10T00:00:00Z', '2027-01-10'],
+    ['2027-01-10T00:00:00.000Z', '2027-01-10'],
+    [new Date('2027-01-10T00:00:00.000Z'), '2027-01-10'],
+  ])('preserves civil due date %s', (value, expected) => {
+    expect(getBrazilCivilDateKey(value)).toBe(expected);
+    expect(resolveBrazilCivilDateEndOfDay(value)?.toISOString()).toBe(
+      '2027-01-11T02:59:59.999Z',
+    );
+  });
+
+  it('keeps a training/ASO/CA valid through the due date in Brazil', () => {
+    const dueDate = '2027-01-10T00:00:00.000Z';
+    const instants = [
+      ['2027-01-10T00:30:00.000Z', false], // 21:30 on 09/01 in Brazil
+      ['2027-01-10T11:00:00.000Z', false], // 08:00 on 10/01 in Brazil
+      ['2027-01-11T01:30:00.000Z', false], // 22:30 on 10/01 in Brazil
+      ['2027-01-11T03:30:00.000Z', true], // 00:30 on 11/01 in Brazil
+    ] as const;
+
+    for (const [instant, expired] of instants) {
+      expect(isBrazilCivilDateExpired(dueDate, new Date(instant))).toBe(
+        expired,
+      );
+    }
+    expect(
+      getBrazilCivilDateStartAsUtc(new Date('2027-01-10T05:00:00Z')),
+    ).toEqual(new Date('2027-01-10T00:00:00.000Z'));
+  });
+});
+
+describe('civil-day source contract', () => {
+  it('does not reintroduce UTC CURRENT_DATE or ISO slicing for today', () => {
+    const civilDaySource = CIVIL_DAY_SOURCE_PATHS.map((path) =>
+      readFileSync(path, 'utf8'),
+    ).join('\n');
+    const todayKeySource = TODAY_KEY_SOURCE_PATHS.map((path) =>
+      readFileSync(path, 'utf8'),
+    ).join('\n');
+
+    expect(civilDaySource).not.toMatch(/\bCURRENT_DATE\b/i);
+    expect(todayKeySource).not.toMatch(
+      /toISOString\(\)\.(?:slice\(0,\s*10\)|split\(['"]T['"]\)\[0\])/,
+    );
+  });
+});
+
+describe('texto de data sem fuso', () => {
+  const sourceRoot = join(__dirname, '../..');
+
+  it('nenhum arquivo do servidor imprime data ou hora no fuso do processo', () => {
+    const files = (
+      readdirSync(sourceRoot, { recursive: true }) as string[]
+    ).filter((file) => file.endsWith('.ts') && !file.endsWith('.spec.ts'));
+    const withoutTimeZone = files.filter((file) =>
+      /(?:toLocaleDateString|toLocaleTimeString|new Date\([^()]*\)\.toLocaleString)\(\s*(?:'pt-BR'\s*)?\)/.test(
+        readFileSync(join(sourceRoot, file), 'utf8'),
+      ),
+    );
+
+    // Use formatBrazilDate ou formatBrazilDateTime.
+    expect(withoutTimeZone).toEqual([]);
+  });
+});
 
 describe('getDocumentIsoCalendar', () => {
   it.each([

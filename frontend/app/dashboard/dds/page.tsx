@@ -74,6 +74,7 @@ import { extractApiErrorMessage, getFormErrorMessage } from "@/lib/error-handler
 import { usePermissions } from "@/hooks/usePermissions";
 import { Permission } from '@/lib/permissions';
 import { safeFormatDate } from "@/lib/date/safeFormat";
+import { getBrazilDateKey } from "@/lib/date/brazilCivilDate";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { ResponsiveDataList } from "@/components/ui/responsive-data-list";
 import { getDdsActionPolicy } from "../components/documentActionPolicy";
@@ -824,7 +825,7 @@ useEffect(() => {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `dds-files-${new Date().toISOString().slice(0, 10)}.csv`;
+    anchor.download = `dds-files-${getBrazilDateKey()}.csv`;
     document.body.appendChild(anchor);
     anchor.click();
     document.body.removeChild(anchor);

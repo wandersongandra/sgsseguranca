@@ -52,6 +52,7 @@ import { Permission } from '@/lib/permissions';
 import { isAdminGeralAccount } from '@/lib/auth-session-state';
 import { cn } from '@/lib/utils';
 import { openPdfForPrint } from '@/lib/print-utils';
+import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
 import {
   formatCatalogOptionLabel,
   mergeSelectedRemovedOption,
@@ -121,12 +122,6 @@ function getInitialCompanyId() {
   return selectedTenantCompanyId || sessionCompanyId || '';
 }
 
-function getLocalDateInputValue(date = new Date()) {
-  const offset = date.getTimezoneOffset();
-  const localDate = new Date(date.getTime() - offset * 60_000);
-  return localDate.toISOString().slice(0, 10);
-}
-
 function getUserInitials(name?: string | null) {
   if (!name) {
     return '??';
@@ -178,7 +173,7 @@ export function ArrForm({ id }: ArrFormProps) {
     defaultValues: {
       titulo: '',
       descricao: '',
-      data: getLocalDateInputValue(),
+      data: getBrazilDateKey(),
       turno: '',
       frente_trabalho: '',
       atividade_principal: '',

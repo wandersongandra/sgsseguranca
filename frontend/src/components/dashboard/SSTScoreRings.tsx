@@ -9,7 +9,7 @@ import {
   calcComplianceScore,
   resolveComplianceLabel,
 } from "@/lib/dashboard/compliance";
-import { parseValidDate } from "@/lib/dashboard/utils";
+import { daysUntilCivilDate } from "@/lib/date/safeFormat";
 
 const EMPTY_LIST: never[] = [];
 const EMPTY_RISK_SUMMARY = { alto: 0, medio: 0, baixo: 0 };
@@ -150,19 +150,15 @@ function SSTScoreRingsComponent({
   const loading = summaryLoading || queueLoading;
 
   const expiredEpisCount = useMemo(() => {
-    const now = Date.now();
-    return expiringEpis.filter((e) => {
-      const d = parseValidDate(e.validade_ca);
-      return d ? d.getTime() < now : false;
-    }).length;
+    return expiringEpis.filter(
+      (e) => (daysUntilCivilDate(e.validade_ca) ?? 0) < 0,
+    ).length;
   }, [expiringEpis]);
 
   const expiredTrainingsCount = useMemo(() => {
-    const now = Date.now();
-    return expiringTrainings.filter((t) => {
-      const d = parseValidDate(t.data_vencimento);
-      return d ? d.getTime() < now : false;
-    }).length;
+    return expiringTrainings.filter(
+      (t) => (daysUntilCivilDate(t.data_vencimento) ?? 0) < 0,
+    ).length;
   }, [expiringTrainings]);
 
   const complianceScore = useMemo(

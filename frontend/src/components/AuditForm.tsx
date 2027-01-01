@@ -19,6 +19,7 @@ import { attachPdfIfProvided } from '@/lib/document-upload';
 import { selectedTenantStore } from '@/lib/selectedTenantStore';
 import { sessionStore } from '@/lib/sessionStore';
 import { toInputDateValue } from '@/lib/date/safeFormat';
+import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
 import { PageHeader } from '@/components/layout';
 import { InlineLoadingState } from '@/components/ui/state';
 import { StatusPill } from '@/components/ui/status-pill';
@@ -147,7 +148,7 @@ export function AuditForm({ id }: AuditFormProps) {
     reValidateMode: 'onBlur',
     defaultValues: {
       titulo: 'Relatório de Auditoria HSE',
-      data_auditoria: new Date().toISOString().split('T')[0],
+      data_auditoria: getBrazilDateKey(),
       tipo_auditoria: 'Interna',
       referencias: [''],
       documentos_avaliados: [''],

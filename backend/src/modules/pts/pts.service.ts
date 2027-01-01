@@ -140,6 +140,10 @@ export const PTS_DOMAIN_METRICS = 'PTS_DOMAIN_METRICS';
 const EXPIRE_REFRESH_THROTTLE_MS = 60_000;
 
 import { GovernedPdfAccessAvailability } from '../../shared/dto/governed-pdf-access-response.dto';
+import {
+  formatBrazilDate,
+  formatBrazilDateTime,
+} from '../../shared/utils/document-calendar.util';
 
 type PreApprovalChecklist = Record<string, unknown>;
 type PtPdfAccessAvailability = GovernedPdfAccessAvailability;
@@ -3738,13 +3742,9 @@ export class PtsService {
       Número: p.numero,
       Título: p.titulo,
       Status: p.status,
-      'Data/Hora Início': p.data_hora_inicio
-        ? new Date(p.data_hora_inicio).toLocaleString('pt-BR')
-        : '',
-      'Data/Hora Fim': p.data_hora_fim
-        ? new Date(p.data_hora_fim).toLocaleString('pt-BR')
-        : '',
-      'Criado em': new Date(p.created_at).toLocaleDateString('pt-BR'),
+      'Data/Hora Início': formatBrazilDateTime(p.data_hora_inicio),
+      'Data/Hora Fim': formatBrazilDateTime(p.data_hora_fim),
+      'Criado em': formatBrazilDate(p.created_at),
     }));
 
     return jsonToExcelBuffer(rows, 'PTs');
