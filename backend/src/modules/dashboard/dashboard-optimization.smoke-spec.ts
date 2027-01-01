@@ -23,7 +23,10 @@ import { DashboardDocumentPendenciesService } from './dashboard-document-pendenc
 import { DashboardDocumentPendencyOperationsService } from './dashboard-document-pendency-operations.service';
 import { DashboardOperationalNotifierService } from './dashboard-operational-notifier.service';
 import { DashboardQuerySnapshotService } from './dashboard-query-snapshot.service';
-import { RedisService } from '../../shared/redis/redis.service';
+import {
+  CacheRedisService,
+  RedisService,
+} from '../../shared/redis/redis.service';
 import { TenantService } from '../../shared/tenant/tenant.service';
 
 type DashboardSummarySmokeShape = {
@@ -155,6 +158,7 @@ describe('DashboardOptimization (Smoke Test)', () => {
         { provide: getRepositoryToken(Notification), useValue: mockRepo },
         { provide: getRepositoryToken(MedicalExam), useValue: medicalExamRepo },
         { provide: RedisService, useValue: redisService },
+        { provide: CacheRedisService, useValue: redisService },
         {
           provide: 'BullQueue_dashboard-revalidate',
           useValue: { add: jest.fn() },

@@ -45,7 +45,10 @@ import {
 } from './dashboard-document-pendency-operations.service';
 import { DashboardOperationalNotifierService } from './dashboard-operational-notifier.service';
 import { DashboardPendingQueueService } from './dashboard-pending-queue.service';
-import { RedisService } from '../../shared/redis/redis.service';
+import {
+  CacheRedisService,
+  RedisService,
+} from '../../shared/redis/redis.service';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
 
@@ -187,6 +190,7 @@ export class DashboardService {
     private readonly dashboardDocumentPendencyOperationsService: DashboardDocumentPendencyOperationsService,
     private readonly dashboardOperationalNotifierService: DashboardOperationalNotifierService,
     private readonly redisService: RedisService,
+    private readonly cacheRedisService: CacheRedisService,
     private readonly tenantService: TenantService,
     @Optional()
     @InjectQueue('dashboard-revalidate')
@@ -2260,7 +2264,7 @@ export class DashboardService {
 
     await Promise.all(
       targets.map(async (target) => {
-        const redis = this.redisService.getClient();
+        const redis = this.cacheRedisService.getClient();
         await Promise.allSettled([
           redis.del(
             this.buildDashboardCacheKey(companyId, target),
@@ -2639,7 +2643,7 @@ export class DashboardService {
     generatedAt?: number;
   }> {
     try {
-      const redis = this.redisService.getClient();
+      const redis = this.cacheRedisService.getClient();
       const [activeRaw, staleRaw] = await Promise.all([
         redis.get(this.buildDashboardCacheKey(companyId, queryType)),
         redis.get(this.buildDashboardStaleCacheKey(companyId, queryType)),
@@ -2706,7 +2710,7 @@ export class DashboardService {
     };
 
     try {
-      const redis = this.redisService.getClient();
+      const redis = this.cacheRedisService.getClient();
       const serializedPayload = JSON.stringify(payload);
       await Promise.all([
         redis.set(
