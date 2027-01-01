@@ -72,6 +72,10 @@ function isBodyReference(field: string): boolean {
   return BODY_REFERENCE_PATTERN.test(field);
 }
 
+function isTenantBodyReference(field: string): boolean {
+  return isBodyReference(field) && !/^company(?:_id|Id)?$/i.test(field);
+}
+
 function referenceForName(name: string, references: TenantReferences): string {
   const normalized = name.toLowerCase();
   if (normalized.includes('company')) {
@@ -182,7 +186,7 @@ function hasTenantPathReference(endpoint: DiscoveredEndpoint): boolean {
 function hasTenantReference(endpoint: DiscoveredEndpoint): boolean {
   return (
     hasTenantPathReference(endpoint) ||
-    (endpoint.bodyFields ?? []).some(isBodyReference)
+    (endpoint.bodyFields ?? []).some(isTenantBodyReference)
   );
 }
 
@@ -411,7 +415,7 @@ describeE2E('Tenant route authorization matrix', () => {
       }
 
       const bodyFields = (endpoint.bodyFields ?? []).filter(
-        (field) => isBodyReference(field) && !/company/i.test(field),
+        isTenantBodyReference,
       );
       if (
         isMutating(endpoint.method) &&
@@ -510,7 +514,7 @@ describeE2E('Tenant route authorization matrix', () => {
             !endpoint.isPublic &&
             hasTenantReference(endpoint) &&
             (endpoint.params.length > 0 ||
-              (endpoint.bodyFields ?? []).some(isBodyReference)),
+              (endpoint.bodyFields ?? []).some(isTenantBodyReference)),
         )
         .map((endpoint) => `${endpoint.method} ${endpoint.path}`),
     );
