@@ -4,6 +4,7 @@ import { type Job } from 'bullmq';
 import { CorrectiveActionsService } from './corrective-actions.service';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { withJobTimeout } from '../../infra/queue/job-timeout.util';
+import { TrackWorkerProcess } from '../../infra/queue/worker-job-tracker';
 
 type SlaEscalationJobData = {
   tenantId: string;
@@ -22,6 +23,7 @@ export class SlaEscalationProcessor extends WorkerHost {
     super();
   }
 
+  @TrackWorkerProcess('sla-escalation')
   async process(job: Job<SlaEscalationJobData>): Promise<void> {
     const tenantId = String(job.data?.tenantId || '').trim();
     if (!tenantId) {

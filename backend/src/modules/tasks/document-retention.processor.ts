@@ -5,6 +5,7 @@ import { TenantService } from '../../shared/tenant/tenant.service';
 import { DocumentRetentionService } from '../../shared/storage/document-retention.service';
 import { captureException } from '../../shared/monitoring/sentry';
 import { withJobTimeout } from '../../infra/queue/job-timeout.util';
+import { TrackWorkerProcess } from '../../infra/queue/worker-job-tracker';
 
 type DocumentRetentionJobData = {
   tenantId: string;
@@ -24,6 +25,7 @@ export class DocumentRetentionProcessor extends WorkerHost {
     super();
   }
 
+  @TrackWorkerProcess('document-retention')
   async process(job: Job<DocumentRetentionJobData>): Promise<void> {
     if (job.name !== 'execute-tenant-retention') {
       return;
