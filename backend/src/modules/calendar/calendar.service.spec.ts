@@ -122,4 +122,31 @@ describe('CalendarService', () => {
     expect(catsRepo.find).not.toHaveBeenCalled();
     expect(serviceOrdersRepo.find).not.toHaveBeenCalled();
   });
+
+  it('o exame aparece sem o resultado, que é dado de saúde', async () => {
+    const { service, medicalExamsRepo } = createService('company-1');
+    medicalExamsRepo.find.mockResolvedValueOnce([
+      {
+        id: 'exam-1',
+        tipo_exame: 'periodico',
+        data_realizacao: new Date('2026-04-12T00:00:00.000Z'),
+      },
+    ]);
+
+    await expect(
+      service.getEvents(2026, 4, ['can_view_medical_exams']),
+    ).resolves.toEqual([
+      {
+        id: 'exam-real-exam-1',
+        type: 'medical_exam',
+        title: 'Exame: periodico',
+        date: '2026-04-12',
+        subtype: 'realizacao',
+      },
+    ]);
+    const [options] = medicalExamsRepo.find.mock.calls[0] as [
+      { select: string[] },
+    ];
+    expect(options.select).not.toContain('resultado');
+  });
 });

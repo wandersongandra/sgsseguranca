@@ -385,9 +385,9 @@ export class TrainingsService {
   }
 
   /**
-   * Responsável técnico e auditor podem ser de qualquer obra, mas da empresa.
-   * Quem já estava no registro não é conferido de novo: se a pessoa saiu da
-   * empresa, o treinamento continua editável.
+   * Responsável técnico e auditor precisam ser da empresa. Quem já estava no
+   * registro não é conferido de novo: se a pessoa saiu, o treinamento continua
+   * editável.
    */
   private async assertReferencedUsersInCompany(
     dto: Pick<UpdateTrainingDto, 'responsavel_tecnico_id' | 'auditado_por_id'>,

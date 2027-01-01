@@ -14,10 +14,14 @@
  *
  * A route answering 200 with an empty body is not a leak: the comparison with
  * an unknown id decides, not the status code.
+ *
+ * Inside company A, the technician of one site reads every route the same way
+ * against rows of another site, its people and its documents.
  */
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
+import { syntheticCpf } from '../flows/synthetic-identifiers';
 import { TestApp, type LoginSession } from '../helpers/test-app';
 import {
   discoverEndpoints,
@@ -28,11 +32,13 @@ import {
 const describeE2E =
   process.env.E2E_INFRA_AVAILABLE === 'false' ? describe.skip : describe;
 
-const MARKER = 'LINHA-DA-EMPRESA-A';
+const COMPANY_MARKER = 'LINHA-DA-EMPRESA-A';
+const SITE_MARKER = 'LINHA-DA-OBRA-2';
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_BODY_ATTEMPTS = 15;
-/** Reads in which company A must see its own marker, or the sweep is blind. */
+/** Reads in which the owner must see the marker, or the sweep is blind. */
 const MIN_READS_WITH_MARKER = 80;
+const MIN_READS_WITH_SITE_MARKER = 60;
 
 /** Global catalogs and rows that TestApp already creates for each company. */
 const NOT_SEEDED = new Set([
@@ -143,6 +149,7 @@ describeE2E('Empresa B contra as linhas reais da empresa A', () => {
   let sessionB: LoginSession;
   let companyA: { companyId: string; siteId: string };
   let personA: string;
+  let marker = COMPANY_MARKER;
   let endpoints: DiscoveredEndpoint[];
   const rows = new Map<string, string>();
   const tenantTables = new Set<string>();
@@ -255,7 +262,7 @@ describeE2E('Empresa B contra as linhas reais da empresa A', () => {
     }
     if (column.has_default) return undefined;
     if (STRUCTURED_TEXT.test(column.name) && column.nullable) return undefined;
-    const text = `${MARKER}-${column.table}-${column.name}`;
+    const text = `${marker}-${column.table}-${column.name}`;
     return column.max_length ? text.slice(0, column.max_length) : text;
   }
 
@@ -301,10 +308,27 @@ describeE2E('Empresa B contra as linhas reais da empresa A', () => {
     return column.type.startsWith('_') ? '{}' : 1;
   }
 
-  async function seedCompanyA(): Promise<string[]> {
+  /** Tables whose rows follow a site: by column, by person or by parent. */
+  function tablesOfASite(columns: Column[], foreignKeys: ForeignKey[]) {
+    const tables = new Set(
+      columns
+        .filter(({ name }) => name === 'site_id' || name === 'user_id')
+        .map(({ table }) => table),
+    );
+    for (let size = 0; size !== tables.size;) {
+      size = tables.size;
+      foreignKeys
+        .filter(({ target }) => tables.has(target) && !NOT_SEEDED.has(target))
+        .forEach(({ table }) => tables.add(table));
+    }
+    return tables;
+  }
+
+  async function seedRows(onlyOfASite = false): Promise<string[]> {
     const { columns, foreignKeys, checks } = await readCatalog();
+    const ofASite = tablesOfASite(columns, foreignKeys);
     const tables = [...new Set(columns.map((column) => column.table))].filter(
-      (table) => !NOT_SEEDED.has(table),
+      (table) => !NOT_SEEDED.has(table) && (!onlyOfASite || ofASite.has(table)),
     );
     tables.forEach((table) => rows.set(table, randomUUID()));
     const fixed = fixedValues();
@@ -525,7 +549,7 @@ describeE2E('Empresa B contra as linhas reais da empresa A', () => {
       ['companies', companyA.companyId],
     ];
     return [
-      ...(text.includes(MARKER) ? ['marker'] : []),
+      ...(text.includes(marker) ? ['marker'] : []),
       ...ids
         .filter(([, id]) => text.includes(id) && !sent.includes(id))
         .map(([table]) => `id of ${table}`),
@@ -582,14 +606,14 @@ describeE2E('Empresa B contra as linhas reais da empresa A', () => {
 
   it('semeia uma linha da empresa A em cada tabela de negócio', async () => {
     // A new table with a new CHECK needs its value in fixedValues().
-    expect(await seedCompanyA()).toEqual([]);
+    expect(await seedRows()).toEqual([]);
   });
 
   it('a empresa A lê as próprias linhas pelas mesmas rotas', async () => {
     let withMarker = 0;
     for (const endpoint of endpoints.filter((e) => e.method === 'GET')) {
       const { text } = await send('GET', urlFor(endpoint, true), sessionA);
-      withMarker += text.includes(MARKER) ? 1 : 0;
+      withMarker += text.includes(marker) ? 1 : 0;
     }
     expect(withMarker).toBeGreaterThanOrEqual(MIN_READS_WITH_MARKER);
     // A new `:param` needs its table in TABLE_BY_PATH or TABLE_BY_PARAM.
@@ -667,5 +691,49 @@ describeE2E('Empresa B contra as linhas reais da empresa A', () => {
       }
     }
     expect(accepted).toEqual([]);
+  });
+
+  it('o técnico da obra 1 não lê nada da obra 2 da mesma empresa', async () => {
+    const technician = await testApp.loginAs(Role.TST, 'tenantA');
+    const create = async (url: string, body: Body) => {
+      const { text } = await send('POST', url, sessionA, { body });
+      return (JSON.parse(text) as { id: string }).id;
+    };
+    const siteId = await create('/sites', {
+      nome: `${SITE_MARKER}-sites-nome`,
+      endereco: 'Rua Sintética, 2',
+    });
+    personA = await create('/users', {
+      nome: `${SITE_MARKER}-users-nome`,
+      cpf: syntheticCpf(60_270_001),
+      identity_type: 'employee_signer',
+      profile_id: testApp.getUser('tenantA', Role.TRABALHADOR).profileId,
+      site_id: siteId,
+      site_ids: [siteId],
+    });
+    // From here on, the sweep points at site 2.
+    companyA = { ...companyA, siteId };
+    marker = SITE_MARKER;
+    const ofCompany = new Map(rows);
+    expect(await seedRows(true)).toEqual([]);
+
+    const leaks: string[] = [];
+    let withMarker = 0;
+    for (const endpoint of endpoints.filter((e) => e.method === 'GET')) {
+      const url = urlFor(endpoint, true);
+      const owner = await send('GET', url, sessionA);
+      withMarker += owner.text.includes(marker) ? 1 : 0;
+      const { text } = await send('GET', url, technician);
+      const leaked = [...rows]
+        .filter(([table, id]) => ofCompany.get(table) !== id)
+        .filter(([, id]) => text.includes(id) && !url.includes(id))
+        .map(([table]) => `id of ${table}`);
+      if (text.includes(marker)) leaked.push('marker');
+      if (leaked.length > 0) {
+        leaks.push(`${routeName(endpoint)}: ${leaked.join(', ')}`);
+      }
+    }
+    expect(withMarker).toBeGreaterThanOrEqual(MIN_READS_WITH_SITE_MARKER);
+    expect(leaks).toEqual([]);
   });
 });

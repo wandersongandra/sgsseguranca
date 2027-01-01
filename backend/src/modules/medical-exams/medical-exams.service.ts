@@ -175,8 +175,8 @@ export class MedicalExamsService {
   }
 
   /**
-   * O auditor pode ser de qualquer obra, mas da empresa. Quem já estava no
-   * registro não é conferido de novo: se a pessoa saiu, o exame segue editável.
+   * O auditor precisa ser da empresa. Quem já estava no registro não é conferido
+   * de novo: se a pessoa saiu, o exame continua editável.
    */
   private async assertAuditorInCompany(
     dto: Pick<UpdateMedicalExamDto, 'auditado_por_id'>,

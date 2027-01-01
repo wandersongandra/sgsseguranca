@@ -261,7 +261,7 @@ describe('MedicalExamsService', () => {
 
   it('atualiza o exame cujo auditor já saiu da empresa', async () => {
     const auditorId = '33333333-3333-4333-8333-333333333333';
-    repository.findOne.mockResolvedValueOnce(
+    repository.findOne.mockResolvedValue(
       makeExam({ auditado_por_id: auditorId }),
     );
     usersRepository.findOne.mockResolvedValue(null);
