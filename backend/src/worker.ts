@@ -30,6 +30,10 @@ import {
   startWorkerHealthServer,
 } from './shared/worker/worker-health.server';
 import { WorkerReadinessService } from './shared/worker/worker-readiness.service';
+import {
+  WORKER_SHUTDOWN_TIMEOUT_MS,
+  WorkerShutdownService,
+} from './infra/queue/worker-shutdown.service';
 
 const WORKER_SERVICE_NAME = 'wanderson-gandra-worker';
 const WORKER_TELEMETRY_PORT = 9465;
@@ -122,14 +126,32 @@ async function bootstrap() {
     isShuttingDown = true;
     readiness.markShuttingDown();
 
+    const shutdownTimeoutMs = WORKER_SHUTDOWN_TIMEOUT_MS;
+
     bootstrapLogger.info({
       event: 'worker_shutdown_requested',
       signal,
+      shutdownTimeoutMs,
     });
+
+    // Rede de segurança: se algo travar no fechamento (uma conexão pendurada,
+    // por exemplo), o processo sai pouco depois do limite. O Docker só manda
+    // SIGKILL depois de `stop_grace_period` (deploy/compose.yml), que é maior
+    // que este limite.
+    const hardExitTimer = setTimeout(() => {
+      bootstrapLogger.error({
+        event: 'worker_shutdown_forced_exit',
+        signal,
+        shutdownTimeoutMs,
+      });
+      process.exit(1);
+    }, shutdownTimeoutMs + 5_000);
+    hardExitTimer.unref?.();
 
     let exitCode = 0;
 
     try {
+      await app.get(WorkerShutdownService).drain(shutdownTimeoutMs);
       await Promise.all([app.close(), healthServer.close()]);
     } catch (error) {
       exitCode = 1;
@@ -142,6 +164,7 @@ async function bootstrap() {
       });
     }
 
+    clearTimeout(hardExitTimer);
     process.exit(exitCode);
   };
 

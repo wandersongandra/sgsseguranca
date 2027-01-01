@@ -215,6 +215,8 @@ services:
       timeout: 8s
       start_period: 90s
       retries: 10
+    # Fecha conexões/requisições em curso antes de o Docker mandar SIGKILL.
+    stop_grace_period: 30s
     restart: unless-stopped
     mem_limit: ${API_MEMORY_LIMIT:?}
     cpus: ${API_CPUS:?}
@@ -286,6 +288,10 @@ services:
       timeout: 10s
       start_period: 90s
       retries: 5
+    # Acima do limite de espera do worker (WORKER_SHUTDOWN_TIMEOUT_MS = 60 s):
+    # o worker para de pegar jobs novos, espera os ativos terminarem e ainda
+    # tem folga para registrar o que ficou e sair limpo.
+    stop_grace_period: 90s
     restart: unless-stopped
     mem_limit: ${WORKER_MEMORY_LIMIT:?}
     cpus: ${WORKER_CPUS:?}
