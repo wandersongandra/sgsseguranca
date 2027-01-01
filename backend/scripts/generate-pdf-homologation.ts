@@ -2387,14 +2387,28 @@ async function main() {
     }),
   );
 
-  // --- Auditoria (gerador oficial do servidor) ---
+  // --- Auditoria (gerador oficial do servidor com validation-context como na tela) ---
   const generateAuditPdf = async (
     auditSource: any,
     options?: { draftWatermark?: boolean },
   ) => {
     const isDraft = options?.draftWatermark === true;
-    const code = buildAuditDocumentCode(auditSource);
-    const validationUrl = isDraft ? '' : buildValidationUrl(code, null);
+    let code = buildAuditDocumentCode(auditSource);
+    let validationUrl = '';
+    if (!isDraft && auditSource?.id) {
+      try {
+        const response = await api.get<{
+          documentCode?: string | null;
+          token?: string | null;
+        }>(`/audits/${auditSource.id}/validation-context`);
+        if (response.data?.documentCode) {
+          code = response.data.documentCode;
+        }
+        validationUrl = buildValidationUrl(code, response.data?.token ?? null);
+      } catch {
+        validationUrl = buildValidationUrl(code, null);
+      }
+    }
     const logoDataUrl = await resolveCompanyLogoDataUrl(auditSource.company);
     const { buffer } = await generateOfficialAuditPdf(auditSource, {
       code,
