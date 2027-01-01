@@ -2,7 +2,9 @@ import { getMetadataArgsStorage } from 'typeorm';
 
 /**
  * Nomes das relações carregadas que apontam para um id diferente do da coluna,
- * como `pt.responsavel` depois de `pt.responsavel_id = novo`.
+ * como `pt.responsavel` depois de `pt.responsavel_id = novo`. A relação lida
+ * como vazia (`null`) também conta: o `save` grava a coluna, mas devolve a
+ * entidade com ela vazia, e um segundo `save` apagaria o valor.
  */
 export function findStaleRelations(entity: object): string[] {
   const values = entity as Record<string, unknown>;
@@ -11,8 +13,10 @@ export function findStaleRelations(entity: object): string[] {
       ({ target }) => typeof target === 'function' && entity instanceof target,
     )
     .filter(({ propertyName, name, referencedColumnName }) => {
-      const related = values[propertyName] as Record<string, unknown> | null;
-      const relatedId = related?.[referencedColumnName ?? 'id'];
+      const related = values[propertyName] as
+        Record<string, unknown> | null | undefined;
+      const relatedId =
+        related === null ? null : related?.[referencedColumnName ?? 'id'];
       const column = name ? values[name] : undefined;
       return (
         relatedId !== undefined && column !== undefined && relatedId !== column
