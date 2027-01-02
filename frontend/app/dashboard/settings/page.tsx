@@ -50,6 +50,7 @@ import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
 import { isSafeImagePreviewUrl } from '@/lib/security/is-safe-image-preview-url';
 import { safeExternalArtifactUrl } from '@/lib/security/safe-external-url';
 import { formatCountLabel } from '@/lib/count-label';
+import { showApiError } from '@/lib/error-handler';
 
 const DEFAULT_ALERT_SETTINGS = {
   recipients: '',
@@ -279,7 +280,7 @@ useEffect(() => {
         setLogoPreview(data.logo_url || null);
       } catch (error) {
         logger.error('Erro ao carregar dados da empresa:', error);
-        toast.error('Não foi possível carregar a logo da empresa.');
+        showApiError(error, 'Não foi possível carregar a logo da empresa.');
       } finally {
         if (active) setLoadingLogo(false);
       }
@@ -323,7 +324,7 @@ useEffect(() => {
         setPrivacyRequests(requests);
       } catch (error) {
         logger.error('Erro ao carregar requisições LGPD:', error);
-        toast.error('Não foi possível carregar suas requisições de privacidade.');
+        showApiError(error, 'Não foi possível carregar suas requisições de privacidade.');
       } finally {
         if (active) setLoadingPrivacyRequests(false);
       }
@@ -346,7 +347,7 @@ useEffect(() => {
         setApprovalRules(rules);
       } catch (error) {
         logger.error('Erro ao carregar regras de aprovação de PT:', error);
-        toast.error('Não foi possível carregar regras de aprovação da PT.');
+        showApiError(error, 'Não foi possível carregar regras de aprovação da PT.');
       } finally {
         if (active) setLoadingApprovalRules(false);
       }
@@ -387,7 +388,7 @@ useEffect(() => {
         setMailProviderConfigured(settings.providerConfigured);
       } catch (error) {
         logger.error('Erro ao carregar configurações de alertas:', error);
-        toast.error('Não foi possível carregar as configurações de alertas.');
+        showApiError(error, 'Não foi possível carregar as configurações de alertas.');
       } finally {
         if (active) setLoadingAlertSettings(false);
       }
@@ -429,7 +430,7 @@ useEffect(() => {
       setConfirmPassword('');
     } catch (error) {
       logger.error('Erro ao trocar senha:', error);
-      toast.error('Não foi possível alterar a senha.');
+      showApiError(error, 'Não foi possível alterar a senha.');
     } finally {
       setSaving(false);
     }
@@ -509,7 +510,7 @@ useEffect(() => {
       toast.success('Logo atualizada com sucesso.');
     } catch (error) {
       logger.error('Erro ao salvar logo:', error);
-      toast.error('Não foi possível salvar a logo.');
+      showApiError(error, 'Não foi possível salvar a logo.');
     } finally {
       setSavingLogo(false);
     }
@@ -694,7 +695,7 @@ useEffect(() => {
       toast.success('Requisição de privacidade registrada.');
     } catch (error) {
       logger.error('Erro ao criar requisição LGPD:', error);
-      toast.error('Não foi possível registrar a requisição.');
+      showApiError(error, 'Não foi possível registrar a requisição.');
     } finally {
       setCreatingPrivacyRequest(false);
     }
@@ -735,8 +736,7 @@ useEffect(() => {
       toast.success('Exportação LGPD gerada neste dispositivo.');
     } catch (error) {
       logger.error('Erro ao exportar dados LGPD:', error);
-      toast.error(
-        'Não foi possível exportar seus dados. Confira a senha ou o código e tente novamente.',
+      showApiError(error, 'Não foi possível exportar seus dados. Confira a senha ou o código e tente novamente.',
       );
     } finally {
       setExportingMyData(false);
@@ -784,8 +784,8 @@ useEffect(() => {
                   }
                   setAiConsent(next);
                   toast.success(next ? 'IA habilitada.' : 'IA desabilitada. Consentimento revogado.');
-                } catch {
-                  toast.error('Não foi possível salvar. Tente novamente.');
+                } catch (error) {
+                  showApiError(error, 'Não foi possível salvar. Tente novamente.');
                 } finally {
                   setSavingAiConsent(false);
                 }

@@ -17,6 +17,7 @@ import {
   type StepUpCredentialMethod,
 } from "@/lib/step-up-credential";
 import { formatCountLabel } from "@/lib/count-label";
+import { showApiError } from "@/lib/error-handler";
 
 type UserModuleAccessManagerProps = {
   enabled: boolean;
@@ -66,9 +67,9 @@ export function UserModuleAccessManager({
           return;
         }
         setModuleOptions(response.modules);
-      } catch {
+      } catch (error) {
         if (active) {
-          toast.error("Não foi possível carregar os módulos liberáveis.");
+          showApiError(error, "Não foi possível carregar os módulos liberáveis.");
         }
       } finally {
         if (active) {
@@ -98,9 +99,9 @@ export function UserModuleAccessManager({
           return;
         }
         setCompanyOptions(list);
-      } catch {
+      } catch (error) {
         if (active) {
-          toast.error("Não foi possível carregar as empresas.");
+          showApiError(error, "Não foi possível carregar as empresas.");
         }
       } finally {
         if (active) {
@@ -150,9 +151,9 @@ export function UserModuleAccessManager({
           return;
         }
         setSearchResults(response.data);
-      } catch {
+      } catch (error) {
         if (active) {
-          toast.error("Não foi possível carregar os usuários da empresa.");
+          showApiError(error, "Não foi possível carregar os usuários da empresa.");
         }
       } finally {
         if (active) {
@@ -190,9 +191,9 @@ export function UserModuleAccessManager({
         }
         setSelectedUser(loaded);
         setSelectedModuleKeys(loaded.module_access_keys ?? []);
-      } catch {
+      } catch (error) {
         if (active) {
-          toast.error("Não foi possível carregar os módulos deste usuário.");
+          showApiError(error, "Não foi possível carregar os módulos deste usuário.");
         }
       }
     };
@@ -258,8 +259,8 @@ export function UserModuleAccessManager({
       setStepUpCredential("");
       setStepUpMethod("password");
       toast.success("Módulos do usuário atualizados com sucesso.");
-    } catch {
-      toast.error("Não foi possível atualizar os módulos do usuário.");
+    } catch (error) {
+      showApiError(error, "Não foi possível atualizar os módulos do usuário.");
     } finally {
       setSaving(false);
     }

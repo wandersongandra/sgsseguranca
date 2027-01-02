@@ -39,6 +39,7 @@ import { cn } from '@/lib/utils';
 import { selectedTenantStore } from '@/lib/selectedTenantStore';
 import { safeFormatDate } from '@/lib/date/safeFormat';
 import { formatCountLabel } from '@/lib/count-label';
+import { showApiError } from '@/lib/error-handler';
 
 const inputClassName =
   'w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-2.5 text-sm text-[var(--ds-color-text-primary)] motion-safe:transition-all motion-safe:duration-[var(--ds-motion-base)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]';
@@ -135,7 +136,7 @@ export default function DocumentRegistryPage() {
         'Erro ao carregar empresas do registry documental:',
         loadError,
       );
-      toast.error('Erro ao carregar empresas disponíveis.');
+      showApiError(loadError, 'Erro ao carregar empresas disponíveis.');
     } finally {
       if (isLatest()) setLoadingCompanies(false);
     }
@@ -159,7 +160,7 @@ export default function DocumentRegistryPage() {
       if (!isLatest()) return;
       logger.error('Erro ao carregar registry documental:', loadError);
       setError('Não foi possível carregar o registry documental.');
-      toast.error('Erro ao carregar documentos consolidados.');
+      showApiError(loadError, 'Erro ao carregar documentos consolidados.');
     } finally {
       if (isLatest()) setLoading(false);
     }
@@ -286,7 +287,7 @@ export default function DocumentRegistryPage() {
       toast.success('Pacote consolidado gerado com sucesso.');
     } catch (bundleError) {
       logger.error('Erro ao baixar pacote consolidado:', bundleError);
-      toast.error('Não foi possível gerar o pacote consolidado.');
+      showApiError(bundleError, 'Não foi possível gerar o pacote consolidado.');
     } finally {
       setLoadingBundle(false);
     }
@@ -313,7 +314,7 @@ export default function DocumentRegistryPage() {
       document.body.removeChild(anchor);
     } catch (downloadError) {
       logger.error('Erro ao baixar PDF arquivado:', downloadError);
-      toast.error('Não foi possível baixar o PDF arquivado.');
+      showApiError(downloadError, 'Não foi possível baixar o PDF arquivado.');
     }
   };
 
@@ -341,7 +342,7 @@ export default function DocumentRegistryPage() {
     } catch (printError) {
       printWindow?.close();
       logger.error('Erro ao imprimir PDF arquivado:', printError);
-      toast.error('Não foi possível abrir o PDF arquivado para impressão.');
+      showApiError(printError, 'Não foi possível abrir o PDF arquivado para impressão.');
     }
   };
 
@@ -373,7 +374,7 @@ export default function DocumentRegistryPage() {
     } catch (bundleError) {
       printWindow?.close();
       logger.error('Erro ao imprimir pacote consolidado:', bundleError);
-      toast.error('Não foi possível abrir o pacote consolidado.');
+      showApiError(bundleError, 'Não foi possível abrir o pacote consolidado.');
     } finally {
       setLoadingBundle(false);
     }

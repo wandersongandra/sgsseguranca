@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/layout';
 import { InlineLoadingState } from '@/components/ui/state';
 import { StatusPill } from '@/components/ui/status-pill';
+import { showApiError } from '@/lib/error-handler';
 
 const fieldClassName =
   'mt-1 block w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] px-3 py-2.5 text-sm text-[var(--ds-color-text-primary)] focus:border-[var(--ds-color-action-primary)] focus:outline-none focus:shadow-[var(--ds-shadow-sm)]';
@@ -133,7 +134,7 @@ export function RiskForm({ id }: RiskFormProps) {
         );
       } catch (error) {
         logger.error('Erro ao carregar dados:', error);
-        toast.error('Erro ao carregar dados do formulário.');
+        showApiError(error, 'Erro ao carregar dados do formulário.');
         if (id) router.push('/dashboard/risks');
       } finally {
         setFetching(false);

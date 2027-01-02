@@ -27,6 +27,7 @@ import {
   type ExpenseReport,
 } from '@/services/expensesService';
 import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
+import { showApiError } from '@/lib/error-handler';
 
 const inputClassName =
   'min-h-11 w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-2.5 text-sm text-[var(--ds-color-text-primary)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)] disabled:cursor-not-allowed disabled:opacity-60';
@@ -98,7 +99,7 @@ export default function ExpenseReportDetailPage() {
     } catch (error) {
       logger.error('Erro ao carregar prestação:', error);
       setLoadError('Não foi possível carregar a prestação de despesas.');
-      toast.error('Erro ao carregar prestação.');
+      showApiError(error, 'Erro ao carregar prestação.');
     } finally {
       setLoading(false);
     }
@@ -129,7 +130,7 @@ export default function ExpenseReportDetailPage() {
       toast.success('Adiantamento lançado.');
     } catch (error) {
       logger.error('Erro ao lançar adiantamento:', error);
-      toast.error('Erro ao lançar adiantamento.');
+      showApiError(error, 'Erro ao lançar adiantamento.');
     } finally {
       setSubmitting(false);
     }
@@ -165,7 +166,7 @@ export default function ExpenseReportDetailPage() {
       toast.success('Despesa lançada.');
     } catch (error) {
       logger.error('Erro ao lançar despesa:', error);
-      toast.error('Erro ao lançar despesa.');
+      showApiError(error, 'Erro ao lançar despesa.');
     } finally {
       setSubmitting(false);
     }
@@ -199,7 +200,7 @@ export default function ExpenseReportDetailPage() {
         toast.success('Despesa removida.');
       } catch (error) {
         logger.error('Erro ao remover despesa:', error);
-        toast.error('Erro ao remover despesa.');
+        showApiError(error, 'Erro ao remover despesa.');
       }
     });
   }
@@ -211,7 +212,7 @@ export default function ExpenseReportDetailPage() {
       openSafeExternalUrlInNewTab(access.url);
     } catch (error) {
       logger.error('Erro ao abrir comprovante:', error);
-      toast.error('Erro ao abrir comprovante.');
+      showApiError(error, 'Erro ao abrir comprovante.');
     }
   }
 
@@ -227,7 +228,7 @@ export default function ExpenseReportDetailPage() {
       URL.revokeObjectURL(url);
     } catch (error) {
       logger.error('Erro ao exportar relatório:', error);
-      toast.error('Erro ao exportar relatório.');
+      showApiError(error, 'Erro ao exportar relatório.');
     }
   }
 
@@ -242,7 +243,7 @@ export default function ExpenseReportDetailPage() {
         toast.success('Prestação fechada.');
       } catch (error) {
         logger.error('Erro ao fechar prestação:', error);
-        toast.error('Erro ao fechar prestação.');
+        showApiError(error, 'Erro ao fechar prestação.');
       }
     });
   }

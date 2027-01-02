@@ -70,7 +70,7 @@ import {
 } from "@/components/ui/table";
 import { PaginationControls } from "@/components/PaginationControls";
 import { cn } from "@/lib/utils";
-import { extractApiErrorMessage, getFormErrorMessage } from "@/lib/error-handler";
+import { extractApiErrorMessage, getFormErrorMessage, showApiError } from "@/lib/error-handler";
 import { usePermissions } from "@/hooks/usePermissions";
 import { Permission } from '@/lib/permissions';
 import { safeFormatDate } from "@/lib/date/safeFormat";
@@ -349,7 +349,7 @@ export default function DdsPage() {
       if (seq !== ddsRequestSeqRef.current) return;
       logger.error("Erro ao carregar DDS:", error);
       setLoadError("Não foi possível carregar a lista de DDS.");
-      toast.error("Erro ao carregar lista de DDS.");
+      showApiError(error, "Erro ao carregar lista de DDS.");
     } finally {
       if (seq !== ddsRequestSeqRef.current) return;
       if (isFirstLoad.current) {
@@ -382,7 +382,7 @@ export default function DdsPage() {
     } catch (error) {
       if (requestId === filesRequestSequenceRef.current) {
         logger.error("Erro ao carregar arquivos DDS:", error);
-        toast.error("Erro ao carregar arquivos salvos de DDS.");
+        showApiError(error, "Erro ao carregar arquivos salvos de DDS.");
       }
     } finally {
       if (requestId === filesRequestSequenceRef.current) {
@@ -405,8 +405,7 @@ export default function DdsPage() {
     } catch (error) {
       logger.error("Erro ao carregar observabilidade DDS:", error);
       setObservability(null);
-      toast.error(
-        "Não foi possível carregar a observabilidade interna do DDS.",
+      showApiError(error, "Não foi possível carregar a observabilidade interna do DDS.",
       );
     } finally {
       setObservabilityOverviewLoading(false);
@@ -427,8 +426,7 @@ export default function DdsPage() {
     } catch (error) {
       logger.error("Erro ao carregar alertas DDS:", error);
       setObservabilityAlerts(null);
-      toast.error(
-        "Não foi possível carregar os alertas operacionais do DDS.",
+      showApiError(error, "Não foi possível carregar os alertas operacionais do DDS.",
       );
     } finally {
       setObservabilityAlertsLoading(false);
@@ -502,8 +500,7 @@ useEffect(() => {
       void loadObservabilityOverview();
     } catch (error) {
       logger.error("Erro ao excluir DDS:", error);
-      toast.error(
-        "Erro ao excluir DDS. Verifique dependências e tente novamente.",
+      showApiError(error, "Erro ao excluir DDS. Verifique dependências e tente novamente.",
       );
     } finally {
       deleteGuard.finish();
@@ -630,7 +627,7 @@ useEffect(() => {
       setTimeout(() => URL.revokeObjectURL(fileURL), 60_000);
     } catch (error) {
       logger.error("Erro ao gerar PDF:", error);
-      toast.error("Erro ao gerar PDF para impressão.");
+      showApiError(error, "Erro ao gerar PDF para impressão.");
     }
   };
 
@@ -676,7 +673,7 @@ useEffect(() => {
       setIsMailModalOpen(true);
     } catch (error) {
       logger.error("Erro ao preparar e-mail:", error);
-      toast.error("Erro ao preparar e-mail com o documento.");
+      showApiError(error, "Erro ao preparar e-mail com o documento.");
     }
   };
 
@@ -698,8 +695,7 @@ useEffect(() => {
       router.push(`/dashboard/dds/edit/${newDds.id}`);
     } catch (error) {
       logger.error("Erro ao operacionalizar template:", error);
-      toast.error(
-        "Erro ao operacionalizar modelo. Verifique se o modelo está válido.",
+      showApiError(error, "Erro ao operacionalizar modelo. Verifique se o modelo está válido.",
       );
     } finally {
       operationalizeGuard.finish();
@@ -747,7 +743,7 @@ useEffect(() => {
       openUrlInNewTab(access.url);
     } catch (error) {
       logger.error("Erro ao obter link do PDF:", error);
-      toast.error("Não foi possível abrir o PDF armazenado.");
+      showApiError(error, "Não foi possível abrir o PDF armazenado.");
     }
   };
 
@@ -782,7 +778,7 @@ useEffect(() => {
       toast.success("Caminho da pasta copiado.");
     } catch (error) {
       logger.error("Erro ao copiar caminho:", error);
-      toast.error("Não foi possível copiar o caminho da pasta.");
+      showApiError(error, "Não foi possível copiar o caminho da pasta.");
     }
   };
 
@@ -845,7 +841,7 @@ useEffect(() => {
       toast.success("Link do PDF copiado.");
     } catch (error) {
       logger.error("Erro ao copiar link do PDF:", error);
-      toast.error("Não foi possível copiar o link do PDF.");
+      showApiError(error, "Não foi possível copiar o link do PDF.");
     }
   };
 
@@ -944,7 +940,7 @@ useEffect(() => {
       await loadObservabilityAlerts();
     } catch (error) {
       logger.error("Erro ao disparar alertas DDS:", error);
-      toast.error("Não foi possível disparar os alertas operacionais DDS.");
+      showApiError(error, "Não foi possível disparar os alertas operacionais DDS.");
     } finally {
       observabilityDispatchGuard.finish();
       setObservabilityAlertsDispatching(false);
@@ -974,7 +970,7 @@ useEffect(() => {
       toast.success("Pacote semanal gerado com sucesso.");
     } catch (error) {
       logger.error("Erro ao gerar pacote semanal DDS:", error);
-      toast.error("Não foi possível gerar o pacote semanal de DDS.");
+      showApiError(error, "Não foi possível gerar o pacote semanal de DDS.");
     }
   };
 
@@ -996,7 +992,7 @@ useEffect(() => {
       });
     } catch (error) {
       logger.error("Erro ao imprimir pacote semanal DDS:", error);
-      toast.error("Não foi possível abrir o pacote semanal de DDS.");
+      showApiError(error, "Não foi possível abrir o pacote semanal de DDS.");
     }
   };
 

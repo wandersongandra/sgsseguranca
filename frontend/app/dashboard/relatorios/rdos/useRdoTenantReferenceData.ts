@@ -9,6 +9,7 @@ import {
   createTenantPermissionScope,
   TenantRequestGate,
 } from "./tenantReferenceRequests";
+import { showApiError } from "@/lib/error-handler";
 
 type UseRdoTenantReferenceDataOptions = {
   canManageRdo: boolean;
@@ -117,7 +118,7 @@ export function useRdoTenantReferenceData({
         onReferenceDataError(
           "Não foi possível carregar os dados de apoio do RDO.",
         );
-        toast.error("Erro ao carregar dados de apoio do RDO.");
+        showApiError(error, "Erro ao carregar dados de apoio do RDO.");
       });
   }, [activeCompanyId, canManageRdo, onReferenceDataError]);
 
@@ -156,7 +157,7 @@ export function useRdoTenantReferenceData({
           return;
         }
         logger.error("Erro ao carregar responsáveis do RDO:", error);
-        toast.error("Não foi possível carregar os responsáveis do RDO.");
+        showApiError(error, "Não foi possível carregar os responsáveis do RDO.");
         throw error;
       }
     })();

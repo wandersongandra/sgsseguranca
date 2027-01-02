@@ -16,6 +16,7 @@ import {
 import type { PtFormData } from './pt-schema-and-data';
 import { StatusPill } from '@/components/ui/status-pill';
 import { ptsService, type PtChecklistAttachmentField } from '@/services/ptsService';
+import { showApiError } from '@/lib/error-handler';
 
 type ChecklistResponse = 'Sim' | 'Não' | 'Não aplicável' | 'Ciente';
 type SectionChecklistFieldName = Exclude<PtChecklistFieldName, 'analise_risco_rapida_checklist'>;
@@ -383,8 +384,8 @@ const ChecklistSection: React.FC<ChecklistSectionProps> = ({
       } else {
         toast.error('Anexo registrado, mas indisponível no momento.');
       }
-    } catch {
-      toast.error('Não foi possível abrir o anexo.');
+    } catch (error) {
+      showApiError(error, 'Não foi possível abrir o anexo.');
     }
   };
 

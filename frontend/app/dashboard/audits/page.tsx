@@ -69,6 +69,7 @@ import {
   catalogMobileActionClassName,
 } from "../components/CatalogMobileCard";
 import { formatCountLabel } from "@/lib/count-label";
+import { showApiError } from "@/lib/error-handler";
 
 const SendMailModal = dynamic(
   () =>
@@ -223,7 +224,7 @@ useEffect(() => {
     } catch (error) {
       logger.error("Erro ao carregar auditorias:", error);
       setLoadError("Não foi possível carregar os relatórios de auditoria.");
-      toast.error("Erro ao carregar auditorias");
+      showApiError(error, "Erro ao carregar auditorias");
     } finally {
       setLoading(false);
     }
@@ -276,7 +277,7 @@ useEffect(() => {
         await fetchAudits();
       } catch (error) {
         logger.error("Erro ao excluir auditoria:", error);
-        toast.error("Erro ao excluir auditoria");
+        showApiError(error, "Erro ao excluir auditoria");
       }
     });
   };
@@ -435,7 +436,7 @@ useEffect(() => {
       toast.success("CAPA criada a partir da auditoria");
     } catch (error) {
       logger.error("Erro ao criar CAPA da auditoria:", error);
-      toast.error("Não foi possível criar CAPA.");
+      showApiError(error, "Não foi possível criar CAPA.");
     }
   };
 

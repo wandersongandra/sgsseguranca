@@ -1,6 +1,6 @@
 "use client";
 import { logger } from "@/lib/logger";
-import { extractApiErrorMessage } from "@/lib/error-handler";
+import { extractApiErrorMessage, showApiError } from "@/lib/error-handler";
 
 import dynamic from "next/dynamic";
 import {
@@ -177,7 +177,7 @@ export default function CatsPage() {
     } catch (error) {
       if (!isLatest()) return;
       logger.error("Erro ao carregar CATs:", error);
-      toast.error("Erro ao carregar fluxo de CAT.");
+      showApiError(error, "Erro ao carregar fluxo de CAT.");
     } finally {
       if (isLatest()) setLoading(false);
     }
@@ -247,7 +247,7 @@ export default function CatsPage() {
       } catch (error) {
         if (!isLatest()) return;
         logger.error("Erro ao carregar obras/setores:", error);
-        toast.error("Erro ao carregar obras/setores.");
+        showApiError(error, "Erro ao carregar obras/setores.");
       }
     };
 
@@ -274,7 +274,7 @@ export default function CatsPage() {
       } catch (error) {
         if (!isLatest()) return;
         logger.error("Erro ao carregar colaboradores da CAT:", error);
-        toast.error("Erro ao carregar colaboradores.");
+        showApiError(error, "Erro ao carregar colaboradores.");
       }
     };
 
@@ -346,7 +346,7 @@ export default function CatsPage() {
       void loadSummary();
     } catch (error) {
       logger.error("Erro ao salvar CAT:", error);
-      toast.error("Não foi possível salvar a CAT.");
+      showApiError(error, "Não foi possível salvar a CAT.");
     } finally {
       setCreating(false);
     }
@@ -428,7 +428,7 @@ export default function CatsPage() {
       await loadCats();
     } catch (error) {
       logger.error("Erro ao enviar anexo:", error);
-      toast.error("Falha ao anexar arquivo na CAT.");
+      showApiError(error, "Falha ao anexar arquivo na CAT.");
     } finally {
       const input = fileInputRefs.current[catId];
       if (input) {
@@ -443,7 +443,7 @@ export default function CatsPage() {
       openUrlInNewTab(access.url);
     } catch (error) {
       logger.error("Erro ao abrir anexo:", error);
-      toast.error("Não foi possível abrir o anexo.");
+      showApiError(error, "Não foi possível abrir o anexo.");
     }
   };
 
@@ -460,7 +460,7 @@ export default function CatsPage() {
       openUrlInNewTab(URL.createObjectURL(blob));
     } catch (error) {
       logger.error("Erro ao abrir PDF final governado da CAT:", error);
-      toast.error("Não foi possível abrir o PDF final governado da CAT.");
+      showApiError(error, "Não foi possível abrir o PDF final governado da CAT.");
     }
   };
 
@@ -553,7 +553,7 @@ export default function CatsPage() {
       setMailModalOpen(true);
     } catch (error) {
       logger.error("Erro ao preparar envio de e-mail da CAT:", error);
-      toast.error("Não foi possível preparar o envio por e-mail da CAT.");
+      showApiError(error, "Não foi possível preparar o envio por e-mail da CAT.");
     }
   };
 

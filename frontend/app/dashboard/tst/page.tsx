@@ -41,6 +41,7 @@ import {
 } from '@/lib/temporarilyHiddenModules';
 import { safeToLocaleDateString, safeToLocaleString } from '@/lib/date/safeFormat';
 import { formatResidualRiskLabel } from '@/lib/pdf-system/core/format';
+import { showApiError } from '@/lib/error-handler';
 
 const fieldActionCards = [
   {
@@ -237,8 +238,8 @@ export default function TstFieldPage() {
         return;
       }
       toast.error('Não foi possível localizar este item na fila offline.');
-    } catch {
-      toast.error('Falha ao reenviar o item da fila offline.');
+    } catch (error) {
+      showApiError(error, 'Falha ao reenviar o item da fila offline.');
     } finally {
       setRetryingQueueItemId(null);
       void refreshOfflineQueueState();

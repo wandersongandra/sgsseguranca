@@ -36,7 +36,7 @@ import { StatusPill } from '@/components/ui/status-pill';
 import { InlineCallout } from '@/components/ui/inline-callout';
 import { ConfirmModal } from '@/components/ui/confirm-modal';
 import { buttonVariants } from '@/components/ui/button';
-import { handleApiError } from '@/lib/error-handler';
+import { handleApiError, showApiError } from '@/lib/error-handler';
 import { AuditSection } from './AuditSection';
 import { isAdminGeralAccount } from '@/lib/auth-session-state';
 import { sessionStore } from '@/lib/sessionStore';
@@ -523,7 +523,7 @@ export function TrainingForm({ id }: TrainingFormProps) {
         }
       } catch (error) {
         logger.error('Erro ao carregar dados:', error);
-        toast.error('Erro ao carregar dados para o formulário.');
+        showApiError(error, 'Erro ao carregar dados para o formulário.');
         router.push('/dashboard/trainings');
       } finally {
         if (!cancelled) setFetching(false);

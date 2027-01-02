@@ -11,7 +11,7 @@ import { ArrowLeft, Save } from 'lucide-react';
 import Link from 'next/link';
 
 import { toast } from 'sonner';
-import { getFormErrorMessage } from '@/lib/error-handler';
+import { getFormErrorMessage, showApiError } from '@/lib/error-handler';
 import { logger } from '@/lib/logger';
 import { toInputDateValue } from '@/lib/date/safeFormat';
 import { cn } from '@/lib/utils';
@@ -90,7 +90,7 @@ export function EpiForm({ id }: EpiFormProps) {
         }
       } catch (error) {
         logger.error('Erro ao carregar dados:', error);
-        toast.error('Erro ao carregar dados para o formulário.');
+        showApiError(error, 'Erro ao carregar dados para o formulário.');
       } finally {
         setFetching(false);
       }
@@ -122,7 +122,7 @@ export function EpiForm({ id }: EpiFormProps) {
         fallback: 'Erro ao salvar EPI. Tente novamente.',
       });
       setSubmitError(errorMessage);
-      toast.error('Erro ao salvar EPI. Verifique os dados e tente novamente.');
+      showApiError(error, 'Erro ao salvar EPI. Verifique os dados e tente novamente.');
     } finally {
       setLoading(false);
     }
