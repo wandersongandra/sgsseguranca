@@ -1696,14 +1696,9 @@ export function PtForm({ id }: PtFormProps) {
       }
 
       try {
-        const siteResult = await sitesService.findPaginated({
-          page: 1,
-          limit: 100,
-          companyId: requestCompanyId,
-        });
+        let nextSites = await sitesService.findAll(requestCompanyId);
         if (!active) return;
 
-        let nextSites = siteResult.data;
         if (
           selectedSiteId &&
           !nextSites.some((site) => site.id === selectedSiteId)

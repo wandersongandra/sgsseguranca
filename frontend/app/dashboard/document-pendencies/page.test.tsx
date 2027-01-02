@@ -4,7 +4,7 @@ const getDocumentPendencies = jest.fn();
 const resolveDocumentPendencyAction = jest.fn();
 const retryDocumentPendencyImport = jest.fn();
 const findPaginatedCompanies = jest.fn();
-const findPaginatedSites = jest.fn();
+const findAllSites = jest.fn();
 const useAuth = jest.fn();
 const subscribe = jest.fn((listener?: unknown) => {
   void listener;
@@ -41,7 +41,7 @@ jest.mock("@/services/companiesService", () => ({
 
 jest.mock("@/services/sitesService", () => ({
   sitesService: {
-    findPaginated: findPaginatedSites,
+    findAll: findAllSites,
   },
 }));
 
@@ -95,19 +95,13 @@ describe("DocumentPendenciesPage", () => {
         },
       ],
     });
-    findPaginatedSites.mockResolvedValue({
-      data: [
+    findAllSites.mockResolvedValue([
         {
           id: "site-1",
           nome: "Obra Centro",
           company_id: "company-1",
         },
-      ],
-      page: 1,
-      limit: 200,
-      total: 1,
-      lastPage: 1,
-    });
+      ]);
     getDocumentPendencies.mockResolvedValue({
       degraded: false,
       failedSources: [],

@@ -173,7 +173,7 @@ export function PendingQueueProvider({ children }: { children: ReactNode }) {
   const sitesLookupGenerationRef = useRef(0);
   const sitesLookupCache = useCachedFetch(
     CACHE_KEYS.dashboardPendingQueueSites,
-    () => sitesService.findPaginated({ limit: 100 }),
+    () => sitesService.findAll(),
     DASHBOARD_CACHE_TTL_MS,
   );
 
@@ -223,11 +223,11 @@ export function PendingQueueProvider({ children }: { children: ReactNode }) {
     let loadedSuccessfully = false;
 
     try {
-      const response = await sitesLookupCache.fetch();
+      const loadedSites = await sitesLookupCache.fetch();
       if (sitesLookupGenerationRef.current !== requestGeneration) {
         return;
       }
-      setSites(response.data ?? []);
+      setSites(loadedSites);
       loadedSuccessfully = true;
     } catch {
       if (sitesLookupGenerationRef.current === requestGeneration) {

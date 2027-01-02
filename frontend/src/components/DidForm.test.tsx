@@ -62,7 +62,7 @@ jest.mock('@/lib/sessionStore', () => ({
 const findDidOneMock = jest.fn();
 const listDidPeopleMock = jest.fn();
 const findCompaniesPaginatedMock = jest.fn();
-const findSitesPaginatedMock = jest.fn();
+const findAllSitesMock = jest.fn();
 
 const getPdfAccessMock = jest.fn();
 const generateFinalPdfMock = jest.fn();
@@ -92,7 +92,7 @@ jest.mock('@/services/companiesService', () => ({
 
 jest.mock('@/services/sitesService', () => ({
   sitesService: {
-    findPaginated: (...args: unknown[]) => findSitesPaginatedMock(...args),
+    findAll: (...args: unknown[]) => findAllSitesMock(...args),
   },
 }));
 
@@ -151,15 +151,12 @@ describe('DidForm — obra removida e carregamento tardio', () => {
   });
 
   it('não apaga site_id e mostra o valor salvo quando sites carregam depois do DID', async () => {
-    const sitesDeferred = deferred<{
-      data: Array<{ id: string; nome: string; company_id: string }>;
-      lastPage: number;
-    }>();
+    const sitesDeferred = deferred<Array<{ id: string; nome: string; company_id: string }>>();
 
     findDidOneMock.mockResolvedValue(
       makeDidPayload('site-2', 'Frente Carregada Depois'),
     );
-    findSitesPaginatedMock.mockImplementation(() => sitesDeferred.promise);
+    findAllSitesMock.mockImplementation(() => sitesDeferred.promise);
 
     render(<DidForm id="did-1" />);
 
@@ -168,13 +165,10 @@ describe('DidForm — obra removida e carregamento tardio', () => {
     )) as HTMLSelectElement;
 
     await act(async () => {
-      sitesDeferred.resolve({
-        data: [
+      sitesDeferred.resolve([
           { id: 'site-1', nome: 'Frente Um', company_id: 'company-1' },
           { id: 'site-2', nome: 'Frente Carregada Depois', company_id: 'company-1' },
-        ],
-        lastPage: 1,
-      });
+        ]);
       await sitesDeferred.promise;
     });
 
@@ -187,10 +181,7 @@ describe('DidForm — obra removida e carregamento tardio', () => {
     findDidOneMock.mockResolvedValue(
       makeDidPayload('site-removed', 'Frente Desativada'),
     );
-    findSitesPaginatedMock.mockResolvedValue({
-      data: [{ id: 'site-1', nome: 'Frente Ativa', company_id: 'company-1' }],
-      lastPage: 1,
-    });
+    findAllSitesMock.mockResolvedValue([{ id: 'site-1', nome: 'Frente Ativa', company_id: 'company-1' }]);
 
     render(<DidForm id="did-1" />);
 
@@ -216,10 +207,7 @@ describe('DidForm — obra removida e carregamento tardio', () => {
   });
 
   it('emite PDF final de DID arquivado via servidor ao imprimir, sem fallback local quando URL indisponível', async () => {
-    findSitesPaginatedMock.mockResolvedValue({
-      data: [{ id: 'site-1', nome: 'Frente Ativa', company_id: 'company-1' }],
-      lastPage: 1,
-    });
+    findAllSitesMock.mockResolvedValue([{ id: 'site-1', nome: 'Frente Ativa', company_id: 'company-1' }]);
     findDidOneMock.mockResolvedValue({
       ...makeDidPayload('site-1', 'Frente Ativa'),
       status: 'arquivado',

@@ -85,7 +85,7 @@ jest.mock('@/lib/sessionStore', () => ({
 const findArrOneMock = jest.fn();
 const findCompaniesPaginatedMock = jest.fn();
 const findCompanyOneMock = jest.fn();
-const findSitesPaginatedMock = jest.fn();
+const findAllSitesMock = jest.fn();
 const listPeopleMock = jest.fn();
 
 jest.mock('@/services/arrsService', () => ({
@@ -130,7 +130,7 @@ jest.mock('@/services/companiesService', () => ({
 
 jest.mock('@/services/sitesService', () => ({
   sitesService: {
-    findPaginated: (...args: unknown[]) => findSitesPaginatedMock(...args),
+    findAll: (...args: unknown[]) => findAllSitesMock(...args),
   },
 }));
 
@@ -195,13 +195,10 @@ describe('ArrForm — obra removida e carregamento tardio', () => {
   });
 
   it('exibe a obra armazenada quando as opções de sites carregam depois do documento', async () => {
-    const sitesDeferred = deferred<{
-      data: Array<{ id: string; nome: string; company_id: string }>;
-      lastPage: number;
-    }>();
+    const sitesDeferred = deferred<Array<{ id: string; nome: string; company_id: string }>>();
 
     findArrOneMock.mockResolvedValue(makeArrPayload('site-2', 'Obra Tardia'));
-    findSitesPaginatedMock.mockImplementation(() => sitesDeferred.promise);
+    findAllSitesMock.mockImplementation(() => sitesDeferred.promise);
 
     render(<ArrForm id="arr-1" />);
 
@@ -210,13 +207,10 @@ describe('ArrForm — obra removida e carregamento tardio', () => {
     )) as HTMLSelectElement;
 
     await act(async () => {
-      sitesDeferred.resolve({
-        data: [
+      sitesDeferred.resolve([
           { id: 'site-1', nome: 'Obra Um', company_id: 'company-1' },
           { id: 'site-2', nome: 'Obra Tardia', company_id: 'company-1' },
-        ],
-        lastPage: 1,
-      });
+        ]);
       await sitesDeferred.promise;
     });
 
@@ -229,10 +223,7 @@ describe('ArrForm — obra removida e carregamento tardio', () => {
     findArrOneMock.mockResolvedValue(
       makeArrPayload('site-removed', 'Obra Arquivada'),
     );
-    findSitesPaginatedMock.mockResolvedValue({
-      data: [{ id: 'site-1', nome: 'Obra Ativa', company_id: 'company-1' }],
-      lastPage: 1,
-    });
+    findAllSitesMock.mockResolvedValue([{ id: 'site-1', nome: 'Obra Ativa', company_id: 'company-1' }]);
 
     render(<ArrForm id="arr-1" />);
 

@@ -246,18 +246,9 @@ export default function DocumentPendenciesPage() {
 
     try {
       setLoadingSites(true);
-      const sitesPage = await sitesService.findPaginated({
-        page: 1,
-        limit: 100,
-        companyId,
-      });
+      const loadedSites = await sitesService.findAll(companyId);
       if (!isLatest()) return;
-      setSites(sitesPage.data);
-      if (sitesPage.lastPage > 1) {
-        toast.warning(
-          "A lista de obras/setores foi limitada aos primeiros 100 registros.",
-        );
-      }
+      setSites(loadedSites);
     } catch (loadError) {
       if (!isLatest()) return;
       logger.error(

@@ -272,12 +272,7 @@ export function UserForm({ id }: UserFormProps) {
         return;
       }
       try {
-        const sitesPage = await sitesService.findPaginated({
-          page: 1,
-          limit: 100,
-          companyId: effectiveCompanyId,
-        });
-        let nextSites = sitesPage.data;
+        let nextSites = await sitesService.findAll(effectiveCompanyId);
         if (
           selectedSiteIds.length > 0 &&
           selectedSiteIds.some((siteId) => !nextSites.some((site) => site.id === siteId))
