@@ -6,7 +6,7 @@ import { Sparkles, Loader2, FileLock2 } from 'lucide-react';
 import type { Company } from '@/services/companiesService';
 import type { Site } from '@/services/sitesService';
 import type { Apr } from '@/services/aprsService';
-import type { User } from '@/services/usersService';
+import type { PersonOption } from '@/services/usersService';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -22,7 +22,7 @@ type BasicInfoSectionProps = {
   companies: Company[];
   filteredSites: Array<SelectableCatalogOption<Site>>;
   filteredAprs: Apr[];
-  filteredUsers: User[];
+  filteredUsers: PersonOption[];
   analyzing: boolean;
   jornadaHoras?: number;
   onAiAnalysis: () => void;

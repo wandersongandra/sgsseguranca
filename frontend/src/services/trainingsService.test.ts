@@ -50,7 +50,7 @@ describe('trainingsService', () => {
         limit: 100,
         maxPages: 50,
         cacheKey:
-          'GET:/trainings/lookups/users?page=*&limit=100&company_id=company-2&search=Ana',
+          'GET:/trainings/lookups/users?page=*&company_id=company-2&search=Ana',
       }),
     );
     expect(result).toEqual([{ id: 'u-1', nome: 'Ana' }]);

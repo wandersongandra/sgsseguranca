@@ -134,7 +134,7 @@ export class DidsController {
   listPeople(@Query() query: ListDidPeopleQueryDto) {
     return this.didsService.listPeople({
       page: query.page ?? 1,
-      limit: query.limit ?? 20,
+      limit: query.limit,
       siteId: query.site_id,
     });
   }

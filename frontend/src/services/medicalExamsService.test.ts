@@ -49,7 +49,7 @@ describe('medicalExamsService', () => {
       expect.objectContaining({
         limit: 100,
         maxPages: 50,
-        cacheKey: 'GET:/medical-exams/lookups/users?page=*&limit=100&search=Maria',
+        cacheKey: 'GET:/medical-exams/lookups/users?page=*&company_id=all&search=Maria',
       }),
     );
     expect(result).toEqual([{ id: 'u-1', nome: 'Maria' }]);

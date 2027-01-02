@@ -19,7 +19,7 @@ import { Permission } from '@/lib/permissions';
 import { selectedTenantStore } from '@/lib/selectedTenantStore';
 import { sessionStore } from '@/lib/sessionStore';
 import { sitesService, type Site } from '@/services/sitesService';
-import { usersService, type User } from '@/services/usersService';
+import { usersService, type PersonOption } from '@/services/usersService';
 import {
   expensesService,
   EXPENSE_STATUS_LABEL,
@@ -52,7 +52,7 @@ export default function ExpensesPage() {
   const canManageExpenses = hasPermission(Permission.CAN_MANAGE_EXPENSES);
   const [reports, setReports] = useState<ExpenseReport[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
-  const [users, setUsers] = useState<User[]>([]);
+  const [users, setUsers] = useState<PersonOption[]>([]);
   const [activeCompanyId, setActiveCompanyId] = useState<string | null>(() =>
     selectedTenantStore.get()?.companyId || sessionStore.get()?.companyId || null,
   );
@@ -188,7 +188,7 @@ export default function ExpensesPage() {
 
     const loadPromise = (async () => {
       try {
-        const usersList = await usersService.findAll(activeCompanyId);
+        const usersList = await usersService.listOptions(activeCompanyId);
         setUsers(usersList);
         setUsersLoaded(true);
         setForm((current) => ({

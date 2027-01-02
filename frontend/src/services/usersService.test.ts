@@ -1,5 +1,5 @@
 import api from "@/lib/api";
-import { fetchAllPages } from "@/services/pagination";
+import { clearFetchAllPagesCache, fetchAllPages } from "@/services/pagination";
 import {
   usersService,
   UserAccessStatus,
@@ -18,6 +18,7 @@ jest.mock("@/lib/api", () => ({
 
 jest.mock("@/services/pagination", () => ({
   fetchAllPages: jest.fn(),
+  clearFetchAllPagesCache: jest.fn(),
 }));
 
 const mockUser = {
@@ -139,21 +140,44 @@ describe("usersService", () => {
     });
   });
 
-  it("findAll preserva companyId para o fetch paginado", async () => {
-    (fetchAllPages as jest.Mock).mockResolvedValue([mockUser]);
-
-    const result = await usersService.findAll("company-1", "site-1");
-
-    expect(fetchAllPages).toHaveBeenCalledWith(
-      expect.objectContaining({
-        limit: 100,
-        maxPages: 500,
-        batchSize: 3,
-        cacheKey:
-          "GET:/users?page=*&limit=100&company_id=company-1&site_id=site-1",
-      }),
+  it("carrega a lista leve inteira, sem mandar tamanho de página", async () => {
+    const actual = jest.requireActual<typeof import("@/services/pagination")>(
+      "@/services/pagination",
     );
-    expect(result).toEqual([mockUser]);
+    (fetchAllPages as jest.Mock).mockImplementation(actual.fetchAllPages);
+    (api.get as jest.Mock).mockImplementation(
+      (_url: string, { params }: { params: { page: number } }) =>
+        Promise.resolve({
+          data: {
+            data: [{ id: `user-${params.page}`, nome: "Ana", company_id: "c" }],
+            total: 3000,
+            page: params.page,
+            limit: 1000,
+            lastPage: 3,
+          },
+        }),
+    );
+
+    const result = await usersService.listOptions("company-1", "site-1");
+
+    expect(result.map((person) => person.id)).toEqual([
+      "user-1",
+      "user-2",
+      "user-3",
+    ]);
+    expect(api.get).toHaveBeenCalledTimes(3);
+    expect(api.get).toHaveBeenNthCalledWith(1, "/users/options", {
+      params: { page: 1, site_id: "site-1" },
+      headers: { "x-company-id": "company-1" },
+    });
+  });
+
+  it("descarta as listas guardadas quando alguém é cadastrado", async () => {
+    (api.post as jest.Mock).mockResolvedValue({ data: mockUser });
+
+    await usersService.create({ nome: "Bruno", company_id: "company-1" });
+
+    expect(clearFetchAllPagesCache).toHaveBeenCalledTimes(1);
   });
 
   it("cria usuario com tenant no header e sem company_id no payload", async () => {

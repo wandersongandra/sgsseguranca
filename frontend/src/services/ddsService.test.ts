@@ -158,7 +158,6 @@ describe("ddsService", () => {
     expect(api.get).toHaveBeenNthCalledWith(1, "/dds/people", {
       params: {
         page: 1,
-        limit: 100,
         site_id: "site-1",
       },
       headers: { "x-company-id": "company-1" },
@@ -166,7 +165,6 @@ describe("ddsService", () => {
     expect(api.get).toHaveBeenNthCalledWith(2, "/dds/people", {
       params: {
         page: 2,
-        limit: 100,
         site_id: "site-1",
       },
       headers: { "x-company-id": "company-1" },

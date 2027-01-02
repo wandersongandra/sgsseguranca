@@ -10,7 +10,7 @@ describe('MedicalExamsController lookup endpoints', () => {
       findPaginated: jest.fn(),
     } as jest.Mocked<Pick<MedicalExamsService, 'findPaginated'>>;
     const usersService = {
-      findPaginated: jest.fn().mockResolvedValue({
+      findLookupPeople: jest.fn().mockResolvedValue({
         data: [
           {
             id: 'u-1',
@@ -26,7 +26,7 @@ describe('MedicalExamsController lookup endpoints', () => {
         total: 1,
         lastPage: 1,
       }),
-    } as jest.Mocked<Pick<UsersService, 'findPaginated'>>;
+    } as jest.Mocked<Pick<UsersService, 'findLookupPeople'>>;
     const controller = new MedicalExamsController(
       medicalExamsService as unknown as MedicalExamsService,
       usersService as unknown as UsersService,
@@ -40,7 +40,7 @@ describe('MedicalExamsController lookup endpoints', () => {
 
     const result = await controller.findLookupUsers(query);
 
-    expect(usersService.findPaginated).toHaveBeenCalledWith({
+    expect(usersService.findLookupPeople).toHaveBeenCalledWith({
       page: 1,
       limit: 20,
       search: 'Bruno',

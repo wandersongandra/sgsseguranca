@@ -14,7 +14,7 @@ import { createStableId } from '@/lib/stable-id';
 import { aprsService } from '@/services/aprsService';
 import { sitesService } from '@/services/sitesService';
 import { companiesService } from '@/services/companiesService';
-import { usersService } from '@/services/usersService';
+import { usersService, type PersonOption } from '@/services/usersService';
 import { signaturesService } from '@/services/signaturesService';
 import { aiService } from '@/services/aiService';
 import { mailService } from '@/services/mailService';
@@ -398,14 +398,14 @@ export function PtForm({ id }: PtFormProps) {
   const [sites, setSites] = useState<Site[]>([]);
   const [sitesLoadedCompanyId, setSitesLoadedCompanyId] = useState<string | null>(null);
   const [companies, setCompanies] = useState<Company[]>([]);
-  const [users, setUsers] = useState<User[]>([]);
+  const [users, setUsers] = useState<PersonOption[]>([]);
 
   // Email modal
   const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
 
   // Signature States
   const [isSignatureModalOpen, setIsSignatureModalOpen] = useState(false);
-  const [currentSigningUser, setCurrentSigningUser] = useState<User | null>(null);
+  const [currentSigningUser, setCurrentSigningUser] = useState<PersonOption | null>(null);
   const [currentSigningRoleField, setCurrentSigningRoleField] =
     useState<PtTeamRoleField>('executantes');
   const [signatures, setSignatures] = useState<Record<string, { data: string; type: string }>>({});
@@ -434,6 +434,8 @@ export function PtForm({ id }: PtFormProps) {
   const aprTenantRef = useRef<string | undefined>(undefined);
   const siteTenantRef = useRef<string | undefined>(undefined);
   const userTenantRef = useRef<string | undefined>(undefined);
+  const requestedUserIdsRef = useRef(new Set<string>());
+  const [usersLoadedScope, setUsersLoadedScope] = useState('');
   const getFocusHighlightClass = useCallback(
     (target: PtFocusTarget) =>
       focusTarget === target
@@ -1744,6 +1746,7 @@ export function PtForm({ id }: PtFormProps) {
   useEffect(() => {
     let active = true;
     const requestCompanyId = selectedCompanyId;
+    const scopeKey = `${requestCompanyId}|${selectedSiteId}`;
 
     if (userTenantRef.current !== requestCompanyId) {
       userTenantRef.current = requestCompanyId;
@@ -1757,53 +1760,15 @@ export function PtForm({ id }: PtFormProps) {
       }
 
       try {
-        const userPage = await usersService.findPaginated({
-          page: 1,
-          limit: 100,
-          companyId: requestCompanyId,
-          siteId: selectedSiteId || undefined,
-        });
-        if (!active) return;
-
-        let nextUsers = userPage.data;
-
-        const requiredUserIds = Array.from(
-          new Set(
-            [
-              selectedResponsavelId,
-              selectedAuditadoPorId,
-              ...selectedExecutanteIds,
-              ...selectedSupervisorIds,
-              ...selectedVigiaIds,
-            ].filter(Boolean),
-          ),
-        ) as string[];
-        const missingUserIds = requiredUserIds.filter(
-          (userId) => !nextUsers.some((currentUser) => currentUser.id === userId),
+        const nextUsers = await usersService.listOptions(
+          requestCompanyId,
+          selectedSiteId || undefined,
         );
-
-        if (missingUserIds.length > 0) {
-          const fetchedUsers = await Promise.all(
-            missingUserIds.map((userId) =>
-              usersService.findOne(userId).catch(() => null),
-            ),
-          );
-          if (!active) return;
-          const presentUsers = fetchedUsers.filter(
-            (currentUser): currentUser is User => currentUser !== null,
-          );
-          nextUsers = dedupeById([
-            ...presentUsers.filter(
-              (currentUser) => currentUser.company_id === requestCompanyId,
-            ),
-            ...nextUsers,
-          ]);
-        }
-
         if (!active) return;
         setUsers((current) =>
           mergeTenantScopedEntities(requestCompanyId, current, nextUsers),
         );
+        setUsersLoadedScope(scopeKey);
       } catch (error) {
         if (!active || isAbortError(error)) return;
         logger.error('Erro ao carregar usuários da PT:', error);
@@ -1820,6 +1785,50 @@ export function PtForm({ id }: PtFormProps) {
     return () => {
       active = false;
     };
+  }, [selectedCompanyId, selectedSiteId]);
+
+  // Quem já está na PT e não veio na lista da obra (trocou de obra, por
+  // exemplo) é buscado à parte, uma vez só por pessoa.
+  useEffect(() => {
+    if (
+      !selectedCompanyId ||
+      usersLoadedScope !== `${selectedCompanyId}|${selectedSiteId}`
+    ) {
+      return;
+    }
+
+    const missingUserIds = Array.from(
+      new Set([
+        selectedResponsavelId,
+        selectedAuditadoPorId,
+        ...selectedExecutanteIds,
+        ...selectedSupervisorIds,
+        ...selectedVigiaIds,
+      ]),
+    ).filter(
+      (userId): userId is string =>
+        Boolean(userId) &&
+        !requestedUserIdsRef.current.has(userId as string) &&
+        !users.some((currentUser) => currentUser.id === userId),
+    );
+    if (missingUserIds.length === 0) return;
+
+    const requestCompanyId = selectedCompanyId;
+    missingUserIds.forEach((userId) => requestedUserIdsRef.current.add(userId));
+    void Promise.all(
+      missingUserIds.map((userId) =>
+        usersService.findOne(userId).catch(() => null),
+      ),
+    ).then((fetchedUsers) => {
+      if (userTenantRef.current !== requestCompanyId) return;
+      const presentUsers = fetchedUsers.filter(
+        (currentUser): currentUser is User => currentUser !== null,
+      );
+      if (presentUsers.length === 0) return;
+      setUsers((current) =>
+        mergeTenantScopedEntities(requestCompanyId, current, presentUsers),
+      );
+    });
   }, [
     selectedAuditadoPorId,
     selectedCompanyId,
@@ -1828,6 +1837,8 @@ export function PtForm({ id }: PtFormProps) {
     selectedSiteId,
     selectedSupervisorIds,
     selectedVigiaIds,
+    users,
+    usersLoadedScope,
   ]);
 
   useEffect(() => {
