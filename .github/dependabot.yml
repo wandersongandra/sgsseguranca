@@ -34,6 +34,9 @@ updates:
       opentelemetry:
         patterns:
           - "@opentelemetry/*"
+      bull-board:
+        patterns:
+          - "@bull-board/*"
       dev-tools:
         dependency-type: "development"
         # @nestjs/testing e @nestjs/cli sobem junto com o resto do NestJS: o
@@ -47,6 +50,13 @@ updates:
       # TypeScript major: esperar o suporte do typescript-eslint, do ts-jest e
       # do @nestjs/cli antes de subir
       - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      # Sentry 11: sem configuração explícita, coleta corpo dos pedidos, cookies
+      # e consultas ao banco. Só subir junto com a revisão da LGPD.
+      - dependency-name: "@sentry/node"
+        update-types: ["version-update:semver-major"]
+      # ioredis 6 troca o protocolo padrão (RESP3): testar sessões e filas antes
+      - dependency-name: "ioredis"
         update-types: ["version-update:semver-major"]
 
   # Frontend Node.js dependencies

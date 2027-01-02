@@ -165,9 +165,9 @@
     "@anthropic-ai/sdk": "^0.95.2",
     "@aws-sdk/client-s3": "^3.1198.0",
     "@aws-sdk/s3-request-presigner": "^3.1198.0",
-    "@bull-board/api": "^9.9.0",
-    "@bull-board/express": "^9.9.0",
-    "@bull-board/nestjs": "^9.9.0",
+    "@bull-board/api": "^9.15.1",
+    "@bull-board/express": "^9.15.1",
+    "@bull-board/nestjs": "^9.15.1",
     "@keyv/redis": "^6.1.0",
     "@nestjs/axios": "^12.0.3",
     "@nestjs/bullmq": "^12.1.0",
@@ -207,7 +207,7 @@
     "bcryptjs": "^3.0.3",
     "better-sqlite3": "^12.10.0",
     "bullmq": "^6.7.13",
-    "cache-manager": "^7.2.8",
+    "cache-manager": "^7.2.12",
     "class-sanitizer": "^1.0.1",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.3",
@@ -227,7 +227,7 @@
     "mammoth": "^1.13.1",
     "multer": "^2.3.0",
     "nest-winston": "file:./vendor/nest-winston-1.10.2-nestjs12-compat.tgz",
-    "newrelic": "^14.3.7",
+    "newrelic": "^14.16.0",
     "nodemailer": "^10.6.11",
     "p-limit": "^3.1.0",
     "passport": "^0.7.0",
@@ -304,6 +304,8 @@
     "ejs": "^5.0.2",
     "bullmq": {
       "semver": "7.8.6"
-    }
+    },
+    "@angular-devkit/core": "22.2.7",
+    "@angular-devkit/schematics": "22.2.7"
   }
 }
