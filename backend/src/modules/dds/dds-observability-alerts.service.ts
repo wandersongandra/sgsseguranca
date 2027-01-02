@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { forwardRef, Inject, Injectable, Logger } from '@nestjs/common';
 import { MoreThanOrEqual, Repository } from 'typeorm';
 import { Company } from '../companies/entities/company.entity';
+import { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { User } from '../users/entities/user.entity';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -78,6 +79,7 @@ export class DdsObservabilityAlertsService {
     private readonly mailService: MailService,
     private readonly distributedLock: DistributedLockService,
     private readonly forensicTrail: ForensicTrailService,
+    private readonly privilegedDb: PrivilegedDbService,
     @InjectRepository(Company)
     private readonly companyRepository: Repository<Company>,
     @InjectRepository(User)
@@ -247,24 +249,18 @@ export class DdsObservabilityAlertsService {
     }
 
     try {
-      // Enumeração cross-tenant precisa rodar como super-admin: a tabela
-      // `companies` tem RLS (id = current_company() OR is_super_admin()) e este
-      // cron não tem contexto de tenant — sem o wrap, a RLS retornaria 0 e os
-      // alertas DDS nunca seriam despachados. O dispatch por empresa já roda no
-      // contexto do tenant via runInTenantScope(companyId).
-      const companies = await this.tenantService.run(
-        { companyId: undefined, isSuperAdmin: true, siteScope: 'all' },
-        () =>
-          this.companyRepository.find({
-            where: { status: true },
-            select: ['id'],
-          }),
+      // A conexão da aplicação só enxerga uma empresa por vez: aqui leria zero
+      // linhas sem erro, e nenhum alerta sairia.
+      const companies = await this.privilegedDb.withRequiredPrivilegedClient(
+        'dds_alerts_companies',
+        async (client) =>
+          (
+            await client.query<{ id: string }>(
+              'SELECT id FROM companies WHERE status AND deleted_at IS NULL',
+            )
+          ).rows,
       );
-      for (const company of companies) {
-        const companyId = typeof company.id === 'string' ? company.id : null;
-        if (!companyId) {
-          continue;
-        }
+      for (const { id: companyId } of companies) {
         try {
           await this.dispatch(companyId);
         } catch (error) {
