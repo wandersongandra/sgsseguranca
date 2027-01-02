@@ -325,7 +325,11 @@ describe('pet-nr33.rules', () => {
         [
           'sup-1',
           {
-            medicalExam: { status: 'VALIDO', resultado: 'apto' },
+            medicalExam: {
+              status: 'VALIDO',
+              resultado: 'apto',
+              data_vencimento: new Date('2027-01-10T00:00:00.000Z'),
+            },
           } as WorkerOperationalStatus,
         ],
         [
@@ -394,10 +398,27 @@ describe('pet-nr33.rules', () => {
     });
 
     it.each([
-      ['vence antes do término', '2026-06-10', true],
-      ['vence no dia do término', '2026-06-11', false],
-      ['não tem vencimento informado', null, false],
-    ])('ASO que %s', (_case, expiry, blocked) => {
+      [
+        'vence antes do término',
+        'apto',
+        '2026-06-10',
+        'pessoa na PET sem ASO válido com resultado "apto" até o término da permissão',
+      ],
+      ['vence no dia do término', 'apto', '2026-06-11', null],
+      [
+        'não tem vencimento informado',
+        'apto',
+        null,
+        'pessoa na PET com ASO sem data de vencimento; informe a data no cadastro do exame',
+      ],
+      // O motivo principal é o resultado; a data não resolveria.
+      [
+        'não é apto nem tem vencimento',
+        'apto_com_restricoes',
+        null,
+        'pessoa na PET sem ASO válido com resultado "apto" até o término da permissão',
+      ],
+    ])('ASO que %s', (_case, resultado, expiry, expected) => {
       const reasons: string[] = [];
       collectPetHealthAndTrainingBlockers({
         pt: {
@@ -412,7 +433,7 @@ describe('pet-nr33.rules', () => {
             {
               medicalExam: {
                 status: 'VALIDO',
-                resultado: 'apto',
+                resultado,
                 data_vencimento: expiry,
               },
             } as unknown as WorkerOperationalStatus,
@@ -423,7 +444,9 @@ describe('pet-nr33.rules', () => {
         reasons,
       });
 
-      expect(reasons.some((reason) => reason.includes('ASO'))).toBe(blocked);
+      expect(reasons.filter((reason) => reason.includes('ASO'))).toEqual(
+        expected ? [`1 ${expected}`] : [],
+      );
     });
 
     it('considera treinamento NR-33 substituído/vencido por data_hora_fim', () => {

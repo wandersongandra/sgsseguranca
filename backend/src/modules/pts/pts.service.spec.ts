@@ -4651,19 +4651,31 @@ describe('PtsService', () => {
           {
             userId: 'sup-1',
             user: { id: 'sup-1', nome: 'Carlos Supervisor' },
-            medicalExam: { status: 'VALIDO', resultado: 'apto' },
+            medicalExam: {
+              status: 'VALIDO',
+              resultado: 'apto',
+              data_vencimento: '2099-01-01',
+            },
             trainings: { expiredBlocking: [] },
           },
           {
             userId: 'vig-1',
             user: { id: 'vig-1', nome: 'Bruno Vigia' },
-            medicalExam: { status: 'VALIDO', resultado: 'apto' },
+            medicalExam: {
+              status: 'VALIDO',
+              resultado: 'apto',
+              data_vencimento: '2099-01-01',
+            },
             trainings: { expiredBlocking: [] },
           },
           {
             userId: 'exec-1',
             user: { id: 'exec-1', nome: 'Marcos Executor' },
-            medicalExam: { status: 'VALIDO', resultado: 'apto' },
+            medicalExam: {
+              status: 'VALIDO',
+              resultado: 'apto',
+              data_vencimento: '2099-01-01',
+            },
             trainings: { expiredBlocking: [] },
           },
         ],
@@ -4950,13 +4962,21 @@ describe('PtsService', () => {
           {
             userId: 'vig-1',
             user: { id: 'vig-1', nome: 'Bruno Vigia' },
-            medicalExam: { status: 'VALIDO', resultado: 'apto' },
+            medicalExam: {
+              status: 'VALIDO',
+              resultado: 'apto',
+              data_vencimento: '2099-01-01',
+            },
             trainings: { expiredBlocking: [] },
           },
           {
             userId: 'exec-1',
             user: { id: 'exec-1', nome: 'Marcos Executor' },
-            medicalExam: { status: 'VALIDO', resultado: 'apto' },
+            medicalExam: {
+              status: 'VALIDO',
+              resultado: 'apto',
+              data_vencimento: '2099-01-01',
+            },
             trainings: { expiredBlocking: [] },
           },
         ],
