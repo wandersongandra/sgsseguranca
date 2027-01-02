@@ -194,7 +194,7 @@
     "@opentelemetry/resources": "^3.1.2",
     "@opentelemetry/sdk-metrics": "^3.1.2",
     "@opentelemetry/sdk-node": "^0.302.0",
-    "@opentelemetry/sdk-trace": "^3.1.2",
+    "@opentelemetry/sdk-trace": "^3.2.0",
     "@opentelemetry/semantic-conventions": "^1.43.0",
     "@sentry/node": "^10.73.0",
     "@turf/turf": "^7.5.1",
