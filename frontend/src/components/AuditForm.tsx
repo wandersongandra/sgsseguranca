@@ -984,7 +984,12 @@ export function AuditForm({ id }: AuditFormProps) {
             </p>
           </div>
           <div className="rounded-lg border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-muted)] px-3 py-2 text-xs text-[var(--ds-color-text-secondary)]">
-            {checklistAnswers.filter((answer) => answer.answer === 'nao').length} NC(s) gerada(s) pelo checklist
+            {formatCountLabel(
+              checklistAnswers.filter((answer) => answer.answer === 'nao').length,
+              'NC gerada',
+              'NCs geradas',
+            )}{' '}
+            pelo checklist
           </div>
         </div>
 
