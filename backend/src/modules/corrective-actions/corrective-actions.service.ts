@@ -40,6 +40,7 @@ import {
   OffsetPage,
   toOffsetPage,
 } from '../../shared/utils/offset-pagination.util';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
 
 const ESCALATION_TITLE_PREFIX = 'Escalonamento SLA CAPA Nível';
 
@@ -625,7 +626,8 @@ export class CorrectiveActionsService extends BaseService<CorrectiveAction> {
     if (dto.evidence_notes !== undefined) {
       entity.evidence_notes = dto.evidence_notes;
     }
-    return this.correctiveActionsRepository.save(entity);
+    await this.correctiveActionsRepository.save(dropStaleRelations(entity));
+    return this.findOne(id, { relations: ['responsible_user', 'site'] });
   }
 
   async updateStatus(id: string, dto: UpdateCorrectiveActionStatusDto) {

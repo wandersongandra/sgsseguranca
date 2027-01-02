@@ -543,6 +543,18 @@ describe('RdosService', () => {
       expect(repository.create).not.toHaveBeenCalled();
     });
 
+    it('recusa levar o RDO para uma obra fora do escopo na edição', async () => {
+      asSiteUser();
+      repository.findOne.mockResolvedValue(makeRdo({ site_id: FIRST_SITE }));
+
+      await expect(
+        service.update('rdo-1', {
+          site_id: 'aaaaaaaa-0000-4000-8000-000000000009',
+        }),
+      ).rejects.toThrow('Obra fora do escopo do usuário atual.');
+      expect(repository.save).not.toHaveBeenCalled();
+    });
+
     it('não inventa obra para quem tem acesso à empresa inteira', async () => {
       await service.create({ data: '2026-03-16' });
 

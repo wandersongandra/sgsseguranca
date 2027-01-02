@@ -123,6 +123,7 @@ const APR_LOG_ACTIONS = {
 
 type AprLogAction = (typeof APR_LOG_ACTIONS)[keyof typeof APR_LOG_ACTIONS];
 import { GovernedPdfAccessAvailability } from '../../shared/dto/governed-pdf-access-response.dto';
+import { Pt } from '../pts/entities/pt.entity';
 import { formatBrazilDate } from '../../shared/utils/document-calendar.util';
 type AprPdfAccessAvailability = GovernedPdfAccessAvailability;
 
@@ -1900,6 +1901,21 @@ export class AprsService {
     };
   }
 
+  /** A PT e a APR dela são sempre da mesma obra, mesmo que a PT foi removida. */
+  private async assertAprNotUsedByPt(
+    manager: EntityManager,
+    aprId: string,
+  ): Promise<void> {
+    const used = await manager
+      .getRepository(Pt)
+      .exists({ where: { apr_id: aprId }, withDeleted: true });
+    if (used) {
+      throw new ConflictException(
+        'Esta APR já foi usada em uma PT e não pode mudar de obra. Crie outra APR para a nova obra.',
+      );
+    }
+  }
+
   private async validateUpdateRelations(
     manager: EntityManager,
     apr: Apr,
@@ -2062,6 +2078,9 @@ export class AprsService {
         // auditoria v2). Mesmo padrão já usado por auditadoPorId abaixo.
         const effectiveSiteId =
           next.site_id !== undefined ? next.site_id : apr.site_id;
+        if (effectiveSiteId !== apr.site_id) {
+          await this.assertAprNotUsedByPt(manager, apr.id);
+        }
         const removedPeople = await findRemovedPeople(manager, [
           apr.elaborador_id,
           apr.auditado_por_id,
