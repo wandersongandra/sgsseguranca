@@ -13,7 +13,7 @@ import {
 } from '../../shared/utils/document-number-retry.util';
 import { InjectRepository } from '@nestjs/typeorm';
 import { QueryFailedError, Repository } from 'typeorm';
-import { jsonToExcelBuffer } from '../../shared/utils/excel.util';
+import { queryToExcelBuffer } from '../../shared/utils/excel-export.util';
 import { ServiceOrder } from './entities/service-order.entity';
 import { User } from '../users/entities/user.entity';
 import { Site } from '../sites/entities/site.entity';
@@ -434,19 +434,17 @@ export class ServiceOrdersService {
     if (!scope.hasCompanyWideAccess) {
       qb.andWhere('so.site_id IN (:...siteIds)', { siteIds: scope.siteIds });
     }
-    const orders = await qb.getMany();
-
-    const rows = orders.map((o) => ({
-      Número: o.numero,
-      Título: o.titulo,
-      Obra: o.site?.nome ?? '',
-      Responsável: o.responsavel?.nome ?? '',
-      Status: STATUS_LABEL[o.status] ?? o.status,
-      'Data Emissão': formatBrazilDate(o.data_emissao),
-      'Data Início': formatBrazilDate(o.data_inicio),
-      'Data Fim Previsto': formatBrazilDate(o.data_fim_previsto),
-    }));
-
-    return jsonToExcelBuffer(rows, 'Ordens de Serviço');
+    return queryToExcelBuffer(qb, 'Ordens de Serviço', (orders) =>
+      orders.map((o) => ({
+        Número: o.numero,
+        Título: o.titulo,
+        Obra: o.site?.nome ?? '',
+        Responsável: o.responsavel?.nome ?? '',
+        Status: STATUS_LABEL[o.status] ?? o.status,
+        'Data Emissão': formatBrazilDate(o.data_emissao),
+        'Data Início': formatBrazilDate(o.data_inicio),
+        'Data Fim Previsto': formatBrazilDate(o.data_fim_previsto),
+      })),
+    );
   }
 }

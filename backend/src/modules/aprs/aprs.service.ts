@@ -20,7 +20,7 @@ import {
   QueryFailedError,
   Repository,
 } from 'typeorm';
-import { jsonToExcelBuffer } from '../../shared/utils/excel.util';
+import { queryToExcelBuffer } from '../../shared/utils/excel-export.util';
 import { Apr, AprStatus } from './entities/apr.entity';
 import {
   assertNotEditedSince,
@@ -3263,6 +3263,7 @@ export class AprsService {
     const qb = this.aprsRepository
       .createQueryBuilder('apr')
       .select([
+        'apr.id',
         'apr.numero',
         'apr.titulo',
         'apr.status',
@@ -3277,19 +3278,17 @@ export class AprsService {
     if (!isSuperAdmin && siteScope !== 'all') {
       qb.andWhere('apr.site_id IN (:...siteIds)', { siteIds });
     }
-    const aprs = await qb.getMany();
-
-    const rows = aprs.map((a) => ({
-      Número: a.numero,
-      Título: a.titulo,
-      Status: a.status,
-      'Data Início': formatBrazilDate(a.data_inicio),
-      'Data Fim': formatBrazilDate(a.data_fim),
-      Versão: a.versao ?? 1,
-      'Criado em': formatBrazilDate(a.created_at),
-    }));
-
-    return jsonToExcelBuffer(rows, 'APRs');
+    return queryToExcelBuffer(qb, 'APRs', (aprs) =>
+      aprs.map((a) => ({
+        Número: a.numero,
+        Título: a.titulo,
+        Status: a.status,
+        'Data Início': formatBrazilDate(a.data_inicio),
+        'Data Fim': formatBrazilDate(a.data_fim),
+        Versão: a.versao ?? 1,
+        'Criado em': formatBrazilDate(a.created_at),
+      })),
+    );
   }
 
   listActivityTemplates(): Array<{

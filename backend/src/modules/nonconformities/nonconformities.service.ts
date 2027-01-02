@@ -18,7 +18,7 @@ import {
   QueryFailedError,
   Repository,
 } from 'typeorm';
-import { jsonToExcelBuffer } from '../../shared/utils/excel.util';
+import { queryToExcelBuffer } from '../../shared/utils/excel-export.util';
 import { NonConformity } from './entities/nonconformity.entity';
 import { DuplicateCodigoNcException } from './exceptions/duplicate-codigo-nc.exception';
 import { Checklist } from '../checklists/entities/checklist.entity';
@@ -2323,6 +2323,7 @@ export class NonConformitiesService {
     const qb = this.nonConformitiesRepository
       .createQueryBuilder('nc')
       .select([
+        'nc.id',
         'nc.codigo_nc',
         'nc.tipo',
         'nc.status',
@@ -2331,8 +2332,7 @@ export class NonConformitiesService {
       ])
       .where('nc.deleted_at IS NULL')
       .andWhere('nc.company_id = :companyId', { companyId: scope.companyId })
-      .orderBy('nc.created_at', 'DESC')
-      .take(5000);
+      .orderBy('nc.created_at', 'DESC');
     if (!scope.hasCompanyWideAccess) {
       const siteIds = getScopedSiteIds(scope);
       if (siteIds.length === 0) {
@@ -2341,17 +2341,15 @@ export class NonConformitiesService {
         qb.andWhere('nc.site_id IN (:...siteIds)', { siteIds });
       }
     }
-    const ncs = await qb.getMany();
-
-    const rows = ncs.map((n) => ({
-      'Código NC': n.codigo_nc,
-      Tipo: n.tipo ?? '',
-      Status: n.status,
-      'Data de Identificação': formatBrazilDate(n.data_identificacao),
-      'Criado em': formatBrazilDate(n.created_at),
-    }));
-
-    return jsonToExcelBuffer(rows, 'Não Conformidades');
+    return queryToExcelBuffer(qb, 'Não Conformidades', (ncs) =>
+      ncs.map((n) => ({
+        'Código NC': n.codigo_nc,
+        Tipo: n.tipo ?? '',
+        Status: n.status,
+        'Data de Identificação': formatBrazilDate(n.data_identificacao),
+        'Criado em': formatBrazilDate(n.created_at),
+      })),
+    );
   }
 
   private async logAudit(
