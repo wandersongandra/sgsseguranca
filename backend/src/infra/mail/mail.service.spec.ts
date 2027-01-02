@@ -132,9 +132,11 @@ describe('MailService', () => {
   // Mock dos serviços de domínio
   const mockDomainService = {
     findOne: jest.fn(),
+    findOneEntity: jest.fn().mockResolvedValue({}),
     getPdfAccess: jest.fn(),
     findAll: jest.fn().mockResolvedValue([]),
     findAllActive: jest.fn().mockResolvedValue([]),
+    update: jest.fn(),
   };
 
   const mockTenantService = {
@@ -993,20 +995,18 @@ describe('MailService', () => {
       ).rejects.toThrow(NotFoundException);
     });
 
-    it('continua processando o lote mesmo quando uma empresa falha', async () => {
+    it('continua com as outras empresas quando o envio de uma falha', async () => {
       process.env.API_CRONS_DISABLED = 'false';
+      jest.useFakeTimers({ now: new Date('2027-01-08T08:00:00-03:00') });
       mockDomainService.findAllActive.mockResolvedValue([
         { id: 'company-1' },
         { id: 'company-2' },
       ]);
-      mockConfigService.get.mockImplementation(((key: string) => {
+      mockConfigService.get.mockImplementation((key: string) => {
         if (key === 'RESEND_API_KEY') return 're_123456';
         if (key === 'MAIL_FROM_EMAIL') return 'test@example.com';
-        if (key === 'MAIL_ALERT_TO') return 'ops@example.com';
-        if (key === 'MAIL_ALERT_COMPANY_BATCH_SIZE') return '10';
-        if (key === 'MAIL_ALERT_COMPANY_MAX_PARALLEL') return '2';
         return null;
-      }) as never);
+      });
 
       const dispatchAlertsSpy = jest
         .spyOn(service, 'dispatchAlerts')
@@ -1018,13 +1018,36 @@ describe('MailService', () => {
           whatsappSent: false,
         });
 
-      await expect(
-        (
+      try {
+        await (
           service as unknown as MailServiceWithScheduledAlerts
-        ).runScheduledAlerts(),
-      ).resolves.toBeUndefined();
+        ).runScheduledAlerts();
+      } finally {
+        jest.useRealTimers();
+      }
 
       expect(dispatchAlertsSpy).toHaveBeenCalledTimes(2);
+      const [[marked, { alert_settings }]] = mockDomainService.update.mock
+        .calls as [[string, { alert_settings: object }]];
+      expect(marked).toBe('company-2');
+      expect(alert_settings).toMatchObject({
+        lastScheduledDispatchAt: '2027-01-08T11:00:00.000Z',
+      });
+    });
+
+    it('não envia quando não consegue ler a configuração da empresa', async () => {
+      process.env.API_CRONS_DISABLED = 'false';
+      mockDomainService.findAllActive.mockResolvedValue([{ id: 'company-1' }]);
+      mockDomainService.findOneEntity.mockRejectedValueOnce(
+        new Error('banco fora'),
+      );
+      const dispatchAlertsSpy = jest.spyOn(service, 'dispatchAlerts');
+
+      await (
+        service as unknown as MailServiceWithScheduledAlerts
+      ).runScheduledAlerts();
+
+      expect(dispatchAlertsSpy).not.toHaveBeenCalled();
     });
   });
 

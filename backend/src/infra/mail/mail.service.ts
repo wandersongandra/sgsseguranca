@@ -181,7 +181,6 @@ export class MailService {
   private readonly logger = new Logger(MailService.name);
   private alertsRunning = false;
   private lastScheduledAlertsAt = 0;
-  private scheduledAlertsCursor = 0;
   private lastMissingProviderScheduledAlertWarnAt = 0;
 
   constructor(
@@ -1784,30 +1783,9 @@ export class MailService {
   private async getCompanyAlertSettings(
     companyId: string,
   ): Promise<CompanyAlertSettings> {
-    const buildFallbackSettings = (): CompanyAlertSettings => ({
-      ...DEFAULT_COMPANY_ALERT_SETTINGS,
-      deliveryHour: new Date().getHours(),
-      weekdaysOnly: false,
-    });
-
-    const companiesServiceWithEntityLookup = this
-      .companiesService as unknown as {
-      findOneEntity?: (id: string) => Promise<{ alert_settings?: unknown }>;
-    };
-    if (typeof companiesServiceWithEntityLookup.findOneEntity !== 'function') {
-      return buildFallbackSettings();
-    }
-
-    let company: { alert_settings?: unknown };
-    try {
-      company =
-        (await companiesServiceWithEntityLookup.findOneEntity(companyId)) || {};
-    } catch {
-      return buildFallbackSettings();
-    }
-    const raw = isLooseRecord(company.alert_settings)
-      ? company.alert_settings
-      : {};
+    const { alert_settings: saved } =
+      await this.companiesService.findOneEntity(companyId);
+    const raw: Record<string, unknown> = isLooseRecord(saved) ? saved : {};
 
     const recipients = Array.isArray(raw.recipients)
       ? raw.recipients
@@ -2267,38 +2245,21 @@ export class MailService {
     try {
       this.lastScheduledAlertsAt = now;
       const companies = await this.companiesService.findAllActive();
-      if (!companies.length) {
-        return;
-      }
-
-      const batchSize = this.getEnvNumber('MAIL_ALERT_COMPANY_BATCH_SIZE', 10);
       const maxParallel = this.getEnvNumber(
         'MAIL_ALERT_COMPANY_MAX_PARALLEL',
         2,
       );
-      const companyBatch = this.selectCompanyBatch(companies, batchSize);
 
-      for (let i = 0; i < companyBatch.length; i += maxParallel) {
-        const chunk = companyBatch.slice(i, i + maxParallel);
+      for (let i = 0; i < companies.length; i += maxParallel) {
+        const chunk = companies.slice(i, i + maxParallel);
         const results = await Promise.allSettled(
-          chunk.map(async (company) => {
-            const settings = await this.getCompanyAlertSettings(company.id);
-            const nowDate = new Date();
-            if (!this.shouldDispatchScheduledAlert(settings, nowDate)) {
-              return null;
-            }
-
-            const result = await this.dispatchAlerts({
-              companyId: company.id,
-              respectAutomationEnabled: true,
-            });
-
-            if (result.recipients.length) {
-              await this.markScheduledDispatch(company.id, settings, nowDate);
-            }
-
-            return result;
-          }),
+          chunk.map(({ id }) =>
+            // Sem a empresa no contexto, o banco esconde a configuração dela.
+            this.tenantService.run(
+              { companyId: id, isSuperAdmin: false, siteScope: 'all' },
+              () => this.sendDailySummaryIfDue(id),
+            ),
+          ),
         );
 
         results.forEach((result, index) => {
@@ -2324,6 +2285,30 @@ export class MailService {
         });
       }
     }
+  }
+
+  private async sendDailySummaryIfDue(companyId: string): Promise<void> {
+    const now = new Date();
+    const settings = await this.getCompanyAlertSettings(companyId);
+    if (!this.shouldDispatchScheduledAlert(settings, now)) {
+      return;
+    }
+
+    const { recipients } = await this.dispatchAlerts({
+      companyId,
+      respectAutomationEnabled: true,
+    });
+    if (!recipients.length) {
+      return;
+    }
+
+    // Lê de novo: alguém pode ter mudado a configuração durante o envio.
+    await this.companiesService.update(companyId, {
+      alert_settings: {
+        ...(await this.getCompanyAlertSettings(companyId)),
+        lastScheduledDispatchAt: now.toISOString(),
+      },
+    });
   }
 
   async listLogs(filters: {
@@ -2568,25 +2553,6 @@ export class MailService {
     };
   }
 
-  private selectCompanyBatch<T extends { id: string }>(
-    companies: T[],
-    batchSize: number,
-  ): T[] {
-    if (!companies.length) {
-      return [];
-    }
-    const size = Math.max(1, Math.min(batchSize, companies.length));
-    const start = this.scheduledAlertsCursor % companies.length;
-    const selected: T[] = [];
-
-    for (let index = 0; index < size; index += 1) {
-      selected.push(companies[(start + index) % companies.length]);
-    }
-
-    this.scheduledAlertsCursor = (start + size) % companies.length;
-    return selected;
-  }
-
   private computeNextScheduledDispatchAt(
     settings: CompanyAlertSettings,
     baseDate = new Date(),
@@ -2655,19 +2621,6 @@ export class MailService {
     const elapsed =
       getBrazilDayStart(now).getTime() - getBrazilDayStart(lastSent).getTime();
     return elapsed >= settings.cadenceDays * DAY_MS;
-  }
-
-  private async markScheduledDispatch(
-    companyId: string,
-    settings: CompanyAlertSettings,
-    sentAt: Date,
-  ) {
-    await this.companiesService.update(companyId, {
-      alert_settings: {
-        ...settings,
-        lastScheduledDispatchAt: sentAt.toISOString(),
-      },
-    });
   }
 
   private extractErrorMessage(error: unknown): string {

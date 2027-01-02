@@ -640,7 +640,6 @@ export const validationSchema = Joi.object({
   MAIL_REPLY_TO_NAME: Joi.string().optional().allow(''),
   MAIL_ALERT_SCHEDULE_MIN_INTERVAL_MS: Joi.number().default(300000),
   MAIL_ALERT_SCHEDULE_LOCK_TTL_MS: Joi.number().default(600000),
-  MAIL_ALERT_COMPANY_BATCH_SIZE: Joi.number().default(10),
   MAIL_ALERT_COMPANY_MAX_PARALLEL: Joi.number().default(2),
   AWS_ACCESS_KEY_ID: Joi.string().optional().allow(''),
   AWS_SECRET_ACCESS_KEY: Joi.string().optional().allow(''),
