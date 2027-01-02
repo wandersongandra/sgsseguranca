@@ -1,5 +1,9 @@
-import { Repository } from 'typeorm';
-import { BadRequestException } from '@nestjs/common';
+import { IsNull, Repository } from 'typeorm';
+import {
+  BadRequestException,
+  ConflictException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { AuditsService } from './audits.service';
 import { Audit } from './entities/audit.entity';
 import { Site } from '../sites/entities/site.entity';
@@ -44,7 +48,9 @@ describe('AuditsService', () => {
     | 'uploadFileWithCapability'
     | 'deleteFile'
     | 'getSignedUrl'
+    | 'downloadFileBuffer'
   >;
+  let publicValidationGrantService: { issueToken: jest.Mock };
   let documentBundleService: Pick<
     DocumentBundleService,
     'buildWeeklyPdfBundle'
@@ -101,6 +107,10 @@ describe('AuditsService', () => {
           `https://signed.example/${encodeURIComponent(reference.key)}`,
         ),
       ),
+      downloadFileBuffer: jest.fn(),
+    };
+    publicValidationGrantService = {
+      issueToken: jest.fn().mockResolvedValue('token-mock'),
     };
     documentBundleService = {
       buildWeeklyPdfBundle: jest.fn(() =>
@@ -128,9 +138,7 @@ describe('AuditsService', () => {
       documentStorageService as DocumentStorageService,
       documentBundleService as DocumentBundleService,
       documentGovernanceService as DocumentGovernanceService,
-      {
-        issueToken: jest.fn().mockResolvedValue('token-mock'),
-      } as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
+      publicValidationGrantService as unknown as import('../../shared/services/public-validation-grant.service').PublicValidationGrantService,
       signaturesService as unknown as SignaturesService,
       {
         getTenantId: jest.fn(() => 'company-1'),
@@ -257,10 +265,14 @@ describe('AuditsService', () => {
       titulo: 'Auditoria de campo',
       data_auditoria: new Date('2026-03-14T08:00:00.000Z'),
       created_at: new Date('2026-03-14T07:00:00.000Z'),
+      row_version: 2,
     } as unknown as Audit;
-    const update = jest.fn();
+    const update = jest.fn().mockResolvedValue({ affected: 1 });
+    const findOne = jest
+      .fn()
+      .mockResolvedValue({ id: 'audit-1', row_version: 2 });
     const manager = {
-      getRepository: jest.fn(() => ({ update })),
+      getRepository: jest.fn(() => ({ update, findOne })),
     };
     tenantRepo.findOne.mockResolvedValue(audit);
     (
@@ -292,12 +304,13 @@ describe('AuditsService', () => {
         companyId: 'company-1',
         module: 'audit',
         entityId: 'audit-1',
+        documentCode: 'AUD-2026-11-AUDIT-1',
         fileBuffer: file.buffer,
         createdBy: 'user-1',
       }),
     );
-    const [id, payload] = update.mock.calls[0] as [
-      string,
+    const [where, payload] = update.mock.calls[0] as [
+      { id: string; pdf_file_key: unknown },
       {
         pdf_file_key: string;
         pdf_original_name: string;
@@ -305,7 +318,7 @@ describe('AuditsService', () => {
         pdf_generated_at: Date;
       },
     ];
-    expect(id).toBe('audit-1');
+    expect(where).toEqual({ id: 'audit-1', pdf_file_key: IsNull() });
     expect(payload.pdf_file_key).toBe(
       'documents/company-1/audits/sites/site-1/audit-1/audit-final.pdf',
     );
@@ -1036,6 +1049,347 @@ describe('AuditsService', () => {
       service.getValidationContext('audit-1234abcd', 'company-1'),
     ).resolves.toMatchObject({
       documentCode: 'AUD-LEGACY-DO-NOT-REWRITE',
+    });
+  });
+
+  describe('generateFinalPdf', () => {
+    const previousFrontendUrl = process.env.FRONTEND_URL;
+
+    beforeEach(() => {
+      process.env.FRONTEND_URL = 'https://sgs.test.invalid';
+    });
+
+    afterEach(() => {
+      if (previousFrontendUrl === undefined) {
+        delete process.env.FRONTEND_URL;
+      } else {
+        process.env.FRONTEND_URL = previousFrontendUrl;
+      }
+    });
+
+    const readyAudit = (overrides: Partial<Audit> = {}) =>
+      ({
+        id: 'audit-gen-1',
+        company_id: 'company-1',
+        site_id: 'site-1',
+        auditor_id: 'user-1',
+        titulo: 'Auditoria emissão servidor',
+        tipo_auditoria: 'Interna',
+        data_auditoria: new Date('2026-04-15T12:00:00.000Z'),
+        created_at: new Date('2026-04-15T07:00:00.000Z'),
+        updated_at: new Date('2026-04-15T07:10:00.000Z'),
+        company: { id: 'company-1', razao_social: 'Empresa Sintética' },
+        site: { id: 'site-1', nome: 'Obra Norte' },
+        auditor: { id: 'user-1', nome: 'Auditor' },
+        pdf_file_key: null,
+        pdf_folder_path: null,
+        pdf_original_name: null,
+        row_version: 2,
+        ...overrides,
+      }) as unknown as Audit;
+
+    it('baixa logo antes de emitir token e retorna generated: true', async () => {
+      const audit = readyAudit({
+        company: {
+          id: 'company-1',
+          razao_social: 'Empresa Sintética',
+          logo_storage_key: 'companies/company-1/logo.png',
+          logo_content_type: 'image/png',
+        },
+      } as Partial<Audit>);
+      const emitted = readyAudit({
+        pdf_file_key:
+          'documents/company-1/audits/sites/site-1/audit-gen-1/a.pdf',
+      });
+      const callOrder: string[] = [];
+      (
+        documentStorageService.downloadFileBuffer as jest.Mock
+      ).mockImplementationOnce(() => {
+        callOrder.push('download_logo');
+        return Promise.resolve(
+          Buffer.from(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO6Xg8kAAAAASUVORK5CYII=',
+            'base64',
+          ),
+        );
+      });
+      publicValidationGrantService.issueToken.mockImplementationOnce(() => {
+        callOrder.push('issue_token');
+        return Promise.resolve('token-audit');
+      });
+      tenantRepo.findOne
+        .mockResolvedValueOnce(audit)
+        .mockResolvedValueOnce(audit)
+        .mockResolvedValueOnce(emitted);
+      const update = jest.fn().mockResolvedValue({ affected: 1 });
+      const findOne = jest
+        .fn()
+        .mockResolvedValue({ id: 'audit-gen-1', row_version: 2 });
+      (
+        documentGovernanceService.registerFinalDocument as jest.Mock
+      ).mockImplementationOnce(async (input: RegisterFinalDocumentInput) => {
+        await input.persistEntityMetadata?.(
+          { getRepository: () => ({ update, findOne }) } as never,
+          'hash-gen',
+        );
+        return { hash: 'hash-gen', registryEntry: { id: 'reg-1' } };
+      });
+
+      const result = await service.generateFinalPdf(
+        'audit-gen-1',
+        'company-1',
+        'user-1',
+      );
+
+      expect(result.generated).toBe(true);
+      expect(result.hasFinalPdf).toBe(true);
+      expect(callOrder).toEqual(['download_logo', 'issue_token']);
+      const emittedDocumentCode = 'AUD-2026-16-AUDIT-GE';
+      expect(publicValidationGrantService.issueToken).toHaveBeenCalledWith(
+        expect.objectContaining({ code: emittedDocumentCode }),
+      );
+      expect(
+        documentGovernanceService.registerFinalDocument,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({ documentCode: emittedDocumentCode }),
+      );
+      expect(update).toHaveBeenCalledWith(
+        { id: 'audit-gen-1', pdf_file_key: IsNull() },
+        expect.objectContaining({ pdf_file_hash: 'hash-gen' }),
+      );
+    });
+
+    it('emite e registra a auditoria com o código que já existe no registry', async () => {
+      const audit = readyAudit();
+      const emitted = readyAudit({
+        pdf_file_key:
+          'documents/company-1/audits/sites/site-1/audit-gen-1/a.pdf',
+      });
+      const storedDocumentCode = 'AUD-LEGACY-DO-NOT-REWRITE';
+      jest
+        .mocked(documentGovernanceService.getFinalDocumentCode)
+        .mockResolvedValue(storedDocumentCode);
+      tenantRepo.findOne
+        .mockResolvedValueOnce(audit)
+        .mockResolvedValueOnce(audit)
+        .mockResolvedValueOnce(emitted);
+      const update = jest.fn().mockResolvedValue({ affected: 1 });
+      const findOne = jest
+        .fn()
+        .mockResolvedValue({ id: 'audit-gen-1', row_version: 2 });
+      (
+        documentGovernanceService.registerFinalDocument as jest.Mock
+      ).mockImplementationOnce(async (input: RegisterFinalDocumentInput) => {
+        await input.persistEntityMetadata?.(
+          { getRepository: () => ({ update, findOne }) } as never,
+          'hash-gen',
+        );
+        return { hash: 'hash-gen', registryEntry: { id: 'reg-1' } };
+      });
+
+      const result = await service.generateFinalPdf('audit-gen-1', 'company-1');
+
+      expect(result.generated).toBe(true);
+      expect(publicValidationGrantService.issueToken).toHaveBeenCalledWith(
+        expect.objectContaining({ code: storedDocumentCode }),
+      );
+      expect(
+        documentGovernanceService.registerFinalDocument,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({ documentCode: storedDocumentCode }),
+      );
+    });
+
+    it('é idempotente quando pdf_file_key já existe (generated: false, sem token)', async () => {
+      tenantRepo.findOne.mockResolvedValue(
+        readyAudit({
+          pdf_file_key: 'documents/company-1/audits/audit-gen-1/final.pdf',
+        }),
+      );
+
+      const result = await service.generateFinalPdf('audit-gen-1', 'company-1');
+
+      expect(result.generated).toBe(false);
+      expect(result.hasFinalPdf).toBe(true);
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+    });
+
+    it('retorna generated: false em corrida concorrente e limpa o arquivo enviado', async () => {
+      const initial = readyAudit();
+      const finished = readyAudit({
+        pdf_file_key: 'documents/company-1/audits/audit-gen-1/final.pdf',
+      });
+      tenantRepo.findOne
+        .mockResolvedValueOnce(initial)
+        .mockResolvedValueOnce(initial)
+        .mockResolvedValueOnce(finished)
+        .mockResolvedValueOnce(finished);
+      (
+        documentGovernanceService.registerFinalDocument as jest.Mock
+      ).mockRejectedValueOnce(
+        new ConflictException('Esta auditoria já possui PDF final anexado.'),
+      );
+
+      const result = await service.generateFinalPdf('audit-gen-1', 'company-1');
+
+      expect(result.generated).toBe(false);
+      expect(result.hasFinalPdf).toBe(true);
+      expect(documentStorageService.deleteFile).toHaveBeenCalledTimes(1);
+    });
+
+    it('recusa com StaleEntityVersionException sem subir arquivo quando row_version muda antes de attachPdf', async () => {
+      const rendered = readyAudit({ row_version: 2 });
+      const updated = readyAudit({ row_version: 3 });
+      tenantRepo.findOne
+        .mockResolvedValueOnce(rendered)
+        .mockResolvedValueOnce(updated)
+        .mockResolvedValueOnce(updated);
+
+      await expect(
+        service.generateFinalPdf('audit-gen-1', 'company-1', 'user-1'),
+      ).rejects.toBeInstanceOf(StaleEntityVersionException);
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).not.toHaveBeenCalled();
+      expect(
+        documentGovernanceService.registerFinalDocument,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('recusa com StaleEntityVersionException e limpa arquivo enviado quando row_version muda antes do lock', async () => {
+      const rendered = readyAudit({ row_version: 2 });
+      const updated = readyAudit({ row_version: 3 });
+      tenantRepo.findOne
+        .mockResolvedValueOnce(rendered)
+        .mockResolvedValueOnce(rendered)
+        .mockResolvedValueOnce(updated);
+      const update = jest.fn().mockResolvedValue({ affected: 1 });
+      const findOne = jest
+        .fn()
+        .mockResolvedValue({ id: 'audit-gen-1', row_version: 3 });
+      (
+        documentGovernanceService.registerFinalDocument as jest.Mock
+      ).mockImplementationOnce(async (input: RegisterFinalDocumentInput) => {
+        await input.persistEntityMetadata?.(
+          { getRepository: () => ({ update, findOne }) } as never,
+          'hash-gen',
+        );
+        return { hash: 'hash-gen', registryEntry: { id: 'reg-1' } };
+      });
+
+      await expect(
+        service.generateFinalPdf('audit-gen-1', 'company-1', 'user-1'),
+      ).rejects.toBeInstanceOf(StaleEntityVersionException);
+      expect(update).not.toHaveBeenCalled();
+      expect(documentStorageService.deleteFile).toHaveBeenCalledTimes(1);
+    });
+
+    it('retorna 503 antes de emitir token quando o logo falha no storage', async () => {
+      tenantRepo.findOne.mockResolvedValue(
+        readyAudit({
+          company: {
+            id: 'company-1',
+            razao_social: 'Empresa Sintética',
+            logo_storage_key: 'companies/company-1/missing.png',
+            logo_content_type: 'image/png',
+          },
+        } as Partial<Audit>),
+      );
+      (
+        documentStorageService.downloadFileBuffer as jest.Mock
+      ).mockRejectedValueOnce(new Error('NoSuchKey'));
+
+      await expect(
+        service.generateFinalPdf('audit-gen-1', 'company-1'),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+    });
+
+    it('retorna 503 antes de emitir token quando evidência do checklist está inválida', async () => {
+      tenantRepo.findOne.mockResolvedValue(
+        readyAudit({
+          checklist_respostas: [
+            {
+              sectionId: 's1',
+              sectionTitle: 'Seção',
+              questionId: 'q1',
+              question: 'Pergunta',
+              requirement: 'NR-1',
+              criticality: 'alta',
+              answer: 'nao',
+              evidences: [
+                {
+                  id: 'ev-1',
+                  fileName: 'quebrada.png',
+                  mimeType: 'image/png',
+                  size: 10,
+                  dataUrl: 'https://broken.invalid/img.png',
+                  capturedAt: '2026-04-15T10:00:00.000Z',
+                },
+              ],
+            },
+          ],
+        }),
+      );
+
+      await expect(
+        service.generateFinalPdf('audit-gen-1', 'company-1'),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+    });
+
+    it('retorna 503 quando a emissão do token de validação falha', async () => {
+      tenantRepo.findOne.mockResolvedValue(readyAudit());
+      publicValidationGrantService.issueToken.mockRejectedValueOnce(
+        new Error('grant unavailable'),
+      );
+
+      await expect(
+        service.generateFinalPdf('audit-gen-1', 'company-1'),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      expect(
+        documentStorageService.uploadFileWithCapability,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('retorna 400 quando a auditoria não possui site_id vinculado', async () => {
+      tenantRepo.findOne.mockResolvedValue(readyAudit({ site_id: '' }));
+
+      await expect(
+        service.generateFinalPdf('audit-gen-1', 'company-1'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('generateDraftPdf', () => {
+    it('gera prévia em rascunho sem emitir token nem gravar', async () => {
+      tenantRepo.findOne.mockResolvedValue({
+        id: 'audit-draft',
+        company_id: 'company-1',
+        titulo: 'Auditoria rascunho',
+        data_auditoria: new Date('2026-04-15T12:00:00.000Z'),
+      });
+
+      const result = await service.generateDraftPdf('audit-draft', 'company-1');
+
+      expect(result.buffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+      expect(publicValidationGrantService.issueToken).not.toHaveBeenCalled();
+      expect(
+        documentGovernanceService.registerFinalDocument,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('recusa rascunho (409) quando já existe PDF final emitido', async () => {
+      tenantRepo.findOne.mockResolvedValue({
+        id: 'audit-final',
+        company_id: 'company-1',
+        pdf_file_key: 'documents/company-1/audits/audit-final/final.pdf',
+      });
+
+      await expect(
+        service.generateDraftPdf('audit-final', 'company-1'),
+      ).rejects.toBeInstanceOf(ConflictException);
     });
   });
 

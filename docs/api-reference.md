@@ -276,7 +276,10 @@
 | GET | `/audits/:id` | Detalhes |
 | PATCH | `/audits/:id` | Atualizar |
 | DELETE | `/audits/:id` | Remover |
-| POST | `/audits/:id/pdf` | Gerar PDF |
+| POST | `/audits/:id/generate-final-pdf` | Emitir PDF final no servidor (idempotente; pré-carrega logo e evidências antes do token) |
+| GET | `/audits/:id/draft-pdf` | Prévia PDF em rascunho gerada no servidor (`Cache-Control: no-store`, sem QR/persistência) |
+| GET | `/audits/:id/pdf` | Consultar acesso ao PDF final governado |
+| POST | `/audits/:id/file` | **410 Gone** — upload pelo navegador desativado; usar `POST /audits/:id/generate-final-pdf` |
 
 ## Reports (`/reports`)
 

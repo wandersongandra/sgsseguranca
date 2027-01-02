@@ -10,7 +10,6 @@ jest.mock("./validationContext", () => ({
 }));
 
 import { generateAprPdf } from "./aprGenerator";
-import { generateAuditPdf } from "./auditGenerator";
 import { generateCatPdf } from "./catGenerator";
 import { generateDossierPdf } from "./dossierGenerator";
 import { generateTrainingPdf } from "./trainingGenerator";
@@ -132,25 +131,6 @@ describe("Real PDF generators — draft status, APR Variant B parity, and signat
     expect(text).not.toContain("EMP-999");
     expect(text).not.toContain("SITE-888");
     expect(text).not.toContain("USR-777");
-  });
-
-  it("draft Audit never claims to be valid", async () => {
-    const result = (await generateAuditPdf(
-      {
-        id: "audit-real-1",
-        titulo: "Auditoria Interna SST",
-        data_auditoria: "2026-05-22",
-        tipo_auditoria: "Interna",
-        company_id: "company-1",
-        company: { id: "company-1", razao_social: "Empresa Sintética Ltda" },
-        site: { id: "site-1", nome: "Obra Central" },
-        auditor: { nome: "Auditor Sintético" },
-      } as never,
-      { save: false, output: "base64", draftWatermark: true },
-    )) as { base64: string };
-
-    expect(result?.base64).toBeTruthy();
-    await assertDraftNeverClaimsValid(result.base64, "auditGenerator");
   });
 
   it("draft CAT never claims to be valid", async () => {

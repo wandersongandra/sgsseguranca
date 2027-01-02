@@ -1,5 +1,4 @@
 import { generateAprPdf } from './aprGenerator';
-import { generateAuditPdf } from './auditGenerator';
 import { generateCatPdf } from './catGenerator';
 import { generateDossierPdf } from './dossierGenerator';
 
@@ -44,7 +43,6 @@ jest.mock('@/lib/pdf-system', () => ({
   buildValidationUrl: jest.fn(() => 'https://example.com/validate'),
   createPdfContext: jest.fn(() => ({ y: 0 })),
   drawAprBlueprint: jest.fn(async () => undefined),
-  drawAuditBlueprint: jest.fn(async () => undefined),
   drawCatBlueprint: jest.fn(async () => undefined),
   drawDossierBlueprint: jest.fn(async () => undefined),
   extractCompanyCnpj: jest.fn(() => ''),
@@ -83,24 +81,7 @@ describe('governed pdf draft defaults', () => {
     );
   });
 
-  it('gera Auditoria sem watermark de rascunho por default', async () => {
-    await generateAuditPdf(
-      {
-        id: 'audit-1',
-        titulo: 'Auditoria Interna',
-        data_auditoria: '2026-05-05',
-        company_id: 'company-1',
-        company: { id: 'company-1', razao_social: 'Empresa Demo', logo_url: null },
-        site: { id: 'site-1', nome: 'Obra Central' },
-      } as never,
-      { save: false, output: 'base64' },
-    );
-
-    expect(mockApplyFooterGovernance).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ draft: false }),
-    );
-  });
+  // Audit draft default test moved to backend/src/modules/audits/audit-official-pdf.spec.ts
 
   it('gera CAT sem watermark de rascunho por default', async () => {
     await generateCatPdf(
