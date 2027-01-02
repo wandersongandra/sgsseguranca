@@ -1,4 +1,4 @@
-﻿import { DeepPartial, Repository } from 'typeorm';
+﻿import { DeepPartial, EntityManager, Repository } from 'typeorm';
 import { UsersService } from './users.service';
 import type { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 import {
@@ -57,15 +57,24 @@ function buildUserSitesRepositoryMock(): Repository<UserSite> {
     find: jest.fn().mockResolvedValue([]),
   };
 
+  return repository as unknown as Repository<UserSite>;
+}
+
+/** Transação simulada: entrega o repositório de pessoas ou o de obras. */
+function buildManagerMock(
+  users: () => unknown,
+  extra: Record<string, unknown> = {},
+) {
+  const userSites = buildUserSitesRepositoryMock();
   return {
-    ...repository,
-    manager: {
-      transaction: jest.fn(
-        <T>(cb: (manager: { getRepository: () => typeof repository }) => T) =>
-          cb({ getRepository: () => repository }),
-      ),
-    },
-  } as unknown as Repository<UserSite>;
+    ...extra,
+    transaction: jest.fn(<T>(run: (manager: EntityManager) => T) =>
+      run({
+        getRepository: (entity: unknown) =>
+          entity === UserSite ? userSites : users(),
+      } as unknown as EntityManager),
+    ),
+  };
 }
 
 describe('UsersService.gdprErasure', () => {
@@ -1181,9 +1190,9 @@ describe('UsersService.create identity classification', () => {
       findOne: jest.fn().mockResolvedValue(null),
       create: repoCreateMock,
       save: repoSaveMock,
-      manager: {
+      manager: buildManagerMock(() => repo, {
         getRepository: jest.fn(),
-      },
+      }),
     } as unknown as jest.Mocked<Repository<User>>;
     profilesRepo = {
       findOne: jest.fn(),
@@ -1201,6 +1210,7 @@ describe('UsersService.create identity classification', () => {
     };
     rbacService = {
       invalidateUserAccess: jest.fn(),
+      syncUserRoleFromProfileName: jest.fn(),
       getUserAccess: jest.fn().mockResolvedValue({ roles: [] }),
     };
 
@@ -1333,9 +1343,9 @@ describe('UsersService.create role assignment hardening', () => {
       findOne: jest.fn().mockResolvedValue(null),
       create: repoCreateMock,
       save: repoSaveMock,
-      manager: {
+      manager: buildManagerMock(() => repo, {
         getRepository: jest.fn(),
-      },
+      }),
     } as unknown as jest.Mocked<Repository<User>>;
 
     profilesRepo = {
@@ -1358,6 +1368,7 @@ describe('UsersService.create role assignment hardening', () => {
 
     rbacService = {
       invalidateUserAccess: jest.fn(),
+      syncUserRoleFromProfileName: jest.fn(),
       getUserAccess: jest.fn().mockResolvedValue({
         roles: ['GERENTE'],
         permissions: ['can_manage_users'],
@@ -1524,11 +1535,11 @@ describe('UsersService.update site binding', () => {
     repo = {
       findOne: jest.fn(),
       save: jest.fn(),
-      manager: {
+      manager: buildManagerMock(() => repo, {
         getRepository: jest.fn().mockReturnValue({
           findOne: siteFindOneMock,
         }),
-      },
+      }),
     } as unknown as jest.Mocked<Repository<User>>;
     profilesRepo = {
       findOne: jest.fn(),
@@ -1546,6 +1557,7 @@ describe('UsersService.update site binding', () => {
     };
     rbacService = {
       invalidateUserAccess: jest.fn(),
+      syncUserRoleFromProfileName: jest.fn(),
     };
 
     service = new UsersService(

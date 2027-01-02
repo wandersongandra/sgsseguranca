@@ -417,11 +417,16 @@ export class ReportsService {
 
   async remove(id: string): Promise<void> {
     const report = await this.findOne(id);
+    // Soft delete: a entidade tem @DeleteDateColumn; hard delete destruiria
+    // permanentemente um relatório mensal já emitido sem retenção histórica.
     if (report.pdf_file_key) {
       await this.documentGovernanceService.removeFinalDocumentReference({
         companyId: report.company_id,
         module: 'report',
         entityId: report.id,
+        removeEntityState: async (manager) => {
+          await manager.getRepository(Report).softDelete(id);
+        },
         cleanupStoredFile: (fileKey) =>
           this.documentStorageService.deleteFile(
             this.documentStorageService.referenceForExistingObject(
@@ -434,9 +439,8 @@ export class ReportsService {
             ),
           ),
       });
+      return;
     }
-    // Soft delete: a entidade tem @DeleteDateColumn; hard delete destruiria
-    // permanentemente um relatório mensal já emitido sem retenção histórica.
     await this.reportRepository.softDelete(id);
   }
 

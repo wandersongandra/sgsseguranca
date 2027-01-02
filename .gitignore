@@ -141,7 +141,9 @@ CHANGELOG-*.md
 SECURITY_TEST_REPORT.md
 vulnerability-report.md
 security-audit-report.md
-reports/
+/reports/
+/backend/reports/
+/frontend/reports/
 SGS-BACKEND-*.md
 
 # SQL legados/depreciados e artefatos de diagnóstico pontuais

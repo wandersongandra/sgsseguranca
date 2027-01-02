@@ -2,7 +2,7 @@
  * Testes de validação focados em isolamento de tenant e integridade de cadastro.
  * Identity classification e role assignment já cobertos em users.service.spec.ts.
  */
-import { DeepPartial, Repository } from 'typeorm';
+import { DeepPartial, EntityManager, Repository } from 'typeorm';
 import {
   BadRequestException,
   ConflictException,
@@ -34,15 +34,7 @@ function buildUserSitesRepo(): Repository<UserSite> {
     create: jest.fn((d: unknown) => d),
     find: jest.fn().mockResolvedValue([]),
   };
-  return {
-    ...inner,
-    manager: {
-      transaction: jest.fn(
-        <T>(cb: (m: { getRepository: () => typeof inner }) => T) =>
-          cb({ getRepository: () => inner }),
-      ),
-    },
-  } as unknown as Repository<UserSite>;
+  return inner as unknown as Repository<UserSite>;
 }
 
 function buildService(opts: {
@@ -70,6 +62,12 @@ function buildService(opts: {
     ),
     manager: {
       getRepository: jest.fn().mockReturnValue(siteRepo),
+      transaction: jest.fn(<T>(run: (manager: EntityManager) => T) =>
+        run({
+          getRepository: (entity: unknown) =>
+            entity === UserSite ? buildUserSitesRepo() : userRepo,
+        } as unknown as EntityManager),
+      ),
     },
   } as unknown as jest.Mocked<Repository<User>>;
 
@@ -93,6 +91,7 @@ function buildService(opts: {
   const auditService: Partial<AuditService> = { log: jest.fn() };
   const rbacService: Partial<RbacService> = {
     invalidateUserAccess: jest.fn(),
+    syncUserRoleFromProfileName: jest.fn(),
     getUserAccess: jest.fn().mockResolvedValue({ roles: [] }),
   };
   const redisService = { getClient: jest.fn() } as unknown as AuthRedisService;
