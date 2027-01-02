@@ -2616,10 +2616,7 @@ export class RdosService {
     });
   }
 
-  async markPdfSaved(
-    id: string,
-    _body?: { filename?: string },
-  ): Promise<never> {
+  async markPdfSaved(id: string): Promise<never> {
     const rdo = await this.findOne(id);
     this.logRdoEvent('rdo_legacy_save_pdf_attempt', rdo, {
       endpoint: 'POST /rdos/:id/save-pdf',

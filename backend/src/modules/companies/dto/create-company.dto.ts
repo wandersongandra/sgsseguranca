@@ -84,5 +84,5 @@ export class CreateCompanyDto {
   })
   @IsBoolean()
   @IsOptional()
-  status?: boolean = true;
+  status?: boolean;
 }

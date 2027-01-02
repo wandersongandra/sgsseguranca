@@ -77,13 +77,17 @@ type FuzzRequest = {
 
 type Caller = 'anonymous' | 'admin' | 'superAdmin';
 
-type FuzzResult = {
+/** Os testes não têm provedor de IA: a rota que chega até ele responde isto. */
+const AI_OFF_MESSAGE = 'Serviço de IA temporariamente indisponível.';
+
+type Answer = { status: number; aiOff: boolean };
+
+type FuzzResult = Answer & {
   module: string;
   method: HttpMethod;
   path: string;
   caller: Caller;
   variant: string;
-  status: number;
   durationMs: number;
   databaseErrors: string[];
 };
@@ -273,7 +277,7 @@ describeE2E('API fuzz sweep', () => {
   async function sendOnce(
     request: FuzzRequest,
     headers: Record<string, string>,
-  ): Promise<number> {
+  ): Promise<Answer> {
     const agent = testApp.request();
     const method = request.method.toLowerCase() as
       'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -287,10 +291,17 @@ describeE2E('API fuzz sweep', () => {
     }
     try {
       const response = await call;
-      return response.status;
+      const { message } = (response.body ?? {}) as { message?: unknown };
+      return {
+        status: response.status,
+        aiOff: response.status === 503 && message === AI_OFF_MESSAGE,
+      };
     } catch (error) {
       const status = (error as { status?: number }).status;
-      return typeof status === 'number' ? status : TIMEOUT_STATUS;
+      return {
+        status: typeof status === 'number' ? status : TIMEOUT_STATUS,
+        aiOff: false,
+      };
     }
   }
 
@@ -303,21 +314,21 @@ describeE2E('API fuzz sweep', () => {
   async function send(
     request: FuzzRequest,
     headers: Record<string, string>,
-  ): Promise<number> {
-    let status = 429;
+  ): Promise<Answer> {
+    let answer: Answer = { status: 429, aiOff: false };
     for (let attempt = 0; attempt < MAX_RATE_LIMIT_RETRIES; attempt += 1) {
-      status = await sendOnce(request, headers);
-      if (status !== 429) {
-        return status;
+      answer = await sendOnce(request, headers);
+      if (answer.status !== 429) {
+        return answer;
       }
       rateLimitResets += 1;
       await testApp.resetRateLimitState();
     }
-    return status;
+    return answer;
   }
 
   async function sessionIsValid(session: LoginSession): Promise<boolean> {
-    const status = await send(
+    const { status } = await send(
       { variant: 'session-check', method: 'GET', url: '/auth/me' },
       testApp.authHeaders(session),
     );
@@ -342,7 +353,7 @@ describeE2E('API fuzz sweep', () => {
     };
     const before = queryErrorSpy.mock.calls.length;
     const startedAt = Date.now();
-    const status = await send(request, headers);
+    const answer = await send(request, headers);
     const durationMs = Date.now() - startedAt;
     const databaseErrors = queryErrorSpy.mock.calls
       .slice(before)
@@ -366,7 +377,7 @@ describeE2E('API fuzz sweep', () => {
       path: endpoint.path,
       caller,
       variant: request.variant,
-      status,
+      ...answer,
       durationMs,
       databaseErrors,
     });
@@ -532,7 +543,7 @@ describeE2E('API fuzz sweep', () => {
 
   it('never answers 5xx or times out on hostile input', () => {
     const failures = results
-      .filter((result) => result.status >= 500)
+      .filter((result) => result.status >= 500 && !result.aiOff)
       .map(
         (result) =>
           `${result.method} ${result.path} ${result.caller} ${result.variant} -> ${result.status}`,

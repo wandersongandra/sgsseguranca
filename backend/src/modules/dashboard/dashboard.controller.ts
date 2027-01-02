@@ -28,9 +28,9 @@ import {
   parseRateLimit,
   resolveHourlyRateLimit,
 } from '../../shared/rate-limit/rate-limit-config.util';
-import { DashboardQueryType } from './dashboard-query.types';
 import { DashboardService } from './dashboard.service';
 import { DashboardDocumentPendenciesQueryDto } from './dto/dashboard-document-pendencies-query.dto';
+import { InvalidateDashboardCacheDto } from './dto/invalidate-dashboard-cache.dto';
 import { ResolveDocumentPendencyActionDto } from './dto/resolve-document-pendency-action.dto';
 
 const DASHBOARD_VIEW_ROLES = [
@@ -312,14 +312,11 @@ export class DashboardController {
       user?: { company_id?: string };
       tenant?: { companyId?: string };
     },
-    @Body()
-    body?: {
-      queryType?: DashboardQueryType;
-    },
+    @Body() body: InvalidateDashboardCacheDto,
   ) {
     return this.dashboardService.invalidateDashboardCache(
       this.resolveCompanyId(req),
-      body?.queryType,
+      body.queryType,
     );
   }
 }

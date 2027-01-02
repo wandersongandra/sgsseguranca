@@ -2,7 +2,12 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Cache } from 'cache-manager';
-import { FindManyOptions, FindOptionsWhere, Repository } from 'typeorm';
+import {
+  DeepPartial,
+  FindManyOptions,
+  FindOptionsWhere,
+  Repository,
+} from 'typeorm';
 import { Epi } from './entities/epi.entity';
 import { TenantService } from '../../shared/tenant/tenant.service';
 import { BaseService } from '../../shared/base/base.service';
@@ -70,13 +75,13 @@ export class EpisService extends BaseService<Epi> {
     return data;
   }
 
-  override async create(data: Partial<Epi>): Promise<Epi> {
+  override async create(data: DeepPartial<Epi>): Promise<Epi> {
     const created = await super.create(data);
     await this.invalidateCatalogCache(created.company_id);
     return created;
   }
 
-  override async update(id: string, data: Partial<Epi>): Promise<Epi> {
+  override async update(id: string, data: DeepPartial<Epi>): Promise<Epi> {
     const updated = await super.update(id, data);
     await this.invalidateCatalogCache(updated.company_id);
     return updated;

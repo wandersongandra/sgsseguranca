@@ -24,7 +24,7 @@ export class CreateActivityDto {
 
   @IsBoolean()
   @IsOptional()
-  status?: boolean = true;
+  status?: boolean;
 
   @IsOptional()
   @IsEmpty({
