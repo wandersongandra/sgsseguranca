@@ -299,6 +299,24 @@ describe("fila do que foi salvo sem conexão", () => {
     stop();
   });
 
+  it("para no meio quando outra pessoa entra durante o envio", async () => {
+    await enqueueOfflineMutation(PT);
+    await enqueueOfflineMutation({ ...PT, label: "PT: segunda" });
+    request.mockImplementationOnce(() => {
+      signOut();
+      signIn("bia");
+      return Promise.resolve({ data: { id: "pt-1" } });
+    });
+
+    await flushOfflineQueue();
+
+    expect(request).toHaveBeenCalledTimes(1);
+    signIn("ana");
+    expect(await getOfflineQueueSnapshot()).toMatchObject([
+      { label: "PT: segunda" },
+    ]);
+  });
+
   it("não envia para a empresa nova o que foi salvo na anterior", async () => {
     await enqueueOfflineMutation(PT);
     signIn("ana", "empresa-2");

@@ -58,6 +58,12 @@ export async function saveOrQueue<T>(
     : findServerId(write.documentKey);
   const url = serverId ? `${write.path}/${serverId}` : write.path;
 
+  const guarded = {
+    ...write.data,
+    ...(write.baseUpdatedAt && serverId === write.id
+      ? { _conflict_guard_updated_at: write.baseUpdatedAt }
+      : {}),
+  };
   const queued = await findQueuedItem({
     id: write.id,
     dedupeKey: write.dedupeKey,
@@ -65,7 +71,12 @@ export async function saveOrQueue<T>(
     editUrl: serverId && url,
   });
   if (queued) {
-    return sendQueued<T>(write, await replaceQueuedData(queued, write));
+    // Aberto de novo depois de um conflito, o documento parte da versão atual.
+    const data = queued.method === "patch" ? guarded : write.data;
+    return sendQueued<T>(
+      write,
+      await replaceQueuedData(queued, { data, label: write.label }),
+    );
   }
 
   const idempotencyKey =
@@ -88,14 +99,10 @@ export async function saveOrQueue<T>(
     if (!isOfflineRequestError(error as AxiosError)) throw error;
     if (write.offlineError) throw write.offlineError(error);
 
-    const guarded =
-      write.baseUpdatedAt && serverId === write.id
-        ? { _conflict_guard_updated_at: write.baseUpdatedAt }
-        : {};
     const item = await enqueueOfflineMutation({
       url,
       method: serverId ? "patch" : "post",
-      data: { ...write.data, ...guarded },
+      data: serverId ? guarded : write.data,
       label: write.label,
       companyId: write.companyId,
       correlationId: write.correlationId,
@@ -137,7 +144,8 @@ const asSavedOffline = <T>(
     company_id: item.companyId,
     id: write.id ?? item.id,
     created_at: item.createdAt,
-    updated_at: item.createdAt,
+    // Salvar de novo sem conexão continua comparando com a versão do servidor.
+    updated_at: write.baseUpdatedAt ?? item.createdAt,
     offlineQueued: true,
     offlineQueueItemId: item.id,
     offlineQueueDeduplicated: deduplicated,

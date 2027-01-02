@@ -524,8 +524,9 @@ async function flush(onlyDue: boolean): Promise<void> {
       const summary = { total: waiting.length, sent: 0, failed: 0, pending: 0 };
       emit("app:offline-sync-started", summary);
       for (const { id } of waiting) {
-        // Pode ter mudado ou saído da fila enquanto os outros eram enviados.
-        const item = await readItem(id);
+        // Enquanto os outros eram enviados, o item pode ter mudado ou saído da
+        // fila, e quem usa o aparelho pode ser outra pessoa.
+        const item = await findQueuedItem({ id });
         if (!item) continue;
         const status = canSend() ? (await sendItem(item)).status : "offline";
         if (status === "sent") summary.sent += 1;

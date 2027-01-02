@@ -173,6 +173,23 @@ describe("salvar com ou sem conexão", () => {
     });
   });
 
+  it("depois do conflito, a edição parte da versão que a pessoa reabriu", async () => {
+    const edit = { id: "pt-1", baseUpdatedAt: "2027-01-01T10:00:00.000Z" };
+    patch.mockRejectedValueOnce(noSignal());
+    const offline = await save(edit);
+    expect(offline).toMatchObject({ updated_at: edit.baseUpdatedAt });
+    request.mockRejectedValueOnce(refusal(409));
+    await flushOfflineQueue();
+    expect(await getOfflineQueueSnapshot()).toMatchObject([{ state: "conflict" }]);
+
+    request.mockResolvedValueOnce({ data: { id: "pt-1" } });
+    await save({ ...edit, baseUpdatedAt: "2027-01-02T08:00:00.000Z" });
+
+    expect(request.mock.calls[1]![0]).toMatchObject({
+      data: { _conflict_guard_updated_at: "2027-01-02T08:00:00.000Z" },
+    });
+  });
+
   it("recusa do servidor chega à tela e não vai para a fila", async () => {
     post.mockRejectedValue(refusal(400));
 
