@@ -117,6 +117,12 @@ if [[ "$mode" == browser ]]; then
   services+=(worker-loadtest)
 fi
 "${compose[@]}" build "${build_targets[@]}"
+
+# Uma queda do registro de imagens não é defeito do código: tenta de novo.
+pull_images() {
+  "${compose[@]}" pull --quiet --include-deps --ignore-buildable "${services[@]}"
+}
+pull_images || { sleep 15 && pull_images; } || { sleep 45 && pull_images; }
 "${compose[@]}" up -d "${services[@]}"
 
 edge_network="${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}-edge"
