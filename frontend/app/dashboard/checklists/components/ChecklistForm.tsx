@@ -86,6 +86,7 @@ import {
 } from "@/lib/images/process-mobile-image";
 import { uploadSequentially } from "@/lib/images/sequential-image-upload";
 import { formatCountLabel } from "@/lib/count-label";
+import { showApiError } from "@/lib/error-handler";
 
 const SignatureModal = dynamic(
   () => import("./SignatureModal").then((module) => module.SignatureModal),
@@ -306,7 +307,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
       }
     } catch (error) {
       logger.error("Erro ao anexar foto do equipamento:", error);
-      toast.error("Não foi possível anexar a foto do equipamento.");
+      showApiError(error, "Não foi possível anexar a foto do equipamento.");
     } finally {
       setProcessingEquipmentPhoto(false);
       e.target.value = "";
@@ -408,7 +409,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
         );
         setHasFinalPdf(false);
         logger.error("Erro ao resolver PDF final do checklist:", error);
-        toast.error("Não foi possível abrir o PDF final deste checklist.");
+        showApiError(error, "Não foi possível abrir o PDF final deste checklist.");
         return false;
       }
     },
@@ -1045,7 +1046,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
             }
           } catch (error) {
             logger.error("Erro ao carregar modelo:", error);
-            toast.error("Erro ao carregar modelo.");
+            showApiError(error, "Erro ao carregar modelo.");
           }
         }
 
@@ -1112,7 +1113,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
         }
       } catch (error) {
         logger.error("Erro ao carregar dados:", error);
-        toast.error("Erro ao carregar dados do formulário.");
+        showApiError(error, "Erro ao carregar dados do formulário.");
       } finally {
         if (cancelled) {
           return;
@@ -1497,7 +1498,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
       }
     } catch (error) {
       logger.error("Erro IA:", error);
-      toast.error("Erro ao gerar checklist com IA.");
+      showApiError(error, "Erro ao gerar checklist com IA.");
     } finally {
       setAiGenerating(false);
     }
@@ -2017,7 +2018,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
       await refreshGovernedPdfAccess(resolvedChecklistId, { openMode: "open" });
     } catch (error) {
       logger.error("Erro ao emitir PDF final do checklist:", error);
-      toast.error("Não foi possível emitir o PDF final deste checklist.");
+      showApiError(error, "Não foi possível emitir o PDF final deste checklist.");
     } finally {
       setFinalizingPdf(false);
     }
@@ -3054,7 +3055,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
               setIsSignatureModalOpen(false);
             } catch (error) {
               logger.error("Erro ao salvar assinatura:", error);
-              toast.error("Erro ao salvar assinatura.");
+              showApiError(error, "Erro ao salvar assinatura.");
             }
           } else {
             toast.error("Salve o checklist antes de assinar.");

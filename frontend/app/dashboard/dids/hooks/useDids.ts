@@ -16,7 +16,7 @@ import {
 import { fetchGovernedPdfBlob } from '@/lib/pdf/fetchGovernedPdfBlob';
 import { openPdfForPrint, openUrlInNewTab } from '@/lib/print-utils';
 import { buildPdfFilename } from '@/lib/pdf-system/core/format';
-import { getFormErrorMessage } from '@/lib/error-handler';
+import { getFormErrorMessage, showApiError } from '@/lib/error-handler';
 import { safeFormatDate } from '@/lib/date/safeFormat';
 import { runWithMutationLock } from '@/lib/mutation-lock';
 import { formatCountLabel } from '@/lib/count-label';
@@ -68,7 +68,7 @@ const timerRef = useRef<number | undefined>(undefined);
     } catch (error) {
       if (!isLatest()) return;
       setLoadError('Não foi possível carregar a lista do Início do Dia.');
-      toast.error('Erro ao carregar Diálogos do Início do Dia.');
+      showApiError(error, 'Erro ao carregar Diálogos do Início do Dia.');
       logger.error(error);
     } finally {
       if (isLatest()) setLoading(false);
@@ -230,7 +230,7 @@ useEffect(() => {
         setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000);
       } catch (error) {
         logger.error(error);
-        toast.error('Não foi possível gerar o PDF para impressão.');
+        showApiError(error, 'Não foi possível gerar o PDF para impressão.');
       } finally {
         setBusyDidId(null);
       }
@@ -314,7 +314,7 @@ useEffect(() => {
           await loadDids();
         } catch (error) {
           logger.error(error);
-          toast.error('Não foi possível excluir o registro.');
+          showApiError(error, 'Não foi possível excluir o registro.');
         } finally {
           setBusyDidId(null);
         }
@@ -343,7 +343,7 @@ useEffect(() => {
         );
       } catch (error) {
         logger.error(error);
-        toast.error('Não foi possível atualizar o status.');
+        showApiError(error, 'Não foi possível atualizar o status.');
       } finally {
         setBusyDidId(null);
       }

@@ -35,6 +35,7 @@ import { Permission } from '@/lib/permissions';
 import { ResponsiveDataList } from '@/components/ui/responsive-data-list';
 import { Button } from '@/components/ui/button';
 import { ModalBody, ModalFooter, ModalFrame, ModalHeader } from '@/components/ui/modal-frame';
+import { showApiError } from '@/lib/error-handler';
 
 const SUMMARY_CACHE_TTL_MS = 60_000;
 const LOOKUP_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -171,7 +172,7 @@ export default function EpiFichasPage() {
       setLastPage(assignmentsPage.lastPage);
     } catch (error) {
       logger.error('Erro ao carregar fichas EPI:', error);
-      toast.error('Erro ao carregar fichas de EPI.');
+      showApiError(error, 'Erro ao carregar fichas de EPI.');
     } finally {
       if (requestId === assignmentsRequestRef.current) {
         setAssignmentsLoading(false);
@@ -186,7 +187,7 @@ export default function EpiFichasPage() {
       setSummary(summaryData);
     } catch (error) {
       logger.error('Erro ao carregar resumo de EPI:', error);
-      toast.error('Erro ao carregar resumo de EPI.');
+      showApiError(error, 'Erro ao carregar resumo de EPI.');
     } finally {
       setSummaryLoading(false);
     }
@@ -212,7 +213,7 @@ export default function EpiFichasPage() {
         setEpis(nextEpis);
       } catch (error) {
         logger.error('Erro ao carregar EPIs:', error);
-        toast.error('Erro ao carregar catálogo de EPIs.');
+        showApiError(error, 'Erro ao carregar catálogo de EPIs.');
       }
     };
 
@@ -226,7 +227,7 @@ export default function EpiFichasPage() {
         setUserOptions(nextUsers);
       } catch (error) {
         logger.error('Erro ao carregar colaboradores da ficha EPI:', error);
-        toast.error('Erro ao carregar colaboradores.');
+        showApiError(error, 'Erro ao carregar colaboradores.');
       }
     };
 
@@ -272,7 +273,7 @@ export default function EpiFichasPage() {
       await refreshAll();
     } catch (error) {
       logger.error('Erro ao criar ficha EPI:', error);
-      toast.error('Falha ao registrar ficha de EPI.');
+      showApiError(error, 'Falha ao registrar ficha de EPI.');
     } finally {
       setCreating(false);
     }
@@ -315,7 +316,7 @@ export default function EpiFichasPage() {
       await refreshAll();
     } catch (error) {
       logger.error('Erro ao atualizar ficha EPI:', error);
-      toast.error('Falha ao atualizar a ficha de EPI.');
+      showApiError(error, 'Falha ao atualizar a ficha de EPI.');
     } finally {
       setActionSaving(false);
     }
@@ -338,7 +339,7 @@ export default function EpiFichasPage() {
       link.click();
     } catch (error) {
       logger.error('Erro ao emitir ou abrir PDF governado da ficha EPI:', error);
-      toast.error('Não foi possível acessar o PDF oficial da ficha.');
+      showApiError(error, 'Não foi possível acessar o PDF oficial da ficha.');
     } finally {
       setPdfLoadingId(null);
     }

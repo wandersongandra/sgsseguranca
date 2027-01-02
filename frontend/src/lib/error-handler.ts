@@ -212,6 +212,41 @@ export async function extractApiErrorMessage(
   }
 }
 
+/** O texto do validador em inglês não ajuda quem está na obra. */
+const ENGLISH_VALIDATION = /\b(must|should|cannot|is not|property|required|forbidden|unauthorized|not found)\b/i;
+
+/**
+ * O motivo que o servidor deu para recusar, em português, ou `undefined`
+ * quando não há nada útil a acrescentar (erro interno, sessão expirada).
+ */
+function getApiErrorReason(error: unknown): string | undefined {
+  if (!axios.isAxiosError(error)) return undefined;
+  if (error.code === 'ERR_CANCELED') return undefined;
+
+  const response = error.response;
+  if (!response) {
+    return error.code === 'ECONNABORTED'
+      ? 'O servidor demorou para responder. Tente de novo.'
+      : 'Sem conexão com o servidor. Verifique a internet.';
+  }
+  const { status } = response;
+  if (status === 401 || status < 400 || status >= 500) return undefined;
+
+  const reason = normalizeUnknownMessage(response.data)?.trim();
+  if (reason && !ENGLISH_VALIDATION.test(reason)) return reason;
+  return status === 403 ? 'Seu perfil não tem permissão para isso.' : undefined;
+}
+
+/**
+ * Avisa o que não deu certo e, logo abaixo, o motivo que o servidor informou.
+ * Use no lugar de `toast.error('Erro ao ...')` dentro de um `catch`.
+ */
+export function showApiError(error: unknown, title: string): void {
+  const reason = getApiErrorReason(error);
+  if (reason && reason !== title) toast.error(title, { description: reason });
+  else toast.error(title);
+}
+
 /**
  * Centralizador de tratamento de erros de API.
  * Fornece mensagens amigáveis ao usuário baseadas no status code e contexto.

@@ -51,6 +51,7 @@ import {
   type StatusTone,
 } from '@/components/ui/status-pill';
 import { formatCountLabel } from '@/lib/count-label';
+import { showApiError } from '@/lib/error-handler';
 
 const inputClassName =
   'min-h-11 w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-2.5 text-sm text-[var(--ds-color-text-primary)] motion-safe:transition-all motion-safe:duration-[var(--ds-motion-base)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]';
@@ -416,7 +417,7 @@ export default function ServiceOrdersPage() {
       if (!isLatest()) return;
       logger.error('Erro ao carregar Ordens de Serviço:', error);
       setLoadError('Não foi possível carregar as Ordens de Serviço.');
-      toast.error('Erro ao carregar Ordens de Serviço.');
+      showApiError(error, 'Erro ao carregar Ordens de Serviço.');
     } finally {
       if (isLatest()) setLoading(false);
     }
@@ -549,8 +550,8 @@ export default function ServiceOrdersPage() {
       }
       setShowModal(false);
       void loadData();
-    } catch {
-      toast.error('Erro ao salvar OS.');
+    } catch (error) {
+      showApiError(error, 'Erro ao salvar OS.');
     } finally {
       setSaving(false);
     }
@@ -562,8 +563,8 @@ export default function ServiceOrdersPage() {
       await serviceOrdersService.updateStatus(order.id, newStatus);
       toast.success(`Status atualizado para ${OS_STATUS_LABEL[newStatus]}.`);
       void loadData();
-    } catch {
-      toast.error('Erro ao atualizar status.');
+    } catch (error) {
+      showApiError(error, 'Erro ao atualizar status.');
     } finally {
       setUpdatingStatus(null);
     }
@@ -576,8 +577,8 @@ export default function ServiceOrdersPage() {
         await serviceOrdersService.delete(id);
         toast.success('OS excluída.');
         void loadData();
-      } catch {
-        toast.error('Erro ao excluir OS.');
+      } catch (error) {
+        showApiError(error, 'Erro ao excluir OS.');
       }
     });
   };

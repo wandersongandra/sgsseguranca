@@ -20,6 +20,7 @@ import {
   processMobileImage,
 } from '@/lib/images/process-mobile-image';
 import { signaturesService } from '@/services/signaturesService';
+import { showApiError } from '@/lib/error-handler';
 
 const SIGNATURE_IMAGE_MAX_SIDE_PX = 1000;
 const SIGNATURE_IMAGE_MAX_BYTES = 280 * 1024;
@@ -93,7 +94,7 @@ const timerRef = useRef<number | undefined>(undefined);
       }
     } catch (err) {
       logger.error('Erro ao acessar a câmera:', err);
-      toast.error('Não foi possível acessar a câmera.');
+      showApiError(err, 'Não foi possível acessar a câmera.');
       // Usar um pequeno delay para evitar renderização em cascata se chamado do useEffect
       setTimeout(() => setActiveTab('digital'), 0);
     }
@@ -262,8 +263,8 @@ useEffect(() => {
       setNewPin('');
       setPinPassword('');
       toast.success('PIN de assinatura configurado!');
-    } catch {
-      toast.error('Erro ao configurar PIN. Verifique sua senha.');
+    } catch (error) {
+      showApiError(error, 'Erro ao configurar PIN. Verifique sua senha.');
     } finally {
       setSettingPin(false);
     }

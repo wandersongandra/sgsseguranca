@@ -11,7 +11,7 @@ import * as z from 'zod';
 import { ArrowLeft, Save } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
-import { getFormErrorMessage } from '@/lib/error-handler';
+import { getFormErrorMessage, showApiError } from '@/lib/error-handler';
 import { logger } from '@/lib/logger';
 import { PageHeader } from '@/components/layout';
 import { InlineLoadingState } from '@/components/ui/state';
@@ -103,7 +103,7 @@ export function SiteForm({ id }: SiteFormProps) {
         }
       } catch (error) {
         logger.error('Erro ao carregar dados:', error);
-        toast.error('Erro ao carregar dados para o formulário.');
+        showApiError(error, 'Erro ao carregar dados para o formulário.');
         router.push('/dashboard/sites');
       } finally {
         setFetching(false);
@@ -137,8 +137,7 @@ export function SiteForm({ id }: SiteFormProps) {
         fallback: 'Erro ao salvar obra/setor. Tente novamente.',
       });
       setSubmitError(errorMessage);
-      toast.error(
-        'Erro ao salvar obra/setor. Verifique os dados e tente novamente.',
+      showApiError(error, 'Erro ao salvar obra/setor. Verifique os dados e tente novamente.',
       );
     } finally {
       setLoading(false);

@@ -6,6 +6,7 @@ import { ShieldCheck, Brain, Globe, RotateCcw } from 'lucide-react';
 import { consentsService } from '@/services/consentsService';
 import { Button } from '@/components/ui/button';
 import { ModalBody, ModalFooter, ModalFrame, ModalHeader } from '@/components/ui/modal-frame';
+import { showApiError } from '@/lib/error-handler';
 
 interface AiConsentModalProps {
   onAccept: () => void;
@@ -23,8 +24,8 @@ export function AiConsentModal({ onAccept, onDismiss }: AiConsentModalProps) {
     try {
       await consentsService.accept('ai_processing');
       onAccept();
-    } catch {
-      toast.error('Não foi possível salvar o consentimento. Tente novamente.');
+    } catch (error) {
+      showApiError(error, 'Não foi possível salvar o consentimento. Tente novamente.');
     } finally {
       setSaving(false);
     }

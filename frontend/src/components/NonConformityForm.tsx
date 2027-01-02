@@ -22,7 +22,7 @@ import {
   mergeSelectedRemovedOption,
   useRhfSelectReconciliation,
 } from "@/lib/removedCatalogOptions";
-import { getFormErrorMessage } from "@/lib/error-handler";
+import { getFormErrorMessage, showApiError } from "@/lib/error-handler";
 import { logger } from "@/lib/logger";
 import { readSophieNcPreview, SophieNcPreview } from "@/lib/sophie-draft-storage";
 import { useAuth } from "@/context/AuthContext";
@@ -456,8 +456,8 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
       cameraStreamRef.current = stream;
       setCameraReady(false);
       setIsCameraOpen(true);
-    } catch {
-      toast.error("Não foi possível acessar a câmera.");
+    } catch (error) {
+      showApiError(error, "Não foi possível acessar a câmera.");
     }
   };
 
@@ -534,7 +534,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
     } catch (error) {
       logger.error("Erro ao anexar evidência governada:", error);
       if (canApplyUploadResult()) {
-        toast.error("Não foi possível salvar o anexo governado.");
+        showApiError(error, "Não foi possível salvar o anexo governado.");
       }
       return false;
     } finally {
@@ -608,7 +608,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
     } catch (error) {
       logger.error("Erro ao remover anexo governado:", error);
       if (canApplyMutationResult()) {
-        toast.error("Não foi possível remover o anexo governado.");
+        showApiError(error, "Não foi possível remover o anexo governado.");
       }
     } finally {
       if (canApplyMutationResult()) {
@@ -722,7 +722,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
       }
     } catch (error) {
       logger.error("Erro ao gerar PDF oficial da NC:", error);
-      toast.error("Não foi possível gerar o PDF oficial.");
+      showApiError(error, "Não foi possível gerar o PDF oficial.");
     } finally {
       setGeneratingFinalPdf(false);
     }
@@ -764,7 +764,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
       );
     } catch (error) {
       logger.error("Erro ao abrir anexo governado:", error);
-      toast.error("Não foi possível abrir o anexo governado.");
+      showApiError(error, "Não foi possível abrir o anexo governado.");
     }
   };
 
@@ -863,7 +863,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
         }
         logger.error("Error loading data:", error);
         setSubmitError("Não foi possível carregar os dados da não conformidade.");
-        toast.error("Erro ao carregar dados da não conformidade");
+        showApiError(error, "Erro ao carregar dados da não conformidade");
       } finally {
         if (
           tenantGeneration === tenantGenerationRef.current &&
@@ -942,7 +942,7 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
         fallback: "Falha ao salvar não conformidade. Tente novamente.",
       });
       setSubmitError(errorMessage);
-      toast.error("Erro ao salvar não conformidade");
+      showApiError(error, "Erro ao salvar não conformidade");
     } finally {
       setLoading(false);
     }

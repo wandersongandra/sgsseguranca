@@ -15,6 +15,7 @@ import {
   ModalFrame,
   ModalHeader,
 } from './ui/modal-frame';
+import { showApiError } from '@/lib/error-handler';
 
 interface Props {
   open: boolean;
@@ -73,7 +74,7 @@ export default function SiteSelectorModal({
         if (!cancelled) {
           logger.error('Falha ao carregar obras:', error);
           setLoadFailed(true);
-          toast.error('Não foi possível carregar a lista de obras.');
+          showApiError(error, 'Não foi possível carregar a lista de obras.');
         }
       } finally {
         if (!cancelled) {

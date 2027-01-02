@@ -33,6 +33,7 @@ import {
 import { ListPageLayout } from "@/components/layout";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { showApiError } from "@/lib/error-handler";
 
 const SendMailModal = dynamic(
   () =>
@@ -83,8 +84,8 @@ export default function AprsPage() {
         });
         toast.success("Assinatura registrada com sucesso.");
         setSignatureTarget(null);
-      } catch {
-        toast.error("Erro ao registrar assinatura.");
+      } catch (error) {
+        showApiError(error, "Erro ao registrar assinatura.");
       }
     },
     [signatureTarget, user?.id],

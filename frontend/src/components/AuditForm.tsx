@@ -13,7 +13,7 @@ import * as z from 'zod';
 import { Camera, Save, Plus, Trash2, Loader2, ClipboardCheck } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
-import { getFormErrorMessage } from '@/lib/error-handler';
+import { getFormErrorMessage, showApiError } from '@/lib/error-handler';
 import { logger } from '@/lib/logger';
 import { selectedTenantStore } from '@/lib/selectedTenantStore';
 import { sessionStore } from '@/lib/sessionStore';
@@ -271,8 +271,8 @@ export function AuditForm({ id }: AuditFormProps) {
             logger.error('Erro ao carregar auditoria:', error);
             toast.error('A auditoria não pôde ser carregada agora.');
           });
-      } catch {
-        toast.error('Erro ao carregar dados');
+      } catch (error) {
+        showApiError(error, 'Erro ao carregar dados');
       } finally {
         setFetching(false);
       }
@@ -663,7 +663,7 @@ export function AuditForm({ id }: AuditFormProps) {
         fallback: 'Erro ao salvar auditoria. Tente novamente.',
       });
       setSubmitError(errorMessage);
-      toast.error('Erro ao salvar auditoria');
+      showApiError(error, 'Erro ao salvar auditoria');
     } finally {
       setLoading(false);
     }

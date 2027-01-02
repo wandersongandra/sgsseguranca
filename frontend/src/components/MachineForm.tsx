@@ -11,7 +11,7 @@ import * as z from 'zod';
 import { ArrowLeft, Save } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
-import { getFormErrorMessage } from '@/lib/error-handler';
+import { getFormErrorMessage, showApiError } from '@/lib/error-handler';
 import { logger } from '@/lib/logger';
 import { Button, buttonVariants } from '@/components/ui/button';
 import {
@@ -88,7 +88,7 @@ export function MachineForm({ id }: MachineFormProps) {
         }
       } catch (error) {
         logger.error('Erro ao carregar dados:', error);
-        toast.error('Erro ao carregar dados para o formulário.');
+        showApiError(error, 'Erro ao carregar dados para o formulário.');
         router.push('/dashboard/machines');
       } finally {
         setFetching(false);
@@ -121,7 +121,7 @@ export function MachineForm({ id }: MachineFormProps) {
         fallback: 'Erro ao salvar máquina. Tente novamente.',
       });
       setSubmitError(errorMessage);
-      toast.error('Erro ao salvar máquina. Verifique os dados e tente novamente.');
+      showApiError(error, 'Erro ao salvar máquina. Verifique os dados e tente novamente.');
     } finally {
       setLoading(false);
     }

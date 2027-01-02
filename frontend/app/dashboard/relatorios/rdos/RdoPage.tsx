@@ -1,6 +1,6 @@
 "use client";
 import { logger } from "@/lib/logger";
-import { extractApiErrorMessage } from "@/lib/error-handler";
+import { extractApiErrorMessage, showApiError } from "@/lib/error-handler";
 
 import dynamic from "next/dynamic";
 import {
@@ -516,7 +516,7 @@ useEffect(() => {
       }
       logger.error("Erro ao carregar RDOs:", error);
       setLoadError("Não foi possível carregar os RDOs.");
-      toast.error("Erro ao carregar RDOs.");
+      showApiError(error, "Erro ao carregar RDOs.");
     } finally {
       if (tenantPageIsolation.isCurrent("list", requestToken, companyId)) {
         setLoading(false);
@@ -1184,7 +1184,7 @@ useEffect(() => {
     } catch (error) {
       if (!isCurrent()) return;
       logger.error("Erro ao excluir RDO:", error);
-      toast.error("Erro ao excluir RDO.");
+      showApiError(error, "Erro ao excluir RDO.");
     }
   };
 
@@ -1604,7 +1604,7 @@ useEffect(() => {
       } catch (error) {
         if (!isCurrent()) return;
         logger.error("Erro ao imprimir RDO:", error);
-        toast.error("Não foi possível preparar a impressão do RDO.");
+        showApiError(error, "Não foi possível preparar a impressão do RDO.");
       }
     })();
   };
@@ -1666,7 +1666,7 @@ useEffect(() => {
       } catch (error) {
         if (!isCurrent()) return;
         logger.error("Erro ao emitir/abrir PDF final do RDO:", error);
-        toast.error("Não foi possível emitir ou abrir o PDF final do RDO.");
+        showApiError(error, "Não foi possível emitir ou abrir o PDF final do RDO.");
       }
     },
     [

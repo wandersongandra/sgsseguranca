@@ -42,6 +42,7 @@ import {
   catalogMobileActionClassName,
 } from '../components/CatalogMobileCard';
 import { formatCountLabel } from '@/lib/count-label';
+import { showApiError } from '@/lib/error-handler';
 
 const searchInputClassName =
   'w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] py-2 pl-10 pr-4 text-sm text-[var(--ds-color-text-primary)] motion-safe:transition-all motion-safe:duration-[var(--ds-motion-base)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]';
@@ -115,7 +116,7 @@ export default function EmployeesPage() {
       if (!isLatest()) return;
       logger.error('Erro ao carregar funcionários:', error);
       setLoadError('Não foi possível carregar a lista de funcionários.');
-      toast.error('Erro ao carregar lista de funcionários.');
+      showApiError(error, 'Erro ao carregar lista de funcionários.');
     } finally {
       if (isLatest()) setLoading(false);
     }

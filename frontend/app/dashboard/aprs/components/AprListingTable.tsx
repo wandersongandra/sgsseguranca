@@ -18,6 +18,7 @@ import { signaturesService } from "@/services/signaturesService";
 import { toast } from "sonner";
 import { AprListingRow } from "./AprListingRow";
 import { AprListingDensity, AprListingRecord } from "./aprListingUtils";
+import { showApiError } from "@/lib/error-handler";
 
 const SignatureModal = dynamic(
   () => import("@/components/SignatureModal").then((module) => module.SignatureModal),
@@ -100,8 +101,8 @@ export function AprListingTable({
       });
       toast.success("Assinatura registrada com sucesso.");
       setSignatureTarget(null);
-    } catch {
-      toast.error("Erro ao registrar assinatura.");
+    } catch (error) {
+      showApiError(error, "Erro ao registrar assinatura.");
     }
   };
 

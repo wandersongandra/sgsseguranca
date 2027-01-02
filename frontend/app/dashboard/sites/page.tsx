@@ -20,7 +20,7 @@ import { safeToLocaleDateString } from '@/lib/date/safeFormat';
 import { ResponsiveDataList } from '@/components/ui/responsive-data-list';
 import { ModalBody, ModalFrame, ModalHeader } from '@/components/ui/modal-frame';
 import { runWithMutationLock } from '@/lib/mutation-lock';
-import { handleApiError } from '@/lib/error-handler';
+import { handleApiError, showApiError } from '@/lib/error-handler';
 import {
   CatalogMobileCard,
   catalogMobileActionClassName,
@@ -69,7 +69,7 @@ export default function SitesPage() {
       if (!isLatest()) return;
       logger.error('Erro ao carregar sites:', error);
       setLoadError('Não foi possível carregar a lista de obras/setores.');
-      toast.error('Erro ao carregar lista de obras/setores.');
+      showApiError(error, 'Erro ao carregar lista de obras/setores.');
     } finally {
       if (isLatest()) setLoading(false);
     }

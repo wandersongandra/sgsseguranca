@@ -19,6 +19,7 @@ import { safeFormatDate } from '@/lib/date/safeFormat';
 import { ResponsiveDataList } from '@/components/ui/responsive-data-list';
 import { CatalogMobileCard, catalogMobileActionClassName } from '../components/CatalogMobileCard';
 import { runWithMutationLock } from '@/lib/mutation-lock';
+import { showApiError } from '@/lib/error-handler';
 
 const panelClassName =
   'rounded-[var(--ds-radius-xl)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] shadow-[var(--ds-shadow-sm)]';
@@ -67,7 +68,7 @@ export default function EpisPage() {
     } catch (error) {
       if (!isLatest()) return;
       logger.error('Erro ao carregar EPIs:', error);
-      toast.error('Erro ao carregar EPIs.');
+      showApiError(error, 'Erro ao carregar EPIs.');
     } finally {
       if (isLatest()) setLoading(false);
     }
@@ -90,7 +91,7 @@ export default function EpisPage() {
           void loadEpis();
         } catch (error) {
           logger.error('Erro ao excluir EPI:', error);
-          toast.error('Erro ao excluir EPI. Verifique se existem dependências e tente novamente.');
+          showApiError(error, 'Erro ao excluir EPI. Verifique se existem dependências e tente novamente.');
         }
       });
     }
