@@ -1495,7 +1495,7 @@ export class DossiersService {
   } {
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'dossies',
+      'dossiês',
     );
 
     return {
@@ -1517,11 +1517,11 @@ export class DossiersService {
       relations: ['site', 'profile', 'company'],
     });
     if (!user) {
-      throw new NotFoundException('Colaborador nao encontrado.');
+      throw new NotFoundException('Colaborador não encontrado.');
     }
 
     if (!isSuperAdmin && siteScope !== 'all' && user.site_id !== siteId) {
-      throw new NotFoundException('Colaborador nao encontrado.');
+      throw new NotFoundException('Colaborador não encontrado.');
     }
 
     return { user, companyId };
@@ -1539,11 +1539,11 @@ export class DossiersService {
       relations: ['company'],
     });
     if (!site) {
-      throw new NotFoundException('Obra/setor nao encontrado.');
+      throw new NotFoundException('Obra ou setor não encontrado.');
     }
 
     if (!isSuperAdmin && siteScope !== 'all' && site.id !== currentSiteId) {
-      throw new NotFoundException('Obra/setor nao encontrado.');
+      throw new NotFoundException('Obra ou setor não encontrado.');
     }
 
     return site;
@@ -2252,7 +2252,7 @@ export class DossiersService {
         kind: input.kind,
         hasFinalPdf: true,
         availability: 'ready',
-        message: 'PDF final governado do dossie emitido com sucesso.',
+        message: 'PDF final do dossiê emitido com sucesso.',
         degraded: false,
         fileKey,
         folderPath,
@@ -2307,7 +2307,7 @@ export class DossiersService {
         hasFinalPdf: false,
         availability: 'not_emitted',
         message:
-          'O dossie ainda nao possui PDF final governado emitido. Emita o documento final para habilitar download oficial e validacao forte.',
+          'O dossiê ainda não tem PDF final. Emita o documento final para baixar a versão oficial.',
         degraded: false,
         fileKey: null,
         folderPath: null,
@@ -2338,7 +2338,7 @@ export class DossiersService {
       availability = 'registered_without_signed_url';
       degraded = true;
       message =
-        'PDF final registrado, mas a URL segura nao esta disponivel no momento. Tente novamente quando o storage estiver saudavel.';
+        'O PDF final está registrado, mas não pode ser baixado agora. Tente novamente em alguns minutos.';
       this.logger.warn(
         `URL assinada indisponivel para dossie ${input.kind}:${input.entityId}: ${
           error instanceof Error ? error.message : String(error)

@@ -870,7 +870,7 @@ export class UsersService {
   private resolvePeopleScope(siteId?: string) {
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'usuarios',
+      'usuários',
       { allowMissingSiteScope: true },
     );
     const requestedSiteId = siteId?.trim() || undefined;
@@ -1112,7 +1112,7 @@ export class UsersService {
   }): Promise<OffsetPage<RemovedUserResponseDto>> {
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'usuarios',
+      'usuários',
       { allowMissingSiteScope: true },
     );
     const tenantId = scope.companyId;
@@ -1281,7 +1281,7 @@ export class UsersService {
     const tenantId = this.getTenantIdOrThrow();
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'usuarios',
+      'usuários',
     );
     const qb = this.usersRepository
       .createQueryBuilder('user')

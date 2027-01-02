@@ -77,6 +77,7 @@ import {
   ConfidenceLevel,
   HumanReviewReason,
   HUMAN_REVIEW_TRIGGERS,
+  foldText,
   NORMATIVE_QUESTION_PATTERNS,
   CONCLUSIVE_QUESTION_PATTERNS,
   STUB_TOOL_NAMES,
@@ -438,7 +439,7 @@ export class SstAgentService {
     const tenantId = this.tenantService.getTenantId();
     if (!tenantId) {
       throw new UnauthorizedException(
-        'Tenant nao identificado. Verifique autenticacao.',
+        'Empresa não identificada. Entre novamente no sistema.',
       );
     }
     const authenticatedUserId = this.requireAuthenticatedUserId(userId, 'chat');
@@ -756,7 +757,10 @@ export class SstAgentService {
     days?: number,
   ): Promise<Partial<AiInteraction>[]> {
     const tenantId = this.tenantService.getTenantId();
-    if (!tenantId) throw new UnauthorizedException('Tenant nao identificado.');
+    if (!tenantId)
+      throw new UnauthorizedException(
+        'Empresa não identificada. Entre novamente no sistema.',
+      );
     const authenticatedUserId = this.requireAuthenticatedUserId(
       userId,
       'getHistory',
@@ -795,7 +799,10 @@ export class SstAgentService {
 
   async getInteraction(id: string): Promise<AiInteraction | null> {
     const tenantId = this.tenantService.getTenantId();
-    if (!tenantId) throw new UnauthorizedException('Tenant nao identificado.');
+    if (!tenantId)
+      throw new UnauthorizedException(
+        'Empresa não identificada. Entre novamente no sistema.',
+      );
 
     // NUNCA busca apenas por ID — sempre inclui company_id para evitar cross-tenant leaks
     return this.interactionRepo.findOne({
@@ -812,7 +819,7 @@ export class SstAgentService {
     const tenantId = this.tenantService.getTenantId();
     if (!tenantId) {
       throw new UnauthorizedException(
-        'Tenant nao identificado. Verifique autenticacao.',
+        'Empresa não identificada. Entre novamente no sistema.',
       );
     }
     const authenticatedUserId = this.requireAuthenticatedUserId(
@@ -826,7 +833,7 @@ export class SstAgentService {
       )
     ) {
       throw new HttpException(
-        'Formato de imagem nao suportado.',
+        'Formato de imagem não suportado.',
         HttpStatus.BAD_REQUEST,
       );
     }
@@ -1105,7 +1112,7 @@ export class SstAgentService {
       `[SstAgent] LLM atingiu o limite de ${MAX_TOOL_ITERATIONS} iteracoes`,
     );
     const fallbackAnswer =
-      'Nao consegui completar a analise com os dados disponiveis. Reformule a pergunta ou acesse os modulos diretamente para confirmar as informacoes.';
+      'Não consegui completar a análise com os dados disponíveis. Reformule a pergunta ou abra os módulos para confirmar as informações.';
 
     return {
       result: this.buildStructuredResponse(fallbackAnswer, question, toolsUsed),
@@ -1201,7 +1208,7 @@ export class SstAgentService {
     );
     return {
       result: this.buildStructuredResponse(
-        'Nao consegui completar a analise. Reformule a pergunta ou acesse os modulos diretamente.',
+        'Não consegui completar a análise. Reformule a pergunta ou abra os módulos.',
         question,
         toolsUsed,
       ),
@@ -1353,17 +1360,16 @@ export class SstAgentService {
     toolsUsed: string[],
   ): HumanReviewReason[] {
     const reasons: HumanReviewReason[] = [];
-    const answerLower = response.answer.toLowerCase();
+    const answer = foldText(response.answer);
+    const foldedQuestion = foldText(question);
 
     // 1. Keywords sensiveis na resposta
-    if (
-      HUMAN_REVIEW_TRIGGERS.some((t) => answerLower.includes(t.toLowerCase()))
-    ) {
+    if (HUMAN_REVIEW_TRIGGERS.some((t) => answer.includes(foldText(t)))) {
       reasons.push(HumanReviewReason.SENSITIVE_KEYWORD);
     }
 
     const isNormativeQ = NORMATIVE_QUESTION_PATTERNS.some((p) =>
-      p.test(question),
+      p.test(foldedQuestion),
     );
 
     // 2. Pergunta normativa com confianca baixa
@@ -1382,7 +1388,7 @@ export class SstAgentService {
     }
 
     // 5. Pergunta conclusiva/decisoria
-    if (CONCLUSIVE_QUESTION_PATTERNS.some((p) => p.test(question))) {
+    if (CONCLUSIVE_QUESTION_PATTERNS.some((p) => p.test(foldedQuestion))) {
       reasons.push(HumanReviewReason.CONCLUSIVE_QUESTION);
     }
 
@@ -1401,15 +1407,17 @@ export class SstAgentService {
     const confidence = this.detectConfidence(text, toolsUsed);
     const sources = this.extractNormativeSources(text);
 
+    const folded = foldText(text);
+    const foldedQuestion = foldText(question);
     const hasSensitiveKeyword = HUMAN_REVIEW_TRIGGERS.some((t) =>
-      text.toLowerCase().includes(t.toLowerCase()),
+      folded.includes(foldText(t)),
     );
     const stubToolUsed = toolsUsed.some((t) => STUB_TOOL_NAMES.has(t));
     const isNormativeQ = NORMATIVE_QUESTION_PATTERNS.some((p) =>
-      p.test(question),
+      p.test(foldedQuestion),
     );
     const isConclusive = CONCLUSIVE_QUESTION_PATTERNS.some((p) =>
-      p.test(question),
+      p.test(foldedQuestion),
     );
 
     const needsHumanReview =
@@ -1423,7 +1431,7 @@ export class SstAgentService {
       confidence,
       needsHumanReview,
       humanReviewReason: needsHumanReview
-        ? 'Esta resposta requer validacao por profissional habilitado (Engenheiro de Seguranca, Medico do Trabalho ou Tecnico de Seguranca).'
+        ? 'Esta resposta requer validação por profissional habilitado (Engenheiro de Segurança, Médico do Trabalho ou Técnico de Segurança).'
         : undefined,
       sources,
       suggestedActions: this.buildSuggestedActions(text, toolsUsed),
@@ -1435,7 +1443,7 @@ export class SstAgentService {
   private detectConfidence(text: string, toolsUsed: string[]): ConfidenceLevel {
     if (toolsUsed.length === 0) return ConfidenceLevel.LOW;
 
-    const lower = text.toLowerCase();
+    const lower = foldText(text);
     if (
       lower.includes('nao tenho dados') ||
       lower.includes('nao foi possivel') ||
@@ -1475,7 +1483,7 @@ export class SstAgentService {
 
     if (needsHumanReview) {
       warnings.push(
-        'Esta resposta requer validacao de profissional habilitado em SST.',
+        'Esta resposta requer validação de profissional habilitado em SST.',
       );
     }
     if (toolsUsed.length === 0) {
@@ -1484,7 +1492,7 @@ export class SstAgentService {
       );
     } else if (toolsUsed.some((t) => STUB_TOOL_NAMES.has(t))) {
       warnings.push(
-        'Dados parciais: alguns modulos ainda nao possuem integracao em tempo real. ' +
+        'Dados parciais: alguns módulos ainda não têm integração em tempo real. ' +
           'Consulte os modulos diretamente para confirmar.',
       );
     }
@@ -1502,7 +1510,7 @@ export class SstAgentService {
     toolsUsed: string[],
   ): SuggestedAction[] {
     const actions: SuggestedAction[] = [];
-    const lower = text.toLowerCase();
+    const lower = foldText(text);
 
     if (
       toolsUsed.includes('buscar_treinamentos_pendentes') ||
@@ -1517,7 +1525,7 @@ export class SstAgentService {
     if (
       toolsUsed.includes('buscar_exames_medicos_pendentes') ||
       lower.includes('pcmso') ||
-      lower.includes('aso')
+      /\basos?\b/.test(lower)
     ) {
       actions.push({
         label: 'Ver Exames (PCMSO)',
@@ -1530,7 +1538,7 @@ export class SstAgentService {
       lower.includes('nao conformidade')
     ) {
       actions.push({
-        label: 'Ver Nao Conformidades',
+        label: 'Ver não conformidades',
         href: '/dashboard/nonconformities',
         priority: 'medium',
       });
@@ -1656,7 +1664,7 @@ export class SstAgentService {
       return {
         summary:
           candidate.slice(0, 280) ||
-          'Nao foi possivel estruturar a analise automaticamente.',
+          'Não foi possível montar a análise automaticamente.',
         riskLevel: 'Médio',
         imminentRisks: [],
         immediateActions: [
@@ -1822,7 +1830,7 @@ export class SstAgentService {
   private buildProviderFallbackImageAnalysis(): ImageRiskAnalysis {
     return {
       summary:
-        'A SOPHIE nao conseguiu concluir a analise automatica da imagem neste momento.',
+        'A SOPHIE não conseguiu concluir a análise automática da imagem neste momento.',
       riskLevel: 'Médio',
       imminentRisks: [],
       immediateActions: [

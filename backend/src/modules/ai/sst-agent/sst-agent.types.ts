@@ -183,8 +183,16 @@ export const HUMAN_REVIEW_TRIGGERS = [
   'óbito',
 ] as const;
 
+/** Minúsculas e sem acento: compara texto livre, com ou sem acento. */
+export function foldText(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
 /**
- * Padrões que indicam que a PERGUNTA é normativa/técnica.
+ * Padrões que indicam que a PERGUNTA é normativa/técnica (texto de `foldText`).
  * Usado na detecção híbrida para cruzar com confiança baixa.
  */
 export const NORMATIVE_QUESTION_PATTERNS = [
@@ -195,7 +203,7 @@ export const NORMATIVE_QUESTION_PATTERNS = [
   /\bpenalidade\b/i,
   /\blegal\b/i,
   /\bnorma\b/i,
-  /\blegislação\b/i,
+  /\blegislacao\b/i,
   /\bCLT\b/i,
   /\bSESMT\b/i,
   /\bPCMSO\b/i,
@@ -211,15 +219,15 @@ export const CONCLUSIVE_QUESTION_PATTERNS = [
   /posso\s+demitir/i,
   /sou\s+obrigado/i,
   /preciso\s+pagar/i,
-  /é\s+obrigatório/i,
+  /e\s+obrigatorio/i,
   /tenho\s+que\s+pagar/i,
-  /qual\s+é\s+a\s+multa/i,
+  /qual\s+e\s+a\s+multa/i,
   /como\s+devo\s+proceder/i,
   /o\s+que\s+fazer\s+em\s+caso\s+de/i,
-  /responsabilidade\s+é\s+minha/i,
+  /responsabilidade\s+e\s+minha/i,
   /posso\s+ser\s+multado/i,
   /caracteriza\s+acidente/i,
-  /é\s+considerado\s+insalubre/i,
+  /e\s+considerado\s+insalubre/i,
   /grau\s+de\s+insalubridade/i,
 ] as const;
 

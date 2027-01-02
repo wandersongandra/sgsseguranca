@@ -1,18 +1,24 @@
 import { IsIn, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
 import { Transform } from 'class-transformer';
 
+// Sem isto, a falta do parâmetro virava NaN e a lista respondia 400.
+const toOptionalNumber = ({ value }: { value: unknown }) =>
+  value === undefined || value === null || value === ''
+    ? undefined
+    : Number(value);
+
 // SGS-EPI-BACK-013: raw user_id/epi_id strings reached Postgres unvalidated,
 // causing 500s on malformed UUIDs. ValidationPipe now rejects non-UUID values
 // before they touch the service.
 export class FindEpiAssignmentsQueryDto {
   @IsOptional()
-  @Transform(({ value }: { value: unknown }) => Number(value))
+  @Transform(toOptionalNumber)
   @IsInt()
   @Min(1)
   page?: number;
 
   @IsOptional()
-  @Transform(({ value }: { value: unknown }) => Number(value))
+  @Transform(toOptionalNumber)
   @IsInt()
   @Min(1)
   @Max(100)

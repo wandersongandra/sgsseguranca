@@ -356,7 +356,7 @@ export class AiService {
     const tenantId = this.tenantService.getTenantId();
     if (!tenantId) {
       throw new UnauthorizedException(
-        'Tenant nao identificado. Verifique autenticacao.',
+        'Empresa não identificada. Entre novamente no sistema.',
       );
     }
     return tenantId;
@@ -1128,7 +1128,7 @@ export class AiService {
     return {
       safetyScore,
       summary:
-        'SOPHIE indisponivel no momento para sintetizar insights. Confira os modulos de Treinamentos, Exames e Nao Conformidades.',
+        'A SOPHIE não está disponível agora. Confira os módulos de Treinamentos, Exames e Não Conformidades.',
       timestamp: new Date().toISOString(),
       confidence: 'low',
       notes: [note],
@@ -1142,12 +1142,12 @@ export class AiService {
         {
           type: 'info',
           title: 'Exames (PCMSO)',
-          message: 'Verifique ASOs e pendencias do PCMSO.',
+          message: 'Verifique ASOs e pendências do PCMSO.',
           action: '/dashboard/medical-exams',
         },
         {
           type: 'warning',
-          title: 'Nao Conformidades',
+          title: 'Não Conformidades',
           message: 'Priorize NCs abertas e em andamento com maior criticidade.',
           action: '/dashboard/nonconformities',
         },
@@ -1552,7 +1552,7 @@ export class AiService {
       return {
         summary: 'SOPHIE indisponivel no momento para analisar este checklist.',
         suggestions: [
-          'Revisar itens nao conformes e abrir plano de acao com prazos e responsaveis.',
+          'Revisar itens não conformes e abrir plano de ação com prazos e responsáveis.',
         ],
         confidence: 'low',
         notes: [

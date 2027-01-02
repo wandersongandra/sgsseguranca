@@ -123,7 +123,7 @@ export class SstAgentController {
     @NestRequest() req: SstAgentRequest,
   ) {
     if (!file) {
-      throw new BadRequestException('Imagem nao enviada.');
+      throw new BadRequestException('Imagem não enviada.');
     }
 
     const buffer = await readUploadedFileBuffer(file);

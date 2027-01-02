@@ -106,7 +106,7 @@ export class NonConformitiesPdfService {
   private async findOneEntity(id: string): Promise<NonConformity> {
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'nao conformidades',
+      'não conformidades',
     );
     const nc = await this.nonConformitiesRepository.findOne({
       where: {
