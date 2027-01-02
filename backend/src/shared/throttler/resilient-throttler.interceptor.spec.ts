@@ -107,23 +107,26 @@ describe('ResilientThrottlerInterceptor', () => {
     );
   });
 
-  it('no login conta cada pessoa, e não a internet da obra inteira', async () => {
-    const checkLimit = jest.fn().mockResolvedValue({ isBlocked: false });
-    const interceptor = new ResilientThrottlerInterceptor({
-      shouldThrottle: () => true,
-      checkLimit,
-    } as never);
-    const signIn = async (body: object) => {
-      const { context, request } = createContext('/auth/login');
-      Object.assign(request, { body });
-      await interceptor.intercept(context, { handle: () => of(null) });
-      return (checkLimit.mock.lastCall as [unknown, string])[1];
-    };
+  it.each(['/auth/login', '/v1/auth/login'])(
+    'em %s conta cada pessoa, e não a internet da obra inteira',
+    async (path) => {
+      const checkLimit = jest.fn().mockResolvedValue({ isBlocked: false });
+      const interceptor = new ResilientThrottlerInterceptor({
+        shouldThrottle: () => true,
+        checkLimit,
+      } as never);
+      const signIn = async (body: object) => {
+        const { context, request } = createContext(path);
+        Object.assign(request, { body });
+        await interceptor.intercept(context, { handle: () => of(null) });
+        return (checkLimit.mock.lastCall as [unknown, string])[1];
+      };
 
-    const ana = await signIn({ cpf: '529.982.247-25' });
-    expect(ana).toBe(await signIn({ cpf: '52998224725' }));
-    expect(ana).not.toBe(await signIn({ cpf: '11144477735' }));
-    expect(ana).not.toContain('52998224725');
-    expect(await signIn({ cpf: { $ne: '' } })).toBe('ip:127.0.0.1');
-  });
+      const ana = await signIn({ cpf: '529.982.247-25' });
+      expect(ana).toBe(await signIn({ cpf: '52998224725' }));
+      expect(ana).not.toBe(await signIn({ cpf: '11144477735' }));
+      expect(ana).not.toContain('52998224725');
+      expect(await signIn({ cpf: { $ne: '' } })).toBe('ip:127.0.0.1');
+    },
+  );
 });

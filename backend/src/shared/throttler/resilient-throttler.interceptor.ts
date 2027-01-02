@@ -24,6 +24,9 @@ type AuthenticatedRequest = Request & {
   };
 };
 
+/** Com ou sem a versão da API no endereço. */
+const LOGIN_ROUTE = /^(\/v\d+)?\/auth\/login\/?$/i;
+
 /**
  * Interceptor de Rate Limiting Resiliente
  * Pode ser aplicado em rotas específicas:
@@ -92,7 +95,7 @@ export class ResilientThrottlerInterceptor implements NestInterceptor {
 
     // No login conta cada pessoa: a obra inteira usa a mesma internet.
     const cpf = (request.body as { cpf?: unknown } | undefined)?.cpf;
-    if (request.path === '/auth/login' && typeof cpf === 'string') {
+    if (LOGIN_ROUTE.test(request.path) && typeof cpf === 'string') {
       const person = createHash('sha256').update(cpf.replace(/\D/g, ''));
       return `ip:${ip}:cpf:${person.digest('hex').slice(0, 16)}`;
     }
