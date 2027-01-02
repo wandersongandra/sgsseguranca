@@ -38,6 +38,7 @@ import {
   AiInteractionStatus,
   ConfidenceLevel,
   HumanReviewReason,
+  type SstAgentResponse,
 } from './sst-agent.types';
 
 // ---------------------------------------------------------------------------
@@ -499,6 +500,34 @@ describe('SstAgentService', () => {
       // Stub nao processa a pergunta — apenas registra
       // A deteccao hibrida roda apenas quando ha resposta real do modelo
       expect(result.needsHumanReview).toBe(false);
+    });
+
+    it('reconhece palavras com e sem acento na resposta e na pergunta', async () => {
+      const { service } = await makeService({ apiKey: undefined });
+      const build = (answer: string, question: string, tools: string[] = []) =>
+        (
+          service as unknown as {
+            buildStructuredResponse: (
+              text: string,
+              question: string,
+              toolsUsed: string[],
+            ) => SstAgentResponse;
+          }
+        ).buildStructuredResponse(answer, question, tools);
+      const tools = ['ferramenta_a', 'ferramenta_b'];
+
+      // O modelo escreve com acento; antes isto saía com confiança alta.
+      expect(
+        build('Não foi possível confirmar o prazo.', 'E aí?', tools).confidence,
+      ).toBe('low');
+      // Quem digita no celular costuma pular o acento.
+      expect(build('Sim.', 'isso e obrigatorio', tools).needsHumanReview).toBe(
+        true,
+      );
+      // "caso" não é ASO.
+      expect(
+        build('Nesse caso, sinalize a área.', 'E aí?', tools).suggestedActions,
+      ).toEqual([]);
     });
   });
 

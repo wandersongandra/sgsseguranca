@@ -31,7 +31,7 @@ const parseOptionalNumberParam = (
 
   const parsed = Number(value);
   if (!Number.isInteger(parsed)) {
-    throw new BadRequestException(`${label} deve ser um numero inteiro.`);
+    throw new BadRequestException(`${label} deve ser um número inteiro.`);
   }
 
   return parsed;

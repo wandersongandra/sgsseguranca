@@ -815,7 +815,7 @@ export class DocumentRegistryService {
         entityId: id,
         hasFinalPdf: false,
         availability: 'not_emitted',
-        message: 'PDF arquivado nao encontrado para o escopo atual.',
+        message: 'PDF arquivado não encontrado nesta empresa ou obra.',
         fileKey: null,
         folderPath: null,
         originalName: null,
@@ -908,7 +908,7 @@ export class DocumentRegistryService {
   private resolveRegistrySiteScope() {
     return resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'registry documental',
+      'documentos arquivados',
       { allowMissingSiteScope: true },
     );
   }

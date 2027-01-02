@@ -124,7 +124,7 @@ describeFlows('Fluxos — checklist, relatório fotográfico e assinaturas', () 
         kit.user(Role.ADMIN_EMPRESA).id,
         // Chamada direta ao serviço não tem profileName no RequestContext,
         // então o escopo cai em 'single': sem a obra o serviço recusa com
-        // "Contexto de obra nao definido para checklists".
+        // "Contexto de obra não definido para checklists".
         {
           siteId: kit.tenant().siteId,
           siteIds: [kit.tenant().siteId],
