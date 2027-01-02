@@ -120,7 +120,7 @@ export class IpThrottlerGuard extends ThrottlerGuard {
 
     const includeFingerprint =
       path.startsWith('/public/') ||
-      path.startsWith('/auth/login') ||
+      path.startsWith('/auth/login/') ||
       path.startsWith('/auth/refresh');
 
     if (!includeFingerprint) {

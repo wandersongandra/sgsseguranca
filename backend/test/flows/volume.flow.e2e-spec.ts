@@ -335,16 +335,24 @@ describeFlows('Fluxos — volume e concorrência', () => {
   });
 
   it('limita as requisições da empresa e responde 429 com o limite no cabeçalho', async () => {
+    // Um plano pequeno, para chegar ao limite sem mil pedidos.
+    const plan = process.env.TENANT_RATE_LIMIT_DEFAULT_PLAN;
+    process.env.TENANT_RATE_LIMIT_DEFAULT_PLAN = 'STARTER';
     let limited = false;
     let announcedLimit = '';
-    for (let attempt = 0; attempt < 400 && !limited; attempt += 1) {
-      const response = await kit.actors.admin.get('/pts', {
-        expect: [200, 429],
-        kind: 'read',
-        query: { page: 1, limit: 1 },
-      });
-      announcedLimit = String(response.headers['x-ratelimit-limit'] ?? '');
-      limited = response.status === 429;
+    try {
+      for (let attempt = 0; attempt < 400 && !limited; attempt += 1) {
+        const response = await kit.actors.admin.get('/pts', {
+          expect: [200, 429],
+          kind: 'read',
+          query: { page: 1, limit: 1 },
+        });
+        announcedLimit = String(response.headers['x-ratelimit-limit'] ?? '');
+        limited = response.status === 429;
+      }
+    } finally {
+      if (plan === undefined) delete process.env.TENANT_RATE_LIMIT_DEFAULT_PLAN;
+      else process.env.TENANT_RATE_LIMIT_DEFAULT_PLAN = plan;
     }
     expect(limited).toBe(true);
     expect(Number(announcedLimit)).toBeGreaterThan(0);

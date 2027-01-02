@@ -83,6 +83,16 @@ describe('IpThrottlerGuard', () => {
     expect(tracker).toBe('10.0.0.10');
   });
 
+  it('no login, trocar de navegador não abre outra cota para o endereço', async () => {
+    const tracker = (userAgent: string) =>
+      guardWithTracker.getTracker({
+        path: '/auth/login',
+        headers: { 'user-agent': userAgent },
+        socket: { remoteAddress: '203.0.113.9' },
+      });
+    expect(await tracker('navegador A')).toBe(await tracker('navegador B'));
+  });
+
   it('combina IP e fingerprint hash em rotas públicas sensíveis', async () => {
     const tracker = await guardWithTracker.getTracker({
       path: '/public/documents/validate',
@@ -112,7 +122,7 @@ describe('IpThrottlerGuard', () => {
     );
 
     expect(new Set(trackers).size).toBe(1);
-    expect(trackers[0]?.startsWith('10.10.10.10:')).toBe(true);
+    expect(trackers[0]).toBe('10.10.10.10');
   });
 
   it('fecha em rota crítica de auth quando throttler falha e fail-closed está ativo', async () => {
@@ -217,7 +227,7 @@ describe('IpThrottlerGuard', () => {
     const authContext = {
       switchToHttp: () => ({
         getRequest: () => ({
-          ip: '10.10.10.10',
+          socket: { remoteAddress: '10.10.10.10' },
           path: '/auth/login',
           headers: {
             'user-agent': 'jest',
@@ -246,7 +256,7 @@ describe('IpThrottlerGuard', () => {
     const authContext = {
       switchToHttp: () => ({
         getRequest: () => ({
-          ip: '10.10.10.11',
+          socket: { remoteAddress: '10.10.10.11' },
           path: '/auth/login',
           headers: {
             'user-agent': 'jest',

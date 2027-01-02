@@ -39,7 +39,8 @@ Controller
 
 | Endpoint | Prod | Dev |
 |---|---|---|
-| `POST /auth/login` | 5/min | 30/min |
+| `POST /auth/login` | 5/min por pessoa e 60/min por endereço | igual |
+| `POST /auth/refresh` | 120/min por endereço | igual |
 | `POST /auth/forgot-password` | 3/min | 30/min |
 | `POST /auth/reset-password` | 5/min | 30/min |
 | `POST /auth/change-password` | 5/min | 30/min |
@@ -51,7 +52,8 @@ Controller
 |---|---|---|
 | `THROTTLE_TTL` | 60000 (ms) | Janela global |
 | `THROTTLE_LIMIT` | 100 | Limite global por janela |
-| `LOGIN_THROTTLE_LIMIT` | 5 | Limite do login |
+| `LOGIN_THROTTLE_LIMIT` | 60 | Logins por minuto num mesmo endereço de internet. Por pessoa, vale `THROTTLER_AUTH_LIMIT` (5) |
+| `REFRESH_THROTTLE_LIMIT` | 120 | Renovações de sessão por minuto num mesmo endereço |
 | `LOGIN_THROTTLE_TTL` | 60000 | Janela do login |
 | `FORGOT_PASSWORD_THROTTLE_LIMIT` | 3 | Limite do forgot-password |
 | `CHANGE_PASSWORD_THROTTLE_LIMIT` | 5 | Limite de troca de senha |
@@ -62,7 +64,7 @@ Controller
 ```json
 {
   "statusCode": 429,
-  "message": "Too Many Requests"
+  "message": "Muitos pedidos seguidos. Aguarde um minuto."
 }
 ```
 
@@ -85,7 +87,7 @@ Header: `Retry-After: <segundos>`
 | PROFESSIONAL | 300 | 10.000 | 100 |
 | ENTERPRISE | 1.000 | 100.000 | 500 |
 
-**Padrão:** `STARTER` (configurável via `TENANT_RATE_LIMIT_DEFAULT_PLAN`)
+**Padrão:** `ENTERPRISE` (configurável via `TENANT_RATE_LIMIT_DEFAULT_PLAN`)
 
 ### Sobrescrever limite por rota (`@TenantThrottle`)
 

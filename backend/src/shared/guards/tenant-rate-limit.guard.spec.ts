@@ -38,7 +38,7 @@ describe('TenantRateLimitGuard', () => {
     jest.restoreAllMocks();
   });
 
-  it('usa STARTER como fallback operacional quando o tenant nao informa plano', async () => {
+  it('usa ENTERPRISE como fallback operacional quando o tenant nao informa plano', async () => {
     delete process.env.TENANT_RATE_LIMIT_DEFAULT_PLAN;
 
     const checkLimit = jest.fn().mockResolvedValue({
@@ -70,7 +70,7 @@ describe('TenantRateLimitGuard', () => {
     await expect(guard.canActivate(context)).resolves.toBe(true);
     expect(checkLimit).toHaveBeenCalledWith(
       'company-1',
-      'STARTER',
+      'ENTERPRISE',
       undefined,
       undefined,
     );
@@ -162,7 +162,7 @@ describe('TenantRateLimitGuard', () => {
     await expect(guard.canActivate(context)).resolves.toBe(true);
     expect(checkLimit).toHaveBeenCalledWith(
       'company-1',
-      'STARTER',
+      'ENTERPRISE',
       { requestsPerMinute: 1200, requestsPerHour: 72000 },
       'GET:/auth/me',
     );

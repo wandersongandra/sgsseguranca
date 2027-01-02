@@ -89,6 +89,15 @@ const isProd = process.env.NODE_ENV === 'production';
 const LOGIN_THROTTLE_LIMIT = Number(
   process.env.LOGIN_THROTTLE_LIMIT || (isProd ? 5 : 30),
 );
+// Uma obra inteira entra pela mesma internet no começo do turno. Por pessoa, o
+// limite é de 5 por minuto (THROTTLER_AUTH_LIMIT), e senha errada bloqueia a
+// conta e o endereço (BruteForceService).
+const LOGIN_PER_ADDRESS_LIMIT = Number(process.env.LOGIN_THROTTLE_LIMIT || 60);
+// Abrir ou recarregar o sistema renova a sessão. O token é assinado: não há o que
+// adivinhar, e o limite só segura excesso.
+const REFRESH_PER_ADDRESS_LIMIT = Number(
+  process.env.REFRESH_THROTTLE_LIMIT || 120,
+);
 const LOGIN_THROTTLE_TTL = Number(process.env.LOGIN_THROTTLE_TTL || 60000);
 const FORGOT_PASSWORD_THROTTLE_LIMIT = Number(
   process.env.FORGOT_PASSWORD_THROTTLE_LIMIT || (isProd ? 3 : 30),
@@ -113,9 +122,7 @@ const AUTH_ME_TENANT_THROTTLE_HOUR_LIMIT = Number(
   process.env.AUTH_ME_TENANT_THROTTLE_HOUR_LIMIT ||
     AUTH_ME_TENANT_THROTTLE_LIMIT * 60,
 );
-const CSRF_THROTTLE_LIMIT = Number(
-  process.env.CSRF_THROTTLE_LIMIT || (isProd ? 20 : 120),
-);
+const CSRF_THROTTLE_LIMIT = Number(process.env.CSRF_THROTTLE_LIMIT || 120);
 const CSRF_THROTTLE_TTL = Number(process.env.CSRF_THROTTLE_TTL || 60000);
 type AuthenticatedRequest = ExpressRequest & {
   user?: {
@@ -180,7 +187,7 @@ export class AuthController {
 
   @Public()
   @Throttle({
-    default: { limit: LOGIN_THROTTLE_LIMIT, ttl: LOGIN_THROTTLE_TTL },
+    default: { limit: LOGIN_PER_ADDRESS_LIMIT, ttl: LOGIN_THROTTLE_TTL },
   })
   @Post('login')
   @HttpCode(HttpStatus.OK)
@@ -337,7 +344,7 @@ export class AuthController {
   @Post('refresh')
   @Throttle({
     default: {
-      limit: Number(process.env.REFRESH_THROTTLE_LIMIT || (isProd ? 5 : 20)),
+      limit: REFRESH_PER_ADDRESS_LIMIT,
       ttl: Number(process.env.REFRESH_THROTTLE_TTL || 60_000),
     },
   })
