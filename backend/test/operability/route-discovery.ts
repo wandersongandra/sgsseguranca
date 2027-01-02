@@ -6,7 +6,7 @@ import {
   ROUTE_ARGS_METADATA,
 } from '@nestjs/common/constants';
 import { RouteParamtypes } from '@nestjs/common/enums/route-paramtypes.enum';
-import { ModulesContainer } from '@nestjs/core';
+import { MetadataScanner, ModulesContainer } from '@nestjs/core';
 import { getMetadataStorage } from 'class-validator';
 import { IS_PUBLIC_KEY } from '../../src/shared/decorators/public.decorator';
 import { TENANT_OPTIONAL_KEY } from '../../src/shared/decorators/tenant-optional.decorator';
@@ -36,6 +36,8 @@ export type DiscoveredEndpoint = Omit<DiscoveredRoute, 'method'> & {
   bodyFields: string[] | null;
   /** The body is a class DTO validated by the global ValidationPipe. */
   bodyDto: boolean;
+  /** That class, when there is one. */
+  bodyType: Type<object> | null;
   /** Query properties the handler reads or validates. */
   queryFields: string[];
 };
@@ -68,7 +70,7 @@ function describeInputs(
   handlerName: string,
 ): Pick<
   DiscoveredEndpoint,
-  'readsBody' | 'bodyFields' | 'bodyDto' | 'queryFields'
+  'readsBody' | 'bodyFields' | 'bodyDto' | 'bodyType' | 'queryFields'
 > {
   const args = (Reflect.getMetadata(
     ROUTE_ARGS_METADATA,
@@ -84,6 +86,7 @@ function describeInputs(
   let readsBody = false;
   let bodyShapeKnown = false;
   let bodyDto = false;
+  let bodyType: Type<object> | null = null;
   const bodyFields = new Set<string>();
   const queryFields = new Set<string>();
 
@@ -100,7 +103,10 @@ function describeInputs(
         : validatedProperties(paramTypes[argument.index]);
       if (fields.length > 0) {
         bodyShapeKnown = true;
-        bodyDto = bodyDto || name === null;
+        if (name === null) {
+          bodyDto = true;
+          bodyType = paramTypes[argument.index] as Type<object>;
+        }
         fields.forEach((field) => bodyFields.add(field));
       }
     } else if (type === Number(RouteParamtypes.QUERY)) {
@@ -114,6 +120,7 @@ function describeInputs(
     readsBody,
     bodyFields: bodyShapeKnown ? [...bodyFields].sort() : null,
     bodyDto,
+    bodyType,
     queryFields: [...queryFields].sort(),
   };
 }
@@ -125,6 +132,15 @@ const HTTP_METHODS = new Map<RequestMethod, HttpMethod>([
   [RequestMethod.PATCH, 'PATCH'],
   [RequestMethod.DELETE, 'DELETE'],
 ]);
+
+const scanner = new MetadataScanner();
+
+/**
+ * Os métodos do controller, com os que ele herda. O Nest publica as rotas
+ * herdadas; deixá-las de fora escondia delas os testes que usam esta lista.
+ */
+const handlerNames = (prototype: object) =>
+  scanner.getAllMethodNames(prototype);
 
 function firstPath(value: unknown): string {
   if (Array.isArray(value)) {
@@ -176,7 +192,7 @@ export function discoverParameterlessGetRoutes(
       );
       const prototype = controller.prototype as Record<string, unknown>;
 
-      for (const handlerName of Object.getOwnPropertyNames(prototype)) {
+      for (const handlerName of handlerNames(prototype)) {
         const handler = prototype[handlerName];
         if (typeof handler !== 'function') {
           continue;
@@ -245,7 +261,7 @@ export function discoverEndpoints(app: INestApplication): DiscoveredEndpoint[] {
       );
       const prototype = controller.prototype as Record<string, unknown>;
 
-      for (const handlerName of Object.getOwnPropertyNames(prototype)) {
+      for (const handlerName of handlerNames(prototype)) {
         const handler = prototype[handlerName];
         if (typeof handler !== 'function') {
           continue;

@@ -36,7 +36,7 @@ export class CreateToolDto {
 
   @IsBoolean()
   @IsOptional()
-  status?: boolean = true;
+  status?: boolean;
 
   @IsOptional()
   @IsEmpty({

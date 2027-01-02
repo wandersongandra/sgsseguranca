@@ -16,5 +16,5 @@ export class CreateProfileDto {
 
   @IsBoolean()
   @IsOptional()
-  status?: boolean = true;
+  status?: boolean;
 }

@@ -2,8 +2,10 @@ import {
   IsBoolean,
   IsEmpty,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
   IsString,
+  Min,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { sanitizePlainTextTransform } from '../../../shared/utils/plain-text-sanitizer.util';
@@ -28,6 +30,8 @@ export class CreateMachineDto {
   @IsOptional()
   placa?: string;
 
+  @IsNumber()
+  @Min(0)
   @IsOptional()
   horimetro_atual?: number;
 
@@ -45,7 +49,7 @@ export class CreateMachineDto {
 
   @IsBoolean()
   @IsOptional()
-  status?: boolean = true;
+  status?: boolean;
 
   @IsOptional()
   @IsEmpty({

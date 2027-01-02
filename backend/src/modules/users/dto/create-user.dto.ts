@@ -130,7 +130,7 @@ export class CreateUserDto {
   })
   @IsBoolean({ message: ValidationMessages.IS_BOOLEAN('Status') })
   @IsOptional()
-  status?: boolean = true;
+  status?: boolean;
 
   @ApiPropertyOptional({
     description:

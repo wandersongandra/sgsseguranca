@@ -42,7 +42,7 @@ export class CreateSiteDto {
 
   @IsBoolean()
   @IsOptional()
-  status?: boolean = true;
+  status?: boolean;
 
   @IsOptional()
   @IsEmpty({
