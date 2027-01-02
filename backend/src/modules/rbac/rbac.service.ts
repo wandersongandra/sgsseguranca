@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { User } from '../users/entities/user.entity';
 import { PermissionEntity } from './entities/permission.entity';
 import { RolePermissionEntity } from './entities/role-permission.entity';
@@ -371,26 +371,31 @@ export class RbacService {
     return this.invalidateUsersAccess(userIds);
   }
 
+  /**
+   * Grava o papel na transação de quem salva o usuário. Depois do commit, quem
+   * chama descarta o acesso guardado com `invalidateUserAccess`.
+   */
   async syncUserRoleFromProfileName(
+    manager: EntityManager,
     userId: string,
     profileName?: string | null,
   ): Promise<void> {
-    if (!userId) {
-      return;
-    }
-
     const roleName = this.resolveCanonicalRoleName(profileName);
-    await this.userRolesRepository.query(
+    // O papel de destino fica de fora do DELETE. Apagar e inserir no mesmo
+    // comando perdia o papel quando ele não mudava: o INSERT encontrava a linha
+    // antiga, não fazia nada, e em seguida ela era apagada.
+    await manager.query(
       `
-        WITH removed AS (
-          DELETE FROM user_roles
-          WHERE user_id = $1::uuid
-        ),
-        target_role AS (
+        WITH target_role AS (
           SELECT id
           FROM roles
           WHERE name = $2
           LIMIT 1
+        ),
+        removed AS (
+          DELETE FROM user_roles
+          WHERE user_id = $1::uuid
+            AND role_id NOT IN (SELECT id FROM target_role)
         )
         INSERT INTO user_roles (user_id, role_id)
         SELECT $1::uuid, id
@@ -399,7 +404,6 @@ export class RbacService {
       `,
       [userId, roleName],
     );
-    await this.invalidateUserAccess(userId);
   }
 
   private async getFallbackAccessFromProfile(
