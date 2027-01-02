@@ -137,6 +137,7 @@ import {
   SummaryMetaCard,
   WizardMetric,
 } from "./AprFormPresentation";
+import { showApiError } from "@/lib/error-handler";
 
 const SignatureModal = dynamic(
   () =>
@@ -1938,7 +1939,7 @@ export function AprForm({ id }: AprFormProps) {
       });
     } catch (error) {
       logger.error("Erro na análise do SGS:", error);
-      toast.error("Não foi possível realizar a análise no momento.");
+      showApiError(error, "Não foi possível realizar a análise no momento.");
     } finally {
       setAnalyzing(false);
     }

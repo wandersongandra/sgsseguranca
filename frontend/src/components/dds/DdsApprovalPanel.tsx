@@ -15,6 +15,7 @@ import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { useApprovalWorkflow } from "@/hooks/useApprovalWorkflow";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { logger } from "@/lib/logger";
+import { showApiError } from "@/lib/error-handler";
 
 type DdsApprovalPanelProps = {
   dds: Dds | null;
@@ -116,7 +117,7 @@ export function DdsApprovalPanel({
       setFlow(await ddsService.getApprovalFlow(ddsId));
     } catch (error) {
       logger.error("Erro ao carregar aprovações DDS:", error);
-      toast.error("Não foi possível carregar o fluxo de aprovação do DDS.");
+      showApiError(error, "Não foi possível carregar o fluxo de aprovação do DDS.");
     } finally {
       setLoading(false);
     }

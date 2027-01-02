@@ -51,6 +51,7 @@ import type {
   AprWorkflowEvidenceItem,
   AprWorkflowVersionHistoryItem,
 } from "./useAprPdfWorkflow";
+import { showApiError } from "@/lib/error-handler";
 
 type AprInitialDataUser = Pick<User, "company_id" | "profile"> & {
   company_id?: string | null;
@@ -237,7 +238,7 @@ export function useAprInitialData({
           } catch (error) {
             if (!cancelled) {
               logger.error("Erro ao carregar a APR:", error);
-              toast.error("Erro ao carregar dados para o formulário.");
+              showApiError(error, "Erro ao carregar dados para o formulário.");
               setLoadFailed(true);
               setLoadingTimeline(false);
             }
@@ -544,7 +545,7 @@ export function useAprInitialData({
       } catch (error) {
         if (!cancelled) {
           logger.error("Erro ao carregar dados:", error);
-          toast.error("Erro ao carregar dados para o formulário.");
+          showApiError(error, "Erro ao carregar dados para o formulário.");
         }
       } finally {
         if (cancelled) {

@@ -58,6 +58,7 @@ import {
   toMedicalExamInputDateValue,
 } from '@/lib/medical-exams/date';
 import { formatCountLabel } from '@/lib/count-label';
+import { showApiError } from '@/lib/error-handler';
 
 type FormState = {
   user_id: string;
@@ -196,7 +197,7 @@ export default function MedicalExamsPage() {
       if (!isLatest()) return;
       logger.error('Erro ao carregar exames médicos:', error);
       setLoadError('Não foi possível carregar o monitor de exames médicos.');
-      toast.error('Erro ao carregar exames médicos.');
+      showApiError(error, 'Erro ao carregar exames médicos.');
     } finally {
       if (isLatest()) setLoading(false);
     }
@@ -260,7 +261,7 @@ export default function MedicalExamsPage() {
           return;
         }
         logger.error('Erro ao carregar colaboradores para exames médicos:', error);
-        toast.error('Não foi possível carregar a lista de colaboradores.');
+        showApiError(error, 'Não foi possível carregar a lista de colaboradores.');
       })
       .finally(() => {
         if (requestId === usersRequestRef.current) {
@@ -373,7 +374,7 @@ export default function MedicalExamsPage() {
       void loadSummary();
     } catch (error) {
       logger.error('Erro ao salvar exame médico:', error);
-      toast.error('Erro ao salvar exame.');
+      showApiError(error, 'Erro ao salvar exame.');
     } finally {
       setSaving(false);
     }
@@ -390,7 +391,7 @@ export default function MedicalExamsPage() {
       void loadSummary();
     } catch (error) {
       logger.error('Erro ao excluir exame médico:', error);
-      toast.error('Erro ao excluir exame.');
+      showApiError(error, 'Erro ao excluir exame.');
     } finally {
       setDeleting(false);
     }

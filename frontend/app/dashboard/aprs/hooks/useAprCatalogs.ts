@@ -22,6 +22,7 @@ import { companiesService, type Company } from "@/services/companiesService";
 
 import type { AprFormData } from "../components/aprForm.schema";
 import { dedupeById, isUuidLike } from "../components/aprFormUtils";
+import { showApiError } from "@/lib/error-handler";
 
 type AprCatalogUser = Pick<User, "id" | "company_id" | "site_id"> & {
   id?: string | null;
@@ -116,7 +117,7 @@ export function useAprCatalogs({
       } catch (error) {
         if (cancelled) return;
         logger.error("Erro ao carregar empresas para a APR:", error);
-        toast.error("Não foi possível carregar a lista de empresas.");
+        showApiError(error, "Não foi possível carregar a lista de empresas.");
       }
     }
 
@@ -208,7 +209,7 @@ export function useAprCatalogs({
           "Erro inesperado ao carregar catálogos operacionais da APR:",
           error,
         );
-        toast.error("Erro ao carregar catálogos operacionais da APR.");
+        showApiError(error, "Erro ao carregar catálogos operacionais da APR.");
       }
     }
 
@@ -297,7 +298,7 @@ export function useAprCatalogs({
           "Erro inesperado ao carregar catálogos de apoio da APR:",
           error,
         );
-        toast.error("Erro ao carregar catálogos de apoio da APR.");
+        showApiError(error, "Erro ao carregar catálogos de apoio da APR.");
       }
     }
 

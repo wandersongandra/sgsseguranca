@@ -40,6 +40,7 @@ import { useAuth } from "@/context/AuthContext";
 import { Permission } from "@/lib/permissions";
 import { runWithMutationLock } from "@/lib/mutation-lock";
 import { formatCountLabel } from "@/lib/count-label";
+import { showApiError } from "@/lib/error-handler";
 
 const SendMailModal = dynamic(
   () =>
@@ -101,7 +102,7 @@ export function ChecklistModelsView({
       setLastPage(response.lastPage);
     } catch (error) {
       logger.error("Erro ao carregar modelos:", error);
-      toast.error("Não foi possível carregar os modelos de checklist.");
+      showApiError(error, "Não foi possível carregar os modelos de checklist.");
     } finally {
       setLoading(false);
     }
@@ -132,7 +133,7 @@ export function ChecklistModelsView({
         toast.success("Modelo excluído com sucesso!");
       } catch (error) {
         logger.error("Erro ao excluir modelo:", error);
-        toast.error("Erro ao excluir modelo.");
+        showApiError(error, "Erro ao excluir modelo.");
       }
     });
   }
@@ -153,7 +154,7 @@ export function ChecklistModelsView({
       await loadModels();
     } catch (error) {
       logger.error("Erro ao sincronizar os modelos padrão:", error);
-      toast.error("Não foi possível sincronizar os modelos padrão.");
+      showApiError(error, "Não foi possível sincronizar os modelos padrão.");
     } finally {
       setBootstrapping(false);
     }
@@ -178,7 +179,7 @@ export function ChecklistModelsView({
       }
     } catch (error) {
       logger.error("Erro ao enviar e-mail:", error);
-      toast.error("Erro ao enviar e-mail.");
+      showApiError(error, "Erro ao enviar e-mail.");
     } finally {
       setPrintingId(null);
     }

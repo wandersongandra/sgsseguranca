@@ -8,6 +8,7 @@ import { useAuth } from '@/context/AuthContext';
 import { Permission } from '@/lib/permissions';
 import { ptsService } from '@/services/ptsService';
 import { toast } from 'sonner';
+import { showApiError } from '@/lib/error-handler';
 
 const SignatureModal = dynamic(
   () => import('@/components/SignatureModal').then((module) => module.SignatureModal),
@@ -49,8 +50,8 @@ export function PtSignatureActions({
       setShowSignModal(false);
       onSignatureSaved();
       toast.success('Assinatura registrada com sucesso.');
-    } catch {
-      toast.error('Erro ao registrar assinatura.');
+    } catch (error) {
+      showApiError(error, 'Erro ao registrar assinatura.');
     } finally {
       signatureSaveLockRef.current = false;
     }

@@ -9,7 +9,7 @@ import {
   type AprPdfAccessResponse,
 } from "@/services/aprsService";
 import { openUrlInNewTab } from "@/lib/print-utils";
-import { extractApiErrorMessage, handleApiError } from "@/lib/error-handler";
+import { extractApiErrorMessage, handleApiError, showApiError } from "@/lib/error-handler";
 import { logger } from "@/lib/logger";
 import { fetchGovernedPdfBlob } from "@/lib/pdf/fetchGovernedPdfBlob";
 import { resolveAprPdfAccess } from "@/lib/pdf/aprGovernedPdfAccess";
@@ -159,7 +159,7 @@ export function useAprWorkflowActions({
       toast.success("Sugestões de controles aplicadas nas linhas de risco.");
     } catch (error) {
       logger.error("Erro ao sugerir controles:", error);
-      toast.error("Não foi possível gerar sugestões de controles.");
+      showApiError(error, "Não foi possível gerar sugestões de controles.");
     } finally {
       setSuggestingControls(false);
     }
@@ -342,7 +342,7 @@ export function useAprWorkflowActions({
       );
     } catch (error) {
       logger.error("Erro ao abrir PDF governado da APR:", error);
-      toast.error("Não foi possível abrir o PDF final governado.");
+      showApiError(error, "Não foi possível abrir o PDF final governado.");
     }
   }, [
     currentApr,
@@ -361,7 +361,7 @@ export function useAprWorkflowActions({
       navigateToApr(newApr.id);
     } catch (error) {
       logger.error("Erro ao criar nova versão:", error);
-      toast.error("Não foi possível criar nova versão.");
+      showApiError(error, "Não foi possível criar nova versão.");
     } finally {
       setCreatingVersion(false);
     }
@@ -376,7 +376,7 @@ export function useAprWorkflowActions({
       toast.success("Comparação de versões concluída.");
     } catch (error) {
       logger.error("Erro ao comparar versões:", error);
-      toast.error("Não foi possível comparar as versões.");
+      showApiError(error, "Não foi possível comparar as versões.");
     } finally {
       setComparing(false);
     }
@@ -473,7 +473,7 @@ export function useAprWorkflowActions({
       toast.success("Evidência enviada com hash de integridade.");
     } catch (error) {
       logger.error("Erro ao enviar evidência:", error);
-      toast.error("Falha ao enviar evidência.");
+      showApiError(error, "Falha ao enviar evidência.");
     } finally {
       setUploadingEvidence(false);
     }

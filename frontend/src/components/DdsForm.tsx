@@ -27,10 +27,7 @@ import { isAiEnabled } from "@/lib/featureFlags";
 import { logger } from "@/lib/logger";
 import { SignatureModal } from "../../app/dashboard/checklists/components/SignatureModal";
 import { DdsThemeLibraryModal } from "./DdsThemeLibraryModal";
-import {
-  extractApiErrorMessage,
-  getFormErrorMessage,
-} from "@/lib/error-handler";
+import { extractApiErrorMessage, getFormErrorMessage, showApiError } from "@/lib/error-handler";
 import { selectedTenantStore } from "@/lib/selectedTenantStore";
 import { sessionStore } from "@/lib/sessionStore";
 import {
@@ -298,7 +295,7 @@ export function DdsForm({ id }: DdsFormProps) {
       window.open(url, "_blank", "noopener,noreferrer");
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (err) {
-      toast.error("Não foi possível gerar a prévia do PDF.");
+      showApiError(err, "Não foi possível gerar a prévia do PDF.");
       logger.error("handlePreviewPdf:", err);
     } finally {
       setPreviewLoading(false);
@@ -991,7 +988,7 @@ export function DdsForm({ id }: DdsFormProps) {
       }
     } catch (error) {
       logger.error("Erro ao processar fotos da equipe:", error);
-      toast.error("Não foi possível processar uma ou mais fotos.");
+      showApiError(error, "Não foi possível processar uma ou mais fotos.");
     } finally {
       event.target.value = "";
     }

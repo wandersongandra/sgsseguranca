@@ -54,7 +54,7 @@ import { canPreviewArrPdf, resolveArrPdfAccess } from './governedPdfAccess';
 import { openPdfForPrint, openUrlInNewTab } from '@/lib/print-utils';
 import { buildPdfFilename } from '@/lib/pdf-system/core/format';
 import { cn } from '@/lib/utils';
-import { getFormErrorMessage } from '@/lib/error-handler';
+import { getFormErrorMessage, showApiError } from '@/lib/error-handler';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Permission } from '@/lib/permissions';
 import { safeFormatDate } from '@/lib/date/safeFormat';
@@ -138,7 +138,7 @@ const timerRef = useRef<number | undefined>(undefined);
     } catch (error) {
       if (!isLatest()) return;
       setLoadError('Não foi possível carregar a lista de ARRs.');
-      toast.error('Erro ao carregar Análises de Risco Rápida.');
+      showApiError(error, 'Erro ao carregar Análises de Risco Rápida.');
       logger.error(error);
     } finally {
       if (isLatest()) setLoading(false);
@@ -296,7 +296,7 @@ useEffect(() => {
       setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000);
     } catch (error) {
       logger.error(error);
-      toast.error('Não foi possível gerar o PDF para impressão.');
+      showApiError(error, 'Não foi possível gerar o PDF para impressão.');
     } finally {
       setBusyArrId((current) => (current === arr.id ? null : current));
     }
@@ -383,7 +383,7 @@ useEffect(() => {
       await loadArrs();
     } catch (error) {
       logger.error(error);
-      toast.error('Não foi possível excluir o registro.');
+      showApiError(error, 'Não foi possível excluir o registro.');
     } finally {
       setBusyArrId((current) => (current === id ? null : current));
     }
@@ -406,7 +406,7 @@ useEffect(() => {
       toast.success(`Status atualizado para "${ARR_STATUS_LABEL[updated.status]}".`);
     } catch (error) {
       logger.error(error);
-      toast.error('Não foi possível atualizar o status.');
+      showApiError(error, 'Não foi possível atualizar o status.');
     } finally {
       setBusyArrId((current) => (current === arr.id ? null : current));
     }

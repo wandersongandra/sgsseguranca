@@ -10,6 +10,7 @@ import { selectedTenantStore } from '@/lib/selectedTenantStore';
 import { mergeSelectedRemovedOption } from '@/lib/removedCatalogOptions';
 import type { UseFormGetValues } from 'react-hook-form';
 import type { DidFormData } from './didForm.schema';
+import { showApiError } from '@/lib/error-handler';
 
 type UseDidCatalogsOptions = {
   selectedCompanyId: string;
@@ -184,7 +185,7 @@ export function useDidCatalogs({
         }
         setUsers([]);
         logger.error('Erro ao carregar catálogo de pessoas do DID:', error);
-        toast.error('Não foi possível carregar a equipe disponível para o DID.');
+        showApiError(error, 'Não foi possível carregar a equipe disponível para o DID.');
       }
     }
 

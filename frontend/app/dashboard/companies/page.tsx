@@ -22,6 +22,7 @@ import {
   catalogMobileActionClassName,
 } from '../components/CatalogMobileCard';
 import { formatCountLabel } from '@/lib/count-label';
+import { showApiError } from '@/lib/error-handler';
 
 type AccountStatusTone = 'success' | 'primary' | 'warning' | 'danger' | 'neutral';
 
@@ -90,7 +91,7 @@ export default function CompaniesPage() {
       if (seq !== requestSeqRef.current) return;
       logger.error('Erro ao carregar empresas:', error);
       setLoadError('Não foi possível carregar a lista de empresas.');
-      toast.error('Erro ao carregar lista de empresas.');
+      showApiError(error, 'Erro ao carregar lista de empresas.');
     } finally {
       if (seq === requestSeqRef.current) setLoading(false);
     }
@@ -114,7 +115,7 @@ export default function CompaniesPage() {
       void loadCompanies();
     } catch (error) {
       logger.error('Erro ao excluir empresa:', error);
-      toast.error('Erro ao excluir empresa. Verifique dependências e tente novamente.');
+      showApiError(error, 'Erro ao excluir empresa. Verifique dependências e tente novamente.');
     } finally {
       setDeleteLoading(false);
     }

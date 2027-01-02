@@ -41,6 +41,7 @@ import { logger } from '@/lib/logger';
 import api from '@/lib/api';
 import { selectedTenantStore } from '@/lib/selectedTenantStore';
 import { siteStore } from '@/lib/siteStore';
+import { showApiError } from '@/lib/error-handler';
 
 /**
  * O link de download é assinado e de uso único, vinculado à sessão que o
@@ -215,7 +216,7 @@ function StoredFilesPanelComponent({
       } catch (error) {
         if (requestId === requestSequenceRef.current) {
           logger.error('Erro ao carregar arquivos do storage:', error);
-          toast.error('Erro ao carregar arquivos salvos.');
+          showApiError(error, 'Erro ao carregar arquivos salvos.');
         }
       } finally {
         if (mounted && requestId === requestSequenceRef.current) {
@@ -249,7 +250,7 @@ function StoredFilesPanelComponent({
         URL.revokeObjectURL(objectUrl);
       } catch (error) {
         logger.error('Erro ao abrir PDF:', error);
-        toast.error('Não foi possível abrir o PDF.');
+        showApiError(error, 'Não foi possível abrir o PDF.');
       }
     },
     [getPdfAccess],
@@ -261,7 +262,7 @@ function StoredFilesPanelComponent({
       toast.success('Caminho da pasta copiado.');
     } catch (error) {
       logger.error('Erro ao copiar caminho:', error);
-      toast.error('Não foi possível copiar o caminho.');
+      showApiError(error, 'Não foi possível copiar o caminho.');
     }
   }, []);
 
@@ -276,7 +277,7 @@ function StoredFilesPanelComponent({
         toast.success('Link do PDF copiado.');
       } catch (error) {
         logger.error('Erro ao copiar link:', error);
-        toast.error('Não foi possível copiar o link do PDF.');
+        showApiError(error, 'Não foi possível copiar o link do PDF.');
       }
     },
     [getPdfAccess],
@@ -304,7 +305,7 @@ function StoredFilesPanelComponent({
       } catch (error) {
         printWindow?.close();
         logger.error('Erro ao imprimir PDF arquivado:', error);
-        toast.error('Não foi possível abrir o PDF para impressão.');
+        showApiError(error, 'Não foi possível abrir o PDF para impressão.');
       }
     },
     [getPdfAccess],
@@ -375,7 +376,7 @@ function StoredFilesPanelComponent({
       toast.success('Pacote semanal gerado com sucesso.');
     } catch (error) {
       logger.error('Erro ao baixar pacote semanal:', error);
-      toast.error('Não foi possível gerar o pacote semanal.');
+      showApiError(error, 'Não foi possível gerar o pacote semanal.');
     }
   }, [companyId, downloadWeeklyBundle, parsedWeek, parsedYear, title]);
 
@@ -406,7 +407,7 @@ function StoredFilesPanelComponent({
     } catch (error) {
       printWindow?.close();
       logger.error('Erro ao imprimir pacote semanal:', error);
-      toast.error('Não foi possível abrir o pacote semanal para impressão.');
+      showApiError(error, 'Não foi possível abrir o pacote semanal para impressão.');
     }
   }, [companyId, downloadWeeklyBundle, parsedWeek, parsedYear]);
 

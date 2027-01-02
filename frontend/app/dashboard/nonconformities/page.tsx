@@ -68,6 +68,7 @@ import {
 import { selectedTenantStore } from "@/lib/selectedTenantStore";
 import { sessionStore } from "@/lib/sessionStore";
 import { formatCountLabel } from "@/lib/count-label";
+import { showApiError } from "@/lib/error-handler";
 
 const SendMailModal = dynamic(
   () =>
@@ -278,7 +279,7 @@ export default function NonConformitiesPage() {
       }
       logger.error("Erro ao carregar não conformidades:", error);
       setLoadError("Não foi possível carregar a lista de não conformidades.");
-      toast.error("Erro ao carregar não conformidades");
+      showApiError(error, "Erro ao carregar não conformidades");
     } finally {
       if (
         isLatest() &&
@@ -436,7 +437,7 @@ export default function NonConformitiesPage() {
       );
     } catch (error) {
       logger.error("Erro ao preparar e-mail:", error);
-      toast.error("Erro ao preparar o documento para envio.");
+      showApiError(error, "Erro ao preparar o documento para envio.");
     }
   };
 

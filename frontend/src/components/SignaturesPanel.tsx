@@ -16,6 +16,7 @@ import {
   ModalHeader,
 } from './ui/modal-frame';
 import { formatCountLabel } from '@/lib/count-label';
+import { showApiError } from '@/lib/error-handler';
 
 const TYPE_LABEL: Record<string, string> = {
   digital: 'Digital (Desenho)',
@@ -75,8 +76,8 @@ export function SignaturesPanel({ isOpen, onClose, documentId, documentType }: S
       .then((nextSignatures) => {
         if (active) setSignatures(nextSignatures);
       })
-      .catch(() => {
-        if (active) toast.error('Erro ao carregar assinaturas');
+      .catch((error: unknown) => {
+        if (active) showApiError(error, 'Erro ao carregar assinaturas');
       })
       .finally(() => {
         if (active) setLoading(false);

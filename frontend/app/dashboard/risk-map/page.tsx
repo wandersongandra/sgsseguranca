@@ -12,6 +12,7 @@ import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/ca
 import { LazyChart } from '@/components/LazyChart';
 import { useCachedFetch } from '@/hooks/useCachedFetch';
 import { CACHE_KEYS } from '@/lib/cache/cacheKeys';
+import { showApiError } from '@/lib/error-handler';
 
 const RISK_MAP_CACHE_TTL_MS = 60_000;
 const SITES_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -114,8 +115,8 @@ export default function RiskMapPage() {
       .then((res) => {
         setSites(res.data);
       })
-      .catch(() => {
-        toast.error('Não foi possível carregar a lista de obras.');
+      .catch((error: unknown) => {
+        showApiError(error, 'Não foi possível carregar a lista de obras.');
       });
   }, [sitesLookupCache]);
 

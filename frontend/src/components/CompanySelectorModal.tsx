@@ -9,6 +9,7 @@ import { Input } from './ui/input';
 import { Button } from './ui/button';
 import { StatusPill } from './ui/status-pill';
 import { ModalBody, ModalFooter, ModalFrame, ModalHeader } from './ui/modal-frame';
+import { showApiError } from '@/lib/error-handler';
 
 interface Props {
   open: boolean;
@@ -55,11 +56,11 @@ export default function CompanySelectorModal({
         setCompanies(response);
         setLoadFailed(false);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (cancelled) return;
         setCompanies([]);
         setLoadFailed(true);
-        toast.error('Não foi possível carregar a lista de empresas.');
+        showApiError(error, 'Não foi possível carregar a lista de empresas.');
       })
       .finally(() => {
         if (!cancelled) {

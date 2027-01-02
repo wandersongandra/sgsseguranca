@@ -19,6 +19,7 @@ import { ResponsiveDataList } from '@/components/ui/responsive-data-list';
 import { CatalogMobileCard, catalogMobileActionClassName } from '../components/CatalogMobileCard';
 import { runWithMutationLock } from '@/lib/mutation-lock';
 import { formatCountLabel } from '@/lib/count-label';
+import { showApiError } from '@/lib/error-handler';
 
 export default function MachinesPage() {
   const [machines, setMachines] = useState<Machine[]>([]);
@@ -58,7 +59,7 @@ export default function MachinesPage() {
       if (!isLatest()) return;
       logger.error('Erro ao carregar máquinas:', error);
       setLoadError('Não foi possível carregar a lista de máquinas.');
-      toast.error('Erro ao carregar lista de máquinas.');
+      showApiError(error, 'Erro ao carregar lista de máquinas.');
     } finally {
       if (isLatest()) setLoading(false);
     }
@@ -84,7 +85,7 @@ export default function MachinesPage() {
         void loadMachines();
       } catch (error) {
         logger.error('Erro ao excluir máquina:', error);
-        toast.error('Erro ao excluir máquina. Verifique dependências e tente novamente.');
+        showApiError(error, 'Erro ao excluir máquina. Verifique dependências e tente novamente.');
       }
     });
   }

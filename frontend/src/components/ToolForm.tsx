@@ -11,7 +11,7 @@ import * as z from 'zod';
 import { ArrowLeft, Save } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
-import { getFormErrorMessage } from '@/lib/error-handler';
+import { getFormErrorMessage, showApiError } from '@/lib/error-handler';
 import { logger } from '@/lib/logger';
 import { cn } from '@/lib/utils';
 import { PageHeader } from '@/components/layout';
@@ -80,7 +80,7 @@ export function ToolForm({ id }: ToolFormProps) {
         }
       } catch (error) {
         logger.error('Erro ao carregar dados:', error);
-        toast.error('Erro ao carregar dados para o formulário.');
+        showApiError(error, 'Erro ao carregar dados para o formulário.');
         router.push('/dashboard/tools');
       } finally {
         setFetching(false);
@@ -113,7 +113,7 @@ export function ToolForm({ id }: ToolFormProps) {
         fallback: 'Erro ao salvar ferramenta. Tente novamente.',
       });
       setSubmitError(errorMessage);
-      toast.error('Erro ao salvar ferramenta. Verifique os dados e tente novamente.');
+      showApiError(error, 'Erro ao salvar ferramenta. Verifique os dados e tente novamente.');
     } finally {
       setLoading(false);
     }

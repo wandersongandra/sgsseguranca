@@ -65,6 +65,7 @@ import { useAuth } from "@/context/AuthContext";
 import { Permission } from "@/lib/permissions";
 import { TrainingMobileCard } from "./TrainingMobileCard";
 import { formatCountLabel } from "@/lib/count-label";
+import { showApiError } from "@/lib/error-handler";
 const SendMailModal = dynamic(
   () =>
     import("@/components/SendMailModal").then((module) => module.SendMailModal),
@@ -142,7 +143,7 @@ const timerRef = useRef<number | undefined>(undefined);
       if (!isLatest()) return;
       logger.error("Erro ao carregar treinamentos:", error);
       setLoadError("Não foi possível carregar o monitor de treinamentos.");
-      toast.error("Não foi possível carregar os treinamentos.");
+      showApiError(error, "Não foi possível carregar os treinamentos.");
     } finally {
       if (isLatest()) setLoading(false);
     }
@@ -206,7 +207,7 @@ useEffect(() => {
       void loadBlockingUsers();
     } catch (error) {
       logger.error("Erro ao notificar vencimentos:", error);
-      toast.error("Não foi possível enviar alertas automáticos.");
+      showApiError(error, "Não foi possível enviar alertas automáticos.");
     }
   }, [loadBlockingUsers, loadExpirySummary, loadTrainings]);
 
@@ -314,7 +315,7 @@ useEffect(() => {
       void loadBlockingUsers();
     } catch (error) {
       logger.error("Erro ao excluir treinamento:", error);
-      toast.error("Erro ao excluir treinamento.");
+      showApiError(error, "Erro ao excluir treinamento.");
     } finally {
       setDeleting(false);
     }

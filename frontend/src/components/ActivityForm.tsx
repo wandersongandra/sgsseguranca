@@ -11,7 +11,7 @@ import * as z from 'zod';
 import { ArrowLeft, Save } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
-import { getFormErrorMessage } from '@/lib/error-handler';
+import { getFormErrorMessage, showApiError } from '@/lib/error-handler';
 import { logger } from '@/lib/logger';
 import { PageHeader } from '@/components/layout';
 import { InlineLoadingState } from '@/components/ui/state';
@@ -92,7 +92,7 @@ export function ActivityForm({ id }: ActivityFormProps) {
         }
       } catch (error) {
         logger.error('Erro ao carregar dados:', error);
-        toast.error('Erro ao carregar dados do formulário.');
+        showApiError(error, 'Erro ao carregar dados do formulário.');
         if (id) router.push('/dashboard/activities');
       } finally {
         setFetching(false);
@@ -125,7 +125,7 @@ export function ActivityForm({ id }: ActivityFormProps) {
         fallback: 'Erro ao salvar atividade. Tente novamente.',
       });
       setSubmitError(errorMessage);
-      toast.error('Erro ao salvar atividade. Verifique os dados e tente novamente.');
+      showApiError(error, 'Erro ao salvar atividade. Verifique os dados e tente novamente.');
     } finally {
       setLoading(false);
     }

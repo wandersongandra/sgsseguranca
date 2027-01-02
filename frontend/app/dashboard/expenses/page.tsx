@@ -14,7 +14,7 @@ import { ListPageLayout, type MetricItem } from '@/components/layout';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
-import { extractApiErrorMessage } from '@/lib/error-handler';
+import { extractApiErrorMessage, showApiError } from '@/lib/error-handler';
 import { Permission } from '@/lib/permissions';
 import { selectedTenantStore } from '@/lib/selectedTenantStore';
 import { sessionStore } from '@/lib/sessionStore';
@@ -139,7 +139,7 @@ export default function ExpensesPage() {
       if (!isLatest()) return;
       logger.error('Erro ao carregar despesas:', error);
       setLoadError('Não foi possível carregar o módulo de despesas.');
-      toast.error('Erro ao carregar despesas.');
+      showApiError(error, 'Erro ao carregar despesas.');
     } finally {
       if (isLatest()) setReportsLoading(false);
     }
@@ -164,7 +164,7 @@ export default function ExpensesPage() {
     } catch (error) {
       if (!isLatest()) return;
       logger.error('Erro ao carregar obras para despesas:', error);
-      toast.error('Não foi possível carregar as obras disponíveis.');
+      showApiError(error, 'Não foi possível carregar as obras disponíveis.');
       setSites([]);
     } finally {
       if (isLatest()) setSitesLoading(false);
@@ -201,7 +201,7 @@ export default function ExpensesPage() {
         }));
       } catch (error) {
         logger.error('Erro ao carregar responsáveis das despesas:', error);
-        toast.error('Não foi possível carregar os responsáveis das despesas.');
+        showApiError(error, 'Não foi possível carregar os responsáveis das despesas.');
         throw error;
       } finally {
         usersLoadPromiseRef.current = null;

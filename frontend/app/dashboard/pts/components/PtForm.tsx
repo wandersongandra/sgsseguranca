@@ -50,7 +50,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { isAiEnabled } from '@/lib/featureFlags';
 import { mergeSelectedRemovedOption } from '@/lib/removedCatalogOptions';
 import { cn } from '@/lib/utils';
-import { extractApiErrorMessage } from '@/lib/error-handler';
+import { extractApiErrorMessage, showApiError } from '@/lib/error-handler';
 import {
   getPtFocusLabel,
   isPtFocusTarget,
@@ -1175,7 +1175,7 @@ export function PtForm({ id }: PtFormProps) {
       } catch (error) {
         if (requestGeneration !== aprLinkGenerationRef.current) return;
         logger.error('Erro ao aplicar contexto da APR na PT:', error);
-        toast.error('Não foi possível aproveitar automaticamente o contexto da APR.');
+        showApiError(error, 'Não foi possível aproveitar automaticamente o contexto da APR.');
       }
     },
     [applyPtFlags, filteredAprs, methods, resolvePtRiskFlagsFromText, setValue],
@@ -1594,7 +1594,7 @@ export function PtForm({ id }: PtFormProps) {
       } catch (error) {
         if (!active) return;
         logger.error('Erro ao carregar dados:', error);
-        toast.error('Erro ao carregar dados para o formulário.');
+        showApiError(error, 'Erro ao carregar dados para o formulário.');
       } finally {
         if (active) {
           setPreApprovalHistoryLoading(false);
@@ -1992,7 +1992,7 @@ export function PtForm({ id }: PtFormProps) {
       });
     } catch (error) {
       logger.error('Erro na análise do SGS:', error);
-      toast.error('Não foi possível realizar a análise no momento.');
+      showApiError(error, 'Não foi possível realizar a análise no momento.');
     } finally {
       setAnalyzing(false);
     }

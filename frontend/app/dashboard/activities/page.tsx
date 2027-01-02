@@ -21,6 +21,7 @@ import {
   CatalogMobileCard,
   catalogMobileActionClassName,
 } from '../components/CatalogMobileCard';
+import { showApiError } from '@/lib/error-handler';
 
 const inputClassName =
   'w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-2.5 text-sm text-[var(--ds-color-text-primary)] motion-safe:transition-all motion-safe:duration-[var(--ds-motion-base)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]';
@@ -63,7 +64,7 @@ export default function ActivitiesPage() {
       if (!isLatest()) return;
       logger.error('Erro ao carregar atividades:', error);
       setLoadError('Não foi possível carregar a lista de atividades.');
-      toast.error('Erro ao carregar lista de atividades.');
+      showApiError(error, 'Erro ao carregar lista de atividades.');
     } finally {
       if (isLatest()) setLoading(false);
     }
@@ -89,7 +90,7 @@ export default function ActivitiesPage() {
         void loadActivities();
       } catch (error) {
         logger.error('Erro ao excluir atividade:', error);
-        toast.error('Erro ao excluir atividade. Verifique dependências e tente novamente.');
+        showApiError(error, 'Erro ao excluir atividade. Verifique dependências e tente novamente.');
       }
     });
   }

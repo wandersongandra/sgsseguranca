@@ -42,6 +42,7 @@ import {
   storeSophiePtDraft,
 } from '@/lib/sophie-draft-storage';
 import { safeToLocaleDateString } from '@/lib/date/safeFormat';
+import { showApiError } from '@/lib/error-handler';
 
 type PendingContext = {
   active: boolean;
@@ -460,7 +461,7 @@ export default function SstAgentPage() {
       router.push(`/dashboard/aprs/new?${params.toString()}`);
     } catch (error) {
       logger.error('Erro ao gerar APR assistida:', error);
-      toast.error('Não foi possível gerar a APR assistida agora.');
+      showApiError(error, 'Não foi possível gerar a APR assistida agora.');
     } finally {
       setCreatingAprDraft(false);
     }
@@ -516,7 +517,7 @@ export default function SstAgentPage() {
       router.push(`/dashboard/pts/new?${params.toString()}`);
     } catch (error) {
       logger.error('Erro ao gerar PT assistida:', error);
-      toast.error('Não foi possível gerar a PT assistida agora.');
+      showApiError(error, 'Não foi possível gerar a PT assistida agora.');
     } finally {
       setCreatingPtDraft(false);
     }
@@ -546,7 +547,7 @@ export default function SstAgentPage() {
       toast.success('Checklist criado pela SOPHIE com sucesso.');
     } catch (error) {
       logger.error('Erro ao criar checklist assistido:', error);
-      toast.error('Não foi possível criar o checklist assistido agora.');
+      showApiError(error, 'Não foi possível criar o checklist assistido agora.');
     } finally {
       setCreatingChecklist(false);
     }
@@ -574,7 +575,7 @@ export default function SstAgentPage() {
       toast.success('DDS criado pela SOPHIE com sucesso.');
     } catch (error) {
       logger.error('Erro ao criar DDS assistido:', error);
-      toast.error('Não foi possível criar o DDS assistido agora.');
+      showApiError(error, 'Não foi possível criar o DDS assistido agora.');
     } finally {
       setCreatingDds(false);
     }
@@ -632,7 +633,7 @@ export default function SstAgentPage() {
       router.push(`/dashboard/nonconformities/edit/${response.nonConformity.id}?assistant=sophie`);
     } catch (error) {
       logger.error('Erro ao criar NC assistida:', error);
-      toast.error('Não foi possível criar a não conformidade assistida agora.');
+      showApiError(error, 'Não foi possível criar a não conformidade assistida agora.');
     } finally {
       setCreatingNc(false);
     }
@@ -662,7 +663,7 @@ export default function SstAgentPage() {
       toast.success('Relatório mensal enfileirado pela SOPHIE.');
     } catch (error) {
       logger.error('Erro ao enfileirar relatório mensal:', error);
-      toast.error('Não foi possível enfileirar o relatório mensal agora.');
+      showApiError(error, 'Não foi possível enfileirar o relatório mensal agora.');
     } finally {
       setQueueingReport(false);
     }
@@ -682,7 +683,7 @@ export default function SstAgentPage() {
       toast.success('SOPHIE analisou a pendência selecionada.');
     } catch (error) {
       logger.error('Erro ao analisar pendência com a SOPHIE:', error);
-      toast.error('Não foi possível analisar a pendência com a SOPHIE agora.');
+      showApiError(error, 'Não foi possível analisar a pendência com a SOPHIE agora.');
     } finally {
       setAnalyzingPendingContext(false);
     }
