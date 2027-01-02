@@ -238,7 +238,8 @@ export default function DocumentPendenciesPage() {
   const beginSitesRequest = useLatestRequest();
   const loadSites = useCallback(async () => {
     const isLatest = beginSitesRequest();
-    if (!companyId) {
+    // Só o administrador geral escolhe empresa; os demais veem as obras da sua.
+    if (!companyId && isAdminGeral) {
       setSites([]);
       setSiteId("");
       return;
@@ -246,7 +247,9 @@ export default function DocumentPendenciesPage() {
 
     try {
       setLoadingSites(true);
-      const loadedSites = await sitesService.findAll(companyId);
+      const loadedSites = await sitesService.findAll(
+        companyId || undefined,
+      );
       if (!isLatest()) return;
       setSites(loadedSites);
     } catch (loadError) {
@@ -264,7 +267,7 @@ export default function DocumentPendenciesPage() {
     } finally {
       if (isLatest()) setLoadingSites(false);
     }
-  }, [beginSitesRequest, companyId]);
+  }, [beginSitesRequest, companyId, isAdminGeral]);
 
   const loadPendencies = useCallback(async (filters: PendencyQueryFilters) => {
     const requestId = ++requestSequenceRef.current;

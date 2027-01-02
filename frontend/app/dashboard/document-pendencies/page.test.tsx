@@ -348,6 +348,15 @@ describe("DocumentPendenciesPage", () => {
     ).toBeInTheDocument();
   }, 30000);
 
+  it("permite filtrar por obra sem ser administrador geral", async () => {
+    render(<DocumentPendenciesPage />);
+
+    expect(
+      await screen.findByRole("option", { name: "Obra Centro" }),
+    ).toBeInTheDocument();
+    expect(findAllSites).toHaveBeenCalledWith(undefined);
+  });
+
   it("runs resolve and retry actions from the operational table", async () => {
     const { default: DocumentPendenciesPage } = await import("./page");
 
