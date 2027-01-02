@@ -186,17 +186,24 @@ export class DashboardDocumentAvailabilityWarmupService
     return this.privilegedDb.withRequiredPrivilegedClient(
       'dashboard_warmup_companies',
       async (client) => {
-        const { rows } = await client.query<{ id: string }>(
-          `SELECT c.id FROM companies c
+        // Sem a marca, o banco esconde as sessões, e a ordem seria só por data.
+        await client.query('BEGIN READ ONLY');
+        await client.query("SET LOCAL app.is_super_admin = 'true'");
+        try {
+          const { rows } = await client.query<{ id: string }>(
+            `SELECT c.id FROM companies c
              LEFT JOIN user_sessions s ON s.company_id = c.id
                AND s.is_active AND s.revoked_at IS NULL AND s.expires_at > now()
             WHERE c.status AND c.deleted_at IS NULL
             GROUP BY c.id
             ORDER BY max(s.last_active) DESC NULLS LAST, c.created_at DESC
             LIMIT $1`,
-          [companyLimit],
-        );
-        return rows.map(({ id }) => id);
+            [companyLimit],
+          );
+          return rows.map(({ id }) => id);
+        } finally {
+          await client.query('ROLLBACK');
+        }
       },
     );
   }

@@ -93,7 +93,9 @@ describe('DashboardDocumentAvailabilityWarmupService', () => {
 
     await Promise.all([service.warm(), service.warm(), service.warm()]);
 
-    expect(query).toHaveBeenCalledTimes(1);
+    expect(
+      query.mock.calls.filter(([sql]) => String(sql).startsWith('SELECT')),
+    ).toHaveLength(1);
     expect(snapshotService.ensureSnapshotsAvailable).toHaveBeenCalledTimes(1);
   });
 
