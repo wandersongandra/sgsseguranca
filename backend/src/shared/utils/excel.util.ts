@@ -45,33 +45,6 @@ export function neutralizeExcelFormulaInjection<T>(value: T): T | string {
 }
 
 /**
- * Creates an Excel buffer from an array of key-value row objects.
- * Column headers are derived from the keys of the first row.
- */
-export async function jsonToExcelBuffer(
-  rows: Record<string, unknown>[],
-  sheetName: string,
-): Promise<Buffer> {
-  const workbook = new ExcelJS.Workbook();
-  const worksheet = workbook.addWorksheet(sheetName);
-
-  if (rows.length > 0) {
-    const keys = Object.keys(rows[0]);
-    worksheet.columns = keys.map((key) => ({ header: key, key, width: 20 }));
-    for (const row of rows) {
-      const safeRow: Record<string, unknown> = {};
-      for (const key of keys) {
-        safeRow[key] = neutralizeExcelFormulaInjection(row[key]);
-      }
-      worksheet.addRow(safeRow);
-    }
-  }
-
-  const arrayBuffer = await workbook.xlsx.writeBuffer();
-  return Buffer.from(arrayBuffer);
-}
-
-/**
  * Creates an Excel buffer from an array-of-arrays (AOA) structure,
  * supporting multiple sheets, column widths, and cell merges.
  */

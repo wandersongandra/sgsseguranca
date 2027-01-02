@@ -1,4 +1,5 @@
 import { QueryFailedError, Repository } from 'typeorm';
+import { excelExportQuery } from '../../../test/helpers/excel-export-query';
 import {
   BadRequestException,
   ConflictException,
@@ -2570,28 +2571,22 @@ describe('RdosService', () => {
   // ─── exportExcel ─────────────────────────────────────────────────────────────
 
   it('exporta planilha Excel com dados dos RDOs', async () => {
-    const qb = {
-      leftJoinAndSelect: jest.fn().mockReturnThis(),
-      where: jest.fn().mockReturnThis(),
-      andWhere: jest.fn().mockReturnThis(),
-      orderBy: jest.fn().mockReturnThis(),
-      getMany: jest.fn().mockResolvedValue([
-        makeRdo({
-          mao_de_obra: [
-            { funcao: 'Pedreiro', quantidade: 5, turno: 'manha', horas: 8 },
-          ],
-          equipamentos: [
-            {
-              nome: 'Trator',
-              quantidade: 1,
-              horas_trabalhadas: 6,
-              horas_ociosas: 2,
-            },
-          ],
-          clima_manha: 'ensolarado',
-        }),
-      ]),
-    };
+    const qb = excelExportQuery([
+      makeRdo({
+        mao_de_obra: [
+          { funcao: 'Pedreiro', quantidade: 5, turno: 'manha', horas: 8 },
+        ],
+        equipamentos: [
+          {
+            nome: 'Trator',
+            quantidade: 1,
+            horas_trabalhadas: 6,
+            horas_ociosas: 2,
+          },
+        ],
+        clima_manha: 'ensolarado',
+      }),
+    ]);
     repository.createQueryBuilder.mockReturnValue(qb);
 
     const buffer = await service.exportExcel();
@@ -2600,13 +2595,7 @@ describe('RdosService', () => {
   });
 
   it('retorna buffer vazio de Excel quando nao ha RDOs', async () => {
-    const qb = {
-      leftJoinAndSelect: jest.fn().mockReturnThis(),
-      where: jest.fn().mockReturnThis(),
-      andWhere: jest.fn().mockReturnThis(),
-      orderBy: jest.fn().mockReturnThis(),
-      getMany: jest.fn().mockResolvedValue([]),
-    };
+    const qb = excelExportQuery([]);
     repository.createQueryBuilder.mockReturnValue(qb);
 
     const buffer = await service.exportExcel();

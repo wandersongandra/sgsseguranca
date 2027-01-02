@@ -1,5 +1,6 @@
 ﻿import * as ExcelJS from 'exceljs';
 import { In, Repository } from 'typeorm';
+import { excelExportQuery } from '../../../test/helpers/excel-export-query';
 import { NotFoundException } from '@nestjs/common';
 import { MedicalExamsService } from './medical-exams.service';
 import { MedicalExam } from './entities/medical-exam.entity';
@@ -427,7 +428,7 @@ describe('MedicalExamsService', () => {
   it('exporta planilha com dados dos exames', async () => {
     const todayKey =
       getDateKey(new Date()) ?? new Date().toISOString().slice(0, 10);
-    const qb = makeQueryBuilder([
+    const qb = excelExportQuery([
       makeExam({
         tipo_exame: 'periodico',
         resultado: 'apto',
@@ -448,7 +449,7 @@ describe('MedicalExamsService', () => {
   });
 
   it('marca status como Vencido quando data_vencimento esta no passado', async () => {
-    const qb = makeQueryBuilder([
+    const qb = excelExportQuery([
       makeExam({
         data_vencimento: new Date(
           `${addDaysToDateKey(getDateKey(new Date()) ?? new Date().toISOString().slice(0, 10), -1)}T00:00:00Z`,
@@ -568,7 +569,7 @@ describe('MedicalExamsService', () => {
       expect.arrayContaining(['exam.exposicao_anexo_v']),
     );
 
-    const excelQb = makeQueryBuilder([
+    const excelQb = excelExportQuery([
       makeExam({
         user_id: 'erased-user-1',
         exposicao_anexo_v: 'radiacao_ionizante',

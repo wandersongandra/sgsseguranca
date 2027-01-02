@@ -6,6 +6,7 @@
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { excelExportQuery } from '../../../test/helpers/excel-export-query';
 import {
   EntityManager,
   IsNull,
@@ -1872,14 +1873,7 @@ describe('PtsService', () => {
   });
 
   it('exportExcel: aplica filtro deleted_at IS NULL para excluir PTs removidas', async () => {
-    const getMany = jest.fn().mockResolvedValue([]);
-    const qbChain = {
-      select: jest.fn().mockReturnThis(),
-      where: jest.fn().mockReturnThis(),
-      andWhere: jest.fn().mockReturnThis(),
-      orderBy: jest.fn().mockReturnThis(),
-      getMany,
-    };
+    const qbChain = excelExportQuery([]);
     (
       ptsRepository as unknown as { createQueryBuilder: jest.Mock }
     ).createQueryBuilder = jest.fn().mockReturnValue(qbChain);
@@ -1891,22 +1885,16 @@ describe('PtsService', () => {
   });
 
   it('exportExcel: mostra o horário de Brasília, e não o do servidor', async () => {
-    const qbChain = {
-      select: jest.fn().mockReturnThis(),
-      where: jest.fn().mockReturnThis(),
-      andWhere: jest.fn().mockReturnThis(),
-      orderBy: jest.fn().mockReturnThis(),
-      getMany: jest.fn().mockResolvedValue([
-        {
-          numero: 'PT-1',
-          titulo: 'Troca de telhas',
-          status: 'Aprovada',
-          data_hora_inicio: new Date('2027-01-10T11:00:00.000Z'),
-          data_hora_fim: new Date('2027-01-10T20:00:00.000Z'),
-          created_at: new Date('2027-01-10T01:30:00.000Z'),
-        },
-      ]),
-    };
+    const qbChain = excelExportQuery([
+      {
+        numero: 'PT-1',
+        titulo: 'Troca de telhas',
+        status: 'Aprovada',
+        data_hora_inicio: new Date('2027-01-10T11:00:00.000Z'),
+        data_hora_fim: new Date('2027-01-10T20:00:00.000Z'),
+        created_at: new Date('2027-01-10T01:30:00.000Z'),
+      },
+    ]);
     (
       ptsRepository as unknown as { createQueryBuilder: jest.Mock }
     ).createQueryBuilder = jest.fn().mockReturnValue(qbChain);
