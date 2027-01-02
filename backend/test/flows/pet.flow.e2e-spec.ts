@@ -1,5 +1,4 @@
 import { DataSource, In } from 'typeorm';
-import { PDFParse } from 'pdf-parse';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import { Pt } from '../../src/modules/pts/entities/pt.entity';
 import { PtProrrogacao } from '../../src/modules/pts/entities/pt-prorrogacao.entity';
@@ -15,6 +14,7 @@ import {
   useFlowKit,
   type PublicDocumentShape,
 } from './flow-kit';
+import { extractPdfText } from '../helpers/pdf-text';
 
 function isoDay(offsetDays: number): string {
   const d = new Date(Date.now() + offsetDays * 86_400_000);
@@ -556,24 +556,30 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
     });
 
     // Vigia registra entrada do executante autorizado
-    const entryRes = await kit.actors.worker.post<{
-      acessos: Array<{ id: string; tipo: string }>;
-      resumo: {
-        headcount: number;
-        dentro: Array<{ executante_id: string }>;
-      };
-    }>(`/pts/${petId}/acessos`, {
-      expect: 201,
-      kind: 'issue',
-      document: 'Entrada registrada pelo vigia na PET',
-      body: {
-        tipo: 'entrada',
-        executante_id: executor.id,
-        observacao: 'Equipado com detector MX6',
-      },
-    });
+    const registerEntry = () =>
+      kit.actors.worker.post<{
+        acessos: Array<{ id: string; tipo: string }>;
+        resumo: {
+          headcount: number;
+          dentro: Array<{ executante_id: string }>;
+        };
+      }>(`/pts/${petId}/acessos`, {
+        expect: 201,
+        kind: 'issue',
+        document: 'Entrada registrada pelo vigia na PET',
+        headers: { 'X-Idempotency-Key': `entrada-${executor.id}` },
+        body: {
+          tipo: 'entrada',
+          executante_id: executor.id,
+          observacao: 'Equipado com detector MX6',
+        },
+      });
+    const entryRes = await registerEntry();
     expect(entryRes.body.resumo.headcount).toBe(1);
     expect(entryRes.body.resumo.dentro[0]?.executante_id).toBe(executor.id);
+
+    // O sinal caiu antes da resposta e o vigia tocou de novo: a mesma entrada.
+    expect((await registerEntry()).body).toEqual(entryRes.body);
 
     // Entrar duas vezes -> 400
     await kit.actors.worker.post(`/pts/${petId}/acessos`, {
@@ -812,13 +818,7 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
       accessPath: `/pts/${petId}/pdf`,
       document: 'PET (NR-33)',
     });
-    const parser = new PDFParse({ data: downloadedPdf });
-    let finalPdfText: string;
-    try {
-      finalPdfText = (await parser.getText()).text;
-    } finally {
-      await parser.destroy();
-    }
+    const finalPdfText = await extractPdfText(downloadedPdf);
     expect(finalPdfText).toContain('CONTROLE DE ENTRADAS E SAÍDAS (NR-33)');
     expect(finalPdfText).toContain('Alarme preventivo no setor');
     expect(finalPdfText).toContain('Saída definitiva do espaço confinado');

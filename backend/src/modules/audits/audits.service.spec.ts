@@ -1011,19 +1011,28 @@ describe('AuditsService', () => {
     });
   });
 
-  it('usa o ano ISO da semana (2026-W53) para data 2027-01-01 alinhado ao registry', async () => {
+  it('usa o ano ISO da semana 53 na virada de 2026 para 2027', async () => {
     tenantRepo.findOne.mockResolvedValue({
-      id: 'audit-iso53abc',
+      id: 'audit-1234abcd',
       company_id: 'company-1',
-      data_auditoria: new Date('2027-01-01T12:00:00.000Z'),
+      data_auditoria: new Date('2027-01-01T00:00:00.000Z'),
     });
 
     await expect(
-      service.getValidationContext('audit-iso53abc', 'company-1'),
-    ).resolves.toEqual({
-      documentCode: 'AUD-2026-53-AUDIT-IS',
-      token: 'token-mock',
+      service.getValidationContext('audit-1234abcd', 'company-1'),
+    ).resolves.toMatchObject({ documentCode: 'AUD-2026-53-AUDIT-12' });
+  });
+
+  it('mantém uma coluna DATE de segunda-feira como data civil ao emitir código', async () => {
+    tenantRepo.findOne.mockResolvedValue({
+      id: 'audit-1234abcd',
+      company_id: 'company-1',
+      data_auditoria: new Date('2027-01-04T00:00:00.000Z'),
     });
+
+    await expect(
+      service.getValidationContext('audit-1234abcd', 'company-1'),
+    ).resolves.toMatchObject({ documentCode: 'AUD-2027-01-AUDIT-12' });
   });
 
   it('preserva o código documental já gravado no registry', async () => {

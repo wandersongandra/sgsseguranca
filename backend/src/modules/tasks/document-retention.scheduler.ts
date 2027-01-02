@@ -4,6 +4,7 @@ import { Cron } from '@nestjs/schedule';
 import type { Queue } from 'bullmq';
 import { CompaniesService } from '../companies/companies.service';
 import { isApiCronDisabled } from '../../shared/utils/scheduler.util';
+import { BRAZIL_TIME_ZONE } from '../../shared/utils/document-calendar.util';
 
 type DocumentRetentionJobData = {
   tenantId: string;
@@ -27,7 +28,7 @@ export class DocumentRetentionScheduler {
    * Agenda diária de retenção documental (02:00, horário do servidor).
    * Enfileira um job por tenant para manter isolamento e rastreabilidade.
    */
-  @Cron('0 2 * * *')
+  @Cron('0 2 * * *', { timeZone: BRAZIL_TIME_ZONE })
   async enqueueDailyRetentionJobs(): Promise<void> {
     if (isApiCronDisabled()) {
       this.logger.warn(

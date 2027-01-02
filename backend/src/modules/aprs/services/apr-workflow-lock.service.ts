@@ -8,6 +8,7 @@ import {
   DistributedLockHandle,
   DistributedLockService,
 } from '../../../shared/redis/distributed-lock.service';
+import { RecordBusyException } from '../../../shared/exceptions/conflict.exceptions';
 
 const WORKFLOW_LOCK_NAME_PREFIX = 'lock:apr:workflow:';
 
@@ -86,7 +87,7 @@ export class AprWorkflowLockService {
     }
 
     if (!lock) {
-      throw new ConflictException(
+      throw new RecordBusyException(
         'Esta APR está sendo processada por outra operação (emissão de PDF em andamento). Aguarde alguns instantes e tente novamente.',
       );
     }

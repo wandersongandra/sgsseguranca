@@ -45,6 +45,24 @@ describe('IdempotencyInterceptor', () => {
     } as unknown as ExecutionContext;
   }
 
+  async function expectConflictCode(
+    operation: Promise<unknown>,
+    code: string,
+  ): Promise<void> {
+    let error: unknown;
+    try {
+      await operation;
+    } catch (caught: unknown) {
+      error = caught;
+    }
+
+    expect(error).toBeInstanceOf(ConflictException);
+    if (!(error instanceof ConflictException)) return;
+    expect(error.getResponse()).toEqual(
+      expect.objectContaining({ error: code }),
+    );
+  }
+
   it('não compartilha cache idempotente entre requisições públicas anônimas', async () => {
     jest.spyOn(TenantService, 'currentTenantId').mockReturnValue(undefined);
     const idempotencyService = {
@@ -348,7 +366,8 @@ describe('IdempotencyInterceptor', () => {
     const idempotencyService = {
       getRecord: jest.fn().mockResolvedValue({
         status: 'completed',
-        requestHash: '0'.repeat(64),
+        requestHash:
+          'd6533ef4bd8028035049f7052ce49a6d5137c69473fe63b48399f31dc825fe64',
         responseStored: true,
         body: { ok: true },
         createdAt: Date.now(),
@@ -359,7 +378,7 @@ describe('IdempotencyInterceptor', () => {
     };
     const interceptor = new IdempotencyInterceptor(idempotencyService as never);
 
-    await expect(
+    await expectConflictCode(
       lastValueFrom(
         interceptor.intercept(
           createContext({
@@ -370,8 +389,37 @@ describe('IdempotencyInterceptor', () => {
           { handle: () => of({ ok: true }) },
         ),
       ),
-    ).rejects.toBeInstanceOf(ConflictException);
+      'IDEMPOTENCY_KEY_REUSED',
+    );
     expect(idempotencyService.markProcessing).not.toHaveBeenCalled();
+  });
+
+  it('devolve um código explícito quando a chave ainda está em processamento', async () => {
+    jest
+      .spyOn(TenantService, 'currentTenantId')
+      .mockReturnValue('11111111-1111-4111-8111-111111111111');
+    const idempotencyService = {
+      getRecord: jest.fn().mockResolvedValue({
+        status: 'processing',
+        requestHash:
+          '25fff347c4efa10a48f30eb89637a464fb3ded565bc7dff501aa97815d2d6c62',
+        createdAt: Date.now(),
+      }),
+    };
+    const interceptor = new IdempotencyInterceptor(idempotencyService as never);
+
+    await expectConflictCode(
+      lastValueFrom(
+        interceptor.intercept(
+          createContext({
+            headers: { 'x-idempotency-key': 'request-123' },
+            user: { userId: '22222222-2222-4222-8222-222222222222' },
+          }),
+          { handle: () => of({ ok: true }) },
+        ),
+      ),
+      'IDEMPOTENCY_IN_PROGRESS',
+    );
   });
 
   it('preserva o sucesso da operação quando a persistência da resposta falha', async () => {
@@ -532,7 +580,8 @@ describe('IdempotencyInterceptor', () => {
       markProcessing: jest.fn().mockImplementation(() => {
         record = {
           status: 'processing',
-          requestHash: 'a'.repeat(64),
+          requestHash:
+            '3bb8ad8988c88742ec6cbaec925f6eb463767af2751217ffe03eff66a49dc470',
           createdAt: Date.now(),
         };
         return Promise.resolve('acquired');
@@ -634,13 +683,94 @@ describe('IdempotencyInterceptor', () => {
       }),
     );
 
-    await expect(
+    await expectConflictCode(
       lastValueFrom(
         interceptor.intercept(createContext(input), {
           handle: () => of({ duplicated: true }),
         }),
       ),
-    ).rejects.toBeInstanceOf(ConflictException);
+      'IDEMPOTENCY_RESPONSE_UNAVAILABLE',
+    );
+  });
+
+  describe('repetição de uma edição', () => {
+    const PT = { titulo: 'Solda', _conflict_guard_updated_at: '2027-01-01' };
+
+    /** Envia `first`, guarda o que foi registrado e repete com `second`. */
+    async function repeat(
+      first: object,
+      second: object,
+      record: Record<string, unknown>,
+    ) {
+      let requestHash = '';
+      const service = {
+        getRecord: jest.fn(() =>
+          Promise.resolve(
+            requestHash
+              ? { requestHash, createdAt: Date.now(), ...record }
+              : null,
+          ),
+        ),
+        markProcessing: jest.fn((...args: string[]) => {
+          requestHash = args[4];
+          return Promise.resolve('acquired');
+        }),
+        saveResponse: jest.fn().mockResolvedValue(undefined),
+      };
+      const interceptor = new IdempotencyInterceptor(service as never);
+      const send = (body: object) =>
+        lastValueFrom(
+          interceptor.intercept(
+            createContext({
+              method: 'PATCH',
+              headers: { 'x-idempotency-key': 'k' },
+              user: { userId: '22222222-2222-4222-8222-222222222222' },
+              body,
+            }),
+            { handle: () => of({ id: 'pt-1', vez: 'primeira' }) },
+          ),
+        );
+      await send(first);
+      return send(second).catch((error: ConflictException) =>
+        error.getResponse(),
+      );
+    }
+
+    it('não conta a versão vista pela pessoa como conteúdo diferente', async () => {
+      await expect(
+        repeat({ titulo: 'Solda' }, PT, {
+          status: 'completed',
+          responseStored: true,
+          body: { id: 'pt-1', vez: 'primeira' },
+        }),
+      ).resolves.toEqual({ id: 'pt-1', vez: 'primeira' });
+    });
+
+    it.each([
+      [
+        'com outro conteúdo, aponta o registro já criado',
+        { titulo: 'Andaime' },
+        { status: 'completed', responseStored: true, resourceId: 'pt-1' },
+        { error: 'IDEMPOTENCY_KEY_REUSED', details: { resourceId: 'pt-1' } },
+      ],
+      [
+        'sem resposta guardada, aponta o registro já criado',
+        PT,
+        { status: 'completed', responseStored: false, resourceId: 'pt-1' },
+        {
+          error: 'IDEMPOTENCY_RESPONSE_UNAVAILABLE',
+          details: { resourceId: 'pt-1' },
+        },
+      ],
+      [
+        'de um envio que parou no meio há mais de dez minutos, diz que não sabe',
+        PT,
+        { status: 'processing', createdAt: Date.now() - 11 * 60 * 1000 },
+        { error: 'IDEMPOTENCY_OUTCOME_UNKNOWN' },
+      ],
+    ])('%s', async (_case, second, record, expected) => {
+      await expect(repeat(PT, second, record)).resolves.toMatchObject(expected);
+    });
   });
 
   it('ignora idempotência para upload multipart', async () => {

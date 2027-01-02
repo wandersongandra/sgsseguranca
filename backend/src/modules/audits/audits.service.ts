@@ -56,18 +56,19 @@ import {
   GovernedPdfAccessResponseDto,
 } from '../../shared/dto/governed-pdf-access-response.dto';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
-import {
-  coerceDocumentDate,
-  getDocumentIsoCalendar,
-} from '../../shared/utils/document-calendar.util';
 import { buildPublicValidationUrl } from '../../shared/security/public-app-origin.util';
 import { extractInlineLogoDataUrl } from '../../shared/services/pdf-standard-jspdf';
+import {
+  buildAuditDocumentCode,
+  resolveAuditDocumentDate,
+} from './audit-document-code';
 import { generateOfficialAuditPdf } from './audit-official-pdf';
 import { SignaturesService } from '../signatures/signatures.service';
 import {
   COMPANY_SUMMARY_SELECT,
   companySummaryColumns,
 } from '../companies/company-summary.select';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
 
 type AuditPdfAccessAvailability = GovernedPdfAccessAvailability;
 type AuditPdfAccessResponse = GovernedPdfAccessResponseDto;
@@ -113,19 +114,6 @@ export class AuditsService {
     this.tenantRepo = tenantRepositoryFactory.wrap(this.auditsRepository);
   }
 
-  private buildAuditDocumentCode(
-    audit: Pick<Audit, 'id' | 'data_auditoria' | 'created_at'>,
-  ): string {
-    const documentDate =
-      coerceDocumentDate(audit.data_auditoria) ||
-      coerceDocumentDate(audit.created_at) ||
-      new Date();
-    const calendar = getDocumentIsoCalendar(documentDate);
-    const year = calendar?.isoYear ?? documentDate.getUTCFullYear();
-    const week = String(calendar?.isoWeek ?? 1).padStart(2, '0');
-    return `AUD-${year}-${week}-${audit.id.slice(0, 8).toUpperCase()}`;
-  }
-
   private async resolveAuditDocumentCode(
     audit: Pick<Audit, 'id' | 'data_auditoria' | 'created_at' | 'company_id'>,
   ): Promise<string> {
@@ -135,7 +123,10 @@ export class AuditsService {
         audit.id,
         audit.company_id,
       );
-    return storedCode || this.buildAuditDocumentCode(audit);
+    return (
+      storedCode ||
+      buildAuditDocumentCode(audit.id, resolveAuditDocumentDate(audit))
+    );
   }
 
   private async resolveAuditCompanyLogoDataUrl(
@@ -770,7 +761,7 @@ export class AuditsService {
         scope,
       );
     }
-    Object.assign(audit, normalizedAudit);
+    dropStaleRelations(Object.assign(audit, normalizedAudit));
     // Sem isto, um `attachPdf` confirmado entre a leitura e este `save` seria
     // desfeito (o `save` reverte `pdf_file_key` para o valor lido), e a
     // checagem "auditoria com PDF final não pode ser editada" acima valeria só
@@ -793,7 +784,7 @@ export class AuditsService {
       auditId: saved.id,
       companyId,
     });
-    return saved;
+    return this.findOne(saved.id, companyId);
   }
 
   async remove(id: string, companyId: string) {
@@ -884,6 +875,7 @@ export class AuditsService {
     try {
       await this.attachPdf(id, companyId, generatedFile, userId, {
         expectedRowVersion: renderedVersion,
+        documentCode,
       });
       return {
         ...(await this.getPdfAccess(id, companyId)),
@@ -925,7 +917,7 @@ export class AuditsService {
     companyId: string,
     file: Express.Multer.File,
     userId?: string,
-    options?: { expectedRowVersion?: number },
+    options?: { expectedRowVersion?: number; documentCode?: string },
   ): Promise<{ fileKey: string; folderPath: string; originalName: string }> {
     const audit = await this.findOne(id, companyId);
     const expectedVersion = options?.expectedRowVersion ?? audit.row_version;
@@ -966,14 +958,16 @@ export class AuditsService {
     const uploadedToStorage = true;
 
     const folder = key.split('/').slice(0, -1).join('/');
+    const documentDate = resolveAuditDocumentDate(audit);
     try {
       await this.documentGovernanceService.registerFinalDocument({
         companyId: audit.company_id,
         module: 'audit',
         entityId: audit.id,
         title: audit.titulo || 'Auditoria',
-        documentDate: audit.data_auditoria || audit.created_at,
-        documentCode: await this.resolveAuditDocumentCode(audit),
+        documentDate,
+        documentCode:
+          options?.documentCode ?? (await this.resolveAuditDocumentCode(audit)),
         fileKey: key,
         folderPath: folder,
         originalName: file.originalname,

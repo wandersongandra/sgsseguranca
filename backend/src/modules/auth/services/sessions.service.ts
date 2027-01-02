@@ -1,9 +1,10 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, MoreThan, Repository } from 'typeorm';
+import { IsNull, MoreThan, Not, Or, Repository } from 'typeorm';
 import { UserSession } from '../entities/user-session.entity';
 import { AuthRedisService } from '../../../shared/redis/redis.service';
 import { SecurityAuditService } from '../../../shared/security/security-audit.service';
+import { TokenRevocationService } from '../token-revocation.service';
 
 export interface SessionView {
   id: string;
@@ -23,6 +24,7 @@ export class SessionsService {
     private readonly userSessionRepository: Repository<UserSession>,
     private readonly redisService: AuthRedisService,
     private readonly securityAudit: SecurityAuditService,
+    private readonly tokenRevocation: TokenRevocationService,
   ) {}
 
   async findAllActive(userId: string): Promise<SessionView[]> {
@@ -65,18 +67,35 @@ export class SessionsService {
     if (session.token_hash) {
       await this.redisService.revokeRefreshToken(userId, session.token_hash);
     }
+    // O access token não diz de qual sessão é, então caem todos: as sessões que
+    // continuam renovam sozinhas, e a encerrada não consegue.
+    await this.tokenRevocation.revokeUserAccess(userId);
 
     this.securityAudit.sessionRevoked(userId, id, userId);
     this.logger.log({ event: 'session_revoked', userId, sessionId: id });
   }
 
-  async revokeAllOthers(userId: string): Promise<void> {
+  /**
+   * Encerra as outras sessões. Sem `currentTokenHash` não dá para saber qual é
+   * a atual, e todas terminam.
+   */
+  async revokeAllOthers(
+    userId: string,
+    currentTokenHash?: string,
+  ): Promise<void> {
     await this.userSessionRepository.update(
-      { user_id: userId, is_active: true },
+      {
+        user_id: userId,
+        is_active: true,
+        ...(currentTokenHash
+          ? { token_hash: Or(IsNull(), Not(currentTokenHash)) }
+          : {}),
+      },
       { is_active: false, revoked_at: new Date() },
     );
 
-    await this.redisService.clearAllRefreshTokens(userId);
+    await this.redisService.clearAllRefreshTokens(userId, currentTokenHash);
+    await this.tokenRevocation.revokeUserAccess(userId);
 
     this.securityAudit.sessionRevoked(userId, 'all', userId);
     this.logger.log({ event: 'all_sessions_revoked', userId });

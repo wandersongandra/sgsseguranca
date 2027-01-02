@@ -58,6 +58,12 @@ import {
 import { MetricsService } from '../../shared/observability/metrics.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import {
+  formatBrazilDate,
+  getBrazilCivilDateStartAsUtc,
+  isBrazilCivilDateExpired,
+  resolveBrazilCivilDateEndOfDay,
+} from '../../shared/utils/document-calendar.util';
+import {
   type RemovedSignatureEvidence,
   SignaturesService,
 } from '../signatures/signatures.service';
@@ -67,6 +73,7 @@ import {
   companySummaryColumns,
 } from '../companies/company-summary.select';
 import { restoreRetainedNames } from '../users/document-people';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
 
 export interface BlockingTrainingUser {
   user: Training['user'];
@@ -169,6 +176,12 @@ function toIsoDateOnly(value: Date | string | null | undefined): string {
     return value.slice(0, 10);
   }
   return value.toISOString().slice(0, 10);
+}
+
+function addUtcCalendarDays(date: Date, days: number): Date {
+  const result = new Date(date);
+  result.setUTCDate(result.getUTCDate() + days);
+  return result;
 }
 
 function getTrainingSignatureResetReasons(
@@ -371,15 +384,28 @@ export class TrainingsService {
     );
   }
 
-  private async assertUserInCompany(
-    userId: string,
+  /**
+   * Responsável técnico e auditor precisam ser da empresa. Quem já estava no
+   * registro não é conferido de novo: se a pessoa saiu, o treinamento continua
+   * editável.
+   */
+  private async assertReferencedUsersInCompany(
+    dto: Pick<UpdateTrainingDto, 'responsavel_tecnico_id' | 'auditado_por_id'>,
     companyId: string,
+    current?: Pick<Training, 'responsavel_tecnico_id' | 'auditado_por_id'>,
   ): Promise<void> {
-    await assertTenantOwnedUserReference(
-      this.trainingsRepository.manager.getRepository(User),
-      userId,
-      { companyId, hasCompanyWideAccess: true, siteIds: [] },
-    );
+    for (const field of [
+      'responsavel_tecnico_id',
+      'auditado_por_id',
+    ] as const) {
+      if (dto[field] && dto[field] !== current?.[field]) {
+        await assertTenantOwnedUserReference(
+          this.trainingsRepository.manager.getRepository(User),
+          dto[field],
+          { companyId, hasCompanyWideAccess: true, siteIds: [] },
+        );
+      }
+    }
   }
 
   private async loadSignerIdsForTraining(
@@ -475,12 +501,7 @@ export class TrainingsService {
       );
     }
     await this.assertUserInCurrentScope(createTrainingDto.user_id, scope);
-    if (createTrainingDto.responsavel_tecnico_id) {
-      await this.assertUserInCompany(
-        createTrainingDto.responsavel_tecnico_id,
-        tenantId,
-      );
-    }
+    await this.assertReferencedUsersInCompany(createTrainingDto, tenantId);
     if (
       createTrainingDto.data_conclusao &&
       createTrainingDto.data_vencimento &&
@@ -1162,27 +1183,6 @@ export class TrainingsService {
     };
   }
 
-  private clearStaleRelationObjects(
-    training: Training,
-    changes: Partial<Training>,
-  ): void {
-    if (changes.user_id !== undefined && changes.user_id !== training.user_id) {
-      delete (training as Partial<Training>).user;
-    }
-    if (
-      changes.responsavel_tecnico_id !== undefined &&
-      changes.responsavel_tecnico_id !== training.responsavel_tecnico_id
-    ) {
-      delete (training as Partial<Training>).responsavel_tecnico;
-    }
-    if (
-      changes.auditado_por_id !== undefined &&
-      changes.auditado_por_id !== training.auditado_por_id
-    ) {
-      delete (training as Partial<Training>).auditado_por;
-    }
-  }
-
   async update(id: string, updateTrainingDto: UpdateTrainingDto) {
     if (updateTrainingDto.company_id !== undefined) {
       throw new BadRequestException(
@@ -1207,16 +1207,11 @@ export class TrainingsService {
     ) {
       await this.assertUserInCurrentScope(updateTrainingDto.user_id, scope);
     }
-    if (
-      updateTrainingDto.responsavel_tecnico_id &&
-      updateTrainingDto.responsavel_tecnico_id !==
-        training.responsavel_tecnico_id
-    ) {
-      await this.assertUserInCompany(
-        updateTrainingDto.responsavel_tecnico_id,
-        scope.companyId,
-      );
-    }
+    await this.assertReferencedUsersInCompany(
+      updateTrainingDto,
+      scope.companyId,
+      training,
+    );
     this.assertTrainingDateOrder(
       updateTrainingDto.data_conclusao ?? training.data_conclusao,
       updateTrainingDto.data_vencimento ?? training.data_vencimento,
@@ -1238,8 +1233,7 @@ export class TrainingsService {
 
     const changes = pickDefinedTrainingChanges(updateTrainingDto);
     const knownScope = this.resolveKnownSignatureScope(training, scope);
-    this.clearStaleRelationObjects(training, changes);
-    Object.assign(training, changes);
+    dropStaleRelations(Object.assign(training, changes));
 
     // Sem isto, um `attachPdf` confirmado entre a leitura e este `save` seria
     // desfeito (o `save` reverte `pdf_file_key`/hash para os valores lidos).
@@ -1345,9 +1339,10 @@ export class TrainingsService {
   async findExpirySummary() {
     const scope = this.getSiteAccessScopeOrThrow();
     const tenantId = scope.companyId;
+    // O banco compara datas civis; a substituição compara instantes.
     const now = new Date();
-    const limitDate = new Date();
-    limitDate.setDate(now.getDate() + 30);
+    const today = getBrazilCivilDateStartAsUtc(now);
+    const limitDate = addUtcCalendarDays(today, 30);
 
     const supersessionSelect = {
       id: true,
@@ -1366,7 +1361,7 @@ export class TrainingsService {
         where: this.withUserSiteScope(
           {
             company_id: tenantId,
-            data_vencimento: LessThan(now),
+            data_vencimento: LessThan(today),
             user: { deletedAt: IsNull() },
           },
           scope,
@@ -1377,7 +1372,7 @@ export class TrainingsService {
         where: this.withUserSiteScope(
           {
             company_id: tenantId,
-            data_vencimento: Between(now, limitDate),
+            data_vencimento: Between(today, limitDate),
             user: { deletedAt: IsNull() },
           },
           scope,
@@ -1418,16 +1413,16 @@ export class TrainingsService {
     const scope = this.getSiteAccessScopeOrThrow();
     const tenantId = scope.companyId;
     const now = new Date();
-    const future = new Date();
-    future.setDate(now.getDate() + days);
+    const today = getBrazilCivilDateStartAsUtc(now);
+    const future = addUtcCalendarDays(today, days);
 
     const qb = this.trainingsRepository
       .createQueryBuilder('training')
       .leftJoinAndSelect('training.user', 'user')
       .leftJoin('training.company', 'company')
       .addSelect(companySummaryColumns('company'))
-      .where('training.data_vencimento BETWEEN :now AND :future', {
-        now,
+      .where('training.data_vencimento BETWEEN :today AND :future', {
+        today,
         future,
       });
 
@@ -1474,7 +1469,9 @@ export class TrainingsService {
       .leftJoinAndSelect('training.user', 'user')
       .leftJoin('training.company', 'company')
       .addSelect(companySummaryColumns('company'))
-      .where('training.data_vencimento < :now', { now })
+      .where('training.data_vencimento < :today', {
+        today: getBrazilCivilDateStartAsUtc(now),
+      })
       .andWhere('training.bloqueia_operacao_quando_vencido = :blocking', {
         blocking: true,
       });
@@ -1521,10 +1518,15 @@ export class TrainingsService {
   }
 
   async getComplianceByUser(userId: string) {
+    // Sem isto, alguém de outra obra ou inexistente sairia como "em dia".
+    await this.assertUserInCurrentScope(
+      userId,
+      this.getSiteAccessScopeOrThrow(),
+    );
     const trainings = await this.findByUserId(userId);
     const now = new Date();
     const expired = excludeSupersededTrainings(
-      trainings.filter((t) => new Date(t.data_vencimento) < now),
+      trainings.filter((t) => isBrazilCivilDateExpired(t.data_vencimento, now)),
       trainings,
       now,
     );
@@ -1580,24 +1582,23 @@ export class TrainingsService {
 
     const now = new Date();
     const rows = trainings.map((t) => {
-      const vencimento = t.data_vencimento ? new Date(t.data_vencimento) : null;
-      const status = !vencimento
+      const expirationEnd = resolveBrazilCivilDateEndOfDay(t.data_vencimento);
+      const status = !t.data_vencimento
         ? 'Sem validade'
-        : vencimento < now
+        : isBrazilCivilDateExpired(t.data_vencimento, now)
           ? 'Vencido'
-          : (vencimento.getTime() - now.getTime()) / (1000 * 60 * 60 * 24) <= 30
+          : expirationEnd &&
+              (expirationEnd.getTime() - now.getTime()) /
+                (1000 * 60 * 60 * 24) <=
+                30
             ? 'Vencendo em breve'
             : 'Em dia';
       return {
         'Código NR': t.nr_codigo ?? '',
         Nome: t.nome,
         Status: status,
-        'Data de Vencimento': vencimento
-          ? vencimento.toLocaleDateString('pt-BR')
-          : '',
-        'Data de Conclusão': t.data_conclusao
-          ? new Date(t.data_conclusao).toLocaleDateString('pt-BR')
-          : '',
+        'Data de Vencimento': formatBrazilDate(t.data_vencimento),
+        'Data de Conclusão': formatBrazilDate(t.data_conclusao),
         'Carga Horária (h)': t.carga_horaria ?? '',
         Funcionário: t.user?.nome ?? '',
       };

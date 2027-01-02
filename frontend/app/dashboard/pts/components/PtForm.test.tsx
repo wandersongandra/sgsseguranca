@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { PtForm } from './PtForm';
+import { buildPtMutationPayload, PtForm } from './PtForm';
 import { initialChecklists } from './pt-schema-and-data';
 
 jest.mock('next/dynamic', () => ({
@@ -878,6 +878,68 @@ describe('PtForm', () => {
     expect(screen.getByText('Obras disponíveis: site-b')).toBeInTheDocument();
     expect(screen.getByText('Usuários disponíveis: user-b')).toBeInTheDocument();
     expect(screen.queryByText(/disponíveis:.*-a/)).not.toBeInTheDocument();
+  });
+
+  it('na fila, o rascunho sai e salvar de novo atualiza a mesma PT', async () => {
+    const draftKey = 'gst.pt.wizard.draft.company-1.user-1';
+    const answered = (items: { id: string }[], resposta: string) =>
+      items.map((item) => ({
+        ...item,
+        resposta,
+        justificativa: 'Conferido em campo',
+      }));
+    localStorage.setItem(
+      draftKey,
+      JSON.stringify({
+        step: 3,
+        values: {
+          company_id: 'company-1',
+          site_id: 'site-1',
+          responsavel_id: 'user-1',
+          numero: 'PT-001',
+          titulo: 'Troca de telha',
+          executantes: ['user-1'],
+          analise_risco_rapida_checklist: answered(
+            initialChecklists.analise_risco_rapida_checklist,
+            'Sim',
+          ),
+          recomendacoes_gerais_checklist: answered(
+            initialChecklists.recomendacoes_gerais_checklist,
+            'Ciente',
+          ),
+        },
+        metadata: {},
+      }),
+    );
+    createPt.mockResolvedValue({ id: 'local-1', offlineQueued: true });
+    render(<PtForm />);
+    const save = await screen.findByRole('button', {
+      name: 'Criar Permissão de Trabalho',
+    });
+
+    fireEvent.click(save);
+    await waitFor(() => expect(createPt).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(localStorage.getItem(draftKey)).toBeNull());
+    fireEvent.click(save);
+    await waitFor(() => expect(createPt).toHaveBeenCalledTimes(2));
+
+    const keys = createPt.mock.calls.map(
+      ([, options]) => (options as { documentKey: string }).documentKey,
+    );
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    expect(localStorage.getItem(draftKey)).toBeNull();
+  });
+
+  it('envia o instante da hora digitada, e não a hora como se fosse UTC', () => {
+    const payload = buildPtMutationPayload({
+      data_hora_inicio: '2027-01-10T08:00',
+      data_hora_fim: '2027-01-10T17:00',
+    } as Parameters<typeof buildPtMutationPayload>[0]);
+
+    // 8h às 17h em Brasília. Antes o PDF e a lista mostravam 5h às 14h.
+    expect(payload.data_hora_inicio).toBe('2027-01-10T11:00:00.000Z');
+    expect(payload.data_hora_fim).toBe('2027-01-10T20:00:00.000Z');
   });
 
   it('ignora a PT antiga quando a prop id muda antes do carregamento terminar', async () => {

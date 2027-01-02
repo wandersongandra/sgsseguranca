@@ -2,7 +2,6 @@ import { WorkerHost } from '@nestjs/bullmq';
 import { DiscoveryService } from '@nestjs/core';
 import type { Redis } from 'ioredis';
 import { DataSource } from 'typeorm';
-import { RedisService } from '../redis/redis.service';
 import { WorkerHeartbeatReporterService } from '../redis/worker-heartbeat-reporter.service';
 import {
   WorkerReadinessService,
@@ -17,7 +16,6 @@ class TestProcessor extends WorkerHost {
 
 function setup() {
   const queue = { status: 'ready', ping: jest.fn().mockResolvedValue('PONG') };
-  const cache = { status: 'ready', ping: jest.fn().mockResolvedValue('PONG') };
   const client = { status: 'ready', hexists: jest.fn().mockResolvedValue(0) };
   const blockingClient = { status: 'ready' };
   const worker = {
@@ -43,7 +41,6 @@ function setup() {
   const heartbeat = { isHealthy: jest.fn().mockReturnValue(true) };
   const service = new WorkerReadinessService(
     queue as unknown as Redis,
-    { getClient: () => cache } as unknown as RedisService,
     database as unknown as DataSource,
     discovery as unknown as DiscoveryService,
     heartbeat as unknown as WorkerHeartbeatReporterService,
@@ -51,7 +48,6 @@ function setup() {
   return {
     service,
     queue,
-    cache,
     client,
     blockingClient,
     worker,
@@ -87,12 +83,6 @@ describe('WorkerReadinessService', () => {
       'queue Redis disconnected',
       (s: ReturnType<typeof setup>) => {
         s.queue.status = 'reconnecting';
-      },
-    ],
-    [
-      'cache Redis unavailable',
-      (s: ReturnType<typeof setup>) => {
-        s.cache.ping.mockRejectedValue(new Error('synthetic'));
       },
     ],
     [

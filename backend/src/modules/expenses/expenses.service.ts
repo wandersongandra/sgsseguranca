@@ -34,6 +34,7 @@ import {
   ExpenseReport,
   ExpenseReportStatus,
 } from './entities/expense-report.entity';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
 
 type ExpenseTotals = {
   totalAdvances: string;
@@ -260,7 +261,7 @@ export class ExpensesService {
       tenant,
     );
 
-    await this.reportsRepository.save(report);
+    await this.reportsRepository.save(dropStaleRelations(report));
     return this.findOne(report.id);
   }
 

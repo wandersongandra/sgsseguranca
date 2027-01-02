@@ -1,7 +1,6 @@
 'use client';
 
 import { useRef } from 'react';
-import { format } from 'date-fns';
 import {
   BrainCircuit,
   Image as ImageIcon,
@@ -18,6 +17,7 @@ import type {
   PhotographicReportDay,
   PhotographicReportImage,
 } from '@/services/photographicReportsService';
+import { safeFormatDate } from '@/lib/date/safeFormat';
 import type { PendingPhoto } from '../types';
 import { PhotoCard, type PhotoCardSavePayload } from './PhotoCard';
 
@@ -191,7 +191,7 @@ export function WizardStep2Photos({
                 <option value="">Nova data</option>
                 {sortedDays.map((day) => (
                   <option key={day.id} value={day.id}>
-                    {format(new Date(day.activity_date), 'dd/MM/yyyy')}
+                    {safeFormatDate(day.activity_date, 'dd/MM/yyyy')}
                   </option>
                 ))}
               </select>
@@ -365,7 +365,7 @@ export function WizardStep2Photos({
               <div className="flex items-center justify-between gap-3">
                 <p className="text-sm font-semibold text-[var(--ds-color-text-primary)]">
                   {group.day
-                    ? format(new Date(group.day.activity_date), "dd/MM/yyyy")
+                    ? safeFormatDate(group.day.activity_date, "dd/MM/yyyy")
                     : 'Sem data vinculada'}
                 </p>
                 <Badge variant="neutral">{group.items.length} foto(s)</Badge>

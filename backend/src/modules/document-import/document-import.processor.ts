@@ -9,6 +9,7 @@ import { TenantService } from '../../shared/tenant/tenant.service';
 import { withJobTimeout } from '../../infra/queue/job-timeout.util';
 import { ConsentsService } from '../consents/consents.service';
 import { requestContextStorage } from '../../shared/middleware/request-context.middleware';
+import { TrackWorkerProcess } from '../../infra/queue/worker-job-tracker';
 
 type DocumentImportQueueJobData = {
   documentId: string;
@@ -76,6 +77,7 @@ export class DocumentImportProcessor extends WorkerHost {
     super();
   }
 
+  @TrackWorkerProcess('document-import')
   async process(job: Job<unknown, unknown, string>) {
     const start = Date.now();
     const jobData = parseDocumentImportJobData(job.data);

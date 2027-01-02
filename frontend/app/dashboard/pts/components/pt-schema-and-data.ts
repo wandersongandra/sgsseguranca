@@ -8,10 +8,10 @@ import {
   type PtChecklistFieldName,
   type PtChecklistItemLike,
 } from '@/lib/pt-checklist-rules';
+import { toInputDateTimeValue } from '@/lib/date/safeFormat';
 
 export function formatLocalDateTimeInput(date: Date): string {
-  const offsetMs = date.getTimezoneOffset() * 60_000;
-  return new Date(date.getTime() - offsetMs).toISOString().slice(0, 16);
+  return toInputDateTimeValue(date);
 }
 
 // =================================================================

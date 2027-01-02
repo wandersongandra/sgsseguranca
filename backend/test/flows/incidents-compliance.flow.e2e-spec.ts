@@ -53,7 +53,26 @@ describeFlows(
             },
           },
         );
-        expect(investigating.body.status).toBe('investigacao');
+        expect(investigating.body).toMatchObject({
+          status: 'investigacao',
+          investigated_by_id: kit.user(Role.TST).id,
+        });
+
+        // Outra pessoa completa a investigação: vale o nome dela.
+        await kit.actors.admin.post(`/cats/${catId}/investigation`, {
+          expect: [200, 201],
+          kind: 'transition',
+          body: {
+            investigacao_detalhes: 'Luva inadequada, sem teste de corte',
+          },
+        });
+        const reviewed = await kit.actors.tst.get(`/cats/${catId}`, {
+          expect: 200,
+        });
+        expect(reviewed.body).toMatchObject({
+          investigated_by_id: kit.user(Role.ADMIN_EMPRESA).id,
+        });
+
         const closed = await kit.actors.tst.post<StatusBody>(
           `/cats/${catId}/close`,
           {
@@ -65,7 +84,10 @@ describeFlows(
             },
           },
         );
-        expect(closed.body.status).toBe('fechada');
+        expect(closed.body).toMatchObject({
+          status: 'fechada',
+          closed_by_id: kit.user(Role.TST).id,
+        });
       });
 
       it('emite o PDF final da CAT e valida no portal público', async () => {

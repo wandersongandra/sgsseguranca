@@ -19,6 +19,7 @@ import { UsersService } from './users.service';
 import { WorkerOperationalStatusService } from './worker-operational-status.service';
 import { WorkerTimelineService } from './worker-timeline.service';
 import { ConsentsService } from '../consents/consents.service';
+import { AuthService } from '../auth/auth.service';
 
 describe('UsersController (http)', () => {
   let app: INestApplication;
@@ -67,6 +68,7 @@ describe('UsersController (http)', () => {
         { provide: WorkerOperationalStatusService, useValue: {} },
         { provide: WorkerTimelineService, useValue: {} },
         { provide: ConsentsService, useValue: {} },
+        { provide: AuthService, useValue: {} },
       ],
     })
       .overrideGuard(JwtAuthGuard)

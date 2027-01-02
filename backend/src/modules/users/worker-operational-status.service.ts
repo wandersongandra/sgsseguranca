@@ -17,6 +17,7 @@ import {
   hashSensitiveValue,
 } from '../../shared/security/field-encryption.util';
 import { isLegacyCpfPlaintextLookupEnabled } from '../privacy/cpf-plaintext-migration.util';
+import { isBrazilCivilDateExpired } from '../../shared/utils/document-calendar.util';
 
 export interface WorkerOperationalStatus {
   user: {
@@ -284,7 +285,7 @@ export class WorkerOperationalStatusService {
       reasons.push('ASO inapto.');
     } else if (
       latestMedicalExam.data_vencimento &&
-      new Date(latestMedicalExam.data_vencimento) < now
+      isBrazilCivilDateExpired(latestMedicalExam.data_vencimento, now)
     ) {
       medicalStatus = 'VENCIDO';
       reasons.push('ASO vencido.');
@@ -297,7 +298,7 @@ export class WorkerOperationalStatusService {
         (training) =>
           training.bloqueia_operacao_quando_vencido &&
           training.data_vencimento &&
-          new Date(training.data_vencimento) < now,
+          isBrazilCivilDateExpired(training.data_vencimento, now),
       ),
       trainings,
       now,
@@ -316,7 +317,8 @@ export class WorkerOperationalStatusService {
     const expiringCa = activeAssignments
       .filter(
         (assignment) =>
-          assignment.validade_ca && new Date(assignment.validade_ca) < now,
+          assignment.validade_ca &&
+          isBrazilCivilDateExpired(assignment.validade_ca, now),
       )
       .map((assignment) => ({
         id: assignment.id,

@@ -236,6 +236,46 @@ describe('MedicalExamsService', () => {
     expect(repository.save).not.toHaveBeenCalled();
   });
 
+  it('recusa auditor de outra empresa ao criar e ao atualizar', async () => {
+    const foreignAuditorId = '33333333-3333-4333-8333-333333333333';
+    usersRepository.findOne
+      .mockResolvedValueOnce({ id: 'user-in-company' })
+      .mockResolvedValue(null);
+
+    await expect(
+      service.create({
+        tipo_exame: 'admissional',
+        resultado: 'apto',
+        data_realizacao: '2026-03-01',
+        user_id: '22222222-2222-4222-8222-222222222222',
+        auditado_por_id: foreignAuditorId,
+      }),
+    ).rejects.toThrow(NotFoundException);
+
+    repository.findOne.mockResolvedValueOnce(makeExam());
+    await expect(
+      service.update(EXAM_ID, { auditado_por_id: foreignAuditorId }),
+    ).rejects.toThrow(NotFoundException);
+    expect(repository.save).not.toHaveBeenCalled();
+  });
+
+  it('atualiza o exame cujo auditor já saiu da empresa', async () => {
+    const auditorId = '33333333-3333-4333-8333-333333333333';
+    repository.findOne.mockResolvedValue(
+      makeExam({ auditado_por_id: auditorId }),
+    );
+    usersRepository.findOne.mockResolvedValue(null);
+
+    await service.update(EXAM_ID, {
+      tipo_exame: 'demissional',
+      auditado_por_id: auditorId,
+    });
+
+    expect(repository.save).toHaveBeenCalledWith(
+      expect.objectContaining({ tipo_exame: 'demissional' }),
+    );
+  });
+
   it('criptografa campos sensíveis médicos em repouso e retorna decriptado na resposta', async () => {
     const dto: CreateMedicalExamDto = {
       tipo_exame: 'periodico',
@@ -437,7 +477,7 @@ describe('MedicalExamsService', () => {
     );
     expect(created.exposicao_anexo_v).toBe('substancia_quimica_cancerigena');
 
-    repository.findOne.mockResolvedValueOnce(
+    repository.findOne.mockResolvedValue(
       makeExam({ exposicao_anexo_v: 'nenhuma' }),
     );
     const updated = await service.update(EXAM_ID, {
@@ -596,7 +636,7 @@ describe('MedicalExamsService', () => {
       privilegedDb,
     );
 
-    repository.findOne.mockResolvedValueOnce(
+    repository.findOne.mockResolvedValue(
       makeExam({
         id: EXAM_ID,
         user_id: 'erased-user-1',
@@ -630,7 +670,7 @@ describe('MedicalExamsService', () => {
     // Corrige de volta para nenhuma
     queryMock.mockClear();
     withRequiredPrivilegedClient.mockClear();
-    repository.findOne.mockResolvedValueOnce(
+    repository.findOne.mockResolvedValue(
       makeExam({
         id: EXAM_ID,
         user_id: 'erased-user-1',
@@ -650,7 +690,7 @@ describe('MedicalExamsService', () => {
     withRequiredPrivilegedClient.mockRejectedValueOnce(
       new Error('Conexão privilegiada indisponível'),
     );
-    repository.findOne.mockResolvedValueOnce(
+    repository.findOne.mockResolvedValue(
       makeExam({
         id: EXAM_ID,
         user_id: 'erased-user-1',

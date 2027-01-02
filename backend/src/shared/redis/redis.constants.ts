@@ -3,10 +3,14 @@ export const REDIS_CLIENT = 'REDIS_CLIENT';
 /**
  * P1 — Redis separado por criticidade.
  *
+ * REDIS_CLIENT       : Redis principal para estado operacional: locks,
+ *                      quotas, heartbeat e compatibilidade do runtime.
+ *                      Política: noeviction.
+ *
  * REDIS_CLIENT_AUTH  : tokens de sessão/refresh, revogação de JTI.
  *                      Política: noeviction — nunca pode perder chaves de sessão.
  *
- * REDIS_CLIENT_CACHE : cache de dashboard e catálogos.
+ * REDIS_CLIENT_CACHE : apenas cache recalculável de dashboard, RBAC e catálogos.
  *                      Política: allkeys-lru — pode evictar sob pressão.
  *
  * REDIS_CLIENT_RATE_LIMIT : contadores de abuso e idempotência.

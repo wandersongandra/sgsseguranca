@@ -2,8 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { format } from "date-fns";
-import { ptBR } from "date-fns/locale";
 import { Calendar, FileText, Loader2, Search, Plus, ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
@@ -17,6 +15,7 @@ import {
   type PhotographicReportListItem,
   type PhotographicReportStatus,
 } from "@/services/photographicReportsService";
+import { safeFormatDate } from "@/lib/date/safeFormat";
 
 const STATUS_OPTIONS: Array<{ value: PhotographicReportStatus | ""; label: string }> = [
   { value: "", label: "Todos os status" },
@@ -218,7 +217,7 @@ export default function PhotographicReportsPage() {
                   </CardHeader>
                   <CardContent className="space-y-3">
                     <div className="grid grid-cols-2 gap-2 text-sm text-[var(--color-text-secondary)]">
-                      <MiniStat label="Data inicial" value={format(new Date(report.start_date), "dd/MM/yyyy", { locale: ptBR })} />
+                      <MiniStat label="Data inicial" value={safeFormatDate(report.start_date, "dd/MM/yyyy")} />
                       <MiniStat label="Fotos" value={String(report.image_count)} />
                       <MiniStat label="Datas" value={String(report.day_count)} />
                       <MiniStat label="Exportações" value={String(report.export_count)} />

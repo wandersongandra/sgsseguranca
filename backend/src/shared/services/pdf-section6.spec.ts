@@ -21,6 +21,7 @@ import type { PhotographicReportResponse } from '../../modules/photographic-repo
 import { DocumentBundleService } from './document-bundle.service';
 import type { DocumentStorageService } from './document-storage.service';
 import { buildInstitutionalPdfFooterTemplate } from './pdf-institutional-template';
+import { extractPdfText } from '../../../test/helpers/pdf-text';
 
 const WIDE_PNG_5X1 =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADIAAAAKCAIAAAB5dJomAAAAI0lEQVR4nGP4PygBw0A7ADsYdRYpYNRZpIBRZ5ECRp1FCgAAlEvWcDfvsVIAAAAASUVORK5CYII=';
@@ -297,28 +298,9 @@ describe('PR 5 seção 6 — documentos do servidor (TDD)', () => {
       ],
     );
 
-    // pdf-lib grava strings WinAnsi como <HEX> Tj dentro dos streams comprimidos
     const loaded = await PDFDocument.load(buffer);
     expect(loaded.getPageCount()).toBe(2);
-    const zlib = await import('zlib');
-    const raw = buffer.toString('latin1');
-    const decodedChunks: string[] = [raw];
-    for (const m of raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
-      try {
-        const inflated = zlib
-          .inflateSync(Buffer.from(m[1], 'latin1'))
-          .toString('latin1');
-        decodedChunks.push(inflated);
-        for (const hexMatch of inflated.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)) {
-          decodedChunks.push(
-            Buffer.from(hexMatch[1], 'hex').toString('latin1'),
-          );
-        }
-      } catch {
-        // stream não comprimido
-      }
-    }
-    const allText = decodedChunks.join('\n');
+    const allText = await extractPdfText(buffer);
     expect(allText).toContain('Semana 52/2026');
     expect(allText).not.toContain('Semana ISO');
     expect(allText).not.toContain('SEMANA ISO');

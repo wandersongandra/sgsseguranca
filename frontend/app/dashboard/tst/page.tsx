@@ -224,7 +224,8 @@ export default function TstFieldPage() {
       setRetryingQueueItemId(itemId);
       const result = await retryOfflineQueueItem(itemId);
 
-      if (result.status === 'sent') {
+      // O aviso de enviado ou recusado é o mesmo em todas as telas.
+      if (['sent', 'conflict', 'rejected'].includes(result.status)) {
         return;
       }
       if (result.status === 'offline') {

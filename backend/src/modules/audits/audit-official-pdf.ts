@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { getDocumentIsoCalendar } from '../../shared/utils/document-calendar.util';
+import { getBrazilCivilDateStartAsUtc } from '../../shared/utils/document-calendar.util';
 import {
   applyStandardHeadersAndFooters,
   applyStandardInstitutionalHeader,
@@ -129,7 +129,6 @@ export type AuditPdfSource = {
   id?: string;
   titulo?: string | null;
   data_auditoria?: string | Date | null;
-  document_code?: string | null;
   tipo_auditoria?: string | null;
   company_id?: string | null;
   site_id?: string | null;
@@ -173,7 +172,7 @@ export type AuditPdfSource = {
 };
 
 export type OfficialAuditPdfOptions = {
-  code?: string;
+  code: string;
   validationUrl?: string;
   isDraft?: boolean;
   logoDataUrl?: string | null;
@@ -209,25 +208,6 @@ function slugifySegment(value: string): string {
     .replace(/[^a-zA-Z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .toUpperCase();
-}
-
-export function buildAuditDocumentCode(
-  audit: Pick<AuditPdfSource, 'id' | 'titulo' | 'data_auditoria'> &
-    Partial<Pick<AuditPdfSource, 'document_code'>>,
-): string {
-  if (audit.document_code?.trim()) return audit.document_code.trim();
-  const calendar =
-    getDocumentIsoCalendar(audit.data_auditoria ?? new Date()) ??
-    getDocumentIsoCalendar(new Date());
-  const reference = audit.id
-    ? audit.id.slice(0, 8).toUpperCase()
-    : cleanWinAnsi(audit.titulo)
-        .replace(/[^a-zA-Z0-9]/g, '')
-        .slice(0, 8)
-        .toUpperCase();
-  return `AUD-${calendar?.isoYear ?? new Date().getUTCFullYear()}-${String(
-    calendar?.isoWeek ?? 1,
-  ).padStart(2, '0')}-${reference || `${Date.now()}`.slice(-6)}`;
 }
 
 export function buildAuditPdfFilename(
@@ -354,22 +334,18 @@ function parseSemanticDate(value: string): Date | null {
   const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(normalized);
   if (isoMatch) {
     const [, y, m, d] = isoMatch;
-    const date = new Date(Number(y), Number(m) - 1, Number(d));
+    const date = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d)));
     return Number.isNaN(date.getTime()) ? null : date;
   }
 
   const brMatch = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(normalized);
   if (brMatch) {
     const [, d, m, y] = brMatch;
-    const date = new Date(Number(y), Number(m) - 1, Number(d));
+    const date = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d)));
     return Number.isNaN(date.getTime()) ? null : date;
   }
 
   return null;
-}
-
-function normalizeDay(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
 }
 
 function shouldApplyAuditSemantic(
@@ -406,7 +382,7 @@ function resolveAuditSemanticCellStyle(
     if (parsed) {
       const msPerDay = 24 * 60 * 60 * 1000;
       const delta = Math.floor(
-        (normalizeDay(parsed).getTime() - normalizeDay(now).getTime()) /
+        (parsed.getTime() - getBrazilCivilDateStartAsUtc(now).getTime()) /
           msPerDay,
       );
       if (delta < 0) return { textColor: AUDIT_TONE_DANGER, fontStyle: 'bold' };
@@ -686,13 +662,13 @@ export async function drawAuditBlueprint(
 
 export async function generateOfficialAuditPdf(
   audit: AuditPdfSource,
-  options?: OfficialAuditPdfOptions,
+  options: OfficialAuditPdfOptions,
 ): Promise<{ buffer: Buffer; filename: string }> {
-  const isDraft = options?.isDraft === true;
-  const code = options?.code?.trim() || buildAuditDocumentCode(audit);
+  const isDraft = options.isDraft === true;
+  const code = options.code.trim();
   const validationUrl = isDraft
     ? ''
-    : String(options?.validationUrl ?? '').trim();
+    : String(options.validationUrl ?? '').trim();
 
   if (!isDraft && !validationUrl) {
     throw new Error(
@@ -701,11 +677,16 @@ export async function generateOfficialAuditPdf(
   }
 
   const statusLabel = isDraft ? 'Rascunho' : 'Emitido';
-  const generatedAt = options?.generatedAt ?? new Date();
-  const doc = options?.docFactory
+  const generatedAt = options.generatedAt ?? new Date();
+  const doc = options.docFactory
     ? options.docFactory()
-    : new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  options?.onDocCreated?.(doc);
+    : new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4',
+        compress: true,
+      });
+  options.onDocCreated?.(doc);
   applyStandardWinAnsiFallback(doc);
 
   const ctx = createStandardPdfContext(doc, PT_PDF_LAYOUT);
@@ -725,7 +706,7 @@ export async function generateOfficialAuditPdf(
     status: statusLabel,
     version: '1',
     companyName: cleanWinAnsi(companyName),
-    logoBase64: options?.logoDataUrl ?? null,
+    logoBase64: options.logoDataUrl ?? null,
     isDraft: ctx.isDraft,
     margin: layout.margin,
     contentWidth: layout.contentWidth,

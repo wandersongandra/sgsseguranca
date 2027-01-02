@@ -259,22 +259,6 @@ export class PublicValidationGrantService {
     });
   }
 
-  async revokeGrant(grantId: string): Promise<void> {
-    await this.tenantService.run(
-      { companyId: undefined, isSuperAdmin: true, siteScope: 'all' },
-      () =>
-        this.dataSource.transaction(async (manager) => {
-          await manager
-            .getRepository(PublicValidationGrant)
-            .createQueryBuilder()
-            .update(PublicValidationGrant)
-            .set({ revoked_at: () => 'CURRENT_TIMESTAMP' })
-            .where('id = :grantId', { grantId })
-            .execute();
-        }),
-    );
-  }
-
   async revokeCompanyCode(companyId: string, code: string): Promise<void> {
     const normalizedCompanyId = companyId.trim();
     await this.tenantService.run(

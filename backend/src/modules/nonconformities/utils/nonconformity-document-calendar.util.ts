@@ -1,4 +1,7 @@
-import { getDocumentIsoCalendar } from '../../../shared/utils/document-calendar.util';
+import {
+  getDocumentIsoCalendar,
+  postgresDateColumnToCivilDateString,
+} from '../../../shared/utils/document-calendar.util';
 
 export type NonConformityDateInput = Date | string | null | undefined;
 
@@ -38,12 +41,14 @@ function toCivilDateFromUtc(date: Date): CivilDocumentDate {
 export function parseNonConformityCivilDate(
   input: NonConformityDateInput,
 ): CivilDocumentDate | null {
-  if (!input) {
+  const civilInput =
+    input instanceof Date ? postgresDateColumnToCivilDateString(input) : input;
+  if (!civilInput) {
     return null;
   }
 
-  if (typeof input === 'string') {
-    const dateOnly = input.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (typeof civilInput === 'string') {
+    const dateOnly = civilInput.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
     if (dateOnly) {
       const result: CivilDocumentDate = {
         year: Number(dateOnly[1]),
@@ -54,7 +59,7 @@ export function parseNonConformityCivilDate(
     }
   }
 
-  const parsed = input instanceof Date ? input : new Date(input);
+  const parsed = new Date(civilInput);
   if (Number.isNaN(parsed.getTime())) {
     return null;
   }
@@ -114,6 +119,14 @@ export function getNonConformityCivilCalendar(
     isoWeek: isoCalendar.isoWeek,
     isoWeekYear: isoCalendar.isoYear,
   };
+}
+
+export function buildNonConformityDocumentCode(
+  id: string,
+  date: CivilDocumentDate,
+): string {
+  const calendar = getNonConformityCivilCalendar(date);
+  return `NC-${calendar.isoWeekYear}-${String(calendar.isoWeek).padStart(2, '0')}-${id.slice(0, 8).toUpperCase()}`;
 }
 
 export function formatNonConformityCivilDate(

@@ -2,13 +2,18 @@ import { Inject, Injectable } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import {
   REDIS_CLIENT_AUTH,
+  REDIS_CLIENT,
   REDIS_CLIENT_CACHE,
   REDIS_CLIENT_RATE_LIMIT,
 } from './redis.constants';
 
 @Injectable()
 export class RedisService {
-  constructor(@Inject(REDIS_CLIENT_CACHE) private readonly client: Redis) {}
+  /**
+   * Redis principal: locks, quotas, heartbeat e dados críticos da aplicação.
+   * Cache recalculável usa CacheRedisService abaixo e nunca este token.
+   */
+  constructor(@Inject(REDIS_CLIENT) private readonly client: Redis) {}
 
   protected getRawClient(): Redis {
     return this.client;
@@ -227,8 +232,14 @@ export class RedisService {
     return toEvict.map(({ hash }) => hash);
   }
 
-  /** Invalida todos os refresh tokens de um usuário (ex: troca de senha). */
-  async clearAllRefreshTokens(userId: string): Promise<void> {
+  /**
+   * Invalida os refresh tokens de um usuário (ex: troca de senha), menos o de
+   * `keepTokenHash`, quando a pessoa encerra só as outras sessões.
+   */
+  async clearAllRefreshTokens(
+    userId: string,
+    keepTokenHash?: string,
+  ): Promise<void> {
     const setKey = this.getRefreshTokenSetKey(userId);
 
     // Prefer: usar o set por usuário (evita SCAN/KEYS).
@@ -236,7 +247,7 @@ export class RedisService {
     if (setExists) {
       let cursor = '0';
       do {
-        const [nextCursor, hashes] = await this.client.sscan(
+        const [nextCursor, members] = await this.client.sscan(
           setKey,
           cursor,
           'COUNT',
@@ -244,26 +255,37 @@ export class RedisService {
         );
         cursor = nextCursor;
 
+        const hashes = members.filter((hash) => hash !== keepTokenHash);
         if (hashes.length) {
           const keys = hashes.map((h) => this.getRefreshTokenKey(userId, h));
           await this.unlinkMany(keys);
+          if (keepTokenHash) {
+            await Promise.all(
+              hashes.map((hash) => this.client.srem(setKey, hash)),
+            );
+          }
         }
       } while (cursor !== '0');
 
-      await this.client.del(setKey);
+      if (!keepTokenHash) {
+        await this.client.del(setKey);
+      }
       return;
     }
 
     // Fallback: tokens antigos (antes do set) → SCAN por pattern.
-    await this.deleteByPattern(`refresh:${userId}:*`);
+    await this.deleteByPattern(
+      `refresh:${userId}:*`,
+      keepTokenHash && this.getRefreshTokenKey(userId, keepTokenHash),
+    );
   }
 
-  async deleteByPattern(pattern: string): Promise<number> {
+  async deleteByPattern(pattern: string, keepKey?: string): Promise<number> {
     let cursor = '0';
     let deleted = 0;
 
     do {
-      const [nextCursor, keys] = await this.client.scan(
+      const [nextCursor, found] = await this.client.scan(
         cursor,
         'MATCH',
         pattern,
@@ -271,6 +293,7 @@ export class RedisService {
         500,
       );
       cursor = nextCursor;
+      const keys = found.filter((key) => key !== keepKey);
 
       if (keys.length) {
         await this.unlinkMany(keys);
@@ -288,6 +311,17 @@ export class RedisService {
       if (!chunk.length) continue;
       await this.client.unlink(...chunk);
     }
+  }
+}
+
+/**
+ * Cliente exclusivo para dados recalculáveis. Não deve ser usado para locks,
+ * quotas, heartbeat, rate limit ou qualquer estado necessário à operação.
+ */
+@Injectable()
+export class CacheRedisService extends RedisService {
+  constructor(@Inject(REDIS_CLIENT_CACHE) client: Redis) {
+    super(client);
   }
 }
 

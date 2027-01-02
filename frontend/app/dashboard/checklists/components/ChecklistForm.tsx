@@ -67,6 +67,10 @@ import {
 } from "../form-serialization";
 import { computeChecklistBarrierSummary } from "../barrier-viva";
 import { safeToLocaleString, toInputDateValue } from "@/lib/date/safeFormat";
+import { getBrazilDateKey } from "@/lib/date/brazilCivilDate";
+import { findServerId } from "@/lib/offline-sync";
+import type { SavedOffline } from "@/lib/offline-write";
+import { createStableId } from "@/lib/stable-id";
 import { PageHeader } from "@/components/layout";
 import { StatusPill } from "@/components/ui/status-pill";
 import {
@@ -156,7 +160,9 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
   const [currentChecklist, setCurrentChecklist] = useState<Checklist | null>(
     null,
   );
-  const [isOfflineQueued, setIsOfflineQueued] = useState(false);
+  const [offlineQueueItemId, setOfflineQueueItemId] = useState<string>();
+  const isOfflineQueued = offlineQueueItemId !== undefined;
+  const [documentKey] = useState(createStableId);
   const [finalizingPdf, setFinalizingPdf] = useState(false);
   const [processingEquipmentPhoto, setProcessingEquipmentPhoto] = useState(false);
 
@@ -424,7 +430,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
       equipamento: prefillEquipment,
       maquina: prefillMachine,
       foto_equipamento: "",
-      data: new Date().toISOString().split("T")[0],
+      data: getBrazilDateKey(),
       status: "Pendente",
       company_id: prefillCompanyId || user?.company_id || "",
       site_id: prefillSiteId || user?.site_id || "",
@@ -973,7 +979,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
             const template = await checklistsService.findOne(templateIdParam);
             if (template) {
               setCurrentChecklist(null);
-              setIsOfflineQueued(false);
+              setOfflineQueueItemId(undefined);
               setValue("titulo", template.titulo);
               setValue("descricao", template.descricao || "");
               setValue("equipamento", template.equipamento || "");
@@ -1038,7 +1044,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
           const checklist = checklistData;
           setCurrentChecklist(checklist);
           setCurrentChecklistId(checklist.id);
-          setIsOfflineQueued(false);
+          setOfflineQueueItemId(undefined);
           const normalizedHierarchy = buildChecklistFormHierarchy(
             checklist.topicos,
             checklist.itens,
@@ -1613,17 +1619,20 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
           activeId,
           payload,
           selectedCompanyId || undefined,
+          currentChecklist?.updated_at,
         );
       } else if (isTemplateFillFlow && runtimeTemplateId) {
         saved = await checklistsService.fillFromModel(
           runtimeTemplateId,
           payload,
           selectedCompanyId || undefined,
+          documentKey,
         );
       } else {
         saved = await checklistsService.create(
           payload,
           selectedCompanyId || undefined,
+          documentKey,
         );
       }
 
@@ -1637,10 +1646,8 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
         setCurrentChecklistId(saved.id);
       }
       setCurrentChecklist(saved);
-      setIsOfflineQueued(
-        Boolean(
-          (saved as Checklist & { offlineQueued?: boolean }).offlineQueued,
-        ),
+      setOfflineQueueItemId(
+        (saved as Checklist & Partial<SavedOffline>).offlineQueueItemId,
       );
       if (
         saved?.id &&
@@ -1683,6 +1690,29 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
       context: isTemplateMode ? "Modelo" : "Checklist",
     },
   );
+
+  // A fila enviou este checklist: a tela segue com o que está no servidor.
+  useEffect(() => {
+    if (!offlineQueueItemId || !currentChecklistId) return;
+
+    const handleSent = (event: Event) => {
+      const { status, item } = (
+        event as CustomEvent<{ status: string; item: { id: string } }>
+      ).detail;
+      if (status !== "sent" || item.id !== offlineQueueItemId) return;
+
+      const savedId = findServerId(offlineQueueItemId) ?? currentChecklistId;
+      setOfflineQueueItemId(undefined);
+      setCurrentChecklistId(savedId);
+      setCurrentChecklist((previous) => previous && { ...previous, id: savedId });
+      void checklistsService
+        .findOne(savedId)
+        .then(setCurrentChecklist)
+        .catch(() => undefined);
+    };
+    window.addEventListener("app:offline-sync-item", handleSent);
+    return () => window.removeEventListener("app:offline-sync-item", handleSent);
+  }, [currentChecklistId, offlineQueueItemId]);
 
   const handleClearDraft = () => {
     if (!draftStorageKey || typeof window === "undefined") return;
@@ -1981,7 +2011,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
         await checklistsService.findOne(resolvedChecklistId);
       setCurrentChecklist(refreshedChecklist);
       setCurrentChecklistId(refreshedChecklist.id);
-      setIsOfflineQueued(false);
+      setOfflineQueueItemId(undefined);
       toast.success(
         "PDF final emitido e salvo no armazenamento semanal do checklist.",
       );

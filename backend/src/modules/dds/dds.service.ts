@@ -59,6 +59,7 @@ import {
 import { DocumentStorageService } from '../../shared/services/document-storage.service';
 import { storageKeyFingerprint } from '../../shared/storage/storage-compensation.util';
 import { cleanupUploadedFile } from '../../shared/storage/storage-compensation.util';
+import { postgresDateColumnToCivilDateString } from '../../shared/utils/document-calendar.util';
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import {
   DocumentVideosService,
@@ -84,6 +85,7 @@ import {
   type DdsPdfSource,
   type DdsPdfVideoInput,
 } from './dds-official-pdf';
+import { VersionConflictException } from '../../shared/exceptions/conflict.exceptions';
 
 export const DDS_DOMAIN_METRICS = 'DDS_DOMAIN_METRICS';
 
@@ -792,7 +794,7 @@ export class DdsService {
       dds.version !== undefined &&
       lockedDds.version !== dds.version
     ) {
-      throw new ConflictException(
+      throw new VersionConflictException(
         'O DDS foi modificado por outra operação simultânea. Atualize e tente novamente.',
       );
     }
@@ -847,7 +849,7 @@ export class DdsService {
       );
     } catch (error) {
       if (error instanceof OptimisticLockVersionMismatchError) {
-        throw new ConflictException(
+        throw new VersionConflictException(
           'O DDS foi modificado por outra operação simultânea. Atualize e tente novamente.',
         );
       }
@@ -914,7 +916,8 @@ export class DdsService {
         module: 'dds',
         entityId: dds.id,
         title: dds.tema || 'DDS',
-        documentDate: dds.data || dds.created_at,
+        documentDate:
+          postgresDateColumnToCivilDateString(dds.data) || dds.created_at,
         documentCode,
         fileKey: key,
         folderPath: folder,
@@ -1695,7 +1698,7 @@ export class DdsService {
       this.assertWorkflowMutable(lockedDds);
       await this.assertNoDdsSignatures(lockedDds, manager);
       if (lockedDds.version !== dds.version) {
-        throw new ConflictException(
+        throw new VersionConflictException(
           'O DDS foi modificado por outra operação simultânea. Atualize e tente novamente.',
         );
       }
@@ -2088,7 +2091,7 @@ export class DdsService {
       );
     } catch (error) {
       if (error instanceof OptimisticLockVersionMismatchError) {
-        throw new ConflictException(
+        throw new VersionConflictException(
           'O DDS foi modificado por outra operação simultânea. Atualize e tente novamente.',
         );
       }

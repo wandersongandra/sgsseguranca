@@ -1,11 +1,13 @@
 import {
   buildRedisConnectionCacheKey,
   readRedisMaxmemoryPolicy,
+  resolveRedisCommandTimeoutMs,
 } from './redis.provider';
 
 describe('redis.provider', () => {
   const originalRedisConnectionCacheKeySecret =
     process.env.REDIS_CONNECTION_CACHE_KEY_SECRET;
+  const originalRedisCommandTimeout = process.env.REDIS_COMMAND_TIMEOUT_MS;
 
   afterEach(() => {
     if (originalRedisConnectionCacheKeySecret === undefined) {
@@ -13,6 +15,12 @@ describe('redis.provider', () => {
     } else {
       process.env.REDIS_CONNECTION_CACHE_KEY_SECRET =
         originalRedisConnectionCacheKeySecret;
+    }
+
+    if (originalRedisCommandTimeout === undefined) {
+      delete process.env.REDIS_COMMAND_TIMEOUT_MS;
+    } else {
+      process.env.REDIS_COMMAND_TIMEOUT_MS = originalRedisCommandTimeout;
     }
   });
 
@@ -34,6 +42,22 @@ describe('redis.provider', () => {
     expect(plaintext).toContain('tls:0');
     expect(tls).toContain('tls:1');
     expect(plaintext).not.toContain('secret');
+  });
+
+  it('não compartilha cliente com e sem timeout de comando', () => {
+    const connection = {
+      source: 'url' as const,
+      url: 'redis://redis.example.com:6379',
+      host: 'redis.example.com',
+      port: 6379,
+    };
+
+    const withTimeout = buildRedisConnectionCacheKey(connection, 3000);
+    const withoutTimeout = buildRedisConnectionCacheKey(connection);
+
+    expect(withTimeout).not.toBe(withoutTimeout);
+    expect(withTimeout).toContain('command-timeout:3000');
+    expect(withoutTimeout).toContain('command-timeout:none');
   });
 
   it('não incorpora a credencial no identificador de conexão', () => {
@@ -68,5 +92,16 @@ describe('redis.provider', () => {
         '# Memory\r\nused_memory:1024\r\nmaxmemory_policy:noeviction\r\n',
       ),
     ).toBe('noeviction');
+  });
+
+  it('resolve o timeout de comando configurado e limita valores inválidos', () => {
+    process.env.REDIS_COMMAND_TIMEOUT_MS = '1800';
+    expect(resolveRedisCommandTimeoutMs()).toBe(1800);
+
+    process.env.REDIS_COMMAND_TIMEOUT_MS = '50';
+    expect(resolveRedisCommandTimeoutMs()).toBe(100);
+
+    process.env.REDIS_COMMAND_TIMEOUT_MS = 'not-a-number';
+    expect(resolveRedisCommandTimeoutMs()).toBe(3000);
   });
 });

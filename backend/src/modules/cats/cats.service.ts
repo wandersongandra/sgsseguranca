@@ -64,6 +64,9 @@ import { MetricsService } from '../../shared/observability/metrics.service';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
 import { SignaturesService } from '../signatures/signatures.service';
 import { companySummaryColumns } from '../companies/company-summary.select';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
+import { RecordBusyException } from '../../shared/exceptions/conflict.exceptions';
+import { brazilMonthSql } from '../../shared/utils/document-calendar.util';
 
 type CatPdfAvailability =
   'ready' | 'registered_without_signed_url' | 'not_emitted';
@@ -422,6 +425,7 @@ export class CatsService {
         ? { worker_id: updateDto.worker_id }
         : {}),
     });
+    dropStaleRelations(cat);
 
     // Sem isto, um `attachPdf`/fechamento confirmado entre a leitura e este
     // `save` seria desfeito (o `save` reverte as colunas para os valores
@@ -453,7 +457,7 @@ export class CatsService {
         return persisted;
       },
     );
-    return saved;
+    return this.findOne(saved.id);
   }
 
   async startInvestigation(
@@ -476,6 +480,7 @@ export class CatsService {
     cat.acao_imediata = dto.acao_imediata || cat.acao_imediata;
     cat.investigated_by_id = actorId;
     cat.investigated_at = new Date();
+    dropStaleRelations(cat);
 
     return this.catsRepository.manager.transaction(async (manager) => {
       await lockAndAssertRowVersion(
@@ -516,6 +521,7 @@ export class CatsService {
     cat.causa_raiz = dto.causa_raiz || cat.causa_raiz;
     cat.closed_by_id = actorId;
     cat.closed_at = new Date();
+    dropStaleRelations(cat);
 
     return this.catsRepository.manager.transaction(async (manager) => {
       await lockAndAssertRowVersion(
@@ -588,7 +594,7 @@ export class CatsService {
         }
         const delay = retryDelaysMs[attempt];
         if (delay === undefined) {
-          throw new ConflictException(
+          throw new RecordBusyException(
             'Outra operação está em andamento para esta CAT. Tente novamente em instantes.',
           );
         }
@@ -596,7 +602,7 @@ export class CatsService {
       }
     }
 
-    throw new ConflictException(
+    throw new RecordBusyException(
       'Outra operação está em andamento para esta CAT. Tente novamente em instantes.',
     );
   }
@@ -1119,7 +1125,7 @@ export class CatsService {
       .where('cat.company_id = :companyId', { companyId: scope.companyId });
     const byMonthQuery = this.catsRepository
       .createQueryBuilder('cat')
-      .select("DATE_TRUNC('month', cat.data_ocorrencia)", 'month')
+      .select(brazilMonthSql('cat.data_ocorrencia'), 'month')
       .addSelect('COUNT(*)', 'total')
       .where('cat.company_id = :companyId', { companyId: scope.companyId })
       .andWhere("cat.data_ocorrencia >= NOW() - INTERVAL '12 months'");
@@ -1149,8 +1155,8 @@ export class CatsService {
         .groupBy('cat.gravidade')
         .getRawMany<{ gravidade: string; total: string }>(),
       byMonthQuery
-        .groupBy("DATE_TRUNC('month', cat.data_ocorrencia)")
-        .orderBy("DATE_TRUNC('month', cat.data_ocorrencia)", 'ASC')
+        .groupBy(brazilMonthSql('cat.data_ocorrencia'))
+        .orderBy(brazilMonthSql('cat.data_ocorrencia'), 'ASC')
         .getRawMany<{ month: string; total: string }>(),
     ]);
 

@@ -45,7 +45,8 @@ import { UserModuleAccessManager } from '@/components/UserModuleAccessManager';
 import { isTemporarilyVisibleDashboardRoute } from '@/lib/temporarilyHiddenModules';
 import { consentsService } from '@/services/consentsService';
 import { extractMailDispatchErrorMessage, mailService } from '@/services/mailService';
-import { safeToLocaleString, toIsoStringValue } from '@/lib/date/safeFormat';
+import { safeToLocaleString, toInputDateTimeValue, toIsoStringValue } from '@/lib/date/safeFormat';
+import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
 import { isSafeImagePreviewUrl } from '@/lib/security/is-safe-image-preview-url';
 import { safeExternalArtifactUrl } from '@/lib/security/safe-external-url';
 
@@ -77,15 +78,6 @@ const privacyRequestTypeOptions: PrivacyRequestType[] = [
   'consent_revocation',
   'automated_decision_review',
 ];
-
-const toDatetimeLocalValue = (isoValue?: string | null) => {
-  if (!isoValue) return '';
-  const parsed = new Date(isoValue);
-  if (Number.isNaN(parsed.getTime())) return '';
-  const tzOffset = parsed.getTimezoneOffset() * 60_000;
-  const localTime = new Date(parsed.getTime() - tzOffset);
-  return localTime.toISOString().slice(0, 16);
-};
 
 export default function SettingsPage() {
   const { user, hasPermission, isAdminGeral } = useAuth();
@@ -387,7 +379,7 @@ useEffect(() => {
         setSkipWhenNoPending(settings.skipWhenNoPending);
         setMinimumPendingItems(settings.minimumPendingItems);
         setAlertSubjectPrefix(settings.subjectPrefix ?? '');
-        setAlertSnoozeUntil(toDatetimeLocalValue(settings.snoozeUntil ?? null));
+        setAlertSnoozeUntil(toInputDateTimeValue(settings.snoozeUntil ?? null));
         setLastScheduledDispatchAt(settings.lastScheduledDispatchAt ?? null);
         setNextScheduledDispatchAt(settings.nextScheduledDispatchAt ?? null);
         setAlertFallbackRecipients(settings.fallbackRecipients);
@@ -613,7 +605,7 @@ useEffect(() => {
       setSkipWhenNoPending(updated.skipWhenNoPending);
       setMinimumPendingItems(updated.minimumPendingItems);
       setAlertSubjectPrefix(updated.subjectPrefix ?? '');
-      setAlertSnoozeUntil(toDatetimeLocalValue(updated.snoozeUntil ?? null));
+      setAlertSnoozeUntil(toInputDateTimeValue(updated.snoozeUntil ?? null));
       setLastScheduledDispatchAt(updated.lastScheduledDispatchAt ?? null);
       setNextScheduledDispatchAt(updated.nextScheduledDispatchAt ?? null);
       setAlertFallbackRecipients(updated.fallbackRecipients);
@@ -732,7 +724,7 @@ useEffect(() => {
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = `meus-dados-lgpd-${new Date().toISOString().slice(0, 10)}.json`;
+      anchor.download = `meus-dados-lgpd-${getBrazilDateKey()}.json`;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();

@@ -212,7 +212,7 @@ describe('CleanupTask', () => {
 
       await task.cleanupOldLogs();
       await task.cleanupOldAprMetrics();
-      task.generateWeeklyReports();
+      await task.cleanupExpiredIdempotency();
       await task.cleanupStaleTempUploads();
       await task.runExpiryNotifications();
       await task.runCorrectiveActionsSlaEscalation();
@@ -324,6 +324,21 @@ describe('CleanupTask', () => {
       const beginCalls = client.calls.filter((c) => c === 'BEGIN');
       // 1 BEGIN para a contagem + 4 BEGIN (um por lote de exclusão).
       expect(beginCalls).toHaveLength(5);
+    });
+
+    it('cleanupExpiredIdempotency apaga o que venceu', async () => {
+      const client = makeClient({
+        roleHasBypass: true,
+        countResult: 3,
+        deleteResults: [3],
+      });
+      const task = buildTask(makePrivilegedDbAvailable(client));
+
+      await task.cleanupExpiredIdempotency();
+
+      const deletes = client.calls.filter((call) => call.includes('DELETE'));
+      expect(deletes).toHaveLength(1);
+      expect(deletes[0]).toContain('idempotency_durable_records');
     });
 
     it('não apaga nada quando não há registros elegíveis (eligible=0, deleted=0, sem erro)', async () => {

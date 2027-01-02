@@ -1,4 +1,5 @@
 import { Apr } from "@/services/aprsService";
+import { parseCivilDate, safeToLocaleDateString } from "@/lib/date/safeFormat";
 
 export type AprListingRecord = Apr & {
   offlineQueued?: boolean;
@@ -72,12 +73,7 @@ function getDayDifference(target: Date, base: Date) {
 export function formatAprDate(value?: string | null) {
   if (!value) return "Sem data";
 
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return "Data inválida";
-  }
-
-  return parsed.toLocaleDateString("pt-BR");
+  return safeToLocaleDateString(value, "pt-BR", undefined, "Data inválida");
 }
 
 export function formatAprDateTime(value?: string | null) {
@@ -167,8 +163,8 @@ export function getAprDeadlineMeta(
     };
   }
 
-  const parsed = new Date(apr.data_fim);
-  if (Number.isNaN(parsed.getTime())) {
+  const parsed = parseCivilDate(apr.data_fim);
+  if (!parsed) {
     return {
       absoluteLabel: "Data inválida",
       relativeLabel: "Corrigir prazo",

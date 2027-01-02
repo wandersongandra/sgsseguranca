@@ -10,7 +10,12 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { PrivilegedDbService } from '../database/privileged-db.service';
 
-const DEFAULT_TENANT_VALIDATION_CACHE_TTL_MS = 5 * 60 * 1000;
+/**
+ * Vale para cada camada. Um processo pode ler o cache compartilhado no último
+ * instante dele e ainda guardar a resposta na memória: entre suspender uma
+ * empresa e ela parar de entrar em todos os processos passam até 60 s.
+ */
+const TENANT_VALIDATION_CACHE_TTL_MS = 30_000;
 const DEFAULT_TENANT_VALIDATION_WARMUP_DELAY_MS = 5000;
 const DEFAULT_TENANT_VALIDATION_WARMUP_COMPANY_LIMIT = 50;
 
@@ -101,7 +106,7 @@ export class TenantValidationService
           await this.cacheManager.set(
             this.getCacheKey(companyId),
             true,
-            this.getCacheTtlMs(),
+            TENANT_VALIDATION_CACHE_TTL_MS,
           );
         } catch {
           // melhor esforço
@@ -146,7 +151,7 @@ export class TenantValidationService
       await this.cacheManager.set(
         this.getCacheKey(companyId),
         true,
-        this.getCacheTtlMs(),
+        TENANT_VALIDATION_CACHE_TTL_MS,
       );
     } catch {
       // melhor esforço
@@ -224,7 +229,10 @@ export class TenantValidationService
   }
 
   private markLocallyValid(companyId: string): void {
-    this.localValidTenants.set(companyId, Date.now() + this.getCacheTtlMs());
+    this.localValidTenants.set(
+      companyId,
+      Date.now() + TENANT_VALIDATION_CACHE_TTL_MS,
+    );
   }
 
   private isLocallyValid(companyId: string): boolean {
@@ -243,14 +251,6 @@ export class TenantValidationService
 
   private getCacheKey(companyId: string): string {
     return `tenant:valid:${companyId}`;
-  }
-
-  private getCacheTtlMs(): number {
-    const ttlSeconds = this.getNumberEnv(
-      'TENANT_VALIDATION_CACHE_TTL_SECONDS',
-      DEFAULT_TENANT_VALIDATION_CACHE_TTL_MS / 1000,
-    );
-    return ttlSeconds * 1000;
   }
 
   private getNumberEnv(name: string, fallback: number): number {

@@ -674,6 +674,37 @@ describe('NonConformitiesPdfService', () => {
     );
   });
 
+  it('emite o código e o agrupamento ISO a partir da data civil da NC', async () => {
+    ncRepository.findOne.mockResolvedValue({
+      ...baseNc,
+      data_identificacao: new Date('2027-01-04T00:00:00.000Z'),
+    });
+
+    await service.generateFinalPdf('nc-1', 'user-1');
+
+    const [html] = (pdfService.generateFromHtml as jest.Mock).mock.calls[0] as [
+      string,
+    ];
+    expect(html).toContain('NC-2027-01-NC-1');
+    expect(documentStorageService.generateDocumentKey).toHaveBeenCalledWith(
+      'company-1',
+      'nonconformities',
+      'nc-1',
+      'NC-001.pdf',
+      expect.objectContaining({
+        folderSegments: ['sites', 'site-1', '2027', 'week-01'],
+      }),
+    );
+    expect(
+      documentGovernanceService.registerFinalDocument,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        documentDate: '2027-01-04',
+        documentCode: 'NC-2027-01-NC-1',
+      }),
+    );
+  });
+
   it('mantém cada foto inteira e amplia fotos verticais sem reter toda a grade em uma página', async () => {
     const png = Buffer.alloc(24);
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png);

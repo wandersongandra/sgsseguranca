@@ -31,13 +31,12 @@ import {
   DidParticipantsSection,
 } from '../../app/dashboard/dids/components/DidFormSections';
 import { openPdfForPrint } from '@/lib/print-utils';
-import { base64ToPdfBlob, base64ToPdfFile } from '@/lib/pdf/pdfFile';
+import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
 
 const SendMailModal = dynamic(
   () => import('@/components/SendMailModal').then((module) => module.SendMailModal),
   { ssr: false },
 );
-const loadDidPdfGenerator = () => import('@/lib/pdf/didGenerator');
 
 type DidFormProps = {
   id?: string;
@@ -82,7 +81,7 @@ export function DidForm({ id }: DidFormProps) {
     defaultValues: {
       titulo: '',
       descricao: '',
-      data: new Date().toISOString().split('T')[0],
+      data: getBrazilDateKey(),
       turno: '',
       frente_trabalho: '',
       atividade_principal: '',
@@ -135,32 +134,6 @@ export function DidForm({ id }: DidFormProps) {
   const buildDidFilename = (did: Did) =>
     `DID_${String(did.titulo || did.id).replace(/\s+/g, '_')}.pdf`;
 
-  const buildDidForFinalPdf = (did: Did): Did => ({
-    ...did,
-    status:
-      did.status === 'arquivado'
-        ? 'arquivado'
-        : did.status === 'rascunho'
-          ? 'alinhado'
-          : 'executado',
-  });
-
-  const generateLocalDidPdfBase64 = async (did: Did) => {
-    const freshDid = await didsService.findOne(did.id);
-    const { generateDidPdf } = await loadDidPdfGenerator();
-    const base64 = await generateDidPdf(buildDidForFinalPdf(freshDid), {
-      save: false,
-      output: 'base64',
-      draftWatermark: false,
-    });
-
-    if (!base64) {
-      throw new Error('Falha ao gerar o PDF do Início do Dia.');
-    }
-
-    return String(base64);
-  };
-
   const canUseReadOnlyPdfAction =
     Boolean(currentDid?.pdf_file_key) ||
     (canManageDids && currentDid?.status === 'arquivado');
@@ -181,27 +154,32 @@ export function DidForm({ id }: DidFormProps) {
       );
     }
 
-    const base64 = await generateLocalDidPdfBase64(currentDid);
-    const file = base64ToPdfFile(base64, buildDidFilename(currentDid));
-    const attachResult = await didsService.attachFile(currentDid.id, file);
+    const result = await didsService.generateFinalPdf(currentDid.id);
     setCurrentDid((did) =>
       did
         ? {
             ...did,
-            pdf_file_key: attachResult.fileKey,
-            pdf_folder_path: attachResult.folderPath,
-            pdf_original_name: attachResult.originalName,
+            pdf_file_key: result.fileKey,
+            pdf_folder_path: result.folderPath,
+            pdf_original_name: result.originalName,
           }
         : did,
     );
 
-    if (attachResult.degraded) {
-      toast.warning(attachResult.message);
-    } else {
-      toast.success(attachResult.message);
+    if (result.generated) {
+      if (result.degraded) {
+        toast.warning(
+          result.message ||
+            'PDF final emitido, mas a URL segura não está disponível no momento.',
+        );
+      } else {
+        toast.success(
+          'PDF final do Diálogo do Início do Dia emitido e registrado com sucesso.',
+        );
+      }
     }
 
-    return didsService.getPdfAccess(currentDid.id);
+    return result;
   };
 
   const handlePrintArchivedPdf = async () => {
@@ -214,17 +192,10 @@ export function DidForm({ id }: DidFormProps) {
         return;
       }
 
-      if (access.message) {
-        toast.warning(access.message);
-      }
-
-      const didForPdf = currentDid || (await didsService.findOne(access.didId));
-      const base64 = await generateLocalDidPdfBase64(didForPdf);
-      const fileUrl = URL.createObjectURL(base64ToPdfBlob(base64));
-      openPdfForPrint(fileUrl, () => {
-        toast.info('Pop-up bloqueado. O PDF foi aberto na mesma aba.');
-      });
-      setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000);
+      throw new Error(
+        access.message ||
+          'O PDF final governado está indisponível; nenhuma cópia local foi gerada.',
+      );
     } catch (error) {
       toast.error(
         getFormErrorMessage(error, {

@@ -7,12 +7,12 @@ import {
   PT_PDF_LAYOUT,
 } from '../../shared/services/pdf-standard-jspdf';
 import {
-  buildAuditDocumentCode,
   buildAuditPdfFilename,
   drawAuditBlueprint,
   generateOfficialAuditPdf,
   type AuditPdfSource,
 } from './audit-official-pdf';
+import { buildAuditDocumentCode } from './audit-document-code';
 
 type TextCall = {
   page: number;
@@ -73,6 +73,9 @@ function assertDraftNeverClaimsValid(buffer: Buffer): void {
 
 const PNG_1X1_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO6Xg8kAAAAASUVORK5CYII=';
+
+const WEBP_DATA_URL =
+  'data:image/webp;base64,UklGRjYAAABXRUJQVlA4ICoAAACQAQCdASoIAAgAAsBMJaACdLoAA5gA/u2QP4hd7G2//PTP62/j/xkAAAA=';
 
 describe('audit-official-pdf', () => {
   it('inclui as seções completas do formulário no PDF final (migrado de auditBlueprint.test.ts)', async () => {
@@ -188,8 +191,11 @@ describe('audit-official-pdf', () => {
         auditor: { nome: 'Auditor Sintético' },
       },
       {
+        code: 'AUD-2026-21-AUDIT-RE',
         isDraft: true,
         generatedAt: '2026-05-22T12:00:00.000Z',
+        // Sem compressão, para o texto do arquivo poder ser lido abaixo.
+        docFactory: () => createRecordingDoc().doc,
       },
     );
 
@@ -197,13 +203,73 @@ describe('audit-official-pdf', () => {
     assertDraftNeverClaimsValid(buffer);
   });
 
+  it('compara o prazo do plano de ação com o dia de Brasília, e não com o do servidor', async () => {
+    const colorOfDueDate = async (prazo: string) => {
+      const { doc } = createRecordingDoc();
+      const colors: string[] = [];
+      const write = doc.text.bind(doc) as (...args: unknown[]) => jsPDF;
+      doc.text = ((text: string | string[], ...rest: unknown[]) => {
+        if ([text].flat().join('') === prazo) colors.push(doc.getTextColor());
+        return write(text, ...rest);
+      }) as typeof doc.text;
+      await generateOfficialAuditPdf(
+        {
+          id: 'audit-1',
+          titulo: 'Auditoria',
+          data_auditoria: '2026-05-01',
+          plano_acao: [{ item: '1', acao: 'Corrigir', prazo }],
+        },
+        {
+          code: 'AUD-1',
+          isDraft: true,
+          // 22h do dia 10 em Brasília; no servidor já é dia 11.
+          generatedAt: '2026-05-11T01:00:00.000Z',
+          docFactory: () => doc,
+        },
+      );
+      return colors;
+    };
+
+    const warning = '#b45f13';
+    const danger = '#b81c1c';
+    expect(await colorOfDueDate('10/05/2026')).toEqual([warning]);
+    expect(await colorOfDueDate('09/05/2026')).toEqual([danger]);
+  });
+
+  it('imprime também a foto em WebP', async () => {
+    const { doc } = createRecordingDoc();
+    const addImage = jest.spyOn(doc, 'addImage');
+    await generateOfficialAuditPdf(
+      {
+        id: 'audit-1',
+        titulo: 'Auditoria',
+        data_auditoria: '2026-05-01',
+        checklist_respostas: [
+          {
+            sectionTitle: 'EPI',
+            question: 'Usa capacete?',
+            answer: 'nao',
+            evidences: [{ fileName: 'foto.webp', dataUrl: WEBP_DATA_URL }],
+          },
+        ],
+      },
+      { code: 'AUD-1', isDraft: true, docFactory: () => doc },
+    );
+
+    expect(addImage).toHaveBeenCalledTimes(1);
+    expect(addImage.mock.results[0].type).toBe('return');
+  });
+
   it('gera Auditoria final sem watermark de rascunho por default e exige validationUrl (migrado de governedDraftDefaults.test.ts)', async () => {
     await expect(
-      generateOfficialAuditPdf({
-        id: 'audit-1',
-        titulo: 'Auditoria Interna',
-        data_auditoria: '2026-05-05',
-      }),
+      generateOfficialAuditPdf(
+        {
+          id: 'audit-1',
+          titulo: 'Auditoria Interna',
+          data_auditoria: '2026-05-05',
+        },
+        { code: 'AUD-2026-19-AUDIT-1' },
+      ),
     ).rejects.toThrow('URL de validação pública obrigatória');
 
     const { doc, calls } = createRecordingDoc();
@@ -217,6 +283,7 @@ describe('audit-official-pdf', () => {
         site: { id: 'site-1', nome: 'Obra Central' },
       },
       {
+        code: 'AUD-2026-19-AUDIT-1',
         validationUrl: 'https://example.com/validar/AUD-2026-AUDIT1',
         generatedAt: '2026-05-05T12:00:00.000Z',
         docFactory: () => doc,
@@ -379,10 +446,7 @@ describe('audit-official-pdf', () => {
 
   it('gera código e nome de arquivo determinísticos', () => {
     expect(
-      buildAuditDocumentCode({
-        id: 'aud-homolog-001',
-        data_auditoria: '2026-12-20T00:00:00.000Z',
-      }),
+      buildAuditDocumentCode('aud-homolog-001', '2026-12-20T00:00:00.000Z'),
     ).toBe('AUD-2026-51-AUD-HOMO');
     expect(buildAuditPdfFilename('Auditoria interna SST', '2026-12-20')).toBe(
       'AUDITORIA_AUDITORIA-INTERNA-SST_20-12-2026.pdf',
@@ -390,12 +454,9 @@ describe('audit-official-pdf', () => {
   });
 
   it('usa o ano ISO compartilhado no limite de 2026/2027', () => {
-    expect(
-      buildAuditDocumentCode({
-        id: 'audit-iso53abc',
-        data_auditoria: '2027-01-01',
-      }),
-    ).toBe('AUD-2026-53-AUDIT-IS');
+    expect(buildAuditDocumentCode('audit-iso53abc', '2027-01-01')).toBe(
+      'AUD-2026-53-AUDIT-IS',
+    );
   });
 
   it.each([
@@ -414,12 +475,9 @@ describe('audit-official-pdf', () => {
   ])(
     'usa a data civil ou o instante de São Paulo em $data_auditoria',
     ({ data_auditoria, code }) => {
-      expect(
-        buildAuditDocumentCode({
-          id: 'audit-iso53abc',
-          data_auditoria,
-        }),
-      ).toBe(code);
+      expect(buildAuditDocumentCode('audit-iso53abc', data_auditoria)).toBe(
+        code,
+      );
     },
   );
 });

@@ -10,6 +10,10 @@ import { createHash } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { Redis } from 'ioredis';
 import { REDIS_CLIENT_RATE_LIMIT } from '../redis/redis.constants';
+import {
+  decryptSensitiveValue,
+  encryptSensitiveValue,
+} from '../security/field-encryption.util';
 
 export interface IdempotencyRecord {
   status: 'processing' | 'completed';
@@ -17,6 +21,8 @@ export interface IdempotencyRecord {
   statusCode?: number;
   body?: unknown;
   responseStored?: boolean;
+  /** Id do registro criado, mesmo quando a resposta não pôde ser guardada. */
+  resourceId?: string;
   createdAt: number;
 }
 
@@ -35,7 +41,7 @@ interface DurableIdempotencyRow {
   status: string;
   request_hash: string;
   response_status: number | null;
-  response_body: unknown;
+  response_body: { encrypted?: string; resourceId?: string } | null;
   response_stored: boolean;
   created_at: Date | string | number;
 }
@@ -49,34 +55,32 @@ const MAX_DURABLE_RETENTION_SECONDS = 7776000;
 const DEFAULT_MAX_RESPONSE_BYTES = 65536;
 const MIN_MAX_RESPONSE_BYTES = 1024;
 const MAX_MAX_RESPONSE_BYTES = 1048576;
-const DEFAULT_MAX_KEYS_PER_SCOPE = 100;
+/** Uma hora cheia de vigia: entrada, saída e medição de uma equipe grande. */
+const DEFAULT_MAX_KEYS_PER_SCOPE = 500;
 const MIN_MAX_KEYS_PER_SCOPE = 1;
 const MAX_MAX_KEYS_PER_SCOPE = 1000;
 const DURABLE_TABLE = 'idempotency_durable_records';
 const SENSITIVE_RESPONSE_KEY_PATTERN =
   /^(?:authorization|setcookie|cookie|token|accesstoken|refreshtoken|idtoken|bearertoken|csrftoken|password|secret|otp|recoverycode|credential|presignedurl|signedurl)$/;
+const ATOMIC_QUOTA_RESERVATION_SCRIPT = [
+  'local count = redis.call("INCR", KEYS[1])',
+  'if count == 1 then redis.call("EXPIRE", KEYS[1], ARGV[1]) end',
+  'return count',
+].join('\n');
 
-function containsSensitiveResponseData(
-  value: unknown,
-  seen = new WeakSet<object>(),
-): boolean {
+function containsSensitiveResponseData(value: unknown): boolean {
   if (!value || typeof value !== 'object') {
     return false;
   }
-  if (seen.has(value)) {
-    return true;
-  }
-  seen.add(value);
-
   if (Array.isArray(value)) {
-    return value.some((entry) => containsSensitiveResponseData(entry, seen));
+    return value.some(containsSensitiveResponseData);
   }
 
   return Object.entries(value).some(([key, entry]) => {
     const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, '');
     return (
       SENSITIVE_RESPONSE_KEY_PATTERN.test(normalizedKey) ||
-      containsSensitiveResponseData(entry, seen)
+      containsSensitiveResponseData(entry)
     );
   });
 }
@@ -221,6 +225,34 @@ export class IdempotencyService {
     }
   }
 
+  private async incrementQuotaAtomically(quotaKey: string): Promise<number> {
+    const redisWithEval = this.redis as Redis & {
+      eval?: (
+        script: string,
+        numberOfKeys: number,
+        ...args: string[]
+      ) => Promise<unknown>;
+    };
+
+    if (typeof redisWithEval.eval !== 'function') {
+      throw new Error(
+        'Redis EVAL is required for idempotency quota reservation.',
+      );
+    }
+
+    const result = await redisWithEval.eval(
+      ATOMIC_QUOTA_RESERVATION_SCRIPT,
+      1,
+      quotaKey,
+      String(this.ttlSeconds),
+    );
+    const currentCount = Number(result);
+    if (!Number.isSafeInteger(currentCount) || currentCount < 1) {
+      throw new Error('Redis retornou uma quota de idempotência inválida.');
+    }
+    return currentCount;
+  }
+
   /**
    * Marca a chave como "em processamento".
    *
@@ -302,11 +334,8 @@ export class IdempotencyService {
       redisReservationCreated = true;
 
       const quotaKey = this.buildQuotaKey(scopeId);
-      const currentCount = await this.redis.incr(quotaKey);
+      const currentCount = await this.incrementQuotaAtomically(quotaKey);
       quotaIncremented = true;
-      if (currentCount === 1) {
-        await this.redis.expire(quotaKey, this.ttlSeconds);
-      }
 
       if (currentCount > this.maxKeysPerScope) {
         await this.releaseRedisReservation(
@@ -360,16 +389,12 @@ export class IdempotencyService {
     const responseStored =
       serializedBody !== undefined &&
       Buffer.byteLength(serializedBody, 'utf8') <= this.maxResponseBytes &&
-      !containsSensitiveResponseData(body);
-    const createdAt = Date.now();
-    const record: IdempotencyRecord = {
-      status: 'completed',
-      requestHash,
-      statusCode,
-      ...(responseStored ? { body } : {}),
-      responseStored,
-      createdAt,
-    };
+      !containsSensitiveResponseData(JSON.parse(serializedBody));
+    // A resposta traz nome, CPF e dado de saúde já decifrados pela API.
+    const storedBody = responseStored
+      ? { encrypted: encryptSensitiveValue(serializedBody) }
+      : {};
+    const resourceId = (body as { id?: unknown } | null | undefined)?.id;
     const [scopeHash, normalizedMethod, normalizedPath, keyHash] =
       this.buildDurableParameters(scopeId, method, path, idempotencyKey);
 
@@ -396,7 +421,10 @@ export class IdempotencyService {
           keyHash,
           requestHash,
           statusCode,
-          responseStored ? serializedBody : null,
+          JSON.stringify({
+            ...storedBody,
+            ...(typeof resourceId === 'string' ? { resourceId } : {}),
+          }),
           responseStored,
         ],
       );
@@ -408,6 +436,11 @@ export class IdempotencyService {
     }
 
     const key = this.buildKey(scopeId, method, path, idempotencyKey);
+    const record: IdempotencyRecord = {
+      status: 'completed',
+      requestHash,
+      createdAt: Date.now(),
+    };
     try {
       await this.redis.set(key, JSON.stringify(record), 'EX', this.ttlSeconds);
     } catch (error) {
@@ -503,38 +536,21 @@ export class IdempotencyService {
     return null;
   }
 
-  /** Limpeza operacional de registros duráveis fora da janela de retenção. */
-  async cleanupExpired(limit = 1000): Promise<number> {
-    const boundedLimit = Math.min(10_000, Math.max(1, Math.trunc(limit)));
-    try {
-      const removed = await this.dataSource.query<{ id: string }[]>(
-        `DELETE FROM ${DURABLE_TABLE}
-         WHERE id IN (
-           SELECT id
-             FROM ${DURABLE_TABLE}
-            WHERE expires_at <= NOW()
-            ORDER BY expires_at ASC
-            LIMIT $1
-         )
-         RETURNING id`,
-        [boundedLimit],
-      );
-      return removed.length;
-    } catch (error) {
-      throw this.durableUnavailable(error);
-    }
-  }
-
   private mapDurableRecord(row: DurableIdempotencyRow): IdempotencyRecord {
-    const responseStored = row.response_stored === true;
+    const { encrypted, resourceId } = row.response_body ?? {};
+    const serializedBody =
+      row.response_stored && encrypted
+        ? decryptSensitiveValue(encrypted)
+        : null;
     return {
       status: row.status === 'completed' ? 'completed' : 'processing',
       requestHash: row.request_hash,
       ...(row.response_status !== null
         ? { statusCode: row.response_status }
         : {}),
-      ...(responseStored ? { body: row.response_body } : {}),
-      responseStored,
+      ...(serializedBody !== null ? { body: JSON.parse(serializedBody) } : {}),
+      responseStored: serializedBody !== null,
+      resourceId,
       createdAt: this.toEpochMilliseconds(row.created_at),
     };
   }

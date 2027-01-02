@@ -4,7 +4,7 @@ import { User } from '../users/entities/user.entity';
 import { PermissionEntity } from './entities/permission.entity';
 import { RolePermissionEntity } from './entities/role-permission.entity';
 import { UserRoleEntity } from './entities/user-role.entity';
-import { RedisService } from '../../shared/redis/redis.service';
+import { CacheRedisService } from '../../shared/redis/redis.service';
 
 type RedisClientMock = {
   get: jest.Mock;
@@ -18,7 +18,7 @@ describe('RbacService cache curto', () => {
   let rolePermissionsRepository: jest.Mocked<Repository<RolePermissionEntity>>;
   let permissionsRepository: jest.Mocked<Repository<PermissionEntity>>;
   let usersRepository: jest.Mocked<Repository<User>>;
-  let redisService: Pick<RedisService, 'getClient'>;
+  let redisService: Pick<CacheRedisService, 'getClient'>;
   let redisClient: RedisClientMock;
   let userRolesQueryMock: jest.Mock<Promise<unknown[]>, [string, unknown[]?]>;
   let usersFindMock: jest.Mock<Promise<User[]>, [unknown?]>;
@@ -67,8 +67,29 @@ describe('RbacService cache curto', () => {
       rolePermissionsRepository,
       permissionsRepository,
       usersRepository,
-      redisService as RedisService,
+      redisService as CacheRedisService,
     );
+  });
+
+  it('não guarda permissão na memória por mais de 60 s, seja qual for a configuração', async () => {
+    process.env.RBAC_ACCESS_LOCAL_CACHE_TTL_SECONDS = '600';
+    redisGetMock.mockResolvedValue(
+      JSON.stringify({ roles: ['TST'], permissions: ['can_view_dds'] }),
+    );
+    jest.useFakeTimers();
+    try {
+      await service.getUserAccess('user-1');
+      jest.advanceTimersByTime(59_000);
+      await service.getUserAccess('user-1');
+      expect(redisGetMock).toHaveBeenCalledTimes(1);
+
+      jest.advanceTimersByTime(1_000);
+      await service.getUserAccess('user-1');
+      expect(redisGetMock).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+      delete process.env.RBAC_ACCESS_LOCAL_CACHE_TTL_SECONDS;
+    }
   });
 
   it('reusa bundle de acesso do Redis quando disponível', async () => {

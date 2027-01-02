@@ -81,6 +81,24 @@ describe('excludeSupersededTrainings', () => {
     ).toHaveLength(0);
   });
 
+  it.each([
+    ['texto', '2026-11-26'],
+    ['data do banco', new Date('2026-11-26T00:00:00.000Z')],
+  ])(
+    'às 22h no Brasil, a conclusão de amanhã (%s) ainda não substitui',
+    (_label, data_conclusao) => {
+      const tonight = new Date('2026-11-26T01:00:00.000Z');
+      const afterMidnight = new Date('2026-11-26T03:30:00.000Z');
+      const expired = record();
+      const newer = renewal({ data_conclusao });
+      const remainingAt = (now: Date) =>
+        excludeSupersededTrainings([expired], [expired, newer], now);
+
+      expect(remainingAt(tonight)).toHaveLength(1);
+      expect(remainingAt(afterMidnight)).toHaveLength(0);
+    },
+  );
+
   it('entre vários vencidos bloqueantes, só o de vencimento mais recente continua bloqueando', () => {
     const oldest = record({ data_vencimento: '2024-10-01' });
     const latest = record({ data_vencimento: '2026-10-01' });

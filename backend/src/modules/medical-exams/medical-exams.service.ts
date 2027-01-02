@@ -43,6 +43,8 @@ import {
 } from '../users/document-people';
 import { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 import { hashMedicalExamResult } from './medical-exam-security.util';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
+import { getBrazilDateKey } from '../../shared/utils/document-calendar.util';
 
 const MEDICAL_EXAM_EXPIRY_SOON_DAYS = 30;
 
@@ -172,6 +174,27 @@ export class MedicalExamsService {
     );
   }
 
+  /**
+   * O auditor precisa ser da empresa. Quem já estava no registro não é conferido
+   * de novo: se a pessoa saiu, o exame continua editável.
+   */
+  private async assertAuditorInCompany(
+    dto: Pick<UpdateMedicalExamDto, 'auditado_por_id'>,
+    companyId: string,
+    current?: Pick<MedicalExam, 'auditado_por_id'>,
+  ): Promise<void> {
+    if (
+      dto.auditado_por_id &&
+      dto.auditado_por_id !== current?.auditado_por_id
+    ) {
+      await assertTenantOwnedUserReference(
+        this.medicalExamsRepository.manager.getRepository(User),
+        dto.auditado_por_id,
+        { companyId, hasCompanyWideAccess: true, siteIds: [] },
+      );
+    }
+  }
+
   private encryptExamSensitiveFields<
     T extends CreateMedicalExamDto | UpdateMedicalExamDto,
   >(payload: T, companyId: string): T {
@@ -244,6 +267,7 @@ export class MedicalExamsService {
       );
     }
     await this.assertUserInCurrentScope(dto.user_id, scope);
+    await this.assertAuditorInCompany(dto, tenantId);
     if (
       dto.data_realizacao &&
       dto.data_vencimento &&
@@ -497,6 +521,7 @@ export class MedicalExamsService {
         this.getSiteAccessScopeOrThrow(),
       );
     }
+    await this.assertAuditorInCompany(dto, exam.company_id, exam);
     const realizacao = dto.data_realizacao ?? exam.data_realizacao;
     const vencimento = dto.data_vencimento ?? exam.data_vencimento;
     if (
@@ -521,7 +546,7 @@ export class MedicalExamsService {
       exposureChanged &&
       (await this.isUserAnonymizedInCompany(exam.company_id, exam.user_id));
 
-    Object.assign(exam, encryptedPayload);
+    dropStaleRelations(Object.assign(exam, encryptedPayload));
 
     const saved = shouldRecomputeRetainedNames
       ? await this.medicalExamsRepository.manager.transaction(
@@ -539,9 +564,7 @@ export class MedicalExamsService {
         )
       : await this.medicalExamsRepository.save(exam);
 
-    this.decryptExamSensitiveFields(saved);
-    await this.restoreExamUserNames([saved]);
-    return saved;
+    return this.findOne(saved.id);
   }
 
   private async isUserAnonymizedInCompany(
@@ -650,21 +673,21 @@ export class MedicalExamsService {
     const summary = (await qb
       .select('COUNT(*)', 'total')
       .addSelect(
-        'COUNT(*) FILTER (WHERE exam.data_vencimento IS NOT NULL AND exam.data_vencimento < CURRENT_DATE)',
+        "COUNT(*) FILTER (WHERE exam.data_vencimento IS NOT NULL AND exam.data_vencimento < (now() AT TIME ZONE 'America/Sao_Paulo')::date)",
         'expired',
       )
       .addSelect(
         `COUNT(*) FILTER (
           WHERE exam.data_vencimento IS NOT NULL
-            AND exam.data_vencimento >= CURRENT_DATE
-            AND exam.data_vencimento <= CURRENT_DATE + ${MEDICAL_EXAM_EXPIRY_SOON_DAYS}
+            AND exam.data_vencimento >= (now() AT TIME ZONE 'America/Sao_Paulo')::date
+            AND exam.data_vencimento <= (now() AT TIME ZONE 'America/Sao_Paulo')::date + ${MEDICAL_EXAM_EXPIRY_SOON_DAYS}
         )`,
         'expiringSoon',
       )
       .addSelect(
         `COUNT(*) FILTER (
           WHERE exam.data_vencimento IS NOT NULL
-            AND exam.data_vencimento > CURRENT_DATE + ${MEDICAL_EXAM_EXPIRY_SOON_DAYS}
+            AND exam.data_vencimento > (now() AT TIME ZONE 'America/Sao_Paulo')::date + ${MEDICAL_EXAM_EXPIRY_SOON_DAYS}
         )`,
         'valid',
       )
@@ -681,18 +704,17 @@ export class MedicalExamsService {
   async findExpiring(days: number): Promise<MedicalExam[]> {
     const scope = this.getSiteAccessScopeOrThrow();
     const tenantId = scope.companyId;
-    const now = new Date();
-    const future = new Date();
-    future.setDate(now.getDate() + days);
+    const todayKey = getBrazilDateKey();
+    const futureKey = addDaysToDateKey(todayKey, days);
 
     const qb = this.medicalExamsRepository
       .createQueryBuilder('exam')
       .leftJoinAndSelect('exam.user', 'user')
       .where('exam.deleted_at IS NULL')
       .andWhere('user.deletedAt IS NULL')
-      .andWhere('exam.data_vencimento BETWEEN :now AND :future', {
-        now,
-        future,
+      .andWhere('exam.data_vencimento BETWEEN :today AND :future', {
+        today: todayKey,
+        future: futureKey,
       });
 
     qb.andWhere('exam.company_id = :tenantId', { tenantId });
@@ -742,8 +764,7 @@ export class MedicalExamsService {
     exams.forEach((item) => this.decryptExamSensitiveFields(item));
     await this.restoreExamUserNames(exams);
 
-    const todayKey =
-      getDateKey(new Date()) ?? new Date().toISOString().slice(0, 10);
+    const todayKey = getBrazilDateKey();
     const rows = exams.map((e) => {
       const vencKey = getDateKey(e.data_vencimento);
       const expiringSoonKey = addDaysToDateKey(

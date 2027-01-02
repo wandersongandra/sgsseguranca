@@ -22,7 +22,10 @@ import {
 } from 'typeorm';
 import { jsonToExcelBuffer } from '../../shared/utils/excel.util';
 import { Apr, AprStatus } from './entities/apr.entity';
-import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
+import {
+  assertNotEditedSince,
+  lockAndAssertRowVersion,
+} from '../../shared/database/row-version.util';
 import { AprLog } from './entities/apr-log.entity';
 import {
   AprApprovalStep,
@@ -123,6 +126,8 @@ const APR_LOG_ACTIONS = {
 
 type AprLogAction = (typeof APR_LOG_ACTIONS)[keyof typeof APR_LOG_ACTIONS];
 import { GovernedPdfAccessAvailability } from '../../shared/dto/governed-pdf-access-response.dto';
+import { Pt } from '../pts/entities/pt.entity';
+import { formatBrazilDate } from '../../shared/utils/document-calendar.util';
 type AprPdfAccessAvailability = GovernedPdfAccessAvailability;
 
 type AprRiskItemSnapshot = {
@@ -1596,18 +1601,24 @@ export class AprsService {
     if (opts?.dueFilter) {
       switch (opts.dueFilter) {
         case 'today':
-          qb.andWhere('apr.data_fim = CURRENT_DATE');
+          qb.andWhere(
+            "apr.data_fim = (now() AT TIME ZONE 'America/Sao_Paulo')::date",
+          );
           break;
         case 'next-7-days':
           qb.andWhere(
-            "apr.data_fim >= CURRENT_DATE AND apr.data_fim <= CURRENT_DATE + INTERVAL '7 days'",
+            "apr.data_fim >= (now() AT TIME ZONE 'America/Sao_Paulo')::date AND apr.data_fim <= (now() AT TIME ZONE 'America/Sao_Paulo')::date + INTERVAL '7 days'",
           );
           break;
         case 'expired':
-          qb.andWhere('apr.data_fim < CURRENT_DATE');
+          qb.andWhere(
+            "apr.data_fim < (now() AT TIME ZONE 'America/Sao_Paulo')::date",
+          );
           break;
         case 'upcoming':
-          qb.andWhere("apr.data_fim > CURRENT_DATE + INTERVAL '7 days'");
+          qb.andWhere(
+            "apr.data_fim > (now() AT TIME ZONE 'America/Sao_Paulo')::date + INTERVAL '7 days'",
+          );
           break;
         case 'no-deadline':
           qb.andWhere('apr.data_fim IS NULL');
@@ -1631,7 +1642,9 @@ export class AprsService {
           });
           break;
         case 'vence-hoje':
-          qb.andWhere('apr.data_fim::date = CURRENT_DATE');
+          qb.andWhere(
+            "apr.data_fim::date = (now() AT TIME ZONE 'America/Sao_Paulo')::date",
+          );
           break;
         case 'preciso-assinar':
           // APRs pendentes em que o usuário é participante mas ainda não assinou
@@ -1661,9 +1674,9 @@ export class AprsService {
     }
 
     const priorityOrderExpression = `CASE
-      WHEN apr.status = '${AprStatus.PENDENTE}' AND apr.data_fim < CURRENT_DATE THEN 0
-      WHEN apr.status = '${AprStatus.PENDENTE}' AND apr.data_fim = CURRENT_DATE THEN 1
-      WHEN apr.status = '${AprStatus.PENDENTE}' AND apr.data_fim <= CURRENT_DATE + INTERVAL '7 days' THEN 2
+      WHEN apr.status = '${AprStatus.PENDENTE}' AND apr.data_fim < (now() AT TIME ZONE 'America/Sao_Paulo')::date THEN 0
+      WHEN apr.status = '${AprStatus.PENDENTE}' AND apr.data_fim = (now() AT TIME ZONE 'America/Sao_Paulo')::date THEN 1
+      WHEN apr.status = '${AprStatus.PENDENTE}' AND apr.data_fim <= (now() AT TIME ZONE 'America/Sao_Paulo')::date + INTERVAL '7 days' THEN 2
       WHEN apr.status = '${AprStatus.APROVADA}' AND apr.pdf_file_key IS NULL THEN 3
       WHEN apr.status = '${AprStatus.PENDENTE}' THEN 4
       WHEN apr.status = '${AprStatus.APROVADA}' THEN 5
@@ -1891,6 +1904,21 @@ export class AprsService {
     };
   }
 
+  /** A PT e a APR dela são sempre da mesma obra, mesmo que a PT foi removida. */
+  private async assertAprNotUsedByPt(
+    manager: EntityManager,
+    aprId: string,
+  ): Promise<void> {
+    const used = await manager
+      .getRepository(Pt)
+      .exists({ where: { apr_id: aprId }, withDeleted: true });
+    if (used) {
+      throw new ConflictException(
+        'Esta APR já foi usada em uma PT e não pode mudar de obra. Crie outra APR para a nova obra.',
+      );
+    }
+  }
+
   private async validateUpdateRelations(
     manager: EntityManager,
     apr: Apr,
@@ -1962,22 +1990,10 @@ export class AprsService {
     this.assertAprFormMutable(apr);
     await this.assertAprUnsigned(apr.id);
 
-    // Detecção de conflito otimista: rejeita apenas se o registro no banco está
-    // MAIS NOVO que o snapshot que o cliente carregou — sinal de que outro
-    // usuário salvou nesse meio-tempo. A comparação é direcional: um guardTs
-    // adiantado (relógio do cliente à frente) não é conflito, evitando o
-    // falso-positivo do antigo Math.abs. Tolerância cobre rounding de ms.
-    if (updateAprDto._conflict_guard_updated_at) {
-      const guardTs = new Date(
-        updateAprDto._conflict_guard_updated_at,
-      ).getTime();
-      const currentTs = new Date(apr.updated_at).getTime();
-      if (!Number.isNaN(guardTs) && currentTs - guardTs > 1000) {
-        throw new ConflictException(
-          'A APR foi modificada por outro usuário enquanto você estava offline. Recarregue e aplique suas alterações novamente.',
-        );
-      }
-    }
+    assertNotEditedSince(
+      apr.updated_at,
+      updateAprDto._conflict_guard_updated_at,
+    );
     const {
       activities,
       risks,
@@ -2053,6 +2069,9 @@ export class AprsService {
         // auditoria v2). Mesmo padrão já usado por auditadoPorId abaixo.
         const effectiveSiteId =
           next.site_id !== undefined ? next.site_id : apr.site_id;
+        if (effectiveSiteId !== apr.site_id) {
+          await this.assertAprNotUsedByPt(manager, apr.id);
+        }
         const removedPeople = await findRemovedPeople(manager, [
           apr.elaborador_id,
           apr.auditado_por_id,
@@ -3264,14 +3283,10 @@ export class AprsService {
       Número: a.numero,
       Título: a.titulo,
       Status: a.status,
-      'Data Início': a.data_inicio
-        ? new Date(a.data_inicio).toLocaleDateString('pt-BR')
-        : '',
-      'Data Fim': a.data_fim
-        ? new Date(a.data_fim).toLocaleDateString('pt-BR')
-        : '',
+      'Data Início': formatBrazilDate(a.data_inicio),
+      'Data Fim': formatBrazilDate(a.data_fim),
       Versão: a.versao ?? 1,
-      'Criado em': new Date(a.created_at).toLocaleDateString('pt-BR'),
+      'Criado em': formatBrazilDate(a.created_at),
     }));
 
     return jsonToExcelBuffer(rows, 'APRs');

@@ -21,6 +21,16 @@ import {
 const logger = new Logger('RedisProvider');
 const sharedRedisBootstrapPromises = new Map<string, Promise<Redis>>();
 
+class RedisBootstrapError extends Error {
+  constructor(
+    message: string,
+    readonly client: Redis,
+  ) {
+    super(message);
+    this.name = 'RedisBootstrapError';
+  }
+}
+
 function redisRetryStrategy(times: number): number {
   return Math.min(Math.max(times, 1) * 250, 2000);
 }
@@ -36,6 +46,10 @@ function readPositiveInt(
     return fallback;
   }
   return Math.min(Math.max(Math.floor(raw), min), max);
+}
+
+export function resolveRedisCommandTimeoutMs(): number {
+  return readPositiveInt('REDIS_COMMAND_TIMEOUT_MS', 3000, 100, 30000);
 }
 
 function formatUnknownErrorMessage(error: unknown, fallback: string): string {
@@ -60,8 +74,9 @@ export function readRedisMaxmemoryPolicy(info: string): string | undefined {
 async function assertRedisEvictionPolicy(
   client: Redis,
   tierLabel: string,
-  expectedPolicy: 'noeviction' | undefined,
+  expectedPolicy: 'noeviction' | 'allkeys-lru' | undefined,
   isProduction: boolean,
+  strictPolicy = true,
 ): Promise<void> {
   if (!isProduction || !expectedPolicy) {
     return;
@@ -70,14 +85,21 @@ async function assertRedisEvictionPolicy(
   const info = await client.info('memory');
   const actualPolicy = readRedisMaxmemoryPolicy(info);
   if (!actualPolicy) {
-    throw new Error(
-      `[Redis:${tierLabel}] não foi possível validar maxmemory_policy.`,
-    );
+    const message = `[Redis:${tierLabel}] não foi possível validar maxmemory_policy.`;
+    if (strictPolicy) {
+      throw new Error(message);
+    }
+    logger.warn(`⚠️ ${message}`);
+    return;
   }
   if (actualPolicy !== expectedPolicy) {
-    throw new Error(
-      `[Redis:${tierLabel}] maxmemory_policy=${actualPolicy}; esperado=${expectedPolicy}.`,
-    );
+    const message =
+      `[Redis:${tierLabel}] maxmemory_policy=${actualPolicy}; ` +
+      `esperado=${expectedPolicy}.`;
+    if (strictPolicy) {
+      throw new Error(message);
+    }
+    logger.warn(`⚠️ ${message} O cache continua com reconexão automática.`);
   }
 }
 
@@ -113,13 +135,16 @@ async function connectRedisWithBootstrapRetry(
   client: Redis,
   logger: Logger,
   isProduction: boolean,
+  maxAttemptsOverride?: number,
 ): Promise<void> {
-  const maxAttempts = readPositiveInt(
-    'REDIS_BOOTSTRAP_MAX_ATTEMPTS',
-    isProduction ? 8 : 3,
-    1,
-    20,
-  );
+  const maxAttempts =
+    maxAttemptsOverride ??
+    readPositiveInt(
+      'REDIS_BOOTSTRAP_MAX_ATTEMPTS',
+      isProduction ? 8 : 3,
+      1,
+      20,
+    );
   const attemptTimeoutMs = readPositiveInt(
     'REDIS_BOOTSTRAP_CONNECT_TIMEOUT_MS',
     12000,
@@ -226,9 +251,13 @@ function assertValidRedisUrl(redisUrl: string): void {
 
 export function buildRedisConnectionCacheKey(
   connection: ReturnType<typeof resolveRedisConnection>,
+  commandTimeoutMs?: number,
 ): string {
+  const commandTimeout =
+    commandTimeoutMs === undefined ? 'none' : String(commandTimeoutMs);
+
   if (!connection) {
-    return 'missing';
+    return `missing|command-timeout:${commandTimeout}`;
   }
 
   if (connection.url) {
@@ -241,6 +270,7 @@ export function buildRedisConnectionCacheKey(
       `username:${connection.username ?? ''}`,
       `password-hmac:${passwordFingerprint}`,
       `tls:${connection.tls ? '1' : '0'}`,
+      `command-timeout:${commandTimeout}`,
     ].join('|');
   }
 
@@ -251,6 +281,7 @@ export function buildRedisConnectionCacheKey(
     `username:${connection.username ?? ''}`,
     `password-hmac:${passwordFingerprint}`,
     `tls:${connection.tls ? '1' : '0'}`,
+    `command-timeout:${commandTimeout}`,
   ].join('|');
 }
 
@@ -282,6 +313,8 @@ async function canReuseSharedRedisClient(client: Redis): Promise<boolean> {
 async function bootstrapRealRedisClient(
   tierLabel: string,
   redisConnection: NonNullable<ReturnType<typeof resolveRedisConnection>>,
+  commandTimeoutMs?: number,
+  maxAttemptsOverride?: number,
 ): Promise<Redis> {
   const redisUrl = redisConnection.url;
   if (redisUrl) {
@@ -305,6 +338,9 @@ async function bootstrapRealRedisClient(
         maxRetriesPerRequest: 3,
         enableReadyCheck: false,
         connectTimeout: 10000,
+        ...(commandTimeoutMs === undefined
+          ? {}
+          : { commandTimeout: commandTimeoutMs }),
         lazyConnect: true,
         retryStrategy: redisRetryStrategy,
         reconnectOnError: (error) => shouldReconnectOnRedisError(error),
@@ -318,6 +354,9 @@ async function bootstrapRealRedisClient(
         maxRetriesPerRequest: 3,
         enableReadyCheck: false,
         connectTimeout: 10000,
+        ...(commandTimeoutMs === undefined
+          ? {}
+          : { commandTimeout: commandTimeoutMs }),
         lazyConnect: true,
         retryStrategy: redisRetryStrategy,
         reconnectOnError: (error) => shouldReconnectOnRedisError(error),
@@ -346,16 +385,13 @@ async function bootstrapRealRedisClient(
       client,
       logger,
       process.env.NODE_ENV === 'production',
+      maxAttemptsOverride,
     );
     logger.log(`✅ [Redis:${tierLabel}] connected`);
     return client;
   } catch (error) {
-    try {
-      client.disconnect();
-    } catch {
-      // noop
-    }
-    throw error;
+    const message = formatUnknownErrorMessage(error, 'Redis bootstrap failed');
+    throw new RedisBootstrapError(message, client);
   }
 }
 
@@ -532,6 +568,25 @@ export class InMemoryRedis {
   ): Promise<number | string | null> {
     this.purgeIfExpired(key);
 
+    // Idempotency quota reservation: mirror the atomic INCR + first-write
+    // EXPIRE script used by Redis in development/test environments as well.
+    if (
+      numKeys === 1 &&
+      args.length >= 1 &&
+      script.includes('INCR') &&
+      script.includes('EXPIRE')
+    ) {
+      const count = Number(this.store.get(key) || '0') + 1;
+      this.store.set(key, String(count));
+      if (count === 1) {
+        const ttlSeconds = Number(args[0]);
+        if (Number.isFinite(ttlSeconds) && ttlSeconds > 0) {
+          this.expiresAt.set(key, Date.now() + ttlSeconds * 1000);
+        }
+      }
+      return Promise.resolve(count);
+    }
+
     // Support the common lock-release Lua script pattern:
     // if redis.call('GET', key) == value then redis.call('DEL', key) end
     if (numKeys === 1 && args.length >= 1 && script.includes('DEL')) {
@@ -672,7 +727,11 @@ async function makeRedisClient(
   connectionTier?: RedisConnectionTier,
   opts: {
     failClosedInProd?: boolean;
-    requiredPolicy?: 'noeviction';
+    failOpenInProd?: boolean;
+    requiredPolicy?: 'noeviction' | 'allkeys-lru';
+    commandTimeout?: boolean;
+    keepRealClientOnBootstrapFailure?: boolean;
+    strictPolicy?: boolean;
   } = {},
 ): Promise<Redis> {
   const redisDisabled = isRedisExplicitlyDisabled(process.env);
@@ -683,9 +742,13 @@ async function makeRedisClient(
 
   // Tier AUTH nunca pode usar InMemoryRedis em produção (dados de sessão são críticos)
   const tierFailClosed = opts.failClosedInProd ?? false;
+  const tierFallbackInProd = Boolean(opts.failOpenInProd && !tierFailClosed);
 
   if (redisDisabled) {
-    if (isProd && (!allowInMemoryFallbackInProd || tierFailClosed)) {
+    if (
+      isProd &&
+      ((!allowInMemoryFallbackInProd && !tierFallbackInProd) || tierFailClosed)
+    ) {
       throw new Error(
         `[Redis:${tierLabel}] REDIS_DISABLED=true não é permitido em produção para este tier (${tierLabel}). Configure Redis corretamente.`,
       );
@@ -716,8 +779,8 @@ async function makeRedisClient(
   }
 
   const failOpen =
-    failOpenRequested &&
-    (!isProd || allowInMemoryFallbackInProd) &&
+    (failOpenRequested || tierFallbackInProd) &&
+    (!isProd || allowInMemoryFallbackInProd || tierFallbackInProd) &&
     !tierFailClosed;
 
   if (
@@ -731,7 +794,13 @@ async function makeRedisClient(
     );
   }
 
-  const connectionKey = buildRedisConnectionCacheKey(redisConnection);
+  const commandTimeoutMs =
+    opts.commandTimeout === false ? undefined : resolveRedisCommandTimeoutMs();
+  const connectionKey = buildRedisConnectionCacheKey(
+    redisConnection,
+    commandTimeoutMs,
+  );
+  const strictPolicy = opts.strictPolicy !== false;
   const existingBootstrapPromise =
     sharedRedisBootstrapPromises.get(connectionKey);
 
@@ -751,6 +820,7 @@ async function makeRedisClient(
             tierLabel,
             opts.requiredPolicy,
             isProd,
+            strictPolicy,
           );
           logger.log(
             `[Redis:${tierLabel}] reusing shared bootstrap for ${redisConnection.source} ${redisConnection.host}:${redisConnection.port}`,
@@ -763,6 +833,12 @@ async function makeRedisClient(
           logger.error(
             `❌ [Redis:${tierLabel}] unavailable at bootstrap: ${message}`,
           );
+          if (opts.keepRealClientOnBootstrapFailure && isProd) {
+            logger.warn(
+              `[Redis:${tierLabel}] mantendo cliente real indisponível para reconexão automática; erros serão tratados como miss.`,
+            );
+            return sharedClient;
+          }
           if (!failOpen) {
             throw error;
           }
@@ -781,7 +857,12 @@ async function makeRedisClient(
     }
   }
 
-  const bootstrapPromise = bootstrapRealRedisClient(tierLabel, redisConnection);
+  const bootstrapPromise = bootstrapRealRedisClient(
+    tierLabel,
+    redisConnection,
+    commandTimeoutMs,
+    opts.keepRealClientOnBootstrapFailure && isProd ? 1 : undefined,
+  );
   sharedRedisBootstrapPromises.set(connectionKey, bootstrapPromise);
 
   let client: Redis | undefined;
@@ -792,13 +873,29 @@ async function makeRedisClient(
       tierLabel,
       opts.requiredPolicy,
       isProd,
+      strictPolicy,
     );
     return client;
   } catch (error) {
     sharedRedisBootstrapPromises.delete(connectionKey);
-    if (client) {
+    const bootstrapClient =
+      client ??
+      (error instanceof RedisBootstrapError ? error.client : undefined);
+
+    if (opts.keepRealClientOnBootstrapFailure && isProd && bootstrapClient) {
+      sharedRedisBootstrapPromises.set(
+        connectionKey,
+        Promise.resolve(bootstrapClient),
+      );
+      logger.warn(
+        `[Redis:${tierLabel}] mantendo cliente real indisponível para reconexão automática; erros serão tratados como miss.`,
+      );
+      return bootstrapClient;
+    }
+
+    if (bootstrapClient) {
       try {
-        client.disconnect();
+        bootstrapClient.disconnect();
       } catch {
         // noop
       }
@@ -819,17 +916,20 @@ async function makeRedisClient(
 }
 
 /**
- * Provider legado — mantido para compatibilidade.
- * A partir da Fase 3 ele aponta para o tier CACHE por padrão.
+ * Redis principal — locks, quotas, heartbeat e estado operacional.
  */
 export const redisProvider: Provider = {
   provide: REDIS_CLIENT,
-  useFactory: () => makeRedisClient('default-cache-compat', 'cache'),
+  useFactory: () =>
+    makeRedisClient('main', undefined, {
+      failClosedInProd: true,
+      requiredPolicy: 'noeviction',
+    }),
 };
 
 /**
  * P1 — Tier de autenticação/sessão.
- * Usado por: TokenRevocationService, RedisService (refresh tokens).
+ * Usado por: TokenRevocationService e AuthRedisService (refresh tokens).
  * Política recomendada no servidor: maxmemory-policy noeviction
  * Nunca usa InMemoryRedis em produção (fail-closed).
  */
@@ -850,7 +950,12 @@ export const redisAuthProvider: Provider = {
  */
 export const redisCacheProvider: Provider = {
   provide: REDIS_CLIENT_CACHE,
-  useFactory: () => makeRedisClient('cache', 'cache'),
+  useFactory: () =>
+    makeRedisClient('cache', 'cache', {
+      requiredPolicy: 'allkeys-lru',
+      keepRealClientOnBootstrapFailure: true,
+      strictPolicy: false,
+    }),
 };
 
 /**
@@ -879,6 +984,7 @@ export const redisQueueProvider: Provider = {
     makeRedisClient('queue', 'queue', {
       failClosedInProd: true,
       requiredPolicy: 'noeviction',
+      commandTimeout: false,
     }),
 };
 
@@ -908,6 +1014,9 @@ export const redisBullMqProvider: Provider = {
 
     const bullmqClient = queueClient.duplicate({
       maxRetriesPerRequest: null,
+      // A queue connection must never inherit REDIS_COMMAND_TIMEOUT_MS from
+      // another tier. Long-running BullMQ commands are allowed to wait.
+      commandTimeout: undefined,
     });
 
     bullmqClient.on('error', (err) => {

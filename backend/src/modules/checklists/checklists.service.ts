@@ -54,6 +54,7 @@ import {
   resolveServerSignatureTypeLabel,
 } from '../../shared/services/pdf-signature-labels';
 import {
+  buildChecklistDocumentCode as buildOfficialChecklistDocumentCode,
   generateOfficialChecklistPdf,
   type ChecklistPdfSignatureInput,
   type ChecklistPdfSource,
@@ -93,7 +94,12 @@ import { DocumentBundleService } from '../../shared/services/document-bundle.ser
 import { DocumentGovernanceService } from '../document-registry/document-governance.service';
 import { DocumentRegistryService } from '../document-registry/document-registry.service';
 import { RequestContext } from '../../shared/middleware/request-context.middleware';
-import { getDocumentIsoCalendar } from '../../shared/utils/document-calendar.util';
+import {
+  getBrazilDateKey,
+  getDocumentIsoCalendar,
+  postgresDateColumnToCivilDateString,
+  type DocumentDateInput,
+} from '../../shared/utils/document-calendar.util';
 import { requestOpenAiChatCompletionResponse } from '../ai/openai-request.util';
 import {
   isConfiguredAiLlmRuntime,
@@ -101,7 +107,10 @@ import {
 } from '../ai/ai-llm.config';
 import { OpenAiCircuitBreakerService } from '../../shared/resilience/openai-circuit-breaker.service';
 import { escapeLikePattern } from '../../shared/utils/sql.util';
-import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
+import {
+  assertNotEditedSince,
+  lockAndAssertRowVersion,
+} from '../../shared/database/row-version.util';
 import { sanitizePlainText } from '../../shared/utils/plain-text-sanitizer.util';
 import {
   CHECKLIST_BARRIER_TYPE_VALUES,
@@ -124,6 +133,8 @@ import { PublicValidationGrantService } from '../../shared/services/public-valid
 import { findRemovedPeople } from '../users/document-people';
 import { Site } from '../sites/entities/site.entity';
 import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
+import { RecordBusyException } from '../../shared/exceptions/conflict.exceptions';
 
 type ChecklistPdfAccessAvailability = GovernedPdfAccessAvailability;
 type ChecklistPdfAccessResponse = GovernedPdfAccessResponseDto;
@@ -595,7 +606,7 @@ export class ChecklistsService {
         }
         const retryDelayMs = CHECKLIST_ROW_LOCK_RETRY_DELAYS_MS[attempt];
         if (retryDelayMs === undefined) {
-          throw new ConflictException(
+          throw new RecordBusyException(
             'Outra operação está em andamento para este checklist. Tente novamente em instantes.',
           );
         }
@@ -603,7 +614,7 @@ export class ChecklistsService {
       }
     }
 
-    throw new ConflictException(
+    throw new RecordBusyException(
       'Outra operação está em andamento para este checklist. Tente novamente em instantes.',
     );
   }
@@ -2121,28 +2132,22 @@ export class ChecklistsService {
 
   private getChecklistDocumentDate(
     checklist: Pick<Checklist, 'data' | 'created_at'>,
-  ): Date {
-    const candidate = checklist.data
-      ? new Date(checklist.data)
-      : checklist.created_at
-        ? new Date(checklist.created_at)
-        : new Date();
+  ): DocumentDateInput {
+    const civilDate = postgresDateColumnToCivilDateString(checklist.data);
+    if (civilDate) return civilDate;
 
-    return Number.isNaN(candidate.getTime()) ? new Date() : candidate;
+    const createdAt = new Date(checklist.created_at);
+    return Number.isNaN(createdAt.getTime()) ? new Date() : createdAt;
   }
 
   private buildChecklistDocumentCode(
     checklist: Pick<Checklist, 'id' | 'data' | 'created_at'>,
   ) {
     const documentDate = this.getChecklistDocumentDate(checklist);
-    const calendar = getDocumentIsoCalendar(documentDate);
-    const reference = String(checklist.id || '')
-      .replace(/[^a-zA-Z0-9]/g, '')
-      .slice(-8)
-      .toUpperCase();
-    return `CHK-${calendar?.isoYear ?? documentDate.getUTCFullYear()}-${String(
-      calendar?.isoWeek ?? 1,
-    ).padStart(2, '0')}-${reference}`;
+    return buildOfficialChecklistDocumentCode({
+      id: checklist.id,
+      data: documentDate,
+    });
   }
 
   private async resolveChecklistDocumentCode(
@@ -2608,6 +2613,10 @@ export class ChecklistsService {
     // feita; a gravação abaixo a confere sob lock.
     const loadedVersion = checklist.row_version;
     this.assertChecklistDocumentMutable(checklist);
+    assertNotEditedSince(
+      checklist.updated_at,
+      updateChecklistDto._conflict_guard_updated_at,
+    );
     const removedPeople = await findRemovedPeople(
       this.checklistsRepository.manager,
       [checklist.inspetor_id, checklist.auditado_por_id],
@@ -2736,7 +2745,7 @@ export class ChecklistsService {
         await this.assertChecklistContentMutable(checklist);
         const persisted: Checklist = await manager
           .getRepository(Checklist)
-          .save(checklist);
+          .save(dropStaleRelations(checklist));
         // As assinaturas atestam o conteúdo anterior: a invalidação confirma
         // junto com a mudança que a motivou, nunca depois dela.
         const materialChanged =
@@ -2787,7 +2796,7 @@ export class ChecklistsService {
       removedGovernedPhotos: removedPhotoEntries.length,
     });
 
-    return this.toChecklistResponse(saved);
+    return this.toChecklistResponse(await this.findOneEntity(saved.id));
   }
 
   async remove(id: string): Promise<void> {
@@ -3310,6 +3319,7 @@ export class ChecklistsService {
       orientation: 'portrait',
       unit: 'mm',
       format: 'a4',
+      compress: true,
     });
     const ctx: StandardPdfContext = { doc, y: STANDARD_PDF.contentTopY };
 
@@ -4010,7 +4020,7 @@ export class ChecklistsService {
 
     const documentDate = this.getChecklistDocumentDate(checklist);
     const calendar = getDocumentIsoCalendar(documentDate);
-    const year = calendar?.isoYear ?? documentDate.getUTCFullYear();
+    const year = calendar?.isoYear ?? new Date().getUTCFullYear();
     const weekNumber = String(calendar?.isoWeek ?? 1).padStart(2, '0');
     const fileKey = this.documentStorageService.generateDocumentKey(
       checklist.company_id,
@@ -4436,7 +4446,7 @@ Regras:
       })) as ChecklistItemValue[],
       is_modelo: true,
       status: 'Pendente',
-      data: new Date().toISOString().split('T')[0],
+      data: getBrazilDateKey(),
       company_id: tenantId || '',
     });
 

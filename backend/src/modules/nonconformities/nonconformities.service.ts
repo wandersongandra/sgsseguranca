@@ -53,7 +53,11 @@ import {
 } from '../../shared/utils/offset-pagination.util';
 import { normalizeOptionalSearchQuery } from '../../shared/utils/query-normalization.util';
 import { escapeLikePattern } from '../../shared/utils/sql.util';
-import { coerceDocumentDate } from '../../shared/utils/document-calendar.util';
+import {
+  brazilMonthSql,
+  coerceDocumentDate,
+  formatBrazilDate,
+} from '../../shared/utils/document-calendar.util';
 import { detectMimeFromMagicBytes } from '../../shared/utils/detect-mime.util';
 import { sanitizePlainText } from '../../shared/utils/plain-text-sanitizer.util';
 import { FORENSIC_EVENT_TYPES } from '../forensic-trail/forensic-trail.constants';
@@ -66,10 +70,14 @@ import { NonConformityWorkflowLockService } from './services/nonconformity-workf
 import { SignaturesService } from '../signatures/signatures.service';
 import { getNonConformityClosureMissingFields } from './utils/nonconformity-closure.util';
 import {
-  getNonConformityCivilCalendar,
+  buildNonConformityDocumentCode,
   parseNonConformityCivilDate,
   parseNonConformityTimestampDate,
 } from './utils/nonconformity-document-calendar.util';
+import {
+  RecordBusyException,
+  VersionConflictException,
+} from '../../shared/exceptions/conflict.exceptions';
 
 export enum NcStatus {
   ABERTA = 'ABERTA',
@@ -265,9 +273,7 @@ export class NonConformitiesService {
       );
     }
 
-    const calendar = getNonConformityCivilCalendar(civilDate);
-    const week = String(calendar.isoWeek).padStart(2, '0');
-    return `NC-${calendar.isoWeekYear}-${week}-${nc.id.slice(0, 8).toUpperCase()}`;
+    return buildNonConformityDocumentCode(nc.id, civilDate);
   }
 
   private getTenantIdOrThrow(): string {
@@ -381,7 +387,7 @@ export class NonConformitiesService {
 
     const current = coerceDocumentDate(nc.updated_at);
     if (!current || current.getTime() !== expected.getTime()) {
-      throw new ConflictException(
+      throw new VersionConflictException(
         'A não conformidade foi alterada por outra operação. Recarregue o registro antes de salvar novamente.',
       );
     }
@@ -468,7 +474,7 @@ export class NonConformitiesService {
         }
         const retryDelayMs = NC_ROW_LOCK_RETRY_DELAYS_MS[attempt];
         if (retryDelayMs === undefined) {
-          throw new ConflictException(
+          throw new RecordBusyException(
             'Outra operação está em andamento para esta não conformidade. Tente novamente em instantes.',
           );
         }
@@ -476,7 +482,7 @@ export class NonConformitiesService {
       }
     }
 
-    throw new ConflictException(
+    throw new RecordBusyException(
       'Outra operação está em andamento para esta não conformidade. Tente novamente em instantes.',
     );
   }
@@ -2026,7 +2032,7 @@ export class NonConformitiesService {
         await this.assertNcDocumentMutable(locked);
         const lockedReference = locked.anexos?.[index];
         if (lockedReference !== attachmentReference) {
-          throw new ConflictException(
+          throw new VersionConflictException(
             'A lista de anexos foi alterada por outra operação. Recarregue a não conformidade antes de tentar remover novamente.',
           );
         }
@@ -2179,13 +2185,13 @@ export class NonConformitiesService {
     );
     const qb = this.nonConformitiesRepository
       .createQueryBuilder('nc')
-      .select("TO_CHAR(DATE_TRUNC('month', nc.created_at), 'YYYY-MM')", 'mes')
+      .select(`TO_CHAR(${brazilMonthSql('nc.created_at')}, 'YYYY-MM')`, 'mes')
       .addSelect('COUNT(*)', 'total')
       .where('nc.deleted_at IS NULL')
       .andWhere("nc.created_at >= NOW() - INTERVAL '12 months'")
       .andWhere('nc.company_id = :companyId', { companyId: scope.companyId })
-      .groupBy("DATE_TRUNC('month', nc.created_at)")
-      .orderBy("DATE_TRUNC('month', nc.created_at)", 'ASC');
+      .groupBy(brazilMonthSql('nc.created_at'))
+      .orderBy(brazilMonthSql('nc.created_at'), 'ASC');
 
     if (!scope.hasCompanyWideAccess) {
       const siteIds = getScopedSiteIds(scope);
@@ -2341,10 +2347,8 @@ export class NonConformitiesService {
       'Código NC': n.codigo_nc,
       Tipo: n.tipo ?? '',
       Status: n.status,
-      'Data de Identificação': n.data_identificacao
-        ? new Date(n.data_identificacao).toLocaleDateString('pt-BR')
-        : '',
-      'Criado em': new Date(n.created_at).toLocaleDateString('pt-BR'),
+      'Data de Identificação': formatBrazilDate(n.data_identificacao),
+      'Criado em': formatBrazilDate(n.created_at),
     }));
 
     return jsonToExcelBuffer(rows, 'Não Conformidades');

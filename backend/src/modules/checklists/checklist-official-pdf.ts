@@ -1,6 +1,9 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { getDocumentIsoCalendar } from '../../shared/utils/document-calendar.util';
+import {
+  getDocumentIsoCalendar,
+  postgresDateColumnToCivilDateString,
+} from '../../shared/utils/document-calendar.util';
 import {
   applyStandardHeadersAndFooters,
   applyStandardInstitutionalHeader,
@@ -225,16 +228,17 @@ export function buildChecklistDocumentCode(
     Partial<Pick<ChecklistPdfSource, 'document_code'>>,
 ): string {
   if (checklist.document_code?.trim()) return checklist.document_code.trim();
-  const candidateDate = checklist.data ? new Date(checklist.data) : new Date();
-  const resolvedDate = Number.isNaN(candidateDate.getTime())
-    ? new Date()
-    : candidateDate;
+  const documentDate =
+    checklist.data instanceof Date
+      ? (postgresDateColumnToCivilDateString(checklist.data) ?? checklist.data)
+      : checklist.data;
+  const resolvedDate = documentDate || new Date();
   const calendar = getDocumentIsoCalendar(resolvedDate);
   const reference = String(checklist.id || checklist.titulo || 'CHK')
     .replace(/[^a-zA-Z0-9]/g, '')
     .slice(-8)
     .toUpperCase();
-  return `CHK-${calendar?.isoYear ?? resolvedDate.getUTCFullYear()}-${String(
+  return `CHK-${calendar?.isoYear ?? new Date().getUTCFullYear()}-${String(
     calendar?.isoWeek ?? 1,
   ).padStart(2, '0')}-${reference || `${Date.now()}`.slice(-6)}`;
 }
@@ -539,7 +543,12 @@ export async function generateOfficialChecklistPdf(
 
   const doc = options?.docFactory
     ? options.docFactory()
-    : new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    : new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4',
+        compress: true,
+      });
   options?.onDocCreated?.(doc);
   applyStandardWinAnsiFallback(doc);
 

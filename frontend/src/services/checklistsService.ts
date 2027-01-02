@@ -1,9 +1,8 @@
 import api from "@/lib/api";
 import type { GovernedPdfAccessResponse } from "@/lib/api/generated/governed-contracts.client";
-import { AxiosError } from "axios";
 import { fetchAllPages, PaginatedResponse } from "./pagination";
 import { DocumentMailDispatchResponse } from "./mailService";
-import { enqueueOfflineMutation } from "@/lib/offline-sync";
+import { documentLabel, saveOrQueue } from "@/lib/offline-write";
 import {
   consumeOfflineCache,
   createOfflineCacheContext,
@@ -169,6 +168,17 @@ export interface ChecklistPhotoAttachResult {
 
 export const CHECKLIST_GOVERNED_PHOTO_REF_PREFIX = "gst:checklist-photo:";
 
+const checklistWrite = (
+  path: string,
+  data: Partial<Checklist>,
+  companyId?: string,
+) => ({
+  path,
+  data,
+  label: documentLabel("Checklist", data.titulo),
+  companyId,
+});
+
 export const checklistsService = {
   findPaginated: async (params?: {
     onlyTemplates?: boolean;
@@ -275,67 +285,27 @@ export const checklistsService = {
     }
   },
 
-  create: async (data: Partial<Checklist>, companyId?: string) => {
-    try {
-      const response = await api.post<Checklist>("/checklists", data, {
-        headers: companyId ? { "x-company-id": companyId } : undefined,
-      });
-      return response.data;
-    } catch (error) {
-      const axiosError = error as AxiosError;
-      if (axiosError.code !== "ERR_NETWORK") {
-        throw error;
-      }
+  create: (
+    data: Partial<Checklist>,
+    companyId?: string,
+    documentKey?: string,
+  ) =>
+    saveOrQueue<Checklist>({
+      ...checklistWrite("/checklists", data, companyId),
+      documentKey,
+    }),
 
-      const queued = await enqueueOfflineMutation({
-        url: "/checklists",
-        method: "post",
-        data,
-        headers: companyId ? { "x-company-id": companyId } : undefined,
-        label: "Checklist",
-      });
-
-      return {
-        ...(data as Checklist),
-        id: queued.id,
-        status: ((data as Checklist)?.status ||
-          "Pendente") as Checklist["status"],
-        created_at: queued.createdAt,
-        updated_at: queued.createdAt,
-        offlineQueued: true,
-      } as Checklist & { offlineQueued: true };
-    }
-  },
-
-  update: async (id: string, data: Partial<Checklist>, companyId?: string) => {
-    try {
-      const response = await api.patch<Checklist>(`/checklists/${id}`, data, {
-        headers: companyId ? { "x-company-id": companyId } : undefined,
-      });
-      return response.data;
-    } catch (error) {
-      const axiosError = error as AxiosError;
-      if (axiosError.code !== "ERR_NETWORK") {
-        throw error;
-      }
-
-      const queued = await enqueueOfflineMutation({
-        url: `/checklists/${id}`,
-        method: "patch",
-        data,
-        headers: companyId ? { "x-company-id": companyId } : undefined,
-        label: "Checklist",
-      });
-
-      return {
-        ...(data as Checklist),
-        id,
-        created_at: queued.createdAt,
-        updated_at: queued.createdAt,
-        offlineQueued: true,
-      } as Checklist & { offlineQueued: true };
-    }
-  },
+  update: (
+    id: string,
+    data: Partial<Checklist>,
+    companyId?: string,
+    baseUpdatedAt?: string,
+  ) =>
+    saveOrQueue<Checklist>({
+      ...checklistWrite("/checklists", data, companyId),
+      id,
+      baseUpdatedAt,
+    }),
 
   delete: async (id: string) => {
     await api.delete(`/checklists/${id}`);
@@ -393,85 +363,20 @@ export const checklistsService = {
     return checklistsService.findAll({ excludeTemplates: true });
   },
 
-  fillFromTemplate: async (
-    templateId: string,
-    data: Partial<Checklist>,
-    companyId?: string,
-  ): Promise<Checklist> => {
-    try {
-      const response = await api.post<Checklist>(
-        `/checklists/fill-from-template/${templateId}`,
-        data,
-        {
-          headers: companyId ? { "x-company-id": companyId } : undefined,
-        },
-      );
-      return response.data;
-    } catch (error) {
-      const axiosError = error as AxiosError;
-      if (axiosError.code !== "ERR_NETWORK") {
-        throw error;
-      }
-
-      const queued = await enqueueOfflineMutation({
-        url: `/checklists/fill-from-template/${templateId}`,
-        method: "post",
-        data,
-        headers: companyId ? { "x-company-id": companyId } : undefined,
-        label: "Checklist",
-      });
-
-      return {
-        ...(data as Checklist),
-        id: queued.id,
-        status: ((data as Checklist)?.status ||
-          "Pendente") as Checklist["status"],
-        created_at: queued.createdAt,
-        updated_at: queued.createdAt,
-        offlineQueued: true,
-      } as Checklist & { offlineQueued: true };
-    }
-  },
-
-  fillFromModel: async (
+  fillFromModel: (
     modelId: string,
     data: Partial<Checklist>,
     companyId?: string,
-  ): Promise<Checklist> => {
-    try {
-      const response = await api.post<Checklist>(
+    documentKey?: string,
+  ) =>
+    saveOrQueue<Checklist>({
+      ...checklistWrite(
         `/checklists/fill-from-model/${modelId}`,
         data,
-        {
-          headers: companyId ? { "x-company-id": companyId } : undefined,
-        },
-      );
-      return response.data;
-    } catch (error) {
-      const axiosError = error as AxiosError;
-      if (axiosError.code !== "ERR_NETWORK") {
-        throw error;
-      }
-
-      const queued = await enqueueOfflineMutation({
-        url: `/checklists/fill-from-model/${modelId}`,
-        method: "post",
-        data,
-        headers: companyId ? { "x-company-id": companyId } : undefined,
-        label: "Checklist",
-      });
-
-      return {
-        ...(data as Checklist),
-        id: queued.id,
-        status: ((data as Checklist)?.status ||
-          "Pendente") as Checklist["status"],
-        created_at: queued.createdAt,
-        updated_at: queued.createdAt,
-        offlineQueued: true,
-      } as Checklist & { offlineQueued: true };
-    }
-  },
+        companyId,
+      ),
+      documentKey,
+    }),
 
   generateFinalPdf: async (
     id: string,

@@ -274,7 +274,7 @@ describe('MedicalExamsService — validações de cadastro', () => {
         data_realizacao: new Date('2025-01-10'),
         data_vencimento: new Date('2026-01-10'),
       });
-      repository.findOne.mockResolvedValueOnce(exam);
+      repository.findOne.mockResolvedValue(exam);
       repository.save.mockResolvedValueOnce({
         ...exam,
         data_vencimento: new Date('2027-01-10'),
@@ -288,7 +288,7 @@ describe('MedicalExamsService — validações de cadastro', () => {
     it('aceita atualização sem alterar datas', async () => {
       const { service, repository } = makeService();
       const exam = makeExam();
-      repository.findOne.mockResolvedValueOnce(exam);
+      repository.findOne.mockResolvedValue(exam);
       repository.save.mockResolvedValueOnce({ ...exam, resultado: 'inapto' });
 
       await expect(

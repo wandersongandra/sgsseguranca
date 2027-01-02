@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ConflictException,
   Injectable,
   InternalServerErrorException,
   Logger,
@@ -21,6 +20,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { normalizeRoleName } from '../auth/role-normalization.util';
 import { Role } from '../auth/enums/roles.enum';
 import { APR_DEFAULT_APPROVAL_STEP_TEMPLATES } from './apr-permissions.constants';
+import { RecordBusyException } from '../../shared/exceptions/conflict.exceptions';
 
 const APR_LOG_ACTIONS = {
   APPROVED: 'APR_APROVADA',
@@ -99,7 +99,7 @@ export class AprWorkflowService {
           throw error;
         }
         if (retryDelayMs === undefined) {
-          throw new ConflictException(
+          throw new RecordBusyException(
             'Outra operação está em andamento para esta APR. Tente novamente em instantes.',
           );
         }
@@ -108,7 +108,7 @@ export class AprWorkflowService {
       }
     }
 
-    throw new ConflictException(
+    throw new RecordBusyException(
       'Outra operação está em andamento para esta APR. Tente novamente em instantes.',
     );
   }

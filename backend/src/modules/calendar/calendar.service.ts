@@ -1,6 +1,6 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Between } from 'typeorm';
+import { Between, In, Repository } from 'typeorm';
 import { Training } from '../trainings/entities/training.entity';
 import { MedicalExam } from '../medical-exams/entities/medical-exam.entity';
 import { Dds } from '../dds/entities/dds.entity';
@@ -8,6 +8,8 @@ import { Rdo } from '../rdos/entities/rdo.entity';
 import { Cat } from '../cats/entities/cat.entity';
 import { ServiceOrder } from '../service-orders/entities/service-order.entity';
 import { TenantService } from '../../shared/tenant/tenant.service';
+import { resolveSiteAccessScopeFromTenantService } from '../../shared/tenant/site-access-scope.util';
+import { getBrazilDateKey } from '../../shared/utils/document-calendar.util';
 
 export interface CalendarEvent {
   id: string;
@@ -61,10 +63,42 @@ export class CalendarService {
         'Contexto de empresa não identificado para calendário.',
       );
     }
-    const start = new Date(year, month - 1, 1);
-    const end = new Date(year, month, 0, 23, 59, 59);
+    // Dias do mês como texto: assim o fuso do processo não desloca nenhum.
+    const firstDay = new Date(Date.UTC(year, month - 1, 1))
+      .toISOString()
+      .slice(0, 10);
+    const lastDay = new Date(Date.UTC(year, month, 0))
+      .toISOString()
+      .slice(0, 10);
+    // Até o fim do último dia: as datas do treinamento podem trazer a hora.
+    const thisMonth = Between(firstDay, `${lastDay} 23:59:59.999`);
+    const isThisMonth = (value: Date | string | null | undefined) => {
+      const day = value ? toDateStr(value) : '';
+      return day >= firstDay && day <= lastDay;
+    };
 
     const where = (extra: object) => ({ company_id: companyId, ...extra });
+    // Treinamento e exame não têm obra: seguem a obra da pessoa. Os outros
+    // documentos a RLS já limita à obra de quem consulta.
+    const scope = resolveSiteAccessScopeFromTenantService(
+      this.tenantService,
+      'calendário',
+      { allowMissingSiteScope: true },
+    );
+    const visiblePeople = scope.hasCompanyWideAccess
+      ? [{}]
+      : [
+          { user: { site_id: In(scope.siteIds) } },
+          {
+            user: {
+              site_links: { company_id: companyId, site_id: In(scope.siteIds) },
+            },
+          },
+        ];
+    const ofVisiblePeople = (...periods: object[]) =>
+      visiblePeople.flatMap((person) =>
+        periods.map((period) => where({ ...period, ...person })),
+      );
     const permissionSet = new Set(permissions);
     const canViewTrainings = permissionSet.has(
       CALENDAR_MODULE_PERMISSION_MAP.training,
@@ -83,23 +117,23 @@ export class CalendarService {
       await Promise.all([
         canViewTrainings
           ? this.trainingsRepo.find({
-              where: [
-                where({ data_conclusao: Between(start, end) }),
-                where({ data_vencimento: Between(start, end) }),
-              ],
+              where: ofVisiblePeople(
+                { data_conclusao: thisMonth },
+                { data_vencimento: thisMonth },
+              ),
               select: ['id', 'nome', 'data_conclusao', 'data_vencimento'],
             })
           : Promise.resolve([]),
         canViewMedicalExams
           ? this.medicalExamsRepo.find({
-              where: [
-                where({ data_realizacao: Between(start, end) }),
-                where({ data_vencimento: Between(start, end) }),
-              ],
+              where: ofVisiblePeople(
+                { data_realizacao: thisMonth },
+                { data_vencimento: thisMonth },
+              ),
+              // Sem o resultado: é dado de saúde e não serve ao calendário.
               select: [
                 'id',
                 'tipo_exame',
-                'resultado',
                 'data_realizacao',
                 'data_vencimento',
               ],
@@ -107,19 +141,25 @@ export class CalendarService {
           : Promise.resolve([]),
         canViewDds
           ? this.ddsRepo.find({
-              where: where({ data: Between(start, end) }),
+              where: where({ data: thisMonth }),
               select: ['id', 'tema', 'data'],
             })
           : Promise.resolve([]),
         canViewRdos
           ? this.rdosRepo.find({
-              where: where({ data: Between(start, end) }),
+              where: where({ data: thisMonth }),
               select: ['id', 'numero', 'data', 'status'],
             })
           : Promise.resolve([]),
         canViewCats
           ? this.catsRepo.find({
-              where: where({ data_ocorrencia: Between(start, end) }),
+              // Só a CAT tem hora: o mês dela vira à meia-noite de Brasília.
+              where: where({
+                data_ocorrencia: Between(
+                  new Date(`${firstDay}T00:00:00-03:00`),
+                  new Date(`${lastDay}T23:59:59.999-03:00`),
+                ),
+              }),
               select: [
                 'id',
                 'numero',
@@ -131,7 +171,7 @@ export class CalendarService {
           : Promise.resolve([]),
         canViewServiceOrders
           ? this.serviceOrdersRepo.find({
-              where: where({ data_emissao: Between(start, end) }),
+              where: where({ data_emissao: thisMonth }),
               select: ['id', 'numero', 'titulo', 'data_emissao', 'status'],
             })
           : Promise.resolve([]),
@@ -141,7 +181,7 @@ export class CalendarService {
 
     // Trainings — conclusão
     const trainingsConc = trainingsInMonth.filter((training) =>
-      isDateBetween(training.data_conclusao, start, end),
+      isThisMonth(training.data_conclusao),
     );
     for (const t of trainingsConc) {
       events.push({
@@ -156,7 +196,7 @@ export class CalendarService {
     // Trainings — vencimento (evitar duplicatas com conclusao no mesmo mês)
     const concIds = new Set(trainingsConc.map((t) => t.id));
     for (const t of trainingsInMonth) {
-      if (!concIds.has(t.id) && isDateBetween(t.data_vencimento, start, end)) {
+      if (!concIds.has(t.id) && isThisMonth(t.data_vencimento)) {
         events.push({
           id: `training-venc-${t.id}`,
           type: 'training',
@@ -169,7 +209,7 @@ export class CalendarService {
 
     // Medical Exams — realização
     const examsReal = examsInMonth.filter((exam) =>
-      isDateBetween(exam.data_realizacao, start, end),
+      isThisMonth(exam.data_realizacao),
     );
     for (const e of examsReal) {
       events.push({
@@ -177,7 +217,6 @@ export class CalendarService {
         type: 'medical_exam',
         title: `Exame: ${e.tipo_exame}`,
         date: toDateStr(e.data_realizacao),
-        status: e.resultado,
         subtype: 'realizacao',
       });
     }
@@ -186,17 +225,12 @@ export class CalendarService {
     const examRealIds = new Set(examsReal.map((e) => e.id));
     for (const e of examsInMonth) {
       const dueDate = e.data_vencimento;
-      if (
-        !examRealIds.has(e.id) &&
-        dueDate &&
-        isDateBetween(dueDate, start, end)
-      ) {
+      if (!examRealIds.has(e.id) && dueDate && isThisMonth(dueDate)) {
         events.push({
           id: `exam-venc-${e.id}`,
           type: 'medical_exam',
           title: `Venc Exame: ${e.tipo_exame}`,
           date: toDateStr(dueDate),
-          status: e.resultado,
           subtype: 'vencimento',
         });
       }
@@ -229,7 +263,7 @@ export class CalendarService {
         id: `cat-${c.id}`,
         type: 'cat',
         title: `CAT ${c.numero} (${c.gravidade})`,
-        date: toDateStr(c.data_ocorrencia),
+        date: getBrazilDateKey(c.data_ocorrencia),
         status: c.status,
       });
     }
@@ -247,21 +281,4 @@ export class CalendarService {
 
     return events.sort((a, b) => a.date.localeCompare(b.date));
   }
-}
-
-function isDateBetween(
-  value: Date | string | null | undefined,
-  start: Date,
-  end: Date,
-): boolean {
-  if (!value) {
-    return false;
-  }
-
-  const time =
-    value instanceof Date ? value.getTime() : new Date(value).getTime();
-
-  return (
-    Number.isFinite(time) && time >= start.getTime() && time <= end.getTime()
-  );
 }

@@ -5,7 +5,7 @@ import { User } from '../users/entities/user.entity';
 import { PermissionEntity } from './entities/permission.entity';
 import { RolePermissionEntity } from './entities/role-permission.entity';
 import { UserRoleEntity } from './entities/user-role.entity';
-import { RedisService } from '../../shared/redis/redis.service';
+import { CacheRedisService } from '../../shared/redis/redis.service';
 import { RequestContext } from '../../shared/middleware/request-context.middleware';
 import {
   resolvePermissionsFromModuleKeys,
@@ -233,7 +233,7 @@ export class RbacService {
     private readonly permissionsRepository: Repository<PermissionEntity>,
     @InjectRepository(User)
     private readonly usersRepository: Repository<User>,
-    private readonly redisService: RedisService,
+    private readonly redisService: CacheRedisService,
   ) {}
 
   /**
@@ -866,7 +866,9 @@ export class RbacService {
       return 0;
     }
 
-    return Math.min(Math.floor(raw), 120) * 1000;
+    // Trocar o perfil ou as permissões só limpa a memória deste processo. Nos
+    // outros, a permissão antiga dura no máximo isto.
+    return Math.min(Math.floor(raw), 60) * 1000;
   }
 
   private logAccessResolution(

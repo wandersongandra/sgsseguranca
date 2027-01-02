@@ -110,8 +110,19 @@ import { GovernedPdfAccessAvailability } from '../../shared/dto/governed-pdf-acc
 import { buildPublicValidationUrl } from '../../shared/security/public-app-origin.util';
 import { extractInlineLogoDataUrl } from '../../shared/services/pdf-standard-jspdf';
 import { PublicValidationGrantService } from '../../shared/services/public-validation-grant.service';
-import { generateOfficialRdoPdf } from './rdo-official-pdf';
-import { getDocumentIsoCalendar } from '../../shared/utils/document-calendar.util';
+import {
+  buildRdoDocumentCode,
+  generateOfficialRdoPdf,
+} from './rdo-official-pdf';
+import {
+  type DocumentDateInput,
+  formatBrazilDate,
+  getBrazilDateKey,
+  getDocumentIsoCalendar,
+  postgresDateColumnToCivilDateString,
+} from '../../shared/utils/document-calendar.util';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
+import { RecordBusyException } from '../../shared/exceptions/conflict.exceptions';
 
 type RdoPdfAccessAvailability = GovernedPdfAccessAvailability;
 
@@ -431,8 +442,8 @@ export class RdosService {
   }
 
   private async generateNumero(companyId: string): Promise<string> {
-    const now = new Date();
-    const yyyymm = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const [year, month] = getBrazilDateKey().split('-');
+    const yyyymm = `${year}${month}`;
     const prefix = `RDO-${yyyymm}-`;
     // Fetch all numero values for this month and extract the max sequence in JS.
     // MAX() over a string column fails when the counter crosses a digit boundary
@@ -1125,7 +1136,7 @@ export class RdosService {
         }
         const retryDelayMs = RDO_ROW_LOCK_RETRY_DELAYS_MS[attempt];
         if (retryDelayMs === undefined) {
-          throw new ConflictException(
+          throw new RecordBusyException(
             'Outra operação está em andamento para este RDO. Tente novamente em instantes.',
           );
         }
@@ -1133,7 +1144,7 @@ export class RdosService {
       }
     }
 
-    throw new ConflictException(
+    throw new RecordBusyException(
       'Outra operação está em andamento para este RDO. Tente novamente em instantes.',
     );
   }
@@ -1428,6 +1439,16 @@ export class RdosService {
       );
     }
 
+    if (
+      normalizedPayload.site_id !== undefined &&
+      normalizedPayload.site_id !== rdo.site_id
+    ) {
+      normalizedPayload.site_id = this.resolveWritableSiteId(
+        normalizedPayload.site_id,
+        this.getTenantContextOrThrow(),
+      );
+    }
+
     const responsavelId =
       normalizedPayload.responsavel_id !== undefined
         ? normalizedPayload.responsavel_id
@@ -1476,6 +1497,7 @@ export class RdosService {
       ]),
     );
     Object.assign(rdo, { ...normalizedPayload, company_id: rdo.company_id });
+    dropStaleRelations(rdo);
     const {
       saved,
       signaturesReset: _signaturesReset,
@@ -1516,7 +1538,7 @@ export class RdosService {
       ),
     );
     this.logRdoEvent('rdo_updated', saved);
-    return saved;
+    return this.findOne(saved.id);
   }
 
   async updateStatus(id: string, newStatus: string): Promise<Rdo> {
@@ -1806,7 +1828,7 @@ export class RdosService {
 
     const documentDate = this.getRdoDocumentDate(rdo);
     const calendar = getDocumentIsoCalendar(documentDate);
-    const year = calendar?.isoYear ?? documentDate.getUTCFullYear();
+    const year = calendar?.isoYear ?? new Date().getUTCFullYear();
     const weekNumber = String(calendar?.isoWeek ?? 1).padStart(2, '0');
     const originalName =
       file.originalname?.trim() || `${rdo.numero || `rdo-${rdo.id}`}.pdf`;
@@ -3068,7 +3090,7 @@ export class RdosService {
       );
       return {
         Número: r.numero,
-        Data: new Date(r.data).toLocaleDateString('pt-BR'),
+        Data: formatBrazilDate(r.data),
         'Obra/Setor': r.site?.nome ?? '',
         Responsável: r.responsavel?.nome ?? '',
         Status: r.status,
@@ -3101,39 +3123,11 @@ export class RdosService {
     return jsonToExcelBuffer(rows, 'RDOs');
   }
 
-  private getRdoDocumentDate(rdo: Pick<Rdo, 'data' | 'created_at'>): Date {
-    const dateValue = rdo.data as Date | string | null | undefined;
-
-    if (dateValue instanceof Date && !Number.isNaN(dateValue.getTime())) {
-      const looksLikeDateColumn =
-        dateValue.getUTCHours() === 0 &&
-        dateValue.getUTCMinutes() === 0 &&
-        dateValue.getUTCSeconds() === 0 &&
-        dateValue.getUTCMilliseconds() === 0;
-
-      if (looksLikeDateColumn) {
-        return new Date(
-          dateValue.getUTCFullYear(),
-          dateValue.getUTCMonth(),
-          dateValue.getUTCDate(),
-        );
-      }
-
-      return new Date(dateValue.getTime());
-    }
-
-    if (typeof dateValue === 'string') {
-      const dateOnlyMatch = dateValue.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-      if (dateOnlyMatch) {
-        const [, year, month, day] = dateOnlyMatch;
-        return new Date(Number(year), Number(month) - 1, Number(day));
-      }
-
-      const parsed = new Date(dateValue);
-      if (!Number.isNaN(parsed.getTime())) {
-        return parsed;
-      }
-    }
+  private getRdoDocumentDate(
+    rdo: Pick<Rdo, 'data' | 'created_at'>,
+  ): DocumentDateInput {
+    const civilDate = postgresDateColumnToCivilDateString(rdo.data);
+    if (civilDate) return civilDate;
 
     const createdAt = new Date(rdo.created_at);
     return Number.isNaN(createdAt.getTime()) ? new Date() : createdAt;
@@ -3146,11 +3140,7 @@ export class RdosService {
   }
 
   private buildValidationCode(rdo: Pick<Rdo, 'id' | 'data' | 'created_at'>) {
-    const documentDate = this.getRdoDocumentDate(rdo);
-    const calendar = getDocumentIsoCalendar(documentDate);
-    return `RDO-${calendar?.isoYear ?? documentDate.getUTCFullYear()}-${String(
-      calendar?.isoWeek ?? 1,
-    ).padStart(2, '0')}-${rdo.id.slice(0, 8).toUpperCase()}`;
+    return buildRdoDocumentCode(rdo.id, this.getRdoDocumentDate(rdo));
   }
 
   private resolveValidationCode(

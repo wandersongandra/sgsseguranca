@@ -30,7 +30,7 @@ import {
   type PublicDocumentValidationResponse,
 } from './public-document-validation.builder';
 
-type RegistryModule =
+export type RegistryModule =
   | 'apr'
   | 'pt'
   | 'dds'
@@ -50,7 +50,30 @@ type RegistryModule =
 const REGISTRY_MODULE_CODE_PREFIX: Partial<Record<RegistryModule, string>> = {
   audit: 'AUD',
   nonconformity: 'NC',
+  checklist: 'CHK',
 };
+
+export function buildRegistryDocumentCode(
+  moduleName: RegistryModule,
+  entityId: string,
+  documentDate: Date | string,
+): string {
+  const calendar = getDocumentIsoCalendar(documentDate);
+  if (!calendar) {
+    throw new BadRequestException('Data documental inválida.');
+  }
+  return formatRegistryDocumentCode(moduleName, entityId, calendar);
+}
+
+function formatRegistryDocumentCode(
+  moduleName: RegistryModule,
+  entityId: string,
+  calendar: { isoYear: number; isoWeek: number },
+): string {
+  const prefix =
+    REGISTRY_MODULE_CODE_PREFIX[moduleName] ?? moduleName.toUpperCase();
+  return `${prefix}-${calendar.isoYear}-${String(calendar.isoWeek).padStart(2, '0')}-${entityId.slice(0, 8).toUpperCase()}`;
+}
 
 type UpsertRegistryInput = {
   companyId: string;
@@ -137,12 +160,18 @@ export class DocumentRegistryService {
     entity.entity_id = input.entityId;
     entity.title = input.title;
     entity.document_date = documentDate;
-    const calendar = getDocumentIsoCalendar(documentDate);
+    const calendar =
+      getDocumentIsoCalendar(input.documentDate) ??
+      getDocumentIsoCalendar(documentDate);
     if (!calendar) {
       throw new BadRequestException('Data documental inválida.');
     }
-    entity.iso_year = calendar.isoYear;
-    entity.iso_week = calendar.isoWeek;
+    entity.iso_year = existing?.document_code
+      ? existing.iso_year
+      : calendar.isoYear;
+    entity.iso_week = existing?.document_code
+      ? existing.iso_week
+      : calendar.isoWeek;
     entity.file_key = input.fileKey;
     entity.folder_path = input.folderPath || null;
     entity.original_name = input.originalName || null;
@@ -151,7 +180,7 @@ export class DocumentRegistryService {
     entity.document_code =
       entity.document_code ||
       input.documentCode ||
-      `${REGISTRY_MODULE_CODE_PREFIX[input.module] ?? input.module.toUpperCase()}-${String(entity.iso_year)}-${String(entity.iso_week).padStart(2, '0')}-${input.entityId.slice(0, 8).toUpperCase()}`;
+      formatRegistryDocumentCode(input.module, input.entityId, calendar);
     entity.created_by = input.createdBy || entity.created_by || null;
     entity.status = DocumentRegistryStatus.ACTIVE;
     entity.finalized_at = entity.finalized_at || new Date();

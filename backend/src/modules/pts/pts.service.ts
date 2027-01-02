@@ -64,6 +64,7 @@ import { RiskCalculationService } from '../../shared/services/risk-calculation.s
 import { AuditService } from '../audit-trail/audit.service';
 import { AuditAction } from '../audit-trail/enums/audit-action.enum';
 import { AuditLog } from '../audit-trail/entities/audit-log.entity';
+import { documentChanges } from '../audit-trail/document-changes.util';
 import { RequestContext } from '../../shared/middleware/request-context.middleware';
 import {
   WorkerOperationalStatusService,
@@ -140,6 +141,13 @@ export const PTS_DOMAIN_METRICS = 'PTS_DOMAIN_METRICS';
 const EXPIRE_REFRESH_THROTTLE_MS = 60_000;
 
 import { GovernedPdfAccessAvailability } from '../../shared/dto/governed-pdf-access-response.dto';
+import { assertNotEditedSince } from '../../shared/database/row-version.util';
+import { dropStaleRelations } from '../../shared/database/stale-relations.util';
+import {
+  formatBrazilDate,
+  formatBrazilDateTime,
+} from '../../shared/utils/document-calendar.util';
+import { RecordBusyException } from '../../shared/exceptions/conflict.exceptions';
 
 type PreApprovalChecklist = Record<string, unknown>;
 type PtPdfAccessAvailability = GovernedPdfAccessAvailability;
@@ -1716,6 +1724,10 @@ export class PtsService {
 
         await this.assertPtContentMutable(pt);
         this.assertPtEditableStatus(pt.status);
+        assertNotEditedSince(
+          pt.updated_at,
+          updatePtDto._conflict_guard_updated_at,
+        );
         const {
           executantes,
           supervisores_entrada,
@@ -1769,6 +1781,7 @@ export class PtsService {
           supervisores_entrada,
           vigias,
         );
+        dropStaleRelations(pt);
 
         const savedPt = await manager.getRepository(Pt).save(pt);
         await this.logAudit({
@@ -1786,7 +1799,7 @@ export class PtsService {
       ptId: saved.id,
       companyId: saved.company_id,
     });
-    return saved;
+    return this.findOne(saved.id);
   }
 
   async attachPdf(
@@ -2317,7 +2330,7 @@ export class PtsService {
         }
         const retryDelayMs = PT_ROW_LOCK_RETRY_DELAYS_MS[attempt];
         if (retryDelayMs === undefined) {
-          throw new ConflictException(
+          throw new RecordBusyException(
             'Outra operação está em andamento para esta PT. Tente novamente em instantes.',
           );
         }
@@ -2325,7 +2338,7 @@ export class PtsService {
       }
     }
 
-    throw new ConflictException(
+    throw new RecordBusyException(
       'Outra operação está em andamento para esta PT. Tente novamente em instantes.',
     );
   }
@@ -3738,13 +3751,9 @@ export class PtsService {
       Número: p.numero,
       Título: p.titulo,
       Status: p.status,
-      'Data/Hora Início': p.data_hora_inicio
-        ? new Date(p.data_hora_inicio).toLocaleString('pt-BR')
-        : '',
-      'Data/Hora Fim': p.data_hora_fim
-        ? new Date(p.data_hora_fim).toLocaleString('pt-BR')
-        : '',
-      'Criado em': new Date(p.created_at).toLocaleDateString('pt-BR'),
+      'Data/Hora Início': formatBrazilDateTime(p.data_hora_inicio),
+      'Data/Hora Fim': formatBrazilDateTime(p.data_hora_fim),
+      'Criado em': formatBrazilDate(p.created_at),
     }));
 
     return jsonToExcelBuffer(rows, 'PTs');
@@ -4986,10 +4995,7 @@ export class PtsService {
         action: params.action,
         entity: 'PT',
         entityId: params.entityId,
-        changes: {
-          before: params.before ?? null,
-          after: params.after ?? null,
-        },
+        changes: documentChanges(Pt, params.before, params.after),
         ip: (RequestContext.get('ip') as string) || 'unknown',
         userAgent: RequestContext.get('userAgent') || 'unknown',
         companyId,

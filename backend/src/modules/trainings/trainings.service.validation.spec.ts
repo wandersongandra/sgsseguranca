@@ -458,6 +458,15 @@ describe('TrainingsService — validações de cadastro', () => {
       expect(trainingsRepository.find).not.toHaveBeenCalled();
     });
 
+    it('getComplianceByUser não diz "em dia" para quem não existe ou é de outra obra', async () => {
+      const { service, userRepo } = makeService({ companyWideAccess: false });
+      userRepo.findOne.mockResolvedValueOnce(null);
+
+      await expect(service.getComplianceByUser(USER_ID)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
     it('getComplianceByUser considera em dia quem renovou', async () => {
       const { service, trainingsRepository } = makeService();
       trainingsRepository.find.mockResolvedValueOnce([
@@ -473,6 +482,59 @@ describe('TrainingsService — validações de cadastro', () => {
           expiredTrainings: [],
         },
       );
+    });
+  });
+
+  describe('vencimento em 10 de janeiro, no horário do Brasil', () => {
+    const due = (overrides: Partial<Training> = {}) =>
+      makeTraining({
+        user_id: USER_ID,
+        data_conclusao: new Date('2026-01-10T00:00:00.000Z'),
+        data_vencimento: new Date('2027-01-10T00:00:00.000Z'),
+        bloqueia_operacao_quando_vencido: true,
+        ...overrides,
+      });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it.each([
+      ['21h30 do dia 9', '2027-01-10T00:30:00.000Z', true],
+      ['8h do dia 10', '2027-01-10T11:00:00.000Z', true],
+      ['22h30 do dia 10', '2027-01-11T01:30:00.000Z', true],
+      ['0h30 do dia 11', '2027-01-11T03:30:00.000Z', false],
+      ['8h do dia 11', '2027-01-11T11:00:00.000Z', false],
+    ])('às %s, em dia: %s → %s', async (_label, instant, isCompliant) => {
+      jest.useFakeTimers({ now: new Date(instant) });
+      const { service, trainingsRepository } = makeService();
+      trainingsRepository.find.mockResolvedValueOnce([due()]);
+
+      await expect(service.getComplianceByUser(USER_ID)).resolves.toMatchObject(
+        { isCompliant, expiredCount: isCompliant ? 0 : 1 },
+      );
+    });
+
+    it('renovação que venceu ontem e não bloqueia deixa de encobrir o vencido', async () => {
+      const older = due({
+        id: 'older',
+        data_vencimento: new Date('2027-01-05T00:00:00.000Z'),
+      });
+      const renewal = due({
+        id: 'renewal',
+        bloqueia_operacao_quando_vencido: false,
+      });
+      const blockedAt = async (instant: string) => {
+        jest.useFakeTimers({ now: new Date(instant) });
+        const { service, trainingsRepository, queryBuilderBase } =
+          makeService();
+        queryBuilderBase.getMany.mockResolvedValueOnce([older]);
+        trainingsRepository.find.mockResolvedValueOnce([older, renewal]);
+        return (await service.findBlockingUsers()).length;
+      };
+
+      await expect(blockedAt('2027-01-11T01:30:00.000Z')).resolves.toBe(0);
+      await expect(blockedAt('2027-01-11T11:00:00.000Z')).resolves.toBe(1);
     });
   });
 
@@ -877,22 +939,46 @@ describe('TrainingsService — validações de cadastro', () => {
       ).toHaveBeenCalledWith(evidence, training.id);
     });
 
-    it('valida responsavel_tecnico_id na mesma empresa ao criar treinamento', async () => {
-      const { service, userRepo, trainingsRepository } = makeService();
-      userRepo.findOne
-        .mockResolvedValueOnce({ id: USER_ID })
-        .mockResolvedValueOnce(null);
+    it.each(['responsavel_tecnico_id', 'auditado_por_id'])(
+      'recusa %s de outra empresa ao criar e ao editar treinamento',
+      async (field) => {
+        const { service, userRepo, trainingsRepository } = makeService();
+        userRepo.findOne
+          .mockResolvedValueOnce({ id: USER_ID })
+          .mockResolvedValue(null);
 
-      await expect(
-        service.create({
-          nome: 'NR-35',
-          user_id: USER_ID,
-          data_conclusao: '2026-01-01',
-          data_vencimento: '2027-01-01',
-          responsavel_tecnico_id: 'foreign-tech-lead',
-        }),
-      ).rejects.toThrow(NotFoundException);
-      expect(trainingsRepository.save).not.toHaveBeenCalled();
+        await expect(
+          service.create({
+            nome: 'NR-35',
+            user_id: USER_ID,
+            data_conclusao: '2026-01-01',
+            data_vencimento: '2027-01-01',
+            [field]: 'de-outra-empresa',
+          }),
+        ).rejects.toThrow(NotFoundException);
+
+        trainingsRepository.findOne.mockResolvedValueOnce(makeTraining());
+        await expect(
+          service.update('training-uuid-1', { [field]: 'de-outra-empresa' }),
+        ).rejects.toThrow(NotFoundException);
+        expect(trainingsRepository.save).not.toHaveBeenCalled();
+      },
+    );
+
+    it('edita o treinamento cujo auditor já saiu da empresa', async () => {
+      const { service, userRepo, trainingsRepository } = makeService();
+      const training = makeTraining({ auditado_por_id: 'auditor-que-saiu' });
+      trainingsRepository.findOne.mockResolvedValue(training);
+      userRepo.findOne.mockResolvedValue(null);
+
+      await service.update(training.id, {
+        nome: 'NR-35 revisado',
+        auditado_por_id: 'auditor-que-saiu',
+      });
+
+      expect(trainingsRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ nome: 'NR-35 revisado' }),
+      );
     });
 
     it('retorna certificate_readiness em findOne usando a função única de NR-1', async () => {
@@ -947,12 +1033,15 @@ describe('TrainingsService — validações de cadastro', () => {
       const { service, trainingsRepository } = makeService();
       const otherWorkerId = 'user-uuid-2';
       const techLeadBId = 'tech-lead-uuid-2';
-      const initialTraining = makeTraining({
-        row_version: 4,
-        user: { id: USER_ID, nome: 'Trabalhador A' } as never,
-        responsavel_tecnico_id: TECH_LEAD_ID,
-        responsavel_tecnico: { id: TECH_LEAD_ID, nome: 'RT A' } as never,
-      });
+      const initialTraining = Object.assign(
+        new Training(),
+        makeTraining({
+          row_version: 4,
+          user: { id: USER_ID, nome: 'Trabalhador A' } as never,
+          responsavel_tecnico_id: TECH_LEAD_ID,
+          responsavel_tecnico: { id: TECH_LEAD_ID, nome: 'RT A' } as never,
+        }),
+      );
       const reloadedAfterSave = makeTraining({
         row_version: 5,
         user_id: otherWorkerId,

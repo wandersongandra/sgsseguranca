@@ -106,6 +106,7 @@ import {
   retryOfflineQueueItem,
 } from "@/lib/offline-sync";
 import { safeToLocaleString } from "@/lib/date/safeFormat";
+import { addBrazilDateDays, getBrazilDateKey } from "@/lib/date/brazilCivilDate";
 import { isUserVisibleForSite } from "@/lib/site-scoped-user-visibility";
 import { safeExternalArtifactUrl } from "@/lib/security/safe-external-url";
 import {
@@ -482,10 +483,8 @@ export function AprForm({ id }: AprFormProps) {
       status: "Pendente",
       is_modelo: false,
       is_modelo_padrao: false,
-      data_inicio: new Date().toISOString().split("T")[0],
-      data_fim: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
-        .toISOString()
-        .split("T")[0],
+      data_inicio: getBrazilDateKey(),
+      data_fim: addBrazilDateDays(new Date(), 7),
       company_id: prefillCompanyId,
       site_id: prefillSiteId,
       elaborador_id: prefillUserId,
@@ -2222,15 +2221,11 @@ export function AprForm({ id }: AprFormProps) {
         return;
       }
 
-      if (detail.status === "conflict") {
-        toast.error(
-          "Conflito de edição: a APR foi modificada por outro usuário enquanto você estava offline. Recarregue a página e aplique suas alterações novamente.",
-          { duration: 8000 },
-        );
+      if (detail.status === "conflict" || detail.status === "rejected") {
         persistPendingOfflineSync({
           ...draftPendingOfflineSync,
           status: "failed",
-          lastError: detail.error ?? "Conflito de edição simultânea.",
+          lastError: detail.error,
           lastUpdatedAt: now,
         });
         trackAprOfflineTelemetry("offline_conflict", {

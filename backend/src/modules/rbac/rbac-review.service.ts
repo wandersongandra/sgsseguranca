@@ -7,6 +7,7 @@ import { AuditAction } from '../audit-trail/enums/audit-action.enum';
 import { UserRoleEntity } from './entities/user-role.entity';
 import { RolePermissionEntity } from './entities/role-permission.entity';
 import { RoleEntity } from './entities/role.entity';
+import { BRAZIL_TIME_ZONE } from '../../shared/utils/document-calendar.util';
 
 // Identidades técnicas reservadas para eventos sistêmicos sem tenant de negócio.
 // Precisam permanecer UUID válidos porque audit_logs agora endurece tipagem canônica.
@@ -27,7 +28,7 @@ export class RbacReviewService {
     private readonly auditService: AuditService,
   ) {}
 
-  @Cron('0 6 * * 1')
+  @Cron('0 6 * * 1', { timeZone: BRAZIL_TIME_ZONE })
   async reviewPermissionsByRole(): Promise<void> {
     const [roles, rolePermissions, userRoles] = await Promise.all([
       this.rolesRepository.find(),

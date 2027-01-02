@@ -11,6 +11,7 @@ import {
   getUtcHourJobKey,
 } from '../../infra/queue/default-job-options';
 import { PrivilegedDbService } from '../../shared/database/privileged-db.service';
+import { BRAZIL_TIME_ZONE } from '../../shared/utils/document-calendar.util';
 
 const DLQ_ALERT_THRESHOLD =
   parseInt(process.env.DLQ_MAX_WAITING || '2000', 10) * 0.75;
@@ -36,6 +37,11 @@ const PURGE_TARGETS = {
     column: '"occurredAt"',
     ctidBatchSafe: true,
   },
+  idempotency: {
+    table: 'idempotency_durable_records',
+    column: 'expires_at',
+    ctidBatchSafe: true,
+  },
 } as const;
 type PurgeTargetKey = keyof typeof PURGE_TARGETS;
 
@@ -54,7 +60,7 @@ export class CleanupTask {
     private readonly privilegedDb: PrivilegedDbService,
   ) {}
 
-  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
+  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT, { timeZone: BRAZIL_TIME_ZONE })
   async cleanupOldLogs() {
     if (isApiCronDisabled()) {
       this.logger.warn(
@@ -79,7 +85,7 @@ export class CleanupTask {
     this.reportPurgeResult('audit_logs', eligible, deleted, retentionDays);
   }
 
-  @Cron('15 4 * * *') // Diariamente às 04:15 — fora do horário do cleanupOldLogs (meia-noite)
+  @Cron('15 4 * * *', { timeZone: BRAZIL_TIME_ZONE })
   async cleanupOldAprMetrics() {
     if (isApiCronDisabled()) {
       this.logger.warn(
@@ -110,6 +116,24 @@ export class CleanupTask {
     });
 
     this.reportPurgeResult('apr_metrics', eligible, deleted, retentionDays);
+  }
+
+  /** Cada registro já nasce com o próprio vencimento (30 dias, por padrão). */
+  @Cron('30 4 * * *', { timeZone: BRAZIL_TIME_ZONE })
+  async cleanupExpiredIdempotency() {
+    if (isApiCronDisabled()) {
+      this.logger.warn(
+        'API_CRONS_DISABLED=true: limpeza de idempotência foi pulada neste runtime.',
+      );
+      return;
+    }
+
+    const { eligible, deleted } = await this.purgeExpiredWithRlsBypass({
+      target: 'idempotency',
+      cutoff: new Date(),
+      batchSize: 5000,
+    });
+    this.reportPurgeResult('idempotency', eligible, deleted, 0);
   }
 
   /**
@@ -291,20 +315,7 @@ export class CleanupTask {
     );
   }
 
-  @Cron(CronExpression.EVERY_WEEK)
-  generateWeeklyReports() {
-    if (isApiCronDisabled()) {
-      this.logger.warn(
-        'API_CRONS_DISABLED=true: geração semanal agendada foi pulada neste runtime.',
-      );
-      return;
-    }
-
-    this.logger.log('Starting weekly reports generation...');
-    // Lógica de geração de relatórios semanais
-  }
-
-  @Cron('0 8 * * *') // Daily at 08:00
+  @Cron('0 8 * * *', { timeZone: BRAZIL_TIME_ZONE })
   async runExpiryNotifications() {
     if (isApiCronDisabled()) {
       this.logger.warn(

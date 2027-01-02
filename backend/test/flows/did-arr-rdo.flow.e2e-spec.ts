@@ -1,4 +1,3 @@
-import { PDFParse } from 'pdf-parse';
 import { DataSource } from 'typeorm';
 import { Role } from '../../src/modules/auth/enums/roles.enum';
 import {
@@ -23,6 +22,7 @@ import {
   today,
   useFlowKit,
 } from './flow-kit';
+import { extractPdfText } from '../helpers/pdf-text';
 
 type StatusBody = { id: string; status: string };
 
@@ -71,11 +71,21 @@ describeFlows('Fluxos — DID, ARR e RDO', () => {
       }
     });
 
-    it('emite o PDF final do DID e valida no portal público', async () => {
+    it('gera o PDF final do DID no servidor, recusa upload legado (410) e valida no portal público', async () => {
+      await kit.actors.tst.post(`/dids/${didId}/file`, {
+        expect: 410,
+        kind: 'deny',
+        document: 'DID (upload legado)',
+      });
       await attachFinalPdfAndValidate(kit, kit.actors.tst, {
         base: '/dids',
         id: didId,
         document: 'DID',
+        mode: 'generate',
+        gallery: {
+          filename: 'did-final-api.pdf',
+          endpoint: 'POST /dids/:id/generate-final-pdf → GET /dids/:id/pdf',
+        },
       });
     });
   });
@@ -203,13 +213,7 @@ describeFlows('Fluxos — DID, ARR e RDO', () => {
         accessPath: `/arrs/${arrId}/pdf`,
         document: 'ARR (link curto)',
       });
-      const parser = new PDFParse({ data: pdf });
-      let text: string;
-      try {
-        text = (await parser.getText()).text;
-      } finally {
-        await parser.destroy();
-      }
+      const text = await extractPdfText(pdf);
 
       const target = extractPrintedValidationTarget(text);
       expect(target).not.toBeNull();
