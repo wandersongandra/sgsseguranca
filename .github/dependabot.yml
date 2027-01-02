@@ -30,6 +30,10 @@ updates:
       aws:
         patterns:
           - "@aws-sdk/*"
+      # Os pacotes do OpenTelemetry fixam a versão uns dos outros
+      opentelemetry:
+        patterns:
+          - "@opentelemetry/*"
       dev-tools:
         dependency-type: "development"
         # @nestjs/testing e @nestjs/cli sobem junto com o resto do NestJS: o
