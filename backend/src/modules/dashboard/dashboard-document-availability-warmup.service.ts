@@ -4,10 +4,7 @@ import {
   OnApplicationBootstrap,
   OnModuleDestroy,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, MoreThan, Repository } from 'typeorm';
-import { UserSession } from '../auth/entities/user-session.entity';
-import { Company } from '../companies/entities/company.entity';
+import { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 import { DashboardDocumentAvailabilitySnapshotService } from './dashboard-document-availability-snapshot.service';
 import { DashboardDocumentPendenciesService } from './dashboard-document-pendencies.service';
 import { TenantService } from '../../shared/tenant/tenant.service';
@@ -28,28 +25,11 @@ export class DashboardDocumentAvailabilityWarmupService
   private destroyed = false;
 
   constructor(
-    @InjectRepository(UserSession)
-    private readonly userSessionRepository: Repository<UserSession>,
-    @InjectRepository(Company)
-    private readonly companiesRepository: Repository<Company>,
+    private readonly privilegedDb: PrivilegedDbService,
     private readonly snapshotService: DashboardDocumentAvailabilitySnapshotService,
     private readonly documentPendenciesService: DashboardDocumentPendenciesService,
     private readonly tenantService: TenantService,
   ) {}
-
-  /**
-   * Enumeração cross-tenant (sessions/companies) precisa de super-admin: este
-   * warmup roda fora de request, sem contexto de tenant; com a RLS dessas
-   * tabelas, sem o wrap a varredura retornaria 0 e o warmup ficaria vazio.
-   */
-  private runAsGlobalSuperAdmin<T>(callback: () => Promise<T>): Promise<T> {
-    return Promise.resolve(
-      this.tenantService.run(
-        { companyId: undefined, isSuperAdmin: true, siteScope: 'all' },
-        callback,
-      ),
-    );
-  }
 
   /** Trabalho por empresa roda no contexto do tenant (RLS dos snapshots). */
   private runInCompanyScope<T>(
@@ -197,44 +177,28 @@ export class DashboardDocumentAvailabilityWarmupService
     });
   }
 
-  private async resolveWarmupCompanyIds(
-    companyLimit: number,
-  ): Promise<string[]> {
-    const activeSessionRows = await this.runAsGlobalSuperAdmin(() =>
-      this.userSessionRepository.find({
-        where: {
-          is_active: true,
-          revoked_at: IsNull(),
-          expires_at: MoreThan(new Date()),
-        },
-        select: {
-          company_id: true,
-          last_active: true,
-        },
-        order: { last_active: 'DESC' },
-        take: companyLimit,
-      }),
+  /**
+   * Primeiro as empresas com gente usando agora, depois as mais novas. Passa
+   * pela conexão privilegiada: a da aplicação só enxerga uma empresa por vez, e
+   * aqui leria zero linhas sem erro.
+   */
+  private resolveWarmupCompanyIds(companyLimit: number): Promise<string[]> {
+    return this.privilegedDb.withRequiredPrivilegedClient(
+      'dashboard_warmup_companies',
+      async (client) => {
+        const { rows } = await client.query<{ id: string }>(
+          `SELECT c.id FROM companies c
+             LEFT JOIN user_sessions s ON s.company_id = c.id
+               AND s.is_active AND s.revoked_at IS NULL AND s.expires_at > now()
+            WHERE c.status AND c.deleted_at IS NULL
+            GROUP BY c.id
+            ORDER BY max(s.last_active) DESC NULLS LAST, c.created_at DESC
+            LIMIT $1`,
+          [companyLimit],
+        );
+        return rows.map(({ id }) => id);
+      },
     );
-
-    const activeCompanyIds = [
-      ...new Set(activeSessionRows.map((row) => row.company_id)),
-    ];
-    if (activeCompanyIds.length >= companyLimit) {
-      return activeCompanyIds.slice(0, companyLimit);
-    }
-
-    const recentCompanies = await this.runAsGlobalSuperAdmin(() =>
-      this.companiesRepository.find({
-        where: { status: true },
-        select: ['id'],
-        order: { created_at: 'DESC' },
-        take: companyLimit,
-      }),
-    );
-
-    return [
-      ...new Set([...activeCompanyIds, ...recentCompanies.map((c) => c.id)]),
-    ].slice(0, companyLimit);
   }
 
   private getNumberEnv(name: string, fallback: number): number {

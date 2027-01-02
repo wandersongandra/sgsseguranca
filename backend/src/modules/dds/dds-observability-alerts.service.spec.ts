@@ -1,3 +1,4 @@
+import { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 import type { Repository } from 'typeorm';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { MailService } from '../../infra/mail/mail.service';
@@ -87,6 +88,7 @@ describe('DdsObservabilityAlertsService', () => {
         release: jest.fn(),
       } as unknown as DistributedLockService,
       { append: jest.fn() } as unknown as ForensicTrailService,
+      {} as PrivilegedDbService,
       companyRepository,
       userRepository,
       {
@@ -163,6 +165,7 @@ describe('DdsObservabilityAlertsService', () => {
         release: jest.fn(),
       } as unknown as DistributedLockService,
       forensicTrail as unknown as ForensicTrailService,
+      {} as PrivilegedDbService,
       {
         findOne: jest.fn().mockResolvedValue({
           id: 'company-1',

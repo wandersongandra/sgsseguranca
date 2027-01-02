@@ -1,6 +1,4 @@
-import { Repository } from 'typeorm';
-import { UserSession } from '../auth/entities/user-session.entity';
-import { Company } from '../companies/entities/company.entity';
+import { PrivilegedDbService } from '../../shared/database/privileged-db.service';
 import { DashboardDocumentAvailabilitySnapshotService } from './dashboard-document-availability-snapshot.service';
 import { DashboardDocumentAvailabilityWarmupService } from './dashboard-document-availability-warmup.service';
 import { DashboardDocumentPendenciesService } from './dashboard-document-pendencies.service';
@@ -8,8 +6,7 @@ import { TenantService } from '../../shared/tenant/tenant.service';
 
 describe('DashboardDocumentAvailabilityWarmupService', () => {
   let service: DashboardDocumentAvailabilityWarmupService;
-  let userSessionRepository: jest.Mocked<Repository<UserSession>>;
-  let companiesRepository: jest.Mocked<Repository<Company>>;
+  const query = jest.fn();
   let snapshotService: Pick<
     DashboardDocumentAvailabilitySnapshotService,
     'ensureSnapshotsAvailable'
@@ -29,12 +26,7 @@ describe('DashboardDocumentAvailabilityWarmupService', () => {
     process.env.DASHBOARD_DOCUMENT_AVAILABILITY_WARMUP_CONCURRENCY = '1';
     process.env.DASHBOARD_DOCUMENT_AVAILABILITY_WARMUP_COMPANY_LIMIT = '3';
 
-    userSessionRepository = {
-      find: jest.fn().mockResolvedValue([]),
-    } as unknown as jest.Mocked<Repository<UserSession>>;
-    companiesRepository = {
-      find: jest.fn().mockResolvedValue([]),
-    } as unknown as jest.Mocked<Repository<Company>>;
+    query.mockReset().mockResolvedValue({ rows: [] });
     snapshotService = {
       ensureSnapshotsAvailable: jest.fn().mockResolvedValue(undefined),
     };
@@ -47,8 +39,12 @@ describe('DashboardDocumentAvailabilityWarmupService', () => {
     } as unknown as TenantService;
 
     service = new DashboardDocumentAvailabilityWarmupService(
-      userSessionRepository,
-      companiesRepository,
+      {
+        withRequiredPrivilegedClient: (
+          _operation: string,
+          run: (client: unknown) => unknown,
+        ) => run({ query }),
+      } as unknown as PrivilegedDbService,
       snapshotService as DashboardDocumentAvailabilitySnapshotService,
       documentPendenciesService as DashboardDocumentPendenciesService,
       tenantService,
@@ -79,82 +75,25 @@ describe('DashboardDocumentAvailabilityWarmupService', () => {
     ).toHaveBeenCalledTimes(2);
   });
 
-  it('prioriza empresas com sessão ativa e completa com empresas recentes', async () => {
-    userSessionRepository.find.mockResolvedValue([
-      {
-        company_id: '550e8400-e29b-41d4-a716-446655440010',
-        last_active: new Date('2026-04-13T10:00:00.000Z'),
-      } as UserSession,
-      {
-        company_id: '550e8400-e29b-41d4-a716-446655440011',
-        last_active: new Date('2026-04-13T09:00:00.000Z'),
-      } as UserSession,
-    ]);
-    companiesRepository.find.mockResolvedValue([
-      { id: '550e8400-e29b-41d4-a716-446655440011' } as Company,
-      { id: '550e8400-e29b-41d4-a716-446655440012' } as Company,
-      { id: '550e8400-e29b-41d4-a716-446655440013' } as Company,
-    ]);
+  it('prepara as empresas na ordem da consulta, até o limite', async () => {
+    query.mockResolvedValue({ rows: [{ id: 'usada agora' }, { id: 'nova' }] });
 
     await service.warm();
 
-    const mockedUserSessionRepository = userSessionRepository as unknown as {
-      find: jest.Mock;
-    };
-    const mockedCompaniesRepository = companiesRepository as unknown as {
-      find: jest.Mock;
-    };
-    const findUserSessionsMock = mockedUserSessionRepository.find;
-    const findCompaniesMock = mockedCompaniesRepository.find;
-    expect(findUserSessionsMock).toHaveBeenCalledTimes(1);
-    expect(findCompaniesMock).toHaveBeenCalledTimes(1);
-    expect(snapshotService.ensureSnapshotsAvailable).toHaveBeenNthCalledWith(
-      1,
-      {
-        companyId: '550e8400-e29b-41d4-a716-446655440010',
-        shouldCollect: true,
-      },
-    );
-    expect(snapshotService.ensureSnapshotsAvailable).toHaveBeenNthCalledWith(
-      2,
-      {
-        companyId: '550e8400-e29b-41d4-a716-446655440011',
-        shouldCollect: true,
-      },
-    );
-    expect(snapshotService.ensureSnapshotsAvailable).toHaveBeenNthCalledWith(
-      3,
-      {
-        companyId: '550e8400-e29b-41d4-a716-446655440012',
-        shouldCollect: true,
-      },
-    );
+    expect(query).toHaveBeenCalledWith(expect.any(String), [3]);
+    expect(
+      jest
+        .mocked(snapshotService.ensureSnapshotsAvailable)
+        .mock.calls.map(([{ companyId }]) => companyId),
+    ).toEqual(['usada agora', 'nova']);
   });
 
   it('deduplica execuções concorrentes do warmup', async () => {
-    userSessionRepository.find.mockImplementation(
-      () =>
-        new Promise((resolve) =>
-          setTimeout(
-            () =>
-              resolve([
-                {
-                  company_id: '550e8400-e29b-41d4-a716-446655440020',
-                  last_active: new Date(),
-                } as UserSession,
-              ]),
-            20,
-          ),
-        ),
-    );
+    query.mockResolvedValue({ rows: [{ id: 'empresa' }] });
 
     await Promise.all([service.warm(), service.warm(), service.warm()]);
 
-    const mockedUserSessionRepository = userSessionRepository as unknown as {
-      find: jest.Mock;
-    };
-    const findUserSessionsMock = mockedUserSessionRepository.find;
-    expect(findUserSessionsMock).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledTimes(1);
     expect(snapshotService.ensureSnapshotsAvailable).toHaveBeenCalledTimes(1);
   });
 
@@ -167,10 +106,6 @@ describe('DashboardDocumentAvailabilityWarmupService', () => {
 
     jest.advanceTimersByTime(150);
 
-    const mockedUserSessionRepository = userSessionRepository as unknown as {
-      find: jest.Mock;
-    };
-    const findUserSessionsMock = mockedUserSessionRepository.find;
-    expect(findUserSessionsMock).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
   });
 });
