@@ -1232,13 +1232,7 @@ export function ChecklistForm({ id, mode = "checklist" }: ChecklistFormProps) {
       }
 
       try {
-        const sitesPage = await sitesService.findPaginated({
-          page: 1,
-          limit: 100,
-          companyId: selectedCompanyId,
-        });
-
-        let nextSites = sitesPage.data;
+        let nextSites = await sitesService.findAll(selectedCompanyId);
         if (
           selectedSiteId &&
           !nextSites.some((site) => site.id === selectedSiteId)

@@ -431,12 +431,12 @@ export default function ServiceOrdersPage() {
     let active = true;
 
     void sitesService
-      .findPaginated({ page: 1, limit: 100 })
-      .then((sitesPage) => {
+      .findAll()
+      .then((loadedSites) => {
         if (!active) {
           return;
         }
-        setSites(dedupeById(sitesPage.data as Site[]));
+        setSites(dedupeById(loadedSites));
         setSitesLoaded(true);
       })
       .catch(() => {

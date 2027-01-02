@@ -1,4 +1,4 @@
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { PROFILE_PERMISSION_FALLBACK, RbacService } from './rbac.service';
 import { User } from '../users/entities/user.entity';
 import { PermissionEntity } from './entities/permission.entity';
@@ -319,22 +319,25 @@ describe('RbacService cache curto', () => {
 
   it('sincroniza user_roles pelo nome canonico do profile', async () => {
     userRolesQueryMock.mockResolvedValue([]);
-    redisDelMock.mockResolvedValue(1);
+    const manager = { query: userRolesQueryMock } as unknown as EntityManager;
 
-    await service.syncUserRoleFromProfileName('user-admin', 'ADMIN_GERAL');
+    await service.syncUserRoleFromProfileName(
+      manager,
+      'user-admin',
+      'ADMIN_GERAL',
+    );
 
     expect(userRolesQueryMock.mock.calls[0]?.[1]).toEqual([
       'user-admin',
       'Administrador Geral',
     ]);
-    expect(redisDelMock.mock.calls[0]).toEqual(['rbac:access:user-admin']);
   });
 
   it('normaliza aliases de profile ao sincronizar user_roles', async () => {
     userRolesQueryMock.mockResolvedValue([]);
-    redisDelMock.mockResolvedValue(1);
+    const manager = { query: userRolesQueryMock } as unknown as EntityManager;
 
-    await service.syncUserRoleFromProfileName('user-tst', 'Técnico');
+    await service.syncUserRoleFromProfileName(manager, 'user-tst', 'Técnico');
 
     expect(userRolesQueryMock.mock.calls[0]?.[1]).toEqual([
       'user-tst',
@@ -344,9 +347,13 @@ describe('RbacService cache curto', () => {
 
   it('preserva GERENTE na sincronização para não rebaixar escopo para supervisor', async () => {
     userRolesQueryMock.mockResolvedValue([]);
-    redisDelMock.mockResolvedValue(1);
+    const manager = { query: userRolesQueryMock } as unknown as EntityManager;
 
-    await service.syncUserRoleFromProfileName('user-gerente', 'GERENTE');
+    await service.syncUserRoleFromProfileName(
+      manager,
+      'user-gerente',
+      'GERENTE',
+    );
 
     expect(userRolesQueryMock.mock.calls[0]?.[1]).toEqual([
       'user-gerente',

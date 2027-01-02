@@ -73,11 +73,6 @@ export default function RiskMapPage() {
       }),
     [],
   );
-  const fetchSitesPage = useCallback(
-    (params: { page: number; limit: number }) =>
-      sitesService.findPaginated(params),
-    [],
-  );
   const riskMatrixCache = useCachedFetch(
     CACHE_KEYS.riskMapMatrix,
     fetchRiskMatrix,
@@ -85,7 +80,7 @@ export default function RiskMapPage() {
   );
   const sitesLookupCache = useCachedFetch(
     CACHE_KEYS.riskMapSites,
-    fetchSitesPage,
+    sitesService.findAll,
     SITES_CACHE_TTL_MS,
   );
   const [matrix, setMatrix] = useState<RiskCell[]>([]);
@@ -111,10 +106,8 @@ export default function RiskMapPage() {
 
   useEffect(() => {
     sitesLookupCache
-      .fetch({ page: 1, limit: 100 })
-      .then((res) => {
-        setSites(res.data);
-      })
+      .fetch()
+      .then(setSites)
       .catch((error: unknown) => {
         showApiError(error, 'Não foi possível carregar a lista de obras.');
       });

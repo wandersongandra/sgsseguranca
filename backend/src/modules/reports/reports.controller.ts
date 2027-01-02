@@ -168,7 +168,7 @@ export class ReportsController {
     // Capture original requester scope for correct site filtering in worker
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'relatorios',
+      'relatórios',
       { allowMissingSiteScope: true },
     );
     const job = await this.pdfQueue.add(

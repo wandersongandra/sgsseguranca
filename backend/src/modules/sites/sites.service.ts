@@ -60,6 +60,7 @@ export class SitesService {
     const query = this.sitesRepository
       .createQueryBuilder('site')
       .orderBy('site.created_at', 'DESC')
+      .addOrderBy('site.id', 'ASC')
       .skip(skip)
       .take(limit);
 
@@ -193,7 +194,7 @@ export class SitesService {
   } {
     const scope = resolveSiteAccessScopeFromTenantService(
       this.tenantService,
-      'sites',
+      'obras',
       options,
     );
 

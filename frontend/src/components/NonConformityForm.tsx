@@ -806,17 +806,13 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
       setFetching(true);
       try {
         const sitesPromise = activeCompanyId
-          ? sitesService.findPaginated({
-              page: 1,
-              limit: 100,
-              companyId: activeCompanyId,
-            })
-          : Promise.resolve({ data: [], total: 0, page: 1, lastPage: 1 });
+          ? sitesService.findAll(activeCompanyId)
+          : Promise.resolve<Site[]>([]);
         const nonConformityPromise = id
           ? nonConformitiesService.findOne(id)
           : Promise.resolve<NonConformity | null>(null);
 
-        const [sitesPage, nonConformity] = await Promise.all([
+        const [loadedSites, nonConformity] = await Promise.all([
           sitesPromise,
           nonConformityPromise,
         ]);
@@ -828,13 +824,8 @@ export function NonConformityForm({ id }: NonConformityFormProps) {
           return;
         }
 
-        setSites(sitesPage.data);
+        setSites(loadedSites);
         setSitesLoadedCompanyId(tenantAtRequest);
-        if (sitesPage.lastPage > 1) {
-          toast.warning(
-            "A lista de sites foi limitada aos primeiros 100 registros.",
-          );
-        }
 
         if (nonConformity) {
           setStoredSite(nonConformity.site ?? null);

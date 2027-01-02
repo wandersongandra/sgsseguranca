@@ -4,7 +4,8 @@ const getDocumentPendencies = jest.fn();
 const resolveDocumentPendencyAction = jest.fn();
 const retryDocumentPendencyImport = jest.fn();
 const findPaginatedCompanies = jest.fn();
-const findPaginatedSites = jest.fn();
+const findAllSites = jest.fn();
+const getSelectedTenant = jest.fn();
 const useAuth = jest.fn();
 const subscribe = jest.fn((listener?: unknown) => {
   void listener;
@@ -41,7 +42,7 @@ jest.mock("@/services/companiesService", () => ({
 
 jest.mock("@/services/sitesService", () => ({
   sitesService: {
-    findPaginated: findPaginatedSites,
+    findAll: findAllSites,
   },
 }));
 
@@ -57,10 +58,7 @@ jest.mock("next/navigation", () => ({
 
 jest.mock("@/lib/selectedTenantStore", () => ({
   selectedTenantStore: {
-    get: () => ({
-      companyId: "company-1",
-      companyName: "Empresa Demo",
-    }),
+    get: () => getSelectedTenant(),
     subscribe,
   },
 }));
@@ -87,6 +85,10 @@ describe("DocumentPendenciesPage", () => {
     useAuth.mockReturnValue({
       isAdminGeral: false,
     });
+    getSelectedTenant.mockReturnValue({
+      companyId: "company-1",
+      companyName: "Empresa Demo",
+    });
     findPaginatedCompanies.mockResolvedValue({
       data: [
         {
@@ -95,19 +97,13 @@ describe("DocumentPendenciesPage", () => {
         },
       ],
     });
-    findPaginatedSites.mockResolvedValue({
-      data: [
+    findAllSites.mockResolvedValue([
         {
           id: "site-1",
           nome: "Obra Centro",
           company_id: "company-1",
         },
-      ],
-      page: 1,
-      limit: 200,
-      total: 1,
-      lastPage: 1,
-    });
+      ]);
     getDocumentPendencies.mockResolvedValue({
       degraded: false,
       failedSources: [],
@@ -353,6 +349,19 @@ describe("DocumentPendenciesPage", () => {
       await screen.findByRole("link", { name: /validar documento/i }),
     ).toBeInTheDocument();
   }, 30000);
+
+  it("permite filtrar por obra sem ser administrador geral", async () => {
+    // Só o administrador geral tem empresa escolhida.
+    getSelectedTenant.mockReturnValue(null);
+    const { default: DocumentPendenciesPage } = await import("./page");
+
+    render(<DocumentPendenciesPage />);
+
+    expect(
+      await screen.findByRole("option", { name: "Obra Centro" }),
+    ).toBeInTheDocument();
+    expect(findAllSites).toHaveBeenCalledWith(undefined);
+  });
 
   it("runs resolve and retry actions from the operational table", async () => {
     const { default: DocumentPendenciesPage } = await import("./page");

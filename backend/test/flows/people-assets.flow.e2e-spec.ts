@@ -653,7 +653,7 @@ describeFlows(
               .generateEmployeeDossier(kit.user(Role.TRABALHADOR).id),
           kit.user(Role.TST).id,
           // O TST é restrito à obra: sem o escopo de obra o serviço recusa
-          // com "Contexto de obra nao definido para dossies".
+          // com "Contexto de obra não definido para dossies".
           {
             siteId: kit.tenant().siteId,
             siteIds: [kit.tenant().siteId],
