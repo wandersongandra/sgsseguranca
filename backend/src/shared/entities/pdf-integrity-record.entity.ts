@@ -2,6 +2,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
@@ -10,11 +11,14 @@ import { Company } from '../../modules/companies/entities/company.entity';
 import { DocumentUser } from '../../modules/users/entities/user.entity';
 
 @Entity('pdf_integrity_records')
+@Index('UQ_pdf_integrity_records_hash_company', ['hash', 'company_id'], {
+  unique: true,
+})
 export class PdfIntegrityRecord {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Column({ type: 'varchar', length: 64, unique: true })
+  @Column({ type: 'varchar', length: 64 })
   hash: string;
 
   @Column({ type: 'text', nullable: true })
