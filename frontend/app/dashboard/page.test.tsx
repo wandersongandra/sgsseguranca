@@ -42,7 +42,7 @@ jest.mock("@/services/dashboardService", () => ({
 
 jest.mock("@/services/sitesService", () => ({
   sitesService: {
-    findPaginated: jest.fn().mockResolvedValue({ data: [] }),
+    findAll: jest.fn().mockResolvedValue([]),
   },
 }));
 

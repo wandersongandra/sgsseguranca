@@ -53,7 +53,7 @@ jest.mock('@/services/profilesService', () => ({
 
 jest.mock('@/services/sitesService', () => ({
   sitesService: {
-    findPaginated: jest.fn(),
+    findAll: jest.fn(),
     findOne: jest.fn(),
   },
 }));
@@ -85,8 +85,7 @@ describe('UserForm', () => {
         permissoes: ['can_view_sites', 'can_manage_users'],
       },
     ]);
-    jest.mocked(sitesService.findPaginated).mockResolvedValue({
-      data: [
+    jest.mocked(sitesService.findAll).mockResolvedValue([
         {
           id: 'site-obra-1',
           nome: 'Obra Central',
@@ -94,11 +93,7 @@ describe('UserForm', () => {
           created_at: '2026-01-01T00:00:00.000Z',
           updated_at: '2026-01-01T00:00:00.000Z',
         },
-      ],
-      total: 1,
-      page: 1,
-      lastPage: 1,
-    });
+      ]);
   });
 
   it('permite TST selecionar obra usando a empresa da sessao', async () => {
@@ -109,11 +104,7 @@ describe('UserForm', () => {
     });
 
     await waitFor(() => {
-      expect(sitesService.findPaginated).toHaveBeenCalledWith({
-        page: 1,
-        limit: 100,
-        companyId: 'company-tst-1',
-      });
+      expect(sitesService.findAll).toHaveBeenCalledWith('company-tst-1');
     });
 
     expect(screen.queryByRole('combobox', { name: /Empresa/i })).not.toBeInTheDocument();

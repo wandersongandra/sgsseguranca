@@ -124,24 +124,14 @@ export function useDidCatalogs({
       }
 
       try {
-        const sitesResult = await sitesService.findPaginated({
-          page: 1,
-          limit: 100,
-          companyId: selectedCompanyId,
-        });
+        const loadedSites = await sitesService.findAll(selectedCompanyId);
 
         if (cancelled) {
           return;
         }
 
-        setSites(sitesResult.data);
+        setSites(loadedSites);
         setSitesLoadedCompanyId(selectedCompanyId);
-
-        if (sitesResult.lastPage > 1) {
-          toast.warning(
-            'A lista de sites foi limitada aos primeiros 100 registros para manter performance.',
-          );
-        }
       } catch (error) {
         if (cancelled) {
           return;
