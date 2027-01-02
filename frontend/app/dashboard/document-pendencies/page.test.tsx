@@ -349,6 +349,8 @@ describe("DocumentPendenciesPage", () => {
   }, 30000);
 
   it("permite filtrar por obra sem ser administrador geral", async () => {
+    const { default: DocumentPendenciesPage } = await import("./page");
+
     render(<DocumentPendenciesPage />);
 
     expect(
