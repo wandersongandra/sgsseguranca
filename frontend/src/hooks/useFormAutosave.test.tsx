@@ -115,6 +115,39 @@ describe("useFormAutosave", () => {
     expect(recover()).toBeNull();
   });
 
+  it("apagar o que escreveu apaga também o rascunho", async () => {
+    const view = render(<Form />);
+    type("Desisti");
+    await wait(2_000);
+    type("");
+    await wait(2_000);
+    view.unmount();
+
+    expect(mockDisk.size).toBe(0);
+    await expect(openAndLeave()).resolves.toBe(false);
+  });
+
+  it("recuperar depois de digitar deixa gravado o que foi recuperado", async () => {
+    const first = render(<Form />);
+    type("Relato completo");
+    await wait(2_000);
+    first.unmount();
+
+    const second = render(<Form />);
+    await wait(0);
+    type("Outra coisa");
+    await wait(2_000);
+    fireEvent.click(recover()!);
+    await wait(10_000);
+    expect(field().value).toBe("Relato completo");
+    second.unmount();
+
+    render(<Form />);
+    await wait(0);
+    fireEvent.click(recover()!);
+    expect(field().value).toBe("Relato completo");
+  });
+
   it("grava uma vez por pausa, e a tela parada não grava de novo", async () => {
     render(<Form />);
     for (const value of ["V", "Va", "Vaz"]) {

@@ -38,6 +38,7 @@ export function useFormAutosave<T extends FieldValues>({
   const [found, setFound] = useState<{ key: string; values: T } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const lastContent = useRef<string | null>(null);
+  const edited = useRef(false);
 
   useEffect(() => {
     if (!enabled) return;
@@ -53,10 +54,17 @@ export function useFormAutosave<T extends FieldValues>({
   useEffect(() => {
     if (!enabled) return;
     const context = createOfflineCacheContext();
+    edited.current = false;
 
     const save = () => {
       clearTimeout(timer.current);
       timer.current = undefined;
+      if (!edited.current) {
+        // A pessoa apagou o que tinha escrito: não há o que recuperar.
+        lastContent.current = null;
+        void deleteFormDraft(key);
+        return;
+      }
       const values = getValues();
       const content = JSON.stringify(values);
       if (content === lastContent.current) return;
@@ -66,8 +74,9 @@ export function useFormAutosave<T extends FieldValues>({
 
     const unsubscribe = subscribe({
       formState: { values: true, isDirty: true },
-      callback: ({ isDirty }) => {
-        if (!isDirty) return;
+      callback: ({ isDirty = false }) => {
+        if (!isDirty && !edited.current) return;
+        edited.current = isDirty;
         clearTimeout(timer.current);
         timer.current = setTimeout(save, SAVE_DELAY_MS);
       },
@@ -102,6 +111,10 @@ export function useFormAutosave<T extends FieldValues>({
     if (!hasDraft) return;
     // O que o rascunho não guarda (anexo, assinatura) fica como está na tela.
     onRestore({ ...getValues(), ...found.values });
+    // O que ela digitou antes de recuperar já pode estar gravado no lugar.
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    void saveFormDraft(key, found.values, createOfflineCacheContext());
     setFound(null);
     toast.success("Rascunho recuperado com sucesso!");
   };
