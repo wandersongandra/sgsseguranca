@@ -151,6 +151,21 @@ describe('CalendarService', () => {
     expect(options.select).not.toContain('resultado');
   });
 
+  it('o último dia do mês entra inteiro, também no que guarda a hora', async () => {
+    const { service, trainingsRepo } = createService('company-1');
+
+    await service.getEvents(2026, 4, ['can_view_trainings']);
+
+    const [options] = trainingsRepo.find.mock.calls[0] as [
+      { where: Array<Record<string, unknown>> },
+    ];
+    const wholeMonth = Between('2026-04-01', '2026-04-30 23:59:59.999');
+    expect(options.where).toEqual([
+      expect.objectContaining({ data_conclusao: wholeMonth }),
+      expect.objectContaining({ data_vencimento: wholeMonth }),
+    ]);
+  });
+
   it('a CAT da noite fica no dia e no mês em que aconteceu', async () => {
     const { service, catsRepo } = createService('company-1');
     catsRepo.find.mockResolvedValueOnce([

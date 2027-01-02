@@ -70,7 +70,8 @@ export class CalendarService {
     const lastDay = new Date(Date.UTC(year, month, 0))
       .toISOString()
       .slice(0, 10);
-    const thisMonth = Between(firstDay, lastDay);
+    // Até o fim do último dia: as datas do treinamento podem trazer a hora.
+    const thisMonth = Between(firstDay, `${lastDay} 23:59:59.999`);
     const isThisMonth = (value: Date | string | null | undefined) => {
       const day = value ? toDateStr(value) : '';
       return day >= firstDay && day <= lastDay;
