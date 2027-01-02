@@ -168,7 +168,7 @@
     "@bull-board/api": "^9.15.1",
     "@bull-board/express": "^9.15.1",
     "@bull-board/nestjs": "^9.15.1",
-    "@keyv/redis": "^6.1.0",
+    "@keyv/redis": "^6.2.0",
     "@nestjs/axios": "^12.0.3",
     "@nestjs/bullmq": "^12.1.0",
     "@nestjs/cache-manager": "^12.0.6",
