@@ -218,7 +218,7 @@
     "exceljs": "^4.4.0",
     "file-type": "^21.3.0",
     "helmet": "^9.0.0",
-    "ioredis": "^5.9.3",
+    "ioredis": "^6.2.0",
     "joi": "^18.2.1",
     "jspdf": "^4.1.0",
     "jspdf-autotable": "^5.0.8",
