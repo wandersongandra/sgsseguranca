@@ -37,6 +37,11 @@ const PURGE_TARGETS = {
     column: '"occurredAt"',
     ctidBatchSafe: true,
   },
+  idempotency: {
+    table: 'idempotency_durable_records',
+    column: 'expires_at',
+    ctidBatchSafe: true,
+  },
 } as const;
 type PurgeTargetKey = keyof typeof PURGE_TARGETS;
 
@@ -111,6 +116,24 @@ export class CleanupTask {
     });
 
     this.reportPurgeResult('apr_metrics', eligible, deleted, retentionDays);
+  }
+
+  /** Cada registro já nasce com o próprio vencimento (30 dias, por padrão). */
+  @Cron('30 4 * * *', { timeZone: BRAZIL_TIME_ZONE })
+  async cleanupExpiredIdempotency() {
+    if (isApiCronDisabled()) {
+      this.logger.warn(
+        'API_CRONS_DISABLED=true: limpeza de idempotência foi pulada neste runtime.',
+      );
+      return;
+    }
+
+    const { eligible, deleted } = await this.purgeExpiredWithRlsBypass({
+      target: 'idempotency',
+      cutoff: new Date(),
+      batchSize: 5000,
+    });
+    this.reportPurgeResult('idempotency', eligible, deleted, 0);
   }
 
   /**

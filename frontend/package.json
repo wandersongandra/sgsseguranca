@@ -70,6 +70,7 @@
     "esbuild-register": "^3.6.0",
     "eslint": "^10.17.0",
     "eslint-config-next": "^16.5.3",
+    "fake-indexeddb": "^6.2.9",
     "globals": "^17.15.1",
     "jest": "^30.5.1",
     "jest-environment-jsdom": "^30.5.2",

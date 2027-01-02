@@ -16,6 +16,7 @@ import {
   DurableIdempotencyPersistenceException,
   IdempotencyService,
 } from './idempotency.service';
+import type { EditGuardDto } from '../dto/edit-guard.dto';
 import { TenantService } from '../tenant/tenant.service';
 
 type IdempotencyRequest = Request<
@@ -37,14 +38,31 @@ const NON_REPLAYABLE_CONTENT_TYPES = [
   'application/octet-stream',
 ];
 
+/** Nenhuma requisição dura tanto: o processo que a atendia morreu no meio. */
+const PROCESSING_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** O que a pessoa lê. O aplicativo decide pelo código. */
+const CONFLICT_MESSAGES = {
+  IDEMPOTENCY_IN_PROGRESS:
+    'Este registro ainda está sendo gravado. Aguarde alguns segundos e confira a lista.',
+  IDEMPOTENCY_RESPONSE_UNAVAILABLE:
+    'Este registro já foi gravado. Abra a lista para vê-lo.',
+  IDEMPOTENCY_KEY_REUSED:
+    'Este registro já foi gravado com outro conteúdo. Abra-o na lista para alterar.',
+  IDEMPOTENCY_OUTCOME_UNKNOWN:
+    'O envio anterior foi interrompido, e não dá para saber se gravou. Confira a lista antes de enviar de novo.',
+};
+
+/** `resourceId` é o registro que a primeira requisição criou, quando se sabe. */
 function idempotencyConflict(
-  code:
-    | 'IDEMPOTENCY_IN_PROGRESS'
-    | 'IDEMPOTENCY_RESPONSE_UNAVAILABLE'
-    | 'IDEMPOTENCY_KEY_REUSED',
-  message: string,
+  code: keyof typeof CONFLICT_MESSAGES,
+  resourceId?: string,
 ): ConflictException {
-  return new ConflictException({ error: code, message });
+  return new ConflictException({
+    error: code,
+    message: CONFLICT_MESSAGES[code],
+    ...(resourceId ? { details: { resourceId } } : {}),
+  });
 }
 
 function readHeader(
@@ -125,6 +143,14 @@ function canonicalize(value: unknown, seen = new WeakSet<object>()): unknown {
   );
 }
 
+/** A versão vista pela pessoa acompanha o envio, mas não é conteúdo dele. */
+function contentOf(body: unknown): unknown {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
+  const { _conflict_guard_updated_at: _seen, ...content } =
+    body as EditGuardDto;
+  return content;
+}
+
 function buildRequestHash(request: IdempotencyRequest): string {
   const contentType = readHeader(request, 'content-type');
   const canonicalRequest = canonicalize({
@@ -133,7 +159,7 @@ function buildRequestHash(request: IdempotencyRequest): string {
     contentType: contentType?.split(';', 1)[0]?.trim().toLowerCase() ?? '',
     query: request.query ?? {},
     params: request.params ?? {},
-    body: request.body,
+    body: contentOf(request.body),
   });
 
   return createHash('sha256')
@@ -150,7 +176,8 @@ function buildRequestHash(request: IdempotencyRequest): string {
  * Comportamento:
  * - Primeira request com a chave → processa normalmente e armazena resposta limitada
  * - Request repetida com mesma chave → retorna resposta armazenada sem reprocessar
- * - Request concorrente com mesma chave → retorna 409 Conflict
+ * - Qualquer outro caso com a mesma chave → 409 com um código de
+ *   CONFLICT_MESSAGES em `error.code`
  *
  * Uso pelo cliente:
  *   POST /reports/generate
@@ -222,7 +249,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
         if (existing && existing.requestHash !== requestHash) {
           throw idempotencyConflict(
             'IDEMPOTENCY_KEY_REUSED',
-            'Esta chave de idempotência já foi usada com uma requisição diferente.',
+            existing.resourceId,
           );
         }
 
@@ -231,7 +258,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
           if (existing.responseStored === false) {
             throw idempotencyConflict(
               'IDEMPOTENCY_RESPONSE_UNAVAILABLE',
-              'A operação desta chave já foi concluída, mas a resposta não pode ser repetida. Consulte o recurso antes de tentar novamente.',
+              existing.resourceId,
             );
           }
           this.logger.debug(
@@ -245,8 +272,9 @@ export class IdempotencyInterceptor implements NestInterceptor {
         // Outra request ainda processando → 409 Conflict
         if (existing?.status === 'processing') {
           throw idempotencyConflict(
-            'IDEMPOTENCY_IN_PROGRESS',
-            'Uma requisição com esta chave de idempotência já está em processamento. Aguarde e tente novamente.',
+            Date.now() - existing.createdAt > PROCESSING_TIMEOUT_MS
+              ? 'IDEMPOTENCY_OUTCOME_UNKNOWN'
+              : 'IDEMPOTENCY_IN_PROGRESS',
           );
         }
 
@@ -263,16 +291,13 @@ export class IdempotencyInterceptor implements NestInterceptor {
           switchMap((acquisition) => {
             if (acquisition === 'quota_exceeded') {
               throw new ServiceUnavailableException(
-                'Limite temporário de chaves de idempotência atingido. Tente novamente mais tarde.',
+                'Muitos registros em pouco tempo. Tente novamente em alguns minutos.',
               );
             }
 
             if (acquisition !== 'acquired') {
               // Outra instância ganhou a corrida
-              throw idempotencyConflict(
-                'IDEMPOTENCY_IN_PROGRESS',
-                'Uma requisição com esta chave de idempotência já está em processamento.',
-              );
+              throw idempotencyConflict('IDEMPOTENCY_IN_PROGRESS');
             }
 
             return next.handle().pipe(

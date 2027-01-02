@@ -58,6 +58,7 @@ import {
   buildPublicValidationUrl,
   resolvePublicAppOrigin,
 } from '../../shared/security/public-app-origin.util';
+import { RecordBusyException } from '../../shared/exceptions/conflict.exceptions';
 
 const EPI_PDF_SIGNED_URL_EXPIRY_SECONDS = 900;
 const MAX_COMPANY_LOGO_BYTES = 2 * 1024 * 1024;
@@ -178,7 +179,7 @@ export class EpiAssignmentsService {
         } catch (err) {
           const e = err as { code?: string };
           if (e?.code === '55P03') {
-            throw new ConflictException(
+            throw new RecordBusyException(
               'EPI em processamento por outra operação. Tente novamente.',
             );
           }
@@ -357,7 +358,7 @@ export class EpiAssignmentsService {
           });
         } catch (error) {
           if ((error as { code?: string })?.code === '55P03') {
-            throw new ConflictException(
+            throw new RecordBusyException(
               'Ficha em processamento por outra operação. Tente novamente.',
             );
           }
@@ -421,7 +422,7 @@ export class EpiAssignmentsService {
         } catch (err) {
           const e = err as { code?: string };
           if (e?.code === '55P03') {
-            throw new ConflictException(
+            throw new RecordBusyException(
               'Ficha em processamento por outra operação. Tente novamente.',
             );
           }
@@ -509,7 +510,7 @@ export class EpiAssignmentsService {
         } catch (err) {
           const e = err as { code?: string };
           if (e?.code === '55P03') {
-            throw new ConflictException(
+            throw new RecordBusyException(
               'Ficha em processamento por outra operação. Tente novamente.',
             );
           }

@@ -20,13 +20,10 @@ const SENSITIVE_STORAGE_KEYS = [
 export async function clearSensitiveBrowserStorage(): Promise<void> {
   if (typeof window === "undefined") return;
 
-  // Tenant changes must invalidate encrypted records as well as legacy storage.
-  // These stores may contain cached entities, queued writes, or session context.
-  await Promise.all([
-    clearOfflineCache(),
-    secureOfflineDB.clear("sgs-queue"),
-    secureOfflineDB.clear("sgs-session"),
-  ]);
+  // Cópias do servidor e contexto da sessão não passam de uma empresa para outra.
+  // A fila do que foi salvo sem conexão fica: só existe neste aparelho, e cada
+  // documento é visto e enviado apenas por quem o salvou, na mesma empresa.
+  await Promise.all([clearOfflineCache(), secureOfflineDB.clear("sgs-session")]);
 
   for (const key of SENSITIVE_STORAGE_KEYS) {
     try {

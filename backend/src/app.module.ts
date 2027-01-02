@@ -419,7 +419,7 @@ export const validationSchema = Joi.object({
     .integer()
     .min(1)
     .max(1_000)
-    .default(100),
+    .default(500),
   SECURITY_AUDIT_HMAC_KEY: Joi.when('NODE_ENV', {
     is: 'production',
     then: Joi.string().min(32).required(),

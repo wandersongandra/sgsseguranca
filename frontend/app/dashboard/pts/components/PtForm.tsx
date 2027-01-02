@@ -10,6 +10,7 @@ import type {
   PtApprovalRules,
 } from '@/services/ptsService';
 import { ptsService } from '@/services/ptsService';
+import { createStableId } from '@/lib/stable-id';
 import { aprsService } from '@/services/aprsService';
 import { sitesService } from '@/services/sitesService';
 import { companiesService } from '@/services/companiesService';
@@ -432,6 +433,8 @@ export function PtForm({ id }: PtFormProps) {
   const currentPtRefreshGenerationRef = useRef(0);
   const pdfEmissionInFlightRef = useRef(false);
   const draftAutosaveTimerRef = useRef<number | undefined>(undefined);
+  const [documentKey] = useState(createStableId);
+  const savedOfflineRef = useRef(false);
   const aprTenantRef = useRef<string | undefined>(undefined);
   const siteTenantRef = useRef<string | undefined>(undefined);
   const userTenantRef = useRef<string | undefined>(undefined);
@@ -1190,7 +1193,12 @@ export function PtForm({ id }: PtFormProps) {
         showToast?: boolean;
       } = {},
     ) => {
-      if (!draftStorageKey || typeof window === 'undefined' || id) {
+      if (
+        !draftStorageKey ||
+        typeof window === 'undefined' ||
+        id ||
+        savedOfflineRef.current
+      ) {
         return;
       }
 
@@ -1248,11 +1256,15 @@ export function PtForm({ id }: PtFormProps) {
         if (id) {
           const updatedPt = await ptsService.update(id, payload, {
             allowOfflineQueue,
+            baseUpdatedAt: currentPt?.updated_at,
           });
           queuedOffline =
             'offlineQueued' in updatedPt && Boolean(updatedPt.offlineQueued);
         } else {
-          const newPt = await ptsService.create(payload, { allowOfflineQueue });
+          const newPt = await ptsService.create(payload, {
+            allowOfflineQueue,
+            documentKey,
+          });
           ptId = newPt.id;
           queuedOffline =
             'offlineQueued' in newPt && Boolean(newPt.offlineQueued);
@@ -1312,11 +1324,9 @@ export function PtForm({ id }: PtFormProps) {
           'offlineQueued' in result &&
           Boolean(result.offlineQueued);
 
-        if (queuedOffline) {
-          saveDraftSnapshot();
-          return;
-        }
-
+        // Na fila, o documento está inteiro. Um rascunho ao lado dela viraria
+        // uma segunda PT quando a pessoa voltasse ao formulário.
+        savedOfflineRef.current = queuedOffline;
         if (draftStorageKey && typeof window !== 'undefined') {
           window.localStorage.removeItem(draftStorageKey);
         }

@@ -85,8 +85,8 @@
 | `FIELD_ENCRYPTION_HASH_KEY` | Sim (prod) | Chave HMAC para lookup de CPF |
 | `SECURITY_AUDIT_HMAC_KEY` | Sim (prod) | Chave exclusiva de 32+ caracteres para pseudônimos em logs; não reutilizar outras chaves |
 | `IDEMPOTENCY_TTL_SECONDS` | Não | `3600`; intervalo permitido de 60 a 86400 segundos |
-| `IDEMPOTENCY_MAX_RESPONSE_BYTES` | Não | `65536`; respostas maiores não são copiadas para Redis nem reexecutadas |
-| `IDEMPOTENCY_MAX_KEYS_PER_SCOPE` | Não | `100`; quota por tenant e usuário dentro do TTL |
+| `IDEMPOTENCY_MAX_RESPONSE_BYTES` | Não | `65536`; respostas maiores não são guardadas nem reexecutadas |
+| `IDEMPOTENCY_MAX_KEYS_PER_SCOPE` | Não | `500`; quota por tenant e usuário dentro do TTL |
 
 ---
 
