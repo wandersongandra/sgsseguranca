@@ -6,10 +6,10 @@ import {
   useState,
   useEffect,
   useCallback,
-  useDeferredValue,
   useMemo,
   useRef,
 } from "react";
+import { useDebounce } from "@/hooks/useDebounce";
 import { auditsService, Audit } from "@/services/auditsService";
 import {
   AlertTriangle,
@@ -68,6 +68,7 @@ import {
   CatalogMobileCard,
   catalogMobileActionClassName,
 } from "../components/CatalogMobileCard";
+import { formatCountLabel } from "@/lib/count-label";
 
 const SendMailModal = dynamic(
   () =>
@@ -96,7 +97,7 @@ const timerRef = useRef<number | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
-  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const deferredSearchTerm = useDebounce(searchTerm);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [lastPage, setLastPage] = useState(1);
@@ -221,7 +222,7 @@ useEffect(() => {
       setLastPage(response.lastPage);
     } catch (error) {
       logger.error("Erro ao carregar auditorias:", error);
-      setLoadError("Nao foi possivel carregar os relatorios de auditoria.");
+      setLoadError("Não foi possível carregar os relatórios de auditoria.");
       toast.error("Erro ao carregar auditorias");
     } finally {
       setLoading(false);
@@ -271,7 +272,7 @@ useEffect(() => {
     await runWithMutationLock(deleteMutationLock, async () => {
       try {
         await auditsService.delete(id, activeCompanyId || undefined);
-        toast.success("Auditoria excluida com sucesso");
+        toast.success("Auditoria excluída com sucesso");
         await fetchAudits();
       } catch (error) {
         logger.error("Erro ao excluir auditoria:", error);
@@ -308,16 +309,16 @@ useEffect(() => {
   const handlePrint = async (audit: Audit) => {
     const toastId = `audit-print-${audit.id}`;
     try {
-      toast.loading("Preparando impressao...", { id: toastId });
+      toast.loading("Preparando impressão...", { id: toastId });
       const pdf = await getAuditPdfForBrowser(audit, true);
       const fileUrl = URL.createObjectURL(pdf.blob);
       if (pdf.source === "stored") {
         openPdfForPrint(fileUrl, () => {
           toast.info(
-            "Pop-up bloqueado. Abrimos o PDF final na mesma aba para impressao.",
+            "Pop-up bloqueado. Abrimos o PDF final na mesma aba para impressão.",
           );
         });
-        toast.success("PDF final pronto para impressao.", { id: toastId });
+        toast.success("PDF final pronto para impressão.", { id: toastId });
       } else {
         openPdfForPrint(fileUrl, () => {
           toast.info(
@@ -382,7 +383,7 @@ useEffect(() => {
       toast.error(
         error instanceof Error
           ? error.message
-          : "Nao foi possivel abrir o PDF final governado da auditoria.",
+          : "Não foi possível abrir o PDF final governado da auditoria.",
       );
     }
   };
@@ -423,7 +424,7 @@ useEffect(() => {
       toast.error(
         error instanceof Error
           ? error.message
-          : "Nao foi possivel emitir o PDF final governado da auditoria.",
+          : "Não foi possível emitir o PDF final governado da auditoria.",
       );
     }
   };
@@ -434,7 +435,7 @@ useEffect(() => {
       toast.success("CAPA criada a partir da auditoria");
     } catch (error) {
       logger.error("Erro ao criar CAPA da auditoria:", error);
-      toast.error("Nao foi possivel criar CAPA.");
+      toast.error("Não foi possível criar CAPA.");
     }
   };
 
@@ -488,8 +489,8 @@ useEffect(() => {
             <div className="space-y-2">
               <CardTitle className="text-2xl">Auditorias HSE</CardTitle>
               <CardDescription>
-                Gerencie relatorios de auditoria, conformidades, CAPAs e
-                evidencias por unidade.
+                Gerencie relatórios de auditoria, conformidades, CAPAs e
+                evidências por unidade.
               </CardDescription>
             </div>
           </div>
@@ -498,7 +499,7 @@ useEffect(() => {
             className={cn(buttonVariants(), "inline-flex items-center")}
           >
             <Plus className="mr-2 h-4 w-4" />
-            Novo relatorio
+            Novo relatório
           </Link>
         </CardHeader>
       </Card>
@@ -526,7 +527,7 @@ useEffect(() => {
             </Card>
             <Card interactive padding="md">
               <CardHeader>
-                <CardDescription>Auditorias com plano de acao</CardDescription>
+                <CardDescription>Auditorias com plano de ação</CardDescription>
                 <CardTitle className="text-3xl text-[var(--ds-color-warning)]">
                   {summary.comPlano}
                 </CardTitle>
@@ -551,12 +552,17 @@ useEffect(() => {
               <CardHeader className="gap-2">
                 <div className="flex items-center gap-2">
                   <AlertTriangle className="h-4 w-4 text-[var(--ds-color-warning)]" />
-                  <CardTitle className="text-base">Atencao operacional</CardTitle>
+                  <CardTitle className="text-base">Atenção operacional</CardTitle>
                 </div>
                 <CardDescription>
-                  Esta pagina concentra {summary.naoConformidades} nao
-                  conformidade(s) registradas. Priorize CAPAs e acompanhe os
-                  auditores responsaveis.
+                  Esta página concentra{" "}
+                  {formatCountLabel(
+                    summary.naoConformidades,
+                    "não conformidade registrada",
+                    "não conformidades registradas",
+                  )}
+                  . Priorize CAPAs e acompanhe os
+                  auditores responsáveis.
                 </CardDescription>
               </CardHeader>
             </Card>
@@ -570,11 +576,11 @@ useEffect(() => {
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="h-4 w-4 text-[var(--ds-color-success)]" />
                   <CardTitle className="text-base">
-                    Base sem nao conformidades na pagina
+                    Base sem não conformidades na página
                   </CardTitle>
                 </div>
                 <CardDescription>
-                  Nenhuma nao conformidade foi identificada no recorte atual
+                  Nenhuma não conformidade foi identificada no recorte atual
                   desta listagem.
                 </CardDescription>
               </CardHeader>
@@ -588,7 +594,7 @@ useEffect(() => {
           <div className="space-y-1">
             <CardTitle>Base de auditorias</CardTitle>
             <CardDescription>
-              {total} relatorio(s) encontrados com busca por titulo ou tipo de
+              {formatCountLabel(total, "relatório encontrado", "relatórios encontrados")} com busca por título ou tipo de
               auditoria.
             </CardDescription>
           </div>
@@ -596,7 +602,7 @@ useEffect(() => {
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ds-color-text-muted)]" />
             <input
               type="text"
-              placeholder="Buscar por titulo ou tipo"
+              placeholder="Buscar por título ou tipo"
               aria-label="Buscar auditorias por título ou tipo"
               className={cn(inputClassName, "pl-10")}
               value={searchTerm}
@@ -616,7 +622,7 @@ useEffect(() => {
               description={
                 deferredSearchTerm
                   ? "Nenhum resultado corresponde ao filtro aplicado."
-                  : "Ainda nao existem auditorias registradas para este tenant."
+                  : "Ainda não existem auditorias registradas para este tenant."
               }
               action={
                 !deferredSearchTerm ? (
@@ -625,7 +631,7 @@ useEffect(() => {
                     className={cn(buttonVariants(), "inline-flex items-center")}
                   >
                     <Plus className="mr-2 h-4 w-4" />
-                    Novo relatorio
+                    Novo relatório
                   </Link>
                 ) : undefined
               }
@@ -640,11 +646,11 @@ useEffect(() => {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Titulo / Tipo</TableHead>
+                    <TableHead>Título / Tipo</TableHead>
                     <TableHead>Site / Unidade</TableHead>
                     <TableHead>Data</TableHead>
                     <TableHead>Auditor</TableHead>
-                    <TableHead className="text-right">Acoes</TableHead>
+                    <TableHead className="text-right">Ações</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>

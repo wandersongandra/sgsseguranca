@@ -177,12 +177,12 @@ describe('MedicalExamsPage', () => {
     });
 
     await waitFor(() =>
-      expect(screen.getByLabelText('Funcionario do exame medico')).not.toBeDisabled(),
+      expect(screen.getByLabelText('Funcionário do exame médico')).not.toBeDisabled(),
     );
-    fireEvent.change(screen.getByLabelText('Funcionario do exame medico'), {
+    fireEvent.change(screen.getByLabelText('Funcionário do exame médico'), {
       target: { value: 'worker-1' },
     });
-    fireEvent.change(screen.getByLabelText('Data de realizacao do exame'), {
+    fireEvent.change(screen.getByLabelText('Data de realização do exame'), {
       target: { value: '2026-04-01' },
     });
     fireEvent.change(select, {

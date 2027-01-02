@@ -6,6 +6,7 @@ import type {
   AprDocumentRiskSummary,
 } from "./aprFormUtils";
 import { cn } from "@/lib/utils";
+import { formatCountLabel } from "@/lib/count-label";
 
 export type AprDocumentRiskLevelStyle = {
   key: AprDocumentRiskLevel;
@@ -279,7 +280,7 @@ export function AprRiskGridHeader({
           </p>
           {hiddenCompactDetailsCount > 0 ? (
             <span className="mt-2 inline-flex rounded-full border border-[var(--ds-color-warning-border)] bg-[color:var(--ds-color-warning-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--color-warning)]">
-              {hiddenCompactDetailsCount} linha(s) com detalhes ocultos
+              {formatCountLabel(hiddenCompactDetailsCount, "linha", "linhas")} com detalhes ocultos
             </span>
           ) : null}
         </div>

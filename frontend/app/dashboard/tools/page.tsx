@@ -1,7 +1,9 @@
 'use client';
 import { logger } from '@/lib/logger';
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLatestRequest } from '@/hooks/useLatestRequest';
+import { useDebounce } from '@/hooks/useDebounce';
 import Link from 'next/link';
 import { ClipboardList, Pencil, Plus, Search, Trash2, Wrench } from 'lucide-react';
 import { toast } from 'sonner';
@@ -16,6 +18,7 @@ import { safeToLocaleDateString } from '@/lib/date/safeFormat';
 import { ResponsiveDataList } from '@/components/ui/responsive-data-list';
 import { CatalogMobileCard, catalogMobileActionClassName } from '../components/CatalogMobileCard';
 import { runWithMutationLock } from '@/lib/mutation-lock';
+import { formatCountLabel } from '@/lib/count-label';
 
 const inputClassName =
   'w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-2.5 text-sm text-[var(--ds-color-text-primary)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]';
@@ -25,7 +28,7 @@ export default function ToolsPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const deferredSearchTerm = useDebounce(searchTerm);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [lastPage, setLastPage] = useState(1);
@@ -39,7 +42,9 @@ export default function ToolsPage() {
     setPage((current) => Math.min(lastPage, current + 1));
   }, [lastPage, setPage]);
 
+  const beginToolsRequest = useLatestRequest();
   const loadTools = useCallback(async () => {
+    const isLatest = beginToolsRequest();
     try {
       setLoading(true);
       setLoadError(null);
@@ -48,17 +53,19 @@ export default function ToolsPage() {
         limit: 10,
         search: deferredSearchTerm || undefined,
       });
+      if (!isLatest()) return;
       setTools(response.data);
       setTotal(response.total);
       setLastPage(response.lastPage);
     } catch (error) {
+      if (!isLatest()) return;
       logger.error('Erro ao carregar ferramentas:', error);
-      setLoadError('Nao foi possivel carregar a lista de ferramentas.');
+      setLoadError('Não foi possível carregar a lista de ferramentas.');
       toast.error('Erro ao carregar lista de ferramentas.');
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [deferredSearchTerm, page]);
+  }, [beginToolsRequest, deferredSearchTerm, page]);
 
   useEffect(() => {
     void loadTools();
@@ -72,7 +79,7 @@ export default function ToolsPage() {
     await runWithMutationLock(deleteMutationLock, async () => {
       try {
         await toolsService.delete(id);
-        toast.success('Ferramenta excluida com sucesso');
+        toast.success('Ferramenta excluída com sucesso');
         if (tools.length === 1 && page > 1) {
           setPage((current) => current - 1);
           return;
@@ -80,7 +87,7 @@ export default function ToolsPage() {
         void loadTools();
       } catch (error) {
         logger.error('Erro ao excluir ferramenta:', error);
-        toast.error('Erro ao excluir ferramenta. Verifique dependencias e tente novamente.');
+        toast.error('Erro ao excluir ferramenta. Verifique dependências e tente novamente.');
       }
     });
   }
@@ -110,9 +117,9 @@ export default function ToolsPage() {
 
   return (
     <ListPageLayout
-      eyebrow="Inventario de ferramentas"
+      eyebrow="Inventário de ferramentas"
       title="Ferramentas"
-      description="Gerencie o inventario de ferramentas e acesse rapidamente o fluxo de checklist por equipamento."
+      description="Gerencie o inventário de ferramentas e acesse rapidamente o fluxo de checklist por equipamento."
       icon={<Wrench className="h-5 w-5" />}
       actions={
         <Link href="/dashboard/tools/new" className={buttonVariants()}>
@@ -127,16 +134,16 @@ export default function ToolsPage() {
         {
           label: 'Total cadastrado',
           value: summary.total,
-          note: 'Ferramentas registradas no inventario.',
+          note: 'Ferramentas registradas no inventário.',
         },
         {
-          label: 'Resultados visiveis',
+          label: 'Resultados visíveis',
           value: summary.visiveis,
           note: 'Retorno atual da listagem operacional.',
           tone: 'primary',
         },
         {
-          label: 'Com numero de serie',
+          label: 'Com número de série',
           value: summary.comSerie,
           note: 'Itens prontos para rastreabilidade patrimonial.',
           tone: 'success',
@@ -144,14 +151,14 @@ export default function ToolsPage() {
           ]
       }
       toolbarTitle="Base de ferramentas"
-      toolbarDescription={`${total} ferramenta(s) encontrada(s) com busca por nome e número de série.`}
+      toolbarDescription={`${formatCountLabel(total, 'ferramenta encontrada', 'ferramentas encontradas')} com busca por nome e número de série.`}
       toolbarContent={
         <div className="ds-list-search">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ds-color-text-muted)]" />
           <input
             type="text"
             placeholder="Buscar ferramentas..."
-            aria-label="Buscar ferramentas por nome ou numero de serie"
+            aria-label="Buscar ferramentas por nome ou número de série"
             className={cn(inputClassName, 'pl-10')}
             value={searchTerm}
             onChange={(event) => {
@@ -184,7 +191,7 @@ export default function ToolsPage() {
             description={
               deferredSearchTerm
                 ? 'Nenhum resultado corresponde ao filtro aplicado.'
-                : 'Ainda nao existem ferramentas cadastradas para este tenant.'
+                : 'Ainda não existem ferramentas cadastradas para este tenant.'
             }
             action={
               !deferredSearchTerm ? (
@@ -209,9 +216,9 @@ export default function ToolsPage() {
           <TableHeader>
             <TableRow>
               <TableHead>Nome</TableHead>
-              <TableHead>Numero de serie</TableHead>
-              <TableHead>Data de criacao</TableHead>
-              <TableHead className="text-right">Acoes</TableHead>
+              <TableHead>Número de série</TableHead>
+              <TableHead>Data de criação</TableHead>
+              <TableHead className="text-right">Ações</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

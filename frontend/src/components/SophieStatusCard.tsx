@@ -53,20 +53,20 @@ function formatProvider(provider: string) {
 function formatCapabilityLabel(key: string) {
   const labels: Record<string, string> = {
     insights: 'Insights',
-    analyzeApr: 'Analise de APR',
-    analyzePt: 'Analise de PT',
-    analyzeChecklist: 'Analise de checklist',
-    generateDds: 'Geracao de DDS',
-    generateChecklist: 'Geracao de checklist',
+    analyzeApr: 'Análise de APR',
+    analyzePt: 'Análise de PT',
+    analyzeChecklist: 'Análise de checklist',
+    generateDds: 'Geração de DDS',
+    generateChecklist: 'Geração de checklist',
     createChecklist: 'Checklist assistido',
     createDds: 'DDS assistido',
     createNonConformity: 'NC assistida',
-    queueMonthlyReport: 'Relatorio mensal',
+    queueMonthlyReport: 'Relatório mensal',
     chat: 'Chat operacional',
-    history: 'Historico',
-    imageAnalysis: 'Analise de imagens',
+    history: 'Histórico',
+    imageAnalysis: 'Análise de imagens',
     llmProvider: 'Motor de IA externo',
-    sstKnowledgeBase: 'Base tecnica SST',
+    sstKnowledgeBase: 'Base técnica SST',
   };
   return labels[key] || key;
 }
@@ -167,11 +167,11 @@ export function SophieStatusCard() {
               <div className="mb-2 flex items-center gap-2 text-[var(--ds-color-text-secondary)]">
                 <Camera className="h-4 w-4" />
                 <span className="text-xs font-semibold uppercase tracking-[0.12em]">
-                  Analise visual
+                  Análise visual
                 </span>
               </div>
               <p className="text-base font-semibold text-[var(--ds-color-text-primary)]">
-                {status.agent.imageAnalysisEnabled ? 'Habilitada' : 'Indisponivel'}
+                {status.agent.imageAnalysisEnabled ? 'Habilitada' : 'Indisponível'}
               </p>
               <p className="mt-1 text-xs text-[var(--ds-color-text-muted)]">
                 {status.agent.imageAnalysisEnabled
@@ -184,11 +184,11 @@ export function SophieStatusCard() {
               <div className="mb-2 flex items-center gap-2 text-[var(--ds-color-text-secondary)]">
                 <ShieldCheck className="h-4 w-4" />
                 <span className="text-xs font-semibold uppercase tracking-[0.12em]">
-                  Base tecnica SST
+                  Base técnica SST
                 </span>
               </div>
               <p className="text-base font-semibold text-[var(--ds-color-text-primary)]">
-                {status.knowledgeBase.version ? 'Ativa' : 'Indisponivel'}
+                {status.knowledgeBase.version ? 'Ativa' : 'Indisponível'}
               </p>
               <p className="mt-1 text-xs text-[var(--ds-color-text-muted)]">
                 KB {status.knowledgeBase.version} · {status.knowledgeBase.updated_at}
@@ -217,7 +217,7 @@ export function SophieStatusCard() {
         </div>
       ) : (
         <div className="mt-5 rounded-xl border border-[color:var(--ds-color-warning)]/25 bg-[color:var(--ds-color-warning)]/8 p-4 text-sm text-[var(--ds-color-warning)]">
-          Nao foi possivel consultar o status da SOPHIE neste momento.
+          Não foi possível consultar o status da SOPHIE neste momento.
         </div>
       )}
       <ConsentGate />

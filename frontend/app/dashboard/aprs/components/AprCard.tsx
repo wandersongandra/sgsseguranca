@@ -33,6 +33,7 @@ import {
   getAprStatusMeta,
   getToneClasses,
 } from "./aprListingUtils";
+import { formatCountLabel } from "@/lib/count-label";
 
 interface AprCardProps {
   apr: Apr;
@@ -321,8 +322,8 @@ export const AprCard = React.memo(
               )}
             >
               {hasCriticalRisk
-                ? `${apr.classificacao_resumo?.critico} risco(s) crítico(s) nesta APR`
-                : `${apr.classificacao_resumo?.substancial} risco(s) substancial(is) nesta APR`}
+                ? `${formatCountLabel(apr.classificacao_resumo?.critico ?? 0, "risco crítico", "riscos críticos")} nesta APR`
+                : `${formatCountLabel(apr.classificacao_resumo?.substancial ?? 0, "risco substancial", "riscos substanciais")} nesta APR`}
             </div>
           ) : null}
 

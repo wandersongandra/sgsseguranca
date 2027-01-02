@@ -125,22 +125,22 @@ export function AIChatPanel({ isOpen, onClose, context, scopeKey }: AIChatPanelP
     }
 
     if (status === 403) {
-      return 'Seu perfil nao possui permissao para usar a SOPHIE neste ambiente.';
+      return 'Seu perfil não possui permissão para usar a SOPHIE neste ambiente.';
     }
 
     if (status === 404) {
-      return 'A SOPHIE esta desativada no backend deste ambiente no momento.';
+      return 'A SOPHIE está desativada no backend deste ambiente no momento.';
     }
 
     if (status === 429) {
-      return 'A SOPHIE atingiu o limite temporario de uso. Tente novamente em instantes.';
+      return 'A SOPHIE atingiu o limite temporário de uso. Tente novamente em instantes.';
     }
 
     if (code === 'ECONNABORTED' || message.includes('timeout')) {
       return 'A SOPHIE está demorando mais do que o esperado para responder. Aguarde alguns segundos e tente novamente.';
     }
 
-    return 'Nao consegui responder agora. Tente novamente em instantes.';
+    return 'Não consegui responder agora. Tente novamente em instantes.';
   };
 
   const handleSelectImage = (event: ChangeEvent<HTMLInputElement>) => {

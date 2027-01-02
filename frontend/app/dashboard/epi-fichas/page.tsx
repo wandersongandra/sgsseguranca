@@ -3,12 +3,12 @@ import { logger } from '@/lib/logger';
 
 import {
   useCallback,
-  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
+import { useDebounce } from '@/hooks/useDebounce';
 import { toast } from 'sonner';
 import { PaginationControls } from '@/components/PaginationControls';
 import { SignatureModal } from '@/components/SignatureModal';
@@ -80,8 +80,8 @@ export default function EpiFichasPage() {
   const [creating, setCreating] = useState(false);
   const [epiSearch, setEpiSearch] = useState('');
   const [userSearch, setUserSearch] = useState('');
-  const deferredEpiSearch = useDeferredValue(epiSearch);
-  const deferredUserSearch = useDeferredValue(userSearch);
+  const deferredEpiSearch = useDebounce(epiSearch);
+  const deferredUserSearch = useDebounce(userSearch);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [lastPage, setLastPage] = useState(1);
@@ -239,7 +239,7 @@ export default function EpiFichasPage() {
       return;
     }
     if (!deliverySignature) {
-      toast.error('Assinatura de entrega obrigatoria.');
+      toast.error('Assinatura de entrega obrigatória.');
       return;
     }
     try {
@@ -303,12 +303,12 @@ export default function EpiFichasPage() {
           },
           motivo_devolucao: actionReason.trim() || undefined,
         });
-        toast.success('Devolucao registrada.');
+        toast.success('Devolução registrada.');
       } else {
         await epiAssignmentsService.replaceAssignment(assignment.id, {
           motivo_substituicao: actionReason.trim(),
         });
-        toast.success('Ficha marcada como substituida.');
+        toast.success('Ficha marcada como substituída.');
       }
       summaryCache.invalidate();
       setActionModal(null);
@@ -345,10 +345,10 @@ export default function EpiFichasPage() {
   };
 
   const resolveCaStatus = (validadeCa?: string) => {
-    if (!validadeCa) return 'Nao informado';
+    if (!validadeCa) return 'Não informado';
     const days = daysUntilCivilDate(validadeCa);
     if (days !== null && days < 0) return 'CA expirado';
-    return 'CA valido';
+    return 'CA válido';
   };
 
   return (
@@ -600,7 +600,7 @@ export default function EpiFichasPage() {
               <TableHead>Validade CA</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Entrega</TableHead>
-              <TableHead className="text-right">Acoes</TableHead>
+              <TableHead className="text-right">Ações</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -731,7 +731,7 @@ export default function EpiFichasPage() {
             (item) => item.id === signatureTarget.assignmentId,
           );
           if (!assignment) {
-            toast.error('Ficha nao encontrada para devolucao.');
+            toast.error('Ficha não encontrada para devolução.');
             return;
           }
           openReturn(assignment, signatureData, type);

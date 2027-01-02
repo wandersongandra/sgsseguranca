@@ -41,6 +41,7 @@ import {
   getAprStatusMeta,
   getToneClasses,
 } from "./aprListingUtils";
+import { formatCountLabel } from "@/lib/count-label";
 
 const STATUS_ICON: Record<string, ElementType> = {
   Pendente: Clock,
@@ -385,8 +386,8 @@ export function AprListingRow({
         {criticalCount > 0 || substantialCount > 0 ? (
           <p className="mt-2 text-[11px] font-semibold text-[var(--ds-color-text-secondary)]">
             {criticalCount > 0
-              ? `${criticalCount} crítico(s)`
-              : `${substantialCount} substancial(is)`}
+              ? formatCountLabel(criticalCount, "crítico", "críticos")
+              : formatCountLabel(substantialCount, "substancial", "substanciais")}
           </p>
         ) : null}
       </TableCell>

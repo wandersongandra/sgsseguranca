@@ -2,6 +2,7 @@
 import { logger } from '@/lib/logger';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useLatestRequest } from '@/hooks/useLatestRequest';
 import {
   medicalExamsService,
   MedicalExam,
@@ -56,6 +57,7 @@ import {
   getMedicalExamExpiryTone,
   toMedicalExamInputDateValue,
 } from '@/lib/medical-exams/date';
+import { formatCountLabel } from '@/lib/count-label';
 
 type FormState = {
   user_id: string;
@@ -164,7 +166,9 @@ export default function MedicalExamsPage() {
     };
   }, []);
 
+  const beginDataRequest = useLatestRequest();
   const loadData = useCallback(async () => {
+    const isLatest = beginDataRequest();
     setLoading(true);
     setLoadError(null);
 
@@ -183,20 +187,24 @@ export default function MedicalExamsPage() {
         resultado: filterResultado || undefined,
         companyId: activeCompanyId,
       });
+      if (!isLatest()) return;
 
       setExams(paged.data);
       setTotal(paged.total);
       setLastPage(paged.lastPage);
     } catch (error) {
-      logger.error('Erro ao carregar exames medicos:', error);
-      setLoadError('Nao foi possivel carregar o monitor de exames medicos.');
-      toast.error('Erro ao carregar exames medicos.');
+      if (!isLatest()) return;
+      logger.error('Erro ao carregar exames médicos:', error);
+      setLoadError('Não foi possível carregar o monitor de exames médicos.');
+      toast.error('Erro ao carregar exames médicos.');
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [activeCompanyId, page, limit, filterTipo, filterResultado]);
+  }, [beginDataRequest, activeCompanyId, page, limit, filterTipo, filterResultado]);
 
+  const beginSummaryRequest = useLatestRequest();
   const loadSummary = useCallback(async () => {
+    const isLatest = beginSummaryRequest();
     try {
       if (!activeCompanyId) {
         setSummary({
@@ -209,11 +217,13 @@ export default function MedicalExamsPage() {
       }
 
       const sum = await medicalExamsService.getExpirySummary(activeCompanyId);
+      if (!isLatest()) return;
       setSummary(sum);
     } catch (error) {
-      logger.error('Erro ao carregar resumo de exames medicos:', error);
+      if (!isLatest()) return;
+      logger.error('Erro ao carregar resumo de exames médicos:', error);
     }
-  }, [activeCompanyId]);
+  }, [beginSummaryRequest, activeCompanyId]);
 
   useEffect(() => {
     void loadData();
@@ -249,8 +259,8 @@ export default function MedicalExamsPage() {
         if (requestId !== usersRequestRef.current) {
           return;
         }
-        logger.error('Erro ao carregar colaboradores para exames medicos:', error);
-        toast.error('Nao foi possivel carregar a lista de colaboradores.');
+        logger.error('Erro ao carregar colaboradores para exames médicos:', error);
+        toast.error('Não foi possível carregar a lista de colaboradores.');
       })
       .finally(() => {
         if (requestId === usersRequestRef.current) {
@@ -314,7 +324,7 @@ export default function MedicalExamsPage() {
     } catch (error) {
       const current = activeDetailRequestRef.current;
       if (current && current.requestId === requestId && current.examId === exam.id) {
-        logger.error('Erro ao carregar detalhes do exame medico:', error);
+        logger.error('Erro ao carregar detalhes do exame médico:', error);
       }
     } finally {
       const current = activeDetailRequestRef.current;
@@ -335,7 +345,7 @@ export default function MedicalExamsPage() {
       return;
     }
     if (!form.user_id || !form.data_realizacao) {
-      toast.error('Funcionario e data de realizacao sao obrigatorios.');
+      toast.error('Funcionário e data de realização são obrigatórios.');
       return;
     }
 
@@ -362,7 +372,7 @@ export default function MedicalExamsPage() {
       await loadData();
       void loadSummary();
     } catch (error) {
-      logger.error('Erro ao salvar exame medico:', error);
+      logger.error('Erro ao salvar exame médico:', error);
       toast.error('Erro ao salvar exame.');
     } finally {
       setSaving(false);
@@ -374,12 +384,12 @@ export default function MedicalExamsPage() {
     try {
       setDeleting(true);
       await medicalExamsService.delete(deleteTarget.id, activeCompanyId);
-      toast.success('Exame excluido.');
+      toast.success('Exame excluído.');
       setDeleteTarget(null);
       await loadData();
       void loadSummary();
     } catch (error) {
-      logger.error('Erro ao excluir exame medico:', error);
+      logger.error('Erro ao excluir exame médico:', error);
       toast.error('Erro ao excluir exame.');
     } finally {
       setDeleting(false);
@@ -389,7 +399,7 @@ export default function MedicalExamsPage() {
   if (loadError) {
     return (
       <ErrorState
-        title="Falha ao carregar exames medicos"
+        title="Falha ao carregar exames médicos"
         description={loadError}
         action={
           <Button type="button" onClick={loadData}>
@@ -403,9 +413,9 @@ export default function MedicalExamsPage() {
   return (
     <>
       <ListPageLayout
-        eyebrow="Saude ocupacional"
-        title="Exames Medicos (PCMSO)"
-        description="Controle de ASOs conforme NR-7, com visao de vencimentos e status ocupacional."
+        eyebrow="Saúde ocupacional"
+        title="Exames Médicos (PCMSO)"
+        description="Controle de ASOs conforme NR-7, com visão de vencimentos e status ocupacional."
         icon={<Stethoscope className="h-5 w-5" />}
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -452,15 +462,15 @@ export default function MedicalExamsPage() {
                 tone: 'warning',
               },
               {
-                label: 'Exames validos',
+                label: 'Exames válidos',
                 value: summary.valid,
-                note: 'Populacao liberada dentro do PCMSO.',
+                note: 'População liberada dentro do PCMSO.',
                 tone: 'success',
               },
             ]
         }
         toolbarTitle="Exames registrados"
-        toolbarDescription={`${total} registro(s) monitorados com filtros por tipo e resultado.`}
+        toolbarDescription={`${formatCountLabel(total, 'registro monitorado', 'registros monitorados')} com filtros por tipo e resultado.`}
         toolbarContent={
           <div className="flex w-full flex-col gap-3 md:flex-row md:items-center md:justify-end">
             <select
@@ -518,16 +528,16 @@ export default function MedicalExamsPage() {
             <InlineCallout
               tone="danger"
               icon={<ShieldAlert className="h-4 w-4" />}
-              title="Acao recomendada"
-              description={`Existem ${summary.expired} exame(s) vencido(s). Priorize a regularizacao para evitar bloqueio ocupacional e nao conformidades no PCMSO.`}
+              title="Ação recomendada"
+              description={`${formatCountLabel(summary.expired, 'exame vencido', 'exames vencidos')}. Priorize a regularização para evitar bloqueio ocupacional e não conformidades no PCMSO.`}
             />
           ) : null}
 
           {exams.length === 0 ? (
             <div className="p-6">
               <EmptyState
-                title="Nenhum exame medico encontrado"
-                description="Ainda nao existem ASOs registrados para este tenant com os filtros atuais."
+                title="Nenhum exame médico encontrado"
+                description="Ainda não existem ASOs registrados para este tenant com os filtros atuais."
                 action={
                   <Button type="button" leftIcon={<Plus className="h-4 w-4" />} onClick={openCreate}>
                     Registrar exame
@@ -552,14 +562,14 @@ export default function MedicalExamsPage() {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Funcionario</TableHead>
+                      <TableHead>Funcionário</TableHead>
                       <TableHead>Tipo</TableHead>
                       <TableHead>Resultado</TableHead>
                       <TableHead>Exposição Anexo V (NR-7)</TableHead>
-                      <TableHead>Data realizacao</TableHead>
+                      <TableHead>Data realização</TableHead>
                       <TableHead>Vencimento</TableHead>
-                      <TableHead>Medico responsavel</TableHead>
-                      <TableHead className="text-right">Acoes</TableHead>
+                      <TableHead>Médico responsável</TableHead>
+                      <TableHead className="text-right">Ações</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -718,7 +728,7 @@ export default function MedicalExamsPage() {
                     id="medical-exam-user-id"
                     value={form.user_id}
                     onChange={(event) => setForm({ ...form, user_id: event.target.value })}
-                    aria-label="Funcionario do exame medico"
+                    aria-label="Funcionário do exame médico"
                     className={fieldClassName}
                     disabled={saving || usersLoading}
                   >
@@ -827,7 +837,7 @@ export default function MedicalExamsPage() {
                     type="date"
                     value={form.data_realizacao}
                     onChange={(event) => setForm({ ...form, data_realizacao: event.target.value })}
-                    aria-label="Data de realizacao do exame"
+                    aria-label="Data de realização do exame"
                     className={fieldClassName}
                     disabled={saving}
                   />
@@ -887,7 +897,7 @@ export default function MedicalExamsPage() {
                     type="text"
                     value={form.crm_medico}
                     onChange={(event) => setForm({ ...form, crm_medico: event.target.value })}
-                    aria-label="CRM do medico"
+                    aria-label="CRM do médico"
                     placeholder="CRM/SP 123456"
                     className={fieldClassName}
                     disabled={saving}
@@ -916,7 +926,7 @@ export default function MedicalExamsPage() {
                   id="medical-exam-observacoes"
                   value={form.observacoes}
                   onChange={(event) => setForm({ ...form, observacoes: event.target.value })}
-                  aria-label="Observacoes do exame medico"
+                  aria-label="Observações do exame médico"
                   rows={5}
                   className={cn(fieldClassName, 'min-h-[9rem] resize-y')}
                   disabled={saving}

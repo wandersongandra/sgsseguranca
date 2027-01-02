@@ -122,7 +122,7 @@ export function ListPageLayout({
 
       {metrics?.length ? (
         <section
-          aria-label={`Metricas de ${title}`}
+          aria-label={`Métricas de ${title}`}
           className="ds-metric-strip"
         >
           {metrics.map((item) => (

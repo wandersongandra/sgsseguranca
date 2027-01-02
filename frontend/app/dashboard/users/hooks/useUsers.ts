@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useLatestRequest } from '@/hooks/useLatestRequest';
 import {
   RemovedUser,
   usersService,
@@ -51,7 +52,9 @@ export function useUsers() {
     setStatusFilterState(next);
   }, []);
 
+  const beginUsersRequest = useLatestRequest();
   const loadUsers = useCallback(async () => {
+    const isLatest = beginUsersRequest();
     try {
       setLoading(true);
       if (statusFilter === 'removed') {
@@ -71,15 +74,17 @@ export function useUsers() {
         limit,
         identityType: UserIdentityType.SYSTEM_USER,
       });
+      if (!isLatest()) return;
       setUsers(res.data);
       setTotal(res.total);
       setLastPage(res.lastPage);
     } catch (error) {
+      if (!isLatest()) return;
       handleApiError(error, 'Usuários');
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [page, limit, statusFilter]);
+  }, [beginUsersRequest, page, limit, statusFilter]);
 
   useEffect(() => {
     loadUsers();

@@ -17,7 +17,7 @@ export function StatCardSkeleton() {
   return (
     <div
       role="status"
-      aria-label="Carregando cartao de estatistica"
+      aria-label="Carregando cartão de estatística"
       aria-busy="true"
       className="rounded-[var(--ds-radius-lg)] border border-[var(--ds-color-border-subtle)] bg-[color:var(--ds-color-surface-base)] p-5 shadow-[var(--component-card-shadow)]"
     >

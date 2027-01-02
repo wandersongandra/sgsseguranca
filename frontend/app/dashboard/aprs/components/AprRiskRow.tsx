@@ -38,11 +38,11 @@ type OperationalStatusTone =
 function getPriorityShortLabel(priority?: string) {
   switch (priority) {
     case "Prioridade básica":
-      return "Basica";
+      return "Básica";
     case "Prioridade preferencial":
       return "Preferencial";
     case "Prioridade máxima":
-      return "Maxima";
+      return "Máxima";
     default:
       return "Sem prioridade";
   }
@@ -152,7 +152,7 @@ function getActionStatusPresentation(status?: string) {
 
   if (!normalized) {
     return {
-      label: "Sem status da acao",
+      label: "Sem status da ação",
       tone: "neutral" as const,
     };
   }
@@ -162,7 +162,7 @@ function getActionStatusPresentation(status?: string) {
     normalized.includes("finaliz") ||
     normalized.includes("encerr")
   ) {
-    return { label: status || "Concluida", tone: "success" as const };
+    return { label: status || "Concluída", tone: "success" as const };
   }
 
   if (
@@ -512,7 +512,7 @@ export const AprRiskRow = React.memo(function AprRiskRow({
           <div className="mt-3 flex flex-wrap gap-1.5">
             {isCritical && (
               <span className="inline-flex rounded-full border border-[var(--ds-color-danger-border)] bg-[color:var(--ds-color-danger-subtle)] px-2 py-1 text-[11px] font-semibold text-[var(--color-danger)]">
-                Critico
+                Crítico
               </span>
             )}
             {isPriorityHigh && !isCritical && (

@@ -20,6 +20,7 @@ import type {
 import { safeFormatDate } from '@/lib/date/safeFormat';
 import type { PendingPhoto } from '../types';
 import { PhotoCard, type PhotoCardSavePayload } from './PhotoCard';
+import { formatCountLabel } from '@/lib/count-label';
 
 type GroupedImages = {
   day: PhotographicReportDay | null;
@@ -229,7 +230,7 @@ export function WizardStep2Photos({
           <div className="rounded-lg border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-elevated)] p-4 space-y-3">
             <div className="flex items-center justify-between gap-3">
               <p className="text-sm font-semibold text-[var(--ds-color-text-primary)]">
-                {readyCount} de {pendingPhotos.length} pronta(s)
+                {readyCount} de {formatCountLabel(pendingPhotos.length, 'pronta', 'prontas')}
               </p>
               {isProcessing && (
                 <Button
@@ -316,7 +317,7 @@ export function WizardStep2Photos({
               disabled={!canManage || readyCount === 0 || isProcessing}
               leftIcon={<Upload className="h-4 w-4" />}
             >
-              Enviar {readyCount > 0 ? `${readyCount} foto(s)` : 'fotos'}
+              Enviar {readyCount > 0 ? formatCountLabel(readyCount, 'foto', 'fotos') : 'fotos'}
             </Button>
           </div>
         )}
@@ -344,7 +345,7 @@ export function WizardStep2Photos({
                 Fotos enviadas
               </h3>
               <p className="text-sm text-[var(--ds-color-text-muted)]">
-                {totalImages} foto(s) no relatório
+                {formatCountLabel(totalImages, 'foto', 'fotos')} no relatório
               </p>
             </div>
             {canUseAi && (
@@ -368,7 +369,7 @@ export function WizardStep2Photos({
                     ? safeFormatDate(group.day.activity_date, "dd/MM/yyyy")
                     : 'Sem data vinculada'}
                 </p>
-                <Badge variant="neutral">{group.items.length} foto(s)</Badge>
+                <Badge variant="neutral">{formatCountLabel(group.items.length, 'foto', 'fotos')}</Badge>
               </div>
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {group.items.map((image) => (

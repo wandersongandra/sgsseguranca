@@ -1,7 +1,9 @@
 'use client';
 import { logger } from '@/lib/logger';
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLatestRequest } from '@/hooks/useLatestRequest';
+import { useDebounce } from '@/hooks/useDebounce';
 import Link from 'next/link';
 import { ClipboardList, Pencil, Plus, Search, Trash2, Truck } from 'lucide-react';
 import { toast } from 'sonner';
@@ -16,13 +18,14 @@ import { cn } from '@/lib/utils';
 import { ResponsiveDataList } from '@/components/ui/responsive-data-list';
 import { CatalogMobileCard, catalogMobileActionClassName } from '../components/CatalogMobileCard';
 import { runWithMutationLock } from '@/lib/mutation-lock';
+import { formatCountLabel } from '@/lib/count-label';
 
 export default function MachinesPage() {
   const [machines, setMachines] = useState<Machine[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const deferredSearchTerm = useDebounce(searchTerm);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [lastPage, setLastPage] = useState(1);
@@ -36,7 +39,9 @@ export default function MachinesPage() {
     setPage((current) => Math.min(lastPage, current + 1));
   }, [lastPage, setPage]);
 
+  const beginMachinesRequest = useLatestRequest();
   const loadMachines = useCallback(async () => {
+    const isLatest = beginMachinesRequest();
     try {
       setLoading(true);
       setLoadError(null);
@@ -45,39 +50,41 @@ export default function MachinesPage() {
         limit: 10,
         search: deferredSearchTerm || undefined,
       });
+      if (!isLatest()) return;
       setMachines(response.data);
       setTotal(response.total);
       setLastPage(response.lastPage);
     } catch (error) {
-      logger.error('Erro ao carregar maquinas:', error);
-      setLoadError('Nao foi possivel carregar a lista de maquinas.');
-      toast.error('Erro ao carregar lista de maquinas.');
+      if (!isLatest()) return;
+      logger.error('Erro ao carregar máquinas:', error);
+      setLoadError('Não foi possível carregar a lista de máquinas.');
+      toast.error('Erro ao carregar lista de máquinas.');
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [deferredSearchTerm, page]);
+  }, [beginMachinesRequest, deferredSearchTerm, page]);
 
   useEffect(() => {
     void loadMachines();
   }, [loadMachines]);
 
   async function handleDelete(id: string) {
-    if (!confirm('Tem certeza que deseja excluir esta maquina?')) {
+    if (!confirm('Tem certeza que deseja excluir esta máquina?')) {
       return;
     }
 
     await runWithMutationLock(deleteMutationLock, async () => {
       try {
         await machinesService.delete(id);
-        toast.success('Maquina excluida com sucesso');
+        toast.success('Máquina excluída com sucesso');
         if (machines.length === 1 && page > 1) {
           setPage((current) => current - 1);
           return;
         }
         void loadMachines();
       } catch (error) {
-        logger.error('Erro ao excluir maquina:', error);
-        toast.error('Erro ao excluir maquina. Verifique dependencias e tente novamente.');
+        logger.error('Erro ao excluir máquina:', error);
+        toast.error('Erro ao excluir máquina. Verifique dependências e tente novamente.');
       }
     });
   }
@@ -94,7 +101,7 @@ export default function MachinesPage() {
   if (loadError) {
     return (
       <ErrorState
-        title="Falha ao carregar maquinas"
+        title="Falha ao carregar máquinas"
         description={loadError}
         action={
           <Button type="button" onClick={() => void loadMachines()}>
@@ -107,14 +114,14 @@ export default function MachinesPage() {
 
   return (
     <ListPageLayout
-      eyebrow="Inventario de equipamentos"
-      title="Maquinas"
-      description="Gerencie o inventario de maquinas e acesse rapidamente o fluxo de checklist por equipamento."
+      eyebrow="Inventário de equipamentos"
+      title="Máquinas"
+      description="Gerencie o inventário de máquinas e acesse rapidamente o fluxo de checklist por equipamento."
       icon={<Truck className="h-5 w-5" />}
       actions={
         <Link href="/dashboard/machines/new" className={buttonVariants()}>
           <Plus className="mr-2 h-4 w-4" />
-          Nova maquina
+          Nova máquina
         </Link>
       }
       metrics={
@@ -124,10 +131,10 @@ export default function MachinesPage() {
         {
           label: 'Total cadastrado',
           value: summary.total,
-          note: 'Inventario total cadastrado por tenant.',
+          note: 'Inventário total cadastrado por tenant.',
         },
         {
-          label: 'Resultados visiveis',
+          label: 'Resultados visíveis',
           value: summary.visiveis,
           note: 'Equipamentos retornados pela busca atual.',
           tone: 'primary',
@@ -135,20 +142,20 @@ export default function MachinesPage() {
         {
           label: 'Com placa',
           value: summary.comPlaca,
-          note: 'Identificacao formal pronta para rastreio.',
+          note: 'Identificação formal pronta para rastreio.',
           tone: 'success',
         },
           ]
       }
       toolbarTitle="Base de máquinas"
-      toolbarDescription={`${total} máquina(s) encontrada(s) com busca por nome e placa.`}
+      toolbarDescription={`${formatCountLabel(total, 'máquina encontrada', 'máquinas encontradas')} com busca por nome e placa.`}
       toolbarContent={
         <div className="ds-list-search">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ds-color-text-muted)]" />
           <Input
             type="text"
-            placeholder="Buscar maquinas..."
-            aria-label="Buscar maquinas por nome ou placa"
+            placeholder="Buscar máquinas..."
+            aria-label="Buscar máquinas por nome ou placa"
             className="pl-10"
             value={searchTerm}
             onChange={(event) => {
@@ -177,11 +184,11 @@ export default function MachinesPage() {
       ) : machines.length === 0 ? (
         <div className="p-6">
           <EmptyState
-            title="Nenhuma maquina encontrada"
+            title="Nenhuma máquina encontrada"
             description={
               deferredSearchTerm
                 ? 'Nenhum resultado corresponde ao filtro aplicado.'
-                : 'Ainda nao existem maquinas cadastradas para este tenant.'
+                : 'Ainda não existem máquinas cadastradas para este tenant.'
             }
             action={
               !deferredSearchTerm ? (
@@ -190,7 +197,7 @@ export default function MachinesPage() {
                   className={cn(buttonVariants(), 'inline-flex items-center')}
                 >
                   <Plus className="mr-2 h-4 w-4" />
-                  Nova maquina
+                  Nova máquina
                 </Link>
               ) : undefined
             }
@@ -207,8 +214,8 @@ export default function MachinesPage() {
             <TableRow>
               <TableHead>Nome</TableHead>
               <TableHead>Placa</TableHead>
-              <TableHead>Horimetro atual</TableHead>
-              <TableHead className="text-right">Acoes</TableHead>
+              <TableHead>Horímetro atual</TableHead>
+              <TableHead className="text-right">Ações</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -233,7 +240,7 @@ export default function MachinesPage() {
                     <Link
                       href={`/dashboard/machines/edit/${machine.id}`}
                       className={buttonVariants({ size: 'icon', variant: 'ghost' })}
-                      title="Editar maquina"
+                      title="Editar máquina"
                     >
                       <Pencil className="h-4 w-4" />
                     </Link>
@@ -243,7 +250,7 @@ export default function MachinesPage() {
                       variant="ghost"
                       onClick={() => handleDelete(machine.id)}
                       className="text-[var(--ds-color-danger)] hover:bg-[color:var(--ds-color-danger)]/10 hover:text-[var(--ds-color-danger)]"
-                      title="Excluir maquina"
+                      title="Excluir máquina"
                     >
                       <Trash2 className="h-4 w-4" />
                     </Button>

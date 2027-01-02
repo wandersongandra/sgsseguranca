@@ -1,7 +1,9 @@
 'use client';
 import { logger } from '@/lib/logger';
 
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useLatestRequest } from '@/hooks/useLatestRequest';
+import { useDebounce } from '@/hooks/useDebounce';
 import { toast } from 'sonner';
 import {
   dossiersService,
@@ -37,9 +39,9 @@ export default function DossiersPage() {
     null,
   );
   const [userSearch, setUserSearch] = useState('');
-  const deferredUserSearch = useDeferredValue(userSearch);
+  const deferredUserSearch = useDebounce(userSearch);
   const [siteSearch, setSiteSearch] = useState('');
-  const deferredSiteSearch = useDeferredValue(siteSearch);
+  const deferredSiteSearch = useDebounce(siteSearch);
   const [selectedUserId, setSelectedUserId] = useState('');
   const [selectedSiteId, setSelectedSiteId] = useState('');
   const [employeeContext, setEmployeeContext] =
@@ -55,6 +57,7 @@ export default function DossiersPage() {
     useState<string | null>(null);
   const [sitePreviewError, setSitePreviewError] = useState<string | null>(null);
 
+  const beginSitesRequest = useLatestRequest();
   useEffect(() => {
     if (!canViewDossiers) {
       setSites([]);
@@ -63,6 +66,7 @@ export default function DossiersPage() {
     }
 
     const loadSites = async () => {
+      const isLatest = beginSitesRequest();
       try {
         setLoading(true);
         const sitesPage = await sitesService.findPaginated({
@@ -70,6 +74,7 @@ export default function DossiersPage() {
           limit: 25,
           search: deferredSiteSearch || undefined,
         });
+        if (!isLatest()) return;
         let nextSites = sitesPage.data;
         if (selectedSiteId && !nextSites.some((item) => item.id === selectedSiteId)) {
           try {
@@ -81,9 +86,11 @@ export default function DossiersPage() {
         } else {
           nextSites = dedupeById(nextSites);
         }
+        if (!isLatest()) return;
         setSites(nextSites);
       } catch (error) {
-        logger.error('Erro ao carregar dossies:', error);
+        if (!isLatest()) return;
+        logger.error('Erro ao carregar dossiês:', error);
         toast.error(
           await extractApiErrorMessage(
             error,
@@ -91,13 +98,14 @@ export default function DossiersPage() {
           ),
         );
       } finally {
-        setLoading(false);
+        if (isLatest()) setLoading(false);
       }
     };
 
     void loadSites();
-  }, [canViewDossiers, deferredSiteSearch, selectedSiteId]);
+  }, [beginSitesRequest, canViewDossiers, deferredSiteSearch, selectedSiteId]);
 
+  const beginUsersRequest = useLatestRequest();
   useEffect(() => {
     if (!canViewDossiers) {
       setUserOptions([]);
@@ -105,6 +113,7 @@ export default function DossiersPage() {
     }
 
     const loadUsers = async () => {
+      const isLatest = beginUsersRequest();
       try {
         const usersPage = await usersService.findPaginated({
           page: 1,
@@ -112,9 +121,11 @@ export default function DossiersPage() {
           search: deferredUserSearch || undefined,
           siteId: selectedSiteId || undefined,
         });
+        if (!isLatest()) return;
         setUserOptions(usersPage.data);
       } catch (error) {
-        logger.error('Erro ao carregar colaboradores para dossie:', error);
+        if (!isLatest()) return;
+        logger.error('Erro ao carregar colaboradores para dossiê:', error);
         toast.error(
           await extractApiErrorMessage(
             error,
@@ -125,7 +136,7 @@ export default function DossiersPage() {
     };
 
     void loadUsers();
-  }, [canViewDossiers, deferredUserSearch, selectedSiteId]);
+  }, [beginUsersRequest, canViewDossiers, deferredUserSearch, selectedSiteId]);
 
   useEffect(() => {
     let active = true;
@@ -259,7 +270,7 @@ export default function DossiersPage() {
 
   const downloadEmployee = async () => {
     if (!canViewDossiers) {
-      toast.error('Voce nao tem permissao para gerar dossie.');
+      toast.error('Você não tem permissão para gerar dossiê.');
       return;
     }
 
@@ -285,7 +296,7 @@ export default function DossiersPage() {
 
   const downloadSite = async () => {
     if (!canViewDossiers) {
-      toast.error('Voce nao tem permissao para gerar dossie.');
+      toast.error('Você não tem permissão para gerar dossiê.');
       return;
     }
 
@@ -363,7 +374,7 @@ export default function DossiersPage() {
 
   const downloadEmployeeBundle = async () => {
     if (!canViewDossiers) {
-      toast.error('Voce nao tem permissao para gerar dossie.');
+      toast.error('Você não tem permissão para gerar dossiê.');
       return;
     }
 
@@ -375,9 +386,9 @@ export default function DossiersPage() {
     try {
       setDownloading('employee-bundle');
       await dossiersService.downloadEmployeeBundle(selectedUserId);
-      toast.success('Pacote ZIP do dossie do colaborador gerado.');
+      toast.success('Pacote ZIP do dossiê do colaborador gerado.');
     } catch (error) {
-      logger.error('Erro ao gerar bundle do dossie colaborador:', error);
+      logger.error('Erro ao gerar bundle do dossiê colaborador:', error);
       toast.error(
         await extractApiErrorMessage(
           error,
@@ -391,7 +402,7 @@ export default function DossiersPage() {
 
   const downloadSiteBundle = async () => {
     if (!canViewDossiers) {
-      toast.error('Voce nao tem permissao para gerar dossie.');
+      toast.error('Você não tem permissão para gerar dossiê.');
       return;
     }
 
@@ -403,9 +414,9 @@ export default function DossiersPage() {
     try {
       setDownloading('site-bundle');
       await dossiersService.downloadSiteBundle(selectedSiteId);
-      toast.success('Pacote ZIP do dossie da obra/setor gerado.');
+      toast.success('Pacote ZIP do dossiê da obra/setor gerado.');
     } catch (error) {
-      logger.error('Erro ao gerar bundle do dossie da obra/setor:', error);
+      logger.error('Erro ao gerar bundle do dossiê da obra/setor:', error);
       toast.error(
         await extractApiErrorMessage(
           error,
@@ -421,7 +432,7 @@ export default function DossiersPage() {
     return (
       <div className="ds-system-scope">
         <div className="ds-surface-card p-4">
-          <p className="text-sm text-[var(--ds-color-text-primary)]">Carregando permissoes...</p>
+          <p className="text-sm text-[var(--ds-color-text-primary)]">Carregando permissões...</p>
         </div>
       </div>
     );
@@ -431,9 +442,9 @@ export default function DossiersPage() {
     return (
       <div className="ds-system-scope">
         <div className="ds-surface-card p-4">
-          <h1 className="text-2xl font-bold text-[var(--ds-color-text-primary)]">Dossies de SST</h1>
+          <h1 className="text-2xl font-bold text-[var(--ds-color-text-primary)]">Dossiês de SST</h1>
           <p className="mt-2 text-sm text-[var(--ds-color-text-primary)]">
-            Voce nao tem permissao para visualizar o fluxo de dossie.
+            Você não tem permissão para visualizar o fluxo de dossiê.
           </p>
         </div>
       </div>
@@ -443,16 +454,16 @@ export default function DossiersPage() {
   return (
     <div className="ds-system-scope space-y-6">
       <div className="rounded-xl border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-4 shadow-[var(--ds-shadow-sm)]">
-        <h1 className="text-2xl font-bold text-[var(--ds-color-text-primary)]">Dossies de SST</h1>
+        <h1 className="text-2xl font-bold text-[var(--ds-color-text-primary)]">Dossiês de SST</h1>
         <p className="text-[var(--ds-color-text-primary)]">
-          Geração automatica de PDF oficial e pacote ZIP auditável por colaborador e obra/setor.
+          Geração automática de PDF oficial e pacote ZIP auditável por colaborador e obra/setor.
         </p>
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <div className="rounded-xl border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-4 shadow-[var(--ds-shadow-sm)]">
           <p className="text-sm font-semibold uppercase tracking-wide text-[var(--ds-color-text-primary)]">
-            Dossie por colaborador
+            Dossiê por colaborador
           </p>
           <input
             type="text"
@@ -519,7 +530,7 @@ export default function DossiersPage() {
 
         <div className="rounded-xl border border-[var(--ds-color-border-default)] bg-[var(--ds-color-surface-base)] p-4 shadow-[var(--ds-shadow-sm)]">
           <p className="text-sm font-semibold uppercase tracking-wide text-[var(--ds-color-text-primary)]">
-            Dossie por obra/setor
+            Dossiê por obra/setor
           </p>
           <input
             type="text"

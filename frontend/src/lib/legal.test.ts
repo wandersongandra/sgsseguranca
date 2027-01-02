@@ -115,7 +115,7 @@ describe("getPublicLegalConfig", () => {
         expect.arrayContaining([
           {
             envName: "NEXT_PUBLIC_LEGAL_COMPANY_NAME",
-            label: "razao social do controlador",
+            label: "razão social do controlador",
           },
         ]),
       );

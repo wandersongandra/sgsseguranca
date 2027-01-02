@@ -21,6 +21,7 @@ import {
   CatalogMobileCard,
   catalogMobileActionClassName,
 } from '../components/CatalogMobileCard';
+import { formatCountLabel } from '@/lib/count-label';
 
 type AccountStatusTone = 'success' | 'primary' | 'warning' | 'danger' | 'neutral';
 
@@ -88,7 +89,7 @@ export default function CompaniesPage() {
     } catch (error) {
       if (seq !== requestSeqRef.current) return;
       logger.error('Erro ao carregar empresas:', error);
-      setLoadError('Nao foi possivel carregar a lista de empresas.');
+      setLoadError('Não foi possível carregar a lista de empresas.');
       toast.error('Erro ao carregar lista de empresas.');
     } finally {
       if (seq === requestSeqRef.current) setLoading(false);
@@ -104,7 +105,7 @@ export default function CompaniesPage() {
     setDeleteLoading(true);
     try {
       await companiesService.delete(confirmDeleteId);
-      toast.success('Empresa excluida com sucesso');
+      toast.success('Empresa excluída com sucesso');
       setConfirmDeleteId(null);
       if (companies.length === 1 && page > 1) {
         setPage((current) => current - 1);
@@ -113,7 +114,7 @@ export default function CompaniesPage() {
       void loadCompanies();
     } catch (error) {
       logger.error('Erro ao excluir empresa:', error);
-      toast.error('Erro ao excluir empresa. Verifique dependencias e tente novamente.');
+      toast.error('Erro ao excluir empresa. Verifique dependências e tente novamente.');
     } finally {
       setDeleteLoading(false);
     }
@@ -145,7 +146,7 @@ export default function CompaniesPage() {
   return (
     <>
     <ListPageLayout
-      eyebrow="Governanca corporativa"
+      eyebrow="Governança corporativa"
       title="Empresas"
       description="Gerencie as empresas vinculadas ao ambiente multi-tenant do sistema."
       icon={<Building2 className="h-5 w-5" />}
@@ -171,12 +172,12 @@ export default function CompaniesPage() {
         {
           label: 'Total cadastrado',
           value: summary.total,
-          note: 'Empresas disponiveis no tenant.',
+          note: 'Empresas disponíveis no tenant.',
         },
         {
-          label: 'Resultados visiveis',
+          label: 'Resultados visíveis',
           value: summary.visiveis,
-          note: 'Correspondencias da busca atual.',
+          note: 'Correspondências da busca atual.',
           tone: 'primary',
         },
         {
@@ -188,7 +189,7 @@ export default function CompaniesPage() {
           ]
       }
       toolbarTitle="Base de empresas"
-      toolbarDescription={`${total} empresa(s) encontrada(s) com busca por razão social, CNPJ e responsável.`}
+      toolbarDescription={`${formatCountLabel(total, 'empresa encontrada', 'empresas encontradas')} com busca por razão social, CNPJ e responsável.`}
       toolbarContent={
         <div className="ds-list-search">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ds-color-text-muted)]" />
@@ -228,7 +229,7 @@ export default function CompaniesPage() {
             description={
               deferredSearchTerm
                 ? 'Nenhum resultado corresponde ao filtro aplicado.'
-                : 'Ainda nao existem empresas cadastradas para este tenant.'
+                : 'Ainda não existem empresas cadastradas para este tenant.'
             }
             action={
               !deferredSearchTerm ? (
@@ -252,11 +253,11 @@ export default function CompaniesPage() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Razao social</TableHead>
+              <TableHead>Razão social</TableHead>
               <TableHead>CNPJ</TableHead>
-              <TableHead>Responsavel</TableHead>
+              <TableHead>Responsável</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead className="text-right">Acoes</TableHead>
+              <TableHead className="text-right">Ações</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -346,7 +347,7 @@ export default function CompaniesPage() {
       onClose={() => setConfirmDeleteId(null)}
       onConfirm={() => void confirmDelete()}
       title="Excluir empresa"
-      description="Esta acao e irreversivel. A empresa e todos os vinculos associados serao removidos permanentemente."
+      description="Esta ação é irreversível. A empresa e todos os vínculos associados serão removidos permanentemente."
       confirmLabel="Excluir"
       loading={deleteLoading}
     />

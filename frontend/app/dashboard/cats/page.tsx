@@ -5,12 +5,13 @@ import { extractApiErrorMessage } from "@/lib/error-handler";
 import dynamic from "next/dynamic";
 import {
   useCallback,
-  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { useLatestRequest } from "@/hooks/useLatestRequest";
+import { useDebounce } from "@/hooks/useDebounce";
 import { toast } from "sonner";
 import { PaginationControls } from "@/components/PaginationControls";
 import {
@@ -92,8 +93,8 @@ export default function CatsPage() {
   const [creating, setCreating] = useState(false);
   const [workerSearch, setWorkerSearch] = useState("");
   const [siteSearch, setSiteSearch] = useState("");
-  const deferredWorkerSearch = useDeferredValue(workerSearch);
-  const deferredSiteSearch = useDeferredValue(siteSearch);
+  const deferredWorkerSearch = useDebounce(workerSearch);
+  const deferredSiteSearch = useDebounce(siteSearch);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [lastPage, setLastPage] = useState(1);
@@ -155,7 +156,9 @@ export default function CatsPage() {
     ];
   }, [selectedWorker, workerOptions]);
 
+  const beginCatsRequest = useLatestRequest();
   const loadCats = useCallback(async () => {
+    const isLatest = beginCatsRequest();
     if (!canViewCats) {
       setCats([]);
       setTotal(0);
@@ -167,16 +170,18 @@ export default function CatsPage() {
     try {
       setLoading(true);
       const catsPage = await catsService.findPaginated({ page, limit: 20 });
+      if (!isLatest()) return;
       setCats(catsPage.data);
       setTotal(catsPage.total);
       setLastPage(catsPage.lastPage);
     } catch (error) {
+      if (!isLatest()) return;
       logger.error("Erro ao carregar CATs:", error);
       toast.error("Erro ao carregar fluxo de CAT.");
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [canViewCats, page]);
+  }, [beginCatsRequest, canViewCats, page]);
 
   const loadSummary = useCallback(async () => {
     if (!canViewCats) {
@@ -205,6 +210,7 @@ export default function CatsPage() {
     void loadSummary();
   }, [loadSummary]);
 
+  const beginSitesRequest = useLatestRequest();
   useEffect(() => {
     if (!canManageCats) {
       setSites([]);
@@ -213,12 +219,14 @@ export default function CatsPage() {
     }
 
     const loadSites = async () => {
+      const isLatest = beginSitesRequest();
       try {
         const cachedSitesPage = await sitesLookupCache.fetch({
           page: 1,
           limit: 25,
           search: deferredSiteSearch || undefined,
         });
+        if (!isLatest()) return;
         let nextSites = cachedSitesPage.data;
         if (
           form.site_id &&
@@ -233,17 +241,20 @@ export default function CatsPage() {
         } else {
           nextSites = dedupeById(nextSites);
         }
+        if (!isLatest()) return;
         setSites(nextSites);
         setSitesLoaded(true);
       } catch (error) {
+        if (!isLatest()) return;
         logger.error("Erro ao carregar obras/setores:", error);
         toast.error("Erro ao carregar obras/setores.");
       }
     };
 
     void loadSites();
-  }, [canManageCats, deferredSiteSearch, form.site_id, sitesLookupCache]);
+  }, [beginSitesRequest, canManageCats, deferredSiteSearch, form.site_id, sitesLookupCache]);
 
+  const beginWorkersRequest = useLatestRequest();
   useEffect(() => {
     if (!canManageCats) {
       setWorkerOptions([]);
@@ -251,21 +262,24 @@ export default function CatsPage() {
     }
 
     const loadWorkers = async () => {
+      const isLatest = beginWorkersRequest();
       try {
         const workersPage = await workersLookupCache.fetch({
           page: 1,
           limit: 20,
           search: deferredWorkerSearch || undefined,
         });
+        if (!isLatest()) return;
         setWorkerOptions(workersPage.data);
       } catch (error) {
+        if (!isLatest()) return;
         logger.error("Erro ao carregar colaboradores da CAT:", error);
         toast.error("Erro ao carregar colaboradores.");
       }
     };
 
     void loadWorkers();
-  }, [canManageCats, deferredWorkerSearch, workersLookupCache]);
+  }, [beginWorkersRequest, canManageCats, deferredWorkerSearch, workersLookupCache]);
 
   const resetCatForm = useCallback(() => {
     setStoredSite(null);
@@ -287,12 +301,12 @@ export default function CatsPage() {
 
   const handleSubmitForm = async () => {
     if (!canManageCats) {
-      toast.error("Voce nao tem permissao para gerenciar CAT.");
+      toast.error("Você não tem permissão para gerenciar CAT.");
       return;
     }
 
     if (!form.descricao.trim()) {
-      toast.error("Descricao da CAT e obrigatoria.");
+      toast.error("Descrição da CAT é obrigatória.");
       return;
     }
 
@@ -332,7 +346,7 @@ export default function CatsPage() {
       void loadSummary();
     } catch (error) {
       logger.error("Erro ao salvar CAT:", error);
-      toast.error("Nao foi possivel salvar a CAT.");
+      toast.error("Não foi possível salvar a CAT.");
     } finally {
       setCreating(false);
     }
@@ -340,7 +354,7 @@ export default function CatsPage() {
 
   const handleStartInvestigation = (cat: CatRecord) => {
     if (!canManageCats) {
-      toast.error("Voce nao tem permissao para investigar CAT.");
+      toast.error("Você não tem permissão para investigar CAT.");
       return;
     }
     setWorkflowPrimary(cat.investigacao_detalhes || "");
@@ -350,7 +364,7 @@ export default function CatsPage() {
 
   const handleClose = (cat: CatRecord) => {
     if (!canManageCats) {
-      toast.error("Voce nao tem permissao para fechar CAT.");
+      toast.error("Você não tem permissão para fechar CAT.");
       return;
     }
     setWorkflowPrimary(cat.plano_acao_fechamento || "");
@@ -375,7 +389,7 @@ export default function CatsPage() {
         });
       }
       catsSummaryCache.invalidate();
-      toast.success(mode === "investigate" ? "CAT movida para investigacao." : "CAT fechada com sucesso.");
+      toast.success(mode === "investigate" ? "CAT movida para investigação." : "CAT fechada com sucesso.");
       setWorkflowModal(null);
       await loadCats();
       void loadSummary();
@@ -401,7 +415,7 @@ export default function CatsPage() {
 
   const handleUploadAttachment = async (catId: string, file?: File) => {
     if (!canManageCats) {
-      toast.error("Voce nao tem permissao para anexar arquivos na CAT.");
+      toast.error("Você não tem permissão para anexar arquivos na CAT.");
       return;
     }
 
@@ -429,7 +443,7 @@ export default function CatsPage() {
       openUrlInNewTab(access.url);
     } catch (error) {
       logger.error("Erro ao abrir anexo:", error);
-      toast.error("Nao foi possivel abrir o anexo.");
+      toast.error("Não foi possível abrir o anexo.");
     }
   };
 
@@ -446,13 +460,13 @@ export default function CatsPage() {
       openUrlInNewTab(URL.createObjectURL(blob));
     } catch (error) {
       logger.error("Erro ao abrir PDF final governado da CAT:", error);
-      toast.error("Nao foi possivel abrir o PDF final governado da CAT.");
+      toast.error("Não foi possível abrir o PDF final governado da CAT.");
     }
   };
 
   const handleIssueFinalPdf = async (cat: CatRecord) => {
     if (!canManageCats) {
-      toast.error("Voce nao tem permissao para emitir o PDF final governado.");
+      toast.error("Você não tem permissão para emitir o PDF final governado.");
       return;
     }
 
@@ -514,7 +528,7 @@ export default function CatsPage() {
       toast.error(
         error instanceof Error
           ? error.message
-          : "Nao foi possivel emitir o PDF final governado da CAT.",
+          : "Não foi possível emitir o PDF final governado da CAT.",
       );
     }
   };
@@ -539,7 +553,7 @@ export default function CatsPage() {
       setMailModalOpen(true);
     } catch (error) {
       logger.error("Erro ao preparar envio de e-mail da CAT:", error);
-      toast.error("Nao foi possivel preparar o envio por e-mail da CAT.");
+      toast.error("Não foi possível preparar o envio por e-mail da CAT.");
     }
   };
 
@@ -556,18 +570,18 @@ export default function CatsPage() {
       toast.error(
         error instanceof Error
           ? error.message
-          : "Nao foi possivel disponibilizar o PDF da CAT.",
+          : "Não foi possível disponibilizar o PDF da CAT.",
       );
     }
   };
 
   const handleEdit = (cat: CatRecord) => {
     if (!canManageCats) {
-      toast.error("Voce nao tem permissao para editar CAT.");
+      toast.error("Você não tem permissão para editar CAT.");
       return;
     }
     if (cat.status === "fechada") {
-      toast.error("CAT fechada nao pode ser editada.");
+      toast.error("CAT fechada não pode ser editada.");
       return;
     }
 
@@ -605,7 +619,7 @@ export default function CatsPage() {
       <div className="ds-system-scope">
         <div className="ds-surface-card p-4">
           <p className="text-sm text-[var(--ds-color-text-secondary)]">
-            Carregando permissoes...
+            Carregando permissões...
           </p>
         </div>
       </div>
@@ -620,7 +634,7 @@ export default function CatsPage() {
             CAT - Acidente de Trabalho
           </h1>
           <p className="mt-2 text-sm text-[var(--ds-color-text-secondary)]">
-            Voce nao tem permissao para visualizar o fluxo de CAT.
+            Você não tem permissão para visualizar o fluxo de CAT.
           </p>
         </div>
       </div>
@@ -634,14 +648,14 @@ export default function CatsPage() {
           CAT - Acidente de Trabalho
         </h1>
         <p className="text-[var(--ds-color-text-secondary)]">
-          Fluxo completo: abertura, investigacao, fechamento e anexos.
+          Fluxo completo: abertura, investigação, fechamento e anexos.
         </p>
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Kpi title="Total" value={summary.total} />
         <Kpi title="Abertas" value={summary.aberta} />
-        <Kpi title="Em investigacao" value={summary.investigacao} />
+        <Kpi title="Em investigação" value={summary.investigacao} />
         <Kpi title="Fechadas" value={summary.fechada} />
       </div>
 
@@ -671,9 +685,9 @@ export default function CatsPage() {
               }
               className="rounded-md border px-3 py-2 text-sm"
             >
-              <option value="tipico">Tipico</option>
+              <option value="tipico">Típico</option>
               <option value="trajeto">Trajeto</option>
-              <option value="doenca_ocupacional">Doenca ocupacional</option>
+              <option value="doenca_ocupacional">Doença ocupacional</option>
               <option value="outros">Outros</option>
             </select>
             <select
@@ -735,7 +749,7 @@ export default function CatsPage() {
               {creating
                 ? "Salvando..."
                 : editingCatId
-                  ? "Salvar alteracoes"
+                  ? "Salvar alterações"
                   : "Abrir"}
             </button>
             {editingCatId ? (
@@ -744,7 +758,7 @@ export default function CatsPage() {
                 onClick={resetCatForm}
                 className="rounded-md border px-3 py-2 text-sm text-[var(--ds-color-text-secondary)] hover:bg-[var(--ds-color-surface-muted)]"
               >
-                Cancelar edicao
+                Cancelar edição
               </button>
             ) : null}
             <input
@@ -770,7 +784,7 @@ export default function CatsPage() {
                   local_ocorrencia: e.target.value,
                 }))
               }
-              placeholder="Local da ocorrencia"
+              placeholder="Local da ocorrência"
               className="rounded-md border px-3 py-2 text-sm md:col-span-1"
             />
             <input
@@ -779,7 +793,7 @@ export default function CatsPage() {
               onChange={(e) =>
                 setForm((prev) => ({ ...prev, acao_imediata: e.target.value }))
               }
-              placeholder="Acao imediata"
+              placeholder="Ação imediata"
               className="rounded-md border px-3 py-2 text-sm md:col-span-1"
             />
             <input
@@ -788,7 +802,7 @@ export default function CatsPage() {
               onChange={(e) =>
                 setForm((prev) => ({ ...prev, descricao: e.target.value }))
               }
-              placeholder="Descricao da ocorrencia"
+              placeholder="Descrição da ocorrência"
               className="rounded-md border px-3 py-2 text-sm md:col-span-6"
             />
           </div>
@@ -825,13 +839,13 @@ export default function CatsPage() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Numero</TableHead>
+              <TableHead>Número</TableHead>
               <TableHead>Data</TableHead>
               <TableHead>Colaborador</TableHead>
               <TableHead>Local</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Anexos</TableHead>
-              <TableHead className="text-right">Acoes</TableHead>
+              <TableHead className="text-right">Ações</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

@@ -3,12 +3,13 @@ import { logger } from "@/lib/logger";
 
 import {
   useCallback,
-  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { useLatestRequest } from "@/hooks/useLatestRequest";
+import { useDebounce } from "@/hooks/useDebounce";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -172,7 +173,7 @@ export default function DocumentPendenciesPage() {
   const [dateTo, setDateTo] = useState("");
   const [page, setPage] = useState(1);
   const [runningActionId, setRunningActionId] = useState<string | null>(null);
-  const deferredCompanySearch = useDeferredValue(companySearch);
+  const deferredCompanySearch = useDebounce(companySearch);
   const requestSequenceRef = useRef(0);
   const queryFilters = useMemo<PendencyQueryFilters>(
     () => ({
@@ -187,7 +188,7 @@ export default function DocumentPendenciesPage() {
     }),
     [companyId, siteId, module, status, criticality, dateFrom, dateTo, page],
   );
-  const deferredQueryFilters = useDeferredValue(queryFilters);
+  const deferredQueryFilters = useDebounce(queryFilters);
 
   const handlePrevPage = useCallback(() => {
     setPage((current) => Math.max(1, current - 1));
@@ -200,7 +201,9 @@ export default function DocumentPendenciesPage() {
     });
   }, [data?.pagination.lastPage]);
 
+  const beginCompaniesRequest = useLatestRequest();
   const loadCompanies = useCallback(async () => {
+    const isLatest = beginCompaniesRequest();
     if (!isAdminGeral) {
       setCompanies([]);
       return;
@@ -213,8 +216,10 @@ export default function DocumentPendenciesPage() {
         limit: 25,
         search: deferredCompanySearch.trim() || undefined,
       });
+      if (!isLatest()) return;
       setCompanies(response.data);
     } catch (loadError) {
+      if (!isLatest()) return;
       logger.error(
         "Erro ao carregar empresas da central documental:",
         loadError,
@@ -226,11 +231,13 @@ export default function DocumentPendenciesPage() {
         ),
       );
     } finally {
-      setLoadingCompanies(false);
+      if (isLatest()) setLoadingCompanies(false);
     }
-  }, [deferredCompanySearch, isAdminGeral]);
+  }, [beginCompaniesRequest, deferredCompanySearch, isAdminGeral]);
 
+  const beginSitesRequest = useLatestRequest();
   const loadSites = useCallback(async () => {
+    const isLatest = beginSitesRequest();
     if (!companyId) {
       setSites([]);
       setSiteId("");
@@ -244,6 +251,7 @@ export default function DocumentPendenciesPage() {
         limit: 100,
         companyId,
       });
+      if (!isLatest()) return;
       setSites(sitesPage.data);
       if (sitesPage.lastPage > 1) {
         toast.warning(
@@ -251,6 +259,7 @@ export default function DocumentPendenciesPage() {
         );
       }
     } catch (loadError) {
+      if (!isLatest()) return;
       logger.error(
         "Erro ao carregar obras/setores da central documental:",
         loadError,
@@ -262,9 +271,9 @@ export default function DocumentPendenciesPage() {
         ),
       );
     } finally {
-      setLoadingSites(false);
+      if (isLatest()) setLoadingSites(false);
     }
-  }, [companyId]);
+  }, [beginSitesRequest, companyId]);
 
   const loadPendencies = useCallback(async (filters: PendencyQueryFilters) => {
     const requestId = ++requestSequenceRef.current;

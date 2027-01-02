@@ -1,5 +1,6 @@
 import { Apr } from "@/services/aprsService";
 import { parseCivilDate, safeToLocaleDateString } from "@/lib/date/safeFormat";
+import { formatCountLabel } from "@/lib/count-label";
 
 export type AprListingRecord = Apr & {
   offlineQueued?: boolean;
@@ -285,7 +286,7 @@ export function getAprSignatureMeta(apr: AprListingRecord): SignatureMeta {
   if (required > 0 && signed > 0) {
     return {
       label: `${signedDisplay}/${required}`,
-      detail: `${required - signed} pendente(s)`,
+      detail: formatCountLabel(required - signed, "pendente", "pendentes"),
       signed,
       required,
       tone: "warning",

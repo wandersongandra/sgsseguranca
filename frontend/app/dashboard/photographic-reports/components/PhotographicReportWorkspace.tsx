@@ -51,6 +51,7 @@ import {
   type UploadPhotographicReportImagesDto,
 } from "@/services/photographicReportsService";
 import { safeFormatDate } from "@/lib/date/safeFormat";
+import { formatCountLabel } from "@/lib/count-label";
 
 type WorkspaceMode = "create" | "edit";
 
@@ -417,7 +418,7 @@ export function PhotographicReportWorkspace({
     });
     setPendingPhotos(next);
     setSelectedFiles(next.flatMap((entry) => entry.processed ? [entry.processed.file] : []));
-    if (result.rejected.length) toast.warning(`${result.rejected.length} foto(s) rejeitada(s); as demais continuam disponíveis.`);
+    if (result.rejected.length) toast.warning(`${formatCountLabel(result.rejected.length, "foto rejeitada", "fotos rejeitadas")}; as demais continuam disponíveis.`);
   };
 
   const retryPendingPhoto = async (id: string) => {
@@ -1280,7 +1281,7 @@ export function PhotographicReportWorkspace({
                             {safeFormatDate(day.activity_date, "dd/MM/yyyy")}
                           </p>
                           <p className="text-xs text-[var(--color-text-secondary)]">
-                            {day.image_count || 0} foto(s)
+                            {formatCountLabel(day.image_count || 0, "foto", "fotos")}
                           </p>
                         </div>
                         <button
@@ -1417,7 +1418,7 @@ export function PhotographicReportWorkspace({
                 <div className="space-y-3 rounded-[var(--ds-radius-lg)] border border-[var(--color-border-subtle)] bg-[color:var(--color-surface)]/70 p-3 text-sm">
                   <div className="flex items-center justify-between gap-3">
                     <p className="font-semibold text-[var(--color-text)]">
-                      {selectedFiles.length} pronta(s) de {pendingPhotos.length}
+                      {formatCountLabel(selectedFiles.length, "pronta", "prontas")} de {pendingPhotos.length}
                     </p>
                     {pendingPhotos.some((photo) => photo.status === "processing") ? (
                       <Button type="button" variant="outline" size="sm" onClick={() => processingControllerRef.current?.abort()} leftIcon={<X className="h-3.5 w-3.5" />}>
@@ -1512,7 +1513,7 @@ export function PhotographicReportWorkspace({
                           </p>
                         ) : null}
                       </div>
-                      <Badge variant="neutral">{group.items.length} foto(s)</Badge>
+                      <Badge variant="neutral">{formatCountLabel(group.items.length, "foto", "fotos")}</Badge>
                     </div>
 
                     <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">

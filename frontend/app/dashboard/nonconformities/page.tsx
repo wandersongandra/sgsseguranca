@@ -6,7 +6,6 @@ import {
   useEffect,
   useState,
   useCallback,
-  useDeferredValue,
   useRef,
 } from "react";
 import Link from "next/link";
@@ -21,6 +20,8 @@ import {
   ShieldAlert,
   Trash2,
 } from "lucide-react";
+import { useDebounce } from "@/hooks/useDebounce";
+import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { downloadExcel } from "@/lib/download-excel";
 import { ptBR } from "date-fns/locale";
 import { toast } from "sonner";
@@ -66,6 +67,7 @@ import {
 } from "@/lib/offline-capabilities";
 import { selectedTenantStore } from "@/lib/selectedTenantStore";
 import { sessionStore } from "@/lib/sessionStore";
+import { formatCountLabel } from "@/lib/count-label";
 
 const SendMailModal = dynamic(
   () =>
@@ -159,7 +161,7 @@ export default function NonConformitiesPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
-  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const deferredSearchTerm = useDebounce(searchTerm);
   const [statusFilter, setStatusFilter] = useState<NcStatus | "">("");
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
@@ -241,7 +243,9 @@ export default function NonConformitiesPage() {
     };
   }, []);
 
+  const beginItemsRequest = useLatestRequest();
   const fetchItems = useCallback(async () => {
+    const isLatest = beginItemsRequest();
     const tenantGeneration = tenantGenerationRef.current;
     const tenantAtRequest = activeCompanyId;
     try {
@@ -255,6 +259,7 @@ export default function NonConformitiesPage() {
       });
 
       if (
+        !isLatest() ||
         tenantGeneration !== tenantGenerationRef.current ||
         tenantAtRequest !== activeCompanyIdRef.current
       ) {
@@ -265,6 +270,7 @@ export default function NonConformitiesPage() {
       setLastPage(pageResult.lastPage);
     } catch (error) {
       if (
+        !isLatest() ||
         tenantGeneration !== tenantGenerationRef.current ||
         tenantAtRequest !== activeCompanyIdRef.current
       ) {
@@ -275,13 +281,14 @@ export default function NonConformitiesPage() {
       toast.error("Erro ao carregar não conformidades");
     } finally {
       if (
+        isLatest() &&
         tenantGeneration === tenantGenerationRef.current &&
         tenantAtRequest === activeCompanyIdRef.current
       ) {
         setLoading(false);
       }
     }
-  }, [activeCompanyId, deferredSearchTerm, page, statusFilter]);
+  }, [activeCompanyId, beginItemsRequest, deferredSearchTerm, page, statusFilter]);
 
   const loadSummary = useCallback(async () => {
     const tenantGeneration = tenantGenerationRef.current;
@@ -634,7 +641,7 @@ export default function NonConformitiesPage() {
             ]
         }
         toolbarTitle="Base de não conformidades"
-        toolbarDescription={`${total} registro(s) encontrados com busca por código, local, tipo e status.`}
+        toolbarDescription={`${formatCountLabel(total, "registro encontrado", "registros encontrados")} com busca por código, local, tipo e status.`}
         toolbarContent={
           <div className="flex flex-wrap items-center gap-2">
             <div className="ds-list-search ds-list-search--wide">
@@ -700,7 +707,7 @@ export default function NonConformitiesPage() {
               tone="danger"
               icon={<ShieldAlert className="h-4 w-4" />}
               title="Atenção de tratativa"
-              description={`Existem ${summary.abertas + summary.emAndamento + summary.aguardandoValidacao} não conformidade(s) ainda sem encerramento no tenant atual. Priorize CAPA e validação para reduzir reincidência.`}
+              description={`${formatCountLabel(summary.abertas + summary.emAndamento + summary.aguardandoValidacao, "não conformidade", "não conformidades")} ainda sem encerramento no tenant atual. Priorize CAPA e validação para reduzir reincidência.`}
             />
           ) : null}
 

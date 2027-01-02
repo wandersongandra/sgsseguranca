@@ -10,6 +10,7 @@ import { PaginationControls } from '@/components/PaginationControls';
 import { buttonVariants } from '@/components/ui/button';
 import { ListPageLayout } from '@/components/layout';
 import { cn } from '@/lib/utils';
+import { formatCountLabel } from '@/lib/count-label';
 
 export default function RisksPage() {
   const {
@@ -58,7 +59,7 @@ export default function RisksPage() {
         },
       ]}
       toolbarTitle="Base de riscos"
-      toolbarDescription={`${total} risco(s) monitorado(s) no recorte atual.`}
+      toolbarDescription={`${formatCountLabel(total, 'risco monitorado', 'riscos monitorados')} no recorte atual.`}
       toolbarContent={
         <RisksFilters searchTerm={searchTerm} onSearchChange={setSearchTerm} />
       }

@@ -15,6 +15,7 @@ import {
   ModalFrame,
   ModalHeader,
 } from './ui/modal-frame';
+import { formatCountLabel } from '@/lib/count-label';
 
 const TYPE_LABEL: Record<string, string> = {
   digital: 'Digital (Desenho)',
@@ -96,7 +97,7 @@ export function SignaturesPanel({ isOpen, onClose, documentId, documentType }: S
     <ModalFrame isOpen={isOpen} onClose={onClose} shellClassName="max-w-lg" overlayClassName="z-[60]">
       <ModalHeader
         title="Assinaturas do documento"
-        description={`${documentType} — ${signatures.length} assinatura(s)`}
+        description={`${documentType} — ${formatCountLabel(signatures.length, 'assinatura', 'assinaturas')}`}
         icon={<PenTool className="h-5 w-5" />}
         onClose={onClose}
       />

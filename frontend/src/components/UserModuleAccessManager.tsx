@@ -16,6 +16,7 @@ import {
   createStepUpCredential,
   type StepUpCredentialMethod,
 } from "@/lib/step-up-credential";
+import { formatCountLabel } from "@/lib/count-label";
 
 type UserModuleAccessManagerProps = {
   enabled: boolean;
@@ -265,7 +266,7 @@ export function UserModuleAccessManager({
   };
 
   const selectedSummary = selectedUser
-    ? `${selectedModuleKeys.length} módulo(s) liberado(s)`
+    ? formatCountLabel(selectedModuleKeys.length, "módulo liberado", "módulos liberados")
     : "Selecione um usuário para editar";
   const selectedCompany = companyOptions.find(
     (companyOption) => companyOption.id === activeCompanyId,

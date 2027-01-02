@@ -1,6 +1,8 @@
 'use client';
 
-import { useState, useEffect, useCallback, useDeferredValue, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { useLatestRequest } from '@/hooks/useLatestRequest';
+import { useDebounce } from '@/hooks/useDebounce';
 import { risksService, Risk } from '@/services/risksService';
 import { toast } from 'sonner';
 import { handleApiError } from '@/lib/error-handler';
@@ -12,7 +14,7 @@ export function useRisks() {
   const [risks, setRisks] = useState<Risk[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTermState] = useState('');
-  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const deferredSearchTerm = useDebounce(searchTerm);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [lastPage, setLastPage] = useState(1);
@@ -37,7 +39,9 @@ export function useRisks() {
     };
   }, []);
 
+  const beginRisksRequest = useLatestRequest();
   const loadRisks = useCallback(async () => {
+    const isLatest = beginRisksRequest();
     try {
       setLoading(true);
       if (!activeCompanyId) {
@@ -52,15 +56,17 @@ export function useRisks() {
         search: deferredSearchTerm || undefined,
         companyId: activeCompanyId,
       });
+      if (!isLatest()) return;
       setRisks(response.data);
       setTotal(response.total);
       setLastPage(response.lastPage);
     } catch (error) {
+      if (!isLatest()) return;
       handleApiError(error, 'Riscos');
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [activeCompanyId, deferredSearchTerm, page]);
+  }, [beginRisksRequest, activeCompanyId, deferredSearchTerm, page]);
 
   useEffect(() => {
     loadRisks();

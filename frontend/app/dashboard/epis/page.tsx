@@ -1,7 +1,9 @@
 'use client';
 import { logger } from '@/lib/logger';
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLatestRequest } from '@/hooks/useLatestRequest';
+import { useDebounce } from '@/hooks/useDebounce';
 import { episService, Epi } from '@/services/episService';
 import { Plus, Pencil, Trash2, Search, AlertCircle, CheckCircle2 } from 'lucide-react';
 import Link from 'next/link';
@@ -34,7 +36,7 @@ export default function EpisPage() {
   const [epis, setEpis] = useState<Epi[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
-  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const deferredSearchTerm = useDebounce(searchTerm);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [lastPage, setLastPage] = useState(1);
@@ -48,7 +50,9 @@ export default function EpisPage() {
     setPage((current) => Math.min(lastPage, current + 1));
   }, [lastPage, setPage]);
 
+  const beginEpisRequest = useLatestRequest();
   const loadEpis = useCallback(async () => {
+    const isLatest = beginEpisRequest();
     try {
       setLoading(true);
       const response = await episService.findPaginated({
@@ -56,16 +60,18 @@ export default function EpisPage() {
         limit: 10,
         search: deferredSearchTerm || undefined,
       });
+      if (!isLatest()) return;
       setEpis(response.data);
       setTotal(response.total);
       setLastPage(response.lastPage);
     } catch (error) {
+      if (!isLatest()) return;
       logger.error('Erro ao carregar EPIs:', error);
       toast.error('Erro ao carregar EPIs.');
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [deferredSearchTerm, page]);
+  }, [beginEpisRequest, deferredSearchTerm, page]);
 
   useEffect(() => {
     void loadEpis();

@@ -14,6 +14,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { ConfirmModal } from '@/components/ui/confirm-modal';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
+import { formatCountLabel } from '@/lib/count-label';
 
 export default function UsersPage() {
   const { hasPermission } = useAuth();
@@ -100,7 +101,7 @@ export default function UsersPage() {
               {
                 label: 'Pessoas removidas',
                 value: metrics.visiveis,
-                note: `${total} pessoa(s) removida(s) pendente(s) de anonimização.`,
+                note: `${formatCountLabel(total, 'pessoa removida pendente', 'pessoas removidas pendentes')} de anonimização.`,
                 tone: 'warning',
               },
             ]
@@ -108,7 +109,7 @@ export default function UsersPage() {
               {
                 label: 'Total da página',
                 value: metrics.visiveis,
-                note: `${total} usuário(s) no recorte atual.`,
+                note: `${formatCountLabel(total, 'usuário', 'usuários')} no recorte atual.`,
               },
               {
                 label: 'Com e-mail',
@@ -209,7 +210,7 @@ export default function UsersPage() {
           {!showingRemoved ? (
             <span className="ds-badge">
               <Building2 className="h-3.5 w-3.5" />
-              {metrics.companies} empresa(s) no recorte
+              {formatCountLabel(metrics.companies, 'empresa', 'empresas')} no recorte
             </span>
           ) : null}
         </div>

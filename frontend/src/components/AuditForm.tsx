@@ -36,6 +36,7 @@ import {
   type AuditChecklistAnswer,
   type AuditChecklistEvidence,
 } from '@/lib/auditChecklist';
+import { formatCountLabel } from '@/lib/count-label';
 
 const MAX_CHECKLIST_PHOTOS_PER_ITEM = 3;
 
@@ -413,7 +414,7 @@ export function AuditForm({ id }: AuditFormProps) {
         [...current, ...nextEvidence],
         { shouldDirty: true, shouldValidate: true },
       );
-      toast.success(`${nextEvidence.length} foto(s) adicionada(s).`);
+      toast.success(`${formatCountLabel(nextEvidence.length, 'foto adicionada', 'fotos adicionadas')}.`);
     } catch (error) {
       toast.error(
         error instanceof Error

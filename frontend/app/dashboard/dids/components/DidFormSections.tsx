@@ -25,6 +25,7 @@ import { formatCatalogOptionLabel } from '@/lib/removedCatalogOptions';
 import { DID_STATUS_LABEL } from '@/services/didsService';
 import { DID_TURNO_LABEL } from '../didMeta';
 import type { DidFormData } from '../didForm.schema';
+import { formatCountLabel } from '@/lib/count-label';
 
 export const inputClassName =
   'mt-2 block min-h-12 w-full rounded-[var(--ds-radius-lg)] border border-[var(--ds-color-border-default)] bg-[var(--component-field-bg)] px-3.5 py-3 text-sm font-medium leading-6 text-[var(--ds-color-text-primary)] shadow-[0_1px_2px_rgba(15,23,42,0.05)] placeholder:text-[color:var(--ds-color-text-secondary)] motion-safe:transition-all motion-safe:duration-[var(--ds-motion-base)] focus:border-[var(--component-field-border-focus)] focus:outline-none focus:shadow-[var(--component-field-shadow-focus)]';
@@ -155,7 +156,7 @@ export function DidFormPageShell({
             <MetricCard
               label="Equipe"
               value={participantCount}
-              note="participante(s) marcados"
+              note="participantes marcados"
               tone="success"
             />
             <MetricCard
@@ -169,7 +170,7 @@ export function DidFormPageShell({
             <StatusPill tone="warning">
               {selectedSiteName || 'Site / frente pendente'}
             </StatusPill>
-            <StatusPill tone="success">{participantCount} participante(s)</StatusPill>
+            <StatusPill tone="success">{formatCountLabel(participantCount, 'participante', 'participantes')}</StatusPill>
           </div>
         </>
       }
@@ -531,7 +532,7 @@ export function DidParticipantsSection({
       description="A seleção da equipe usa contraste mais forte para facilitar a conferência antes do fechamento do DID."
       icon={<Users className="h-4 w-4" />}
       badge="Etapa 3"
-      actions={<StatusPill tone="info">{selectedParticipantIds.length} selecionado(s)</StatusPill>}
+      actions={<StatusPill tone="info">{formatCountLabel(selectedParticipantIds.length, 'selecionado', 'selecionados')}</StatusPill>}
       className="border-l-4 border-l-[var(--ds-color-action-primary)]"
     >
       {!selectedCompanyId ? (

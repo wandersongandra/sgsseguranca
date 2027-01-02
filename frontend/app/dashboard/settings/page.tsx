@@ -49,6 +49,7 @@ import { safeToLocaleString, toInputDateTimeValue, toIsoStringValue } from '@/li
 import { getBrazilDateKey } from '@/lib/date/brazilCivilDate';
 import { isSafeImagePreviewUrl } from '@/lib/security/is-safe-image-preview-url';
 import { safeExternalArtifactUrl } from '@/lib/security/safe-external-url';
+import { formatCountLabel } from '@/lib/count-label';
 
 const DEFAULT_ALERT_SETTINGS = {
   recipients: '',
@@ -645,7 +646,7 @@ useEffect(() => {
         whatsappSent: response.whatsappSent,
       });
       toast.success(
-        `Resumo disparado para ${response.recipients.length} destinatário(s).`,
+        `Resumo disparado para ${formatCountLabel(response.recipients.length, 'destinatário', 'destinatários')}.`,
       );
     } catch (error) {
       logger.error('Erro ao disparar alertas corporativos:', error);

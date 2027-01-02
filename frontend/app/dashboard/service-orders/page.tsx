@@ -2,6 +2,7 @@
 import { logger } from '@/lib/logger';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useLatestRequest } from '@/hooks/useLatestRequest';
 import {
   serviceOrdersService,
   ServiceOrder,
@@ -49,6 +50,7 @@ import {
   StatusSelect,
   type StatusTone,
 } from '@/components/ui/status-pill';
+import { formatCountLabel } from '@/lib/count-label';
 
 const inputClassName =
   'min-h-11 w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-3 py-2.5 text-sm text-[var(--ds-color-text-primary)] motion-safe:transition-all motion-safe:duration-[var(--ds-motion-base)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]';
@@ -337,13 +339,13 @@ function ServiceOrderDesktopTable({
     <Table>
       <TableHeader>
         <TableRow>
-          <TableHead>Numero</TableHead>
-          <TableHead>Titulo</TableHead>
+          <TableHead>Número</TableHead>
+          <TableHead>Título</TableHead>
           <TableHead>Obra</TableHead>
-          <TableHead>Responsavel</TableHead>
+          <TableHead>Responsável</TableHead>
           <TableHead>Status</TableHead>
-          <TableHead>Data Emissao</TableHead>
-          <TableHead className="text-right">Acoes</TableHead>
+          <TableHead>Data Emissão</TableHead>
+          <TableHead className="text-right">Ações</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -399,7 +401,9 @@ export default function ServiceOrdersPage() {
     cancelado: orders.filter((o) => o.status === 'cancelado').length,
   };
 
+  const beginDataRequest = useLatestRequest();
   const loadData = useCallback(async () => {
+    const isLatest = beginDataRequest();
     setLoading(true);
     try {
       setLoadError(null);
@@ -409,17 +413,19 @@ export default function ServiceOrdersPage() {
         status: filterStatus || undefined,
         site_id: filterSite || undefined,
       });
+      if (!isLatest()) return;
       setOrders(paged.data);
       setTotal(paged.total);
       setLastPage(paged.lastPage);
     } catch (error) {
-      logger.error('Erro ao carregar Ordens de Servico:', error);
-      setLoadError('Nao foi possivel carregar as Ordens de Servico.');
-      toast.error('Erro ao carregar Ordens de Servico.');
+      if (!isLatest()) return;
+      logger.error('Erro ao carregar Ordens de Serviço:', error);
+      setLoadError('Não foi possível carregar as Ordens de Serviço.');
+      toast.error('Erro ao carregar Ordens de Serviço.');
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [page, limit, filterStatus, filterSite]);
+  }, [beginDataRequest, page, limit, filterStatus, filterSite]);
 
   useEffect(() => {
     void loadData();
@@ -511,7 +517,7 @@ export default function ServiceOrdersPage() {
 
   const handleSave = async () => {
     if (!form.titulo || !form.descricao_atividades || !form.data_emissao) {
-      toast.error('Titulo, descricao e data de emissao sao obrigatorios.');
+      toast.error('Título, descrição e data de emissão são obrigatórios.');
       return;
     }
 
@@ -521,7 +527,7 @@ export default function ServiceOrdersPage() {
       riscos = JSON.parse(form.riscos_json);
       epis = JSON.parse(form.epis_json);
     } catch {
-      toast.error('JSON de riscos ou EPIs invalido.');
+      toast.error('JSON de riscos ou EPIs inválido.');
       return;
     }
 
@@ -569,11 +575,11 @@ export default function ServiceOrdersPage() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Excluir esta Ordem de Servico?')) return;
+    if (!confirm('Excluir esta Ordem de Serviço?')) return;
     await runWithMutationLock(deleteMutationLock, async () => {
       try {
         await serviceOrdersService.delete(id);
-        toast.success('OS excluida.');
+        toast.success('OS excluída.');
         void loadData();
       } catch {
         toast.error('Erro ao excluir OS.');
@@ -625,16 +631,16 @@ export default function ServiceOrdersPage() {
           {
             label: 'Total',
             value: total,
-            note: 'Ordens disponiveis no recorte filtrado.',
+            note: 'Ordens disponíveis no recorte filtrado.',
           },
           {
             label: 'Ativas',
             value: summary.ativo,
-            note: 'Execucoes em andamento com OS aberta.',
+            note: 'Execuções em andamento com OS aberta.',
             tone: 'primary',
           },
           {
-            label: 'Concluidas',
+            label: 'Concluídas',
             value: summary.concluido,
             note: 'Atividades finalizadas e registradas.',
             tone: 'success',
@@ -642,13 +648,13 @@ export default function ServiceOrdersPage() {
           {
             label: 'Canceladas',
             value: summary.cancelado,
-            note: 'Ordens encerradas sem execucao.',
+            note: 'Ordens encerradas sem execução.',
             tone: 'danger',
           },
             ]
         }
         toolbarTitle="Base de ordens de serviço"
-        toolbarDescription={`${total} registro(s) no recorte atual com filtros por status e obra.`}
+        toolbarDescription={`${formatCountLabel(total, 'registro', 'registros')} no recorte atual com filtros por status e obra.`}
         toolbarContent={
           <div className="grid w-full grid-cols-1 gap-3 md:w-auto md:grid-cols-2">
             <select
@@ -693,7 +699,7 @@ export default function ServiceOrdersPage() {
       >
         {loading && orders.length === 0 ? (
           <div className="p-6">
-            <InlineLoadingState label="Carregando ordens de servico..." />
+            <InlineLoadingState label="Carregando ordens de serviço..." />
           </div>
         ) : orders.length === 0 ? (
           <div className="p-6">
@@ -758,23 +764,23 @@ export default function ServiceOrdersPage() {
 
           <ModalBody className="max-h-[calc(100dvh-9rem)] space-y-4 overflow-y-auto sm:max-h-[70vh]">
               <div>
-                <label htmlFor="service-order-titulo" className={labelClassName}>Titulo *</label>
+                <label htmlFor="service-order-titulo" className={labelClassName}>Título *</label>
                 <input
                   id="service-order-titulo"
                   type="text"
                   value={form.titulo}
                   onChange={(e) => setForm({ ...form, titulo: e.target.value })}
-                  aria-label="Titulo da ordem de servico"
+                  aria-label="Título da ordem de serviço"
                   className={inputClassName}
                 />
               </div>
               <div>
-                <label htmlFor="service-order-descricao-atividades" className={labelClassName}>Descricao das Atividades *</label>
+                <label htmlFor="service-order-descricao-atividades" className={labelClassName}>Descrição das Atividades *</label>
                 <textarea
                   id="service-order-descricao-atividades"
                   value={form.descricao_atividades}
                   onChange={(e) => setForm({ ...form, descricao_atividades: e.target.value })}
-                  aria-label="Descricao das atividades da ordem de servico"
+                  aria-label="Descrição das atividades da ordem de serviço"
                   rows={4}
                   className={inputClassName}
                 />
@@ -786,7 +792,7 @@ export default function ServiceOrdersPage() {
                     id="service-order-site-id"
                     value={form.site_id}
                     onChange={(e) => setForm({ ...form, site_id: e.target.value })}
-                    aria-label="Obra da ordem de servico"
+                    aria-label="Obra da ordem de serviço"
                     className={inputClassName}
                   >
                     <option value="">Selecione...</option>
@@ -803,12 +809,12 @@ export default function ServiceOrdersPage() {
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="service-order-responsavel-id" className={labelClassName}>Responsavel</label>
+                  <label htmlFor="service-order-responsavel-id" className={labelClassName}>Responsável</label>
                   <select
                     id="service-order-responsavel-id"
                     value={form.responsavel_id}
                     onChange={(e) => setForm({ ...form, responsavel_id: e.target.value })}
-                    aria-label="Responsavel da ordem de servico"
+                    aria-label="Responsável da ordem de serviço"
                     className={inputClassName}
                   >
                     <option value="">Selecione...</option>
@@ -824,24 +830,24 @@ export default function ServiceOrdersPage() {
               </div>
               <div className="grid gap-4 md:grid-cols-3">
                 <div>
-                  <label htmlFor="service-order-data-emissao" className={labelClassName}>Data Emissao *</label>
+                  <label htmlFor="service-order-data-emissao" className={labelClassName}>Data Emissão *</label>
                   <input
                     id="service-order-data-emissao"
                     type="date"
                     value={form.data_emissao}
                     onChange={(e) => setForm({ ...form, data_emissao: e.target.value })}
-                    aria-label="Data de emissao"
+                    aria-label="Data de emissão"
                     className={inputClassName}
                   />
                 </div>
                 <div>
-                  <label htmlFor="service-order-data-inicio" className={labelClassName}>Data Inicio</label>
+                  <label htmlFor="service-order-data-inicio" className={labelClassName}>Data Início</label>
                   <input
                     id="service-order-data-inicio"
                     type="date"
                     value={form.data_inicio}
                     onChange={(e) => setForm({ ...form, data_inicio: e.target.value })}
-                    aria-label="Data de inicio"
+                    aria-label="Data de início"
                     className={inputClassName}
                   />
                 </div>
@@ -863,7 +869,7 @@ export default function ServiceOrdersPage() {
                   id="service-order-responsabilidades"
                   value={form.responsabilidades}
                   onChange={(e) => setForm({ ...form, responsabilidades: e.target.value })}
-                  aria-label="Responsabilidades da ordem de servico"
+                  aria-label="Responsabilidades da ordem de serviço"
                   rows={2}
                   className={inputClassName}
                 />
@@ -885,13 +891,13 @@ export default function ServiceOrdersPage() {
               </div>
               <div>
                 <label className={labelClassName}>
-                  EPIs Necessarios (JSON)
+                  EPIs Necessários (JSON)
                   <span className="ml-2 text-xs font-normal text-[var(--ds-color-text-secondary)]">
                     {'Ex: [{"nome":"Capacete","ca":"12345"}]'}
                   </span>
                 </label>
                 <textarea
-                  aria-label="EPIs necessarios em JSON"
+                  aria-label="EPIs necessários em JSON"
                   value={form.epis_json}
                   onChange={(e) => setForm({ ...form, epis_json: e.target.value })}
                   rows={3}

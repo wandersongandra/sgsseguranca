@@ -1,4 +1,6 @@
-import { useState, useRef, useEffect, useMemo, useCallback, useDeferredValue } from 'react';
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { useLatestRequest } from '@/hooks/useLatestRequest';
+import { useDebounce } from '@/hooks/useDebounce';
 import { checklistsService, Checklist } from '@/services/checklistsService';
 import { aiService } from '@/services/aiService';
 import { handleApiError } from '@/lib/error-handler';
@@ -32,7 +34,7 @@ const timerRef = useRef<number | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const deferredSearchTerm = useDebounce(searchTerm);
   const [modelFilter, setModelFilter] = useState<'all' | 'model' | 'regular'>('regular');
   const [page, setPage] = useState(1);
   const [limit] = useState(20);
@@ -52,7 +54,9 @@ const timerRef = useRef<number | undefined>(undefined);
     };
   } | null>(null);
 
+  const beginChecklistsRequest = useLatestRequest();
   const loadChecklists = useCallback(async () => {
+    const isLatest = beginChecklistsRequest();
     try {
       setLoading(true);
       setLoadError(null);
@@ -64,16 +68,18 @@ const timerRef = useRef<number | undefined>(undefined);
         page,
         limit,
       });
+      if (!isLatest()) return;
       setChecklists(res.data);
       setTotal(res.total);
       setLastPage(res.lastPage);
     } catch (error) {
-      setLoadError('Nao foi possivel carregar os checklists.');
+      if (!isLatest()) return;
+      setLoadError('Não foi possível carregar os checklists.');
       handleApiError(error, 'Checklists');
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [area?.category, area?.segment, modelFilter, page, limit]);
+  }, [beginChecklistsRequest, area?.category, area?.segment, modelFilter, page, limit]);
 
   const setModelFilterAndReset = useCallback(
     (value: 'all' | 'model' | 'regular') => {

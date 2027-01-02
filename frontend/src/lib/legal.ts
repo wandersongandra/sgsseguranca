@@ -43,7 +43,7 @@ export function getPublicLegalConfig(): PublicLegalConfig {
   const requiredFields: Array<MissingLegalField & { isMissing: boolean }> = [
     {
       envName: 'NEXT_PUBLIC_LEGAL_COMPANY_NAME',
-      label: 'razao social do controlador',
+      label: 'razão social do controlador',
       isMissing: !companyName,
     },
     {
@@ -53,7 +53,7 @@ export function getPublicLegalConfig(): PublicLegalConfig {
     },
     {
       envName: 'NEXT_PUBLIC_LEGAL_COMPANY_ADDRESS',
-      label: 'endereco do controlador',
+      label: 'endereço do controlador',
       isMissing: !companyAddress,
     },
     {
@@ -83,12 +83,12 @@ export function getPublicLegalConfig(): PublicLegalConfig {
     },
     {
       envName: 'NEXT_PUBLIC_LEGAL_POLICY_VERSION',
-      label: 'versao publicada da Politica de Privacidade',
+      label: 'versão publicada da Política de Privacidade',
       isMissing: !policyVersion,
     },
     {
       envName: 'NEXT_PUBLIC_LEGAL_TERMS_VERSION',
-      label: 'versao publicada dos Termos de Uso',
+      label: 'versão publicada dos Termos de Uso',
       isMissing: !termsVersion,
     },
   ];

@@ -38,6 +38,7 @@ import {
 } from './columns';
 
 import { ConfirmModal } from '@/components/ui/confirm-modal';
+import { formatCountLabel } from '@/lib/count-label';
 
 const SendMailModal = dynamic(
   () => import('@/components/SendMailModal').then((module) => module.SendMailModal),
@@ -410,7 +411,7 @@ export function ChecklistsPageView({
               <CardTitle className="text-base">Atenção operacional</CardTitle>
             </div>
             <CardDescription>
-              Existem {insights.naoConforme} checklist(s) não conforme(s) na página atual. Priorize análise, impressão e tratativas.
+              {formatCountLabel(insights.naoConforme, 'checklist não conforme', 'checklists não conformes')} na página atual. Priorize análise, impressão e tratativas.
             </CardDescription>
           </CardHeader>
         </Card>
@@ -454,13 +455,13 @@ export function ChecklistsPageView({
         <CardContent className="mt-0">
           <div className="sr-only" aria-live="polite">
             {selectedChecklistIds.length
-              ? `${selectedChecklistIds.length} checklist(s) selecionado(s).`
+              ? `${formatCountLabel(selectedChecklistIds.length, 'checklist selecionado', 'checklists selecionados')}.`
               : 'Nenhum checklist selecionado.'}
           </div>
           {selectedChecklistIds.length ? (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[color:var(--ds-color-surface-muted)]/22 px-4 py-3">
               <p className="text-sm text-[var(--ds-color-text-secondary)]">
-                {selectedChecklistIds.length} selecionado(s)
+                {formatCountLabel(selectedChecklistIds.length, 'selecionado', 'selecionados')}
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <Button
@@ -607,8 +608,8 @@ export function ChecklistsPageView({
         open={deleteSelectedConfirmOpen}
         onClose={() => setDeleteSelectedConfirmOpen(false)}
         onConfirm={confirmDeleteSelected}
-        title={`Excluir ${selectedChecklistIds.length} checklist(s)`}
-        description={`Tem certeza que deseja excluir ${selectedChecklistIds.length} checklist(s) selecionado(s)? Esta ação não pode ser desfeita.`}
+        title={`Excluir ${formatCountLabel(selectedChecklistIds.length, 'checklist', 'checklists')}`}
+        description={`Tem certeza que deseja excluir ${formatCountLabel(selectedChecklistIds.length, 'checklist selecionado', 'checklists selecionados')}? Esta ação não pode ser desfeita.`}
         confirmLabel="Excluir selecionados"
         danger
       />

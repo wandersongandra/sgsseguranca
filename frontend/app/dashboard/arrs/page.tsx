@@ -3,7 +3,9 @@ import { logger } from '@/lib/logger';
 
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { useCallback, useDeferredValue, useRef, useEffect, useMemo, useState } from 'react';
+import { useCallback, useRef, useEffect, useMemo, useState } from 'react';
+import { useLatestRequest } from '@/hooks/useLatestRequest';
+import { useDebounce } from '@/hooks/useDebounce';
 import { ptBR } from 'date-fns/locale';
 import {
   AlertTriangle,
@@ -57,6 +59,7 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { Permission } from '@/lib/permissions';
 import { safeFormatDate } from '@/lib/date/safeFormat';
 import { getGovernedDocumentActionPolicy } from '../components/documentActionPolicy';
+import { formatCountLabel } from '@/lib/count-label';
 
 const SendMailModal = dynamic(
   () => import('@/components/SendMailModal').then((module) => module.SendMailModal),
@@ -82,7 +85,7 @@ const timerRef = useRef<number | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const deferredSearchTerm = useDebounce(searchTerm);
   const [statusFilter, setStatusFilter] = useState<'all' | ArrStatus>('all');
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
@@ -108,7 +111,9 @@ const timerRef = useRef<number | undefined>(undefined);
     setPage((current) => Math.min(lastPage, current + 1));
   }, [lastPage]);
 
+  const beginArrsRequest = useLatestRequest();
   const loadArrs = useCallback(async () => {
+    const isLatest = beginArrsRequest();
     if (!canViewArrs) {
       setArrs([]);
       setTotal(0);
@@ -126,17 +131,19 @@ const timerRef = useRef<number | undefined>(undefined);
         search: deferredSearchTerm || undefined,
         status: statusFilter === 'all' ? undefined : statusFilter,
       });
+      if (!isLatest()) return;
       setArrs(response.data);
       setTotal(response.total);
       setLastPage(response.lastPage);
     } catch (error) {
+      if (!isLatest()) return;
       setLoadError('Não foi possível carregar a lista de ARRs.');
       toast.error('Erro ao carregar Análises de Risco Rápida.');
       logger.error(error);
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [canViewArrs, deferredSearchTerm, page, statusFilter]);
+  }, [beginArrsRequest, canViewArrs, deferredSearchTerm, page, statusFilter]);
 
   useEffect(() => {
 
@@ -454,7 +461,7 @@ useEffect(() => {
         {
           label: 'Total',
           value: summary.total,
-          note: `${total} registro(s) no resultado atual`,
+          note: `${formatCountLabel(total, 'registro', 'registros')} no resultado atual`,
           tone: 'primary',
         },
         {
@@ -478,7 +485,7 @@ useEffect(() => {
           ]
       }
       toolbarTitle="Registros rápidos de risco"
-      toolbarDescription={`${total} documento(s) encontrados com filtros por título, atividade e status.`}
+      toolbarDescription={`${formatCountLabel(total, 'documento encontrado', 'documentos encontrados')} com filtros por título, atividade e status.`}
       toolbarActions={<span className="ds-badge ds-badge--warning">Resposta rápida</span>}
       toolbarContent={
         <>
@@ -703,7 +710,7 @@ useEffect(() => {
                                 ? 'Mova para Analisada antes de emitir o PDF final'
                                 : arr.status === 'arquivada'
                                   ? 'Documento arquivado não permite nova emissão'
-                                  : 'Somente usuarios com gestao podem emitir o PDF final'
+                                  : 'Somente usuários com gestão podem emitir o PDF final'
                         }
                         onClick={() => void handleOpenGovernedPdf(arr)}
                         disabled={isBusy || !actions.canOpenOrEmitFinalPdf}

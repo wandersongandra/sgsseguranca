@@ -25,6 +25,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { EmptyState, ErrorState, InlineLoadingState } from '@/components/ui/state';
 import { usersService, WorkerTimelineResponse } from '@/services/usersService';
 import { safeToLocaleDateString, safeToLocaleString } from '@/lib/date/safeFormat';
+import { formatCountLabel } from '@/lib/count-label';
 
 const inputClassName =
   'w-full rounded-[var(--ds-radius-md)] border border-[var(--ds-color-border-subtle)] bg-[var(--ds-color-surface-base)] px-4 py-3 text-sm text-[var(--ds-color-text-primary)] motion-safe:transition-all motion-safe:duration-[var(--ds-motion-base)] focus:border-[var(--ds-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-focus-ring)]';
@@ -236,7 +237,7 @@ export default function WorkerTimelinePage() {
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] opacity-80">Status operacional</p>
                 <p className="mt-2 text-lg font-semibold">{timeline.status.operationalStatus}</p>
                 <p className="mt-1 text-sm opacity-80">
-                  ASO {timeline.summary.medicalExamStatus} · {timeline.summary.expiredTrainings} treinamento(s) vencido(s)
+                  ASO {timeline.summary.medicalExamStatus} · {formatCountLabel(timeline.summary.expiredTrainings, 'treinamento vencido', 'treinamentos vencidos')}
                 </p>
               </div>
             </CardHeader>

@@ -64,6 +64,7 @@ import {
   blobToBoundedDataUrl,
   processMobileImages,
 } from "@/lib/images/process-mobile-image";
+import { formatCountLabel } from "@/lib/count-label";
 
 interface DdsFormProps {
   id?: string;
@@ -976,16 +977,16 @@ export function DdsForm({ id }: DdsFormProps) {
       );
       if (hasPotentialReuse) {
         toast.warning(
-          "Detectamos foto(s) já usada(s) em DDS anterior desta empresa.",
+          "Há fotos já usadas em DDS anterior desta empresa.",
         );
       }
       setTeamPhotos((prev) => [...prev, ...processedPhotos].slice(0, 6));
       if (processedPhotos.length) {
-        toast.success(`${processedPhotos.length} foto(s) auditável(is) adicionada(s) ao DDS.`);
+        toast.success(`${formatCountLabel(processedPhotos.length, "foto auditável adicionada", "fotos auditáveis adicionadas")} ao DDS.`);
       }
       if (imageBatch.rejected.length) {
         toast.warning(
-          `${imageBatch.rejected.length} foto(s) não foram adicionadas: ${imageBatch.rejected[0]?.message}`,
+          `${formatCountLabel(imageBatch.rejected.length, "foto não foi adicionada", "fotos não foram adicionadas")}: ${imageBatch.rejected[0]?.message}`,
         );
       }
     } catch (error) {
@@ -1293,7 +1294,7 @@ export function DdsForm({ id }: DdsFormProps) {
             )}
             {selectedParticipantIds.length > 0 ? (
               <StatusPill tone="success">
-                {selectedParticipantIds.length} participante(s)
+                {formatCountLabel(selectedParticipantIds.length, "participante", "participantes")}
               </StatusPill>
             ) : null}
             {currentDds?.status === "arquivado" ? (
@@ -1367,11 +1368,11 @@ export function DdsForm({ id }: DdsFormProps) {
               )}
               {selectedParticipantIds.length > 0 ? (
                 <StatusPill tone="success">
-                  {selectedParticipantIds.length} participante(s)
+                  {formatCountLabel(selectedParticipantIds.length, "participante", "participantes")}
                 </StatusPill>
               ) : null}
               <StatusPill tone="neutral">
-                {teamPhotos.length} foto(s)
+                {formatCountLabel(teamPhotos.length, "foto", "fotos")}
               </StatusPill>
             </div>
           </div>

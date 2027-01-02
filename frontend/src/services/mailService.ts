@@ -132,7 +132,7 @@ export async function extractMailDispatchErrorMessage(
   error: unknown,
 ): Promise<string> {
   const fallback =
-    'Nao foi possivel enviar o e-mail agora. Tente novamente em instantes.';
+    'Não foi possível enviar o e-mail agora. Tente novamente em instantes.';
   const message = await extractApiErrorMessage(error, fallback);
 
   if (!axios.isAxiosError(error)) {
@@ -148,7 +148,7 @@ export async function extractMailDispatchErrorMessage(
 
   if (code === 'MAIL_PROVIDER_CIRCUIT_OPEN') {
     return retryAfterSeconds
-      ? `O envio de e-mail esta temporariamente pausado apos falhas recentes no provedor. Aguarde cerca de ${retryAfterSeconds}s e tente novamente.`
+      ? `O envio de e-mail está temporariamente pausado após falhas recentes no provedor. Aguarde cerca de ${retryAfterSeconds}s e tente novamente.`
       : message;
   }
 
