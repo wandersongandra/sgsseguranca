@@ -518,6 +518,21 @@ describe('PROFILE_PERMISSION_FALLBACK', () => {
     expect(tecnicoPermissions.has('can_manage_companies')).toBe(false);
   });
 
+  it.each(['Técnico', 'Técnico de Segurança do Trabalho (TST)', 'TST'])(
+    'deixa o perfil %s criar auditoria',
+    (profile) => {
+      expect(PROFILE_PERMISSION_FALLBACK[profile]).toContain(
+        'can_manage_audits',
+      );
+    },
+  );
+
+  it('não deixa o trabalhador criar auditoria', () => {
+    expect(PROFILE_PERMISSION_FALLBACK.TRABALHADOR).not.toContain(
+      'can_manage_audits',
+    );
+  });
+
   it('reserva a gestão de obras ao TST e aos administradores autorizados', () => {
     const tst = new Set(PROFILE_PERMISSION_FALLBACK.TST || []);
     const supervisor = new Set(

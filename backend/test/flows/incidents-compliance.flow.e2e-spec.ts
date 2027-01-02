@@ -431,8 +431,8 @@ describeFlows(
     describe('Auditoria', () => {
       let auditId: string;
 
-      it('registra a auditoria e gera ação corretiva a partir dela', async () => {
-        const created = await kit.actors.admin.post<StatusBody>('/audits', {
+      it('o técnico registra a auditoria e gera ação corretiva a partir dela', async () => {
+        const created = await kit.actors.tst.post<StatusBody>('/audits', {
           expect: 201,
           kind: 'issue',
           document: 'Auditoria',
@@ -466,21 +466,17 @@ describeFlows(
       });
 
       it('emite o PDF final da auditoria no servidor, valida no portal público e recusa upload legado com 410', async () => {
-        const { code } = await attachFinalPdfAndValidate(
-          kit,
-          kit.actors.admin,
-          {
-            base: '/audits',
-            id: auditId,
-            document: 'Auditoria',
-            mode: 'generate',
-            gallery: {
-              filename: 'auditoria-final-api.pdf',
-              endpoint:
-                'POST /audits/:id/generate-final-pdf → GET /audits/:id/pdf',
-            },
+        const { code } = await attachFinalPdfAndValidate(kit, kit.actors.tst, {
+          base: '/audits',
+          id: auditId,
+          document: 'Auditoria',
+          mode: 'generate',
+          gallery: {
+            filename: 'auditoria-final-api.pdf',
+            endpoint:
+              'POST /audits/:id/generate-final-pdf → GET /audits/:id/pdf',
           },
-        );
+        });
         expect(code).toMatch(/^AUD-/);
 
         await kit.actors.admin.post(`/audits/${auditId}/file`, {
@@ -490,12 +486,7 @@ describeFlows(
         });
       });
 
-      it('nega a auditoria ao técnico, ao trabalhador e a outra empresa', async () => {
-        await kit.actors.tst.post('/audits', {
-          expect: 403,
-          kind: 'deny',
-          body: {},
-        });
+      it('nega a auditoria ao trabalhador e a outra empresa', async () => {
         await kit.actors.worker.post('/audits', {
           expect: 403,
           kind: 'deny',

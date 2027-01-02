@@ -383,7 +383,7 @@ describe('pet-nr33.rules', () => {
       expect(joined).toContain('1 vigia sem assinatura');
       expect(joined).toContain('1 executante sem assinatura');
       expect(joined).toContain(
-        '2 pessoas na PET sem ASO válido com resultado "apto"',
+        '2 pessoas na PET sem ASO válido com resultado "apto" até o término da permissão',
       );
       expect(joined).toContain(
         '2 pessoas na PET sem treinamento NR-33 válido até o término da permissão',
@@ -391,6 +391,39 @@ describe('pet-nr33.rules', () => {
       expect(joined).not.toContain('Carlos Segredo');
       expect(joined).not.toContain('Maria Oculta');
       expect(joined).not.toContain('João Confidencial');
+    });
+
+    it.each([
+      ['vence antes do término', '2026-06-10', true],
+      ['vence no dia do término', '2026-06-11', false],
+      ['não tem vencimento informado', null, false],
+    ])('ASO que %s', (_case, expiry, blocked) => {
+      const reasons: string[] = [];
+      collectPetHealthAndTrainingBlockers({
+        pt: {
+          // 20h do dia 10 às 6h do dia 11, em Brasília.
+          data_hora_inicio: new Date('2026-06-10T23:00:00.000Z'),
+          data_hora_fim: new Date('2026-06-11T09:00:00.000Z'),
+        } as Pt,
+        petPeopleIds: ['exe-1'],
+        statusMap: new Map([
+          [
+            'exe-1',
+            {
+              medicalExam: {
+                status: 'VALIDO',
+                resultado: 'apto',
+                data_vencimento: expiry,
+              },
+            } as unknown as WorkerOperationalStatus,
+          ],
+        ]),
+        trainingsByUser: new Map(),
+        now: new Date('2026-06-10T22:00:00.000Z'),
+        reasons,
+      });
+
+      expect(reasons.some((reason) => reason.includes('ASO'))).toBe(blocked);
     });
 
     it('considera treinamento NR-33 substituído/vencido por data_hora_fim', () => {
