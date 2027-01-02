@@ -148,6 +148,12 @@ export function getFormErrorMessage(
       return messages.forbidden || messages.fallback || 'Sem permissão para esta operação.';
     case 404:
       return messages.notFound || messages.fallback || 'Registro não encontrado.';
+    case 409:
+      return (
+        normalizedMessage ||
+        messages.fallback ||
+        'A operação entrou em conflito com o estado atual do documento. Recarregue e tente novamente.'
+      );
     case 500:
       return messages.server || messages.fallback || 'Erro interno do servidor.';
     default:

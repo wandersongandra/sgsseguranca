@@ -107,7 +107,10 @@ import {
 } from '../ai/ai-llm.config';
 import { OpenAiCircuitBreakerService } from '../../shared/resilience/openai-circuit-breaker.service';
 import { escapeLikePattern } from '../../shared/utils/sql.util';
-import { lockAndAssertRowVersion } from '../../shared/database/row-version.util';
+import {
+  assertNotEditedSince,
+  lockAndAssertRowVersion,
+} from '../../shared/database/row-version.util';
 import { sanitizePlainText } from '../../shared/utils/plain-text-sanitizer.util';
 import {
   CHECKLIST_BARRIER_TYPE_VALUES,
@@ -131,6 +134,7 @@ import { findRemovedPeople } from '../users/document-people';
 import { Site } from '../sites/entities/site.entity';
 import { assertActiveCatalogEntityId } from '../../shared/utils/document-catalog.util';
 import { dropStaleRelations } from '../../shared/database/stale-relations.util';
+import { RecordBusyException } from '../../shared/exceptions/conflict.exceptions';
 
 type ChecklistPdfAccessAvailability = GovernedPdfAccessAvailability;
 type ChecklistPdfAccessResponse = GovernedPdfAccessResponseDto;
@@ -602,7 +606,7 @@ export class ChecklistsService {
         }
         const retryDelayMs = CHECKLIST_ROW_LOCK_RETRY_DELAYS_MS[attempt];
         if (retryDelayMs === undefined) {
-          throw new ConflictException(
+          throw new RecordBusyException(
             'Outra operação está em andamento para este checklist. Tente novamente em instantes.',
           );
         }
@@ -610,7 +614,7 @@ export class ChecklistsService {
       }
     }
 
-    throw new ConflictException(
+    throw new RecordBusyException(
       'Outra operação está em andamento para este checklist. Tente novamente em instantes.',
     );
   }
@@ -2609,6 +2613,10 @@ export class ChecklistsService {
     // feita; a gravação abaixo a confere sob lock.
     const loadedVersion = checklist.row_version;
     this.assertChecklistDocumentMutable(checklist);
+    assertNotEditedSince(
+      checklist.updated_at,
+      updateChecklistDto._conflict_guard_updated_at,
+    );
     const removedPeople = await findRemovedPeople(
       this.checklistsRepository.manager,
       [checklist.inspetor_id, checklist.auditado_por_id],

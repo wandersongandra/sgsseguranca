@@ -141,11 +141,13 @@ export const PTS_DOMAIN_METRICS = 'PTS_DOMAIN_METRICS';
 const EXPIRE_REFRESH_THROTTLE_MS = 60_000;
 
 import { GovernedPdfAccessAvailability } from '../../shared/dto/governed-pdf-access-response.dto';
+import { assertNotEditedSince } from '../../shared/database/row-version.util';
 import { dropStaleRelations } from '../../shared/database/stale-relations.util';
 import {
   formatBrazilDate,
   formatBrazilDateTime,
 } from '../../shared/utils/document-calendar.util';
+import { RecordBusyException } from '../../shared/exceptions/conflict.exceptions';
 
 type PreApprovalChecklist = Record<string, unknown>;
 type PtPdfAccessAvailability = GovernedPdfAccessAvailability;
@@ -1722,6 +1724,10 @@ export class PtsService {
 
         await this.assertPtContentMutable(pt);
         this.assertPtEditableStatus(pt.status);
+        assertNotEditedSince(
+          pt.updated_at,
+          updatePtDto._conflict_guard_updated_at,
+        );
         const {
           executantes,
           supervisores_entrada,
@@ -2324,7 +2330,7 @@ export class PtsService {
         }
         const retryDelayMs = PT_ROW_LOCK_RETRY_DELAYS_MS[attempt];
         if (retryDelayMs === undefined) {
-          throw new ConflictException(
+          throw new RecordBusyException(
             'Outra operação está em andamento para esta PT. Tente novamente em instantes.',
           );
         }
@@ -2332,7 +2338,7 @@ export class PtsService {
       }
     }
 
-    throw new ConflictException(
+    throw new RecordBusyException(
       'Outra operação está em andamento para esta PT. Tente novamente em instantes.',
     );
   }

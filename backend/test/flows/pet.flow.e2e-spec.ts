@@ -556,24 +556,30 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
     });
 
     // Vigia registra entrada do executante autorizado
-    const entryRes = await kit.actors.worker.post<{
-      acessos: Array<{ id: string; tipo: string }>;
-      resumo: {
-        headcount: number;
-        dentro: Array<{ executante_id: string }>;
-      };
-    }>(`/pts/${petId}/acessos`, {
-      expect: 201,
-      kind: 'issue',
-      document: 'Entrada registrada pelo vigia na PET',
-      body: {
-        tipo: 'entrada',
-        executante_id: executor.id,
-        observacao: 'Equipado com detector MX6',
-      },
-    });
+    const registerEntry = () =>
+      kit.actors.worker.post<{
+        acessos: Array<{ id: string; tipo: string }>;
+        resumo: {
+          headcount: number;
+          dentro: Array<{ executante_id: string }>;
+        };
+      }>(`/pts/${petId}/acessos`, {
+        expect: 201,
+        kind: 'issue',
+        document: 'Entrada registrada pelo vigia na PET',
+        headers: { 'X-Idempotency-Key': `entrada-${executor.id}` },
+        body: {
+          tipo: 'entrada',
+          executante_id: executor.id,
+          observacao: 'Equipado com detector MX6',
+        },
+      });
+    const entryRes = await registerEntry();
     expect(entryRes.body.resumo.headcount).toBe(1);
     expect(entryRes.body.resumo.dentro[0]?.executante_id).toBe(executor.id);
+
+    // O sinal caiu antes da resposta e o vigia tocou de novo: a mesma entrada.
+    expect((await registerEntry()).body).toEqual(entryRes.body);
 
     // Entrar duas vezes -> 400
     await kit.actors.worker.post(`/pts/${petId}/acessos`, {

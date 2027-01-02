@@ -1,5 +1,15 @@
+/**
+ * Compara palavra por palavra do nome do campo (`imageDataUrl` é image, data e
+ * url). Procurar o trecho solto apagava `pergunta`, `carga_horaria`,
+ * `contato_emergencia` e `reason`, que só contêm "rg" ou "aso".
+ */
 const SENSITIVE_DRAFT_KEY_PATTERN =
-  /(authorization|headers|cookie|csrf|cpf|rg|email|telefone|phone|documento|document|assinatura|signature|evidence|evidencia|photo|foto|image|imagem|attachment|anexo|arquivo|file|filekey|file_key|base64|dataurl|data_url|saude|medical|exame|aso|token|password|senha|pdf|url|private|presigned)/i;
+  /(?:^|_)(?:authorization|headers?|cookies?|csrf|cpf|rg|e?mails?|telefones?|phones?|documentos?|documents?|assinaturas?|signatures?|evidences?|evidencias?|photos?|fotos?|images?|imagem|imagens|attachments?|anexos?|arquivos?|files?|filename|filekey|base64|dataurl|saude|medical|exames?|asos?|tokens?|passwords?|senhas?|pdfs?|urls?|private|presigned)(?:_|$)/;
+
+const isSensitiveDraftKey = (key: string) =>
+  SENSITIVE_DRAFT_KEY_PATTERN.test(
+    key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase(),
+  );
 
 const CPF_PATTERN = /\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/;
 const DATA_URL_PATTERN = /^data:/i;
@@ -49,7 +59,8 @@ export function sanitizeSensitiveDraftValue(value: unknown): unknown {
     return Object.entries(value as Record<string, unknown>).reduce<
       Record<string, unknown>
     >((acc, [key, item]) => {
-      if (SENSITIVE_DRAFT_KEY_PATTERN.test(key)) {
+      // Sim ou não não identifica ninguém: `exige_foto_quando_nc` fica.
+      if (isSensitiveDraftKey(key) && typeof item !== "boolean") {
         return acc;
       }
       acc[key] = sanitizeSensitiveDraftValue(item);

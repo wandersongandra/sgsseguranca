@@ -8,6 +8,7 @@ import {
   DistributedLockHandle,
   DistributedLockService,
 } from '../../../shared/redis/distributed-lock.service';
+import { RecordBusyException } from '../../../shared/exceptions/conflict.exceptions';
 
 const WORKFLOW_LOCK_NAME_PREFIX = 'lock:nonconformity:workflow:';
 
@@ -81,7 +82,7 @@ export class NonConformityWorkflowLockService {
     }
 
     if (!lock) {
-      throw new ConflictException(
+      throw new RecordBusyException(
         'Esta não conformidade está sendo atualizada por outra operação. Aguarde alguns instantes e tente novamente.',
       );
     }

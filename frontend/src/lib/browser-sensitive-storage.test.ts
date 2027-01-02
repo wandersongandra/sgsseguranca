@@ -1,4 +1,6 @@
+import "./testing/secure-storage";
 import { clearSensitiveBrowserStorage } from "./browser-sensitive-storage";
+import { secureOfflineDB } from "./offline-db-secure";
 
 describe("clearSensitiveBrowserStorage", () => {
   beforeEach(() => {
@@ -6,7 +8,21 @@ describe("clearSensitiveBrowserStorage", () => {
     window.sessionStorage.clear();
   });
 
-  it("remove caches, fila offline e rascunhos sensiveis do browser", async () => {
+  it("mantem o que foi salvo sem conexao e ainda nao chegou ao servidor", async () => {
+    await secureOfflineDB.save("sgs-queue", "pt-1", { titulo: "Solda" });
+    await secureOfflineDB.set("sgs-cache", "aprs", { titulo: "APR" });
+    await secureOfflineDB.set("sgs-session", "contexto", { obra: "1" });
+
+    await clearSensitiveBrowserStorage();
+
+    expect(await secureOfflineDB.get("sgs-queue", "pt-1")).toEqual({
+      titulo: "Solda",
+    });
+    expect(await secureOfflineDB.keys("sgs-cache")).toEqual([]);
+    expect(await secureOfflineDB.keys("sgs-session")).toEqual([]);
+  });
+
+  it("remove caches, fila em formato antigo e rascunhos sensiveis do browser", async () => {
     window.localStorage.setItem("gst.cache.aprs", '{"cpf":"12345678900"}');
     window.localStorage.setItem("gst.offline.queue", "enc:payload");
     window.localStorage.setItem("gst.apr.wizard.draft.company-1", "{}");

@@ -122,6 +122,7 @@ import {
   postgresDateColumnToCivilDateString,
 } from '../../shared/utils/document-calendar.util';
 import { dropStaleRelations } from '../../shared/database/stale-relations.util';
+import { RecordBusyException } from '../../shared/exceptions/conflict.exceptions';
 
 type RdoPdfAccessAvailability = GovernedPdfAccessAvailability;
 
@@ -1135,7 +1136,7 @@ export class RdosService {
         }
         const retryDelayMs = RDO_ROW_LOCK_RETRY_DELAYS_MS[attempt];
         if (retryDelayMs === undefined) {
-          throw new ConflictException(
+          throw new RecordBusyException(
             'Outra operação está em andamento para este RDO. Tente novamente em instantes.',
           );
         }
@@ -1143,7 +1144,7 @@ export class RdosService {
       }
     }
 
-    throw new ConflictException(
+    throw new RecordBusyException(
       'Outra operação está em andamento para este RDO. Tente novamente em instantes.',
     );
   }

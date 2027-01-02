@@ -1,6 +1,5 @@
 import api, { TIMEOUT_PDF } from "@/lib/api";
 import type { GovernedPdfAccessResponse } from "@/lib/api/generated/governed-contracts.client";
-import { AxiosError } from "axios";
 import { Activity } from "./activitiesService";
 import { Risk } from "./risksService";
 import { Epi } from "./episService";
@@ -11,7 +10,7 @@ import { User } from "./usersService";
 import { Site } from "./sitesService";
 import { Company } from "./companiesService";
 import { fetchAllPages, PaginatedResponse } from "./pagination";
-import { enqueueOfflineMutation } from "@/lib/offline-sync";
+import { documentLabel, saveOrQueue } from "@/lib/offline-write";
 import {
   consumeOfflineCache,
   createOfflineCacheContext,
@@ -20,10 +19,7 @@ import {
   CACHE_TTL,
 } from "@/lib/offline-cache";
 import { queryKeys, normalizeQueryFilters } from "@/lib/query-keys";
-import {
-  tenantConfigFromPayload,
-  tenantHeadersFromPayload,
-} from "./tenantWriteScope";
+import { normalizeTenantCompanyId } from "./tenantWriteScope";
 
 // Salvar APR pode envolver payload grande (risk_items) e transações pesadas no backend.
 // O timeout default do axios (30s) pode estourar em produção e virar ECONNABORTED.
@@ -289,6 +285,30 @@ type AprWriteOptions = {
   };
 };
 
+const aprWrite = (
+  { company_id, titulo }: Partial<CreateAprDto>,
+  data: object,
+  options?: AprWriteOptions,
+) => ({
+  path: "/aprs",
+  data,
+  label: documentLabel("APR", titulo),
+  companyId: normalizeTenantCompanyId(company_id),
+  timeout: TIMEOUT_APR_SAVE,
+  correlationId: options?.offlineSync?.correlationId,
+  dedupeKey: options?.offlineSync?.dedupeKey,
+  meta: {
+    module: "apr",
+    entityType: "apr_base",
+    draftId: options?.offlineSync?.draftId,
+    source: options?.offlineSync?.source || "apr_form",
+  },
+  offlineError:
+    options?.allowOfflineQueue === false
+      ? (cause: unknown) => cause
+      : undefined,
+});
+
 export type AprPdfAccessResponse = GovernedPdfAccessResponse;
 export type AprFinalPdfGenerationResponse = AprPdfAccessResponse & {
   generated: boolean;
@@ -478,121 +498,29 @@ export const aprsService = {
     }
   },
 
-  create: async (data: CreateAprDto, options?: AprWriteOptions) => {
-    const payload = sanitizeAprWritePayload(data) as CreateAprDto;
-    const localCompanyId = data.company_id;
-    const requestConfig = tenantConfigFromPayload(data, {
-      timeout: TIMEOUT_APR_SAVE,
-    });
-    const tenantHeaders = tenantHeadersFromPayload(data);
-    try {
-      const response = await api.post<Apr>("/aprs", payload, requestConfig);
-      return response.data;
-    } catch (error) {
-      const axiosError = error as AxiosError;
-      if (!isOfflineRequestError(axiosError)) {
-        throw error;
-      }
-      if (options?.allowOfflineQueue === false) {
-        throw error;
-      }
+  create: (data: CreateAprDto, options?: AprWriteOptions) =>
+    saveOrQueue<Apr>({
+      ...aprWrite(data, sanitizeAprWritePayload(data), options),
+      documentKey: options?.offlineSync?.dedupeKey,
+    }),
 
-      const queued = await enqueueOfflineMutation({
-        url: "/aprs",
-        method: "post",
-        data: payload,
-        ...(tenantHeaders ? { headers: tenantHeaders } : {}),
-        label: "APR",
-        correlationId: options?.offlineSync?.correlationId,
-        dedupeKey: options?.offlineSync?.dedupeKey,
-        meta: {
-          module: "apr",
-          entityType: "apr_base",
-          draftId: options?.offlineSync?.draftId,
-          source: options?.offlineSync?.source || "apr_form",
-        },
-      });
-
-      return {
-        ...(payload as unknown as Partial<Apr>),
-        company_id: localCompanyId || "",
-        id: queued.id,
-        status: "Pendente" as Apr["status"],
-        created_at: queued.createdAt,
-        updated_at: queued.createdAt,
-        offlineQueued: true,
-        offlineQueueItemId: queued.id,
-        offlineQueueDeduplicated: Boolean(
-          (queued as { deduplicated?: boolean }).deduplicated,
-        ),
-      } as Apr & { offlineQueued: true };
-    }
-  },
-
-  update: async (
+  update: (
     id: string,
     data: Partial<CreateAprDto>,
     options?: AprWriteOptions,
   ) => {
-    const payload = sanitizeAprWritePayload(data);
-    const localCompanyId = data.company_id;
-    const requestConfig = tenantConfigFromPayload(data, {
-      timeout: TIMEOUT_APR_SAVE,
-    });
-    const tenantHeaders = tenantHeadersFromPayload(data);
-    // Inclui o guard de conflito no payload para detecção server-side
-    const payloadWithGuard = options?.offlineSync?.conflictGuardUpdatedAt
-      ? {
-          ...payload,
-          _conflict_guard_updated_at:
-            options.offlineSync.conflictGuardUpdatedAt,
-        }
-      : payload;
-    try {
-      const response = await api.patch<Apr>(
-        `/aprs/${id}`,
-        payloadWithGuard,
-        requestConfig,
-      );
-      return response.data;
-    } catch (error) {
-      const axiosError = error as AxiosError;
-      if (!isOfflineRequestError(axiosError)) {
-        throw error;
-      }
-      if (options?.allowOfflineQueue === false) {
-        throw error;
-      }
-
-      const queued = await enqueueOfflineMutation({
-        url: `/aprs/${id}`,
-        method: "patch",
-        data: payloadWithGuard,
-        ...(tenantHeaders ? { headers: tenantHeaders } : {}),
-        label: "APR",
-        correlationId: options?.offlineSync?.correlationId,
-        dedupeKey: options?.offlineSync?.dedupeKey,
-        meta: {
-          module: "apr",
-          entityType: "apr_base",
-          draftId: options?.offlineSync?.draftId,
-          source: options?.offlineSync?.source || "apr_form",
+    const guard = options?.offlineSync?.conflictGuardUpdatedAt;
+    return saveOrQueue<Apr>({
+      ...aprWrite(
+        data,
+        {
+          ...sanitizeAprWritePayload(data),
+          ...(guard ? { _conflict_guard_updated_at: guard } : {}),
         },
-      });
-
-      return {
-        ...(payload as unknown as Partial<Apr>),
-        ...(localCompanyId ? { company_id: localCompanyId } : {}),
-        id,
-        created_at: queued.createdAt,
-        updated_at: queued.createdAt,
-        offlineQueued: true,
-        offlineQueueItemId: queued.id,
-        offlineQueueDeduplicated: Boolean(
-          (queued as { deduplicated?: boolean }).deduplicated,
-        ),
-      } as Apr & { offlineQueued: true };
-    }
+        options,
+      ),
+      id,
+    });
   },
 
   getPdfAccess: async (id: string) => {
