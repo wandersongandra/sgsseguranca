@@ -428,6 +428,12 @@ jobs:
         working-directory: frontend
         run: node e2e/modules-dds-stress.cjs
 
+      - name: Show which container went down
+        if: failure()
+        run: |
+          docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
+            | xargs -r docker inspect --format '{{.Name}} {{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}'
+
       - name: Add sanitized DDS-DOS-001 report
         if: always()
         run: |

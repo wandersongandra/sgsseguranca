@@ -87,7 +87,6 @@ import { AuditReadInterceptor } from './shared/security/audit-read.interceptor';
 import { ForbiddenSpikeInterceptor } from './shared/security/forbidden-spike.interceptor';
 import { hasValidFieldEncryptionKey } from './shared/security/field-encryption.util';
 import { resolveDrReplicaStorageConfig } from './shared/config/dr-replica-storage.config';
-import { PaginationClampMiddleware } from './shared/middleware/pagination-clamp.middleware';
 import { AdminIpAllowlistMiddleware } from './shared/middleware/admin-ip-allowlist.middleware';
 import { BullQueueShutdownService } from './infra/queue/bull-queue-shutdown.service';
 import { createRedisDisabledQueueProvider } from './infra/queue/redis-disabled-queue';
@@ -2059,12 +2058,7 @@ export class AppModule implements OnModuleInit {
       // CSRF clássico para access token não se aplica (Bearer no header).
       // Fluxo de refresh baseado em cookie é protegido em auth.controller.ts
       // via validação de Origin/Referer + token anti-CSRF dedicado.
-      .apply(
-        RequestContextMiddleware,
-        SentryTraceMiddleware,
-        PaginationClampMiddleware,
-        TenantMiddleware,
-      )
+      .apply(RequestContextMiddleware, SentryTraceMiddleware, TenantMiddleware)
       .forRoutes('*');
 
     // IP allowlist para rotas administrativas — configurar ADMIN_IP_ALLOWLIST em produção
