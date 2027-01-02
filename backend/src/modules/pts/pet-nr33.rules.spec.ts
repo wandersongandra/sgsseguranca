@@ -409,7 +409,7 @@ describe('pet-nr33.rules', () => {
         'não tem vencimento informado',
         'apto',
         null,
-        'pessoa na PET com ASO sem data de vencimento; informe a data no cadastro do exame',
+        'pessoa na PET com ASO sem data de vencimento (informe a data no cadastro do exame)',
       ],
       // O motivo principal é o resultado; a data não resolveria.
       [

@@ -357,7 +357,7 @@ describe('Fluxo PET NR-33 (espaço confinado)', () => {
       error?: { details?: { reasons?: string[] } };
     }>(`/pts/${petId}/approve`, { expect: 400, kind: 'deny', body: {} });
     expect(blockedWithoutExpiry.body.error?.details?.reasons).toContain(
-      '1 pessoa na PET com ASO sem data de vencimento; informe a data no cadastro do exame',
+      '1 pessoa na PET com ASO sem data de vencimento (informe a data no cadastro do exame)',
     );
     await kit.actors.tst.patch(`/medical-exams/${executorExam.body.id}`, {
       expect: 200,

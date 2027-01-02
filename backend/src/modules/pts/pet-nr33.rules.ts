@@ -573,8 +573,8 @@ export function collectPetHealthAndTrainingBlockers(params: {
     params.reasons.push(
       formatCountLabel(
         asoWithoutExpiryCount,
-        'pessoa na PET com ASO sem data de vencimento; informe a data no cadastro do exame',
-        'pessoas na PET com ASO sem data de vencimento; informe a data no cadastro dos exames',
+        'pessoa na PET com ASO sem data de vencimento (informe a data no cadastro do exame)',
+        'pessoas na PET com ASO sem data de vencimento (informe a data no cadastro dos exames)',
       ),
     );
   }
