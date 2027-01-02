@@ -64,7 +64,7 @@ describe('PdfService', () => {
         signed_by_user_id: 'user-1',
         company_id: 'company-1',
       }),
-      ['hash'],
+      ['hash', 'company_id'],
     );
   });
 
@@ -87,7 +87,7 @@ describe('PdfService', () => {
         signed_by_user_id: 'user-2',
         company_id: 'company-9',
       }),
-      ['hash'],
+      ['hash', 'company_id'],
     );
   });
 

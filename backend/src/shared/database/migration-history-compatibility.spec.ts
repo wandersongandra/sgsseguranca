@@ -94,7 +94,7 @@ describe('migration history compatibility', () => {
       executedNames,
     ).map((migration) => migration.name);
 
-    expect(pending).toHaveLength(54);
+    expect(pending).toHaveLength(55);
     expect(pending).toEqual([
       'CreateDurableIdempotencyRecords1709000000391',
       'HardenSecurityDefinerFunctions1709000000392',
@@ -150,6 +150,7 @@ describe('migration history compatibility', () => {
       'HardenRuntimeEvidencePrivileges1709000000442',
       'EraseAccountLeftovers1709000000443',
       'AllowIdempotencyCleanup1709000000444',
+      'ScopePdfIntegrityByCompany1709000000445',
     ]);
   });
 
